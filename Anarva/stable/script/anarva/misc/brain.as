@@ -435,7 +435,28 @@ float DefenceGain(const CCircuitDef@ d, const AIFloat3& in at)
 	// a surface defender only: what can't shoot the raiders protects nothing (a Whistler was the first unit at 73 s on
 	// strength alone, swe65)
 	if (d is null || d.speed <= 0.f || d.GetSustainedDps() <= 0.f || d.surfThrDmg <= 0.f || Opening::raidStrength <= 0.f) return 0.f;
-	const float sU = Opening::Strength(d), R = Opening::raidStrength;
+	return DefenceGainOf(Opening::Strength(d), d.speed, at);
+}
+// The same for several defenders standing together (#124): their strengths add (the square law's sum), they answer a
+// raid at the slowest one's speed. A group's home value is this of the group, never the sum of each unit's as if it
+// stood alone: summed, 24 fighters read as 24 sole defenders of the same extractors ("home 11731 (2.0 raiders due, 24
+// fighters)", swe166 spectator) and the army that led 1582 vs 1210 stayed home.
+bool Defends(const CCircuitDef@ d) { return d !is null && d.speed > 0.f && d.GetSustainedDps() > 0.f && d.surfThrDmg > 0.f; }
+float DefenceGainGroup(const array<CCircuitUnit@>@ us, const AIFloat3& in at, const CCircuitDef@ extra = null)
+{
+	float sU = 0.f, speed = 1e9f;
+	for (uint i = 0; i < us.length(); ++i) {
+		const CCircuitDef@ d = us[i].circuitDef;
+		if (!Defends(d)) continue;
+		sU += Opening::Strength(d); speed = AiMin(speed, d.speed);
+	}
+	if (Defends(extra)) { sU += Opening::Strength(extra); speed = AiMin(speed, extra.speed); }
+	if (sU <= 0.f || Opening::raidStrength <= 0.f) return 0.f;
+	return DefenceGainOf(sU, speed, at);
+}
+float DefenceGainOf(float sU, float speed, const AIFloat3& in at)
+{
+	const float R = Opening::raidStrength;
 	const float odds = (sU >= R) ? 1.f : (sU / R) * (sU / R);
 	const float Hd = AiMax(1.f, Economist::Horizon());
 	CCircuitDef@ con = CheapestConstructor();
@@ -444,7 +465,7 @@ float DefenceGain(const CCircuitDef@ d, const AIFloat3& in at)
 	for (uint i = 0; i < mine.length(); ++i) {
 		if (!Economist::IsProducer(mine[i].circuitDef)) continue;
 		const AIFloat3 q = mine[i].GetPos(ai.frame);
-		const float r0 = SpotRaids(q, Hd, q, 0.f), r1 = SpotRaids(q, Hd, at, d.speed);
+		const float r0 = SpotRaids(q, Hd, q, 0.f), r1 = SpotRaids(q, Hd, at, speed);
 		gain += MexPorc::RaidLoss(mine[i], con) * AiMax(0.f, r0 - r1);
 	}
 	// ...and on the claims our constructors will make (the ledger): the constructor is credited with every claim net of
@@ -452,7 +473,7 @@ float DefenceGain(const CCircuitDef@ d, const AIFloat3& in at)
 	// 3-5 constructors and its first fighter at 150-196 s, against 1v1 winners' one constructor and a fighter at ~95 s
 	// (replays.db, 107 winner team-games; swe100-105)
 	for (uint j = 0; j < ledgerPos.length(); ++j) {
-		const float r0 = SpotRaids(ledgerPos[j], ledgerRem[j], ledgerPos[j], 0.f), r1 = SpotRaids(ledgerPos[j], ledgerRem[j], at, d.speed);
+		const float r0 = SpotRaids(ledgerPos[j], ledgerRem[j], ledgerPos[j], 0.f), r1 = SpotRaids(ledgerPos[j], ledgerRem[j], at, speed);
 		gain += ledgerLoss[j] * AiMax(0.f, r0 - r1);
 	}
 	return gain * odds;
@@ -3050,7 +3071,12 @@ IUnitTask@ MakeTask(CCircuitUnit@ fac)
 			{
 				const float tB = d.buildTime / AiMax(1.f, fdef.buildSpeed);
 				if (float(ai.frame) / SECOND + 2.f * tB >= Opening::raidArrive) {
-					const float vD = EcoPos::DefenceGain(d, fpos);
+					// the defence it adds to the fighters we have (#124): each new one valued as the only defender read
+					// the 10th fighter as worth the first (army 251 vs the winners' 86 at 2:00, swe156-160 vs_winners)
+					array<CCircuitUnit@> have;
+					const array<CCircuitUnit@>@ tu = AiGetTeamUnits();
+					for (uint k = 0; k < tu.length(); ++k) if (Command::Owns(tu[k].circuitDef) && !Scout::IsScout(tu[k])) have.insertLast(tu[k]);
+					const float vD = EcoPos::DefenceGainGroup(have, fpos, d) - EcoPos::DefenceGainGroup(have, fpos);
 					if (vD > vFight) { vFight = vD; terms += " defence " + int(vD); }
 				}
 			}
@@ -6192,8 +6218,13 @@ void Update()
 					// (EcoPos::DefenceGain - the same raid model the plant values them by; on the old one-extractor guess the
 					// plant built fighters for home and Command sent them raiding, home stayed empty and every new fighter
 					// read as valuable as the first: army 660 vs 301 with constructors 3 vs 5, swe71)
-					float home = 0.f;
-					for (uint k = 0; k < pick.length(); ++k) home += EcoPos::DefenceGain(pick[k].circuitDef, Opening::Home());
+					// ...and what leaving costs is the defence lost: the free units staying with these units against without
+					// them (the marginal; each unit counted as the only defender summed the same losses once per unit)
+					array<CCircuitUnit@> stay, both;
+					for (uint k = 0; k < freeUnits.length(); ++k) if (pick.findByRef(freeUnits[k]) < 0) stay.insertLast(freeUnits[k]);
+					both = stay;
+					for (uint k = 0; k < pick.length(); ++k) both.insertLast(pick[k]);
+					const float home = EcoPos::DefenceGainGroup(both, Opening::Home()) - EcoPos::DefenceGainGroup(stay, Opening::Home());
 					if (FightGain(cv[best], S, dfc[best], metal) <= home) {
 						AiLog("[ANV-CMD] stay home: raid spot (" + int(cp[best].x) + "," + int(cp[best].z) + ") worth " + int(cv[best]) + " <= home " + int(home) + " (" + F1(due) + " raiders due, " + int(Production::OurArmyCount()) + " fighters)");
 						continue;
