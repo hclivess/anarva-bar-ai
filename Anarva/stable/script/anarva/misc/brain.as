@@ -4577,7 +4577,7 @@ float TailGrowth(const Sim@ s, float end)
 		const float sp = plants[pk].buildTime / AiMax(1.f, L.con.buildSpeed) / mk;
 		if (plantSecPerE <= 0.f || sp < plantSecPerE) plantSecPerE = sp;
 	}
-	float best = 0.f, bestArmy = labMetal;  // no claims: the whole lab output is army
+	float best = 0.f, bestArmy = AiMin(labMetal, labEnergy / AiMax(1e-3f, L.eRatio));  // no claims: the whole lab output is army, as far as its energy goes
 	float W = 0.f; int k = 0;
 	for (uint j = 0; j < tailOrder.length(); ++j) {
 		if (s.usedSpot[tailOrder[j]]) continue;
@@ -4589,7 +4589,11 @@ float TailGrowth(const Sim@ s, float end)
 		// constructors made by then, their lab time and metal; the rest of the lab's output is army
 		const float conUsed = AiMin(float(k), (tk - s.labAt) / AiMax(1.f, conEvery) + 1.f);
 		const float labFree = AiMax(0.f, 1.f - conUsed * L.conTime / span);
-		const float armyMps = AiMax(0.f, AiMin(labMetal * labFree, s.mInc - conUsed * L.con.costM / span));
+		// ...and the army is built on the energy left after the constructors', at the lab's energy per metal (unit facts):
+		// capped by metal alone, constructors slowed by energy freed army metal with no energy behind it and a lab at
+		// 50 E/s read better (lab-now 6983 -> 7902 at 37 s, swe211-215 spectator), the reverse of what energy pacing means
+		const float armyE = AiMax(0.f, labEnergy * labFree - conUsed * L.con.costE / span) / AiMax(1e-3f, L.eRatio);
+		const float armyMps = AiMax(0.f, AiMin(AiMin(labMetal * labFree, armyE), s.mInc - conUsed * L.con.costM / span));
 		const float wNear = RaidWindowM(s, end, cStr, armyMps), wFar = RaidWindowM(s, end, 0.f, armyMps);
 		// the raid is in one place at a time: over its window it kills as many claimed spots as its damage allows (as
 		// Value counts the plan's own producers), each costing itself and its yield for half the window. As "every spot
