@@ -6470,7 +6470,17 @@ void Update()
 					u.CmdSetTarget(eIds[tgt]);
 				}
 			}
-			if (ni >= 0 && nd <= reach + eDef[ni].GetMaxRange()) {
+			if (ni >= 0 && nd <= reach + eDef[ni].GetMaxRange() && eDef[ni].GetMaxRange() > reach) {
+				// outranged: anywhere we can hit from is inside its reach, so standing off and stepping sideways only takes
+				// us out of our own reach while it keeps firing - we close on where it will be when we get there (its
+				// velocity x our time to cover the gap at our speed). Two Blitzes (180, speed 101, 730 hp) held at 180 and
+				// strafed beside a Grunt (215, 81, 280 hp) for 53 s, outranged/noReply in every sample, while it killed 3
+				// extractors 838-1569 out (swe230, 3:13-3:52)
+				const float tClose = AiMax(0.f, nd - reach) / AiMax(1.f, u.circuitDef.speed);
+				AIFloat3 lead = ePos[ni] + eVel[ni] * (float(SECOND) * tClose);
+				lead.y = AiGetElevation(lead.x, lead.z);
+				Order(u, "close" + eIds[ni] + ":" + int(lead.x / reach) + "," + int(lead.z / reach), 0, lead, -1);
+			} else if (ni >= 0 && nd <= reach + eDef[ni].GetMaxRange()) {
 				// in the fight: hold at our own reach from the nearest armed enemy (out-ranging it, that is outside its
 				// reach; otherwise as far as we can still hit from) and keep stepping sideways by one second of our
 				// speed, switching sides on arrival, so we are never standing where aimed shots land
