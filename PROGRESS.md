@@ -1025,3 +1025,19 @@ docs/spectator/swe166..170.md, swe166-170-summary.md.
 - vs_winners unchanged at the top: energy income at 1:00 50 vs 78, extractors/energy before the lab 2/1 vs 3/3.
   The loss is set before the lab; next: the opener as one design (start, commander, energy, lab timing), and the
   solar price pE that sinks energy jobs.
+
+## 2026-11-27: swe206-230 (opener energy, plan energy, Blitz vs Grunt)
+
+- swe206-210 (52dd08a, TailGrowth energy pacing + committed energy skips started jobs): 5/5 stopped 3:00-4:00
+  (metal 8.9/13.5, damage 0.25, army 330/386, army 141/360, kill 0.00).
+- swe211-215 (c35e4f4, army share capped by energy; e2548365 pLose as delayed income): 5:00 metal 15.8/24.9,
+  6:00 damage 0.45/0.54, then 3:00 x3. The best stops of the day, not repeated.
+- swe216-225 (ae4a3903/80568452, BPVAL capped at spare energy; the `fills` rule at a full bank): stops at 2:00-4:00,
+  four at 2:00 on army+buildings ~1266 vs ~1500. No nano on a short bank any more (mechanism acts).
+- swe226-230 (bbf2da3, lab energy rises after the lab in TailGrowth): start (1189,2859) in all five; lab done
+  66-70 s (winners 70-82 s); 3:00-4:00 stops. At the pair starts (832,2392)/(1024,2528) the plan is unchanged
+  (5 solars, lab 95 s), so the new term never acts there. 3rd extractor at 118-137 s vs the winners' 48-52 s.
+- swe230 detail: one Grunt (215 range, 81 speed, 280 hp) killed 3 extractors 838-1569 out in 39 s while two Blitzes
+  (180, 101, 730 hp) on an op against it held at their own range and strafed: `[ANV-MICRO] outranged=1 noReply=1` in
+  nearly every sample, op "target gone" after 53 s, 43 metal killed. Fix a0ae121: outranged, a unit closes on the
+  enemy's lead position instead of strafing. Testing in swe231-235.
