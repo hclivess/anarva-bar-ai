@@ -4560,7 +4560,26 @@ float TailGrowth(const Sim@ s, float end)
 	// to the lab's own draw. Paced by metal alone, the plan ran a lab at 50 E/s at its full constructor rate, put it
 	// first with one solar before it (2 extractors, 1 plant; winners 3 and 3, vs_winners 106 1v1 wins) and the bank was
 	// dry at 75 s in every game (swe201-210: [ANV-EDEMAND] demand 129-161 against 50 income)
-	const float labEnergy = AiMin(s.eInc, L.spend * L.eRatio);
+	// ...the energy rising as the commander builds plants after the lab (as Value counts it: the deficit closes over its
+	// build time per energy, cheapest plant), its mean over the tail. Held at the income the lab starts on, the plan
+	// put 5 solars before a lab at 95 s at the pair start; winners there build 2, the lab done 70-82 s and the commander
+	// adds solars at 79-102 s (replays.db 57d1df6a, 18a2046b, ea25036b: Comet Catcher 1v1 winners; swe221 [ANV-START])
+	const float labNeedE = L.spend * L.eRatio;
+	float labEnergy = AiMin(s.eInc, labNeedE);
+	{
+		float comSecPerE = 0.f;
+		for (uint pk = 0; pk < plants.length(); ++pk) {
+			const float mk = aiEconomyMgr.GetEnergyMake(plants[pk]);
+			if (mk <= 0.f) continue;
+			const float sp = plants[pk].buildTime / AiMax(1.f, ComDef().buildSpeed) / mk;
+			if (comSecPerE <= 0.f || sp < comSecPerE) comSecPerE = sp;
+		}
+		const float deficit = labNeedE - labEnergy, tailSpan = AiMax(1.f, end - s.labAt);
+		if (deficit > 0.f && comSecPerE > 0.f) {
+			const float dur = AiMin(tailSpan, deficit * comSecPerE);
+			labEnergy = labNeedE - deficit * dur / (2.f * tailSpan);  // a deficit closing linearly over dur, then none
+		}
+	}
 	const float conEvery = AiMax(L.conTime, AiMax(L.con.costM / AiMax(1e-3f, labMetal), L.con.costE / AiMax(1e-3f, labEnergy)));
 	const float span = AiMax(1.f, end - s.labAt);
 	const float life = AiMax(1.f, Economist::ProducerLife());
