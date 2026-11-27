@@ -1065,3 +1065,12 @@ docs/spectator/swe166..170.md, swe166-170-summary.md.
   - The energy-before-lab gap is gone from vs_winners. The bank's low is ~180, was 1-10. The 3rd extractor comes at 99 s, was 119-153 s.
   - Over-wait: at 1:00 the banks were E 1067/1100 and M 865 (winners 557) while the lab waited (lab_s 80 vs 63.6).
 - **Next target: the commander's walk.** Extractors come at 13/32 s against the winners' 9/16 s; the winners' first two are adjacent. The pair starts that would allow this lose on their plans' solar stacking (Value counts surplus energy over the whole horizon). Then: the 3rd extractor before the lab, and an army lead that never attacks.
+- **77f9ccc + 40ff1a1 + 7459c47, the lab's dry spell and post-lab commander time priced in the plan; the first extractor chosen by plan difference (swe252-256).**
+  - Stops: 3:00, 4:00, 4:00, 3:00, 3:00 (swe252x, 77f9ccc alone: 5:00 after a 786 first walk, fixed by 7459c47).
+  - Stable: the same start (1408,2800) and choices in all five games; extractors 13/33 s, a solar at 34 s, lab standing 70-72 s
+    (winners 56-72 s). The ~1100 E full bank before the lab is gone; dry in 2 of 5 (bank 22 and 8 at ~90 s).
+  - 3rd extractor at 134-141 s (winners 31-52 s): the pre-lab choice while the lab wasn't affordable capped an extractor at
+    the lab's metal gap (6.6 of 6.8 M/s -> worth ~0), and the core values the commander's post-lab extractor over only the
+    time until a constructor could build it (`[ANV-MEXVAL] window 36 (H 664)`, pick cost 1189 vs a solar's 2-16), so 4 solars
+    came first. Army 0-31 at 2:00 (winners 86). Notes: docs/spectator/swe252*.md.
+- **f2169a0 + 0ac2d1f, the plans decide before the lab whether it is affordable or not (swe257-261, running).**
