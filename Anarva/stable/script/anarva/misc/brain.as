@@ -4204,6 +4204,11 @@ class Lab {
 	float eRatio;          // its energy per metal
 	CCircuitDef@ con;      // its cheapest constructor that can build an extractor
 	float conTime = 0.f;   // build time of one at the lab's build power
+	// what it draws while it produces: its build power x the mean cost per build-second of the mobile units it can make
+	// (which one it makes is decided later) - the core's own demand model (BuilderManager plantDraw), so the opener and
+	// the builders read one number. The first product alone read 72 E/s against the core's 83 and the 129 measured at
+	// 70 s, and the lab went first with one solar: energy 1 at 87 s (swe242 ANV-EDEMAND f=2609)
+	float drawE = 0.f, drawM = 0.f;
 }
 array<Lab@> labs;
 array<CCircuitDef@> plants;
@@ -4399,6 +4404,15 @@ void Init()
 			const float rate = Strength(ud) / AiMax(1.f, Economist::MetalValue(ud));
 			if (rate > bestRate) { bestRate = rate; @L.answer = ud; L.strength = Strength(ud); L.unitTime = ut;
 				L.spend = ud.costM / AiMax(1e-3f, ut); L.eRatio = ud.costE / AiMax(1.f, ud.costM); }
+		}
+		{
+			float sE = 0.f, sM = 0.f; int n = 0;
+			for (uint u = 0; u < prod.length(); ++u) {
+				CCircuitDef@ ud = ai.GetCircuitDef(prod[u]);
+				if (ud is null || !ud.IsMobile() || ud.buildTime <= 0.f) continue;
+				sE += ud.costE / ud.buildTime; sM += ud.costM / ud.buildTime; ++n;
+			}
+			if (n > 0) { L.drawE = d.buildSpeed * sE / float(n); L.drawM = d.buildSpeed * sM / float(n); }
 		}
 		@L.con = null;
 		for (uint u = 0; u < prod.length(); ++u) {
@@ -5222,8 +5236,8 @@ float Bottleneck(const Sim@ s0, const array<Opt@>@ opts, float bp, float speed, 
 		// a factory pulls at its full build rate whatever the income (and starves the rest when short): that is why a
 		// lab first stalls energy. Its draw is its first product's cost per its build time at the lab's build power.
 		// (Drawing "at the rate metal allows" read 29 E/s and built the lab first: energy stalled at 30/s.)
-		drawE = firstUnit.costE / AiMax(1.f, ut);
-		drawM = firstUnit.costM / AiMax(1.f, ut);
+		drawE = (L.drawE > 0.f) ? L.drawE : firstUnit.costE / AiMax(1.f, ut);
+		drawM = (L.drawM > 0.f) ? L.drawM : firstUnit.costM / AiMax(1.f, ut);
 		// (Planning for the commander's boost made the opener wait for an income it can't reach alone: the lab came at
 		// ~3.5 min and there was no army until minute 8, Canis 2026-11-26. The lab is planned for its own draw.)
 		Sim@ t = Copy(s0);
@@ -5239,11 +5253,12 @@ float Bottleneck(const Sim@ s0, const array<Opt@>@ opts, float bp, float speed, 
 		bool carried = true;
 		if (needE > 0.f || needM > 0.f) {
 			float bestE = 0.f, bestM = 0.f;  // resource per second of commander time
+			float yE = 0.f, ttE = 0.f, yM = 0.f, ttM = 0.f;  // that plant's yield and commander time (the gap closes in its steps)
 			for (uint a = 0; a < opts.length(); ++a) {
 				if (opts[a].kind == 2) continue;
 				const float tt = opts[a].def.buildTime / AiMax(1.f, bp) + Walk(t.pos, opts[a].pos, speed, opts[a].def);
-				bestE = AiMax(bestE, opts[a].yieldE / AiMax(1e-3f, tt));
-				bestM = AiMax(bestM, opts[a].yieldM / AiMax(1e-3f, tt));
+				if (opts[a].yieldE / AiMax(1e-3f, tt) > bestE) { bestE = opts[a].yieldE / AiMax(1e-3f, tt); yE = opts[a].yieldE; ttE = tt; }
+				if (opts[a].yieldM / AiMax(1e-3f, tt) > bestM) { bestM = opts[a].yieldM / AiMax(1e-3f, tt); yM = opts[a].yieldM; ttM = tt; }
 			}
 			// one commander closes both gaps one after the other (g / r each), and each deficit runs until then: the stock
 			// must carry each for the sum (half-credit for a shrinking deficit let the lab go first and stall, minute 1-2)
@@ -5253,8 +5268,15 @@ float Bottleneck(const Sim@ s0, const array<Opt@>@ opts, float bp, float speed, 
 			// extractors, not plants, so a gap the stock "carries" stays open and the lab runs short
 			// energy short: carried only if the bank holds the deficit until the commander has closed it (as metal) - a
 			// strict "income first" held the lab all game on "90/s short of 90", a fraction short (swe23)
-			if (needE > 0.f) carried = (bestE > 0.f) && (t.E >= needE * tFix);
-			if (needM > 0.f) carried = carried && (bestM > 0.f) && (t.M >= needM * tFix);
+			// the gap closes one plant at a time, not smoothly: the bank pays the whole gap while the first is built, the gap
+			// less one plant's yield during the next, ... (a smooth close read a 22 E/s gap as carried by 194 E; the plants come
+			// in 20 E/s steps and the commander walks between them). The other resource's plants come after (tFix order).
+			float useE = 0.f, useM = 0.f;
+			if (needE > 0.f && yE > 0.f) for (float g = needE; g > 0.f; g -= yE) useE += g * ttE;
+			if (needM > 0.f && yM > 0.f) for (float g = needM; g > 0.f; g -= yM) useM += g * ttM;
+			if (needE > 0.f && needM > 0.f && yE > 0.f) { float nE = 0.f; for (float g = needE; g > 0.f; g -= yE) nE += 1.f; useM += needM * nE * ttE; }
+			if (needE > 0.f) carried = (bestE > 0.f) && (t.E >= useE);
+			if (needM > 0.f) carried = carried && (bestM > 0.f) && (t.M >= useM);
 		}
 		// An extractor the commander builds first yields from now until the lab's first constructor could have built it
 		// (lab standing + constructor + its walk there): that is what it gains. It costs the lab the commander's time
