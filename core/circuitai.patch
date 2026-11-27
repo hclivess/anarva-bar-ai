@@ -1937,7 +1937,7 @@ index 559a0abf..29f56c29 100644
  	CCircuitDef* terraDef = nullptr;
  	std::unordered_map<IBuilderTask::BT, std::unordered_map<CCircuitDef*, SBuildChain*>> buildChains;  // owner
 diff --git a/src/circuit/module/EconomyManager.cpp b/src/circuit/module/EconomyManager.cpp
-index 6e5da8b6..c97c90a2 100644
+index 6e5da8b6..824d0aac 100644
 --- a/src/circuit/module/EconomyManager.cpp
 +++ b/src/circuit/module/EconomyManager.cpp
 @@ -6,6 +6,8 @@
@@ -2608,7 +2608,7 @@ index 6e5da8b6..c97c90a2 100644
  
  	std::map<CCircuitDef::Id, int> defCounts;
  	for (IBuilderTask* task : builderMgr->GetTasks(IBuilderTask::BuildType::ENERGY)) {
-@@ -1313,59 +1497,135 @@ IBuilderTask* CEconomyManager::UpdateEnergyTasks(const AIFloat3& position, CCirc
+@@ -1313,59 +1497,144 @@ IBuilderTask* CEconomyManager::UpdateEnergyTasks(const AIFloat3& position, CCirc
  	}
  
  	const auto& infos = energyDefs.GetInfos();
@@ -2734,6 +2734,8 @@ index 6e5da8b6..c97c90a2 100644
 +				return meanOut + fL * (rL - 1.f) * std::min(lullOut, gap);  // the premium only on the gap
 +			};
 +			float bestPayback = std::numeric_limits<float>::max();
++			// energy is short now when we pull more than comes in, or the engine is already rationing it
++			const bool eShortNow = IsEnergyStalling() || (pullE > GetAvgEnergyIncome());
 +			plantWhy.clear();
 +			for (unsigned i = 0; i < infos.size(); ++i) {
 +				const auto& engy = infos[i];
@@ -2745,16 +2747,23 @@ index 6e5da8b6..c97c90a2 100644
 -				if ((engy.data.cond.metalIncome < metalIncome) && (engy.data.cond.energyIncome < energyIncome)) {
 +				// its own energy: what the bank and surplus cover over its build time at the usual price, the rest at what
 +				// production loses per energy (4000 E advanced solar ordered at ~30 E/s income, Theta 2026-11-25)
-+				const float tB = engy.cdef->GetBuildTime() / bp;
-+				const float coveredE = GetEnergyCur() + std::max(0.f, GetAvgEnergyIncome() - pullE) * tB;
++				const float tB0 = engy.cdef->GetBuildTime() / bp;
++				const float coveredE = GetEnergyCur() + std::max(0.f, GetAvgEnergyIncome() - pullE) * tB0;
 +				const float shortE = std::max(0.f, engy.cdef->GetCostE() - coveredE);
++				// what the bank and surplus don't cover comes out of income as it arrives: the build lasts at least as long
++				// as all of our income takes to gather it. At its build time alone the advanced solar (5000 E) was ordered at
++				// 76 E/s income with the bank empty and still stood unfinished a minute later (diag18, f=2795)
++				const float tB = std::max(tB0, shortE / std::max(1e-3f, GetAvgEnergyIncome()));
 +				const float loseRate = (pullE > 0.f) ? std::max(1.f / em, pullM / pullE) : 1.f / em;  // metal per E
 +				const float cost = engy.cdef->GetCostM() + (engy.cdef->GetCostE() - shortE) / em + shortE * loseRate;
 +				// its output at the same price as its own energy cost: while energy is short, energy is worth what production
 +				// loses per energy, for what it makes as for what it costs. (Cost at the dear price and output at the
 +				// converter's made the advanced solar - 5000 E repaid by itself in 62 s, 4.4 metal per E/s vs the solar's
 +				// 7.8 - read 1139-1353 s against 549 s: 14 solars and no advanced one in the owner's game, 2026-11-26.)
-+				const float yieldPrice = (shortE > 0.f || pullE > GetAvgEnergyIncome()) ? loseRate : 1.f / em;
++				// ...one price for every plant's output - whether energy is short now, not whether this plant's own cost is:
++				// tied to its own shortfall, the advanced solar's output counted at the dear price and the solar's at the
++				// converter's (118 s vs 549 s) while the bank stood at 7/1200 (diag18)
++				const float yieldPrice = eShortNow ? loseRate : 1.f / em;
 +				const float payback = tB + cost / std::max(1e-6f, effMake(engy.cdef, engy.data.make) * yieldPrice);
 +				char buf[96];
 +				snprintf(buf, sizeof(buf), " %s=%.0fs(make %.1f)", engy.cdef->GetDef()->GetName(), payback, effMake(engy.cdef, engy.data.make));
@@ -2788,7 +2797,7 @@ index 6e5da8b6..c97c90a2 100644
  	}
  
  	if (isLastHope) {
-@@ -1384,9 +1644,46 @@ IBuilderTask* CEconomyManager::UpdateEnergyTasks(const AIFloat3& position, CCirc
+@@ -1384,9 +1653,46 @@ IBuilderTask* CEconomyManager::UpdateEnergyTasks(const AIFloat3& position, CCirc
  	CSetupManager* setupMgr = circuit->GetSetupManager();
  	AIFloat3 buildPos = -RgtVector;
  	if (bestDef->IsAttrBase()) {
@@ -2837,7 +2846,7 @@ index 6e5da8b6..c97c90a2 100644
  	} else {
  		if (terrainMgr->IsZoneAlly(position)
  			|| ((circuit->GetFactoryManager()->GetFactoryCount() > 0) && (position.SqDistance2D(setupMgr->GetSmallEnergyPos()) < SQUARE(600.f))
-@@ -1396,17 +1693,29 @@ IBuilderTask* CEconomyManager::UpdateEnergyTasks(const AIFloat3& position, CCirc
+@@ -1396,17 +1702,29 @@ IBuilderTask* CEconomyManager::UpdateEnergyTasks(const AIFloat3& position, CCirc
  		} else {
  			buildPos = position + (position - terrainMgr->GetTerrainCenter()).Normalize2D() * (bestDef->GetRadius() + SQUARE_SIZE * 6);  // geom::get_radial_pos(position, bestDef->GetRadius() + SQUARE_SIZE * 6);
  		}
@@ -2870,7 +2879,7 @@ index 6e5da8b6..c97c90a2 100644
  		if ((unit == nullptr) || unit->GetCircuitDef()->CanBuild(bestDef)) {
  			return task;
  		}
-@@ -1446,7 +1755,7 @@ IBuilderTask* CEconomyManager::UpdateGeoTasks(const AIFloat3& position, CCircuit
+@@ -1446,7 +1764,7 @@ IBuilderTask* CEconomyManager::UpdateGeoTasks(const AIFloat3& position, CCircuit
  
  	float metalIncome = GetAvgMetalIncome();
  	const float energyIncome = GetAvgEnergyIncome();
@@ -2879,7 +2888,7 @@ index 6e5da8b6..c97c90a2 100644
  	const float maxCostM = metalIncome * builderMgr->GetGoalExecTime();
  	const float maxCostE = energyIncome * builderMgr->GetGoalExecTime();
  
-@@ -1468,7 +1777,15 @@ IBuilderTask* CEconomyManager::UpdateFactoryTasks(const AIFloat3& position, CCir
+@@ -1468,7 +1786,15 @@ IBuilderTask* CEconomyManager::UpdateFactoryTasks(const AIFloat3& position, CCir
  	ZoneScoped;
  
  	CBuilderManager* builderMgr = circuit->GetBuilderManager();
@@ -2896,7 +2905,7 @@ index 6e5da8b6..c97c90a2 100644
  		return nullptr;
  	}
  
-@@ -1486,8 +1803,8 @@ IBuilderTask* CEconomyManager::UpdateFactoryTasks(const AIFloat3& position, CCir
+@@ -1486,8 +1812,8 @@ IBuilderTask* CEconomyManager::UpdateFactoryTasks(const AIFloat3& position, CCir
  	 * check assist
  	 */
  	CFactoryManager* factoryMgr = circuit->GetFactoryManager();
@@ -2907,7 +2916,7 @@ index 6e5da8b6..c97c90a2 100644
  		IBuilderTask* task = nullptr;
  		if (CheckAssistRequired(position, unit, task)) {
  			return task;
-@@ -1498,11 +1815,26 @@ IBuilderTask* CEconomyManager::UpdateFactoryTasks(const AIFloat3& position, CCir
+@@ -1498,11 +1824,26 @@ IBuilderTask* CEconomyManager::UpdateFactoryTasks(const AIFloat3& position, CCir
  	 * check factory
  	 */
  	if (!builderMgr->GetTasks(IBuilderTask::BuildType::FACTORY).empty()) {
@@ -2934,7 +2943,7 @@ index 6e5da8b6..c97c90a2 100644
  		return nullptr;
  	}
  	CCircuitDef* facDef = factoryTask->GetBuildDef();
-@@ -1516,8 +1848,9 @@ IBuilderTask* CEconomyManager::UpdateFactoryTasks(const AIFloat3& position, CCir
+@@ -1516,8 +1857,9 @@ IBuilderTask* CEconomyManager::UpdateFactoryTasks(const AIFloat3& position, CCir
  	float eiRequire;
  	if (isStart && (unit != nullptr)) {
  		const float startBuildTime = facDef->GetBuildTime() / unit->GetCircuitDef()->GetWorkerTime();
@@ -2946,7 +2955,7 @@ index 6e5da8b6..c97c90a2 100644
  	} else {
  		const float buildTime = reprDef->GetBuildTime() / facDef->GetWorkerTime();
  		miRequire = reprDef->GetCostM() / buildTime * factoryMgr->GetNewFacModM();
-@@ -1529,15 +1862,14 @@ IBuilderTask* CEconomyManager::UpdateFactoryTasks(const AIFloat3& position, CCir
+@@ -1529,15 +1871,14 @@ IBuilderTask* CEconomyManager::UpdateFactoryTasks(const AIFloat3& position, CCir
  	const int nanoQueued = builderMgr->GetTasks(IBuilderTask::BuildType::NANO).size();
  	const float factoryPower = factoryMgr->GetMetalRequire() * factoryMgr->GetFacModM() + nanoQueued * factoryMgr->GetAssistSpeed();
  	const float energyPower = factoryMgr->GetEnergyRequire() * factoryMgr->GetFacModE() * GetEcoEM() + nanoQueued * factoryMgr->GetAssistSpeed();
@@ -2966,7 +2975,7 @@ index 6e5da8b6..c97c90a2 100644
  		return nullptr;
  	}
  
-@@ -1549,13 +1881,15 @@ IBuilderTask* CEconomyManager::UpdateFactoryTasks(const AIFloat3& position, CCir
+@@ -1549,13 +1890,15 @@ IBuilderTask* CEconomyManager::UpdateFactoryTasks(const AIFloat3& position, CCir
  	} else {
  		const AIFloat3& basePos = circuit->GetSetupManager()->GetBasePos();
  		const AIFloat3& enemyPos = circuit->GetEnemyManager()->GetEnemyPos();
@@ -2984,7 +2993,7 @@ index 6e5da8b6..c97c90a2 100644
  			} else {
  				int facing;
  				buildPos = terrainMgr->GetBusPos(facDef, basePos, facing);
-@@ -1591,7 +1925,7 @@ IBuilderTask* CEconomyManager::UpdateFactoryTasks(const AIFloat3& position, CCir
+@@ -1591,7 +1934,7 @@ IBuilderTask* CEconomyManager::UpdateFactoryTasks(const AIFloat3& position, CCir
  
  			const float sqStartDist = enemyPos.SqDistance2D(basePos);
  			const float sqBuildDist = enemyPos.SqDistance2D(buildPos);
@@ -2993,7 +3002,7 @@ index 6e5da8b6..c97c90a2 100644
  		}
  
  		if (factoryTask->GetFacing() != UNIT_NO_FACING) {
-@@ -1654,18 +1988,25 @@ IBuilderTask* CEconomyManager::UpdateStorageTasks()
+@@ -1654,18 +1997,25 @@ IBuilderTask* CEconomyManager::UpdateStorageTasks()
  
  		if (!storeDef->IsAvailable(circuit->GetLastFrame())
  //			|| (GetMetalStore() > 60 * GetAvgMetalIncome())
@@ -3023,7 +3032,7 @@ index 6e5da8b6..c97c90a2 100644
  		{
  			storeDef = nullptr;
  		}
-@@ -1711,7 +2052,7 @@ IBuilderTask* CEconomyManager::UpdatePylonTasks()
+@@ -1711,7 +2061,7 @@ IBuilderTask* CEconomyManager::UpdatePylonTasks()
  	}
  
  	if (geom::is_valid(buildPos)) {
@@ -3032,7 +3041,7 @@ index 6e5da8b6..c97c90a2 100644
  		return builderMgr->Enqueue(TaskB::Pylon(priority, buildDef, buildPos, link, buildDef->GetCostM()));
  	} else {
  		link->SetValid(false);
-@@ -1757,45 +2098,11 @@ IBuilderTask* CEconomyManager::CheckMobileAssistRequired(const AIFloat3& positio
+@@ -1757,45 +2107,11 @@ IBuilderTask* CEconomyManager::CheckMobileAssistRequired(const AIFloat3& positio
  
  void CEconomyManager::StartFactoryJob()
  {
@@ -3082,7 +3091,7 @@ index 6e5da8b6..c97c90a2 100644
  	}
  
  	CScheduler* scheduler = circuit->GetScheduler().get();
-@@ -1820,13 +2127,13 @@ CBFactoryTask* CEconomyManager::PickNextFactory(const AIFloat3& position, bool i
+@@ -1820,13 +2136,13 @@ CBFactoryTask* CEconomyManager::PickNextFactory(const AIFloat3& position, bool i
  		return nullptr;
  	}
  	CBuilderManager* builderMgr = circuit->GetBuilderManager();
@@ -3100,7 +3109,7 @@ index 6e5da8b6..c97c90a2 100644
  	return factoryTask;
  }
  
-@@ -1838,7 +2145,7 @@ void CEconomyManager::AddMorphee(CCircuitUnit* unit)
+@@ -1838,7 +2154,7 @@ void CEconomyManager::AddMorphee(CCircuitUnit* unit)
  	morphees.insert(unit);
  	if (morph == nullptr) {
  		morph = CScheduler::GameJob(&CEconomyManager::UpdateMorph, this);
@@ -3109,7 +3118,7 @@ index 6e5da8b6..c97c90a2 100644
  	}
  }
  
-@@ -1854,7 +2161,7 @@ void CEconomyManager::UpdateMorph()
+@@ -1854,7 +2170,7 @@ void CEconomyManager::UpdateMorph()
  
  	const float energyIncome = GetAvgEnergyIncome();
  	const float metalIncome = std::min(GetAvgMetalIncome(), energyIncome);
@@ -3118,7 +3127,7 @@ index 6e5da8b6..c97c90a2 100644
  		return;
  	}
  
-@@ -1862,7 +2169,8 @@ void CEconomyManager::UpdateMorph()
+@@ -1862,7 +2178,8 @@ void CEconomyManager::UpdateMorph()
  	while (it != morphees.end()) {
  		CCircuitUnit* unit = *it;
  		if ((unit->GetTask()->GetType() == IUnitTask::Type::PLAYER) ||
@@ -3128,7 +3137,7 @@ index 6e5da8b6..c97c90a2 100644
  		{
  			++it;
  		} else {
-@@ -1892,57 +2200,9 @@ void CEconomyManager::DelFactoryInfo(CCircuitUnit* unit)
+@@ -1892,57 +2209,9 @@ void CEconomyManager::DelFactoryInfo(CCircuitUnit* unit)
  
  bool CEconomyManager::CheckAirpadRequired(const AIFloat3& position, CCircuitUnit* unit, IBuilderTask*& outTask)
  {
@@ -3188,7 +3197,7 @@ index 6e5da8b6..c97c90a2 100644
  	return false;
  }
  
-@@ -1953,7 +2213,15 @@ bool CEconomyManager::CheckAssistRequired(const AIFloat3& position, CCircuitUnit
+@@ -1953,7 +2222,15 @@ bool CEconomyManager::CheckAssistRequired(const AIFloat3& position, CCircuitUnit
  	CBuilderManager* builderMgr = circuit->GetBuilderManager();
  	const int nanoQueued = builderMgr->GetTasks(IBuilderTask::BuildType::NANO).size();
  	CFactoryManager* factoryMgr = circuit->GetFactoryManager();
@@ -3205,7 +3214,7 @@ index 6e5da8b6..c97c90a2 100644
  	if (factory == nullptr) {
  		return false;
  	}
-@@ -1965,7 +2233,7 @@ bool CEconomyManager::CheckAssistRequired(const AIFloat3& position, CCircuitUnit
+@@ -1965,7 +2242,7 @@ bool CEconomyManager::CheckAssistRequired(const AIFloat3& position, CCircuitUnit
  		return cdef->IsAvailable(frame) && terrainMgr->CanBeBuiltAt(cdef, buildPos);
  	});
  	if (assistDef == nullptr) {
@@ -3214,7 +3223,7 @@ index 6e5da8b6..c97c90a2 100644
  	}
  
  	/*
-@@ -1989,35 +2257,39 @@ bool CEconomyManager::CheckAssistRequired(const AIFloat3& position, CCircuitUnit
+@@ -1989,35 +2266,39 @@ bool CEconomyManager::CheckAssistRequired(const AIFloat3& position, CCircuitUnit
  	eiRequire += assistDef->GetUpkeepE();
  	// FIXME: Mex and other buildings have energy upkeep that's not counted.
  	//        It also doesn't count mobile buildpower
@@ -3269,7 +3278,7 @@ index 6e5da8b6..c97c90a2 100644
  
  	if (terrainMgr->CanBeBuiltAtSafe(assistDef, buildPos)
  		&& ((unit == nullptr) || terrainMgr->CanReachAtSafe(unit, buildPos, unit->GetCircuitDef()->GetBuildDistance())))
-@@ -2029,6 +2301,17 @@ bool CEconomyManager::CheckAssistRequired(const AIFloat3& position, CCircuitUnit
+@@ -2029,6 +2310,17 @@ bool CEconomyManager::CheckAssistRequired(const AIFloat3& position, CCircuitUnit
  	return false;
  }
  
@@ -3287,7 +3296,7 @@ index 6e5da8b6..c97c90a2 100644
  float CEconomyManager::GetStorage(Resource* res)
  {
  	return economy->GetStorage(res) - HIDDEN_STORAGE;
-@@ -2096,15 +2379,6 @@ void CEconomyManager::UpdateEconomy()
+@@ -2096,15 +2388,6 @@ void CEconomyManager::UpdateEconomy()
  		buildDelay = int(bdInfo.fraction * (ecoFrame - bdInfo.startFrame)) + bdInfo.startDelay;
  	}
  
@@ -3303,7 +3312,7 @@ index 6e5da8b6..c97c90a2 100644
  	pullMtoS *= circuit->GetMilitaryManager()->ClampMobileCostRatio();
  }
  
-@@ -2133,78 +2407,14 @@ bool CEconomyManager::HasNoPurpose(const CCircuitDef::Id defId) const
+@@ -2133,78 +2416,14 @@ bool CEconomyManager::HasNoPurpose(const CCircuitDef::Id defId) const
  
  void CEconomyManager::ReclaimOldConvert(const SConvertExt* convertExt)
  {

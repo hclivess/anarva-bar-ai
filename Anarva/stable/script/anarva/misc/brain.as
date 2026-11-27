@@ -4212,6 +4212,7 @@ float raidDps = 0.f;
 float raidSpeed = 0.f;  // the earliest raider's speed (elmos/s), for how often raids come back
 float raidHp = 0.f;     // its health (a tower's kills per raid)
 float raidCostM = 1.f;
+float raidThreat = 0.f;       // one raider's threat (unit facts; the unit the army counts are in)
 float raidUnitTime = 1.f;
 
 // Planning a start before the game (no commander yet): the commander type, the candidate home and the enemy's box
@@ -4432,7 +4433,7 @@ void Init()
 			const float arrive = tLab + tUnit + path / AiMax(1.f, r.speed);
 			if (arrive < raidArrive) {
 				raidArrive = arrive; raidLabAt = tLab; raidRate = 1.f / AiMax(1e-3f, ut); raidStrength = Strength(r); raidDps = r.GetSustainedDps(); raidSpeed = r.speed; raidHp = r.health;
-				raidCostM = AiMax(1.f, r.costM); raidUnitTime = ut;
+				raidCostM = AiMax(1.f, r.costM); raidUnitTime = ut; raidThreat = r.threat;
 				AiLog("[ANV-OPEN] earliest raid: " + r.GetName() + " from " + F.GetName() + " at " + int(arrive) + " s");
 			}
 		}
@@ -4466,10 +4467,10 @@ float SpendRate(const Sim@ s)
 }
 
 // the free extractor spots, nearest home first: what constructors claim after the lab (set per planning call)
-array<int> tailOrder; array<float> tailYield, tailDist;
+array<int> tailOrder; array<float> tailYield, tailDist, tailHome;  // tailDist: the claim's walk; tailHome: its distance from home
 void PrepareTail(const array<AIFloat3>@ sp, const array<float>@ si, const array<bool>@ so)
 {
-	tailOrder.resize(0); tailYield.resize(0); tailDist.resize(0);
+	tailOrder.resize(0); tailYield.resize(0); tailDist.resize(0); tailHome.resize(0);
 	if (Economist::mexT1 is null) return;
 	const float ext = Economist::Extract(Economist::mexT1.GetName());
 	const AIFloat3 h = Home(), t = Them();
@@ -4478,15 +4479,24 @@ void PrepareTail(const array<AIFloat3>@ sp, const array<float>@ si, const array<
 		if (!so[i] || EcoPos::OwnSpot(sp[i])) continue;
 		d.insertLast(h.distance2D(sp[i])); idx.insertLast(int(i));
 	}
-	while (idx.length() > 0) {  // selection by distance (no sort helper for parallel arrays)
-		uint m = 0;
-		for (uint k = 1; k < idx.length(); ++k) if (d[k] < d[m]) m = k;
+	// A constructor goes on from the spot it just claimed, or a new one comes from home: each claim's walk is the shorter
+	// of the two, and the next claim is the one with the shortest walk (a player's constructor runs a route, it doesn't
+	// return home between spots). Every walk counted from home made the start nearest the box's middle best: (1296,3776)
+	// over the pair start (832,2392) every winner on Comet Catcher takes (diag16; replays.db ea25036b, 18a2046b)
+	AIFloat3 prev = h;
+	for (int k = int(idx.length()) - 1; k >= 0; --k) if (d[k] >= t.distance2D(sp[idx[k]])) { idx.removeAt(k); d.removeAt(k); }
+	while (idx.length() > 0) {
+		uint m = 0; float legM = 1e30f;
+		for (uint k = 0; k < idx.length(); ++k) {
+			const float leg = AiMin(d[k], prev.distance2D(sp[idx[k]]));
+			if (leg < legM) { legM = leg; m = k; }
+		}
 		const int i = idx[m];
 		const float dUs = d[m], dThem = t.distance2D(sp[i]);
 		// they claim as we do: the spots nearer them are theirs (counted, every free spot on the map made the tail lose ~310
-		// per second of lab delay and the lab always came first - diag1-4)
-		if (dUs >= dThem) { idx.removeAt(m); d.removeAt(m); continue; }
-		tailOrder.insertLast(i); tailDist.insertLast(dUs);
+		// per second of lab delay and the lab always came first - diag1-4) - dropped above
+		prev = sp[i];
+		tailOrder.insertLast(i); tailDist.insertLast(legM); tailHome.insertLast(dUs);
 		tailYield.insertLast(si[i] * ext * ((dUs + dThem > 0.f) ? dThem / (dUs + dThem) : 1.f));
 		idx.removeAt(m); d.removeAt(m);
 	}
@@ -4570,7 +4580,7 @@ float TailGrowth(const Sim@ s, float end)
 		W += tailDist[j] / AiMax(1.f, L.con.speed) + mexBuild + tailYield[j] * L.eRatio * plantSecPerE;
 		const float tk = s.labAt + (-conEvery + sqrt(conEvery * conEvery + 2.f * conEvery * W));
 		if (tk >= end) break;
-		tks.insertLast(tk); ys.insertLast(tailYield[j]); nears.insertLast(tailDist[j] <= reachHome);
+		tks.insertLast(tk); ys.insertLast(tailYield[j]); nears.insertLast(tailHome[j] <= reachHome);
 		// constructors made by then, their lab time and metal; the rest of the lab's output is army
 		const float conUsed = AiMin(float(k), (tk - s.labAt) / AiMax(1.f, conEvery) + 1.f);
 		const float labFree = AiMax(0.f, 1.f - conUsed * L.conTime / span);
@@ -4712,7 +4722,10 @@ float Walk(const AIFloat3& in a, const AIFloat3& in b, float speed, const CCircu
 {
 	CCircuitDef@ d = ai.GetCircuitDef(ComDef().GetName());
 	const float reach = (to is null) ? 0.f : ComDef().GetBuildDistance() + to.GetRadius();
-	return AiMax(0.f, AiPathLength(d, a, b) - reach) / AiMax(1.f, speed);
+	// the pathfinder's length carries its own overhead (the path of a zero trip: 237 at every spot on Comet Catcher,
+	// diag14; 229 straight read 466-495): measured here and taken off, never shorter than the straight line
+	const float path = AiMax(a.distance2D(b), AiPathLength(d, a, b) - AiPathLength(d, a, a));
+	return AiMax(0.f, path - reach) / AiMax(1.f, speed);
 }
 float DefenceReach(const CCircuitDef@ d)
 {
@@ -4724,16 +4737,23 @@ void Apply(Sim@ s, const Opt@ o, float bp, float speed)
 {
 	const float walk = Walk(s.pos, o.pos, speed, o.def);
 	const float build = o.def.buildTime / AiMax(1.f, bp);
-	const float wM = AiMax(0.f, o.def.costM - s.M - s.mInc * (walk + build)) / AiMax(1e-3f, s.mInc);
-	const float wE = AiMax(0.f, o.def.costE - s.E - s.eInc * (walk + build)) / AiMax(1e-3f, s.eInc);
+	// what flows in past the store is lost (the game's storage, read live; a bank of 4008 E against a 1350 store, diag11) -
+	// but only while nothing is spent: the walk. The build drains its cost as it goes, so what comes in during it is spent,
+	// not lost, and a cost above the store is paid from the bank plus the build's inflow (the engine stalls the build
+	// only when both run dry). Capping the whole inflow and then taking the whole cost read the vehicle plant (1550 E
+	// against an 1100 store) as -450 E: "carried" failed on a 2 E/s gap, two more solars and the lab at 83-96 s
+	// (swe176-180 spectator; winners 56-72 s, replays.db)
+	const float capM = (aiEconomyMgr.metal.storage > 0.f) ? aiEconomyMgr.metal.storage : 1e30f;
+	const float capE = (aiEconomyMgr.energy.storage > 0.f) ? aiEconomyMgr.energy.storage : 1e30f;
+	const float preM = AiMin(capM, s.M + s.mInc * walk), preE = AiMin(capE, s.E + s.eInc * walk);
+	const float wM = AiMax(0.f, o.def.costM - preM - s.mInc * build) / AiMax(1e-3f, s.mInc);
+	const float wE = AiMax(0.f, o.def.costE - preE - s.eInc * build) / AiMax(1e-3f, s.eInc);
 	const float dur = walk + build + AiMax(wM, wE);
 	s.trace += " " + o.def.GetName() + "[w" + int(walk) + " b" + int(build) + " wM" + int(wM) + " wE" + int(wE) + " M" + int(s.M) + " E" + int(s.E) + "]";
 	s.realized += SpendRate(s) * dur;
-	// what flows in past the store is lost (the game's storage, read live; a bank of 4008 E against a 1350 store, diag11)
-	const float capM = (aiEconomyMgr.metal.storage > 0.f) ? aiEconomyMgr.metal.storage : 1e30f;
-	const float capE = (aiEconomyMgr.energy.storage > 0.f) ? aiEconomyMgr.energy.storage : 1e30f;
-	s.M = AiMin(capM, s.M + s.mInc * dur) - o.def.costM;
-	s.E = AiMin(capE, s.E + s.eInc * dur) - o.def.costE;
+	const float rest = dur - walk;  // the build, stretched by any shortfall
+	s.M = AiMax(0.f, AiMin(capM, preM + s.mInc * rest - o.def.costM));
+	s.E = AiMax(0.f, AiMin(capE, preE + s.eInc * rest - o.def.costE));
 	s.t += dur;
 	s.pos = o.pos;
 	s.mInc += o.yieldM; s.eInc += o.yieldE;
@@ -4917,6 +4937,19 @@ AIFloat3 PickStart(const AIFloat3& in lo, const AIFloat3& in hi, const AIFloat3&
 	planThem = them;
 	array<AIFloat3> sp; array<float> si; array<bool> so;
 	AiGetMetalSpots(sp, si, so);
+	{
+		string l = "";
+		CCircuitDef@ wk = ai.GetCircuitDef(planDef.GetName());
+		for (uint i = 0; i < sp.length(); ++i)
+			if (sp[i].x >= lo.x && sp[i].x <= hi.x && sp[i].z >= lo.z && sp[i].z <= hi.z) {
+				// the nearest other spot and the path length to it against the straight line (is the walk the map's?)
+				int nj = -1; float nd = 1e30f;
+				for (uint j = 0; j < sp.length(); ++j) if (j != i && sp[j].distance2D(sp[i]) < nd) { nd = sp[j].distance2D(sp[i]); nj = int(j); }
+				l += " " + i + "(" + int(sp[i].x) + "," + int(sp[i].z) + ")";
+				if (nj >= 0) l += "~" + int(nd) + "/" + int(AiPathLength(wk, sp[i], sp[uint(nj)])) + "/self" + int(AiPathLength(wk, sp[i], sp[i]));
+			}
+		AiLog("[ANV-SPOTS] in our box (spot, nearest straight/path):" + l);
+	}
 	array<AIFloat3> cands;
 	cands.insertLast(AIFloat3((lo.x + hi.x) / 2.f, 0.f, (lo.z + hi.z) / 2.f));
 	// each spot in the box offers the centre of the spots the commander can build from one place there (within its
@@ -5319,6 +5352,20 @@ float Bottleneck(const Sim@ s0, const array<Opt@>@ opts, float bp, float speed, 
 			}
 			const float gain = AiMin(AiMin(1.f, rM + opts[a].yieldM / drawM), AiMin(1.f, rE + yE / drawE)) - AiMin(AiMin(1.f, rM), AiMin(1.f, rE));
 			v = gain / AiMax(1e-3f, time);
+			// Both gaps must close before the lab runs, so while both are open the order doesn't move the lab's start -
+			// it moves what is banked by then: each producer of a still-short resource yields from its finish to the lab's
+			// start, metal all of it (spent by every build, never overflowing), energy only as far as free storage holds.
+			// On the share's minimum alone an extractor added 0 while energy was the lower share: extractor, solar, solar,
+			// extractor, solar, lab at 92 s (diag15) against winners' three extractors, two plants, lab ~64 s (replays.db
+			// ea25036b Comet Catcher: 9/16/31 s, solars 41/50 s, vehicle plant 69 s)
+			const float gapM = drawM - s0.mInc, gapE = drawE - s0.eInc;
+			if (gapM > 0.f && gapE > 0.f && labStartIn > time) {
+				const float span = labStartIn - time;
+				float useM = AiMin(opts[a].yieldM, gapM) * span;
+				float useE = AiMin(opts[a].yieldE, gapE) * span;
+				if (aiEconomyMgr.energy.storage > 0.f && !planning) useE = AiMin(useE, AiMax(0.f, aiEconomyMgr.energy.storage - s0.E));
+				v = (useM + useE / AiMax(1e-3f, epm)) / AiMax(1e-3f, time);
+			}
 		}
 		if (v > bestV || (v == bestV && tie > bestTie)) { bestV = v; bestTie = tie; best = int(a); }
 	}
@@ -6071,7 +6118,17 @@ void Update()
 			else if (Facts::ExtractsMetal(ed.GetName()) > 0.f) eMexes += 1.f;
 		}
 		const float unseenDefence = (eTowers > 0.f) ? AiMin(1.f, eTowers / AiMax(1.f, eMexes)) * eTowerThreat / eTowers : 0.f;
-		const float unseenArmy = AiMax(0.f, AiMax(Economist::lastEnemySeen, Director::OurPower()) - Economist::KnownEnemyThreat());
+		// ...but never more than their lab can have made since it stood (its unit's build rate x the time, unit facts) - a
+		// player bounds what they haven't seen by the clock. Floored at our own power, every spot of theirs held an army as
+		// large as ours: "raid worth 158 <= home 0" 134 times while our army led 361 vs 240 (swe172 spectator)
+		float unseenCap = 1e30f;
+		if (Opening::raidRate > 0.f && Opening::raidThreat > 0.f) {
+			// one lab at least, each of theirs we have seen besides (BARb adds a second by 4-5 min)
+			float nLabs = 0.f;
+			for (uint i = 0; i < n; ++i) if (eDef[i] !is null && MexPorc::IsFactory(eDef[i])) nLabs += 1.f;
+			unseenCap = AiMax(1.f, nLabs) * AiMax(0.f, float(ai.frame) / SECOND - Opening::raidLabAt) * Opening::raidRate * Opening::raidThreat;
+		}
+		const float unseenArmy = AiMax(0.f, AiMin(unseenCap, AiMax(Economist::lastEnemySeen, Director::OurPower())) - Economist::KnownEnemyThreat());
 		const array<float> cv0 = cv;  // each target's own value, before the groups are summed
 		for (uint i = 0; i < cp.length(); ++i) {
 			// a moving target is reached when we catch it: the gap beyond our range over how fast we close on it (its
@@ -6268,7 +6325,7 @@ void Update()
 					for (uint k = 0; k < pick.length(); ++k) both.insertLast(pick[k]);
 					const float home = EcoPos::DefenceGainGroup(both, Opening::Home()) - EcoPos::DefenceGainGroup(stay, Opening::Home());
 					if (FightGain(cv[best], S, dfc[best], metal) <= home) {
-						AiLog("[ANV-CMD] stay home: raid spot (" + int(cp[best].x) + "," + int(cp[best].z) + ") worth " + int(cv[best]) + " <= home " + int(home) + " (" + F1(due) + " raiders due, " + int(Production::OurArmyCount()) + " fighters)");
+						AiLog("[ANV-CMD] stay home: raid spot (" + int(cp[best].x) + "," + int(cp[best].z) + ") worth " + int(cv[best]) + " gain " + int(FightGain(cv[best], S, dfc[best], metal)) + " (strength " + F1(S) + " vs defence " + F1(dfc[best]) + ") <= home " + int(home) + " (" + F1(due) + " raiders due, " + int(Production::OurArmyCount()) + " fighters)");
 						continue;
 					}
 				}

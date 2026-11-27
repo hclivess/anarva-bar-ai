@@ -969,3 +969,17 @@ and what didn't is consolidated at the top of CLAUDE.md; the opening design is o
 - **Change for batch swe156-160:** (a) spare metal = the bank's signed growth below full storage (a falling bank has none: the first constructor built a turret in 4 of 5 games on '3.2-3.6 spare' while metal fell 190 -> 0, swe151-155); (b) the enemy army before contact = the raiders their lab has made by now (RaidExists: their lab + one raider's build, at the lab's rate capped by income) - the sight-gap check showed E 0/0 at 2:00 against BARb's 43-266 (a player infers it); (c) enemyArmyKnown without the commander. diag9: a fighter by 100 s, army 251 vs 146 at 2:00; E 1361 by 2:45 against BARb's 386 metal of Grunts (~1300 strength) - right.
 - **Batch swe156-160 (RaidExists for fights and scouting; spare metal by the bank's growth):** stops 4:00, 4:00, 3:00, 3:00, 3:00 (damage x2, income x2, energy x1). vs_winners: 2:00 builders 1 vs 3, 3:00 2 vs 5, 2:00 army 251 vs 86, 4:00 m_inc 8.9 vs 19.1 - the army estimate overshot into fighters. Change for swe161-165: the fights answer what can arrive by the unit's ready time (RaidFloor), the scout what exists (RaidExists).
 - **Batch swe161-165 (fights by arrivals, scout by existence):** stops 3:00 x4 (army x2, income, energy), 4:00 (income). Builders at 2:00 2 (was 1), 3:00 3 vs winners' 5; scout ordered at 60-95 s in all five (was 143-176 s, #123); army at 2:00 only the scout (31) - first fighter too late now. Top gap: 1:00 e_inc 50 vs 78 (energy before the lab 1 vs 3).
+
+## 2026-11-27: swe166-170 (joint attack in AttackTask, opener energy-time charge)
+
+Stops: swe166 6:00 metal income 18.1 vs 22.7 (army led 1582 vs 1210 and stayed home); swe167 3:00 income 8.9 vs 11.2;
+swe168 3:00 army 282 vs 386; swe169 3:00 income 8.9 vs 15.8; swe170 3:00 army 220 vs 386. Spectator notes:
+docs/spectator/swe166..170.md, swe166-170-summary.md.
+
+- Joint attack (#124, AttackTask::FindTarget): 0 `[ANV-JOIN]` lines - our army runs in the script's Command, not in core
+  attack tasks, so the change can't act on Anarva's units (it acts on BARb's, the Isthmus case).
+- Opener energy charge: no change in the build (1 solar before the lab; 1:00 e_inc 50 vs winners 78). The charge lowers
+  lab-now and extractor-first alike; no plan with 2-3 plants before the lab is compared.
+- Found: Command's stay-home value summed DefenceGain per unit as if each were the only defender ("home 11731, 24
+  fighters"). Fixed in 083cd6d: marginal of the group (free units with vs without the picked ones); the plant's fighter
+  defence term likewise marginal to the fighters we have. Testing in swe171-175.
