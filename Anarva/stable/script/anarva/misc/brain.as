@@ -5042,13 +5042,17 @@ AIFloat3 PickStart(const AIFloat3& in lo, const AIFloat3& in hi, const AIFloat3&
 		// over the horizon - income, the expansion its lab drives, minus what the earliest raid strips (a forward start
 		// is raided sooner; a scattered one makes the commander walk). (The retired rollout planner judged the starts.)
 		Sim@ os = Copy(s0);
+		string whys = "";  // each step's reason (the live opener logs it as ANV-OPEN; the plan's were invisible)
 		for (int step = 0; os.lab < 0 && os.t < H; ++step) {
 			array<Opt@> opts = Options(os, sp, si, so);
 			int ob = -1; string why;
 			Bottleneck(os, opts, planDef.buildSpeed, planDef.speed, ob, why);
 			if (ob < 0) break;
+			const int cut = why.findFirst(" | ");
+			whys += " {t" + int(os.t) + " " + opts[ob].def.GetName() + ": " + ((cut >= 0) ? why.substr(0, cut) : why) + "}";
 			Apply(os, opts[ob], planDef.buildSpeed, planDef.speed);
 		}
+		AiLog("[ANV-START] why (" + int(planHome.x) + "," + int(planHome.z) + "):" + whys);
 		float v = Value(os, 0.f, H);
 		// (No separate territory term: every spot's yield x kept share x horizon grew with every step forward and
 		// outweighed the plan - starts at 0.91 forward, 3rd spot 758 away, winners 0.50-0.80 and 188-381. What a start
