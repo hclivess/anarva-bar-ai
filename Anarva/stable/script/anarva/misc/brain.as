@@ -5312,7 +5312,12 @@ float Bottleneck(const Sim@ s0, const array<Opt@>@ opts, float bp, float speed, 
 		float firstGain = 0.f, firstCost = 0.f; string firstName = ""; int firstOpt = -1;
 		float altDiff = -1e30f; string altName = "-", altAll = "";  // the alternatives' plan values less the lab now's (logged)
 		float altNearD = 1e30f; string altNear = "";
-		if (noWait && carried) {
+		// every case, affordable or not: the plans with their resource waits decide (Apply waits for what is missing). While the
+		// lab wasn't affordable a second rule - each producer's share of the lab's gap per commander second - chose: metal
+		// 6.6 of 6.8 made the 3rd extractor worth ~0 and a solar came at 34 s, though the plan itself had mex, mex, mex,
+		// solar, lab (swe252 [ANV-START] vs [ANV-OPEN] t=34s); winners take their 3rd extractor at 31-52 s (replays.db
+		// 57d1df6a, 18a2046b, ea25036b)
+		{
 			const float drawEq = drawM + drawE / AiMax(1e-3f, Economist::energyPerMetal);
 			const float conSpeed = (L.con !is null) ? AiMax(1.f, L.con.speed) : AiMax(1.f, speed);
 			for (uint a = 0; a < opts.length(); ++a) {
@@ -5380,14 +5385,14 @@ float Bottleneck(const Sim@ s0, const array<Opt@>@ opts, float bp, float speed, 
 		}
 		// that extractor, then: it is what beat the lab (the general producer choice below built winds instead, and the lab
 		// waited until 123 s, op1)
-		if (noWait && carried && firstOpt >= 0 && firstGain > firstCost) {
+		if (firstOpt >= 0 && firstGain > 0.f) {
 			best = firstOpt;
 			why = "before the lab: " + firstName + " first, then the lab: plan value +" + int(firstGain) + " over the lab now" + altNear;
 			return firstGain - firstCost;
 		}
-		if (noWait && carried && firstGain <= firstCost) {
+		{
 			best = lab;
-			why = "lab: affordable now; income " + F1(s0.mInc) + " M/s, " + int(s0.eInc) + " E/s covers its production (" + F1(drawM) + " M/s, " + int(drawE) + " E/s); best first: " + altName + " " + int(altDiff) + altNear;
+			why = (noWait ? "lab: affordable now" : "lab: no producer first beats it (it waits for what is missing)") + "; income " + F1(s0.mInc) + " M/s, " + int(s0.eInc) + " E/s covers its production (" + F1(drawM) + " M/s, " + int(drawE) + " E/s); best first: " + altName + " " + int(altDiff) + altNear;
 			return 1.f;
 		}
 		why = (noWait ? "" : "lab not affordable yet; ") + (needM > 0.f ? ("metal " + F1(s0.mInc) + "/s short of " + F1(drawM) + "; ") : "")
