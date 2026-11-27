@@ -7204,7 +7204,7 @@ index a36c4e1b..cc6b7ef6 100644
  	void ApplySafePos(const CQueryPathMulti* query);
  	void Fallback(CCircuitUnit* unit, bool proceed);
 diff --git a/src/circuit/task/fighter/AttackTask.cpp b/src/circuit/task/fighter/AttackTask.cpp
-index 2f556d6d..3224be61 100644
+index 2f556d6d..033da1cf 100644
 --- a/src/circuit/task/fighter/AttackTask.cpp
 +++ b/src/circuit/task/fighter/AttackTask.cpp
 @@ -6,6 +6,11 @@
@@ -7219,7 +7219,16 @@ index 2f556d6d..3224be61 100644
  #include "map/InfluenceMap.h"
  #include "map/ThreatMap.h"
  #include "module/MilitaryManager.h"
-@@ -36,8 +41,9 @@ CAttackTask::CAttackTask(ITaskModule* mgr, float minPower, float powerMod)
+@@ -24,6 +29,8 @@
+ 
+ #include "spring/SpringMap.h"
+ 
++#include "Log.h"
++
+ #include "AISCommands.h"
+ 
+ namespace circuit {
+@@ -36,8 +43,9 @@ CAttackTask::CAttackTask(ITaskModule* mgr, float minPower, float powerMod)
  		, minPower(minPower)
  {
  	CCircuitAI* circuit = manager->GetCircuit();
@@ -7231,7 +7240,7 @@ index 2f556d6d..3224be61 100644
  	position = AIFloat3(x, circuit->GetMap()->GetElevationAt(x, z), z);
  }
  
-@@ -49,17 +55,14 @@ bool CAttackTask::CanAssignTo(CCircuitUnit* unit) const
+@@ -49,17 +57,14 @@ bool CAttackTask::CanAssignTo(CCircuitUnit* unit) const
  {
  	assert(leader != nullptr);
  
@@ -7256,7 +7265,7 @@ index 2f556d6d..3224be61 100644
  		return false;
  	}
  	if ((leader->GetCircuitDef()->IsAbleToFly() && unit->GetCircuitDef()->IsAbleToFly())
-@@ -140,7 +143,7 @@ void CAttackTask::Update()
+@@ -140,7 +145,7 @@ void CAttackTask::Update()
  	if (State::REGROUP == state) {
  		if (mustRegroup) {
  			CCircuitAI* circuit = manager->GetCircuit();
@@ -7265,7 +7274,7 @@ index 2f556d6d..3224be61 100644
  			for (CCircuitUnit* unit : units) {
  				unit->GetTravelAct()->StateWait();
  				unit->Gather(groupPos, frame);
-@@ -178,7 +181,7 @@ void CAttackTask::Update()
+@@ -178,7 +183,7 @@ void CAttackTask::Update()
  
  	state = State::ROAM;
  	if (GetTarget() != nullptr) {
@@ -7274,7 +7283,7 @@ index 2f556d6d..3224be61 100644
  		if (position.SqDistance2D(startPos) < SQUARE(highestRange + slack)) {
  			int xs, ys, xe, ye;
  			circuit->GetPathfinder()->Pos2PathXY(startPos, &xs, &ys);
-@@ -241,38 +244,82 @@ void CAttackTask::FindTarget()
+@@ -241,38 +246,133 @@ void CAttackTask::FindTarget()
  	CMap* map = circuit->GetMap();
  	CInfluenceMap* inflMap = circuit->GetInflMap();
  	CTerrainManager* terrainMgr = circuit->GetTerrainManager();
@@ -7310,6 +7319,34 @@ index 2f556d6d..3224be61 100644
 +	springai::Resource* energyRes = eco->GetEnergyRes();
  
  	SetTarget(nullptr);  // make adequate enemy->GetTasks().size()
++	// Anarva (#124): the decision to attack is the army's, not one task's. Every other attack task that has no target
++	// (it would stand at the front) joins a fight it can reach, so a group counts their power, metal and dps too.
++	// Without this an army split into tasks never takes a target that no single task beats: BARb's 2.54M-metal army
++	// stood idle 35 min next to a 96k base (replays.db 82c774bb, vsbots Isthmus 2026-11-27, 35:00-70:00); ours led
++	// 550 vs 215 and 770 vs 480 with no kills (swe160, swe164). All free tasks score the same set the same way, so
++	// they choose the same target.
++	// A task already going for a target in the group counts for that group too, so the first one to choose does not
++	// leave the rest short.
++	struct SJoin { CCircuitUnit* leader; float power, metal, dps, speed; ICoreUnit::Id target; };
++	std::vector<SJoin> joiners;
++	for (IFighterTask* t : circuit->GetMilitaryManager()->GetTasks(IFighterTask::FightType::ATTACK)) {
++		if (t == this) {
++			continue;
++		}
++		ISquadTask* sq = static_cast<ISquadTask*>(t);
++		CCircuitUnit* l = sq->GetLeader();
++		if (l == nullptr) {
++			continue;
++		}
++		SJoin j{l, t->GetAttackPower() * powerMod, 0.f, 0.f, std::numeric_limits<float>::max(),
++				(t->GetTarget() != nullptr) ? t->GetTarget()->GetId() : -1};
++		for (CCircuitUnit* u : t->GetAssignees()) {
++			j.metal += u->GetCircuitDef()->GetCostM();
++			j.dps += u->GetCircuitDef()->GetSustainedDps();
++			j.speed = std::min(j.speed, u->GetCircuitDef()->GetSpeed());
++		}
++		joiners.push_back(j);
++	}
  	const std::vector<CEnemyManager::SEnemyGroup>& groups = circuit->GetEnemyManager()->GetEnemyGroups();
 +	// Anarva (#45): a commander kill removes its player (the last commander loses the game), so it is worth that player's
 +	// share of everything the enemy has that we know of
@@ -7332,6 +7369,23 @@ index 2f556d6d..3224be61 100644
 +					groupWorth += commWorth;
 +				}
 +			}
++		}
++		// the free tasks that can reach this group join it; the fight starts when the last of them is there
++		float jPower = maxPower, jMetal = ourMetal, jDps = groupDps;
++		float jTime = pos.distance2D(group.pos) / std::max(1.f, groupSpeed);
++		int nJoin = 0;
++		for (const SJoin& j : joiners) {
++			if ((j.target != -1) && (std::find(group.units.begin(), group.units.end(), j.target) == group.units.end())) {
++				continue;  // busy with another group
++			}
++			if (!terrainMgr->CanMobileReachAt(j.leader->GetArea(), group.pos, highestRange)) {
++				continue;
++			}
++			jPower += j.power;
++			jMetal += j.metal;
++			jDps += j.dps;
++			jTime = std::max(jTime, j.leader->GetPos(circuit->GetLastFrame()).distance2D(group.pos) / std::max(1.f, j.speed));
++			++nJoin;
  		}
 -		const float distBE = group.pos.distance2D(basePos);  // Base to Enemy distance
 -		const float scale = std::min(distBE / sqOBDist, 1.f);
@@ -7339,9 +7393,10 @@ index 2f556d6d..3224be61 100644
 -			|| !terrainMgr->CanMobileReachAt(area, group.pos, highestRange))
  		{
 -			continue;
-+			// Anarva: a group is a target when we can beat it there: our attack power plus our own influence already at
-+			// its position against its influence (no 1/8 skip, no distance scaling, no INFL_SAFE margin)
-+			if ((maxPower + std::max(0.f, inflMap->GetAllyInflAt(group.pos)) <= group.influence)
++			// Anarva: a group is a target when we can beat it there: our attack power (with the free tasks joining)
++			// plus our own influence already at its position against its influence (no 1/8 skip, no distance scaling,
++			// no INFL_SAFE margin)
++			if ((jPower + std::max(0.f, inflMap->GetAllyInflAt(group.pos)) <= group.influence)
 +				|| !terrainMgr->CanMobileReachAt(area, group.pos, highestRange))
 +			{
 +				continue;
@@ -7361,7 +7416,12 @@ index 2f556d6d..3224be61 100644
 +		}
 +		gValue += groupWorth - group.cost;  // the commander share added above
 +		const float gThreat = std::max(0.f, group.influence - std::max(0.f, inflMap->GetAllyInflAt(group.pos)));
-+		const float gScore = anarva::TargetScore(gValue, gThreat, maxPower, ourMetal, pos.distance2D(group.pos), groupSpeed, gHealth, groupDps);
++		// time to the fight = the last joiner's arrival (distance over speed, so speed 1)
++		const float gScore = anarva::TargetScore(gValue, gThreat, jPower, jMetal, jTime, 1.f, gHealth, jDps);
++		if ((nJoin > 0) && (maxPower + std::max(0.f, inflMap->GetAllyInflAt(group.pos)) <= group.influence)) {
++			circuit->LOG("[ANV-JOIN] f=%d task %.0f + %d joining = %.0f vs threat %.0f value %.0f t %.0f score %.2f",
++						 circuit->GetLastFrame(), maxPower, nJoin, jPower, group.influence, gValue, jTime, gScore);
++		}
 +		if (gScore <= bestGroupScore) {
 +			continue;
 +		}
@@ -7370,7 +7430,7 @@ index 2f556d6d..3224be61 100644
  		for (const ICoreUnit::Id eId : group.units) {
  			CEnemyInfo* enemy = circuit->GetEnemyInfo(eId);
  			if ((enemy == nullptr) || enemy->IsHidden()/* || (enemy->GetTasks().size() > 2)*/) {
-@@ -316,13 +363,18 @@ void CAttackTask::FindTarget()
+@@ -316,13 +416,18 @@ void CAttackTask::FindTarget()
  				}
  			}
  

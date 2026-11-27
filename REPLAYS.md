@@ -192,3 +192,24 @@ Static builds before the first factory: extractors q1/median/q3 2 / 3 / 3 (3 in 
 the lab stands at 56 / 64 / 72 s. Commonest orders: MMMEEL (17), MMMEEEL (11), MMEEEL (7). Reason (not a target): the lab
 draws ~4.8 M/s and runs on what the income gives it after the commander's own building - three extractors first is the
 income it runs on. Anarva (swe94-130): extractor, solar, lab at 45 s.
+
+## Replay view: humans vs 3 BARb hard (handicap 50), Supreme Isthmus v2.1 (vsbots, 2026-11-27_02-12-14-673)
+
+`ref/lib/vsbots/2026-11-27_02-12-14-673_Supreme Isthmus v2.1_2026.09.03.sdfz`, 3v3: [AoW]Vritrasura, biong, CZAF_OsKaR
+(Armada) against three BARb hard_aggressive at +50%. Recorded winners: the humans. replays.db id 82c774bb. Format vsbots: a
+finding here carries to 1v1 only if 1v1 replays show it too.
+
+- **BARb was far ahead for 40 minutes.** Ally totals by minute (humans | BARb): 10:00 army 2028 | 9715; 20:00 29887 |
+  29193 (the humans caught up); 30:00 35114 | 169821; 33:00 the humans' army breaks (16938, then 292 at 35:00), extractors
+  12 -> 0 by 40:00. Commanders died at 14:30 (biong) and 28:17 (Vritrasura). From 35:00 only OsKaR is left, in the corner
+  (x 300, z 11600), behind walls and towers (`def` 2250 -> 96100 by 69:00: Fortification Walls, Annihilators, Beamers).
+- **BARb never finished him.** 35:00-70:00 BARb's army rose from 384k to 2.54M metal (3300 units), while its three
+  armies stood in the middle of the map: centres (5000-7600, 4900-7200), 5000-10000 from the last enemy base, orders mostly
+  `idle` (70:00: team 3 idle 735 of 761, team 4 idle 452 of 557, team 5 idle 436 of 481). Nobody attacked for 35 minutes.
+- **Why (the code that decides, `AttackTask::FindTarget`):** each attack task takes an enemy group only when *its own*
+  power plus our influence already at the target beats that group's influence. BARb splits its army into many small
+  tasks; none of them alone beats a fortified base, so every task falls back to the front position
+  (`FallbackFrontPos`) and stands. The whole army would win; no single task is allowed to try. Anarvā has the same
+  test (power of the task + ally influence at the target), so it has the same blindness: an army 10x the enemy's in
+  total, split into tasks, sits at home. Matches swe160 (army 550 vs 215, lost the damage share) and swe164 (770 vs
+  480, 0 kills). Issue #124.

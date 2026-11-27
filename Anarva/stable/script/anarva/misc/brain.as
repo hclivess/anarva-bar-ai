@@ -4594,6 +4594,23 @@ float Value(const Sim@ s, float now, float H)
 			perE = AiMin(perE, Economist::MetalValue(plants[k]) / AiMax(1e-3f, aiEconomyMgr.GetEnergyMake(plants[k])));
 		econRate = s.mInc + AiMax(0.f, s.eInc - s.mInc * eR) / epm;
 		oneOff = (perE < 1e9f) ? needE * perE : 0.f;
+		// ...and the time: until the commander has built those plants (its build time per energy, cheapest plant - unit
+		// facts) the lab runs at the energy it has, its shortfall closing as the plants come up (half of it on average).
+		// Charging the plants' metal only, a lab at 59 s with one solar read better than ~3 plants first; 1v1 winners
+		// build ~3 plants before the lab (energy 78 E/s at 1:00 against our 50 - vs_winners swe146-165, 106 winners)
+		if (needE > 0.f && s.mInc * eR > 0.f) {
+			float comSecPerE = 0.f;
+			for (uint k = 0; k < plants.length(); ++k) {
+				const float mk = aiEconomyMgr.GetEnergyMake(plants[k]);
+				if (mk <= 0.f) continue;
+				const float sp = plants[k].buildTime / AiMax(1.f, ComDef().buildSpeed) / mk;
+				if (comSecPerE <= 0.f || sp < comSecPerE) comSecPerE = sp;
+			}
+			const float labRate = AiMin(s.mInc, labs[s.lab].spend);
+			const float short = needE / (s.mInc * eR);
+			const float dur = AiMin(AiMax(0.f, end - s.t), needE * comSecPerE);
+			oneOff += labRate * short * dur / 2.f;
+		}
 	}
 	float v = s.realized + econRate * AiMax(0.f, end - s.t) - oneOff + s.M + s.E / AiMax(1e-3f, Economist::energyPerMetal)
 		+ TailGrowth(s, end);
