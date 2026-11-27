@@ -4178,6 +4178,11 @@ class Opt {
 }
 class Sim {
 	float t, M, E, mInc, eInc, labAt;
+	// the stores: what flows in past them is lost. The live store, or before anything is measured (the start choice at
+	// frame 0) the game's starting stock - the store the live game shows before any building (1000/1000, 1100 with two
+	// extractors' 50 each, swe230 ANV-PICK); each building adds its own (unit facts). Uncapped, the pair starts' plans
+	// banked E 4355 against a 1050 store and valued five solars before the lab (swe230 ANV-START)
+	float capM = 1e30f, capE = 1e30f;
 	int lab = -1;
 	AIFloat3 pos;
 	array<bool> usedSpot;
@@ -4771,8 +4776,7 @@ void Apply(Sim@ s, const Opt@ o, float bp, float speed)
 	// only when both run dry). Capping the whole inflow and then taking the whole cost read the vehicle plant (1550 E
 	// against an 1100 store) as -450 E: "carried" failed on a 2 E/s gap, two more solars and the lab at 83-96 s
 	// (swe176-180 spectator; winners 56-72 s, replays.db)
-	const float capM = (aiEconomyMgr.metal.storage > 0.f) ? aiEconomyMgr.metal.storage : 1e30f;
-	const float capE = (aiEconomyMgr.energy.storage > 0.f) ? aiEconomyMgr.energy.storage : 1e30f;
+	const float capM = s.capM, capE = s.capE;
 	const float preM = AiMin(capM, s.M + s.mInc * walk), preE = AiMin(capE, s.E + s.eInc * walk);
 	const float wM = AiMax(0.f, o.def.costM - preM - s.mInc * build) / AiMax(1e-3f, s.mInc);
 	const float wE = AiMax(0.f, o.def.costE - preE - s.eInc * build) / AiMax(1e-3f, s.eInc);
@@ -4785,6 +4789,7 @@ void Apply(Sim@ s, const Opt@ o, float bp, float speed)
 	s.t += dur;
 	s.pos = o.pos;
 	s.mInc += o.yieldM; s.eInc += o.yieldE;
+	s.capM += o.def.storageM; s.capE += o.def.storageE;
 	if (o.kind == 0 && o.spot >= 0) s.usedSpot[o.spot] = true;
 	if (o.kind <= 1) {  // what a raid kills (Favs and Flashes killed turbines as often as extractors)
 		s.nProd += 1.f; s.prodYield += o.yieldM + o.yieldE / AiMax(1e-3f, Economist::energyPerMetal);
@@ -4841,7 +4846,7 @@ Sim@ Copy(const Sim@ a)
 {
 	Sim b;
 	b.t = a.t; b.M = a.M; b.E = a.E; b.mInc = a.mInc; b.eInc = a.eInc; b.labAt = a.labAt; b.lab = a.lab; b.pos = a.pos;
-	b.usedSpot = a.usedSpot; b.realized = a.realized;
+	b.usedSpot = a.usedSpot; b.realized = a.realized; b.capM = a.capM; b.capE = a.capE;
 	b.nProd = a.nProd; b.prodYield = a.prodYield; b.prodHp = a.prodHp; b.prodCost = a.prodCost;
 	b.nFar = a.nFar; b.farYield = a.farYield; b.farHp = a.farHp; b.farCost = a.farCost; b.trace = a.trace;
 	return b;
@@ -5027,6 +5032,7 @@ AIFloat3 PickStart(const AIFloat3& in lo, const AIFloat3& in hi, const AIFloat3&
 		// [HARNESS] stats f=0) and what the commander makes (unit facts) - before the game the economy reads 0 and
 		// no plan could pay for anything (every candidate scored "plan 0")
 		s0.t = 0.f; s0.M = AiSetupNumber("startmetal", 1000.f); s0.E = AiSetupNumber("startenergy", 1000.f);
+		s0.capM = s0.M; s0.capE = s0.E;
 		s0.mInc = Facts::MetalMake(planDef.GetName()); s0.eInc = AiMax(Facts::EnergyMake(planDef.GetName()), aiEconomyMgr.GetEnergyMake(planDef));
 		s0.pos = planHome; s0.labAt = 1e9f;
 		s0.usedSpot.resize(sp.length());
@@ -5116,6 +5122,8 @@ void Update()
 	if (aiEconomyMgr.metal.storage <= 0.f) {  // nothing measured yet (frame 0): the game's starting stock
 		s0.M = AiSetupNumber("startmetal", 1000.f); s0.E = AiSetupNumber("startenergy", 1000.f);
 	}
+	s0.capM = (aiEconomyMgr.metal.storage > 0.f) ? aiEconomyMgr.metal.storage : AiMax(s0.M, AiSetupNumber("startmetal", 1000.f));
+	s0.capE = (aiEconomyMgr.energy.storage > 0.f) ? aiEconomyMgr.energy.storage : AiMax(s0.E, AiSetupNumber("startenergy", 1000.f));
 	s0.mInc = AiMax(aiEconomyMgr.metal.income, Facts::MetalMake(ComDef().GetName()));  // at least what the commander makes
 	s0.eInc = AiMax(aiEconomyMgr.energy.income, Facts::EnergyMake(ComDef().GetName()));
 	s0.pos = commander.GetPos(ai.frame); s0.labAt = 1e9f;
