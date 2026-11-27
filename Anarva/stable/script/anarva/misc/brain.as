@@ -4185,6 +4185,7 @@ class Sim {
 	float nProd = 0.f, prodYield = 0.f;  // producers the plan built and their metal-eq/s: what a raid can take
 	float prodHp = 0.f, prodCost = 0.f;
 	float nFar = 0.f, farYield = 0.f, farHp = 0.f, farCost = 0.f;  // producers beyond the commander's defence reach (#103)
+	string trace = "";                   // each step's walk/build/waits (logged with the plan)
 }
 
 // a lab we can build: what it fields against a raid and how fast it spends
@@ -4702,10 +4703,16 @@ float Value(const Sim@ s, float now, float H)
 // The commander's walk: the engine's path length for its move type over its speed (a straight line priced the third
 // extractor - spot 49 on Canis, behind a detour - at 9 s; it took 20+, and the lab came at 86-101 s against the
 // winners' ~61; minute-1 checklist gap: no factory, 50 energy vs 0.9 and 79)
-float Walk(const AIFloat3& in a, const AIFloat3& in b, float speed)
+// to build at b: the builder stops once the site is within its build distance plus the building's radius (unit facts),
+// not at the site's centre. Walked to the centre, a plant placed against the commander cost 7-10 s and an extractor 30 s
+// before a plant: the extractor-first plan read lab@137 against lab-now @67, all of it walking (diag11 trace: armmex
+// w28, armsolar w29, armvp w7), so the opener never built a third extractor or a second plant before the lab while 1v1
+// winners build 3 and 2-3 (replays.db, 106 winners: MMMEEL, MMMEEEL)
+float Walk(const AIFloat3& in a, const AIFloat3& in b, float speed, const CCircuitDef@ to = null)
 {
 	CCircuitDef@ d = ai.GetCircuitDef(ComDef().GetName());
-	return AiPathLength(d, a, b) / AiMax(1.f, speed);
+	const float reach = (to is null) ? 0.f : ComDef().GetBuildDistance() + to.GetRadius();
+	return AiMax(0.f, AiPathLength(d, a, b) - reach) / AiMax(1.f, speed);
 }
 float DefenceReach(const CCircuitDef@ d)
 {
@@ -4715,14 +4722,18 @@ float DefenceReach(const CCircuitDef@ d)
 // do o from state s (walk + build at bp, waiting for missing resources)
 void Apply(Sim@ s, const Opt@ o, float bp, float speed)
 {
-	const float walk = Walk(s.pos, o.pos, speed);
+	const float walk = Walk(s.pos, o.pos, speed, o.def);
 	const float build = o.def.buildTime / AiMax(1.f, bp);
 	const float wM = AiMax(0.f, o.def.costM - s.M - s.mInc * (walk + build)) / AiMax(1e-3f, s.mInc);
 	const float wE = AiMax(0.f, o.def.costE - s.E - s.eInc * (walk + build)) / AiMax(1e-3f, s.eInc);
 	const float dur = walk + build + AiMax(wM, wE);
+	s.trace += " " + o.def.GetName() + "[w" + int(walk) + " b" + int(build) + " wM" + int(wM) + " wE" + int(wE) + " M" + int(s.M) + " E" + int(s.E) + "]";
 	s.realized += SpendRate(s) * dur;
-	s.M += s.mInc * dur - o.def.costM;
-	s.E += s.eInc * dur - o.def.costE;
+	// what flows in past the store is lost (the game's storage, read live; a bank of 4008 E against a 1350 store, diag11)
+	const float capM = (aiEconomyMgr.metal.storage > 0.f) ? aiEconomyMgr.metal.storage : 1e30f;
+	const float capE = (aiEconomyMgr.energy.storage > 0.f) ? aiEconomyMgr.energy.storage : 1e30f;
+	s.M = AiMin(capM, s.M + s.mInc * dur) - o.def.costM;
+	s.E = AiMin(capE, s.E + s.eInc * dur) - o.def.costE;
 	s.t += dur;
 	s.pos = o.pos;
 	s.mInc += o.yieldM; s.eInc += o.yieldE;
@@ -4784,7 +4795,7 @@ Sim@ Copy(const Sim@ a)
 	b.t = a.t; b.M = a.M; b.E = a.E; b.mInc = a.mInc; b.eInc = a.eInc; b.labAt = a.labAt; b.lab = a.lab; b.pos = a.pos;
 	b.usedSpot = a.usedSpot; b.realized = a.realized;
 	b.nProd = a.nProd; b.prodYield = a.prodYield; b.prodHp = a.prodHp; b.prodCost = a.prodCost;
-	b.nFar = a.nFar; b.farYield = a.farYield; b.farHp = a.farHp; b.farCost = a.farCost;
+	b.nFar = a.nFar; b.farYield = a.farYield; b.farHp = a.farHp; b.farCost = a.farCost; b.trace = a.trace;
 	return b;
 }
 
@@ -4889,7 +4900,7 @@ string Describe(const Sim@ s, float now, float H)
 {
 	if (s is null) return "-";
 	return "end t " + int(s.t) + " mInc " + F1(s.mInc) + " eInc " + F1(s.eInc) + " lab " + (s.lab >= 0 ? labs[s.lab].def.GetName() + "@" + int(s.labAt) : "none")
-		+ " realized " + int(s.realized) + " rate " + F1(SpendRate(s)) + " producers " + int(s.nProd);
+		+ " realized " + int(s.realized) + " rate " + F1(SpendRate(s)) + " producers " + int(s.nProd) + " steps" + s.trace;
 }
 
 /*
@@ -5115,7 +5126,7 @@ float Bottleneck(const Sim@ s0, const array<Opt@>@ opts, float bp, float speed, 
 		float rE = 0.f, rM = 0.f;
 		for (uint b = 0; b < opts.length(); ++b) {
 			if (opts[b].kind == 2) continue;
-			const float tt = opts[b].def.buildTime / AiMax(1.f, bp) + Walk(s0.pos, opts[b].pos, speed);
+			const float tt = opts[b].def.buildTime / AiMax(1.f, bp) + Walk(s0.pos, opts[b].pos, speed, opts[b].def);
 			rE = AiMax(rE, opts[b].yieldE / AiMax(1e-3f, tt));
 			rM = AiMax(rM, opts[b].yieldM / AiMax(1e-3f, tt));
 		}
@@ -5145,7 +5156,7 @@ float Bottleneck(const Sim@ s0, const array<Opt@>@ opts, float bp, float speed, 
 		Sim@ t = Copy(s0);
 		const float t0 = t.t;
 		Apply(t, opts[lab], bp, speed);
-		const float walkBuild = Walk(s0.pos, opts[lab].pos, speed) + opts[lab].def.buildTime / AiMax(1.f, bp);
+		const float walkBuild = Walk(s0.pos, opts[lab].pos, speed, opts[lab].def) + opts[lab].def.buildTime / AiMax(1.f, bp);
 		const bool noWait = (t.t - t0) <= walkBuild + 1e-3f;
 		needE = drawE - s0.eInc;
 		needM = drawM - s0.mInc;
@@ -5157,7 +5168,7 @@ float Bottleneck(const Sim@ s0, const array<Opt@>@ opts, float bp, float speed, 
 			float bestE = 0.f, bestM = 0.f;  // resource per second of commander time
 			for (uint a = 0; a < opts.length(); ++a) {
 				if (opts[a].kind == 2) continue;
-				const float tt = opts[a].def.buildTime / AiMax(1.f, bp) + Walk(t.pos, opts[a].pos, speed);
+				const float tt = opts[a].def.buildTime / AiMax(1.f, bp) + Walk(t.pos, opts[a].pos, speed, opts[a].def);
 				bestE = AiMax(bestE, opts[a].yieldE / AiMax(1e-3f, tt));
 				bestM = AiMax(bestM, opts[a].yieldM / AiMax(1e-3f, tt));
 			}
@@ -5200,11 +5211,17 @@ float Bottleneck(const Sim@ s0, const array<Opt@>@ opts, float bp, float speed, 
 					int pb = -1; float pr = 0.f;
 					for (uint b = 0; b < opts.length(); ++b) {
 						if (opts[b].kind != 1) continue;
-						const float tb = opts[b].def.buildTime / AiMax(1.f, bp) + Walk(w.pos, opts[b].pos, speed);
+						const float tb = opts[b].def.buildTime / AiMax(1.f, bp) + Walk(w.pos, opts[b].pos, speed, opts[b].def);
 						const float rb = opts[b].yieldE / AiMax(1e-3f, tb);
 						if (rb > pr) { pr = rb; pb = int(b); }
 					}
-					if (pb >= 0) Apply(w, opts[pb], bp, speed);
+					// placed where the commander then stands (next to the extractor), as Options places plants next to it
+					if (pb >= 0) {
+						Opt pl = opts[pb];
+						AIFloat3 q;
+						if (PlaceNextTo(pl.def, w.pos, q)) pl.pos = q;
+						Apply(w, pl, bp, speed);
+					}
 				}
 				Apply(w, opts[lab], bp, speed);
 				const float tt = mexDone - s0.t;
@@ -5275,7 +5292,7 @@ float Bottleneck(const Sim@ s0, const array<Opt@>@ opts, float bp, float speed, 
 		float bE = 0.f, bM = 0.f;
 		for (uint a = 0; a < opts.length(); ++a) {
 			if (opts[a].kind == 2) continue;
-			const float tt = opts[a].def.buildTime / AiMax(1.f, bp) + Walk(s0.pos, opts[a].pos, speed);
+			const float tt = opts[a].def.buildTime / AiMax(1.f, bp) + Walk(s0.pos, opts[a].pos, speed, opts[a].def);
 			bE = AiMax(bE, opts[a].yieldE / AiMax(1e-3f, tt));
 			bM = AiMax(bM, opts[a].yieldM / AiMax(1e-3f, tt));
 		}
@@ -5364,8 +5381,10 @@ namespace Command {
  * its reach in that kill time.
  */
 dictionary picketAt;  // unit id -> "x,z"
+array<CCircuitUnit@> picketed;  // the units Pickets() posted this update (they still fight a raider within their reach)
 void Pickets(array<CCircuitUnit@>@ freeUnits)
 {
+	picketed.resize(0);
 	if (freeUnits.length() == 0) return;
 	const float tGame = AiMax(1.f, float(ai.frame) / SECOND);
 	const float H = AiMax(1.f, Economist::Horizon());
@@ -5453,7 +5472,14 @@ void Pickets(array<CCircuitUnit@>@ freeUnits)
 			const float vLedger = EcoPos::DefenceGain(ud, site[k]);
 			if (vLedger > V) { V = vLedger; win = 1.f; tKill = siteHp[k] / AiMax(1e-3f, Opening::raidDps); }
 			if (V <= 0.f) continue;
-			const float C = EcoPos::DefenceGain(ud, holdPt);
+			// ...what it gives up there is its share of the squad's defence: the squad with it against without it (#124;
+			// each unit valued as the sole defender at the hold point summed the same losses once per unit)
+			float C = 0.f;
+			{
+				array<CCircuitUnit@> rest;
+				for (uint i = 0; i < freeUnits.length(); ++i) if (!used[i] && int(i) != nu) rest.insertLast(freeUnits[i]);
+				C = EcoPos::DefenceGainGroup(rest, holdPt, ud) - EcoPos::DefenceGainGroup(rest, holdPt);
+			}
 			if (V - C > bestNet) { bestNet = V - C; bs = int(k); bu = nu; bestV = V; bestC = C; bestT = tKill; bestL = lm; bestW = win; }
 		}
 		if (bs < 0) break;
@@ -5472,7 +5498,7 @@ void Pickets(array<CCircuitUnit@>@ freeUnits)
 		if (u.GetPos(ai.frame).distance2D(site[bs]) > ud.GetMaxRange()) u.CmdMoveTo(site[bs]);
 	}
 	picketAt = now;
-	for (int i = int(freeUnits.length()) - 1; i >= 0; --i) if (used[i]) freeUnits.removeAt(i);
+	for (int i = int(freeUnits.length()) - 1; i >= 0; --i) if (used[i]) { picketed.insertLast(freeUnits[i]); freeUnits.removeAt(i); }
 }
 class Op {
 	float wpDist = 1e30f;  // the squad's summed distance to its current waypoint at the last update (progress test)
@@ -5991,6 +6017,7 @@ void Update()
 	// raid at their corner; cc1: 27 extractors lost, the army 740-3420 away each time). The pool measured is then the army.
 	array<CCircuitUnit@> pool = freeUnits;
 	if (pool.length() == 0) for (uint o = 0; o < ops.length(); ++o) for (uint k = 0; k < ops[o].units.length(); ++k) pool.insertLast(ops[o].units[k]);
+	if (pool.length() == 0) pool = picketed;  // all posted: they still fight raiders in their reach
 	if (pool.length() > 0) {
 		AIFloat3 fc(0.f, 0.f, 0.f);
 		float fSpeed = 1e9f;
@@ -6104,7 +6131,11 @@ void Update()
 			}
 			score[i] = (t >= 1e8f) ? 0.f : cv[i] / AiMax(1.f, t);  // uncatchable: not a target
 		}
+		array<bool> pkUsed(picketed.length(), false);
+		array<int> pkPend;  // pickets the last target took: given back unless it made an op
 		while (true) {
+			for (uint k = 0; k < pkPend.length(); ++k) pkUsed[pkPend[k]] = false;
+			pkPend.resize(0);
 			int best = -1;
 			float bestScore = 0.f;
 			for (uint i = 0; i < cp.length(); ++i)
@@ -6131,6 +6162,17 @@ void Update()
 				pick.insertLast(freeUnits[nk]);
 				S += EffThreat(freeUnits[nk].circuitDef);
 				metal += freeUnits[nk].circuitDef.costM;
+			}
+			// pickets within reach of an enemy on our side fight it too: posted, they were left out of every fight while one
+			// Flash skipped an Incisor at our start (strength 1.7 vs defence 2.2) that then killed the extractor (swe170, 187 s)
+			if (cid[best] >= 0 && Assess::OnOurSide(cp[best])) {
+				for (uint k = 0; k < picketed.length(); ++k) {
+					if (pkUsed[k]) continue;
+					const CCircuitDef@ pd = picketed[k].circuitDef;
+					if (picketed[k].GetPos(ai.frame).distance2D(cp[best]) > pd.GetMaxRange() + pd.speed * tFi[best]) continue;
+					pkUsed[k] = true; pkPend.insertLast(int(k));
+					pick.insertLast(picketed[k]); S += EffThreat(pd); metal += pd.costM;
+				}
 			}
 			// our own armed buildings within reach fight there too (as the enemy's count in its defence)
 			for (uint k = 0; k < all.length(); ++k) {
@@ -6244,6 +6286,8 @@ void Update()
 			for (uint k = 0; k < pick.length(); ++k) op.units.insertLast(pick[k]);
 			ops.insertLast(op);
 			++created;
+			if (pkPend.length() > 0) AiLog("[ANV-CMD] " + pkPend.length() + " pickets join the fight at (" + int(op.pos.x) + "," + int(op.pos.z) + ")");
+			pkPend.resize(0);  // kept by the op
 			AiLog("[ANV-CMD] op " + (op.enemyId < 0 ? "raid spot" : ("enemy " + op.enemyId)) + " at (" + int(op.pos.x) + "," + int(op.pos.z)
 				+ ") value " + int(op.value) + " defence " + F1(op.defence) + " strength " + F1(S) + " units " + pick.length() + " loss~" + int(loss));
 			for (int k = int(freeUnits.length()) - 1; k >= 0; --k)
