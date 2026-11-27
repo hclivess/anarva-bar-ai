@@ -4682,18 +4682,34 @@ float Value(const Sim@ s, float now, float H)
 		// facts) the lab runs at the energy it has, its shortfall closing as the plants come up (half of it on average).
 		// Charging the plants' metal only, a lab at 59 s with one solar read better than ~3 plants first; 1v1 winners
 		// build ~3 plants before the lab (energy 78 E/s at 1:00 against our 50 - vs_winners swe146-165, 106 winners)
-		if (needE > 0.f && s.mInc * eR > 0.f) {
-			float comSecPerE = 0.f;
+		// ...but the bank carries the shortfall first: the lab runs short only once the bank is dry, and the gap closes one
+		// plant at a time (each the commander's build time of the plant with the least commander time per energy). The lab
+		// draws its build power x the mean cost per build-second of what it makes (Lab.drawE, the core's plantDraw), not
+		// its metal at the production ratio. Halving the whole shortfall ignored the bank: a yes/no "carried" gate sat on
+		// top and flipped at 44 s on ~50 E (swe247-249 waited into a full bank, ~1100 E lost; swe250-251 ran dry at 92 s)
+		const float pullE = (labs[s.lab].drawE > 0.f) ? labs[s.lab].drawE : s.mInc * eR;
+		const float gapE = pullE - s.eInc;
+		if (gapE > 0.f && pullE > 0.f) {
+			float stepT = 0.f, stepY = 0.f;
 			for (uint k = 0; k < plants.length(); ++k) {
 				const float mk = aiEconomyMgr.GetEnergyMake(plants[k]);
 				if (mk <= 0.f) continue;
-				const float sp = plants[k].buildTime / AiMax(1.f, ComDef().buildSpeed) / mk;
-				if (comSecPerE <= 0.f || sp < comSecPerE) comSecPerE = sp;
+				if (!planning && !plants[k].IsAvailable(ai.frame)) continue;
+				const float bt = plants[k].buildTime / AiMax(1.f, ComDef().buildSpeed);
+				if (stepY <= 0.f || bt / mk < stepT / stepY) { stepT = bt; stepY = mk; }
 			}
 			const float labRate = AiMin(s.mInc, labs[s.lab].spend);
-			const float short = needE / (s.mInc * eR);
-			const float dur = AiMin(AiMax(0.f, end - s.t), needE * comSecPerE);
-			oneOff += labRate * short * dur / 2.f;
+			float bank = s.E, tt = s.t;
+			if (stepY > 0.f) {
+				for (float g = gapE; g > 0.f && tt < end; g -= stepY) {
+					const float span = AiMin(stepT, end - tt);
+					const float lasts = bank / g;            // seconds the bank holds this step's gap
+					const float dry = AiMax(0.f, span - lasts);
+					oneOff += labRate * (g / pullE) * dry;   // the lab's production lost while dry
+					bank = AiMax(0.f, bank - g * span);
+					tt += span;
+				}
+			}
 		}
 	}
 	float v = s.realized + econRate * AiMax(0.f, end - s.t) - oneOff + s.M + s.E / AiMax(1e-3f, Economist::energyPerMetal)
@@ -5275,8 +5291,10 @@ float Bottleneck(const Sim@ s0, const array<Opt@>@ opts, float bp, float speed, 
 			if (needE > 0.f && yE > 0.f) for (float g = needE; g > 0.f; g -= yE) useE += g * ttE;
 			if (needM > 0.f && yM > 0.f) for (float g = needM; g > 0.f; g -= yM) useM += g * ttM;
 			if (needE > 0.f && needM > 0.f && yE > 0.f) { float nE = 0.f; for (float g = needE; g > 0.f; g -= yE) nE += 1.f; useM += needM * nE * ttE; }
-			if (needE > 0.f) carried = (bestE > 0.f) && (t.E >= useE);
-			if (needM > 0.f) carried = carried && (bestM > 0.f) && (t.M >= useM);
+			// logged only: whether the bank carries the gap is priced in Value (the lab's dry time), and the plans below
+			// compare the lab now against one more producer first (a yes/no gate here flipped on ~50 E, swe247-251)
+			if (!planning && ((needE > 0.f && t.E < useE) || (needM > 0.f && t.M < useM)))
+				AiLog("[ANV-OPEN] lab gap " + int(needE) + " E/s, " + F1(needM) + " M/s; bank at lab " + int(t.E) + " E vs " + int(useE) + " to close it plant by plant");
 		}
 		// An extractor the commander builds first yields from now until the lab's first constructor could have built it
 		// (lab standing + constructor + its walk there): that is what it gains. It costs the lab the commander's time
