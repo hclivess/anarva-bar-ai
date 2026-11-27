@@ -4699,6 +4699,13 @@ float Value(const Sim@ s, float now, float H)
 				if (stepY <= 0.f || bt / mk < stepT / stepY) { stepT = bt; stepY = mk; }
 			}
 			const float labRate = AiMin(s.mInc, labs[s.lab].spend);
+			// ...and the commander's time on those plants is time off its own expansion: its next extractor (the nearest
+			// spot still free, the tail's order) stands that much later. "One more producer first" paid its commander time
+			// as the lab's delay while the lab now got its plants' time free: the lab went first with one solar at 51 s
+			// ("best first: armsolar -31", swe252), and in swe250-251 the 3rd extractor came at 133-141 s against 98-100 s
+			// when the lab waited (swe247-251 summary)
+			float nextY = 0.f;
+			for (uint j = 0; j < tailOrder.length(); ++j) if (!s.usedSpot[tailOrder[j]]) { nextY = tailYield[j]; break; }
 			float bank = s.E, tt = s.t;
 			if (stepY > 0.f) {
 				for (float g = gapE; g > 0.f && tt < end; g -= stepY) {
@@ -4706,6 +4713,7 @@ float Value(const Sim@ s, float now, float H)
 					const float lasts = bank / g;            // seconds the bank holds this step's gap
 					const float dry = AiMax(0.f, span - lasts);
 					oneOff += labRate * (g / pullE) * dry;   // the lab's production lost while dry
+					oneOff += nextY * span;                  // the commander's next extractor, later by this plant
 					bank = AiMax(0.f, bank - g * span);
 					tt += span;
 				}
