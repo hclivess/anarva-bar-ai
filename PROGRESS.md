@@ -1041,3 +1041,27 @@ docs/spectator/swe166..170.md, swe166-170-summary.md.
   (180, 101, 730 hp) on an op against it held at their own range and strafed: `[ANV-MICRO] outranged=1 noReply=1` in
   nearly every sample, op "target gone" after 53 s, 43 metal killed. Fix a0ae121: outranged, a unit closes on the
   enemy's lead position instead of strafing. Testing in swe231-235.
+
+## 2026-11-27: swe231-251 (close on the lead, plan store, energy price while dry, lab draw)
+
+- **a0ae121, outranged units close on the enemy's lead (swe231-235).**
+  - Stops: 3:00, 6:00, 5:00, 5:00, 5:00.
+  - Op contacts fired 54% -> 83%; noReply 42% -> 8%.
+  - 10 raiders killed in a median 12 s (swe230's Grunt lived 53 s).
+  - Remaining: the bigger army never attacks (swe235: 1021 vs 344, attack=0).
+- **31e875b, the start plans simulate the stores (swe236-240).**
+  - Stops: 3:00 x4, 4:00.
+  - The plan bank is now capped (E 1020-1200, was up to 4355), but no decision changed: same start, same opener.
+  - On the same in-game play, stops ranged 3:00-6:00 across the two batches. The stop time is noisy.
+- **[ANV-START] why lines (swe241).**
+  - The pair starts stack solars on "yields 5, the lab loses 0", and the chosen start's solar loses by 29.
+  - Opener choices are decided by +-30 on plan values of ~60k.
+- **core 20260c83, energy priced at the pull ratio while the bank runs dry (swe242-246).**
+  - Stops: 3:00, 5:00, 4:00, 4:00, 3:00.
+  - It acts (pE 0.354 at 70 s, a solar over a far extractor), but too late. The dip came from the lab being ordered with one solar.
+- **4de94d9, the lab's draw from all it builds and the energy gap closed plant by plant (swe247-251).**
+  - Stops: 2:00, 2:00, 3:00, 5:00, 5:00.
+  - The opener is now 2 extractors and 2 solars, with the plant done at 81 s (winners 69-81 s).
+  - The energy-before-lab gap is gone from vs_winners. The bank's low is ~180, was 1-10. The 3rd extractor comes at 99 s, was 119-153 s.
+  - Over-wait: at 1:00 the banks were E 1067/1100 and M 865 (winners 557) while the lab waited (lab_s 80 vs 63.6).
+- **Next target: the commander's walk.** Extractors come at 13/32 s against the winners' 9/16 s; the winners' first two are adjacent. The pair starts that would allow this lose on their plans' solar stacking (Value counts surplus energy over the whole horizon). Then: the 3rd extractor before the lab, and an army lead that never attacks.
