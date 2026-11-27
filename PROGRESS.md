@@ -1009,3 +1009,19 @@ docs/spectator/swe166..170.md, swe166-170-summary.md.
   - The start is (1307,3328), not the winners' spot pair.
   - Army at 2:00 is 31 vs the winners' 108.
 - **Next:** batch swe181-185.
+
+## 2026-11-27: swe186-200 and the commander's far extractor (core BuilderManager)
+
+- swe186-190 (768acdc, raid-spot fixes): 5/5 stopped early (3:00 army 186/386, metal 8.9/13.5, metal 10.0/11.2, 4:00 damage 0.25, 3:00 army 124/386).
+- Commander extractor value: what the commander adds is the yield for the time it is up sooner than the nearest
+  constructor (standing, in production, or one a plant can still make) would finish it, at no cost of its own
+  (`[ANV-COMMEX]`). diag21: the commander walked 992 to spot 54 at 78 s; winners' commanders build within ~450
+  (Hellontoast/Artur91, Comet Catcher 1v1, replays.db cbuild).
+- swe191-195 (first version, counted only started constructors): did not act - at 60 s no constructor existed and
+  the window stayed 573 s; spot 54 at 650-875 in all five. 5/5 stopped 3:00-4:00.
+- swe196-200 (counts the one a plant can make): acts - far-spot windows 0-16 s; the commander switches to solar within
+  frames (swe197/198 `13->4 left 789/979`). A far pick remains only when no other job is listed, or when solar is
+  priced at 2899 (pE 0.069, swe196). 5/5 stopped at 3:00 (army 220/386, metal 8.9/13.5, kill 0.00, metal 11.2/13.5).
+- vs_winners unchanged at the top: energy income at 1:00 50 vs 78, extractors/energy before the lab 2/1 vs 3/3.
+  The loss is set before the lab; next: the opener as one design (start, commander, energy, lab timing), and the
+  solar price pE that sinks energy jobs.
