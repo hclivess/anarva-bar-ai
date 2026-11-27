@@ -5395,8 +5395,6 @@ float Bottleneck(const Sim@ s0, const array<Opt@>@ opts, float bp, float speed, 
 			why = (noWait ? "lab: affordable now" : "lab: no producer first beats it (it waits for what is missing)") + "; income " + F1(s0.mInc) + " M/s, " + int(s0.eInc) + " E/s covers its production (" + F1(drawM) + " M/s, " + int(drawE) + " E/s); best first: " + altName + " " + int(altDiff) + altNear;
 			return 1.f;
 		}
-		why = (noWait ? "" : "lab not affordable yet; ") + (needM > 0.f ? ("metal " + F1(s0.mInc) + "/s short of " + F1(drawM) + "; ") : "")
-			+ (needE > 0.f ? ("energy " + int(s0.eInc) + "/s short of " + int(drawE) + "; ") : "");
 	}
 	const float epm = AiMax(1e-3f, Economist::energyPerMetal);
 	// energy's worth in metal: at the production ratio while it keeps the lab from running, else the converter rate
