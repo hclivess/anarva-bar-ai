@@ -5364,21 +5364,25 @@ float Bottleneck(const Sim@ s0, const array<Opt@>@ opts, float bp, float speed, 
 				// among them). Charged only past the raid, a lab delay cost nothing against Cortex's raid at 203 s: two far
 				// extractors before the lab (19 s each), lab 81 s, static 305 vs 550 at 1:00 (swe93; winners' lab 56-69 s)
 				const float vFirst = Value(w, s0.t, Hl), vNow = Value(t, s0.t, Hl);
-				const float cost = AiMax(0.f, gain - (vFirst - vNow));  // logged as before: what the lab loses by it
-				if (gain - cost > altDiff) { altDiff = gain - cost; altName = (opts[a].kind == 0) ? ("spot " + opts[a].spot) : opts[a].def.GetName(); }
+				// decided by the plans' difference alone. min(gain, difference) - gain being the yield until a constructor could
+				// reach the spot - preferred far spots: at t=0 every start walked 786 to spot 30 first ("yields 131 before a
+				// constructor could build it"), its first extractor at 27 s against the winners' 9-10 s (swe252x spectator)
+				const float d = vFirst - vNow;
+				const float cost = AiMax(0.f, gain - d);  // logged: what the lab loses by it
+				if (d > altDiff) { altDiff = d; altName = (opts[a].kind == 0) ? ("spot " + opts[a].spot) : opts[a].def.GetName(); }
 				if (opts[a].kind == 0 && opts[a].pos.distance2D(s0.pos) < altNearD) {
 					altNearD = opts[a].pos.distance2D(s0.pos);
 					altNear = " | nearest spot first: [" + Describe(w, s0.t, Hl) + " V " + int(vFirst) + "] vs lab now: [" + Describe(t, s0.t, Hl) + " V " + int(vNow) + "]";
 				}
-				altAll += " " + ((opts[a].kind == 0) ? ("spot" + opts[a].spot + "@" + int(opts[a].pos.distance2D(s0.pos))) : opts[a].def.GetName()) + "=" + int(gain - cost);
-				if (gain - cost > firstGain - firstCost) { firstGain = gain; firstCost = cost; firstName = (opts[a].kind == 0) ? ("spot " + opts[a].spot) : opts[a].def.GetName(); firstOpt = int(a); }
+				altAll += " " + ((opts[a].kind == 0) ? ("spot" + opts[a].spot + "@" + int(opts[a].pos.distance2D(s0.pos))) : opts[a].def.GetName()) + "=" + int(d);
+				if (firstOpt < 0 || d > firstGain - firstCost) { firstGain = d; firstCost = 0.f; firstName = (opts[a].kind == 0) ? ("spot " + opts[a].spot) : opts[a].def.GetName(); firstOpt = int(a); }
 			}
 		}
 		// that extractor, then: it is what beat the lab (the general producer choice below built winds instead, and the lab
 		// waited until 123 s, op1)
 		if (noWait && carried && firstOpt >= 0 && firstGain > firstCost) {
 			best = firstOpt;
-			why = "before the lab: " + firstName + " yields " + int(firstGain) + " before a constructor could build it, the lab loses " + int(firstCost);
+			why = "before the lab: " + firstName + " first, then the lab: plan value +" + int(firstGain) + " over the lab now" + altNear;
 			return firstGain - firstCost;
 		}
 		if (noWait && carried && firstGain <= firstCost) {
