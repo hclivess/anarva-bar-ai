@@ -983,3 +983,29 @@ docs/spectator/swe166..170.md, swe166-170-summary.md.
 - Found: Command's stay-home value summed DefenceGain per unit as if each were the only defender ("home 11731, 24
   fighters"). Fixed in 083cd6d: marginal of the group (free units with vs without the picked ones); the plant's fighter
   defence term likewise marginal to the fighters we have. Testing in swe171-175.
+
+## 2026-11-27: swe171-180 and the opener fixes (8ffb5e2)
+
+- **swe171-175 (083cd6d, group defence value):** stops 3:00 x4, 4:00. The marginal home value acted (0-1483), but raids
+  never went: the unseen enemy army was floored at our own power and put whole on every enemy spot.
+- **swe176-180 (ac05afb, opener walks to the build radius):** stops 2:00-3:00. Lab 83-96 s (winners 56-72 s). Two causes
+  found by the spectator and diag14-18:
+  - the pathfinder returns ~237 elmos for a zero trip, which inflated every simulated walk;
+  - the simulated bank was capped before the build's cost came out (vehicle plant 1550 E against an 1100 store read
+    -450 E), so `carried` failed on a 2 E/s gap.
+- **Fixes (8ffb5e2):**
+  - The overhead is measured live and taken off.
+  - The bank is capped only during the walk.
+  - Before the lab, producers are valued by what they bank by its start.
+  - The tail's constructor walks follow a route.
+  - The unseen army is capped by their labs' output since the lab stood.
+  - In the core, every energy plant is priced at one output price while energy is short, and a build short of energy
+    lasts as long as income takes to gather it.
+- **diag19 result:**
+  - Lab at 57 s.
+  - No energy stall at minutes 2-3.
+  - Stop at 3:00 on army, 220 vs 258.
+- **Still open:**
+  - The start is (1307,3328), not the winners' spot pair.
+  - Army at 2:00 is 31 vs the winners' 108.
+- **Next:** batch swe181-185.

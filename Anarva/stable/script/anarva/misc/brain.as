@@ -5851,15 +5851,21 @@ float FightGain(float value, float S, float D, float metal)
 {
 	const float st = S * AiMax(1e-3f, Assess::trade);
 	if (D <= 0.f) return value;
-	if (st > D) {
-		const float r = D / st;
-		return value - metal * r * r;
-	}
-	// the weaker side kills (S/D)^2 of what it FACES - the defenders' metal (their strength at our metal per strength) -
-	// not of the target's value: as value x k^2 a half-strength fight on a 15000 target read +1750 and went in; 54 ops
-	// lost >500 each against predicted losses of ~1000 they took anyway (trade 0.45 over 304 ops, bp1-2/lr1-3/lp1/kt1/dp1)
-	const float k = st / AiMax(1e-6f, D);
+	// the defenders' metal: their strength at our metal per strength
 	const float defMetal = D * metal / AiMax(1e-3f, S);
+	if (st > D) {
+		// the winner keeps the value AND kills every defender: without their metal a squad 1.3x the defence read -738 on
+		// a spot worth 170 (swe183) and a lone Gator at our extractors was let be at -21 while it took four of them
+		// (swe183-184, spectator swe181-185) - the square law's metal trade for the stronger side is always in its favour.
+		// The larger of the two, not their sum: a unit target's value already sums the enemies within reach of it (the
+		// defence), a spot's holds none of them - the max never counts the defenders twice
+		const float r = D / st;
+		return AiMax(value, defMetal) - metal * r * r;
+	}
+	// the weaker side kills (S/D)^2 of what it FACES - the defenders' metal - not of the target's value: as value x k^2 a
+	// half-strength fight on a 15000 target read +1750 and went in; 54 ops lost >500 each against predicted losses of
+	// ~1000 they took anyway (trade 0.45 over 304 ops, bp1-2/lr1-3/lp1/kt1/dp1)
+	const float k = st / AiMax(1e-6f, D);
 	return defMetal * k * k - metal;
 }
 // A unit's threat in a fight against the enemies we've seen: its generic threat x its fighting power against them
@@ -6166,7 +6172,15 @@ void Update()
 			// ...and on their side the part of their army we don't see can be there (they field at least what we do and the
 			// most we have seen of them): taken as undefended, each raid spot got the single nearest Pawn, which pulled back
 			// within a second of the Incisor it met (swe96-97; 1 Pawn 169 vs Incisor 277, 2 together 294)
-			if (cid[i] < 0 && !Assess::OnOurSide(cp[i])) dfc[i] = AiMax(dfc[i], unseenArmy);
+			// ...where it can be in time: what we haven't seen, a player places at their base (where an army forms) and
+			// counts only for the part of the fight it can get there for - from their base at their raider's speed (unit
+			// facts) against our walk plus the fight. Whole on every spot of theirs, it read 21.7 vs our 17.5 at each and the
+			// army sat home at ratio up to 10.5 (swe183 minutes 3-6; two raids in five games, swe181-185 spectator)
+			if (cid[i] < 0 && !Assess::OnOurSide(cp[i]) && unseenArmy > 0.f) {
+				const float tArr = AiEnemyBasePos().distance2D(cp[i]) / AiMax(1.f, Opening::raidSpeed);
+				const float there = AiMin(1.f, AiMax(0.f, (t + tFight - tArr) / AiMax(1e-3f, tFight)));
+				dfc[i] = AiMax(dfc[i], unseenArmy * there);
+			}
 			// what a fight revealed holds until we see the place again: then what we see there is the defence
 			for (int k = int(shownPos.length()) - 1; k >= 0; --k) {
 				if (AiIsInLOS(shownPos[k])) { shownPos.removeAt(k); shownDef.removeAt(k); shownReach.removeAt(k); continue; }
