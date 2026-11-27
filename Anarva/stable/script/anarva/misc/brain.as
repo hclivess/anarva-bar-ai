@@ -4556,7 +4556,12 @@ float TailGrowth(const Sim@ s, float end)
 	// extractors and ~3 plants first and the lab at ~64 s (replays.db, 106 winners: 66 with three) - the income the lab runs on
 	const float comDraw = ComDef().buildSpeed * Economist::mexT1.costM / AiMax(1.f, Economist::mexT1.buildTime);
 	const float labMetal = AiMin(s.mInc, L.spend);  // (the income share by draw moved the start to a one-spot corner, diag1-3; kept out until the start choice accounts for it)
-	const float conEvery = AiMax(L.conTime, L.con.costM / AiMax(1e-3f, labMetal));
+	// ...and on what it gets of the energy, as of the metal: a constructor's energy (unit fact) over the energy income up
+	// to the lab's own draw. Paced by metal alone, the plan ran a lab at 50 E/s at its full constructor rate, put it
+	// first with one solar before it (2 extractors, 1 plant; winners 3 and 3, vs_winners 106 1v1 wins) and the bank was
+	// dry at 75 s in every game (swe201-210: [ANV-EDEMAND] demand 129-161 against 50 income)
+	const float labEnergy = AiMin(s.eInc, L.spend * L.eRatio);
+	const float conEvery = AiMax(L.conTime, AiMax(L.con.costM / AiMax(1e-3f, labMetal), L.con.costE / AiMax(1e-3f, labEnergy)));
 	const float span = AiMax(1.f, end - s.labAt);
 	const float life = AiMax(1.f, Economist::ProducerLife());
 	const float cStr = Strength(ComDef());
