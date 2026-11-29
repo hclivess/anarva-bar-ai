@@ -382,48 +382,70 @@ bool RaidersOnOurSide()
 		if (ed[i] !is null && ed[i].IsMobile() && ed[i].GetSustainedDps() > 0.f && !ed[i].IsAbleToFly() && Assess::OnOurSide(ep[i])) onOursNow = true;
 	return onOursNow;
 }
-float SpotRaids(const AIFloat3& in q, float Hr, const AIFloat3& in extraAt, float extraSpeed)
+// A spot's raid model splits in what doesn't depend on an extra defender (the raid cycle, the kill time, the losses seen
+// here, the answer of the units we have) and the answer time, the only term an extra defender changes. Computed once
+// per spot and frame, a defender's value is one distance per producer: rebuilt per call, the group defence valuations
+// took 90-95% of the AI's time late in the owner's game (2026-11-27, #126: [ANV-PROF] Command::Update 183 of 193 s per
+// game minute at min 34, the game ran 10 minutes behind)
+class RaidCtx {
+	AIFloat3 q; float Hr = 0.f; bool live = false;
+	float answer0 = 1e30f, tKill = 0.f, perSite = 1.f, nSites = 1.f, cyc = 1.f, tFirst = 0.f, measBase = 0.f;
+	float r0 = 0.f, loss = 0.f;
+}
+RaidCtx@ RaidCtxAt(const AIFloat3& in q, float Hr)
 {
-	if (Opening::raidSpeed <= 0.f || Opening::raidDps <= 0.f || Economist::mexT1 is null) return 0.f;
+	RaidCtx@ c = RaidCtx(); c.q = q; c.Hr = Hr;
+	if (Opening::raidSpeed <= 0.f || Opening::raidDps <= 0.f || Economist::mexT1 is null) return c;
+	c.live = true;
 	const float tNow = float(ai.frame) / SECOND;
-	const float tFirst = AiMax(0.f, Opening::raidArrive - tNow);
+	c.tFirst = AiMax(0.f, Opening::raidArrive - tNow);
 	const float cycle = AiMax(1.f, 2.f * AiEnemyBasePos().distance2D(q) / AiMax(1.f, Opening::raidSpeed));
-	const float tKill = Economist::mexT1.health / AiMax(1e-3f, Opening::raidDps);
-	float answer = 1e30f;
+	c.tKill = Economist::mexT1.health / AiMax(1e-3f, Opening::raidDps);
 	// what answers a raid (the commander included; only what beats a raider, no scouts - swe69, swe94): the per-frame list
 	AnswerUnits();
-	for (uint k = 0; k < ansPos.length(); ++k) answer = AiMin(answer, ansPos[k].distance2D(q) / ansSpeed[k]);
-	if (extraSpeed > 0.f) answer = AiMin(answer, extraAt.distance2D(q) / extraSpeed);
-	const float hold = (answer < 1e29f) ? AiMin(1.f, tKill / AiMax(1e-3f, answer)) : 0.f;
-	const float nSites = float(Economist::mexes.length() + 1);
+	for (uint k = 0; k < ansPos.length(); ++k) c.answer0 = AiMin(c.answer0, ansPos[k].distance2D(q) / ansSpeed[k]);
+	c.nSites = float(Economist::mexes.length() + 1);
 	float gap = 0.f;
 	for (uint k = 0; k < Economist::mexes.length(); ++k) {
 		const float dk = Economist::mexes[k].GetPos(ai.frame).distance2D(q);
 		if (gap == 0.f || dk < gap) gap = dk;
 	}
-	const float perSite = tKill + gap / AiMax(1.f, Opening::raidSpeed);
-	const float cleared = (answer < 1e29f) ? AiMax(1.f, answer / AiMax(1.f, perSite)) : nSites;
-	const float P = AiMin(1.f, cleared / nSites) * (1.f - hold);
+	c.perSite = c.tKill + gap / AiMax(1.f, Opening::raidSpeed);
 	// ...raiders that stay on our side don't go home between raids: they walk from site to site and come back to q
 	// about every nSites x perSite. While armed enemies stand on our side the shorter of the two cycles counts (timed
 	// by round trips the model read our far claims as raided once in ~2 minutes; Grunts on our side took them within
 	// a minute of their claim, swe110-123)
-	float cyc = cycle;
-	if (RaidersOnOurSide()) cyc = AiMin(cycle, AiMax(1.f, nSites * perSite));
-	const float model = AiMax(0.f, Hr - tFirst) / cyc * P;
+	c.cyc = cycle;
+	if (RaidersOnOurSide()) c.cyc = AiMin(cycle, AiMax(1.f, c.nSites * c.perSite));
 	// ...and at least what has happened here (feedback, owner: "ignores losses? is there no feedback loop?"): the producers
 	// we lost within one raid's reach between sites, at the rate since the first loss, over what is left. The model alone
 	// spread raids over every spot alike: our far extractors fell to raiders the army never met while the defence value
 	// and the hold point read them like the safe ones (swe110-114)
-	float measured = 0.f;
 	if (Economist::lossT.length() > 0) {
-		const float reach = perSite * AiMax(1.f, Opening::raidSpeed);
+		const float reach = c.perSite * AiMax(1.f, Opening::raidSpeed);
 		float nNear = 0.f;
 		for (uint j = 0; j < Economist::lossPos.length(); ++j) if (Economist::lossPos[j].distance2D(q) <= reach) nNear += 1.f;
 		const float since = AiMax(1.f, tNow - Economist::lossT[0]);
-		measured = nNear / since * Hr * (1.f - hold);
+		c.measBase = nNear / since * Hr;
 	}
-	return AiMax(model, measured);
+	c.r0 = RaidEval(c, c.answer0);
+	return c;
+}
+// the raids on the spot when the first answer comes after `answer` seconds
+float RaidEval(const RaidCtx@ c, float answer)
+{
+	if (!c.live) return 0.f;
+	const float hold = (answer < 1e29f) ? AiMin(1.f, c.tKill / AiMax(1e-3f, answer)) : 0.f;
+	const float cleared = (answer < 1e29f) ? AiMax(1.f, answer / AiMax(1.f, c.perSite)) : c.nSites;
+	const float P = AiMin(1.f, cleared / c.nSites) * (1.f - hold);
+	const float model = AiMax(0.f, c.Hr - c.tFirst) / c.cyc * P;
+	return AiMax(model, c.measBase * (1.f - hold));
+}
+float SpotRaids(const AIFloat3& in q, float Hr, const AIFloat3& in extraAt, float extraSpeed)
+{
+	RaidCtx@ c = RaidCtxAt(q, Hr);
+	if (extraSpeed <= 0.f) return c.r0;
+	return RaidEval(c, AiMin(c.answer0, extraAt.distance2D(q) / extraSpeed));
 }
 // A fighter at home is worth the raid losses it prevents: each producer of ours loses its raid loss once per life
 // (SpotLife: the raids against our answer there); one more fighter standing at the factory answers sooner, so every
@@ -454,27 +476,42 @@ float DefenceGainGroup(const array<CCircuitUnit@>@ us, const AIFloat3& in at, co
 	if (sU <= 0.f || Opening::raidStrength <= 0.f) return 0.f;
 	return DefenceGainOf(sU, speed, at);
 }
-float DefenceGainOf(float sU, float speed, const AIFloat3& in at)
+// the producers' and the ledger claims' raid contexts, once per frame (and per ledger rebuild)
+int dgFrame = -1, dgLedgerVer = -1; array<RaidCtx@> dgCtx;
+void DefenceCtx()
 {
-	const float R = Opening::raidStrength;
-	const float odds = (sU >= R) ? 1.f : (sU / R) * (sU / R);
+	if (dgFrame == ai.frame && dgLedgerVer == ledgerVer) return;
+	dgFrame = ai.frame; dgLedgerVer = ledgerVer; dgCtx.resize(0);
 	const float Hd = AiMax(1.f, Economist::Horizon());
 	CCircuitDef@ con = CheapestConstructor();
-	float gain = 0.f;
 	const array<CCircuitUnit@>@ mine = AiGetTeamUnits();
 	for (uint i = 0; i < mine.length(); ++i) {
 		if (!Economist::IsProducer(mine[i].circuitDef)) continue;
-		const AIFloat3 q = mine[i].GetPos(ai.frame);
-		const float r0 = SpotRaids(q, Hd, q, 0.f), r1 = SpotRaids(q, Hd, at, speed);
-		gain += MexPorc::RaidLoss(mine[i], con) * AiMax(0.f, r0 - r1);
+		RaidCtx@ c = RaidCtxAt(mine[i].GetPos(ai.frame), Hd);
+		c.loss = MexPorc::RaidLoss(mine[i], con);
+		if (c.loss > 0.f && c.r0 > 0.f) dgCtx.insertLast(c);  // nothing to save there: no defender gains on it
 	}
 	// ...and on the claims our constructors will make (the ledger): the constructor is credited with every claim net of
 	// its raids, and the fighter that cuts those raids was credited only with the 3-4 extractors we held - the lab made
 	// 3-5 constructors and its first fighter at 150-196 s, against 1v1 winners' one constructor and a fighter at ~95 s
 	// (replays.db, 107 winner team-games; swe100-105)
 	for (uint j = 0; j < ledgerPos.length(); ++j) {
-		const float r0 = SpotRaids(ledgerPos[j], ledgerRem[j], ledgerPos[j], 0.f), r1 = SpotRaids(ledgerPos[j], ledgerRem[j], at, speed);
-		gain += ledgerLoss[j] * AiMax(0.f, r0 - r1);
+		RaidCtx@ c = RaidCtxAt(ledgerPos[j], ledgerRem[j]);
+		c.loss = ledgerLoss[j];
+		if (c.loss > 0.f && c.r0 > 0.f) dgCtx.insertLast(c);
+	}
+}
+float DefenceGainOf(float sU, float speed, const AIFloat3& in at)
+{
+	const float R = Opening::raidStrength;
+	const float odds = (sU >= R) ? 1.f : (sU / R) * (sU / R);
+	DefenceCtx();
+	float gain = 0.f;
+	for (uint i = 0; i < dgCtx.length(); ++i) {
+		RaidCtx@ c = dgCtx[i];
+		const float t = c.q.distance2D(at) / AiMax(1e-3f, speed);
+		if (t >= c.answer0) continue;  // it answers no sooner than what we have: it changes nothing there
+		gain += c.loss * AiMax(0.f, c.r0 - RaidEval(c, t));
 	}
 	return gain * odds;
 }
@@ -482,6 +519,7 @@ bool wantConstructor = false;  // (kept for the status line)
 float constructorValue = 0.f; int conLogFrame = -100000; float spendLog = 0.f;
 int conValueFrame = -1;  // when constructorValue was computed (the plant's choice recomputes it if older)  // metal-eq one more constructor saves (Production compares it with every other unit)
 array<AIFloat3> raidPos; array<float> raidVal;  // expected enemy economy (Command objectives)
+int ledgerVer = 0;  // bumped on each rebuild (the defence contexts' cache key)
 array<AIFloat3> ledgerPos; array<float> ledgerRem, ledgerLoss;  // the ledger's claims within the horizon (pos, time left, raid loss)
 // the cheapest mobile constructor any factory we own can build (unit facts via Facts::BuildOptions)
 CCircuitDef@ CheapestConstructor()
@@ -676,7 +714,7 @@ void Update()
 	// until it dies, whichever comes first - its measured life once producers have been lost (no horizon floor)
 	const float Lm = (Economist::producerLosses > 0) ? Economist::MeasuredLife() : 1e30f;
 	float vN = 0.f, vN1 = 0.f, cum = 0.f;
-	ledgerPos.resize(0); ledgerRem.resize(0); ledgerLoss.resize(0);
+	ledgerPos.resize(0); ledgerRem.resize(0); ledgerLoss.resize(0); ++ledgerVer;
 	for (uint j = 0; j < spWork.length(); ++j) {
 		cum += spWork[j];
 		// on the ledger: a claimed spot yields from its claim to the horizon less the raids that hit it there (each a
@@ -948,7 +986,11 @@ void Update()
 	// a pre-emptive tower answers a danger that lasts the horizon: its claim lives that long (with the minimum walk +
 	// build as its life, 10 orders gave 1 tower by minute 8 - each expired untaken while builders were busy)
 	const int life = seen ? OrderLife(tur, p) : int(Economist::Horizon() * SECOND) + 1;
-	@pending = aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::DEFENCE, seen ? Task::Priority::NOW : Task::Priority::NORMAL,
+	// ...and NORMAL after a loss too: the job carries the loss it prevents (value below) and wins on that against the other
+	// jobs. As NOW it skipped the comparison and the builders' safety check: an LLT NOW at 9566 beat a nano turret and a
+	// converter with both banks full at 14:00, builders walked 1400-2300 to towers in enemy reach and 13 died at 30-36 min
+	// (owner's game 2026-11-27, #126)
+	@pending = aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::DEFENCE, Task::Priority::NORMAL,
 		tur, p, around, true, life));
 	pendingFrame = ai.frame;
 	pendingValue = bestHeat;
@@ -1007,15 +1049,34 @@ void Update()
 	if (float(ai.frame) / SECOND + tBuildR < Opening::raidArrive) return;
 	// the share of their strength we don't see
 	const float seen = Economist::KnownEnemyThreat();
+	// ...their strength inferred as a player infers it: what their income buys at the strength per income we get from ours,
+	// and at least the most we have seen (ours alone read share 0.01-0.10 once the seen part matched our own army, while
+	// theirs reached 5x ours unseen; #126)
 	const float ours = Director::OurPower();
-	const float hidden = AiMax(0.f, ours - seen);
+	const float perInc = ours / AiMax(1e-3f, aiEconomyMgr.metal.income);
+	const float inferred = AiMax(AiMax(ours, Economist::lastEnemySeen), perInc * EcoPos::theirs);
+	const float hidden = AiMax(0.f, inferred - seen);
 	const float share = hidden / AiMax(1e-3f, hidden + seen);
 	if (share <= 0.f) return;
 	const float V = GameValue();
+	// ...and where our army fights: its armed unit nearest their base is a site too. Only at our buildings, one radar over
+	// the base covered every site, none was rebuilt after two died (13:07, 17:23) and the army walked into fights it hadn't
+	// seen: 15 units lost to an army of 3925 that read 276 until contact (owner's game 2026-11-27, #126: "still just one
+	// radar standing in the middle of the base which results in sending units to die outnumbered")
+	int front = -1;
+	{
+		const AIFloat3 ebp = AiEnemyBasePos(); float fd = 0.f;
+		for (uint i = 0; i < mine.length(); ++i) {
+			const CCircuitDef@ d = mine[i].circuitDef;
+			if (!d.IsMobile() || d.buildSpeed > 0.f || d.GetMaxRange() <= 0.f || mine[i] is commander) continue;
+			const float di = mine[i].GetPos(ai.frame).distance2D(ebp);
+			if (front < 0 || di < fd) { fd = di; front = int(i); }
+		}
+	}
 	int bestU = -1; CCircuitDef@ bestD = null; float bestV = 0.f, bestRatio = 0.f;
 	for (uint s = 0; s < mine.length(); ++s) {
 		const bool comm = mine[s] is commander;
-		if (mine[s].circuitDef.IsMobile() && !comm) continue;
+		if (mine[s].circuitDef.IsMobile() && !comm && int(s) != front) continue;
 		const AIFloat3 site = mine[s].GetPos(ai.frame);
 		for (uint di = 0; di < defs.length(); ++di) {
 			const float R = Facts::RadarRange(defs[di].GetName());
@@ -2329,10 +2390,30 @@ CCircuitDef@ BestTurret()
 	for (uint i = 0; i < c.length(); ++i) {
 		if (c[i] is null || !c[i].IsAvailable(ai.frame))
 			continue;
-		const float v = c[i].power / AiMax(1.f, Brain::Economist::MetalValue(c[i]));
+		// its power counts against the attackers it can answer: an armed enemy unit that outranges it shells it from out of
+		// its reach, so the tower's share is the seen armed enemy metal it reaches (all of it while none is seen). On power
+		// per metal alone the LLT won every pick (armllt 6776 vs armhlt 3) while their Janus and Thud outranged it (owner's
+		// game 2026-11-27, #126)
+		const float v = c[i].power * TurretReachShare(c[i]) / AiMax(1.f, Brain::Economist::MetalValue(c[i]));
 		if (best is null || v > bestV) { bestV = v; @best = c[i]; }
 	}
 	return best;
+}
+int trsFrame = -1; array<float> trsRange, trsMetal;
+float TurretReachShare(const CCircuitDef@ t)
+{
+	if (trsFrame != ai.frame) {
+		trsFrame = ai.frame; trsRange.resize(0); trsMetal.resize(0);
+		array<AIFloat3> ep, ev; array<CCircuitDef@> ed; array<float> ec, eh, eb; array<int> ef;
+		const uint n = AiGetEnemies(ep, ev, ed, ec, ef, eh, eb);
+		for (uint i = 0; i < n; ++i) {
+			if (ed[i] is null || !ed[i].IsMobile() || ed[i].GetMaxRange() <= 0.f) continue;
+			trsRange.insertLast(ed[i].GetMaxRange()); trsMetal.insertLast(Brain::Economist::MetalValue(ed[i]));
+		}
+	}
+	float all = 0.f, reached = 0.f;
+	for (uint i = 0; i < trsRange.length(); ++i) { all += trsMetal[i]; if (t.GetMaxRange() >= trsRange[i]) reached += trsMetal[i]; }
+	return (all > 0.f) ? reached / all : 1.f;
 }
 // Turret, camera and wall jobs go in the NORMAL band, below income (extractors, plants: HIGH). A defence only
 // protects income, so it comes after the income it protects (smoke 2026-11-25: in one band the builders took 20 LLTs
@@ -2470,7 +2551,10 @@ void Fortify()
 	if (!TurretSurvives(tur, tpos)) return;
 	lastFortify = ai.frame;
 	++forts;
-	@fortPending = aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::DEFENCE, Task::Priority::NOW, tur, tpos, tur.GetRadius() * 2.f, true, OrderLife(tur, tpos)));  // a site within its own footprint
+	// a plain job worth the metal lost in that cell (as MexPorc's towers, #126): NOW skipped the value comparison
+	@fortPending = aiBuilderMgr.Enqueue(TaskB::Common(Task::BuildType::DEFENCE, Task::Priority::NORMAL, tur, tpos, tur.GetRadius() * 2.f, true, OrderLife(tur, tpos)));  // a site within its own footprint
+	IBuilderTask@ fbt = cast<IBuilderTask>(fortPending);
+	if (fbt !is null) fbt.value = bestHeat;
 	AiLog("[ANV] Fortify: " + tur.GetName() + " covering the cell where we lost " + int(bestHeat) + " metal");
 }
 
@@ -2727,6 +2811,10 @@ IUnitTask@ MohoConTask(CCircuitUnit@ fac)
 	const float price = Brain::Economist::MetalValue(con) * shadow;
 	mohoWhy = "U=" + U + " C=" + C + " saving=" + int(AiMin(saving, 1e6f)) + " vs " + int(price);
 	if (saving <= price) return null;
+	// ...and against the fighter this lab would build instead, per metal (production's last fighter pick): ahead of the
+	// comparison it was always the constructor - the advanced lab made only armack and no T2 fighter for 20 minutes
+	// while their army reached 21637 strength against our 4192 (owner's game 2026-11-27, #126)
+	if (saving / AiMax(1.f, Brain::Economist::MetalValue(con)) <= lastBestRatio) { mohoWhy += " < fighter " + lastBestRatio; return null; }
 	++mohoCons;
 	return aiFactoryMgr.Enqueue(TaskS::Recruit(Task::RecruitType::BUILDPOWER, Task::Priority::HIGH, con, fac.GetPos(ai.frame), fac.circuitDef.GetRadius()));
 }
@@ -3141,7 +3229,9 @@ IUnitTask@ MakeTask(CCircuitUnit@ fac)
 	// ...both ways: an army over the plan's share yields to the constructor that brings the mix nearer (our lab reached
 	// 0.64 army by 4:00 against the plan's 0.48 and winners' ~0.45 - 3 constructors and 4-7 extractors vs their 5 and 8:
 	// replays.db, 60 bot-lab 1v1 winners; swe115)
-	else if (Opening::planArmyShare > 0.f && bestConDef !is null && bestJob == 0) {
+	// ...and only while ours is the stronger, as the half above only while theirs is: the split turned the best fighter into
+	// a constructor at strength 4192 against 21637 (f=43041, owner's game 2026-11-27, #126)
+	else if (Opening::planArmyShare > 0.f && bestConDef !is null && bestJob == 0 && sSurf >= eSurf) {
 		const float pS = Opening::planArmyShare;
 		const float mC = bestConDef.costM, mF = bestDef.costM;
 		const float dC = labArmyM - pS * (labArmyM + labConM + mC), dF = labArmyM + mF - pS * (labArmyM + labConM + mF);
@@ -3152,6 +3242,7 @@ IUnitTask@ MakeTask(CCircuitUnit@ fac)
 		}
 	}
 	if (bestDef is null) {
+		noneAt.set(fdef.GetName(), double(ai.frame));  // a lab of this type stood with nothing worth building (Tech: no second one)
 		AiLog("[ANV-PROD] " + fdef.GetName() + ": no unit adds value now:" + why);
 		return null;
 	}
@@ -3434,6 +3525,7 @@ float SquareShare(float S, float E)
 // the square root of that. n = 1: 1; 2: 0.87; many: 0.71.
 float Gran(float n) { const float m = AiMax(1.f, n); return sqrt((m + 1.f) / (2.f * m)); }
 
+dictionary noneAt;  // factory def name -> the last frame a lab of it had no unit worth building
 float lastBestRatio = 0.f;  // production's best value per metal at its last fighter pick (what army metal buys now)
 float peakE = 0.f, growthE = 0.f; int peakFrame = -1;
 dictionary memMax, memFrame;  // enemy type -> most seen at once; frame of that sighting  // strongest enemy surface strength seen, its measured growth /s
@@ -3851,6 +3943,17 @@ bool Allowed(const CCircuitDef@ facDef)
 		const float armyRet = Brain::Production::lastBestRatio;
 		// (no fighter priced yet: the army's worth is unknown, so it can't be beaten - it read 0 and tier 2 began at 2:00)
 		ok = (armyRet > 0.f && ret > 1.f && ret > armyRet) || banked || forced;
+		// ...the upgrade path is bought once: another lab of a type we have only adds units the ones we have can't make.
+		// If one of them stood with nothing worth building within the time this one takes to build, the new one would
+		// stand too. The bank alone ("banked") bought a second and a third advanced lab at 26 and 39 min while the first
+		// made no fighter (owner's game 2026-11-27, #126: "why do you even have 5 labs")
+		int same = 0;
+		for (uint i = 0; i < Brain::Intel::allFactories.length(); ++i) if (Brain::Intel::allFactories[i].circuitDef is facDef) ++same;
+		double idleAt = -1.0;
+		if (same > 0 && Brain::Production::noneAt.get(facDef.GetName(), idleAt) && (float(ai.frame) - float(idleAt)) / SECOND <= tBuild) {
+			ok = false;
+			why += ", one of our " + same + " stood idle " + int((float(ai.frame) - float(idleAt)) / SECOND) + "s ago";
+		}
 		why = "payback " + int(payback) + "s after " + int(Brain::Economist::mohoReady) + "s to build, producer life " + int(life) + "s: returns " + F2(ret) + "x per metal vs the army's " + F2(armyRet)
 			+ (banked ? ", banked" : "") + ", next extractor " + (mexBack >= 1e9f ? "none" : (int(mexBack) + "s")) + (forced ? ", enemy teched" : "");
 	} else {
@@ -5048,6 +5151,27 @@ AIFloat3 PickStart(const AIFloat3& in lo, const AIFloat3& in hi, const AIFloat3&
 			cands.insertLast(t3);  // (the simulation prices the short steps; winners' spots are 127-179 away, just past reach)
 		}
 	}
+	// a start inside a spot's footprint can't be built from: the engine won't place the extractor on the commander, which
+	// steps off first - the first extractor stood at 13 s against the plan's 6 (swe268 [ANV-STEPOFF] f=136, 50 < 56; winners
+	// 9 s, replays.db 57d1df6a, 18a2046b). A player stands beside it: out to the edge of both footprints (the extractor's
+	// radius + the commander's, unit facts), toward the nearest other spot, which it walks to next
+	if (Economist::mexT1 !is null) {
+		const float clear = Economist::mexT1.GetRadius() + planDef.GetRadius();
+		for (uint c = 0; c < cands.length(); ++c) {
+			for (uint i = 0; i < sp.length(); ++i) {
+				const float d = cands[c].distance2D(sp[i]);
+				if (d >= clear) continue;
+				int nj = -1;
+				for (uint j = 0; j < sp.length(); ++j)
+					if (j != i && (nj < 0 || sp[j].distance2D(sp[i]) < sp[uint(nj)].distance2D(sp[i]))) nj = int(j);
+				const float dx = ((nj >= 0) ? sp[uint(nj)].x : cands[c].x) - sp[i].x;
+				const float dz = ((nj >= 0) ? sp[uint(nj)].z : cands[c].z) - sp[i].z;
+				const float l = AiMax(1e-3f, sqrt(dx * dx + dz * dz));
+				cands[c] = AIFloat3(sp[i].x + dx / l * (clear + 1.f), 0.f, sp[i].z + dz / l * (clear + 1.f));  // +1: past the edge
+				break;
+			}
+		}
+	}
 	const float H = AiMax(1.f, Economist::Horizon());
 	const float ext = (Economist::mexT1 !is null) ? Economist::Extract(Economist::mexT1.GetName()) : 0.f;
 	AIFloat3 bestP = cands[0]; float bestV = -1e30f;
@@ -5512,6 +5636,9 @@ void CheckFailedSpot()
  *  Free units wait at home. Every decision is logged ([ANV-CMD]).
  */
 namespace Command {
+dictionary picketLast;  // each picket's position at the last update (moving: its order still stands)
+int seenArmedFrame = -1;  // the armed enemies seen, counted once per update (see the stay-home raid test)
+float seenArmedN = 0.f;
 /*
  * Pickets (owner's winners: singles spread early across their half, then one main squad; ~2 extractors lost by 12:00 vs
  * our 12-19 - replays.db): a lone raider kills a far extractor in seconds and the army needs 30-50 s to walk there (rv1:
@@ -5637,7 +5764,16 @@ void Pickets(array<CCircuitUnit@>@ freeUnits)
 		now.set("" + u.id, key);
 		// a picket holds its post: on attack-move it chased fast raiders away from it (Pawns killed chasing Incisors, 39 in
 		// rp2); standing, it fires at what enters its reach
-		if (u.GetPos(ai.frame).distance2D(site[bs]) > ud.GetMaxRange()) u.CmdMoveTo(site[bs]);
+		// once per post, and again only if it stands short of it (an order lost or done): sent every update, it was up to
+		// ~18 move orders a second while pickets walked (owner's game, #126 "how many commands are you sending")
+		const AIFloat3 up = u.GetPos(ai.frame);
+		if (up.distance2D(site[bs]) > ud.GetMaxRange()) {
+			const string here = int(up.x) + "," + int(up.z);
+			string was = "";
+			if (!picketLast.get("" + u.id, was)) was = "";
+			if (prev != key || was == here) u.CmdMoveTo(site[bs]);
+			picketLast.set("" + u.id, here);
+		}
 	}
 	picketAt = now;
 	for (int i = int(freeUnits.length()) - 1; i >= 0; --i) if (used[i]) { picketed.insertLast(freeUnits[i]); freeUnits.removeAt(i); }
@@ -6172,8 +6308,11 @@ void Update()
 		for (uint i = 0; i < pool.length(); ++i) { fc = fc + pool[i].GetPos(ai.frame); fSpeed = AiMin(fSpeed, pool[i].circuitDef.speed); }
 		fc = fc / float(pool.length());
 		fSpeed = AiMax(1.f, fSpeed);
-		float freeDps = 0.f;
-		for (uint i = 0; i < pool.length(); ++i) freeDps += pool[i].circuitDef.GetSustainedDps();
+		float freeDps = 0.f, poolS = 0.f, poolMetal = 0.f;
+		for (uint i = 0; i < pool.length(); ++i) {
+			freeDps += pool[i].circuitDef.GetSustainedDps();
+			poolS += EffThreat(pool[i].circuitDef); poolMetal += pool[i].circuitDef.costM;
+		}
 		array<AIFloat3> cp; array<float> cv; array<int> cid; array<float> chp; array<float> cspd; array<int> cix;
 		for (uint i = 0; i < n; ++i) {
 			if (eDef[i] is null || eDef[i].IsAbleToFly() || (eFlags[i] & 2) == 0) continue;
@@ -6295,7 +6434,12 @@ void Update()
 				}
 				cv[i] = AiMax(cv[i], cl);
 			}
-			score[i] = (t >= 1e8f) ? 0.f : cv[i] / AiMax(1.f, t);  // uncatchable: not a target
+			// what the fight costs us comes off what it gains: the square law's loss, our metal x (defence / strength)^2,
+			// all of it where the defence outweighs the pool. Value per second alone sent the army into their towers while
+			// their open extractors and constructors stood beside them (owner's game 2026-11-27, #126: "attacking the
+			// defenses instead of going around them"; "priorize maximalize damage by circumventing defenses")
+			const float rLoss = AiMin(1.f, dfc[i] / AiMax(1e-3f, trade * poolS));
+			score[i] = (t >= 1e8f) ? 0.f : AiMax(0.f, cv[i] - poolMetal * rLoss * rLoss) / AiMax(1.f, t);  // uncatchable: not a target
 		}
 		array<bool> pkUsed(picketed.length(), false);
 		array<int> pkPend;  // pickets the last target took: given back unless it made an op
@@ -6409,16 +6553,25 @@ void Update()
 			// home is worth one extractor of ours (its loss: metal + yield until rebuilt) x its square-law chance against a
 			// raider. Any positive raid beat staying, and the first Pawns left one by one for their corners while 1-2 Grunts
 			// killed 1-2 extractors at 2:49-3:06 in every game (spectator, swe13-20)
+			// what it keeps against what it risks comes first: a raid that gains nothing is skipped whatever home is worth, and
+			// home's value (two group defence valuations per candidate) took 90-95% of the AI's time late in the game, 40579 of
+			// 41697 stay-home candidates having no gain (owner's game 2026-11-27, #126: [ANV-PROF] Command::Update 183 s of 193 s
+			// per game minute at min 34; the game ran 10 minutes behind)
+			if (cid[best] < 0 && FightGain(cv[best], S, dfc[best], metal) <= 0.f) continue;
 			if (cid[best] < 0 && Opening::raidRate > 0.f && Economist::mexT1 !is null) {
 				const float rate = AiMin(Opening::raidRate, aiEconomyMgr.metal.income / AiMax(1.f, Opening::raidCostM));
 				float due = AiMax(0.f, Opening::raidArrive - Opening::raidLabAt) * rate;
 				// once their armed units have been seen, the raid is what we saw: the model's count stayed at 7.9 from 1 to 7
 				// Pawns and after the raid of 2 Grunts had come (spectator, swe21)
 				{
-					array<AIFloat3> ep1, ev1; array<CCircuitDef@> ed1; array<float> ec1, eh1, eb1; array<int> ef1;
-					const uint n1 = AiGetEnemies(ep1, ev1, ed1, ec1, ef1, eh1, eb1);
-					float seenArmed = 0.f;
-					for (uint e = 0; e < n1; ++e) if (ed1[e] !is null && ed1[e].IsMobile() && ed1[e].GetSustainedDps() > 0.f) seenArmed += 1.f;
+					// the armed enemies seen: the same for every candidate of this update, counted once
+					if (seenArmedFrame != ai.frame) {
+						seenArmedFrame = ai.frame; seenArmedN = 0.f;
+						array<AIFloat3> ep1, ev1; array<CCircuitDef@> ed1; array<float> ec1, eh1, eb1; array<int> ef1;
+						const uint n1 = AiGetEnemies(ep1, ev1, ed1, ec1, ef1, eh1, eb1);
+						for (uint e = 0; e < n1; ++e) if (ed1[e] !is null && ed1[e].IsMobile() && ed1[e].GetSustainedDps() > 0.f) seenArmedN += 1.f;
+					}
+					const float seenArmed = seenArmedN;
 					if (seenArmed > 0.f || Economist::lossPos.length() > 0) due = seenArmed;
 				}
 				{

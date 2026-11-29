@@ -398,8 +398,8 @@ Live quantities available to the script (used in the replacements below): `aiEco
 | anarva/misc/commander.as:162,164,168 | FG corvp `0.4/0.3/0.3` | RANDOM (dice weights) | corvp opener odds (FG) | As :232. |
 | anarva/misc/commander.as:186,187,188 | FG leglab `0.3/0.3/0.4` | RANDOM (dice weights) | leglab opener odds (FG) | As :232. |
 | anarva/misc/commander.as:192,194,198 | FG legvp `0.4/0.3/0.3` | RANDOM (dice weights) | legvp opener odds (FG) | As :232. |
-| task.as:67 | `float shake = SQUARE_SIZE * 32` | RANDOM (engine jitter, 256 elmo) | Default for `TaskB::Common`: the C++ core randomizes the build position by up to 256 elmos ("Alter/randomize position by offset") | shake = 0. Choose the site deterministically by value: build-power travel time from assigned builders, threat at the site, and adjacency or blocking. Spacing comes from the footprint fact (`xsize*SQUARE_SIZE`). |
-| task.as:102 | `float shake = SQUARE_SIZE * 32` | RANDOM (engine jitter, 256 elmo) | Same for `TaskB::Factory` (factory placement) | As above; for factories also weigh path distance to the front and exposure. |
+| task.as:67 | `float shake = SQUARE_SIZE * 32` | RANDOM (engine jitter, 256 elmo) | Default for `TaskB::Common`: the C++ core randomizes the build position by up to 256 elmos ("Alter/randomize position by offset") | **DONE 2026-11-29**: the core no longer applies it (BuilderTask.cpp, NanoTask.cpp: the search from the task position finds the nearest buildable site; plant sites ranked by tower cover then build time, #126). shake = 0. Choose the site deterministically by value: build-power travel time from assigned builders, threat at the site, and adjacency or blocking. Spacing comes from the footprint fact (`xsize*SQUARE_SIZE`). |
+| task.as:102 | `float shake = SQUARE_SIZE * 32` | RANDOM (engine jitter, 256 elmo) | Same for `TaskB::Factory` (factory placement) | **DONE 2026-11-29** (as above). As above; for factories also weigh path distance to the front and exposure. |
 
 ## 2. THRESHOLD / WEIGHT
 

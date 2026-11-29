@@ -1073,4 +1073,45 @@ docs/spectator/swe166..170.md, swe166-170-summary.md.
     the lab's metal gap (6.6 of 6.8 M/s -> worth ~0), and the core values the commander's post-lab extractor over only the
     time until a constructor could build it (`[ANV-MEXVAL] window 36 (H 664)`, pick cost 1189 vs a solar's 2-16), so 4 solars
     came first. Army 0-31 at 2:00 (winners 86). Notes: docs/spectator/swe252*.md.
-- **f2169a0 + 0ac2d1f, the plans decide before the lab whether it is affordable or not (swe257-261, running).**
+- **f2169a0 + 0ac2d1f, the plans decide before the lab whether it is affordable or not (swe257-261):** stops 4:00, 4:00,
+  3:00, 4:00, 4:00. The vs_winners gaps are unchanged (1:00 e_inc 50 vs 78; mex_before_lab 2 vs 3; energy_before_lab 1 vs 3).
+- **Core 25ce955e/35f0bbf4/44197924, the commander's extractor window is bounded by when another crew could build the spot:**
+  - The crews are workers, units in production and each plant's constructor stream.
+  - Results:
+    - swe262x stopped at 4:00 (the window stayed 38: the mechanism didn't act);
+    - swe263-265 stopped at 3:00 x3 (the commander walked 1603 out);
+    - swe268-272 stopped at 3:00, 4:00, 3:00, 4:00, 3:00.
+  - Windows are bounded now (largest 70-170 s, was 900-1240), but the near spots go to the constructor that is due. So the
+    far spot keeps the larger window: swe270 MEXEXEC spot=67 dist=1843, commander 1213-1492 from base at 150-180 s.
+  - The plan drifts from the live game. The first extractor came at 13 s against the plan's 6 s ([ANV-STEPOFF] f=136: the start
+    stood inside the spot's footprint), and the 3rd extractor before the lab is lost live.
+- **Start beside the footprint + the commander's walk back charged (script and core; swe273-277):** stops 5:00, 3:00, 5:00,
+  3:00, 3:00. STEPOFF gone (first extractor 9 s, winners 9-10 s); 16.9 M/s at 3:00 in swe273 (winners 12.6).
+  - Start candidates are moved out of extractor footprints, to the edge toward the nearest spot.
+  - AnarvaJobTime adds the commander's distance from base over its speed to a job's busy time.
+  - Notes: docs/spectator/swe263*-swe277*.md.
+- **#126, the owner's 55-minute Comet game (2026-11-27), worked point by point (script + core; swe278-282):**
+  - Lag: SpotRaids split into a per-spot context and the answer time; DefenceGainOf cached per frame on the ledger version;
+    the stay-home test checks the raid's own gain first; pickets re-ordered only when their post changed or they stand
+    still. Command update 40-128 ms per game minute (swe273: 1639; owner's game: 183 s of 193 s at min 34).
+  - Idle builders: the core no longer reads the queue right after an order (AI commands apply later: "refused" x7241,
+    "kept" x0); a builder whose re-sent order is dropped again with no progress counts a refusal (job time x n+1) and
+    leaves the job through the task (RemoveAssignee - AssignTask(worker) crashed in ITravelAction::SetPath, load126).
+  - Waste: a bank is "full" when it fills within one job window at the surplus (2450/2450 failed `cur >= store`, nano
+    and lab gains read 0 all game with 63-145 M/s overflow); a resurrected wreck is valued as a unit (fighter value per
+    metal), not as storage metal; recruit delay measured to the order's arrival (was its start: 7.6 min re-send waits).
+  - T2: extractor upgrades (MohoConTask) by the saving per metal against the fighter's; the advanced lab's constructor
+    half only while ours is the stronger; a second lab of a type only if none stood idle within its build time.
+  - Placement: one energy plant at a time (a builder joins an unfinished plant when that finishes sooner); towers and
+    fortify at NORMAL with their value (was NOW: no comparison, no safety check - 13 builders died at 30-36 min).
+  - Army: raid targets by value net of the square-law loss (defence/strength)^2; tower choice weighted by the share of the
+    seen armed enemy metal it reaches; radar valued on inferred hidden strength (their income x our strength per income)
+    with the army's front unit as a site.
+  - swe278-282 (with the above): stops 3:00, 5:00, 3:00, 3:00, 3:00; no crash. Three of the 3:00 stops are on damage
+    share with 98-231 damage in total while income and army were even or ours (swe282: 18.1 vs 11.2 M/s, army 440 vs
+    172) - the scout Rover's death trips it. The late-game changes can't show under stops at 3-5 min.
+  - Next (built, not yet installed): build sites ranked by tower cover then build time; the random site offset (`shake`,
+    AUDIT task.as:67/102) removed from BuilderTask and NanoTask.
+  - Next gap: single-Flash pickets against Incisor pairs (swe279: posts at win share 0.48, the four extractors lost at
+    picket sites while the army of 10 arrived one unit at a time); the third extractor at 120-136 s (winners 31-52 s).
+  - Notes: docs/spectator/swe278*.md - swe282.md, swe278-282-summary.md.
