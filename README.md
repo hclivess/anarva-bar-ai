@@ -3,7 +3,8 @@
 Two things in one repository:
 
 - **A new AI.** It decides everything from the live game: values computed from unit facts and measured
-  state, with no dice and no hand-picked constants. It runs on its own build of BARb's C++ core.
+  state, with no dice and no hand-picked constants. It is written in Rust (`core-rs/`) and talks to the engine
+  directly; no BARb, CircuitAI or AngelScript code is left in it.
 - **A BAR data lab.** Hundreds of top-player replays are played back headless and stored in one SQLite database:
   economy by minute, every unit built with time and place, kills by attacker and victim, commander tracks. The
   figures below come from it, and so does every claim the AI's decisions rest on (see [Replay study](#replay-study)).
@@ -16,7 +17,7 @@ Purāṇa (6.10), Anarvā is one of the generals who served under Vṛtrāsura, 
 design. BARb plays by arbitrary constraints: hand-tuned cutoffs, fixed timers, dice rolls, a build order
 from a table. Anarvā removes them. Every choice is argued from the situation in front of it.
 
-## Status (2026-11-26)
+## Status
 
 ![What 1v1 winners have by each minute, and where Anarvā stands](docs/replay_research.gif)
 
@@ -27,7 +28,7 @@ from a table. Anarvā removes them. Every choice is argued from the situation in
 (Canis River, Armada against Cortex, 2026-11-26) traded 1.04 / 0.89 / 0.91 damage dealt per damage taken and kept the
 commander alive in two, but lost on points: BARb's buildings stood at ~30k against ours at ~1.5k.
 
-**Where it stands against the 1v1 winners:**
+**Where it stood against the 1v1 winners** (2026-11-26, before the Rust core):
 - **Fights:** about even now (trade 0.6–1.2, from 0.3–0.85). Units fire at what is in reach, fights are priced by the
   square law, and the army holds a position between fights (see *Armies* below).
 - **The first six minutes:** about half the winners' income (~10 against 19 metal/s at 4:00) and a fraction of their
@@ -35,17 +36,32 @@ commander alive in two, but lost on points: BARb's buildings stood at ~30k again
 - **Extractors:** 12–19 lost per game against the winners' ~2 by minute 12. Enemy buildings were never valued as ours
   are, so the army rarely hits BARb's economy (issue #107).
 
-**Recent changes** (each a computed decision; what helped and what didn't is in [CLAUDE.md](CLAUDE.md)):
-- **Army:** units fight what is in reach; fights are priced by the square law; revealed defences are inverted from the
-  square law and forgotten once seen again; free units hold the median point of our extractors (*Hold*, #106).
-- **Commander:** stays on ground it can watch and cloaks when standing is worth the energy (1v1 winners keep it near base).
-- **Radar:** built from when the earliest enemy raid can arrive (it was never built before).
-- **Tier 2:** taken when the upgrades' measured return beats the army's value per metal; every builder can assist an
-  extractor upgrade.
-- **Towers:** builders now take tower jobs at raided extractors (a BARb safety rule kept them away).
-- **Opening:** walks priced by path length; start positions include the centre of each triangle of spots.
+**Latest game** (rs106, Comet Catcher Remake 1.8, Armada against Cortex, 2026-11-30): at 13:00 metal income
+50.7/s against BARb's 45.8, army 3,782 metal against 4,660, buildings 5,852 against 10,481. The army held at home: it
+put BARb's army at ~21,000 metal against 4,660 real. Each change and its games are in [PROGRESS.md](PROGRESS.md); what
+helped and what didn't is in [CLAUDE.md](CLAUDE.md).
 
 **Goal:** first 100% of 1v1 games against BARb hard, then one Anarvā against six BARbs on every map type.
+
+## Watching a game live
+
+![The live page for rs124 on Hooked: score, battlefield, economy, every decision and the minute-by-minute checks](docs/live_page.gif)
+
+*`python tools/live.py`, then <http://localhost:8790> (`?run=<run>` for a finished game; the newest run by default). It
+reads the game's log and the harness files and refreshes every 5 s; the game is never touched. Recorded from rs124
+(Hooked 1.1.1, Anarvā as Armada against BARb hard as Cortex, lost at 15:11). Regenerate with
+`python tools/make_live_gif.py --run <run>`.*
+
+The page shows, for both sides:
+
+| Section | What it shows | From |
+|---|---|---|
+| Score | clock, metal income, army, buildings, metal killed, our guess of BARb's army against the truth | `[HARNESS] stats`, the army's estimate |
+| Battlefield | the ground, every unit (building, unit, under construction), start box, chosen and assumed starts, scout targets, retreats, the army's last stance | `live_map.txt`, `live_units.txt`, `[ANV-START]`, `[ANV-SCOUT]`, `[ANV-SAFE]` |
+| Economy | metal and energy income, army, buildings, both stores, every 10 game seconds | `live_series.txt` |
+| Decision timeline | what each lab made, what was finished, the builders' choice, the army's action, scouts, retreats | `[ANV-FAC]`, `[ANV]`, `[ANV-PICK]`, `[ANV-ARMY]` |
+| Decision charts | the army's inputs (ours, BARb as we thought, BARb real, budget), builders' choices and lab output per minute, compute time per part | `[ANV-ARMY]`, `[ANV-PICK]`, `[ANV-FAC]`, `[ANV-TIME]` |
+| Checks | each minute: stall or waste, stores, incomes, extractors, army ratio, movement, trades, idle builders and labs | `[ANV-CHECK]` |
 
 ## How Anarvā is developed
 
@@ -65,8 +81,8 @@ flowchart TB
     Y["Yardstick: the 1v1 winners' median curves<br/>metal, energy, army by minute<br/><code>runs/replays.db</code>, <code>swing.py --yardstick winners</code>"]
     A["Awareness: what the AI knows, every 30 s<br/>army position, spread, forward share; squads, pickets;<br/>commander; map spots; sight; radars; known enemy<br/><code>[ANV-AWARE]</code>"]
     G["Offline analyst (gradient boosting)<br/>game-minute states -> next-minute swing<br/>ranks where to work; never inside the AI<br/><code>tools/analyst.py</code>"]
-    S["AngelScript decisions<br/>live values from unit facts and the game;<br/>no constants, dice or fitted weights"]
-    C["Core DLL<br/>bridge, engine facts, job valuation"]
+    S["Rust brain <code>core-rs/src/brain</code><br/>live values from unit facts and the game;<br/>no constants, dice or fitted weights"]
+    C["Engine interface <code>core-rs</code><br/>unit facts, world state, orders"]
     P1 --> Y
     P2 --> Y
     A --> Y
@@ -88,9 +104,10 @@ flowchart TB
 
 ## How it decides
 
-Anarvā runs on its own build of BARb's C++ core (CircuitAI plus [`core/circuitai.patch`](core/circuitai.patch))
-with its own AngelScript brain (`Anarva/stable/script/anarva/misc/brain.as`). The rules (from
-[CLAUDE.md](CLAUDE.md)):
+Anarvā is one Rust library (`core-rs/`) that the engine loads as `SkirmishAI.dll` / `libSkirmishAI.so`. The engine
+interface (`ffi`, `game`, `engine`) reads unit and weapon facts from the game's own definitions at start (`defs.rs`)
+and the world each frame (`world.rs`); the decisions are in `brain/` (start, economy, construction sites, army). The
+rules (from [CLAUDE.md](CLAUDE.md)):
 
 - **No random numbers, no hand-picked constants.** A decision is a live comparison of value
   (metal-equivalent over the planning horizon, minus risk), from measured game state and unit facts. The
@@ -107,13 +124,36 @@ Examples of what that means in practice:
 | Which job a constructor takes | seconds until the job pays back at *shadow prices*: metal is worth nothing while it overflows, energy is priced at our own spending ratio while it is the bottleneck, and a job without a yield (lab, turret) is paid from stock and then income |
 | How much energy | the energy needed to spend the metal we earn, at the energy/metal ratio of what our factories build. Converters' draw counts as surplus, not need |
 | How many constructors | enough to claim the unclaimed extractor spots within the horizon (walk + build per spot), and only while we are not weaker than the enemy army we know of |
-| Strength | each known enemy unit counted once, on the same Lanchester measure as ours: sqrt(dps × health). The commander's D-gun is excluded, since it fires only on order |
+| Strength | each known enemy unit counted once, on the same Lanchester measure as ours: sqrt(dps × health). A commander's D-gun counts at most the target's health per shot, no faster than its reload or than the energy income pays for the shot (rs124: BARb's commander D-gunned our attack while it read as one tenth of its force) |
 | When to tech | the upgrades' return over the producer life measured in this game (each upgrade earns from when it stands, at all our build power) must beat what the same metal buys as army |
 | Reclaiming our own plants | only when a plant we can build now (not vent-bound) makes more energy per metal, and energy stays in surplus without it |
 | Faction | from the commander that actually spawned: a random side resolves only then |
 
 Every builder choice is logged with its alternatives (`[ANV-PICK]` lines: the job taken and the best job
 of each other type, in seconds), so each economic decision can be read from the log.
+
+## The economy simulator
+
+![The simulator against rs124: every 5 game seconds the AI's 30 s forecast of its metal and energy stores, against what the stores did](docs/simulator.gif)
+
+*rs124 (Hooked 1.1.1): 177 forecasts, mean error 30 s on of 67 metal and 143 energy. Orange is the forecast made at
+the clock, faint orange the five before it, blue the store the harness measured. Regenerate with
+`cargo run --release --example sim_check -- ../runs/<run>/g00 30 --paths ../runs/<run>/sim_paths.csv` (in `core-rs/`),
+then `python tools/make_sim_gif.py --run <run>`.*
+
+A player reads the bars and works out the next half-minute in their head ("start the lab now and energy runs dry in
+20 s"). Anarvā does the same with a model: `core-rs/src/brain/sim.rs` plays our economy forward second by second by the
+engine's own rules, from the state `Brain::sim_state` reads off the live game.
+
+- A job starts when its builder reaches the site, and draws build power × cost / build time of each resource.
+- Short of a resource, every job slows by the same share (a stall slows all, it stops none). Upkeep is paid first.
+- A finished producer adds its income; a finished lab starts drawing for what it makes.
+- Converters run only on energy above the team's converter level (`mmLevel`, read live); stores cap, the rest is lost.
+
+Every 5 game seconds the game logs `[ANV-SIM]`: the state, its 30 s forecast, and the engine's measured draw next to
+the model's. `sim_check` replays every logged state through the same code the AI runs and sets it against the harness
+truth, so a change to a forecast is checked on every logged game before a single game is played. Reading the
+converter level off the game, for example, cut the energy error from 901 to 249 (rs122) without a game.
 
 ## The replay analyzer
 
@@ -155,6 +195,16 @@ The full table list is in [REPLAYS.md](REPLAYS.md).
 capture (`runs/replays_deep.db`, started 2026-11-30) holds 11 top-player 1v1s and 9 of our own games: 631,939 unit
 positions, 89,457 orders and 127,092 state changes.
 
+**Our own games, from the same capture.** Each of our games is captured from its demo too (`game_view.py capture
+<run>`), so it can be read with the same tools as a winner's, plus what Anarvā knew:
+
+![rs124 from its deep capture: every unit of both sides, with BARb's units faint where we had no sight of them](docs/our_game.gif)
+
+*rs124, Hooked 1.1.1: Anarvā (Armada, orange) against BARb hard (Cortex, blue). BARb's units are drawn solid while we
+had them in sight, hollow on radar only, faint unseen (`d_pos.los`). At 10:00 our army led 1642 to 605 and attacked
+BARb's base, of which almost every building had never been seen. Regenerate with
+`python tools/make_replay_gif.py --id ours-rs124 --out docs/our_game.gif --step 6`.*
+
 **The tools:**
 
 | Tool | What it does |
@@ -173,7 +223,9 @@ positions, 89,457 orders and 127,092 state changes.
 | `python tools/symbolize.py runs/<run>/g00/infolog.txt` | a crash's `SkirmishAI.dll` frames as Rust function and line |
 | `python tools/vs_winners.py runs/<batch> ...` | our games against the 1v1 winners, minute by minute and the opener, gaps ranked by the winners' spread |
 | `python tools/analyze_replays.py`, `analyze_comm.py`, `analyze_groups.py` | economy curves and milestones, commander behaviour, how fighters group |
-| `python tools/make_replay_gif.py --id <id>` | the animation above, for any replay with a deep capture |
+| `python tools/make_replay_gif.py --id <id>` | the animations above, for any replay with a deep capture; `--id ours-<run>` draws one of ours with our sight |
+| `cargo run --release --example sim_check -- ../runs/<run>/g00` | the [economy simulator](#the-economy-simulator) on every state a game logged, against the truth; `make_sim_gif.py` draws it |
+| `python tools/live.py` | the live page of the game being played ([above](#watching-a-game-live)); `make_live_gif.py` records it |
 
 **How Anarvā uses it.** The replays are the yardstick and the source of reasons, never an input to the AI. Before
 any decision is changed, a winner's game is laid out building by building next to one of ours (`replay_view.py
@@ -184,17 +236,7 @@ the winners' spread, and the next change targets the top gap.
 
 ## Replay study
 
-500 games of leaderboard players (1v1 to 8v8, FFA) are downloaded to `ref/lib/` (see
-[REPLAYS.md](REPLAYS.md)). `tools/replay_db.py run` plays each one back once, headless, with the analyzer widget, and stores
-everything in SQLite (`runs/replays.db`), so no replay is ever played twice:
-
-- per minute and player: metal and energy income, banked and storage, spending, army, defence and economy
-  value, constructors, build power, extractors and their income, factories
-- every unit built, with time, place and kind
-- the damage and kill matrix by attacker unit and victim unit (for studying fights; the AI never reads it as a table)
-- the commander's track, what it built and where it died
-
-1v1 is parsed first. Progress: `python tools/replay_db.py status`.
+What the analyzer's database says about top-player 1v1s (`runs/replays.db`).
 
 **Milestones of the 1v1 winners** (107 winning players; when each first appears, and how many get there):
 
@@ -320,92 +362,25 @@ from both a bot lab and a vehicle plant; they spread it to scout and raid, then 
 their own half and pushes only when ahead; their core units are fast enough to reach where raids come. Squad and army
 lines: `[REPLAY] SQUAD`, `[REPLAY] ARMY` (analyzer), `[ANV-SQUAD]` (Anarvā).
 
-## The C++ core
+## Where the core came from
 
-### Where it comes from
+Anarvā began as scripts on BARb, which is **CircuitAI**, an AI rlcevg began on 2014-08-11 for **Zero-K**, another
+game on the Spring engine, adapted to Beyond All Reason later (917 commits, 186 of 292 dated source files from
+2014-2016). It kept working across BAR's many balance changes because it reads every unit from the game's definitions
+at run time.
 
-The core is BARb, which is **CircuitAI**, an AI rlcevg began on 2014-08-11 for **Zero-K**, another game on the Spring
-engine. It was adapted to Beyond All Reason later. Our build is pinned to commit `f4a6ca3` (2026-08-31). Its history:
-
-| Measure | Value |
-|---|---|
-| Commits | 917, of which rlcevg wrote 878 |
-| Busiest year | 2015, with 191 commits |
-| Recent years | 18-39 commits a year from 2022 |
-| File ages | 186 of 292 dated source files were created in 2014-2016 (their `Created on:` headers) |
-
-BAR's units, economy and balance have changed many times since then, and the code still runs. It works because it
-doesn't know the game: it talks to the engine's skirmish AI interface, which Spring and its successor Recoil have
-kept stable, and it reads every unit from the game's definitions at run time. BAR-specific behaviour lives in
-configs and AngelScript on top.
-
-That age is also why Anarvā trusts no inherited rule. Old assumptions still sit in the code. The start placement
-still cites Zero-K's `ai_is_valid_startpos` command, a game we don't play. Several of the blockers we found were
-gates from that era that nobody had revisited:
-- a "goal build time" bound that kept every builder off extractor upgrades;
-- an enemy-influence skip that kept builders off towers at raided extractors;
-- a factory value based on overflow that blocked the advanced lab for good.
-
-Each is replaced with a computed decision as we meet it ([AUDIT.md](AUDIT.md)).
-
-### The bridge
-
-The scripts see the battlefield through a bridge the patch adds:
-
-| Script API | What it gives |
-|---|---|
-| `AiGetEnemies(...)` | every known enemy: position, velocity, type, metal cost, flags, health, build progress |
-| `AiGetEnemyGroups(...)` | the core's clusters of enemy units: centre, metal, threat |
-| `AiGetTeamUnits()`, `AiGetMetalSpots(...)`, `AiGetWrecks(...)` | our units, extractor spots, wrecks |
-| `AiGetElevation(x, z)` and terrain queries | height, line of sight |
-| `aiThreat.GetThreatAt(unit or def, pos)` | enemy fire a unit would take at a spot |
-| `def.GetRangeAt(heightDiff)`, `def.CanBuild(def)`, `def.GetRadius()` | reach from a height, build options, footprint |
-
-Unit facts the bridge can't see (build options, stockpile times, extraction, upkeep, geothermal vents,
-commander metal make) are generated from the game's unit files by `tools/gen_facts.py` into `misc/facts.as`.
-
-It reads from either source, told apart by whether the path holds `packages/`:
-
-```
-python tools/gen_facts.py <units_dir> misc/facts.as   # evaluates each units/*.lua on its own
-python tools/gen_facts.py <data_dir>  misc/facts.as   # runs the whole definition chain
-```
-
-The second runs `init.lua → gamedata/unitdefs.lua → gamedata/unitdefs_post.lua` under LuaJIT and
-reads the `.sdp` pool directly, so it needs no `rapid_extract.py` step and sees what the game ends up
-with. The two agree exactly on extraction, upkeep, build options, EMP, crawling bombs and resurrect
-for every unit per-file evaluation sees; what it adds is raptor costs (which `unitdefs_post.lua`
-assigns) and the scavenger variants, which are generated and so have no file to evaluate. Neither is
-in play in a 1v1, which is why the per-file source remains the default.
+Its age is also why Anarvā trusts no inherited rule. Several blockers we found were gates from that era that nobody
+had revisited: a "goal build time" bound that kept every builder off extractor upgrades, an enemy-influence skip that
+kept builders off towers at raided extractors, a factory value based on overflow that blocked the advanced lab for
+good. Each became a computed decision ([AUDIT.md](AUDIT.md)), and on 2026-11-30 the whole core was replaced by the
+Rust library: no CircuitAI code, no AngelScript, no generated fact tables. The old patch, scripts, configs and
+release installers were removed from the repository; they remain in its git history.
 
 ## Install
 
 You need Beyond All Reason installed and started at least once (so it has downloaded an engine).
 
-### From a release
-
-1. Download the archive for your OS from the [latest release](https://github.com/hclivess/anarva-bar-ai/releases/latest):
-   - Windows: `anarva-<version>-windows-x64.zip`
-   - Linux: `anarva-<version>-linux-x64.tar.gz`
-2. Extract it. Don't run the installer from inside the zip.
-3. Run the installer: double-click `install.cmd` on Windows, or run `./install.sh` on Linux.
-
-   It finds your BAR data folder. If it finds several or none, it asks you, and you can also pass the
-   path as an argument. It copies `Anarva/stable` there together with Anarvā's own core library
-   (`SkirmishAI.dll` / `libSkirmishAI.so`). The scripts need that core's bridge, so BARb's stock library
-   won't run them.
-4. The lobby lists only its built-in AIs by default. To show Anarvā:
-   - Create an empty `devmode.txt` in the data folder (the installer offers to do it).
-   - Restart the lobby.
-   - Open **Settings → Developer** and untick **simple AI list**.
-
-   Anarvā appears as **"Anarva stable"**.
-
-Remove it with `install.cmd -Uninstall` / `./install.sh --uninstall`; `-DryRun` / `--dry-run` shows what
-would happen without changing anything.
-
-The last release (v0.1.0) predates the rework. A new release follows once Anarvā wins its 1v1s; until then,
-build from source.
+There is no release of the Rust core yet: a release follows once Anarvā wins its 1v1s. Until then, build from source.
 
 ### From source (developers)
 
@@ -413,6 +388,8 @@ build from source.
   the tests on every push: `.github/workflows/ci.yml`).
 - Deploy with `tools/install.ps1`: it copies `core-rs/target/release/SkirmishAI.dll` into the `Anarva` AI folder and
   refuses, changing nothing, while a running BAR holds the library.
+- To list Anarvā in the lobby: create an empty `devmode.txt` in the BAR data folder, restart the lobby, open
+  **Settings → Developer** and untick **simple AI list**. It appears as **"Anarva stable"**.
 - Test one game at a time: `python tools/swing.py runs/<name> --map "Comet Catcher Remake 1.8" --minutes 60`. It plays
   Anarvā (Armada) against BARb hard (Cortex), stops the game once we are behind on both economy and army, and then runs
   the post-game assessment: `tools/check_game.py` against the 1v1 winners (`runs/<name>/check_game.txt`), a crash's
@@ -420,17 +397,6 @@ build from source.
   (`tools/game_view.py`, `runs/<name>/blind.txt`).
 - A change gets five such games: `tools/batch_vs_winners.sh rs087 rs088 rs089 rs090 rs091`, which ends with
   `tools/vs_winners.py` ranking the gaps to the winners.
-
-### Windows says the script is not safe
-
-The installer is a plain, unsigned script, so Windows may warn about it.
-
-- **SmartScreen "Windows protected your PC"**: click **More info → Run anyway**.
-- **Downloaded-file block**: unblock the zip before extracting (Properties → **Unblock**, or
-  `Unblock-File .\anarva-<version>-windows-x64.zip`).
-- **Check the download is ours**: compare `Get-FileHash .\anarva-<version>-windows-x64.zip -Algorithm SHA256`
-  with the `.sha256` file on the release page. On Linux, run `sha256sum -c anarva-<version>-linux-x64.tar.gz.sha256`.
-- If Defender flags it, report the false positive at <https://www.microsoft.com/wdsi/filesubmission>.
 
 ### Why there is no macOS build
 
@@ -472,11 +438,7 @@ Yes. Only the player hosting the AI needs it installed (see [Anarva/README.md](A
 - [PROGRESS.md](PROGRESS.md): test log.
 - [GitHub issues](https://github.com/hclivess/anarva-bar-ai/issues): open work. Every remark from the owner's
   games becomes an issue.
-- Developer tools in `tools/`:
-  - `batch.py` and `run_match.py`: headless matches, including 1vN.
-  - `replay_db.py`: the replay database.
-  - `gen_facts.py`: unit facts, from extracted `units/` or from the full definition chain
-    (`tools/lua/unitdefs_host.lua` provides the engine environment the chain needs).
-  - `analyze_maps.py`: map analysis.
+- Developer tools: the table under [The replay analyzer](#the-replay-analyzer); also `batch.py` and `run_match.py`
+  (headless matches, including 1vN) and `analyze_maps.py` (map analysis).
 
 License: GPL-2.0, the same as CircuitAI and Beyond All Reason, which this is derived from.
