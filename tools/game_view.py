@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""
+One of our games: the truth (its deep capture, `replay_deep.py capture`, id ours-<run>) joined with what Anarva logged it
+knew and decided (runs/<run>/g00/infolog.txt). The replay shows what happened, the log what the bot believed: our bugs
+live between the two (smk369: a Grunt out of sight killed two extractors and was no target for 22 s).
+
+  python tools/game_view.py blind    <run> [--team 0]              # each of our losses: was its killer seen, heard, targeted?
+  python tools/game_view.py timeline <run> --from 180 --to 240      # truth events and our decisions, frame by frame
+  python tools/game_view.py capture  <run>                          # capture the run's demo into the deep db first
+
+The deep capture's frames and the log's frames are the same game frames (one demo, one engine).
+"""
+import argparse
+import glob
+import os
+import re
+import subprocess
+import sys
+from collections import defaultdict
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import replaylib as rl  # noqa: E402
+
+LINE = re.compile(r"\[f=(-?\d+)\] Skirmish AI <[^>]*>: \[(ANV-[A-Z]+)\] ?(.*)")
+
+
+def log_lines(run):
+    out = []
+    for path in sorted(glob.glob(os.path.join(rl.ROOT, "runs", run, "g*", "infolog.txt")))[:1]:
+        for ln in open(path, encoding="utf-8", errors="replace"):
+            m = LINE.search(ln)
+            if m:
+                out.append((int(m.group(1)), m.group(2), m.group(3).rstrip()))
+    return out
+
+
+def ally_of(r, team):
+    return r.teams.get(team, {}).get("ally", team)
+
+
+def seen_bits(r, uid_u, ally, f0, f1):
+    """Per position sample of unit u in [f0, f1]: (f, sight, radar) as the ally team had it."""
+    rows = r.db.execute("SELECT f, los FROM d_pos WHERE replay_id=? AND u=? AND f BETWEEN ? AND ? ORDER BY f",
+                        (r.id, uid_u, f0, f1)).fetchall()
+    return [(f, bool((los >> (2 * ally)) & 1), bool((los >> (2 * ally)) & 2)) for f, los in rows]
+
+
+def cmd_blind(a):
+    r = rl.Replay("ours-" + a.run)
+    logs = log_lines(a.run)
+    ally = ally_of(r, a.team)
+    by_uid = {d["uid"]: u for u, d in r.units.items() if d.get("uid") is not None}
+    print(f"{r.id}: our losses to the enemy, team {a.team}")
+    print(f"{'died':>6} {'unit':12s} {'killer':14s} {'hit from':>8} {'in sight':>8} {'radar':>6} {'heard':>6} {'op on it':>9}  log about the killer")
+    for u, d in sorted(r.units.items(), key=lambda kv: kv[1]["died_f"] or 0):
+        if d["team"] != a.team or not d["died_f"] or d.get("killer_team") in (None, a.team) or d.get("killer_u") is None:
+            continue
+        k = d["killer_u"]
+        kd = r.units.get(k, {})
+        kuid = kd.get("uid")
+        first = r.db.execute("SELECT MIN(sec) FROM d_dmg WHERE replay_id=? AND vic_u=? AND att_u=?", (r.id, u, k)).fetchone()[0]
+        f_hit = (first * rl.FPS) if first is not None else d["died_f"]
+        bits = seen_bits(r, k, ally, f_hit - rl.FPS, d["died_f"])
+        sight = sum(1 for b in bits if b[1]) / max(1, len(bits))
+        radar = sum(1 for b in bits if b[2]) / max(1, len(bits))
+        heard = next((f for f, tag, txt in logs if tag == "ANV-HEARD" and " new " + str(kd.get("def")) in txt
+                      and f_hit - rl.FPS <= f <= d["died_f"]), None)
+        op = next((f for f, tag, txt in logs if tag == "ANV-CMD" and f >= f_hit - rl.FPS
+                   and (f"op enemy {kuid} " in txt or f"op enemy {kuid}:" in txt)), None)
+        about = [f"{rl.mmss(f)} {txt[:90]}" for f, tag, txt in logs
+                 if tag == "ANV-CMD" and kuid is not None and re.search(rf"enemy {kuid}\b", txt) and f_hit - rl.FPS <= f <= d["died_f"]]
+        print(f"{rl.mmss(d['died_f']):>6} {d['def']:12s} {str(kd.get('def')) + '#' + str(kuid):14s} {rl.mmss(f_hit):>8} "
+              f"{sight:8.0%} {radar:6.0%} {rl.mmss(heard) if heard else '-':>6} {rl.mmss(op) if op else '-':>9}  "
+              + (" | ".join(about[:2]) if about else ""))
+
+
+def cmd_timeline(a):
+    r = rl.Replay("ours-" + a.run)
+    f0, f1 = int(a.frm * rl.FPS), int(a.to * rl.FPS)
+    ev = []
+    for u, d in r.units.items():
+        if d["born_f"] and f0 <= d["born_f"] <= f1 and r.kind(u) != "static" or (d["born_f"] and f0 <= d["born_f"] <= f1 and d["team"] == a.team):
+            ev.append((d["born_f"], "truth", f"team {d['team']} {d['def']}#{d.get('uid')} started at ({d['x']},{d['z']})"))
+        if d["died_f"] and f0 <= d["died_f"] <= f1:
+            kd = r.units.get(d.get("killer_u"), {})
+            ev.append((d["died_f"], "truth", f"team {d['team']} {d['def']}#{d.get('uid')} died"
+                       + (f" to {kd.get('def')}#{kd.get('uid')}" if kd else "")))
+    for sec, att, vic, w, dmg in r.db.execute("SELECT sec, att_u, vic_u, weapon, SUM(dmg) FROM d_dmg WHERE replay_id=? AND sec BETWEEN ? AND ? "
+                                              "GROUP BY sec, att_u, vic_u", (r.id, f0 // rl.FPS, f1 // rl.FPS)):
+        vd, ad = r.units.get(vic, {}), r.units.get(att, {})
+        if vd.get("team") == a.team:
+            ev.append((sec * rl.FPS, "truth", f"hit: {vd.get('def')}#{vd.get('uid')} took {dmg:.0f} from {ad.get('def')}#{ad.get('uid')}"))
+    keep = set(a.tags.split(","))
+    for f, tag, txt in log_lines(a.run):
+        if f0 <= f <= f1 and tag in keep:
+            ev.append((f, tag, txt[:180]))
+    for f, src, txt in sorted(ev, key=lambda e: (e[0], e[1] != "truth")):
+        print(f"{rl.mmss(f):>6} f={f:<6d} {src:10s} {txt}")
+
+
+def cmd_capture(a):
+    demos = sorted(glob.glob(os.path.join(rl.ROOT, "runs", a.run, "g*", "demos", "*.sdfz")))
+    if not demos or os.path.getsize(demos[0]) == 0:
+        sys.exit(f"no demo with data in runs/{a.run} (games stopped by taskkill wrote 0-byte demos)")
+    subprocess.run([sys.executable, os.path.join(HERE, "replay_deep.py"), "capture", demos[0]], check=True)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=["blind", "timeline", "capture"])
+    ap.add_argument("run")
+    ap.add_argument("--team", type=int, default=0)
+    ap.add_argument("--from", dest="frm", type=float, default=0)
+    ap.add_argument("--to", type=float, default=600)
+    ap.add_argument("--tags", default="ANV-CMD,ANV-HEARD,ANV-FIGHT,ANV-DEAD,ANV-PICKET")
+    a = ap.parse_args()
+    {"blind": cmd_blind, "timeline": cmd_timeline, "capture": cmd_capture}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    main()

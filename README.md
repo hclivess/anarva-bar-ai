@@ -115,6 +115,73 @@ Examples of what that means in practice:
 Every builder choice is logged with its alternatives (`[ANV-PICK]` lines: the job taken and the best job
 of each other type, in seconds), so each economic decision can be read from the log.
 
+## The replay analyzer
+
+![One top-player 1v1 replayed from the analyzer's data: every unit and building each second, with income and army](docs/replay_analyzer.gif)
+
+*Canis River v1.4, 1v1, Armada against Armada: [MADO]epienriz (blue, winner) against [MADO]maratus (orange), replay
+`6241036b9f83e18a438086dbf20be817` (2026-11-22, 9.1 min). Every unit (dot), building (square, hollow while under
+construction), commander (star) and death (cross) of both teams, one frame per 5 game seconds, from `d_pos`, `d_unit`
+and `d_res` in `runs/replays_deep.db`. Regenerate with `python tools/make_replay_gif.py --id 6241036b`.*
+
+The analyzer is a widget (`tools/replay_harness/LuaUI/Widgets/zz_replay_analyzer.lua`) that runs inside BAR's headless
+engine while a recorded game plays back. A replay holds only the players' orders; the engine re-simulates the game
+from them, and the widget writes down what happened: the economy, every unit's life, every order, every shot, what each
+side could see. `tools/replay_db.py run` plays each downloaded replay once, with the engine version it was recorded on,
+and stores the result in SQLite, so no replay is ever played twice. Our own games go through the same capture.
+
+**What it captures:**
+
+| Data | How often | Table |
+|---|---|---|
+| Metal and energy income, bank, storage, spending; army, defence and economy value; constructors, build power, extractors, factories | every minute, per player | `stats` |
+| Metal and energy (current, storage, pull, income, expense, share), wind | every second | `d_res` |
+| Every unit built: time, place, kind, cost, tech level | each unit | `built` |
+| Every unit's life: builder, place, created / finished / died, killer and weapon, death place | each event | `d_unit` |
+| Every unit's place, health, build progress, heading, velocity, and which sides see it (sight / radar) | every second | `d_pos` |
+| Every order (with its source: player, widget or engine), the whole order queue, factory queues | each order | `d_cmd`, `d_queue` |
+| Unit states (fire / move / cloak / on-off), weapon target, experience, metal and energy made and used | each change | `d_state` |
+| Damage by attacker, victim and weapon; every shot | per second / each shot | `d_dmg`, `d_shot`, `dmg` |
+| The commander: place, distance from start, health, order, armed metal around it; what it built | every 5 s | `comm`, `cbuild` |
+| Each side's sight and radar over the map | every 10 s | `d_vision` |
+| The ground (height, slope, terrain type), metal spots, wrecks, chat and map pings | each minute / once / each event | `d_terrain`, `d_spot`, `d_feat`, `d_chat`, `d_ping` |
+| Unit, move and weapon facts of the game version | once | `unitdefs`, `movedefs`, `weapondefs` |
+
+The full table list is in [REPLAYS.md](REPLAYS.md).
+
+**What it holds now** (2026-11-30): the library has 501 leaderboard replays (1v1 to 8v8, FFA) in `ref/lib/`.
+`runs/replays.db` has 109 played back: all 107 1v1s (41 maps, 214 player-games) and one humans-against-bots game,
+2072 game minutes in all, with 112,459 units built, 6,372 player-minutes of economy and 67,851 commander samples. The deep
+capture (`runs/replays_deep.db`, started 2026-11-30) holds 11 top-player 1v1s and 9 of our own games: 631,939 unit
+positions, 89,457 orders and 127,092 state changes.
+
+**The tools:**
+
+| Tool | What it does |
+|---|---|
+| `python tools/replay_db.py run` / `status` | play back every replay not yet stored and ingest it; progress per format |
+| `python tools/run_replay.py <out> <demo.sdfz>` | play back one replay headless with the analyzer and keep its log |
+| `python tools/replay_deep.py reingest` | rebuild the deep database from the kept captures after a schema change, playing nothing again |
+| `python tools/replay_view.py build <id>` | the replay view: building by building, with time, builder, distance from start and cost |
+| `python tools/replay_view.py compare ours-<run>:0 <id>:<team>` | one of our games next to a winner's, with both incomes |
+| `python tools/replay_view.py fights <id>` (also `eco`, `unit`, `seen`, `vision`, `apm`, `ground`) | fights, economy, one unit's life, what a side saw |
+| `tools/replaylib.py` | the query library behind the views (`Replay(id).build_order()`, `.economy()`, `.fights()`, `.seen()`) |
+| `python tools/game_view.py capture/blind/timeline <run>` | our game's truth next to what Anarvā logged it knew: was each killer seen, heard, targeted? |
+| `python tools/swing.py runs/<run> --map <map>` | one game against BARb hard, stopped when outplayed, then assessed: check_game, symbolize, capture + blind |
+| `tools/batch_vs_winners.sh <run> ...` | the five games of a change, one at a time, then `vs_winners.py` over them |
+| `python tools/check_game.py runs/<run>/g00` | the checklist: stalls, waste, idle army, and each minute against the 1v1 winners |
+| `python tools/symbolize.py runs/<run>/g00/infolog.txt` | a crash's `SkirmishAI.dll` frames as Rust function and line |
+| `python tools/vs_winners.py runs/<batch> ...` | our games against the 1v1 winners, minute by minute and the opener, gaps ranked by the winners' spread |
+| `python tools/analyze_replays.py`, `analyze_comm.py`, `analyze_groups.py` | economy curves and milestones, commander behaviour, how fighters group |
+| `python tools/make_replay_gif.py --id <id>` | the animation above, for any replay with a deep capture |
+
+**How Anarvā uses it.** The replays are the yardstick and the source of reasons, never an input to the AI. Before
+any decision is changed, a winner's game is laid out building by building next to one of ours (`replay_view.py
+compare`); the question is what situation the player was in and what the choice bought them. That reason is turned
+into a decision computed from the live game. The observed number, timing or build order is never copied, and the AI
+reads no table made from replays. After each test batch, `vs_winners.py` ranks where our games fall furthest outside
+the winners' spread, and the next change targets the top gap.
+
 ## Replay study
 
 500 games of leaderboard players (1v1 to 8v8, FFA) are downloaded to `ref/lib/` (see
@@ -255,6 +322,34 @@ lines: `[REPLAY] SQUAD`, `[REPLAY] ARMY` (analyzer), `[ANV-SQUAD]` (Anarvā).
 
 ## The C++ core
 
+### Where it comes from
+
+The core is BARb, which is **CircuitAI**, an AI rlcevg began on 2014-08-11 for **Zero-K**, another game on the Spring
+engine. It was adapted to Beyond All Reason later. Our build is pinned to commit `f4a6ca3` (2026-08-31). Its history:
+
+| Measure | Value |
+|---|---|
+| Commits | 917, of which rlcevg wrote 878 |
+| Busiest year | 2015, with 191 commits |
+| Recent years | 18-39 commits a year from 2022 |
+| File ages | 186 of 292 dated source files were created in 2014-2016 (their `Created on:` headers) |
+
+BAR's units, economy and balance have changed many times since then, and the code still runs. It works because it
+doesn't know the game: it talks to the engine's skirmish AI interface, which Spring and its successor Recoil have
+kept stable, and it reads every unit from the game's definitions at run time. BAR-specific behaviour lives in
+configs and AngelScript on top.
+
+That age is also why Anarvā trusts no inherited rule. Old assumptions still sit in the code. The start placement
+still cites Zero-K's `ai_is_valid_startpos` command, a game we don't play. Several of the blockers we found were
+gates from that era that nobody had revisited:
+- a "goal build time" bound that kept every builder off extractor upgrades;
+- an enemy-influence skip that kept builders off towers at raided extractors;
+- a factory value based on overflow that blocked the advanced lab for good.
+
+Each is replaced with a computed decision as we meet it ([AUDIT.md](AUDIT.md)).
+
+### The bridge
+
 The scripts see the battlefield through a bridge the patch adds:
 
 | Script API | What it gives |
@@ -314,13 +409,17 @@ build from source.
 
 ### From source (developers)
 
-- Build the core under MSYS2 MinGW64 (`tools/build_dll.sh`, or `ninja -C ref/build BARb`).
-- Deploy with `tools/install.ps1 -Name Anarva -Dll <built SkirmishAI.dll>`. It refuses, changing nothing, while
-  a running BAR holds the library.
-- Test one game at a time: `python tools/batch.py runs/<name> --games 1 --par 1 --me Anarva:anarva --opp BARb:hard
-  --maps "<map>"`, then `python tools/check_game.py runs/<name>/g00`. That compares the game with the 1v1 winners,
-  including the 3:00 build on the same map.
-- `python build.py` self-tests the configs and writes the release archives to `dist/`.
+- Build the Rust core: `cd core-rs && cargo build --release` (CI builds it, runs clippy with warnings as errors and
+  the tests on every push: `.github/workflows/ci.yml`).
+- Deploy with `tools/install.ps1`: it copies `core-rs/target/release/SkirmishAI.dll` into the `Anarva` AI folder and
+  refuses, changing nothing, while a running BAR holds the library.
+- Test one game at a time: `python tools/swing.py runs/<name> --map "Comet Catcher Remake 1.8" --minutes 60`. It plays
+  Anarvā (Armada) against BARb hard (Cortex), stops the game once we are behind on both economy and army, and then runs
+  the post-game assessment: `tools/check_game.py` against the 1v1 winners (`runs/<name>/check_game.txt`), a crash's
+  frames resolved to Rust lines (`tools/symbolize.py`), and the deep capture with the blind view of our losses
+  (`tools/game_view.py`, `runs/<name>/blind.txt`).
+- A change gets five such games: `tools/batch_vs_winners.sh rs087 rs088 rs089 rs090 rs091`, which ends with
+  `tools/vs_winners.py` ranking the gaps to the winners.
 
 ### Windows says the script is not safe
 
