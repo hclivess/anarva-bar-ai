@@ -3038,3 +3038,14 @@ Hooked 1.1.1, Armada against BARb's Cortex. rs229 W, 230 L, 231 W, 232-233 L, 23
     210 frames at 19:10, and none fired.
     - Now no new step is issued while one is under way. In `decide`, rs257 drops to 8 steps, each ending in a shot
       or a NOREACH.
+- **rs258 (LOSS 6:04) on 3d0dbe9.** Below the Hooked winners on both from 3:00: metal 3.0 vs 7.2, army 54 vs 278.
+  No step and no attack happened, so the game tested none of the changes.
+  - The first constructor went to a Twilight (200 metal) in the far corner (2976,32), 1400 away, built 2:01-5:38. Its
+    pick was v=53193 against 50558 for a plain extractor there; the difference was `held`.
+  - The middle extractor died at 2:27 to one Grunt. Its spot was never offered again while the wreck lay on it.
+  - The army was one Pawn until 4:00. It skipped Grunt #9015, which killed the Flea, the extractor and the radar
+    (`[ANV-SKIP] n=1 of 1 loss=inf gs=274`). `gs` counted their unseen army as arriving from their guessed home
+    (508,652); the true start was (48,1880).
+  - Energy at 1:00 was 50 against 110, the eighth game running.
+- The opening is where 7 of the last 8 games fell below the winners (3:00). It is designed next, as one pattern, from a
+  replay view of the Hooked winners' first 4 minutes set beside ours.
