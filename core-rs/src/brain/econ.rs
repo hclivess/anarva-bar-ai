@@ -2684,7 +2684,22 @@ impl Brain {
                     // tier-1 lab to the advanced one: that metal then no longer makes what it makes now (pM a metal); it
                     // pays where the lab makes more of it (rs080: armalab `free=0.0 made=-0` in every pick 10-15 min with
                     // all income spent, v=-2859; no advanced lab, no Moho all game)
-                    let disp = (dm - free).max(0.0).min(eco.spend_m);
+                    // a lab like one we have (built or under way) makes the same units of the same metal: moving our metal to it
+                    // gains nothing, so it pays only from what our labs leave unspent. Valued on the moved metal, the gap
+                    // between the two was its place and the constructor counted on one side, and a second Bot Lab
+                    // (rs242 f=8955 `free=2.9 disp=4.4`) and a second Advanced Vehicle Plant (f=106905 `free=0.0 disp=19.7
+                    // made=127938 kept=101688`) went up with income stuck at 41.9 and 4-5 of 6-7 labs idle; no Hooked
+                    // winner built two of one lab before 8:49 (1415ee: Bot Lab, Aircraft Plant, Bot Lab)
+                    let twin = self
+                        .world
+                        .own
+                        .values()
+                        .any(|q| self.def(q.def).is_some_and(|qd| qd.factory && qd.name == d.name));
+                    let disp = if twin {
+                        0.0
+                    } else {
+                        (dm - free).max(0.0).min(eco.spend_m)
+                    };
                     let flow = dm.min(free + disp);
                     // and the units need their energy too: what our income and store leave over after what is drawn now,
                     // plus what the moved spending drew (no converter turns the free metal into energy)
