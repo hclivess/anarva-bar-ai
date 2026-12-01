@@ -2917,3 +2917,17 @@ Hooked 1.1.1, Armada against BARb's Cortex. rs229 W, 230 L, 231 W, 232-233 L, 23
     (`chose=kill/hp-share`) on SAFE lines.
 - Open: `p_m` swings 1 <-> 87 within seconds (rs247 f=4200-4860), live and offline alike, so every priced stake
   swings with it.
+
+## rs249 (LOSS 12:05) on 536b9d7, and two opening fixes
+
+- rs249: no extractor before the lab; at 0:37 the commander began a Hovercraft Platform (74% paid, left to decay); one
+  extractor all game (4:11, corner); the Bot Lab died to an Aggravator at 7:47 with 14 units in the blast; below the players
+  on both from 10:00. Note: docs/spectator/rs249.md.
+- Cause 1 (decide f=1080): the commander's middle extractor read `held=1.00 raid=1.0 risk=10201` - its hold was taken at
+  the home share against their whole estimated army (`whole`), which cannot exist before their first lab. Now the commander's
+  hold is against what `raid_by` puts at the spot before it is home again (walk there + build + walk back). Offline: `v=225
+  risk=282`, the commander builds the middle extractor at 0:36 (rs247, rs248, rs249 tapes); the winner 1415ee6a took it at 0:20.
+- Cause 2: the second lab was credited with the first lab's spending of the moment (`spend=30.0` with `mInc=2.0`, `disp=9.1`).
+  The moved metal is now capped by income + store over the horizon (`disp=2.2`).
+- Open: Hammers idle in range at targets 100-190 higher (rs248 13:00-18:00, hold position, 2D reach); the commander standing
+  on its own spot under fire (rs249 11:50).

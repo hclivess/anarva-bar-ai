@@ -1935,7 +1935,24 @@ impl Brain {
                     } else {
                         self.spot_held(s.pos, b, &raid_s, en_s, whole, None)
                     };
-                    let held_b = if b.commander { own.min(whole) } else { own };
+                    // - the army that can be there while it is out: whatever of theirs reaches the spot before the
+                    // commander is home again (raid_by over its walk there, its build and its walk back). Their whole army
+                    // read at once held our commander at its home share before their first lab was up (rs249 0:36: the
+                    // middle extractor `held=1.00 raid=1.0 risk=10201`, a Hovercraft Platform instead; one extractor all
+                    // game, the winner 1415ee6a's commander took it at 0:20); late in a game the window covers it all (rs075)
+                    let held_b = if b.commander {
+                        let out = tt + tb + s.pos.d2(&self.home) / b.speed.max(f32::EPSILON);
+                        let late = self.raid_by(g, s.pos, out, self.their_first());
+                        let late_hp = late
+                            .iter()
+                            .filter_map(|&(i, k)| self.def(i).map(|d| k * d.health))
+                            .sum();
+                        // (it holds what the raid by its first arrival holds, and more of theirs only lowers it; with
+                        // nothing of theirs able to come, nothing is at stake)
+                        self.spot_held(s.pos, b, &late, late_hp, 1.0, None)
+                    } else {
+                        own
+                    };
                     // the spot's own record (`met`: the share of builds there a raid met within a build's time) is what
                     // happened with whatever guard we had, so the modelled hold does not discount it again: multiplied by
                     // (1 - held) it vanished where held read 1 (rs182: `1096,632 held=0.99 met=0.15 risk=1`; the spot at
@@ -2842,10 +2859,16 @@ impl Brain {
                         self.def(q.def)
                             .is_some_and(|qd| qd.factory && qd.name == d.name)
                     });
+                    // - and no more than our income and store can pay over that time: the spending of the moment is the
+                    // store going into the first lab, gone with it (rs249 f=1080: `spend=30.0 mInc=2.0`, a Hovercraft
+                    // Platform at 0:37 credited with `disp=9.1` a second, `v=1229`; begun, 74% paid, left to decay)
                     let disp = if twin {
                         0.0
                     } else {
-                        (dm - free).max(0.0).min(eco.spend_m)
+                        (dm - free)
+                            .max(0.0)
+                            .min(eco.spend_m)
+                            .min(eco.m_inc + eco.m_cur / left.max(f32::EPSILON))
                     };
                     let flow = dm.min(free + disp);
                     // and the units need their energy too: what our income and store leave over after what is drawn now,
