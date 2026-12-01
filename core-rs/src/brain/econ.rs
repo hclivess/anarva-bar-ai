@@ -3836,6 +3836,19 @@ impl Brain {
                 .iter()
                 .filter_map(|a| self.world.enemies.get(a))
                 .collect();
+            // a faster foe chooses its distance, but where it stands now is measured: a weapon of ours that reaches it there
+            // lands now. Read at the foe's own reach alone, a Leveler with 213 hp left, 293 off and inside the commander's
+            // 300 laser, read `dps=0 t_kill=inf`, and the commander took its fire from 1887 hp to death without a shot
+            // (rs263 f=12330-12570)
+            let land = |e: &crate::world::Enemy, ed: &Def| -> f32 {
+                let reach = if ed.mobile && ed.speed >= d.speed {
+                    self.defs.range_vs(ed, d).min(e.pos.d2(&o.pos))
+                } else {
+                    0.0
+                };
+                self.defs
+                    .dps_reach(d, ed, 1.0, self.defs.e_ours, self.defs.e_sto_ours, reach)
+            };
             let (mut their_hp, mut my_dps) = (0.0f32, 0.0f32);
             // and before it fires it walks into its reach of the nearest, under fire all the way (rs071: the commander
             // fought an Aggravator (corstorm) on t_kill=1.9 from hp 961 down to 214, the estimate never coming true)
@@ -3850,7 +3863,7 @@ impl Brain {
                         self.defs
                             .dps_reach(d, ed, 1.0, self.defs.e_ours, self.defs.e_sto_ours, 0.0)
                     } else {
-                        self.defs.dps_ours(d, ed)
+                        land(e, ed)
                     } / foes.len() as f32;
                     // under fire only inside its reach: from where its reach begins (or where it stands, nearer) to
                     // ours. Walked from where it stood, the whole gap was paid: one Grunt still 50 s off on radar read
@@ -3912,7 +3925,7 @@ impl Brain {
                                 0.0,
                             )
                         } else {
-                            self.defs.dps_ours(d, ed)
+                            land(e, ed)
                         };
                         n += 1.0;
                         joined.push(e.id);
@@ -4263,9 +4276,39 @@ impl Brain {
                     .map(|ed| ed.range_ground)
                     .filter(|r| *r > 0.0)
                     .fold(f32::INFINITY, f32::min);
+                // a place ends a chase only once what stands there kills the chasers: our fighters whose reach covers it,
+                // each chaser in turn, and never past the time it takes them to kill us. Home was read as ending it
+                // whatever stood there, and the commander, at (2524,1381) with home at (2530,1374) and nothing of ours
+                // armed left in the base, 'left' 9 off to `(2530,1374):208` against the army's 12955 while a Leveler
+                // faster than it kept firing, and died at 6:59 (rs263 f=12330-12570)
+                let after = |p: &Vec3| -> f32 {
+                    let mut t = 0.0f32;
+                    for (e, ed) in foes
+                        .iter()
+                        .filter_map(|e| self.def(e.def).map(|ed| (e, ed)))
+                        .filter(|(_, ed)| ed.speed >= d.speed)
+                    {
+                        let ours: f32 = self
+                            .world
+                            .own
+                            .values()
+                            .filter(|u| u.done && u.id != o.id)
+                            .filter_map(|u| {
+                                self.def(u.def)
+                                    .filter(|ud| ud.is_armed() && (!ud.builder || ud.commander))
+                                    .filter(|ud| u.pos.d2(p) <= ud.range_ground)
+                            })
+                            .map(|ud| self.defs.dps(ud, ed))
+                            .sum();
+                        let ehp = if e.hp > 0.0 { e.hp } else { ed.health };
+                        t += ehp / ours.max(f32::EPSILON);
+                    }
+                    t.min(t_die)
+                };
                 let walk_fire = |p: &Vec3, cover: bool| {
                     let dist = o.pos.d2(p);
                     let t_go = dist / d.speed.max(f32::EPSILON);
+                    let t_after = if cover { after(p) } else { t_die };
                     let n = if shortest.is_finite() {
                         (dist / shortest).ceil().max(1.0)
                     } else {
@@ -4276,7 +4319,7 @@ impl Brain {
                         .map(|(e, ed)| {
                             let h = self.defs.dps(ed, d);
                             if ed.speed >= d.speed {
-                                h * if cover { t_go } else { t_go + t_die }
+                                h * (t_go + t_after)
                             } else {
                                 let inside = (0..=n as usize)
                                     .filter(|&i| {
