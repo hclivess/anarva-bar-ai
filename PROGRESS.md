@@ -2993,3 +2993,19 @@ Hooked 1.1.1, Armada against BARb's Cortex. rs229 W, 230 L, 231 W, 232-233 L, 23
     so the attack value is the sign of `keep`, and that sign follows the jumps of the enemy estimate.
   - Next: make the estimate of their army hold what was seen until it is known to be gone or elsewhere, instead of
     swinging as units cross our sight. Then the forecast counts the members that arrive together (rs253: 0-4 of 10-17).
+- **rs255 (LOSS 26:07) on fb1d3cf.** The fifth loss of the rs251-255 batch; the swing came at 10:00 (metal 10.4 vs
+  the Hooked winners' 18.4, army 422 vs 1230).
+  - Step churn is gone: 7 `[ANV-STEP]` all game against 179 in rs253, and 3 `[ANV-NOREACH]`. Each NOREACH came
+    0.5 s after its step, because reaching the place ends the step before the reload. None of the 5 stepping units
+    fired within 10 s.
+  - Attack/defend flips are down to 0-3 a minute. The 5:45 attack went out with keep 0.01 on the commander's prize
+    (`com=1 taken=4031`), and at most 2 of 3-11 units got within 800 of the target.
+  - A Guard at (1232,752) was counted in `guard=` and not on the way (`way=0/0`). It killed 6 at 14:12-14:49.
+  - Graverobbers raised 19, 13 of them ours. The raised units killed 12, the commander among them: a Sentry raised
+    in our base at 25:08. Resurrection is still not seen.
+- **We don't look at their base; the players do (deep capture, sight bit of each ally team).**
+  - The Hooked winners saw an enemy building at 0.05 (1415ee), 2.17 (f644ae: a Blink at 830 from a Tidal) and 2.82
+    min (f2b2c4: the commander, 415 from a Sentry).
+  - We saw one at 3.6, 4.27, 4.23, 24.9, 9.38 and 5.88 min (rs250-255).
+  - Our scouts went down one road. Ticks and Pawns sent at 1:20-4:40 were killed by Grunts at (527-541, 557-560) and
+    (1195-1210, 957-965), on the way to their guessed start.
