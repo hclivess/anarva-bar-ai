@@ -3066,11 +3066,11 @@ impl Brain {
                     .get(&u)
                     .is_none_or(|p| p.d2(&at) > pace * tick);
                 if changed || moved {
-                    if mode == "retreat" {
-                        g.move_to(u, at, 0);
-                    } else {
-                        g.fight_to(u, at, 0);
-                    }
+                    // a place is walked to, as the players do: on the way a unit fires at whatever its weapon reaches. Under a
+                    // fight order our Hammers on the move fired in 52 of 555 contacts with a clear shot, however old the order
+                    // (rs248 13:00-18:00); the players' Hammers, moved with MOVE (2825 of 2884 orders to Hammers and Maces in
+                    // the library's 1v1s), fired in 258 of 330 (deep capture d_cmd/d_pos/d_dmg)
+                    g.move_to(u, at, 0);
                     self.army.slot.insert(u, at);
                     sent += 1;
                 }
@@ -3241,11 +3241,11 @@ impl Brain {
             _ => (0, 0, 0),
         };
         g.log(&format!(
-            "[ANV-CHECK] t={}m metal={} energy={} banked={:.0}/{:.0} army={:.0} enemyArmyKnown={:.0} ratio={:.2} moving={}/{} attack={} raid={} defend={} none={} killed={:.0} lost={:.0} idleBuilders={}/{} idleFactories={}/{} mInc={:.1} eInc={:.1} mex={} ops={} created={} pulledBack={} microContact={:.0} microFired={:.0} microNoReply={:.0} microOutranged={:.0} microIdleInRange={:.0} microStillHit={:.0}",
+            "[ANV-CHECK] t={}m metal={} energy={} banked={:.0}/{:.0} army={:.0} enemyArmyKnown={:.0} ratio={:.2} moving={}/{} attack={} raid={} defend={} none={} killed={:.0} lost={:.0} idleBuilders={}/{} idleFactories={}/{} mInc={:.1} eInc={:.1} mex={} ops={} created={} pulledBack={} microContact={:.0} microFired={:.0} microNoReply={:.0} microOutranged={:.0} microIdleInRange={:.0} microStillHit={:.0} microShort={:.0} microStepped={}",
             g.frame / (60 * FPS as i32), m_state, e_state, eco.m_cur, eco.m_sto, army_v, enemy_known, ratio, moving, n, att, raid, def,
             if self.army.mode.is_empty() { n } else { 0 }, self.world.killed_m, self.world.lost_m, idle_b, builders.len(), idle_f, labs.len(),
             eco.m_inc, eco.e_inc, mex, self.fac_order.len(), self.ctr.created, self.ctr.pulled_back, self.ctr.contact, self.ctr.fired, self.ctr.no_reply, self.ctr.outranged,
-            self.ctr.idle_in_range, self.ctr.still_hit
+            self.ctr.idle_in_range, self.ctr.still_hit, self.ctr.short, self.ctr.stepped
         ));
         // the micro counts are per minute
         let (created, pulled_back) = (self.ctr.created, self.ctr.pulled_back);

@@ -45,6 +45,10 @@ pub struct Counters {
     pub no_reply: f32,
     pub outranged: f32,
     pub still_hit: f32,
+    /// unit-seconds with an enemy inside its flat range but out of its reach at that height (Weapon::reach_at), and the
+    /// steps into reach ordered for them
+    pub short: f32,
+    pub stepped: i32,
 }
 
 /// A commander's route: each place it builds at, and when the build there is done (game seconds)
@@ -1687,21 +1691,60 @@ impl Brain {
     /// the four others as fixed zeros, so check_game's micro checks never ran)
     fn micro(&mut self, g: &Game) {
         let dt = SLOW as f32 / FPS;
+        let mut steps: Vec<(i32, Vec3, String)> = Vec::new();
         for &u in &self.army.members {
             let Some(o) = self.world.own.get(&u) else {
                 continue;
             };
             let Some(d) = self.def(o.def) else { continue };
-            let in_reach = self
-                .world
-                .enemies
-                .values()
-                .filter(|e| e.los || e.radar)
-                .any(|e| {
-                    self.def(e.def).is_some_and(|ed| {
-                        self.defs.dps(d, ed) > 0.0 && e.pos.d2(&o.pos) <= self.defs.range_vs(d, ed)
+            // in reach at the target's height, as the engine tests a shot (Weapon::reach_at): read flat, Hammers 100-190
+            // below Thugs and Levelers counted in reach at 300 and stood idle there (rs248 13:00-18:00)
+            let mut in_reach = false;
+            // the nearest one inside the flat range but out of reach at its height: where the unit must step to fire
+            let mut short: Option<(f32, Vec3, f32, f32, i32)> = None;
+            for e in self.world.enemies.values().filter(|e| e.los || e.radar) {
+                let Some(ed) = self.def(e.def) else { continue };
+                if self.defs.dps(d, ed) <= 0.0 {
+                    continue;
+                }
+                let dist = e.pos.d2(&o.pos);
+                if dist > self.defs.range_vs(d, ed) {
+                    continue;
+                }
+                // muzzle and target at their bodies' middles, a radius above the ground they stand on
+                let ground = |x: f32, z: f32| g.elevation(x, z);
+                let (y0, y1) = (o.pos.y + d.radius, e.pos.y + ed.radius);
+                let clear_from = |x: f32, z: f32, y: f32| {
+                    self.defs.can_hit(d, ed).any(|w| {
+                        w.path_clear(x, y, z, e.pos.x, y1, e.pos.z, &ground)
+                            && ((x - e.pos.x).powi(2) + (z - e.pos.z).powi(2)).sqrt()
+                                <= w.reach_at(y1 - y)
                     })
-                });
+                };
+                if clear_from(o.pos.x, o.pos.z, y0) {
+                    in_reach = true;
+                } else if short.is_none_or(|s| dist < s.0) {
+                    // the nearest place on the way to it it can fire from: from its own distance in, a map square at a
+                    // time, to the target's body
+                    let mut r = dist;
+                    let mut at = None;
+                    while r > ed.radius {
+                        let k = r / dist.max(f32::EPSILON);
+                        let (x, z) = (
+                            e.pos.x + (o.pos.x - e.pos.x) * k,
+                            e.pos.z + (o.pos.z - e.pos.z) * k,
+                        );
+                        if clear_from(x, z, g.elevation(x, z) + d.radius) {
+                            at = Some(r);
+                            break;
+                        }
+                        r -= 8.0;
+                    }
+                    if let Some(r) = at {
+                        short = Some((dist, e.pos, r, e.pos.y - o.pos.y, e.id));
+                    }
+                }
+            }
             // a shot within the slowest reload of its guns: between two shots a weapon reloads, and a Hammer (reload over a
             // second) read as idle two updates in three. Within one update alone, rs208 logged idleInRange 46-85 against
             // fired 20-38 a minute from 10:00 while the army fought
@@ -1727,6 +1770,24 @@ impl Brain {
                     .and_then(|e| self.def(e.def))
                     .is_some_and(|ed| self.defs.range_vs(ed, d) > self.defs.range_vs(d, ed))
             });
+            let is_short = !in_reach && !fired && short.is_some();
+            if let (false, false, Some((dist, at, reach, dy, eid))) = (in_reach, fired, short) {
+                // a player walks a unit that can't fire from where it holds to where it can; on hold position it never
+                // closes by itself (players' Hammers too run on hold: 322 of 322 states in the library). Not while the
+                // army pulls back: that move is the order
+                if self.army.mode != "retreat" && !self.army.away(&u) {
+                    let back = o.pos.sub(&at);
+                    let to = at.add(&back.scale(reach / dist.max(f32::EPSILON)));
+                    steps.push((
+                        u,
+                        to,
+                        format!(
+                            "[ANV-STEP] f={} u={u} {} at ({:.0},{:.0}) #{eid} dist={dist:.0} dy={dy:.0} reach={reach:.0} -> ({:.0},{:.0})",
+                            g.frame, d.name, o.pos.x, o.pos.z, to.x, to.z
+                        ),
+                    ));
+                }
+            }
             let still = g.unit_vel(u).len2() <= 0.0;
             let c = &mut self.ctr;
             if in_reach {
@@ -1747,6 +1808,15 @@ impl Brain {
             if outranged {
                 c.outranged += dt;
             }
+            if is_short {
+                c.short += dt;
+            }
+        }
+        for (u, to, note) in steps {
+            // walked, as the army's places are (a fight order keeps a moving unit from firing: army.rs form-up)
+            g.move_to(u, to, 0);
+            self.ctr.stepped += 1;
+            g.log(&note);
         }
     }
 

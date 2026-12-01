@@ -190,3 +190,12 @@ getter away. What the first games needed:
 - **Our energy free for a manual shot** (`Defs::e_ours`: income less `Economy_getUsage`, plus the store over one reload):
   the D-gun was priced from the whole income while the store stood empty. BARb's own spending stays blind (their D-gun is
   priced from the income, which a player can't see either).
+
+### Exposed 2026-12-01 (a shot's reach at a height and over the ground, rs248)
+- **Reach at a height** (`Weapon::reach_at`, defs.rs): the engine's CWeapon::TestRange ported. A plain weapon reaches
+  `sqrt(range² - (dy·heightMod)²)`, a Cannon its ballistic range at that drop (CCannon::GetStaticRange2D). Range, speed,
+  gravity and heightMod come from the weapon def.
+- **Whether the shot clears the ground** (`Weapon::path_clear`): the low cannon arc, or the straight line, tested against
+  `Map_getElevationAt` every map square. In rs248 the Hammers' arc ran into the slope in 640 contacts, 567 of them without a
+  shot. Units now step to the nearest place they can fire from (`[ANV-STEP]`, `microShort`/`microStepped` in `[ANV-CHECK]`).
+- Still blind: cylinder targeting (`cylinderTargeting`) is not in the AI interface; read from the analyzer widget only.

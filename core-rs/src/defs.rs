@@ -253,6 +253,95 @@ fn weapon(g: &Game, wd: i32) -> Weapon {
     }
 }
 
+impl Weapon {
+    /// Its reach on the ground plane against a target `dy` elmos above its muzzle (below when negative), as the engine
+    /// tests it before a shot (CWeapon::TestRange: a sphere of the range less `dy * heightmod`; a Cannon's own ballistic
+    /// range at that height, CCannon::GetStaticRange2D, with its range and height boosts). Read flat, a Hammer's 380
+    /// against Thugs and Levelers 100-190 up the slope at Cortex's side of Hooked was out of its real reach: at 300 away
+    /// the Hammers stood idle 226 times and fired twice (rs248 13:00-18:00, deep capture d_pos/d_dmg). The engine's
+    /// cylinder targeting is not in the AI interface (SCRIPT_SIGHT.md), so every weapon is read by the sphere.
+    pub fn reach_at(&self, dy: f32) -> f32 {
+        let ydiff = dy * self.height_mod;
+        if self.kind != "Cannon" || self.speed <= 0.0 || self.gravity >= 0.0 {
+            return (self.range * self.range - ydiff * ydiff).max(0.0).sqrt();
+        }
+        // CCannon::GetStaticRange2D: launched at 45 degrees (sin = cos = sqrt(0.5)); firing down a slope gains by the
+        // height boost, smoothed over the engine's first 100 elmos of drop
+        let calc = |h: f32, rb: f32, hb: f32| {
+            let s2 = self.speed * std::f32::consts::FRAC_1_SQRT_2;
+            let sq = s2 * s2;
+            let h = if h < -100.0 {
+                h * hb
+            } else if h < 0.0 {
+                h * (1.0 + (hb - 1.0) * -h / 100.0)
+            } else {
+                h
+            };
+            let root = sq + 2.0 * self.gravity * h;
+            if root < 0.0 {
+                0.0
+            } else {
+                rb * (sq + s2 * root.sqrt()) / -self.gravity
+            }
+        };
+        let rb = (self.range / calc(0.0, 1.0, self.height_boost).max(f32::EPSILON)).clamp(0.0, 1.0);
+        let hb = if self.height_boost < 0.0 && rb > 0.0 {
+            (2.0 - rb) / rb.sqrt()
+        } else {
+            self.height_boost
+        };
+        calc(ydiff, rb, hb)
+    }
+
+    /// Whether its shot from (x0, y0, z0) to (x1, y1, z1) passes over the ground (`ground(x, z)`, the map's height), tested
+    /// every map square (8 elmos, the engine's unit of ground) to the square before the target: a Cannon's low arc at its
+    /// projectile speed and gravity (the engine launches at the lower of the two angles that reach), any other weapon
+    /// in a straight line. A shot into a ridge is no shot: the engine takes no target it can't fire at
+    /// (CCannon::HaveFreeLineOfFire), and our Hammers stood behind the slope at Cortex's side of Hooked with a target in
+    /// reach - the arc ran into the ground in 640 of their contacts, 567 without a shot; the players' Hammers in 3
+    /// (rs248 13:00-18:00 against the library's Hammer games, deep capture d_pos/d_terrain/d_dmg).
+    #[allow(clippy::too_many_arguments)]
+    pub fn path_clear(
+        &self,
+        x0: f32,
+        y0: f32,
+        z0: f32,
+        x1: f32,
+        y1: f32,
+        z1: f32,
+        ground: &dyn Fn(f32, f32) -> f32,
+    ) -> bool {
+        const SQUARE: f32 = 8.0;
+        let dist = ((x1 - x0).powi(2) + (z1 - z0).powi(2)).sqrt();
+        if dist <= SQUARE {
+            return true;
+        }
+        let h = y1 - y0;
+        let height_at: Box<dyn Fn(f32) -> f32> =
+            if self.kind == "Cannon" && self.speed > 0.0 && self.gravity < 0.0 {
+                let (v, g) = (self.speed, -self.gravity);
+                let disc = v.powi(4) - g * (g * dist * dist + 2.0 * h * v * v);
+                if disc < 0.0 {
+                    return false;
+                }
+                let t = ((v * v - disc.sqrt()) / (g * dist)).atan();
+                let (tan, c2) = (t.tan(), t.cos().powi(2));
+                Box::new(move |x| y0 + x * tan - g * x * x / (2.0 * v * v * c2))
+            } else {
+                Box::new(move |x| y0 + h * x / dist)
+            };
+        let mut x = SQUARE;
+        while x < dist - SQUARE {
+            let k = x / dist;
+            if ground(x0 + (x1 - x0) * k, z0 + (z1 - z0) * k) > height_at(x) {
+                return false;
+            }
+            x += SQUARE;
+        }
+        true
+    }
+}
+
 impl Defs {
     pub fn load(g: &mut Game) -> Defs {
         let flag = |g: &Game, n: &str| {
@@ -631,6 +720,34 @@ impl Defs {
     /// bomber flies to what it hits whatever its weapon's range reads (rs089: a Crasher read as unable to fire on a
     /// Thunderbird - its range is shorter than the bomb's - `f=9870 corcrash #24554 ... us=248 them=0`, and three
     /// Crashers killed both Thunderbirds, the Banshee and the Construction Aircraft by 6:00)
+    /// The weapons of `a` that can hurt `t` where it stands (as `range_vs` counts them)
+    pub fn can_hit<'a>(&self, a: &'a Def, t: &'a Def) -> impl Iterator<Item = &'a Weapon> + 'a {
+        a.weapons.iter().filter(move |w| {
+            !w.shield
+                && !w.manual
+                && w.kind != "AircraftBomb"
+                && (w.only_target & t.category) != 0
+                && hits_where(w, t)
+                && w.damages.get(t.armor).copied().unwrap_or(0.0) > 0.0
+        })
+    }
+
+    /// `range_vs` against a target `dy` above the shooter: each weapon's reach at that height (Weapon::reach_at)
+    pub fn range_vs_at(&self, a: &Def, t: &Def, dy: f32) -> f32 {
+        a.weapons
+            .iter()
+            .filter(|w| {
+                !w.shield
+                    && !w.manual
+                    && w.kind != "AircraftBomb"
+                    && (w.only_target & t.category) != 0
+                    && hits_where(w, t)
+                    && w.damages.get(t.armor).copied().unwrap_or(0.0) > 0.0
+            })
+            .map(|w| w.reach_at(dy))
+            .fold(0.0, f32::max)
+    }
+
     pub fn range_vs(&self, a: &Def, t: &Def) -> f32 {
         a.weapons
             .iter()
