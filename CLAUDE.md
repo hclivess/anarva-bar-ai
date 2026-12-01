@@ -146,6 +146,11 @@ IMPROVEMENT ONLY THEN YOU CAN TEST."
   - Every game must leave its full record: the demo, the infolog and the deep capture. Nothing may destroy it: smk368/369
     and swe432/435 were stopped by `taskkill`, which left 0-byte demos, so those games could never be replayed. A stop
     goes through the harness (`LuaUI/STOP`), which quits cleanly.
+  - **One page per run holds all the work done on it** (owner, 2026-12-01: "all work done on a replay should be in that
+    page as an overview, every subsystem logged, every tool used, a complete overview of a run"): the live page
+    (`tools/live.py`, http://localhost:8790/?run=<run>) shows our notes (PROGRESS.md) and the spectator's, every `[ANV-*]`
+    subsystem log (silent ones too) and every tool's output (`tools/overview.py <run>`, run by swing.py after each game).
+    A new per-game tool or analysis goes into `overview.py`'s steps in the same step.
   - Our games get the same deep analysis as the winners': `python tools/game_view.py capture <run>`, then `blind`
     (each of our losses: was its killer seen, heard, targeted?) and `timeline` (the truth and our decisions, frame by
     frame).

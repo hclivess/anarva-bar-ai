@@ -1,0 +1,86 @@
+"""A run's complete overview: every per-game tool run on it, each output kept in runs/<run>/overview/<tool>.txt with an
+index (overview/index.json: the tool, what it answers, its command, exit code and time). The live page
+(tools/live.py, http://localhost:8790/?run=<run>) shows them beside the notes and every subsystem's log, so all the work
+done on a game is in one place (owner, 2026-12-01: "all work done on a replay should be in that page as an overview,
+every subsystem logged, every tool used, a complete overview of a run").
+
+swing.py runs it after every game; by hand: python tools/overview.py rs218 [--only check_game,fights]
+
+A tool added for single games is added to STEPS here, in the same step (CLAUDE.md §1: when a tool changes, the tools that
+read its output change with it).
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PY = [sys.executable, "-I"]
+CARGO_ENV = dict(os.environ, CARGO_TARGET_DIR="target/tools")
+
+
+def steps(run):
+    g = os.path.join("runs", run, "g00")
+    t = lambda name: os.path.join("tools", name)  # noqa: E731
+    cargo = ["cargo", "run", "-q", "--release", "--example"]
+    return [
+        # (name, what it answers, command, working dir, env)
+        ("check_game", "the checklist: waste, stalls, army use, micro, the winners' curves, where it went wrong",
+         PY + [t("check_game.py"), g], ROOT, None),
+        ("vs_winners", "ours against the 106 1v1 winners minute by minute and the opener, gaps ranked by their spread",
+         PY + [t("vs_winners.py"), os.path.join("runs", run)], ROOT, None),
+        ("blind", "each of our losses: was its killer seen, heard, targeted (needs the deep capture)",
+         PY + [t("game_view.py"), "blind", run], ROOT, None),
+        ("fights", "each attack: the forecast at its start against what happened (needs the deep capture)",
+         PY + [t("game_view.py"), "fights", run], ROOT, None),
+        ("timeline", "the truth and our decisions, frame by frame (needs the deep capture)",
+         PY + [t("game_view.py"), "timeline", run], ROOT, None),
+        ("raid_check", "the raid forecast against the enemy's armed units that came",
+         PY + [t("raid_check.py"), run], ROOT, None),
+        ("sim_check", "the economy model replayed on every logged state against the harness truth",
+         cargo + ["sim_check", "--", os.path.join("..", g)], os.path.join(ROOT, "core-rs"), CARGO_ENV),
+        ("decide", "every decision log replayed from the game's tape with today's code (compare with the subsystems above)",
+         cargo + ["decide", "--", os.path.join("..", g), "--grep", "[ANV-"], os.path.join(ROOT, "core-rs"), CARGO_ENV),
+    ]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("run")
+    ap.add_argument("--only", default="", help="comma-separated tool names")
+    a = ap.parse_args()
+    out = os.path.join(ROOT, "runs", a.run, "overview")
+    os.makedirs(out, exist_ok=True)
+    idx_path = os.path.join(out, "index.json")
+    try:
+        with open(idx_path, encoding="utf-8") as fh:
+            index = {e["name"]: e for e in json.load(fh)}
+    except (OSError, ValueError):
+        index = {}
+    only = {x for x in a.only.split(",") if x}
+    for name, what, cmd, cwd, env in steps(a.run):
+        if only and name not in only:
+            continue
+        t0 = time.time()
+        try:
+            r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=900)
+            text, rc = (r.stdout or "") + (("\n--- stderr\n" + r.stderr) if r.stderr.strip() else ""), r.returncode
+        except (OSError, subprocess.TimeoutExpired) as e:
+            text, rc = repr(e), -1
+        secs = time.time() - t0
+        with open(os.path.join(out, name + ".txt"), "w", encoding="utf-8") as fh:
+            fh.write(text)
+        index[name] = {"name": name, "what": what, "cmd": " ".join(cmd), "rc": rc, "secs": round(secs, 1),
+                       "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+        print(f"{name:12s} rc={rc} {secs:5.1f}s {len(text):7d} chars")
+    order = [s[0] for s in steps(a.run)]
+    with open(idx_path, "w", encoding="utf-8") as fh:
+        json.dump(sorted(index.values(), key=lambda e: order.index(e["name"]) if e["name"] in order else len(order)),
+                  fh, indent=1)
+
+
+if __name__ == "__main__":
+    main()

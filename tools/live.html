@@ -67,6 +67,18 @@ svg{display:block;width:100%;height:auto;overflow:visible}
 .counts span{display:inline-block;margin:0 10px 2px 0}
 .counts b{color:var(--fg);font-weight:600}
 .logs{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px;margin-top:12px}
+.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px;margin-bottom:12px}
+.notes summary{cursor:pointer;list-style:none}.notes summary h2{display:inline}.notes summary::before{content:'▸ ';color:var(--mut)}.notes details[open] summary::before{content:'▾ '}
+.md{font-size:13px;line-height:1.55;max-height:520px;overflow:auto;margin-top:6px}
+.md h4{margin:12px 0 4px;font-size:13.5px}.md p{margin:4px 0}.md ul{margin:4px 0;padding-left:18px}.md li.sub{margin-left:16px}
+.md code{font:12px 'JetBrains Mono',ui-monospace,monospace;background:var(--grid,rgba(127,127,127,.12));padding:0 3px;border-radius:3px}
+.md pre{font:11.5px/1.5 'JetBrains Mono',ui-monospace,monospace;overflow:auto;white-space:pre;margin:6px 0}
+.subs{max-height:520px;overflow:auto}.subs table{width:100%;border-collapse:collapse;font-size:12.5px}
+.subs th{text-align:left;color:var(--mut);font-weight:500;position:sticky;top:0;background:var(--card,var(--bg))}
+.subs td,.subs th{padding:3px 6px;border-bottom:1px solid var(--grid,rgba(127,127,127,.15))}.subs td:last-child{width:38%}
+.subs svg{height:14px;overflow:hidden}.subs .r{text-align:right}.subs tr[data-tag]{cursor:pointer}.subs tr[data-tag]:hover{background:rgba(127,127,127,.08)}.subs tr.silent td{color:var(--mut)}
+.tool{border-bottom:1px solid var(--grid,rgba(127,127,127,.15));padding:6px 0}.tool summary{cursor:pointer}.tool .log{max-height:420px}
+.mut{color:var(--mut)}.small{font-size:11.5px}.bad{color:#d9534f}
 .log{font:11.5px/1.6 'JetBrains Mono',ui-monospace,monospace;color:var(--mut);white-space:pre-wrap;word-break:break-word;max-height:240px;overflow:auto;margin-top:6px}
 .sec{font-size:16px;font-weight:700;margin:28px 2px 10px;letter-spacing:-.01em}
 .dchart{margin-top:12px}
@@ -93,6 +105,17 @@ svg{display:block;width:100%;height:auto;overflow:visible}
   <div id="sw" class="sw"></div>
 </header>
 <div class="tiles" id="tiles"></div>
+<h2 class="sec">Notes</h2>
+<div class="notes">
+  <details class="card" open><summary><h2>Ours</h2></summary><p>this game in PROGRESS.md: the result, what the change did, what comes next</p><div id="notes-ours" class="md"></div></details>
+  <details class="card"><summary><h2>Spectator</h2></summary><p>docs/spectator: watched as it played, the gaps against the truth</p><div id="notes-spec" class="md"></div></details>
+</div>
+<h2 class="sec">Overview</h2>
+<div class="notes">
+  <div class="card"><h2>Subsystems</h2><p>every log the AI writes: its source, its lines, per minute; a silent one is listed too. Click a row for its lines.</p>
+    <div id="subs" class="subs"></div><div id="sublog" class="log" hidden></div></div>
+  <div class="card"><h2>Tools</h2><p>every tool run on this game (tools/overview.py, swing.py's post-game), with its output</p><div id="tools"></div></div>
+</div>
 <div class="main">
   <div class="card" id="mapcard">
     <div class="mhead"><h2>Battlefield</h2><p id="mapnote" style="margin:0"></p></div>
@@ -151,8 +174,60 @@ function chart(c,P){
  return {svg:`<svg viewBox="0 0 ${W} ${H}" role=img aria-label="${c.t}">${g}</svg>`,x,tmax,L,w,W};
 }
 
+// a small Markdown reader for the notes: headings, lists, bold, code, tables shown as preformatted text
+function md(src){
+ const inl=s=>esc(s).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>');
+ let h='',list=0,pre=0;
+ // a wrapped line (not a heading, item, table row or blank) continues the line before it
+ const lines=[];
+ for(const line of (src||'').split('\n')){
+  const starts=/^\s*$|^#{1,6}\s|^\s*[-*]\s|^\s*\d+\.\s|^\s*\|/.test(line);
+  if(!starts&&lines.length&&lines[lines.length-1].trim()&&!/^\s*\|/.test(lines[lines.length-1]))lines[lines.length-1]+=' '+line.trim();
+  else lines.push(line);
+ }
+ for(const line of lines){
+  if(/^\s*\|/.test(line)){if(list){h+='</ul>';list=0}if(!pre){h+='<pre>';pre=1}h+=esc(line)+'\n';continue}
+  if(pre){h+='</pre>';pre=0}
+  const hd=line.match(/^(#{1,6})\s+(.*)/),li=line.match(/^(\s*)[-*]\s+(.*)/),ol=line.match(/^\s*\d+\.\s+(.*)/);
+  if(li||ol){if(!list){h+='<ul>';list=1}h+=`<li${li&&li[1].length?' class=sub':''}>${inl(li?li[2]:ol[1])}</li>`;continue}
+  if(list){h+='</ul>';list=0}
+  if(hd)h+=`<h4>${inl(hd[2])}</h4>`;else if(line.trim())h+=`<p>${inl(line)}</p>`;
+ }
+ if(list)h+='</ul>';if(pre)h+='</pre>';
+ return h;
+}
+function spark(pm,last){
+ const vals=[];for(let i=0;i<=last;i++)vals.push(+(pm[i]||0));
+ const mx=Math.max(1,...vals),w=Math.max(1,vals.length);
+ return `<svg viewBox="0 0 ${w} 10" preserveAspectRatio="none" width="100%" height="14" aria-hidden="true">${vals.map((v,i)=>v?`<rect x="${i+.1}" y="${10-10*v/mx}" width=".8" height="${10*v/mx}" rx=".2" fill="var(--a,#5b8def)"/>`:'').join('')}</svg>`;
+}
+async function renderOverview(run){
+ let O;try{O=await (await fetch('overview.json?run='+encodeURIComponent(run))).json()}catch(e){return}
+ if(O.error){$('#subs').textContent=O.error;return}
+ const S=O.subsystems||[];
+ const last=Math.max(0,...S.flatMap(s=>Object.keys(s.per_min).map(Number)));
+ $('#subs').innerHTML=`<table><thead><tr><th>log</th><th>written by</th><th class=r>lines</th><th>per minute 0-${last}</th></tr></thead><tbody>${
+  S.map(s=>`<tr data-tag="${esc(s.tag)}" class="${s.n?'':'silent'}"><td><code>${esc(s.tag)}</code></td><td>${esc(s.src.join(', ')||'harness')}</td><td class=r>${s.n}</td><td>${s.n?spark(s.per_min,last):'silent'}</td></tr>`).join('')}</tbody></table>`;
+ $('#subs').querySelectorAll('tr[data-tag]').forEach(tr=>tr.onclick=async()=>{
+  const tag=tr.dataset.tag,box=$('#sublog');
+  if(!box.hidden&&box.dataset.tag===tag){box.hidden=true;return}
+  const L=await (await fetch(`log.json?run=${encodeURIComponent(run)}&tag=${encodeURIComponent(tag)}`)).json();
+  box.dataset.tag=tag;box.hidden=false;box.textContent=L.lines.length?L.lines.join('\n'):tag+': no lines in this game';
+ });
+ $('#tools').innerHTML=(O.tools||[]).map(t=>`<details class="tool"><summary><b>${esc(t.name)}</b> <span class="mut">${esc(t.what)}</span>${t.rc?` <span class="bad">exit ${t.rc}</span>`:''}</summary><div class="mut small"><code>${esc(t.cmd)}</code> · ${esc(t.at||'')}${t.secs!=null?` · ${t.secs}s`:''}</div><pre class="log">${esc(t.text||'')}</pre></details>`).join('')||'<p>no tool output yet: <code>python tools/overview.py '+esc(run)+'</code></p>';
+}
+let notesRun=null;
+function renderNotes(D){
+ if(notesRun===D.run)return;notesRun=D.run;
+ renderOverview(D.run);
+ const N=D.notes||{};
+ $('#notes-ours').innerHTML=N.ours?md(N.ours):'<p>no notes of ours on this game yet</p>';
+ $('#notes-spec').innerHTML=N.spectator?md(N.spectator):'<p>no spectator note yet (written while the game plays)</p>';
+}
+
 function render(D){
  $('#stt').textContent=D.status;$('#st').className='pill '+(D.status==='live'?'live':'');
+ renderNotes(D);
  $('#sw').textContent=D.swing||'';
  $('#run').innerHTML=D.runs.map(r=>`<option value="${esc(r)}" ${r===D.run?'selected':''}>${esc(r)}${(D.maps||{})[r]?' · '+esc(D.maps[r]):''}</option>`).join('');
  const P=D.pts||[],l=P[P.length-1];

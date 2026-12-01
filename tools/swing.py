@@ -261,6 +261,10 @@ def postgame(out, log, capture=True):
     with open(os.path.join(out, "blind.txt"), "w", encoding="utf-8") as fh:
         fh.write(r.stdout + r.stderr)
     print("\n".join((r.stdout + r.stderr).rstrip().splitlines()[-15:]))
+    # the run's complete overview for the live page: every per-game tool, its output kept in <out>/overview/
+    print(f"--- overview (tools/overview.py {run}):")
+    r = subprocess.run(py + [os.path.join(tools, "overview.py"), run], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    print((r.stdout + r.stderr).rstrip())
 
 
 if __name__ == "__main__":

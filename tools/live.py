@@ -7,7 +7,7 @@ Read-only: the game and its record are never touched. Sources, per run:
   runs/<run>/g00/LuaUI/Config/live_map.txt     the ground, written once by the harness widget
   runs/<run>/g00/LuaUI/Config/live_units.txt   every unit where it stands, rewritten every 5 game seconds
   runs/<run>/g00/LuaUI/Config/live_series.txt  each team's economy every 5 game seconds
-Serves /, /data.json and /map.json (?run=rs106; default the newest run).
+Serves /, /data.json, /map.json, /overview.json and /log.json?tag= (?run=rs106; default the newest run).
   python tools/live.py
 """
 import glob
@@ -67,6 +67,34 @@ def side(m):
                                   "killed": int(g[10]), "lost": int(g[11])}
 
 
+def notes(run):
+    """The notes kept on a game: the spectator's (docs/spectator/<run>.md) and ours (its `### <run>` section in PROGRESS.md)."""
+    out = {"spectator": "", "ours": ""}
+    if not run:
+        return out
+    sp = os.path.join(ROOT, "docs", "spectator", run + ".md")
+    if os.path.exists(sp):
+        with open(sp, encoding="utf-8", errors="replace") as fh:
+            out["spectator"] = fh.read()
+    pg = os.path.join(ROOT, "PROGRESS.md")
+    if os.path.exists(pg):
+        with open(pg, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+        # every section headed by this run (a heading may name several, e.g. "### rs209-211"), to the next heading
+        parts = []
+        for m in re.finditer(r"^(#{2,4}) ([^\n]*)\n", text, re.M):
+            head = m.group(2)
+            nums = [int(n) for n in re.findall(r"rs(\d+)", head)]
+            rng = re.search(r"rs(\d+)\s*[-–]\s*(?:rs)?(\d+)", head)
+            want = int(run[2:]) if run[2:].isdigit() else None
+            hit = want is not None and (want in nums or (rng and int(rng.group(1)) <= want <= int(rng.group(2))))
+            if hit:
+                nxt = re.compile(r"^#{2,%d} " % len(m.group(1)), re.M).search(text, m.end())
+                parts.append(text[m.start():nxt.start() if nxt else len(text)].strip())
+        out["ours"] = "\n\n".join(parts)
+    return out
+
+
 def data(run):
     names = runs()
     run = run or (names[0] if names else None)
@@ -121,7 +149,7 @@ def data(run):
     dec = decisions(text, cfg)
     age = time.time() - os.path.getmtime(log)
     status = "finished" if ("RESULT" in text or head) else ("live" if age < 60 else "silent")
-    return {"run": run, "runs": names, "status": status, "swing": head, "pts": rows, "checks": checks, "army": army,
+    return {"run": run, "runs": names, "status": status, "notes": notes(run), "swing": head, "pts": rows, "checks": checks, "army": army,
             "units": units, "uframe": uframe, "starts": starts, "hasmap": mapfile(run) is not None,
             "map": mapname(run), "maps": {r: mapname(r) for r in names},
             **dec}
@@ -205,6 +233,80 @@ def ground(run):
     return {"x": int(first[0]), "z": int(first[1]), "step": int(first[2]), "name": first[3].strip(), "h": grid}
 
 
+_SRC = {}
+
+
+def sources():
+    """Each log tag -> the source files that write it (core-rs/src), so every subsystem's lines name their subsystem."""
+    if _SRC:
+        return _SRC
+    for p in glob.glob(os.path.join(ROOT, "core-rs", "src", "**", "*.rs"), recursive=True):
+        with open(p, encoding="utf-8", errors="replace") as fh:
+            for tag in set(re.findall(r"\[(ANV-[A-Z0-9-]+)\]", fh.read())):
+                _SRC.setdefault(tag, []).append(os.path.relpath(p, os.path.join(ROOT, "core-rs", "src")).replace("\\", "/"))
+    return _SRC
+
+
+def overview(run):
+    """Everything done on a run: every subsystem's log (each [ANV-*] tag: who writes it, how many lines, per minute), the
+    harness's own lines, and every tool's output kept by tools/overview.py and swing.py (owner, 2026-12-01: "all work done
+    on a replay should be in that page as an overview, every subsystem logged, every tool used")."""
+    base = os.path.join(ROOT, "runs", run or "-")
+    log = os.path.join(base, "g00", "infolog.txt")
+    tags = {}
+    if os.path.exists(log):
+        with open(log, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                m = re.search(r"\[(ANV-[A-Z0-9-]+)\]", line) or re.search(r"\[(HARNESS[A-Z0-9-]*)\]", line)
+                if not m:
+                    continue
+                f = re.search(r"\bf=(\d+)", line)
+                e = tags.setdefault(m.group(1), {"n": 0, "per_min": {}})
+                e["n"] += 1
+                if f:
+                    mi = int(f.group(1)) // (30 * 60)
+                    e["per_min"][mi] = e["per_min"].get(mi, 0) + 1
+    src = sources()
+    for t in src:  # a subsystem that wrote nothing this game is shown too: silence is a finding
+        tags.setdefault(t, {"n": 0, "per_min": {}})
+    subs = [{"tag": t, "n": e["n"], "src": sorted(src.get(t, []), key=lambda f: (not f.startswith("brain/"), f)),
+             "per_min": e["per_min"]} for t, e in tags.items()]
+    subs.sort(key=lambda x: (x["src"][:1] or ["~"], -x["n"]))
+    tools = []
+    idx = os.path.join(base, "overview", "index.json")
+    if os.path.exists(idx):
+        with open(idx, encoding="utf-8") as fh:
+            for e in json.load(fh):
+                p = os.path.join(base, "overview", e["name"] + ".txt")
+                if os.path.exists(p):
+                    with open(p, encoding="utf-8", errors="replace") as tf:
+                        e["text"] = tf.read()
+                tools.append(e)
+    # outputs the game's own run leaves (swing.py's post-game), when overview.py hasn't rerun that tool
+    have = {e["name"] for e in tools}
+    extra = [("swing", "the swing stop: every stat sampled and our decisions before the stop", os.path.join(ROOT, "runs", run + ".swing.txt")),
+             ("results", "the game's result as the harness recorded it", os.path.join(base, "results.json")),
+             ("check_game", "the checklist (written by swing.py after the game)", os.path.join(base, "check_game.txt")),
+             ("blind", "the blind view of our losses (written by swing.py after the game)", os.path.join(base, "blind.txt")),
+             ("capture", "the deep capture's run log", os.path.join(ROOT, "runs", run + ".capture.txt"))] if run else []
+    for name, what, p in extra:
+        if name not in have and os.path.exists(p):
+            with open(p, encoding="utf-8", errors="replace") as fh:
+                tools.append({"name": name, "what": what, "cmd": os.path.relpath(p, ROOT).replace("\\", "/"), "rc": 0,
+                              "at": time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(p))), "text": fh.read()})
+    return {"run": run, "subsystems": subs, "tools": tools}
+
+
+def loglines(run, tag):
+    """Every line of one subsystem's log."""
+    log = os.path.join(ROOT, "runs", run or "-", "g00", "infolog.txt")
+    if not os.path.exists(log) or not re.fullmatch(r"[A-Z0-9-]+", tag or ""):
+        return {"lines": []}
+    key = "[" + tag + "]"
+    with open(log, encoding="utf-8", errors="replace") as fh:
+        return {"lines": [ln.rstrip("\n") for ln in fh if key in ln]}
+
+
 def PAGE():
     """The page, read fresh each request (a file object kept open returned it once and then empty pages)."""
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "live.html"), encoding="utf-8") as fh:
@@ -218,6 +320,11 @@ class H(http.server.BaseHTTPRequestHandler):
         try:
             if u.path.endswith("map.json"):
                 out, kind = json.dumps(ground(run)).encode(), "application/json"
+            elif u.path.endswith("overview.json"):
+                out, kind = json.dumps(overview(run)).encode(), "application/json"
+            elif u.path.endswith("log.json"):
+                tag = (urllib.parse.parse_qs(u.query).get("tag") or [""])[0]
+                out, kind = json.dumps(loglines(run, tag)).encode(), "application/json"
             elif u.path.endswith("data.json"):
                 out, kind = json.dumps(data(run)).encode(), "application/json"
             else:
