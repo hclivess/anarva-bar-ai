@@ -3107,3 +3107,13 @@ Hooked 1.1.1, Armada against BARb's Cortex. rs229 W, 230 L, 231 W, 232-233 L, 23
     winners from 2:00 in all four games, and extractors from 3:00 in the three losses where that applies.
   - No path kills a game any more: swing's `--stop` and run_match's wall-clock limit both go through `LuaUI/STOP`.
   - The live page shows WIN/LOSS from the infolog the moment the game ends.
+- **rs263 (LOSS 7:05) on 3da09fb** (spectator: [docs/spectator/rs263.md](docs/spectator/rs263.md)).
+  - From 3:00 we were below the Hooked winners on both economy and army: metal income 2.0 against 7.2, army 54
+    against 278.
+  - One Incisor took the middle at 2:05-2:19, as one Grunt did in rs262. It killed the Tidal and our only extractor.
+    The commander then picked a Hover Plant at negative value from 2:20 to 3:48.
+  - The Tidal change acted. The extractor+tower pair was picked once (f=3405, a Beamer), but the builder fled the
+    Incisor and built neither.
+  - A Leveler killed the Bot Lab at 6:20. The chain of death blasts through the converters packed around it killed
+    all three constructors within 2 s.
+  - The commander tried to leave toward its own position (`[ANV-SAFE] leave ... to (2530,1374)`) and died at 6:59.
