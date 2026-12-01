@@ -3085,3 +3085,25 @@ Hooked 1.1.1, Armada against BARb's Cortex. rs229 W, 230 L, 231 W, 232-233 L, 23
     Vehicle Plants on 14-24 income, two of them 90 frames apart (f=30960/31050), and two never finished. The
     Hooked winners built one advanced lab each.
   - A unit of theirs seen once keeps its type on radar, as the engine shows a player (68f1091).
+- **rs262 (LOSS 28:57) on 68f1091** (spectator: [docs/spectator/rs262.md](docs/spectator/rs262.md)). It was the first
+  game of the batch.
+  - The opening lost the middle to one Grunt at 2:02-2:20. Our army was 54 against the Hooked winners' 278-364.
+  - We held 1 extractor from 3:00 to 14:00, while the winners held 2-4 by 4:00. Attacks went into fortified spots
+    ((1104,1360), (224,1872)), and the trade was 0.42.
+  - Their Graverobbers raised our wrecks, and the raised Maces killed our lab.
+  - The army flipped mode 21 times in minute 22.
+  - Advanced Bot Lab: one frame at 5:41 starved and died. Builder #9577 sat 138 away from the 17:46 frame for 7
+    minutes.
+- **Changes after rs262:**
+  - A Tidal stand the engine accepts is its site (4485e3d). The spaced search had refused the pond next to our first
+    Tidal (rs259 f=2550, rs261).
+  - An extractor at a raided spot is weighed with a tower beside it (8746358): the tower's cost against the time the
+    pair holds the spot. This is how 1415ee6a took its spots at 3:50/4:10.
+- **Stop rules synced (3da09fb).**
+  - swing.py marks "below" under the same-map winners' median. The 0.9 share was a hand-picked constant.
+  - Past a winner's last minute, its final state is carried. Before, nothing after 10:00 was judged on Hooked, so
+    rs261 and rs262 read "never below".
+  - Extractors are judged too, and the result lists each stat's first fall. Over rs259-rs262 the army is under the
+    winners from 2:00 in all four games, and extractors from 3:00 in the three losses where that applies.
+  - No path kills a game any more: swing's `--stop` and run_match's wall-clock limit both go through `LuaUI/STOP`.
+  - The live page shows WIN/LOSS from the infolog the moment the game ends.
