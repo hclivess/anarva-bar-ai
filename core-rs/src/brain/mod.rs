@@ -82,8 +82,9 @@ pub struct Brain {
     /// the facing chosen for each lab site (brain/site.rs)
     pub lab_facing: std::cell::RefCell<Vec<(Vec3, i32)>>,
     pub ctr: Counters,
-    /// each unit's step to a firing place (`[ANV-STEP]`): the target, the place and when it was ordered
-    pub step_at: HashMap<i32, (i32, Vec3)>,
+    /// each unit's step to a firing place (`[ANV-STEP]`): the target, the place and the frame by which it must have fired
+    /// (the walk there at its speed and one reload)
+    pub step_at: HashMap<i32, (i32, Vec3, i32)>,
     /// (our kind, their unit) a step was walked for and no shot came from the place: the engine's verdict that this kind
     /// can't fire at that unit from below it. Each unit's script limits how high its gun can aim, and the AI interface does
     /// not show that limit (SCRIPT_SIGHT.md). Steps aimed at Thugs on the plateau 145-190 above, 49-130 out, ended at the
@@ -1715,16 +1716,22 @@ impl Brain {
             // a step walked to its place with no shot from there: that target is out of this kind's aim
             let fired_now = g.unit_last_shot(u) > g.frame - SLOW;
             let mut learned = None;
-            if let Some(&(eid, to)) = self.step_at.get(&u) {
+            // the target of a step still under way: not ordered again while it walks. Ordered anew each update toward a
+            // moving Thug, the place moved with it and the step never ended (rs253 minute 29: Mace #13002 stepped 19 times
+            // at Thug #24652 in 10 s and never fired, and no [ANV-NOREACH] was logged)
+            let mut walking = None;
+            if let Some(&(eid, to, due)) = self.step_at.get(&u) {
                 if fired_now || !self.world.enemies.contains_key(&eid) {
                     ended.push(u);
-                } else if o.pos.d2(&to) <= d.speed * dt {
+                } else if o.pos.d2(&to) <= d.speed * dt || g.frame >= due {
                     learned = Some((o.def, eid));
                     ended.push(u);
                     g.log(&format!(
                         "[ANV-NOREACH] f={} u={u} {} at ({:.0},{:.0}) #{eid}: no shot from its step",
                         g.frame, d.name, o.pos.x, o.pos.z
                     ));
+                } else {
+                    walking = Some(eid);
                 }
             }
             let aimless = |k: (i32, i32)| {
@@ -1803,10 +1810,11 @@ impl Brain {
                 // a player walks a unit that can't fire from where it holds to where it can; on hold position it never
                 // closes by itself (players' Hammers too run on hold: 322 of 322 states in the library). Not while the
                 // army pulls back: that move is the order
-                if self.army.mode != "retreat" && !self.army.away(&u) {
+                if self.army.mode != "retreat" && !self.army.away(&u) && walking != Some(eid) {
                     let back = o.pos.sub(&at);
                     let to = at.add(&back.scale(reach / dist.max(f32::EPSILON)));
-                    began.push((u, (eid, to)));
+                    let walk = (o.pos.d2(&to) / d.speed.max(f32::EPSILON) * FPS).ceil() as i32;
+                    began.push((u, (eid, to, g.frame + walk + reload)));
                     steps.push((
                         u,
                         to,
