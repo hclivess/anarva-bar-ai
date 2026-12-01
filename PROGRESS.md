@@ -2987,3 +2987,9 @@ Hooked 1.1.1, Armada against BARb's Cortex. rs229 W, 230 L, 231 W, 232-233 L, 23
   - It lost 1942 for 470 to Thugs at home at 13:30-14:45, every killer in sight.
   - One extractor from 11:30; the Advanced Bot Lab was tried three times and never finished.
 - fb1d3cf (a step stays under way until walk + reload) is installed for rs255.
+- **Why the army flips (rs253 f=11100-11280).**
+  - Lines: `enemy=383` (attack, keep 0.20) -> 678 (defend) -> 816 (defend) -> 676 (attack, keep 0.01), one second apart.
+  - The target was their commander's guessed spot (72,1232). Its prize (about 3500) dwarfs the forecast loss (420-746),
+    so the attack value is the sign of `keep`, and that sign follows the jumps of the enemy estimate.
+  - Next: make the estimate of their army hold what was seen until it is known to be gone or elsewhere, instead of
+    swinging as units cross our sight. Then the forecast counts the members that arrive together (rs253: 0-4 of 10-17).
