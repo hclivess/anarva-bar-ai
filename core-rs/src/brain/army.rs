@@ -2270,9 +2270,16 @@ impl Brain {
                     // `keep` of ours, so we win it), by its hp's share of their whole army (rs115 7:40-9:10: `defend` with
                     // ours=4717 against enemy=2995 and `att=-46.1`, BARb's real army 815 against our 2325 - the fight was counted
                     // as cost and never as gain, and the army was lost piecemeal by 14:00)
-                    // the commander's death takes all they own, their army with it
+                    // the commander's death takes all they own, their army with it - when it dies: our survivors must put its
+                    // hp (and its guard's) down while they hold the field (`razed` reaches 1). A commander left wounded is
+                    // repaired and takes nothing; the whole prize on a fight we can't finish sent the army out on keep 0.01
+                    // (rs255 f=10350: `com=1 taken=4031 loss=838 keep=0.01 razed=0.02`, 15 lost for 3 Grunts)
                     let taken = if is_com {
-                        all_theirs + d.value(self.defs.e_per_m)
+                        if razed >= 1.0 {
+                            all_theirs + d.value(self.defs.e_per_m)
+                        } else {
+                            0.0
+                        }
                     } else {
                         taken
                     };

@@ -83,8 +83,8 @@ pub struct Brain {
     pub lab_facing: std::cell::RefCell<Vec<(Vec3, i32)>>,
     pub ctr: Counters,
     /// each unit's step to a firing place (`[ANV-STEP]`): the target, the place and the frame by which it must have fired
-    /// (the walk there at its speed and one reload)
-    pub step_at: HashMap<i32, (i32, Vec3, i32)>,
+    /// (the walk there at its speed and one reload), and whether it has reached the place (from then, one reload more)
+    pub step_at: HashMap<i32, (i32, Vec3, i32, bool)>,
     /// (our kind, their unit) a step was walked for and no shot came from the place: the engine's verdict that this kind
     /// can't fire at that unit from below it. Each unit's script limits how high its gun can aim, and the AI interface does
     /// not show that limit (SCRIPT_SIGHT.md). Steps aimed at Thugs on the plateau 145-190 above, 49-130 out, ended at the
@@ -1702,7 +1702,8 @@ impl Brain {
     fn micro(&mut self, g: &Game) {
         let dt = SLOW as f32 / FPS;
         let mut steps: Vec<(i32, Vec3, String)> = Vec::new();
-        let (mut ended, mut began, mut out) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut ended, mut began, mut out, mut arrived) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for &u in &self.army.members {
             let Some(o) = self.world.own.get(&u) else {
                 continue;
@@ -1720,10 +1721,22 @@ impl Brain {
             // moving Thug, the place moved with it and the step never ended (rs253 minute 29: Mace #13002 stepped 19 times
             // at Thug #24652 in 10 s and never fired, and no [ANV-NOREACH] was logged)
             let mut walking = None;
-            if let Some(&(eid, to, due)) = self.step_at.get(&u) {
+            // at the place it still has one reload to fire: reaching it ended the step at once, half a second after it
+            // began (rs255: all 3 `[ANV-NOREACH]` 15 frames after their step, Mace #25053 sent 16 away at f=29850)
+            let reload = d
+                .weapons
+                .iter()
+                .filter(|w| !w.shield && !w.manual)
+                .map(|w| (w.reload * FPS).ceil() as i32)
+                .max()
+                .unwrap_or(0);
+            if let Some(&(eid, to, due, there)) = self.step_at.get(&u) {
                 if fired_now || !self.world.enemies.contains_key(&eid) {
                     ended.push(u);
-                } else if o.pos.d2(&to) <= d.speed * dt || g.frame >= due {
+                } else if !there && o.pos.d2(&to) <= d.speed * dt {
+                    arrived.push((u, (eid, to, due.max(g.frame + reload), true)));
+                    walking = Some(eid);
+                } else if g.frame >= due {
                     learned = Some((o.def, eid));
                     ended.push(u);
                     g.log(&format!(
@@ -1783,13 +1796,6 @@ impl Brain {
             // a shot within the slowest reload of its guns: between two shots a weapon reloads, and a Hammer (reload over a
             // second) read as idle two updates in three. Within one update alone, rs208 logged idleInRange 46-85 against
             // fired 20-38 a minute from 10:00 while the army fought
-            let reload = d
-                .weapons
-                .iter()
-                .filter(|w| !w.shield && !w.manual)
-                .map(|w| (w.reload * FPS).ceil() as i32)
-                .max()
-                .unwrap_or(0);
             let fired = g.unit_last_shot(u) > g.frame - SLOW.max(reload);
             let hits: Vec<i32> = o
                 .hits
@@ -1814,7 +1820,7 @@ impl Brain {
                     let back = o.pos.sub(&at);
                     let to = at.add(&back.scale(reach / dist.max(f32::EPSILON)));
                     let walk = (o.pos.d2(&to) / d.speed.max(f32::EPSILON) * FPS).ceil() as i32;
-                    began.push((u, (eid, to, g.frame + walk + reload)));
+                    began.push((u, (eid, to, g.frame + walk + reload, false)));
                     steps.push((
                         u,
                         to,
@@ -1853,6 +1859,7 @@ impl Brain {
         for u in ended {
             self.step_at.remove(&u);
         }
+        self.step_at.extend(arrived);
         self.step_at.extend(began);
         self.out_of_aim.extend(out);
         for (u, to, note) in steps {
