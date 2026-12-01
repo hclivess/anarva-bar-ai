@@ -2950,3 +2950,12 @@ Hooked 1.1.1, Armada against BARb's Cortex. rs229 W, 230 L, 231 W, 232-233 L, 23
   - The Hammer's arc hit the slope in 640 of our contacts, 567 of them without a shot. For the players this happened 3 times.
   - Fix, 38186f4: positioning orders are now MOVE, and a unit steps to the nearest place it can fire from (`[ANV-STEP]`).
 - Spectator note: docs/spectator/rs250.md.
+- **rs251 (LOSS 23:00) on 38186f4.**
+  - Moving units now fire: with the target within 100 in height, Hammers fired at 88 of 97 contacts and Pawns 93%
+    (rs248 under FIGHT: 18%; players 78%).
+  - The steps acted but were aimed wrong. 53 of 55 led to the foot of the plateau, 145-190 below Thugs, and no shot
+    came. Hits from more than 40° below thin out in the library (atan of height over distance in d_dmg/d_pos): the
+    unit scripts limit how high a gun aims, and the AI can't see that limit.
+  - Fix (uncommitted until rs252 ends): a unit that reaches its step place and still doesn't fire marks that target out
+    of its kind's aim (`[ANV-NOREACH]`), so no further steps go to it.
+  - Economy: 1-2 extractors until 13:00, then none. Four second labs were started and never finished.
