@@ -709,6 +709,32 @@ impl Brain {
     }
 
     /// Whether an enemy tower we have seen (still standing as far as we know) reaches `p` against `u`.
+    /// Where a raider of reach `r` stands to hit `target`: the first point of its way in (`path`, from their base) within
+    /// its reach of the target, or with no way known, the target moved by its reach toward their base. A tower guards a
+    /// building only if it reaches that point: the raider never has to come nearer (rs237: our Sentries at (2304,1312)
+    /// and (2336,1472), 321 and 400 behind the middle extractor (1984,1280) on our side, read it covered at reach 430;
+    /// Gators (reach 230) killed it from the west 6 times 2:01-11:58. The Hooked winner 1415ee6a put its Sentry at
+    /// (1696,1104) at 0:39, on the raiders' side of its middle extractor (2048,1344), where they stand to fire)
+    pub fn raider_stand(&self, target: Vec3, r: f32, path: Option<&[Vec3]>) -> Vec3 {
+        if let Some(p) = path.and_then(|p| p.iter().find(|x| x.d2(&target) <= r)) {
+            return *p;
+        }
+        let to = self.enemy_home.sub(&target);
+        let n = to.len2();
+        if n <= r {
+            return self.enemy_home;
+        }
+        target.add(&to.scale(r / n))
+    }
+
+    /// The reach a raid fires from: its longest-reaching ground weapon (the raider stops at its own reach)
+    pub fn raid_reach(&self, raid: &[(i32, f32)]) -> f32 {
+        raid.iter()
+            .filter_map(|&(i, _)| self.def(i))
+            .map(|d| d.range_ground)
+            .fold(0.0, f32::max)
+    }
+
     pub fn tower_covers(&self, p: Vec3, u: &Def) -> bool {
         // to the building's edge, not its middle: the shot lands anywhere on its footprint (8 elmos a footprint square,
         // engine fact) (rs141 3:11-3:43: a Guard heard 442 from the Tidal sites, reach 435, `tw=0`; 11 Tidal frames killed
@@ -1189,6 +1215,7 @@ impl Brain {
             _ => mex.health / dps,
         };
         let mut have = self.fighters_in_time(at, t_kill, &them);
+        let stand = self.raider_stand(at, self.raid_reach(&them), None);
         for q in self.world.own.values().filter(|q| q.done) {
             let Some(qd) = self
                 .def(q.def)
@@ -1196,7 +1223,8 @@ impl Brain {
             else {
                 continue;
             };
-            if q.pos.d2(&at) <= qd.range_ground {
+            // where the raider stands to fire on it, not the spot itself (raider_stand; rs237)
+            if q.pos.d2(&stand) <= qd.range_ground {
                 have = Force {
                     dps: have.dps + self.dps_vs(qd, &them),
                     hp: have.hp + qd.health,
@@ -1266,6 +1294,7 @@ impl Brain {
                 };
             }
         }
+        let stand = self.raider_stand(at, self.raid_reach(&them), None);
         for q in self.world.own.values().filter(|q| q.done) {
             let Some(qd) = self
                 .def(q.def)
@@ -1273,7 +1302,8 @@ impl Brain {
             else {
                 continue;
             };
-            if q.pos.d2(&at) <= qd.range_ground {
+            // where the raider stands to fire on it, not the spot itself (raider_stand; rs237)
+            if q.pos.d2(&stand) <= qd.range_ground {
                 have = Force {
                     dps: have.dps + self.dps_vs(qd, &them),
                     hp: have.hp + qd.health,
@@ -1975,12 +2005,19 @@ impl Brain {
                     };
                     let left = (h - tt - tb).max(0.0);
                     let (mut worth, mut have, mut hp) = (0.0, Force::default(), 0.0f32);
-                    // behind it: what stands in its reach, and what their raid can reach only through its reach
+                    // behind it: what their raid can reach only through its reach - the ground it walks up to where it stands
+                    // to fire (raider_stand). A building merely in reach is not guarded when the raider fires on it from
+                    // outside (rs237: middle extractor 321 from our Sentry, killed 6 times by Gators firing from the west)
+                    let r_raid = self.raid_reach(&raid);
                     let behind = |q: &crate::world::Own| {
-                        q.pos.d2(&at) <= d.range_ground
-                            || path_of
-                                .get(&q.id)
-                                .is_some_and(|p| p.iter().any(|x| x.d2(&at) <= d.range_ground))
+                        let path = path_of.get(&q.id).map(|p| p.as_slice());
+                        let stand = self.raider_stand(q.pos, r_raid, path);
+                        stand.d2(&at) <= d.range_ground
+                            || path.is_some_and(|p| {
+                                p.iter()
+                                    .take_while(|x| x.d2(&q.pos) > r_raid)
+                                    .any(|x| x.d2(&at) <= d.range_ground)
+                            })
                     };
                     let mut covered = 0;
                     let mut stands: Vec<(i32, f32)> = Vec::new();
