@@ -2613,7 +2613,18 @@ impl Brain {
                             .max(b.speed * (h - self.build_secs(eco, b.build_speed, d)).max(0.0)),
                     ),
                 };
-                let Some(pos) = self.site(g, opt, at, radius) else {
+                // a stand in the water is the site: the engine took the whole footprint there (`can_build_at` above). Its
+                // search round it kept the gap our labs' units need to pass between buildings, and next to our first
+                // Tidal it found none in the pond all game (rs259 f=2550, rs261: `stand (1544,1064) buildable, the
+                // engine's site search r=48 found none`, one Tidal each). No lane of ours runs through the pond (lanes
+                // are our labs' doors, on land), and the Hooked winner on our start packed two Tidals there with its
+                // commander at 0:54 and 1:20 (1415ee, TM_SlickLikeVik)
+                let found = if water.is_some() {
+                    Some(at)
+                } else {
+                    self.site(g, opt, at, radius)
+                };
+                let Some(pos) = found else {
                     if water.is_some() {
                         g.log(&format!(
                             "[ANV-TIDE] f={} u={bid} {} stand ({:.0},{:.0}) buildable, the engine's site search r={radius:.0} found none",
