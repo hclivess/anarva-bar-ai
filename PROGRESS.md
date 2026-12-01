@@ -3026,3 +3026,15 @@ Hooked 1.1.1, Armada against BARb's Cortex. rs229 W, 230 L, 231 W, 232-233 L, 23
     unfinished (1605 metal), each picked at a negative value (`lab:armhp v=-371`). From 27:30 the commander stood at
     1000/1000 metal and started nothing.
   - Graverobbers made 17 raises, and no log line saw them.
+- **rs257 (LOSS 20:36) on ddfe96d.** Below the Hooked winners on both from 3:00 (metal 4.0 vs 7.2, army 162 vs 278).
+  - No commander tick came up, so the prize change was not tested.
+  - Every attack arrived (5-8 of 7-10 units) and traded well: lost 160, killed 419.
+  - The first extractor's constructor went to the far corner (2976,32), 1400 away. There were 3 extractors all game,
+    and the Advanced Bot Lab took 7:37 to finish.
+  - Energy at 1:00 was 50 against 110, the seventh game running.
+  - One Solar site, (2536,1176), was started 29 times under rocket fire (`v=+254..+4754`, `won=0.00-0.08`): the
+    shortage term outweighs the risk.
+  - The step wait leaked to a new target. The nearest target changed and replaced the step under way: 15 steps in
+    210 frames at 19:10, and none fired.
+    - Now no new step is issued while one is under way. In `decide`, rs257 drops to 8 steps, each ending in a shot
+      or a NOREACH.

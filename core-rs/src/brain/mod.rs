@@ -1720,6 +1720,8 @@ impl Brain {
             // the target of a step still under way: not ordered again while it walks. Ordered anew each update toward a
             // moving Thug, the place moved with it and the step never ended (rs253 minute 29: Mace #13002 stepped 19 times
             // at Thug #24652 in 10 s and never fired, and no [ANV-NOREACH] was logged)
+            // - nor at another target: the nearest changed as Grunts moved on the ledge above, and each new step replaced the
+            // one under way (rs257 19:10-19:17: three Maces, 15 steps in 210 frames over 4 Grunts at dy 175-188, no shot)
             let mut walking = None;
             // at the place it still has one reload to fire: reaching it ended the step at once, half a second after it
             // began (rs255: all 3 `[ANV-NOREACH]` 15 frames after their step, Mace #25053 sent 16 away at f=29850)
@@ -1816,7 +1818,7 @@ impl Brain {
                 // a player walks a unit that can't fire from where it holds to where it can; on hold position it never
                 // closes by itself (players' Hammers too run on hold: 322 of 322 states in the library). Not while the
                 // army pulls back: that move is the order
-                if self.army.mode != "retreat" && !self.army.away(&u) && walking != Some(eid) {
+                if self.army.mode != "retreat" && !self.army.away(&u) && walking.is_none() {
                     let back = o.pos.sub(&at);
                     let to = at.add(&back.scale(reach / dist.max(f32::EPSILON)));
                     let walk = (o.pos.d2(&to) / d.speed.max(f32::EPSILON) * FPS).ceil() as i32;
