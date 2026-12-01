@@ -716,7 +716,14 @@ impl Brain {
                 if !w.4 && (stand || has(g, w.0, w.2)) {
                     w.4 = true;
                     self.order_heard = self.order_heard.max(w.1);
-                    self.order_delay = self.order_delay.max(f - w.1);
+                    // the delay is measured on an order seen held: one first seen as the building standing was held at some
+                    // time before, and its age is the walk and the build too. Read as the delay, it set `order_delay` to
+                    // 1177 frames for the rest of rs213 (late orders logged at 56 at most): a scout that walked 819 of a
+                    // Hammer's 1813 read as wedged (f=32400), and every wait on an order's arrival stretched to 39 s
+                    if (!stand || has(g, w.0, w.2)) && f - w.1 > self.order_delay {
+                        g.log(&format!("[ANV-DELAY] f={f} u={} {} sent f={} held after {} frames (stands={stand})", w.0, self.def(w.2).map_or("?", |d| d.name.as_str()), w.1, f - w.1));
+                        self.order_delay = f - w.1;
+                    }
                     // one unit's orders arrive in the order sent: one held ends the wait for those sent to it before
                     self.order_late.retain(|l| l.0 != w.0 || l.1 > w.1);
                 }
@@ -732,7 +739,10 @@ impl Brain {
                 .filter(|&(u, at, def, pos)| {
                     if has_at(g, u, def, pos) {
                         back.push((u, def, pos));
-                        self.order_delay = self.order_delay.max(f - at);
+                        if f - at > self.order_delay {
+                            g.log(&format!("[ANV-DELAY] f={f} u={u} late order sent f={at} held after {} frames", f - at));
+                            self.order_delay = f - at;
+                        }
                         // late, not refused: offered again (rs176 f=525-540: the commander's Bot Lab at home read as lost
                         // at 15 frames, held at 30, and never offered again - the lab came at 4:27, 900 forward)
                         self.refused.retain(|r| !(r.0 == u && r.1 == def && r.2.d2(&pos) < 1.0));

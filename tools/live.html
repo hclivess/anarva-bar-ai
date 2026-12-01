@@ -3,6 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Anarva Live</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101820'/%3E%3Cpath d='M16 5 L27 27 H21.5 L16 15.5 L10.5 27 H5 Z' fill='%2338bdf8'/%3E%3Ccircle cx='16' cy='23' r='2.6' fill='%23f97316'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono&display=swap" rel="stylesheet">
 <style>
@@ -323,6 +324,7 @@ function mapPlan(D,s){ // the start choice, where scouts went, where units fled,
  const P=D.plan||{};let g='';
  if(P.box){const [x0,z0,x1,z1]=P.box;g+=`<rect x=${x0} y=${z0} width=${x1-x0} height=${z1-z0} fill="var(--us)" fill-opacity=.06 stroke="var(--us)" stroke-opacity=.5 stroke-width=${s/6} stroke-dasharray="${s} ${s/2}" data-u="our start box · ${P.cands} places weighed" />`}
  for(const [t,u,x,z] of (D.flee||[]).slice(-400))g+=`<circle cx=${x} cy=${z} r=${s*.28} fill="var(--c8)" opacity=.35 data-u="${mm(t)} ${esc(nameOf(D,u))} fled from here" />`;
+ for(const [t,u,x,z,hp] of (D.stand||[]).slice(-400))g+=`<circle cx=${x} cy=${z} r=${s*.28} fill="none" stroke="var(--c8)" stroke-width=${s*.08} opacity=.6 data-u="${mm(t)} ${esc(nameOf(D,u))} fought here, hp ${hp}" />`;
  for(const [t,x,z] of D.scouts||[])g+=`<path d="M${x-s*.7},${z-s*.7}L${x+s*.7},${z+s*.7}M${x-s*.7},${z+s*.7}L${x+s*.7},${z-s*.7}" stroke="var(--c3)" stroke-width=${s/4} data-u="${mm(t)} scout sent here" />`;
  const last={};for(const a of D.armyd||[])last[a[1]]=a;
  for(const a of Object.values(last))g+=`<circle cx=${a[2]} cy=${a[3]} r=${s*1.6} fill=none stroke="var(--c4)" stroke-width=${s/4} data-u="army's last ${a[1]} point · ${mm(a[0])} · ${a[4]} units" />`;

@@ -587,6 +587,7 @@ def report(game_dir, db_path, maps_json):
         k, (minute, zv, a, b) = min(first.items(), key=lambda kv: (kv[1][0], kv[1][1]))
         print(f"  NEXT JOB: {k} at minute {minute} - find in the replays why the winners have {b:.0f} by then, and why we have {a:.0f}")
     knowledge(game_dir, me)
+    commander_fights(game_dir)
     print("  checklist:")
     for k, v in flags.items():
         print(f"    [{'FAIL' if v else ' ok '}] {k}" + (f": minutes {','.join(map(str, v))}" if v else ""))
@@ -613,13 +614,48 @@ def knowledge(game_dir, me):
             truth[int(m.group(1)) // 1800] = (int(m.group(3)), int(m.group(4)))
     sends = re.findall(r"\[ANV-SCOUT\] f=(\d+) send (\S+)", text)
     ends = re.findall(r"\[ANV-SCOUT\] f=\d+ end #\d+ (dead|at)", text)
+    # a scout wedged at the start of its way (army.rs, `[ANV-WEDGED]` just before its end) looked at nothing: counted as a
+    # look, rs216's ten wedged ends at our own lab read as ten looks
+    # (paired by frame with the scout's end: army members wedge too, on their own lines)
+    wf = set(re.findall(r"\[ANV-WEDGED\] f=(\d+)", text))
+    wedged = sum(1 for f in re.findall(r"\[ANV-SCOUT\] f=(\d+) end #\d+ at", text) if f in wf)
     first = f"first {int(sends[0][0]) // 1800}:{int(sends[0][0]) % 1800 // 30:02d} ({sends[0][1]})" if sends else "none"
-    print(f"  scouting: {len(sends)} sent, {ends.count('at')} looked, {ends.count('dead')} died; {first}")
+    print(f"  scouting: {len(sends)} sent, {ends.count('at') - wedged} looked, {wedged} wedged, {ends.count('dead')} died; {first}")
     print("  what we knew (ours / truth):  min  army budget/true ratio  shown  their inc  buildings seen/true  unplaced")
     for minute in sorted(set(est) & set(truth)):
         b, inc, st_seen, shown, unplaced = est[minute]
         a, st = truth[minute]
         print(f"  {'':30s}{minute:4d}  {b:6d}/{a:<6d} {b / max(a, 1):5.2f}x  {shown:5d}  {inc:9.1f}  {st_seen:6d}/{st:<6d}  {unplaced:8d}")
+
+
+def commander_fights(game_dir):
+    """The commander's contacts: each spell of `[ANV-SAFE]` lines on it (a gap of more than 5 s ends one) with its
+    decisions and its hp at the start, lowest and end, the hp being the engine's on each line. The commander-safety model's
+    feedback: rs217 f=13935-14850 it left the lab 25 times and lost 670 of 3700 while the lab fell; a fight that ends at a
+    third of its hp or less was a fight it should not have taken."""
+    log = os.path.join(game_dir, "infolog.txt")
+    if not os.path.exists(log):
+        return
+    text = open(log, encoding="utf-8", errors="replace").read()
+    rows = [(int(f), what, float(hp)) for f, what, hp in
+            re.findall(r"\[ANV-SAFE\] f=(\d+) (?:armcom|corcom|legcom)\S* #\d+ (\w+) at .*?hp=([\d.]+)", text)]
+    spells, cur = [], []
+    for r in rows:
+        if cur and r[0] - cur[-1][0] > 5 * 30:
+            spells.append(cur)
+            cur = []
+        cur.append(r)
+    if cur:
+        spells.append(cur)
+    print(f"  commander contacts: {len(spells)}")
+    for sp in spells:
+        kinds = {}
+        for _, w, _ in sp:
+            kinds[w] = kinds.get(w, 0) + 1
+        hp0, lo, hp1 = sp[0][2], min(x[2] for x in sp), sp[-1][2]
+        flag = "  LOW" if lo <= hp0 / 3 else ""
+        print(f"    {sp[0][0] // 1800}:{sp[0][0] % 1800 // 30:02d}-{sp[-1][0] // 1800}:{sp[-1][0] % 1800 // 30:02d} "
+              f"{' '.join(f'{k}={v}' for k, v in sorted(kinds.items()))}  hp {hp0:.0f} -> low {lo:.0f} -> {hp1:.0f}{flag}")
 
 
 def main():

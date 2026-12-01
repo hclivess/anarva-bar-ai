@@ -2670,3 +2670,77 @@ over-counted enemy army.
   - The D-gun's store is spread over the commander's life under the fire it takes.
   - Replayed, f=22740 attacks the commander at (285,1758) on keep 0.82, which rs211 had turned to defend. Attack ticks
     went 101 -> 233, none below keep 0.3.
+
+### rs212-rs215 (Hooked, Armada vs Cortex): streak still 0
+- **rs212: swing stop at 9:00.** Rascals killed our four middle extractors at 2:10-4:01. A Thud killed both labs (7:17, 8:18).
+- **rs213: pts_win at 20:00** (owner: "you quite dominated 213"). Income 15.3 vs 7.2, army 2229 vs 470, trade 1:1.56.
+  BARb held one extractor almost all game, but our lead never went into extractors or its base.
+  - Found with `decide`: `order_delay` read 1177 frames from f=8700. A fresh pick of the same build at the same site
+    matched an old late order. Fix: late orders are dropped at send, and each delay rise is logged (`[ANV-DELAY]`).
+    Units marked stuck are logged (`[ANV-WEDGED]`).
+- **rs214: elimination loss at 8:44.** Incisors burnt 9 base Solars by 4:28 while the commander held 64-214 off them.
+  The only tower offered stood at the middle extractor (1984,1184) and its worth left out energy (v=-6081 at 3:01).
+  Energy fell to 37 from 7:00, and the commander lost its 1v1 to a Leveler with no energy to D-gun.
+  - Fixes: tower sites are every finished unarmed building, not only extractors, and a tower's worth counts the energy
+    it guards. A raider counts as at a building of ours while that building is within its range plus its move between
+    two shots.
+- **rs215: swing stop at 13:00** (income 7.9 vs 11.2, army 1189 vs 2046). No base Solar was lost before 6:00 (rs214:
+  9), and a Light Laser Tower stood at the Solar field at 3:19.
+  - Single Grunts and Thuds killed 6 extractors and 3 constructors. A Thud/Aggravator push killed both labs at 10:29.
+  - The commander walked 1856 off after one Grunt (f=10245, 17 s, no job), because any building's attackers at any
+    distance read as "on ours".
+- **Same start in rs212-rs215:** (2530,1377). The spectator notes call it a gap ("forward 0.88"), but two of the three
+  Hooked 1v1 winners started there too: 1415ee6a (armada, won) at (2461,1357) and f2b2c46a (won) at (2458,1473), with
+  f644ae6a's winner in the west corner (134,1894) (`comm` first frame, runs/replays.db). The start is not the gap; holding
+  the middle extractors is.
+- **Changes for rs216:** the commander closes on a raider at a building only when it gets there before the building
+  falls (that building's hp over the raider's dps on it). Hold lines log their inputs (`near= reach= fleeing= coming=
+  outpaces= on_ours=`).
+  - Replayed on rs215 to f=12000: 10 holds and 2 fights, no walk across the map (was 14 fights).
+  - Replayed on rs214 to f=9000: the holds at the Solar field are all `reach=true`, so the commander fires where it stands.
+
+### rs216 (Hooked, Armada vs Cortex): pts_win at 20:00, streak still 0
+- Army 5801 vs 812 and income 16.6 vs 8.2 at 20:00, killed 7004 / lost 5431. BARb's commander, lab and extractor stood.
+- Commander fix acted: no fight begun on a foe beyond 504, and foes 997-1160 off got `hold` with `on_ours=0`.
+  Base Solars untested; no raider came to them.
+- **A 3-8x army sat in `defend` from 13:00 to 20:00** (ours 9662 vs 1338 at 19:00, `att=-5.7`). Defend lines now log
+  the best attack (`best_att=`), and with it `decide` found two causes:
+  - Their commander's search walk grew with the time since it was seen, to 11850 (`t=292`). It is now bounded by
+    their farthest building, as for a never-seen commander.
+  - `home_lost` read their raiders' damage as metal one for one, so 19 s out razed our whole base (6025, the cap).
+    It is now damage x our buildings' metal per hit point.
+  - Replayed: rs216 attacks from 14:00 (60 of 60 ticks for minutes 16-19, keep 0.98). On rs210, attack ticks at
+    10:00-12:00 are 11/7/8 against 34/58/58 in the game, so its over-reach doesn't come back.
+- Spectator gaps for later:
+  - Two commander attacks at keep 0.10-0.31 lost the army to their commander and an HLLT (8:06, 12:21). The D-gun
+    kills one unit per shot, which the model doesn't price.
+  - The commander reclaimed wrecks in BARb's half at 14:24 (`foe=inf`).
+  - Scouts wedged at the lab counted as "looked".
+
+### rs217 (Hooked, Armada vs Cortex): swing-stop loss at 9:00, streak 0
+- Ahead to 4:30 (army 345 vs 215). At 4:13 (f=7590) the army attacked their commander at `keep=0.01` (8 units, 0.8 left
+  by the square law) on `taken=3233`. It turned back at f=7680, but the lead was gone by 5:00. Grunts then took 3
+  extractors, the converter and a forward lab frame, and Thuds razed the base from 7:03.
+- The commander stood 70-150 from Bot Lab #25101 and left it 25 times (f=13935-14850) while it lost only 30 hp/s:
+  - `taken=inf`, from a Leveler 700 off that it could not hurt (`#2450:106/inf`);
+  - the Thuds razing the lab read as firing on it, `dps_in=656`;
+  - the per-foe line used `dps_ours` and skipped the closed-on test `at_ours`.
+- The changes for rs218, each replayed with `decide`:
+  - an attack is valued only if a whole unit survives (n x sqrt(keep) >= 1). rs216's and rs213's late attacks stay;
+  - for the commander, a joiner busy at our buildings fires its share, spread over our things in its reach
+    (`fire_share`). A foe it can't hurt fires for the fight's length. The line uses `at_ours`, and the
+    `line=[#id:dps/secs]` terms are logged. rs217 f=13875-14850: 22 fight, 12 leave (was 0 fight). rs215: 4 fights,
+    all within 341;
+  - a wedged scout no longer marks its spot as looked.
+
+### rs218 (Hooked, Armada vs Cortex): swing-stop loss at 12:00, streak 0
+- Income 7.2 vs 11.2, army 1612 vs 2250. We led income from 3:00 to 7:00 (12.5 vs 7.2 at 6:00) and lost 10 extractors
+  over the game. Incisor #19495 alone lived from 2:37 to 11:52.
+- The commander fix acted: 7 `fight` lines (rs217 had 0), never below 3533 hp, lab kept all game. It won neither
+  fight: Incisor #19495 got away at f=4725-4860 and killed extractor #2365 at f=4833.
+- The base raid at 7:59-8:30 (a Leveler and a Brute: 3 Sentries, 3 radars, 2 nanos, 2 constructors, 2 extractors)
+  went unanswered. The commander logged no `[ANV-SAFE]` line from f=13590 to f=21090.
+- The attacks: all 115 ticks went at their commander. The one started at keep=0.11 with 3 units sits on the
+  one-survivor line (3 x sqrt(0.112) = 1.004).
+- Tools: check_game now counts wedged scouts apart from looks and shows the commander's contacts with hp. game_view
+  `fights` shows the units left (n x sqrt(keep)). The live page draws the commander's fights.

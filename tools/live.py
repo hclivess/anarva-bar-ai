@@ -171,6 +171,9 @@ def decisions(text, cfg):
     scouts = [[int(f) / 30, int(x), int(z)] for f, x, z in re.findall(r"\[ANV-SCOUT\] f=(\d+) send \S+ to \((-?\d+),(-?\d+)\)", text)]
     flee = [[int(f) / 30, u, int(x), int(z)] for f, u, x, z in
             re.findall(r"\[ANV-SAFE\] f=(\d+) (\S+) #\d+ leave at \((-?\d+),(-?\d+)\)", text)]
+    # the builders' fights back (the commander at base, rs218 on), drawn beside the leaves
+    stand = [[int(f) / 30, u, int(x), int(z), int(float(hp))] for f, u, x, z, hp in
+             re.findall(r"\[ANV-SAFE\] f=(\d+) (\S+) #\d+ fight at \((-?\d+),(-?\d+)\).*?hp=([\d.]+)", text)]
     think = []
     for m in re.finditer(r"\[ANV-TIME\] f=(\d+) ms per minute: ([^\n]*)", text):
         k = kv(m.group(2))
@@ -190,7 +193,7 @@ def decisions(text, cfg):
     if th:
         plan["theirs"] = [int(th.group(3)), int(th.group(4))]
     return {"names": names, "built": built, "fac": fac, "armyd": army, "picks": picks, "scouts": scouts,
-            "flee": flee, "think": think, "checkrows": checks, "plan": plan}
+            "flee": flee, "stand": stand, "think": think, "checkrows": checks, "plan": plan}
 
 
 def ground(run):

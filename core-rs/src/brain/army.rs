@@ -36,6 +36,13 @@ pub struct Army {
     pub scout_dead: Vec<(Vec3, f32)>,
     /// where the scout out now was last seen alive, and its sight
     pub scout_at: (Vec3, f32),
+    /// where the scout out now stood when it was sent
+    pub scout_from: Vec3,
+    /// members that stood still under a move order (its queue emptied without the unit moving): where they stand. They
+    /// still get the body's orders but don't count in its strength or place until seen to move (rs213 f=26040-36000: a
+    /// Centurion wedged by the Bot Lab at (2352,1343) was sent to scout and dropped its order 33 times; each time it came
+    /// back it added 505 of strength the body could never bring, and the attack on their commander flipped with it)
+    pub stuck: BTreeMap<i32, Vec3>,
     /// the frame each enemy unit in sight on our side came there: how long it has stayed says how long it will stay
     pub came: BTreeMap<i32, i32>,
 }
@@ -1143,8 +1150,34 @@ impl Brain {
             if o.pos.d2(&at) > los && (g.unit_order_count(u) > 0 || f - sent <= self.order_delay) {
                 return;
             }
-            // there, or stopped short (blocked, or the order dropped): what it saw is in; it rejoins the body
-            self.army.looked.push((o.pos, los));
+            // there, or stopped short (blocked, or the order dropped): what it saw is in; it rejoins the body. One that did not
+            // move the way its speed covers in the slowest order delay is wedged: it rejoins without counting
+            let speed = self.def(o.def).map_or(0.0, |d| d.speed);
+            let wedged = o.pos.d2(&at) > los && o.pos.d2(&self.army.scout_from) <= speed * self.order_delay as f32 / FPS;
+            if wedged {
+                self.army.stuck.insert(u, o.pos);
+                g.log(&format!(
+                    "[ANV-WEDGED] f={} #{} {} at ({:.0},{:.0}) moved {:.0} of {:.0} (speed {speed:.0} x delay {}) from ({:.0},{:.0}), {:.0} short of ({:.0},{:.0})",
+                    g.frame,
+                    u,
+                    self.def(o.def).map_or("?", |d| d.name.as_str()),
+                    o.pos.x,
+                    o.pos.z,
+                    o.pos.d2(&self.army.scout_from),
+                    speed * self.order_delay as f32 / FPS,
+                    self.order_delay,
+                    self.army.scout_from.x,
+                    self.army.scout_from.z,
+                    o.pos.d2(&at),
+                    at.x,
+                    at.z
+                ));
+            }
+            // a wedged scout saw nothing new: marking where it stands as looked made ten wedged ends at our own lab count as
+            // ten looks (rs216: `looked` 10 -> 20 while their buildings seen stayed at 770, a true 2326)
+            if !wedged {
+                self.army.looked.push((o.pos, los));
+            }
             g.log(&format!(
                 // the buildings of theirs we know (`e.building` is a frame still under construction, not a building)
                 "[ANV-SCOUT] f={f} end #{u} at ({:.0},{:.0}) d={:.0} los={los:.0} seen={seen:.0} labs={labs_seen:.0} [{}]",
@@ -1235,7 +1268,11 @@ impl Brain {
             .army
             .members
             .iter()
-            .filter(|u| !self.army.away(u) && !self.army.post.contains_key(u))
+            .filter(|u| {
+                !self.army.away(u)
+                    && !self.army.post.contains_key(u)
+                    && !self.army.stuck.contains_key(u)
+            })
         {
             let Some(o) = self.world.own.get(&u) else {
                 continue;
@@ -1278,6 +1315,7 @@ impl Brain {
             return;
         }
         self.army.scout = Some((u, at, f));
+        self.army.scout_from = self.world.own.get(&u).map_or(at, |o| o.pos);
         g.move_to(u, at, 0);
         let name = self
             .world
@@ -1302,6 +1340,23 @@ impl Brain {
             .filter(|u| self.world.own.contains_key(u))
             .collect();
         self.army.members = alive.iter().copied().collect();
+        // a wedged member seen to move again (freed, or pushed) counts again
+        let delay = self.order_delay as f32 / FPS;
+        let stuck: BTreeMap<i32, Vec3> = self
+            .army
+            .stuck
+            .iter()
+            .filter(|(u, p)| {
+                self.world.own.get(u).is_some_and(|o| {
+                    o.pos.d2(p) <= self.def(o.def).map_or(0.0, |d| d.speed) * delay
+                })
+            })
+            .map(|(u, p)| (*u, *p))
+            .collect();
+        for u in self.army.stuck.keys().filter(|u| !stuck.contains_key(u)) {
+            g.log(&format!("[ANV-WEDGED] f={} #{u} free", g.frame));
+        }
+        self.army.stuck = stuck;
         self.defs.spacing = self.group_spacing();
         self.hunt(g);
         self.scout(g);
@@ -1317,7 +1372,14 @@ impl Brain {
             if alive.is_empty() {
                 break;
             }
-            let pos: Vec<Vec3> = alive
+            // the members that can go: a wedged one gets the orders but adds no strength or place
+            let body: Vec<i32> = alive
+                .iter()
+                .copied()
+                .filter(|u| !self.army.stuck.contains_key(u))
+                .collect();
+            let body = if body.is_empty() { alive.clone() } else { body };
+            let pos: Vec<Vec3> = body
                 .iter()
                 .filter_map(|u| self.world.own.get(u))
                 .map(|o| o.pos)
@@ -1326,13 +1388,13 @@ impl Brain {
                 .iter()
                 .fold(Vec3::default(), |a, p| a.add(p))
                 .scale(1.0 / pos.len() as f32);
-            let speed = alive
+            let speed = body
                 .iter()
                 .filter_map(|u| self.world.own.get(u))
                 .filter_map(|o| self.def(o.def))
                 .map(|d| d.speed)
                 .fold(f32::MAX, f32::min);
-            let us: Vec<(i32, f32)> = alive
+            let us: Vec<(i32, f32)> = body
                 .iter()
                 .filter_map(|u| self.world.own.get(u))
                 .map(|o| (o.def, 1.0))
@@ -1564,8 +1626,21 @@ impl Brain {
                         .map(|d| d.value(self.defs.e_per_m))
                 })
                 .sum();
-            let base_loss =
-                |t: f32| -> f32 { (fe_all.dps * (2.0 * t - meet).max(0.0)).min(standing_m) };
+            // their dps destroys hit points, and a building's metal goes with its hit points: the metal lost is the damage
+            // times our buildings' metal per hit point. Read as one metal per hit point, 19 s of their army out razed the
+            // whole base and held a 7x army home (rs216 18:00: `home_lost=6025` = all standing, `t=47 meet=30`, against
+            // `taken=5282 keep=0.98` for their commander)
+            let standing_hp: f32 = self
+                .world
+                .own
+                .values()
+                .filter(|o| o.done)
+                .filter_map(|o| self.def(o.def).filter(|d| !d.mobile).map(|d| d.health))
+                .sum();
+            let m_per_hp = standing_m / standing_hp.max(f32::EPSILON);
+            let base_loss = |t: f32| -> f32 {
+                (fe_all.dps * (2.0 * t - meet).max(0.0) * m_per_hp).min(standing_m)
+            };
             // their army's metal: the estimate, or the fighters seen if more - what a fight that wins destroys of it is metal
             // they lose, the same metal our losses are counted in
             let their_army_m: f32 = {
@@ -1590,6 +1665,9 @@ impl Brain {
             // the best attack whether taken or not, and how many enemy buildings we know: an army that never attacks shows
             // why here (rs055: 183 intercepts and no attack, ratio 1.56 at 11:00, ours=12956 against enemy=7394)
             let mut att: (f32, usize) = (f32::MIN, 0);
+            // the best attack's terms whether it pays or not: `att=-5.7` alone did not say which term held a 7x army at home
+            // (rs216 16:00-20:00: ours=6582-9662 against enemy=1202-1338, 240 `defend` ticks, `att=-5.1..-7.6`)
+            let mut att_why = String::new();
             // the least guarded target, its guard (seen, unseen share, towers on the way) against our strength: `att=-` alone
             // did not say why no attack paid (rs200 14:00-20:00: 37 ticks `att=- n_att=8` with ours=5228 enemy=670)
             let mut att_gs: (f32, Vec3) = (f32::INFINITY, Vec3::default());
@@ -1637,21 +1715,29 @@ impl Brain {
                 // seen, or, never seen, somewhere among their buildings, and the army walks that ground before it fights
                 // (rs210 10:26-11:37: the army went to (442,599), the middle of their base, while their commander built at
                 // (100-210,1050-1420); 2908 metal of army killed 120)
-                let search = if !is_com {
-                    0.0
-                } else if unseen_com {
+                // A commander seen long ago is no farther than that ground either: its disc grows with the time since,
+                // past the map and past every building it could be at, and the whole radius read as a walk held a 7x army
+                // home (rs216 18:00: `com=1 search=11850 t=292 home_lost=6025 keep=0.91` against `taken=5282`, ours=8386
+                // enemy=1313, 240 `defend` ticks 16:00-20:00 and a points win instead of the kill)
+                let among = || {
                     self.world
                         .enemies
                         .values()
                         .filter(|e| e.building)
                         .map(|e| e.pos.d2(&at))
                         .fold(0.0, f32::max)
+                };
+                let search = if !is_com {
+                    0.0
+                } else if unseen_com {
+                    among()
                 } else {
                     self.world
                         .enemies
                         .values()
                         .find(|e| e.def == def)
                         .map_or(0.0, |e| e.uncertainty(&self.defs, f, unknown))
+                        .min(among())
                 };
                 let t = (at.d2(&c) + search) / speed.max(f32::EPSILON);
                 // the towers on the way are fought too: every armed building whose reach crosses the line from our army to
@@ -1709,7 +1795,11 @@ impl Brain {
                     }
                     .strength();
                     let keep = 1.0 - (gs / ours.strength().max(f32::EPSILON)).powi(2);
-                    if keep <= 0.0 {
+                    // units are whole: the fight is won only if at least one of ours is left standing, the n of the body
+                    // times the survivors' share sqrt(keep). Less than one is the last unit dying too, and nothing taken:
+                    // rs217 f=7590 attacked their commander with 8 units at `keep=0.01` (0.8 left) on `taken=3233`, and
+                    // the army fell 1236 -> 341 with the commander alive
+                    if us.len() as f32 * keep.max(0.0).sqrt() < 1.0 {
                         return (gs, None);
                     }
                     // what the fight costs: by the square law the winner keeps sqrt(1 - (b/a)^2) of its strength, so that share of
@@ -1790,9 +1880,15 @@ impl Brain {
                     } else {
                         their_army_m * (g.hp / fe_all.hp.max(f32::EPSILON)).min(1.0)
                     };
-                    // and what of their army defends there is not raiding our base meanwhile: counted once, where it stands
+                    // and what of their army defends there is not raiding our base meanwhile: counted once, where it stands.
+                    // Our base is open while the army is away: there and back, or - when their commander's death ends the game -
+                    // until it dies, as nothing is lost after the end and there is no way back to walk. Counting the way back
+                    // cancelled the whole kill (rs213 f=29940-30480: `com=1 case=out taken=4885 home_lost=4363 keep=0.77` with
+                    // ours=3774 against enemy=1015, attack value 1.6 against -1.7 defending; the army turned about every second
+                    // as a stuck Centurion came and went, and never reached the commander it would have killed)
+                    let away = if is_com && ends { t + t_fight } else { 2.0 * t };
                     let home_lost =
-                        (rest.dps * (2.0 * t - meet).max(0.0)).min(standing_m);
+                        (rest.dps * (away - meet).max(0.0) * m_per_hp).min(standing_m);
                     // the fight's dead stay on the field as wrecks (their metal the share measured from the wrecks seen,
                     // `wreck_share`), and whoever holds the field reclaims them: we hold it while our survivors outlast their new
                     // units (`t_hold` over the horizon), else they reclaim our dead and theirs. Feeding them is a loss twice over
@@ -1802,7 +1898,7 @@ impl Brain {
                     let wrecks = self.wreck_share * (loss + killed);
                     let field = wrecks * (2.0 * hold - 1.0);
                     let v = (taken + killed - loss - home_lost + field) / t.max(1.0 / FPS);
-                    let why = format!("taken={taken:.0} killed={killed:.0} loss={loss:.0} home_lost={home_lost:.0} army_m={army_m:.0} keep={keep:.2} approach={approach:.0} t={t:.0} t_fight={t_fight:.0} reinf={:.0} razed={razed:.2} t_hold={t_hold:.0} field={field:.0} hold={hold:.2}", more.strength());
+                    let why = format!("taken={taken:.0} killed={killed:.0} loss={loss:.0} home_lost={home_lost:.0} army_m={army_m:.0} keep={keep:.2} approach={approach:.0} t={t:.0} t_fight={t_fight:.0} reinf={:.0} razed={razed:.2} t_hold={t_hold:.0} field={field:.0} hold={hold:.2} gs={gs:.0} guard={:.0}/{:.0} way={:.0}/{:.0} ours={:.0}/{:.0}", more.strength(), g.dps, g.hp, way.dps, way.hp, ours.dps, ours.hp);
                     (gs, Some((v, why)))
                 };
                 let (gs, home) = eval(g, less(fe_all, g_army));
@@ -1814,6 +1910,9 @@ impl Brain {
                     continue;
                 };
                 let (v, w, case) = if vo < vh { (vo, wo, "out") } else { (vh, wh, "home") };
+                if v > att.0 {
+                    att_why = format!(" best_att=[({:.0},{:.0}) com={} search={search:.0} case={case} {w}]", at.x, at.z, is_com as u8);
+                }
                 att.0 = att.0.max(v);
                 if v <= 0.0 {
                     continue;
@@ -2326,7 +2425,7 @@ impl Brain {
                 "[ANV-ARMY] f={} {}{} ({:.0},{:.0}) n={} spacing={:.0} ours={:.0} enemy={:.0} unseen={:.0} unknown_m={:.0} here={:.0} hit={taken:.0} {} meet={meet:.0} att={} n_att={} gs_min={:.0}@{:.0},{:.0} {}",
                 f, mode, if changed { "" } else { " kept" }, target.x, target.z, alive.len(), self.defs.spacing.sqrt(), ours.strength(), self.enemy_force().strength(), unseen.strength(), self.enemy_ctx().unknown_m, here,
                 self.prior_note.borrow(), if att.1 > 0 && att.0 > f32::MIN { format!("{:.1}", att.0) } else { "-".into() }, att.1, att_gs.0, att_gs.1.x, att_gs.1.z,
-                match mode { "attack" | "raid" => format!("{why} second={second:.1}"), "intercept" => format!("{why} second={second:.1}]"), "defend" => why.clone(), _ => String::new() }
+                match mode { "attack" | "raid" => format!("{why} second={second:.1}"), "intercept" => format!("{why} second={second:.1}]"), "defend" => format!("{why}{att_why}"), _ => String::new() }
             ));
             }
             if !changed {

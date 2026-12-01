@@ -100,7 +100,7 @@ def cmd_timeline(a):
         print(f"{rl.mmss(f):>6} f={f:<6d} {src:10s} {txt}")
 
 
-ARMY = re.compile(r"f=(\d+) (attack|defend|retreat|intercept|raid|hunt)( kept)? \((-?\d+),(-?\d+)\).*?\[com=(\d)(?: search=-?\d+)?(?: case=\w+)? taken=(-?\d+) "
+ARMY = re.compile(r"f=(\d+) (attack|defend|retreat|intercept|raid|hunt)( kept)? \((-?\d+),(-?\d+)\) n=(\d+).*?\[com=(\d)(?: search=-?\d+)?(?: case=\w+)? taken=(-?\d+) "
                   r"killed=(-?\d+) loss=(-?\d+) home_lost=(-?\d+) army_m=(\d+) keep=([\d.]+)")
 
 
@@ -134,7 +134,7 @@ def cmd_fights(a):
     if cur is not None:
         eps.append(cur)
     print(f"{r.id}: attacks, forecast at the start against the truth to the next non-attack tick (metal)")
-    print(f"{'from':>6} {'to':>6} {'tgts':>4} {'army':>5} {'keep':>5} | {'loss':>5} {'killed':>6} {'taken':>6} | "
+    print(f"{'from':>6} {'to':>6} {'tgts':>4} {'army':>5} {'keep':>5} {'left':>4} | {'loss':>5} {'killed':>6} {'taken':>6} | "
           f"{'lost':>5} {'k_army':>6} {'k_bldg':>6}  exchange")
     tot = [0.0] * 6
     for e in eps:
@@ -151,15 +151,16 @@ def cmd_fights(a):
                     k_army += c
                 else:
                     k_bldg += c
-        fc = [float(m.group(9)), float(m.group(8)), float(m.group(7))]
+        fc = [float(m.group(10)), float(m.group(9)), float(m.group(8))]
         for i, v in enumerate(fc + [lost, k_army, k_bldg]):
             tot[i] += v
-        print(f"{rl.mmss(e['f0']):>6} {rl.mmss(e['f1']):>6} {len(e['targets']):>4} {m.group(11):>5} {m.group(12):>5} | "
+        print(f"{rl.mmss(e['f0']):>6} {rl.mmss(e['f1']):>6} {len(e['targets']):>4} {m.group(12):>5} {m.group(13):>5} {int(m.group(6)) * float(m.group(13)) ** 0.5:4.1f} | "
               f"{fc[0]:5.0f} {fc[1]:6.0f} {fc[2]:6.0f} | {lost:5.0f} {k_army:6.0f} {k_bldg:6.0f}  "
               f"{(k_army + k_bldg) / max(lost, 1.0):.2f}")
-    print(f"{'all':>6} {'':>6} {len(eps):>4} {'':>5} {'':>5} | {tot[0]:5.0f} {tot[1]:6.0f} {tot[2]:6.0f} | "
+    print(f"{'all':>6} {'':>6} {len(eps):>4} {'':>5} {'':>5} {'':>4} | {tot[0]:5.0f} {tot[1]:6.0f} {tot[2]:6.0f} | "
           f"{tot[3]:5.0f} {tot[4]:6.0f} {tot[5]:6.0f}  {(tot[4] + tot[5]) / max(tot[3], 1.0):.2f}")
-    print("(the forecast counts the commander's buildings as taken when the target is the commander; metal only)")
+    print("(the forecast counts the commander's buildings as taken when the target is the commander; metal only;")
+    print(" left = units the square law leaves, n x sqrt(keep): under 1 the fight is not taken since rs218)")
 
 
 def cmd_capture(a):
