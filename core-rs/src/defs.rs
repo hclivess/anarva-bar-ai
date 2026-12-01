@@ -555,14 +555,30 @@ impl Defs {
             .map(|w| {
                 let hit = w.damages.get(t.armor).copied().unwrap_or(0.0) * self.landed_share(w.id, t.armor);
                 if w.manual {
-                    // paid from the income and the store as if spent over one reload
+                    // paid from the income, and from the store spread over the fight: the store holds store/cost shots
+                    // once, and the fight lasts while the shooter lives under the fire of the n it fights (their plain
+                    // weapons; a manual one would loop back here). Spread over one reload instead, a full store read
+                    // as a D-gun firing every reload for good: rs211 f=22740 BARb's commander alone read 3222 of a
+                    // `4799` front against their whole army of 1577, and the attack on it (ours 6433) turned to defend
                     let reload = w.reload.max(1.0 / 30.0);
+                    let incoming: f32 = n * t
+                        .weapons
+                        .iter()
+                        .filter(|v| {
+                            !v.shield && !v.manual && (v.only_target & a.category) != 0 && hits_where(v, a)
+                        })
+                        .map(|v| {
+                            v.damages.get(a.armor).copied().unwrap_or(0.0) * self.landed_share(v.id, a.armor) * v.salvo
+                                / v.reload.max(1.0 / 30.0)
+                        })
+                        .sum::<f32>();
+                    let fight = (a.health / incoming.max(f32::EPSILON)).max(reload);
                     let rate = (1.0 / reload).min(if w.cost_e > 0.0 {
-                        (e + store / reload) / w.cost_e
+                        (e + store / fight) / w.cost_e
                     } else {
                         f32::MAX
                     });
-                    hit.min(t.health) * w.salvo * rate * splash(w, t, n, self.spacing)
+hit.min(t.health) * w.salvo * rate * splash(w, t, n, self.spacing)
                 } else {
                     hit * w.salvo / w.reload.max(1.0 / 30.0) * splash(w, t, n, self.spacing)
                 }

@@ -100,7 +100,7 @@ def cmd_timeline(a):
         print(f"{rl.mmss(f):>6} f={f:<6d} {src:10s} {txt}")
 
 
-ARMY = re.compile(r"f=(\d+) (attack|defend|retreat|intercept|raid|hunt)( kept)? \((-?\d+),(-?\d+)\).*?\[com=(\d) taken=(-?\d+) "
+ARMY = re.compile(r"f=(\d+) (attack|defend|retreat|intercept|raid|hunt)( kept)? \((-?\d+),(-?\d+)\).*?\[com=(\d)(?: search=-?\d+)?(?: case=\w+)? taken=(-?\d+) "
                   r"killed=(-?\d+) loss=(-?\d+) home_lost=(-?\d+) army_m=(\d+) keep=([\d.]+)")
 
 

@@ -2167,12 +2167,20 @@ impl Brain {
                     "[front ours={:.0} {}]",
                     ours.strength(),
                     cand.iter()
-                        .map(|p| format!(
-                            "{:.0},{:.0}:{:.0}",
-                            p.x,
-                            p.z,
-                            guard(*p, p.d2(&self.home) / speed.max(f32::EPSILON)).strength()
-                        ))
+                        .map(|p| {
+                            let t = p.d2(&self.home) / speed.max(f32::EPSILON);
+                            let (all, army) = (guard(*p, t), guard_kind(*p, t, None, true));
+                            let seen = guard_kind(*p, t, Some(self.enemy_home), true);
+                            // all = army + towers and commander; army = seen army + the unseen share that reaches p
+                            format!(
+                                "{:.0},{:.0}:{:.0}(army={:.0} seen={:.0})",
+                                p.x,
+                                p.z,
+                                all.strength(),
+                                army.strength(),
+                                seen.strength()
+                            )
+                        })
                         .collect::<Vec<_>>()
                         .join(" ")
                 );

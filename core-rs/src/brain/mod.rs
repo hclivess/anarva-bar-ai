@@ -1058,7 +1058,11 @@ impl Brain {
         self.refine_enemy_home();
         lap(0, &mut t, &mut acc);
         self.safety(g);
-        self.defs.e_inc = g.income(g.res_e);
+        // theirs: energy kept to their metal as ours is to our metal - their metal income is what we read of their economy
+        // (extractors and commander seen). Our whole energy income read as theirs paid BARb's D-gun 0.9 shots a second:
+        // rs211 f=22740 `e=447` while BARb earned 200 (metal 7.2 vs our 18.3), and its commander alone read dps 1519 -
+        // a 4799 front against an army of 1577 - turning the attack on it (ours 6433) to defend
+        self.defs.e_inc = g.income(g.res_e) * self.their_m_inc / self.m_inc.max(f32::EPSILON);
         // ours: the part of the income the other draws leave, and the store (spent over one reload in dps_paid)
         self.defs.e_ours = (g.income(g.res_e) - g.usage(g.res_e)).max(0.0);
         self.defs.e_sto_ours = g.current(g.res_e);

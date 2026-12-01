@@ -2645,3 +2645,28 @@ over-counted enemy army.
   - **Reclaim.** A wreck their builders reach within the horizon is worth its whole metal to us (`deny=`).
   - **Micro.** The idle measure is reload-aware.
 - Issues: 30 obsolete or duplicate issues were closed. Those fixed only in the uncommitted core-rs stay open until it is committed.
+
+### rs209-rs211 (Hooked, Armada vs Cortex): streak still 0
+- **rs209: pts_draw.** Reclaim was read as income, and 13 labs and plants were started in 2 minutes, all dying as frames.
+  - Fix: metal income is summed unit by unit, and a mobile builder counts only its own make (#142, closed after rs211).
+- **rs210: pts_loss.** At 10:26 the army went for their commander in the middle of their base while Levelers, Gators
+  and Brute #1457 killed 2318 metal at our lab exits. The why line read `home_lost=0` on 287 of 289 attack lines.
+  - Fix: an attack is valued twice, their army home guarding or out raiding ours, and is worth the lesser (`case=`).
+  - A commander target adds the walk to find it (`search=`).
+  - Committed with the Rust core as 71aa2a5.
+- **rs211: pts_win at 20:00.** Army 5683 vs 1790, income 17.6 vs 7.2, trade 1:1.38 (rs210: 1:2.0).
+  - No attack began at keep < 0.3, and `home_lost` was nonzero on every `case=out` line.
+  - Open gaps:
+    - The front read 3-5x the enemy army.
+    - Leveler #10614 raided our base from 12:18 to the end, unanswered.
+    - Stuck at 5 extractors from 5:00 to 20:00.
+    - The AI took 16-58 s per game minute after minute 14.
+- **Front cause, found with `decide` on rs211.** At f=22740 the front read 4799 against an enemy army of 1577, and
+  BARb's commander alone read dps 1519.
+  - The D-gun was paid from our energy income (447) as if it were theirs; BARb earned 200.
+  - Its store was also spread over one reload rather than over the fight.
+- **Changes for rs212:**
+  - Their energy income is ours x (their metal income / ours).
+  - The D-gun's store is spread over the commander's life under the fire it takes.
+  - Replayed, f=22740 attacks the commander at (285,1758) on keep 0.82, which rs211 had turned to defend. Attack ticks
+    went 101 -> 233, none below keep 0.3.
