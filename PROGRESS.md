@@ -2812,3 +2812,38 @@ over-counted enemy army.
     building. The ring shows whose it is.
   - The army chart's axis no longer follows a wild guess.
 - Still open: `home_lost` (the attack valuation's home risk) and the opening (Tidal first, lab placement).
+
+## rs227-rs228 (2026-12-01): 1 loss, 1 win; the advanced lab, lag, formations
+
+- **rs227: LOSS at 20:22, behind on both from 9:00.** Spectator: `docs/spectator/rs227.md`.
+  - 12 extractors built, at most 2 held; the middle spot was rebuilt 7 times.
+  - A second Bot Lab at f=5610 with free=3.2, and a Vehicle Plant at f=11626 with free=0.
+  - No attack after 6:24. `home_lost=453` counted the whole enemy army against our base. The members left home and
+    the commander were not counted.
+- **rs228: WIN at 32:53, never behind on both.** Spectator: `docs/spectator/rs228.md`.
+  - Trades were only even (18192 killed vs 17895 lost) with an army 2-15x BARb's from 8:00.
+  - The advanced lab stood 89% built for 15 minutes: `lab:armalab frame=0.89 v=-324 made=19043 kept=19043`.
+  - Builder thinking time reached 306 s per game minute at 27-30 min.
+- **Fixes (uninstalled during rs228, installed after it):**
+  - **Home risk in the attack valuation.** It counts what stays home (members not in the body, armed buildings, the
+    commander near our base). A raid's time is capped by how long the raiders live against that.
+    - Offline rs227: f=10530 and f=11010 now attack (home_lost 92 and 3, was 453).
+  - **Lag.**
+    - Tower candidates merge one kind's weights, so each kind is valued once per site: options 208747 -> 88474 ms
+      over rs228 to 27:00.
+    - Idle builders always re-plan. Helpers (already building) re-plan longest-waiting first, until the tick has
+      used one frame (1/30 s).
+    - Offline rs228 to 27:00: options 30237 ms, tower 26882 ms (was 208747 and 192466).
+  - **The advanced lab.**
+    - A job no spare builder can build (a Moho Mine, for an Advanced Construction Bot among Construction Bots) is
+      the new constructor's alone. Before, 40 Construction Bots that can't build one stood ahead of it in line.
+    - A lab's output is its best constructor plus its fighters, not the better of the two.
+    - Offline rs228: the armalab at (2440,1032) is valued +150..+1319, was -324.
+  - **Formations** (owner: "your formations are shit", "army moves one by one"). Every member got one fight order
+    to one point, so the fast ones met the enemy alone and the rest piled on a point. Now `form_up`:
+    - each member stands at its own range from the target, so all fire at once;
+    - side by side across the approach, a body or a blast apart;
+    - a half circle per row;
+    - `defend` stands on a line across the way from the enemy's base;
+    - members that would arrive a tick or more before the slowest hold, on a fight order, so they arrive together.
+    - Logged as `[ANV-FORM] n= sent= waiting= slowest=`. Offline rs228: it acts (most hold for the slowest).

@@ -1827,7 +1827,13 @@ impl Brain {
                 // pond, standing all game; f2b2c46a three at their base's mouth (2208-2272,1344-1488) by 3:11, a Guard and a
                 // Twin Guard at the middle (1744-1760,1200-1344) by 3:02. rs135/rs136: Incisors and their commander walked
                 // that ground into our base unopposed, 5 extractors and the lab lost)
+                let _ts = TimeOnDrop(self, "tower.setup", std::time::Instant::now());
                 let paths = self.raid_paths(g);
+                // each building's raid path by its id: found by a scan of every path for every building at every site, the
+                // tower job took 129 s of compute per game minute late in rs228 (`tower=128813/10692` at f=48600), the game
+                // ran at a third of its speed
+                let path_of: std::collections::HashMap<i32, &Vec<Vec3>> =
+                    paths.iter().map(|(id, p)| (*id, p)).collect();
                 // a frame of this tower we already started is a site too, and the job there is only what is left of it; it
                 // stands for every other site in its reach, as the lab's frame does (rs087). Each new site priced a whole
                 // tower afresh and the frames already up counted for nothing: a builder flipped between sites 50-200 apart
@@ -1926,18 +1932,25 @@ impl Brain {
                 // only metal the store can't pay comes out of the lab's fighters: stored metal waits for a spender
                 let displaced =
                     ((d.cost_m - eco.m_cur) / d.cost_m.max(f32::EPSILON)).clamp(0.0, 1.0);
+                drop(_ts);
                 for (ci, &at) in cands.iter().enumerate() {
                     let tb = self.build_secs(eco, b.build_speed, d);
                     let tt = at.d2(&o.pos) / b.speed.max(f32::EPSILON);
                     // the raid it fights: the first to stand at its site, or the one standing there once it is up, if
                     // that is later (raid_first, the extractors' raid; it was the units seen on our side, the same at
                     // every site and none from the unseen)
-                    let (raid, _, first_at) = self.raid_first(g, at, ready, raider);
-                    let raid = if tt + tb > first_at {
-                        self.raid_then(g, at, tt + tb).0
-                    } else {
-                        raid
+                    let raid = {
+                        let _t = TimeOnDrop(self, "tower.raid", std::time::Instant::now());
+                        let (raid, _, first_at) = self.raid_first(g, at, ready, raider);
+                        if tt + tb > first_at {
+                            self.raid_then(g, at, tt + tb).0
+                        } else {
+                            raid
+                        }
                     };
+                    // one entry per kind: force_of weighs each pair of kinds, so a raid of 40 Grunts listed one by one
+                    // against 100 buildings one by one was 4000 pairs for what 2 kinds against 10 tell (rs228 f=48600)
+                    let raid = merge_kinds(&raid);
                     let en = self.force_of(&raid, &[(opt, 1.0)]).strength();
                     // who holds it (the towers, the fighters, the guard) is measured against the raid it meets, as the raid is measured against them (`bare`):
                     // measured against every unit their faction has (`enemy_mix` before any is seen), the lab's first Pawn
@@ -1957,9 +1970,9 @@ impl Brain {
                     // behind it: what stands in its reach, and what their raid can reach only through its reach
                     let behind = |q: &crate::world::Own| {
                         q.pos.d2(&at) <= d.range_ground
-                            || paths.iter().any(|(id, p)| {
-                                *id == q.id && p.iter().any(|x| x.d2(&at) <= d.range_ground)
-                            })
+                            || path_of
+                                .get(&q.id)
+                                .is_some_and(|p| p.iter().any(|x| x.d2(&at) <= d.range_ground))
                     };
                     let mut covered = 0;
                     let mut stands: Vec<(i32, f32)> = Vec::new();
@@ -2100,6 +2113,7 @@ impl Brain {
                             .map(|(_, fd)| (fd.1.id, 1.0)),
                     );
                     vs.extend(guard);
+                    let vs = merge_kinds(&vs);
                     let en_bare = if vs.is_empty() {
                         en
                     } else {
@@ -3163,12 +3177,16 @@ impl Brain {
         } else {
             0.0
         };
-        lab.options
+        // a lab makes a constructor and fighters of the rest of the metal, not one or the other: read as the better of
+        // the two, the advanced lab's Advanced Construction Bot (Moho Mines) never counted beside its fighters, and its
+        // fighters past the meeting were metal at pM exactly as the Bot Lab's (rs228: `made=19043 kept=19043`)
+        let each = lab
+            .options
             .iter()
             .filter_map(|&o| self.def(o))
             .filter(|d| d.mobile)
             .map(|d| {
-                if d.builder && !d.is_armed() {
+                (d.builder && !d.is_armed(), if d.builder && !d.is_armed() {
                     // a constructor is paid from the same metal as a fighter: a lab whose free metal pays for none adds
                     // none (rs035: 14 labs, the later ones at free=0 each valued at a whole constructor's jobs). One
                     // constructor's jobs are the most it brings: a second would take the same best job
@@ -3197,9 +3215,21 @@ impl Brain {
                         - kept
                 } else {
                     f32::MIN
-                }
-            })
-            .fold(f32::MIN, f32::max)
+                })
+            });
+        let (mut cons, mut fight) = (f32::MIN, f32::MIN);
+        for (is_cons, v) in each {
+            if is_cons {
+                cons = cons.max(v);
+            } else {
+                fight = fight.max(v);
+            }
+        }
+        match (cons > f32::MIN, fight > f32::MIN) {
+            (true, true) => fight + cons.max(0.0),
+            (true, false) => cons,
+            (false, _) => fight,
+        }
     }
 
     /// An armed enemy with a finished building or a constructor of ours (other than `me`) in its reach: it stands at what
@@ -4482,7 +4512,27 @@ impl Brain {
             .filter(|o| !self.engaged.contains_key(&o.id))
             .map(|o| o.id)
             .collect();
+        // the builders with nothing to do first, then the helpers, the longest unweighed first. A helper is building
+        // already, so weighing it again can wait while the tick has used its frame (1/30 s): weighed every slow update,
+        // 40 helpers took 170 s of compute per game minute and the game ran at a third of its speed (rs228 f=48600,
+        // `options=151485/1196`); the one skipped is first at the next tick
+        let mut idle = idle;
+        idle.sort_by_key(|id| {
+            self.world.own.get(id).map_or((false, 0), |o| {
+                (matches!(o.job, Job::Assist(_)), o.job_frame)
+            })
+        });
+        let tick = std::time::Instant::now();
         for bid in idle {
+            if tick.elapsed().as_secs_f32() > 1.0 / FPS
+                && self
+                    .world
+                    .own
+                    .get(&bid)
+                    .is_some_and(|o| matches!(o.job, Job::Assist(_)))
+            {
+                continue;
+            }
             // a dropped build order is no job: its spend must not price the builder's next pick (rs043: an order given
             // as a building finished was dropped by the engine every time, and its 8.4 metal/s still counted raised pM
             // from 1.00 to 7.48 at the re-pick 15 frames later, which turned every Solar and lab pick into an extractor)
@@ -5465,6 +5515,34 @@ impl Brain {
                         && self.def(u).is_some_and(|d| d.builder && d.mobile)
                 })
                 .count();
+        // what the spare builders can build: a job none of them can (an Advanced Metal Extractor, for an Advanced
+        // Construction Bot among Construction Bots) is the new constructor's alone, its best taken first. Ranked behind
+        // every spare builder, 40 Construction Bots that can't build a Moho Mine stood before the first Advanced
+        // Construction Bot, and the advanced lab stood 89% done for 15 minutes (rs228 f=48600 `lab:armalab frame=0.89
+        // v=-324 made=19043 kept=19043`; owner: "mex upgrade provides 4x more income")
+        let spare_defs: Vec<i32> = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done && free_by(o) && !self.army.has(o.id))
+            .filter(|o| self.def(o.def).is_some_and(|d| d.builder && d.mobile))
+            .map(|o| o.def)
+            .chain(
+                self.fac_order
+                    .iter()
+                    .filter(|&(&lab, &(_, u, _))| {
+                        g.unit_order_count(lab) > 0
+                            && self.def(u).is_some_and(|d| d.builder && d.mobile)
+                    })
+                    .map(|(_, &(_, u, _))| u),
+            )
+            .collect();
+        let shared = |job: i32| {
+            spare_defs
+                .iter()
+                .any(|&sd| self.def(sd).is_some_and(|x| x.options.contains(&job)))
+        };
+        let mut own_best = f32::MIN;
         // the spare + 1 best jobs found so far, best first; `best` is the one the new constructor would get
         let mut top: Vec<f32> = Vec::with_capacity(spare + 2);
         let mut best = f32::MIN;
@@ -5528,12 +5606,14 @@ impl Brain {
             let left = (h - tt - tb).max(0.0);
             let short = eco.e_short(tt + tb, left);
             let useful = er.min(short);
-            best = add(
-                lives(tt + tb) * (useful * pe + (er - useful) * eco.e_floor) * left
-                    - d.value(ev)
-                    - cv.value(ev) * (1.0 - lives(tt + tb)),
-                &mut top,
-            );
+            let v = lives(tt + tb) * (useful * pe + (er - useful) * eco.e_floor) * left
+                - d.value(ev)
+                - cv.value(ev) * (1.0 - lives(tt + tb));
+            if shared(opt) {
+                best = add(v, &mut top);
+            } else {
+                own_best = own_best.max(v);
+            }
         }
         for &opt in &cv.options {
             let Some(d) = self.def(opt).filter(|d| d.is_mex()) else {
@@ -5632,9 +5712,14 @@ impl Brain {
                     - d.value(ev)
                     - rebuild
                     - risk.max(cv.value(ev) * (1.0 - lives(tt + tb)));
-                best = add(v, &mut top);
+                if shared(opt) {
+                    best = add(v, &mut top);
+                } else {
+                    own_best = own_best.max(v);
+                }
             }
         }
+        let best = best.max(own_best);
         // and the build power it adds: income our builders and labs can't spend, fully supplied (dem_m), fills the
         // storage and is lost; a constructor spends up to its build power's draw of it - the fastest metal per
         // second among what it builds - and that metal becomes buildings at face. Builders standing spare spend it
@@ -5904,4 +5989,13 @@ impl Drop for TimeOnDrop<'_> {
         e.0 += self.2.elapsed().as_secs_f64() * 1000.0;
         e.1 += 1;
     }
+}
+
+/// The same units with one entry per kind, the weights summed (`force_of` and `dps_vs` are sums over weighted kinds).
+fn merge_kinds(u: &[(i32, f32)]) -> Vec<(i32, f32)> {
+    let mut m: std::collections::BTreeMap<i32, f32> = std::collections::BTreeMap::new();
+    for &(k, w) in u {
+        *m.entry(k).or_default() += w;
+    }
+    m.into_iter().collect()
 }
