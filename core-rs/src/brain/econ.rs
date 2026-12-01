@@ -2518,7 +2518,19 @@ impl Brain {
                         .min_by(|a, b| a.d2(&o.pos).total_cmp(&b.d2(&o.pos)))
                     {
                         Some(&p) => (p, (d.xsize.max(d.zsize) * 8) as f32),
-                        None => continue,
+                        None => {
+                            // which step refused the pond, logged: the commander found no Tidal site at 0:00-0:17 while the
+                            // Hooked winners' commanders built there at 0:27-1:12 (rs244 `nosite=armtide` at f=0 and f=510
+                            // with `[ANV-TIDE] armtide can stand at 4 points`)
+                            g.log(&format!(
+                                "[ANV-TIDE] f={} u={bid} {} no stand of {} buildable now",
+                                g.frame,
+                                d.name,
+                                pts.len()
+                            ));
+                            self.site_miss.borrow_mut().insert(opt);
+                            continue;
+                        }
                     },
                     None => (
                         self.home,
@@ -2527,6 +2539,12 @@ impl Brain {
                     ),
                 };
                 let Some(pos) = self.site(g, opt, at, radius) else {
+                    if water.is_some() {
+                        g.log(&format!(
+                            "[ANV-TIDE] f={} u={bid} {} stand ({:.0},{:.0}) buildable, the engine's site search r={radius:.0} found none",
+                            g.frame, d.name, at.x, at.z
+                        ));
+                    }
                     continue;
                 };
                 let tt = self.travel_secs(g, b, o.pos, pos);
@@ -4390,32 +4408,64 @@ impl Brain {
             // the building itself is saved only if reached before it falls; the raid goes on either way
             let saved = t_go < t_b;
             // killed one at a time, the one hurting it most per second of our fire first (as in safety)
-            let mut line: Vec<(f32, f32, i32)> = foes
+            let fight_line = |e: &crate::world::Enemy, ed: &Def| {
+                // it stands at what it fires on, so it is closed on at any speed and every weapon counts (rs218
+                // f=15375: a Brute at the Bot Lab read `unhurtable`, faster than the commander and out of its
+                // laser's range as if it chose the distance)
+                let mine =
+                    self.defs
+                        .dps_reach(d, ed, 1.0, self.defs.e_ours, self.defs.e_sto_ours, 0.0);
+                let ehp = if e.hp > 0.0 { e.hp } else { ed.health };
+                (
+                    self.defs.dps(ed, d),
+                    if mine > 0.0 {
+                        ehp / mine
+                    } else {
+                        f32::INFINITY
+                    },
+                    e.id,
+                )
+            };
+            // (dps on the commander, our time to kill it, id, seconds into the fight it starts firing)
+            let mut line: Vec<(f32, f32, i32, f32)> = foes
                 .iter()
                 .map(|(e, ed)| {
-                    // it stands at what it fires on, so it is closed on at any speed and every weapon counts (rs218
-                    // f=15375: a Brute at the Bot Lab read `unhurtable`, faster than the commander and out of its
-                    // laser's range as if it chose the distance)
-                    let mine = self.defs.dps_reach(
-                        d,
-                        ed,
-                        1.0,
-                        self.defs.e_ours,
-                        self.defs.e_sto_ours,
-                        0.0,
-                    );
-                    let ehp = if e.hp > 0.0 { e.hp } else { ed.health };
-                    (
-                        self.defs.dps(ed, d),
-                        if mine > 0.0 {
-                            ehp / mine
-                        } else {
-                            f32::INFINITY
-                        },
-                        e.id,
-                    )
+                    let (h, k, id) = fight_line(e, ed);
+                    (h, k, id, 0.0)
                 })
                 .collect();
+            // and what comes to the fight joins it: every armed enemy in sight or radar that reaches the building before
+            // the fight is over fires from the second it gets there, and is killed in its turn. Weighed against the raiders
+            // at the building alone, the commander went to save a Tidal in the middle `worth=230 cost=34` at 23:14 and died
+            // there at 24:25 to seven Levelers and a Pounder that came on it, 200-500 off (rs245 f=41820-43950)
+            let mut joined = 0usize;
+            loop {
+                let t_end = t_go + line.iter().map(|x| x.1).sum::<f32>();
+                let comers: Vec<(f32, f32, i32, f32)> = self
+                    .world
+                    .enemies
+                    .values()
+                    .filter(|e| (e.los || e.radar) && !line.iter().any(|x| x.2 == e.id))
+                    .filter_map(|e| {
+                        let ed = self
+                            .def(e.def)
+                            .filter(|ed| ed.mobile && ed.is_armed() && ed.speed > 0.0)?;
+                        let at = (e.pos.d2(&b.pos) - ed.range_ground).max(0.0) / ed.speed;
+                        (at < t_end).then(|| {
+                            let (h, k, id) = fight_line(e, ed);
+                            (h, k, id, (at - t_go).max(0.0))
+                        })
+                    })
+                    .collect();
+                if comers.is_empty() {
+                    break;
+                }
+                joined += comers.len();
+                line.extend(comers);
+                if line.iter().any(|x| !x.1.is_finite()) {
+                    break;
+                }
+            }
             if line.iter().any(|x| !x.1.is_finite()) {
                 let names: Vec<String> = foes
                     .iter()
@@ -4432,13 +4482,13 @@ impl Brain {
             }
             line.sort_by(|a, b| (b.0 * a.1).total_cmp(&(a.0 * b.1)));
             let (mut t, mut taken) = (0.0f32, 0.0f32);
-            for &(h, k, _) in &line {
-                t += k;
-                taken += h * t;
+            for &(h, k, _, from) in &line {
+                t = t.max(from) + k;
+                taken += h * (t - from).max(0.0);
             }
             if taken >= hp {
                 why.push(format!(
-                    "{}#{} dies taken={taken:.0}/{hp:.0}",
+                    "{}#{} dies taken={taken:.0}/{hp:.0} joined={joined}",
                     bd.name, b.id
                 ));
                 continue;
@@ -4541,13 +4591,13 @@ impl Brain {
             let net = worth - cost;
             if net <= 0.0 {
                 why.push(format!(
-                    "{}#{} worth={worth:.0} raid={raid:.0} by_other={by_other:.1}:{by_name}#{by_id}@{by_d:.0} kill={kill:.0} cost={cost:.0} t_go={t_go:.1} t_fight={t:.1}",
+                    "{}#{} worth={worth:.0} raid={raid:.0} by_other={by_other:.1}:{by_name}#{by_id}@{by_d:.0} kill={kill:.0} cost={cost:.0} joined={joined} t_go={t_go:.1} t_fight={t:.1}",
                     bd.name, b.id
                 ));
             }
             if net > 0.0 && best.as_ref().is_none_or(|x| net > x.0) {
                 let note = format!(
-                    "[save={}@{:.0},{:.0} worth={worth:.0} here={here:.0} raid={raid:.0} by_other={by_other:.1}:{by_name}#{by_id}@{by_d:.0} kill={kill:.0} cost={cost:.0} t_go={t_go:.1} t_b={t_b:.1} t_fight={t:.1} taken={taken:.0}/{hp:.0} foes={}]",
+                    "[save={}@{:.0},{:.0} worth={worth:.0} here={here:.0} raid={raid:.0} by_other={by_other:.1}:{by_name}#{by_id}@{by_d:.0} kill={kill:.0} cost={cost:.0} joined={joined} t_go={t_go:.1} t_b={t_b:.1} t_fight={t:.1} taken={taken:.0}/{hp:.0} foes={}]",
                     bd.name,
                     b.pos.x,
                     b.pos.z,
@@ -5393,7 +5443,7 @@ impl Brain {
                 self.site_miss.borrow().iter().filter_map(|&i| self.def(i).map(|d| d.name.clone())).collect::<Vec<_>>().join(","), top.join(" | ")
             ));
             let Some(j) = jobs.into_iter().find(|j| j.value > 0.0) else {
-                self.help(g, bid);
+                self.help(g, bid, &eco);
                 continue;
             };
             let facing = self.facing_for(j.def, j.pos);
@@ -5575,20 +5625,63 @@ impl Brain {
     }
 
     /// No job pays: add build power where it is spent - the nearest unfinished building of ours, else a lab.
-    fn help(&mut self, g: &mut Game, bid: i32) {
-        let Some(p) = self.world.own.get(&bid).map(|o| o.pos) else {
+    fn help(&mut self, g: &mut Game, bid: i32, eco: &Eco) {
+        let Some((p, bdef)) = self.world.own.get(&bid).map(|o| (o.pos, o.def)) else {
             return;
         };
+        // the commander's help is a walk like its jobs, priced the same way (`com_risk`, along the engine's path): it
+        // adds at most what is left to build of the building, and a finished lab adds through the unit it is making,
+        // which is a candidate itself. Sent to the nearest by the straight line, the commander went to assist a Bulldog
+        // in our Vehicle Plant at (2329,1032) with every job at home priced below zero, and the path from (2061,1434)
+        // ran west through the middle: it was there at 23:05, fought there and died there at 24:25 (rs245 f=41171,
+        // the deep capture's `REPAIR 16412`, the only order it had)
+        let ev = self.defs.e_per_m;
+        let com = self.def(bdef).filter(|b| b.commander).map(|b| {
+            let (_, raider, ready) = self.spot_hold(g);
+            (b, self.at_stake(g, eco, b), self.com_hold(), raider, ready)
+        });
+        let mut why: Vec<String> = Vec::new();
         let target = self
             .world
             .own
             .values()
             .filter(|o| o.id != bid && (!o.done || self.def(o.def).is_some_and(|d| d.factory)))
+            .filter(|o| {
+                let Some((b, stake, hold, raider, ready)) = com else {
+                    return true;
+                };
+                let Some(od) = self.def(o.def).filter(|_| !o.done) else {
+                    return false;
+                };
+                let left = (1.0 - g.unit_progress(o.id)).clamp(0.0, 1.0);
+                let rest = od.value(ev) * left;
+                let busy = left * od.build_time / b.build_speed.max(f32::EPSILON);
+                let (risk, way, _) =
+                    self.com_risk(g, b, bdef, p, o.pos, busy, stake, hold, (ready, raider));
+                let ok = risk < rest;
+                if !ok {
+                    why.push(format!(
+                        "{}#{}@{:.0},{:.0} rest={rest:.0} com_risk={risk:.0} way={way:.2}",
+                        od.name, o.id, o.pos.x, o.pos.z
+                    ));
+                }
+                ok
+            })
             .min_by(|a, b| {
                 (a.pos.d2(&p) + if a.done { self.map.0 } else { 0.0 })
                     .total_cmp(&(b.pos.d2(&p) + if b.done { self.map.0 } else { 0.0 }))
             })
             .map(|o| (o.id, o.done));
+        if com.is_some() {
+            g.log(&format!(
+                "[ANV-HELP] f={} u={bid} at ({:.0},{:.0}) {} refused: {}",
+                g.frame,
+                p.x,
+                p.z,
+                target.map_or("none".to_string(), |(t, _)| format!("assist #{t}")),
+                why.join("; ")
+            ));
+        }
         if let Some((t, done)) = target {
             if done {
                 g.guard(bid, t, 0);

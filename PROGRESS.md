@@ -2847,3 +2847,43 @@ over-counted enemy army.
     - `defend` stands on a line across the way from the enemy's base;
     - members that would arrive a tick or more before the slowest hold, on a fight order, so they arrive together.
     - Logged as `[ANV-FORM] n= sent= waiting= slowest=`. Offline rs228: it acts (most hold for the slowest).
+
+## rs229-rs244 (2026-12-01): the commander's walks lose won games
+
+Hooked 1.1.1, Armada against BARb's Cortex. rs229 W, 230 L, 231 W, 232-233 L, 234 W, 235-241 L, 242 W (102:53), 243 L
+(4:51), 244 L (13:38). Notes in `docs/spectator/rs2NN.md`.
+
+- **rs243.** The commander died at 4:51 to six Grunts and two Thuds at a Floating Converter in the middle. Our army
+  there (216 against their 691) had counted as cover at any strength. 78c0502: cover holds at our share of the fight
+  against what of theirs we can't rule out (`bound=`); the commander leaves by the fire it takes on the walk.
+- **rs244.** A lost won game: at 13:38 our army was 1481 against 0. From 11:00 we had 1320-2015 against their 170-745.
+  Their commander killed ours alone at (363,551), 900 from our army, while ours reclaimed wrecks on their side
+  `over nothing pays foe=inf`.
+  - Against the Hooked winners we were below on both from 3:00 (metal income 4.0 against 7.2, army 162 against 278),
+    level at 5:00-9:00, then the economy stayed flat at 11-14 metal while theirs reached 18.4 at 10:00.
+  - 78c0502's bound never acted: it was gated on a building seen (`static=870` from 1:29).
+- **1d89cd6** (offline on rs244):
+  - The bound is ungated: 766-1992 against their real 146-745.
+  - Reclaim carries `com_risk` and `army_d`. The commander picks home jobs from f=23895 and makes none of the
+    fatal walks.
+  - The commander's stake values energy income too.
+- **Next: the opening's pond.** Both Hooked winners' commanders built the middle Tidals at 0:27-1:12, before any
+  raider could be there (f2b2c4 `cortide` 0:27 and 1:10, 1000 from start; 1415ee a Sentry and a Torpedo Launcher,
+  then `armtide` 0:46 and 1:12). Ours builds Solars at home and goes to the pond at 1:43.
+  - At 0:00 the Tidal finds no site (`nosite=armtide`).
+  - At 0:17 energy is priced at pE=0.017, as nothing draws it yet though the lab comes next.
+
+### rs245 (LOSS 24:25, below the Hooked winners on both from 3:00): the commander's last walk was a help order
+
+- The walk into the middle at 22:52 was `help()`: with every job priced below zero it assisted the nearest unfinished
+  unit by the straight line, a Bulldog in our Vehicle Plant at (2329,1032); the engine's path from (2061,1434) ran west
+  through the middle (deep capture: `REPAIR 16412` at f=41171, the commander's only order, then (1626,1250) at 23:06).
+  No line logged it. Fix: the commander's help is priced like its jobs (`com_risk` along the path against what is left
+  to build); `[ANV-HELP]` logs the pick and every refusal. Offline on rs245 f=41160: `armbull#16412 rest=1174
+  com_risk=105917` refused.
+- The 23:14 rescue (`save=armtide worth=230 cost=34`) was a 0.5 s fight where it already stood, not the cause. The
+  rescue fight now takes in every enemy in sight or radar that reaches the building before the fight ends, from the
+  second it arrives (`joined=`): the Levelers that came on it were never in its sum.
+- `[ANV-TIDE]` says why the opening's pond Tidal finds no site (`nosite=armtide` at f=0/510 while 4 stands exist).
+- Open: from ~22:00 every commander job reads com_risk 100k-240k, home ones too (the unclamped bound against a thinned
+  army); the opening (metal 2/4/4 at 1-3:00 against the winners' 4/6/7.2, army 54 against 278 at 3:00) stays the top gap.
