@@ -1,6 +1,6 @@
 """The raid forecast against the truth: what Anarva expected could stand on our half, and what did.
 
-Every 30 game seconds the AI logs `[ANV-RAID] f=.. ready=.. mid=x,z n/metal +0:n/m +30:n/m +60:n/m +120:n/m`: the enemy
+Every 30 game seconds the AI logs `[ANV-RAID] f=.. ready=.. mid=x,z their_home=x,z n/metal +0:n/m +30:n/m +60:n/m +120:n/m`: the enemy
 ground fighters (count and metal) it expects can be at the middle of the map (the edge of our half) now and 30, 60 and
 120 s later (econ.rs `raid_by`). This sets each forecast against the deep capture of the same game (`game_view.py
 capture <run>` first): the enemy's armed ground units that stood on our half (nearer our start than theirs) at that time,
@@ -36,7 +36,7 @@ def main():
     log = a.log or os.path.join(ROOT, "runs", run, "g00", "infolog.txt")
     fc = []
     for line in open(log, encoding="utf-8", errors="replace"):
-        m = re.search(r"\[ANV-RAID\] f=(\d+) ready=(\S+) mid=\S+ n/metal (.*)$", line)
+        m = re.search(r"\[ANV-RAID\] f=(\d+) ready=(\S+) mid=\S+(?: their_home=\S+)? n/metal (.*)$", line)
         if m:
             parts = dict((int(k), (float(n), float(mt))) for k, n, mt in re.findall(r"\+(\d+):([\d.]+)/([\d.]+)c?", m.group(3)))
             coms = dict((int(k), c == "c") for k, c in re.findall(r"\+(\d+):[\d.]+/[\d.]+(c?)", m.group(3)))

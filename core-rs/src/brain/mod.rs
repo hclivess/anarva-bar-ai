@@ -169,6 +169,8 @@ pub struct Brain {
     pub last_check: i32,
     /// their candidate starts with the value each has for them, best first (start.rs `start_values`)
     pub their_starts: Vec<(f32, Vec3)>,
+    /// their start box: where their base is, as a player reads the lobby's boxes
+    pub their_box: Option<crate::setup::Rect>,
     /// milliseconds spent this minute: world, safety, builders, factories, army (`[ANV-TIME]`)
     pub time_ms: [f64; 5],
     /// shots landing now: (attacker, victim, weapon) -> (victim def, first frame, damage so far); a shot is what lands
@@ -408,6 +410,7 @@ impl Brain {
             .unwrap_or(-1);
         let their_com = commander_of(&defs, &side(enemy_team));
         let their_t1 = t1_of(&defs, their_com);
+        let their_box = setup.boxes.iter().find(|(&a, _)| a != g.ally).map(|(_, r)| *r);
         let enemy_box = setup
             .boxes
             .iter()
@@ -505,6 +508,7 @@ impl Brain {
             army: army::Army::default(),
             last_check: 0,
             their_starts: Vec::new(),
+            their_box,
             time_ms: [0.0; 5],
             shots: Default::default(),
         };
@@ -1164,9 +1168,11 @@ impl Brain {
                 })
                 .collect();
             g.log(&format!(
-                "[ANV-RAID] f={f} ready={ready:.0} mid={:.0},{:.0} n/metal {}",
+                "[ANV-RAID] f={f} ready={ready:.0} mid={:.0},{:.0} their_home={:.0},{:.0} n/metal {}",
                 mid.x,
                 mid.z,
+                self.enemy_home.x,
+                self.enemy_home.z,
                 fc.join(" ")
             ));
         }
@@ -1224,7 +1230,11 @@ impl Brain {
         // known and those around it within their commander's reach, weighed by cost. rs226 f=33210: their Vehicle Plant
         // died, the start fallback below ruled out their real base (32,1952), which a look had found at f=8850, and sent
         // the army to (362,218), 1650 away, for 80 s
-        let st: Vec<(Vec3, f32)> = self
+        // Their buildings inside their start box: a Guard and extractors out at the middle are their front, not their
+        // base (rs238: no lab of theirs seen, the base read (1864,1080) by 6:00, 670 from ours, from their middle
+        // buildings; the defend front "nearest their base" and the attacks followed it while BARb stood at (48,1880))
+        let boxed = |p: &Vec3| self.their_box.is_none_or(|r| r.contains(p));
+        let st_all: Vec<(Vec3, f32)> = self
             .world
             .enemies
             .values()
@@ -1235,6 +1245,17 @@ impl Brain {
                     .map(|d| (e.pos, d.cost_m))
             })
             .collect();
+        let in_box: Vec<(Vec3, f32)> = st_all.iter().copied().filter(|(p, _)| boxed(p)).collect();
+        let open_start = self
+            .their_starts
+            .iter()
+            .any(|(_, p)| !self.army.looked.iter().any(|(l, r)| l.d2(p) < r + reach));
+        // outside their box, their buildings stand for their base only once every start in it was looked at empty
+        let st = if in_box.is_empty() && !open_start {
+            st_all
+        } else {
+            in_box
+        };
         if let Some(&(top, _)) = st.iter().max_by(|a, b| a.1.total_cmp(&b.1)) {
             let near: Vec<&(Vec3, f32)> = st.iter().filter(|(p, _)| p.d2(&top) <= reach).collect();
             let w: f32 = near.iter().map(|(_, c)| c).sum();

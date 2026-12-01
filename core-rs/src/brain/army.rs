@@ -2619,6 +2619,9 @@ impl Brain {
                             .then_some(p)
                     }))
                     .collect();
+                // and the base itself: the lab and what stands around it are a front as the extractors are (rs238 7:04:
+                // `defend kept (2976,32)` at the corner extractor, the one front we beat (370), while their army (2053)
+                // came through the middle to the base; Pawns died one by one at the lab door 6:35-7:57, the lab at 8:18)
                 let cand: Vec<Vec3> = self
                     .world
                     .own
@@ -2626,6 +2629,7 @@ impl Brain {
                     .filter(|o| self.def(o.def).is_some_and(|d| d.is_mex()))
                     .map(|o| o.pos)
                     .chain(claims)
+                    .chain(std::iter::once(self.home))
                     .collect();
                 // each candidate with what can meet us there, for the log: a front that flips shows which input moved
                 why = format!(
@@ -2649,6 +2653,16 @@ impl Brain {
                         .collect::<Vec<_>>()
                         .join(" ")
                 );
+                let fronts = cand.clone();
+                // one span for every front: the army's walk from home to the farthest of them. Each timed by its own
+                // walk, home read what reaches it in 0 s - nothing - and the base was never worth the army's presence
+                // (decide rs238 7:00: `2530,1374:w=1774/g=0.00` while their army of 2053 walked toward it)
+                let span = fronts
+                    .iter()
+                    .map(|q| q.d2(&self.home))
+                    .fold(0.0, f32::max)
+                    / speed.max(f32::EPSILON);
+                let mut held_log: Vec<String> = Vec::new();
                 let front = cand
                     .into_iter()
                     // the front our army can stand at: not inside an enemy tower's reach, where it is shot and can't answer
@@ -2667,12 +2681,79 @@ impl Brain {
                     // changed which fronts passed and it turned back (rs187 3:20-3:32: `defend` (1096,1272), (1984,640),
                     // (2530,1374), (1096,1272), (1984,1280) ... 17 changes in 33 s while one Gator burnt two Solars, an
                     // Energy Converter and an extractor)
-                    .filter(|&p| {
-                        guard(p, p.d2(&self.home) / speed.max(f32::EPSILON)).strength()
-                            < ours.strength()
+                    // where the army's being there is worth the most: what stands nearest that front (each building of
+                    // ours to its nearest front, at its cost and an extractor's yield over the horizon) times how much more
+                    // of it is held with the army than with the towers there alone, against what can meet us there by the
+                    // time we are there - timed from home, the base the front is held for (rs187: timed from where the army
+                    // stood, 17 changes in 33 s). Nearest-their-base among the fronts we beat sent the army to the one
+                    // front with nothing coming while their army walked into the base (rs238 7:04, above); a front we
+                    // lose still holds the share the square law gives, with the towers and the commander there (rs078:
+                    // the far front we lose is worth little, so it is not taken)
+                    .map(|p| {
+                        let ev = self.defs.e_per_m;
+                        let mut worth = 0.0f32;
+                        for o in self.world.own.values().filter(|o| o.done) {
+                            let Some(od) = self.def(o.def).filter(|od| !od.mobile) else {
+                                continue;
+                            };
+                            if fronts.iter().any(|q| q.d2(&o.pos) < p.d2(&o.pos)) {
+                                continue;
+                            }
+                            let yield_m = if od.is_mex() {
+                                self.spots
+                                    .iter()
+                                    .map(|sp| (sp.pos.d2(&o.pos), sp.metal))
+                                    .min_by(|x, y| x.0.total_cmp(&y.0))
+                                    .map_or(0.0, |x| x.1)
+                                    * od.extracts
+                            } else {
+                                0.0
+                            };
+                            worth += od.value(ev) + yield_m * self.h;
+                        }
+                        // the commander where it stands: its death ends the game, what both sides fight over (stakes_of)
+                        if self.world.own.values().any(|o| {
+                            o.done
+                                && self.def(o.def).is_some_and(|od| od.commander)
+                                && !fronts.iter().any(|q| q.d2(&o.pos) < p.d2(&o.pos))
+                        }) {
+                            worth += stakes_of(self);
+                        }
+                        let threat = guard(p, span);
+                        let mix = self.enemy_mix();
+                        let mut st = Force::default();
+                        for o in self.world.own.values().filter(|o| o.done) {
+                            if let Some(od) = self.def(o.def).filter(|od| {
+                                !od.mobile
+                                    && od.is_armed()
+                                    && od.range_ground > 0.0
+                                    && o.pos.d2(&p) <= od.range_ground
+                            }) {
+                                st = Force {
+                                    dps: st.dps + self.dps_vs(od, &mix),
+                                    hp: st.hp + od.health,
+                                };
+                            }
+                        }
+                        let with = Force {
+                            dps: st.dps + ours.dps,
+                            hp: st.hp + ours.hp,
+                        };
+                        let gain = if threat.strength() <= 0.0 {
+                            0.0
+                        } else {
+                            share(with.strength(), threat.strength())
+                                - share(st.strength(), threat.strength())
+                        };
+                        held_log.push(format!("{:.0},{:.0}:w={worth:.0}/g={gain:.2}", p.x, p.z));
+                        (p, worth * gain)
                     })
-                    .min_by(|a, b| a.d2(&self.enemy_home).total_cmp(&b.d2(&self.enemy_home)))
-                    .unwrap_or(self.home);
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .filter(|x| x.1 > 0.0)
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .map_or(self.home, |x| x.0);
+                why = format!("{why} [held {}]", held_log.join(" "));
                 (front, "defend")
             };
             // an intercept needs only the members that win there in time: nearest first, each one more while it cuts the
