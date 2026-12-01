@@ -12,6 +12,7 @@ read its output change with it).
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -19,6 +20,15 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PY = [sys.executable, "-I"]
 CARGO_ENV = dict(os.environ, CARGO_TARGET_DIR="target/tools")
+
+
+def mapname(g):
+    """the map the game was played on, from its start script (the yardstick is the players who won on that map)"""
+    try:
+        m = re.search(r"mapname\s*=\s*([^;]+);", open(os.path.join(g, "script.txt"), encoding="utf-8", errors="replace").read(), re.I)
+    except OSError:
+        return None
+    return m.group(1).strip() if m else None
 
 
 def steps(run):
@@ -29,8 +39,10 @@ def steps(run):
         # (name, what it answers, command, working dir, env)
         ("check_game", "the checklist: waste, stalls, army use, micro, the winners' curves, where it went wrong",
          PY + [t("check_game.py"), g], ROOT, None),
-        ("vs_winners", "ours against the 106 1v1 winners minute by minute and the opener, gaps ranked by their spread",
-         PY + [t("vs_winners.py"), os.path.join("runs", run)], ROOT, None),
+        ("vs_winners", "ours against the 1v1 winners on this game's map (players, not BARb), minute by minute to 15:00 "
+         "and the opener, gaps ranked by their spread",
+         PY + [t("vs_winners.py")] + (["--map", mapname(g)] if mapname(g) else []) + ["--minutes", "15",
+                                                                                       os.path.join("runs", run)], ROOT, None),
         ("blind", "each of our losses: was its killer seen, heard, targeted (needs the deep capture)",
          PY + [t("game_view.py"), "blind", run], ROOT, None),
         ("fights", "each attack: the forecast at its start against what happened (needs the deep capture)",

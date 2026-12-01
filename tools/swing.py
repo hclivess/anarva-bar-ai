@@ -1,10 +1,12 @@
 """Iterative method (owner, 2026-11-26): "monitor every stat - energy, metal, army, damage taken vs dealt. the moment it
 swings to the enemy player, you should resign and rework yourself".
 
-Runs one game against BARb (tools/batch.py), reads the harness's true stats for both teams as they are written, and stops
-the game the first time we are behind on both the economy (metal income) and the army in two consecutive samples
-(owner, 2026-11-30). Prints the moment, the stat, both sides'
-values, and our decision lines from the half minute before it - the thing to fix next.
+Runs one game (tools/batch.py) and sets our true stats, minute by minute, against the PLAYERS who won 1v1 on the same
+map (runs/replays.db; all 1v1 winners when the map has none) - never against BARb (owner, 2026-12-01: "COMPARE YOURSELF
+TO PLAYERS NOT TO FUCKING BARB ... YOU WILL ALWAYS DO THAT ... NEVER AGAINST FUCKING BARB"). BARb is only the opponent:
+its result is the game's result, nothing more. Marks the first time we are below the players on both the economy (metal
+income) and the army two minutes running (owner, 2026-11-30: "behind on both"). Prints the moment, our stats against the
+players, and our decision lines from the half minute before it - the thing to fix next.
 
 After the game it runs the post-game assessment (postgame): tools/check_game.py (to <out>/check_game.txt), a crash's
 frames through tools/symbolize.py, and the deep capture with tools/game_view.py capture + blind (to <out>/blind.txt).
@@ -47,6 +49,46 @@ def values(t):
     }
 
 
+def table(ours, pl, inline=False):
+    """our stats against the players' at one minute; '<- below' where we are under 0.9 of them"""
+    parts = []
+    for k in ("metal income", "energy income", "army"):
+        o = ours.get(k)
+        if o is None:
+            continue
+        t = pl.get(k)
+        mark = "" if t is None else ("  <- below" if o < t * 0.9 else ("  <- above" if t < o * 0.9 else ""))
+        parts.append(f"{k} {o:.1f} vs {'-' if t is None else f'{t:.1f}'}{mark}")
+    if inline:
+        print("  " + " | ".join(parts) + (f"  (n={pl['n']})" if pl else ""))
+    else:
+        for x in parts:
+            print("   " + x)
+
+
+def players(mapname):
+    """the yardstick: per minute, the median of the players who won 1v1 on this map (their games are the conditions we
+    play under: Hooked has 6 metal spots and its winners hold 1-3 extractors at 4:00, the all-map median 12); all 1v1
+    winners when the library has none on this map. A minute counts while at least one of their games still runs."""
+    import sqlite3, statistics
+    c = sqlite3.connect(os.path.join("runs", "replays.db")).cursor()
+    q = "select t.replay_id,t.team from teams t join replays r on r.id=t.replay_id where t.won=1 and r.file like '1v1/%'"
+    ws = c.execute(q + " and r.map=?", (mapname,)).fetchall()
+    where = f"on {mapname}"
+    if not ws:
+        ws, where = c.execute(q).fetchall(), "on every map (none on " + mapname + ")"
+    win = {}
+    for m in range(1, 61):
+        r = [c.execute("select m_inc,e_inc,army from stats where replay_id=? and team=? and minute=?", (x, y, m)).fetchone()
+             for x, y in ws]
+        r = [v for v in r if v]
+        if r:
+            win[m] = {"metal income": statistics.median(v[0] for v in r), "energy income": statistics.median(v[1] for v in r),
+                      "army": statistics.median(v[2] for v in r), "n": len(r)}
+    print(f"yardstick: the median of {len(ws)} 1v1 winners {where}, minutes 1-{max(win) if win else 0}")
+    return win
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser()
@@ -58,10 +100,6 @@ def main():
                     help="game-time cap (0, the default: none - the game ends when a side is dead; owner, 2026-12-01: \"what are you saying youll stop at 20\")")
     ap.add_argument("--opp", default="BARb:hard", help="Anarva:anarva for self-play (phase 2)")
     ap.add_argument("--n1", type=int, default=1, help="opponents on the other side (1vN lane)")
-    ap.add_argument("--yardstick", choices=["barb", "winners"], default="barb",
-                    help="winners: stop when we fall below 0.9 x the median 1v1 winner at that minute (replays.db, the "
-                         "Armada bot-lab wins) on metal income, energy income or army - CLAUDE.md: compare with the best "
-                         "players, not BARb")
     ap.add_argument("--stop", action="store_true",
                     help="stop the game at the swing. Off by default: the swing is found and printed and the game plays to "
                          "its end (owner, 2026-12-01: \"disable the stops to see how stuff plays out? full length from now "
@@ -70,21 +108,7 @@ def main():
     ap.add_argument("--no-capture", action="store_true", help="assess, but leave the deep capture to a later run")
     a = ap.parse_args()
     a.no_stop = not a.stop
-    win = {}
-    if a.yardstick == "winners":
-        import sqlite3, statistics
-        db = sqlite3.connect(os.path.join("runs", "replays.db")); c = db.cursor()
-        q = ("select t.replay_id,t.team from teams t where t.won=1 and (select count(*) from teams t2 where t2.replay_id=t.replay_id)=2 "
-             "and exists(select 1 from built b where b.replay_id=t.replay_id and b.team=t.team and b.unit='armcom') "
-             "and exists(select 1 from built b where b.replay_id=t.replay_id and b.team=t.team and b.unit='armlab' and b.frame<3600)")
-        ws = c.execute(q).fetchall()
-        for m in range(1, 31):
-            r = [c.execute("select m_inc,e_inc,army from stats where replay_id=? and team=? and minute=?", (x, y, m)).fetchone() for x, y in ws]
-            r = [v for v in r if v]
-            if len(r) >= len(ws) // 2:  # a minute most winners' games still reach
-                win[m] = {"metal income": statistics.median(v[0] for v in r), "energy income": statistics.median(v[1] for v in r),
-                          "army": statistics.median(v[2] for v in r)}
-        print(f"yardstick: median of {len(ws)} Armada bot-lab 1v1 winners, minutes {min(win)}-{max(win)}")
+    win = players(a.map)
     cmd = [sys.executable, "tools/batch.py", a.out, "--games", "1", "--par", "1", "--me", "Anarva:anarva", "--opp", a.opp, "--n1", str(a.n1),
            "--side0", a.side0, "--side1", a.side1, "--maps", a.map, "--game-minutes", str(a.minutes), "--minutes", str(a.minutes + 15 if a.minutes > 0 else 0)]
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -121,45 +145,14 @@ def main():
             pair["done"] = True
             if fr < 30 * 30:  # the first half minute: both sides start equal
                 continue
-            if win:
-                m = fr // 1800
-                if fr % 1800 == 0 and m in win:
-                    for s2 in ("metal income", "energy income", "army"):
-                        ours = pair[0][s2]
-                        worse = ours < win[m][s2] * 0.9
-                        behind[s2] = behind[s2] + 1 if worse else 0
-                        if behind[s2] >= 2 and swing is None:
-                            swing = (fr, s2 + " vs winners", ours, win[m][s2])
+            # judged once a minute, where the players' stats are (theirs are per minute)
+            m = fr // 1800
+            if fr % 1800 != 0 or m not in win:
                 continue
-            for s in JUDGED:
-                ours, theirs = pair[0][s], pair[1][s]
-                if s == "energy short":
-                    # energy matters when it runs out: ours short while theirs isn't (more income spent is no gap)
-                    worse = pair[0][s] > 0 and pair[1][s] == 0
-                elif s in ("damage share", "kill share"):
-                    # behind by more than a tenth, as every other stat: "below 0.5" stopped swe27 at 5:00 on kill share
-                    # 0.40 vs 0.43 (about 4 kills against 6 losses) while we led in army 691 vs 460 and buildings
-                    # ...and only once the metal exchanged reaches a tenth of what the smaller side owns: a smaller exchange
-                    # can't move what either side holds by the tenth every stat is judged by. On hp, one scout Rover's death
-                    # (102-209 hp in all) stopped swe312/314 while we led income 15.8 vs 8.9 and army 440 vs 240
-                    held = min(pair[0]["army+buildings"], pair[1]["army+buildings"])
-                    worse = (ours > 0 or theirs > 0) and ours < theirs * 0.9 and pair[0]["exchange"] * 10 >= held
-                elif s == "army":
-                    # ...and, as the shares, only a gap that is a tenth of what the smaller side holds: an army 80 short
-                    # (186 vs 266) stopped swe334 at 3:00 while we led income 15.8 vs 11.2 and extractors 6 vs 4; the
-                    # same in swe318/321/332 (spectator summaries swe314-338)
-                    held = min(pair[0]["army+buildings"], pair[1]["army+buildings"])
-                    worse = ours < theirs * 0.9 and (theirs - ours) * 10 >= held
-                else:
-                    # a swing is a real gap, not a build finishing a few seconds later: behind by more than a tenth
-                    worse = ours < theirs * 0.9
-                behind[s] = behind[s] + 1 if worse else 0
-            # outplayed = behind on the economy AND on the army, two samples running (owner, 2026-11-30: "stop only if the
-            # player is behind on both the economy and the army"). Any one stat stopped games we led: smk380 stopped at 5:00
-            # on damage share (raids took 2 extractors, a radar, 2 Rovers) with army 1241 vs 473 and all we own 4311 vs 3523.
-            # The other stats are printed at the stop, not judged.
+            for s2 in ("metal income", "army"):
+                behind[s2] = behind[s2] + 1 if pair[0][s2] < win[m][s2] * 0.9 else 0
             if behind["metal income"] >= 2 and behind["army"] >= 2 and swing is None:
-                swing = (fr, "economy and army", pair[0]["metal income"], pair[1]["metal income"])
+                swing = (fr, "economy and army", pair[0]["metal income"], win[m]["metal income"])
         if ended:
             break
     if swing is not None:
@@ -179,10 +172,8 @@ def main():
         what = "metal income" if s == "economy and army" else s
         # the mark is where we first ran behind on both two samples running; it reads as what it is, not a stop (owner,
         # 2026-12-01: "why does the web interface say swinged?")
-        print(f"{'Behind on both from' if a.no_stop else 'Stopped, behind on both at'} {fr // 1800}:{fr // 30 % 60:02d} (frame {fr}): {s} - {what} ours {ours:.2f} vs {'winners median' if win else 'BARb'} {theirs:.2f}{' (played on)' if a.no_stop else ''}")
-        last = samples[fr]
-        for k in STATS:
-            print(f"   {k:15} ours {last[0][k]:9.2f}  BARb {last[1][k]:9.2f}")
+        print(f"{'Below the players on both from' if a.no_stop else 'Stopped, below the players on both at'} {fr // 1800}:{fr // 30 % 60:02d} (frame {fr}): {s} - {what} ours {ours:.2f} vs the players {theirs:.2f}{' (played on)' if a.no_stop else ''}")
+        table(samples[fr][0], win.get(fr // 1800, {}))
         # our decision lines from the half minute before
         txt = open(log, encoding="utf-8", errors="replace").read()
         lines = [l for l in txt.splitlines() if "[ANV" in l]
@@ -213,8 +204,8 @@ def main():
             # any stat without a stop (rs209: army 1912 vs 2760 at 20:00 printed "every stat even or ours"). Say what the
             # stop judged, then the last sample, every stat, with where we are behind
             end = max(samples) if samples else 0
-            fell = (f"behind on both from {swing[0] // 1800}:{swing[0] // 30 % 60:02d}" if swing is not None
-                      else "never behind on both metal income and army two samples running")
+            fell = (f"below the players on both from {swing[0] // 1800}:{swing[0] // 30 % 60:02d}" if swing is not None
+                      else "never below the players on both metal income and army two minutes running")
             if res is None:
                 print(f"RESULT: none, the game ran to {end // 1800}:{end // 30 % 60:02d}; {fell}")
             else:
@@ -222,14 +213,11 @@ def main():
                 verdict = "WIN" if 0 in won else ("DRAW" if not won else "LOSS")
                 print(f"RESULT: {verdict}{when} (winners={res.group(1) or '-'}); {fell}")
             if samples:
-                last = samples[end]
-                print(f"   last sample {end // 1800}:{end // 30 % 60:02d}:")
-                for k in STATS:
-                    o, t = last[0][k], last[1][k]
-                    # energy short is the one stat where less is better
-                    lo, hi = (t, o) if k == "energy short" else (o, t)
-                    mark = "  <- behind" if lo < hi * 0.9 else ("  <- ahead" if hi < lo * 0.9 else "")
-                    print(f"   {k:15} ours {o:9.2f}  BARb {t:9.2f}{mark}")
+                print("   minute by minute, ours against the players' median (n = their games still running):")
+                for m in range(1, end // 1800 + 1):
+                    if m * 1800 in samples and 0 in samples[m * 1800]:
+                        print(f"   {m:2d}:00", end="")
+                        table(samples[m * 1800][0], win.get(m, {}), inline=True)
     sys.stdout.flush()
     if not a.no_post:
         postgame(a.out, log, capture=not a.no_capture)

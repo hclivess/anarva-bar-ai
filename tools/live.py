@@ -158,7 +158,7 @@ def data(run):
         # the result first, then where we first fell behind on both; older files said "SWING (played on)" and "no swing
         # stop", which read as a stop that never happened (owner, 2026-12-01: "why does the web interface say swinged?")
         res = [l.strip() for l in sl if l.startswith(("RESULT:", "no swing stop", "CRASH"))]
-        fell = [l.strip() for l in sl if l.startswith(("Behind on both", "Stopped, behind", "SWING"))]
+        fell = [l.strip() for l in sl if l.startswith(("Below the players", "Stopped, below", "Behind on both", "Stopped, behind", "SWING"))]
         fell = [re.sub(r"^SWING at", "Stopped, behind on both at", re.sub(r"^SWING \(played on\) at", "Behind on both from", l)) for l in fell]
         res = [re.sub(r"^no swing stop: (\S+)(.*?)\(winners=([^)]*)\).*", r"RESULT: \1\2(winners=\3)", l) for l in res]
         head = " | ".join(res[:1] + fell[:1])

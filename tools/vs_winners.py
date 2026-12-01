@@ -1,6 +1,10 @@
 """Compare a batch of Anarva games with the 1v1 winners in replays.db, minute by minute, and rank the gaps.
 
-Usage: python tools/vs_winners.py runs/swe151 runs/swe152 ...   (each a run dir with g00/infolog.txt)
+Usage: python tools/vs_winners.py [--map "Hooked"] [--minutes 15] runs/swe151 runs/swe152 ...   (run dirs with g00/infolog.txt)
+
+--map keeps only the winners of replays on that map (owner, 2026-12-01: "COMPARE YOURSELF TO PLAYERS": Hooked has 6 metal
+spots and its winners hold 1-3 extractors at 4:00, so the all-map median of 12 is a different game). --minutes extends the
+per-minute table past 5:00.
 
 Per minute 1-5: metal income, energy income, army metal, extractors, builders (commander + constructors), metal bank;
 plus the opener: extractors and energy plants before the lab, lab time, first armed unit. Winners: every winning team of
@@ -10,6 +14,7 @@ the winners' median relative to the winners' spread (q3-q1), so the first line i
 import re, sqlite3, statistics as st, sys, os
 
 MIN = [1, 2, 3, 4, 5]
+MAP = None
 DB = os.path.join(os.path.dirname(__file__), '..', 'runs', 'replays.db')
 
 
@@ -23,13 +28,15 @@ def q(a):
 def winners():
     c = sqlite3.connect(DB); cur = c.cursor()
     rows = cur.execute("select r.id, t.team from replays r join teams t on t.replay_id=r.id "
-                       "where r.file like '1v1/%' and t.won=1").fetchall()
+                       "where r.file like '1v1/%' and t.won=1 and (? is null or r.map like ?)",
+                       (MAP, '%' + (MAP or '') + '%')).fetchall()
+    print('winners: %d player-games%s' % (len(rows), ' on ' + MAP if MAP else ''))
     per = {}
     op = {'mex_before_lab': [], 'energy_before_lab': [], 'lab_s': [], 'first_armed_s': []}
     for rid, team in rows:
         for m, mi, ei, army, mex, b, mc in cur.execute(
-                "select minute, m_inc, e_inc, army, mex, builders, m_cur from stats where replay_id=? and team=? and minute<=5",
-                (rid, team)):
+                "select minute, m_inc, e_inc, army, mex, builders, m_cur from stats where replay_id=? and team=? and minute<=?",
+                (rid, team, MIN[-1])):
             d = per.setdefault(m, {k: [] for k in ('m_inc', 'e_inc', 'army', 'mex', 'builders', 'm_bank')})
             d['m_inc'].append(mi); d['e_inc'].append(ei); d['army'].append(army); d['mex'].append(mex)
             d['builders'].append(b); d['m_bank'].append(mc)
@@ -39,7 +46,7 @@ def winners():
         if lab:
             pre = [x for x in b if x[0] < lab[0] and x[3] == 1]
             op['mex_before_lab'].append(sum(1 for x in pre if 'mex' in x[1]))
-            op['energy_before_lab'].append(sum(1 for x in pre if any(k in x[1] for k in ('solar', 'win'))))
+            op['energy_before_lab'].append(sum(1 for x in pre if any(k in x[1] for k in ('solar', 'win', 'tide'))))
             op['lab_s'].append(lab[0] / 30.0)
         fa = next((x for x in b if x[5] == 1 and x[4] == 0 and x[3] == 0 and 'com' not in x[1]), None)
         if fa:
@@ -69,7 +76,7 @@ def ours(run):
     if lab:
         pre = [(u, int(tt)) for u, tt in built if int(tt) < lab[1]]
         op['mex_before_lab'] = sum(1 for u, _ in pre if 'mex' in u)
-        op['energy_before_lab'] = sum(1 for u, _ in pre if any(k in u for k in ('solar', 'win')))
+        op['energy_before_lab'] = sum(1 for u, _ in pre if any(k in u for k in ('solar', 'win', 'tide')))
         op['lab_s'] = lab[1]
     fe = re.search(r'\[ANV-FAC\] f=([0-9]+) execute (arm(?!cv|ck|ch)[a-z]+)', txt)
     if fe:
@@ -113,4 +120,11 @@ def main(runs):
 
 
 if __name__ == '__main__':
-    main(sys.argv[1:])
+    a = sys.argv[1:]
+    while a and a[0].startswith('--'):
+        if a[0] == '--map':
+            MAP = a[1]
+        elif a[0] == '--minutes':
+            MIN = list(range(1, int(a[1]) + 1))
+        a = a[2:]
+    main(a)
