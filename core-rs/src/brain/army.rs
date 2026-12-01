@@ -1385,7 +1385,7 @@ impl Brain {
         target: Vec3,
         line: bool,
         tick: f32,
-        need: &dyn Fn(f32) -> f32,
+        need: &dyn Fn(f32) -> Force,
     ) -> (Places, f32, String) {
         let us: Vec<(i32, Vec3, &Def)> = units
             .iter()
@@ -1498,11 +1498,21 @@ impl Brain {
         let mix = self.enemy_mix();
         let mut wave: Vec<(i32, f32)> = Vec::new();
         let mut slowest = (0.0f32, None);
+        // the wave ends where the fight it starts is over before the next member arrives: one that arrives while the
+        // fight still runs is in that fight, so it goes with the wave instead of after it. Cut at the first force that
+        // barely beats the guard, the wave kept nothing (square law: a strength just over theirs keeps ~0 of itself) and
+        // the rest came one by one into a tower whose hp it had hardly dented (rs236 8:40-9:58: 1-5 of 8 in the Twin
+        // Guard's reach at any time, `wave=5/6`, 10 lost to it and nothing taken)
+        let mut fight_end: Option<f32> = None;
         for &(ti, x, p) in &coming {
+            if fight_end.is_some_and(|e| ti > e) {
+                break;
+            }
             wave.push((x.2.id, 1.0));
             slowest = (ti, Some((x, p)));
-            if self.force_of(&wave, &mix).strength() > need(ti) {
-                break;
+            let (w, g) = (self.force_of(&wave, &mix), need(ti));
+            if w.strength() > g.strength() {
+                fight_end = Some(ti + g.hp / w.dps.max(f32::EPSILON));
             }
         }
         let who = slowest.1.map_or(String::new(), |(x, p)| {
@@ -2130,8 +2140,6 @@ impl Brain {
                         approach +=
                             self.force_of(&[(s.def, 1.0)], &us).dps * gap / speed.max(f32::EPSILON);
                     }
-                    let loss = army_m * (1.0 - keep.sqrt())
-                        + army_m * (approach / ours.hp.max(f32::EPSILON)).min(1.0);
                     let taken: f32 = self
                         .world
                         .enemies
@@ -2175,6 +2183,11 @@ impl Brain {
                         / taken_hp.max(f32::EPSILON))
                     .min(1.0);
                     let taken = taken * razed;
+                    // and the way out: a tower the fight doesn't raze fires on the army again as it walks back across the
+                    // same gap (rs236 7:49-9:40: loss forecast 1030 and 1057 lost in the attack, then 1080 more of Centurions
+                    // to a Twin Guard 9:40-10:01 on the way back; `game_view.py fights rs236`, column `after`)
+                    let loss = army_m * (1.0 - keep.sqrt())
+                        + army_m * (approach * (2.0 - razed) / ours.hp.max(f32::EPSILON)).min(1.0);
                     // what the fight buys besides the buildings: the part of their army that meets us there dies (we keep
                     // `keep` of ours, so we win it), by its hp's share of their whole army (rs115 7:40-9:10: `defend` with
                     // ours=4717 against enemy=2995 and `att=-46.1`, BARb's real army 815 against our 2325 - the fight was counted
@@ -2781,7 +2794,7 @@ impl Brain {
                     String::new(),
                 )
             } else {
-                let need = |t: f32| guard(target, t).strength();
+                let need = |t: f32| guard(target, t);
                 self.form_up(&alive, target, mode == "defend", tick, &need)
             };
             if mode == "retreat" {
