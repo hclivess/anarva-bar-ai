@@ -1,0 +1,3 @@
+# static CRT: the engine's MinGW build ships no MSVC runtime, so the DLL carries its own
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

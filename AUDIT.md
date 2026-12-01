@@ -7,6 +7,9 @@ the computed rule in its last column, behind a flag or switch, and measured.
 Audited 2026-11-24 (four parallel reviews): AngelScript brain (`brain.as`), the other scripts, the JSON configs
 the core reads, and the C++ core (BARb's CircuitAI + Anarva's patch).
 
+> **2026-11-30:** the script brain and the C++ patch named below were replaced by the Rust core (`core-rs/src/brain/`)
+> and removed from the repository (they are in the git history). The reasoning still holds; the locations don't.
+
 ## Summary
 
 | Area | Random | Thresholds | Weights | Notes |

@@ -1,6 +1,5 @@
 --
---  Anarva - a BARb (CircuitAI) derivative for Beyond All Reason.
---  Same C++ core as BARb, with its own AngelScript brain and configs.
+--  Anarva - a skirmish AI for Beyond All Reason, written in Rust (core-rs).
 --
 
 local infos = {
@@ -20,17 +19,17 @@ local infos = {
 	},
 	{
 		key    = 'description',
-		value  = 'BARb-based AI: massed attacks, reclaims obsolete eco, hunts jammers.',
+		value  = 'Plays like a player: every decision computed from the live game.',
 		desc   = 'tooltip.',
 	},
 	{
 		key    = 'url',
-		value  = 'https://github.com/rlcevg/CircuitAI',
+		value  = 'https://github.com/hclivess/anarva-bar-ai',
 		desc   = 'URL with more detailed info about the AI',
 	},
 	{
 		key    = 'loadSupported',
-		value  = 'yes',
+		value  = 'no',
 		desc   = 'whether this AI supports loading or not',
 	},
 	{

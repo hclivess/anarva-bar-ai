@@ -1,7 +1,8 @@
 # What is in Anarvā (updated 2026-11-26)
 
-The feature flags (`F_*`) were folded into the code, so this file is now written by hand. The old
-generator, `tools/gen_features.py`, describes the flag system and is retired. Each line says what the
+The feature flags (`F_*`) were folded into the code, so this file is now written by hand. Since 2026-11-30 the
+whole AI is the Rust core (`core-rs/`); sections that name AngelScript files describe the old script brain, removed
+from the repository (it is in the git history). Each line says what the
 module decides and from what. The reasoning is in [STRATEGY.md](STRATEGY.md) and [TACTICS.md](TACTICS.md);
 replaced constants are listed in [AUDIT.md](AUDIT.md).
 
@@ -61,8 +62,8 @@ cloak were added. The first four minutes are at half the 1v1 winners' income and
 
 ## Facts generated from unit files
 
-`tools/gen_facts.py` → `misc/facts.as`: factory build options and tiers (build depth from the commanders),
-paralyzer, crawling-bomb and rez units, extraction, upkeep, converters, stockpile times, shot metal, shield
+`core-rs/src/defs.rs` reads them from the engine at game start (no generated table): factory build options and
+tiers, paralyzer, crawling-bomb and rez units, extraction, upkeep, converters, stockpile times, shot metal, shield
 radius, geothermal-vent units, metal make.
 
 ## Open

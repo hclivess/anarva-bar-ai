@@ -419,7 +419,11 @@ def report(game_dir, db_path, maps_json):
     curve, basis = winners_curve(db_path, mapname, maps_json, pair, sides)
     print(f"\n=== {game_dir}  (Anarva team {me})")
     opening_vs_winners(game_dir, db_path, mapname)
-    win_chance_report(game_dir, me)
+    try:
+        win_chance_report(game_dir, me)
+    except ImportError as e:  # the win-chance model needs numpy; the rest of the report does not
+        print(f"  win chance skipped: {e}")
+    print(f"  winners' curve: {basis}")
     if not checks:
         print("  no [ANV-CHECK] lines: the AI build predates the self-assessment")
         return
@@ -428,7 +432,36 @@ def report(game_dir, db_path, maps_json):
              "army did not move": [], "below top players' army": [], "builders idle while wasting": [], "factory idle": [],
              "micro: more units idle with a target in reach than firing": [],
              "micro: more units hit without replying than firing": [],
-             "micro: more outranged hits than shots fired": [], "micro: units standing still under fire": []}
+             "micro: more outranged hits than shots fired": [], "micro: units standing still under fire": [], "lag: a game minute took longer than a real one": []}
+    # the game's pace: real seconds per game minute, from the harness stats lines' wall clock. A player's game runs one
+    # game minute per real minute; an AI slower than that can't play one, and the engine stops an AI that hangs (rs099:
+    # 40 s per game minute at 5:00, 10 min at 16:00, stopped at 17:08 with its stack in `dps_vs`)
+    pace = {}
+    try:
+        wall = {}
+        for line in open(os.path.join(game_dir, "infolog.txt"), encoding="utf-8", errors="replace"):
+            m = re.match(r"\[t=(\d+):(\d+):([\d.]+)\]\[f=0*(\d+)\] \[HARNESS\] stats", line)
+            if m:
+                fr = int(m.group(4))
+                if fr % 1800 == 0:
+                    wall.setdefault(fr // 1800, int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)))
+        pace = {k: wall[k] - wall[k - 1] for k in wall if k - 1 in wall}
+        if pace:
+            print("  pace (real s per game minute): " + " ".join(f"{k}:{v:.0f}" for k, v in sorted(pace.items())))
+        # and where our AI's share of it went (`[ANV-TIME]`, ms per game minute by part), the largest part per minute
+        tl = re.findall(r"\[ANV-TIME\] f=(\d+) ms per minute: (.*?) total=(\d+)", open(os.path.join(game_dir, "infolog.txt"), encoding="utf-8", errors="replace").read())
+        if tl:
+            parts = []
+            for fr, rest, tot in tl:
+                kv = dict(x.split("=") for x in rest.split())
+                top = max(kv, key=lambda k: float(kv[k]))
+                parts.append(f"{int(fr) // 1800}:{tot}({top} {kv[top]})")
+            print("  our AI's ms per game minute (largest part): " + " ".join(parts))
+    except OSError:
+        pass
+    for minute, secs in sorted(pace.items()):
+        if secs > 60:
+            flags["lag: a game minute took longer than a real one"].append(minute)
     for minute in sorted(checks):
         c = checks[minute]
         t = truth.get(minute, {})
@@ -553,9 +586,40 @@ def report(game_dir, db_path, maps_json):
     if first:
         k, (minute, zv, a, b) = min(first.items(), key=lambda kv: (kv[1][0], kv[1][1]))
         print(f"  NEXT JOB: {k} at minute {minute} - find in the replays why the winners have {b:.0f} by then, and why we have {a:.0f}")
+    knowledge(game_dir, me)
     print("  checklist:")
     for k, v in flags.items():
         print(f"    [{'FAIL' if v else ' ok '}] {k}" + (f": minutes {','.join(map(str, v))}" if v else ""))
+
+
+def knowledge(game_dir, me):
+    """What we knew of them against the truth, minute by minute: the army budget ([ANV-ARMY]) against their army_m and
+    the economy seen and taken against their buildings (harness stats), and the scouting runs ([ANV-SCOUT]). rs094: the
+    budget read 2279 against a real 973 at 7:00 with `seen=-0` all game, and the army stood on defend while 1.6x theirs."""
+    log = os.path.join(game_dir, "infolog.txt")
+    if me is None or not os.path.exists(log):
+        return
+    text = open(log, encoding="utf-8", errors="replace").read()
+    est = {}
+    # the estimate's own bracket (army.rs enemy_ctx, since rs126): their income, what it earned, their buildings and the
+    # fighters seen, the army budget, and the metal nothing seen accounts for
+    for m in re.finditer(r"\[ANV-ARMY\] f=(\d+) .*?\[inc=([\d.]+) earned=(-?\d+) static=(-?\d+) .*?shown=(-?\d+) .*?"
+                         r"budget=(-?\d+) unplaced=(-?\d+)", text):
+        est.setdefault(int(m.group(1)) // 1800, (int(m.group(6)), float(m.group(2)), int(m.group(4)), int(m.group(5)),
+                                                 int(m.group(7))))
+    truth = {}
+    for m in re.finditer(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=(\d) .*?army_m=(\d+) static_m=(\d+)", text):
+        if int(m.group(2)) != me:
+            truth[int(m.group(1)) // 1800] = (int(m.group(3)), int(m.group(4)))
+    sends = re.findall(r"\[ANV-SCOUT\] f=(\d+) send (\S+)", text)
+    ends = re.findall(r"\[ANV-SCOUT\] f=\d+ end #\d+ (dead|at)", text)
+    first = f"first {int(sends[0][0]) // 1800}:{int(sends[0][0]) % 1800 // 30:02d} ({sends[0][1]})" if sends else "none"
+    print(f"  scouting: {len(sends)} sent, {ends.count('at')} looked, {ends.count('dead')} died; {first}")
+    print("  what we knew (ours / truth):  min  army budget/true ratio  shown  their inc  buildings seen/true  unplaced")
+    for minute in sorted(set(est) & set(truth)):
+        b, inc, st_seen, shown, unplaced = est[minute]
+        a, st = truth[minute]
+        print(f"  {'':30s}{minute:4d}  {b:6d}/{a:<6d} {b / max(a, 1):5.2f}x  {shown:5d}  {inc:9.1f}  {st_seen:6d}/{st:<6d}  {unplaced:8d}")
 
 
 def main():

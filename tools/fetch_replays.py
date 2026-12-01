@@ -1,6 +1,7 @@
 """Find and download high-skill public BAR replays that this install can play back.
 
 usage: python fetch_replays.py <out_dir> [--preset duel|team|ffa|teamffa] [--team-size N] [--min-skill 40] [--want 20] [--pages 60]
+                              [--map "Hooked 1.1.1"]   (the map's script name; the API filters on it)
 Keeps replays whose engine is installed locally and whose game version has a local rapid package,
 with every player's OpenSkill >= --min-skill. Writes <out_dir>/index.json.
 """
@@ -48,6 +49,7 @@ def main():
     ap.add_argument("--min-skill", type=float, default=40.0)
     ap.add_argument("--want", type=int, default=20)
     ap.add_argument("--pages", type=int, default=60)
+    ap.add_argument("--map", default="", help="only this map (script name, e.g. 'Hooked 1.1.1')")
     ap.add_argument("--team-size", type=int, default=0, help="players per ally team (2 = 2v2, 8 = 8v8); 0 = any")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
@@ -59,7 +61,8 @@ def main():
     checked = 0
     for page in range(1, args.pages + 1):
         q = urllib.parse.urlencode({"page": page, "limit": 50, "preset": args.preset,
-                                    "hasBots": "false", "endedNormally": "true"})
+                                    "hasBots": "false", "endedNormally": "true",
+                                    **({"maps": args.map} if args.map else {})})
         items = get_json(f"{API}?{q}").get("data", [])
         if not items:
             break

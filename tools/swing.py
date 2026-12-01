@@ -2,10 +2,15 @@
 swings to the enemy player, you should resign and rework yourself".
 
 Runs one game against BARb (tools/batch.py), reads the harness's true stats for both teams as they are written, and stops
-the game the first time a stat favours the enemy in two consecutive samples. Prints the moment, the stat, both sides'
+the game the first time we are behind on both the economy (metal income) and the army in two consecutive samples
+(owner, 2026-11-30). Prints the moment, the stat, both sides'
 values, and our decision lines from the half minute before it - the thing to fix next.
 
+After the game it runs the post-game assessment (postgame): tools/check_game.py (to <out>/check_game.txt), a crash's
+frames through tools/symbolize.py, and the deep capture with tools/game_view.py capture + blind (to <out>/blind.txt).
+
 usage: python tools/swing.py runs/<out> [--map "Canis River v1.4"] [--side0 Armada --side1 Cortex] [--minutes 20]
+       [--no-capture] [--no-post]
 """
 import argparse
 import os
@@ -15,7 +20,7 @@ import sys
 import time
 
 STAT = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=(\d) units=\d+ army_m=(\d+) static_m=(\d+) m_inc=([\d.]+) "
-                  r"e_inc=(\d+) m=[\d/]+ e=(\d+)/(\d+) killed_m=(\d+) lost_m=(\d+) dmg_out=(\d+) dmg_in=(\d+)(?: build_m=(\d+))?")
+                  r"e_inc=(\d+) m=[\d/]+ e=(\d+)/(\d+) killed_m=(\d+) lost_m=(\d+) dmg_out=(\d+) dmg_in=(\d+)(?: build_m=(\d+))?(?: dmgm_out=(\d+) dmgm_in=(\d+))?")
 # stat -> how ours is compared with theirs (bigger is better for all; damage and kills as a share of the exchange)
 STATS = ["metal income", "energy short", "army", "buildings", "army+buildings", "damage share", "kill share"]
 # stats that stop a game: the owner's list (energy, metal, army, damage taken vs dealt) and the total value. Buildings
@@ -25,15 +30,19 @@ JUDGED = [s for s in STATS if s != "buildings"]
 
 
 def values(t):
-    f, team, army, static, minc, einc, ecur, esto, killed, lost, dout, din, build = t
+    f, team, army, static, minc, einc, ecur, esto, killed, lost, dout, din, build, doutm, dinm = t
     build = int(build or 0)
+    # damage share in metal where the harness logs it (hp x metal per hp); older logs: hp
+    dshare = (int(doutm) / max(1, int(doutm) + int(dinm))) if doutm else int(dout) / max(1, int(dout) + int(din))
     return {
         "energy short": 1.0 if int(ecur) * 10 < int(esto) else 0.0,  # bank under a tenth: production waits
         "metal income": float(minc), "energy income": float(einc), "army": int(army), "buildings": int(static),
         # all we own: constructors too (the harness counted them nowhere: two constructor vehicles, ~240 metal, read as
         # being outplayed at 2:00 with buildings level, swe36)
         "army+buildings": int(army) + int(static) + build,
-        "damage share": int(dout) / max(1, int(dout) + int(din)),
+        "damage share": dshare,
+        # metal exchanged (damage, kills), for whether a share is judged at all (main)
+        "exchange": max(int(doutm or 0) + int(dinm or 0), int(killed) + int(lost)),
         "kill share": int(killed) / max(1, int(killed) + int(lost)),
     }
 
@@ -52,6 +61,8 @@ def main():
                     help="winners: stop when we fall below 0.9 x the median 1v1 winner at that minute (replays.db, the "
                          "Armada bot-lab wins) on metal income, energy income or army - CLAUDE.md: compare with the best "
                          "players, not BARb")
+    ap.add_argument("--no-post", action="store_true", help="skip the post-game assessment (check_game, symbolize, capture)")
+    ap.add_argument("--no-capture", action="store_true", help="assess, but leave the deep capture to a later run")
     a = ap.parse_args()
     win = {}
     if a.yardstick == "winners":
@@ -76,15 +87,24 @@ def main():
     samples = {}  # frame -> {team: values}
     behind = {s: 0 for s in STATS + ["energy income"]}
     swing = None
-    while proc.poll() is None and swing is None:
+    while swing is None:
+        # one more pass after the game ends: rs105's last minutes reached the log after the process had gone, and the loop
+        # had already stopped reading (behind on income and army at 12:00 and 13:00, "no swing" printed)
+        ended = proc.poll() is not None
         # headless runs ~15x real time (swe22: 7:18 in 29 s): a 5 s poll let the game run a minute past the swing
-        time.sleep(1)
+        if not ended:
+            time.sleep(1)
         if not os.path.exists(log):
+            if ended:
+                break
             continue
-        with open(log, encoding="utf-8", errors="replace") as fh:
+        with open(log, "rb") as fh:
             fh.seek(seen)
-            chunk = fh.read()
-            seen = fh.tell()
+            raw = fh.read()
+        # only whole lines: a stats line caught half-written was skipped for good once the read moved past it
+        cut = len(raw) if ended else raw.rfind(b"\n") + 1
+        chunk = raw[:cut].decode("utf-8", errors="replace")
+        seen += cut
         for m in STAT.finditer(chunk):
             fr, team = int(m.group(1)), int(m.group(2))
             samples.setdefault(fr, {})[team] = values(m.groups())
@@ -113,22 +133,44 @@ def main():
                 elif s in ("damage share", "kill share"):
                     # behind by more than a tenth, as every other stat: "below 0.5" stopped swe27 at 5:00 on kill share
                     # 0.40 vs 0.43 (about 4 kills against 6 losses) while we led in army 691 vs 460 and buildings
-                    worse = (ours > 0 or theirs > 0) and ours < theirs * 0.9
+                    # ...and only once the metal exchanged reaches a tenth of what the smaller side owns: a smaller exchange
+                    # can't move what either side holds by the tenth every stat is judged by. On hp, one scout Rover's death
+                    # (102-209 hp in all) stopped swe312/314 while we led income 15.8 vs 8.9 and army 440 vs 240
+                    held = min(pair[0]["army+buildings"], pair[1]["army+buildings"])
+                    worse = (ours > 0 or theirs > 0) and ours < theirs * 0.9 and pair[0]["exchange"] * 10 >= held
+                elif s == "army":
+                    # ...and, as the shares, only a gap that is a tenth of what the smaller side holds: an army 80 short
+                    # (186 vs 266) stopped swe334 at 3:00 while we led income 15.8 vs 11.2 and extractors 6 vs 4; the
+                    # same in swe318/321/332 (spectator summaries swe314-338)
+                    held = min(pair[0]["army+buildings"], pair[1]["army+buildings"])
+                    worse = ours < theirs * 0.9 and (theirs - ours) * 10 >= held
                 else:
                     # a swing is a real gap, not a build finishing a few seconds later: behind by more than a tenth
                     worse = ours < theirs * 0.9
                 behind[s] = behind[s] + 1 if worse else 0
-                if behind[s] >= 2 and swing is None:
-                    swing = (fr, s, ours, theirs)
+            # outplayed = behind on the economy AND on the army, two samples running (owner, 2026-11-30: "stop only if the
+            # player is behind on both the economy and the army"). Any one stat stopped games we led: smk380 stopped at 5:00
+            # on damage share (raids took 2 extractors, a radar, 2 Rovers) with army 1241 vs 473 and all we own 4311 vs 3523.
+            # The other stats are printed at the stop, not judged.
+            if behind["metal income"] >= 2 and behind["army"] >= 2 and swing is None:
+                swing = (fr, "economy and army", pair[0]["metal income"], pair[1]["metal income"])
+        if ended:
+            break
     if swing is not None:
-        # only our own game: the harness's process tree (never a spring the owner is playing)
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # the harness widget quits the game when it sees STOP, so the demo is written (a taskkill left it 0 bytes); the
+        # kill stays for a game that doesn't quit - only our own game's process tree (never a spring the owner plays)
+        open(os.path.join(a.out, "g00", "LuaUI", "STOP"), "w").close()  # user widgets read only under LuaUI/
         try:
             proc.wait(timeout=60)
         except subprocess.TimeoutExpired:
-            proc.kill()
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                proc.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                proc.kill()
         fr, s, ours, theirs = swing
-        print(f"SWING at {fr // 1800}:{fr // 30 % 60:02d} (frame {fr}): {s} - ours {ours:.2f} vs {'winners median' if win else 'BARb'} {theirs:.2f}")
+        what = "metal income" if s == "economy and army" else s
+        print(f"SWING at {fr // 1800}:{fr // 30 % 60:02d} (frame {fr}): {s} - {what} ours {ours:.2f} vs {'winners median' if win else 'BARb'} {theirs:.2f}")
         last = samples[fr]
         for k in STATS:
             print(f"   {k:15} ours {last[0][k]:9.2f}  BARb {last[1][k]:9.2f}")
@@ -144,7 +186,81 @@ def main():
         for l in sel[-40:]:
             print("   " + l)
     else:
-        print("no swing: the game ended with every stat even or ours")
+        # a game that stopped by crashing is no result (swe395: an AI access violation at 4:53 read as "even or ours")
+        txt = open(log, encoding="utf-8", errors="replace").read() if os.path.exists(log) else ""
+        crash = re.search(r"\]\[f=0*(\d+)\] Error: Exception: (.*)", txt)
+        if crash or "Spring has crashed" in txt:
+            fr = int(crash.group(1)) if crash else 0
+            ai = "a skirmish AI" if "problem with a skirmish AI" in txt else "the engine"
+            print(f"CRASH at {fr // 1800}:{fr // 30 % 60:02d} (frame {fr}) in {ai}: {crash.group(2) if crash else 'Spring has crashed'}")
+        else:
+            # the game's own end says who won: a commander killed before two samples ran behind is a loss, not "even or
+            # ours" (rs044: ahead on income at 11:00 and 12:00, behind at 13:00, commander dead at 13:43)
+            res = re.search(r"\[HARNESS\] RESULT winners=([\d,]*)", txt)
+            fin = [int(x) for x in re.findall(r"\[HARNESS\] final f=(\d+)", txt)]
+            when = f" at {fin[0] // 1800}:{fin[0] // 30 % 60:02d}" if fin else ""
+            # "even or ours" was false: the stop judges only the economy and the army together, so a game can end behind on
+            # any stat without a stop (rs209: army 1912 vs 2760 at 20:00 printed "every stat even or ours"). Say what the
+            # stop judged, then the last sample, every stat, with where we are behind
+            end = max(samples) if samples else 0
+            if res is None:
+                print(f"no swing stop (never behind on both metal income and army two samples running): no winner, the "
+                      f"game ran to {end // 1800}:{end // 30 % 60:02d}")
+            else:
+                won = [int(x) for x in res.group(1).split(",") if x]
+                verdict = "WIN" if 0 in won else ("DRAW" if not won else "LOSS")
+                print(f"no swing stop: {verdict}{when} (winners={res.group(1) or '-'}) before two samples ran behind on both")
+            if samples:
+                last = samples[end]
+                print(f"   last sample {end // 1800}:{end // 30 % 60:02d}:")
+                for k in STATS:
+                    o, t = last[0][k], last[1][k]
+                    # energy short is the one stat where less is better
+                    lo, hi = (t, o) if k == "energy short" else (o, t)
+                    mark = "  <- behind" if lo < hi * 0.9 else ("  <- ahead" if hi < lo * 0.9 else "")
+                    print(f"   {k:15} ours {o:9.2f}  BARb {t:9.2f}{mark}")
+    sys.stdout.flush()
+    if not a.no_post:
+        postgame(a.out, log, capture=not a.no_capture)
+
+
+def postgame(out, log, capture=True):
+    """Every game leaves its full assessment (CLAUDE.md §1, §3; owner, 2026-11-30: "run check_game on every game"):
+    the checklist against the winners, a crash's frames in our source, and the deep capture with the blind view of our
+    losses. Run here, after the game's engine has quit, so the capture's engine never runs beside a game (rs085's
+    capture would have overlapped rs086, both started from separate shells)."""
+    run = os.path.basename(os.path.normpath(out))
+    py = [sys.executable]  # our own tools import their siblings (winprob, replaylib): no -I
+    tools = os.path.dirname(os.path.abspath(__file__))
+    game = os.path.join(out, "g00")
+    if os.path.exists(log) and re.search(r"SkirmishAI\.dll \[0x", open(log, encoding="utf-8", errors="replace").read()):
+        print("--- crash frames in our source (tools/symbolize.py):")
+        r = subprocess.run(py + [os.path.join(tools, "symbolize.py"), log], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        print((r.stdout + r.stderr).rstrip())
+    print("--- checklist (tools/check_game.py):")
+    r = subprocess.run(py + [os.path.join(tools, "check_game.py"), game], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    txt = r.stdout + r.stderr
+    # the verdicts and where it started going wrong; the minute table stays in the file
+    keep = txt[txt.find("  where it started"):] if "  where it started" in txt else txt[-3000:]
+    print(keep.rstrip())
+    with open(os.path.join(out, "check_game.txt"), "w", encoding="utf-8") as fh:
+        fh.write(txt)
+    if not capture:
+        return
+    # game_view.py capture reads runs/<run>/g*/demos/*.sdfz; a 0-byte demo can't be captured
+    demos = [os.path.join(d, f) for d, _, fs in os.walk(game) for f in fs if f.endswith(".sdfz")]
+    if not any(os.path.getsize(f) > 0 for f in demos):
+        print("--- no demo with data: no deep capture")
+        return
+    print(f"--- deep capture (tools/game_view.py capture {run}), then the blind view of our losses:")
+    r = subprocess.run(py + [os.path.join(tools, "game_view.py"), "capture", run], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        print("capture failed: " + (r.stdout + r.stderr)[-600:].rstrip())
+        return
+    r = subprocess.run(py + [os.path.join(tools, "game_view.py"), "blind", run], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    with open(os.path.join(out, "blind.txt"), "w", encoding="utf-8") as fh:
+        fh.write(r.stdout + r.stderr)
+    print("\n".join((r.stdout + r.stderr).rstrip().splitlines()[-15:]))
 
 
 if __name__ == "__main__":

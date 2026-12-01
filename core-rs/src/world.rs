@@ -1,0 +1,282 @@
+//! What Anarva knows: its own units and its memory of the enemy, kept the way a player keeps it - what was seen, where
+//! and when, how sure that still is. No threat grid: risk is computed from this memory when a decision asks for it.
+use std::collections::BTreeMap;
+
+use crate::defs::Defs;
+use crate::game::{Game, Vec3};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Job {
+    None,
+    /// building def at pos, ordered at frame
+    Build {
+        def: i32,
+        pos: Vec3,
+    },
+    Assist(i32),
+    Reclaim(Vec3),
+    Move(Vec3),
+    Fight(Vec3),
+    Attack(i32),
+    Retreat(Vec3),
+}
+
+#[derive(Debug, Clone)]
+pub struct Own {
+    pub id: i32,
+    pub def: i32,
+    pub born: i32,
+    pub done: bool,
+    pub job: Job,
+    pub job_frame: i32,
+    /// metal/s this builder spends on its job: the job's metal over the seconds it is busy with it (walk + build)
+    pub spend: f32,
+    /// what one metal put into the job turns into (its value over its cost, picked against the other jobs)
+    pub vpm: f32,
+    pub pos: Vec3,
+    pub hp: f32,
+    /// frame the unit last took damage
+    pub hit: i32,
+    /// the hits it took lately: (frame, damage, attacker)
+    pub hits: Vec<(i32, f32, i32)>,
+    /// cloaked by our order (BAR's personal cloak), paid in energy each second it stays on
+    pub cloaked: bool,
+    /// the share of it captured by the enemy when last read
+    pub capture: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct Enemy {
+    pub id: i32,
+    /// -1 while only a radar blip that was never seen
+    pub def: i32,
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub seen: i32,
+    pub los: bool,
+    pub radar: bool,
+    pub building: bool,
+    pub hp: f32,
+    /// the fastest it was ever measured moving (elmos/s): the engine gives a radar blip's true velocity (AICallback.cpp
+    /// GetUnitVelocity: `unit->speed` for a unit in radar, only its position carries the radar error)
+    pub top: f32,
+    /// its def is read from that speed, not seen: read again as the speed grows, until seen
+    pub by_speed: bool,
+}
+
+impl Enemy {
+    /// How far it may have gone since last seen: its def's speed x the time unseen (a blip of unknown def: the
+    /// fastest ground unit the game has, the worst case).
+    pub fn uncertainty(&self, defs: &Defs, frame: i32, unknown_speed: f32) -> f32 {
+        let s = defs.get(self.def).map(|d| d.speed).unwrap_or(unknown_speed);
+        s * (frame - self.seen).max(0) as f32 / 30.0
+    }
+}
+
+/// A building of theirs known only by what it fires: a player sees the beam come out of the dark and knows a tower
+/// stands there. The engine tells the AI the weapon and nothing of where an unseen shooter is, so where it can stand is
+/// kept as a set: the building cells within the weapon's reach of every hit, less all ground we have looked at since
+/// (rs132: a Twin Guard and a Guardian, never seen, killed 14 Pawns in two attacks on the same place, 9:34 and 12:00,
+/// the second valued at `taken=1795 loss=1130` against no tower)
+pub struct Ghost {
+    pub id: i32,
+    pub def: i32,
+    pub weapon: i32,
+    pub range: f32,
+    pub cells: Vec<Vec3>,
+}
+
+#[derive(Default)]
+pub struct World {
+    pub own: BTreeMap<i32, Own>,
+    pub enemies: BTreeMap<i32, Enemy>,
+    /// metal value of enemy units we killed / of ours lost
+    pub killed_m: f32,
+    /// the part of `killed_m` that was their army (armed, mobile, not a builder)
+    pub killed_army_m: f32,
+    /// how many of each kind of their army we killed (def id, count): the kinds they make, as those we see
+    pub killed_kinds: BTreeMap<i32, f32>,
+    /// metal of their builders we killed: spent by them, and neither army nor economy any more
+    pub killed_builder_m: f32,
+    /// enemies we saw die: an enemy gone from memory is dead only if it is here (one proven out of our sight is
+    /// dropped too; rs089 logged `end #18573 on #24554 raider dead` for a Crasher that lived)
+    pub died: std::collections::BTreeSet<i32>,
+    pub lost_m: f32,
+    /// hits from shooters we could neither see nor had on radar, all game: (where, frame, metal lost - the damage times
+    /// the victim's cost per hp, and the damage)
+    pub unseen_hits: Vec<(Vec3, i32, f32, f32)>,
+    /// buildings of theirs known only by their shots (Brain::hear_shot)
+    pub ghosts: Vec<Ghost>,
+    /// the farthest each enemy has hit one of ours from: its reach as the game measured it (height adds to a weapon's
+    /// reach, which its def's range leaves out)
+    pub hit_reach: std::collections::BTreeMap<i32, f32>,
+    /// weapons of unseen shooters already logged once
+    pub heard: std::collections::BTreeSet<i32>,
+    /// own deaths: (def, where, frame, killer def or -1, frame it was begun)
+    pub deaths: Vec<(i32, Vec3, i32, i32, i32)>,
+    /// our mobile constructors (commander aside) that died: how many, and the seconds they had lived in all
+    pub builder_dead: i32,
+    pub builder_dead_s: f32,
+}
+
+impl World {
+    pub fn add_own(&mut self, g: &Game, id: i32, done: bool) {
+        let def = g.unit_def(id);
+        let pos = g.unit_pos(id);
+        self.own.entry(id).or_insert(Own {
+            id,
+            def,
+            born: g.frame,
+            done,
+            job: Job::None,
+            job_frame: g.frame,
+            spend: 0.0,
+            vpm: 1.0,
+            pos,
+            hp: 0.0,
+            hit: -1,
+            hits: Vec::new(),
+            cloaked: false,
+            capture: 0.0,
+        });
+        if done {
+            if let Some(o) = self.own.get_mut(&id) {
+                o.done = true;
+            }
+        }
+    }
+
+    pub fn refresh(&mut self, g: &mut Game) {
+        let f = g.frame;
+        // a unit the engine no longer knows is gone, whether or not an event said so: kept, it reads (0,0) from here on
+        // (rs116: from 12:00 the army stood on `defend kept (0,0)` for 8 minutes, the front being the extractor of ours
+        // nearest their base - one at the map's corner, while BARb's army was 0 and ours 3841)
+        let gone: Vec<i32> = self
+            .own
+            .keys()
+            .copied()
+            .filter(|&id| g.unit_def(id) < 0)
+            .collect();
+        // one that changed team is gone from us too, whether or not the event came (rs194: the Cortex commander captured
+        // our Tidal at f=8760-9060 and our Bot Lab at f=10050-10540, and they stayed ours in the world)
+        let taken: Vec<i32> = self
+            .own
+            .keys()
+            .copied()
+            .filter(|&id| g.unit_def(id) >= 0 && g.unit_team(id) != g.team)
+            .collect();
+        for id in taken {
+            if let Some(o) = self.own.remove(&id) {
+                g.log(&format!("[ANV-CAPTURED] f={f} #{id} def={} at ({:.0},{:.0}) now team {}", o.def, o.pos.x, o.pos.z, g.unit_team(id)));
+            }
+        }
+        for id in gone {
+            if let Some(o) = self.own.remove(&id) {
+                g.log(&format!(
+                    "[ANV-GONE] f={f} #{id} def={} at ({:.0},{:.0}) no event",
+                    o.def, o.pos.x, o.pos.z
+                ));
+            }
+        }
+        for o in self.own.values_mut() {
+            o.pos = g.unit_pos(o.id);
+            o.hp = g.unit_health(o.id);
+        }
+        let los: std::collections::BTreeSet<i32> = g.enemies_los().into_iter().collect();
+        let seen = g.enemies_seen();
+        for e in self.enemies.values_mut() {
+            e.los = false;
+            e.radar = false;
+        }
+        for id in seen {
+            let in_los = los.contains(&id);
+            let pos = g.unit_pos(id);
+            let vel = g.unit_vel(id);
+            let e = self.enemies.entry(id).or_insert(Enemy {
+                id,
+                def: -1,
+                pos,
+                vel,
+                seen: f,
+                los: false,
+                radar: false,
+                building: false,
+                hp: 0.0,
+                top: 0.0,
+                by_speed: false,
+            });
+            e.pos = pos;
+            e.vel = vel;
+            // per frame -> per second (30 frames a second, engine fact)
+            e.top = e.top.max((vel.x * vel.x + vel.z * vel.z).sqrt() * 30.0);
+            e.seen = f;
+            e.radar = !in_los;
+            e.los = in_los;
+            if in_los {
+                let d = g.unit_def(id);
+                if d >= 0 {
+                    e.def = d;
+                    e.by_speed = false;
+                }
+                e.building = g.unit_being_built(id);
+                e.hp = g.unit_health(id);
+            }
+        }
+    }
+
+    pub fn enemy_destroyed(&mut self, defs: &Defs, id: i32) {
+        self.died.insert(id);
+        if let Some(e) = self.enemies.remove(&id) {
+            if let Some(d) = defs.get(e.def) {
+                self.killed_m += d.value(defs.e_per_m);
+                if d.mobile && d.is_armed() && !d.builder {
+                    self.killed_army_m += d.cost_m;
+                    *self.killed_kinds.entry(d.id).or_insert(0.0) += 1.0;
+                }
+                if d.mobile && d.builder {
+                    self.killed_builder_m += d.cost_m;
+                }
+            }
+        }
+    }
+
+    pub fn own_destroyed(&mut self, g: &Game, defs: &Defs, id: i32, attacker: i32) {
+        if let Some(o) = self.own.remove(&id) {
+            if let Some(d) = defs.get(o.def) {
+                if o.done {
+                    self.lost_m += d.value(defs.e_per_m);
+                    if d.builder && d.mobile && !d.commander {
+                        self.builder_dead += 1;
+                        self.builder_dead_s += (g.frame - o.born).max(0) as f32 / 30.0;
+                    }
+                }
+            }
+            let kd = if attacker >= 0 {
+                self.enemies.get(&attacker).map(|e| e.def).unwrap_or(-1)
+            } else {
+                -1
+            };
+            self.deaths.push((o.def, o.pos, g.frame, kd, o.born));
+        }
+    }
+
+    pub fn damaged(&mut self, g: &Game, id: i32, attacker: i32, metal: f32, dmg: f32) {
+        let f = g.frame;
+        if let Some(o) = self.own.get_mut(&id) {
+            o.hit = f;
+            o.hits.push((f, dmg, attacker));
+            if attacker < 0
+                || !self
+                    .enemies
+                    .get(&attacker)
+                    .is_some_and(|e| e.los || e.radar)
+            {
+                self.unseen_hits.push((o.pos, f, metal, dmg));
+            }
+        }
+    }
+
+    pub fn count(&self, def: i32) -> usize {
+        self.own.values().filter(|o| o.def == def).count()
+    }
+}

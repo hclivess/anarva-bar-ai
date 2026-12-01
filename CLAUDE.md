@@ -41,6 +41,9 @@ From the 2026-11-24..26 sessions (~400 games). Read this before choosing how to 
   summed exposure read as one producer's life (tier 2 at 2:00).
 - **Logs that show a decision's inputs**, and `tools/check_game.py` against the winners: a `0` or a huge number in an
   input line found most bugs (`[ANV-IDLE]`: units with an enemy in reach not firing, 20-35% of contacts).
+- **The economy simulator, checked offline** (2026-11-30). `core-rs/src/brain/sim.rs` plays our economy forward second by
+  second by the engine's rules (details in §3). One game of `[ANV-SIM]` states, replayed by `sim_check`, found the
+  converter level in seconds (energy error 901 -> 249); one-term formula fixes had each taken a game.
 
 **Did not help (stop doing):**
 - **One-term changes judged over three games.** The same code gave trades from 0.35 to 0.79; three games can't show a
@@ -93,9 +96,8 @@ IMPROVEMENT ONLY THEN YOU CAN TEST."
 
 - **Cover script blindness when you meet it** (owner, 2026-11-26: "cover any gaps you may come in contact with -
   you already did 3 rounds, always finding more script blindness"). When a decision needs a fact the script can't
-  see, expose it then (bridge or `gen_facts.py`) instead of estimating it from a proxy, and record it in
-  [SCRIPT_SIGHT.md](SCRIPT_SIGHT.md) (exposed and still-blind lists; `tools/sight_audit.py` lists unexposed core
-  getters). Every decision logs its inputs, so a blind input shows up as a `0` or `-` in the log.
+  see, expose it then (an engine callback in `core-rs/src/game.rs`, a unit fact in `core-rs/src/defs.rs`) instead of
+  estimating it from a proxy, and record it in [SCRIPT_SIGHT.md](SCRIPT_SIGHT.md) (exposed and still-blind lists). Every decision logs its inputs, so a blind input shows up as a `0` or `-` in the log.
 
 - **No substitutes for decisions.** A rotation, a fixed range middle or a "more likely than not" cutoff is not a
   decision; derive the choice from value.
@@ -125,8 +127,28 @@ IMPROVEMENT ONLY THEN YOU CAN TEST."
   Example: commanders stand 2000-3000 out all game in team games, but not in 1v1.
 - Tools: `tools/fetch_replays.py` (download by preset and skill), `tools/run_replay.py` (play back
   headless with the analyzer widget), `tools/analyze_replays.py` (economy curves) and
-  `tools/analyze_comm.py` (commander behaviour). Extend the analyzer widget
+  `tools/analyze_comm.py` (commander behaviour), `tools/replay_view.py` over `tools/replaylib.py` (the deep capture: every
+  order, queue, state, position, shot, the vision and the ground; `build`, `compare`, `unit`, `fights`, see
+  [REPLAYS.md](REPLAYS.md)). Extend the analyzer widget
   (`tools/replay_harness/LuaUI/Widgets/zz_replay_analyzer.lua`) when a claim needs data it doesn't log yet.
+
+- **Keep the tooling up to date, use it, and expand it** (owner, 2026-11-30: "keep the tooling up to date and use it,
+  expand it, especially if you are unable to narrow down issues"). When an issue can't be narrowed down from the logs and
+  the replays, the tools are missing something: build or extend the tool first (a new capture, a join, a view), then
+  find the cause with it. Never guess past a blind spot.
+  - **Nothing is left unmodelled; always have feedback** (owner, 2026-12-01: "nothing is to be left unmodelled, always
+    have feedback and improve existing tools, extend them, replace them or create new ones"). Every decision and every
+    part of the game it rests on has a model that can be checked offline against what happened (the economy: `sim_check`;
+    the decisions: `decide` on the game's tape). Every change gets feedback before a game: whether it acted, and what
+    it changed. When a part has no model or a change has no feedback, build one first. Improve, extend or replace a
+    tool the moment it falls short, or create a new one, without waiting to be asked.
+  - When a tool or script changes, the tools that read its output change with it, in the same step.
+  - Every game must leave its full record: the demo, the infolog and the deep capture. Nothing may destroy it: smk368/369
+    and swe432/435 were stopped by `taskkill`, which left 0-byte demos, so those games could never be replayed. A stop
+    goes through the harness (`LuaUI/STOP`), which quits cleanly.
+  - Our games get the same deep analysis as the winners': `python tools/game_view.py capture <run>`, then `blind`
+    (each of our losses: was its killer seen, heard, targeted?) and `timeline` (the truth and our decisions, frame by
+    frame).
 
 ## 2. No random numbers and no constants: every decision is computed
 
@@ -148,6 +170,21 @@ is a decision nobody made.
 - Copy the reasoning behind a behaviour seen in replays, never the behaviour itself.
 
 ## 3. Everything is measured
+
+- **Model before game** (owner, 2026-11-30: "you know how the game works do you really need to run it? wouldn't a model be
+  more efficient?"). Our economy's future is computed, not played: `core-rs/src/brain/sim.rs` (`sim::State::run`), filled
+  from the live game by `Brain::sim_state`.
+  - Jobs start when their builder reaches the site and draw build power x cost / build time.
+  - A shortage slows every job by the same share. Upkeep is paid first.
+  - A finished producer adds its income, and a finished lab starts producing.
+  - Converters run above the team's `mmLevel`. Stores cap.
+
+  Every 5 game seconds the game logs `[ANV-SIM]`: the state, its 30 s forecast, and the engine's measured draw next to
+  the model's (`now flows= use= pull=`). `cd core-rs && cargo run --release --example sim_check -- ../runs/<run>/g00 [secs]
+  [level]` replays every logged state through the same code the AI runs and sets it against the harness truth.
+  - A change to an economy forecast is checked there, on every logged game, before any game is played. Games test what
+    a model can't: BARb's raids, fights, pathing and choices.
+  - When a forecast is wrong, extend the model (and its log line) instead of adding a correction term to a formula.
 
 - The `F_*` flags were folded into the code (2026-11-24, when every constant became a decision); there is no
   flag-and-A/B system any more. A change is a reasoned decision. It is checked by playing a few games
@@ -184,8 +221,10 @@ is a decision nobody made.
   [SCRIPT_SIGHT.md](SCRIPT_SIGHT.md).
 - **End a game the moment we are outplayed** (owner, 2026-11-26: "monitor every stat - energy, metal, army, damage
   taken vs dealt. the moment it swings in the enemy player, you should resign and rework yourself"; "end the spectated
-  games early ... when outplayed"). Run games through `tools/swing.py` (it stops the game when a stat favours BARb by more
-  than a tenth in two samples running and prints our decisions before it); a spectated game ends there too. Playing a
+  games early ... when outplayed"). Run games through `tools/swing.py` (it stops the game when we are behind BARb by more
+  than a tenth on both the economy (metal income) and the army in two samples running, and prints every stat and our
+  decisions before it; owner, 2026-11-30: "stop only if the player is behind on both the economy and the army" - a
+  damage share alone stopped smk380 with our army 1241 vs 473); a spectated game ends there too. Playing a
   lost game to 20:00 teaches nothing the swing didn't.
 - **Every game is assessed with [CHECKLIST.md](CHECKLIST.md)** (owner, 2026-11-25, #92: "Why don't you have a basic
   checklist?"): `python tools/check_game.py runs/<batch>/gNN`. Overflow, stalls, army value, whether the army moves
@@ -193,7 +232,7 @@ is a decision nobody made.
 - The replay analyzer runs at all times until every library replay is in `runs/replays.db`
   (`tools/replay_db.py run`). No replay is played twice.
 - Results and findings go into [PROGRESS.md](PROGRESS.md) and the issues. [FEATURES.md](FEATURES.md) is
-  written by hand (`tools/gen_features.py` described the flag system and is retired).
+  written by hand.
 - The 1v1 release gate: a release is tagged only when Anarvā wins its 1v1s against BARb hard.
 
 ## 4. Collaboration

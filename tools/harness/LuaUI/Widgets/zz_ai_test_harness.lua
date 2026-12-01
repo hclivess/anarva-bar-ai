@@ -12,6 +12,39 @@ end
 local MAX_FRAMES = tonumber(Spring.GetConfigString("HarnessMaxFrames", "")) or (30 * 60 * 30)
 local SPEED = 60
 
+-- metal killed and lost, from each death (killed_m/lost_m printed the engine's unitsKilled/unitsDied: unit COUNTS, so
+-- swe310 read "kill share 0.33" from 2 kills vs 4 losses while we had killed 240 metal and lost 181; swe309-313 spectator).
+-- A death counts when an enemy team killed it (a cancelled frame or a self-destruct is no kill), at the metal built so far.
+local killedM, lostM = {}, {}
+function widget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, attackerDefID, attackerTeam)
+	local ud = UnitDefs[unitDefID]
+	if not ud or attackerTeam == nil or attackerTeam == unitTeam or Spring.AreTeamsAllied(attackerTeam, unitTeam) then return end
+	local _, _, _, _, progress = Spring.GetUnitHealth(unitID)
+	local m = ud.metalCost * (progress or 1)
+	lostM[unitTeam] = (lostM[unitTeam] or 0) + m
+	killedM[attackerTeam] = (killedM[attackerTeam] or 0) + m
+end
+
+-- damage in metal: hp taken x the unit's metal per hp (dmg_out/dmg_in are hp, so a scout's 100 hp weighed as much as a lab's)
+local dmgOutM, dmgInM = {}, {}
+-- widgets get no attacker in UnitDamaged (unsynced code may not learn who fired): the damage is credited to the teams not
+-- allied with the victim, shared equally (in a 1v1, the one opponent)
+local gaia = Spring.GetGaiaTeamID()
+function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer)
+	if paralyzer or damage <= 0 or unitTeam == gaia then return end
+	local ud = UnitDefs[unitDefID]
+	if not ud or (ud.health or 0) <= 0 then return end
+	local hp = Spring.GetUnitHealth(unitID) or 0
+	local m = math.min(damage, math.max(0, hp + damage)) * ud.metalCost / ud.health  -- hp is after the hit; no overkill
+	local foes = {}
+	for _, t in ipairs(Spring.GetTeamList()) do
+		if t ~= gaia and not Spring.AreTeamsAllied(t, unitTeam) then foes[#foes + 1] = t end
+	end
+	if #foes == 0 then return end
+	dmgInM[unitTeam] = (dmgInM[unitTeam] or 0) + m
+	for _, t in ipairs(foes) do dmgOutM[t] = (dmgOutM[t] or 0) + m / #foes end
+end
+
 local function teamLine(teamID)
 	local mCur, mStor, _, mInc = Spring.GetTeamResources(teamID, "metal")
 	local eCur, eStor, _, eInc = Spring.GetTeamResources(teamID, "energy")
@@ -21,7 +54,10 @@ local function teamLine(teamID)
 		local ud = UnitDefs[Spring.GetUnitDefID(units[i])]
 		if ud then
 			if ud.canMove and #ud.weapons > 0 and not ud.isBuilder then
-				army = army + ud.metalCost
+				-- finished units only: a unit still in its lab can't fight, and BARb's frames in production read as army
+				-- (swe309: army 186 vs 266 at the stop, armed and finished 155 vs 146)
+				local _, _, _, _, progress = Spring.GetUnitHealth(units[i])
+				if (progress or 1) >= 1 then army = army + ud.metalCost end
 			elseif not ud.canMove then
 				eco = eco + ud.metalCost
 			elseif ud.isBuilder and not (ud.customParams and ud.customParams.iscommander) then
@@ -32,9 +68,9 @@ local function teamLine(teamID)
 	end
 	local hist = Spring.GetTeamStatsHistory(teamID, 0, Spring.GetTeamStatsHistory(teamID))
 	local last = hist and hist[#hist] or {}
-	return string.format("team=%d units=%d army_m=%d static_m=%d m_inc=%.1f e_inc=%.0f m=%d/%d e=%d/%d killed_m=%d lost_m=%d dmg_out=%d dmg_in=%d build_m=%d",
+	return string.format("team=%d units=%d army_m=%d static_m=%d m_inc=%.1f e_inc=%.0f m=%d/%d e=%d/%d killed_m=%d lost_m=%d dmg_out=%d dmg_in=%d build_m=%d dmgm_out=%d dmgm_in=%d",
 		teamID, #units, army, eco, mInc or 0, eInc or 0, mCur or 0, mStor or 0, eCur or 0, eStor or 0,
-		last.unitsKilled or 0, last.unitsDied or 0, last.damageDealt or 0, last.damageReceived or 0, build)
+		killedM[teamID] or 0, lostM[teamID] or 0, last.damageDealt or 0, last.damageReceived or 0, build, dmgOutM[teamID] or 0, dmgInM[teamID] or 0)
 end
 
 -- What each team has built, by kind and tech level (diagnostic: when do the bots tech, convert, expand?)
@@ -86,7 +122,63 @@ local function logAll(tag)
 	end
 end
 
+-- the live page (tools/live.py, owner 2026-11-30: "add some charts make it nice ... including the game (map and units
+-- etc)"): the ground once, and every 5 game seconds every unit where it stands and each team's economy. Files beside the
+-- game's record under LuaUI/Config, the one place a user widget may write; the demo and the infolog are untouched.
+local function liveMap()
+	local f = io and io.open("LuaUI/Config/live_map.txt", "w")
+	if not f then return end
+	local step = 64  -- 8 heightmap squares a cell: the map's shape without its detail
+	local nx, nz = math.floor(Game.mapSizeX / step), math.floor(Game.mapSizeZ / step)
+	f:write(string.format("%d %d %d %s\n", Game.mapSizeX, Game.mapSizeZ, step, Game.mapName or "?"))
+	for j = 0, nz - 1 do
+		local row = {}
+		for i = 0, nx - 1 do
+			row[#row + 1] = string.format("%d", Spring.GetGroundHeight(i * step + step / 2, j * step + step / 2))
+		end
+		f:write(table.concat(row, " "), "\n")
+	end
+	f:close()
+	-- every unit's in-game name, so the page says Pawn and Tick rather than armpw and corak
+	local nm = io.open("LuaUI/Config/live_names.txt", "w")
+	if not nm then return end
+	for _, ud in pairs(UnitDefs) do
+		nm:write(ud.name, "\t", ud.translatedHumanName or ud.humanName or ud.name, "\n")
+	end
+	nm:close()
+end
+
+local function liveUnits(n)
+	local f = io and io.open("LuaUI/Config/live_units.txt", "w")
+	if not f then return end
+	f:write(n, "\n")
+	for _, t in ipairs(Spring.GetTeamList()) do
+		if t ~= Spring.GetGaiaTeamID() then
+			for _, u in ipairs(Spring.GetTeamUnits(t) or {}) do
+				local x, _, z = Spring.GetUnitPosition(u)
+				local ud = UnitDefs[Spring.GetUnitDefID(u) or -1]
+				local hp, mhp, _, _, bp = Spring.GetUnitHealth(u)
+				if x and ud then
+					f:write(string.format("%d\t%s\t%s\t%d\t%d\t%d\t%d\t%d\n", t, ud.name, ud.translatedHumanName or ud.humanName or ud.name, x, z, math.floor(100 * (hp or 0) / math.max(1, mhp or 1)),
+						math.floor(100 * (bp or 1)), (ud.canMove and 1 or 0) + (#ud.weapons > 0 and 2 or 0) + (ud.isFactory and 4 or 0) + (ud.isBuilder and 8 or 0)))
+				end
+			end
+		end
+	end
+	f:close()
+	local s = io.open("LuaUI/Config/live_series.txt", n == 150 and "w" or "a")
+	if not s then return end
+	for _, t in ipairs(Spring.GetTeamList()) do
+		if t ~= Spring.GetGaiaTeamID() then
+			s:write(n, " ", teamLine(t), "\n")
+		end
+	end
+	s:close()
+end
+
 function widget:GameFrame(n)
+	if n == 30 then liveMap() end
+	if n % 150 == 0 and n > 0 then liveUnits(n) end
 	if n == 5 or n % 300 == 0 then
 		Spring.SendCommands("setmaxspeed " .. SPEED, "setminspeed " .. SPEED)
 	end
@@ -102,6 +194,14 @@ function widget:GameFrame(n)
 				Spring.Echo(string.format("[HARNESS] start team=%d x=%d z=%d com=%s", t, x, z, ud and ud.name or "?"))
 			end
 		end
+	end
+	-- tools/swing.py asks for a stop by writing LuaUI/STOP into the game's write dir: quit here so the engine closes the
+	-- demo (a taskkill left 0-byte demos, so no game stopped at the swing could be captured: smk368/369, swe432/435). It
+	-- lies under LuaUI/ because BAR lets user widgets read nothing else (smk370: a STOP at the root was never seen)
+	if n % 30 == 0 and VFS.FileExists("LuaUI/STOP", VFS.RAW) then
+		logAll("final")
+		Spring.Echo("[HARNESS] RESULT stopped")
+		Spring.SendCommands("quitforce")
 	end
 	if n >= MAX_FRAMES then
 		logAll("timeout")

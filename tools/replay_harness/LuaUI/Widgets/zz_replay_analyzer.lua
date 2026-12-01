@@ -298,11 +298,329 @@ local function logSquads(n)
 	end
 end
 
+-- Deep capture (owner 2026-11-30: "analyze every replay to the last detail"): every unit's life, every command a player
+-- gave, every damage, every unit's position, hp and who could see it, each second's economy, wrecks, pings, start
+-- positions, the engine's own team stats and the unit facts. Tab-separated lines in LuaUI/Config/replay_deep.tsv of the playback folder (the only
+-- place BAR lets a user widget write, luaui/barwidgets.lua), one kind per first field; tools/replay_db.py ingests them (table names in brackets):
+--   UDEF name cost_m cost_e buildtime hp speed range sight radar los builder buildpower factory armed air static tl [unitdefs]
+--   SPOT x z metal                                       [spots]  (BAR's own resource spot finder, when loaded)
+--   START team x z                                       [deep_start]
+--   U f uid def team builder x z beingBuilt              [deep_units created]
+--   F f uid                                              [deep_units finished]
+--   D f uid attacker attackerDef attackerTeam weapon x z [deep_units died]
+--   G f uid oldTeam newTeam                              [deep_given]
+--   C f uid team cmd params opts player source           [deep_cmds] (cmd: name, or build:<unit>; source: player, lua or engine)
+--   H sec att vic weapon dmg hits paralyze               [deep_dmg] (per second, per attacker unit, victim unit, weapon)
+--   P f uid x z hp build los heading vx vz hp_abs y      [deep_pos] (every POSF frames; hp share; build progress;
+--                                                         los: per ally team 2 bits (1 sight, 2 radar), ally a at bit 2a;
+--                                                         heading 0-65535; velocity elmos per second; hp in points)
+--   Q f uid queue                                        [deep_queue] each unit's whole command queue as a player sees it
+--                                                         (shift-queued orders included), written when it changes:
+--                                                         cmd(params|opts);... ; a factory's line is its production queue
+--   S f uid key=value ...                                [deep_state] written when one changes: fire/move/repeat/cloak/
+--                                                         onoff/traj states, active (really on), armored (a closed solar),
+--                                                         stunned, cloaked, transporter, building (unit id), target
+--                                                         (weapon 1: kind:id or x,z), exp, and the unit's own resources
+--                                                         mm mu em eu (made/used per second: a solar shut off reads em=0),
+--                                                         shield (on, power), stock (stockpile, queued), and the unit's
+--                                                         rules params (rp:key=value)
+--   R f team m_cur m_sto m_pull m_inc m_exp m_share e_cur e_sto e_pull e_inc e_exp e_share wind  [deep_res]
+--   W f uid weapon shots                                 [deep_shots] shots fired since the last sample (from the weapon's
+--                                                         reload frame; one per reload, a burst counts once)
+--   V f ally cell cols rows grid                         [deep_vision] each side's sight/radar over the whole map every
+--                                                         VISF frames: one char per cell (0 none, 1 radar, 2 sight, 3 both)
+--   TR f team key=value ...                              [deep_teamrules] the team's own settings (energy converter
+--                                                         slider mmLevel...), written when one changes
+--   M f player text                                      [deep_chat] chat lines from players
+--   MAP name sizeX sizeZ checksum gravity windmin windmax tidal  [d_map] once: the map this playback ran on
+--   GR f cell cols rows heights slopes types             [d_terrain] every TERF frames (explosions deform the ground):
+--                                                         per cell height (elmos, "," separated), slope (1 - normal y,
+--                                                         per mille) and terrain type index; row by row
+--   TT type name hardness tank kbot hover ship           [d_ttype] each terrain type's speed factor per move class
+--   MDEF unit movedef maxslope depth crushstrength       [d_movedef] the unit's move class
+--   WDEF unit weapon range reload damage aoe velocity heightmod wtype cylinder edge [d_weapondef]
+--                                                         (damage: the default armour's; wtype: the engine weapon type, ":high" for a high arc)
+--   X f fid def metal energy x z / Y f fid               [deep_feat] (wreck, tree, rock created / gone)
+--   K f player type x z text                             [deep_pings] (map points, lines, erases)
+--   T team key=value ...                                 [deep_teamstats] (Spring.GetTeamStatsHistory, at the end)
+local POSF = 30   -- a position sample every second (the AI's own decision tick)
+local deepF, deepBuf = nil, {}
+local function deep(...)
+	local t = {...}
+	for i = 1, select("#", ...) do t[i] = tostring(t[i]) end
+	deepBuf[#deepBuf + 1] = table.concat(t, "\t")
+	if #deepBuf >= 4096 then
+		if deepF then deepF:write(table.concat(deepBuf, "\n"), "\n") end
+		deepBuf = {}
+	end
+end
+local function deepFlush()
+	if deepF and #deepBuf > 0 then deepF:write(table.concat(deepBuf, "\n"), "\n"); deepF:flush() end
+	deepBuf = {}
+end
+local function r1(v) return string.format("%.1f", tonumber(v) or 0) end
+local allyList = {}
+local function losMask(uid)
+	local m = 0
+	for _, a in ipairs(allyList) do
+		local st = Spring.GetUnitLosState(uid, a, true)
+		if type(st) == "number" then m = m + (st % 4) * (4 ^ a)
+		elseif type(st) == "table" then m = m + ((st.los and 1 or 0) + (st.radar and 2 or 0)) * (4 ^ a) end
+	end
+	return math.floor(m)
+end
+local function deepDefs()
+	for id, ud in pairs(UnitDefs) do
+		local cp = ud.customParams or {}
+		deep("UDEF", ud.name, ud.metalCost or 0, ud.energyCost or 0, ud.buildTime or 0, ud.health or 0, r1(ud.speed),
+			maxRange(ud), ud.sightDistance or 0, ud.radarDistance or 0, ud.losRadius or 0, ud.isBuilder and 1 or 0,
+			ud.buildSpeed or 0, ud.isFactory and 1 or 0, #(ud.weapons or {}) > 0 and 1 or 0, ud.canFly and 1 or 0,
+			ud.canMove and 0 or 1, tonumber(cp.techlevel) or 1)
+	end
+	for id, ud in pairs(UnitDefs) do
+		local md = ud.moveDef
+		if md and md.name then
+			deep("MDEF", ud.name, md.name, r1(md.maxSlope), r1(md.depth), r1(md.crushStrength))
+		end
+		for _, w in ipairs(ud.weapons or {}) do
+			local wd = WeaponDefs[w.weaponDef]
+			if wd then
+				local dmg = wd.damages and (wd.damages[0] or wd.damages.default) or 0
+				deep("WDEF", ud.name, wd.name, r1(wd.range), r1(wd.reload), r1(dmg), r1(wd.damageAreaOfEffect),
+					r1(wd.projectilespeed and wd.projectilespeed * 30 or 0), r1(wd.heightMod),
+					tostring(wd.type) .. ((wd.highTrajectory == 1) and ":high" or ""),
+					r1(wd.cylinderTargeting), r1(wd.edgeEffectiveness))
+			end
+		end
+	end
+	do
+		local ok, a, b = pcall(VFS.GetArchiveChecksum, Game.mapName)
+		deep("MAP", Game.mapName, Game.mapSizeX, Game.mapSizeZ, ok and tostring(b or a) or "-", r1(Game.gravity),
+			r1(Game.windMin), r1(Game.windMax), r1(Game.tidal))
+	end
+	for _, t in ipairs(Spring.GetTeamList()) do
+		if t ~= gaia then
+			local x, _, z = Spring.GetTeamStartPosition(t)
+			deep("START", t, math.floor(x or -1), math.floor(z or -1))
+		end
+	end
+end
+local spotsDone = false
+local function deepSpots()
+	if spotsDone then return end
+	local rs = WG and WG["resource_spot_finder"]
+	local spots = rs and (rs.metalSpotsList or rs.metalSpots)
+	if spots then
+		spotsDone = true
+		for _, sp in ipairs(spots) do deep("SPOT", math.floor(sp.x or 0), math.floor(sp.z or 0), r1(sp.worth or sp.metal)) end
+	end
+end
+local dmgSec, dmgAcc = -1, {}
+local function dmgFlush()
+	for key, v in pairs(dmgAcc) do deep("H", dmgSec, key, r1(v[1]), v[2], r1(v[3])) end
+	dmgAcc = {}
+end
+local function cmdText(id)
+	if id < 0 then local bd = UnitDefs[-id]; return "build:" .. (bd and bd.name or "?") end
+	return cmdName[id] or tostring(id)
+end
+local lastQ, lastS = {}, {}
+local function pnum(v) return (math.floor(v) == v) and tostring(v) or string.format("%.1f", v) end
+local function queueText(uid, isFac)
+	local q = isFac and Spring.GetFactoryCommands(uid, -1) or Spring.GetUnitCommands(uid, -1)
+	if type(q) ~= "table" then return "" end
+	local parts = {}
+	for i, c in ipairs(q) do
+		local ps = {}
+		for j, v in ipairs(c.params or {}) do ps[j] = pnum(v) end
+		local o = c.options
+		local coded = type(o) == "table" and (o.coded or 0) or (o or 0)
+		parts[i] = cmdText(c.id) .. "(" .. table.concat(ps, ",") .. "|" .. tostring(coded) .. ")"
+	end
+	return table.concat(parts, ";")
+end
+local function stateText(uid)
+	local st = Spring.GetUnitStates(uid) or {}
+	local mm, mu, em, eu = Spring.GetUnitResources(uid)
+	local tkind, _, tval = Spring.GetUnitWeaponTarget(uid, 1)
+	local tgt = "-"
+	if tkind == 1 then tgt = "u:" .. tostring(tval)
+	elseif tkind == 2 and type(tval) == "table" then tgt = "g:" .. math.floor(tval[1] or 0) .. "," .. math.floor(tval[3] or 0)
+	elseif tkind == 3 then tgt = "p:" .. tostring(tval) end
+	local function b(v) return v and 1 or 0 end
+	return string.format("fire=%s move=%s repeat=%s cloak=%s onoff=%s traj=%s active=%d armored=%d stunned=%d cloaked=%d transporter=%s building=%s target=%s exp=%.2f mm=%.1f mu=%.1f em=%.1f eu=%.1f",
+		tostring(st.firestate), tostring(st.movestate), tostring(b(st["repeat"])), tostring(b(st.cloak)), tostring(b(st.active)),
+		tostring(b(st.trajectory)), b(Spring.GetUnitIsActive(uid)), b(Spring.GetUnitArmored(uid)), b(Spring.GetUnitIsStunned(uid)),
+		b(Spring.GetUnitIsCloaked(uid)), tostring(Spring.GetUnitTransporter(uid) or "-"), tostring(Spring.GetUnitIsBuilding(uid) or "-"),
+		tgt, Spring.GetUnitExperience(uid) or 0, mm or 0, mu or 0, em or 0, eu or 0)
+end
+local lastShot, lastTR = {}, {}
+local VISF = 300  -- the vision grid every 10 s
+local function shieldStock(uid)
+	local on, power = Spring.GetUnitShieldState(uid)
+	local sp, sq = Spring.GetUnitStockpile(uid)
+	local t = string.format(" shield=%s:%s stock=%s:%s", tostring(on and 1 or 0), r1(power), tostring(sp or "-"), tostring(sq or "-"))
+	local rp = Spring.GetUnitRulesParams(uid)
+	if type(rp) == "table" then
+		local ks = {}
+		for k, v in pairs(rp) do
+			if type(v) == "table" then for kk, vv in pairs(v) do ks[#ks + 1] = "rp:" .. tostring(kk) .. "=" .. tostring(vv) end
+			else ks[#ks + 1] = "rp:" .. tostring(k) .. "=" .. tostring(v) end
+		end
+		table.sort(ks)
+		if #ks > 0 then t = t .. " " .. table.concat(ks, " ") end
+	end
+	return t
+end
+local function shots(n, uid, ud)
+	for w = 1, #(ud.weapons or {}) do
+		local rf = Spring.GetUnitWeaponState(uid, w, "reloadFrame")
+		if rf then
+			local key = uid * 64 + w
+			local prev = lastShot[key]
+			if prev and rf ~= prev then
+				local wd = WeaponDefs[ud.weapons[w].weaponDef]
+				deep("W", n, uid, wd and wd.name or tostring(w), 1)
+			end
+			lastShot[key] = rf
+		end
+	end
+end
+local function vision(n)
+	local cell = 256
+	local cols, rows = math.ceil(Game.mapSizeX / cell), math.ceil(Game.mapSizeZ / cell)
+	for _, a in ipairs(allyList) do
+		local g = {}
+		for r = 0, rows - 1 do
+			for c = 0, cols - 1 do
+				local x, z = (c + 0.5) * cell, (r + 0.5) * cell
+				local y = Spring.GetGroundHeight(x, z) or 0
+				local inLos, inRadar = Spring.GetPositionLosState(x, y, z, a)
+				g[#g + 1] = tostring((inRadar and 1 or 0) + (inLos and 2 or 0))
+			end
+		end
+		deep("V", n, a, cell, cols, rows, table.concat(g))
+	end
+end
+local function teamRules(n)
+	for _, t in ipairs(Spring.GetTeamList()) do
+		if t ~= gaia then
+			local rp = Spring.GetTeamRulesParams(t)
+			local ks = {}
+			if type(rp) == "table" then
+				for k, v in pairs(rp) do
+					if type(v) == "table" then for kk, vv in pairs(v) do ks[#ks + 1] = tostring(kk) .. "=" .. tostring(vv) end
+					else ks[#ks + 1] = tostring(k) .. "=" .. tostring(v) end
+				end
+			end
+			table.sort(ks)
+			local txt = table.concat(ks, " ")
+			if lastTR[t] ~= txt then lastTR[t] = txt; deep("TR", n, t, txt) end
+		end
+	end
+end
+local TERF = 1800  -- the ground every minute
+local seenTT = {}
+local function terrain(n)
+	local cell = 64
+	local cols, rows = math.ceil(Game.mapSizeX / cell), math.ceil(Game.mapSizeZ / cell)
+	local hs, ss, ts = {}, {}, {}
+	for r = 0, rows - 1 do
+		for c = 0, cols - 1 do
+			local x, z = (c + 0.5) * cell, (r + 0.5) * cell
+			hs[#hs + 1] = math.floor(Spring.GetGroundHeight(x, z) or 0)
+			local _, ny = Spring.GetGroundNormal(x, z)
+			ss[#ss + 1] = math.floor((1 - (ny or 1)) * 1000)
+			local gi = {Spring.GetGroundInfo(x, z)}
+			-- the layout differs between engine builds (a fixed position read nothing on recoil 2026.09.03): the name is
+			-- the first string, the type index the value before it, and hardness, tank, kbot, hover, ship speeds the
+			-- five numbers before the closing receiveTracks boolean (it gave "150 Grass 0 1 1 1 1 1 true": no ix, iz)
+			local ti, name, hard, tk, kb, hv, sh
+			local si
+			for i = 1, #gi do if type(gi[i]) == "string" then si = i; break end end
+			if si then
+				name = gi[si]
+				ti = (si > 1 and type(gi[si - 1]) == "number") and gi[si - 1] or name
+				local e = #gi
+				if type(gi[e]) == "boolean" then e = e - 1 end
+				if e - 4 > si then hard, tk, kb, hv, sh = gi[e - 4], gi[e - 3], gi[e - 2], gi[e - 1], gi[e] end
+			end
+			ts[#ts + 1] = tostring(ti or "-")
+			if ti ~= nil and not seenTT[ti] then
+				seenTT[ti] = true
+				deep("TT", ti, name or "-", r1(hard), r1(tk), r1(kb), r1(hv), r1(sh))
+			end
+		end
+	end
+	deep("GR", n, cell, cols, rows, table.concat(hs, ","), table.concat(ss, ","), table.concat(ts, ","))
+end
+local function deepSample(n)
+	if n % TERF == 0 then terrain(n) end
+	if n % VISF == 0 then vision(n) end
+	teamRules(n)
+	for _, uid in ipairs(Spring.GetAllUnits()) do
+		local x, _, z = Spring.GetUnitPosition(uid)
+		if x then
+			local hp, maxhp, _, _, bp = Spring.GetUnitHealth(uid)
+			local vx, _, vz = Spring.GetUnitVelocity(uid)
+			deep("P", n, uid, math.floor(x), math.floor(z), string.format("%.3f", (hp or 0) / math.max(1, maxhp or 1)),
+				string.format("%.2f", bp or 1), losMask(uid), Spring.GetUnitHeading(uid) or 0,
+				r1((vx or 0) * 30), r1((vz or 0) * 30), math.floor(hp or 0), math.floor(select(2, Spring.GetUnitPosition(uid)) or 0))
+			local ud = UnitDefs[Spring.GetUnitDefID(uid) or -1]
+			local q = queueText(uid, ud and ud.isFactory)
+			if lastQ[uid] ~= q then lastQ[uid] = q; deep("Q", n, uid, q) end
+			local sttxt = stateText(uid) .. shieldStock(uid)
+			if ud then shots(n, uid, ud) end
+			if lastS[uid] ~= sttxt then lastS[uid] = sttxt; deep("S", n, uid, sttxt) end
+		end
+	end
+	for _, t in ipairs(Spring.GetTeamList()) do
+		if t ~= gaia then
+			local mc, ms, mp, mi, me, msh = Spring.GetTeamResources(t, "metal")
+			local ec, es, ep, ei, ee, esh = Spring.GetTeamResources(t, "energy")
+			local _, _, _, wstr = Spring.GetWind()
+			deep("R", n, t, r1(mc), r1(ms), r1(mp), r1(mi), r1(me), r1(msh), r1(ec), r1(es), r1(ep), r1(ei), r1(ee), r1(esh), r1(wstr))
+		end
+	end
+end
+local statsDone = false
+local function deepTeamStats()
+	if statsDone then return end
+	statsDone = true
+	for _, t in ipairs(Spring.GetTeamList()) do
+		if t ~= gaia then
+			local cnt = Spring.GetTeamStatsHistory(t) or 0
+			local hist = (cnt > 0) and Spring.GetTeamStatsHistory(t, 0, cnt) or {}
+			for _, h in ipairs(hist) do
+				local parts = {}
+				for k, v in pairs(h) do if type(v) == "number" then parts[#parts + 1] = k .. "=" .. r1(v) end end
+				table.sort(parts)
+				deep("T", t, table.concat(parts, " "))
+			end
+		end
+	end
+end
+local function deepClose()
+	dmgFlush(); deepTeamStats(); deepFlush()
+	if deepF then deepF:close(); deepF = nil end
+end
+
 local dumped = false
 
 function widget:Initialize()
-	for k, v in pairs(CMD) do if type(v) == "number" and type(k) == "string" and k:upper() == k then cmdName[v] = k end end
+	-- command names only: CMD also holds option bits and state values (OPT_RIGHT, FIRESTATE_FIREATWILL...) under the
+	-- same numbers as commands, which named 132 moves OPT_RIGHT in the first deep capture (Otago 2026-11-23)
+	for k, v in pairs(CMD) do
+		if type(v) == "number" and type(k) == "string" and k:upper() == k and not k:find("^OPT_") and not k:find("^FIRESTATE_")
+			and not k:find("^MOVESTATE_") and not k:find("^WAITCODE_") and not k:find("^REPEAT_") and not k:find("^CLOAK_")
+			and not k:find("^TRAJECTORY_") and not k:find("^ONOFF_") then cmdName[v] = k end
+	end
 	Spring.SendCommands("specfullview 1")
+	deepF = io and io.open("LuaUI/Config/replay_deep.tsv", "w")
+	if not deepF then Spring.Echo("[REPLAY] DEEP unavailable (no io)") end
+	local gaiaAlly = select(6, Spring.GetTeamInfo(gaia, false))
+	for _, a in ipairs(Spring.GetAllyTeamList()) do if a ~= gaiaAlly then allyList[#allyList + 1] = a end end
+	deepDefs()
 	local teams = Spring.GetTeamList()
 	for i = 1, #teams do
 		if teams[i] ~= gaia then
@@ -315,8 +633,23 @@ function widget:Initialize()
 end
 
 local MAXF = 1e9  -- play to the end: late units (T3, Behemoth) matter for the counter matrix
+-- the demo's last frame (tools/run_replay.py reads it from the demo's own keyframes): a demo that ends without a game over
+-- (our test games quit at the harness's timeout or stop) never reaches GameOver, and its playback ran on with no data
+-- past it (ours-smk370: frame 616650 of a 6-minute game, 10 minutes of wall clock; Spring.GetReplayLength gave nothing)
+local replayEndF = Spring.GetConfigInt("ReplayEndFrame", 0)
 function widget:GameFrame(n)
-	if n >= MAXF then
+	-- the start positions again once the game runs: chosen in game, they don't exist yet when the widget loads, and
+	-- every such game logged (0,0) for both teams (146 of 146 in runs/replays_deep.db, 2026-12-01). replaylib keeps the
+	-- last non-zero row
+	if n == 1 then
+		for _, t in ipairs(Spring.GetTeamList()) do
+			if t ~= Spring.GetGaiaTeamID() then
+				local x, _, z = Spring.GetTeamStartPosition(t)
+				deep("START", t, math.floor(x or -1), math.floor(z or -1))
+			end
+		end
+	end
+	if n >= MAXF or (replayEndF > 0 and n > replayEndF) then
 		dumpMatrix()
 		Spring.Echo("[REPLAY] CAP f=" .. n)
 		Spring.SendCommands("quitforce")
@@ -334,6 +667,7 @@ function widget:GameFrame(n)
 		end
 	end
 	if n % 15 == 0 then sampleMotion(n) end
+	if n % POSF == 0 then deepSpots(); deepSample(n) end
 	if n % 450 == 0 and n > 0 then logSquads(n) end
 	if n % 1800 == 0 and n > 0 then
 		for team, kinds in pairs(motion) do
@@ -396,6 +730,12 @@ end
 
 function widget:UnitCreated(unitID, unitDefID, teamID, builderID)
 	local ud = UnitDefs[unitDefID]
+	do
+		local x, _, z = Spring.GetUnitPosition(unitID)
+		local _, _, _, _, bp = Spring.GetUnitHealth(unitID)
+		deep("U", Spring.GetGameFrame(), unitID, ud and ud.name or "?", teamID, builderID or -1, math.floor(x or -1), math.floor(z or -1),
+			(bp and bp < 1) and 1 or 0)
+	end
 	if isComm(ud) and teamID ~= gaia then
 		local x, _, z = Spring.GetUnitPosition(unitID)
 		comms[unitID] = {team = teamID, x0 = x or 0, z0 = z or 0}
@@ -407,7 +747,15 @@ function widget:UnitCreated(unitID, unitDefID, teamID, builderID)
 	end
 end
 
-function widget:UnitDestroyed(unitID, unitDefID, teamID, attackerID, attackerDefID, attackerTeam)
+function widget:UnitDestroyed(unitID, unitDefID, teamID, attackerID, attackerDefID, attackerTeam, weaponDefID)
+	do
+		local x, _, z = Spring.GetUnitPosition(unitID)
+		local ad = attackerDefID and UnitDefs[attackerDefID]
+		local wd = weaponDefID and WeaponDefs[weaponDefID]
+		lastQ[unitID] = nil; lastS[unitID] = nil
+		deep("D", Spring.GetGameFrame(), unitID, attackerID or -1, ad and ad.name or "-", attackerTeam or -1, wd and wd.name or "-",
+			math.floor(x or -1), math.floor(z or -1))
+	end
 	if attackerDefID and unitDefID and enemies(attackerTeam, teamID) then
 		local vd = UnitDefs[unitDefID]
 		killM[attackerDefID] = killM[attackerDefID] or {}
@@ -425,6 +773,7 @@ function widget:UnitDestroyed(unitID, unitDefID, teamID, attackerID, attackerDef
 end
 
 function widget:UnitFinished(unitID, unitDefID, teamID)
+	deep("F", Spring.GetGameFrame(), unitID)
 	local ud = UnitDefs[unitDefID]
 	if ud and teamID ~= gaia then
 		-- kind facts for clustering: tech level, air, sea, static, builder, armed, longest weapon range
@@ -446,6 +795,34 @@ end
 
 function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, weaponDefID, projectileID, attackerID, attackerDefID, attackerTeam)
 	local fr = Spring.GetGameFrame()
+	do
+		local sec = math.floor(fr / 30)
+		if sec ~= dmgSec then dmgFlush(); dmgSec = sec end
+		-- BAR's widget handler passes user widgets only (unit, def, team, damage, paralyzer) (barwidgets.lua 4751).
+		-- The engine sets the unit's last attacker before the event (Unit.cpp DoDamage 1334 -> 1352), so read it back;
+		-- the weapon is the attacker's that fired last (next ready frame minus its reload). Damage with no attacker
+		-- (a dead unit's blast) reads the previous attacker: the engine keeps no attacker frame to tell them apart.
+		if not attackerID then
+			attackerID = Spring.GetUnitLastAttacker(unitID)
+			if attackerID and not weaponDefID then
+				local adid = Spring.GetUnitDefID(attackerID)
+				local best, bestF
+				for i, w in ipairs((adid and UnitDefs[adid].weapons) or {}) do
+					local rf = Spring.GetUnitWeaponState(attackerID, i, "reloadFrame")
+					local wdi = WeaponDefs[w.weaponDef]
+					local fired = rf and wdi and rf - wdi.reload * 30
+					if fired and fired <= fr and (not bestF or fired > bestF) then best, bestF = w.weaponDef, fired end
+				end
+				weaponDefID = best
+			end
+		end
+		local wd = weaponDefID and WeaponDefs[weaponDefID]
+		local key = tostring(attackerID or -1) .. "\t" .. unitID .. "\t" .. (wd and wd.name or tostring(weaponDefID or "-"))
+		local a = dmgAcc[key] or {0, 0, 0}
+		if paralyzer then a[3] = a[3] + (damage or 0) else a[1] = a[1] + (damage or 0) end
+		a[2] = a[2] + 1
+		dmgAcc[key] = a
+	end
 	if attackerDefID and unitDefID and not paralyzer and damage > 0 and enemies(attackerTeam, unitTeam) then
 		dmgM[attackerDefID] = dmgM[attackerDefID] or {}
 		dmgM[attackerDefID][unitDefID] = (dmgM[attackerDefID][unitDefID] or 0) + damage
@@ -462,12 +839,55 @@ function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, weap
 	end
 end
 
+function widget:UnitGiven(unitID, unitDefID, newTeam, oldTeam)
+	deep("G", Spring.GetGameFrame(), unitID, oldTeam, newTeam)
+end
+
+-- every order a player gave (a replay is the players' commands played again: this is what they decided, unit by unit)
+function widget:UnitCommand(unitID, unitDefID, unitTeam, cmdID, cmdParams, cmdOpts, cmdTag, playerID, fromSynced, fromLua)
+	local ps = {}
+	for i, v in ipairs(cmdParams or {}) do ps[i] = (math.floor(v) == v) and tostring(v) or string.format("%.1f", v) end
+	local opts = type(cmdOpts) == "table" and (cmdOpts.coded or 0) or (cmdOpts or 0)
+	deep("C", Spring.GetGameFrame(), unitID, unitTeam or -1, cmdText(cmdID), table.concat(ps, ","), opts,
+		playerID or -1, fromLua and "lua" or ((fromSynced and (playerID or -1) >= 0) and "player" or "engine"))
+end
+
+function widget:FeatureCreated(featureID, allyTeam)
+	local fd = FeatureDefs[Spring.GetFeatureDefID(featureID)]
+	local x, _, z = Spring.GetFeaturePosition(featureID)
+	local _, mm, _, me = Spring.GetFeatureResources(featureID)
+	deep("X", Spring.GetGameFrame(), featureID, fd and fd.name or "?", r1(mm), r1(me), math.floor(x or -1), math.floor(z or -1))
+end
+
+function widget:FeatureDestroyed(featureID, allyTeam)
+	deep("Y", Spring.GetGameFrame(), featureID)
+end
+
+function widget:AddConsoleLine(msg, priority)
+	-- player chat only: "<name> text" with a player's name (widgets echo "<WidgetName>: ..." too, which the first
+	-- capture took for chat, Otago 2026-11-23)
+	if type(msg) ~= "string" then return end
+	local name = msg:match("^<([^>]+)>")
+	if not name then return end
+	for _, p in ipairs(Spring.GetPlayerList()) do
+		if Spring.GetPlayerInfo(p, false) == name then deep("M", Spring.GetGameFrame(), p, (msg:gsub("%c", " "))); return end
+	end
+end
+
+function widget:MapDrawCmd(playerID, cmdType, px, py, pz, a, b, c)
+	local txt = (type(a) == "string") and a:gsub("[\t\n]", " ") or ""
+	deep("K", Spring.GetGameFrame(), playerID or -1, tostring(cmdType), math.floor(px or -1), math.floor(pz or -1), txt)
+	return false
+end
+
 function widget:Shutdown()
+	deepClose()
 	if not dumped then dumpMatrix(); dumped = true end  -- a replay cut by the wall clock never reaches GameOver
 	Spring.Echo("[REPLAY] END f=" .. Spring.GetGameFrame())
 end
 
 function widget:GameOver(winners)
+	deepClose()
 	dumpMatrix(); dumped = true
 	Spring.Echo("[REPLAY] WINNERS ally=" .. table.concat(winners or {}, ",") .. " f=" .. Spring.GetGameFrame())
 	Spring.SendCommands("quitforce")

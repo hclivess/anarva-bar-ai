@@ -1,0 +1,1857 @@
+//! The brain: every decision a player makes, made from the live game. One valuation runs through all of it - metal
+//! equivalent over the horizon `H` (how long what we own keeps paying before the enemy can take it), per second of the
+//! actor's time - so a builder's extractor, a solar, a lab and a lab's constructor or raider are compared on one scale.
+pub mod army;
+pub mod econ;
+pub mod sim;
+pub mod site;
+pub mod start;
+
+/// values computed once per frame: the frame they were computed in and the values by key
+/// a path query: (move type, from x, from z, to x, to z, goal radius)
+pub type PathKey = (i32, i32, i32, i32, i32, i32);
+pub type FrameCache<K, V> = std::cell::RefCell<(i32, std::collections::HashMap<K, V>)>;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::defs::{Def, Defs};
+use crate::game::{Game, Vec3};
+use crate::setup::Setup;
+use crate::world::{Job, World};
+
+/// The engine's unit slow-update period (UNIT_SLOWUPDATE_RATE, frames): orders given faster than this act no sooner.
+pub const SLOW: i32 = 15;
+pub const FPS: f32 = 30.0;
+
+#[derive(Debug, Clone)]
+pub struct Spot {
+    pub pos: Vec3,
+    /// metal/s an extractor of extraction 1 makes here
+    pub metal: f32,
+    /// last frame one of our units had it in sight
+    pub looked: i32,
+}
+
+/// Counters the per-minute check line reports.
+#[derive(Default, Debug)]
+pub struct Counters {
+    pub created: i32,
+    pub pulled_back: i32,
+    /// unit-seconds of our army this minute (Brain::micro): with something it can hit in its reach; firing; in reach
+    /// and not firing; hit and not firing; hit by what outranges it; hit, standing still and not firing
+    pub contact: f32,
+    pub fired: f32,
+    pub idle_in_range: f32,
+    pub no_reply: f32,
+    pub outranged: f32,
+    pub still_hit: f32,
+}
+
+pub struct Brain {
+    pub defs: Defs,
+    pub world: World,
+    pub setup: Setup,
+    pub spots: Vec<Spot>,
+    /// where each of our tidal generators can stand, sampled once at its footprint: (def, the points it can be built at)
+    pub tide_sites: Vec<(i32, Vec<Vec3>)>,
+    /// the energy/s every building that makes energy yields on this map (econ::energy_rate: its make, the map's wind and
+    /// tide), taken once: the start is valued by the opening's energy too, and a Tidal on Hooked makes 4x a Solar
+    pub e_rates: BTreeMap<i32, f32>,
+    pub map: (f32, f32),
+    pub home: Vec3,
+    pub enemy_home: Vec3,
+    pub our_com: i32,
+    pub their_com: i32,
+    /// defs the enemy's faction can make in tier 1 (its commander's options and their labs' options)
+    pub their_t1: Vec<i32>,
+    /// The energy each side starts with (ours at the start: the game gives both the same), what a commander's first
+    /// buildings run on before any energy building stands
+    pub start_e: f32,
+    /// Move types (path types) that have a way between the start boxes.
+    pub reach: BTreeSet<i32>,
+    /// the engine's slope map (squares of 16 elmos) and its width in squares, read at start
+    pub slope: Vec<f32>,
+    pub slope_w: usize,
+    /// the facing chosen for each lab site (brain/site.rs)
+    pub lab_facing: std::cell::RefCell<Vec<(Vec3, i32)>>,
+    pub ctr: Counters,
+    /// the terms of the last prior on the enemy army, for the log
+    pub prior_note: std::cell::RefCell<String>,
+    /// milliseconds this minute inside the builders' job search, per part (`[ANV-TIME] jobs:`): the builders' total
+    /// grew from 202 s to 1080 s per game minute 13:00-15:00 in rs106 with no way to say which part
+    pub job_ms: std::cell::RefCell<BTreeMap<&'static str, (f64, u32)>>,
+    /// the engine's closest build site per (def, x, z, radius, facing) this frame: the same in a frame for every builder
+    /// (an order places nothing until it starts), and each query walks out square by square, slower as the base fills
+    /// the options this builder's jobs found no site for (cleared per builder, printed in its pick line): an option
+    /// that is absent from the line was either never valued or had nowhere to go (rs114: the Converter missing from
+    /// every pick after 3:40 with energy wasted, and the log could not say which)
+    pub site_miss: std::cell::RefCell<std::collections::BTreeSet<i32>>,
+    pub site_cache: FrameCache<(i32, i32, i32, i32, i32), Option<Vec3>>,
+    /// the engine's path lengths this frame per (move type, from, to, goal): a lab's constructor is priced by its path to
+    /// every spot, in each lab option's value and again for each builder - 865 path queries per job search at 5:00 in
+    /// rs107 (`path=5260/169480`), most of them the same lab-to-spot paths
+    pub path_cache: FrameCache<PathKey, Option<f32>>,
+    /// the raiders' paths from their base to each building of ours, once a frame (Brain::raid_paths)
+    pub raid_path_cache: FrameCache<i32, Vec<Vec3>>,
+    /// the first raid that can stand at home (raid_first), set each update before the builders and the labs weigh
+    /// fighters: what a fighter is worth against before any raider of theirs is seen on our side (Brain::raid_value)
+    pub raid_home: Vec<(i32, f32)>,
+    /// constructor_value per frame: (lab def, site x, z, constructor def, hash of the economy it reads)
+    pub cv_cache: FrameCache<(i32, i32, i32, i32, u64), f32>,
+    /// the enemy force's frame-invariant part and the time it was taken at (army.rs `enemy_ctx`)
+    pub met_cache: std::cell::Cell<Option<(f32, army::Force)>>,
+    /// When our own best order puts our first lab up, in seconds of the game: the mirror of when theirs can be (econ.rs
+    /// `their_first`); the last such plan once ours stands
+    pub plan_lab: std::cell::Cell<Option<f32>>,
+    pub enemy_cache: std::cell::RefCell<Option<(f32, std::rc::Rc<army::EnemyCtx>)>>,
+    /// their metal income as read from their extractors seen (at least ours), and its sum over the game
+    pub their_m_inc: f32,
+    pub their_income_total: f32,
+    /// A wreck's metal over its unit's cost, the most measured on any wreck seen at a death of ours (engine fact, read
+    /// from the game: a wreck partly reclaimed reads less, so the most). 0 until a wreck is seen.
+    pub wreck_share: f32,
+    /// Our deaths whose wreck is still to be read: (where, def, frame).
+    wreck_watch: Vec<(Vec3, i32, i32)>,
+    /// The defs whose wreck share has been read.
+    wreck_read: BTreeSet<i32>,
+    /// metal in our store at the last slow update
+    pub m_stored: f32,
+    /// the most our extractors and commander have yielded at once
+    pub our_peak_inc: f32,
+    /// metal income now (/s)
+    pub m_inc: f32,
+    /// metal in the store at the start: both sides begin with it
+    pub start_m: f32,
+    /// the frame our commander last fired its D-gun
+    pub dgun_at: i32,
+    /// metal value of the labs we finished (spent, and not army)
+    pub lab_value: f32,
+    /// the planning horizon this slow update (s)
+    pub h: f32,
+    /// game seconds at the last update
+    pub now: f32,
+    /// factory -> (frame its current order was given, the unit ordered)
+    /// lab -> (frame, unit ordered, what one metal put into it turns into)
+    pub fac_order: BTreeMap<i32, (i32, i32, f32)>,
+    /// planned buildings not yet placed (def, pos, builder) to keep two builders off one site
+    pub claims: Vec<(i32, Vec3, i32)>,
+    /// armed builders gone to a building of ours under fire (econ::rescue_target): builder -> the value a second of its
+    /// time made at the job it left, the price of every further second there, and the raiders on that building
+    pub rescue: BTreeMap<i32, (f32, Vec<i32>)>,
+    /// builder -> the job its plan put after the one it was given (def, site): taken next unless gone (econ, the order)
+    pub plan_next: BTreeMap<i32, (i32, Vec3)>,
+    /// builder -> the extractor site it was building when safety walked it out (econ::safety): still the spot it is
+    /// taking, so the army's front stays there until the builder gets its next job (army, the front)
+    pub leave_claim: BTreeMap<i32, Vec3>,
+    /// a walking builder's closest distance to its site so far: (site, distance, frame it got there)
+    pub walk_best: BTreeMap<i32, (Vec3, f32, i32)>,
+    /// sites a builder of a move type walked at and never got closer to: (path type, site)
+    pub no_reach: Vec<(i32, Vec3)>,
+    /// builder -> the foes its safety fight took on, each with its distance when the fight began (econ::safety)
+    pub engaged: BTreeMap<i32, Vec<(i32, f32)>>,
+    /// build orders watched frame by frame until they are held or let go: (builder, frame, def, place, held yet)
+    /// (unit, frame sent, def, where, held, resent)
+    pub order_watch: Vec<(i32, i32, i32, Vec3, bool, bool)>,
+    /// orders read as lost, still watched for arriving late: (unit, frame sent, def, where)
+    pub order_late: Vec<(i32, i32, i32, Vec3)>,
+    /// (builder, def, site) the engine never took even when resent: not offered to that builder again
+    pub refused: Vec<(i32, i32, Vec3)>,
+    /// the frame of the latest order seen held
+    pub order_heard: i32,
+    /// the longest an order of ours has taken to reach its unit so far (frames)
+    pub order_delay: i32,
+    pub army: army::Army,
+    pub last_check: i32,
+    /// their candidate starts with the value each has for them, best first (start.rs `start_values`)
+    pub their_starts: Vec<(f32, Vec3)>,
+    /// milliseconds spent this minute: world, safety, builders, factories, army (`[ANV-TIME]`)
+    pub time_ms: [f64; 5],
+    /// shots landing now: (attacker, victim, weapon) -> (victim def, first frame, damage so far); a shot is what lands
+    /// within one reload of its first hit (a beam lands over several frames), measured into `Defs::landed`
+    pub shots: std::collections::HashMap<(i32, i32, i32), (i32, i32, f32)>,
+}
+
+/// The commander a faction starts with, from the defs alone (BAR leaves human names empty and the engine does not
+/// expose the side's start unit): a root commander - nothing builds it, it is no other's evolution and no variant of
+/// another (`i18nfromunit`, `evocomlvl`, `decoyfor`) - whose name shares the most leading letters with the side's
+/// name; among equals the one other defs refer back to. The spawned or seen commander replaces it (`learn_commander`).
+pub fn commander_of(defs: &Defs, side: &str) -> i32 {
+    let side = side.to_lowercase();
+    let built: std::collections::HashSet<i32> = defs
+        .all
+        .iter()
+        .flat_map(|d| d.options.iter().copied())
+        .collect();
+    let evolved: std::collections::HashSet<&str> = defs
+        .all
+        .iter()
+        .filter_map(|d| d.param("evolution_target"))
+        .collect();
+    let refs = |name: &str| {
+        defs.all
+            .iter()
+            .filter(|d| d.params.values().any(|v| v == name))
+            .count()
+    };
+    let prefix = |name: &str| {
+        name.chars()
+            .zip(side.chars())
+            .take_while(|(a, b)| a == b)
+            .count()
+    };
+    defs.all
+        .iter()
+        .filter(|d| d.commander && !built.contains(&d.id) && !evolved.contains(d.name.as_str()))
+        .filter(|d| {
+            ["i18nfromunit", "evocomlvl", "decoyfor"]
+                .iter()
+                .all(|k| d.param(k).is_none())
+        })
+        .map(|d| (prefix(&d.name), refs(&d.name), d.id))
+        .filter(|&(p, _, _)| p > 0)
+        .max()
+        .map(|t| t.2)
+        .unwrap_or(-1)
+}
+
+/// What a commander's faction fields in tier 1: its own options and its labs' options.
+pub fn t1_of(defs: &Defs, com: i32) -> Vec<i32> {
+    let mut t1 = Vec::new();
+    if let Some(c) = defs.get(com) {
+        for &o in &c.options {
+            t1.push(o);
+            if let Some(l) = defs.get(o).filter(|d| d.factory) {
+                t1.extend(l.options.iter().copied());
+            }
+        }
+    }
+    t1.sort();
+    t1.dedup();
+    t1
+}
+
+impl Brain {
+    /// The truth replaces the estimate: our spawned commander, or theirs once seen.
+    pub fn learn_commander(&mut self, def: i32, ours: bool) {
+        if !self.def(def).is_some_and(|d| d.commander) {
+            return;
+        }
+        if ours {
+            self.our_com = def;
+        } else if self.their_com != def {
+            self.their_com = def;
+            self.their_t1 = t1_of(&self.defs, def);
+        }
+    }
+
+    pub fn new(g: &mut Game) -> Brain {
+        let defs = Defs::load(g);
+        // the facts of every armed mobile unit, once: a fight's outcome is read against them afterwards (rs091: 4 Levelers
+        // killed 27 of ours and lost none, and nothing in the log said what a Leveler is); the towers too (rs177: 700
+        // metal of `armdl` at the corner extractor against Grunts, and nothing in the log said what it hits); and every
+        // unit that moves, armed or not: a radar dot is read by its speed against all of them (rs188: Construction Vehicles
+        // read as Lashers, and no line said how fast a Construction Vehicle is)
+        for d in defs
+            .all
+            .iter()
+            .filter(|d| !d.name.is_empty() && (d.is_armed() || d.mobile) && !d.factory)
+        {
+            // the D-gun too, kept apart in `Def::dgun` (manual, with its energy per shot): rs182's dump showed BARb's
+            // commander as two lasers
+            let w: Vec<String> = d
+                .weapons
+                .iter()
+                .chain(d.dgun.iter())
+                .filter(|w| !w.shield)
+                .map(|w| {
+                    format!(
+                        "{}:{}:r{:.0}:d{:.0}:x{:.0}:t{:.2}:a{:.0}:m{}{}{}",
+                        w.name,
+                        w.kind,
+                        w.range,
+                        w.damages.first().copied().unwrap_or(0.0),
+                        w.salvo,
+                        w.reload,
+                        w.aoe,
+                        w.only_target,
+                        if w.submersed { ":sub" } else { "" },
+                        if w.manual {
+                            format!(":manual:e{:.0}", w.cost_e)
+                        } else {
+                            String::new()
+                        }
+                    )
+                })
+                .collect();
+            g.log(&format!(
+                "[ANV-DEF] {} hp={:.0} m={:.0} e={:.0} spd={:.1} los={:.0} armor={} cat={} w={}",
+                d.name,
+                d.health,
+                d.cost_m,
+                d.cost_e,
+                d.speed,
+                d.los,
+                d.armor,
+                d.category,
+                w.join(",")
+            ));
+        }
+        let map = g.map_size();
+        let setup = Setup::read(&g.setup_script(), map.0, map.1);
+        let side = |t: i32| setup.sides.get(&t).cloned().unwrap_or_default();
+        let our_com = commander_of(&defs, &side(g.team));
+        // the engine's spot is the metal's centre; where an extractor does not fit there (the map's edge), a player puts
+        // it where it fits and still reaches the metal - the nearest buildable site inside the extractor's reach
+        // (rs109, Hooked 1.1.1: the corner spot by our start at (3024,48) was never offered, all game; players build it
+        // at (2992,112) at 0:09 - f644ae.. and f2b2c4.. team 0 at (32,2016), 1415ee.. team 0 at (2992,112) at 2:54)
+        let mex = defs
+            .get(our_com)
+            .map(|c| c.options.clone())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|i| defs.get(i))
+            .filter(|d| d.is_mex())
+            .min_by(|a, b| a.cost_m.total_cmp(&b.cost_m))
+            .map(|d| (d.id, d.xsize.max(d.zsize) as f32 * 8.0 / 2.0));
+        let reach_m = g.extractor_radius();
+        // the engine pads its list with empty entries at (0,0) (rs110 on Hooked: 18 spots, 12 of them `(0,0)` with no metal)
+        let spots: Vec<Spot> = g.metal_spots().into_iter().filter(|p| p.y > 0.0).map(|p| {
+            let at = Vec3::new(p.x, g.elevation(p.x, p.z), p.z);
+            let pos = match mex {
+                Some((m, half)) if !g.can_build_at(m, at, 0) => match g.find_build_site(m, at, (reach_m - half).max(0.0), 0, 0) {
+                    Some(q) => {
+                        g.log(&format!("[ANV-SPOT] ({:.0},{:.0}) does not take an extractor: moved to ({:.0},{:.0}) d={:.0} of reach {reach_m:.0}", at.x, at.z, q.x, q.z, q.d2(&at)));
+                        q
+                    }
+                    None => {
+                        g.log(&format!("[ANV-SPOT] ({:.0},{:.0}) does not take an extractor and none fits in reach {reach_m:.0}", at.x, at.z));
+                        at
+                    }
+                },
+                _ => at,
+            };
+            Spot { pos, metal: p.y, looked: 0 }
+        }).collect();
+        // the water a tidal generator stands in, as a player sees it on the map: every point at the generator's own
+        // footprint where the engine lets it be built (rs109 on Hooked: sites were searched round the start only, the one
+        // pond 1800 away never; players put 3-4 there by 0:34-1:30 - f644ae.. sakura, f2b2c4.. thompha, 1415ee.. draintic)
+        let tide_sites: Vec<(i32, Vec<Vec3>)> = defs
+            .get(our_com)
+            .map(|c| c.options.clone())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|i| defs.get(i))
+            .filter(|d| d.tidal_gen > 0.0 && !d.mobile)
+            .map(|d| {
+                let step = (d.xsize.max(d.zsize).max(1) * 8) as f32;
+                let mut pts = Vec::new();
+                let mut z = step / 2.0;
+                while z < map.1 {
+                    let mut x = step / 2.0;
+                    while x < map.0 {
+                        let y = g.elevation(x, z);
+                        if y < 0.0 && g.can_build_at(d.id, Vec3::new(x, y, z), 0) {
+                            pts.push(Vec3::new(x, y, z));
+                        }
+                        x += step;
+                    }
+                    z += step;
+                }
+                g.log(&format!(
+                    "[ANV-TIDE] {} can stand at {} points",
+                    d.name,
+                    pts.len()
+                ));
+                (d.id, pts)
+            })
+            .collect();
+        let e_rates: BTreeMap<i32, f32> = defs
+            .all
+            .iter()
+            .filter(|d| !d.mobile && !d.name.is_empty())
+            .map(|d| (d.id, econ::energy_rate(d, g)))
+            .filter(|x| x.1 > 0.0)
+            .collect();
+        g.log(&format!(
+            "[ANV-SPOTS] {}",
+            spots
+                .iter()
+                .map(|s| format!("({:.0},{:.0})={:.2}", s.pos.x, s.pos.z, s.metal))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ));
+        let enemy_team = setup
+            .team_ally
+            .iter()
+            .find(|(_, &a)| a != g.ally)
+            .map(|(&t, _)| t)
+            .unwrap_or(-1);
+        let their_com = commander_of(&defs, &side(enemy_team));
+        let their_t1 = t1_of(&defs, their_com);
+        let enemy_box = setup
+            .boxes
+            .iter()
+            .find(|(&a, _)| a != g.ally)
+            .map(|(_, r)| r.center());
+        let enemy_home = enemy_box.unwrap_or(Vec3::new(map.0 / 2.0, 0.0, map.1 / 2.0));
+        // the move types that have a way between the start boxes, as a player sees from the map: their ships can't
+        // reach us on a land map (rs092: before anything was seen, their army was spread over every Cortex kind,
+        // Sea Snakes and Hydras on Comet Catcher among them)
+        let our_box = setup
+            .boxes
+            .get(&g.ally)
+            .map(|r| r.center())
+            .unwrap_or(g.start_pos());
+        let (from, to) = (
+            Vec3::new(
+                enemy_home.x,
+                g.elevation(enemy_home.x, enemy_home.z),
+                enemy_home.z,
+            ),
+            Vec3::new(our_box.x, g.elevation(our_box.x, our_box.z), our_box.z),
+        );
+        let types: BTreeSet<i32> = defs
+            .all
+            .iter()
+            .filter(|d| d.path_type >= 0)
+            .map(|d| d.path_type)
+            .collect();
+        let reach: BTreeSet<i32> = types
+            .into_iter()
+            .filter(|&t| g.path_length(t, from, to, 0.0).is_some())
+            .collect();
+        g.log(&format!(
+            "[ANV-REACH] move types with a path between the boxes: {:?}",
+            reach
+        ));
+        let (slope, slope_w) = g.slope_map();
+        let mut b = Brain {
+            defs,
+            world: World::default(),
+            setup,
+            spots,
+            tide_sites,
+            e_rates,
+            map,
+            home: g.start_pos(),
+            enemy_home,
+            our_com,
+            their_com,
+            their_t1,
+            start_e: g.current(g.res_e),
+            reach,
+            slope,
+            slope_w,
+            lab_facing: Default::default(),
+            ctr: Counters::default(),
+            prior_note: Default::default(),
+            job_ms: Default::default(),
+            site_cache: Default::default(),
+            site_miss: Default::default(),
+            path_cache: Default::default(),
+            raid_path_cache: Default::default(),
+            raid_home: Vec::new(),
+            cv_cache: Default::default(),
+            enemy_cache: Default::default(),
+            met_cache: Default::default(),
+            plan_lab: Default::default(),
+            their_m_inc: 0.0,
+            their_income_total: 0.0,
+            wreck_share: 0.0,
+            wreck_watch: Vec::new(),
+            wreck_read: BTreeSet::new(),
+            m_stored: 0.0,
+            our_peak_inc: 0.0,
+            m_inc: 0.0,
+            start_m: -1.0,
+            dgun_at: i32::MIN / 2,
+            lab_value: 0.0,
+            h: 0.0,
+            now: 0.0,
+            fac_order: BTreeMap::new(),
+            claims: Vec::new(),
+            rescue: BTreeMap::new(),
+            plan_next: BTreeMap::new(),
+            leave_claim: BTreeMap::new(),
+            walk_best: BTreeMap::new(),
+            no_reach: Vec::new(),
+            engaged: BTreeMap::new(),
+            order_watch: Vec::new(),
+            order_late: Vec::new(),
+            refused: Vec::new(),
+            order_heard: -1,
+            order_delay: 0,
+            army: army::Army::default(),
+            last_check: 0,
+            their_starts: Vec::new(),
+            time_ms: [0.0; 5],
+            shots: Default::default(),
+        };
+        {
+            // the scale check: a move type's max slope and the map's slopes are both 1 - the ground normal's height
+            let labs: Vec<String> = b
+                .def(b.our_com)
+                .map(|c| c.options.clone())
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|&o| b.def(o))
+                .filter(|d| d.factory && !d.mobile)
+                .filter_map(|d| {
+                    d.options
+                        .iter()
+                        .filter_map(|&o| b.def(o))
+                        .filter(|u| u.mobile && !u.flies && u.path_type >= 0)
+                        .map(|u| u.max_slope)
+                        .min_by(|a, c| a.total_cmp(c))
+                        .map(|m| format!("{}={m:.3}", d.name))
+                })
+                .collect();
+            let steep = b.slope.iter().filter(|&&v| v > 0.0).count();
+            g.log(&format!(
+                "[ANV-SLOPE] squares={}x{} max={:.3} sloped={steep} labs' least climb: {}",
+                b.slope_w,
+                b.slope.len() / b.slope_w.max(1),
+                b.slope.iter().copied().fold(0.0, f32::max),
+                labs.join(" ")
+            ));
+        }
+        g.log(&format!(
+            "[ANV-INIT] core-rs {} defs={} spots={} map={:.0}x{:.0} ourCom={} theirCom={} theirT1={} ePerM={:.1} start={} ourLabs={}",
+            env!("CARGO_PKG_VERSION"), b.defs.all.len(), b.spots.len(), map.0, map.1,
+            b.defs.get(our_com).map(|d| d.name.as_str()).unwrap_or("-"), b.defs.get(their_com).map(|d| d.name.as_str()).unwrap_or("-"),
+            b.their_t1.len(), b.defs.e_per_m, b.setup.start_type,
+            b.def(our_com).map(|c| c.options.iter().filter_map(|&o| b.def(o)).filter(|d| d.factory).map(|d| d.name.as_str()).collect::<Vec<_>>().join(",")).unwrap_or_default()
+        ));
+        // where they stand before anything is seen: where we would in their box, as a player assumes it and scouts
+        // there (rs095: the scout looked from their box's centre (7373,3072) outward while BARb stood at (6899,684),
+        // and 12 looks saw nothing)
+        let boxes = (
+            b.setup.boxes.get(&g.ally).copied(),
+            b.setup
+                .boxes
+                .iter()
+                .find(|(&a, _)| a != g.ally)
+                .map(|(_, r)| *r),
+        );
+        if let ((ours, Some(theirs)), Some(oc)) = (boxes, b.def(our_com)) {
+            let tc = b.def(their_com).unwrap_or(oc);
+            // a player's reasoning about the other start: their best start against ours anywhere in our box, then ours
+            // against that, then theirs against ours - each a best reply to the other's single start (a start valued
+            // against every point of the other box at once put each side's commander on every spot first, rs131)
+            let first = b.best_start(g, theirs, (ours, None), tc, oc, &[]).0 .1;
+            let first = Vec3::new(first.x, g.elevation(first.x, first.z), first.z);
+            let mine = ours
+                .map(|r| {
+                    b.best_start(g, r, (Some(theirs), Some(first)), oc, tc, &[])
+                        .0
+                         .1
+                })
+                .map(|m| Vec3::new(m.x, g.elevation(m.x, m.z), m.z));
+            let ((v, p), n, _) = b.best_start(g, theirs, (ours, mine), tc, oc, &[]);
+            let starts = b.start_values(g, theirs, (ours, mine), tc, oc);
+            // a value below zero is a start too: what the other side holds counts against it (start.rs), so any weighed
+            // candidate stands (rs128: v=-182 left the assumed start at the box centre)
+            if v > f32::MIN {
+                b.enemy_home = Vec3::new(p.x, g.elevation(p.x, p.z), p.z);
+            }
+            // the other starts they may have taken, likeliest first: where a scout looks while no lab of theirs is seen
+            b.their_starts = starts
+                .into_iter()
+                .map(|(v, p)| (v, Vec3::new(p.x, g.elevation(p.x, p.z), p.z)))
+                .collect();
+            let top: Vec<String> = b
+                .their_starts
+                .iter()
+                .take(8)
+                .map(|(v, p)| format!("({:.0},{:.0})={v:.0}", p.x, p.z))
+                .collect();
+            g.log(&format!("[ANV-THEIRSTART] likeliest: {}", top.join(" ")));
+            g.log(&format!("[ANV-THEIRSTART] box centre ({:.0},{:.0}) assumed start ({:.0},{:.0}) v={v:.0} cands={n}", theirs.center().x, theirs.center().z, b.enemy_home.x, b.enemy_home.z));
+        }
+        b
+    }
+
+    pub fn def(&self, id: i32) -> Option<&Def> {
+        self.defs.get(id)
+    }
+
+    /// Planning horizon (s): the time the enemy needs to build a force worth all we own (each enemy earns as fast as
+    /// we do while unseen) plus the time to cross the map at the speed of the fastest raider they can field.
+    /// Our metal income as a flow: the engine's, less what our builders reclaim this moment. Reclaim is a stock picked up
+    /// once (a field of wrecks), not income that goes on; read as income it planned 13 labs and plants in 2 minutes
+    /// (rs209 17:07-19:13, `mInc=38.9-52.7` against 11-15 from the extractors, every one a frame that died unfinished,
+    /// 1750 metal of labs and plants lost). What is reclaimed reaches the store and is spent from it as stock.
+    /// Summed over the units that make it, each by the engine's own reading, so one clock measures every part: the team
+    /// income less our builders' reclaim mixed two windows (rs210: `mInc=46.8` at f=22140 with the builders reclaiming,
+    /// and 0.0 at f=7860, 13860, 32040). A mobile builder adds only its own make (the commander's), never its reclaim.
+    /// `inc` (the engine's total) stands only until our first unit is read.
+    pub fn metal_flow(&self, g: &Game, inc: f32) -> f32 {
+        let mut any = false;
+        let flow: f32 = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter_map(|o| self.def(o.def).map(|d| (o.id, d)))
+            .map(|(u, d)| {
+                any = true;
+                let made = g.unit_resource_make(u, g.res_m);
+                if d.builder && d.mobile {
+                    made.min(d.make_m.max(0.0))
+                } else {
+                    made
+                }
+            })
+            .sum();
+        if any {
+            flow
+        } else {
+            inc
+        }
+    }
+
+    pub fn horizon(&self, g: &Game) -> f32 {
+        let com = self.def(self.our_com);
+        let owned: f32 = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter_map(|o| self.def(o.def))
+            .map(|d| d.value(self.defs.e_per_m))
+            .sum::<f32>()
+            .max(com.map(|d| d.value(self.defs.e_per_m)).unwrap_or(0.0));
+        let inc = g
+            .income(g.res_m)
+            .max(com.map(|d| d.make_m).unwrap_or(0.0))
+            .max(f32::EPSILON);
+        let raid = self
+            .their_options()
+            .into_iter()
+            .filter_map(|i| self.def(i))
+            .filter(|d| d.mobile && !d.flies && d.is_armed() && !d.commander)
+            .map(|d| d.speed)
+            .fold(0.0, f32::max)
+            .max(com.map(|d| d.speed).unwrap_or(0.0))
+            .max(f32::EPSILON);
+        owned / inc + (self.map.0.hypot(self.map.1)) / raid
+    }
+
+    pub fn on_frame(&mut self, g: &mut Game) {
+        let t0 = std::time::Instant::now();
+        let f = g.frame;
+        // the starting store is handed out after the AI's init: read it at the first update, before anything is spent
+        // the wrecks of our dead: a wreck appears where the unit died, its resurrect def the unit's, some frames after the
+        // death (rs209 capture: 39 of 57 at +2 frames, 14 at +35-50, the Maces'). A death is watched until its wreck is
+        // read; once a def's share is read, its other deaths need no watching (a heap's def never matches, and a def
+        // seen leaving a wreck once tells its share)
+        if !self.wreck_watch.is_empty() && f % SLOW == 0 {
+            let mut read: Vec<i32> = Vec::new();
+            for &(p, def, f0) in &self.wreck_watch {
+                if f0 >= f || read.contains(&def) {
+                    continue;
+                }
+                let Some((cost, r)) = self.defs.get(def).map(|d| (d.cost_m, d.radius)) else {
+                    read.push(def);
+                    continue;
+                };
+                for fe in g.features_in(p, r) {
+                    if g.feature_rez_def(fe) == def && cost > 0.0 {
+                        let share = g.feature_value(fe).0 / cost;
+                        read.push(def);
+                        self.wreck_read.insert(def);
+                        if share > self.wreck_share {
+                            self.wreck_share = share;
+                            g.log(&format!("[ANV-WRECK] f={f} def={def} share={share:.2} after={}", f - f0));
+                        }
+                    }
+                }
+            }
+            let known = &self.wreck_read;
+            self.wreck_watch.retain(|w| !known.contains(&w.1));
+        }
+        if self.start_m < 0.0 {
+            self.start_m = g.current(g.res_m);
+            g.log(&format!(
+                "[ANV-INIT] f={f} startMetal={:.0} startEnergy={:.0}",
+                self.start_m,
+                g.current(g.res_e)
+            ));
+        }
+        // each build order is watched until the unit holds it and lets it go. An AI's orders reach the units through
+        // the net, in the order given, 15-62 frames later in a fast headless game (rs080: 35 of 36 orders read as
+        // dropped at the next slow update arrived after it, and the builder was switched to another job meanwhile).
+        // So an order is in flight until it is held, and lost once an order given after it has been held while it
+        // has not: no wait to guess
+        if !self.order_watch.is_empty() || !self.order_late.is_empty() {
+            let mut watch = std::mem::take(&mut self.order_watch);
+            // held: the unit's queue has this build in it (a build's command id is minus the def), not merely some
+            // order - a guarding builder holds its guard before ours arrives (rs081: two orders read as lost, as a
+            // builder's guard counted as the later order held; they arrived 31 and 43 frames on)
+            let has = |g: &Game, u: i32, def: i32| g.unit_orders(u).iter().any(|o| o.0 == -def);
+            // this very order: the build at its site (a re-pick may give the same building elsewhere)
+            let has_at = |g: &Game, u: i32, def: i32, pos: Vec3| {
+                g.unit_orders(u).iter().any(|o| {
+                    o.0 == -def
+                        && o.1.len() >= 3
+                        && (o.1[0] - pos.x).abs() < 1.0
+                        && (o.1[2] - pos.z).abs() < 1.0
+                })
+            };
+            // or the building stands there already: the order ended in it
+            let standing = |def: i32, pos: Vec3| {
+                let r = self
+                    .def(def)
+                    .map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
+                self.world
+                    .own
+                    .values()
+                    .any(|q| q.def == def && q.pos.d2(&pos) < r)
+            };
+            let stands: Vec<bool> = watch.iter().map(|w| standing(w.2, w.3)).collect();
+            for (w, stand) in watch.iter_mut().zip(stands) {
+                // measured from the first send, resent or not: measured only on orders held before their resend, the
+                // slowest could never pass the resend's age (rs096: `the slowest order took 11` all game, 40 orders read
+                // as lost and 19 jobs dropped - the commander's Vehicle Plant became a Bot Lab - while most were built)
+                if !w.4 && (stand || has(g, w.0, w.2)) {
+                    w.4 = true;
+                    self.order_heard = self.order_heard.max(w.1);
+                    self.order_delay = self.order_delay.max(f - w.1);
+                    // one unit's orders arrive in the order sent: one held ends the wait for those sent to it before
+                    self.order_late.retain(|l| l.0 != w.0 || l.1 > w.1);
+                }
+            }
+            // an order read as lost that arrives after all is measured too: read as lost at twice the slowest yet, the
+            // slowest could never pass that window (rs097: `the slowest order took 11` until f=7737, then 32-47; the
+            // commander's Solar at (1656,3000) read as lost twice at 23 frames, `can_build=true`, and never built while
+            // energy stood at 0 of 1300 at 5:00)
+            let late = std::mem::take(&mut self.order_late);
+            let mut back: Vec<(i32, i32, Vec3)> = Vec::new();
+            self.order_late = late
+                .into_iter()
+                .filter(|&(u, at, def, pos)| {
+                    if has_at(g, u, def, pos) {
+                        back.push((u, def, pos));
+                        self.order_delay = self.order_delay.max(f - at);
+                        // late, not refused: offered again (rs176 f=525-540: the commander's Bot Lab at home read as lost
+                        // at 15 frames, held at 30, and never offered again - the lab came at 4:27, 900 forward)
+                        self.refused.retain(|r| !(r.0 == u && r.1 == def && r.2.d2(&pos) < 1.0));
+                        g.log(&format!("[ANV-ORDER] f={f} u={u} build {} at ({:.0},{:.0}) arrived late: {} frames", self.def(def).map_or("?", |d| d.name.as_str()), pos.x, pos.z, f - at));
+                        return false;
+                    }
+                    self.world.own.contains_key(&u)
+                })
+                .collect();
+            // the builder takes the late order back: the engine is carrying it out and the job picked in its place was the
+            // plan's next, which stays next (rs178 f=540-583: the commander's Bot Lab read as lost at 27 frames, held at
+            // 36 and begun, then replaced by the extractor picked meanwhile - the frame left at 0:19, the plant at 0:42)
+            for (u, def, pos) in back {
+                let Some(o) = self.world.own.get(&u) else {
+                    continue;
+                };
+                if o.job == (Job::Build { def, pos }) {
+                    continue;
+                }
+                let was = match o.job {
+                    Job::Build { def: d2, pos: p2 } => Some((d2, p2)),
+                    _ => None,
+                };
+                let facing = self.facing_for(def, pos);
+                g.build(u, def, pos, facing, 0);
+                g.log(&format!(
+                    "[ANV-ORDER] f={f} u={u} build {} at ({:.0},{:.0}) taken back",
+                    self.def(def).map_or("?", |d| d.name.as_str()),
+                    pos.x,
+                    pos.z
+                ));
+                if let Some(x) = was {
+                    self.plan_next.insert(u, x);
+                }
+                if let Some(o) = self.world.own.get_mut(&u) {
+                    o.job = Job::Build { def, pos };
+                    o.job_frame = f;
+                }
+                watch.push((u, f, def, pos, false, false));
+            }
+            // and orders to different units are not held in the order given (rs082: `f=7842 never held`, held at 7846
+            // after a later one to another unit): lost only once it is older than any order has taken to arrive
+            let (heard, delay) = (self.order_heard, self.order_delay);
+            // an order older than the slowest yet is sent again once, the builder keeping its job: the slowest yet is a
+            // floor, not a bound - early it is one or two orders (rs095: 90 of 91 `never held: 13 frames, the slowest
+            // order took 12`, and the commander, its extractor order read as lost, took the plant instead 15 frames on).
+            // A slow order resent replaces itself with itself; a lost one is recovered. Lost is an order resent and still
+            // not held once the resend, sent at the slowest delay, has had the slowest delay to arrive: twice it.
+            for w in watch
+                .iter_mut()
+                .filter(|w| !w.4 && !w.5 && (w.1 < heard || delay > 0) && f - w.1 > delay)
+            {
+                let facing = self.facing_for(w.2, w.3);
+                g.build(w.0, w.2, w.3, facing, 0);
+                g.log(&format!("[ANV-ORDER] f={f} u={} build {} resent: {} frames, the slowest order took {delay}", w.0, self.def(w.2).map_or("?", |d| d.name.as_str()), f - w.1));
+                w.5 = true;
+            }
+            let mut lost = Vec::new();
+            watch.retain(|&(u, at, def, pos, held, resent)| {
+                let name = self.def(def).map_or("?", |d| d.name.as_str());
+                // ...or once it is older than the slowest order yet: with no order after it, a lost one was waited on for
+                // good (rs093: the commander's wind turbine at f=2775, its queue empty 1:33-2:55, while it was the only
+                // builder - no later order was held to tell it lost - and the base stalled on energy)
+                if !held && resent && f - at > 2 * delay {
+                    g.log(&format!("[ANV-ORDER] f={f} u={u} build {name} at ({:.0},{:.0}) never held: {} frames, resent, the slowest order took {delay}", pos.x, pos.z, f - at));
+                    lost.push((u, at, def, pos));
+                    // a player whose order is refused builds elsewhere (rs134: the commander's Wind Turbine at
+                    // (2536,1368) never held 15 times from 0:37 to 2:40, `can_build=true` each time, picked again each time)
+                    self.refused.push((u, def, pos));
+                    return false;
+                }
+                if held && !has(g, u, def) {
+                    return false;
+                }
+                // a unit gone, or given a job since, drops its watch
+                self.world.own.get(&u).is_some_and(|o| o.job == Job::Build { def, pos })
+            });
+            self.order_watch = watch;
+            self.order_late.extend(lost);
+        }
+        if f % SLOW != 0 {
+            return;
+        }
+        self.world.refresh(g);
+        self.captures(g);
+        self.read_blips(g);
+        self.micro(g);
+        // a remembered mobile enemy is gone when all the ground it can have reached since it was last seen lies in our
+        // sight now and it isn't there: a player looking at the spot knows (rs069: a Grunt #17273, dead at
+        // f=6386, was still intercepted at f=6810; 17 of 43 skip targets at f=21600 were already dead). A blip of an
+        // unknown def can be anywhere the fastest of the game's ground units reaches.
+        let fastest = self
+            .defs
+            .all
+            .iter()
+            .filter(|d| d.mobile && !d.flies)
+            .map(|d| d.speed)
+            .fold(0.0, f32::max);
+        let eyes: Vec<(Vec3, f32)> = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter_map(|o| self.def(o.def).map(|d| (o.pos, d.los)))
+            .filter(|x| x.1 > 0.0)
+            .collect();
+        let gone: Vec<i32> = self
+            .world
+            .enemies
+            .values()
+            .filter(|e| {
+                !e.los && !e.radar && !e.building && self.def(e.def).is_none_or(|d| d.mobile)
+            })
+            .filter(|e| {
+                let r = e.uncertainty(&self.defs, f, fastest);
+                eyes.iter().any(|(p, los)| p.d2(&e.pos) + r <= *los)
+            })
+            .map(|e| e.id)
+            .collect();
+        // their commander is one unit, known to exist: remembered at a spot we look at now and not there, the memory is
+        // wrong and is dropped, and it stands at their start until seen again. Skipped only while the spot is in sight,
+        // the memory came back each time our army walked off, and the army's target flipped every 2-4 s between it and
+        // their start, 10 minutes long (rs157 5:07-15:35, `attack (92,1297)` / `(496,1888)`, 40x their army, no building
+        // killed); kept, 27 units stood 2.5 min on it (rs154 14:27-16:58)
+        let com_gone: Vec<i32> = self
+            .world
+            .enemies
+            .values()
+            .filter(|e| !e.los && !e.radar && e.def == self.their_com && e.id >= 0)
+            .filter(|e| eyes.iter().any(|(p, los)| p.d2(&e.pos) <= *los))
+            .map(|e| e.id)
+            .collect();
+        for id in gone.into_iter().chain(com_gone) {
+            if self
+                .world
+                .enemies
+                .remove(&id)
+                .is_some_and(|e| e.def == self.their_com)
+            {
+                g.log(&format!("[ANV-HEARD] f={f} their commander #{id} not where last seen: at their start until seen"));
+            }
+        }
+        self.update_ghosts(g);
+        let seen_com = self
+            .world
+            .enemies
+            .values()
+            .map(|e| e.def)
+            .find(|&d| self.def(d).is_some_and(|d| d.commander));
+        if let Some(d) = seen_com {
+            self.learn_commander(d, false);
+        }
+        let (mi, mc) = (g.income(g.res_m), g.current(g.res_m));
+        let dt = SLOW as f32 / FPS;
+        // what they earn, as a player reads it: at least what the extractors of theirs we have seen (and not seen die)
+        // yield on their spots, plus their commander; at least what we earn (they play the same map). Taken as what we
+        // earn alone, the budget fell to 0 once we had killed more than we earned (rs080: `earned=3979 dead=4075
+        // budget=0`, unseen=0 from 9:40 with BARb's income 2.3x ours, 58.7 to 25.0)
+        let seen_inc: f32 = self
+            .world
+            .enemies
+            .values()
+            .filter_map(|e| self.defs.get(e.def).filter(|d| d.is_mex()).map(|d| (e, d)))
+            .map(|(e, d)| {
+                let r = (d.xsize.max(d.zsize) * 8) as f32;
+                d.extracts
+                    * self
+                        .spots
+                        .iter()
+                        .filter(|s| s.pos.d2(&e.pos) <= r)
+                        .map(|s| s.metal)
+                        .fold(0.0, f32::max)
+            })
+            .sum::<f32>()
+            + self.defs.get(self.their_com).map_or(0.0, |c| c.make_m);
+        // the floor is what our own extractors and commander yield on the same map, not our income: that holds the metal
+        // reclaimed from our dead frames too (rs082: `inc=18.9` at 4:00, 3.7x BARb's real, as our lab frames were reclaimed)
+        let ours_inc: f32 = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter_map(|o| self.defs.get(o.def).filter(|d| d.is_mex()).map(|d| (o, d)))
+            .map(|(o, d)| {
+                let r = (d.xsize.max(d.zsize) * 8) as f32;
+                d.extracts
+                    * self
+                        .spots
+                        .iter()
+                        .filter(|s| s.pos.d2(&o.pos) <= r)
+                        .map(|s| s.metal)
+                        .fold(0.0, f32::max)
+            })
+            .sum::<f32>()
+            + self.defs.get(self.our_com).map_or(0.0, |c| c.make_m);
+        // at its peak: our extractors raided away leave theirs standing (rs082: ours went 3 -> 0 by 4:18, theirs on)
+        self.our_peak_inc = self.our_peak_inc.max(ours_inc);
+        // ...but no more than the spots we don't hold can yield: two players can't own one spot. Our peak (57.1 from
+        // 10:00, 23 extractors) was taken as theirs while BARb earned 41 at 10:00 - the budget read 1.8-4.1x BARb's real
+        // army from 4:00 to 16:00 and our army, 1.05-1.48x theirs, stood on defend (rs086, `inc=57.1 earned=7234 ...
+        // budget=7062` at 9:47 against a real 1737)
+        // at the rate of their own tier-1 extractor (their commander builds it)
+        let ext = self
+            .their_t1
+            .iter()
+            .filter_map(|&i| self.defs.get(i))
+            .filter(|d| d.is_mex())
+            .map(|d| d.extracts)
+            .fold(0.0, f32::max);
+        let mex_r: Vec<(Vec3, f32)> = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter_map(|o| {
+                self.defs
+                    .get(o.def)
+                    .filter(|d| d.is_mex())
+                    .map(|d| (o.pos, (d.xsize.max(d.zsize) * 8) as f32))
+            })
+            .collect();
+        // ...and not the spots we have watched stand empty: one seen empty more recently than their quickest constructor can
+        // raise their extractor yields nothing for them yet - a player who sees a spot empty knows it isn't theirs
+        // (rs106: their income read 64.0 at 13:43, our peak, while BARb earned 46-52; every spot we did not hold counted)
+        let claim = self
+            .their_t1
+            .iter()
+            .filter_map(|&i| self.defs.get(i))
+            .filter(|d| d.is_mex())
+            .map(|d| d.build_time)
+            .fold(f32::MAX, f32::min)
+            / self
+                .their_t1
+                .iter()
+                .filter_map(|&i| self.defs.get(i))
+                .filter(|d| d.mobile && d.builder)
+                .map(|d| d.build_speed)
+                .fold(0.0, f32::max)
+                .max(f32::EPSILON);
+        let empty = |s: &Spot| {
+            s.looked > 0
+                && (f - s.looked) as f32 / FPS < claim
+                && !self.world.enemies.values().any(|e| {
+                    self.defs.get(e.def).is_some_and(|d| {
+                        d.is_mex() && e.pos.d2(&s.pos) <= ((d.xsize.max(d.zsize) * 8) as f32)
+                    })
+                })
+        };
+        let free: f32 = self
+            .spots
+            .iter()
+            .filter(|s| !mex_r.iter().any(|(p, r)| p.d2(&s.pos) <= *r) && !empty(s))
+            .map(|s| s.metal * ext)
+            .sum::<f32>()
+            + self.defs.get(self.their_com).map_or(0.0, |c| c.make_m);
+        // ...and at least what their commander has built by now: it walks from their start to the spot it reaches
+        // soonest, builds there and walks on, as ours does - spots we hold or have watched stand empty left out. A player
+        // knows the other side's commander has not stood still because ours fell behind (rs136: their income read
+        // `inc=2.0`, their commander alone, until 2:37 while BARb earned 7.2 from minute 1, and our lab made four
+        // Construction Bots before its first Pawn; their commander killed the lab at 3:36)
+        let com_chain = self.defs.get(self.their_com).map_or(0.0, |c| {
+            let build = self
+                .their_t1
+                .iter()
+                .filter_map(|&i| self.defs.get(i))
+                .filter(|d| d.is_mex())
+                .map(|d| d.build_time)
+                .fold(f32::MAX, f32::min)
+                / c.build_speed.max(f32::EPSILON);
+            let now = f as f32 / FPS;
+            let mut left: Vec<&Spot> = self
+                .spots
+                .iter()
+                .filter(|s| !mex_r.iter().any(|(p, r)| p.d2(&s.pos) <= *r) && !empty(s))
+                .collect();
+            let (mut at, mut clock, mut sum) = (self.enemy_home, 0.0f32, 0.0f32);
+            while !left.is_empty() {
+                let step = |s: &Spot| s.pos.d2(&at).max(0.0) / c.speed.max(f32::EPSILON) + build;
+                let k = (0..left.len())
+                    .min_by(|&x, &y| step(left[x]).total_cmp(&step(left[y])))
+                    .unwrap_or(0);
+                let s = left.swap_remove(k);
+                clock += step(s);
+                if clock > now {
+                    break;
+                }
+                sum += s.metal * ext;
+                at = s.pos;
+            }
+            sum + c.make_m
+        });
+        // (no extractor known for them yet: no cap to read)
+        self.their_m_inc = seen_inc.max(com_chain).max(if ext > 0.0 {
+            self.our_peak_inc.min(free)
+        } else {
+            self.our_peak_inc
+        });
+        self.their_income_total += self.their_m_inc * dt;
+        self.m_inc = self.metal_flow(g, mi);
+        self.m_stored = mc;
+        self.h = self.horizon(g);
+        self.now = g.frame as f32 / FPS;
+        // what our eyes cover now: a spot inside some unit's sight radius is seen this frame
+        let eyes: Vec<(Vec3, f32)> = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter_map(|o| self.defs.get(o.def).map(|d| (o.pos, d.los)))
+            .collect();
+        for s in self.spots.iter_mut() {
+            if eyes.iter().any(|(p, r)| p.d2(&s.pos) <= *r) {
+                s.looked = f;
+            }
+        }
+        // where the frame's time goes, logged each minute (`[ANV-TIME]`): a part whose cost grows with the game shows
+        // there before the game slows (rs099: 976 real s for game minute 16, and nothing said which part)
+        let lap = |i: usize, t: &mut std::time::Instant, acc: &mut [f64; 5]| {
+            acc[i] += t.elapsed().as_secs_f64() * 1000.0;
+            *t = std::time::Instant::now();
+        };
+        let (mut t, mut acc) = (t0, self.time_ms);
+        self.refine_enemy_home();
+        lap(0, &mut t, &mut acc);
+        self.safety(g);
+        self.defs.e_inc = g.income(g.res_e);
+        // ours: the part of the income the other draws leave, and the store (spent over one reload in dps_paid)
+        self.defs.e_ours = (g.income(g.res_e) - g.usage(g.res_e)).max(0.0);
+        self.defs.e_sto_ours = g.current(g.res_e);
+        // theirs: the storage of what we have seen of them, read as full
+        self.defs.e_sto_theirs = self
+            .world
+            .enemies
+            .values()
+            .filter_map(|e| self.def(e.def))
+            .map(|d| d.storage_e)
+            .sum();
+        self.dgun(g);
+        lap(1, &mut t, &mut acc);
+        {
+            let (_, raider, ready) = self.spot_hold(g);
+            self.raid_home = self.raid_first(g, self.home, ready, raider).0;
+        }
+        self.builders(g);
+        lap(2, &mut t, &mut acc);
+        self.factories(g);
+        lap(3, &mut t, &mut acc);
+        // the economy forecast, logged at the harness's own sampling of the truth (live_series: every 5 game seconds)
+        // so `examples/sim_check.rs` can replay the model against what happened
+        if f % (5 * FPS as i32) == 0 {
+            let eco = self.eco(g);
+            let st = self.sim_state(g, &eco);
+            let o = st.run(30.0);
+            // and what the engine measures drawn now against the flows' own sum: a flow that draws nothing in truth (a lab
+            // between orders, a builder blocked) shows as model > use (rs122 4:30: 366 energy/s of flows, the store full)
+            let (fm, fe) = st
+                .flows
+                .iter()
+                .filter(|x| x.start <= 0.0 && x.left > 0.0)
+                .fold((0.0, 0.0), |a, x| (a.0 + x.m, a.1 + x.e));
+            g.log(&format!(
+                "[ANV-SIM] f={f} {} | in30 m={:.0} e={:.0} wasteM={:.0} missE={:.1} | now flows={fm:.1}/{fe:.1} use={:.1}/{:.1} pull={:.1}/{:.1}",
+                st.line(), o.m, o.e, o.m_waste, o.e_missing, g.usage(g.res_m), g.usage(g.res_e), g.pull(g.res_m), g.pull(g.res_e)
+            ));
+        }
+        // the raid forecast, logged every 30 game seconds: what can stand at the middle of the map (the edge of our
+        // half) now and 30, 60 and 120 s from now, as raid_by reads it; tools/raid_check.py sets it against the enemy
+        // fighters that really stood on our half then (owner, 2026-12-01: "nothing is to be left unmodelled, always have
+        // feedback")
+        if f % (30 * FPS as i32) == 0 {
+            let (_, _, ready) = self.spot_hold(g);
+            // the clock of their first fighter, as raid_by reads it
+            let mid = Vec3 {
+                x: (self.home.x + self.enemy_home.x) / 2.0,
+                y: 0.0,
+                z: (self.home.z + self.enemy_home.z) / 2.0,
+            };
+            let fc: Vec<String> = [0.0f32, 30.0, 60.0, 120.0]
+                .iter()
+                .map(|&t| {
+                    let r = self.raid_by(g, mid, t, self.their_first());
+                    // their commander apart (`c`): it costs as much as twenty raiders, and raid_check shows it apart
+                    let com = r.iter().any(|x| self.def(x.0).is_some_and(|d| d.commander));
+                    let (n, m) = r
+                        .iter()
+                        .filter(|x| self.def(x.0).is_some_and(|d| !d.commander))
+                        .fold((0.0, 0.0), |a, &(i, k)| {
+                            (a.0 + k, a.1 + k * self.def(i).map_or(0.0, |d| d.cost_m))
+                        });
+                    format!("+{t:.0}:{n:.1}/{m:.0}{}", if com { "c" } else { "" })
+                })
+                .collect();
+            g.log(&format!(
+                "[ANV-RAID] f={f} ready={ready:.0} mid={:.0},{:.0} n/metal {}",
+                mid.x,
+                mid.z,
+                fc.join(" ")
+            ));
+        }
+        if f % (2 * SLOW) == 0 {
+            self.army_tick(g);
+        }
+        lap(4, &mut t, &mut acc);
+        self.time_ms = acc;
+        if f - self.last_check >= 60 * FPS as i32 {
+            self.last_check = f;
+            self.check(g);
+            let a = self.time_ms;
+            g.log(&format!(
+                "[ANV-TIME] f={f} ms per minute: world={:.0} safety={:.0} builders={:.0} factories={:.0} army={:.0} total={:.0} own={} enemies={}",
+                a[0], a[1], a[2], a[3], a[4], a.iter().sum::<f64>(), self.world.own.len(), self.world.enemies.len()
+            ));
+            self.time_ms = [0.0; 5];
+            let parts: Vec<String> = self
+                .job_ms
+                .borrow()
+                .iter()
+                .map(|(k, (ms, n))| format!("{k}={ms:.0}/{n}"))
+                .collect();
+            g.log(&format!(
+                "[ANV-TIME] f={f} jobs ms/calls: {}",
+                parts.join(" ")
+            ));
+            self.job_ms.borrow_mut().clear();
+        }
+    }
+
+    /// Their base is where their labs are: the centroid of the enemy labs remembered, else the start assumed for them.
+    /// Not every building: extractors stand spread over the map by design, and their centroid is no base (rs099: one
+    /// extractor at (7604,1750) and a few more put their base at (6556,2346), 1700 from BARb's at (6899,684); the
+    /// scouts went there, and the army's every estimate took that point as where their units come from).
+    fn refine_enemy_home(&mut self) {
+        let b: Vec<Vec3> = self
+            .world
+            .enemies
+            .values()
+            .filter(|e| self.defs.get(e.def).is_some_and(|d| !d.mobile && d.factory))
+            .map(|e| e.pos)
+            .collect();
+        if !b.is_empty() {
+            let n = b.len() as f32;
+            let s = b.iter().fold(Vec3::default(), |a, p| a.add(p));
+            self.enemy_home = s.scale(1.0 / n);
+            return;
+        }
+        // no lab seen: the best of their starts that no look has ruled out (a look clears their commander's build reach
+        // around where the scout stood: their first buildings would be there), so the army's every estimate and the
+        // scout's next look follow what was found empty (army.rs `scout`)
+        let reach = self
+            .defs
+            .get(self.their_com)
+            .map_or(0.0, |c| c.build_distance);
+        if let Some(&(_, p)) = self
+            .their_starts
+            .iter()
+            .find(|(_, p)| !self.army.looked.iter().any(|(l, r)| l.d2(p) < r + reach))
+        {
+            self.enemy_home = p;
+        }
+    }
+
+    pub fn on_created(&mut self, g: &mut Game, u: i32, builder: i32) {
+        self.world.add_own(g, u, false);
+        self.ctr.created += 1;
+        let def = g.unit_def(u);
+        // the builder placed what it was told: its claim becomes the unit
+        if builder >= 0 {
+            self.claims.retain(|c| !(c.2 == builder && c.0 == def));
+        }
+    }
+
+    pub fn on_finished(&mut self, g: &mut Game, u: i32) {
+        self.world.add_own(g, u, true);
+        let def = g.unit_def(u);
+        let Some(d) = self.def(def).cloned() else {
+            return;
+        };
+        g.log(&format!(
+            "[ANV] built {} t={}s",
+            d.name,
+            g.frame / FPS as i32
+        ));
+        let d = &d;
+        let (builder, factory, armed) = (d.builder, d.factory, d.is_armed());
+        let (mobile, commander) = (d.mobile, d.commander);
+        if commander {
+            self.learn_commander(def, true);
+        }
+        if commander
+            && self
+                .world
+                .own
+                .values()
+                .filter(|o| self.def(o.def).is_some_and(|d| d.commander))
+                .count()
+                == 1
+        {
+            self.home = g.unit_pos(u);
+        }
+        if factory {
+            self.fac_order.remove(&u);
+            self.lab_value += d.cost_m;
+        } else if builder && !mobile {
+            // a construction turret is the lab's build power: it assists the lab of ours in its reach (the nearest)
+            self.lab_value += d.cost_m;
+            let at = g.unit_pos(u);
+            let lab = self
+                .world
+                .own
+                .values()
+                .filter(|q| q.done && self.def(q.def).is_some_and(|qd| qd.factory))
+                .min_by(|a, b| a.pos.d2(&at).total_cmp(&b.pos.d2(&at)))
+                .map(|q| (q.id, q.pos));
+            if let Some((l, lp)) = lab {
+                g.guard(u, l, 0);
+                g.log(&format!(
+                    "[ANV-NANO] f={} #{u} guards lab #{l} d={:.0}",
+                    g.frame,
+                    lp.d2(&at)
+                ));
+            }
+        } else if mobile && armed && !builder {
+            // a builder with a gun (the commander, a combat engineer) builds first: in the army the builders' step never
+            // picks for it (rs126: the commander joined the army at 0:00 and built nothing in 3 minutes)
+            self.army.join(u);
+        }
+    }
+
+    pub fn on_idle(&mut self, g: &mut Game, u: i32) {
+        // a build order ended with nothing of its kind standing there: the engine gave it up (when, and where the
+        // builder stood, tell why)
+        if let Some(o) = self.world.own.get(&u) {
+            if let Job::Build { def, pos } = o.job {
+                let r = self
+                    .def(def)
+                    .map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
+                if !self
+                    .world
+                    .own
+                    .values()
+                    .any(|q| q.def == def && q.pos.d2(&pos) < r)
+                {
+                    g.log(&format!(
+                        "[ANV-ORDER] f={} u={u} build {} at ({:.0},{:.0}) idle after {} frames, builder at ({:.0},{:.0})",
+                        g.frame, self.def(def).map_or("?", |d| d.name.as_str()), pos.x, pos.z, g.frame - o.job_frame, o.pos.x, o.pos.z
+                    ));
+                }
+            }
+        }
+        if let Some(o) = self.world.own.get_mut(&u) {
+            if self.rescue.contains_key(&u) {
+                // on a rescue, idle means it got there or lost the raider from sight: still the rescue's, sent again at
+                // the next look (rs174 f=6180: the commander idle, the rescue let go while the Grunt still shot the lab)
+                o.job_frame = g.frame - SLOW;
+            } else {
+                o.job = Job::None;
+                o.spend = 0.0;
+                o.vpm = 1.0;
+                o.job_frame = g.frame;
+            }
+        }
+        self.fac_order.remove(&u);
+    }
+
+    pub fn on_destroyed(&mut self, g: &mut Game, u: i32, attacker: i32) {
+        if let Some(o) = self.world.own.get(&u) {
+            if o.done && !self.wreck_read.contains(&o.def) {
+                self.wreck_watch.push((o.pos, o.def, g.frame));
+            }
+        }
+        self.engaged.remove(&u);
+        self.leave_claim.remove(&u);
+        self.walk_best.remove(&u);
+        self.world.own_destroyed(g, &self.defs, u, attacker);
+        self.army.leave(u);
+        self.claims.retain(|c| c.2 != u);
+        self.fac_order.remove(&u);
+    }
+
+    /// Our commander's D-gun, fired as a player fires it: at the enemy whose blast kills the most value, our own units
+    /// caught in it taken off, when that beats the energy the shot costs (in metal, at the converter's rate). It was
+    /// never fired (rs124: BARb's commander D-gunned 20 of our Pawns 9:48-10:26; ours fired nothing all game).
+    fn dgun(&mut self, g: &mut Game) {
+        let f = g.frame;
+        let Some(com) = self
+            .world
+            .own
+            .values()
+            .find(|o| o.def == self.our_com && o.done)
+        else {
+            return;
+        };
+        let Some(w) = self.def(com.def).and_then(|d| d.dgun.clone()) else {
+            return;
+        };
+        if (f - self.dgun_at) as f32 / FPS < w.reload || g.current(g.res_e) < w.cost_e {
+            return;
+        }
+        // the part of each unit's value one shot takes: its health or less, over its health
+        let took = |def: i32, hp: f32| -> f32 {
+            self.def(def).map_or(0.0, |d| {
+                let hp = if hp > 0.0 { hp } else { d.health };
+                let hit = w.damages.get(d.armor).copied().unwrap_or(0.0);
+                (hit / hp.max(f32::EPSILON)).min(1.0) * d.value(self.defs.e_per_m)
+            })
+        };
+        let cost = w.cost_e / self.defs.e_per_m.max(f32::EPSILON);
+        let mut best: Option<(f32, i32, f32, f32)> = None;
+        // the shot does not stop at its target: it runs on along the ground to the weapon's reach and hits everything
+        // within its blast of that line (rs135 7:12: `[ANV-DGUN] at corgator ... ours=-0` from (2305,1409), and four
+        // Energy Converters, two Solars and a Radar Tower of ours east of it died in the same second), so what it takes
+        // is counted along the whole path, theirs and ours
+        let r = w.aoe.max(f32::EPSILON);
+        // the blast reaches a unit at its surface: its body's radius farther than its centre (rs173 2:23: `[ANV-DGUN] at
+        // corak#18385 ... ours=-0`, and Construction Bot #11460, 34 from the Grunt, died to the shot; `ours` read -0 on all
+        // ten D-Gun shots of that game)
+        // A building's body is its footprint (def squares of 8 elmos, to its corner), not its model's radius: a Bot Lab
+        // 87 off the commander died to the shot at a Gator (rs187 f=4309, the only lab, `ours=-0`)
+        let body = |def: i32| {
+            self.def(def).map_or(0.0, |d| {
+                if d.mobile {
+                    d.radius
+                } else {
+                    d.radius
+                        .max((d.xsize as f32).hypot(d.zsize as f32) * 8.0 / 2.0)
+                }
+            })
+        };
+        // and the shot leaves from the commander's own body: what touches the blast around it is caught too, whichever way
+        // it aims (rs187 f=4308: the commander beside the Bot Lab it assisted fired east at a Gator, and the lab north of it
+        // took 4954 from the shot)
+        let muzzle = self.def(com.def).map_or(0.0, |d| d.radius);
+        let path = |q: Vec3, to: Vec3| -> f32 {
+            let (dx, dz) = (to.x - com.pos.x, to.z - com.pos.z);
+            let len = (dx * dx + dz * dz).sqrt().max(f32::EPSILON);
+            let (ux, uz) = (dx / len, dz / len);
+            let t = ((q.x - com.pos.x) * ux + (q.z - com.pos.z) * uz).clamp(0.0, w.range);
+            let (px, pz) = (com.pos.x + ux * t - q.x, com.pos.z + uz * t - q.z);
+            (px * px + pz * pz).sqrt()
+        };
+        // and ours walk on while it flies: each is where its velocity has it when the shot passes its point of the line
+        // (engine velocity in elmos a frame), and it is caught if either place lies in the blast (rs140 f=32190:
+        // `at corgator#1926 ... ours=-0`, and Construction Bot #167 died to our commander 19 frames later at (2447,1584))
+        let mine: Vec<(Vec3, Vec3, i32, f32)> = self
+            .world
+            .own
+            .values()
+            .filter(|q| q.id != com.id)
+            .map(|q| (q.pos, g.unit_vel(q.id), q.def, q.hp))
+            .collect();
+        let along = |q: Vec3, to: Vec3| -> f32 {
+            let (dx, dz) = (to.x - com.pos.x, to.z - com.pos.z);
+            let len = (dx * dx + dz * dz).sqrt().max(f32::EPSILON);
+            (((q.x - com.pos.x) * dx + (q.z - com.pos.z) * dz) / len).clamp(0.0, w.range)
+        };
+        for e in self
+            .world
+            .enemies
+            .values()
+            .filter(|e| e.los && e.pos.d2(&com.pos) <= w.range)
+        {
+            let gain: f32 = self
+                .world
+                .enemies
+                .values()
+                .filter(|q| q.los && path(q.pos, e.pos) <= r + body(q.def))
+                .map(|q| took(q.def, q.hp))
+                .sum();
+            let ours: f32 = mine
+                .iter()
+                .filter(|(p, v, def, _)| {
+                    let t = along(*p, e.pos) / w.speed.max(f32::EPSILON) * FPS;
+                    let r = r + body(*def);
+                    path(*p, e.pos) <= r
+                        || p.d2(&com.pos) <= r + muzzle
+                        || path(Vec3::new(p.x + v.x * t, p.y, p.z + v.z * t), e.pos) <= r
+                })
+                .map(|&(_, _, def, hp)| took(def, hp))
+                .sum();
+            let v = gain - ours - cost;
+            if v > 0.0 && best.is_none_or(|b| v > b.0) {
+                best = Some((v, e.id, gain, ours));
+            }
+        }
+        if let Some((v, id, gain, ours)) = best {
+            g.manual_fire(com.id, id);
+            self.dgun_at = f;
+            let name = self
+                .world
+                .enemies
+                .get(&id)
+                .and_then(|e| self.def(e.def))
+                .map_or("?", |d| d.name.as_str());
+            g.log(&format!("[ANV-DGUN] f={f} at {name}#{id} v={v:.0} gain={gain:.0} ours={ours:.0} cost={cost:.0}"));
+        }
+    }
+
+    /// A capture under way is an attack: the share taken since the last read, as the hit points it is worth, from the
+    /// nearest seen enemy able to capture, so the rescue and the fights answer it as they answer fire. A player sees the
+    /// capture bar on their own unit (rs194: the Cortex commander took our Tidal at f=8760-9060 and our Bot Lab at
+    /// f=10050-10540 - no factory for 89 s, army 0 at 6-8 min - and no line of ours knew; our commander left the fight)
+    fn captures(&mut self, g: &mut Game) {
+        let ids: Vec<i32> = self.world.own.keys().copied().collect();
+        for id in ids {
+            let p = g.unit_capture_progress(id);
+            let Some(o) = self.world.own.get(&id) else { continue };
+            let (was, at, def) = (o.capture, o.pos, o.def);
+            if let Some(o) = self.world.own.get_mut(&id) {
+                o.capture = p;
+            }
+            if p <= was {
+                continue;
+            }
+            let by = self
+                .world
+                .enemies
+                .values()
+                .filter(|e| e.los || e.radar)
+                .filter(|e| self.def(e.def).is_some_and(|d| d.can_capture))
+                .min_by(|a, b| a.pos.d2(&at).total_cmp(&b.pos.d2(&at)))
+                .map_or(-1, |e| e.id);
+            let hp = g.unit_max_health(id);
+            let dmg = (p - was) * hp;
+            let per_hp = self
+                .def(def)
+                .map_or(0.0, |d| d.value(self.defs.e_per_m) / d.health.max(f32::EPSILON));
+            g.log(&format!("[ANV-CAPTURE] f={} #{id} at ({:.0},{:.0}) taken={p:.2} (+{:.2}) by #{by}", g.frame, at.x, at.z, p - was));
+            self.world.damaged(g, id, by, dmg * per_hp, dmg);
+        }
+    }
+
+    /// A hit landed, ours on them or theirs on us: added to its shot, and the shots whose reload has passed measured
+    fn landed_hit(&mut self, g: &mut Game, victim: i32, victim_def: i32, attacker: i32, dmg: f32, weapon: i32) {
+        let reload = |defs: &Defs, w: i32| defs.weapon.get(&w).map(|x| (x.reload * FPS).max(1.0) as i32);
+        let f = g.frame;
+        let done: Vec<(i32, i32, i32)> = self
+            .shots
+            .iter()
+            .filter(|(k, v)| reload(&self.defs, k.2).is_none_or(|r| f - v.1 >= r))
+            .map(|(k, _)| *k)
+            .collect();
+        for k in done {
+            if let Some((vd, _, sum)) = self.shots.remove(&k) {
+                if let Some((n, share)) = self.defs.land(k.2, vd, sum) {
+                    // logged when first measured and at each doubling: the share as it settles
+                    if (n as u32).is_power_of_two() {
+                        let w = self.defs.weapon.get(&k.2).map_or(String::new(), |x| x.name.clone());
+                        let v = self.def(vd).map_or("", |d| d.name.as_str());
+                        g.log(&format!("[ANV-LAND] f={f} {w} on {v} shots={n:.0} share={share:.2}"));
+                    }
+                }
+            }
+        }
+        if weapon < 0 || victim_def < 0 {
+            return;
+        }
+        self.shots
+            .entry((attacker, victim, weapon))
+            .or_insert((victim_def, f, 0.0))
+            .2 += dmg;
+    }
+
+    /// One of ours hit one of theirs: measured as a shot of ours
+    pub fn on_enemy_damaged(&mut self, g: &mut Game, e: i32, attacker: i32, dmg: f32, weapon: i32) {
+        let vd = self.world.enemies.get(&e).map_or(-1, |x| x.def);
+        self.landed_hit(g, e, vd, attacker, dmg, weapon);
+    }
+
+    pub fn on_damaged(&mut self, g: &mut Game, u: i32, attacker: i32, dmg: f32, weapon: i32) {
+        let vd = self.world.own.get(&u).map_or(-1, |o| o.def);
+        self.landed_hit(g, u, vd, attacker, dmg, weapon);
+        // the damage as metal: the victim's cost per hp of it
+        let per_hp = self
+            .world
+            .own
+            .get(&u)
+            .and_then(|o| self.def(o.def))
+            .map_or(0.0, |d| {
+                d.value(self.defs.e_per_m) / d.health.max(f32::EPSILON)
+            });
+        self.world.damaged(g, u, attacker, dmg * per_hp, dmg);
+        // unseen as World::damaged reads it: the engine names the attacker even out of our sight and radar (rs133: a
+        // Guardian killed 15 Tidals 9:27-10:00 at 0% sight; a gate on `attacker < 0` heard none of it)
+        // our own shots and blasts are not theirs (rs135: our Pawns' fire and our D-gun were 'heard', spectator note)
+        let unseen = !self.world.own.contains_key(&attacker)
+            && (attacker < 0
+                || !self
+                    .world
+                    .enemies
+                    .get(&attacker)
+                    .is_some_and(|e| e.los || e.radar));
+        if unseen && weapon >= 0 {
+            self.hear_shot(g, u, weapon);
+        }
+        // a tower that hits us from farther than its def's range reaches that far (rs136: a Guard on the heights at
+        // (1232,1344) killed 13 Tidal frames at (1560,1032), 452 away, while every pick read `tw=0`)
+        if let (Some(e), Some(o)) = (self.world.enemies.get(&attacker), self.world.own.get(&u)) {
+            let d = e.pos.d2(&o.pos);
+            let r = self.world.hit_reach.entry(attacker).or_insert(0.0);
+            *r = r.max(d);
+        }
+        // a blip that hits us is known by its weapon, as a player reads the shot: the costliest def that carries it (a
+        // blip has no def; rs133: Guard corllt#18039, on radar all along and never in sight, killed 91 Tidal frames at the
+        // pond 4:32-10:00 while every pick read the site as free of towers)
+        if let Some(e) = self
+            .world
+            .enemies
+            .get(&attacker)
+            .filter(|e| e.radar && !e.los && e.def < 0)
+        {
+            let id = e.id;
+            let guess = self
+                .defs
+                .all
+                .iter()
+                .filter(|d| d.weapons.iter().any(|w| w.id == weapon))
+                .max_by(|a, b| {
+                    a.value(self.defs.e_per_m)
+                        .total_cmp(&b.value(self.defs.e_per_m))
+                })
+                .map(|d| (d.id, d.health, d.name.clone()));
+            if let Some((def, hp, name)) = guess {
+                if let Some(e) = self.world.enemies.get_mut(&id) {
+                    e.def = def;
+                    e.hp = hp;
+                    g.log(&format!(
+                        "[ANV-HEARD] f={} blip #{id} at ({:.0},{:.0}) read as {name} by its weapon",
+                        g.frame, e.pos.x, e.pos.z
+                    ));
+                }
+            }
+        }
+    }
+
+    /// How our army fights, one slow update at a time, for the per-minute check (CHECKLIST.md: units with an enemy in
+    /// reach not firing were 20-35% of contacts in the C++ core's `[ANV-IDLE]`; the Rust core logged `microContact=0` and
+    /// the four others as fixed zeros, so check_game's micro checks never ran)
+    fn micro(&mut self, g: &Game) {
+        let dt = SLOW as f32 / FPS;
+        for &u in &self.army.members {
+            let Some(o) = self.world.own.get(&u) else {
+                continue;
+            };
+            let Some(d) = self.def(o.def) else { continue };
+            let in_reach = self
+                .world
+                .enemies
+                .values()
+                .filter(|e| e.los || e.radar)
+                .any(|e| {
+                    self.def(e.def).is_some_and(|ed| {
+                        self.defs.dps(d, ed) > 0.0 && e.pos.d2(&o.pos) <= self.defs.range_vs(d, ed)
+                    })
+                });
+            // a shot within the slowest reload of its guns: between two shots a weapon reloads, and a Hammer (reload over a
+            // second) read as idle two updates in three. Within one update alone, rs208 logged idleInRange 46-85 against
+            // fired 20-38 a minute from 10:00 while the army fought
+            let reload = d
+                .weapons
+                .iter()
+                .filter(|w| !w.shield && !w.manual)
+                .map(|w| (w.reload * FPS).ceil() as i32)
+                .max()
+                .unwrap_or(0);
+            let fired = g.unit_last_shot(u) > g.frame - SLOW.max(reload);
+            let hits: Vec<i32> = o
+                .hits
+                .iter()
+                .filter(|h| g.frame - h.0 <= SLOW)
+                .map(|h| h.2)
+                .collect();
+            let hit = !hits.is_empty();
+            let outranged = hits.iter().any(|a| {
+                self.world
+                    .enemies
+                    .get(a)
+                    .and_then(|e| self.def(e.def))
+                    .is_some_and(|ed| self.defs.range_vs(ed, d) > self.defs.range_vs(d, ed))
+            });
+            let still = g.unit_vel(u).len2() <= 0.0;
+            let c = &mut self.ctr;
+            if in_reach {
+                c.contact += dt;
+                if !fired {
+                    c.idle_in_range += dt;
+                }
+            }
+            if fired {
+                c.fired += dt;
+            }
+            if hit && !fired {
+                c.no_reply += dt;
+                if still {
+                    c.still_hit += dt;
+                }
+            }
+            if outranged {
+                c.outranged += dt;
+            }
+        }
+    }
+
+    /// A blip is known by its speed, as a player reads a fast dot on radar as a raider (owner, 2026-12-01: "you can get
+    /// the unit from it's speed on the radar"). A unit can't go faster than its def's top speed, and moves at it while it
+    /// travels, so the fastest it was measured is read as the def whose top speed is the nearest at or above it: among
+    /// what their faction makes in tier 1, else among every mobile def (none of tier 1 is that fast). A blip never
+    /// measured moving stays unknown; one read by its weapon or seen keeps that def.
+    fn read_blips(&mut self, g: &Game) {
+        let ids: Vec<i32> = self
+            .world
+            .enemies
+            .values()
+            .filter(|e| !e.los && e.top > 0.0 && (e.def < 0 || e.by_speed))
+            .map(|e| e.id)
+            .collect();
+        for id in ids {
+            let (top, old) = (self.world.enemies[&id].top, self.world.enemies[&id].def);
+            // constructors too: a dot is whatever moves that fast, and their constructors are on the map more than their
+            // army early on (rs188: Construction Vehicles, top speed 51, measured at 51 and read as Lashers, 52, with
+            // constructors left out; five of them made their army 995 against a real 235 at 9:00 and ours sat on defend)
+            let fits = |d: &&crate::defs::Def| d.speed >= top;
+            let pick = |set: &mut dyn Iterator<Item = &crate::defs::Def>| {
+                set.filter(fits)
+                    .min_by(|a, b| a.speed.total_cmp(&b.speed))
+                    .map(|d| (d.id, d.health))
+            };
+            let guess = pick(
+                &mut self
+                    .their_t1
+                    .iter()
+                    .filter_map(|&i| self.defs.get(i))
+                    .filter(|d| d.speed > 0.0),
+            )
+            .or_else(|| pick(&mut self.defs.all.iter().filter(|d| d.speed > 0.0)));
+            let Some((def, hp)) = guess else { continue };
+            if def != old {
+                let name = self.def(def).map_or("?", |d| d.name.as_str()).to_string();
+                let e = self.world.enemies.get_mut(&id).expect("listed above");
+                e.def = def;
+                e.hp = hp;
+                e.by_speed = true;
+                g.log(&format!(
+                    "[ANV-HEARD] f={} blip #{id} at ({:.0},{:.0}) read as {} by its speed {top:.0}",
+                    g.frame, e.pos.x, e.pos.z, name
+                ));
+            }
+        }
+    }
+
+    /// What we see now: each finished unit of ours and its sight
+    fn eyes(&self) -> Vec<(Vec3, f32)> {
+        self.world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter_map(|o| self.def(o.def).map(|d| (o.pos, d.los)))
+            .filter(|x| x.1 > 0.0)
+            .collect()
+    }
+
+    /// A hit from a shooter we don't see: if only buildings carry its weapon, a building of theirs stands within the
+    /// weapon's reach of the hit, in ground we don't see (World::Ghost)
+    fn hear_shot(&mut self, g: &Game, u: i32, weapon: i32) {
+        let Some(q) = self.world.own.get(&u).map(|o| o.pos) else {
+            return;
+        };
+        let carriers: Vec<&crate::defs::Def> = self
+            .defs
+            .all
+            .iter()
+            .filter(|d| d.weapons.iter().any(|w| w.id == weapon))
+            .collect();
+        if self.world.heard.insert(weapon) {
+            // no unit fires it: a blast as a unit dies, its owner already gone (rs172 logged `carriers ` empty for
+            // weapons 788 and 753 with no attacker), not a shooter in the dark
+            let who = if carriers.is_empty() {
+                "none: a death blast".to_string()
+            } else {
+                carriers
+                    .iter()
+                    .map(|d| format!("{}{}", d.name, if d.mobile { "(mobile)" } else { "" }))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            };
+            g.log(&format!(
+                "[ANV-HEARD] f={} unseen weapon {weapon} on #{u}: carriers {who}",
+                g.frame
+            ));
+        }
+        if carriers.is_empty() || carriers.iter().any(|d| d.mobile) {
+            // a mobile shooter moves on: the unseen hits already count it where it struck (army.rs, econ.rs)
+            return;
+        }
+        // the shot names the weapon, not which of its carriers fired it: the costliest is what the army has to beat
+        // there (under-read, the army went in against nothing, rs132)
+        let Some(d) = carriers.iter().max_by(|a, b| {
+            a.value(self.defs.e_per_m)
+                .total_cmp(&b.value(self.defs.e_per_m))
+        }) else {
+            return;
+        };
+        let range = d
+            .weapons
+            .iter()
+            .filter(|w| w.id == weapon)
+            .map(|w| w.range)
+            .fold(0.0, f32::max);
+        let (def, hp, size) = (d.id, d.health, d.xsize.max(1));
+        let f = g.frame;
+        let eyes = self.eyes();
+        let i = match self
+            .world
+            .ghosts
+            .iter()
+            .position(|h| h.weapon == weapon && h.cells.iter().any(|c| c.d2(&q) <= range))
+        {
+            Some(i) => {
+                self.world.ghosts[i].cells.retain(|c| c.d2(&q) <= range);
+                i
+            }
+            None => {
+                // a building stands on its footprint's grid: the cells are that far apart (8 elmos a footprint square,
+                // engine fact)
+                let step = (size * 8) as f32;
+                let n = (range / step).ceil() as i32;
+                let mut cells = Vec::new();
+                for ix in -n..=n {
+                    for iz in -n..=n {
+                        let c = Vec3::new(q.x + ix as f32 * step, 0.0, q.z + iz as f32 * step);
+                        if c.d2(&q) <= range && !eyes.iter().any(|(p, los)| p.d2(&c) <= *los) {
+                            cells.push(c);
+                        }
+                    }
+                }
+                let id = -1_000_000 - self.world.ghosts.len() as i32;
+                self.world.ghosts.push(crate::world::Ghost {
+                    id,
+                    def,
+                    weapon,
+                    range,
+                    cells,
+                });
+                self.world.ghosts.len() - 1
+            }
+        };
+        let h = &self.world.ghosts[i];
+        let Some(pos) = ghost_pos(&h.cells) else {
+            return;
+        };
+        let (id, n) = (h.id, h.cells.len());
+        let pos = Vec3::new(pos.x, g.elevation(pos.x, pos.z), pos.z);
+        let known = self.world.enemies.contains_key(&id);
+        self.world.enemies.insert(
+            id,
+            crate::world::Enemy {
+                id,
+                def,
+                pos,
+                vel: Vec3::default(),
+                seen: f,
+                los: false,
+                radar: false,
+                building: false,
+                hp,
+                top: 0.0,
+                by_speed: false,
+            },
+        );
+        if !known {
+            g.log(&format!("[ANV-HEARD] f={f} {} at ({:.0},{:.0}) cells={n} from a hit at ({:.0},{:.0}) reach={range:.0}", self.def(def).map_or("?", |d| d.name.as_str()), pos.x, pos.z, q.x, q.z));
+        }
+    }
+
+    /// Each tick: the ground looked at since takes cells off every ghost; a ghost that is now seen for what it is, or
+    /// has nowhere left to stand, is gone
+    fn update_ghosts(&mut self, g: &Game) {
+        let eyes = self.eyes();
+        let mut gone = Vec::new();
+        for h in self.world.ghosts.iter_mut() {
+            h.cells
+                .retain(|c| !eyes.iter().any(|(p, los)| p.d2(c) <= *los));
+            let found = self.world.enemies.values().any(|e| {
+                e.id >= 0 && e.def == h.def && h.cells.iter().any(|c| c.d2(&e.pos) <= h.range)
+            });
+            match ghost_pos(&h.cells).filter(|_| !found) {
+                Some(p) => {
+                    if let Some(e) = self.world.enemies.get_mut(&h.id) {
+                        e.pos = Vec3::new(p.x, g.elevation(p.x, p.z), p.z);
+                    }
+                }
+                None => gone.push(h.id),
+            }
+        }
+        for id in gone {
+            self.world.enemies.remove(&id);
+            self.world.ghosts.retain(|h| h.id != id);
+            g.log(&format!("[ANV-HEARD] f={} #{id} gone", g.frame));
+        }
+    }
+
+    pub fn on_enemy_destroyed(&mut self, e: i32) {
+        self.world.enemy_destroyed(&self.defs, e);
+    }
+}
+
+/// Where a ghost stands as one point: the cell of its set nearest the set's middle (the middle itself can lie in ground
+/// we see, when the set is split around it)
+fn ghost_pos(cells: &[Vec3]) -> Option<Vec3> {
+    if cells.is_empty() {
+        return None;
+    }
+    let n = cells.len() as f32;
+    let m = Vec3::new(
+        cells.iter().map(|c| c.x).sum::<f32>() / n,
+        0.0,
+        cells.iter().map(|c| c.z).sum::<f32>() / n,
+    );
+    cells
+        .iter()
+        .min_by(|a, b| a.d2(&m).total_cmp(&b.d2(&m)))
+        .copied()
+}

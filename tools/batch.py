@@ -75,9 +75,16 @@ def _replay_engine(action):
         except OSError:
             pass
         return
-    PROCESS_SUSPEND_RESUME = 0x0800
-    h = ctypes.windll.kernel32.OpenProcess(PROCESS_SUSPEND_RESUME, False, pid)
+    # a stale pid file names whatever process Windows gave that id since: rs034 suspended batch.py itself, so suspend
+    # only a process whose image is the engine
+    PROCESS_SUSPEND_RESUME, PROCESS_QUERY_LIMITED_INFORMATION = 0x0800, 0x1000
+    h = ctypes.windll.kernel32.OpenProcess(PROCESS_SUSPEND_RESUME | PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not h:
+        return
+    buf, n = ctypes.create_unicode_buffer(1024), ctypes.c_ulong(1024)
+    ok = ctypes.windll.kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n))
+    if pid == os.getpid() or not ok or not os.path.basename(buf.value).lower().startswith("spring"):
+        ctypes.windll.kernel32.CloseHandle(h)
         return
     try:
         fn = ctypes.windll.ntdll.NtSuspendProcess if action == "suspend" else ctypes.windll.ntdll.NtResumeProcess

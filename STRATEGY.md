@@ -5,6 +5,9 @@ the code that implements it. Sources (public domain, kept locally under `ref/str
 Art of War* (Giles translation); Clausewitz, *On War*; Napoleon's *Military Maxims*.
 
 
+> **2026-11-30:** the script brain and the C++ patch named below were replaced by the Rust core (`core-rs/src/brain/`)
+> and removed from the repository (they are in the git history). The reasoning still holds; the locations don't.
+
 > **Status (2026-11-25):** there are no feature flags any more; the `F_*` flags were folded into the code
 > (commit 5e66eba). Each mechanism below says where it lives now: the script brain
 > (`Anarva/stable/script/anarva/misc/brain.as`, namespaces such as `Brain::Director`, `Brain::Production`) or the

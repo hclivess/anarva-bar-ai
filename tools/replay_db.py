@@ -34,6 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import run_replay  # noqa: E402
+import replay_deep  # noqa: E402
 
 LIB = os.path.join(ROOT, "ref", "lib")
 LOGS = os.path.join(ROOT, "runs", "replay_logs")
@@ -168,6 +169,13 @@ def play_one(db, meta, wall_minutes):
     keep = "\n".join(l for l in text.splitlines() if "[REPLAY]" in l or "Error" in l)
     with gzip.open(os.path.join(LOGS, meta["id"] + ".txt.gz"), "wt", encoding="utf-8") as f:
         f.write(keep)
+    # the deep capture (every order, queue, state, position, shot, the vision and the ground): kept gzipped so a later
+    # schema change re-ingests it (replay_deep.py reingest) without playing the replay again
+    deep = os.path.join(out, "LuaUI", "Config", "replay_deep.tsv")
+    if os.path.exists(deep) and os.path.getsize(deep) > 0:
+        ddb = replay_deep.connect()
+        replay_deep.ingest(ddb, meta["id"], replay_deep.keep(meta["id"], deep))
+        ddb.close()
     shutil.rmtree(out, ignore_errors=True)
     return status
 
@@ -185,6 +193,28 @@ def cmd_run(a):
     print(f"{len(todo)} replays to play ({len(index) - len(todo)} already in {a.db})", flush=True)
     for k, meta in enumerate(todo):
         # wall clock: the analyzer skips ahead at full speed; allow a generous multiple of the game length for loading
+        wall = max(a.min_wall, (meta.get("minutes") or 20) * a.wall_per_game_minute)
+        t0 = time.time()
+        status = play_one(db, meta, wall)
+        print(f"[{k + 1}/{len(todo)}] {meta['format']:7s} {meta.get('minutes', 0):5.1f} min {status:8s} "
+              f"{time.time() - t0:6.0f}s  {meta['file']}", flush=True)
+
+
+def cmd_deep(a):
+    """Play once more the replays played before the deep capture existed (done here, no deep data yet)."""
+    db = connect(a.db)
+    index = {m["id"]: m for m in json.load(open(os.path.join(LIB, "index.json"), encoding="utf-8"))}
+    ddb = replay_deep.connect()
+    have = {r[0] for r in ddb.execute("SELECT replay_id FROM d_meta WHERE status='done'")}
+    ddb.close()
+    have |= {f[:-7] for f in os.listdir(replay_deep.KEEP) if f.endswith(".tsv.gz")} if os.path.isdir(replay_deep.KEEP) else set()
+    order = {"1v1": 0}
+    todo = [index[r[0]] for r in db.execute("SELECT id FROM replays WHERE status='done'") if r[0] in index and r[0] not in have]
+    if a.format:
+        todo = [m for m in todo if m.get("format") == a.format]
+    todo.sort(key=lambda m: (order.get(m.get("format"), 1), m.get("format") or "", m.get("minutes") or 0))
+    print(f"{len(todo)} replays without deep data", flush=True)
+    for k, meta in enumerate(todo):
         wall = max(a.min_wall, (meta.get("minutes") or 20) * a.wall_per_game_minute)
         t0 = time.time()
         status = play_one(db, meta, wall)
@@ -218,7 +248,7 @@ def cmd_status(a):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["run", "ingest", "status"])
+    ap.add_argument("cmd", choices=["run", "deep", "ingest", "status"])
     ap.add_argument("dir", nargs="?")
     ap.add_argument("--db", default=os.path.join(ROOT, "runs", "replays.db"))
     ap.add_argument("--id")
@@ -227,7 +257,7 @@ def main():
     ap.add_argument("--min-wall", type=float, default=20.0, help="wall-clock minutes at least per replay (tool timeout)")
     ap.add_argument("--wall-per-game-minute", type=float, default=1.5, help="wall-clock minutes per game minute (tool timeout)")
     a = ap.parse_args()
-    {"run": cmd_run, "ingest": cmd_ingest, "status": cmd_status}[a.cmd](a)
+    {"run": cmd_run, "deep": cmd_deep, "ingest": cmd_ingest, "status": cmd_status}[a.cmd](a)
 
 
 if __name__ == "__main__":

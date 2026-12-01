@@ -155,6 +155,33 @@ the model's. `sim_check` replays every logged state through the same code the AI
 truth, so a change to a forecast is checked on every logged game before a single game is played. Reading the
 converter level off the game, for example, cut the energy error from 901 to 249 (rs122) without a game.
 
+## The decision replay
+
+The economy simulator replays one model: metal and energy over the next 30 s. It can't say what the AI would *decide*:
+which job a constructor takes, where the lab goes, what the build-order search puts first, where the commander retreats.
+Those decisions read the whole game through the engine (units, paths, build sites, the map), and none of that was kept.
+rs164, rs165 and rs166 each spent a full game on one lab-site choice made at 0:50.
+
+The decision tape keeps it. Every harness game now records, beside its demo and infolog, every question the AI asked
+the engine, every answer and every event (`runs/<run>/g00/tape_0.txt`; `core-rs/src/tape.rs`). Offline,
+`examples/decide.rs` hands the brain the same events and answers, and the brain decides again. Nothing is copied or
+modelled: the replay *is* the AI, running on a recording of its senses.
+
+```
+cd core-rs
+cargo run --release --example decide -- ../runs/rs167/g00 --check                              # does the replay reproduce the game?
+cargo run --release --example decide -- ../runs/rs167/g00 --to 3:00 --grep ANV-ORDER,ANV-FAC   # what would this code decide?
+```
+
+- Unchanged code gives the game's log back line for line (`--check` reports the first line where they part).
+- Changed code shows what it would have decided in the same situation, in seconds, before any game is played.
+  - It decides from the game as it really was up to the first changed order. After that the real game went on without
+    the new orders, so later decisions are read against what actually happened, not what would have.
+  - When the changed code asks the engine something the game never asked (a path to a new site), the tape has no
+    answer. A neutral one is given (a path's straight line), and the replay lists every such miss at the end.
+- `python tools/gen_tape.py` regenerates the callback wrappers (`src/tape_gen.rs`) after the core starts calling an
+  engine function it didn't call before.
+
 ## The replay analyzer
 
 ![One top-player 1v1 replayed from the analyzer's data: every unit and building each second, with income and army](docs/replay_analyzer.gif)
@@ -361,6 +388,187 @@ What this says, as reasons (the AI never reads these tables): winners field a la
 from both a bot lab and a vehicle plant; they spread it to scout and raid, then concentrate one main squad that holds
 their own half and pushes only when ahead; their core units are fast enough to reach where raids come. Squad and army
 lines: `[REPLAY] SQUAD`, `[REPLAY] ARMY` (analyzer), `[ANV-SQUAD]` (Anarvā).
+
+## The decision tree (wiki)
+
+[docs/wiki/index.md](docs/wiki/index.md) maps every decision Anarvā makes, from the start position to the army's
+target. For each one it gives what is chosen and among which options, when it runs, its inputs, the value formula, the
+tie-break and the log line, with file:line references and the replay citations from the code. One page covers each
+area: start, sight, valuation, the economy simulator, the raid model, builders, towers, labs, the order search, orders,
+safety, the commander, the army, scouting and the log tags. [open-gaps.md](docs/wiki/open-gaps.md) lists every fixed
+constant, threshold and fallback that is left.
+
+## Tools
+
+Every tool in `tools/` and `core-rs/examples/`, one section each, grouped by what it's for. Python tools run from the
+repo root (`python -I tools/<tool>.py ...`), the Rust examples from `core-rs/`.
+
+### Playing games
+
+#### `run_match.py`: one headless game
+Starts the headless engine with a game script (AIs, map, start rules, factions) and keeps the game's whole record in
+the run's folder: the infolog, the demo, the harness widget's files and Anarvā's decision tape (`ANV_TAPE`).
+`python tools/run_match.py runs/x/g00 --ai0 Anarva:anarva --ai1 BARb:hard --map "Hooked 1.1.1"`
+
+#### `batch.py`: a batch of games with a scoreboard
+Runs games through `run_match.py` (Anarvā alternates teams), prints a scoreboard and writes `results.json`. Under the
+working rules it runs one game at a time: `--games 1 --par 1`.
+
+#### `swing.py`: one game against BARb, stopped when outplayed
+The standard way to play a game. Reads the harness's true stats for both teams while the game plays, and stops it
+through the harness (`LuaUI/STOP`) when we are behind on both metal income and army in two samples running. Prints
+the moment, every stat and our decisions from the half minute before. Afterwards it runs `check_game.py`,
+`symbolize.py` on a crash, and the deep capture with the blind view.
+`python -I tools/swing.py runs/rs167 --map "Hooked 1.1.1" --side0 Armada --side1 Cortex --minutes 20`
+
+#### `batch_vs_winners.sh`: five games per change
+Runs `swing.py` games one after another (waiting for the last engine to close, and refusing while the owner's BAR
+client runs), then compares the batch with the 1v1 winners (`vs_winners.py`).
+`tools/batch_vs_winners.sh rs171 rs172 rs173 rs174 rs175`
+
+#### `live.py`: the live page
+A read-only web page of the game being played (or any finished run): score, battlefield, economy, every decision, the
+checks. See [Watching a game live](#watching-a-game-live). `python tools/live.py`, then <http://localhost:8790>.
+
+#### `install.ps1`: install the AI into BAR
+Copies the built library and the AI's info into the one install, `AI/Skirmish/Anarva/stable`. Only while BAR is closed:
+the engine holds the DLL. `powershell -File tools/install.ps1`
+
+### Assessing our games
+
+#### `check_game.py`: the per-game checklist
+Answers [CHECKLIST.md](CHECKLIST.md) minute by minute from a game's log: waste and stalls, army value against the
+enemy's real army and against the winners, whether the army moves, fights and kills, idle builders and labs. Gaps are
+ranked by the win chance they cost (`winprob.py`). `python tools/check_game.py runs/rs167/g00`
+
+#### `vs_winners.py`: our games against the 1v1 winners
+Minute by minute (income, army, extractors, builders, bank) and the opener (what stood before the lab, lab time, first
+fighter), our median against the winners' median, ranked by the winners' own spread. The first line is the next gap
+to work on. `python tools/vs_winners.py runs/rs163 runs/rs164 ...`
+
+#### `game_view.py`: the truth against what we believed
+Joins one of our games' deep capture (what happened) with Anarvā's log (what it knew and decided). `blind` lists each
+of our losses with whether its killer was seen, heard or targeted; `timeline` shows truth and decisions frame by frame;
+`capture` puts the run's demo into the deep database first. `python tools/game_view.py blind rs167`
+
+#### `analyst.py`: which of our states predict losing ground
+A gradient-boosted model over every logged game-minute: which of our measured states predict our share of the game
+falling in the next minute, ranked by permutation importance. A diagnostic for where to work; the AI never reads it.
+
+#### `raid_check.py`: the raid forecast against the truth
+Every 30 s the AI logs the enemy ground fighters it expects can stand at the middle of the map now and 30, 60 and 120 s
+later (`[ANV-RAID]`, from the same `raid_by` every extractor's hold and retake read). This sets each forecast against
+the deep capture: the fighters that really stood on our half then, all they had, and their commander apart. Reads a
+game's infolog, or with `--log` the decision replay of an older game with today's code.
+`python -I tools/raid_check.py rs167`
+
+#### `symbolize.py`: crash frames to source lines
+Turns the engine's stack frames in `SkirmishAI.dll` into Rust file and line through the PDB beside the build.
+`python tools/symbolize.py runs/rs167/g00/infolog.txt`
+
+### Offline: the AI's own code on recorded games
+
+#### `sim_check` (`core-rs/examples/sim_check.rs`): the economy model against the truth
+Plays every `[ANV-SIM]` state a game logged forward through the AI's economy model and sets it against the stores the
+harness measured. See [The economy simulator](#the-economy-simulator).
+`cargo run --release --example sim_check -- ../runs/rs124/g00 30`
+
+#### `decide` (`core-rs/examples/decide.rs`): the decisions played again
+Replays a game's decision tape through the brain: every pick, order, lab and retreat decided again by the current
+code. See [The decision replay](#the-decision-replay).
+`cargo run --release --example decide -- ../runs/rs167/g00 --to 3:00 --grep ANV-ORDER`
+
+#### `gen_tape.py`: the tape's callback wrappers
+Generates `core-rs/src/tape_gen.rs`: a recording and replaying wrapper for every engine callback the core calls, read
+from the engine header's argument names. Rerun when the core starts calling a new engine function.
+
+#### `gen_bindings.py`: the engine interface
+Generates the Rust bindings of the engine's AI interface (`core-rs/src/ffi/`) from the engine's C headers: the
+callback table's layout is the ABI, so it is never written by hand.
+
+### The replay library (top players)
+
+#### `fetch_leaderboard.py`: the official leaderboard
+Saves the BAR leaderboard (Small Team, Large Team, Duel, FFA) as `ref/leaderboard.json`, reading the page's data
+without running any of it.
+
+#### `build_library.py`: the library from the best players
+Downloads the most recent playable games of every leaderboard player, best ranked first, round-robin until the
+library holds the number wanted.
+
+#### `fetch_replays.py`: replays by preset and skill
+Finds and downloads high-skill public replays this install can play back (duel, team, FFA; by skill, by map).
+`python tools/fetch_replays.py ref/lib --preset duel --map "Hooked 1.1.1" --want 20`
+
+#### `fetch_vsbots.py`: one human against several BARbs
+Finds public replays where one human beat several BARb bots, and downloads the playable ones.
+
+#### `rapid_extract.py`: files out of a game package
+Extracts (or lists) files from a Rapid `.sdp` package in the BAR data folder: the game's unit definitions and scripts.
+
+#### `run_replay.py`: play replays with the analyzer widget
+Plays demos headless with the analyzer widget and keeps each one's `[REPLAY]` lines.
+
+#### `replay_db.py`: every replay played once, into SQLite
+Plays every downloaded replay once and stores the per-minute data in `runs/replays.db`, so no replay is played twice.
+`python tools/replay_db.py run`; `status` shows progress per format.
+
+#### `replay_deep.py`: the deep capture
+Ingests the analyzer's full record of a replay (every unit's life, order, queue, state change, shot, position and
+sight each second, economy, vision, wrecks) into `runs/replays_deep.db`. Raw files are kept gzipped, so a schema change
+re-ingests without replaying. Also captures our own games (`capture`).
+
+#### `replaylib.py`: questions over the deep capture
+The query library the views use: who built what, when, where and with what; what each side had, saw and ordered;
+where fights were and who won them. `from replaylib import Replay`
+
+#### `replay_view.py`: one replay, building by building
+The replay view the rules ask for before any change: `build` (building by building, both teams), `eco`, `unit` (one
+unit's life), `fights`, `apm`. `python tools/replay_view.py build <id> --until 300`
+
+#### `analyze_replays.py`: economy curves and milestones
+Per-player development curves and milestone times from the analyzer's `[REPLAY]` lines.
+
+#### `analyze_comm.py`: what commanders do
+Where commanders stand minute by minute, what they do and build, when they are in contact and when they die, by
+player kind.
+
+#### `analyze_groups.py`: how fighters move together
+From the deep capture: fighters linked when within weapon range of each other, the group sizes and whether they stand
+on the enemy's half, per minute, for winners and losers.
+
+#### `analyze_vsbots.py`: how one human beats several BARbs
+The human's curve against the bots' (each and combined) and what the human built when.
+
+#### `analyze_maps.py`: the maps as a player studies them
+From the map archives: size, starts, extractor spots, base-to-base path and its narrowest choke, water, vents, wind.
+Writes the JSON `check_game.py` reads.
+
+#### `cluster_replays.py`: play styles found, not labelled
+Each player-game as measured features, a Gaussian mixture with the cluster count chosen by BIC, each cluster described
+by what sets it apart, with its replays, so a finding holds for the cluster whose replays show it.
+
+#### `winprob.py`: win chance from a minute's state
+A cross-validated logistic model per minute (extractors, incomes, army, labs, constructors) of who wins a 1v1.
+Measurement only: `check_game.py` uses it to rank our gaps by the win chance they cost. The AI never reads it.
+
+### Figures for this page
+
+#### `make_live_gif.py`: the live page as a GIF
+Screenshots the live page in a throwaway headless browser and pans through its sections (`docs/live_page.gif`).
+
+#### `make_replay_gif.py`: one replay as a GIF
+Every unit of both teams second by second from the deep capture, with clock, income and army (`docs/replay_analyzer.gif`).
+
+#### `make_sim_gif.py`: the simulator as a GIF
+Each 30 s forecast against the measured stores, from `sim_check --paths` (`docs/simulator.gif`).
+
+#### `viz_replays.py`: the winners' curves against one of our games
+What 1v1 winners have by each minute (median and middle half) next to one Anarvā game (`docs/replay_research.gif`).
+
+#### `viz_units.py`: unit and placement figures
+Which units winners build each minute, metal killed per unit type, and where winners place extractors, energy and
+defences on a map, minute by minute.
 
 ## Where the core came from
 

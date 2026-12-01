@@ -4,6 +4,9 @@
 what an army is made of, when it engages, how it moves and what it shoots. The same doctrine applies:
 no static thresholds, every choice comes from live game facts and measurements.
 
+> **2026-11-30:** the script brain and the C++ patch named below were replaced by the Rust core (`core-rs/src/brain/`)
+> and removed from the repository (they are in the git history). The reasoning still holds; the locations don't.
+
 There are no feature flags any more (folded into the code, commit 5e66eba). Status labels say where a
 behaviour lives: **script** = `Anarva/stable/script/anarva/misc/brain.as`; **core** = the C++ patch
 (`core/circuitai.patch`, branch `anarva129`); **partial** = only part of it is built; **limit** = needs a

@@ -26,16 +26,15 @@ and [TACTICS.md](TACTICS.md).
 
 ## Layout
 
-- `Anarva/stable/`: the AI (`AIInfo.lua`, `config/anarva/`, `script/anarva/`; the brain is `misc/brain.as`).
-- `core/circuitai.patch`: Anarvā's changes to BARb's CircuitAI (branch `anarva129` in `ref/circuitai`).
+- `core-rs/`: the AI, a Rust library built as `SkirmishAI.dll` (`src/brain/` decides: start, economy, sites, army).
+- `Anarva/stable/`: what BAR needs besides the library (`AIInfo.lua`, `AIOptions.lua`).
 - `tools/`:
-  - `install.ps1 -Name AnarvaDev -Dll <core>`: a side-by-side test copy.
-  - `batch.py`, `run_match.py`: headless matches.
+  - `install.ps1`: installs the built library into the one `Anarva` folder.
+  - `swing.py`, `batch.py`, `run_match.py`: headless matches with the swing stop.
   - `replay_db.py`: the replay database.
-  - `gen_facts.py`: unit facts.
   - `analyze_maps.py`: map analysis.
-- `installer/`, `build.py`, `.github/workflows/`: per-OS release archives.
-- `ref/` (gitignored): CircuitAI source, unit defs, replays.
+- `.github/workflows/ci.yml`: build, clippy and tests of the Rust core.
+- `ref/` (gitignored): unit defs, replays.
 
 ## 2026-11-25: first games after the rework
 
@@ -1115,3 +1114,1534 @@ docs/spectator/swe166..170.md, swe166-170-summary.md.
   - Next gap: single-Flash pickets against Incisor pairs (swe279: posts at win share 0.48, the four extractors lost at
     picket sites while the army of 10 arrived one unit at a time); the third extractor at 120-136 s (winners 31-52 s).
   - Notes: docs/spectator/swe278*.md - swe282.md, swe278-282-summary.md.
+
+## 2026-11-28/29: swe283-303 (square-law pickets, the long CPU game) and the converter/commander/CPU fixes
+
+- **swe283-287, picket raider strengths summed per site; plant sites by tower cover (core 0742430c):** stops 4:00, 6:00,
+  3:00, 3:00, 3:00; extractors 5/11/5/4/6 vs 5/9/5/5/5. Three extractors were lost to single Grunts at picket sites (swe283).
+  Notes: docs/spectator/swe283-287-summary.md.
+- **swe288-292, picket posts by the square law (`PicketHolds`, `PicketCost`, `seenT`):** stops 3:00 x4, 5:00. Three of the
+  3:00 stops came on tiny totals (118 and 138 damage; one kill each) while level or ahead. swe292 had a 2.3x army it
+  never used. Notes: docs/spectator/swe288-292-summary.md.
+- **swe293-297, ledger raid = max(model, RaidExists(t), seen):** stops 3:00, 5:00, 3:00, 4:00, 5:00; extractors 5/6/6/7/8
+  vs 4/7/3/6/9. Notes: docs/spectator/swe293-297-summary.md.
+- **swe298-302, op targets on their half count their unseen army; stay-home raiders due >= RaidExists:** stops 3:00,
+  3:00, 4:00, 4:00, 3:00. Stay-home now acts. The raiders-due count reads 3-10x too high, because the model's lab makes
+  raiders at full rate from ~66 s while BARb builds constructors first. Next: correct it with scout sightings. Notes:
+  docs/spectator/swe298-302-summary.md.
+- **swe303, one long game with no swing stop (owner: "run one long game with swing off, spectator on"):** lost at 26:09,
+  when the commander died.
+  - CPU: no freeze. The slowest game minute took 21.5 s of real time. `Command::Update` peaked at 3.9 s per game minute
+    (single calls >100 ms). `Radar::Update` reached 4868 ms per minute, with 316-321 ms single calls at 19-20 min.
+  - Loss causes:
+    1. No energy converter was ever built. The bank sat at its cap (6378/6600 E, 2411 E/s income), and `armmakr` read
+       7568 builder-ms per metal against an extractor's 384. BARb had 11 converters by 11:00 and twice our metal from
+       20:00.
+    2. The commander reclaimed the 19-min battlefield 1221 from base with a Morty 538 away (ANV-DEAD f=47082, pick
+       `16:-` = RECLAIM).
+    3. The army lead was not used, and enemyArmyKnown read 43 against a true 583.
+  - Notes: docs/spectator/swe303.md.
+- **Fixes after swe303 (core + script; batch swe304-308):**
+  - Converter yield in the core job value (BuilderManager): a converter draws only the surplus energy. That energy is
+    free when the bank would overflow within a job window, else priced at pE (>= the converter's own rate). Before this,
+    converters had no yield and were paid back by income alone. New log line: `[ANV-CONV]`.
+  - The commander's risk test values a reclaim job at the wreck metal of its area, and times it as walk + reclaim. A new
+    bridge, `AiReclaimJob`, carries the core's rule (AnarvaReclaimTime/Metal). Before, a reclaim job was valued as the
+    commander's whole income share over the horizon and beat any risk.
+  - CPU (installed after swe304-308): `Radar::Update` computes the site-independent parts once per update (unit
+    cover/stakes, the producers' unwatched approach samples). `OursThreatened` reads our buildings' stakes from a
+    per-frame cache instead of recomputing them per enemy.
+- **swe304-308 (converter yield + commander reclaim valuation): 0/5.** Stops: army 3:00 (265 vs 386, 330 vs 386),
+  damage share 4:00 (0.42 with army 660 vs 344), damage share 3:00 (0.02 and 0.06).
+  - vs_winners (runs/vs_winners_304-308.txt): 3:00 army 330 against the winners' median 364 (q1 234). Top gaps:
+    the opener (extractors/energy before the lab 2/1 vs 3/3, 1:00 energy 50 vs 78), 2:00 army 0 vs 86 and
+    4:00 extractors 5 vs 9.
+  - The army stops are not, on their own, "outplayed". In replays.db, 50 of the 107 1v1 winners trail their opponent's
+    army by more than a tenth at 3:00, and 41 still do at 4:00.
+  - The swe307/308 stops came from scout attrition: the first scout Rover's death plus a lone Rover against a Grunt,
+    104-492 hp in total. At the stop we led in army 440 vs 258 and 330 vs 215, and in income and buildings.
+  - The replay view against [MADO]Artur91 (Comet Catcher, 18a2046b, team 1) and [APM]Hellontoast (ea25036b, team 0),
+    both Armada vehicle-plant winners: their plant made Rovers from 84-96 s, with one constructor in between. Ours made a
+    scout Rover, then 2 constructors, because every fighter valued 0.00 (no enemy seen, raid due at 149 s).
+- **Raid estimate from sighting their lab (batch swe309-313):** `Production::ObserveRaidLab` runs every second. When
+  their lab is in LOS, it counts the armed non-builders we know of (in raider strength units, k) over the time since
+  their lab (T). The rate is then taken as (k+1)/T, the upper end: the next unit may be in progress.
+  - `RaidCount(t)` = k + rate × (t − tSeen) from that sighting, and every raider count uses it: RaidExists, RaidFloor,
+    stay-home "raiders due", the commander's risk, Command's unseen-army cap, and Command's pre-contact site losses.
+  - A lab seen standing before the model's lab time moves the lab time and the raid earlier.
+  - Before this, the model put every metal into raiders from the lab's first second: "10.4 raiders due" at 2:24 in swe307,
+    against BARb's 129-258 army metal.
+  - Smoke smk41: their plant was seen at 132 s with 1.9 raider units in 76 s, so 0.04/s against the model's 0.12/s. BARb
+    then had 146 metal at 2:00 (≈2 units) and 386 at 3:00. The forecast gives ≈3.8 units at 3:00 (true ≈5.5); the model
+    gave ≈14. New log line: `[ANV-RAIDOBS]`.
+- **swe304-308 spectator verdict:** neither change got a chance to act. There were 0 `[ANV-CONV]` lines and no reclaim
+  order. BARb's `UpdateMetalTasks` returns from every extractor branch, and it reaches the converter only when no spot
+  is open, energy is already full and there are fewer guards than workers. The bank sat at its cap with metal at 0
+  (swe307/308).
+  - **Fix (core, built, installed after swe309-313):** a converter job is queued beside the extractor jobs, one per
+    constructor. The builders' job value decides: it values only the surplus energy, free while that would overflow the
+    bank, and gives no value without a surplus. The old gates are removed.
+  - `tools/vs_winners.py`: where half of the winners or more share one value, the gap uses the winners' whole range.
+    The quartile spread is 0 there, and dividing by it ranked "1:00 army" at 31000000 from our scout Rover.
+  - Side findings, still open:
+    - The commander's redirect loop on far extractors: 13 `CommRedirect` lines in 8 s (swe307 f=5060-5320).
+    - CommDefend chases the scout's killer 4500-6000 away, for 1-2 s at a time.
+  - Jammers: never built (#129). 1v1 winners build them in 11 of 107 games, all after ~15 min.
+- **swe309-313 (raid sighting): 0/5.** Two stops were measurement errors.
+  - The harness's `killed_m`/`lost_m` were unit counts. swe310 read kill share 0.33 from 2 kills against 4 losses,
+    while we had killed 240 metal and lost 181.
+  - `army_m` counted units still in the lab: swe309 read 186 vs 266, while the finished armed units were 155 vs 146.
+  - The first sighting saw k=0 in 4 of 5 games, because their raiders were out. That gave 2-10x too few raiders.
+- **swe314-318 (converters offered beside extractors, harness in metal): 0/5.**
+  - Real stops: swe315, swe316 and swe317 (6 far extractors lost to single Incisors).
+  - Small-total stops: swe314 (209 hp) and swe318.
+  - One converter was built. The converter's surplus read the energy builders request; during a metal stall that stays
+    high, so the surplus read 0 (swe314 f=4144: pull 160 against 120 income, bank 1239/1350).
+- **Fixes (batch swe319-323):**
+  - The raid sighting counts every armed unit ever seen, once, alive or dead (`AiGetEnemyIds`). When more have been seen
+    than the forecast says exist, the forecast is re-based (smk43: 4.2 at 225 s).
+  - The converter's surplus uses the energy actually spent (`GetEnergyUsed`, the engine's usage) instead of the pull.
+  - The harness logs damage in metal (`dmgm_out`/`dmgm_in`: hp taken × metal per hp). Widgets get no attacker, so the
+    damage is credited to the opposing team.
+  - swing.py judges damage share in metal. It judges a damage or kill share only once the metal exchanged reaches a
+    tenth of what the smaller side owns, the same tenth it uses for every stat; on hp alone, one scout's death stopped
+    swe312 and swe314.
+
+### swe319-323 spectator verdict (2026-11-29) and the changes for swe324-328
+
+Stops:
+- swe319: 6:00 on damage share 0.33.
+- swe320: 4:00 on army+buildings 2720/3515.
+- swe321: 3:00 on army 330/386, while we led on income (18.1 vs 11.2).
+- swe322: 5:00 on metal income 14.6/24.9 (BARb went bot lab and raided with Grunts).
+- swe323: 5:00 on damage share 0.29, while we led on income, army and kills.
+
+Games ran longer than swe314-318, most of which stopped at 3:00 (docs/spectator/swe319-323-summary.md). Findings:
+- **Converter:** picked 20-27 times on the walk and never built in swe319-322; built at 115 s in swe323.
+- **Raid forecast:** the sighting re-base fixed the Incisor undercount (0.8-0.9x of the truth). It was 1.9x high against Grunts (9.7 due vs 5 alive) because kills were never subtracted.
+- **Far extractors:** 14 lost to single raiders.
+- **swing.py:** the army stat has no floor, and hp on buildings that survive counts as metal lost.
+
+Changes for swe324-328:
+- **Raid forecast, alive count:** `Production::RaidAlive` is the count made less the seen raiders that died. An id that leaves the enemy list died (`raidDeadIds`). It is used at every site that used `RaidCount`.
+- **Opener, symmetric raid:**
+  - Each plan's raid arrival moves by its own lab time until their lab is seen. This is the rule Update already applied once our lab stood, so plans were judged by a model the AI dropped the moment its lab stood.
+  - smk48, t=35 s: the spot-first plan's arrival 192 vs 147 for lab-now.
+  - Raid losses counting the tail's claims: 3103 vs 3772. Values: V 6810 vs 6916.
+  - What still decides it is the economy. The third spot is 232 elmos out, and taking it first costs the lab 46 s (30 s of that is the walk). Winner 18a2046b's third spot was 167 elmos out, so "3 extractors before the lab" depends on where the start puts the spots.
+- **Opener log:** the opener now logs each plan's raid charge and the tail's (`raid -N (tail -N arr .. lab .. prod .. far ..)`).
+
+### swe324-328 (0/5) and the changes for swe329-333
+
+Stops:
+
+| game | stop | stat |
+|---|---|---|
+| swe324 | 4:00 | army+buildings |
+| swe325 | 4:00 | army+buildings |
+| swe326 | 7:00 | army; doubtful, we were +39% overall |
+| swe327 | 6:00 | metal income 13.5/21.5 |
+| swe328 | 6:00 | metal income 15.8/18.1 |
+
+- **Opener:** the plan shift acted (arrival = lab + 92 s) and the opener was unchanged.
+- **Raid forecast:**
+  - With their lab never seen, nothing was subtracted: 14.4 due against 4 Grunts.
+  - Where the lab was seen, it fell to 2-3 against 15-23, because `AiGetEnemyIds` skips hidden enemies (`InitScript.cpp`, `IsHidden`). A raider that walked out of sight counted as dead.
+- **Far extractors:** 18 lost to single raiders (docs/spectator/swe324-328-summary.md).
+
+Changes for swe329-333:
+- **New bridge `AiGetKnownEnemyIds`:** every enemy the core holds, hidden included. The core drops one only on its death, a transfer or an out-of-map id; the age-out is off in `EnemyManager.cpp`. The death test uses it.
+- **`RaidAlive`:** subtracts the seen raiders that died whether or not their lab was seen.
+- **`RaidRateNow` times `ArmyShare()`:** our own labs' cumulative army metal over army + constructor metal. Their lab faces our economy and our trade-off. Before this the model sent every metal to raiders: 15.5 due at 3:07 against 172 army metal (smk49). smk50: 2.0-3.1 due against 172-387.
+
+### swe329-333 (0/5) and the changes for swe334-338
+
+Stops:
+
+| game | stop | stat | note |
+|---|---|---|---|
+| swe329 | 6:00 | metal income | |
+| swe330 | 5:00 | metal income | |
+| swe331 | 5:00 | metal income | |
+| swe332 | 3:00 | army | false stop: we led income 15.8 vs 8.9 |
+| swe333 | 5:00 | metal income | borderline |
+
+- **Hidden raiders:** they now stay counted (swe330: the number due rose 4.4 -> 6.0 after the re-base).
+- **Builders:** 3 at 4:00 against the winners' 6, with our army above the winners' upper quartile (docs/spectator/swe329-333-summary.md).
+
+Cause (swe331 `[ANV-PROD]` f=6309-7609): the lab valued Flashes against 1000-1480 metal of Incisors "theirs" while BARb's whole army was 560 against our 1241. `brain.as` floored the unseen enemy at our own surface strength ("they earn as we do"), so every Flash raised the enemy it was valued against.
+
+Changes for swe334-338:
+- **Floor removed:** `eSurf = max(seen, RaidFloor)`.
+- **`ArmyShare()`:** the start plan's computed share (`Opening::planArmyShare`), not our realized lab split, which echoed our own Flashes. smk51 used the realized split: E 1553-3575 against 172-734.
+- **`RaidFloor`:** subtracts the seen raiders that died.
+
+smk52 result: E about 1.1-2x the truth in like units, and 4 constructors by 4:00 instead of 3.
+
+### swe334-338 (1/5: swe335 won at 7:19) and the changes for swe339-343
+
+Results:
+
+| game | result | note |
+|---|---|---|
+| swe334 | stopped at 3:00 on army, 186 vs 266 | false stop: we led income 15.8 vs 11.2 |
+| swe335 | won at 7:19 | their commander was killed in our attack |
+| swe336 | stopped at 7:00 on energy | stalled with 1900 metal banked |
+| swe337 | stopped at 5:00 on damage share | borderline |
+| swe338 | stopped at 7:00 on damage share | mostly false: 13-18 units sat home, 1628 metal floated on one lab |
+
+Mechanisms (docs/spectator/swe334-338-summary.md):
+- **E no longer follows S.** Without a sighting E is 0.8-2.7x the truth. After a sighting it reads low.
+- **planArmyShare is inert.** It reads 0.99 because the plan's 2-3 constructors are averaged over a 27-minute horizon.
+- **The dead-raider subtraction acts.**
+
+Builders were 4/4-5 at 4:00/5:00 against the winners' 6/7.
+
+Changes for swe339-343:
+- **The raid forecast** (`RaidCount`) subtracts the enemy lab's first constructors: the chosen plan's own schedule (`planCons` every `planConEvery` from their lab, their metal in raiders' worth).
+- **`ArmyShare`** is gone.
+- **`swing.py`'s army stat** counts only a gap of at least a tenth of the smaller side's army+buildings, as the shares already did.
+
+smk53: the lab built constructor, Stout, constructor, constructor, constructor by f=5533, then Flashes.
+
+| time | metal income, ours vs BARb | army, ours vs BARb |
+|---|---|---|
+| 4:00 | 13.5 vs 19.2 | |
+| 6:00 | 31.8 vs 24.9 | 1435 vs 1205 |
+
+### swe339-343 (0/5) and the change for swe344-348
+
+Stops:
+
+| game | stop | stat | note |
+|---|---|---|---|
+| swe339 | 5:00 | damage share | borderline; we led income 31.6 vs 22.7 |
+| swe340 | 8:00 | kill share | 19 Flashes went into Levelers with an estimated loss of -152 |
+| swe341 | 3:00 | income | premature |
+| swe342 | 4:00 | income | real: a single Incisor raid |
+| swe343 | 5:00 | income | real: a single Incisor raid |
+
+- **Constructors subtracted from the forecast:** this acts. The lab now makes 3 constructors first, and builders reach the winners' median by 5:00.
+- **The forecast against a raiders-first BARb:** it is now too low against one, because their lab was never sighted (no `ANV-RAIDOBS` in any game). The first scout left at 226-255 s.
+- **The scout's info value:** it spanned seen..forecast, which is about 0 with the low forecast.
+
+Change for swe344-348: while their lab is unseen, the top of the span is the raiders-first forecast (`RaidExistsRush`). The two openings BARb can play bound what exists, and the scout pays when they call for different builds.
+
+smk55:
+- A Rover went out at f=1701 and saw their lab at 99-104 s, with 2.3 raiders out. The lab then made Flashes from f=3689.
+- At 4:00: income 15.8 vs 14.6, army 806 vs 480.
+- At 6:00 our income had fallen to 13.5 against 24.9, with 3205 metal in buildings. Under investigation.
+
+### swe344-348 (0/5) and the change for swe349-353
+
+Stops:
+
+| game | stop | stat |
+|---|---|---|
+| swe344 | 5:00 | income |
+| swe345 | 5:00 | income |
+| swe346 | 3:00 | income |
+| swe347 | 5:00 | damage share |
+| swe348 | 5:00 | income |
+
+- **The scout pick acts:** it was the 1st or 2nd pick in every game.
+- **It reached their lab in one game only** (swe348, rate 0.04/s, true).
+
+The income drop recurs, from three causes:
+- builders chose towers, nano turrets and converters over open extractors;
+- the commander built towers 1100-1500 out;
+- an energy stall when the converter and six Rovers drew 309 E/s against 164 income.
+
+Cause of the commander's towers (`BuilderManager.cpp` extractor value): a builder that a constructor would beat to the spot was credited only with its head start (`tOther - busy`). For a far spot that read as 43 s (swe345 f=4513: tower 8.2 against extractor 568-764 builder-ms per metal).
+
+Change for swe349-353: the window is now this builder's yield to the horizon less the constructors' whole-schedule loss. That loss is a greedy crew schedule over every open spot, with the spot against without it, each spot's income to the horizon. The constructor that skips this spot claims every later one sooner.
+
+smk56:
+- The commander picks extractors and solars near base.
+- MEXVAL windows read 100-700 s for far spots instead of 20-45 s.
+- 3 far extractors were still lost to single Incisors at 200-248 s.
+
+### swe349-353 (0/5) and the change for swe354-358
+
+Stops:
+
+| game | stop | stat |
+|---|---|---|
+| swe349 | 5:00 | income |
+| swe350 | 3:00 | income |
+| swe351 | 7:00 | damage share 0.09 |
+| swe352 | 6:00 | damage share 0.19 |
+| swe353 | 6:00 | damage share 0.39 |
+
+- **Cascade window:** it acts and is not overstated (near spots get the head start; far spots 347 s, swe352 f=4641). Towers and radars still beat extractors per metal: 0.86-21 against 23-500.
+- **Lone raiders:** 15 extractors were lost to lone Grunts.
+- **Enemy estimate:** we counted 43-86 enemy army against a true 594-1391 at 5-6 min, because units out of view were forgotten.
+
+Change for swe354-358: the lab's enemy estimate is now `max(in sight, Remembered(), RaidFloor)`. `Remembered()` is every armed enemy seen and not seen to die, from the same id ledger as the raid forecast, which uses `AiGetKnownEnemyIds`.
+
+smk57: E 143-431 against BARb's army of 129-648 metal.
+
+| time | metal income, ours vs BARb | army, ours vs BARb |
+|---|---|---|
+| 4:00 | 18.1 vs 15.8 | 555 vs 129 |
+| 6:00 | 24.9 vs 22.7 | 1308 vs 648 |
+
+Open problems:
+- towers, radars and advanced solars outrank extractors per metal;
+- single-unit guards churn and do not kill raiders.
+- **swe354-358 (remembered enemy army in the lab's estimate): 0/5**, all stopped at 5:00 (damage share 0.46/0.36, metal
+  income 11.2/22.7, 15.8/22.7, 15.8/18.1). Army level with the winners (806 vs 826 at 5:00), but extractors were 5/5/6
+  at 3/4/5:00 against the winners' 6/9/12. Builders chose radars and towers over extractors: a 69-metal radar was valued
+  at 6573-10581 (`[ANV] Radar`) and a 94-metal light laser at 2729. CPU: the heaviest module took 175 ms per game minute
+  and no call took over 4 ms (swe357 `[ANV-PROF]`). Late game is not re-measured since the Radar::Update fix.
+  Notes: docs/spectator/swe354-358-summary.md.
+- **Fixes (batch swe359-363):**
+  - Radar: a covered unit counts as its stake x warning (R / enemy speed) / horizon, not its whole stake.
+  - Tower: raiders are counted as killed once, not on every round trip. Each producer's raid loss is weighted by
+    min(1, answer x raid dps / health): the lab at the whole game value had read 19477.
+- **swe359-363: 0/5.** Stops: damage share 6:00 (0.44, 0.32), metal income 5:00/4:00/3:00.
+  - Radar values fell to 85-486, and one radar was built in five games.
+  - Extractors at 3/4/5:00 rose to 5/6.5/8 and 4:00 income to 17.0 (from 11.2; winners 19.1).
+  - The tower value still spiked to 13667-29111 within 30 frames of an extractor loss.
+  - Lone raiders took 10 extractors, and 8 of 15 ops against them killed nothing.
+  - Notes: docs/spectator/swe359-363-summary.md.
+- **Fixes (batch swe364-368):**
+  - The spike: `SpotRaids` timed the measured loss rate from the first loss. At that moment it read 1 loss per second x
+    the horizon. It is now timed from the first possible raid arrival. The tower's measured term uses exposure /
+    (losses + 1) for both lives; before, the covered life fell back to the horizon floor.
+  - An op whose target outruns it now goes to the producer of ours the raider reaches first, among those the squad
+    reaches before it. Before, the op ended "target gone".
+  - `[ANV] MexPorc` lines now log the value's terms.
+
+## 2026-11-29 swe364-368 (raider intercept, tower measBase from raidArrive, measured term) - docs/spectator/swe364-368-summary.md
+- Stops 7:00/3:00/5:00/5:00/5:00 (damage x3, income x2). Extractors 3/4/5:00 5/6/8.5 (winners 6/9/12); builders 3/3.5/3.5 (5/6/7).
+- Tower spikes 921-2048 (were 13667-29111). Intercept acted twice, killed nothing; ops still end "target gone" when the raider leaves sight (12 of 13 lone-raider ops 0 kills).
+- Top problem: Rovers chosen vs unseen Incisors (enemyArmyKnown 0-120, truth 600+), 27 lost; converters at 2:0x with 6-15 metal; energy 50 vs 78 at 1:00.
+- After: no BARb fallback for labs/army/lab choice; Brain::Crew names the constructor (AiUnitFreeIn): smk64 9 named orders, 6 built (were 9 of 52). Builders' DefaultMakeTask (core extractor/energy jobs) still to replace.
+
+## 2026-11-29 swe376-380 and the commands-only rework (no task layer, no MexPorc) - docs/spectator/swe376-380-summary.md
+- Owner: "direct commands are more deterministic than some random task system ... no more fuzzy abstract shared queues ...
+  mexpork ... wipe it out". Done: every building is an engine command to one named builder (`Brain::Orders`); no
+  waiting queue (an order no builder gains by is not given); the core's own tasks are aborted unread (`core tasks
+  aborted N`); MexPorc deleted (its loss helpers live on as `namespace Loss`); second lab, nano and our half-built frames
+  are the builders' own jobs (Work kinds 5, 6, 4). smk311: metal income 18 vs 20 at 4:00 (was 8.9 vs 18.1).
+- **swe376-380: 0/5.** Stops 3:00 energy x2, 4:00 army+buildings, 5:00 damage x2. Top gaps (vs_winners): metal bank 643 vs
+  245 at 2:00, energy income 50/60/100 vs 78/164/190 at 1-3 min.
+- **Fixes after it (smk312-318):**
+  - Energy price forward: while energy income is short of what the labs need for the metal we spend (labs' energy per
+    metal x (income + bank/horizon)), energy is priced at that ratio's inverse (replays Hellontoast 57d1df6a, Artur91
+    18a2046b: 2-3 extractors, 2 solars, then the lab).
+  - Extractor value subtracts the generator cost of the energy its metal needs; lab and nano value are bound by the metal
+    and energy left unspent (`[ANV-PROD]`).
+  - Generators valued at two sites, beside the base or within the builder's reach (`[ANV-EVAL]`): the base filled up at
+    4:32 and the commander saw no generator site; minutes 5-7 gave 22 extractors and no energy (smk314/315). smk316: energy
+    300 vs the winners' 257 at 5:00 (was 197).
+  - A lab no longer values a fighter's fight while two slots from now still come before the earliest raid (" early N"):
+    second constructor at 115 s (was 218 s), 4 constructors at 3:00 (winners 4.5; was 2), smk318.
+  - Crash: a core task removed before the poll aborted it reached `IRepairTask::Cancel` on a dead task (smk316 6:37);
+    `AiTaskRemoved` now drops it. `Bridge_DefCanReach` clamps points onto the map (off-map crash, smk310).
+
+## 2026-11-29 swe381-390, smk319-327: job time, the lab assist - docs/spectator/swe386-390-summary.md
+- **swe386-390: 0/5.** Stops: 5:00 metal income; 6:00 damage share 0.18 and 0.25; 5:00 damage share 0.25 and 0.13.
+  Killed 817 and lost 2262 over the batch. Gaps are in runs/vs_winners_386-390.txt. Army at 4:00 was 361 against the
+  winners' 602.
+- **Replay view** (winner [MADO]epienriz 6241036b against ours, swe387):
+  - Theirs: vehicle plant done at 1:03. The commander built winds until 1:55, then guarded and repaired the plant past
+    4:00. A Rover came every 3-4 s, about 25 units by 3:52.
+  - Ours: 8 units by 3:53, a Blitz taking 18 s and a constructor 28 s. The commander kept building solars and extractors
+    and first assisted at 3:32.
+- **Changes:**
+  - `Work::JobTime`: a job's time includes when its metal and energy can be paid. The builder's share of the income
+    comes from its share of the build power. Extractors at 3:00 averaged 7.0.
+  - Lab and nano value use the spending left after the build power already ordered (`Orders::OrderedBuildPower`). An
+    Eye is valued at its heat, and the rez lab at its wreck metal.
+  - SurfPower's live efficiency enters as a sqrt, weighted by the number of fights seen.
+  - Work kind 8, "assist the lab": a GUARD on the lab. It is worth the metal the lab can spend that nothing else spends,
+    times Production's value per metal, over the unit's build time. `OwnWorth` judges an assist by what it adds.
+  - One converter helper, `ConverterDraw`, counting finished converters only; it feeds `RealPull`.
+- **smk326:** 28 assist orders; the commander's first came at 6:23. Army 440 at 3:00 and 612 at 4:00 (was 361; winners
+  602). The bank filled again from 6:00 (1630/1650), with energy waste and no converter. Batch swe391-395 is next.
+
+## 2026-11-29 swe391-400, smk328-330: lab-death crash, the enemy army we never saw - docs/spectator/swe391-395-summary.md
+- **swe391-395: 0/5.** Swings at 6:00 (3 games) and 5:00; swe395 crashed at 4:53. Killed 1020, lost 1668. Gaps are in
+  runs/vs_winners_391-395.txt. Army at 4:00 was 440 against the winners' 602. Kind 8 (assist the lab) acted 3-23 times
+  a game: a Blitz took 7.6 s guarded against 14.4 s alone.
+- **Crash (swe395 4:53, Access violation):** a Grunt killed our vehicle plant. BARb's lab fallback in
+  `CFactoryManager::DisableFactory` (`checkBuilderFactory`) then queued a replacement plant itself, through core tasks
+  our orders had already aborted. Removed: the builders decide labs (Work kind 5). smk328 ran 8 min clean.
+  `tools/swing.py` now prints `CRASH at m:ss (frame N) in ...` instead of "no swing" for a crashed game.
+- **Enemy army:** the lab built constructors at a Director ratio of 6-15 while BARb's army was larger. The core does not
+  forget enemies; the army had never been seen (12-23% of the map per minute, no radar; known 26 against a true 506,
+  swe394). Changes:
+  - The new bridge `AiGetLostEnemies` adds the enemies we lost track of (SCRIPT_SIGHT.md).
+  - `Economist::InferredEnemyThreat` bounds the estimate below by what the enemy's estimated income buys at our own
+    strength per income. Unscouted, the ratio now reads 1.0 (smk330), the guess a player makes before scouting.
+  - Seen in `[ANV-CHECK]`: "lost track N", "inferred threat X vs seen Y".
+- **smk330:** army 1021-1272 at 5:00-8:00, BARb's 1220 at 8:00. Lost track read 120-355 metal.
+- **swe396-400: 0/5.** Swings at 5:00 (3 games), 6:00 and 7:00, all on damage share (ours 0.18-0.36). Army at 4:00 was
+  361 against the winners' 602. In swe396 one Incisor killed 9 Rovers near our base, and the op against it killed
+  nothing. Gaps are in runs/vs_winners_396-400.txt.
+
+## 2026-11-29 smk331-336: hit chance with blast and lead, their income from spots, the enemy army bound
+
+- **HitChance** (brain.as): a weapon's chance to hit now counts its blast radius (engine DoExplosionDamage: damage falls
+  linearly to the edge; the radius is damageAreaOfEffect/2) and its predictBoost (engine GetLeadVec: lead error uniform in
+  ±(1-predictBoost)). predictboost is a new fact (`tools/gen_facts.py`, Facts::PredictBoost). The old model equalled the
+  engine for predictBoost 0 but scored every splash weapon as a point shot (Rover choice against Grunts, swe396 4:44-5:07).
+- **EcoPos claim rate**: unseen spots count as theirs at the rate we found spots taken among the spots we looked at, faded by
+  the time since we looked (age / cross time). smk333, their income estimate against BARb's real one: 6.6/6.6 at 2:00,
+  17.3/20.4 at 4:00, 32.3/31.8 at 7:00 (the old estimate read our own income, 78.8 at 7:00).
+- **Enemy army inference**: the old one (our strength per income × their income) read r 2.4 against a true 0.94 at 3:00
+  (smk333: BARb's lab made 386 of army while ours made 7 constructors). A lab ceiling (their labs' fighter rate, no faster
+  than their income) alone read 1836 of army at 5:00 against BARb's true 258 (smk335: its metal went into 3730 of statics
+  by 6:00), r 0.3 while 2.4x ahead. Both are ceilings; the lower holds: smk336 inferred stays under what we see, r follows
+  the true ratio times the trade (5:00: true 2.27, trade ~0.45, r 1.0). The gap there is fight quality: damage in metal
+  1776 dealt vs 1756 taken at 8:00 with 2.3x the army.
+- Batch swe401-405 on this.
+- **swe401-405: 0/5**, every swing on damage share at 5:00-6:00 (0.16-0.41); killed 861 against 1946 lost. r no longer
+  pinned (1.0 in 1 of 20 minutes, was 16 of 20). Spectator: raiders drew one unit at a time; no attack while ahead; the
+  lab built constructors while behind.
+- **Pickets answer raids**: a posted unit joins an op on a raider on our side if it arrives within the fight time plus
+  the raider's kill time on our building nearest it (hp / its dps). Fight time alone: ops of 1 unit (swe401, two Grunts
+  killed 5 extractors and a solar). smk337: ops of 3-9 units.
+- **The first fighter in time**: a fighter passed over comes only after what the lab makes instead (the longest build
+  time of its unarmed options); the just-in-time test used two of the fighter's own build times. smk337-338: first Blitz
+  at 141 s, army 31 vs 146 at 2:00; smk339: first Blitz at 97 s, army 141 vs 26 at 2:00, killed 146 against 100 lost at 4:00.
+- Batch swe406-410 on these two.
+
+## 2026-11-30: swe431-435, site occupancy, reclaim share (installed, untested)
+
+**swe431-435** (aim churn fixed, wreck reclaim priced by the delay): 1 win (swe431, BARb's commander at 6:41), 4 swing
+stops on damage share (0.29, 0.35, 0.24, 0.21; swe432/434/435 at 5:00 while ahead on army 2.5-9.3x). Ground aim acted on
+7.5% of shots in contact (11 hits of 16 judged). Wreck orders 44 (were 0-1), but up to 7 constructors went to one field.
+Opener gap unchanged (energy before the lab 1 vs the winners' 3; energy income at 1:00 50 vs 78). Notes:
+`docs/spectator/swe431-435-summary.md`. swe436-440 stopped at swe438 for the owner's own test game.
+
+**Changes since, installed 2026-11-30, not yet played:**
+- *Site checks read the occupancy map* (owner: "we merged the map for you, you know all the occupied positions").
+  `Bridge_CanBeBuiltAt` asked only the terrain sector and the engine; it now also runs the site search's footprint test
+  (`FindBuildSite` at radius 0) against our blocking map: our buildings, the sites given to other builders, lab exit lanes
+  (`block_map.json` yards). Before: two constructors to one solar 5 frames apart (smk358 f=13920/13925); a solar in the
+  lab's exit (owner's game, 2026-11-30).
+- *Exact sites are reserved* (`Orders::Issue`): only searched sites were blocked; now every new site is, except a frame we
+  resume or an upgrade over our own extractor. A re-issued order drops its own reservation before it is checked again.
+- *Reclaim by share*: a field's value for a builder is what is left after the builders already there reclaim while it
+  walks, shared by reclaim speed (swe431 f=11850: 7 constructors to one field; swe433: all 7 on reclaim at 6:00).
+- *Display*: an `&out` dictionary read is written back even when the key is missing ("ordered -47763603 s ago").
+- `core/circuitai.patch` regenerated against f4a6ca3 (applies cleanly).
+
+**Open:** risk at wrecks a raider just made reads ~0 (RiskPDeath sees only enemies in sight; the killer out of sight is
+forgotten - needs its last-known state at our loss); one-unit answers to lone raiders (all five games); enemy extractors
+seen and then out of sight don't mark a spot taken.
+
+### 2026-11-30 (later): owner's test game
+- The site check broke every extractor order: 203 of 203 failed with "no site or target", and the commander stood idle on
+  its spot. BARb reserves all metal spots in the blocking map against every building, extractors included. Fix
+  (installed): an extractor is placeable when the metal manager reads the spot open and the engine check passes
+  (`Bridge_CanBeBuiltAt`).
+- With nothing drawing energy, the commander built a solar and three winds in the first 37 s while the store stood full at
+  1052/1052. Cause: a builder valued a generator's whole output, wasted or not. Fix (written, not installed, no game yet):
+  only the part of its output that is used counts. The rest is income above the real draw, less the converters' spare room,
+  whenever the store is full by the time the generator stands. `[ANV-EVAL]` logs `used`.
+- Constructors were sent to metal spots held by enemy extractors. The spots' open flag counts our and allied extractors
+  only. New `EcoPos::TheirSpot` (written, not installed, no game yet): an enemy extractor we know of, in sight or seen before,
+  marks its spot taken for the builder's extractor pick and the expansion order. The core keeps a building's record until
+  we look at its place and find it gone.
+- The site check also refused every site before the first frame, so the opener saw `0 energy options ... labs:` and
+  planned extractors only: 6 extractors, no lab, energy stalled at 1:00 (owner's game). Fix (built, installs when BAR
+  closes): before frame 1 the terrain and engine checks decide.
+- The opener had no exit with no lab to plan: it held the commander on extractors alone, so the builders' valuation never
+  ran and never saw the energy stall. Now it hands over at once when no lab can be placed (installed, no game yet).
+
+### 2026-11-30, check games smk359-361 (Comet Catcher, Armada vs Cortex, swing stop)
+- smk359: no lab by 2:17. `Bridge_CanBeBuiltAt` called FindBuildSite with radius 0, which probes `endr*endr*4 = 0`
+  offsets, so every non-extractor site was refused once the game began. Now one cell of search (4 nearest offsets).
+  The opener also fell back to the pre-game site when no site beside the commander was free; it is now checked
+  live (else near home, else not an option): the refused solar site had been ordered twice.
+- smk360: lab 54 s, 3 failed orders in 6 min, update max 8.8 ms (was 100). vs winners: inside their q1-q3 from 3:00
+  (m_inc 15.8 vs 12.6, 5:00 24.9 vs 24.8, army 990 vs 826); opener gap stays (1 energy before lab vs 3, 2 mex vs 3).
+  Solar and nano ordered in the vehicle plant's exit: a finished order released its block, so every finished
+  building left the blocking map with its yard. Now the block stays with the building (the core frees it on death).
+- smk361: lab 55 s, yard clear, 3 failed orders. Swing at 5:00 on damage share 0.21 vs 0.79: raids still go out
+  one unit at a time ("route for 1 units" x16); the open combat item, next.
+
+### 2026-11-30, extractor range (owner: "metal extractors have a range they dont need to be built directly on"; "use the game's own tests")
+- An exact extractor order whose centre is refused looks for the nearest site the game itself allows: BAR's spot finder and
+  mex denier ported into the bridge (AiMexValidAt, AiMexSpotHeld). A first copy that judged only squares within one radius
+  accepted a site the game refused (smk363 spot 43).
+- Our own unfinished frame on the spot is resumed where it stands (smk366 spot 74: the commander's frame, left for a Grunt
+  raid, read "centre refused (engine)" and an extractor was sought around it).
+- Cameras: set back half their sight and searched within the other half; a cell is ordered again only after more losses
+  there (smk367: 17 "failed build armeyes ... no site" in 17 s).
+- smk367: 0 extractor failures, 13 extractors / 35.8 M at 6:00. smk368: 0 failed orders, lab 54 s, 6 extractors at 3:00.
+  Still open: fights (swing on damage share 0.24-0.33 in smk365-368), constructors at 4:00 (2 vs winners 4-7, smk368).
+
+### 2026-11-30, tooling and raids (smk370-375)
+- Tooling (owner: "keep the tooling up to date and use it"): swing.py stops a game through `LuaUI/STOP`, so the demo is
+  written (smk368/369 had been taskkilled to 0 bytes); run_replay.py sets `ReplayEndFrame` from the demo's last keyframe;
+  `tools/game_view.py capture|blind|timeline` gives our games the winners' deep capture.
+- Heard hits: a contact is dropped only against an enemy in radar or sight now. Before this, a Wolverine remembered at
+  their base cancelled the contact of an unseen one that killed a Flash (smk370 f=10740).
+- Ops: new targets are chosen first, then leftover units reinforce. A candidates line once a minute shows each spot's
+  defence, loss, walk time and score (zero scores had been dropped silently).
+- Raid defence: their placed commander's reach is counted only for the time their side has to react, which is our walk
+  inside the target's sight or their radar (`ViewTime`), plus the fight. Before this, every spot read 6.5 (smk372). The
+  running op now uses the same measure, which removed the 256 launch/recall flips of smk373.
+- smk374, swing at 3:00 on metal income (11.2 vs 13.5, extractors 4 vs 5). Two causes:
+  - Two solar frames cancelled at progress 0 counted as producers lost to raids. Producer life read 143 s, every free
+    spot was worth 0, the plant's constructor value was 0.00 and its first constructor came 1:12 late. Fixed: the core
+    exposes the killer (`AiDeathAttacker()`, SCRIPT_SIGHT.md), and only a death with an attacker is a loss.
+  - Raids launched and were recalled the next update. The home value of the units being judged counted those same
+    units as the existing answer: about 0 at home and full once they had walked. Fixed: those units are left out of
+    the answer (`DefenceGainGroup(..., excl)`), at launch and on the recall alike.
+- `[ANV-TRADE]` / `[ANV-DMG]` counted raw damage; the commander's D-Gun read as Flashes taking 146048. They now count at
+  most the hp a hit took, as the harness does.
+- Owner's tactic (#131): fight from among their buildings (cover, their own fire on their economy, death splash).
+  It is open; a replay view of winners' raids comes first.
+
+### smk376-377 (2026-11-30): producer losses, home value over the absence, recall as a marginal
+
+- **smk375 is no result:** `out` is reserved in AngelScript, so the script did not compile and the AI dismantled at f=81.
+  `tools/swing.py` now prints `NO SCRIPT: <first ERR line>` instead of "every stat even or ours".
+- **Producer losses count only kills** (`AiDeathAttacker() >= 0`). smk376: Lm reads "-" until the first real kill. The
+  plant's first choice was a constructor at f=1740 (smk374: f=4108 with cancelled solar frames read as losses).
+  Extractors 6/4 at 3:00 and 9/7 at 5:00.
+- **The home value excludes the judged units** (smk374's launch/recall flapping is gone). That alone overshot. With
+  every judged unit left out the baseline is "no answer anywhere", and RaidEval counts raids over the whole economic
+  horizon, so home read 2000-25000 against raid gains of about 100: 110 "stay home" and 1 raid in 5 minutes (smk376).
+  **Fix:** `DefenceGainOf(..., win)` counts only the raids within the raiders' absence. Both raid terms are linear in
+  the horizon, so the window is the same evaluation over min(Hr, win). At launch the absence is Home → target → Home;
+  for a running raid it is the squad → target → Home. smk377: 14 launches. Home still reads 300-5000 with 0 raiders
+  due; the remaining cause is the `(sU/R)^2` odds against an empty "stay" group (open).
+- **smk377 flapping, new cause:** a Flash was recalled for a Grunt another op already fought, then relaunched in the
+  same frame (10 recalls and 12 launches in 1:20, f=4830-6600). **Fix:** the recall values what the raid's units ADD
+  to the op on that enemy (fight with both minus fight without them), the launch's own join test. Judged in smk378.
+- **Open (smk377 spectator):**
+  - 7 of 14 raids went to spots BARb never held: (7584,5200) and (7488,3728).
+  - Their income reads 17.6/25.3 against a true 13.5/18.1.
+  - Both come from the dark-spot claim model. "open from -": no scout ever saw an open spot on their side, so every
+    dark spot within a crossing counts as taken. The cap at our own extractor count is the parity prior; it is not
+    the bug (smk376: theirs == ours). The gap is the scout look at their extractor field, and then claim order from
+    their start.
+  - At 4:00-4:30 all 5 Flashes were on 5 one-unit raids, and the army went from 2x BARb's to behind it.
+- **Open:** one enemy op takes every free unit ("a defended objective takes every free unit"), so a second Grunt finds
+  "free 0" (smk376 3:34-3:45, three extractors lost). That needs a unit-by-unit allocation across the live threats,
+  the detach loop's marginal test applied to free units.
+
+### smk378-379 (2026-11-30): where BARb claims, and from which base
+- **smk378** (recall as a marginal): no launch/recall flapping (stay home 191 -> 11, none free 8 -> 0); swung at 7:00 on
+  damage share 0.28. 9 of 10 raids went to spots BARb never held, no building killed. BARb's true claims from (6899,684)
+  ran west along the ground; two spots 645/1080 away in a straight line came last (6:27, 6:52). Our order was straight-line.
+- **smk379** (claim order by their commander's ground walk, `TheirWalk`, also in "their income"): swung at 5:00 on damage
+  share 0.34 (income 27.2 vs 15.8, extractors 11 vs 6). 5-7 of 28 raids now reached real extractors (smk378: 1 of 10),
+  each with an LLT beside it: no building killed. But the order was ranked from (7372,3072), the box centre: the enemy
+  base estimate never left it (blind input, now logged as "from base" in [ANV-CHECK]). BARb started at (6899,684) in 70 of
+  70 Comet Catcher games.
+- **Fix (smk380)**: core `GetEnemyBasePos` takes the best evidence first - a seen lab, else their buildings in their start
+  box, else all buildings, else the box (`CSetupManager::InEnemyBox`); [ANV-CLAIMORDER] logs again whenever it moves.
+- Open: a prior before anything is seen (our own start valuation of their box costs 49 s pregame: too slow as it is);
+  price the LLT at each target before launching; the 2-second launch/recall churn at (7568,1536); scouts lost 5 of 6.
+
+## 2026-11-30: the Rust core (core-rs) plays its first openings - rs006-rs017
+
+The brain is now Rust modules in `core-rs/src/brain/` (no AngelScript, no CircuitAI). The first games found these, each
+fixed as a computed decision (5-minute games vs BARb hard, Armada vs Cortex, Comet Catcher Remake 1.8):
+
+- **What a lab is** (rs007/008: no lab ever built). BAR's labs carry `canMove`, so `isAbleToMove` is no test. `mobile` is
+  now what the engine's `UnitDef::IsImmobileUnit` means (a move type or flight); a factory is an immobile builder with a
+  mobile option. MoveData getters are read only when `UnitDef_isMoveDataAvailable` (they dereference unchecked).
+- **Path queries for flyers** (rs009: crash in the pathfinder for the Construction Aircraft, path type -1): flyers take
+  the straight line, `path_length` refuses path type < 0. `tools/symbolize.py` maps the engine's crash frames in
+  SkirmishAI.dll to Rust source lines through the PDB.
+- **The factory order** (rs010/011: orders built nothing): a build order from a lab carries the lab's own position and
+  `UNIT_COMMAND_BUILD_NO_FACING`.
+- **Stall pace** (rs012: no extractor all game, every pick t=6e8 s): short of metal the engine shares income among all
+  consumers, so a job runs at (income + stock over the job) / (demand + its own draw), not at income less demand.
+- **Lab value** (rs013/014: a Flea worth 76 per metal with no enemy seen; then no lab at all): a lab is worth the force
+  the metal it turns into units makes against the enemy putting the same metal into theirs (square law), on stakes of
+  both economies' income over the horizon; the enemy's budget is projected to the meeting time.
+- **One balance for free metal** (rs016: a second Bot Lab at 3:39 while the first drained the stock): stock over the
+  time left joins income before what is spent comes off.
+- **Raids that stop at the first spot** (rs015: `moving=1/13`): spots remember when we last had eyes on them; a raid goes
+  to the enemy-side spot with the most unseen time per second of travel.
+- **Solars past the shortage** (rs016: four solars, energy WASTE 56/s at 2:00, one extractor until 2:06): energy is worth
+  the metal it lets run only for the part of the shortage still open (income, producers being built and stock count);
+  beyond, only a converter's rate.
+
+rs016 (8 min, before the last two fixes): army 432 vs 1815, buildings 1275 vs 3435, 9 extractors at 8:00. rs017 is the
+first core-rs game under the full protocol (swing stop, spectator note).
+
+### rs017-rs021: prices from what a resource unblocks (2026-11-30)
+
+| run | stop | m_inc ours/BARb | army ours/BARb | opening | fault found |
+|---|---|---|---|---|---|
+| rs017 | 4:00 | 7.7 / 18.1 | 216 / 626 | 1 extractor until 3:31, 2nd lab 175 s | enemy army counted the commander |
+| rs018 | 5:00 | 10.0 / 20.4 | 162 / 600 | 2nd lab 94 s, no constructor | lab draw from the mean of all options; Flea 267/metal |
+| rs019 | 5:00 | 3.1 / 18.1 | 108 / 842 | 2 solars only, energy stalled 1:00-5:00, metal banked 1025 | energy priced at metal face value |
+| rs020 | 4:00 | 4.3 / 18.1 | 0 / 484 | 3 extractors, then Aircraft Plant 77 s, first solar 213 s | pE=0.034 while a lab waited on energy; pM=92 from the first fighter against nothing |
+| rs021 | 6:00 | 13.5 / 15.8 | 612 / 1650 | 2 extractors, Aircraft Plant 56 s, solars from 73 s, damage share 0.75 | bombers valued against a mix that cannot shoot air |
+
+Changes (all in core-rs/src/brain):
+- **Start metal** is read at the first update (the store is handed out after init: rs019 read 0); `[ANV-INIT] startMetal=1000`.
+- **What a metal of our spending turns into**: each job records its value over its cost (`Own.vpm`, the lab's pick in
+  `fac_order`); their draw-weighted mean prices metal while spending waits on metal (`pM`) and energy while spending
+  waits on energy (`pE = dem_m/dem_e x that`). rs021: the Solar ranked first at 1:18 (`pE=0.826 ... armsolar v=13177`),
+  against rs020's `pE=0.034 ... armsolar v=286`.
+- **A lab's units take metal and energy**: as many are made as the scarcer of the two pays for; no converter turns free
+  metal into energy.
+- **A fighter is valued against the enemy's answer**: the lab's pick and the lab's value count the enemy putting the same
+  metal into its army, and (from rs022) into the tier-1 fighter that does most against our army with the new units in
+  it, compared with its answer to our army without them. rs021: a Construction Aircraft won a lab pick at 2:30
+  (`armca=10.986 armthund=9.194`), where rs019's Construction Bot lost to Pawns until 3:40.
+
+### rs022-rs037: the commander's opener, prices at face, splash, towers (2026-11-30)
+
+Swing stops (metal income ours vs BARb at the stop; notes in `docs/spectator/<run>.md`):
+
+| run | stop | m_inc ours/BARb | fault found |
+|---|---|---|---|
+| rs022-rs033 | 4:00-8:00 (rs028 to the end, even) | 6.6-20.4 / 20.4-29.5 | commander idle with every option negative (rs030-032); prices pM=1 pE=0 in the opener; commander lost alone at far extractors (rs025, rs028); BARb's towers (up to 6260 metal) never in our logs |
+| rs034 | 7:00 | 19.2 / 31.8 | a lab priced the next constructor at pE that its own order recorded: pM 1 -> 188563, constructors only |
+| rs035 | lost 14:38 | - | 14 labs, 212 Pawns; lost 15189 vs killed 4378 to Levelers, Guardians, Gators, Raiders, Maws, all in sight |
+| rs036 | 6:00 | 6.6 / 18.1 | 3 Pawns raided while the base lost 2435 |
+| rs037 | 20:00 | 91.5 / 127.3 | economy ahead until ~18:00; 180 Construction Bots, 16 labs, 284 Pawns, 17-25 builders idle, ~4000 of 4300 metal banked from 13:00; lost 35214 vs killed 5087 |
+
+Changes (core-rs/src/brain):
+- **Constructors at face energy** (rs034): a lab's constructor values its energy jobs at `dem_m/dem_e` (the metal they let
+  run), not at `pE`, which is built from what the labs' own orders recorded.
+- **A lab's constructor branch is bounded by free metal** (rs035: 14 labs), as its fighters already were.
+- **Splash** (`defs.rs splash`): a weapon hits the units inside its blast (pi aoe^2 over the target's footprint, at most the
+  group), each at the mean of the engine's falloff with edge effectiveness over the disc.
+- **The army leaves only when it outfights the whole enemy force** (rs036), the unseen part (the lab-bounded prior less what
+  is seen) included; otherwise it holds at the front extractor.
+- **Towers** (rs037): a builder job worth the buildings and extractor yield in a tower's reach times the share it adds to
+  the towers already there against the whole enemy army, less its cost (`tower:... [worth have with en at]` in `[ANV-PICK]`).
+- **Spare builders take the jobs first** (rs037): a new constructor is worth the job after the ones the idle and helping
+  builders take.
+
+### rs038-rs051: demand from the engine, constructor life, hunts, prices that feed themselves (2026-11-30)
+
+| run | stop | m_inc ours/BARb | fault found |
+|---|---|---|---|
+| rs038-rs045 | 4:00-9:00 | - | builders lost at far extractors (rs038: 5 of 9 by 5:00); the unseen enemy never reduced by kills (rs039: 4714 vs 717 real); demand read only from our orders (rs040: pE=0 with energy empty 3:00-6:00); one Grunt in sight killed 2 extractors, the lab and 4 Ticks (rs041); a pull above income read as no free energy (rs042); a 20 s job priced over the 450 s horizon (rs043); a store that runs dry before the jobs end (rs044); 22 Pawns lost at two towers (rs045) |
+| rs046 | 11:00 | 20.4 / 52.6 | few constructors; Grunts took 27 extractors |
+| rs047 | lost 18:22 | led 6:00-13:00 | 151 Construction Bots built, 131 lost; 10-12 Bot Labs; army 1134 vs 2395 at 11:00; energy stalled 9:00-15:00 with metal 3120/3300 (pM 4.84, pE 0.51); resurrected units killed 55 of ours |
+| rs048 | 4:00 | 15.8 / 20.4 | army 0: a lab order recorded at pM fed pM (1 -> 18 -> 86), armck=569 vs armpw=33 |
+| rs049 | 4:00 | 8.9 / 20.4 | the same loop; our army projected at lab capacity |
+| rs050 | 5:00 | 15.8 / 24.9 | pM fixed (max 14); a fighter valued against the fighters our labs were assumed to make, so they made constructors |
+| rs051 | lost 15:55 | led 4:00-12:00 (59.4 vs 44.0 at 11:00) | army behind all game (960 vs 4123 at the end); the army held at our own extractors at ratio 1.43 (7:50-9:10); 8 Bot Labs + 5 Aircraft Plants; no T2; Termites killed the commander |
+
+Changes (core-rs/src/brain):
+- **Constructors live as long as ours do** (rs047): mean life = (ages of the living + lives of the dead) / deaths; a job is
+  worth its value times the chance the constructor lives to finish it, less the rest of that chance of its cost.
+- **Builders free before a new constructor is out count as spare** (rs047), and constructors in production count too.
+- **Hunters** (`[ANV-HUNT]`): fast members chase a raider seen on our side when they beat what can join it in the chase
+  time (square law) and the raider's value plus what it kills meanwhile beats their losses; a chase longer than the
+  raider's run to the line halfway between the bases is dropped (rs050: t=689 s, the Flea and a Pawn died far out).
+- **Metal binds only for the draw energy lets run** (rs047).
+- **Lab orders at face** (rs048-rs051): the lab records and compares a constructor at metal 1. Recorded at pM it fed pM; compared
+  at pM it won exactly while metal was short, which is when a raid is on. Scarce metal raises a job's output and its cost
+  alike, so the price cancels from its return.
+- **Our army at the meeting** (rs048-rs050): what stands plus the fighter metal our labs have actually been making, projected
+  to when the armies meet (not the labs' capacity: valued against fighters it assumed, the lab made constructors).
+- **A lab order worth less than its cost is not made** (rs051: armpw v=-0.37 executed).
+- **An intercept is rated over the raider's time to kill the building**, not our travel: a building the army stands at had
+  near-zero travel and outrated every attack (rs051).
+
+### rs052-rs063: extractor upkeep, the raid stake, metal over the horizon as force, sized detachments (2026-11-30)
+
+| run | stop | m_inc ours/BARb | army ours/BARb | fault found |
+|---|---|---|---|---|
+| rs052 | 6:00 | 6.6 / 24.9 | 0 / 1440 | energy shortage read as 0 with the store empty: demand was paced by metal, and metal had collapsed because the stalled extractors stopped (an extractor draws 3 E/s, paid before it yields); 2 Incisors took 8 extractors and 7 solars |
+| rs053 | 5:00 | 18.1 / 20.4 | 0 / 344 | upkeep summed to -62 (a producer's output is negative upkeep); raiders in base staked at their buildings' cost only, armck 15.8-17.3 over armpw 9.8; 11 extractors built, 3 standing at 4:00 |
+| rs054 | 12:00 | 50.2 / 62.8 | 1134 / 2730 | longest game since rs051; even to 4:00 (15.8 / 15.8); the lab made only Construction Bots 5:13-9:45 (22 by 10:00, winners 7) with armck rising 17 -> 38; the intercept target flipped across the base every 1-4 s (f=6690-6810: (2112,4336) <-> (912,2304)); two Grunts killed ~40 of ours in sight; 4 Bot Labs, no T2 |
+| rs055 | lost 13:52 | 50.2 / 64.0 (13:00) | 4320 / 4680 | the meeting split acted (meet=38 s; 122 Pawns, 28 Construction Bots, 5 by 10:00); army even all game, buildings half of BARb's from 7:00; metal banked 1875/1900 at 9:00 with energy short and read as not (the demand counted builders still walking: dem=44 against 32 drawn); 183 intercepts, no attack; Levelers never seen killed 21 Pawns in 16 s, then the commander at base |
+| rs056 | 17:00 | 38.7 / 89.2 | 3402 / 6395 | site demand acted (dem tracks spend 6-10 min; 7 constructors by 8:00, rs055 3); the bank still filled 10-13 min with energy short (eInc 379 against 465 drawn); n_att=0 all game - an intercept at v=0.0 on a Rover long unseen held the army home, so it never looked at their side (162 of 283 target changes); intercept flips at near ties (v=14.2 / second=13.8); Wolverines and Levelers never seen killed 95 Pawns in 13:xx |
+| rs057 | 13:00 | 31.8 / 45.6 | 4482 / 6535 | radar valued from unseen losses: right to wait (46 of 47 losses to killers in sight), first positive at 10:34; no Construction Bot 3:00-8:00 with the bank full (an extractor's metal capped by our spending without the new constructor); 204 intercepts, 6 raids (a raid was worth 0.0), n_att=0 |
+| rs058 | 14:00 | 41.0 / 59.7 | 1296 / 6395 | raid valued on inferred extractors: 1 raid in 116 lines (worth=24, one extractor x share, over the trip); income ahead 9-11 min (17 extractors vs 14), 2 radars; unseen Wolverines took the army 60 -> 27 Pawns in 7 s at 10:24, here=330, no retreat; Levelers took the second army at 13:08 |
+| rs059 | lost 15:38 | - | - | the new constructor's draw acted: 4 Construction Bots 3:00-8:00 (rs057 0), then 32 at 9-12 min; 24 extractors against BARb's 20 at 15:00; 168 of 170 army decisions intercepts with the whole army (n=105) while Incisors took 56 extractors and 28 Construction Bots; no defences; commander killed by a Leveler at 15:28 |
+| rs060 | 12:00 | 15.8 / 50.6 | 1404 / 2755 | unseen damage as force: hit= up to 702, never enough to retreat (no Wolverines this game); 44 Pawns chased single Grunts at the solars while 16 extractors fell 8:05-10:15 (10 -> 3); no tower built - every tower valued against their whole army (en=5435) |
+| rs061 | lost 14:31 | 45.6 / 43.3 (11:00) | 6210 / 5135 (14:00) | sized detachments acted: 108 posts of 1-10 Pawns killed all 6 raiders for 1 Pawn; ~18 extractors lost (rs059 56), 4 Construction Bots (rs059 28); the body still went whole at raiders out of sight (125 of 140 intercepts seen=false, n=97-99 switching every 2-4 s); 124 Pawns lost the base to Levelers in 23 s, commander killed at 14:20 |
+| rs062 | 10:00 | 18.1 / 38.7 | 1512 / 2514 | towers valued against the raid: positive from 1:49, 2 Dragon's Claws built - at the start, 250 out where the army stood; all 21 extractors lost stood 400-1700 from them; Grunt packs of 4-6 against posts of 2-3 Pawns; no scout (86 of their army known 4-6 min while it was 1218) |
+| rs063 | lost 16:16 | 59.4 / 50.3 (13:00) | 3996 / 5240 (13:00) | an intercept no detachment pays for is dropped: 905 skips, intercepts 81 (rs061 140), 36 defend, 2 retreat; income ahead 11-13 min for the first time in the series; BARb's income to 118 at 15:00 |
+| rs064 | 14:00 | 33.0 / 68.6 | - | towers moved to the front (base sites scored negative once the army counted as cover); Pawns lost to Pounders and Brutes (BARb vehicles); enemy estimate ~3x the truth |
+| rs065 | lost 13:06 | - | - | 501 posts, 42 skips, 2 attacks; every intercept save at the cap (all our buildings, 5057-5842): posts took 57-77% of the army and killed little; a Grunt killed the commander, standing 18 s on a lab |
+| rs066 | 17:00 | 5.4 / 91.5 | 1458 / 6833 | damage scaled by the share of its life a unit can fire (range gap): Pawn/Hammer ratio 1.34-1.37 (rs064 1.48), 129 Pawns, 0 other fighters; BARb Bot Lab (Grunts, Thugs, then a Can at 16:00 that killed 22 Pawns); 50 extractors lost to Grunts (7-8 held vs 24); 24 Construction Bots lost |
+| rs067 | 10:00 | 23.8 / 27.2 | 2592 / 4965 | a raider slower than the army is hunted where it is, a faster one met at its building: 81 posts, 34 skips; kill share 0.62 (725 killed, 5 lost at 10:00); but 51 whole-army intercepts of one unseen Gator (w=0.02-0.04, no member within t_kill, loss=inf fell through to the body), a new building every 2-4 s, attack=0; energy stall from 8:00 (eInc 117-137 vs 210-280 at 6-7 min); metal banked full 6:00-9:00 with one Construction Bot (2/2/3/6 builders at 3/5/8/10 min vs BARb 3/4/7/7 + nano turrets) - the constructor was valued by its extractors alone, not the build power it adds; Instigators classed slower than our army were hunted at the cap save; BARb Cortex vehicles; no enemy building seen all game |
+| rs068 | 13:00 | 31.8 / 72.7 | 432 / 5925 | builder safety ([ANV-SAFE] 260: 258 Construction Bot leaves, 2 commander leaves, t_kill=inf against one attacker - its foe unnamed, now logged); extractor hold per spot; unreachable intercepts skipped (678 skips with loss=inf, whole-army chases gone); metal no longer banked (600-940 from 5:00), builders 3/8/20 at 8/9/11 min; but the army fell 2646 -> 432 from 10:00 to 13:00, the body at times 2 units with the rest in posts (`defend n=2 ours=340` at 9:00); check_game: army idle while stronger 1-8 min, behind the winners on extractors, energy and constructors every minute |
+| rs069 | 12:00 | 18.3 / 49.0 | 1620 / 3940 | tower reach kept extractors and the defend point out of BARb's towers; but extractors stuck at 6 from 7:00 and metal STALL 3:00-12:00 with energy WASTE 38-62/s: an extractor's hold was capped by our army share against their whole army, so near spots read v=-290 under solars (v=2733) and Dragon's Claws (v=956); no converter was ever a job. Fixed for rs070: hold is the local fight's share alone, a converter job values unspent energy, the extractor pick logs its hold inputs |
+| rs070 | 13:00 | 22.4 / 49.3 | 0 / 4495 | local spot hold: extractors 11 by 9:00 (rs069: 6), income 27.5 at 10:00 (15.8), no metal stall until 11:00; but no extractor after 8:19 - empty near spots read held=0.00 (`mex:armmex@904,2296 v=8 [kept=8/555]`), as if a raid kept a spot for good; converter read over=0.0 against the jobs' full energy demand with WASTE 109-119/s; the whole army chased one unseen Instigator 9:00-11:10 then lost 2743 vs 705 to Levelers. Fixed for rs071: a raided spot is retaken (back=, won=), the converter reads the engine's draw, dead enemies are forgotten when all their reach is in our sight (rs069: 17 of 43 skip targets were dead) |
+| rs071 | LOSS 15:37 (no swing) | 49.3 / ~70 at 12:00 | 3996 / 6473 at 15:00 | best economy yet: retaken spots gave 21 extractors at 11:00 (rs070: 11), no energy WASTE minute, dead enemies forgotten (36 of 3042 targets dead, all within 2 s); but Pyros from an unseen T2 lab burnt the base 13:20-14:30 (4806 vs 43) - a raider faster than us was saved at one building (`save=226 loss=376`); 3 of 4 converters built in energy stalls; the commander fought an Aggravator on t_kill=1.9 to hp 214, then died to 4 at 15:31; con 2/2/2/3 at 3-6 min. Fixed for rs072: a fast raider is valued for the buildings around where it is met, converter surplus counts the pull, the builder fight estimate adds the walk into range |
+| rs072 | SWING 19:00 | 30.3 / 125.9 | 1880 / 4175 | longest game yet; the save for a faster raider counts every building in its reach (save 7558-8637 vs 226), the army came home (75 intercepts, 654 POSTs), converters only outside stalls (10, none in a STALL minute); but metal banked 1000-1776 from 5:00 to 14:00 with Pawns only (`[ANV-FAC] over=0.0`), 3078/3270 SKIPs `loss=inf` on gs~6100 against a real army of 949, BARb's T2 lab (11:33) never seen (docs/spectator/rs072.md) |
+| rs073 | LOSS 17:21 (no swing) | 64.7 / 61.7 at 17:00 | 4366 / 6220 | first economy parity: a constructor's build power is valued against the banked store spread over its working time, builders 4 -> 20 by 13:00, income 45.6 at 10:00 (rs072: 29.5); lost when the commander fought one Brute on t_kill=6.5 and 5-7 joined within a second (`[ANV-SAFE] f=30975 armcom ... t_die=0.2 foes=7`) |
+| rs074 | LOSS 13:20 (no swing) | 79.2 / ~32 at 12:00 | 3486 / 3962 at 12:00 | best economy yet, the army attacked (`attack (5236,801) n=23 ours=4172 enemy=1716` at 9:20); a builder's fight counts the foes that join it, the unseen army counts only what is fast enough to arrive; lost when the commander went 2200 out for an extractor on `held=0.00 ... risk=0` priced at its own cost -> rs075 prices it at the game |
+| rs075 | LOSS 14:45 (no swing) | 67.5 / 61.3 | 3078 / 5210 | the commander's extractors priced at the game kept it off contested spots (`risk=` now counts the nearest known foe), but the spot read `held=1.00` against the raid mix and its radar and forward-lab picks carried no risk: killed 2100 out by 4 Lashers (cormist) and a Brute -> rs076 prices every commander job at the whole army's share, and a leaving builder goes only where no seen enemy can shoot (rs074: 108 s under fire 'leaving' to a Pawn) |
+| rs076 | SWING 15:00 | 45.6 / 104.7 | 990 / 4510 | the commander survived for the first time in four games (forward jobs priced out: `mex:armmex@4184,2744 v=-220 risk=6546`, stayed 130-510 from base 6:00-11:00); but long-remembered enemies' grown discs gave every commander job the same `com_risk=23379` from 10:55 so it built nothing after; the army attacked into BARb's tower belt (14 Pawns for nothing, 10:55-11:09) and fell 2034 -> 678; 25 Thunders traded nothing; energy stalled 8 of 15 minutes; BARb's T2 lab (13:43) never seen (docs/spectator/rs076.md) |
+| rs077 | SWING 26:00 | 57.1 / 162.6 | 10584 / 16191 | longest game yet; commander alive all game; ahead to ~17:00 (income 41.0 vs 31.8 at 10:00, army 5520 vs 2943 at 17:00), then our economy stopped (static ~10k 16-26 min) while BARb went T2 (lab 13:39, 12 Mohos by 26:00): we had no extractor-upgrade job, so `lab:armalab@1672,2776 v=-618`; 47 constructors died, 45 within 60 s of a leave begun at t_die 0.2-6 (`armck #5691 leave ... t_die=0.7`, a Grunt); commander jobs priced out from 14:00 (`[com_risk=4821]` 460 from home) (docs/spectator/rs077.md) |
+| rs078 | SWING 15:00 | 35.9 / 66.3 | 1728 / 4700 | early leave works: 3 constructors lost (rs077: 47), leaves at t_die 6-10 s, constructors 11/15/20/26 at 8/10/12/15 (winners' curve); commander base-job risk 0-1976 (rs077 6-31k); no extractor upgrade (no advanced constructor): `lab:armalab ... left=11` priced at one builder's pace with 1.6-2.3k metal banked at 11-13; army sent to defend the extractor nearest BARb against a stronger enemy, `defend (5520,3904) n=41 ours=6859 enemy=11230`, 2826 lost for 220; Pawns only (137), Levelers killed 59; one Incisor killed 13 units over 8 min (docs/spectator/rs078.md) |
+| rs079 | SWING 4:00 | 10.6 / 20.4 | 270 / 600 | the opening: one extractor until 2:12 (winners 2.8 at 1:00); the commander's extractor orders went missing 15 frames after each was given and the builder's own claim hid the spot from it, so it took the next spot each time ((1176,3336), (1256,3704), (1992,3288), then (904,2296) 1100 out); 117 constructor leaves from a Rover (corfav, `t_die=23.9`) the commander was fighting, and leave targets 4800 out toward BARb (`to (5978,4141)`) while home was 300 away; lab before the near extractors, converter at 54 s (docs/spectator/rs079.md) |
+| rs080 | SWING 15:00 | 25.0 / 58.7 | 1782 / 4238 | extractors 2/2/4/3/6 at 1-5 min (rs079 1/1/2/1; winners 2.8/3.4/6.3/9.2/12.2); home as a leave target took 959 of 1883 leaves, the longest leave 2587 (rs079 4800); the new `[ANV-DROP]` line showed the 'dropped' orders were in flight: an AI's order reaches the unit through the net 15-62 frames after it is given, and the check at 15 frames switched the builder off it (35 of 36 in the first 6 min arrived later); no advanced lab: `lab:armalab ... free=0.0 made=-0` with all income spent, v=-2859 in every pick; the army split, `defend n=1 ours=175 enemy=4293`; the enemy estimate `unseen=0` from 9:40 (budget = what they earn as we do, less what we killed) saw 0.3x of BARb's army (docs/spectator/rs080.md) |
+| rs081 | SWING 8:00 | 22.2 / 24.9 | 996 / 2031 | orders counted in flight until held: 106 false drops (rs080) down to 5 lines, two of them still false (a guarding builder's guard read as the order held; now the queue must hold that build, command id = -def); converter `over=0.0` from 3:00 as `asked` rose 37-190; the Pawn's `r=` rose 0.55-0.93 with the splash priced against the bigger clump, still the top pick in 13 of 15; a new lab taking metal from current spending was valued as if our Bot Lab made nothing of it: 3 Bot Labs and a Hovercraft Plant on 11-13 metal/s, army 216 at 5:00 against the winners' 861 (now `kept=` subtracts what our labs make of it); a Rascal lived in our base 3:32-8:18, chased 269 times (docs/spectator/rs081.md) |
+| rs082 | SWING 6:00 | 3.9 / 21.5 | 162 / 626 | three Construction Bots 1:52-2:22, then no fighter until 3:20 (a fighter valued as one unit against their whole force: Pawn 0.27-0.64 against armck 1.9-4.7); a Rascal and an Instigator in our base from 3:12 killed every extractor by 4:18 (2/3/3/1/0); builders fleeing cut `spend` 15.0 -> 4.8, so 11 lab frames went up as 'free' metal (8 Aircraft Plants, one finished; now the metal owed to unfinished frames is spoken for); `never held` still false (orders to different units arrive out of order: now lost only past the longest delay seen); the enemy income floor took our income with reclaim, 3.7x BARb's (now our extractors' peak yield) (docs/spectator/rs082.md) |
+| rs083 | SWING 4:00 | 9.9 / 20.4 | 108 / 626 | a fighter at the lab valued as the batch it makes before a raid crosses: armpw 2.2-12.4 (4x), but armck rose to 8.3-33 - each extractor kept for certain, `won=1.00` with no fighter of ours, as the retake share was 1 before any raider was seen (now our home share against their force, as `held`); 5 Construction Bots before the first Pawn at 3:34; 7 Aircraft Plant frames and a Vehicle Plant frame put up 3:11-3:45 beside Instigator #20370, each killed (non-extractor frames carried no risk; now charged at the raid share they lose, output included); the commander left two Instigators 9 times of 12 on `t_die=29.5 t_kill=39.4` (every attacker counted alive to the last; now the damage taken killing them in turn) |
+| rs084 | SWING 6:00 | 8.9 / 20.4 | 300 / 1550 | Aircraft Plant first (`lab:armap v=1871` over armlab 1527), first fighter a Thunderbird at 2:28; the enemy estimate went below zero: `earned=-646` at 3:14 against BARb's real 266 (our economy priced with its energy, their earnings in metal), the budget sat on its floor, `en=0` from 3:21 and every fighter negative (`armck=6.077 armwar=-3.112`) - now all in metal; the Bot Lab made 5 Construction Bots; an Instigator lived in our base 3:17-5:22 (a Solar, 2 extractors); our Thunderbird killed our Construction Aircraft (3:55); extractors 2/3/3/3/4 |
+| rs085 | SWING 23:00 | 13.9 / 123.6 | 8208 / 11793 | longest yet (rs082-084: 4:00-6:00); our army 1.3-2.2x BARb's 6:00-21:00 but on `defend` all game but 11:45-12:00, while raids cut extractors 17 -> 3: the enemy estimate in metal still ran low early (our own second Bot Lab charged to them, `earned=-255` at 3:32 against a real 172) and 2-3x high later (their economy taken as our share of it: budget 1844/5518 at 7:00/12:00 against a real 605/1845; BARb's buildings 34915 against our 5955) - now their labs and economy at least what we saw of them; `owed=` kept constructors off lab frames in the raid but the commander started a second Bot Lab at 3:15 (frame risk now); 4 Construction Bots before the first Pawn at 3:54; extractors 3/3/3 at 3-5 min; the income floor stuck at our peak 41.0 from 11:00 while BARb's rose 42 -> 124 |
+| rs086 | SWING 20:00 | 16.5 / 121.3 | 5920 / 13107 | army 1.05-1.48x BARb's 9:00-16:00, 0 attacks: the enemy budget 1.8-4.1x BARb's real army (`inc=57.1 earned=7234 budget=7062` at 9:47 vs a real 1737) - their income was taken as our peak (57.1, 23 extractors) while BARb earned 41, and their towers stayed in the budget. Fixed for rs087: their income no more than the spots we don't hold yield; every building seen comes off the budget. Also seen: a solar started beside a Grunt (`frame_risk=6422` but energy-short value 7451 left it first); Thunderbird hunting with `loss=0` bombed our extractor at 12:01; Rezzers raised 21 of our wrecks, `cornecro` never in our logs; extractors 23 -> 5. check_game: NEXT JOB factories at minute 1; metal stall 9 minutes; army idle while stronger 9-16. pM fix not yet in. |
+| rs087 | LOSS 14:45 | 55.1 / 29.5 | 528 / 6550 | enemy estimate now close (`inc=34.1 ... budget=4372` at 9:58 vs BARb's real 4200; rs086 2-4x), 26 attack postures (rs086: 0); pM peak 7.48 (rs085 10.56). But our income 2x BARb's and the labs made 36 Construction Bots to 9 fighters: each fighter was valued on one crossing's batch, which the square law gives next to nothing against a 9x army (armwar=-17 vs armck=1.9). Commander killed at its start by a Wolverine never seen or on radar (no radar built). No swing stop: economy ahead all game. blind: our losses were Instigators/Incisors in sight 100%. |
+| rs088 | SWING 8:00 | 15.8 / 31.8 | 108 / 1402 | fighters valued on the best batch up to the horizon: they now read positive (armwar=0.736 at f=8580, -17 in rs087) but constructors still first (armck=4.416); lost 1534 of army by 6:00 killing 0. Fixed for rs089: the enemy force fires on our army or our base, whichever it hurts more (rs087: an all-Thunderbird army read Cortex's army as 0, `enemy=0 ... budget=4229`); a started lab frame is resumed and priced at what is left of it (rs087: 53 Bot Lab frames left at 0-7%); the budget note shows eco/seen/lab. |
+| rs089 | SWING 6:00 | 11.2 / 22.7 | 108 / 1230 | all four rs089 changes acted: 9 fighter vs 3 constructor executes; `enemy=` no longer 0 for an all-air army (`f=4740 ours=243 enemy=922`, but 9-24x the real army); a lab frame resumed (`frame=0.41`), 0 lab frames died unfinished (rs087: 78). First lab an Aircraft Plant at 1:31 where the Comet Catcher Armada winners (18a2046b t1, ea25036b t0) build a Vehicle Plant at 1:09-1:17 and a Rover every ~5 s: the pick at 0:23 read `en=1303` against BARb's real army 0, budget 382 at 1:31 against 0 - metal in their store counted as army (BARb banked 727 at 1:00). Army kept home at 3-4 min (`ours=248 enemy=4128`), Crashers killed the air army unseen (no radar). Fixed for rs090: their store (ours, scaled by their income) is subtracted from the budget (`bank=`); a frame a foe reaches before it is done is lost whole when we would not win there (rs088: `lab:armlab v=2368 [frame_risk=4470 won=0.00]`); [ANV-FAC] logs the fighter batch `n=`. |
+| rs090 | SWING 20:00 | 4.3 / 119.0 | 718 / 7824 | frame risk acted (`f=16740 lab:armhp v=-695 [frame_risk=381 won=0.02]`, 5 lab frames, all finished); `bank=` brought the first lab pick to `en=22` (rs089 1303) and a Vehicle Plant (1:35, winners 1:09-1:17); batches Pawn n=2-3, Rover n=5. Our army led BARb's 1.03-2.87x from 3:00 to 17:00 and attacked 0 times: `enemy=` read 3-6x their real army (`f=21600 ours=3567 enemy=13235`, real 3034 to our 4190 at 14:00) - each enemy unit was valued at the more of its dps on our army or on our packed buildings. Fighters before any constructor (first Construction Vehicle 3:40); Grunts made 44 kills unanswered; 9 Rezzers never targeted. Fixed for rs091: enemy dps on our army when it can hurt it, on the base only when it can't; a bomb has no standoff reach (rs089 `corcrash ... them=0`); hunts tell dead from gone; an unseen raider is met at the building, not hunted at its last spot; builders on our side are hunted. |
+| rs091 | SWING 12:00 | 42 / 49 | 3674 / 5600 | best economy of the series: 19 extractors at 10:00 (winners 24.4), income 46.6 vs BARb 43.0, no metal stall. Enemy dps on our army when it can hurt it brought ours/enemy to 0.5-0.6 of the true ratio (rs090 0.25-0.3), still 0 attacks; hunts end `raider dead` only on a kill; posts at our buildings. 4 Levelers, in sight 100%, killed 27 of ours at (4710,2343) 9:29-10:01 (11964 damage to 3315, 2261 metal to 0) and the army logged no decision from f=16530 to f=17820; `seen=-0` all game (BARb's extractors and towers on our half never seen, no radar). Fixed for rs092: their army mix is mobile only (towers counted where they stand); every army decision logged (` kept`), with the enemy mix behind the force (`fs= fe= mix=`); [ANV-DEF] lists each armed unit's facts at start. |
+| rs092 | SWING 7:00 | 23.8 / 29.5 | 860 / 1575 | budget now 1.0-1.2x BARb's real army (761/700 at 5:00, 1013/1105 at 6:00, 1934/1575 at 7:00; rs091 1.4-1.9x); 15 raids, 0 attacks; every army decision logged (25 changed, 289 kept). Kill share 0.65 (killed 266, lost 143), but the economy stalled 3:00-5:00: no extractor finished 2:53-4:35, three constructors took a Dragon's Claw (`t=130`) at 3:14 against an Incisor raid - up at 6:33, the commander had killed the Incisor at 3:50 - and Advanced Solars; 5 extractors at 5:00 (winners 12.2). The plant kept making Rovers into the Incisor (`armfav=19.97(n=5 ...)` against `armflash=16.38(n=3 ...)`; force per metal 1.41 against 1.97). The budget steps with our own economy (an Advanced Solar finished: eco 1938 -> 2474, fe 1372 -> 361 in 1 s). Fixed for rs093: every fighter kind weighed at the same metal; a tower counts the part of its build a raider can already be there (its guard and its frame); the unseen mix holds only kinds with a path between the boxes. |
+| rs093 | SWING 4:00 | 8.9 / 20.4 | 110 / 600 | `[ANV-REACH]` acted (ships out of the unseen mix); the plant made 2 Blitz (`armflash=4.835(n=4 ...)`, 900 energy each on ~25 energy a second) before its first constructor at 2:57; the base stalled on energy 1:31-4:00 (pE=1.18), the commander's wind turbine stood unfinished 81 s, no extractor finished 1:08-4:07. Fixed for rs094: a fighter batch is bounded by the energy free for building too (equal energy when energy binds, equal metal when metal does). |
+| rs094 | SWING 18:00 | 6.7 / 82.3 | 3782 / 8006 | Energy bound acted weakly (`armflash=6.036(n=3 ...)`, rs093 n=4); then 2 Whistlers, a converter and a Bot Lab before the first Construction Vehicle (3:32-4:11); energy stalled 3:00-4:00; extractors 3 from 1:09 to 3:48. Our army led 3:00-14:00 (1612 vs 973 at 7:00) yet stood on defend: `seen=-0` all game, so their economy was a guess (`eco=3513` vs BARb's buildings 5025) and the budget read 2279 against a real 973, spread as 53 Grunts (`fe=7396`, the only kind seen). Single Grunts took 46 extractors (#15756 alone 9, 5:57-10:20; posts sent 1 of 18). Fixed for rs095: scouting - a member goes to look at their base when the guessed part of their economy is worth more than the member risked (`[ANV-SCOUT]`); a lost build order is reported once older than the slowest measured order. |
+| rs095 | SWING 5:00 | 14.8 / 16.9 | 220 / 916 | Scouting acted (`send armflash#4736 to (7373,3072) ... guessed=822`, 1:30) but looked from their box's centre outward while BARb stood at (6899,684): 12 looks, `seen=-0`, died at 4:37. The order watch misfired (90 of 91 `never held: 13 frames, the slowest order took 12`): the commander's extractor read as lost and it took the plant 15 frames on; one extractor until 2:12. The plant made 5 Construction Vehicles and no fighter 1:29-4:16 against an Incisor rush; posts skipped every raider on `loss=inf`. Fixed for rs096: a slow order is resent once, lost only if the resend isn't held; their start assumed by our own start evaluator on their box (`[ANV-THEIRSTART]`), the scout looks there first; a post weighs only the unseen part of their army that reaches it and not the body (rs094: one Grunt read as `gs=1417`). |
+| rs096 | SWING 6:00 | 20.4 / 24.9 | 324 / 950 | Posts acted: 115 POST vs 35 SKIP (rs095 0/48), one Grunt now `gs=144` (was 1417), posted Pawns killed 2 raiders; extractors lost to single raiders 1 (rs095 7). Their start assumed (6626,2828), BARb's real (6899,684): first sighting at 3:44 after 5 looks (an LLT and a radar), base never seen, 4 of 15 scouts died. The order watch still misread: the slowest order was measured only on orders held before their resend, so it stayed 11 frames; 40 `never held`, 19 drops, the commander's Vehicle Plant became a Bot Lab (`f=2805 [ANV-DROP] ... armvp`). Fixed for rs097: the delay is measured from the first send on every order held, resent or not; lost at twice the slowest delay (the resend, sent at it, has as long again to arrive); a building standing at the site counts as held. |
+| rs097 | SWING 12:00 | 30.3 / 47.4 | 2806 / 4401 | Longest since rs094: our army larger 2:00-8:00 and metal income higher at 8:00 (38.1 vs 24.9), then the 9:00-12:00 fights lost to Pounders and Brutes. Order watch: 29 resent / 23 never held / 6 drops (rs096 50/40/19); the commander's Vehicle Plant at 0:54, the kind picked. But 572 defends to 1 raid: one Pounder read dps=1037 (`f=16200 ... enemy=18416 ... corlevlrx10.0(dps=1037`, their army 2310), as the blast model packed our group footprint to footprint (63 Pawns under one shell). And the slowest order stayed 11 until f=7737 (then 32-47): an order read as lost at 22 frames was never measured if it came at 30, so the commander's Solar was dropped twice (`can_build=true`) and energy stood at 0/1300 at 5:00. Incisors and Twilights killed 14 extractors; no radar (`v=-57`). Fixed for rs098: a group's spacing measured live (median nearest-neighbour distance, both sides) sets the ground a blast covers; orders read as lost are watched until they arrive, and measured. |
+| rs098 | SWING 9:00 | 22.7 / 30.8 | 420 / 1031 | Both rs097 fixes acted: a Pounder now reads dps=182 (was 1037, `f=3495 ... corlevlrx0.1(dps=182`), spacing logged 10-32; a lost order measured late (`f=607 ... armsolar ... arrived late: 52 frames`), 3 resent / 1 never held / 1 drop. Lost to our own base: the Vehicle Plant at (1440,3216) faced east onto a mound (heights 286-321 vs the plateau's 237) and the commander's Solar at (1528,3112) filled the one gap north of it, so the plant's Whistler waited 3:00-5:55, Construction Vehicle #21 stood inside the plant and #28 pushed on the Solar's corner at (1567,3165) - all three moved within 8 s of that Solar dying at 5:51 (deep capture: d_pos, d_terrain). Army 0 and bank 1249/1250 at 6:00; one Grunt took 9 buildings. Fixed for rs099 (brain/site.rs): a lab's facing is chosen by its door lane (slope squares its units can't climb + our buildings in it, then the door's path to their base), and no other building is placed in a lab's door lane. |
+| rs099 | AI stopped 17:08 (hang) | 30.2 / 107.6 at 18:00 | 9640 / 5265 | The lab-door fix acted (`f=2085 lab:armvp@1424,3536 face=1 f0:0/5804 f1:0/5644 ...`; factory idle only at 15:00). Better to 9:00 (army 1194/1105, income 36.4/41.0) but the army never attacked (`attack=0` every minute, idle while stronger 3:00-18:00): the enemy budget read 3261 against a real 1105 at 9:00 - the scouts searched the box's middle (6626,2828) while BARb stood at (6899,684), and from f=11910 seven died in turn at (6556,2346), the centroid of outlying extractors taken as their base. From 10:00 the game slowed (real s per game minute: 44, 80, 270 ... 976) until the engine stopped our AI in `dps_vs` under the extractor spots' `worth`: the whole enemy force was rebuilt for every spot. Fixed for rs100: the enemy force's frame-invariant part and our met force taken once a frame; their base from their labs only; a dead scout's spot counts as looked; looks cleared only when a lab of theirs is first seen. check_game now flags lag (a game minute longer than a real one). |
+
+Changes (core-rs/src/brain):
+- **Extractor upkeep from the defs** (rs052-rs053): standing units' energy draw (`upkeep`, producers excluded) is kept apart
+  from the builders'; the shortage paces the builders by the metal we would make with every upkeep paid (`mFull`), and the
+  metal a stall stops (`mFull - mInc`) enters the energy price.
+- **Raid value** (rs053): a fighter is also worth what it moves of the square-law share against the raiders seen on our
+  side, staked at what our buildings are worth: their cost plus what they make over the horizon (`raid=` in `[ANV-FAC]`).
+- **Metal counts as force only before the meeting** (rs054): a constructor's extractor yield, and a new lab's output, are
+  valued as fighters only for the part that comes in before the armies meet (`meet=`, home distance over their fastest
+  ground raider); the rest is metal at its price. Valued as force at the meeting, nine minutes of yield outweighed the
+  fighters that decide it.
+- **A builder draws once it is at its site** (rs055): the demand counts a build order only within build distance of the
+  footprint's edge; walking builders draw nothing.
+- **An intercept worth nothing is no target** (rs056): a raider whose disc has grown past every building no longer holds
+  the army, so with no live raider it raids and sees their side.
+- **Radar** (rs055-rs056): valued from the metal lost this game to shooters neither seen nor on radar within its reach (the
+  rate so far over the time left), times the share our army takes back once they are seen, less its cost. Unseen hits are
+  kept all game as metal (the one-minute window was a constant, and nothing read them).
+- **A raid is valued** (rs057): an attack on the extractors they are inferred to hold on their side (as many as ours), on
+  spots unseen for the time their constructor needs to take one.
+- **A new Construction Bot spends** (rs057): its own draw while it builds counts in the metal its extractors can be spent on.
+- **Unseen damage is a force at the army** (rs058): the dps taken from shooters out of sight since the last decision, as
+  that many of their kind that outreaches our sight; it enters `here`, so an army shelled unseen pulls back. Logged as `hit=`.
+- **An intercept takes only the members it needs** (rs060): nearest first, each one more while it cuts the expected loss
+  there by more than it is worth in the main body over the hold (its fighter value over the horizon, per second, times the
+  raider's kill time); posted if the save beats the loss and that worth (`[ANV-POST]`), and the rest decide again without
+  that raider. When the smallest such detachment doesn't pay, the whole body pays more still: the raider is dropped
+  (`[ANV-SKIP]`, rs061).
+- **Towers are valued against the raid** (rs060): the armed enemies seen on our side, or before any came, their fastest ground
+  fighter - not their whole army, which our army meets; our fighters that reach the extractor before the raid kills what
+  stands there count as cover, so a tower pays where the army can't be in time (rs062).
+- Logs: `[ANV-ARMY]` gives `away`, the best attack value whether taken or not (`att`) and the enemy buildings known
+  (`n_att`); `[ANV-ARMY] intercept` gives the raider, whether it is seen, its value, travel, kill time and the runner-up;
+  `[ANV-FAC] raid=` is the lab's best fighter whatever it picks; `[ANV-HUNT] end` says how a hunt ended.
+
+### rs106-rs108: lag, the enemy budget, energy in a stall, constructors under raid (2026-11-30)
+
+**rs106** (Armada vs BARb hard Cortex, Comet Catcher): no swing stop; stopped at 15:21 (43:42 real, lag).
+- Income: ours ahead from 3:00 to 14:00 (50.2 vs 38.7 at 11:00). At 15:00 BARb reached 126.8 with 8 converters and an advanced lab.
+- Army: 8521 vs 4560 at 15:00, but metal killed/lost was 2830/7900. The army never attacked: `enemy=` was 3-6x BARb's real army, through `unseen=`.
+- The one big fight was on defend at (4320,1840), 12:17-13:01: n=39 down to 5, mostly to Pounders.
+- Energy stalled 10 minutes with `short=0.0` on every wind and solar.
+- Builders took 403 s of think time per game minute at 14:00.
+- Note: docs/spectator/rs106.md.
+
+**rs107**: swing stop at 5:00. Income 11.2 vs 20.4, army 270 vs 840.
+- One Incisor raided from 2:40 and was later joined by others. The constructors fled 140 times, and the extractors stayed at 4 from 3:00 to 5:00.
+- The lab still chose Construction Bots: `armck=5.86` against `armpw=4.31` at `held=0.81`, with three Incisors seen.
+- The budget was `earned=-627`: our share of earnings, applied to BARb, guessed `eco=2841` against BARb's 2100 buildings in all. So the budget fell to our own army.
+- Note: docs/spectator/rs107.md.
+
+Changes, tested together from rs108:
+- **Pathfinder queries cached per frame** (`path_cache`, `Brain::path_len`). rs107 asked 169480 paths in the minute to 5:00 (`path=5260 ms`). Each lab option valued a constructor's path to every spot, again for each builder.
+- **Converters draw nothing while the energy store is dry.** BAR's converters switch off below their level, so their capacity no longer comes off the measured pull in a stall (the rs106 `short=0.0`).
+- **The guessed spending fits inside BARb's earnings.** Their economy, labs, bank and builders, guessed as our shares, are scaled to fit what they earned less the army we see, so `kept` is never below the army shown.
+- **A new constructor's spots are valued at their own hold** (`spot_held`: what of ours reaches the spot before the raid kills it), not at the whole army plus the commander at home.
+
+### rs115-rs117 on Hooked: the attack's gain, build sites, the commander's chase (2026-11-30)
+
+Goal: 10 straight wins against BARb hard on Hooked 1.1.1 (Armada vs Cortex). Wins so far: 0.
+
+**rs115**: swing stop at 16:00. On `defend` from 7:40 to 9:10 with ours=4717 against enemy=2995 (`att=-46.1`). BARb's real army was 815 against our 2325: the attack counted the fight as a cost, never as a gain.
+- Change: the attack value now adds `killed`, the share of their army that meets us there, and subtracts `home_lost`, what their remaining army destroys at home while ours is away.
+
+**rs116**: no swing stop; ended at 20:00 ahead (army 3841 vs 0, killed 6707 vs lost 4615), but not a win.
+- Attacks traded 2.7:1 from 7:38 to 9:24, and BARb's lab died.
+- From 7:46 the converter, solar and wind showed up only in `nosite=`: the site search reached only as far as one build's walk.
+- Changes:
+  - Energy and converter sites are now searched as far as the builder can walk and still finish within the horizon.
+  - Spacing counts only the factories we own.
+  - A unit of ours that disappears without a death event is dropped (`[ANV-GONE]`). Before this, a dead extractor kept the defend point at (0,0) for 8 minutes.
+
+**rs117**: swing stop at 14:00. Income 7.2 vs 17.2, army 162 vs 3338. Note: docs/spectator/rs117.md; blind view: runs/rs117/blind.txt.
+- No Wind Turbine or Converter all game. `armwin@2888,168 v=-92 [frame_risk=3152 won=0.00]` was 100 elmos from our start. A Wind Turbine has 196 health and a Converter 167, so either dies before help arrives and counted as lost for good, everything it would make included. A Converter on `over=80.3 m=1.00` was valued -115.
+- The commander chased lone Grunts on BARb's half from minute 2 to 9: `fight at (2781,1300) to (1212,845)`, then at (461,698). The Solar it rated v=10296 at home waited, energy stalled from minute 4 to 10, and labs were placed where it stood: (1680,848), (1152,832), (384,656).
+- BARb's commander killed 8 of our units between 2:51 and 6:07 (blind view: all of them in sight). Pawns were sent 1-5 at a time on `killed=251 loss=159`. The guard filter `is_armed() && !builder` left out every commander.
+
+Changes, tested together from rs118:
+- **A frame killed by a raid is rebuilt once the place is retaken** (`retake`). Its cost is lost in full. What it would make is lost until it is retaken and rebuilt, and in full only for the share of that fight we don't win. Pick notes: `[frame_risk won back again]`.
+- **The commander holds at its job against a foe it outranges**, because it fires while it builds (`[ANV-SAFE] hold`). It walks at a foe only when that foe outranges it and can be caught, and leaves when a faster one outranges it.
+- **BARb's commander counts as armed wherever we meet it**: the attack's target guard, a raider's intercept, and `foe_reach` for our jobs.
+
+**rs118** (2026-11-30): swing stop at 11:00. Metal income 7.7 vs 13.2, army 454 vs 2588; killed 652, lost 3639. Note: docs/spectator/rs118.md.
+- Hooked has 6 metal spots: 5.2 at each start and 2.0 at each of four mid-map. Our metal income led 9.2-10.2 to 7.2 from 4:00 to 8:00. The army was lost between 6:00 and 7:00: 507 down to 120, 779 lost for 120 killed.
+- Energy was 0 from 1:40 to 2:05 with 750 metal banked, and every Solar read `short=0.0`. A Tidal frame in the pond (+80 e/s) counted as income from f=2500, while it was being built on an empty store until f=3750.
+- **Every unit's ground range read 0.** BAR weapons aim at category bit 64 (`armcom_armcomlaser ... r300 ... m64`), and the check against the flags named SURFACE/UNDERWATER missed it. The commander's `hold ... range=0` and every reach `range_ground + speed * t` came out short by the weapon's range.
+
+Changes, tested from rs119:
+- **A weapon's targets are read against the categories units carry**: the bits of all ground units and of all flying units.
+- **A producer being built gives energy from when it is done**: its remaining build time at the build power on it, at the pace energy allows. A frame nobody builds gives nothing.
+
+**rs119** (2026-11-30): loss at 8:19, our commander killed at (1200,820). The range fix acts: all 109 holds read `range=300`. Energy hit 0 at 2:00 again with 750 metal banked. At 0:49 the Tidal and the Solar read `short=0.0`: the store's 583 was spread over the Tidal's life starting 70 s on, while a net draw of ~35/s emptied it in ~17 s. The commander went to the pond for Tidals (v=10923 against com_risk=4052), then, idle, chased a Grunt toward (1307,929). It walked into BARb's LLT (corllt), which no fight counted (`foes=1`), and died.
+
+Changes, tested from rs120:
+- **The energy shortage counts only the stock left when the producer is up**: the store less the net draw over the travel and build time, spread over its life. Producers being built count for the part of that life they stand.
+- **A tower joins a fight** when its reach covers where the unit stands, or where it would fight from: within its own reach of the nearest attacker.
+- **A unit that wins a fight with nothing outranging it holds where it stands, with or without a job**, and stops an earlier fight order.
+
+**rs120** (2026-11-30): swing stop at 5:00. Metal income 7.2 vs 9.2, army 162 vs 800, killed 0 vs lost 742. Again energy was 0 at 2:00 with 737 metal banked, and BARb's buildings were worth 890 against our 380.
+- **Replay view of the three Hooked 1v1 winners** in `runs/replays.db`:
+  - TM_SlickLikeVik (1415ee.., Armada): LLT 31 s, Tidal 46 s, Bot Lab 54 s about 660 from start toward the pond, Tidal 72 s.
+  - thompha (f2b2c4.., Cortex): Tidal 27 s 1000 out, lab 38 s beside it, Tidal 70 s.
+  - epienriz (f644ae.., Armada): three home Solars by 28 s, Air Plant 37 s.
+  - The reason: pond energy is the best on the map (80/s for a Tidal), and the lab that will draw it is planned with it. Ours valued the Tidal against the shortage standing at 0:13, without the lab about to be built (`armsolar v=1557 [er=20.0 short=15.1]` won), so the Tidal came at 2:08, alone.
+
+Changes, tested from rs121:
+- **The lab about to be built joins the energy shortage.** Each energy of its draw is worth the metal it lets the lab spend (`[lab_e= short_lab=]`).
+- **Spots in their start box that their commander could have built on by now, and that none of ours sees, are theirs** (rs119: 65 picks of `armmex@32,1952`, three Construction Bots lost).
+
+**rs121** (2026-11-30): swing stop at 5:00. Metal income 7.2 vs 9.2, army 162 vs 732.
+- The lab's draw in the energy shortage acted: energy never hit 0 in minutes 1-4, where rs119 and rs120 hit 0 at 2:00.
+- No pick went to BARb's start spot (rs120 had 65 or more).
+- Metal still sat at 495-650 for four minutes, with one constructor until 2:00 (winners average 3.5), and lone Pawn scouts died at BARb's tower.
+
+**An economy simulator** (`core-rs/src/brain/sim.rs`), from the owner: "you know how the game works do you really need to run it? wouldn't a model be more efficient?"
+- It plays our economy forward second by second by the engine's rules:
+  - jobs start when their builder arrives and draw build power x cost / build time;
+  - a shortage slows every job by the same share;
+  - upkeep is paid first;
+  - a finished producer adds its income;
+  - stores cap.
+- It replaces the run of one-term corrections to `e_short` (rs119-rs121) that each took a game to find.
+- `[ANV-SIM]` logs the state every 5 s. `cargo run --release --example sim_check -- ../runs/<run>/g00` replays the model against the harness truth 30 s later. Any model change is then checked on every logged game without playing.
+- rs122 logs the first states. The decisions move onto the simulator once its error is known.
+
+**rs122** (2026-11-30): swing stop at 9:00. Metal income 7.9 vs 11.1, army 315 vs 1837. We led at 3:00-4:00 (army 738 vs 452), then lost it on an attack into their base. 21 of 25 scouts died; from 4:53 every one went to (218,1812).
+
+**First check of the simulator** (`sim_check` over rs122's 108 states, 30 s ahead):
+
+| Converters run on | Metal error | Energy error | Energy bias |
+|---|---|---|---|
+| any stock | 81 | 901 | -774 |
+| stock above 0.75 of the store | 78 | 249 | -93 |
+
+- BAR's converter gadget runs converters only above the team's level. It is now read live from the team rules param `mmLevel` (`Game::team_param`).
+- A lab still being built now produces in the model once it stands (the 0:40-1:00 errors).
+- The log now shows the measured draw beside the model's (`now flows= use= pull=`).
+
+**Scouts** no longer go down a road within a scout's sight of the point where an earlier one died, until we have seen more of them than when it fell (rs120-rs122: 7, 5 and 21 scouts lost that way).
+
+**rs123** (2026-11-30): swing stop at 9:00. Metal income 8.5 vs 15.3, army 1005 vs 2409, killed 153 / lost 2035.
+- **Simulator:** `level=0.750` read live (mmLevel). 30 s forecast error over 103 states: metal 73, energy 136 (bias +14).
+- **Scouts:** 8 sent, 7 died (rs122: 25 and 21). The road test used the straight line, so scouts on the hooked middle road died near the earlier death points. It now uses the ground path's length.
+- **Not a gap:**
+  - The spectator read `enemy=3899` (a strength) as metal. The metal estimate was `budget=1377` against a real 1274 at 6:00.
+  - check_game's extractor target (11.7 by 5:00) comes from all maps. Hooked has 6 spots, and the three Hooked replays show 7-14 metal income and a 300-1200 army at 9:00, which is about where we were. BARb's 15.3 comes from holding all four middle spots.
+- **The gap:** Grunts killed five Construction Bots at the middle spots while the army stood on defend at our corner.
+  - Intercepts saved only buildings.
+  - The defend front was only extractors already standing.
+  - Now builders are saved too, and the front includes the extractor sites our constructors are going to (rs124).
+
+**rs124** (2026-11-30): LOSS at 15:11, our commander killed. No swing stop: we led until about 13:00 (rs123 was stopped at 9:00).
+- **Economy:** metal income ahead from 4:00 to 14:00 (17.4 vs 8.3 at 9:00); extractors 4-5 from 8:00, BARb's 1 all game.
+- **Army:** ahead from 2:00 to 13:00. From 4:00 to 8:00 BARb had 43 metal of army against our 456-1619, yet kills stayed at 258: the lead was not used.
+- **Defend front (rs123 fix):** works. The army stood at the middle spots the constructors were going to, and no Construction Bot died there. Five died deep in BARb's half instead (x 430-624), to Thugs, Grunts and the commander.
+- **Builder intercepts:** none happened (16 intercepts, all for the Bot Lab).
+- **Scout roads:** 10 sent, 5 died, four on the same western road. Our own attacks raised `seen`, so the rule let the next scout through.
+- **The loss, 8:46-10:30:** 28 units attacked BARb's base at (184,1512). We lost 1862 metal for 172 killed in 10:00-11:00.
+  - `blind` shows BARb's commander corcom#12786 killing about 20 Pawns between 9:48 and 10:26, in full sight, while `here=` read about 200 against `ours=3944`.
+  - `Defs::dps_n` left out manual-fire weapons, so the D-gun counted for nothing, and our own commander never fired its D-gun.
+  - Fix (rs125): a commander's D-gun counts in its damage. Per shot it kills at most the target's health, and it fires no faster than its reload or than the energy income pays for (`WeaponDef_getCost`). Our commander fires it (`[ANV-DGUN]`) at the target whose blast takes the most enemy value net of our own units, when that beats the shot's energy at the converter rate.
+- **Still open, from the spectator:**
+  - BARb's towers (`defM` 375-455) do not appear in the attack's strength.
+  - `[ANV-SAFE]` flee targets flip east and west every 15 frames; the commander died at about (900,750).
+  - After 11:00 the enemy army is under-estimated (`unseen=0`), since their reclaim of our wrecks (37-46 metal/s) is missing from the model.
+
+**rs125** (2026-11-30): swing stop at 6:00. Metal income 7.2 vs 9.2, army 129 vs 635, killed 884 / lost 1126.
+- **D-gun:** no shot. Our commander never had an enemy in reach (0 damage dealt or taken), so the firing rule is untested, not shown wrong. BARb's commander killed one Pawn with its D-gun (4:11) and 8 units with its laser at (1096,632).
+- **One extractor for 6 minutes** with 500-760 metal in store from 1:00 to 5:00. The commander's middle builds failed (a Tidal killed twice, an extractor never finished, a forward lab abandoned), and the first Construction Bot was sent to BARb's spot (1096,632), where their commander killed it.
+- **`[ANV-SKIP]` all `loss=inf`:** the local guard reads larger than BARb's whole army (`gs=1355` vs `enemy=694`). One Grunt killed extractor (1984,640) and walked to our lab unopposed.
+- **The enemy-army estimate is wrong both ways:** `budget=` read 0 and 84 at 3:00 and 5:00 against a real 172 and 592 (rs125), and several times too high at 4:00-8:00 in rs124 (the live page's "estimate vs truth" chart).
+- **Tooling:** the README now documents the simulator (`docs/simulator.gif`, `sim_check --paths`, `tools/make_sim_gif.py`) and our own games from the deep capture with our sight (`make_replay_gif.py --id ours-<run>`, `docs/our_game.gif`); the live-page GIF is re-recorded from rs124. Open: check_game's "what we knew" table printed empty, and `game_view timeline` printed nothing with its default tags.
+
+### rs126: the commander in the army (2026-11-30)
+- rs126 (Hooked, Armada vs Cortex): swing stop at 3:00. Nothing was built: 0 extractors, income 2.0 against BARb's 7.2.
+- Cause: removing `eco_value` also removed the builder branch of `on_finished`. The commander, mobile and armed, then fell
+  through to `army.join`. The builders' step and the safety check skip army members, so it never got a job
+  (`[ANV-TIME] builders=0`, 0 `[ANV-PICK]`). Fix: armed builders don't join the army (`mod.rs` on_finished).
+- The new enemy estimate, seen across this short game (spectator, docs/spectator/rs126.md):
+  - Before the first sighting it assumes a full lab pace from 0:00 (313 at 1:00, truth 0).
+  - One Rover seen at 2:07 dropped the observed rate from 13.9 to 0.23/s, and `budget` from 313 to 31 against a truth of 386-506.
+  - What we have seen is a floor on what they made, not their pace. To judge over a full game in rs127 before any change.
+
+### rs127: the opener loses the middle (2026-11-30)
+- rs127 (Hooked, Armada vs Cortex): swing stop at 7:00. Metal income 9.2 vs 13.2, army 54 vs 809. We killed 258 and lost 1263.
+  The rs126 fix holds: extractor at 0:12, lab at 1:11.
+- **Extractors 1 all game, BARb's 2/3/4 at 3/5/7 minutes** (harness tech lines). BARb's constructors went 4 -> 11.
+  - The commander's first picks valued the middle spot at `mex:armmex@1976,1272 v=1047 t=59 ... gm=2.0 kept=609/663`, against
+    the lab at 3251. It walks 59 s from the corner start, and the value counts only our income: the income the
+    enemy takes there if we leave the spot free is in no term. BARb took 3 middle spots.
+  - No Tidal Generator was ever an energy candidate in the first picks (only Solars, 7 by 3:00). From 2:23 to 5:02 the
+    commander stood on a Tidal at (1560,1032) it never reached (`won=0.03 frame_risk=1011`).
+  - Winners on Hooked (f644ae6a, f2b2c46a, 1415ee6a) start at the inner box edge. They take a middle spot at 14-57 s and
+    build Tidals at 28-80 s.
+- The army went in one unit at a time (`n=1` in 191 of 268 `[ANV-ARMY]` lines). BARb's commander alone killed 12 of ours,
+  5:21-7:03. Every intercept read `[ANV-SKIP] loss=inf` (304 lines).
+- Their income estimate stayed at 7.2 (truth 9.2-13.2), so `budget` ran at 0.3-0.57x their army after the first sighting.
+- Next, designed as one: the start, the commander's first jobs (contested spots valued for the income they deny the
+  enemy, Tidals) and the lab position. Then `loss=inf` and the one-at-a-time army.
+
+### rs128-rs132: the start chosen like a player, towers known by their shots (2026-11-30)
+- rs130, rs131 (Hooked, Armada vs Cortex): the start still went to the corner. `their_time` measured the enemy from the
+  nearest point of their box in a straight line, which can lie behind a cliff (rs130), then from every point of their box
+  at once, which put their commander first on every spot (rs131: our own corner at 1:21, `v=-335`). Fixed as a player
+  reasons: they start where their box is best against ours, and we answer that start (`start.rs`, `Them`, walk time over
+  a grid of their box).
+- rs132: `[ANV-START] best=(2530,1378) v=-71` at the pocket mouth (corner -95), enemy read at (72,1958) against a true
+  (48,1880). Swing stop at 18:00, after leading on income 3:00-12:00 (up to 17.2 vs 7.2) and on army (993 vs 140 at 8:00).
+  - The opener built three Tidals (0:34, 0:45, 0:54) before the first extractor (1:29); energy wasted at 140-213/s in
+    minutes 1-5 with metal stalled. Each Tidal was valued against the Bot Lab's full energy draw (`v=12399
+    [lab_e=129.4 short_lab=129.4]`), which 2 metal/s can never feed. Fixed: the lab's energy counts only at the share of
+    its metal draw that income and stock cover (`econ.rs`, `fed=`).
+  - The game turned at 11:50: 21 units attacked (355,1536) valued `taken=1795 loss=1130 keep=0.54`, fell to 13 in 11 s,
+    2203 metal lost for 461. `game_view blind`: a Twin Guard and a Guardian, at 0% sight, killed ~14 Pawns there and at
+    9:34. Fixed: a hit from an unseen shooter names its weapon; when only buildings carry it, a ghost tower is kept in
+    the cells within its reach of every hit, less the ground looked at since, and the attack counts it (`[ANV-HEARD]`,
+    SCRIPT_SIGHT.md).
+  - Also open: 5 extractors at most, 2-5 constructors (winners at 5:00: 11.7 and 8.5); the army defended while stronger
+    in minutes 3-7, 11, 15; the target switched every 30 frames under fire.
+
+## 2026-12-01: the decision replay, the raid model and its check (rs167 -> rs168)
+
+- **Decision replay** (`core-rs/examples/decide.rs`, the tape in `src/tape.rs`): rs167 replays line for line
+  (`--check`, 1250/1250), so a change's decisions are seen offline before a game.
+- **Lab value over time** (`sim::Out::stood`, unit test `a_lab_s_units_count_for_the_share_of_the_run_they_stand`):
+  a lab's output counts for the share of the horizon it stands. It acts, but rs167's 0:49 choice stays radar
+  (got 8316 against lab-first 7473). The sim shows lab-first starving energy (4.6 e/s), as the winners' Tidal-first
+  openings avoid.
+- **Raid model** (`econ.rs raid_by`, `their_first`): the enemy ground fighters that can stand at a spot within t s.
+  Every extractor's hold and retake read it.
+  - The known ones walk from where they were last seen.
+  - Their commander walks from its start while unseen.
+  - Unseen production runs on the game clock, at the fighter metal they have shown, as the kinds seen.
+  - Logged as `[ANV-RAID]` every 30 s.
+- **Feedback**: `tools/raid_check.py` sets each forecast against the deep capture. On rs167 the first version was off
+  by +2500-3600 metal, because it priced their commander as a raid. The current version, against all they had, is off
+  by -81 / -5 / -2 / +1 metal at +0 / 30 / 60 / 120 s. Their commander is over-forecast (8 forecast, not there).
+  Effect: `won` fell from 1.00 (our commander alone retakes everything) to 0.23-0.55, and the order search now
+  orders the first lab at 0:53 (f=1592; rs167 built it at 3:10).
+- Widget fix: the analyzer logs `START` at frame 1; starts chosen in game were (0,0) in every capture.
+
+### 2026-12-01: the raid forecast before any enemy is seen (rs169 -> rs170)
+
+- The raid model is one function now. `raid_first` and `raid_then` (econ.rs) feed every reader: builder picks, a builder's own hold, towers, raid paths, the constructor's value and the frame valuation. `raid_mix` is gone.
+- Offline, on rs169's tape, the unified model made the lab pick a Pawn over a Construction Bot at 1:16 (`armck=-0.438`) and the commander build Sentries at 1:10. The reason was that before any enemy was seen it forecast 119-221 metal of raiders at the middle at 1:00-1:30, against 0-26 in truth (rs168 raid_check). There were three causes, each fixed:
+  - Production before sight was priced at the lab's full rate. It is now only what they have shown: their first fighter, then the rate seen and killed since.
+  - Their first fighter's clock counted build time only (0:24). It now also charges the lab's energy beyond the starting energy at the commander's make rate. BARb's lab stood at 1:04-1:20 and its first fighter at 1:20-1:28 (deep capture of rs167-rs169).
+  - A never-seen commander walked from its start since 0:00. It now builds at home until seen. raid_check at +0 on rs168: "forecast not there" went from 17 to 5.
+- The rs169 replay now values the Construction Bot at 1:16 as the live game did (`armck=2.758`), and no Sentries go up at 1:10.
+- raid_check, mean metal error against everything they had: rs167 −102/−49/−76/−158 and rs168 −259/−96/−83/−68 (+0/+30/+60/+120 s).
+- Still open:
+  - the Flea is still made first (the spectator found a scout look-time of FLT_MAX);
+  - their commander is forecast but not there 15-18 times at +30 s and later.
+- #137 (owner): scorched earth. Self-destruct a doomed unit so it leaves no wreck.
+
+### 2026-12-01: rs171, the lab gap closed and the extractor gap left (rs171 -> rs172)
+
+rs171 (Hooked, Armada vs Cortex): swing stop at 10:00, metal income 8.0 against 13.2, army 801 against 1286. The fights
+were even (kill share 0.52). The economy lost it: 1 extractor all game against BARb's 3-4.
+
+- **Mirror clock** (`their_first`): their first fighter is now expected no sooner than our own best order puts our lab
+  up, plus one unit (`plan_lab`). `ready=80` at 0:00; BARb's first Grunt was done at 1:22. The lab came at 1:09 with no
+  Sentry before it (rs170: four Sentries, lab at 4:05). The plan's lab time now sums the walks job to job (it summed
+  each job's walk from the commander's current position).
+- **Commander walked to the corner.** The corner extractor (2976,32, 5.2 metal/s) read 16067 against the lab's 3967 at
+  0:00. The commander walked 40 s to it, and the lab went up in the corner, 1154 from home. The winner on this map
+  (1415ee6a, 54.6 skill) took the middle extractor at 0:20, put up its lab forward at 1:10, and took the corner by
+  constructor at 2:54.
+  - Fix: the commander's extractor value counts only the income it brings forward of the first constructor that could
+    take the spot (`other_builder_at`). The extractor's cost cancels in that comparison.
+  - The rs171 replay at f=0: Solar > lab@2384,1408 > Solar > middle extractor; the corner is left to a constructor.
+- **Commander left a lone Grunt at 1:42** (`t_kill=53.3 taken=3946`, hp 3700): the walk to the Grunt, still 50 s off on
+  radar, was charged as time under fire. Now the walk counts only inside the attacker's reach (`hold ... t_kill=0.7`
+  in the replay).
+- **The raid's kinds keep those we killed** (`killed_kinds`). The forecast went back to Rascals once the Grunt that
+  showed their Bot Lab died.
+- Still open:
+  - The lab's first unit is a Flea (`armck=-1.008` at 1:09).
+  - The first Construction Bot chose a Beamer in the corner over the middle extractor (`held=0.00 raid=1.0`).
+  - A second lab at home was started 7 times and killed unfinished.
+
+### rs172 (2026-12-01): swing stop at 3:00, the lab at 2:12
+- Commander: Solar, middle extractor, Solar, converter, then three Tidals 1000 out. The lab started at 1:55 and was done
+  at 2:12. Grunts raided home meanwhile, 2:05-2:13: extractor, Solars and converter lost (spectator, docs/spectator/rs172.md).
+- Cause, found in `decide` on the rs172 tape: the plan simulator put a lab-first plan below the others
+  (`lab@2384,1408:got=6188` against `mex:6412`). It counted the lab's constructors as metal lost, and the extractors
+  they would take as worth nothing.
+  - sim.rs: a constructor's metal now stands like a fighter's.
+  - econ.rs: a new `x=` term counts the lab's constructors taking the open spots, nearest first.
+  - That term read 0 at first: the plan's constructor was the cheapest builder per build power, a Lazarus, which builds
+    no extractor. It is now one that can build an extractor (Construction Bot).
+  - After the fix, lab-first leads or ties at 0:00-1:04 (`lab:24698 x=15276`).
+- The commander's extractor value counts the constructor time it saves for the spots left (`saved*rest*held`):
+  `kept=24/1580` became a value of 584 at 0:00.
+- Radar blips are read by their speed (owner's hint): SCRIPT_SIGHT.md. On the rs172 tape both raiding Grunts read as
+  corak at speed 81 while still blips.
+- Tools:
+  - `replay_view.py` runs under `python -I`.
+  - `unit` explains that playback renumbers units (live id 13936 is armcom#1 in the capture).
+  - `[ANV-HEARD]` names a carrier-less weapon a death blast.
+- Still open:
+  - The mirror clock `ready=33` is too early. BARb's lab started at 0:37 and its first Grunt was out at about 1:30.
+  - A second lab at 2:16 drained metal.
+  - Their income was read as 13.2 against a true 7.2.
+
+### rs173 (2026-12-01): swing stop at 9:00, no extractor all game
+- The lab was done at 0:35 (rs172: 1:55) and made three Construction Bots. No extractor was finished in 9 minutes:
+  metal income was 2.0, from the commander alone.
+  - Cause: Construction Bots #7086 and #11460 ping-ponged between `[ANV-SAFE] leave` and a new job pick every 15 frames.
+  - The leave was triggered by a Grunt blip, #18578, 950-1500 away and read by its speed.
+- Fix: `Econ::threat`. An enemy counts only if its path, at its measured velocity, brings our builder into its reach
+  before the builder can reach cover. The same test keeps a builder that left out of the job pool.
+  - `decide` on rs173 to 6:00: 15 leaves, each one steady toward home.
+- The micro fields were fixed zeros and are now measured (`unit_last_shot`, SCRIPT_SIGHT.md).
+- The D-Gun now counts a unit's body radius: on rs173 it killed our own Construction Bot #11460 with `ours=-0`.
+
+### rs174 (2026-12-01): swing stop at 4:00, the Bot Lab killed by one Grunt
+- The commander's lab order at home, (2384,1408) at 0:17, never held. The lab came at 1:55, 870 forward at (1776,848).
+  At 3:55 a single Grunt (#30170) killed it in 32 s; the commander stood 790 away at home (docs/spectator/rs174.md).
+- Three causes, found in `decide` on the rs174 tape:
+  - **Army skip, over-long guard window.** `[ANV-SKIP] ... loss=inf gs=1815 t_kill=59` weighed the guard over the whole
+    kill time. It now weighs it over the time to arrive plus the fight, killed unit by unit (`t_u + t_fight`).
+  - **Intercept at the commander, not the lab.** `intercept (2365,1375)` was the commander's place. The commander's
+    loss there is now priced by the square law against what can reach it. The intercept moves to the buildings near
+    the Grunt ((1584,810), (1708,749)). It still skips: one Pawn against the Grunt and the uniform-disc share of their
+    commander.
+  - **No player decision to send the commander.** New `Econ::rescue_target` (`[ANV-RESCUE]`). An armed builder that is
+    not itself threatened goes to a building of ours under fire when three things hold:
+    - it gets there before the attackers kill the building (`t_go < t_b`);
+    - it beats the attackers, killed one at a time (`taken < hp`);
+    - the building's value, plus the rebuild time at its job rate, beats the time away plus the hp spent.
+  - The rescue keeps the raiders it came for until they are killed or seen gone. An idle event keeps the rescue and
+    sends it again at the next look.
+  - `decide` on rs174: the rescue holds from f=6120 to f=6555. The commander would have arrived around f=6510, with the
+    lab still at about 14 s of life.
+  - Other rescues on the tape: a Tidal at 1:57 (worth 1930 against cost 1703) and the lab at 2:33 and 2:43.
+- Also: the SAFE names give `dps` per foe, and the expand term counts the order's own extractor spots.
+
+### rs175 (2026-12-01): swing stop at 6:00, the rescue acted but under a fight order
+- Metal income 7.2 against 13.2. Army 0 against 379. Behind the winners on extractors, constructors, energy and army
+  in minutes 1-6. Army 0 against 102 already at minute 2.
+- `[ANV-RESCUE]` acted: 117 lines in six groups. The Bot Lab at (1984,1376) was under two Grunts (#5561, #30233) from
+  f=4830, with the commander 515 away (`t_go=5.9 t_b=38.6`).
+- The commander did not get there. Under FIGHT a builder repairs on its way: the capture shows `building_u=35` at most
+  looks, and the commander moved from (2501,1450) to (2391,1454) in 26 s (f=4800-5580).
+- Fix: an ATTACK order on the first raider in the kill order while it is in sight or radar, else a MOVE to the
+  building. The log names the order (`attack #id` / `move`).
+
+### rs176 (2026-12-01): swing stop at 5:00, the lab put off for four minutes
+- Metal income 4.0 against 7.2. Army 0 against 626.
+- The commander built a Solar, a converter, one extractor, three Tidals and two floating converters. Then a Hovercraft
+  Plant at 1:57, killed unfinished. The Bot Lab came at 4:27.
+- The rescue sent ATTACK orders twice: a Rascal on an extractor at 2:16, and a Gator on the lab at 5:11.
+- Two causes, found in the log:
+  - **A slow order refused for good.** The lab order at f=510 read as "never held" at 15 frames and was dropped into
+    `refused`. It arrived late at 30 frames, but the Bot Lab at that site was never offered again (`armvp`, `armhp`
+    after). An order that arrives late now lifts its refusal.
+  - **A plan never carried out.** The lab led every best order (v=7018-8473), but each pick the simulator put one more
+    cheap job first, the plans within 1-3%. The builder now takes the job its last plan put next while that job is
+    still offered (`[ANV-ORDER] ... next as planned`). `decide` on rs176: the lab is picked at 0:28.
+
+### rs177 / rs178 (2026-12-01): the first factory at 0:41, the army still short
+- **rs177:** swing stop at 9:00 (rs176: 5:00).
+  - The plan commitment worked: a Vehicle Plant at 0:41-1:00, 150 from the start.
+  - At 4:00 we led on metal income (11.2 against 7.2). By 9:00 we were behind: 7.2 against 11.2, army 106 against 1393
+    (BARb: 28 Grunts, 7 Thuds).
+  - Gaps:
+    - towers at the corner extractor, about 700 metal;
+    - near extractors lost to single Grunts and never retaken;
+    - the commander left Thuds 44 times at 98-100% hp (`t_die=16.7 t_kill=12.7`) while both factories fell.
+- **rs178:** swing stop at 6:00.
+  - The Bot Lab order arrived at 36 frames, after the watch had dropped it at 27.
+  - The extractor picked in its place replaced it in the engine. The lab frame was left at 0:19, and a plant came at 0:42.
+- **Fixes:**
+  - A late order is **taken back**: the builder resumes it, and the job picked meanwhile becomes the plan's next.
+  - **Kiting** is read from the foe: a faster foe that outranges the commander kites only if it moves away, and isn't
+    firing on a building of ours. On the rs177 tape at 8:22-9:00: 17 fight, 15 leave (every leave a losing fight), where
+    it was 32 leave.
+  - **Rescue:** a raider faster than the commander is not chased; it moves to the building instead (rs176: a 70 s Rover
+    chase). A rescue that ends because the commander is threatened ends with a STOP.
+
+### rs179 (swing stop 4:00; metal 2.7 vs 13.2, army 0 vs 473)
+- `taken back` acted (f=540, Bot Lab 0:19-0:35), but no extractor stood before 4:00. Cause: the energy price.
+  At f=1095 `pE=15.078` (the lab's draw short of energy), and the first extractor's upkeep was charged at that price over its
+  whole 132 s: `mex:armmex@1976,1272 v=-5622`. The commander built a Tidal instead, and the first extractor came at 1:32.
+  Fix: `energy_flow` prices a lasting draw at most at the cost of building a producer for it (the builder's cheapest
+  energy per E/s). decide on the rs179 tape: f=1095 `v=360`.
+- The commander held 23 times at (2453,1338) with `t_kill=0.7` while a Grunt killed the Bot Lab frame from beyond its
+  reach. Fixes:
+  - `hold` now applies only with the foe in reach, or a faster one moving off. On the tape it fights at f=5250.
+  - The rescue now covers frames, by their built share.
+- Spectator: docs/spectator/rs179.md.
+
+### rs180 (swing stop 11:00; metal 8.9 vs 19.2, army 584 vs 1826)
+- Income was level to 9:00 (ours 9.2, BARb 7.2-8.6). The metal went into frames that never stood:
+  - 6 of 9 extractors and 3 of 3 Twilights were never finished;
+  - 14 Pawns were never finished;
+  - 42 of 48 Pawns died, mostly to Incisors plus one Leveler (#17469 killed about 25 units).
+- **Spots rebuilt into the same raid.** (1984,640) was begun 5 times from 1:49 to 6:53, and each frame was lost after
+  10-64 s; (1104,640) 3 times. Each pick read `kept=263/369 held=0.00 won=0.92`, because the raid model counts one raid
+  and then the army winning the spot back. Fix: `spot_kept` measures the spot's own life (the time since we first began
+  one there over the deaths there, an exponential mean like the constructors' life) and caps `kept` at L(1-e^(-left/L)).
+  On the rs180 tape the spot reads `kept=53/279` after the first loss and is no longer picked (`v<0`).
+- **Anemone against land.** A torpedo tower was valued at `worth=3532` against Incisors (rs177). Fix: `Def::in_water`
+  (floater, hover, or a minimum water depth) and `hits_where`: a TorpedoLauncher counts only on targets in water.
+  On the tape armdl is no longer chosen.
+- **Group spacing was a distance read as an area.** `splash` sets spacing against a footprint area, so Pawns 144 apart
+  read as packed for a Leveler. It is now squared at `group_spacing`.
+- Open from the spectator:
+  - the commander's SAFE fight is overwritten by build orders (f=4335-4421);
+  - the commander chased an Incisor 1100 from home;
+  - the rescue flaps between two labs;
+  - Wolverines are seen only on radar and nothing goes after them;
+  - the attack on the commander ignores interceptors on its path (7 Pawns lost 484 metal against 120).
+- Spectator: docs/spectator/rs180.md.
+
+### rs181 (swing stop 12:00; metal 7.2 vs 11.2, army 867 vs 1677, kill share 0.53)
+- Torpedo fix acted: no Anemone was built. Spacing now reads as real distance (15-35 for groups of 9-16).
+- **The spot life moved `kept`, not the picks.** `kept` fell from about 1000 to 100-250 after the first losses, but
+  `v` stayed positive: `mex@1976,1272 v=505 kept=247/890` for a frame begun at 9:25 and killed at 9:29. 10 of 11
+  extractor frames were lost (8 unfinished) and 3 constructors died. An extractor pays back in about 25 s, so a short
+  standing time still pays. What it misses is that the frame must outlive its build, and that the builder meets the
+  next raid. Fix: `spot_odds` scales the standing time by e^(-tb/L) and takes the builder's risk as at least 1-e^(-tb/L)
+  (`met=` in the note), at both extractor valuations.
+- **The commander's SAFE fight was overwritten by build picks** (rs180 f=4320-4421: SAFE `fight` at 4320 and 4350
+  against Incisor #16061, build picks at 4335 and 4365). The threat test reads the raider's velocity line, so a weaving
+  raider reads as a threat on one tick and none on the next. Fix: a fight is a job (`Job::Fight`, `Brain::engaged`)
+  until each foe it took on is gone or farther off than when the fight began, then `fight over`. On the rs180 tape it
+  holds from f=4320 and ends at f=4425 when the Incisor leaves.
+- Open:
+  - only one factory all game, and the Vehicle Plant was abandoned at 3:34;
+  - the commander's far jobs (six Tidals 1030 out, none finished);
+  - the commander's extractor picks read `kept=0`;
+  - a Rocketeer killed one of our own Pawns.
+- Spectator: docs/spectator/rs181.md.
+
+### rs182 (20:00 timeout, no swing; metal 13.2 vs 7.2, buildings 3888 vs 2328, army 1210 vs 1750, killed 6004 vs 4775)
+- This is the first game in this run not outplayed: metal income led BARb's from minute 4. It was not a win, so the
+  streak stays at 0.
+- **Fight commitment acted.** The commander had 30 fights: 23 ended with `fight over`, 5 with leave and 2 with hold.
+  Only one build pick landed inside a fight. Constructors lost: 2 (rs181: 4).
+- **`met` moved the risk, but not where it counts.** The risk is `at_stake × (1-held) × max(exposure, met)`: at
+  held≈1 `met` is multiplied away (`1096,632 held=0.99 met=0.15 risk=1`). (1984,640) was tried 7 times, lost 7.
+- **BARb's commander was priced without its D-Gun.** `Def::dgun` holds the D-Gun apart for our manual fire, and the
+  loader `continue`s past it, so `dps_n`'s D-Gun branch (rs124) never ran. BARb's commander killed 17 Pawns in the
+  attacks on it at 8:54-10:54, with one-shot hits of 6000-108000 in the capture, while the attacks read
+  `keep=0.33-0.75`. Fix: `dps_n` chains `dgun` for commanders. ANV-DEF now prints it
+  (`corcom_disintegrator:DGun:r262:t0.90:a18:manual:e500`).
+- Open:
+  - The D-Gun's rate counts the energy income alone, not the store a commander fires from at the fight's start.
+  - It counts one target a shot, not the line it passes through (4-5 Pawns hit within 539 s).
+  - Graverobbers resurrected 10 of our Pawns; wrecks and resurrection are blind (SCRIPT_SIGHT).
+  - Extractors stuck at 3 from 7:00, and the Advanced Bot Lab took 7:20 to build.
+- Spectator: docs/spectator/rs182.md.
+
+### rs183 (swing at 3:00; metal 4.0 vs 7.2, energy 58 vs 140, army 54 vs 240)
+
+The D-Gun change (dps_n) went untested: no attack came. What lost the opening:
+- **Builders left frames for a raider still far off.** `f=4275 armck #412 leave ... t_die=8.1 ... [corgator#1804:94@981]`; three
+  Construction Bots left extractor frames 82-91% built for one Gator 981-1523 away, none went back, one extractor at 3:00 (the
+  winners' 5.9). `t_die = hp/dps_in` took a raider on its way as firing now. Fix (econ.rs `safety`): a coming foe adds its dps only
+  if it gets there before the frame the builder stands at is done (what is left of its build time at the builder's power).
+  decide on rs183: the leaves at f=4185 and f=4275 are gone.
+- **The pick took the commander out of a fight.** `fight` on a Gator at 387 at f=5175, `energy:armtide@1560,1032` picked at
+  f=5190 (the engine's idle at the fight spot cleared the job). Fix: a unit in `engaged` is not idle for the pick.
+- **Energy empty 1:10-2:40.** Order at f=0: Solar, lab, extractor, Tidal (w=25). sim_check agrees with the game (e_sim 0 from
+  0:40), so the model saw the stall and the plan still chose it, by 1.5% (`got=32970` against the Tidal-first 32468). The plan
+  values the lab's output over a 1600 s horizon and not the army it needs by the first raid (2:20 here). Open.
+- **The lab made three constructors before a Pawn (1:51)**, `raid=0` until contact. Same open item.
+- Tool: decide answered a site query the game never made with (0,0) (`lab@0,0 w=73`); tools/gen_tape.py now answers a missed
+  position query with the position asked (still listed as a miss).
+- Spectator: docs/spectator/rs183.md.
+
+### rs184 (swing at 6:00; metal 2.0 vs 9.2, army 0 vs 340, buildings 445 vs 1630)
+- Build: D-Gun in dps_n, extractor `met` risk, a frame finishing before the raider arrives is not left (rs183), no job
+  pick for a unit still engaged.
+- The Bot Lab made four Construction Bots and no fighter; one Gator (#7997) killed it at 3:10 and three lab frames
+  placed beside it after. First Pawn at 5:46. Their commander raided our west 2:45-4:54, read at their start (unseen).
+- Our D-Gun killed our own Construction Bot (`[ANV-DGUN] f=8325 at corcv ... ours=138`): the path term counted it and the
+  gain still won.
+- Cause of the empty army: `raid_value` counted only raiders already seen on our side, so before contact a fighter was
+  worth its force value alone (f=1830: `armck=9.5`, `armpw=2.2`, `raid=0`).
+- Change (rs185 build): `raid_value` weighs the first raid that can stand at home (raid_first, the same forecast the
+  builders read spot risk by) while none is seen. decide on rs184: Pawns at f=1800, 1830, 3300, 3330 instead of
+  Construction Bots (`raid=3112..3904`). `[ANV-SAFE]` now logs `fin=` (the frame's seconds left).
+- Spectator: docs/spectator/rs184.md.
+
+### rs185 (20:00, points win, no swing; army 2401 vs 2238, buildings 4575 vs 2547, metal 13.2 vs 7.2, killed 4357 vs 3682)
+- Not a kill: the streak stays at 0 (as rs182).
+- **Forecast-raid fighters acted.** First fighter pick at 0:59 (`raid=3112`) before any enemy was seen (1:30); Pawns at
+  1:15 and 1:53, the Bot Lab survived the game, the first Grunt raid was held 1:40-2:21. Constructors unchanged.
+- The Hooked yardstick, like for like (runs/replays.db, the three Hooked 1v1 winners 1415ee6a, f2b2c46a, f644ae6a): they
+  held 1-3 extractors and 4-12 metal, as we did; the extractor gap vs_winners ranks first comes from other maps. What
+  differs is the army (540 at 2:00, 364 at 2:00, 270-1052 at 4-6:00; ours 108 at 3:00, 204 at 4:00) and towers: one to
+  three Sentries by 4:00, ours 37 Light Laser Towers (3145 metal) with metal stalled from 3:00 to the end.
+- Causes in the tower value: (1) its gain measured the raid against the tower alone with it and against all that stood
+  there without (`have=2683 with=3033` vs `bare=4210 en=2588`, v=10986); (2) no alternative for its metal.
+- Change (rs186 build): the raid with the tower is measured against the tower and all that stood there (`enw=`); the tower
+  must beat the lab's best fighter of the same metal (the part the store can't pay), on the tower's own clock (`alt=`,
+  with `n`, `out`, `by`). decide on rs185 to 12:00: Light Laser Tower top pick 32 of 202 picks against 53 of 132 in the game.
+- `fin=` showed 4 of 22 leaves where the frame would finish before the builder could die (t_die leaves out the foe's walk).
+- Spectator: docs/spectator/rs185.md.
+
+### rs186 (swing at 5:00; metal 4.0 vs 9.2, army 162 vs 360, buildings 1037 vs 2870)
+- The commander built nothing from 1:18 to 4:34 (deep capture, `game_view.py capture rs186`): Tidal ordered at f=2430
+  at (1560,1032), the site of the Hooked winner f2b2c46a's Tidal at 0:34, then `fight` at f=3105 toward a Rascal 996
+  off (it was firing on a building, so `on_ours` sent the commander at it, three times slower than it), then Gators,
+  rescue moves and stops. No Tidal on Hooked in rs184-186.
+- The Bot Lab made Construction Bots at f=2655 and f=4740 (`raid=44`, `raid=96`): once a Rascal was seen, the raid was
+  priced at what was seen alone and the forecast was dropped. Lost to Gators at 4:00 with the army 506 against 885.
+- Tower notes read `by=32212254720`: `t_kill` was unbounded against a raid that has no dps on the tower.
+- Changes (rs187 build), each checked with decide on rs186:
+  - Safety holds when the nearest foe is coming on or moving faster than the commander now (`coming`, `outpaces`). A
+    foe firing on our buildings is not coming. f=3105 now `hold`; at f=3990 a Gator standing at a Solar is still fought.
+  - `raid_value` takes each kind as the larger of the seen and the forecast count (`raid_home`).
+  - The tower's `t_kill` is capped at the horizon.
+- Not changed: the army's flip from defend to a raid with `v=0.1 worth=3` at f=5640. That is a 7 s look at a near enemy
+  spot (`base_loss` is 0 because 2t < meet). It costs little.
+- Spectator: docs/spectator/rs186.md.
+
+### rs187 (swing at 8:00, game over 8:24; Armada vs Cortex, Hooked 1.1.1)
+- The Tidal came at 1:54, our first on Hooked (the winners: f2b2c46a 0:34, 1415ee6a 0:53). At 0:55 the commander went to
+  a Solar first (`next as planned`).
+- Our D-Gun killed our only Bot Lab at 2:23 (f=4308/4309: the lab stood 87 off the commander and took 4954 from the shot).
+  We had no lab from 2:23 to 5:18 while metal banked 650-970. Fix: the shot is withheld while one of our buildings stands
+  within its reach. Buildings count by their footprint, not their unit radius, and anything within the muzzle radius of
+  the commander counts too. decide on rs187: the f=4290 shot is withheld, and the 5:33 shots on our own buildings are gone.
+- One Gator burnt two Solars, an Energy Converter and an extractor from 2:59 to 3:51. Meanwhile the army changed its
+  front 17 times in 33 s. Causes:
+  1. Each front's guard test was timed from where the army stood, so every step changed which fronts passed. It is now
+     timed from home.
+  2. The claim on (1096,1272) by constructor 7562 came and went with each of its safety leaves from the Gator, because a
+     claim was its Build job. The extractor it walks away from now stays its claim (`leave_claim`) until it gets its next
+     job.
+  decide on rs187 f=5850-6150: one target, (1096,1272), until the guard there rose to 451 against our 337. The defend
+  line now logs every candidate front with its guard (`[front ours=.. x,z:guard ..]`).
+- Their commander walked into our base from 6:13 to 7:31 and killed the Tidals and the rebuilt lab. Our 3-Pawn attack had
+  died to Levelers.
+- The lab-type pricing that the spectator suggested is in (`their_options`). Once a lab of theirs has been seen, the
+  unseen mix, the raider speed (`meet`), their answer and their lab output read what that lab makes, and no longer all of
+  their tier 1. It did not act in rs187: the new scout `end` line shows the 2:01 look saw only a `corllt`, not the
+  Vehicle Plant (the spectator's "lab seen at 2:01" was wrong). Not yet fixed: no scout looked after 2:01, and the enemy
+  army read 2.7x the truth at 8:00 (dead units still counted).
+- Spectator: docs/spectator/rs187.md.
+
+### rs188 (Hooked, Armada vs Cortex): swing at 13:00, metal 8.4 vs 14.5, army 139 vs 1635
+- D-Gun self-damage fixed (spectator: none). The Bot Lab was lost at f=7860-8227 to 2 Gators while 4 Pawns (675 vs a guard
+  of 571) stood 8 s off: every intercept was skipped `n=1 of 4 loss=inf t_kill=7`, because units were counted only up to
+  the first building's fall. The intercept now runs over the time the whole save is lost in (first building, then the
+  rest at the raider's rate). On rs188 decide: the Pawns go to the lab (`intercept (1984,1280) n=4`), POST 49 -> 79, SKIP 344 -> 266.
+- The enemy was over-counted 3.7-4.5x at 8-11 min: radar blips were matched by speed to the fastest def at or above it,
+  constructors left out, so Construction Vehicles (51) read as Lashers (52). With constructors in, the shown army vs truth
+  is 240/460, 375/235, 640/355, 1065/810 at 7/9/10/11 min (it was 690, 995, 1260, 1840). Attack decisions at 8-11 min: 8 -> 70.
+- New: `[ANV-FOES]` each minute (every enemy we hold, where and when seen, L/R); `their_options()` (seen labs' options
+  before the faction's T1 list) for the mix, the cap, raids and the shooter; `leave_claim` keeps a claim a builder fled
+  from on the front; ANV-DEF logs constructors with their speed.
+- Still open: the scout's name list reads `e.building` (under construction) as labs; the commander's Tidal (ordered 1:20)
+  was abandoned for a rescue against a Rover at 1:48 and not resumed; energy stalled from 2:00 to 4:00.
+
+### rs189 (Hooked, Armada vs Cortex): swing at 17:00, metal 8.2 vs 13.2, army 1838 vs 3750
+- Longest game of the streak so far. No Bot Lab lost (the intercept counting the whole save acted). The enemy army we
+  show is 0.8-1.2x the truth from 7:00 on (rs188: 3.7-4.5x); 207 attack decisions.
+- The commander stood at (2205,1728) from 6:23 to 12:20 with an LLT order at (2176,1488), a cliff of 100 below it,
+  pressing north at ~15 with z unchanged; nothing built 5:01-12:27. No rule checked that a walk gets closer. New:
+  `[ANV-STUCK]` - a builder still moving, no closer along the engine path than its best for the time walking the rest
+  from there takes (+ the order delay), is blocked: its job goes and the site is out of reach for its move type
+  (`travel_secs` infinite, the pick dropped). Checked on the rs189 capture (the rule over real positions, velocities
+  and queues): the commander caught at 6:40 instead of 12:20; the two other low-ground sites (2424,1544) and
+  (2224,1344) caught too. decide can't check it (no builder velocity on the tape).
+- Still open (spectator, docs/spectator/rs189.md): Pawns fed into Thuds and two LLTs (Thuds killed 30 for 1); the
+  attack weighs army against army, not range or towers on the way; Necros resurrected 10 of our Pawns; 1 extractor at
+  1:00 against the winners' 2.6, 4 constructors at 16:00 against 33.
+
+### rs190 (Hooked, Armada vs Cortex): LOSS at 13:17, commander killed at 13:11
+- Traded about even (3559 killed, 3391 lost); no swing before the end. No `[ANV-STUCK]` all game, and the capture
+  agrees: no builder was blocked by pathing (spectator, docs/spectator/rs190.md).
+- The commander fought two Brutes from 1648 hp to 0 on `t_kill=1.6-4.0`; it dealt 2505 and killed neither. Two wrong
+  inputs, both found from the capture:
+  - **The D-gun priced from the whole income.** `dps_n` paid the shot from `e_inc` (141-171/s) while the store stood at
+    1-15 of 1600 (a shot costs 500): it never fired. Ours are now paid from `e_ours` = income less the measured use, plus
+    the store over one reload (BARb's still from the income: their spending is not seen).
+  - **The underwater laser counted on land.** armcom_armcomsealaser (200/s, fires submerged) was added to armcomlaser
+    (187.5/s): `dps=392`. The capture: 3 shots of it all game against 54 of the laser, every hit on the Brutes from the
+    laser. New fact `WeaponDef_isFireSubmersed` (`:sub` in `[ANV-DEF]`): beside a weapon that doesn't fire submerged, it
+    counts only against targets in water (unit test `underwater_gun_only_in_water`).
+  - decide on the rs190 tape: `e_free=0-2 dps=388-395` (the laser fix needs a new tape: the old one answers the new
+    question `false`). With one laser, the fight at f=22605 (two Brutes, `t_die=6.6`) reads `t_kill` about 13: leave.
+- The commander's death explosion destroyed both Bot Labs; the final hit came from our own Pawn.
+- Still open: 2 extractors (winners 5.9 at 3:00), frames begun and left in the metal stall (15 frames, (1984,640) four
+  times); idleInRange 256/280 at 10:00 (the counter also counts radar blips; FIGHT is re-issued every 30-60 frames);
+  Levelers on packed Pawns; the unit mix unchanged against all-vehicle Cortex.
+
+### rs191 (Hooked, Armada vs Cortex): swing stop at 13:00 (metal 9.2 vs 12.6, army 1349 vs 2130)
+- Led to 8:00 (killed/lost 990/358), then gave it away in an even fight at 8:08-8:44; a Necro raised 9 of our Pawns and a
+  Hammer for Cortex (docs/spectator/rs191.md). The commander was never in a fight (no Brutes), so the fight fix was not
+  exercised; `:sub` showed on the sea laser.
+- **Posts re-picked every tick moved the front.** f=14430-14790: the posts on #8903 (at the Solar (1560,1032)) and #17289
+  (at a Construction Bot) came and went tick by tick, 5-8 members in and out of the body; the body's strength crossed the
+  front test and `defend` flipped between (1096,1272) and (1984,1280) six times in 12 s, each flip a new FIGHT for all 20.
+  The capture: 30 of 45 units idle in range had just been re-ordered, all with a target in sight.
+- Fix: a post is carried over with the raider and the unit it stands by (`Army::post_rid`); it is dropped only when the
+  raider is dead, a hunt's raider is lost from sight, the unit it guards is dead, the group there would lose (`a <= gs`),
+  or the raider can't reach the post within the horizon the save is valued over. `[ANV-POST] ... kept|dropped` log the
+  inputs. decide on the rs191 tape: one front change in that window instead of six; 89 army re-orders to 13:00 instead
+  of 124.
+- Open (spectator): neither D-gun priced in the army's fight sums (we attacked their commander at even strength, 9 Pawns
+  lost in 4 s); `[ANV-RESCUE]` orders MOVE/STOP/REPAIR cancelling each other at 10:43-11:47; every SKIP against Thuds
+  `loss=inf`; 2-3 extractors all game.
+
+### rs192 (Hooked, Armada vs Cortex): swing stop at 16:00 (metal 9.2 vs 11.8, army 1728 vs 2791)
+- Posts carried between ticks acted: 67 front changes to 13:00 (rs191: 124); units idle with a target in reach 22% of
+  contacts (rs191: 48%). But posts outlived their raiders: 70% of kept unit-ticks had the raider >1000 off, since for a
+  guard post `t_raider` subtracts the raider's uncertainty, which grows unseen and reads 0. At 13-16 min 60-82% of the
+  army's strength stood in posts; the body was n=1-5 (docs/spectator/rs192.md).
+- Fix: a post is carried only while its raider is seen (los or radar); one unseen is decided again by the posting rule.
+  Every post that ends logs why (`ended ... raider gone|raider unseen|guarded #id gone`).
+- The commander "fought" Thuds on `dps=1410` and never fired: the capture shows it closing from 961 to 393 at
+  f=7800-8190 and the Thud walking off (Thud speed 45, reach 380; our commander 37.5, laser 300, D-Gun 250). Fix:
+  `Defs::dps_ours` counts only the weapons that can land; a mobile foe at least as fast as us keeps its own reach,
+  so our shorter weapons don't count (test `ours_only_from_weapons_that_land`). decide on the rs192 tape: no fight at
+  f=5985 and f=7845; `leave` at f=7965 on `dps=332`.
+- The D-Gun is now paid from the energy income plus the store spent over one reload, both sides (`e_sto_ours`,
+  `e_sto_theirs`; test `dgun_paid_from_income_and_store`).
+
+### rs193 (Hooked, Armada vs Cortex): swing stop at 11:00 (metal 8.8 vs 12.3, army 1265 vs 2149)
+- Posts: 327 kept lines (rs192: 1323); 144 ended on an unseen raider, 3 on a dead one.
+- **Energy overflowing in a metal stall, no converter.** From 2:05 metal 0 with income 4.0/s, the energy store full
+  1350/1350 from 2:15, the lab idle 1:52-3:02 (Hooked winners: a unit every 10-40 s; f2b2c46a thompha, 1415ee6a
+  TM_SlickLikeVik). The convert pick read `over=0.0`: it took the engine's energy pull (192/s) as drawn, but metal let
+  the jobs run only 22% (metal use 4.0 of pull 17.8), so they drew 41.8. Fix: the pull counts in the metal-covered
+  share (upkeep + the rest × metal use/pull). decide on the rs193 tape: the converter is the best pick at f=4140
+  (`over=118.3`, 1 metal/s for 1 metal) and f=5385, and still negative at f=3375 (`m_share=0.92`).
+- Hooked winners' extractors (replays.db, the three Hooked 1v1s): 1-2 by 3:00, 2-3 by 5:00, 2-9 by 12:00, with metal
+  income 4-11/s at 2-5 min, like ours: the map is metal-poor, and extractor count is not the gap there.
+
+### rs194 (Hooked, Armada vs Cortex): WIN by elimination at 15:30 (streak 1)
+- First win on the reach, post and converter fixes (game 1 of 5 for them). Spectator note: docs/spectator/rs194.md.
+
+### Reclaim (written 2026-12-01, held until the reach/converter batch ends)
+- Winners reclaim: in the three Hooked 1v1 captures every player gave reclaim orders (5-30 each, from 0:44-5:16).
+  1415ee6a team 0 (TM_SlickLikeVik, won): the commander reclaimed the Solar wrecks by its base at 2:52-3:55 (93 metal
+  each) and Construction Bots area-reclaimed at 7:04-9:42. Wreck metal on the field: 2009-3127 per game, 489-1679 of it
+  taken. We gave no reclaim order in any game; BARb did (rs192: 69 reclaim and 34 resurrect orders, the Necros raising
+  our wrecks).
+- New: `Brain::reclaim_best` takes the feature worth most a second of the builder's time (metal at pM + energy at
+  pE over the walk + reclaim time left / reclaim speed, engine facts) where no seen fighter reaches it first
+  (`foe_reach`), and the builder reclaims it when that rate beats the leading job's value a second (the order jobs
+  are ranked by), logged `[ANV-RECLAIM]`. Old tapes have no answers for the new callbacks, so `decide` can't show it;
+  the first game with it records them.
+
+### rs195 (Hooked, Armada vs Cortex): swing stop at 7:00 (metal 8.4 vs 11.2, army 615 vs 1404); streak back to 0
+- Army 54 at 5:00 (Hooked winners 866); extractors 1 at 1:00 (winners 2.6); Grunts killed 5 extractors 3:09-5:59,
+  all in full sight (blind view). Game 2 of 5 for the reach/converter change.
+- rs194's spectator: the win came when the Cortex commander walked into our 23-unit clump (f=27406-27717). It had
+  captured our Tidal (f=8760-9060) and Bot Lab (f=10050-10540) unseen by us.
+
+### Capture (written 2026-12-01, held until the batch ends)
+- A unit captured away stayed ours in the world: the engine's capture event was read only for units coming to us.
+  Now it is a loss (`[ANV-CAPTURED]`, also caught in `World::refresh` by its team), and a capture under way is an
+  attack: the share taken since the last tick, as hit points, from the nearest seen enemy able to capture
+  (`Unit_getCaptureProgress`, `UnitDef_isAbleToCapture`; `[ANV-CAPTURE]`), so the rescue and fights answer it.
+- rs195 spectator (docs/spectator/rs195.md): the converter pick was right (f=4215 `over=118.3 m_share=0.23`, the top
+  pick) but stood only at 3:18, a minute after energy filled, the commander walking home and its rescue flip-flopping
+  first. Grunt #27508 alone killed a Pawn, the Tidal, 2 extractors and a Flea. The commander dealt and took 0 damage.
+  SAFE's `t_kill` does use `dps_ours` (a Grunt's reach is under the commander's 300 laser, so the laser counts); the gap
+  is the hold rule: `outpaces` (the nearest foe moving faster than the commander) holds it while a Grunt that keeps
+  moving shoots our Tidal 415-720 away, and the rescue ended a tick later (`f=4215 done`). Next candidate after the
+  batch: a raider on a building of ours is walked to - the walk does force the choice (fight or leave the building).
+  Builders took far extractors under raid on an inflated metal price (`f=4095 pM=38.24 mex@1096,632 v=51757 risk=138`).
+
+### rs196 (Hooked, Armada vs Cortex): swing stop at 18:00 (metal 3.6 vs 13.2, army 1815 vs 3317); streak 0
+- Game 3 of 5 for the reach/converter change. Kills nearly even (damage share 0.47), but the economy fell away: behind
+  the winners on extractors, constructors, energy and army in every minute 1-18. At 18:00 `defend=13 attack=0`,
+  `enemyArmyKnown=2402` vs a true 3317; posts skipped on `loss=inf`. Spectator: docs/spectator/rs196.md.
+
+### rs197 (Hooked, Armada vs Cortex): swing stop at 6:00 (metal 7.2 vs 11.2, army 162 vs 700, energy stalled); streak 0
+
+### Opener replay view, east start (written during rs198; the next change's target)
+`replay_view.py compare 1415ee6a:0 ours-rs197:0` (Hooked 1.1.1, TM_SlickLikeVik won, Armada, start (2461,1357);
+ours (2530,1377)):
+- winner: extractor (2048,1344) by the commander at 0:14, LLT 806 out at 0:31, Tidal 963 out at 0:46, lab 662 out
+  toward the tidal field at 0:54, a second Tidal at 1:12, Centurions at 1:25 and 1:36; energy +110 by 1:01.
+- ours: Solar at start 0:07, lab 149 out at 0:18, extractor (1984,1280) 555 out at 0:48, Tidal only at 1:48;
+  energy +50-77 until 2:00. Also f644ae6a (epienriz won, west start): extractor at 0:03.
+- why ours: the opener's order search (`[ANV-ORDER] f=0`) valued all four first moves within 1.5% over h=1598 s
+  (Solar 32969, lab 32916, extractor 32698, Tidal 32466), so the order is decided by noise in the model; the
+  difference the winners buy (one walk west that builds the extractor, Tidals and the lab together, so the lab
+  stands where the energy is and the army comes out on the way to the front) is not in what the search compares.
+  Our extractor sites sit ~72 off the players' (1976,1272 vs 2048,1344) - a walk of ~100 more; check the site centre.
+
+### rs198 (Hooked, Armada vs Cortex): WIN by elimination at 5:58 (f=10750, "BARb has been conquered"); streak 1
+- Our commander held on one foe at (2228,1505) on `t_kill=0.1` and BARb's commander died (hp 1343 -> 726 ours).
+  Economy was behind (extractors 1 vs 2.6 at minute 1, army 108 vs 338 at 3:00, mex=0 at 6:00): the win was the
+  commander trade, not the plan.
+- Batch rs194-198 for the reach/converter change: 2 wins (both commander deaths), 3 swing stops. The converter fix
+  acted (rs194, rs196: no energy-full-while-metal-0 stretch); the opener is the common gap in all five.
+- rs196 spectator: attacks at 5:31-8:48 with 4-8x BARb's army never passed x~1000; the enemy estimate ran ~2x the
+  truth (2477 vs 1309 at 11:00); a second Bot Lab at f=5190 on 11.2 income stalled metal 4-8 min.
+
+### Installed 2026-12-01 after rs198: reclaim + capture (game 1 of 5 = rs199)
+- rs197 spectator (docs/spectator/rs197.md): energy at 0 from 1:10; Incisors killed 11 Solars while builders kept
+  rebuilding under them (f=6630-6765 `frame_risk=3058-7141 won=0.00` yet `v=9466-20031`, the `short=` term over the
+  risk); the commander held (`t_kill=4.7 t_die=39.5`, f=6825-7080) while Incisor #3073 killed 5 Solars ~460 off, and
+  when it engaged it killed 5 Incisors for 73 hp. The Cortex commander killed both forward extractors (4:24, 4:48) after
+  7 CAPTURE orders. Builder time 120 -> 1081 ms per game minute by 6:00 (`options=1007`).
+
+### Commander: a raider firing on our building is walked to (written 2026-12-01, held for the batch after rs199-203)
+- The hold rule's `outpaces` (nearest foe moving faster than the commander) held it while a raider strafed our
+  buildings; the three other hold reasons already excluded a foe firing on ours. Now `outpaces` does too.
+- decide on rs197's tape: f=6885-6915 `fight ... to (2556,1430) [corgator#3073]` where the game logged `hold`
+  (Incisor #3073 killing Solars ~460 off). Frames where the Incisor was not on a building of ours still hold.
+- rs198 spectator (docs/spectator/rs198.md): the Cortex commander killed extractors at 4:53 and 5:16 while 0-25% in
+  sight and nothing reacted; the commander sent to a Tidal 1029 off three times (1:21, 1:47, 2:24), done 2:54; the
+  first constructor to an extractor 1417 off; `enemy=229` at 1:00 against nothing built.
+
+### rs199 (Hooked, Armada vs Cortex): swing stop at 15:00 (metal 9.2 vs 11.2, army 330 vs 1290); streak 0
+- Game 1 of 5 for reclaim + capture. Reclaim acted: 48 `[ANV-RECLAIM]`, no wreck picked more than 3 times (orders
+  land); 25 over no paying job, 11 over energy, 10 over a converter, 1 over the lab, 1 over a tower. No capture line.
+- Spectator (docs/spectator/rs199.md): 1296 of the 2342 reclaimed metal went into a full store (f=15990 our own lab's
+  wreck, 300 metal, at 1150/1150); at f=14070 all 5 constructors sent to small wrecks with `foe=inf` while Leveler #19780
+  raided there (3 died 8:05-8:11). One Leveler took 4 constructors, 9 economy buildings and the lab (6:28-8:39); the
+  commander's rescue never had it in its foe list. Store full from 6:00; army 0 at 10:00.
+
+### rs200 (Hooked, Armada vs Cortex): timeout at 20:00 while ahead (army 3370 vs 1032, income 18.0 vs 7.2); streak 0
+- Game 2 of 5. 72 `[ANV-RECLAIM]`, no capture line. 14:00-20:00: 211 `attack kept`, 138 `defend kept`; attacks reached
+  BARb's base (f=33600 `(110,1667) n=12 ours=6328 enemy=494`) but the army role flipped attack <-> defend every minute
+  (`[ANV-CHECK]` 16m attack=8, 18m defend=13, 19m attack=13, 20m defend=13) and BARb ended with 39 units. An advantage
+  not converted (open: why defend at (1104,1280) took the whole army at 3-6x the enemy).
+
+### Reclaim: only the metal something spends (written 2026-12-01, held for the batch after rs199-203)
+- `reclaim_best` valued a wreck at its full metal; now as an extractor's metal in `options`: what our spenders draw
+  beyond income over the reclaim time plus the store's room (the log shows `kept=<m>/<m>`). From rs199 above.
+- Why not finished (decide on rs200's tape with the new `gs_min` input): every target left was by BARb's start,
+  least guarded `gs_min=5330@168,1638` (commander, Sentinel, HLLT, two LLTs, all there in the capture at f=31500);
+  ours read 4182-5751, so the army attacked only while reinforcements lifted it past the guard. The guard was real; the army was
+  small because the economy was: 5 extractors 14:00-20:00, metal stall every minute. Spectator (docs/spectator/rs200.md):
+  a resurrected Pawn of ours killed our extractor at 11:46 unlogged; one Grunt (5:46-9:52) took 3 extractors and the forward lab.
+
+### rs201 (Hooked, Armada vs Cortex): swing stop at 16:00 (metal 5.2 vs 11.2); streak 0
+- Game 3 of 5 for reclaim + capture. Batch cut here: reclaim acted, and its two flaws (a full store, raids) are fixed.
+
+### Installed 2026-12-01 after rs201: reclaim store cap + commander `outpaces` + `gs_min` log (game 1 = rs202)
+
+### rs202 (Hooked, Armada vs Cortex): swing stop at 10:06 (metal 7.2 vs 9.2, army 499 vs 1978); streak 0
+- Game 1 of the reclaim-cap build. Behind the winners on extractors from minute 1 again.
+- Spectator (docs/spectator/rs202.md): energy income 77-84 from 5:00 to 9:59; the Advanced Solar took 5:26-9:51 and
+  the commander started a Hovercraft Platform in the stall (f~12500 `pE=0.67`); a Construction Bot sent 56 s to a wreck
+  in BARb's half (`foe=inf`, f=7200) died to a Grunt at 4:58; the commander chose `fight [corak#14220]` (f=16830) and
+  stood still at (1948,1204) through four FIGHT orders; BARb's Graverobber raised our dead forward lab (6:53).
+
+### The yardstick on Hooked was every map's (tools fix, 2026-12-01)
+- Hooked 1.1.1 was missing from ref/maps.json (the map came after it was built), so check_game weighted all 106
+  winners alike and every note since rs174 read "extractors at minute 1: 2.6" and "24.5 at 10:00". Hooked has 6
+  extractor spots in all (3 a side; tools/analyze_maps.py). Its own winners: extractors 1-5 through 10:00, army
+  595-1264 at 10:00 (1415ee6a, f2b2c46a, f644ae6a in replays.db) - rs200 had 1350. Measured and added; the curve now
+  weights the three Hooked games 0.52-0.72 and names energy first (rs202: 84 vs 151 at 5:00, win-chance model's
+  biggest cost at minutes 5-8). check_game also no longer stops when numpy is missing (win chance skipped).
+- Cause found with the simulator (sim_check on rs202: energy 0 in model and truth through 5-9 min): two labs each sized
+  their batch on the whole energy income (`e_free = e_cur + (e_inc - upkeep) t`), drawing 110/s apiece on 84
+  (`[ANV-SIM] f=9000 ... missE=146`). Fixed: a lab counts only the energy the other labs and builders leave. decide on
+  rs202: f=10170 Mace batch 2 -> 1; it acts but only a little - the deeper gap is that energy is priced (`pE=0.36-0.70`
+  in a 2x shortage) by the metal it lets the current jobs spend, not by what an energy building finished sooner brings.
+
+### Installed 2026-12-01 after rs202: labs share the energy income (with the reclaim cap; game = rs203)
+
+### rs203 (Hooked, Armada vs Cortex): points win at 20:00, not an elimination
+Army 3794 vs 1370, metal income 21.5 vs 9.2, ahead from 8:00 (2.3-7.9x), never killed BARb. Cause found in the deep
+capture (stuck measure: 30-s windows with <64 elmos moved, >=5 FIGHT orders, no shot): 24.8% of fighter time stood still
+(rs200: 10.9%). Most of it was post `#19693` (a Brute) kept at (2312,1496) n=8 from f=22020 to ~31000 while the Brute
+stood at BARb's base (750-810,1935): the post kept on any seen raider within the horizon, and on Hooked every enemy is.
+Second: the commander's fight order was stopped the next tick by `hold` (f=4605 fight on a Gator, STOP f=4631, 17 s
+still while the lab burnt), because a raider between shots at a building did not count as "on ours".
+
+### Installed 2026-12-01 after rs203: a post ends when its raider is home; a raider with our building in reach is "on ours"
+decide on rs203: the post ends at f=22680 (`raider home`) instead of ~31000. Game = rs204.
+
+### rs204 (Hooked, Armada vs Cortex): LOST by elimination at 19:04
+The post fix acted (`ended ... raider home` x2, no post over 3 units). Our army was 2-4x BARb's from 7:00 but the
+commander died at 18:57 on BARb's side: three times it walked to Converter/Solar jobs on the shelf beside our base
+(2392-2648,1080-1200), whose only path up runs by BARb's base. `com_risk` priced the site alone (338 at f=30555), and with
+the whole army's share (`whole`=0.96), as if the army stood by it. BARb's commander's D-gun also took 11 Maces (12:19-15:36).
+
+### Installed 2026-12-01 after rs204: the commander prices the walk
+Each waypoint of the engine path is priced: a raider there before the commander (`exposure(reach_w, t_w)`), times the
+cover distance, times what the commander *alone* loses to the `raid_by` force there. Logged as `[com_risk= way= pts=]`.
+A raider with one of our constructors in its reach now also counts as on ours (rs204 f=4620-4736 hold while a Grunt shot
+a Construction Bot). decide on rs204 f=30555: the shelf Converter `v=336` -> `v=-13919` (`way=0.60 pts=91`); the tape
+holds no other path answers, so the earlier trips are a game's to show. Game = rs205.
+
+### rs205 (Hooked, Armada vs Cortex): LOST, swing stop at 7:00 (metal 7.2 vs 11.2, army 216 vs 742)
+The walk pricing acted: every commander pick had a path (`pts=2-94`), shelf jobs read `com_risk=3770-6005`, and the
+commander never went up. Lost to BARb's commander raiding our base 4:08-6:01 (11 kills) with Brutes. Our commander left
+it at 0.34 hp: `[ANV-SAFE] f=10470 leave ... dps_in=430 t_die=8.6 t_kill=172.3 dps=47`. The capture (d_dmg) shows the
+duel's damage far from the def's: lasers land a share of their def damage.
+
+### Installed 2026-12-01 after rs205: damage measured live (`Defs::landed`, `[ANV-LAND]`)
+Every hit (ours on them via the newly wired EVENT_ENEMY_DAMAGED, theirs on us) is summed per shot (one reload of one
+attacker on one victim, the whole salvo) against the def's damage, per weapon and armour; `dps_reach` scales each hit by
+the mean share. decide on rs205 (their hits only - the old tape has no enemy-damaged events): Cortex commander laser
+0.54-0.78, Gator laser 0.42-0.55 (0.90 on the commander), LLT 0.47, Brute/Incisor cannon 1.00-1.26. A foe standing at a
+building or constructor of ours is now fought with every weapon (`at_ours`), the D-gun included. Game = rs206.
+
+### rs206 (Hooked, Armada vs Cortex): swing stop at 17:00 (army 1329 vs 2455); streak 0
+Owner's remarks on it: "you still build another lab instead of buildpower" (#139) and "why are you building energy
+converters in face of the enemy?" (#140).
+- #139: the lab pick valued the new lab's output from when it is done (tt + tb) but the metal it takes from our first
+  lab from now, and gave the free energy to the new lab alone, so the delay read as a gain (f=3660
+  `lab:armlab@1600,1184 v=7703 made=70854 kept=62389`, mInc 4.0). Both now over the same window and energy. decide on
+  rs206: f=3660 7703 -> 404, f=4740 18642 -> -1213. The Construction Turret had the same bug (f=1785 `made=7566
+  kept=10966`); fixed alike, it now reads its cost when metal is short (made = kept: build power without metal adds
+  nothing) - the gap at 4 metal/s was extractors, not a lab or turrets.
+- #140: only a lab carried the standing risk (a raid on it once done); a finished Converter read as safe for good.
+  13 Converters (BARb 4), one killed by a Grunt in base at 4:07 (f=4740 `convert:armmakr@2536,1464 v=9264
+  [frame_risk=1312 won=0.00]`). The standing risk (lab_held) now applies to every yielding building, towers excepted;
+  that converter no longer leads at f=4740.
+
+### Installed 2026-12-01 after rs206: lab window (#139) + standing risk (#140); game = rs207 (turret fix not yet in)
+
+### rs207 (2026-12-01, Hooked, Armada vs Cortex): swing stop at 7:00
+Spectator: docs/spectator/rs207.md. Three causes of the extra labs, found with `decide` on the game's tape:
+- **The order search valued our standing labs at zero.** A new lab's output was weighed against nothing it displaced.
+  Fix: the stood output of the labs we have (`mine`) joins both `got` and `made`.
+- **The plan hand-off overrode a new plan.** At f=8970 the search put a Construction Turret first and dropped the
+  second Bot Lab, but "next as planned" still sent the builder to the lab. Fix: the old plan is followed only while the
+  fresh search still has it in its order.
+- **Spend measured as drawn during a stall.** `dem=12.0 mInc=7.2 spend=6.2`, the store at 2/1250, read `free=1.8`, and a
+  third Bot Lab was begun at 5:52. Fix: `spend_m` is at least what our jobs at their sites want. Replayed, the third lab
+  reads v=-1514 and a converter leads.
+Still open: the lone Grunt raid (1:43, army on 1-Pawn posts), extractors not rebuilt, the scout's wrong corner, and the
+over-counted enemy army.
+### Installed after rs207: the three fixes above; game = rs208
+
+### rs208 (Hooked, Armada vs Cortex): pts_win at 20:00 (doesn't count toward the streak)
+- Ahead on income (13-19 against BARb's ~7) and on army from 13:00, yet the trade was 1:1.64 against us.
+- `python tools/game_view.py fights rs208` (new: each attack's forecast against the truth):
+  - 24 attacks, all begun at keep 0.00-0.24.
+  - The forecast said 80899 metal taken over the game's attacks; the truth was 145 taken, 4169 killed and 6527 lost.
+- Owner: "you were dominating ... you just let the enemy reclaim all metal". The measurement:
+  - 7052 metal of wrecks fell on BARb's side, 3692 of it ours.
+  - BARb's Construction Vehicles and commander reclaimed about 1800 of it, a sixth of everything BARb produced (#141).
+- Changes for rs209:
+  - **Attack value.** Their reinforcements during the fight count; buildings are taken only by the survivors over `t_hold`; the wrecks go to whoever holds the field (`field=`, with `wreck_share` measured live from our dead, `[ANV-WRECK]`).
+  - **Reclaim.** A wreck their builders reach within the horizon is worth its whole metal to us (`deny=`).
+  - **Micro.** The idle measure is reload-aware.
+- Issues: 30 obsolete or duplicate issues were closed. Those fixed only in the uncommitted core-rs stay open until it is committed.

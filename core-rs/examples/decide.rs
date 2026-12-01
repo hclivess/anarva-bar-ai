@@ -1,0 +1,120 @@
+//! A game's decisions, played again offline by the code the AI runs: the decision tape (src/tape.rs) gives the brain
+//! every event and every engine answer it had live, so the brain decides again, and prints its log as it would have.
+//! Unchanged code reproduces the game's log line for line (`--check`); changed code shows what it would have decided
+//! in the same situation, in seconds, without playing a game (rs164-166: three games spent on one lab-site choice made
+//! at 0:50).
+//!
+//!     cargo run --release --example decide -- ../runs/rs167/g00 [--team 0] [--to 3:00] [--grep ANV-ORDER,ANV-FAC] [--check]
+//!
+//! `--to` stops at a game time (m:ss) or frame; `--grep` prints only lines holding one of the tags; `--check` sets the
+//! replay's log against the game's infolog and reports the first line where they part (the timing lines excepted).
+//! The tape is recorded when the game runs with `ANV_TAPE` (minutes) set, as tools/run_match.py does.
+//! After the end of the replay the questions the tape had no answer for are listed: changed code that asks the engine
+//! something the game never asked gets a neutral answer (tape.rs), and the decisions that rest on it are guesses.
+use SkirmishAI::engine;
+use SkirmishAI::tape;
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let dir = args.get(1).expect("game dir, e.g. ../runs/rs167/g00");
+    let opt = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
+    let team: i32 = opt("--team").and_then(|s| s.parse().ok()).unwrap_or(0);
+    let to: i32 = opt("--to")
+        .map(|s| match s.split_once(':') {
+            // a game second is 30 frames (engine fact)
+            Some((m, sec)) => {
+                (m.parse::<f32>().unwrap_or(0.0) * 60.0 + sec.parse::<f32>().unwrap_or(0.0)) as i32
+                    * 30
+            }
+            None => s.parse().unwrap_or(i32::MAX),
+        })
+        .unwrap_or(i32::MAX);
+    let grep: Vec<String> = opt("--grep")
+        .map(|s| s.split(',').map(String::from).collect())
+        .unwrap_or_default();
+    let check = args.iter().any(|a| a == "--check");
+    let path = format!("{dir}/tape_{team}.txt");
+    let id = 0;
+    let t0 = std::time::Instant::now();
+    let (cb, blocks) = tape::open_replay(id, &path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    eprintln!(
+        "tape {path}: {blocks} updates, read in {:.1} s",
+        t0.elapsed().as_secs_f32()
+    );
+    let mut out: Vec<String> = Vec::new();
+    let emit = |lines: Vec<String>, out: &mut Vec<String>| {
+        for l in lines {
+            if grep.is_empty() || grep.iter().any(|t| l.contains(t.as_str())) {
+                if !check {
+                    println!("{l}");
+                }
+                out.push(l);
+            }
+        }
+    };
+    let (_, init_events) = tape::enter(id, 0);
+    let (mut g, mut b) = engine::start(id, cb);
+    for e in &init_events {
+        engine::dispatch(&mut g, &mut b, e[0] as i32, &e[1..]);
+    }
+    emit(tape::take_log(), &mut out);
+    for i in 1..blocks {
+        let (f, events) = tape::enter(id, i);
+        if f > to {
+            break;
+        }
+        for e in &events {
+            engine::dispatch(&mut g, &mut b, e[0] as i32, &e[1..]);
+        }
+        emit(tape::take_log(), &mut out);
+    }
+    eprintln!("replayed in {:.1} s", t0.elapsed().as_secs_f32());
+    let (miss, first) = tape::misses(id);
+    if miss.is_empty() {
+        eprintln!("every question was answered from the tape");
+    } else {
+        eprintln!("questions the tape had no answer for (neutral answer given): {miss:?}");
+        for k in first {
+            eprintln!("  {k}");
+        }
+    }
+    if check {
+        // the game's own lines of this AI, from the infolog: "[t=..][f=NNNNNNN] Skirmish AI <name>: msg"
+        let log = std::fs::read_to_string(format!("{dir}/infolog.txt")).expect("infolog");
+        let msg = |l: &str| -> Option<String> {
+            let m = l.split_once("Skirmish AI <")?.1.split_once(">: ")?.1;
+            Some(m.to_string())
+        };
+        let skip = |m: &str| m.contains("[ANV-TIME]") || m.contains("[ANV-PANIC]");
+        let live: Vec<String> = log
+            .lines()
+            .filter(|l| l.contains("[ANV"))
+            .filter_map(msg)
+            .filter(|m| !skip(m))
+            .filter(|m| grep.is_empty() || grep.iter().any(|t| m.contains(t.as_str())))
+            .collect();
+        let ours: Vec<String> = out
+            .iter()
+            .filter_map(|l| l.split_once("] ").map(|x| x.1.to_string()))
+            .filter(|m| !skip(m))
+            .collect();
+        let n = live.len().min(ours.len());
+        match (0..n).find(|&i| live[i] != ours[i]) {
+            None => eprintln!(
+                "check: the replay matches the game, {n} lines (game {}, replay {})",
+                live.len(),
+                ours.len()
+            ),
+            Some(i) => {
+                eprintln!("check: parted at line {i} of {n}");
+                eprintln!("  game:   {}", live[i]);
+                eprintln!("  replay: {}", ours[i]);
+            }
+        }
+    }
+}

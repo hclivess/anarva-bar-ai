@@ -39,6 +39,51 @@ Commands:
 Before 2026-11-25 the analyzer died at the first kill in every replay (helpers declared after the callins
 that used them), so earlier playbacks carried almost no data.
 
+## The deep capture (2026-11-30)
+
+The same playback also writes `LuaUI/Config/replay_deep.tsv` (BAR lets user widgets write only under
+`luaui/config/` and `luaui/widgets/`). `replay_db.py run` gzips it to `runs/replay_deep/<id>.tsv.gz` and ingests
+it into `runs/replays_deep.db`. A schema change re-ingests from the kept files (`tools/replay_deep.py reingest`) and
+never plays a replay again. `python tools/replay_db.py deep` plays once more the replays done before the capture
+existed. Unit ids are lives (`u`, the order of creation): the engine reuses the ids of dead units.
+
+| Table | Contents | How often |
+|---|---|---|
+| `d_unit` | every unit life: type, team, builder, place, created / finished / died, killer, weapon, death place | each event |
+| `d_given` | unit given to another team | each event |
+| `d_cmd` | every order: unit, command (or `build:<unit>`), params, options (shift = 32), player, source (`player` / `lua` / `engine`) | each order |
+| `d_queue` | the whole order queue, shift-queued orders included, and factories' production queues | each change |
+| `d_state` | fire / move / repeat / cloak / on-off / trajectory states, active, armored (a closed solar), stunned, cloaked, carrier, what it builds, its weapon target, experience, its own metal and energy made and used, shield, stockpile, rules params | each change |
+| `d_pos` | every unit: place, height, hp share and absolute, build progress, heading, velocity, which ally teams see it (sight / radar bits) | every second |
+| `d_dmg` | damage by attacker, victim and weapon (paralyse apart) | summed per second |
+| `d_shot` | a weapon fired (its reload frame changed) | each shot |
+| `d_res` | team metal and energy: current, storage, pull, income, expense, share; wind | every second |
+| `d_vision` | per ally team a 256-elmo grid of the map: sight and radar | every 10 s |
+| `d_teamrules`, `d_teamstats` | team rules params (the energy converter slider is one) and the engine's own team statistics | each change, every engine stats frame |
+| `d_feat`, `d_spot`, `d_start` | wrecks and features with their metal and energy, the metal spots, the start positions | each event / once |
+| `d_chat`, `d_ping` | players' chat, map points, lines and erases | each event |
+| `d_map`, `d_terrain`, `d_ttype` | the map name and archive checksum, a 64-elmo grid of ground height, slope and terrain type every minute (explosions deform the ground), each terrain type's speed factor per move class | once / every minute |
+| `unitdefs`, `movedefs`, `weapondefs` | unit facts, move class (max slope, depth, crush strength), weapons (range, reload, damage, area, speed, height bonus, type) | once per game version |
+
+A replay stores the map's name and checksum, not its terrain: playback needs that exact map archive, and an updated map
+is another archive with another checksum. The `MAP` line records the checksum, so a playback on a different map shows
+up.
+
+Damage attribution: BAR's widget handler passes user widgets only (unit, def, team, damage, paralyzer)
+(barwidgets.lua `widgetHandler:UnitDamaged`). The engine sets the victim's last attacker before the event
+(Unit.cpp `DoDamage`), so the widget reads it with `Spring.GetUnitLastAttacker`. The weapon is the attacker's
+weapon that fired last.
+
+Tools over it:
+- `tools/replaylib.py`: the query library (`Replay(id)`: `build_order`, `economy`, `owned`, `unit`, `queue_at`,
+  `off_periods`, `fights`, `apm`, `shift_share`, `seen`, `vision_share`, `ground`, `speed_vs_ground`, `chat`;
+  `find(format=, map_like=, winner_side=)`).
+- `tools/replay_view.py <cmd> <id prefix>`: `build` (building by building: start, finish, builder, distance from
+  start, metal), `compare A:team B:team` (two build orders side by side with income), `eco`, `unit <u>`, `fights`,
+  `apm`, `off` (closed solars and the energy lost), `seen`, `vision`, `ground`, `speed`, `chat`, `sql`.
+- `python tools/replay_deep.py capture runs/<run>/g00/demos/<file>.sdfz`: one of our own games, stored as
+  `ours-<run>`, so `replay_view.py compare ours-<run>:0 <winner id>:<team>` lays it next to a winner's.
+
 ## Categories are discovered, not assigned
 
 No category is written down in advance: a hand-made label ("eco boom", "turtle") decides what the games

@@ -11,12 +11,19 @@ list before anything else. The final score against BARb comes last: an army that
 minute 3 of the log without another match.
 
 **How:**
-- The AI writes one `[ANV-CHECK]` line per game minute (`Brain::Check` in `brain.as`).
-- `python tools/check_game.py runs/<batch>/g00 ...` turns those lines, plus the harness's true values for both
+- The AI writes one `[ANV-CHECK]` line per game minute (`core-rs/src/brain/army.rs`).
+- `python tools/check_game.py runs/<batch>/g00 ...` (run after every game by `tools/swing.py`, saved to
+  `runs/<run>/check_game.txt`) turns those lines, plus the harness's true values for both
   teams, into a table and the verdicts below.
 - It sets Anarvā's army beside the top 1v1 winners' at the same minute (`runs/replays.db`).
 
 Every verdict is a measured condition, not a cutoff.
+
+## Pace
+
+- **lag**: a game minute that took longer than a real one (`pace` line: real seconds per game minute, from the
+  harness stats' wall clock). A player's game runs in real time; an AI slower than that can't play one, and the engine
+  stops an AI that hangs (rs099: 976 s for minute 16, stopped at 17:08). Fixed before anything else in the game is read.
 
 ## Economy
 

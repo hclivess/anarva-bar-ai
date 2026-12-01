@@ -1,0 +1,712 @@
+//! Unit and weapon facts, read live from the game's defs at start. They replace facts.as (gen_facts.py), the
+//! CircuitDef threat numbers and the JSON configs: what a unit is, costs, builds and does to each other unit comes
+//! from here and nowhere else.
+use std::collections::HashMap;
+use std::ffi::CString;
+use std::os::raw::{c_char, c_int};
+
+use crate::cb;
+use crate::game::{cstr, Game};
+
+#[derive(Debug, Clone, Default)]
+pub struct Weapon {
+    pub id: i32,
+    pub name: String,
+    pub kind: String,
+    pub range: f32,
+    /// seconds between salvos; for a stockpiled weapon the stockpile time when longer
+    pub reload: f32,
+    pub salvo: f32,
+    /// radius of the blast, elmos (the engine halves the def's areaOfEffect)
+    pub aoe: f32,
+    /// the engine's damage at distance d from the blast: (aoe - d) / (aoe - d * edge)
+    pub edge: f32,
+    pub speed: f32,
+    /// damage per armour type (index = a def's `armor`)
+    pub damages: Vec<f32>,
+    pub only_target: i32,
+    pub manual: bool,
+    /// energy a shot takes from the store (the commander's D-gun)
+    pub cost_e: f32,
+    pub shield: bool,
+    pub water: bool,
+    /// fires with its muzzle under water (the engine's fireSubmersed): with another weapon beside it that doesn't, it is the
+    /// unit's underwater gun
+    pub submersed: bool,
+    pub tracks: bool,
+    pub paralyzer: bool,
+    pub stockpile: bool,
+    pub height_mod: f32,
+    pub gravity: f32,
+    pub height_boost: f32,
+    /// instant-hit or tracking: can't be dodged by moving
+    pub always_hits: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Def {
+    pub id: i32,
+    pub name: String,
+    pub human: String,
+    pub cost_m: f32,
+    pub cost_e: f32,
+    pub health: f32,
+    /// elmos per second
+    pub speed: f32,
+    /// degrees per second
+    pub turn_rate: f32,
+    /// elmos per second squared
+    pub accel: f32,
+    pub build_time: f32,
+    pub build_speed: f32,
+    /// what it reclaims a second (engine: a feature's reclaim time over this is the seconds it takes)
+    pub reclaim_speed: f32,
+    /// its body's radius, elmos: an explosion hits a unit when its blast reaches the unit's surface, not its centre
+    /// (GameHelper.cpp DoExplosionDamage: `GetPointSurfaceDistance`)
+    pub radius: f32,
+    pub build_distance: f32,
+    pub los: f32,
+    pub radar: f32,
+    pub sonar: f32,
+    pub jammer: f32,
+    pub storage_m: f32,
+    pub storage_e: f32,
+    pub make_m: f32,
+    pub make_e: f32,
+    pub upkeep_m: f32,
+    pub upkeep_e: f32,
+    /// metal extracted per unit of spot metal (extractors)
+    pub extracts: f32,
+    pub wind_gen: f32,
+    pub tidal_gen: f32,
+    pub xsize: i32,
+    pub zsize: i32,
+    pub category: i32,
+    pub armor: usize,
+    pub mobile: bool,
+    pub flies: bool,
+    pub builder: bool,
+    /// a builder that makes units in place (a lab): builds without moving and has a yard
+    pub factory: bool,
+    pub can_attack: bool,
+    pub can_assist: bool,
+    pub can_repair: bool,
+    pub can_reclaim: bool,
+    /// takes units over by its build power (BAR's commanders and Decoy/Commando units): a capture is an attack
+    pub can_capture: bool,
+    pub can_resurrect: bool,
+    pub can_cloak: bool,
+    pub cloak_cost: f32,
+    /// energy per second while cloaked and moving, and how near an enemy reveals it (unit facts)
+    pub cloak_cost_moving: f32,
+    pub decloak_dist: f32,
+    pub stealth: bool,
+    pub commander: bool,
+    pub max_this: i32,
+    pub path_type: i32,
+    pub max_slope: f32,
+    /// stands or moves in water (a ship, a hovercraft, a floating or underwater building): what a torpedo can hit
+    pub in_water: bool,
+    pub options: Vec<i32>,
+    pub params: HashMap<String, String>,
+    pub weapons: Vec<Weapon>,
+    /// the longest range at ground targets and at air targets
+    pub range_ground: f32,
+    pub range_air: f32,
+    pub death_aoe: f32,
+    pub death_damage: f32,
+    pub has_dgun: bool,
+    pub dgun: Option<Weapon>,
+}
+
+impl Def {
+    pub fn is_mex(&self) -> bool {
+        self.extracts > 0.0
+    }
+    pub fn param(&self, k: &str) -> Option<&str> {
+        self.params.get(k).map(|s| s.as_str())
+    }
+    /// Metal-equivalent cost: energy converted at the game's own converter rate (`Defs::e_per_m`).
+    pub fn value(&self, e_per_m: f32) -> f32 {
+        self.cost_m + self.cost_e / e_per_m
+    }
+    pub fn is_armed(&self) -> bool {
+        self.weapons
+            .iter()
+            .any(|w| !w.manual && !w.shield && w.damages.iter().any(|d| *d > 0.0))
+    }
+}
+
+pub struct Defs {
+    pub all: Vec<Def>,
+    by_name: HashMap<String, usize>,
+    /// category flags of the domains, from the game's own category names
+    pub cat_air: i32,
+    pub cat_surface: i32,
+    pub cat_under: i32,
+    /// energy per metal of the game's energy converter (the rate a player trades at): from the converter def's
+    /// customParams (energyconv_capacity / energyconv_efficiency)
+    pub e_per_m: f32,
+    /// the ground one unit of a moving group takes, measured live (the median nearest-neighbour distance among the
+    /// mobile units of each side, squared); 0 until measured, when a group is read as packed footprint to footprint
+    pub spacing: f32,
+    /// energy income a manual-fire shot is paid from, measured live (ours; they earn as we do, as the enemy force
+    /// assumes): 0 until measured
+    pub e_inc: f32,
+    /// the energy store an enemy's manual-fire shots may draw on: the storage of every enemy unit seen, their commander's
+    /// own included, read as full - a player who has not seen it fire takes the D-gun as charged. Paid from the income
+    /// alone, BARb's commander read about 0.3 shots a second while it fired one each reload: rs191 f=18030, our attack
+    /// on it at `ours=2366 enemy=2414` lost 9 Pawns, a Tick and an LLT in 4 s and killed nothing
+    pub e_sto_theirs: f32,
+    /// our energy store now, which our own manual-fire shots draw on over one reload
+    pub e_sto_ours: f32,
+    /// energy our own manual-fire shots are paid from: the income nothing else spends, measured live (income less the
+    /// engine's measured use); the store is added over one reload (`e_sto_ours`). The whole income counted for ours read the D-gun firing
+    /// while the store stood empty: rs190 f=23235-23700, the commander fought two Brutes on `t_kill=1.6-4.0` with the
+    /// energy store at 1-15 of 1600 (a shot costs 500), never fired it, and died at 13:11 from 1648 hp
+    pub e_ours: f32,
+    /// what a shot of a weapon really lands on an armour type, measured live from the engine's damage events: (weapon id,
+    /// armour) -> (sum of landed / the def's damage, shots). BAR's game scripts change damage outside the def, and a
+    /// beam lands over several frames: rs205 f=10470-10620, BARb's commander's laser (75 a hit, 187.5 a second by the
+    /// def) did 190 to ours in 5 s, and ours did 732 to it in 7 s against `dps=47-62` - the duel read `t_die=8.6
+    /// t_kill=172` and our commander left it at 0.34 hp in our base
+    pub landed: HashMap<(i32, usize), (f32, f32)>,
+    /// every weapon by its id, once (a hit names its weapon)
+    pub weapon: HashMap<i32, Weapon>,
+}
+
+fn params(
+    g: &Game,
+    f: impl Fn(*mut *const c_char, *mut *const c_char) -> c_int,
+) -> HashMap<String, String> {
+    let n = f(std::ptr::null_mut(), std::ptr::null_mut()).max(0) as usize;
+    let mut k = vec![std::ptr::null::<c_char>(); n];
+    let mut v = vec![std::ptr::null::<c_char>(); n];
+    let n2 = f(k.as_mut_ptr(), v.as_mut_ptr()).max(0) as usize;
+    let _ = g;
+    (0..n2.min(n)).map(|i| (cstr(k[i]), cstr(v[i]))).collect()
+}
+
+fn weapon(g: &Game, wd: i32) -> Weapon {
+    let kind = cstr(cb!(g, WeaponDef_getType, wd));
+    let n = cb!(g, WeaponDef_Damage_getTypes, wd, std::ptr::null_mut(), 0).max(0) as usize;
+    let mut damages = vec![0f32; n];
+    cb!(
+        g,
+        WeaponDef_Damage_getTypes,
+        wd,
+        damages.as_mut_ptr(),
+        n as c_int
+    );
+    let wp = params(g, |k, v| cb!(g, WeaponDef_getCustomParams, wd, k, v));
+    // BAR states a weapon's true per-hit damage in statsdamage where the def's damage is a placeholder (lightning
+    // chains, area weapons): take it for every armour type
+    if let Some(sd) = wp.get("statsdamage").and_then(|s| s.parse::<f32>().ok()) {
+        damages.iter_mut().for_each(|d| *d = sd);
+    }
+    if wp.contains_key("fake_weapon") {
+        damages.iter_mut().for_each(|d| *d = 0.0);
+    }
+    let stockpile = cb!(g, WeaponDef_isStockpileable, wd);
+    let reload = cb!(g, WeaponDef_getReload, wd);
+    let reload = if stockpile {
+        reload.max(cb!(g, WeaponDef_getStockpileTime, wd))
+    } else {
+        reload
+    };
+    let tracks = cb!(g, WeaponDef_isTracks, wd);
+    let my_g = cb!(g, WeaponDef_getMyGravity, wd);
+    Weapon {
+        id: wd,
+        name: cstr(cb!(g, WeaponDef_getName, wd)),
+        range: cb!(g, WeaponDef_getRange, wd),
+        reload,
+        salvo: cb!(g, WeaponDef_getSalvoSize, wd) as f32,
+        aoe: cb!(g, WeaponDef_getAreaOfEffect, wd),
+        edge: cb!(g, WeaponDef_getEdgeEffectiveness, wd),
+        speed: cb!(g, WeaponDef_getProjectileSpeed, wd) * 30.0, // elmos per frame -> per second
+        damages,
+        only_target: 0,
+        manual: cb!(g, WeaponDef_isManualFire, wd),
+        cost_e: cb!(g, WeaponDef_getCost, wd, g.res_e),
+        shield: cb!(g, WeaponDef_isShield, wd),
+        water: cb!(g, WeaponDef_isWaterWeapon, wd),
+        submersed: cb!(g, WeaponDef_isFireSubmersed, wd),
+        tracks,
+        paralyzer: cb!(g, WeaponDef_isParalyzer, wd),
+        stockpile,
+        height_mod: cb!(g, WeaponDef_getHeightMod, wd),
+        // elmos per second squared, negative down (the engine gives elmos per frame squared)
+        gravity: -(if my_g != 0.0 { my_g } else { g.gravity() }).abs() * 900.0,
+        height_boost: cb!(g, WeaponDef_getHeightBoostFactor, wd),
+        always_hits: matches!(kind.as_str(), "BeamLaser" | "LightningCannon" | "Rifle")
+            || (tracks
+                && matches!(
+                    kind.as_str(),
+                    "MissileLauncher" | "StarburstLauncher" | "TorpedoLauncher"
+                )),
+        kind,
+    }
+}
+
+impl Defs {
+    pub fn load(g: &mut Game) -> Defs {
+        let flag = |g: &Game, n: &str| {
+            let s = CString::new(n).unwrap();
+            cb!(g, Game_getCategoryFlag, s.as_ptr())
+        };
+        let cat_air = flag(g, "VTOL");
+        let cat_surface = flag(g, "SURFACE");
+        let cat_under = flag(g, "UNDERWATER");
+        let n = cb!(g, getUnitDefs, std::ptr::null_mut(), 0).max(0) as usize;
+        let mut ids = vec![0; n];
+        let n = cb!(g, getUnitDefs, ids.as_mut_ptr(), n as c_int).max(0) as usize;
+        // what a weapon can hit is read against the categories the units carry: the bits of every unit that flies, and
+        // of every unit that does not. Read against the names "SURFACE"/"UNDERWATER"/"VTOL" no BAR weapon matched - its
+        // weapons aim at categories such as NOTSUB (rs118: `armcom_armcomlaser ... r300 ... m64` and every Pawn, Grunt and
+        // Instigator `m64` with range_ground 0, so the commander read every foe as outranging it, or none)
+        let (mut cats_ground, mut cats_air) = (0, 0);
+        for &id in &ids[..n] {
+            let c = cb!(g, UnitDef_getCategory, id);
+            if cb!(g, UnitDef_isAbleToFly, id) {
+                cats_air |= c;
+            } else {
+                cats_ground |= c;
+            }
+        }
+        let (rm, re) = (g.res_m, g.res_e);
+        let mut all = Vec::with_capacity(n);
+        for &id in &ids[..n] {
+            let mut d = Def {
+                id,
+                name: cstr(cb!(g, UnitDef_getName, id)),
+                human: cstr(cb!(g, UnitDef_getHumanName, id)),
+                cost_m: cb!(g, UnitDef_getCost, id, rm),
+                cost_e: cb!(g, UnitDef_getCost, id, re),
+                health: cb!(g, UnitDef_getHealth, id),
+                speed: cb!(g, UnitDef_getSpeed, id),
+                turn_rate: cb!(g, UnitDef_getTurnRate, id) * 30.0 * 360.0 / 65536.0,
+                accel: cb!(g, UnitDef_getMaxAcceleration, id) * 900.0,
+                build_time: cb!(g, UnitDef_getBuildTime, id),
+                build_speed: cb!(g, UnitDef_getBuildSpeed, id),
+                reclaim_speed: cb!(g, UnitDef_getReclaimSpeed, id),
+                radius: cb!(g, UnitDef_getRadius, id),
+                build_distance: cb!(g, UnitDef_getBuildDistance, id),
+                los: cb!(g, UnitDef_getLosRadius, id),
+                radar: cb!(g, UnitDef_getRadarRadius, id) as f32,
+                sonar: cb!(g, UnitDef_getSonarRadius, id) as f32,
+                jammer: cb!(g, UnitDef_getJammerRadius, id) as f32,
+                storage_m: cb!(g, UnitDef_getStorage, id, rm),
+                storage_e: cb!(g, UnitDef_getStorage, id, re),
+                make_m: cb!(g, UnitDef_getResourceMake, id, rm),
+                make_e: cb!(g, UnitDef_getResourceMake, id, re),
+                upkeep_m: cb!(g, UnitDef_getUpkeep, id, rm),
+                upkeep_e: cb!(g, UnitDef_getUpkeep, id, re),
+                extracts: cb!(g, UnitDef_getExtractsResource, id, rm),
+                wind_gen: cb!(g, UnitDef_getWindResourceGenerator, id, re),
+                tidal_gen: cb!(g, UnitDef_getTidalResourceGenerator, id, re),
+                xsize: cb!(g, UnitDef_getXSize, id),
+                zsize: cb!(g, UnitDef_getZSize, id),
+                category: cb!(g, UnitDef_getCategory, id),
+                armor: cb!(g, UnitDef_getArmorType, id).max(0) as usize,
+                mobile: cb!(g, UnitDef_isAbleToMove, id),
+                flies: cb!(g, UnitDef_isAbleToFly, id),
+                builder: cb!(g, UnitDef_isBuilder, id),
+                can_attack: cb!(g, UnitDef_isAbleToAttack, id),
+                can_assist: cb!(g, UnitDef_isAbleToAssist, id),
+                can_repair: cb!(g, UnitDef_isAbleToRepair, id),
+                can_reclaim: cb!(g, UnitDef_isAbleToReclaim, id),
+                can_capture: cb!(g, UnitDef_isAbleToCapture, id),
+                can_resurrect: cb!(g, UnitDef_isAbleToResurrect, id),
+                can_cloak: cb!(g, UnitDef_isAbleToCloak, id),
+                cloak_cost: cb!(g, UnitDef_getCloakCost, id),
+                cloak_cost_moving: cb!(g, UnitDef_getCloakCostMoving, id),
+                decloak_dist: cb!(g, UnitDef_getDecloakDistance, id),
+                stealth: cb!(g, UnitDef_isStealth, id),
+                max_this: cb!(g, UnitDef_getMaxThisUnit, id),
+                has_dgun: cb!(g, UnitDef_canManualFire, id),
+                ..Default::default()
+            };
+            d.params = params(g, |k, v| cb!(g, UnitDef_getCustomParams, id, k, v));
+            d.commander = d.params.contains_key("iscommander");
+            d.in_water = cb!(g, UnitDef_isFloater, id)
+                || cb!(g, UnitDef_isAbleToHover, id)
+                || cb!(g, UnitDef_getMinWaterDepth, id) > 0.0;
+            if let Some(c) = d
+                .param("energyconv_capacity")
+                .and_then(|s| s.parse::<f32>().ok())
+            {
+                d.upkeep_e += c;
+            }
+            // the engine's MoveData getters dereference the def's move type unchecked: aircraft (mobile, no ground
+            // path) have none, and asking for it was a segfault at load (rs002/rs003)
+            if cb!(g, UnitDef_isMoveDataAvailable, id) {
+                d.path_type = cb!(g, UnitDef_MoveData_getPathType, id);
+                d.max_slope = cb!(g, UnitDef_MoveData_getMaxSlope, id);
+            } else {
+                d.path_type = -1;
+            }
+            // mobile as the engine decides it (UnitDef::IsImmobileUnit): a move type or flight. canMove alone is not:
+            // BAR's labs carry it, for their rally orders (rs008: no lab was a factory, none was ever built)
+            d.mobile = d.path_type >= 0 || d.flies;
+            let no = cb!(g, UnitDef_getBuildOptions, id, std::ptr::null_mut(), 0).max(0) as usize;
+            d.options = vec![0; no];
+            let no = cb!(
+                g,
+                UnitDef_getBuildOptions,
+                id,
+                d.options.as_mut_ptr(),
+                no as c_int
+            )
+            .max(0) as usize;
+            d.options.truncate(no);
+            for m in 0..cb!(g, UnitDef_getWeaponMounts, id) {
+                let wd = cb!(g, UnitDef_WeaponMount_getWeaponDef, id, m);
+                if wd < 0 {
+                    continue;
+                }
+                let mut w = weapon(g, wd);
+                w.only_target = cb!(g, UnitDef_WeaponMount_getOnlyTargetCategory, id, m);
+                if w.manual && d.has_dgun {
+                    if d.dgun.as_ref().is_none_or(|o| o.reload > w.reload) {
+                        d.dgun = Some(w);
+                    }
+                    continue;
+                }
+                if !w.shield {
+                    if w.only_target & (cat_air | cats_air) != 0 {
+                        d.range_air = d.range_air.max(w.range);
+                    }
+                    if w.only_target & (cat_surface | cat_under | cats_ground) != 0 {
+                        d.range_ground = d.range_ground.max(w.range);
+                    }
+                }
+                d.weapons.push(w);
+            }
+            let de = cb!(g, UnitDef_getDeathExplosion, id);
+            if de >= 0 {
+                let w = weapon(g, de);
+                d.death_aoe = w.aoe;
+                d.death_damage = w.damages.first().copied().unwrap_or(0.0);
+            }
+            all.push(d);
+        }
+        // the defs come in id order with gaps possible: index by id
+        let maxid = all.iter().map(|d| d.id).max().unwrap_or(0).max(0) as usize;
+        let mut by_id: Vec<Def> = (0..=maxid)
+            .map(|i| Def {
+                id: i as i32,
+                ..Default::default()
+            })
+            .collect();
+        for d in all {
+            let i = d.id as usize;
+            by_id[i] = d;
+        }
+        // a factory, as the engine makes one: an immobile builder whose builds are units that leave it (mobile); an
+        // immobile builder with nothing or only buildings to build (a nano turret) places nothing of its own
+        let mobile: Vec<bool> = by_id.iter().map(|d| d.mobile).collect();
+        for d in by_id.iter_mut() {
+            d.factory = d.builder
+                && !d.mobile
+                && d.options
+                    .iter()
+                    .any(|&o| mobile.get(o as usize).copied().unwrap_or(false));
+        }
+        let by_name = by_id
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| !d.name.is_empty())
+            .map(|(i, d)| (d.name.clone(), i))
+            .collect();
+        // the converter rate: the best energy-to-metal def the game has (BAR: energyconv_capacity energy/s buys
+        // capacity x energyconv_efficiency metal/s)
+        let e_per_m = by_id
+            .iter()
+            .filter_map(|d| {
+                let eff = d.param("energyconv_efficiency")?.parse::<f32>().ok()?;
+                (eff > 0.0).then_some(1.0 / eff)
+            })
+            .fold(f32::MAX, f32::min);
+        // a game without a converter: the energy a typical unit costs per metal (the median over the defs) is what
+        // energy is worth in metal there
+        let e_per_m = if e_per_m < f32::MAX {
+            e_per_m
+        } else {
+            let mut r: Vec<f32> = by_id
+                .iter()
+                .filter(|d| d.cost_m > 0.0)
+                .map(|d| d.cost_e / d.cost_m)
+                .collect();
+            r.sort_by(|a, b| a.total_cmp(b));
+            r.get(r.len() / 2).copied().unwrap_or(1.0).max(f32::EPSILON)
+        };
+        let weapon = by_id
+            .iter()
+            .flat_map(|d| d.weapons.iter().chain(d.dgun.iter()))
+            .map(|w| (w.id, w.clone()))
+            .collect();
+        Defs {
+            weapon,
+            all: by_id,
+            by_name,
+            cat_air,
+            cat_surface,
+            cat_under,
+            e_per_m,
+            spacing: 0.0,
+            e_inc: 0.0,
+            e_ours: 0.0,
+            e_sto_theirs: 0.0,
+            e_sto_ours: 0.0,
+            landed: HashMap::new(),
+        }
+    }
+
+    /// The share of a weapon's def damage its shots land on an armour type, as measured so far; the def's own until then
+    pub fn landed_share(&self, weapon: i32, armor: usize) -> f32 {
+        self.landed
+            .get(&(weapon, armor))
+            .filter(|l| l.1 > 0.0)
+            .map_or(1.0, |l| l.0 / l.1)
+    }
+
+    /// One shot measured: `dmg` landed by `weapon` on a unit of def `victim`. Returns the shots measured for that pair
+    /// and its share now, or None when the weapon is unknown or its def damage there is 0 (nothing to compare with)
+    pub fn land(&mut self, weapon: i32, victim: i32, dmg: f32) -> Option<(f32, f32)> {
+        let t = self.get(victim)?;
+        let armor = t.armor;
+        let hit = self
+            .weapon
+            .get(&weapon)
+            .filter(|w| !w.manual)
+            // a shot is the whole salvo: each of its projectiles lands as its own hit within the reload
+            .and_then(|w| w.damages.get(armor).map(|h| h * w.salvo.max(1.0)))
+            .filter(|h| *h > 0.0)?;
+        let l = self.landed.entry((weapon, armor)).or_insert((0.0, 0.0));
+        l.0 += dmg / hit;
+        l.1 += 1.0;
+        Some((l.1, l.0 / l.1))
+    }
+
+    pub fn get(&self, id: i32) -> Option<&Def> {
+        self.all
+            .get(id.max(0) as usize)
+            .filter(|d| !d.name.is_empty())
+    }
+    pub fn by_name(&self, n: &str) -> Option<&Def> {
+        self.by_name.get(n).map(|&i| &self.all[i])
+    }
+    pub fn id(&self, n: &str) -> i32 {
+        self.by_name(n).map(|d| d.id).unwrap_or(-1)
+    }
+
+    /// Sustained damage per second unit `a` deals to unit `t`, from a's weapons against t's armour type, counting only
+    /// the weapons whose target categories include t (no averages over armour classes, no manual fire).
+    pub fn dps(&self, a: &Def, t: &Def) -> f32 {
+        self.dps_n(a, t, 1.0)
+    }
+
+    /// Damage per second of `a` against `n` of `t` standing together: a blast also hits the others inside its radius
+    /// (rs035: Levelers' shells killed Pawns in clumps; scored one target a shot, massed Pawns looked worth it).
+    /// A commander's D-gun counts too: the AI fires it (rs124 9:48-10:26: BARb's commander killed 20 Pawns in sight,
+    /// the attack reading `here=197` against `ours=3944` with the D-gun left out). A shot kills at most the target's
+    /// health, and fires no faster than its reload nor than the energy income pays for it.
+    pub fn dps_n(&self, a: &Def, t: &Def, n: f32) -> f32 {
+        self.dps_paid(a, t, n, self.e_inc, self.e_sto_theirs)
+    }
+
+    /// `dps` for one of our own units: its manual-fire shots paid from the energy we have free for them (`e_ours`)
+    /// Only the weapons that can land: a mobile foe at least as fast as us chooses the distance and stands at its own
+    /// reach, so a weapon of ours shorter than that never fires (rs192 f=7845-8280: the commander fought a Thud, speed 45
+    /// and reach 380 against its 37.5 and its laser 300 and D-Gun 250, on `dps=1410`; it closed to 393 and the Thud
+    /// walked off, no shot of ours landed and no `[ANV-DGUN]` was fired all game). One slower than us, or a building,
+    /// is closed on and every weapon counts.
+    pub fn dps_ours(&self, a: &Def, t: &Def) -> f32 {
+        let reach = if t.mobile && t.speed >= a.speed {
+            self.range_vs(t, a)
+        } else {
+            0.0
+        };
+        self.dps_reach(a, t, 1.0, self.e_ours, self.e_sto_ours, reach)
+    }
+
+    /// `dps_n` with the manual-fire shots paid from `e` energy a second
+    pub fn dps_paid(&self, a: &Def, t: &Def, n: f32, e: f32, store: f32) -> f32 {
+        self.dps_reach(a, t, n, e, store, 0.0)
+    }
+
+    /// `dps_paid` from the weapons that reach at least `reach`
+    pub fn dps_reach(&self, a: &Def, t: &Def, n: f32, e: f32, store: f32, reach: f32) -> f32 {
+        // the D-gun is kept apart from the weapons (`Def::dgun`, for our own manual fire), so it is added here: left in
+        // `weapons` alone it never counted, and BARb's commander read as its lasers (rs182 8:54-10:54: it killed 17 Pawns
+        // in two attacks on it, one-shot hits of 6000-108000 in the capture, the attacks reading `keep=0.33-0.75`)
+        a.weapons
+            .iter()
+            .chain(a.dgun.iter().filter(|_| a.commander))
+            .filter(|w| {
+                !w.shield
+                    && (!w.manual || a.commander)
+                    && (w.only_target & t.category) != 0
+                    && hits_where(w, t)
+                    && !underwater_gun(a, w, t)
+                    && w.range >= reach
+            })
+            .map(|w| {
+                let hit = w.damages.get(t.armor).copied().unwrap_or(0.0) * self.landed_share(w.id, t.armor);
+                if w.manual {
+                    // paid from the income and the store as if spent over one reload
+                    let reload = w.reload.max(1.0 / 30.0);
+                    let rate = (1.0 / reload).min(if w.cost_e > 0.0 {
+                        (e + store / reload) / w.cost_e
+                    } else {
+                        f32::MAX
+                    });
+                    hit.min(t.health) * w.salvo * rate * splash(w, t, n, self.spacing)
+                } else {
+                    hit * w.salvo / w.reload.max(1.0 / 30.0) * splash(w, t, n, self.spacing)
+                }
+            })
+            .sum()
+    }
+    /// The longest reach of a's weapons that can hit t. A bomb has none: the engine releases it over the target, so the
+    /// bomber flies to what it hits whatever its weapon's range reads (rs089: a Crasher read as unable to fire on a
+    /// Thunderbird - its range is shorter than the bomb's - `f=9870 corcrash #24554 ... us=248 them=0`, and three
+    /// Crashers killed both Thunderbirds, the Banshee and the Construction Aircraft by 6:00)
+    pub fn range_vs(&self, a: &Def, t: &Def) -> f32 {
+        a.weapons
+            .iter()
+            .filter(|w| {
+                !w.shield
+                    && !w.manual
+                    && (w.only_target & t.category) != 0
+                    && hits_where(w, t)
+                    && w.damages.get(t.armor).copied().unwrap_or(0.0) > 0.0
+            })
+            .map(|w| {
+                if w.kind == "AircraftBomb" {
+                    0.0
+                } else {
+                    w.range
+                }
+            })
+            .fold(0.0, f32::max)
+    }
+}
+
+/// A torpedo runs in water and hits only what is in it: the engine's TorpedoLauncher takes no target on land, whatever its
+/// target categories say (rs180 2:49 and rs177: the commander built Anemones - `armdl`, a depth-charge launcher, mask 16
+/// against a Grunt's category 2042 - at the corner extractor against Cortex's land bots, `tower:armdl worth=3532`). A land
+/// unit wading in shallow water can be hit there too; that is a place, not a def, and is left out.
+/// A unit carrying a weapon that fires submerged beside one that doesn't fires the first only while it is under water,
+/// at what is in water: on land its other weapon fires. The commander's underwater laser (armcomsealaser, 200 a second)
+/// counted on land doubled its dps: rs190 f=23235-23700 `dps=392` against two Brutes, while the capture shows 3 shots of
+/// that laser all game against 54 of armcomlaser (187.5 a second), every hit on the Brutes from armcomlaser; it fought
+/// on `t_kill=4-8` from 1648 hp and died at 13:11.
+pub fn underwater_gun(a: &Def, w: &Weapon, t: &Def) -> bool {
+    w.submersed
+        && !t.in_water
+        && a.weapons.iter().any(|o| !o.submersed && !o.shield && (o.only_target & t.category) != 0)
+}
+
+pub fn hits_where(w: &Weapon, t: &Def) -> bool {
+    w.kind != "TorpedoLauncher" || t.in_water
+}
+
+/// Targets one shot of `w` damages, in whole-hit equivalents, among `n` of `t` packed footprint to footprint (a group
+/// that moves and fights together - the worst case a player sees): the one hit, plus the others whose footprints fit in
+/// the blast (an engine square is 8 elmos), each taking the engine's falloff averaged over the blast's disc.
+pub fn splash(w: &Weapon, t: &Def, n: f32, spacing: f32) -> f32 {
+    const SQUARE: f32 = 8.0;
+    if w.aoe <= 0.0 || n <= 1.0 {
+        return 1.0;
+    }
+    // a unit takes its footprint, or the ground its group leaves it when measured: packed footprint to footprint, a
+    // Pounder's shell (aoe 72) read as hitting 63 Pawns and one Pounder as dps=1037 against an Incisor's 93 (rs097:
+    // `f=16200 [ANV-ARMY] defend kept ... enemy=18416 ... corlevlrx10.0(dps=1037 ...)` while their army was 2310 -
+    // 572 defends, 1 raid, with the larger army from 2:00 to 8:00)
+    let cell = ((t.xsize.max(1) * t.zsize.max(1)) as f32 * SQUARE * SQUARE).max(spacing);
+    let inside = (std::f32::consts::PI * w.aoe * w.aoe / cell).min(n);
+    if inside <= 1.0 {
+        return 1.0;
+    }
+    // the mean over the disc of (R - r)/(R - r e), weighted by the ring's area 2 pi r dr / (pi R^2): midpoint rule
+    let steps = 64; // quadrature points: the integrand is smooth, 64 midpoints are exact to f32 for every edge in [0, 1)
+    let mean = (0..steps)
+        .map(|i| {
+            let x = (i as f32 + 0.5) / steps as f32; // r / R
+            2.0 * x * (1.0 - x) / (1.0 - x * w.edge).max(f32::EPSILON) / steps as f32
+        })
+        .sum::<f32>();
+    1.0 + (inside - 1.0) * mean
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn splash_falloff_means() {
+        let t = Def {
+            xsize: 2,
+            zsize: 2,
+            ..Default::default()
+        };
+        let mut w = Weapon {
+            aoe: 0.0,
+            ..Default::default()
+        };
+        assert_eq!(splash(&w, &t, 10.0, 0.0), 1.0);
+        // a blast covering every one of 1000: 1 + 999 x the disc's mean falloff, 1/3 at edge 0, 1 at edge 1 (no falloff)
+        w.aoe = 1000.0;
+        assert!(((splash(&w, &t, 1000.0, 0.0) - 1.0) / 999.0 - 1.0 / 3.0).abs() < 1e-3);
+        w.edge = 1.0;
+        assert!(((splash(&w, &t, 1000.0, 0.0) - 1.0) / 999.0 - 1.0).abs() < 1e-3);
+    }
+    #[test]
+    fn underwater_gun_only_in_water() {
+        // the commander's two lasers as rs190's `[ANV-DEF] armcom` reads them: armcomlaser d75 t0.40, armcomsealaser
+        // d200 t1.00 firing submerged; a Brute on land, a Tidal in water
+        let laser = Weapon { damages: vec![75.0], reload: 0.4, salvo: 1.0, only_target: 1, ..Default::default() };
+        let sea = Weapon { damages: vec![200.0], reload: 1.0, salvo: 1.0, only_target: 1, submersed: true, ..Default::default() };
+        let com = Def { weapons: vec![laser, sea], ..Default::default() };
+        let brute = Def { category: 1, health: 2000.0, ..Default::default() };
+        let tidal = Def { category: 1, health: 2000.0, in_water: true, ..Default::default() };
+        let defs = Defs { all: vec![], by_name: Default::default(), cat_air: 0, cat_surface: 0, cat_under: 0, e_per_m: 1.0, spacing: 0.0, e_inc: 0.0, e_ours: 0.0, e_sto_theirs: 0.0, e_sto_ours: 0.0, landed: Default::default(), weapon: Default::default() };
+        assert!((defs.dps(&com, &brute) - 187.5).abs() < 1e-3);
+        assert!((defs.dps(&com, &tidal) - 387.5).abs() < 1e-3);
+        // a submarine's only weapon fires submerged and is its gun everywhere it can hit
+        let sub = Def { weapons: vec![com.weapons[1].clone()], ..Default::default() };
+        assert!((defs.dps(&sub, &brute) - 200.0).abs() < 1e-3);
+    }
+    #[test]
+    fn dgun_paid_from_income_and_store() {
+        // their commander's D-gun as corcom reads: d99999 reload 0.9 cost 500 e; their commander's storage 500 read full
+        // (rs191 f=18030: one shot a reload against our Pawns), the income 150/s; a Pawn of 370 hp
+        let dgun = Weapon { damages: vec![99999.0], reload: 0.9, salvo: 1.0, only_target: 1, manual: true, cost_e: 500.0, ..Default::default() };
+        let com = Def { commander: true, dgun: Some(dgun), ..Default::default() };
+        let pawn = Def { category: 1, health: 370.0, ..Default::default() };
+        let mut defs = Defs { all: vec![], by_name: Default::default(), cat_air: 0, cat_surface: 0, cat_under: 0, e_per_m: 1.0, spacing: 0.0, e_inc: 150.0, e_ours: 0.0, e_sto_theirs: 500.0, e_sto_ours: 0.0, landed: Default::default(), weapon: Default::default() };
+        // (150 + 500/0.9)/500 = 1.41 shots a second, capped at one a reload: 370/0.9
+        assert!((defs.dps(&com, &pawn) - 370.0 / 0.9).abs() < 1e-2);
+        // from the income alone: 0.3 shots a second
+        defs.e_sto_theirs = 0.0;
+        assert!((defs.dps(&com, &pawn) - 370.0 * 0.3).abs() < 1e-2);
+        // ours with nothing free and an empty store: no shot (rs190)
+        assert!(defs.dps_ours(&com, &pawn).abs() < 1e-6);
+    }
+
+    #[test]
+    fn ours_only_from_weapons_that_land() {
+        // rs192 f=7845: our commander (speed 37.5, laser 300) against a Thud (speed 45, reach 380) - the Thud stands at
+        // its reach and the laser never fires; against one slower than us the laser counts
+        let laser = Weapon { damages: vec![100.0], reload: 1.0, salvo: 1.0, only_target: 1, range: 300.0, ..Default::default() };
+        let cannon = Weapon { damages: vec![100.0], reload: 1.0, salvo: 1.0, only_target: 1, range: 380.0, ..Default::default() };
+        let com = Def { category: 1, commander: true, mobile: true, speed: 37.5, weapons: vec![laser], ..Default::default() };
+        let mut thud = Def { category: 1, health: 1000.0, mobile: true, speed: 45.0, weapons: vec![cannon], ..Default::default() };
+        let defs = Defs { all: vec![], by_name: Default::default(), cat_air: 0, cat_surface: 0, cat_under: 0, e_per_m: 1.0, spacing: 0.0, e_inc: 0.0, e_ours: 0.0, e_sto_theirs: 0.0, e_sto_ours: 0.0, landed: Default::default(), weapon: Default::default() };
+        assert!(defs.dps_ours(&com, &thud).abs() < 1e-6);
+        thud.speed = 30.0;
+        assert!((defs.dps_ours(&com, &thud) - 100.0).abs() < 1e-3);
+    }
+
+}

@@ -1,31 +1,15 @@
 # Anarvā — a Skirmish AI for Beyond All Reason
 
-Anarvā runs on its own build of BARb's C++ core (CircuitAI plus a patch that lets the scripts see the
-battlefield) with its own AngelScript brain on top. Every decision is computed from the live game: no
-dice, no fixed timers, no hand-picked thresholds. What it does: [FEATURES.md](../FEATURES.md). Where it
-stands: [main README](../README.md#status-2026-11-25). It doesn't beat BARb hard yet; the rework is in
-progress.
+Anarvā is a Rust library (`core-rs/`, built as `SkirmishAI.dll`) that plays through the engine's AI interface
+directly. Every decision is computed from the live game: no dice, no fixed timers, no hand-picked thresholds. What it
+does: [FEATURES.md](../FEATURES.md). Where it stands: [main README](../README.md). It doesn't beat BARb hard yet.
 
 ## Install
 
-1. Download `anarva-<version>-windows-x64.zip` or `anarva-<version>-linux-x64.tar.gz` from the
-   [latest release](https://github.com/hclivess/anarva-bar-ai/releases/latest) and extract it.
-2. Run the installer: double-click `install.cmd` on Windows, or run `./install.sh` on Linux. It finds your
-   BAR data folder (or asks for it) and copies `Anarva/stable` to `data/AI/Skirmish/Anarva/stable/`,
-   including Anarvā's own core library (`SkirmishAI.dll` / `libSkirmishAI.so`). The scripts need that core,
-   so BARb's stock library won't run them.
-3. The BAR lobby only lists its built-in AIs by default. To show Anarvā:
-   - Create an empty file `devmode.txt` in the BAR data folder (the installer offers to do this).
-   - Restart the lobby.
-   - Open **Settings → Developer** and untick the **simple AI list** option.
-
-   Anarvā then appears as **"Anarva stable"** in the Add AI list.
-4. `install.cmd -Uninstall` / `./install.sh --uninstall` removes Anarvā.
-
-The core is built for the engine version it was released against. After a BAR engine update, install the
-matching Anarvā release. Developers working from a checkout use `tools/install.ps1 -Dll <built core>`.
-Windows "not safe" warnings and the missing macOS build are explained in the
-[main README](../README.md#windows-says-the-script-is-not-safe).
+There is no release of the Rust core yet. Build it (`cd core-rs && cargo build --release`) and install it with
+`tools/install.ps1`, which copies `SkirmishAI.dll`, `AIInfo.lua` and `AIOptions.lua` to
+`data/AI/Skirmish/Anarva/stable/`. To list it in the lobby: create an empty `devmode.txt` in the BAR data folder,
+restart the lobby, open **Settings → Developer** and untick **simple AI list**. It appears as **"Anarva stable"**.
 
 ## Playing online with friends
 
@@ -38,8 +22,8 @@ Windows "not safe" warnings and the missing macOS build are explained in the
 
 ## Player names
 
-BAR gives every AI a random name (the game's synced `ai_namer` gadget), and an AI can't change it. The installers add a
-small interface widget, **Anarva player names** (`LuaUI/Widgets/anarva_names.lua`). It shows Anarvā's own names
+BAR gives every AI a random name (the game's synced `ai_namer` gadget), and an AI can't change it. A small interface
+widget, **Anarva player names** (`Anarva/widgets/anarva_names.lua`, copy it to the data folder's `LuaUI/Widgets/`), shows Anarvā's own names
 for Anarvā-controlled teams on your screen: Vritrasura, biong, fethar, PanHrnecPapinak, Liduric (in team order).
 It only changes what your screen shows, so it can't desync a game, and other players see BAR's names. If it doesn't
 appear, allow custom widgets in BAR's settings and enable it in the widget list (F11).

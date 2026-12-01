@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Anarva Live</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#f6f6f4;--card:#fff;--line:#e6e5e1;--grid:#efeeea;--fg:#191919;--mut:#666;--faint:#8b8b88;
+--us:#257de0;--them:#f47230;--guess:#00b894;--good:#0f7b2c;--bad:#c4302b;
+--c1:#257de0;--c2:#f47230;--c3:#00b894;--c4:#f2a600;--c5:#ee7fac;--c6:#008a17;--c7:#6a4ce2;--c8:#ec4647;--shadow:0 1px 2px rgba(0,0,0,.04),0 4px 16px rgba(0,0,0,.04)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#111112;--card:#191919;--line:#2a2a2b;--grid:#232324;--fg:#efefef;--mut:#9c9c9c;--faint:#77777a;
+--us:#338ced;--them:#e76624;--guess:#00a888;--good:#3fbf62;--bad:#ff6b66;--c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--c5:#e24d8b;--c6:#0aac23;--c7:#9887ef;--c8:#eb6263;--shadow:none}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#111112;--card:#191919;--line:#2a2a2b;--grid:#232324;--fg:#efefef;--mut:#9c9c9c;--faint:#77777a;
+--us:#338ced;--them:#e76624;--guess:#00a888;--good:#3fbf62;--bad:#ff6b66;--c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--c5:#e24d8b;--c6:#0aac23;--c7:#9887ef;--c8:#eb6263;--shadow:none}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 Inter,system-ui,sans-serif}
+.wrap{max-width:1280px;margin:0 auto;padding:24px 16px 48px}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-bottom:18px}
+h1{font-size:22px;font-weight:700;margin:0;letter-spacing:-.01em}
+h1 small{font-weight:500;color:var(--mut);font-size:14px;margin-left:8px}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);background:var(--card);font-size:12px;font-weight:600}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--faint)}
+.live .dot{background:var(--good);animation:p 1.6s infinite}
+@keyframes p{50%{opacity:.35}}
+select{font:inherit;padding:4px 8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
+.sp{flex:1}
+.sw{color:var(--mut);font-size:13px;width:100%}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px;margin-bottom:12px}
+.tile,.card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
+.tile{padding:14px 16px}
+.tile .k{color:var(--mut);font-size:12px;font-weight:500}
+.tile .v{font-size:26px;font-weight:700;letter-spacing:-.02em;margin-top:2px;font-variant-numeric:tabular-nums}
+.tile .v span{font-size:14px;color:var(--mut);font-weight:500}
+.tile .d{font-size:12px;font-weight:600;margin-top:2px}
+.up{color:var(--good)}.down{color:var(--bad)}.even{color:var(--mut)}
+.main{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:12px;align-items:start}
+@media (max-width:980px){.main{grid-template-columns:1fr}}
+.legend{display:flex;gap:16px;margin:0 2px 10px;color:var(--mut);font-size:13px;flex-wrap:wrap}
+.legend i{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+.legend i.dash{background:repeating-linear-gradient(90deg,var(--guess) 0 5px,transparent 5px 8px)!important}
+.charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media (max-width:560px){.charts{grid-template-columns:1fr}}
+.card{padding:14px 16px 10px;position:relative}
+.card h2{font-size:13px;font-weight:600;margin:0}
+.card p{margin:0 0 6px;color:var(--mut);font-size:12px}
+svg{display:block;width:100%;height:auto;overflow:visible}
+.ax{fill:var(--faint);font-size:10px;font-family:Inter,system-ui;font-variant-numeric:tabular-nums}
+.tip{position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,.14);display:none;white-space:nowrap;z-index:3;color:var(--fg)}
+.tip b{font-weight:600}
+.tip .r{display:flex;gap:8px;align-items:center}
+.tip i{width:8px;height:8px;border-radius:50%;display:inline-block}
+.mhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px}
+.mleg{color:var(--mut);font-size:12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px}
+.ms{width:10px;height:10px;border-radius:50%;display:inline-block}
+.ms.us{background:var(--us)}.ms.them{background:var(--them)}
+.sq{width:9px;height:9px;border-radius:2px;border:1.5px solid var(--mut);display:inline-block}
+.ci{width:9px;height:9px;border-radius:50%;border:1.5px solid var(--mut);display:inline-block}
+.ring{width:9px;height:9px;border-radius:50%;border:1.5px dashed var(--mut);display:inline-block}
+.mapbox{position:relative;margin-top:8px;border-radius:10px;overflow:hidden;background:var(--grid)}
+.mapbox canvas{display:block;width:100%;height:auto;image-rendering:auto}
+.mapbox svg{position:absolute;inset:0;width:100%;height:100%}
+.nomap{color:var(--mut);font-size:13px;padding:40px 12px;text-align:center}
+.counts{display:grid;grid-template-columns:1fr 1fr;gap:6px 20px;margin-top:12px;font-size:12px;color:var(--mut)}
+.counts h3{font-size:12px;margin:0 0 4px;color:var(--fg);font-weight:600;display:flex;align-items:center;gap:6px}
+.counts span{display:inline-block;margin:0 10px 2px 0}
+.counts b{color:var(--fg);font-weight:600}
+.logs{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px;margin-top:12px}
+.log{font:11.5px/1.6 'JetBrains Mono',ui-monospace,monospace;color:var(--mut);white-space:pre-wrap;word-break:break-word;max-height:240px;overflow:auto;margin-top:6px}
+.sec{font-size:16px;font-weight:700;margin:28px 2px 10px;letter-spacing:-.01em}
+.dchart{margin-top:12px}
+.good{color:var(--good);font-weight:600}.bad{color:var(--bad);font-weight:600}
+.chk{overflow-x:auto}
+.chk table{border-collapse:separate;border-spacing:2px;font-size:11.5px;font-variant-numeric:tabular-nums;min-width:100%}
+.chk th{font-weight:500;color:var(--mut);text-align:left;padding:3px 8px 3px 0;white-space:nowrap}
+.chk thead th{text-align:center;padding:2px 4px}
+.chk td{text-align:center;padding:4px 5px;border-radius:5px;white-space:nowrap;color:var(--fg)}
+.chk td.g{background:color-mix(in srgb,var(--good) 16%,transparent)}
+.chk td.b{background:color-mix(in srgb,var(--bad) 18%,transparent)}
+.chk td.n{background:var(--grid)}
+#tl svg{margin-top:4px}
+.lg{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11.5px;color:var(--mut);margin:2px 0 4px}
+.lg i{width:9px;height:9px;border-radius:2px;display:inline-block;margin-right:5px;vertical-align:-1px}
+@media (max-width:420px){.logs{grid-template-columns:1fr}.counts{grid-template-columns:1fr}}
+</style>
+<div class="wrap">
+<header>
+  <h1>Anarva <small>vs BARb hard</small></h1>
+  <span id="st" class="pill"><span class="dot"></span><span id="stt">…</span></span>
+  <span class="sp"></span>
+  <select id="run" aria-label="game"></select>
+  <div id="sw" class="sw"></div>
+</header>
+<div class="tiles" id="tiles"></div>
+<div class="main">
+  <div class="card" id="mapcard">
+    <div class="mhead"><h2>Battlefield</h2><p id="mapnote" style="margin:0"></p></div>
+    <div class="mleg"><i class="ms us"></i>Anarva <i class="ms them"></i>BARb &nbsp;<i class="sq"></i>building <i class="ci"></i>unit <i class="ring"></i>being built &nbsp;dashed circle: start</div>
+    <div class="mapbox" id="mapbox"><canvas id="ground"></canvas><svg id="units"></svg><div class="tip" id="utip"></div></div>
+    <div class="counts" id="counts"></div>
+  </div>
+  <div>
+    <div class="legend"><span><i style="background:var(--us)"></i>Anarva</span><span><i style="background:var(--them)"></i>BARb</span><span><i class="dash"></i>Anarva's guess of BARb's army</span></div>
+    <div class="charts" id="charts"></div>
+  </div>
+</div>
+<h2 class="sec">Decisions</h2>
+<div class="card"><h2>Timeline</h2><p>every decision Anarva logged, by game time · hover a mark</p><div id="tl"></div><div class="tip" id="ttip"></div></div>
+<div class="charts dchart" id="dcharts"></div>
+<h2 class="sec">Checks, minute by minute</h2>
+<div class="card"><p>the game's own check each minute · <span class="good">ok</span> / <span class="bad">problem</span> / plain = figure</p><div id="chk" class="chk"></div></div>
+<div class="logs">
+  <div class="card"><h2>Our checks</h2><div id="checks" class="log"></div></div>
+  <div class="card"><h2>Army decisions</h2><div id="army" class="log"></div></div>
+</div>
+</div>
+<script>
+const $=s=>document.querySelector(s);
+let run=new URLSearchParams(location.search).get('run')||'';
+{const th=new URLSearchParams(location.search).get('theme');if(th)document.documentElement.dataset.theme=th}
+const NM={us:'Anarva',them:'BARb',guess:'guess'};
+const CH=[
+ {k:'minc',t:'Metal income',u:'/s',p:'metal per second',s:['us','them']},
+ {k:'army',t:'Army',u:'',p:'metal in fighting units',s:['us','them','guess']},
+ {k:'einc',t:'Energy income',u:'/s',p:'energy per second',s:['us','them']},
+ {k:'static',t:'Buildings',u:'',p:'metal in structures',s:['us','them']},
+ {k:'mbank',t:'Metal store',u:'%',p:'100% = metal wasted',s:['us','them'],max:100},
+ {k:'ebank',t:'Energy store',u:'%',p:'0% = stall · 100% = wasted',s:['us','them'],max:100},
+];
+const val=(p,s,k)=>{if(s==='guess')return k==='army'?p.guess:undefined;const o=p[s];if(!o)return;
+ if(k==='mbank')return 100*o.m/Math.max(1,o.msto);if(k==='ebank')return 100*o.e/Math.max(1,o.esto);return o[k]};
+const col=s=>`var(--${s})`;
+const fmt=(v,u)=>v==null?'–':(Math.abs(v)>=100?Math.round(v).toLocaleString():(+v).toFixed(1))+u;
+const mm=t=>`${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`;
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function nice(m){if(m<=0)return 1;const e=10**Math.floor(Math.log10(m)),f=m/e;return (f<=1?1:f<=2?2:f<=5?5:10)*e}
+
+function chart(c,P){
+ const W=420,H=170,L=40,R=8,T=8,B=22,w=W-L-R,h=H-T-B;
+ const tmax=Math.max(60,...P.map(p=>p.t));
+ const ymax=c.max||nice(Math.max(1,...P.flatMap(p=>c.s.map(s=>val(p,s,c.k)||0)))*1.05);
+ const x=t=>L+w*t/tmax,y=v=>T+h-h*Math.min(v,ymax)/ymax;let g='';
+ for(let i=0;i<=4;i++){const v=ymax*i/4;g+=`<line x1=${L} x2=${W-R} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-6} y=${y(v)+3} text-anchor=end>${Math.round(v).toLocaleString()}</text>`}
+ const step=nice(tmax/60/5)*60;for(let t=0;t<=tmax+1;t+=step)g+=`<text class=ax x=${x(t)} y=${H-6} text-anchor=middle>${t/60}:00</text>`;
+ for(const s of c.s){const pp=P.filter(p=>val(p,s,c.k)!=null);if(!pp.length)continue;
+  const d=pp.map((p,i)=>`${i?'L':'M'}${x(p.t).toFixed(1)},${y(val(p,s,c.k)).toFixed(1)}`).join('');
+  g+=`<path d="${d}" fill=none stroke="${col(s)}" stroke-width=2 stroke-linejoin=round stroke-linecap=round ${s==='guess'?'stroke-dasharray="5 4"':''} />`;
+  const l=pp[pp.length-1];g+=`<circle cx=${x(l.t)} cy=${y(val(l,s,c.k))} r=4 fill="${col(s)}" stroke="var(--card)" stroke-width=2 />`}
+ g+=`<line class=xh y1=${T} y2=${T+h} stroke="var(--faint)" stroke-dasharray="2 3" visibility=hidden /><rect class=hit x=${L} y=${T} width=${w} height=${h} fill=transparent />`;
+ return {svg:`<svg viewBox="0 0 ${W} ${H}" role=img aria-label="${c.t}">${g}</svg>`,x,tmax,L,w,W};
+}
+
+function render(D){
+ $('#stt').textContent=D.status;$('#st').className='pill '+(D.status==='live'?'live':'');
+ $('#sw').textContent=D.swing||'';
+ $('#run').innerHTML=D.runs.map(r=>`<option value="${esc(r)}" ${r===D.run?'selected':''}>${esc(r)}${(D.maps||{})[r]?' · '+esc(D.maps[r]):''}</option>`).join('');
+ const P=D.pts||[],l=P[P.length-1];
+ if(l){
+  const tile=(k,a,b)=>{const r=b?a/b:1,cls=r>=1.1?'up':r<0.9?'down':'even',lab=r>=1.1?'ahead':r<0.9?'behind':'even';
+   return `<div class=tile><div class=k>${k} · ours / BARb</div><div class=v>${fmt(a,'')} <span>/ ${fmt(b,'')}</span></div><div class="d ${cls}">${lab}${b?` ${r>=1?'+':''}${Math.round((r-1)*100)}%`:''}</div></div>`};
+  let gt='';if(l.guess!=null){const r=l.guess/Math.max(1,l.them.army);gt=`<div class=tile><div class=k>Our guess of BARb's army</div><div class=v>${fmt(l.guess,'')} <span>/ ${fmt(l.them.army,'')} real</span></div><div class="d ${Math.abs(r-1)<.25?'up':'down'}">off by ${r>=1?'+':''}${Math.round((r-1)*100)}%</div></div>`}
+  $('#tiles').innerHTML=`<div class=tile><div class=k>Game clock</div><div class=v>${mm(l.t)}</div><div class="d even">${esc(D.run)}${D.map?' · '+esc(D.map):''}</div></div>`+
+   tile('Metal income',l.us.minc,l.them.minc)+tile('Army',l.us.army,l.them.army)+tile('Buildings',l.us.static,l.them.static)+tile('Killed (metal)',l.us.killed,l.them.killed)+gt;
+ } else $('#tiles').innerHTML='';
+ const host=$('#charts');host.innerHTML='';
+ for(const c of CH){const r=chart(c,P),card=document.createElement('div');card.className='card';
+  card.innerHTML=`<h2>${c.t}</h2><p>${c.p}</p>${r.svg}<div class=tip></div>`;host.appendChild(card);
+  const svg=card.querySelector('svg'),tip=card.querySelector('.tip'),xh=svg.querySelector('.xh'),hit=svg.querySelector('.hit');
+  hit.addEventListener('mousemove',e=>{if(!P.length)return;const b=svg.getBoundingClientRect(),sx=(e.clientX-b.left)*r.W/b.width,t=(sx-r.L)/r.w*r.tmax;
+   const p=P.reduce((a,q)=>Math.abs(q.t-t)<Math.abs(a.t-t)?q:a,P[0]);
+   xh.setAttribute('x1',r.x(p.t));xh.setAttribute('x2',r.x(p.t));xh.setAttribute('visibility','visible');
+   tip.innerHTML=`<b>${mm(p.t)}</b>`+c.s.filter(s=>val(p,s,c.k)!=null).map(s=>`<div class=r><i style="background:${col(s)}"></i>${NM[s]} ${fmt(val(p,s,c.k),c.u)}</div>`).join('');
+   tip.style.display='block';const px=e.clientX-card.getBoundingClientRect().left;tip.style.left=Math.max(4,Math.min(px+12,card.clientWidth-tip.offsetWidth-6))+'px';tip.style.top='36px'});
+  hit.addEventListener('mouseleave',()=>{tip.style.display='none';xh.setAttribute('visibility','hidden')});
+ }
+ $('#checks').innerHTML=(D.checks||[]).map(esc).join('\n');
+ $('#army').innerHTML=(D.army||[]).map(esc).join('\n');
+}
+
+let mapRun=null,MAP=null;
+const isDark=()=>{const t=document.documentElement.dataset.theme;return t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches)};
+async function drawGround(D){
+ if(!D.hasmap){ // no ground recorded (games before rs107): a plain field the size of everything we know of
+  const xs=[...(D.plan&&D.plan.box?[D.plan.box[2]]:[]),...(D.plan&&D.plan.theirs?[D.plan.theirs[0]]:[]),...(D.armyd||[]).map(a=>a[2]),...(D.scouts||[]).map(a=>a[1])];
+  const zs=[...(D.plan&&D.plan.box?[D.plan.box[3]]:[]),...(D.armyd||[]).map(a=>a[3]),...(D.scouts||[]).map(a=>a[2])];
+  const X=Math.ceil(Math.max(1024,...xs)/1024)*1024,Z=Math.ceil(Math.max(1024,...zs)/1024)*1024;
+  $('#mapbox').style.display='';MAP={x:X,z:Z,name:(D.map||'map unknown')+' (ground not recorded)'};mapRun=null;const cv=$('#ground');cv.width=X/64;cv.height=Z/64;
+  const cx=cv.getContext('2d');cx.fillStyle=getComputedStyle(document.body).getPropertyValue('--grid');cx.fillRect(0,0,cv.width,cv.height);return}
+ $('#mapbox').style.display='';
+ if(mapRun===D.run&&MAP)return;
+ const r=await fetch('map.json?run='+encodeURIComponent(D.run));const M=await r.json();if(M.error||!M.h)return;MAP=M;mapRun=D.run;
+ const Hh=M.h,nz=Hh.length,nx=Hh[0].length,cv=$('#ground');cv.width=nx;cv.height=nz;
+ const cx=cv.getContext('2d'),img=cx.createImageData(nx,nz);let lo=1e9,hi=-1e9;
+ for(const row of Hh)for(const v of row){lo=Math.min(lo,v);hi=Math.max(hi,v)}
+ const dk=isDark(),a=dk?[38,42,36]:[188,195,176],b=dk?[104,100,88]:[244,240,226],wa=dk?[30,46,66]:[160,190,214];
+ for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){
+  const v=Hh[j][i],t=Math.max(0,v-Math.max(lo,0))/Math.max(1,hi-Math.max(lo,0));
+  const dx=Hh[j][Math.min(nx-1,i+1)]-Hh[j][Math.max(0,i-1)],dz=Hh[Math.min(nz-1,j+1)][i]-Hh[Math.max(0,j-1)][i];
+  const k=1+Math.max(-1,Math.min(1,-(dx+dz)/(3*M.step)))*0.45,c=v<0?wa:[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t],o=4*(j*nx+i);
+  img.data[o]=c[0]*k;img.data[o+1]=c[1]*k;img.data[o+2]=c[2]*k;img.data[o+3]=255}
+ cx.putImageData(img,0,0);
+}
+function drawUnits(D){
+ const tip=$('#utip');
+ if(!MAP){$('#counts').innerHTML='';return}
+ $('#mapnote').textContent=`${MAP.name} · units at ${mm((D.uframe||0)/30)}`;
+ const sv=$('#units');sv.setAttribute('viewBox',`0 0 ${MAP.x} ${MAP.z}`);sv.setAttribute('preserveAspectRatio','none');
+ const s=MAP.x/110;let g='';
+ for(const [t,[x,z]] of Object.entries(D.starts||{}))g+=`<circle cx=${x} cy=${z} r=${s*3} fill=none stroke="${col(t==0?'us':'them')}" stroke-width=${s/5} stroke-dasharray="${s/1.5} ${s/2}" opacity=.7 />`;
+ const U=[...(D.units||[])].sort((p,q)=>(p[7]&1)-(q[7]&1));
+ for(const [t,code,name,x,z,hp,bp,fl] of U){
+  const c=col(t==0?'us':'them'),mob=fl&1,fac=fl&4,arm=fl&2,bld=bp<100;
+  const r=fac?s*1.1:mob?(arm?s*.5:s*.4):s*.45;
+  const st=bld?`fill=none stroke="${c}" stroke-width=${s/5} stroke-dasharray="${s/3} ${s/4}"`:`fill="${c}" stroke="var(--card)" stroke-width=${s/8}`;
+  const d=`data-u="${esc(name)} · ${t==0?'Anarva':'BARb'}${bld?` · being built ${bp}%`:''} · health ${hp}%"`;
+  g+=mob?`<circle cx=${x} cy=${z} r=${r} ${st} ${d} />`:`<rect x=${x-r} y=${z-r} width=${2*r} height=${2*r} rx=${r/4} ${st} ${d} />`}
+ sv.innerHTML=mapPlan(D,s)+g;
+ sv.onmousemove=e=>{const el=e.target.closest('[data-u]'),bx=$('#mapbox').getBoundingClientRect();if(!el){tip.style.display='none';return}
+  tip.textContent=el.dataset.u;tip.style.display='block';tip.style.left=Math.max(4,Math.min(e.clientX-bx.left+12,bx.width-tip.offsetWidth-6))+'px';tip.style.top=(e.clientY-bx.top+14)+'px'};
+ sv.onmouseleave=()=>tip.style.display='none';
+ const cnt=t=>{const m={};for(const u of D.units||[])if(u[0]==t&&(u[7]&1))m[u[2]]=(m[u[2]]||0)+1;
+  const e=Object.entries(m).sort((p,q)=>q[1]-p[1]);return e.length?e.slice(0,12).map(([n,c])=>`<span><b>${c}</b> ${esc(n)}</span>`).join(''):'–'};
+ $('#counts').innerHTML=`<div><h3><i class="ms us"></i>Anarva's units</h3>${cnt(0)}</div><div><h3><i class="ms them"></i>BARb's units</h3>${cnt(1)}</div>`;
+}
+
+// ---------- decisions ----------
+const C=i=>`var(--c${i+1})`;
+const nameOf=(D,c)=>(D.names&&D.names[c])||c;
+function cats(list){const n={};for(const x of list)n[x]=(n[x]||0)+1;return Object.keys(n).sort((a,b)=>n[b]-n[a]).slice(0,8)}
+function legend(ks,lab){return `<div class=lg>${ks.map((k,i)=>`<span><i style="background:${C(i)}"></i>${esc(lab?lab(k):k)}</span>`).join('')}</div>`}
+function hoverTip(host,tip){host.onmousemove=e=>{const el=e.target.closest('[data-u]'),b=host.getBoundingClientRect();if(!el){tip.style.display='none';return}
+ tip.innerHTML=el.dataset.u;tip.style.display='block';tip.style.left=Math.max(4,Math.min(e.clientX-b.left+12,b.width-tip.offsetWidth-6))+'px';tip.style.top=(e.clientY-b.top+16)+'px'};
+ host.onmouseleave=()=>tip.style.display='none'}
+
+function timeline(D){
+ const tmax=Math.max(60,...(D.pts||[]).map(p=>p.t),...(D.picks||[]).map(p=>p[0]));
+ const W=1200,L=110,R=10,lanes=['Lab made','Built','Builders chose','Army did','Scouts sent','Units fled'],LH=30,T=6,H=T+LH*lanes.length+22;
+ const x=t=>L+(W-L-R)*t/tmax,y=i=>T+LH*i;let g='';
+ lanes.forEach((n,i)=>{g+=`<rect x=${L} y=${y(i)+3} width=${W-L-R} height=${LH-6} rx=4 fill="var(--grid)" /><text class=ax x=${L-8} y=${y(i)+LH/2+4} text-anchor=end style="font-size:11.5px;fill:var(--mut)">${n}</text>`});
+ const step=nice(tmax/60/8)*60;for(let t=0;t<=tmax+1;t+=step)g+=`<text class=ax x=${x(t)} y=${H-6} text-anchor=middle>${t/60}:00</text>`;
+ const roles=cats((D.fac||[]).map(f=>f[2]));
+ for(const [t,u,r] of D.fac||[])g+=`<circle cx=${x(t)} cy=${y(0)+LH/2} r=5 fill="${C(roles.indexOf(r))}" stroke="var(--card)" stroke-width=1.5 data-u="<b>${mm(t)}</b> lab made ${esc(nameOf(D,u))} · ${r}" />`;
+ for(const [t,u] of D.built||[])g+=`<rect x=${x(t)-1.5} y=${y(1)+6} width=3 height=${LH-12} rx=1 fill="var(--fg)" opacity=.55 data-u="<b>${mm(t)}</b> built ${esc(nameOf(D,u))}" />`;
+ const kinds=cats((D.picks||[]).map(p=>p[1]));
+ for(const [t,k,u,v,n] of D.picks||[])g+=`<rect x=${x(t)-1} y=${y(2)+5} width=2 height=${LH-10} fill="${C(kinds.indexOf(k))}" data-u="<b>${mm(t)}</b> builder chose ${k}: ${esc(nameOf(D,u))} · value ${Math.round(v)} of ${n} options" />`;
+ const st=cats((D.armyd||[]).map(a=>a[1]));const A=D.armyd||[];
+ for(let i=0;i<A.length;i++){const a=A[i],t2=i+1<A.length?A[i+1][0]:a[0]+1;
+  g+=`<rect x=${x(a[0])} y=${y(3)+5} width=${Math.max(1.5,x(t2)-x(a[0]))} height=${LH-10} fill="${C(st.indexOf(a[1]))}" data-u="<b>${mm(a[0])}</b> army: ${a[1]} at (${a[2]}, ${a[3]}) with ${a[4]} units<br>ours ${Math.round(a[5])} · thought they had ${Math.round(a[6])} · budget ${Math.round(a[7])}" />`}
+ for(const [t,sx,sz] of D.scouts||[])g+=`<circle cx=${x(t)} cy=${y(4)+LH/2} r=4.5 fill="var(--c3)" stroke="var(--card)" stroke-width=1.5 data-u="<b>${mm(t)}</b> scout sent to (${sx}, ${sz})" />`;
+ const F={};for(const [t,u] of D.flee||[]){const b=Math.floor(t/10);F[b]=(F[b]||0)+1}
+ const fm=Math.max(1,...Object.values(F));for(const [b,c] of Object.entries(F))g+=`<rect x=${x(b*10)} y=${y(5)+5+(LH-10)*(1-c/fm)} width=${Math.max(1.5,x(10)-x(0)-1)} height=${(LH-10)*c/fm} fill="var(--c8)" data-u="<b>${mm(b*10)}</b> ${c} retreat orders in these 10 s" />`;
+ $('#tl').innerHTML=`<div style="display:flex;flex-wrap:wrap;gap:0 28px">${legend(roles,r=>'lab: '+r)}${legend(kinds,k=>'builders: '+k)}${legend(st,s=>'army: '+s)}</div><svg viewBox="0 0 ${W} ${H}">${g}</svg>`;
+ hoverTip($('#tl').parentElement,$('#ttip'));
+}
+
+function lineChart(title,sub,series,unit){ // series: [{n,c,pts:[[t,v]],dash}]
+ const W=420,H=170,L=44,R=8,T=8,B=22,w=W-L-R,h=H-T-B;const all=series.flatMap(s=>s.pts);
+ const tmax=Math.max(60,...all.map(p=>p[0])),ymax=nice(Math.max(1,...all.map(p=>p[1]))*1.05);
+ const x=t=>L+w*t/tmax,y=v=>T+h-h*Math.min(v,ymax)/ymax;let g='';
+ for(let i=0;i<=4;i++){const v=ymax*i/4;g+=`<line x1=${L} x2=${W-R} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-6} y=${y(v)+3} text-anchor=end>${Math.round(v).toLocaleString()}</text>`}
+ const step=nice(tmax/60/5)*60;for(let t=0;t<=tmax+1;t+=step)g+=`<text class=ax x=${x(t)} y=${H-6} text-anchor=middle>${t/60}:00</text>`;
+ for(const s of series){if(!s.pts.length)continue;g+=`<path d="${s.pts.map((p,i)=>`${i?'L':'M'}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join('')}" fill=none stroke="${s.c}" stroke-width=2 stroke-linejoin=round ${s.dash?'stroke-dasharray="5 4"':''} />`;
+  for(const p of s.pts.filter((_,i,a)=>a.length<40||i%Math.ceil(a.length/40)==0||i==a.length-1))g+=`<circle cx=${x(p[0])} cy=${y(p[1])} r=6 fill=transparent data-u="<b>${mm(p[0])}</b> ${s.n} ${fmt(p[1],unit)}" />`}
+ return `<div class=card><h2>${title}</h2><p>${sub}</p><div class=lg>${series.map(s=>`<span><i style="background:${s.c}"></i>${s.n}</span>`).join('')}</div><svg viewBox="0 0 ${W} ${H}">${g}</svg><div class=tip></div></div>`}
+
+function barChart(title,sub,rows,keys,lab){ // rows: [{t, counts:{k:n}}]
+ const W=420,H=170,L=36,R=8,T=8,B=22,w=W-L-R,h=H-T-B;const tot=r=>keys.reduce((a,k)=>a+(r.c[k]||0),0);
+ const ymax=nice(Math.max(1,...rows.map(tot))),n=Math.max(1,rows.length),bw=w/n;let g='';
+ const y=v=>T+h-h*v/ymax;for(let i=0;i<=4;i++){const v=ymax*i/4;g+=`<line x1=${L} x2=${W-R} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-6} y=${y(v)+3} text-anchor=end>${Math.round(v).toLocaleString()}</text>`}
+ rows.forEach((r,i)=>{let acc=0;keys.forEach((k,j)=>{const v=r.c[k]||0;if(!v)return;
+  g+=`<rect x=${L+i*bw+1} y=${y(acc+v)} width=${Math.max(1,bw-2)} height=${Math.max(0,y(acc)-y(acc+v)-1)} rx=1.5 fill="${C(j)}" data-u="<b>minute ${r.t+1}</b> ${esc(lab?lab(k):k)}: ${fmt(v,'')}" />`;acc+=v});
+  if(n<=20||i%Math.ceil(n/10)==0)g+=`<text class=ax x=${L+i*bw+bw/2} y=${H-6} text-anchor=middle>${r.t}</text>`});
+ return `<div class=card><h2>${title}</h2><p>${sub}</p>${legend(keys,lab)}<svg viewBox="0 0 ${W} ${H}">${g}</svg><div class=tip></div></div>`}
+
+function perMinute(list,key){const m={};for(const it of list){const t=Math.floor(it[0]/60),k=key(it);(m[t]=m[t]||{t,c:{}}).c[k]=(m[t].c[k]||0)+1}
+ const last=Math.max(-1,...Object.keys(m).map(Number));return Array.from({length:last+1},(_,t)=>m[t]||{t,c:{}})}
+
+function dcharts(D){
+ const real=(D.pts||[]).map(p=>[p.t,p.them.army]);
+ const A=(D.armyd||[]).filter((_,i,a)=>a.length<300||i%Math.ceil(a.length/300)==0);
+ // metal and square-law strength are different units: one chart each, never on one axis
+ let h=lineChart("BARb's army: estimate vs truth",'metal in fighting units · the estimate each army decision used',[
+  {n:'Anarva, real',c:'var(--us)',pts:(D.pts||[]).map(p=>[p.t,p.us.army])},
+  {n:'BARb, real',c:'var(--them)',pts:real},
+  {n:'BARb, estimated',c:'var(--guess)',pts:A.map(a=>[a[0],a[7]]),dash:1}],'');
+ h+=lineChart('Army: strength weighed','square-law strength (√(dps·hp)) of each side at each army decision',[
+  {n:'ours',c:'var(--us)',pts:A.map(a=>[a[0],a[5]])},
+  {n:'BARb, as we thought',c:'var(--them)',pts:A.map(a=>[a[0],a[6]])}],'');
+ const kinds=cats((D.picks||[]).map(p=>p[1]));
+ h+=barChart("Builders' choices",'what the best-valued job was, each pick, per minute',perMinute(D.picks||[],p=>p[1]),kinds);
+ const units=cats((D.fac||[]).map(f=>f[1]));
+ h+=barChart('Lab output','units ordered from the labs, per minute',perMinute(D.fac||[],f=>units.includes(f[1])?f[1]:'other'),units,u=>nameOf(D,u));
+ const parts=['world','safety','builders','factories','army'],T=D.think||[];
+ h+=barChart('Thinking time','seconds of computer time per game minute, by part · above 60 the game waits on us',
+  T.map(r=>({t:Math.round(r[0]/60)-1,c:Object.fromEntries(parts.map((p,i)=>[p,r[i+1]/1000]))})),parts);
+ $('#dcharts').innerHTML=h;
+ for(const c of $('#dcharts').children)hoverTip(c,c.querySelector('.tip'));
+}
+
+function checkGrid(D){
+ const R=D.checkrows||[];if(!R.length){$('#chk').innerHTML='<p>no checks yet</p>';return}
+ const pct=a=>a&&a[1]?Math.round(100*a[0]/a[1])+'%':'–';
+ const rows=[
+  ['Metal',r=>[r.metal==='ok'?'g':'b',r.metal==='ok'?'ok':r.metal.toLowerCase()]],
+  ['Energy',r=>[r.energy==='ok'?'g':'b',r.energy==='ok'?'ok':r.energy.toLowerCase()]],
+  ['Metal stored',r=>['n',pct(r.banked)]],
+  ['Metal income',r=>['n',fmt(r.mInc,'')]],
+  ['Energy income',r=>['n',fmt(r.eInc,'')]],
+  ['Extractors',r=>['n',fmt(r.mex,'')]],
+  ['Army / known enemy',r=>[r.enemyArmyKnown?(r.ratio>=1?'g':'b'):'n',r.enemyArmyKnown?(+r.ratio).toFixed(2):'–']],
+  ['Army moving',r=>['n',r.moving?`${r.moving[0]}/${r.moving[1]}`:'–']],
+  ['Attack · raid · defend',r=>['n',`${r.attack|0}·${r.raid|0}·${r.defend|0}`]],
+  ['Killed / lost metal',r=>[(r.killed||r.lost)?(r.killed>=r.lost?'g':'b'):'n',`${fmt(r.killed,'')}/${fmt(r.lost,'')}`]],
+  ['Idle builders',r=>[r.idleBuilders&&r.idleBuilders[0]>0?'b':'g',r.idleBuilders?`${r.idleBuilders[0]}/${r.idleBuilders[1]}`:'–']],
+  ['Idle labs',r=>[r.idleFactories&&r.idleFactories[0]>0?'b':'g',r.idleFactories?`${r.idleFactories[0]}/${r.idleFactories[1]}`:'–']],
+  ['Idle with enemy in reach',r=>[r.microIdleInRange>0?'b':'g',fmt(r.microIdleInRange||0,'')]],
+  ['Shots fired',r=>['n',fmt(r.microFired||0,'')]],
+ ];
+ $('#chk').innerHTML=`<table><thead><tr><th></th>${R.map(r=>`<th>${r.t}:00</th>`).join('')}</tr></thead><tbody>${rows.map(([n,f])=>`<tr><th>${n}</th>${R.map(r=>{const [c,v]=f(r);return `<td class=${c}>${v}</td>`}).join('')}</tr>`).join('')}</tbody></table>`;
+}
+
+function mapPlan(D,s){ // the start choice, where scouts went, where units fled, where the army stood
+ const P=D.plan||{};let g='';
+ if(P.box){const [x0,z0,x1,z1]=P.box;g+=`<rect x=${x0} y=${z0} width=${x1-x0} height=${z1-z0} fill="var(--us)" fill-opacity=.06 stroke="var(--us)" stroke-opacity=.5 stroke-width=${s/6} stroke-dasharray="${s} ${s/2}" data-u="our start box · ${P.cands} places weighed" />`}
+ for(const [t,u,x,z] of (D.flee||[]).slice(-400))g+=`<circle cx=${x} cy=${z} r=${s*.28} fill="var(--c8)" opacity=.35 data-u="${mm(t)} ${esc(nameOf(D,u))} fled from here" />`;
+ for(const [t,x,z] of D.scouts||[])g+=`<path d="M${x-s*.7},${z-s*.7}L${x+s*.7},${z+s*.7}M${x-s*.7},${z+s*.7}L${x+s*.7},${z-s*.7}" stroke="var(--c3)" stroke-width=${s/4} data-u="${mm(t)} scout sent here" />`;
+ const last={};for(const a of D.armyd||[])last[a[1]]=a;
+ for(const a of Object.values(last))g+=`<circle cx=${a[2]} cy=${a[3]} r=${s*1.6} fill=none stroke="var(--c4)" stroke-width=${s/4} data-u="army's last ${a[1]} point · ${mm(a[0])} · ${a[4]} units" />`;
+ if(P.best)g+=`<path d="${star(P.best[0],P.best[1],s*1.6)}" fill="var(--us)" stroke="var(--card)" stroke-width=${s/6} data-u="start we chose" />`;
+ if(P.theirs)g+=`<path d="${star(P.theirs[0],P.theirs[1],s*1.6)}" fill="none" stroke="var(--them)" stroke-width=${s/4} data-u="where we expected BARb to start" />`;
+ return g}
+function star(x,y,r){let d='';for(let i=0;i<10;i++){const a=Math.PI*i/5-Math.PI/2,q=i%2?r*.45:r;d+=(i?'L':'M')+(x+q*Math.cos(a)).toFixed(0)+','+(y+q*Math.sin(a)).toFixed(0)}return d+'Z'}
+
+let busy=false;
+async function tick(){if(busy)return;busy=true;
+ try{const r=await fetch('data.json?run='+encodeURIComponent(run));const D=await r.json();if(!D.error){render(D);await drawGround(D);drawUnits(D);timeline(D);dcharts(D);checkGrid(D)}}catch(e){console.error(e)}
+ busy=false}
+$('#run').onchange=e=>{run=e.target.value;history.replaceState(null,'','?run='+encodeURIComponent(run));tick()};
+tick();setInterval(()=>{if(![...document.querySelectorAll('.tip')].some(t=>t.style.display==='block'))tick()},5000);
+</script>
+</html>

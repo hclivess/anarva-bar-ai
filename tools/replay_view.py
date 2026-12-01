@@ -23,6 +23,7 @@ import argparse
 import sqlite3
 import sys
 
+sys.path.insert(0, __import__('os').path.dirname(__import__('os').path.abspath(__file__)))  # runs under python -I too
 import replaylib as rl
 
 SHORT = {"commander": "comm", "constructor": "con", "factory": "lab", "static": "static", "army": "army"}
@@ -123,7 +124,14 @@ def main():
                 break
             print(f"{rl.mmss(f or 0):>6} " + " | ".join(line))
     elif a.cmd == "unit":
-        u = r.unit(int(a.args[1]))
+        uid = int(a.args[1])
+        if uid not in r.units:
+            # a demo played back numbers units its own way: the AI's live id (in the infolog) is not the capture's
+            near = sorted(r.units.values(), key=lambda x: (x["team"], x["born_f"] or 0))[:12]
+            sys.exit(f"unit {uid} is not in {r.id} (playback renumbers units; the infolog's live ids differ). "
+                     f"First units: " + ", ".join(f"{x['def']}#{k} t{x['team']}" for k, x in
+                                                   ((k, r.units[k]) for k in r.units) if x in near))
+        u = r.unit(uid)
         print(f"\n{u['def']}#{a.args[1]} team {u['team']} ({u['kind']}) born {rl.mmss(u['born_f'])} at ({u['x']},{u['z']}) "
               f"done {rl.mmss(u['done_f']) if u['done_f'] else '-'} died {rl.mmss(u['died_f']) if u['died_f'] else '-'}"
               + (f" by {r.label(u['killer_u'])} ({u['weapon']})" if u["killer_u"] is not None else ""))

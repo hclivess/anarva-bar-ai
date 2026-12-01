@@ -22,6 +22,26 @@ def engine_for(demo):
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+def demo_end_frame(demo):
+    """The last keyframe in the demo stream (NETMSG_KEYFRAME, id 1, carries the frame number): where the game ended.
+    The header's gameTime is 0 in our demos (ours-smk370), so the stream is read."""
+    import gzip
+    import struct
+    try:
+        b = gzip.open(demo).read()
+        hs, = struct.unpack_from("<i", b, 20)  # magic[16], version, headerSize
+        ss, = struct.unpack_from("<i", b, 16 + 8 + 256 + 16 + 8)  # versionString[256], gameID[16], unixTime, scriptSize
+        p, last = hs + ss, 0
+        while p + 9 <= len(b):
+            _, ln = struct.unpack_from("<fI", b, p)  # chunk: modGameTime, length, then the packet
+            if b[p + 8] == 1:
+                last = max(last, struct.unpack_from("<i", b, p + 9)[0])
+            p += 8 + ln
+        return last
+    except (OSError, EOFError, struct.error):
+        return 0
+
+
 def play(args, demo):
     out = os.path.join(args.out, os.path.splitext(os.path.basename(demo))[0])
     if os.path.exists(os.path.join(out, "done")):
@@ -40,6 +60,10 @@ def play(args, demo):
     with open(os.path.join(out, "springsettings.cfg"), "a") as cfg:
         # analysis runs: loading several replays at once takes minutes; the engine's 30 s hang watchdog would kill them
         cfg.write(f"HostPortDefault = {port}\nHostPort = {port}\nHangTimeout = 0\n")
+        end = demo_end_frame(demo)
+        if end:
+            # the analyzer quits past it: a demo without a game over (our games) otherwise plays on forever
+            cfg.write(f"ReplayEndFrame = {end}\n")
     env = dict(os.environ, SPRING_DATADIR=BAR_DATA)
     with open(os.path.join(out, "stdout.txt"), "w") as log:
         # idle priority: a replay skipping at full speed starved the test games 35x (1 s vs 35 s per game minute,

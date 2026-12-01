@@ -134,7 +134,9 @@ def main():
     script = os.path.join(args.out, "script.txt")
     with open(script, "w") as f:
         f.write(make_script(args))
-    env = dict(os.environ, SPRING_DATADIR=BAR_DATA)
+    # ANV_TAPE: Anarva records its decision tape (core-rs/src/tape.rs) for the whole game, tape_<team>.txt here, so
+    # every decision can be replayed offline (core-rs/examples/decide.rs)
+    env = dict(os.environ, SPRING_DATADIR=BAR_DATA, ANV_TAPE=str(args.game_minutes))
     log = open(os.path.join(args.out, "stdout.txt"), "w")
     t0 = time.time()
     p = subprocess.Popen([ENGINE, "--write-dir", os.path.abspath(args.out), script],

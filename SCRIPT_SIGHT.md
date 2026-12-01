@@ -2,15 +2,16 @@
 
 Owner, 2026-11-26: "cover any gaps you may come in contact with - you already did 3 rounds, always finding more
 script blindness". A decision is only as good as the facts it can read. When a decision needs a fact the script can't
-see, expose it right then (bridge in `script/InitScript.cpp`, unit facts in `misc/facts.as` via `tools/gen_facts.py`)
-and record it here. A blind spot is fixed when first met, not worked around.
+see, expose it right then (an engine callback in `core-rs/src/game.rs`, a unit fact in `core-rs/src/defs.rs`) and
+record it here. Entries before 2026-11-30 name the old script bridge and `gen_facts.py`, both removed with the
+AngelScript brain. A blind spot is fixed when first met, not worked around.
 
 ## How to find gaps
 
 - When tracing a bad decision (PROCESS.md step 4), ask what the player looked at that the script couldn't. If a value
   is estimated from a proxy (radius for footprint, a name list for an ability), the real fact is probably available.
-- Compare the core's accessors with what is registered:
-  `python tools/sight_audit.py` lists every `CCircuitDef` getter not exposed to the script.
+- Compare the engine's AI callbacks (`core-rs/src/ffi/`) with what `game.rs` wraps: an unwrapped callback is a fact
+  the brain can't read.
 - Log the inputs of every decision. An input that shows `0` or `-` in a log line is often a blind spot. Example: a
   reclaim job's value read 0 because the core never passes it.
 
@@ -23,6 +24,7 @@ and record it here. A blind spot is fixed when first met, not worked around.
 | shields | `def.GetShieldRadius()`, `def.GetMaxShield()` | 2026-11-26 | strength of shielded groups |
 | what a weapon can target | `def.HasSurfToAir/Land/Water()` | 2026-11-26 | who can hit whom |
 | stealth, cloak | `def.IsStealth()`, `def.IsAbleToCloak()` | 2026-11-26 | hidden enemy strength |
+| cloak cost moving, decloak distance | `UnitDef_getCloakCostMoving`, `UnitDef_getDecloakDistance` | 2026-11-30 | when our commander or a builder cloaks to leave a fight (`[ANV-CLOAK]`) |
 | amphibious, jump range | `def.IsAmphibious()`, `def.GetJumpRange()` | 2026-11-26 | who can cross water and cliffs |
 | footprint | `def.GetMoveXSize()` | 2026-11-26 | squad spacing (splash) |
 | builder abilities | `def.IsAbleToRepair/Reclaim/Resurrect()` | 2026-11-26 | rez bots and builders, without name lists |
@@ -33,9 +35,45 @@ and record it here. A blind spot is fixed when first met, not worked around.
 | wind as it blows | core `GetWindMean/Low/LullShare` | 2026-11-25 | turbine value, lulls |
 | damage per enemy type: dealt us / we dealt it, and totals | `AiDamageFrom(type)`, `AiDamageTo(type)`, `AiDamageFromAll()`, `AiDamageToAll()` | 2026-11-26 | exposed; a live enemy threat from it (cmd_m122) made the army shy and was reverted - unused for now |
 | damage taken / dealt per our unit type (live trade) | `AiDamageReceived(type)`, `AiDamageDealt(type)` | 2026-11-26 | unit choice: corrects the modelled trade by the live one (Pawns x0.13 vs Levelers) |
+| who killed our unit (in the destroy hook) | `AiDeathAttacker()` (-1: none) | 2026-11-30 | producer losses: a cancelled frame is no raid (smk374: two solar frames at progress 0 set producer life to 143 s and zeroed the constructor value); damage taken per type now counts at most the hp a hit took |
 | smoothed metal spend | `AiSmoothMetalPull()` | 2026-11-26 | metal price in the script (constructor value, reclaim): the share of income + bank we spend |
 | a unit fires while moving (share of its weapons with `turret`) | `Facts::FiresMoving(name)` (`gen_facts.py`) | 2026-11-26 | Micro: a unit that outranges the nearest enemy keeps to its own reach and fires (#116) |
 | what the AI knows, every 30 s (army position/spread/forward share, squads, pickets, commander, spots, sight, radars, known enemy) | `[ANV-AWARE]` log line | 2026-11-26 | owner: "awareness (missing info about own army position, map)"; read by `tools/analyst.py` |
+| a reclaim job's metal and time for a builder type (the core's rule: features in the job's area, reclaim time left over its reclaim speed) | `AiReclaimJob(task, def, out metal)` -> seconds | 2026-11-29 | the commander's risk test: a reclaim job was valued as its whole income share and it died reclaiming a battlefield 1221 out (swe303) |
+| a feature's reclaim time left and a builder's reclaim speed; reclaiming one feature | `Game::feature_reclaim_time` (`FeatureDef_getReclaimTime` x `Feature_getReclaimLeft`), `Def::reclaim_speed` (`UnitDef_getReclaimSpeed`), `Game::reclaim_feature` | 2026-12-01 | the reclaim job (`Brain::reclaim_best`): the wreck worth most a second of the builder's walk and reclaim, against the job that leads (`[ANV-RECLAIM]`) |
+| a capture under way on our unit, and who can capture | `Game::unit_capture_progress` (`Unit_getCaptureProgress`), `Def::can_capture` (`UnitDef_isAbleToCapture`) | 2026-12-01 | `Brain::captures`: the share taken is a hit from the nearest seen capturer, so rescues and fights answer it; a unit gone to another team is lost (rs194: our Bot Lab captured, no line knew) |
+| every enemy the core still holds, hidden ones included (alive until the core drops it on death) | `AiGetKnownEnemyIds(ids)` | 2026-11-29 | raid forecast less dead raiders: `AiGetEnemyIds` skips hidden enemies, so a raider out of sight read as dead (2-3 due against 15-23 alive, swe326-328) |
+| when a builder can stand at a site: the soonest any builder able to build it finishes its job (walk + build left) and walks over | `AiBuilderFreeIn(def, pos)` | 2026-11-29 | order lives (`OrderLife`): timed as walk from base + build, orders expired while every builder was on a job (18 of 19 radar orders untaken, swe359-363) |
+| when one named builder can stand at a site (its current job's walk + build left, then the walk over) | `AiUnitFreeIn(unit, def, pos)` | 2026-11-29 | which constructor gets an order (`Brain::Crew`): orders went to BARb's shared board for "any builder" and expired untaken (radars 1 of 19, towers 8 of 33, swe359-363) |
+
+- 2026-11-29 `AiGetLostEnemies(defs, costs, lastSeen)`: the enemies we lost track of (seen once, alive as far as we know,
+  not where we last saw them; `AiGetEnemies` skips them). It feeds `Economist::EnemyThreat` and `lost track N` in
+  `[ANV-CHECK]`. The swe394 gap (known 26 against a true 506) was not this, though: that army was never seen (12-23% of the
+  map per minute, no radar). For an unscouted army, the inference from their income (`InferredEnemyThreat`) stands in,
+  as a player's guess does.
+
+- **Weapon predictBoost** (2026-11-29): `Facts::PredictBoost(name)`, the max over the unit's weapons (gen_facts.py). Hit
+  chance used a lead error of the full target speed for every weapon.
+
+- **Ground aim and live enemy motion** (2026-11-30, #130): `u.CmdAttackGround(pos)` (CMD_ATTACK at a point) and
+  `AiEnemyNow(id, pos, vel)`, an enemy in our sight read live from the engine. The stored enemy record is refreshed
+  staggered over 9 frames (THREAT_UPDATE_RATE), up to a third of a second old: a whole Blitz reload. Before this, our
+  plasma (Cannon) shooters could only attack a unit, and the engine's lead (predictBoost 0: off by up to the whole lead)
+  missed moving targets. The core also calls `AiFrame()` every frame (main.as), for aiming.
+
+- 2026-11-30, radar and where builders go (#135, owner: "WHY NO RADAR"). **Where their army is now**: `EnemyCtx.unknown_m`
+  is their army (the estimate, or the fighters seen if more) less the fighters in our sight or on radar this moment. The
+  old `unseen_m` took every fighter ever seen as known, so it read 0 once BARb's units had been glimpsed (rs114
+  `unseen=0` from f=7200), and the radar was worth nothing. The radar, and `defenders()`, use it: an enemy out of sight
+  stands with the rest of the unknown army at their base. Logged as `unknown_m=` in `[ANV-ARMY]` and the radar note.
+  **Options with no site**: `nosite=` in `[ANV-PICK]` lists the options the builder found nowhere to put (rs114: the
+  Converter missing from every pick after 3:40, with no way to tell why).
+- 2026-11-30, every reach and the commander's hold (rs118). **What a weapon can hit**: a weapon reaches ground (or air)
+  when its only-target bits meet the category bits that ground (or flying) units carry, OR'd over all unit defs
+  (`core-rs/src/defs.rs`, `Defs::load`). Read against the category names SURFACE/UNDERWATER/VTOL, no BAR weapon
+  matched: they aim at bit 64 (NOTSUB), and every unit's `range_ground` was 0.
+  **When a producer being built gives**: `Eco.e_coming` holds, for each frame, its energy and the seconds until it is
+  done, at the build power of the builders on it (`Unit_getBuildProgress`).
 
 ## Still blind (open)
 
@@ -47,12 +85,108 @@ and record it here. A blind spot is fixed when first met, not worked around.
 | weapon accuracy, spread, reload vs burst | unit files, via gen_facts | effective dps against small and fast units |
 | splash falloff (edge effectiveness) | unit files | splash damage away from the centre |
 | paralysis (EMP), slow, veterancy | unit files, unit state | strength of EMP units, veteran units |
-| the enemy army we can't see (partly: RaidExists since 2026-11-27, from their lab and income) | estimate from their income and time (not a fact) | fights against a mostly unseen army (we saw 1-15 units of 5000+ metal) |
+| the enemy army we can't see (partly: RaidExists since 2026-11-27, from their lab and income) | estimate from their income and time (not a fact) | fights against a mostly unseen army (we saw 1-15 units of 5000+ metal)  swe303 at 26 min: enemyArmyKnown 43 against a true 583 units' worth; the Director's ratio and attacks read the seen part only, while Radar infers their army from their income (perInc x EcoPos::theirs) - the same estimate should feed the attack decision. 2026-11-29: the raider count is corrected by sighting their lab (Production::ObserveRaidLab, `[ANV-RAIDOBS]`: k known armed units in T s since their lab, rate (k+1)/T; smk41 0.04/s against the model's 0.12/s), which a player reads from a scout at their lab. 2026-11-29 (smk344-347): one estimate for the lab and the Director, as a player bounds it: what their labs can have made at their income, held to our own fighter share of all metal spent (start bank + their income since, less what their income stands on: extractors, energy, labs only) less the metal of their armed units seen to die (`Production::raidDeadCostM`; subtracting all kills counted extractor kills against their army). ANV-CHECK `army ~X (made M start S dead D), held to H`: smk347 H 350/587/632/771/1757 against a true 172/215/691/1111/1498 at 3-8 min (before: 0 until 4:00). The start bank is read once the game grants it (the first update read 0) |
 | their lab's split between raiders and constructors (a player reads it from the units seen and the clock) | estimate from their lab, income and what was seen | the unseen army: RaidExists turned all their income into raiders, 1.6-3.5x the truth (sight gaps, swe156-160) |
 | seen units as a cap on the estimate (a seen army lowers the model, not only raises it) | the units seen and their last-seen time | swe160: 3 corak seen, the model said 14.5 |
 | memory of enemy units seen earlier (where, how many, heading) | a per-unit last-seen record | the raid threat between sightings |
-| their expected extractor count from the clock and their start | their spots by distance, their constructors' walk | raid targets for an idle army; we saw 0 of their 3-5 to 3:00 (swe151-155) |
+| their expected extractor count from the clock and their start (partly, 2026-11-29: spots read in the order they take them, nearest their start first; a dark spot counts with the share T/(T+O) of taken against open-looking spots nearer their start; without seen units their walk is their constructors' and commander's speed from their side's unit facts) | their spots by distance, their constructors' walk | raid targets for an idle army; we saw 0 of their 3-5 to 3:00 (swe151-155) |
 | which plant they opened (bot lab or vehicle plant) | the first lab or units seen; inferable from the first raiders | the raider type modelled (corak from corlab while BARb opened a vehicle plant, swe157/159) |
-| the core's remaining unit getters | `CCircuitDef` (run `tools/sight_audit.py`) | as needed |
+| wrecks (partly, 2026-12-01: features near a builder, their value and reclaim time are read and reclaimed; who resurrects them is still blind) (features with a unit's metal) and who resurrects them (rs182: their Graverobbers raised 10 of our dead Pawns; rs196: 6 Graverobbers, 54 resurrect orders 6:04-11:35, 6 of ours raised and read on radar by speed as Birdeater/Construction Vehicle - the speed guess assumes their own faction; rs200: a raised Pawn of ours killed our extractor at (1984,640) at 11:46, unlogged; rs201: 16 Graverobbers, 105 resurrect orders, 9 wrecks raised 9:57-14:28 while we reclaimed none; rs202: our dead forward Bot Lab raised at 6:53 and producing) | `getFeatures`/`Feature_getDef`/`FeatureDef_getContainedResource` in the engine's AI callback, and a seen unit built with no builder | reclaim our wrecks before they are raised; count raised units in their army; a wreck field as a target |
+| the engine's remaining unit callbacks | `core-rs/src/ffi/` against `game.rs` | as needed |
 
 - **Game build blocks** (BAR Build Blocking API, team rules param `unitdef_blocked_<id>`: terrain_wind, terrain_water, terrain_geothermal): exposed 2026-11-26 - the core sets blocked defs unavailable (`CBuilderManager::Watchdog`, [ANV-BLOCKED]).
+- **The enemy commander's assumed position** (2026-11-29, smk342-343): seen, where it was seen; never seen, at their start (AiEnemyBasePos, def from AiEnemyCommanders), dropped once that spot is in our LOS without it. Cover counts its threat within range + speed x time, as a player assumes the commander is home (smk342 7:20: Blitzes lost 384 metal in 2 s to an unseen commander's D-gun in their base).
+
+### Inferred 2026-11-30 (towers known by their shots, rs132)
+
+A hit from an attacker we can't see still names its weapon (`SUnitDamagedEvent.weaponDefId`; the attacker's id comes too, but
+an id out of our sight and radar tells nothing of where it stands: "unseen" is that, not `attacker < 0`, which heard
+nothing in rs133 while a Guardian killed 15 Tidals at 0% sight). A player sees the beam come out of the dark and knows a tower is there. When only
+buildings carry that weapon, `Brain::hear_shot` keeps a ghost of the costliest of them: the building cells within the
+weapon's reach of every such hit, less every bit of ground our units have looked at since. Its middle cell goes into
+`world.enemies` (a negative id), so the attack valuation's `on_way`/`approach`/`cover` count it. It goes when a seen
+unit of that def stands in its cells or no cell is left. Log `[ANV-HEARD]`. rs132: a Twin Guard and a Guardian, never
+seen, killed ~14 Pawns in two attacks on the same place (9:34, 12:00).
+
+### Exposed 2026-11-30 (extractor sites, the game's own tests)
+- `AiMexValidAt(spot, pos)`: BAR's own extractor test, ported line for line from `common/upgets/api_resource_spot_finder.lua`
+  (GetSpotsMetal grouping + IsBuildingPositionValid, as `cmd_mex_denier` AllowCommand uses it) on the same metal map. The
+  synced gadget can't be called by an AI (BAR answers no RecvSkirmishAIMessage for it). Check: accepts 80 of 80 published
+  spot centres (smk364); farthest accepted site 112-128 elmos per spot (smk365).
+- `AiMexSpotHeld(pos)`: the denier's other refusal (mexExists): an allied extractor within the radius of the closest spot.
+- `AiMexRadius()`, `AiMexYieldAt(pos)`: the map's extractor radius; metal under a circle at pos.
+- `AiBuildRefusal(def, pos)`: which test refuses a site (terrain / engine TestUnitBuildSquare / spot not open / blocking map).
+
+### Exposed 2026-11-30 (the enemy base, smk379)
+- **The enemy base from the best evidence** (`AiEnemyBasePos`, 26 script decisions): a seen lab, else their buildings
+  inside their start box, else all seen buildings, else the box centre. smk379 ranked their claims from the box centre
+  (7372,3072), 2420 from their start (6899,684); the mean of all buildings is pulled toward us by the extractors our
+  raiders see out front. Logged each minute in [ANV-CHECK] ("from base"). Still blind: where in their box they start
+  before anything is seen (a player assumes where they would stand, then scouts).
+
+### Inferred 2026-11-30 (where they start, rs095)
+- **Their start before anything is seen** (`[ANV-THEIRSTART]`): our own start evaluator run on their box with the
+  boxes swapped - where a player assumes they stand, as they would. rs095's scout looked from the box centre (7373,3072)
+  while BARb stood at (6899,684). Their buildings seen replace it (refine_enemy_home). Scouting (`[ANV-SCOUT]`) then looks
+  there; `tools/check_game.py` prints the budget and the seen economy against the truth each minute.
+
+### The Rust core reads the engine directly (2026-11-30)
+
+There is no script and no bridge any more: `core-rs` calls the C AI interface itself, so a fact the engine exposes is a
+getter away. What the first games needed:
+- `UnitDef_isMoveDataAvailable` before any MoveData getter (they dereference the move type unchecked); `mobile` = a move
+  type or flight, `factory` = an immobile builder with a mobile option (no `isFactory` getter; `isAbleToMove` is true
+  for BAR's labs).
+- `UnitDef_getLosRadius`: each spot's last-seen frame (what our eyes covered), which drives the raid's next spot.
+- Still blind: the engine's own line-of-sight map is not read yet (sight is computed from our units' radii, without
+  terrain); the radar map is not read.
+
+### Exposed 2026-11-30 (which of their kinds can reach us, rs092)
+- **Move types with a path between the start boxes** (`Brain::reach`, `[ANV-REACH]` at start): the engine pathfinder's
+  approximate length from their box to ours, once per path type. A player sees from the map that ships can't come on a
+  land map; before anything of theirs was seen, the budget was spread over every Cortex kind, ships and submarines on
+  Comet Catcher among them.
+- **Every armed mobile unit's facts** (`[ANV-DEF]` at start): hp, metal, energy, speed, sight, armour class, and per
+  weapon kind, range, damage, salvo, reload, area and target categories - so a lost fight is read against them.
+
+### Exposed 2026-11-30 (the ground at a lab's door, rs098)
+- **The slope map** (`Brain::slope`, `[ANV-SLOPE]` at start): the engine's slope per 16-elmo square, on the same scale as
+  a move type's max slope. A player sees a mound in front of a lab; the AI placed a Vehicle Plant facing one (rs098:
+  heights 286-321 against the plateau's 237) and its units could not leave for three minutes.
+- **A building's facing** (`Game::unit_facing`): which way each of our labs opens, so no building goes in front of its
+  door (`brain/site.rs`; the lab pick's note logs each facing as `fN:blocked/path`).
+- Still blind: a lab with a queue and nothing being built, and a unit holding an order without moving. Both showed only
+  in the deep capture (rs098: d_state `building=None` 3:00-5:55, d_pos v=0) - `[ANV-CHECK]` read them as working.
+
+### Exposed 2026-12-01 (where a weapon can hit, rs177/rs180)
+- **Whether a unit stands in water** (`Def::in_water`: `UnitDef_isFloater`, `UnitDef_isAbleToHover`, or
+  `UnitDef_getMinWaterDepth` > 0). A torpedo hits only targets in water (`defs::hits_where`). Before this, the Anemone's
+  torpedoes counted against Incisors on land (rs177 `tower:armdl worth=3532`).
+
+### Inferred 2026-12-01 (a radar blip's kind from its speed; owner: "you can get the unit from it's speed on the radar")
+- The engine gives a radar blip's true velocity (`AICallback::GetUnitVelocity` returns `unit->speed` for a unit in
+  radar; only the position carries the radar error).
+- Each blip's top measured speed is read as the def whose top speed is the nearest at or above it: among their faction's
+  tier 1 first, then among every mobile def (`Brain::read_blips`, `[ANV-HEARD] ... read as X by its speed`).
+- Before this, a blip had no def. Raids seen only on radar counted as nothing in the force and the raid forecast.
+- rs172 tape: Grunts #15156 and #13218, which raided home at 2:05-2:13, read as corak at speed 81, both right.
+- Killed enemy kinds are now kept too (`World::killed_kinds`), so the raid's mix doesn't forget a kind once its only
+  seen unit dies (rs171: the forecast went back to Rascals after the Grunt died).
+
+- **When each of our units last fired** (2026-12-01, owner: "address those constant zeros"). `Game::unit_last_shot`:
+  `Unit_Weapon_getReloadFrame - Unit_Weapon_getReloadTime` per weapon, which is exact: the engine sets
+  `reloadStatus = frame + reloadTime / reloadSpeed` (Weapon.cpp:503), and the callback returns that divisor's result.
+  `EVENT_WEAPON_FIRED` comes only for manual-fire weapons, so `microFired` used to count D-Gun shots, and the other four micro
+  fields were written as fixed zeros. `Brain::micro` now measures each slow update, as unit-seconds per minute:
+  contact, fired, idle in reach, hit without replying, outranged, and hit while standing still.
+  On rs173, contact was 2-23 unit-seconds a minute.
+- **A unit's body radius** (`UnitDef_getRadius`, `Def::radius`). The engine hits a unit when a blast reaches its surface
+  (GameHelper.cpp `GetPointSurfaceDistance`). The D-Gun's own-unit check measured to the centre: `ours=-0` on all ten
+  rs173 shots, and Construction Bot #11460 died to our D-Gun at 2:23.
+
+### Exposed 2026-12-01 (the commander's fight, rs190)
+- **A weapon that fires submerged** (`WeaponDef_isFireSubmersed`, `Weapon::submersed`, `:sub` in `[ANV-DEF]`): the commander's
+  underwater laser was counted on land and doubled its dps against Brutes (rs190 13:11, the commander died).
+- **Our energy free for a manual shot** (`Defs::e_ours`: income less `Economy_getUsage`, plus the store over one reload):
+  the D-gun was priced from the whole income while the store stood empty. BARb's own spending stays blind (their D-gun is
+  priced from the income, which a player can't see either).

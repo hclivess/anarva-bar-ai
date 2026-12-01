@@ -77,6 +77,17 @@ def ours(run):
     return per, op
 
 
+def gap(ours_med, wq, vals):
+    """|ours - winners' median| over the winners' spread: q3-q1, or their whole range where half of them or more share
+    one value (1:00 army is 0 for most winners: dividing by a zero quartile spread put our scout Rover's 31 at a gap
+    of 31000000, vs_winners_304-308). No spread at all: no scale, so no gap is ranked."""
+    vals = [v for v in vals if v is not None]
+    sp = wq[2] - wq[0]
+    if sp <= 0 and vals:
+        sp = max(vals) - min(vals)
+    return abs(ours_med - wq[1]) / sp if sp > 0 else 0.0
+
+
 def main(runs):
     wp, wo = winners()
     games = [ours(r) for r in runs]
@@ -89,13 +100,13 @@ def main(runs):
         oq = q([g[1].get(k) for g in games]); wq = q(wo[k])
         if oq and wq:
             print('%-22s %-22s %-22s' % (k, '%g/%g/%g' % oq, '%.0f/%.0f/%.0f' % wq))
-            gaps.append((abs(oq[1] - wq[1]) / max(1e-6, wq[2] - wq[0]), k, oq[1], wq[1]))
+            gaps.append((gap(oq[1], wq, wo[k]), k, oq[1], wq[1]))
     for m in MIN:
         for k in ('m_inc', 'e_inc', 'army', 'mex', 'builders', 'm_bank'):
             oq = q([g[0].get(m, {}).get(k) for g in games]); wq = q(wp.get(m, {}).get(k, []))
             if oq and wq:
                 print('%-22s %-22s %-22s' % ('%d:00 %s' % (m, k), '%g/%g/%g' % oq, '%.1f/%.1f/%.1f' % wq))
-                gaps.append((abs(oq[1] - wq[1]) / max(1e-6, wq[2] - wq[0]), '%d:00 %s' % (m, k), oq[1], wq[1]))
+                gaps.append((gap(oq[1], wq, wp.get(m, {}).get(k, [])), '%d:00 %s' % (m, k), oq[1], wq[1]))
     print('\nlargest gaps (|ours - winners| / winners spread):')
     for gscore, k, o, w in sorted(gaps, reverse=True)[:8]:
         print('  %-18s ours %-8g winners %-8.1f gap %.2f' % (k, o, w, gscore))

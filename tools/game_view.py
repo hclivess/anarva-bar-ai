@@ -7,6 +7,7 @@ live between the two (smk369: a Grunt out of sight killed two extractors and was
   python tools/game_view.py blind    <run> [--team 0]              # each of our losses: was its killer seen, heard, targeted?
   python tools/game_view.py timeline <run> --from 180 --to 240      # truth events and our decisions, frame by frame
   python tools/game_view.py capture  <run>                          # capture the run's demo into the deep db first
+  python tools/game_view.py fights   <run>                          # each attack: the fight model's forecast against the truth
 
 The deep capture's frames and the log's frames are the same game frames (one demo, one engine).
 """
@@ -99,6 +100,68 @@ def cmd_timeline(a):
         print(f"{rl.mmss(f):>6} f={f:<6d} {src:10s} {txt}")
 
 
+ARMY = re.compile(r"f=(\d+) (attack|defend|retreat|intercept|raid|hunt)( kept)? \((-?\d+),(-?\d+)\).*?\[com=(\d) taken=(-?\d+) "
+                  r"killed=(-?\d+) loss=(-?\d+) home_lost=(-?\d+) army_m=(\d+) keep=([\d.]+)")
+
+
+def cmd_fights(a):
+    """Each attack (a run of `[ANV-ARMY] ... attack` ticks) with what the army decision forecast at its start - the loss to
+    our army, their army killed, the buildings taken - against the truth over the same frames (until the next non-attack
+    tick): our fighters' metal lost, their fighters' and buildings' metal killed by us. The fight model's check, as
+    sim_check is the economy's: a forecast that keeps missing one way is the model's error, not the game's luck."""
+    r = rl.Replay("ours-" + a.run)
+    cost = {n: c for n, c in r.db.execute("SELECT name, cost_m FROM unitdefs")}
+    armed = {n for n, x, st in r.db.execute("SELECT name, armed, static FROM unitdefs") if x and not st}
+    ticks = []
+    for f, tag, txt in log_lines(a.run):
+        if tag != "ANV-ARMY":
+            continue
+        m = re.match(r"f=(\d+) (\w+)", txt)
+        if not m:
+            continue
+        ticks.append((f, m.group(2), ARMY.search(txt)))
+    eps, cur = [], None
+    for f, mode, m in ticks:
+        if mode == "attack" and m:
+            if cur is None:
+                cur = {"f0": f, "m": m, "targets": set()}
+            cur["targets"].add((int(m.group(4)), int(m.group(5))))
+            cur["f1"] = f
+        elif cur is not None:
+            cur["f1"] = f
+            eps.append(cur)
+            cur = None
+    if cur is not None:
+        eps.append(cur)
+    print(f"{r.id}: attacks, forecast at the start against the truth to the next non-attack tick (metal)")
+    print(f"{'from':>6} {'to':>6} {'tgts':>4} {'army':>5} {'keep':>5} | {'loss':>5} {'killed':>6} {'taken':>6} | "
+          f"{'lost':>5} {'k_army':>6} {'k_bldg':>6}  exchange")
+    tot = [0.0] * 6
+    for e in eps:
+        m = e["m"]
+        lost = k_army = k_bldg = 0.0
+        for u, d in r.units.items():
+            if not d["died_f"] or not e["f0"] <= d["died_f"] <= e["f1"]:
+                continue
+            c = cost.get(d["def"], 0.0) or 0.0
+            if d["team"] == a.team and d["def"] in armed and d.get("killer_team") not in (None, a.team):
+                lost += c
+            elif d["team"] != a.team and d.get("killer_team") == a.team:
+                if d["def"] in armed:
+                    k_army += c
+                else:
+                    k_bldg += c
+        fc = [float(m.group(9)), float(m.group(8)), float(m.group(7))]
+        for i, v in enumerate(fc + [lost, k_army, k_bldg]):
+            tot[i] += v
+        print(f"{rl.mmss(e['f0']):>6} {rl.mmss(e['f1']):>6} {len(e['targets']):>4} {m.group(11):>5} {m.group(12):>5} | "
+              f"{fc[0]:5.0f} {fc[1]:6.0f} {fc[2]:6.0f} | {lost:5.0f} {k_army:6.0f} {k_bldg:6.0f}  "
+              f"{(k_army + k_bldg) / max(lost, 1.0):.2f}")
+    print(f"{'all':>6} {'':>6} {len(eps):>4} {'':>5} {'':>5} | {tot[0]:5.0f} {tot[1]:6.0f} {tot[2]:6.0f} | "
+          f"{tot[3]:5.0f} {tot[4]:6.0f} {tot[5]:6.0f}  {(tot[4] + tot[5]) / max(tot[3], 1.0):.2f}")
+    print("(the forecast counts the commander's buildings as taken when the target is the commander; metal only)")
+
+
 def cmd_capture(a):
     demos = sorted(glob.glob(os.path.join(rl.ROOT, "runs", a.run, "g*", "demos", "*.sdfz")))
     if not demos or os.path.getsize(demos[0]) == 0:
@@ -108,14 +171,14 @@ def cmd_capture(a):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["blind", "timeline", "capture"])
+    ap.add_argument("cmd", choices=["blind", "timeline", "capture", "fights"])
     ap.add_argument("run")
     ap.add_argument("--team", type=int, default=0)
     ap.add_argument("--from", dest="frm", type=float, default=0)
     ap.add_argument("--to", type=float, default=600)
     ap.add_argument("--tags", default="ANV-CMD,ANV-HEARD,ANV-FIGHT,ANV-DEAD,ANV-PICKET")
     a = ap.parse_args()
-    {"blind": cmd_blind, "timeline": cmd_timeline, "capture": cmd_capture}[a.cmd](a)
+    {"blind": cmd_blind, "timeline": cmd_timeline, "capture": cmd_capture, "fights": cmd_fights}[a.cmd](a)
 
 
 if __name__ == "__main__":

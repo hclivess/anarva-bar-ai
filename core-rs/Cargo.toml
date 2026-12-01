@@ -1,0 +1,15 @@
+[package]
+name = "anarva"
+version = "0.1.0"
+edition = "2021"
+description = "Anarva's core: the engine bridge and the decisions, written for Anarva (replaces the 2014 CircuitAI/BARb C++ core)"
+license = "GPL-2.0-or-later"
+
+[lib]
+name = "SkirmishAI"
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = 3
+debug = 1
+panic = "unwind"

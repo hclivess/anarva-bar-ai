@@ -1,0 +1,5546 @@
+//! Economy: what each builder does next and what each lab makes next, by one valuation (metal equivalent over the
+//! horizon per second of the builder's or lab's time).
+use super::army::Force;
+use super::{Brain, FPS, SLOW};
+use crate::defs::Def;
+use crate::game::{Game, Vec3};
+use crate::world::Job;
+use std::collections::BTreeMap;
+
+/// The share of a job's time (`busy` seconds from now) after the enemy can first be there (`reach` seconds from now).
+fn exposure(reach: f32, busy: f32) -> f32 {
+    ((busy - reach).max(0.0) / busy.max(f32::EPSILON)).min(1.0)
+}
+
+/// The length of the segment a-b (on the ground plane) inside the circle of radius r about c.
+fn chord(a: Vec3, b: Vec3, c: Vec3, r: f32) -> f32 {
+    let (dx, dz) = (b.x - a.x, b.z - a.z);
+    let len = (dx * dx + dz * dz).sqrt();
+    if len <= f32::EPSILON {
+        return 0.0;
+    }
+    let (ux, uz) = (dx / len, dz / len);
+    // the foot of c on the line, as a distance from a, and c's distance from the line
+    let along = (c.x - a.x) * ux + (c.z - a.z) * uz;
+    let off2 = (c.x - a.x).powi(2) + (c.z - a.z).powi(2) - along * along;
+    if off2 >= r * r {
+        return 0.0;
+    }
+    let half = (r * r - off2).sqrt();
+    ((along + half).min(len) - (along - half).max(0.0)).max(0.0)
+}
+
+/// Expected energy per second of an energy building: its make minus its upkeep, plus wind (the engine's wind is drawn
+/// uniformly between the map's min and max and a turbine yields at most its generator size: the mean of min(w, g)),
+/// plus tidal.
+pub fn energy_rate(d: &Def, g: &Game) -> f32 {
+    let mut e = d.make_e - d.upkeep_e;
+    if d.wind_gen > 0.0 {
+        let (a, b) = g.wind();
+        let w = d.wind_gen;
+        e += if b <= a {
+            a.min(w)
+        } else if w >= b {
+            (a + b) / 2.0
+        } else if w <= a {
+            w
+        } else {
+            ((w * w - a * a) / 2.0 + w * (b - w)) / (b - a)
+        };
+    }
+    if d.tidal_gen > 0.0 {
+        // the engine multiplies: a tidal generator makes the map's tide times its tidalgenerator (1 for every tidal
+        // plant); taken as a cap, every one was worth 1 energy/s - on Hooked 1.1.1 (tidalStrength=80) an 80th of it
+        e += g.tidal() * d.tidal_gen;
+    }
+    e
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Eco {
+    pub m_inc: f32,
+    pub e_inc: f32,
+    pub m_cur: f32,
+    pub e_cur: f32,
+    pub m_sto: f32,
+    pub e_sto: f32,
+    /// what our builders and labs would spend per second fully supplied (metal, energy)
+    pub dem_m: f32,
+    pub dem_e: f32,
+    /// metal per energy: what an energy unit is worth now
+    pub p_e: f32,
+    /// what a metal is worth now (1 = itself; more while our spending waits on metal)
+    pub p_m: f32,
+    /// what a metal of our current spending turns into, at face value
+    pub use_m: f32,
+    /// metal/s we are committed to spend: builders on their jobs (job metal / busy seconds) and producing labs
+    pub spend_m: f32,
+    /// what surplus energy is worth (metal per energy): a converter's rate if we own one, else nothing
+    pub e_floor: f32,
+    /// producers being built (started, not finished): (energy/s, seconds until done at the build power on it)
+    pub e_coming: Vec<(f32, f32)>,
+    /// energy/s our standing units draw whatever is built (extractors 3 each, radar...): paid before anything else
+    pub e_upkeep: f32,
+    /// energy/s our builders and labs draw fully supplied (dem_e less the upkeep)
+    pub e_build: f32,
+    /// metal/s we make with every upkeep paid: what stands makes, extractors at their spots' yield
+    pub m_full: f32,
+}
+
+impl Eco {
+    /// Energy/s still missing over the `left` seconds that begin `after` seconds from now (a producer's life once it is
+    /// up): the energy our spending draws at the pace metal lets it run, less the income, the producers being built
+    /// over the part of that time they stand, and the stock still in store by then, spread over it (rs038: solars won
+    /// every pick with the store at 1394 of 1450, against a demand metal could not pay for)
+    pub fn e_short(&self, after: f32, left: f32) -> f32 {
+        self.e_short_with(after, left, 0.0)
+    }
+
+    /// The same, with `extra` energy/s more drawn over that time: a spender we are about to build.
+    pub fn e_short_with(&self, after: f32, left: f32, extra: f32) -> f32 {
+        // the upkeep is drawn whatever metal does, and the engine pays it before it adds an extractor's metal: short of
+        // it the extractors stop and metal falls with energy, so the pace metal sets is the pace with them paid (rs052:
+        // energy stalled 3:00-6:00, metal 11.2 -> 6.6 with 7 extractors standing, short=0.0 on every wind and solar)
+        let left = left.max(f32::EPSILON);
+        let after = after.max(0.0);
+        // a store is spent until the producer is up: what is left of it then is what covers its life (rs119: at 0:49 the
+        // store's 583 against a net draw of ~35/s ran dry in ~17 s, but was spread over a Tidal's life starting 70 s on -
+        // `short=0.0` on the Tidal and the Solar, energy at 0 at 2:00 with 750 metal banked)
+        let m_net = self.dem_m - self.m_full.max(self.m_inc);
+        let m_then = (self.m_cur - m_net.max(0.0) * after).max(0.0);
+        let run =
+            ((self.m_full.max(self.m_inc) + m_then / left) / self.dem_m.max(f32::EPSILON)).min(1.0);
+        let draw = self.e_build * run + self.e_upkeep - self.e_inc + extra;
+        let e_then = (self.e_cur - draw.max(0.0) * after).max(0.0);
+        // a producer being built gives from when it is done, for the part of the time it stands (rs118: a Tidal
+        // Generator frame in the pond counted +80 from f=2500 while it was built on an empty store until f=3750;
+        // `short=0.0` on every solar, energy at 0 from 1:40 to 2:05 with 750 metal banked)
+        let coming: f32 = self
+            .e_coming
+            .iter()
+            .map(|&(e, t)| e * ((after + left - t) / left).clamp(0.0, 1.0))
+            .sum();
+        (draw - coming - e_then / left).max(0.0)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Pick {
+    pub def: i32,
+    pub pos: Vec3,
+    pub value: f32,
+    /// the value with metal and energy at face (1 and the converter's rate): what the job's metal turns into by itself
+    pub face: f32,
+    pub busy: f32,
+    pub what: &'static str,
+    /// the inputs of the value, for the log
+    pub note: String,
+    /// seconds from now before which the job holds nothing: a tower guards from when a raid can first reach its
+    /// site, and standing earlier buys nothing more (0: from when it stands)
+    pub from: f32,
+}
+
+impl Brain {
+    /// The draw of a lab producing: its build power x the mean cost per build-second of the mobile units it makes.
+    pub fn lab_draw(&self, lab: &Def) -> (f32, f32) {
+        let prods: Vec<&Def> = lab
+            .options
+            .iter()
+            .filter_map(|&o| self.def(o))
+            .filter(|d| d.mobile && d.build_time > 0.0)
+            .collect();
+        if prods.is_empty() {
+            return (0.0, 0.0);
+        }
+        let n = prods.len() as f32;
+        let m = prods.iter().map(|d| d.cost_m / d.build_time).sum::<f32>() / n;
+        let e = prods.iter().map(|d| d.cost_e / d.build_time).sum::<f32>() / n;
+        (lab.build_speed * m, lab.build_speed * e)
+    }
+
+    pub fn eco(&self, g: &Game) -> Eco {
+        let mut dem_m = 0.0;
+        let mut dem_e = 0.0;
+        // what our metal goes to: the engine's measured draw (below), and the builders still walking to their sites at
+        // the rate each job was priced at. Summed from every job's price, walks and shared sites included, it read
+        // `spend=57.8` on an income of 45.6 with the store overflowing 9:00-11:00 (rs104: banked=2347/2350, a lab at
+        // v=-1920 on `free=0.0`, 16 builders mostly walking 162-170 s to far extractors) - metal thrown away as spent
+        let mut walking = 0.0;
+        // what the metal our consumers draw turns into, weighted by their draw
+        let (mut worth, mut drawn) = (0.0, 0.0);
+        // the metal the jobs under way still owe: what our spending can draw from the store before it ends
+        let mut owed = 0.0;
+        for o in self.world.own.values().filter(|o| o.done) {
+            let Some(d) = self.def(o.def) else { continue };
+            if d.factory {
+                // a producing lab draws its build power x the cost per build-second of the unit it makes now
+                if let Some((u, vpm)) = self
+                    .fac_order
+                    .get(&o.id)
+                    .and_then(|&(_, u, v)| self.def(u).map(|u| (u, v)))
+                    .filter(|p| p.0.build_time > 0.0)
+                {
+                    let (m, e) = (
+                        d.build_speed * u.cost_m / u.build_time,
+                        d.build_speed * u.cost_e / u.build_time,
+                    );
+                    dem_m += m;
+                    dem_e += e;
+                    worth += m * vpm;
+                    drawn += m;
+                    owed += u.cost_m;
+                }
+            } else if let Job::Build { def, pos } = o.job {
+                // a builder draws only once it is at the site - within its build distance of the footprint's edge
+                // (footprints are in 8-elmo squares); on the way it draws nothing. Counted from the order, the demand
+                // ran 44 m/s against 32 drawn with the store full 7:00-10:00, which read metal as binding and energy as
+                // never short while the lab had no free energy (rs055: banked=1875/1900, short=0.0, eFree=0.0)
+                let at = |b: &Def| {
+                    o.pos.d2(&pos) <= d.build_distance + (b.xsize.max(b.zsize) * 8) as f32 / 2.0
+                };
+                // on the way, it will draw: what it owes once there counts as spent ahead (at the site, the engine's
+                // measure below has it)
+                if self.def(def).is_some_and(|b| !at(b)) {
+                    walking += o.spend;
+                }
+                if let Some(b) = self.def(def).filter(|b| b.build_time > 0.0 && at(b)) {
+                    let m = d.build_speed * b.cost_m / b.build_time;
+                    dem_m += m;
+                    dem_e += d.build_speed * b.cost_e / b.build_time;
+                    worth += m * o.vpm;
+                    drawn += m;
+                    // the job's cost less what it has drawn since it began (spend = cost / busy seconds)
+                    owed += (b.cost_m - o.spend * (g.frame - o.job_frame) as f32 / FPS).max(0.0);
+                }
+            }
+        }
+        // what the engine says everything draws (unit upkeep, a lab between our orders, any build we did not order)
+        // is demand too: our own sum missed it (rs040: pE=0.000 dem=4.9/81.8 with the energy store empty 3:00-6:00)
+        // While the store holds stock what is drawn is what is used; only an empty store (less than a frame of the
+        // pull) leaves demand unmet, and then the pull is the demand (rs042: a pull of 54.9 on an income of 50 with the
+        // store full for minutes read as no free energy, and the lab was never built)
+        // "Empty" is for as long as our jobs under way still run (owed over our metal draw): a store that can't cover
+        // the pull beyond income that long will run dry while they run (rs044: e=179/2500 with the pull above income,
+        // read as stock; pE=0 and six builders started labs inside 90 frames). A burst shorter than the stock is not a
+        // shortage (rs042).
+        let run = if dem_m > 0.0 { owed / dem_m } else { 0.0 };
+        let drawn_of = |r| {
+            if g.current(r) <= (g.pull(r) - g.income(r)).max(0.0) * run + g.pull(r) / FPS {
+                g.pull(r)
+            } else {
+                g.usage(r)
+            }
+        };
+        // what stands draws (upkeep, read from the defs: extractors 3/s each) and makes with that upkeep paid; a converter's
+        // draw is its own choice (it switches off short), so it is not upkeep
+        let (mut e_upkeep, mut m_full) = (0.0, 0.0);
+        for o in self.world.own.values().filter(|o| o.done) {
+            let Some(d) = self.def(o.def) else { continue };
+            // the engine gives a producer's output as negative upkeep (a solar -20): that is income, not draw (rs053:
+            // upkeep=-62.0)
+            if d.param("energyconv_capacity").is_none() {
+                e_upkeep += d.upkeep_e.max(0.0);
+            }
+            m_full += d.make_m;
+            if d.extracts > 0.0 {
+                m_full += self
+                    .spots
+                    .iter()
+                    .map(|s| (s.pos.d2(&o.pos), s.metal))
+                    .min_by(|x, y| x.0.total_cmp(&y.0))
+                    .map_or(0.0, |x| x.1)
+                    * d.extracts;
+            }
+        }
+        // what our building draws in energy: our own sum, or what the engine measures drawn less the upkeep and our
+        // converters' share when that is more - our sum misses builders between our orders and assisting labs (rs105:
+        // the pull 477/s on an income of 387 at 10:00 read `short=12.0`; energy stalled at 1, 5, 7, 8 and 10 min)
+        let conv_e: f32 = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter_map(|o| self.def(o.def))
+            .filter_map(|d| {
+                d.param("energyconv_capacity")
+                    .and_then(|v| v.parse::<f32>().ok())
+            })
+            .sum();
+        // - but converters run on stock only (BAR's converters switch off as the store falls below their level): with the
+        // store empty they draw nothing, and taking their capacity off the pull then read a stall as no shortage (rs106:
+        // `short=0.0` on every wind 10:00-15:00 with the energy store at 0 and eight converters standing)
+        let dry = g.current(g.res_e)
+            <= (g.pull(g.res_e) - g.income(g.res_e)).max(0.0) * run + g.pull(g.res_e) / FPS;
+        let conv_e = if dry { 0.0 } else { conv_e };
+        let e_build = dem_e.max(drawn_of(g.res_e) - e_upkeep - conv_e);
+        let (dem_m, dem_e) = (
+            dem_m.max(drawn_of(g.res_m)),
+            (dem_e + e_upkeep).max(drawn_of(g.res_e)),
+        );
+        // spent: what is drawn now (the pull while the store runs dry, else the use) and what walking builders will draw
+        // - and never less than what our jobs at their sites want (`dem_m`): a short store slows them all, and what they
+        // draw then is the income, not what is left over. Read as drawn, the shortfall was free metal for one more lab
+        // (rs207 f=10515: `dem=12.0 mInc=7.2 spend=6.2`, the store at 2/1250, `free=1.8` - a third Bot Lab begun at 5:52
+        // with two standing and every job slowed)
+        let spend_m = drawn_of(g.res_m).max(dem_m) + walking;
+        let e_inc = g.income(g.res_e);
+        // surplus energy is metal only through a converter we own; without one it overflows the store
+        // - or one we can put up: a builder of ours that has a converter among its options makes surplus metal of it at
+        // the converter's rate once it stands, and that is what a player builds energy for where metal spots are few
+        // (Hooked: 6 spots, ~18 metal/s at most; BARb reached 34.3 at 15:00 in rs113 on energy 558 while ours sat at
+        // 117-124 from 2:00 to 15:00, `energy:armsolar ... short=0.0` and no converter, as neither was worth building
+        // before the other stood)
+        let converts = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter_map(|o| self.def(o.def))
+            .any(|d| {
+                d.param("energyconv_capacity").is_some()
+                    || (d.builder
+                        && d.options
+                            .iter()
+                            .filter_map(|&i| self.def(i))
+                            .any(|c| c.param("energyconv_capacity").is_some()))
+            });
+        let floor = if converts {
+            1.0 / self.defs.e_per_m
+        } else {
+            0.0
+        };
+        let (m_inc, m_cur) = (self.metal_flow(g, g.income(g.res_m)), g.current(g.res_m));
+        // what a metal of our spending turns into: the jobs' own values over their costs (never below itself - a job
+        // worth less than its metal is not taken)
+        let use_m = if drawn > 0.0 {
+            (worth / drawn).max(1.0)
+        } else {
+            1.0
+        };
+        // metal is worth that while our spending is held back by it - the store runs dry before the jobs under way are
+        // paid: they draw `owed` over owed/dem_m seconds, income covering m_inc of each dem_m. Metal that would only
+        // pile up is stock, worth itself (rs043: a 20 s job's draw taken over the 450 s horizon read pM=4.10 with the
+        // store at 1146/1150)
+        // and metal is spent no faster than energy lets the jobs run: short of energy, the engine runs every job at the
+        // share income and stock cover, metal draw with them (rs047: pM=4.84 against pE=0.51 with energy stalled 9:00-15:00
+        // and metal banked 3120/3300 - 94 constructors and extractors bought against 11 energy buildings)
+        let e_cover = if dem_e > 0.0 {
+            ((e_inc + g.current(g.res_e) / run.max(1.0 / FPS)) / dem_e).min(1.0)
+        } else {
+            1.0
+        };
+        let dem_run = dem_m * e_cover;
+        let bound = dem_run > m_inc && m_cur < owed * (1.0 - m_inc / dem_run);
+        let p_m = if bound { use_m } else { 1.0 };
+        // energy short of what our spending needs: each energy lets dem_m/dem_e metal be spent, and that metal turns
+        // into what the jobs are worth (the energy holds them back, not the metal); otherwise energy is worth what the
+        // game's converter makes of it
+        // and the metal our extractors fail to make for want of their upkeep is held back by energy too (rs052: m_inc 6.6
+        // against 11.2 with the extractors standing, while energy was valued only for the building it let run)
+        let lost_m = (m_full - m_inc).max(0.0);
+        let p_e = if dem_e > 0.0 && e_inc < dem_e {
+            ((dem_m * use_m + lost_m) / dem_e).max(floor)
+        } else {
+            floor
+        };
+        Eco {
+            m_inc, e_inc, m_cur, e_cur: g.current(g.res_e),
+            m_sto: g.storage(g.res_m), e_sto: g.storage(g.res_e), dem_m, dem_e, p_e, p_m, use_m, spend_m, e_floor: floor,
+            e_coming: self.world.own.values().filter(|o| !o.done).filter_map(|o| self.def(o.def).map(|d| (o, d))).filter(|(_, d)| energy_rate(d, g) > 0.0).map(|(o, d)| {
+                // the build power on it: our builders at work on this frame, each at the pace energy lets it run
+                let bp: f32 = self.world.own.values().filter(|b| matches!(b.job, Job::Build { def, pos } if def == o.def && pos.d2(&o.pos) <= (d.xsize.max(d.zsize) * 8) as f32))
+                    .filter_map(|b| self.def(b.def).filter(|bd| b.pos.d2(&o.pos) <= bd.build_distance + (d.xsize.max(d.zsize) * 8) as f32))
+                    .map(|bd| bd.build_speed).sum::<f32>() * e_cover;
+                let left = (1.0 - g.unit_progress(o.id)).max(0.0) * d.build_time;
+                (energy_rate(d, g), if bp > 0.0 { left / bp } else { f32::INFINITY })
+            }).collect(),
+            e_upkeep, e_build: (dem_e - e_upkeep).max(e_build), m_full,
+        }
+    }
+
+    /// Our economy as it stands, for `sim::State::run`: the stores, what stands makes and draws, and every job under way
+    /// as a flow - a builder's from the moment it reaches its site, until its frame is paid; a producing lab's all along.
+    pub fn sim_state(&self, g: &Game, eco: &Eco) -> super::sim::State {
+        let mut flows = vec![];
+        // build power on each frame: every builder ordered to it, walking or there (they finish it together)
+        let mut bp_on: BTreeMap<(i32, i32, i32), f32> = BTreeMap::new();
+        for o in self.world.own.values().filter(|o| o.done) {
+            if let (Job::Build { def, pos }, Some(d)) = (&o.job, self.def(o.def)) {
+                *bp_on.entry((*def, pos.x as i32, pos.z as i32)).or_default() += d.build_speed;
+            }
+        }
+        for o in self.world.own.values().filter(|o| o.done) {
+            let Some(d) = self.def(o.def) else { continue };
+            if d.factory {
+                if let Some(u) = self
+                    .fac_order
+                    .get(&o.id)
+                    .and_then(|&(_, u, _)| self.def(u))
+                    .filter(|u| u.build_time > 0.0)
+                {
+                    flows.push(super::sim::Flow {
+                        start: 0.0,
+                        m: d.build_speed * u.cost_m / u.build_time,
+                        e: d.build_speed * u.cost_e / u.build_time,
+                        left: f32::INFINITY,
+                        gives_m: 0.0,
+                        gives_e: 0.0,
+                        then_m: 0.0,
+                        then_e: 0.0,
+                    });
+                }
+                continue;
+            }
+            let Job::Build { def, pos } = &o.job else {
+                continue;
+            };
+            let (def, pos) = (*def, *pos);
+            let Some(b) = self.def(def).filter(|b| b.build_time > 0.0) else {
+                continue;
+            };
+            let foot = (b.xsize.max(b.zsize) * 8) as f32;
+            // the walk: straight-line, less the reach (the path query is kept for the choices; a sixth of the walks
+            // here are under a few seconds)
+            let start = if d.speed > 0.0 {
+                (o.pos.d2(&pos) - d.build_distance - foot / 2.0).max(0.0) / d.speed
+            } else {
+                0.0
+            };
+            let done_part = self
+                .world
+                .own
+                .values()
+                .find(|q| !q.done && q.def == def && q.pos.d2(&pos) <= foot)
+                .map_or(0.0, |q| g.unit_progress(q.id));
+            let bp = bp_on
+                .get(&(def, pos.x as i32, pos.z as i32))
+                .copied()
+                .unwrap_or(d.build_speed)
+                .max(f32::EPSILON);
+            flows.push(self.job_flow(g, d.build_speed, bp, b, pos, start, done_part));
+        }
+        let conv_e: f32 = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter_map(|o| self.def(o.def))
+            .filter_map(|d| {
+                d.param("energyconv_capacity")
+                    .and_then(|v| v.parse::<f32>().ok())
+            })
+            .sum();
+        // what stands makes: the engine's measure, or, before it has measured anything (frame 0), the sum from the unit
+        // facts - read as 0, every plan at f=0 ran on the starting stores alone and a plan without an energy job early
+        // stalled for good (rs147 f=0: `mex@1976,1272:got=4275[19,-,-,...]`, the commander's own 2 metal and 30 energy
+        // a second missing)
+        let e_full: f32 = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter_map(|o| self.def(o.def))
+            .map(|d| energy_rate(d, g) + d.upkeep_e.max(0.0))
+            .sum();
+        let measured = g.income(g.res_m) > 0.0 || g.income(g.res_e) > 0.0;
+        let (m_make, e_make) = if measured {
+            (g.income(g.res_m), g.income(g.res_e))
+        } else {
+            (eco.m_full, e_full)
+        };
+        super::sim::State {
+            m: eco.m_cur,
+            e: eco.e_cur,
+            m_sto: eco.m_sto,
+            e_sto: eco.e_sto,
+            m_make,
+            e_make,
+            e_upkeep: eco.e_upkeep,
+            conv_e,
+            conv_m_per_e: 1.0 / self.defs.e_per_m,
+            // the gadget's level; a game without it has no gadget running them on a level (any stock then)
+            conv_level: g.team_param("mmLevel", 0.0).clamp(0.0, 1.0),
+            flows,
+        }
+    }
+
+    /// One builder's job as a flow: it draws at the builder's own power `own_bp` per its def, and takes `bp` (every
+    /// builder on the frame) to finish what is left; once up it gives what it makes, and a lab then produces at its draw
+    #[allow(clippy::too_many_arguments)]
+    pub fn job_flow(
+        &self,
+        g: &Game,
+        own_bp: f32,
+        bp: f32,
+        b: &Def,
+        pos: Vec3,
+        start: f32,
+        done_part: f32,
+    ) -> super::sim::Flow {
+        let foot = (b.xsize.max(b.zsize) * 8) as f32;
+        let left = (1.0 - done_part).max(0.0) * b.build_time / bp.max(f32::EPSILON);
+        let gives_m = if b.extracts > 0.0 {
+            b.extracts
+                * self
+                    .spots
+                    .iter()
+                    .filter(|s| s.pos.d2(&pos) <= foot)
+                    .map(|s| s.metal)
+                    .fold(0.0, f32::max)
+        } else {
+            b.make_m
+        };
+        // a converter's draw is its conversion (conv_e), not upkeep; a lab, once up, produces at its draw
+        let gives_e = if b.param("energyconv_capacity").is_some() {
+            0.0
+        } else {
+            energy_rate(b, g)
+        };
+        let (then_m, then_e) = if b.factory {
+            self.lab_draw(b)
+        } else {
+            (0.0, 0.0)
+        };
+        let bt = b.build_time.max(f32::EPSILON);
+        super::sim::Flow {
+            start,
+            m: own_bp * b.cost_m / bt,
+            e: own_bp * b.cost_e / bt,
+            left,
+            gives_m,
+            gives_e,
+            then_m,
+            then_e,
+        }
+    }
+
+    /// Seconds a builder of build power `bp` needs to finish `d`. Short of a resource, the engine feeds every consumer
+    /// from the same income: the job joins the demand with its own draw and progresses at the share income (plus the
+    /// stock, spread over the job) covers of the whole - a stall slows it, it does not stop it.
+    pub fn build_secs(&self, eco: &Eco, bp: f32, d: &Def) -> f32 {
+        let t = d.build_time / bp.max(f32::EPSILON);
+        let pace = |inc: f32, cur: f32, dem: f32, cost: f32| -> f32 {
+            let draw = cost / t.max(f32::EPSILON);
+            if draw <= 0.0 {
+                return 1.0;
+            }
+            ((inc + cur / t.max(f32::EPSILON)) / (dem + draw)).clamp(f32::EPSILON, 1.0)
+        };
+        let f = pace(eco.m_inc, eco.m_cur, eco.dem_m, d.cost_m)
+            .min(pace(eco.e_inc, eco.e_cur, eco.dem_e, d.cost_e));
+        t / f
+    }
+
+    fn travel_secs(&self, g: &Game, b: &Def, from: Vec3, to: Vec3) -> f32 {
+        if b.speed <= 0.0 {
+            return if from.d2(&to) <= b.build_distance {
+                0.0
+            } else {
+                f32::INFINITY
+            };
+        }
+        // a site a builder of this move type walked at and never came closer to is not reached by walking there
+        if self
+            .no_reach
+            .iter()
+            .any(|(pt, p)| *pt == b.path_type && p.d2(&to) <= b.build_distance)
+        {
+            return f32::INFINITY;
+        }
+        // a flyer has no move type and goes straight; the engine's path query dereferences the move type unchecked
+        let l = if b.path_type < 0 {
+            from.d2(&to)
+        } else {
+            self.path_len(g, b.path_type, from, to, b.build_distance)
+                .unwrap_or(from.d2(&to))
+        };
+        (l - b.build_distance).max(0.0) / b.speed
+    }
+
+    /// A spot is open when no extractor stands on it (ours or one remembered of theirs) and no builder claimed it.
+    /// The engine pathfinder's length, asked once a frame per query (see `path_cache`) and timed (`[ANV-TIME] jobs:
+    /// path=` the queries that reached the engine)
+    pub fn path_len(&self, g: &Game, pt: i32, from: Vec3, to: Vec3, goal: f32) -> Option<f32> {
+        let key = (
+            pt,
+            from.x as i32,
+            from.z as i32,
+            to.x as i32,
+            to.z as i32,
+            goal as i32,
+        );
+        {
+            let mut c = self.path_cache.borrow_mut();
+            if c.0 != g.frame {
+                *c = (g.frame, Default::default());
+            }
+            if let Some(&l) = c.1.get(&key) {
+                return l;
+            }
+        }
+        let t = std::time::Instant::now();
+        let l = g.path_length(pt, from, to, goal);
+        let mut m = self.job_ms.borrow_mut();
+        let e = m.entry("path").or_insert((0.0, 0));
+        e.0 += t.elapsed().as_secs_f64() * 1000.0;
+        e.1 += 1;
+        drop(m);
+        self.path_cache.borrow_mut().1.insert(key, l);
+        l
+    }
+
+    pub fn spot_open(&self, g: &Game, s: &super::Spot, mex: i32) -> bool {
+        let r = self
+            .def(mex)
+            .map(|d| (d.xsize.max(d.zsize) * 8) as f32)
+            .unwrap_or(0.0)
+            .max(g.extractor_radius());
+        let taken =
+            |p: &Vec3, def: i32| self.def(def).is_some_and(|d| d.is_mex()) && p.d2(&s.pos) < r;
+        !self.world.own.values().any(|o| taken(&o.pos, o.def))
+            && !self.world.enemies.values().any(|e| taken(&e.pos, e.def))
+            && !self.claims.iter().any(|c| taken(&c.1, c.0))
+            && !self.theirs_unseen(g, s.pos)
+            && g.can_build_at(mex, s.pos, 0)
+    }
+
+    /// A spot in their start box that their commander could have reached and put an extractor on by now, and that none
+    /// of ours sees free this moment: a player takes it as theirs - the opponent's start metal is the first thing it
+    /// builds (rs119: from 3:28 to 5:27 our builders' top pick was `armmex@32,1952`, BARb's start spot, `held=0.00`,
+    /// 65 picks; three Construction Bots died on the way and constructors fell from 6 to 2)
+    pub fn theirs_unseen(&self, g: &Game, at: Vec3) -> bool {
+        let Some(r) = self
+            .setup
+            .boxes
+            .iter()
+            .find(|(&a, _)| a != g.ally)
+            .map(|(_, r)| *r)
+        else {
+            return false;
+        };
+        if at.x < r.x0 || at.x > r.x1 || at.z < r.z0 || at.z > r.z1 {
+            return false;
+        }
+        let Some(c) = self.def(self.their_com) else {
+            return false;
+        };
+        // their extractor: the quickest one their commander builds
+        let build = c
+            .options
+            .iter()
+            .filter_map(|&i| self.def(i))
+            .filter(|d| d.is_mex())
+            .map(|d| d.build_time / c.build_speed.max(f32::EPSILON))
+            .fold(f32::INFINITY, f32::min);
+        let walk =
+            (self.enemy_home.d2(&at) - c.build_distance).max(0.0) / c.speed.max(f32::EPSILON);
+        if g.frame as f32 / FPS < walk + build {
+            return false;
+        }
+        !self
+            .world
+            .own
+            .values()
+            .any(|o| self.def(o.def).is_some_and(|d| o.pos.d2(&at) <= d.los))
+    }
+
+    pub(crate) fn facing_to(&self, p: Vec3) -> i32 {
+        // the engine's facings: 0 south (+z), 1 east (+x), 2 north, 3 west; a lab's exit faces the enemy
+        let d = self.enemy_home.sub(&p);
+        if d.x.abs() > d.z.abs() {
+            if d.x > 0.0 {
+                1
+            } else {
+                3
+            }
+        } else if d.z > 0.0 {
+            0
+        } else {
+            2
+        }
+    }
+
+    /// Space left between buildings: the half footprint of the largest ground unit our labs make, so they pass - the labs
+    /// we have, not every lab a builder could build (rs116: a lab two steps away set the gap for every Solar, Wind and
+    /// Converter, and from 7:46 none had a site, `nosite=armfmkr,armmakr,armsolar,armtide,armwin`)
+    pub(crate) fn spacing(&self) -> i32 {
+        let biggest = self
+            .world
+            .own
+            .values()
+            .filter_map(|o| self.def(o.def))
+            .filter(|d| d.factory)
+            .flat_map(|l| l.options.iter())
+            .filter_map(|&o| self.def(o))
+            .filter(|d| d.mobile && !d.flies)
+            .map(|d| d.xsize.max(d.zsize))
+            .max()
+            .unwrap_or(0);
+        (biggest + 1) / 2
+    }
+
+    /// Whether an enemy tower we have seen (still standing as far as we know) reaches `p` against `u`.
+    pub fn tower_covers(&self, p: Vec3, u: &Def) -> bool {
+        // to the building's edge, not its middle: the shot lands anywhere on its footprint (8 elmos a footprint square,
+        // engine fact) (rs141 3:11-3:43: a Guard heard 442 from the Tidal sites, reach 435, `tw=0`; 11 Tidal frames killed
+        // in 1-10 s each)
+        let edge = if u.mobile {
+            0.0
+        } else {
+            (u.xsize.max(u.zsize) * 4) as f32
+        };
+        self.world.enemies.values().any(|e| {
+            self.def(e.def).is_some_and(|t| {
+                !t.mobile
+                    && t.is_armed()
+                    && self.defs.dps(t, u) > 0.0
+                    && e.pos.d2(&p)
+                        <= t.range_ground
+                            .max(self.world.hit_reach.get(&e.id).copied().unwrap_or(0.0))
+                            + edge
+            })
+        })
+    }
+
+    /// What of theirs fights for `at` within `t` seconds besides the raid on our side: their towers whose reach covers it,
+    /// their armed units on their side that get there in time (from where last seen), and their commander - from its last
+    /// known place, or before it was seen from their start, where a player knows it stands (rs110 on Hooked: our commander
+    /// sent for the extractor on BARb's own corner, `mex:armmex@32,1952 ... held=0.00 won=1.00`, their army 0 but their
+    /// commander and a Guard there; it died to the Guard at 7:41 with our army 735 against 0)
+    pub fn defenders(&self, at: Vec3, t: f32) -> Vec<(i32, f32)> {
+        let mut out = Vec::new();
+        let mut com_known = false;
+        for e in self.world.enemies.values() {
+            let Some(d) = self.def(e.def).filter(|d| d.is_armed() && !d.flies) else {
+                continue;
+            };
+            // a mobile one out of our sight and radar is not where we saw it: it is in the army we place below
+            if d.mobile && !(e.los || e.radar) {
+                continue;
+            }
+            com_known |= d.commander;
+            let ours = e.pos.d2(&self.home) < e.pos.d2(&self.enemy_home);
+            let reach = if d.mobile {
+                !ours && (e.pos.d2(&at) - d.range_ground).max(0.0) / d.speed.max(f32::EPSILON) <= t
+            } else {
+                e.pos.d2(&at) <= d.range_ground
+            };
+            if reach {
+                out.push((e.def, 1.0));
+            }
+        }
+        if !com_known {
+            if let Some(c) = self.def(self.their_com) {
+                if (self.enemy_home.d2(&at) - c.range_ground).max(0.0) / c.speed.max(f32::EPSILON)
+                    <= t
+                {
+                    out.push((c.id, 1.0));
+                }
+            }
+        }
+        // and the part of their army we have not seen stands where it comes from, their base, as a player takes it: what
+        // they made and we never saw is between their labs and us, not nowhere (rs112: BARb's own corner (32,1952) read
+        // unguarded with only its commander and Grunts there, last seen elsewhere - `mex:armmex@32,1952 v=19322
+        // held=0.00`, the commander's top pick five times, 10 Construction Bots lost in BARb's half)
+        let ctx = self.enemy_ctx();
+        let total: f32 = ctx
+            .scaled
+            .iter()
+            .filter_map(|&(u, w)| self.def(u).map(|d| w * d.cost_m))
+            .sum();
+        if ctx.unknown_m > 0.0 && total > 0.0 {
+            let share = (ctx.unknown_m / total).min(1.0);
+            for &(u, w) in &ctx.scaled {
+                let Some(d) = self.def(u).filter(|d| !d.flies) else {
+                    continue;
+                };
+                if (self.enemy_home.d2(&at) - d.range_ground).max(0.0) / d.speed.max(f32::EPSILON)
+                    <= t
+                {
+                    out.push((u, w * share));
+                }
+            }
+        }
+        out
+    }
+
+    /// When their first ground fighter can be out, in seconds of the game: the quickest lab a commander builds, then
+    /// their quickest ground fighter from it (the clock tells a player as much; our commander's options and build power
+    /// stand for theirs). A build runs only as fast as its energy comes: the lab draws its energy cost over its build,
+    /// and past the energy the game starts us with, a commander's own make pays it - unless it puts up energy first, which
+    /// is what a player does and takes as long: the lab done no sooner than its energy beyond the start is made. Charged
+    /// build time alone it read 0:24, every spot raided from 1:00 on (rs168 raid_check: 119-221 metal at the middle at
+    /// 1:00-1:30 against 0-26); BARb's lab stood at 1:04-1:20 after an extractor and three Solars, its first fighter at
+    /// 1:20-1:28 (rs167-rs169 deep capture). That is the soonest the game allows, not when a player has it: the
+    /// starting store pays for a lab at 0:25 and leaves the commander no income, and no player does it (rs170: `ready=25`,
+    /// every spot raided from 0:25, four Sentries before the lab at 4:05; BARb's lab at 1:14). A player reads the
+    /// opponent's opening by their own: they face the same choice, so their lab stands no sooner than our best order puts
+    /// ours (`plan_lab`, the order search), and their first fighter one build after it.
+    pub fn their_first(&self) -> f32 {
+        self.their_first_physical().max(
+            self.plan_lab
+                .get()
+                .map_or(0.0, |lab| lab + self.their_unit_secs()),
+        )
+    }
+
+    /// Their quickest ground fighter's build time at their quickest lab.
+    fn their_unit_secs(&self) -> f32 {
+        let Some(c) = self.def(self.their_com).or_else(|| self.def(self.our_com)) else {
+            return 0.0;
+        };
+        c.options
+            .iter()
+            .filter_map(|&l| self.def(l))
+            .filter(|l| l.factory && l.build_speed > 0.0)
+            .flat_map(|l| {
+                self.their_t1
+                    .iter()
+                    .filter_map(|&i| self.def(i))
+                    .filter(move |d| self.is_fighter(d) && !d.flies && l.options.contains(&d.id))
+                    .map(move |d| d.build_time / l.build_speed.max(f32::EPSILON))
+            })
+            .fold(f32::MAX, f32::min)
+    }
+
+    /// The soonest their lab and first fighter can be, by build time and the energy beyond the start alone.
+    fn their_first_physical(&self) -> f32 {
+        let unit = |l: &Def| {
+            self.their_t1
+                .iter()
+                .filter_map(|&i| self.def(i))
+                .filter(|d| self.is_fighter(d) && !d.flies && l.options.contains(&d.id))
+                .map(|d| d.build_time / l.build_speed.max(f32::EPSILON))
+                .fold(f32::MAX, f32::min)
+        };
+        self.def(self.their_com)
+            .or_else(|| self.def(self.our_com))
+            .map(|c| {
+                c.options
+                    .iter()
+                    .filter_map(|&l| self.def(l))
+                    .filter(|l| l.factory && l.build_speed > 0.0)
+                    .map(|l| {
+                        let built = l.build_time / c.build_speed.max(f32::EPSILON);
+                        let paid = (l.cost_e - self.start_e).max(0.0) / c.make_e.max(f32::EPSILON);
+                        built.max(paid) + unit(l)
+                    })
+                    .fold(f32::MAX, f32::min)
+            })
+            .unwrap_or(0.0)
+    }
+
+    /// The raid that can stand at `at` within `t` seconds: every fighter of theirs that can be there by then, and what
+    /// it is. Checked against the truth by tools/raid_check.py on the `[ANV-RAID]` line (owner, 2026-12-01: "nothing is
+    /// to be left unmodelled, always have feedback"); rs167 set the parts:
+    /// - each armed ground unit of theirs we know of, by its walk from where it was last seen less the ground it may
+    ///   have covered since. Their commander too, from their start while never seen (building there until then): it is their
+    ///   strongest unit early and it walks (rs167: their commander on our half from 3:00, `c` in raid_check, killed the second Bot Lab at 5:09;
+    ///   counted only while in sight, the model read our commander alone as winning every spot back, `won=1.00`);
+    /// - what their labs have made and we haven't seen, on the game clock: a lab up and its first fighter out `first`
+    ///   seconds into the game (spot_hold's clock, a player's too), then fighter metal as fast as the lab's build power
+    ///   and their metal (theirs taken as ours while unseen, the horizon's premise) let it, less the fighters we know of
+    ///   and those we killed. Counted from now instead, every forecast began again at none (rs167 `[ANV-RAID]` 1:00-4:30:
+    ///   `+0:0.0` each time with one or two of theirs on our half);
+    /// - made as the kinds of fighter we have seen them make, the fastest while none is seen. As the fastest always, the
+    ///   metal was right and the count three times too high, scouts our commander beats (rs167: forecast 15.6 by +120 s,
+    ///   five 120-metal fighters in truth).
+    pub fn raid_by(&self, g: &Game, at: Vec3, t: f32, first: f32) -> Vec<(i32, f32)> {
+        let now = seconds(g.frame);
+        let fastest = self
+            .their_options()
+            .into_iter()
+            .filter_map(|i| self.def(i))
+            .filter(|d| !d.flies)
+            .map(|d| d.speed)
+            .fold(0.0, f32::max);
+        let walk_to = |d: &Def, from: Vec3, unsure: f32| {
+            (from.d2(&at) - d.range_ground - unsure).max(0.0) / d.speed.max(f32::EPSILON)
+        };
+        let mut out: Vec<(i32, f32)> = Vec::new();
+        let mut known_m = 0.0;
+        let mut kinds: Vec<(i32, f32)> = Vec::new();
+        let mut com_known = false;
+        for e in self.world.enemies.values() {
+            let Some(d) = self
+                .def(e.def)
+                .filter(|d| d.mobile && d.is_armed() && (!d.builder || d.commander) && !d.flies)
+            else {
+                continue;
+            };
+            com_known |= d.commander;
+            if !d.commander {
+                known_m += d.cost_m;
+                match kinds.iter_mut().find(|k| k.0 == d.id) {
+                    Some(k) => k.1 += 1.0,
+                    None => kinds.push((d.id, 1.0)),
+                }
+            }
+            if walk_to(d, e.pos, e.uncertainty(&self.defs, g.frame, fastest)) <= t {
+                out.push((e.def, 1.0));
+            }
+        }
+        if !com_known {
+            if let Some(c) = self.def(self.their_com) {
+                // never seen: at their start now, building there (a commander builds its base first) and walking from
+                // there. Walking since the game began, it stood at every spot by the time a raid did and no spot was
+                // held (rs169 decide: `armck=-0.192` at 1:16); raid_check had it forecast and not there 15-17 times in a
+                // game against 4 times there (rs167, rs168)
+                if walk_to(c, self.enemy_home, 0.0) <= t {
+                    out.push((c.id, 1.0));
+                }
+            }
+        }
+        // the unseen: what they make, by the kinds seen (by count) - those we killed too: counted only while alive, the
+        // forecast went back to Rascals once the Grunt that showed their Bot Lab died (rs171 spectator: `corfav` expected
+        // from 1:42 to the end against Grunts) - else their fastest ground fighter
+        for (&id, &n) in &self.world.killed_kinds {
+            if self.def(id).is_some_and(|d| !d.flies) {
+                match kinds.iter_mut().find(|k| k.0 == id) {
+                    Some(k) => k.1 += n,
+                    None => kinds.push((id, n)),
+                }
+            }
+        }
+        if kinds.is_empty() {
+            if let Some(r) = self
+                .their_options()
+                .into_iter()
+                .filter_map(|i| self.def(i))
+                .filter(|d| self.is_fighter(d) && !d.flies)
+                .max_by(|a, b| a.speed.total_cmp(&b.speed))
+            {
+                kinds.push((r.id, 1.0));
+            }
+        }
+        let n_k: f32 = kinds.iter().map(|k| k.1).sum::<f32>().max(f32::EPSILON);
+        let mix: Vec<(&Def, f32)> = kinds
+            .iter()
+            .filter_map(|&(i, n)| self.def(i).map(|d| (d, n / n_k)))
+            .collect();
+        let unit_m: f32 = mix.iter().map(|(d, w)| w * d.cost_m).sum();
+        let unit_bt: f32 = mix.iter().map(|(d, w)| w * d.build_time).sum();
+        let slowest = mix
+            .iter()
+            .map(|(d, _)| d.speed)
+            .fold(f32::INFINITY, f32::min);
+        if unit_m > 0.0 && slowest.is_finite() {
+            // the lab that makes it soonest: the quickest a commander puts up (our commander's options, as spot_hold reads)
+            let lab_bp = self
+                .def(self.our_com)
+                .map(|c| {
+                    c.options
+                        .iter()
+                        .filter_map(|&l| self.def(l))
+                        .filter(|l| l.factory)
+                        .map(|l| l.build_speed)
+                        .fold(0.0, f32::max)
+                })
+                .unwrap_or(0.0);
+            // fighter metal a second: the rate they have shown, the fighter metal seen and killed over the time since their
+            // first could be out. Before any is seen that is none beyond the first (the one that can be out, the raid a
+            // player guards against blind). Priced at the most their lab and metal can make while none was seen, the
+            // forecast put 119-221 metal of raiders at the middle at 1:00-1:30 against 0-26 in truth (rs168 raid_check),
+            // every spot read raided and a Construction Bot from the lab was worth less than its cost (rs169 decide:
+            // `armck=-0.438` at 1:16, a Pawn made instead); and a lab bound after one was seen read 12 fighters by 2:00
+            // against 2 (their lab made constructors too, rs167)
+            let shown = known_m + self.world.killed_army_m;
+            let rate_m = shown / (now - first).max(unit_bt / lab_bp.max(f32::EPSILON));
+            // made by the time it must leave to be here: the first at `first`, the rest at rate_m (none before the first's
+            // build began - the count through the arrivals, as in the order search)
+            let walk = at.d2(&self.enemy_home) / slowest.max(f32::EPSILON);
+            // none before the first is out: with no rate shown, `unit_m + 0` stood the first at every spot from 0:00 whatever
+            // `first` said (rs170 spectator: `held=0.00 raid=1.0` at the corner extractor at 0:00, four Sentries before
+            // the lab)
+            let left = now + t - walk - first;
+            let made_m = if left < 0.0 {
+                0.0
+            } else {
+                unit_m + left * rate_m
+            };
+            let unseen = (made_m - known_m - self.world.killed_army_m).max(0.0) / unit_m;
+            for (d, w) in &mix {
+                if unseen * w > 0.0 {
+                    out.push((d.id, unseen * w));
+                }
+            }
+        }
+        out
+    }
+
+    /// The first raid that can stand at `at`, as every reader of a spot's risk sees it (an extractor job, its builder, a
+    /// tower, the lab's constructor): when it can first be there - their raider's walk from their base once a fighter of
+    /// theirs can be out (`ready`, `raider` from spot_hold), or sooner where a unit of theirs already stands near - and
+    /// the raid_by force standing there then, with its health. One picture for all: the lab valued constructors against
+    /// the units seen on our side (`raid_mix`) while the builders it made picked spots against raid_by, so the lab and
+    /// its builders read different raids at the same spot (rs168).
+    pub fn raid_first(
+        &self,
+        g: &Game,
+        at: Vec3,
+        ready: f32,
+        raider: f32,
+    ) -> (Vec<(i32, f32)>, f32, f32) {
+        let arrive =
+            (ready + at.d2(&self.enemy_home) / raider.max(f32::EPSILON)).min(self.foe_reach(g, at));
+        self.raid_then(g, at, arrive)
+    }
+
+    /// The raid_by force standing at `at` at `t` seconds from now, with its health
+    pub fn raid_then(&self, g: &Game, at: Vec3, t: f32) -> (Vec<(i32, f32)>, f32, f32) {
+        let raid = self.raid_by(g, at, t, self.their_first());
+        let en = raid
+            .iter()
+            .filter_map(|&(i, k)| self.def(i).map(|d| k * d.health))
+            .sum();
+        (raid, en, t)
+    }
+
+    /// The way their raider walks from their base to each standing building of ours (the engine's path for its move
+    /// type), by building id: the ground it must cross to reach it
+    pub fn raid_paths(&self, g: &Game) -> Vec<(i32, Vec<Vec3>)> {
+        let pt = self
+            .raid_by(g, self.home, self.horizon(g), self.their_first())
+            .iter()
+            .filter_map(|&(d, _)| self.def(d))
+            .map(|d| d.path_type)
+            .find(|&p| p >= 0);
+        let Some(pt) = pt else { return Vec::new() };
+        let mut c = self.raid_path_cache.borrow_mut();
+        if c.0 != g.frame {
+            *c = (g.frame, Default::default());
+        }
+        let mut out = Vec::new();
+        for o in self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done && self.def(o.def).is_some_and(|d| !d.mobile && !d.is_armed()))
+        {
+            let p =
+                c.1.entry(o.id)
+                    .or_insert_with(|| g.path_points(pt, self.enemy_home, o.pos, 0.0))
+                    .clone();
+            if !p.is_empty() {
+                out.push((o.id, p));
+            }
+        }
+        out
+    }
+
+    /// Our ground fighters (the commander among them) that reach `at` within `t` seconds, as a force against `them`.
+    pub fn fighters_in_time(&self, at: Vec3, t: f32, them: &[(i32, f32)]) -> Force {
+        let mut have = Force::default();
+        for u in self.world.own.values().filter(|u| u.done) {
+            let Some(ud) = self
+                .def(u.def)
+                .filter(|ud| (self.is_fighter(ud) || ud.commander) && !ud.flies)
+            else {
+                continue;
+            };
+            if (u.pos.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON) <= t {
+                let f = self.force_of(&[(ud.id, 1.0)], them);
+                have = Force {
+                    dps: have.dps + f.dps,
+                    hp: have.hp + f.hp,
+                };
+            }
+        }
+        have
+    }
+
+    /// When a spot the raid has taken is ours again: the seconds until the last of our ground fighters (and the commander)
+    /// is there, and the share the lot of them wins against the raid.
+    fn retake(&self, at: Vec3, raid: &[(i32, f32)], whole: f32) -> (f32, f32) {
+        // before any raider is known the spot is won back at the share the held part uses: what we have at home against
+        // their force - not for certain (rs083: `won=1.00` with no fighter of ours, so every spot was kept in full and the
+        // lab made Construction Bots, army 0 at 3:00 against BARb's 266; swing at 4:00)
+        let mut t: f32 = 0.0;
+        for u in self.world.own.values().filter(|u| u.done) {
+            let Some(ud) = self
+                .def(u.def)
+                .filter(|ud| (self.is_fighter(ud) || ud.commander) && !ud.flies)
+            else {
+                continue;
+            };
+            t = t.max((u.pos.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON));
+        }
+        // what we meet there: the raid, and what of theirs holds the place by the time we arrive
+        let mut them = raid.to_vec();
+        them.extend(self.defenders(at, t));
+        if them.is_empty() {
+            return (0.0, whole);
+        }
+        let mut have = Force::default();
+        for u in self.world.own.values().filter(|u| u.done) {
+            let Some(ud) = self
+                .def(u.def)
+                .filter(|ud| (self.is_fighter(ud) || ud.commander) && !ud.flies)
+            else {
+                continue;
+            };
+            let f = self.force_of(&[(ud.id, 1.0)], &them);
+            have = Force {
+                dps: have.dps + f.dps,
+                hp: have.hp + f.hp,
+            };
+        }
+        let en = self.force_of(&them, &self.our_mix()).strength();
+        (t, super::army::share(have.strength(), en))
+    }
+
+    /// The share of a raid on an extractor at `at` that we win: what reaches it before the raid has killed it (our
+    /// fighters in time, the towers whose reach covers it) against the raid. A spot by the army or a tower is held; one
+    /// where nothing of ours can be in time is the raid's once it comes - the army's share against their whole army is
+    /// no help to an extractor it can't reach (rs066: every spot got the army's share alike, 24 Construction Bots died
+    /// and 50 extractors were lost to Grunts at spots far from the army, `mex:armmex@2616,4600 v=11789`). `whole` is the
+    /// share used before any raider is known.
+    fn spot_held(
+        &self,
+        at: Vec3,
+        mex: &Def,
+        raid: &[(i32, f32)],
+        raid_hp: f32,
+        whole: f32,
+        frame: Option<(f32, f32)>,
+    ) -> f32 {
+        let me = [(mex.id, 1.0)];
+        // the raid and, wherever it stands, what of theirs is there already: an extractor under their tower or by their
+        // commander dies to it however soon our fighters come
+        let there = self.defenders(at, 0.0);
+        if (raid.is_empty() || raid_hp <= 0.0) && there.is_empty() {
+            return whole;
+        }
+        let mut them = if raid_hp > 0.0 {
+            raid.to_vec()
+        } else {
+            Vec::new()
+        };
+        them.extend(there);
+        let dps = self.force_of(&them, &me).dps.max(f32::EPSILON);
+        // a frame is not the building: its health rises with its build progress (engine rule), from what it has when the
+        // raid comes, at `health / build time` a second while it is built; it dies once the raid's damage outruns that
+        // (rs139 12:00: `lab:armlab ... won=0.92` read at the lab's full health with Gators 183 away; three Bot Lab frames at
+        // (1696,1328) killed in 3 s, 11 of 12 lab frames and 12 of 14 Advanced Solars lost unfinished 10:00-16:00)
+        let t_kill = match frame {
+            Some((h0, grow)) if dps > grow => h0 / (dps - grow),
+            _ => mex.health / dps,
+        };
+        let mut have = self.fighters_in_time(at, t_kill, &them);
+        for q in self.world.own.values().filter(|q| q.done) {
+            let Some(qd) = self
+                .def(q.def)
+                .filter(|qd| !qd.mobile && qd.is_armed() && qd.range_ground > 0.0)
+            else {
+                continue;
+            };
+            if q.pos.d2(&at) <= qd.range_ground {
+                have = Force {
+                    dps: have.dps + self.dps_vs(qd, &them),
+                    hp: have.hp + qd.health,
+                };
+            }
+        }
+        let en = self.force_of(&them, &self.our_mix()).strength();
+        // the spot is kept at our share of the fight over it: what of ours gets there before the raid has killed it
+        // against the raid. Their whole army coming is a threat to every building alike (a solar, a tower, the lab),
+        // and it is the army's fight; capping the extractor alone by it made every spot, the ones at home too, worth
+        // less than a solar while our army was behind (rs069: extractors stuck at 6 from 7:00, near spots at
+        // v=-290, builders on solars and Dragon's Claws, metal stalled 3:00-12:00)
+        super::army::share(have.strength(), en)
+    }
+
+    /// The share of a raid on a standing lab at `at` that we win: what of ours is there before the raid has killed it -
+    /// our fighters from where they stand, the commander from home (where it works once the lab is up), our first
+    /// fighter from the lab while we have none (first_guard), and the towers that cover it - against the raid
+    /// (spot_held, with the commander where it will be)
+    #[allow(clippy::too_many_arguments)]
+    fn lab_held(
+        &self,
+        g: &Game,
+        at: Vec3,
+        lab: &Def,
+        raid: &[(i32, f32)],
+        raid_hp: f32,
+        whole: f32,
+        reach: f32,
+    ) -> f32 {
+        let there = self.defenders(at, 0.0);
+        if (raid.is_empty() || raid_hp <= 0.0) && there.is_empty() {
+            return whole;
+        }
+        let mut them = if raid_hp > 0.0 {
+            raid.to_vec()
+        } else {
+            Vec::new()
+        };
+        them.extend(there);
+        let t_kill = lab.health / self.force_of(&them, &[(lab.id, 1.0)]).dps.max(f32::EPSILON);
+        let mut have = Force::default();
+        let mut fighter = false;
+        for u in self.world.own.values().filter(|u| u.done) {
+            let Some(ud) = self
+                .def(u.def)
+                .filter(|ud| (self.is_fighter(ud) || ud.commander) && !ud.flies)
+            else {
+                continue;
+            };
+            let from = if ud.commander { self.home } else { u.pos };
+            if (from.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON) <= t_kill {
+                let f = self.force_of(&[(ud.id, 1.0)], &them);
+                have = Force {
+                    dps: have.dps + f.dps,
+                    hp: have.hp + f.hp,
+                };
+                fighter |= !ud.commander;
+            }
+        }
+        if !fighter {
+            if let Some((gd, k)) = self.guards_by(g, at, reach + t_kill) {
+                let f = self.force_of(&[(gd, k)], &them);
+                have = Force {
+                    dps: have.dps + f.dps,
+                    hp: have.hp + f.hp,
+                };
+            }
+        }
+        for q in self.world.own.values().filter(|q| q.done) {
+            let Some(qd) = self
+                .def(q.def)
+                .filter(|qd| !qd.mobile && qd.is_armed() && qd.range_ground > 0.0)
+            else {
+                continue;
+            };
+            if q.pos.d2(&at) <= qd.range_ground {
+                have = Force {
+                    dps: have.dps + self.dps_vs(qd, &them),
+                    hp: have.hp + qd.health,
+                };
+            }
+        }
+        let en = self.force_of(&them, &self.our_mix()).strength();
+        super::army::share(have.strength(), en)
+    }
+
+    /// What losing this builder costs: its own value, and for the commander where its death ends the game (deathmode
+    /// com, the default) everything we own and the income we would earn over the horizon (rs073: the commander went
+    /// 1700 out for an extractor on `risk=0` priced at its 2500 metal, and its death lost the game at 17:21)
+    fn at_stake(&self, g: &Game, b: &Def) -> f32 {
+        let v = b.value(self.defs.e_per_m);
+        if !b.commander
+            || self
+                .setup
+                .modoption("deathmode")
+                .is_some_and(|m| m != "com")
+        {
+            return v;
+        }
+        let owned: f32 = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter_map(|o| self.def(o.def))
+            .map(|d| d.value(self.defs.e_per_m))
+            .sum();
+        v.max(owned + self.m_inc * self.horizon(g))
+    }
+
+    /// Seconds before an enemy fighter we know of can have p in its reach: the nearest of those remembered, from where
+    /// it was last seen less the ground it may have covered since (rs073: 5 Brutes and a Reaper 300 from the
+    /// commander's extractor while the job's risk read only their base, `safe=2 risk=0`).
+    fn foe_reach(&self, g: &Game, p: Vec3) -> f32 {
+        let fastest = self
+            .their_options()
+            .into_iter()
+            .filter_map(|i| self.def(i))
+            .filter(|d| !d.flies)
+            .map(|d| d.speed)
+            .fold(0.0, f32::max);
+        self.world
+            .enemies
+            .values()
+            // only those in sight or on radar now: one remembered long ago may be anywhere in a disc that grows with
+            // the time since, and soon covers the base itself (rs076: every commander job, a converter at home as a
+            // radar 1700 out, read `com_risk=23379` from 10:55, and it built nothing of its own after); the unseen are
+            // the raid from their base above
+            .filter(|e| e.los || e.radar)
+            .filter_map(|e| {
+                self.def(e.def)
+                    .filter(|d| d.mobile && d.is_armed() && (!d.builder || d.commander))
+                    .map(|d| (e, d))
+            })
+            .map(|(e, d)| {
+                (e.pos.d2(&p) - d.range_ground - e.uncertainty(&self.defs, g.frame, fastest))
+                    .max(0.0)
+                    / d.speed.max(f32::EPSILON)
+            })
+            .fold(f32::INFINITY, f32::min)
+    }
+
+    /// Seconds until a fighter of ours (mobile or a tower, by its reach) covers `p`.
+    fn our_guard_reach(&self, p: Vec3) -> f32 {
+        self.world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter_map(|o| self.def(o.def).filter(|d| d.is_armed() && (!d.builder || d.commander)).map(|d| (o.pos, d)))
+            .map(|(at, d)| {
+                let gap = (at.d2(&p) - d.range_ground).max(0.0);
+                if gap <= 0.0 {
+                    0.0
+                } else if d.mobile {
+                    gap / d.speed.max(f32::EPSILON)
+                } else {
+                    f32::INFINITY
+                }
+            })
+            .fold(f32::INFINITY, f32::min)
+    }
+
+    /// Seconds until a builder of theirs (a constructor or the commander) can reclaim at `p`: from where it stands if in
+    /// sight or on radar, else from their likeliest base (`their_starts`, best first) at their fastest builder's speed.
+    fn their_builder_reach(&self, p: Vec3) -> f32 {
+        // those in sight or on radar from where they stand; one seen long ago may be anywhere in a disc that soon covers
+        // the map (rs208 replayed: `t_them=0` on every wreck), so the rest walk from their base, where builders return to
+        let seen = self
+            .world
+            .enemies
+            .values()
+            .filter(|e| e.los || e.radar)
+            .filter_map(|e| self.def(e.def).filter(|d| d.mobile && d.builder).map(|d| (e.pos, d)));
+        let fastest_b = self
+            .world
+            .enemies
+            .values()
+            .filter_map(|e| self.def(e.def).filter(|d| d.mobile && d.builder))
+            .map(|d| (d.speed, d.build_distance))
+            .fold(None, |a: Option<(f32, f32)>, x| Some(a.map_or(x, |a| if x.0 > a.0 { x } else { a })));
+        let from_base = self
+            .their_starts
+            .first()
+            .and_then(|&(_, s)| fastest_b.map(|(sp, bd)| (s.d2(&p) - bd).max(0.0) / sp.max(f32::EPSILON)))
+            .unwrap_or(f32::INFINITY);
+        seen.map(|(at, d)| (at.d2(&p) - d.build_distance).max(0.0) / d.speed.max(f32::EPSILON))
+            .fold(from_base, f32::min)
+    }
+
+    /// Our first fighter, while we have none: the quickest ground fighter our lab makes, and the seconds until it can
+    /// stand at `at` - the lab finished (a frame of it by the commander's build power, none by the commander building
+    /// the quickest one now), the unit made, and its walk from the lab. The same clock that tells us when their first
+    /// raider comes (spot_hold).
+    fn first_guard(&self, g: &Game, at: Vec3) -> Option<(i32, f32, f32)> {
+        self.first_from_lab(g, at, |u| self.is_fighter(u) && !u.flies)
+    }
+
+    /// The first unit of a kind (`want`) our lab can stand at `at`, as first_guard reads it: (its def, the seconds until it
+    /// is there, the seconds each one takes).
+    fn first_from_lab(
+        &self,
+        g: &Game,
+        at: Vec3,
+        want: impl Fn(&Def) -> bool,
+    ) -> Option<(i32, f32, f32)> {
+        let com = self.def(self.our_com)?;
+        let bp = com.build_speed.max(f32::EPSILON);
+        let labs: Vec<(&Def, Vec3, f32)> = {
+            let had: Vec<(&Def, Vec3, f32)> = self
+                .world
+                .own
+                .values()
+                .filter_map(|o| {
+                    self.def(o.def).filter(|d| d.factory && !d.mobile).map(|d| {
+                        (
+                            d,
+                            o.pos,
+                            if o.done {
+                                0.0
+                            } else {
+                                (1.0 - g.unit_progress(o.id)).max(0.0) * d.build_time / bp
+                            },
+                        )
+                    })
+                })
+                .collect();
+            if had.is_empty() {
+                com.options
+                    .iter()
+                    .filter_map(|&l| self.def(l))
+                    .filter(|l| l.factory && l.build_speed > 0.0)
+                    .map(|l| (l, self.home, l.build_time / bp))
+                    .collect()
+            } else {
+                had
+            }
+        };
+        labs.iter()
+            .flat_map(|(l, p, t)| {
+                l.options
+                    .iter()
+                    .filter_map(|&u| self.def(u))
+                    .filter(|u| want(u) && u.speed > 0.0)
+                    .map(move |u| {
+                        let each = u.build_time / l.build_speed.max(f32::EPSILON);
+                        (u.id, t + each + p.d2(&at) / u.speed, each)
+                    })
+            })
+            .min_by(|x, y| x.1.total_cmp(&y.1))
+    }
+
+    /// How long our constructor takes to build `d`: the quickest builder of what our labs (or the commander's labs) make
+    fn con_build_secs(&self, d: &Def) -> f32 {
+        let com = self.def(self.our_com);
+        let labs: Vec<&Def> = {
+            let had: Vec<&Def> = self
+                .world
+                .own
+                .values()
+                .filter_map(|o| self.def(o.def))
+                .filter(|l| l.factory && !l.mobile)
+                .collect();
+            if had.is_empty() {
+                com.map_or(Vec::new(), |c| {
+                    c.options
+                        .iter()
+                        .filter_map(|&l| self.def(l))
+                        .filter(|l| l.factory)
+                        .collect()
+                })
+            } else {
+                had
+            }
+        };
+        let bp = labs
+            .iter()
+            .flat_map(|l| l.options.iter().filter_map(|&u| self.def(u)))
+            .filter(|u| {
+                u.builder && u.mobile && !u.commander && !u.flies && u.options.contains(&d.id)
+            })
+            .map(|u| u.build_speed)
+            .fold(0.0, f32::max);
+        d.build_time / bp.max(f32::EPSILON)
+    }
+
+    /// When another of our builders can first be building at `at`: a constructor we have (its walk), or the first one our
+    /// lab makes (first_from_lab). What the commander builds there is worth the income it brings forward of that.
+    fn other_builder_at(&self, g: &Game, at: Vec3, me: i32) -> f32 {
+        let have = self
+            .world
+            .own
+            .values()
+            .filter(|q| q.done && q.id != me)
+            .filter_map(|q| {
+                self.def(q.def)
+                    .filter(|d| d.builder && d.mobile && !d.commander && d.speed > 0.0)
+                    .map(|d| q.pos.d2(&at) / d.speed)
+            })
+            .fold(f32::INFINITY, f32::min);
+        let made = self
+            .first_from_lab(g, at, |u| u.builder && u.mobile && !u.commander && !u.flies)
+            .map_or(f32::INFINITY, |x| x.1);
+        have.min(made)
+    }
+
+    /// The guards our lab can have at `at` by `by` seconds from now, while we have no fighter: its first one, and one more
+    /// for every unit it makes before then (a player counts the Pawns the lab will have made by the time the raid is
+    /// there, not the first alone). Counting only the first, one Pawn met one Rover at even odds and a Sentry was worth
+    /// more than the lab at 0:49 (rs170: `have=45 bare=54`, four Sentries before the lab at 4:05).
+    fn guards_by(&self, g: &Game, at: Vec3, by: f32) -> Option<(i32, f32)> {
+        // made within the planning horizon, as every job is counted: with no raid at the site `t_kill` is unbounded and
+        // the count read 4e8 (rs169 decide, `guard=424673280`)
+        let by = by.min(self.horizon(g));
+        self.first_guard(g, at)
+            .filter(|x| x.1 <= by)
+            .map(|(d, t, each)| (d, 1.0 + ((by - t) / each.max(f32::EPSILON)).floor()))
+    }
+
+    /// How a spot's income is kept: our share of the fight over it (`held`), the enemy's fastest ground raider's speed,
+    /// and the seconds before they can field one at all.
+    pub fn spot_hold(&self, g: &Game) -> (f32, f32, f32) {
+        // what the armies fight over is kept in our share once the enemy's raiders can be there: a spot is safe for as
+        // long as their fastest ground fighter needs from their base, then holds our share of its income
+        // (our commander stands at home and fights for it as a unit of the army does: a raid on the spots by the base meets
+        // it too)
+        let mut home: Vec<(i32, f32)> = self
+            .army
+            .members
+            .iter()
+            .filter_map(|u| self.world.own.get(u))
+            .map(|o| (o.def, 1.0))
+            .collect();
+        if self
+            .world
+            .own
+            .values()
+            .any(|o| o.def == self.our_com && o.done)
+        {
+            home.push((self.our_com, 1.0));
+        }
+        let held = super::army::share(
+            self.force_of(&home, &self.enemy_mix()).strength(),
+            self.enemy_force().strength(),
+        );
+        let raider = self
+            .their_options()
+            .into_iter()
+            .filter_map(|i| self.def(i))
+            .filter(|d| self.is_fighter(d) && !d.flies)
+            .map(|d| d.speed)
+            .fold(0.0, f32::max);
+        // and they have no raider before their commander has put up a lab and the lab has made one (the clock tells a
+        // player as much): the quickest lab a commander builds, plus their quickest ground fighter from it, from the
+        // start - until an armed enemy is seen
+        let armed_seen = self.world.enemies.values().any(|e| {
+            self.def(e.def)
+                .is_some_and(|d| d.is_armed() && !d.builder && d.mobile)
+        });
+        let ready = if armed_seen {
+            0.0
+        } else {
+            (self.their_first() - seconds(g.frame)).max(0.0)
+        };
+        (held, raider, ready)
+    }
+
+    /// Every job this builder could take, valued. The best positive one is its pick.
+    fn job_time(&self, part: &'static str, t: &mut std::time::Instant) {
+        let mut m = self.job_ms.borrow_mut();
+        let e = m.entry(part).or_insert((0.0, 0));
+        e.0 += t.elapsed().as_secs_f64() * 1000.0;
+        e.1 += 1;
+        *t = std::time::Instant::now();
+    }
+
+    pub fn jobs(&self, g: &Game, eco: &Eco, bid: i32) -> Vec<Pick> {
+        let mut tj = std::time::Instant::now();
+        self.site_miss.borrow_mut().clear();
+        let Some(o) = self.world.own.get(&bid) else {
+            return vec![];
+        };
+        let Some(b) = self.def(o.def) else {
+            return vec![];
+        };
+        let h = self.horizon(g);
+        let ev = self.defs.e_per_m;
+        let mut out = Vec::new();
+        // extractor picks as (index in out, metal they keep over the horizon, the rest of their value): their metal is
+        // priced once the labs below say what it turns into
+        let mut mexes: Vec<(usize, f32, f32, f32, f32)> = Vec::new();
+        let mut towers: Vec<usize> = Vec::new();
+        // the draw of the best lab worth building: metal it will spend once it stands
+        let mut planned: f32 = 0.0;
+        // and the planned lab's energy draw with it (dm, de)
+        let mut planned_e: (f32, f32) = (0.0, 0.0);
+        // what a metal of flow turns into in the best lab that is held back by metal (a player's next use for it)
+        let mut lab_rate: f32 = 1.0;
+        let (held, raider, ready) = self.spot_hold(g);
+        let whole = held;
+        self.job_time("setup", &mut tj);
+        for &opt in &b.options {
+            let Some(d) = self.def(opt) else { continue };
+            // the part this option is timed under, from the time spent before the next one starts
+            let part = if d.is_mex() {
+                "mex"
+            } else if d.factory {
+                "lab"
+            } else if d.builder {
+                "nano"
+            } else if d.is_armed() {
+                "tower"
+            } else if d.param("energyconv_capacity").is_some() {
+                "convert"
+            } else if d.radar > 0.0 {
+                "radar"
+            } else {
+                "other"
+            };
+            let _t = TimeOnDrop(self, part, std::time::Instant::now());
+            if d.mobile || (d.max_this > 0 && self.world.count(opt) as i32 >= d.max_this) {
+                continue;
+            }
+            if d.is_mex() {
+                // the income of the spots still open: what a constructor's time goes to, one after another
+                let open_m: f32 = self
+                    .spots
+                    .iter()
+                    .filter(|s| self.spot_open(g, s, opt))
+                    .map(|s| s.metal * d.extracts)
+                    .sum();
+                for s in &self.spots {
+                    // an extractor of ours that makes less than this one is a spot too: built over, it makes the difference
+                    // (a player's advanced constructors go to their extractors first; rs077: BARb's advanced lab at 13:39,
+                    // Mohos from 17:00, 12 by 26:00 and income 162.6 against our 57.1 - we had no such job, so an advanced
+                    // constructor, and the lab that makes it, were worth nothing: `lab:armalab@1672,2776 v=-618`)
+                    let old = if self.spot_open(g, s, opt) {
+                        None
+                    } else {
+                        let r = (d.xsize.max(d.zsize) * 8) as f32;
+                        let mine = self.world.own.values().find(|q| {
+                            q.done
+                                && q.pos.d2(&s.pos) < r.max(g.extractor_radius())
+                                && self
+                                    .def(q.def)
+                                    .is_some_and(|qd| qd.is_mex() && qd.extracts < d.extracts)
+                        });
+                        match mine {
+                            Some(q)
+                                if !self
+                                    .claims
+                                    .iter()
+                                    .any(|c| c.1.d2(&s.pos) < r.max(g.extractor_radius())) =>
+                            {
+                                self.def(q.def)
+                            }
+                            _ => continue,
+                        }
+                    };
+                    let tt = self.travel_secs(g, b, o.pos, s.pos);
+                    if !tt.is_finite() {
+                        continue;
+                    }
+                    let tb = self.build_secs(eco, b.build_speed, d);
+                    // overflowing metal is answered by a spender (a lab, valued by what it makes), not by fewer
+                    // extractors: the income counts in full, at what a metal is worth now
+                    // (over our own extractor: what it adds to it, and the old one's yield is lost while the new goes up)
+                    let (gm, ge) = match old {
+                        Some(od) => (
+                            s.metal * (d.extracts - od.extracts),
+                            energy_rate(d, g) - energy_rate(od, g),
+                        ),
+                        None => (s.metal * d.extracts, energy_rate(d, g)),
+                    };
+                    let idle = old.map_or(0.0, |od| s.metal * od.extracts * eco.p_m * tb);
+                    let gain = gm * eco.p_m;
+                    let left = (h - tt - tb).max(0.0);
+                    // a spot inside the reach of an enemy tower we have seen is theirs from the start: what goes up there,
+                    // and the builder putting it up, is under fire at once (rs068: armamex@4312,1832 by a Twin Guard, the
+                    // army sent to defend it lost 17 Pawns, 9 to the tower)
+                    let towered = self.tower_covers(s.pos, b);
+                    // and where their defenders already stand (their base, their commander, a tower over it), it is never
+                    // safe for a moment: the raid's trip from their base is not what we meet there (rs111: Construction
+                    // Bots sent to BARb's own corner, `mex:armmex@32,1952 v=8925 held=0.00 won=0.62`, as if it were
+                    // ours until a raid walked out)
+                    // (now: with the unseen army standing at their base, their base reads guarded; with the trip's time, every spot
+                    // a raider reaches would, and the raid's own timing below already says when that is)
+                    let guarded = !self.defenders(s.pos, 0.0).is_empty();
+                    let safe = if towered || guarded {
+                        0.0
+                    } else {
+                        (ready + s.pos.d2(&self.enemy_home) / raider.max(f32::EPSILON) - tt - tb)
+                            .clamp(0.0, left)
+                    };
+                    // the raid as it stands when it can first be there (raid_by)
+                    let (raid_s, en_s, arrive) = self.raid_first(g, s.pos, ready, raider);
+                    let held = if towered {
+                        0.0
+                    } else {
+                        self.spot_held(s.pos, d, &raid_s, en_s, held, None)
+                    };
+                    // a spot the raid takes is not lost for good: our army comes back to it, wins it at its share against
+                    // the raid and the extractor goes up again - the income runs again from then, for a second extractor's
+                    // cost (rs070: `mex:armmex@904,2296 v=8 [kept=8/555 held=0.00]` 1027 from our start, with nobody
+                    // there; extractors stopped at 11 from 8:19 while the army stood forward)
+                    // won back against the raid as it stands by the time we are there: it has grown meanwhile
+                    let (back, won) = if towered {
+                        (left, 0.0)
+                    } else {
+                        let back = self.retake(s.pos, &raid_s, held).0;
+                        let later = self.raid_by(g, s.pos, arrive + back, self.their_first());
+                        (back, self.retake(s.pos, &later, held).1)
+                    };
+                    let again = (left - safe - back - tb).max(0.0);
+                    let (spot_kept, spot_met) =
+                        Self::spot_odds(self.spot_life(g, s.pos, d), tb, left);
+                    let kept =
+                        (safe + (left - safe) * held + (1.0 - held) * won * again).min(spot_kept);
+                    // the commander's build power is the only build power until the lab's constructors come: a spot one of
+                    // them can take is worth to the commander only the income it brings forward of that. Counted over the
+                    // whole horizon, the corner extractor (5.2 metal/s) read 16067 against the lab's 3967 at 0:00, the
+                    // commander walked 40 s to it and the lab went up in the corner, 1154 from home (rs171; the winner on
+                    // this map, 1415ee6a 54.6 skill, took the middle extractor at 0:20 and the corner by constructor at 2:54)
+                    // Its cost is paid whoever builds it, so against that it cancels (charged in full, the middle
+                    // extractor 480 from home read below its cost and left the opening too, rs171 decide f=0).
+                    let other = if b.commander {
+                        self.other_builder_at(g, s.pos, bid)
+                    } else {
+                        f32::INFINITY
+                    };
+                    // And the constructor that doesn't build it here takes the next open spot sooner by its own build of
+                    // it: every spot after moves forward by that (the constructors take the open spots one after another;
+                    // counted for this spot alone, the middle extractor read `kept=24/1580` and left the commander's
+                    // jobs: one extractor by 3:00, rs172; the winner 1415ee6a's commander took it at 0:20)
+                    let (kept, paid) = if other.is_finite() {
+                        let lead = (other - tt - tb).clamp(0.0, left);
+                        let saved = self.con_build_secs(d);
+                        let rest = (open_m - gm).max(0.0) / gm.max(f32::EPSILON);
+                        (
+                            (kept * lead / left.max(f32::EPSILON) + saved * rest * held).min(kept),
+                            0.0,
+                        )
+                    } else {
+                        (kept, d.value(ev))
+                    };
+                    let rebuild = if again > 0.0 {
+                        d.value(ev) * (1.0 - held) * won
+                    } else {
+                        0.0
+                    };
+                    // the builder is at risk too: for the part of its trip and build a raider can already be there, it
+                    // is lost at the enemy's share (rs038: 5 of 9 Construction Bots died at far extractors by 5:00)
+                    let reach = (ready + s.pos.d2(&self.enemy_home) / raider.max(f32::EPSILON))
+                        .min(self.foe_reach(g, s.pos));
+                    // and the commander is the one unit their whole army comes for: where its death ends the game, a raid
+                    // the spot's guard beats is not the fight it meets - the share it is held at is the whole army's
+                    // (rs075: armcom at (3636,2891), 2100 out, `held=1.00 ... risk=72` against the raid mix, killed by
+                    // 4 Lashers (cormist) and a Brute while our army was 3078 against 5210)
+                    // the builder's own hold: the extractor may be hidden from them (a Twilight, cloaked), the builder
+                    // putting it up is not (rs111: `mex:armamex@32,1952 v=18024 [held=1.00 won=0.64 risk=0]`, the plain
+                    // extractor at the same spot `held=0.00`)
+                    let own = if towered {
+                        0.0
+                    } else {
+                        self.spot_held(s.pos, b, &raid_s, en_s, whole, None)
+                    };
+                    let held_b = if b.commander { own.min(whole) } else { own };
+                    // the spot's own record (`met`: the share of builds there a raid met within a build's time) is what
+                    // happened with whatever guard we had, so the modelled hold does not discount it again: multiplied by
+                    // (1 - held) it vanished where held read 1 (rs182: `1096,632 held=0.99 met=0.15 risk=1`; the spot at
+                    // (1984,640) was begun 7 times and lost 7)
+                    let risk = self.at_stake(g, b)
+                        * ((1.0 - held_b) * exposure(reach, tt + tb)).max(spot_met);
+                    // its energy over the time it stands: an upkeep is met by building the energy for it, which a player
+                    // does rather than skip the extractor - the shortage's price holds only until that producer stands
+                    // (rs179 0:36: `pE=15.078`, the first extractor `v=-5622` for its upkeep at that price over 132 s, a
+                    // Tidal built instead and the first extractor at 1:32; by 3:00 `v=-294653`, lost at 4:00)
+                    let ge = self.energy_flow(b, g, eco, ge, kept);
+                    let v = gain * kept + ge - paid - rebuild - risk - idle;
+                    // (its metal kept, its energy, and what it costs in metal: the extractor, its rebuild, the builder at risk and the
+                    // yield stopped while it goes up - each priced below at the same price as its metal)
+                    mexes.push((
+                        out.len(),
+                        gm * kept,
+                        ge,
+                        paid + rebuild + risk + idle / eco.p_m.max(f32::EPSILON),
+                        left,
+                    ));
+                    let face = (gm + energy_rate(d, g) * eco.e_floor) * kept
+                        - paid
+                        - rebuild
+                        - risk
+                        - idle;
+                    let note = format!("[up={} gm={gm:.1} kept={kept:.0}/{left:.0} safe={safe:.0} held={held:.2} back={back:.0} won={won:.2} met={spot_met:.2} tw={} risk={risk:.0} arr={arrive:.0} raid={:.1}]", old.is_some() as u8, towered as u8, raid_s.iter().map(|r| r.1).sum::<f32>());
+                    out.push(Pick {
+                        def: opt,
+                        pos: s.pos,
+                        value: v,
+                        face,
+                        busy: tt + tb,
+                        what: "mex",
+                        note,
+                        from: 0.0,
+                    });
+                }
+                continue;
+            }
+            if d.is_armed() && !d.factory && d.range_ground > 0.0 {
+                // a tower holds what stands in its reach: the buildings there and what our extractors there yield over
+                // the time left. It holds the share of them that it and the towers already there win against the army
+                // that can come for them - the whole enemy army, the unseen part with it (rs037: BARb put 4660 metal into
+                // towers and held; we had none, and lost our extractors to every raid)
+                // what comes for an extractor while our army is elsewhere is the raid, not their whole army: the armed
+                // units of theirs seen on our side (remembered where last seen), or before any came, one of their fastest
+                // ground fighters - their army in full is met by ours (rs060: valued against en=5435, the whole army, no
+                // Sentry ever ranked and none was built; 16 extractors lost to single Grunts 8:05-10:15)
+                // (each site's defenders are measured against the raid that comes there, below)
+                let them = self.enemy_mix();
+                let mut best: Option<(f32, Vec3, String, f32, f32)> = None;
+                // where it stands: at an extractor of ours, or on the ground their raiders cross to reach ours - a tower
+                // in reach of that ground fights every raid on what lies behind it, as a player closes a gap with a line
+                // of Sentries (owner, 2026-11-30: "an impenetrable line of combined llts and units ... catch the fish in
+                // a net"; Hooked winners: 1415ee6a a Sentry at (1696,1104) at 0:31, between the middle extractor and the
+                // pond, standing all game; f2b2c46a three at their base's mouth (2208-2272,1344-1488) by 3:11, a Guard and a
+                // Twin Guard at the middle (1744-1760,1200-1344) by 3:02. rs135/rs136: Incisors and their commander walked
+                // that ground into our base unopposed, 5 extractors and the lab lost)
+                let paths = self.raid_paths(g);
+                // a frame of this tower we already started is a site too, and the job there is only what is left of it; it
+                // stands for every other site in its reach, as the lab's frame does (rs087). Each new site priced a whole
+                // tower afresh and the frames already up counted for nothing: a builder flipped between sites 50-200 apart
+                // every 15 frames, and 20 of 21 Sentry frames were left to decay (rs140 17:31-17:48: 8 frames at
+                // (2112-2432,1808-1936), each `have=0`, none finished)
+                let frames: Vec<(Vec3, f32)> = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|q| !q.done && q.def == opt)
+                    .map(|q| (q.pos, g.unit_progress(q.id).clamp(0.0, 1.0)))
+                    .collect();
+                let mut cands: Vec<Vec3> = frames.iter().map(|f| f.0).collect();
+                cands.extend(
+                    self.world
+                        .own
+                        .values()
+                        .filter(|a| {
+                            a.done && self.def(a.def).is_some_and(|ad| !ad.mobile && ad.is_mex())
+                        })
+                        .map(|a| a.pos),
+                );
+                for (_, p) in &paths {
+                    // the path's points on our side, one a tower's half-reach apart
+                    let mut last: Option<Vec3> = None;
+                    for q in p
+                        .iter()
+                        .filter(|q| q.d2(&self.home) < q.d2(&self.enemy_home))
+                    {
+                        if last.is_none_or(|l| l.d2(q) >= d.range_ground / 2.0) {
+                            cands.push(*q);
+                            last = Some(*q);
+                        }
+                    }
+                }
+                // a fighter stands in one place: it holds the site it reaches first, and the raid takes the others (rs137:
+                // the commander counted at every site, `have=1197` against `en=214` everywhere, no Sentry ranked above
+                // -104; Incisors and a Rascal killed three Solars at the start 2:13-2:23 while it fought at (2133,1332))
+                let fighters: Vec<(Vec3, &Def)> = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|u| u.done)
+                    .filter_map(|u| {
+                        self.def(u.def)
+                            .filter(|ud| (self.is_fighter(ud) || ud.commander) && !ud.flies)
+                            .map(|ud| (u.pos, ud))
+                    })
+                    .collect();
+                let reach = |(p, ud): &(Vec3, &Def), at: Vec3| {
+                    (p.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON)
+                };
+                let holds: Vec<usize> = fighters
+                    .iter()
+                    .map(|f| {
+                        (0..cands.len())
+                            .min_by(|&i, &j| reach(f, cands[i]).total_cmp(&reach(f, cands[j])))
+                            .unwrap_or(0)
+                    })
+                    .collect();
+                // what the tower's metal makes instead: the fighters our lab turns it into (its best fighter by the share it
+                // moves, as the extractor job prices metal), which hold the site too if they get there in time, and every
+                // other site and the attack besides. A player puts a tower only where the army it would have been can't be
+                // in time: valued against no alternative, every tower worth its metal went up while the lab stood short of
+                // metal (rs185: 37 Light Laser Towers, 3145 metal against BARb's 935, our metal stalled from 3:00 to the end
+                // and our army 204 against 573 at 4:00, 703 against 1665 at 10:00; the Hooked winners 1415ee6a and
+                // f2b2c46a one to three Sentries by 4:00, armies 540-650 and 364 by 2:00-3:00, runs/replays.db stats)
+                let alt_lab: Option<(Vec3, f32, &Def)> = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|q| q.done)
+                    .filter_map(|q| {
+                        self.def(q.def)
+                            .filter(|ld| ld.factory && !ld.flies)
+                            .map(|ld| (q.pos, ld))
+                    })
+                    .filter_map(|(lp, ld)| {
+                        ld.options
+                            .iter()
+                            .filter_map(|&x| self.def(x))
+                            .filter(|fd| self.is_fighter(fd) && !fd.flies)
+                            .map(|fd| (fd, fd.value(ev).max(f32::EPSILON)))
+                            .max_by(|a, b| {
+                                (self.fighter_value(a.0) / a.1)
+                                    .total_cmp(&(self.fighter_value(b.0) / b.1))
+                            })
+                            .map(|(fd, _)| (lp, ld.build_speed, fd))
+                    })
+                    .next();
+                // only metal the store can't pay comes out of the lab's fighters: stored metal waits for a spender
+                let displaced =
+                    ((d.cost_m - eco.m_cur) / d.cost_m.max(f32::EPSILON)).clamp(0.0, 1.0);
+                for (ci, &at) in cands.iter().enumerate() {
+                    let tb = self.build_secs(eco, b.build_speed, d);
+                    let tt = at.d2(&o.pos) / b.speed.max(f32::EPSILON);
+                    // the raid it fights: the first to stand at its site, or the one standing there once it is up, if
+                    // that is later (raid_first, the extractors' raid; it was the units seen on our side, the same at
+                    // every site and none from the unseen)
+                    let (raid, _, first_at) = self.raid_first(g, at, ready, raider);
+                    let raid = if tt + tb > first_at {
+                        self.raid_then(g, at, tt + tb).0
+                    } else {
+                        raid
+                    };
+                    let en = self.force_of(&raid, &[(opt, 1.0)]).strength();
+                    // who holds it (the towers, the fighters, the guard) is measured against the raid it meets, as the raid is measured against them (`bare`):
+                    // measured against every unit their faction has (`enemy_mix` before any is seen), the lab's first Pawn
+                    // read `have=16` against one Rover's `bare=54`, and a Sentry went up at 0:59, three more before the lab
+                    // at 4:05 (rs170: `tower:armllt@3008,256 v=6401 ... en=0 bare=54 guard=31` over `lab v=3171`)
+                    let vs_raid = if raid.is_empty() {
+                        them.clone()
+                    } else {
+                        raid.clone()
+                    };
+                    let tower = |t: &Def| Force {
+                        dps: self.dps_vs(t, &vs_raid),
+                        hp: t.health,
+                    };
+                    let left = (h - tt - tb).max(0.0);
+                    let (mut worth, mut have, mut hp) = (0.0, Force::default(), 0.0f32);
+                    // behind it: what stands in its reach, and what their raid can reach only through its reach
+                    let behind = |q: &crate::world::Own| {
+                        q.pos.d2(&at) <= d.range_ground
+                            || paths.iter().any(|(id, p)| {
+                                *id == q.id && p.iter().any(|x| x.d2(&at) <= d.range_ground)
+                            })
+                    };
+                    let mut covered = 0;
+                    let mut stands: Vec<(i32, f32)> = Vec::new();
+                    for q in self.world.own.values().filter(|q| q.done && behind(q)) {
+                        let Some(qd) = self.def(q.def).filter(|qd| !qd.mobile) else {
+                            continue;
+                        };
+                        if qd.is_armed() {
+                            if q.pos.d2(&at) <= d.range_ground {
+                                let f = tower(qd);
+                                have = Force {
+                                    dps: have.dps + f.dps,
+                                    hp: have.hp + f.hp,
+                                };
+                            }
+                        } else {
+                            covered += 1;
+                            stands.push((q.def, 1.0));
+                            let metal = if qd.is_mex() {
+                                self.spots
+                                    .iter()
+                                    .map(|s| (s.pos.d2(&q.pos), s.metal))
+                                    .min_by(|x, y| x.0.total_cmp(&y.0))
+                                    .map_or(0.0, |x| x.1)
+                                    * qd.extracts
+                            } else {
+                                0.0
+                            };
+                            worth += qd.value(ev) + metal * left;
+                            hp += if q.hp > 0.0 { q.hp } else { qd.health };
+                        }
+                    }
+                    // our fighters that reach it before the raid has killed what stands there hold it as a tower does:
+                    // a tower pays where the army can't be in time (rs062: both Dragon's Claws at the start, 250 out,
+                    // where the army stood; all 21 extractors lost stood 400-1700 from them)
+                    let raid_dps = self.force_of(&raid, &[(d.id, 1.0)]).dps;
+                    // within the horizon every job is valued over: a raid that can't hurt what stands there (no dps) read
+                    // `t_kill` ~3e10 and every fighter "in time" (rs186: `by=32212254720` in the tower notes)
+                    let t_kill = (hp / raid_dps.max(f32::EPSILON)).min(h);
+                    for (_, fd) in fighters
+                        .iter()
+                        .enumerate()
+                        .filter(|(k, fd)| holds[*k] == ci && reach(fd, at) <= t_kill)
+                    {
+                        let f = self.force_of(&[(fd.1.id, 1.0)], &vs_raid);
+                        have = Force {
+                            dps: have.dps + f.dps,
+                            hp: have.hp + f.hp,
+                        };
+                    }
+                    // before we have a fighter, the lab's first one holds the site if it stands there before their first
+                    // raider can (one clock for both: their lab and raider from the start, ours from now). A player puts the
+                    // lab up first because its units get to every extractor before the raid does, and a tower guards only
+                    // where they can't (rs158 0:59-2:34: four Light Laser Towers before the lab, each `have=0 en=0`, the lab
+                    // done at 4:27 and outplayed at 6:00; the Hooked winner 1415ee6a one Sentry, lab at 0:54). In time is
+                    // before the raid has killed what stands there, as for the fighters above: a weak early raider still
+                    // needs `t_kill` (rs161 0:49: `from=22 en=0 guard=-1`, a Light Laser Tower at v=7000 over the lab's 3171,
+                    // four towers before the lab, the lab done at 3:06)
+                    let raid_at = (ready + at.d2(&self.enemy_home) / raider.max(f32::EPSILON))
+                        .min(self.foe_reach(g, at));
+                    let guard = if fighters.iter().any(|f| !f.1.commander) {
+                        None
+                    } else {
+                        self.guards_by(g, at, raid_at + t_kill)
+                    };
+                    if let Some((gd, k)) = guard {
+                        let f = self.force_of(&[(gd, k)], &vs_raid);
+                        have = Force {
+                            dps: have.dps + f.dps,
+                            hp: have.hp + f.hp,
+                        };
+                    }
+                    let f = tower(d);
+                    // the frames in its reach go up as the job at their own site; here they stand as towers
+                    let own_frame = frames.get(ci).map(|fr| fr.1);
+                    for _ in frames.iter().enumerate().filter(|(k, fr)| {
+                        Some(*k) != (ci < frames.len()).then_some(ci)
+                            && fr.0.d2(&at) <= d.range_ground
+                    }) {
+                        have = Force {
+                            dps: have.dps + f.dps,
+                            hp: have.hp + f.hp,
+                        };
+                    }
+                    // a tower of another kind going up in reach guards here as well, framed or ordered by another builder:
+                    // counted by its own kind's frames only, a Dragon's Claw read `have=0` beside the Light Laser Tower
+                    // just ordered at the same extractor (rs156 0:50: `armdl@2976,112 have=0` 16 px from `armllt@2976,128`;
+                    // three towers before the lab, which stood at 3:53)
+                    let ordered = self
+                        .world
+                        .own
+                        .values()
+                        .filter(|q| q.done && q.id != o.id)
+                        .filter_map(|q| match q.job {
+                            crate::world::Job::Build { def, pos } => Some((def, pos)),
+                            _ => None,
+                        });
+                    for (qd, qp) in ordered
+                        .chain(
+                            self.world
+                                .own
+                                .values()
+                                .filter(|q| !q.done && q.def != opt)
+                                .map(|q| (q.def, q.pos)),
+                        )
+                        .filter_map(|(k, p)| {
+                            self.def(k)
+                                .filter(|kd| !kd.mobile && kd.is_armed())
+                                .map(|kd| (kd, p))
+                        })
+                    {
+                        if qp.d2(&at) <= d.range_ground {
+                            let t = tower(qd);
+                            have = Force {
+                                dps: have.dps + t.dps,
+                                hp: have.hp + t.hp,
+                            };
+                        }
+                    }
+                    let with = Force {
+                        dps: have.dps + f.dps,
+                        hp: have.hp + f.hp,
+                    };
+                    // without the tower the raid fights what stands there - our fighters in time and the buildings, which
+                    // don't shoot back - not a tower (rs138: Grunts read `en=0` against a Sentry that outranges them, and
+                    // with nothing of ours there `share(0, 0)` held half; the Grunts killed 4 extractors and the lab 2:28-5:03)
+                    let mut vs = stands.clone();
+                    vs.extend(
+                        fighters
+                            .iter()
+                            .enumerate()
+                            .filter(|(k, fd)| holds[*k] == ci && reach(fd, at) <= t_kill)
+                            .map(|(_, fd)| (fd.1.id, 1.0)),
+                    );
+                    vs.extend(guard);
+                    let en_bare = if vs.is_empty() {
+                        en
+                    } else {
+                        self.force_of(&raid, &vs).strength()
+                    };
+                    let held = super::army::share(have.strength(), en_bare);
+                    // with the tower the raid fights the tower and all that stood there before, as `held` reads it without:
+                    // measured against the tower alone, the gain was mostly the change of yardstick (rs185 decide:
+                    // `have=2683 with=3033` - the tower's +13% - against `bare=4210 en=2588`, v=10986, and 37 Light Laser
+                    // Towers went up)
+                    let mut vs_with = vs.clone();
+                    vs_with.push((opt, 1.0));
+                    let en_with = self.force_of(&raid, &vs_with).strength();
+                    let gain = (super::army::share(with.strength(), en_with) - held).max(0.0);
+                    let cost = d.value(ev) * (1.0 - own_frame.unwrap_or(0.0));
+                    // the same metal as the lab's fighters: out after their build at the lab's power, then the walk; they
+                    // hold the site when there before the raid has killed what stands there (as the fighters above). Their
+                    // net worth here (worth they hold less their metal, never below none) is what the tower must beat
+                    let mut alt_in = (0.0f32, -1.0f32);
+                    let alt = alt_lab.map_or(0.0, |(lp, lbp, fd)| {
+                        let n = cost * displaced / fd.value(ev).max(f32::EPSILON);
+                        let out = n * fd.build_time / lbp.max(f32::EPSILON) + reach(&(lp, fd), at);
+                        alt_in = (n, out);
+                        // on the tower's clock: it holds nothing before it stands either (rs185 decide: `out20/by18`
+                        // against a tower up in 70-125 s, every fighter alternative read too late)
+                        if n <= 0.0 || out > (raid_at + t_kill).max(tt + tb) {
+                            return 0.0;
+                        }
+                        let f = self.force_of(&[(fd.id, n)], &vs_raid);
+                        let mut vs_alt = vs.clone();
+                        vs_alt.push((fd.id, n));
+                        let s_alt = super::army::share(
+                            Force {
+                                dps: have.dps + f.dps,
+                                hp: have.hp + f.hp,
+                            }
+                            .strength(),
+                            self.force_of(&raid, &vs_alt).strength(),
+                        );
+                        (worth * (s_alt - held).max(0.0) - cost * displaced).max(0.0)
+                    });
+                    let v = worth * gain - cost - alt;
+                    if best.as_ref().is_none_or(|x| v > x.0) {
+                        best = Some((v, at, format!("[worth={worth:.0} have={:.0} with={:.0} en={en:.0} bare={en_bare:.0} guard={:.0} covers={covered} frame={:.2} enw={en_with:.0} alt={alt:.0}/n{:.2}/out{:.0}/by{:.0} at={:.0},{:.0}", have.strength(), with.strength(), guard.map_or(-1.0, |x| x.1), own_frame.unwrap_or(-1.0), alt_in.0, alt_in.1, (raid_at + t_kill).max(tt + tb), at.x, at.z), worth * gain, held));
+                    }
+                }
+                let Some((v, at, note, guards, held)) = best else {
+                    continue;
+                };
+                // on a frame, the order builds the frame on
+                let Some(pos) = (if frames.iter().any(|f| f.0.d2(&at) < f32::EPSILON) {
+                    Some(at)
+                } else {
+                    self.site(g, opt, at, d.range_ground / 2.0)
+                }) else {
+                    continue;
+                };
+                let tt = self.travel_secs(g, b, o.pos, pos);
+                let tb = self.build_secs(eco, b.build_speed, d);
+                // a tower guards from when it stands: for the part of its build a raider can already be there it guards
+                // nothing, and the frame is lost at the share the guard already there loses (rs092: a Dragon's Claw,
+                // `t=130`, chosen by three constructors at 3:14 against an Incisor in our base, stood at 6:33 - the
+                // commander had killed the Incisor at 3:50 - while no extractor went up 2:53-4:35. The 1v1 Armada players
+                // build Sentries, up in seconds, in 70 of 86 games before 6:00 and no Dragon's Claw: runs/replays.db built)
+                let exp = exposure(self.foe_reach(g, pos), tt + tb);
+                let lost = d.value(ev) * (1.0 - held) * exp;
+                let v = v - guards * exp - lost;
+                // and it guards from when a raid can first stand there: before, what it covers is not under threat, and
+                // a tower standing then holds no more than one put up just in time (rs151/rs153 0:49: a Light Laser Tower
+                // at the corner extractor (2976,128), 2900 from their base, `v=7000 ... en=0` against the lab's 3171, no
+                // enemy unit out; three went up before the lab and none was ever shot at. The Hooked winner 1415ee6a put
+                // its first Sentry at the middle, on the raid's way, and its lab at 0:54)
+                let from = (ready + pos.d2(&self.enemy_home) / raider.max(f32::EPSILON))
+                    .min(self.foe_reach(g, pos));
+                let note = format!("{note} exp={exp:.2} lost={lost:.0} from={from:.0}]");
+                towers.push(out.len());
+                out.push(Pick {
+                    def: opt,
+                    pos,
+                    value: v,
+                    face: v,
+                    busy: tt + tb,
+                    what: "tower",
+                    note,
+                    from,
+                });
+                continue;
+            }
+            if d.radar > 0.0
+                && d.weapons.is_empty()
+                && !d.factory
+                && !d.builder
+                && !d.is_mex()
+                && energy_rate(d, g) <= 0.0
+            {
+                // a radar shows what hits us unseen: where shooters we could neither see nor had on radar cost us metal
+                // (measured this game, the rate so far), seen they are answered - the army takes its square-law share
+                // of that loss back. Hits already in a radar's reach are not counted again (rs055/rs056: no radar all
+                // game; Wolverines and Levelers never seen killed 95 Pawns in 13:xx and the commander)
+                let secs = (g.frame as f32 / FPS).max(1.0 / FPS);
+                let radars: Vec<(Vec3, f32)> = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|r| r.done)
+                    .filter_map(|r| {
+                        self.def(r.def)
+                            .filter(|rd| !rd.mobile && rd.radar > 0.0)
+                            .map(|rd| (r.pos, rd.radar))
+                    })
+                    .collect();
+                let hits: Vec<(Vec3, f32)> = self
+                    .world
+                    .unseen_hits
+                    .iter()
+                    .filter(|h| !radars.iter().any(|r| h.0.d2(&r.0) <= r.1))
+                    .map(|h| (h.0, h.2))
+                    .collect();
+                let answered =
+                    super::army::share(self.our_force().strength(), self.enemy_force().strength());
+                let best = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|a| a.done && self.def(a.def).is_some_and(|ad| !ad.mobile))
+                    .map(|a| {
+                        (
+                            hits.iter()
+                                .filter(|h| h.0.d2(&a.pos) <= d.radar)
+                                .map(|h| h.1)
+                                .sum::<f32>(),
+                            a.pos,
+                        )
+                    })
+                    .max_by(|x, y| x.0.total_cmp(&y.0));
+                // and what it tells: their army comes to ours along the way between the bases, and a radar on our front
+                // edge of that way sees it pass - the metal of their army we only estimate is then counted, not assumed,
+                // for the share of that way its reach covers. A player puts one up by 3:20 (99 of 107 1v1 winners,
+                // runs/replays.db `built`, quartiles 2.6-3.8 min, 4 by 10:00) and needs no unseen hit to do it (rs100: no
+                // radar all game, `radar ... v=-71 [lost=33]`, while the army stood on defend against `budget=7115`, BARb's
+                // real army 2890; #133)
+                // - the army whose place we don't know now: their army (the estimate, or the fighters seen if more) less
+                // what is in our sight or on our radar this moment. A unit seen once and gone is not known: where it
+                // stood is stale (rs114 3:00-6:00: `unseen=0` with BARb's army last seen, the radar valued at its cost
+                // and never built - owner, 2026-11-30: "WHY NO RADAR")
+                let unseen_m = self.enemy_ctx().unknown_m;
+                let way = self.home.d2(&self.enemy_home).max(f32::EPSILON);
+                let front = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|a| a.done && self.def(a.def).is_some_and(|ad| !ad.mobile))
+                    .map(|a| a.pos)
+                    .min_by(|x, y| x.d2(&self.enemy_home).total_cmp(&y.d2(&self.enemy_home)));
+                // the share of the way between the bases a radar reaches, less what our standing radars reach of it
+                // already: one that died leaves its part uncovered again
+                let covered: f32 = radars
+                    .iter()
+                    .map(|r| chord(self.home, self.enemy_home, r.0, r.1))
+                    .sum::<f32>()
+                    .min(way);
+                let (lost, at) = match best.filter(|b| b.0 > 0.0) {
+                    Some(b) => b,
+                    None => match front {
+                        Some(f) => (0.0, f),
+                        None => continue,
+                    },
+                };
+                let Some(pos) = self.site(g, opt, at, d.radar / 2.0) else {
+                    continue;
+                };
+                let cover = ((chord(self.home, self.enemy_home, pos, d.radar).min(way - covered))
+                    .max(0.0)
+                    / way)
+                    .min(1.0);
+                let tt = self.travel_secs(g, b, o.pos, pos);
+                let tb = self.build_secs(eco, b.build_speed, d);
+                let left = (h - tt - tb).max(0.0);
+                let info = unseen_m * cover * left / h.max(f32::EPSILON);
+                let v = lost / secs * left * answered + info - d.value(ev);
+                out.push(Pick { def: opt, pos, value: v, face: v, busy: tt + tb, what: "radar", note: format!("[lost={lost:.0} secs={secs:.0} answered={answered:.2} unknown_m={unseen_m:.0} covered={covered:.0}/{way:.0} cover={cover:.2} info={info:.0}]"), from: 0.0 });
+                continue;
+            }
+            // a converter turns energy nothing spends into metal: the energy income beyond what our spending and
+            // upkeep draw, the converters we have already take, and the store can still hold over the time left - at
+            // its own rate (capacity energy/s buys capacity x efficiency metal/s), the metal worth what we spend it on
+            // (rs069: energy WASTE 38-62/s at 6, 9-12 min while metal stalled 3:00-12:00; no converter was a job)
+            if let (Some(cap), Some(eff)) = (
+                d.param("energyconv_capacity")
+                    .and_then(|s| s.parse::<f32>().ok()),
+                d.param("energyconv_efficiency")
+                    .and_then(|s| s.parse::<f32>().ok()),
+            ) {
+                // searched as far as the builder can walk and still finish it within the horizon: the value prices the
+                // walk, so a far site is weighed, not hidden (rs116: from 7:46 `nosite=armfmkr,armmakr,armsolar,armtide,
+                // armwin` with room=1470 energy and pM=7.15 - the old reach, the walk a build takes, held no free spot)
+                let Some(pos) = self.site(
+                    g,
+                    opt,
+                    self.home,
+                    b.build_distance
+                        .max(b.speed * (h - self.build_secs(eco, b.build_speed, d)).max(0.0)),
+                ) else {
+                    continue;
+                };
+                let tt = self.travel_secs(g, b, o.pos, pos);
+                let tb = self.build_secs(eco, b.build_speed, d);
+                let left = (h - tt - tb).max(0.0);
+                let have: f32 = self
+                    .world
+                    .own
+                    .values()
+                    .filter_map(|q| self.def(q.def))
+                    .filter_map(|qd| {
+                        qd.param("energyconv_capacity")
+                            .and_then(|s| s.parse::<f32>().ok())
+                    })
+                    .sum();
+                let room = (eco.e_sto - eco.e_cur).max(0.0) / left.max(f32::EPSILON);
+                // what is drawn is what the engine spends now, the converters we have among it: the jobs' full demand
+                // runs only as far as metal lets it (rs070: over=0.0 against dem_e while energy WASTE 109-119/s with
+                // metal stalled 11-13 min)
+                // and what the jobs ask for counts even where the engine could not give it: short of energy, what is drawn
+                // falls below the income's worth of asks (rs071: over=87.9 at f=18780 with energy STALL at 10 min; 3 of 4
+                // converters built in stall minutes)
+                // and what the jobs will draw as far as metal lets them, the metal stock spread over the time left among
+                // it: what is drawn this moment misses a builder between orders (rs079: over=6.9 at 52 s with the
+                // commander between jobs, dem_e=84.8 against 1000 metal in store; energy stalled at 1:00)
+                let m_run = if eco.dem_m > 0.0 {
+                    ((eco.m_inc + eco.m_cur / left.max(f32::EPSILON)) / eco.dem_m).min(1.0)
+                } else {
+                    1.0
+                };
+                let asked = (eco.dem_e - eco.e_upkeep) * m_run + eco.e_upkeep;
+                // and what the engine pulls is drawn only as far as metal lets the jobs run: in a metal stall each job
+                // takes the measured share of its asks the metal covers (metal use over pull), and the energy with it
+                // (rs193 f=4050: income 164, use 41.8, pull 192 with metal use 4.0 of pull 17.8 - `over=0.0` while the
+                // store sat full 1350/1350 from 2:15 and the lab waited on metal to 3:02; the converter read v=-97)
+                let m_share = if g.pull(g.res_m) > 0.0 {
+                    (g.usage(g.res_m) / g.pull(g.res_m)).min(1.0)
+                } else {
+                    1.0
+                };
+                let pulled = eco.e_upkeep + (g.pull(g.res_e) - eco.e_upkeep).max(0.0) * m_share;
+                let over = (eco.e_inc - g.usage(g.res_e).max(pulled).max(asked) - room).max(0.0);
+                let m = over.min(cap) * eff;
+                let v = m * eco.p_m * left - d.value(ev);
+                let face = m * left - d.value(ev);
+                out.push(Pick { def: opt, pos, value: v, face, busy: tt + tb, what: "convert", note: format!("[over={over:.1} asked={asked:.1} pulled={pulled:.1} m_share={m_share:.2} m_run={m_run:.2} have={have:.0} cap={cap:.0} m={m:.2}]"), from: 0.0 });
+                continue;
+            }
+            let er = energy_rate(d, g);
+            if er > 0.0 && d.weapons.is_empty() && !d.factory {
+                // on land round our start; a tidal generator where it can stand, the nearest such water to the builder
+                let water = self.tide_sites.iter().find(|t| t.0 == opt).map(|t| &t.1);
+                let (at, radius) = match water {
+                    Some(pts) => match pts
+                        .iter()
+                        .min_by(|a, b| a.d2(&o.pos).total_cmp(&b.d2(&o.pos)))
+                    {
+                        Some(&p) => (p, (d.xsize.max(d.zsize) * 8) as f32),
+                        None => continue,
+                    },
+                    None => (
+                        self.home,
+                        b.build_distance
+                            .max(b.speed * (h - self.build_secs(eco, b.build_speed, d)).max(0.0)),
+                    ),
+                };
+                let Some(pos) = self.site(g, opt, at, radius) else {
+                    continue;
+                };
+                let tt = self.travel_secs(g, b, o.pos, pos);
+                let tb = self.build_secs(eco, b.build_speed, d);
+                // energy lets our spending run only for the part of the shortage still open (the demand less the income,
+                // what is being built and the stock spread over the time left); beyond it, it is worth what a converter
+                // makes of it
+                let left = (h - tt - tb).max(0.0);
+                let short = eco.e_short(tt + tb, left);
+                let useful = er.min(short);
+                // (the frame's risk where it stands and the commander's are priced below, for every job alike)
+                let v = (useful * eco.p_e + (er - useful) * eco.e_floor) * left - d.value(ev);
+                // at face: the metal it lets be spent, one for one
+                let ratio = if eco.dem_e > 0.0 {
+                    eco.dem_m / eco.dem_e
+                } else {
+                    0.0
+                };
+                let face = (useful * ratio.max(eco.e_floor) + (er - useful) * eco.e_floor) * left
+                    - d.value(ev);
+                out.push(Pick {
+                    def: opt,
+                    pos,
+                    value: v,
+                    face,
+                    busy: tt + tb,
+                    what: "energy",
+                    note: format!("[er={er:.1} short={short:.1}]"),
+                    from: 0.0,
+                });
+                continue;
+            }
+            if d.builder && !d.factory && d.build_speed > 0.0 {
+                // a construction turret is build power for a lab of ours in its reach: the lab makes more of the same
+                // units, as a second lab would, for the turret's cost and without a lab's frame - the share of the lab's
+                // draw its build power adds (rs106: 8 tier-1 labs, 4000 metal of frames, against BARb's one lab and 4
+                // turrets; the option was never offered, a static builder fell through every case)
+                let labs: Vec<(i32, Vec3)> = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|q| {
+                        q.done
+                            && self
+                                .def(q.def)
+                                .is_some_and(|qd| qd.factory && qd.build_speed > 0.0)
+                    })
+                    .map(|q| (q.def, q.pos))
+                    .collect();
+                let mut best: Option<(f32, f32, Vec3, String, f32)> = None;
+                for &(ld, lp) in &labs {
+                    let Some(ldef) = self.def(ld) else { continue };
+                    let Some(pos) = self.build_site(g, opt, lp, d.build_distance, 0) else {
+                        continue;
+                    };
+                    // in reach: its build range to the lab's footprint edge
+                    if pos.d2(&lp)
+                        > d.build_distance + (ldef.xsize.max(ldef.zsize) * 8) as f32 / 2.0
+                    {
+                        continue;
+                    }
+                    let (ldm, _) = self.lab_draw(ldef);
+                    let dm = ldm * d.build_speed / ldef.build_speed;
+                    let tt = self.travel_secs(g, b, o.pos, pos);
+                    if !tt.is_finite() {
+                        continue;
+                    }
+                    let tb = self.build_secs(eco, b.build_speed, d);
+                    let left = (h - tt - tb).max(0.0);
+                    if left <= 0.0 {
+                        continue;
+                    }
+                    // the metal it takes, as a lab's: the free flow first, then what our spending uses now, which no
+                    // longer makes what our labs make of it
+                    let owed: f32 = self
+                        .world
+                        .own
+                        .values()
+                        .filter(|q| !q.done)
+                        .filter_map(|q| {
+                            self.def(q.def).filter(|qd| !qd.mobile).map(|qd| {
+                                qd.cost_m
+                                    * (1.0 - q.hp / qd.health.max(f32::EPSILON)).clamp(0.0, 1.0)
+                            })
+                        })
+                        .sum();
+                    let inc = eco
+                        .m_inc
+                        .max(self.def(self.our_com).map(|c| c.make_m).unwrap_or(0.0));
+                    let free = (inc + (eco.m_cur - owed) / left - eco.spend_m).max(0.0);
+                    let disp = (dm - free).max(0.0).min(eco.spend_m);
+                    let flow = dm.min(free + disp);
+                    let e_ratio = if eco.dem_m > 0.0 {
+                        eco.dem_e / eco.dem_m
+                    } else {
+                        0.0
+                    };
+                    let e_free =
+                        (eco.e_inc + eco.e_cur / left - eco.dem_e).max(0.0) + disp * e_ratio;
+                    let made = self.lab_output_value(
+                        g,
+                        eco,
+                        ldef,
+                        lp,
+                        flow * left,
+                        e_free * left,
+                        tt + tb,
+                        left,
+                    );
+                    // what it takes leaves our spending only once the turret works (tt + tb), with the same energy: valued
+                    // from now, the kept units met the enemy early (force) while the turret's met it late, so the turret
+                    // read as a loss whatever it added (rs206 f=1785: `nano:armnanotc v=-3686 made=7566 kept=10966`;
+                    // f=4965 `made=4808 kept=6584`) - no Construction Turret before 16:13, as the lab bug (#139)
+                    let kept = if disp > 0.0 {
+                        self.lab_output_value(
+                            g,
+                            eco,
+                            ldef,
+                            lp,
+                            disp * left,
+                            e_free.min(disp * e_ratio) * left,
+                            tt + tb,
+                            left,
+                        )
+                    } else {
+                        0.0
+                    };
+                    let v = made - kept - d.value(ev);
+                    if best.as_ref().is_none_or(|x| v > x.0) {
+                        best = Some((v, tt + tb, pos, format!("[lab={} bp={:.0}/{:.0} dm={dm:.1} free={free:.1} disp={disp:.1} made={made:.0} kept={kept:.0} left={left:.0}]", ldef.name, d.build_speed, ldef.build_speed), tt));
+                    }
+                }
+                if let Some((v, busy, pos, note, _)) = best {
+                    out.push(Pick {
+                        def: opt,
+                        pos,
+                        value: v,
+                        face: v,
+                        busy,
+                        what: "nano",
+                        note,
+                        from: 0.0,
+                    });
+                }
+                continue;
+            }
+            if d.factory {
+                // a lab is worth what it makes: the net value per metal of its best product, times the metal it turns
+                // into products while it works - its draw, up to the income nobody else spends plus the stock it drains
+                let (dm, de) = self.lab_draw(d);
+                let place = o.pos.lerp(
+                    &self.enemy_home,
+                    b.build_distance / o.pos.d2(&self.enemy_home).max(1.0),
+                );
+                // a frame of this lab we already started is the job: the builder resumes it (a build order on the frame
+                // builds it on) and only what is left of it is still to pay. Every new site priced the whole lab afresh
+                // and the frames already up counted for nothing, so 53 Bot Lab, 8 Vehicle Plant and 17 Hovercraft
+                // Platform frames were left at 0-7% to decay, 35 of them in 9-12 min with metal at 0 (rs087)
+                let frame = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|q| !q.done && q.def == opt)
+                    .map(|q| (q.pos, (q.hp / d.health.max(f32::EPSILON)).clamp(0.0, 1.0)))
+                    .min_by(|x, y| x.0.d2(&o.pos).total_cmp(&y.0.d2(&o.pos)));
+                // the sites: about the builder, and about home - where the commander works and the first fighters stand.
+                // Searched about the builder alone, the commander's walk chose the place: it built the corner extractor
+                // first and the Bot Lab went up there, 1150 from home, and died to the first two Instigators at 2:32
+                // while the commander built at home (rs163; at 0:00 the site by home `lab:armlab@2384,1408 v=3966`, at
+                // 0:49 only the corner `@2864,272 v=3171` was in the list)
+                let sites: Vec<(Vec3, f32, String)> = match frame {
+                    Some(f) => vec![(f.0, f.1, String::new())],
+                    None => {
+                        let at_home = self.home.lerp(
+                            &self.enemy_home,
+                            b.build_distance / self.home.d2(&self.enemy_home).max(1.0),
+                        );
+                        let mut v: Vec<(Vec3, f32, String)> = Vec::new();
+                        for c in [place, at_home] {
+                            let Some((p, facing, note)) =
+                                self.lab_site(g, opt, c, b.build_distance * 4.0)
+                            else {
+                                continue;
+                            };
+                            if v.iter().any(|x| x.0.d2(&p) < 1.0) {
+                                continue;
+                            }
+                            let mut faced = self.lab_facing.borrow_mut();
+                            if let Some(e) = faced.iter_mut().find(|e| e.0.d2(&p) < 1.0) {
+                                e.1 = facing;
+                            } else {
+                                faced.push((p, facing));
+                            }
+                            v.push((p, 0.0, note));
+                        }
+                        v
+                    }
+                };
+                for (pos, done_part, lab_note) in sites {
+                    let cost_left = d.value(ev) * (1.0 - done_part);
+                    let tt = self.travel_secs(g, b, o.pos, pos);
+                    // built with the help of every builder that has no job of its own: those help the nearest unfinished
+                    // building (help), as a player puts every spare constructor on the advanced lab (rs078:
+                    // `lab:armalab@2712,2664 ... left=11` at one builder's pace with metal banked 1596-2349 at 11-13 min and
+                    // 26 builders; BARb's advanced lab at 13:39)
+                    let spare: f32 = self
+                        .world
+                        .own
+                        .values()
+                        .filter(|q| {
+                            q.done
+                                && q.id != bid
+                                && !self.army.has(q.id)
+                                && matches!(q.job, Job::None | Job::Assist(_))
+                        })
+                        .filter_map(|q| self.def(q.def).filter(|qd| qd.builder && qd.mobile))
+                        .map(|qd| qd.build_speed)
+                        .sum();
+                    let tb = self.build_secs(eco, b.build_speed + spare, d) * (1.0 - done_part);
+                    let left = (h - tt - tb).max(0.0);
+                    let inc = eco
+                        .m_inc
+                        .max(self.def(self.our_com).map(|c| c.make_m).unwrap_or(0.0));
+                    // one balance: the stock spread over the time left joins the income before what is already spent comes
+                    // off, so a lab that already drains the stock leaves none of it to another
+                    // (the labs we have draw what their own picks cost - already in what is spent: a lab making Pawns
+                    // does not spend what its costliest unit would; rs028 banked 1100-3000 metal with two labs at 48 m/s)
+                    // (a lab done past the horizon makes nothing within it: no stock is spread over no time)
+                    if left <= 0.0 {
+                        continue;
+                    }
+                    // the metal still owed to our unfinished buildings is spoken for: a frame waits for its builder to come
+                    // back, and a builder that left (a raid) cuts the spend without freeing what the frame still needs
+                    // (rs082: builders fleeing two raiders cut spend 15.0 -> 4.8, `free=7.9 disp=0.0`, and 11 lab frames
+                    // went up 3:12-4:05 - 8 Aircraft Plants - one of them finished)
+                    let owed: f32 = self
+                        .world
+                        .own
+                        .values()
+                        .filter(|q| !q.done)
+                        .filter_map(|q| {
+                            self.def(q.def).filter(|qd| !qd.mobile).map(|qd| {
+                                qd.cost_m
+                                    * (1.0 - q.hp / qd.health.max(f32::EPSILON)).clamp(0.0, 1.0)
+                            })
+                        })
+                        .sum();
+                    let free = (inc + (eco.m_cur - owed) / left - eco.spend_m).max(0.0);
+                    // beyond the free metal it can take what our spending uses now, as a player moves the metal from the
+                    // tier-1 lab to the advanced one: that metal then no longer makes what it makes now (pM a metal); it
+                    // pays where the lab makes more of it (rs080: armalab `free=0.0 made=-0` in every pick 10-15 min with
+                    // all income spent, v=-2859; no advanced lab, no Moho all game)
+                    let disp = (dm - free).max(0.0).min(eco.spend_m);
+                    let flow = dm.min(free + disp);
+                    // and the units need their energy too: what our income and store leave over after what is drawn now,
+                    // plus what the moved spending drew (no converter turns the free metal into energy)
+                    let e_ratio = if eco.dem_m > 0.0 {
+                        eco.dem_e / eco.dem_m
+                    } else {
+                        0.0
+                    };
+                    let e_free =
+                        (eco.e_inc + eco.e_cur / left - eco.dem_e).max(0.0) + disp * e_ratio;
+                    let made = self.lab_output_value(
+                        g,
+                        eco,
+                        d,
+                        pos,
+                        flow * left,
+                        e_free * left,
+                        tt + tb,
+                        left,
+                    );
+                    if free < dm && flow * left > 0.0 {
+                        lab_rate = lab_rate.max((made + flow * left) / (flow * left));
+                    }
+                    // the moved metal no longer makes what our labs make of it now: the best of them, with that metal and
+                    // its energy over the same time (rs081: the moved metal valued at pM=1.00, as if our Bot Lab made
+                    // nothing of it - a second and third Bot Lab at 4:02 and 4:44 took the first one's 7.3 metal/s, made
+                    // 3490-5873 'over' it, and the army stood at 0 against 1174-1348)
+                    let kept = if disp > 0.0 {
+                        let labs: Vec<(i32, Vec3)> = self
+                            .world
+                            .own
+                            .values()
+                            .filter(|q| q.done && self.def(q.def).is_some_and(|qd| qd.factory))
+                            .map(|q| (q.def, q.pos))
+                            .collect();
+                        labs.iter()
+                            .filter_map(|&(ld, lp)| {
+                                self.def(ld).map(|ldef| {
+                                    self.lab_output_value(
+                                        g,
+                                        eco,
+                                        ldef,
+                                        lp,
+                                        disp * left,
+                                        e_free * left,
+                                        tt + tb,
+                                        left,
+                                    )
+                                })
+                            })
+                            .fold(0.0, f32::max)
+                    } else {
+                        0.0
+                    };
+                    // the moved metal leaves our lab only once the new one is done (tt + tb): until then our lab spends it,
+                    // so both are valued over that same window, and with the same energy: the free energy is the
+                    // economy's, which our lab draws as well as a new one (given to the new lab alone, it made more units
+                    // of the same metal). Valued from now, the metal our lab spends before the armies
+                    // meet was force while the new lab's later share was metal at pM, and the delay itself read as a gain
+                    // (rs206 f=3660: a second Bot Lab at pM=14.04, `free=0.0 disp=7.3 made=70854 kept=62389`, while the
+                    // first one's metal at 4/s already went to Construction Bots; the winners add build power there)
+                    let v = made - kept - cost_left;
+                    // at face, metal at 1: the job's record prices pM (`worth / drawn` of the jobs under way), so a lab valued
+                    // at pM fed pM itself (rs085: `pM=10.56` at 23:00 with metal stalled and 183 energy/s wasted, extractors
+                    // at v=36404 and a converter at 154)
+                    let fe = Eco {
+                        p_m: 1.0,
+                        ..eco.clone()
+                    };
+                    let face = if eco.p_m > 1.0 {
+                        let made_f = self.lab_output_value(
+                            g,
+                            &fe,
+                            d,
+                            pos,
+                            flow * left,
+                            e_free * left,
+                            tt + tb,
+                            left,
+                        );
+                        let kept_f = if disp > 0.0 {
+                            self.world
+                                .own
+                                .values()
+                                .filter(|q| q.done)
+                                .filter_map(|q| {
+                                    self.def(q.def).filter(|qd| qd.factory).map(|ldef| {
+                                        self.lab_output_value(
+                                            g,
+                                            &fe,
+                                            ldef,
+                                            q.pos,
+                                            disp * left,
+                                            e_free * left,
+                                            tt + tb,
+                                            left,
+                                        )
+                                    })
+                                })
+                                .fold(0.0, f32::max)
+                        } else {
+                            0.0
+                        };
+                        made_f - kept_f - cost_left
+                    } else {
+                        v
+                    };
+                    // the lab is planned once it would pay fed in full: the extractors that feed it are worth its draw
+                    // (an extractor and the lab that spends it are one decision - neither pays without the other)
+                    if v > 0.0
+                        || (flow < dm
+                            && self.lab_output_value(
+                                g,
+                                eco,
+                                d,
+                                pos,
+                                dm * left,
+                                e_free * left,
+                                tt + tb,
+                                left,
+                            ) > d.value(ev))
+                    {
+                        planned = planned.max(dm);
+                        if de > planned_e.1 {
+                            planned_e = (dm, de);
+                        }
+                    }
+                    let note = format!("[{lab_note} frame={done_part:.2} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} made={made:.0} stakes={:.0} us={:.0} en={:.0}]", b.build_speed + spare, super::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
+                    out.push(Pick {
+                        def: opt,
+                        pos,
+                        value: v,
+                        face,
+                        busy: tt + tb,
+                        what: "lab",
+                        note,
+                        from: 0.0,
+                    });
+                }
+            }
+        }
+        // the metal an extractor brings is worth its best use: what our spending makes of it now (pM), or what the
+        // lab held back by metal would make of it
+        // - but only the metal something will spend: what our spenders draw beyond the income, the best lab worth
+        // building included, plus the room left in the store; metal nothing spends is worth nothing (a player builds
+        // the lab once the extractors bring what it can turn into units, not a tenth extractor)
+        self.job_time("options", &mut tj);
+        let price = eco.p_m.max(lab_rate);
+        let want = (eco.dem_m + planned - eco.m_inc).max(0.0);
+        let room = (eco.m_sto - eco.m_cur).max(0.0);
+        // what it costs is metal too, worth the same price: priced at 1 while its yield was priced at pM, a spot's risk
+        // shrank next to its gain as metal ran short (rs112 f=5355: pM=14.01, `mex:armmex@32,1952 v=508256` on BARb's own
+        // corner against `@1976,1272 v=205376`, and the constructors' choice flipped spot to spot every 15 frames as pM
+        // went from 1 to 14 and back; one extractor until 5:15)
+        for (i, m, e, cost, left) in mexes {
+            out[i].value = (m.min(want * left + room) - cost) * price + e;
+        }
+        // a tower keeps that metal (the extractors' income behind it) and costs metal: at the same price, or an extractor
+        // priced at pM always outranks the tower that would keep it (rs138 f=3465, pM=65: `tower:armllt v=1063 covers=6`
+        // under `mex:armmex@1096,1272 v=67270`; the Grunts then killed 4 extractors and the lab 2:28-5:03)
+        for i in towers {
+            out[i].value *= price;
+            out[i].face *= price;
+        }
+        // energy is short of the lab we are about to build too: a player puts up the energy a lab will draw with the lab,
+        // as one move - its draw joins the shortage, each energy of it worth the metal it lets the lab spend (rs120 at
+        // 0:13: `energy:armsolar v=1557 [er=20.0 short=15.1]` beat the Tidal Generator, its 80/s capped at a shortage
+        // without the Bot Lab's ~82/s; energy at 0 at 2:00 with 737 metal banked. The winners on Hooked build the Tidal
+        // with the lab: 1415ee.. TM_SlickLikeVik Tidal 46 s, Bot Lab 54 s, Tidal 72 s; f2b2c4.. thompha Tidal 27 s, lab
+        // 38 s, Tidal 70 s - both by the pond)
+        if planned_e.1 > 0.0 {
+            let per_e = planned_e.0 / planned_e.1;
+            for p in out.iter_mut().filter(|p| p.what == "energy") {
+                let Some(pd) = self.def(p.def) else { continue };
+                let er = energy_rate(pd, g);
+                let left = (h - p.busy).max(0.0);
+                // - but a lab draws energy only at the pace metal lets it build (a shortage slows each job by one share,
+                // engine rule, sim.rs): its energy is the full draw at the share of its metal draw that the income beyond
+                // what is spent, and the stock over the time, cover. At full draw, 2 metal/s made the Bot Lab's 129 e/s
+                // all wanted, and three Tidals went up before the first extractor (rs132 f=0: Tidal `v=12399
+                // [lab_e=129.4 short_lab=129.4]` against the extractor 11 s away at 4600; energy wasted at 140-213/s in
+                // minutes 1-5 with metal stalled)
+                let fed = (((eco.m_inc - eco.dem_m).max(0.0) + eco.m_cur / left.max(f32::EPSILON))
+                    / planned_e.0.max(f32::EPSILON))
+                .min(1.0);
+                let lab_e = planned_e.1 * fed;
+                let (now, with) = (
+                    eco.e_short(p.busy, left),
+                    eco.e_short_with(p.busy, left, lab_e),
+                );
+                let more = er.min(with) - er.min(now);
+                if more > 0.0 {
+                    let add = more * (per_e * price - eco.e_floor).max(0.0) * left;
+                    p.value += add;
+                    p.face += more * (per_e - eco.e_floor).max(0.0) * left;
+                    p.note.push_str(&format!(
+                        "[lab_e={lab_e:.1} of {:.1} fed={fed:.2} short_lab={with:.1}]",
+                        planned_e.1
+                    ));
+                }
+            }
+        }
+        // every other job of the commander puts the game where it is built: priced as its extractors are, at the whole
+        // army's share for the part of the trip and build an enemy can be there (rs075: it died picking
+        // `radar:armrad@4288,3696` and `lab:armhp@3792,2880`, 2200-2700 out, neither job carrying any risk)
+        // - but it leaves a job once an enemy shows closing in (safety), so it dies only if the enemy is on it before it is
+        // back at cover (home, or the army): the part of the enemy's approach shorter than the commander's way to cover
+        // (rs077: `lab:armap@1168,3512 ... [com_risk=4821]` 460 from home, no enemy within 2570, and from 14:00 none of
+        // its jobs was worth doing)
+        // and the frame itself: what goes up where an enemy is before it is done is lost at the share of a raid there we
+        // don't win, as an extractor's yield is (rs083: an Aircraft Plant frame put up 8 times 3:11-3:45 beside
+        // Instigator #20370, `lab:armap@2336,2888 v=3071 ... en=227`, each one killed)
+        for p in out.iter_mut().filter(|p| p.what != "mex") {
+            let Some(pd) = self.def(p.def) else { continue };
+            // a site under a tower of theirs is lost at once and until the tower dies, as an extractor's is (`tw=`): the
+            // raid share left it open (rs133: 91 Tidal frames at the pond under a Guard, `won=0.41-0.67`, 4:32-10:00)
+            let towered = self.tower_covers(p.pos, pd);
+            let reach = if towered {
+                0.0
+            } else {
+                (ready + p.pos.d2(&self.enemy_home) / raider.max(f32::EPSILON))
+                    .min(self.foe_reach(g, p.pos))
+            };
+            // the raid standing there when it can first be there (raid_first, as every spot's risk reads it)
+            let (raid, en_raid, _) = self.raid_first(g, p.pos, ready, raider);
+            // the frame's health when the raid reaches it: the share of its build done by then (the build starts once the
+            // builder is there, `busy` less the build time)
+            let tb = self.build_secs(eco, b.build_speed, pd).max(f32::EPSILON);
+            let done = ((reach - (p.busy - tb)) / tb).clamp(0.0, 1.0);
+            let won = if towered {
+                0.0
+            } else {
+                self.spot_held(
+                    p.pos,
+                    pd,
+                    &raid,
+                    en_raid,
+                    whole,
+                    Some((pd.health * done, pd.health / tb)),
+                )
+            };
+            // a frame that dies makes nothing either: what it would make (the job's value plus its cost) is had only
+            // where it stands
+            // a frame pays nothing before it is done: a foe that arrives before then takes all of it, not the share of the
+            // build time it is there (that share is an extractor's, which yields until it dies). Priced by the share, a lab
+            // frame beside a Grunt kept 2368 of its value (rs088 f=10710: `lab:armlab v=2368 [frame_risk=4470 won=0.00]`)
+            // and about 20 lab frames went up in 30 s after our Bot Lab died at 5:55, none finished
+            // - but a frame that dies is gone only until the place is ours again: the raid that killed it still has the
+            // fight there to win, and once we win it back the job is put up again. Its cost is lost in full; what it would
+            // make is lost for the time until it is retaken and rebuilt, and in full only at the share of that fight we
+            // don't win. Lost for good, every low-health frame read as gone even beside the commander at home (rs117:
+            // `armwin@2888,168 v=-92 [frame_risk=3152 won=0.00]` 100 elmos from our start, Wind health 196; Converter
+            // `armmakr@2888,168 v=-115 [over=80.3 m=1.00][frame_risk=1937 won=0.00]`, health 167: no Wind and no
+            // Converter all game while energy stalled minutes 4-10 and was wasted at 93-153/s in minutes 12-14)
+            let (back, again) = self.retake(p.pos, &raid, whole);
+            // - under a tower the place is not won back by beating a raid: each frame dies at once, again and again, until
+            // the tower itself is killed, which is the army's job (its attack on the tower), not this one's. The retake there
+            // read the raid alone, so most of the value survived and 14 Tidal frames went up at the pond under a Guard 442
+            // off, each killed within 0.4 s, none finished (rs144 3:07-4:30: `v=12171 ... short=34.8 frame_risk=10942
+            // won=0.00`; rs143 the same at tw=1, v up to 17k)
+            let gone = if towered {
+                1.0
+            } else {
+                (1.0 - again) + again * ((back + p.busy) / h.max(f32::EPSILON)).min(1.0)
+            };
+            let lost = (pd.value(self.defs.e_per_m) + p.value.max(0.0) * gone).max(0.0)
+                * (1.0 - won)
+                * if reach < p.busy { 1.0 } else { 0.0 };
+            p.value -= lost;
+            p.face -= lost;
+            p.note.push_str(&format!(
+                "[frame_risk={lost:.0} won={won:.2} back={back:.0} again={again:.2} tw={}]",
+                towered as u8
+            ));
+            // a lab done before the raid comes still meets it, standing: it is kept at the share of that fight won by
+            // what is there in time - and the commander is then at its work, by home, not beside the site it stands at
+            // while it weighs the job. The frame risk above prices only a raid before the lab is done, so a lab 1150
+            // from home read as safe and died to the first two Instigators at 2:32, a minute after it was done (rs163:
+            // `lab:armlab@2864,272 v=3171 ... en=342`, our first Pawn at 3:00)
+            // - whenever the raid comes: a frame the commander puts up beside it is held while it builds (`won=1.00`
+            // above) and still stands alone once the commander walks home (rs164 0:49: `lab:armlab@2864,272 v=3171
+            // [frame_risk=0 won=1.00]`, the raid read as coming before the lab was done, so no standing risk; base razed
+            // by 6:00)
+            // - and so does every building that yields while it stands: a Converter, a Solar, a Construction Turret pay
+            // over time as the lab does and die to the same raid once done. Given the frame risk alone, a finished one
+            // read as safe for good: 13 Converters went up 2:08-14:00 at the base edge and the pond with no ground force
+            // of ours by them (rs206 f=4740: `convert:armmakr@2536,1464 v=9264 [frame_risk=1312 won=0.00]`), one
+            // killed by a Grunt at 4:07, the pond's at 14:20. A tower is left out: its own fight is its value.
+            if p.what != "tower" {
+                let up = if towered {
+                    0.0
+                } else {
+                    self.lab_held(g, p.pos, pd, &raid, en_raid, whole, reach)
+                };
+                let lost_up =
+                    (pd.value(self.defs.e_per_m) + p.value.max(0.0) * gone).max(0.0) * (1.0 - up);
+                p.value -= lost_up;
+                p.face -= lost_up;
+                p.note
+                    .push_str(&format!("[up_risk={lost_up:.0} up={up:.2}]"));
+            }
+            // and the builder putting it up, as at an extractor: what comes for the frame comes for it, and it dies at its own
+            // health, not the frame's (the commander's is com_risk below). Without it a Construction Bot was sent back to the
+            // site the safety check had just pulled it off, every 6-18 frames (rs140 17:25: `armck #326 leave ... dps_in=81
+            // t_die=9.4 [corraid#27203]`, 5 frames on `tower:armllt@2112,1904 v=4683 [frame_risk=0 won=1.00]`); 19 Sentry
+            // frames left to decay 12:36-19:13 and the far extractor down 10 minutes
+            if !b.commander {
+                let own = if towered {
+                    0.0
+                } else {
+                    self.spot_held(p.pos, b, &raid, en_raid, whole, None)
+                };
+                let risk = self.at_stake(g, b) * (1.0 - own) * exposure(reach, p.busy);
+                p.value -= risk;
+                p.face -= risk;
+                p.note
+                    .push_str(&format!("[b_risk={risk:.0} b_won={own:.2}]"));
+            }
+        }
+        if b.commander {
+            let stake = self.at_stake(g, b);
+            let cover: Vec<Vec3> = self
+                .army
+                .members
+                .iter()
+                .filter_map(|u| self.world.own.get(u))
+                .map(|o| o.pos)
+                .chain(std::iter::once(self.home))
+                .collect();
+            for p in out.iter_mut().filter(|p| p.what != "mex") {
+                let reach = (ready + p.pos.d2(&self.enemy_home) / raider.max(f32::EPSILON))
+                    .min(self.foe_reach(g, p.pos));
+                let back = cover
+                    .iter()
+                    .map(|c| c.d2(&p.pos))
+                    .fold(f32::INFINITY, f32::min)
+                    / b.speed.max(f32::EPSILON);
+                let caught = (back / reach.max(back).max(f32::EPSILON)).min(1.0);
+                // the way there too: the walk passes points nearer their side than the site, each reached `t` seconds in;
+                // where a raider gets there first the commander is caught on the way. Priced at the site alone, the walk
+                // to a Converter on the shelf beside our base read `com_risk=338` while the only path up ran by BARb's
+                // base; the commander died there on its third trip, our army 2-4x theirs (rs204 f=30555
+                // `convert:armmakr@2568,1080 t=169`, at (580,256) f=32475, dead to a Brute at (520,563) 18:57)
+                let route = g.path_points(b.path_type, o.pos, p.pos, b.build_distance);
+                let pts = route.len();
+                // no path given (already there, or none found): the straight walk, as `route_fire` reads it
+                let route = if pts >= 2 { route } else { vec![o.pos, p.pos] };
+                let mut walked = 0.0f32;
+                let mut on_way = 0.0f32;
+                for w in route.windows(2) {
+                    walked += w[0].d2(&w[1]);
+                    let t = walked / b.speed.max(f32::EPSILON);
+                    let r = (ready + w[1].d2(&self.enemy_home) / raider.max(f32::EPSILON))
+                        .min(self.foe_reach(g, w[1]));
+                    let bk = cover
+                        .iter()
+                        .map(|c| c.d2(&w[1]))
+                        .fold(f32::INFINITY, f32::min)
+                        / b.speed.max(f32::EPSILON);
+                    let x = exposure(r, t) * (bk / r.max(bk).max(f32::EPSILON)).min(1.0);
+                    if x <= on_way {
+                        continue;
+                    }
+                    // - and on the way it fights alone: the army's share (`whole`, 0.96 with ours 2-4x theirs) is won where
+                    // the army stands, not on a path through their side (rs204: `com_risk=812` with way=1.00 at f=30555)
+                    let them = self.raid_by(g, w[1], t, self.their_first());
+                    let mine = [(o.def, 1.0)];
+                    let alone = super::army::share(
+                        self.force_of(&mine, &them).strength(),
+                        self.force_of(&them, &mine).strength(),
+                    );
+                    on_way = on_way.max(x * (1.0 - alone));
+                }
+                let risk = stake * ((1.0 - whole) * exposure(reach, p.busy) * caught).max(on_way);
+                p.value -= risk;
+                p.face -= risk;
+                p.note.push_str(&format!("[com_risk={risk:.0} way={on_way:.2} pts={pts}]"));
+            }
+        }
+        // the way there: a builder walking through a tower's reach is shot for the time it is in it, and stands in it
+        // while it builds when the site is covered (rs111: the commander sent to a Tidal Generator in Hooked's pond past
+        // Guard #3259, seen since f=7350; the site itself was out of the Guard's reach, `energy:armtide@1560,1032 held=0.98`,
+        // and it died there at 5:01 with our army 770 against 454)
+        if b.speed > 0.0 {
+            let stake = self.at_stake(g, b);
+            let mine = b.value(ev);
+            for p in out.iter_mut() {
+                let (secs, dmg, n) = self.route_fire(
+                    g,
+                    b,
+                    o.pos,
+                    p.pos,
+                    p.busy - self.travel_secs(g, b, o.pos, p.pos),
+                );
+                if dmg <= 0.0 {
+                    continue;
+                }
+                let risk = if dmg >= b.health {
+                    stake
+                } else {
+                    mine * dmg / b.health.max(f32::EPSILON)
+                };
+                p.value -= risk;
+                p.face -= risk;
+                p.note.push_str(&format!(
+                    "[route_fire={risk:.0} secs={secs:.1} dmg={dmg:.0} pts={n}]"
+                ));
+            }
+        }
+        // one site per lab, the better one once every risk is in: a player builds the lab once, at the better place.
+        // Two sites of one lab read as two labs to the order search, which planned both and put energy first (rs164 and
+        // rs165 0:50: `lab@2864,272` and `lab@2384,1408` in one order, `energy@2536,1368 first`; no lab until 6:26)
+        let mut keep = vec![true; out.len()];
+        for i in 0..out.len() {
+            if out[i].what == "lab"
+                && out
+                    .iter()
+                    .any(|q| q.what == "lab" && q.def == out[i].def && q.value > out[i].value)
+            {
+                keep[i] = false;
+            }
+        }
+        // the dropped site goes into the kept one's note, so the log shows both places and why one won
+        let dropped: Vec<(i32, String)> = out
+            .iter()
+            .zip(&keep)
+            .filter(|(_, k)| !**k)
+            .map(|(p, _)| {
+                (
+                    p.def,
+                    format!(
+                        "[other_site@{:.0},{:.0} v={:.0} {}]",
+                        p.pos.x, p.pos.z, p.value, p.note
+                    ),
+                )
+            })
+            .collect();
+        let mut k = keep.into_iter();
+        out.retain(|_| k.next().unwrap_or(true));
+        for (def, n) in dropped {
+            if let Some(p) = out.iter_mut().find(|p| p.what == "lab" && p.def == def) {
+                p.note.push_str(&n);
+            }
+        }
+        // a job at a site out of reach takes for ever (`travel_secs` infinite, see [ANV-STUCK]): it is no job
+        out.retain(|p| p.busy.is_finite() && p.value.is_finite());
+        self.job_time("after", &mut tj);
+        out
+    }
+
+    /// The fire a builder takes on its way from `from` to `to` and while it builds there `tb` seconds: for each enemy
+    /// tower we know of that can hurt it, the stretch of the route inside the tower's reach (the engine's route; the
+    /// straight line when the engine gives none) at the builder's speed. Returns (seconds under fire, damage, route
+    /// points used, 0 for the straight line). A tower is looked at only when the route can touch its reach: a path of
+    /// length l from a to b has every point p with |a-p| + |p-b| <= l.
+    pub fn route_fire(
+        &self,
+        g: &Game,
+        b: &Def,
+        from: Vec3,
+        to: Vec3,
+        tb: f32,
+    ) -> (f32, f32, usize) {
+        let towers: Vec<(Vec3, f32, f32)> = self
+            .world
+            .enemies
+            .values()
+            .filter_map(|e| {
+                self.def(e.def)
+                    .filter(|t| !t.mobile && t.is_armed())
+                    .map(|t| (e.pos, t.range_ground, self.defs.dps(t, b)))
+            })
+            .filter(|t| t.2 > 0.0)
+            .collect();
+        if towers.is_empty() {
+            return (0.0, 0.0, 0);
+        }
+        let l = if b.path_type < 0 {
+            from.d2(&to)
+        } else {
+            self.path_len(g, b.path_type, from, to, b.build_distance)
+                .unwrap_or(from.d2(&to))
+        };
+        let near: Vec<&(Vec3, f32, f32)> = towers
+            .iter()
+            .filter(|t| t.0.d2(&from) + t.0.d2(&to) - 2.0 * t.1 <= l)
+            .collect();
+        if near.is_empty() {
+            return (0.0, 0.0, 0);
+        }
+        let route = g.path_points(b.path_type, from, to, b.build_distance);
+        let n = route.len();
+        let route = if n >= 2 { route } else { vec![from, to] };
+        let end = *route.last().unwrap_or(&to);
+        let (mut secs, mut dmg) = (0.0f32, 0.0f32);
+        for t in near {
+            let mut inside = 0.0;
+            for w in route.windows(2) {
+                inside += chord(w[0], w[1], t.0, t.1);
+            }
+            let s = inside / b.speed.max(f32::EPSILON)
+                + if end.d2(&t.0) <= t.1 {
+                    tb.max(0.0)
+                } else {
+                    0.0
+                };
+            secs += s;
+            dmg += s * t.2;
+        }
+        (secs, dmg, n)
+    }
+
+    /// What a lab at `pos` is worth for the `metal` it turns into units while it works: the best of putting it all into
+    /// one fighter (the force it makes against the enemy putting the same metal into theirs, less the metal) or of the
+    /// constructor it would make (that constructor's best job, less its cost).
+    /// The lab works from `from` seconds on for `span` seconds: only the units out before the armies meet fight there
+    /// (the share they move); the rest is the metal they take, at its price (rs051: 8 Bot Labs, each valued as if all
+    /// it would make over the horizon stood at the next meeting).
+    #[allow(clippy::too_many_arguments)]
+    fn lab_output_value(
+        &self,
+        g: &Game,
+        eco: &Eco,
+        lab: &Def,
+        pos: Vec3,
+        metal: f32,
+        energy: f32,
+        from: f32,
+        span: f32,
+    ) -> f32 {
+        let ev = self.defs.e_per_m;
+        let early = if span > 0.0 {
+            ((self.meet_secs() - from) / span).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        lab.options
+            .iter()
+            .filter_map(|&o| self.def(o))
+            .filter(|d| d.mobile)
+            .map(|d| {
+                if d.builder && !d.is_armed() {
+                    // a constructor is paid from the same metal as a fighter: a lab whose free metal pays for none adds
+                    // none (rs035: 14 labs, the later ones at free=0 each valued at a whole constructor's jobs). One
+                    // constructor's jobs are the most it brings: a second would take the same best job
+                    let by_m = metal / d.cost_m.max(f32::EPSILON);
+                    let n = if d.cost_e > 0.0 {
+                        by_m.min(energy / d.cost_e)
+                    } else {
+                        by_m
+                    };
+                    self.constructor_value(g, eco, lab, pos, d) * n.min(1.0)
+                } else if self.is_fighter(d) {
+                    // the metal is what nobody else spends (the flow is capped there): it would sit in the store, worth
+                    // itself while there is room - the lab is worth the force it makes of it beyond that. A unit takes its metal and its
+                    // energy: as many are made as the scarcer of the two pays for
+                    let by_m = metal / d.cost_m.max(f32::EPSILON);
+                    let n = if d.cost_e > 0.0 {
+                        by_m.min(energy / d.cost_e)
+                    } else {
+                        by_m
+                    };
+                    let used = n * d.cost_m;
+                    // only as much as the store has room for would keep: the rest overflows, worth nothing unspent
+                    let kept = used.min((eco.m_sto - eco.m_cur).max(0.0));
+                    let ne = n * early;
+                    self.force_value(d, ne, ne * d.value(ev)) + (used - ne * d.cost_m) * eco.p_m
+                        - kept
+                } else {
+                    f32::MIN
+                }
+            })
+            .fold(f32::MIN, f32::max)
+    }
+
+    /// Damage per second a unit took over the last army tick, and from whom (the attackers we know of).
+    /// An armed enemy with a finished building or a constructor of ours (other than `me`) in its reach: it stands at what
+    /// it fires on, so a fight with it comes to us at any speed (rs203 f=4605-4631, rs204 f=4620-4736, rs205 f=10470).
+    fn at_ours(&self, e: &crate::world::Enemy, me: i32) -> bool {
+        self.def(e.def).is_some_and(|ed| {
+            ed.is_armed()
+                && ed.mobile
+                && self.world.own.values().any(|b| {
+                    b.done
+                        && b.id != me
+                        && self.def(b.def).is_some_and(|bd| !bd.mobile || bd.builder)
+                        && b.pos.d2(&e.pos) <= ed.range_ground
+                })
+        })
+    }
+
+    fn fire_on(&self, g: &Game, o: &crate::world::Own) -> (f32, Vec<i32>) {
+        let span = (2 * SLOW) as f32 / FPS;
+        let recent: Vec<&(i32, f32, i32)> = o
+            .hits
+            .iter()
+            .filter(|h| g.frame - h.0 <= 2 * SLOW)
+            .collect();
+        let dps = recent.iter().map(|h| h.1).sum::<f32>() / span;
+        let mut who: Vec<i32> = recent
+            .iter()
+            .map(|h| h.2)
+            .filter(|a| self.world.enemies.contains_key(a))
+            .collect();
+        who.sort_unstable();
+        who.dedup();
+        (dps, who)
+    }
+
+    pub fn under_fire(&self, g: &Game, o: &crate::world::Own) -> bool {
+        self.fire_on(g, o).0 > 0.0
+    }
+
+    /// What is left of the frame the builder `o` stands at, in seconds at its own build power: none when it builds
+    /// nothing or is not there yet (safety's threat: a raider that gets there later finds the frame done)
+    pub fn frame_left(&self, o: &crate::world::Own, d: &Def) -> Option<f32> {
+        match o.job {
+            Job::Build { def, pos } => self.def(def).and_then(|bd| {
+                self.world
+                    .own
+                    .values()
+                    .filter(|q| {
+                        !q.done
+                            && q.def == def
+                            && q.pos.d2(&pos) <= (bd.xsize.max(bd.zsize).max(1) * 8) as f32
+                    })
+                    .map(|q| {
+                        let part = (q.hp / bd.health.max(f32::EPSILON)).clamp(0.0, 1.0);
+                        bd.build_time * (1.0 - part) / d.build_speed.max(f32::EPSILON)
+                    })
+                    .next()
+                    .filter(|_| {
+                        o.pos.d2(&pos) <= d.build_distance + (bd.xsize.max(bd.zsize) * 8) as f32
+                    })
+            }),
+            _ => None,
+        }
+    }
+
+    /// What threatens a builder: the fire it takes, or, not hit yet, the armed enemies coming at it. Coming is what a
+    /// player reads off the raider's heading: it is on its way when its line of travel passes within its reach of the
+    /// builder ahead of it, and it gets there before the builder could reach cover (the nearest of our army or home).
+    /// A player pulls the constructor when the raider shows, not when it fires (rs077: 45 of 47 constructors died within
+    /// 60 s of a leave that began at t_die=0.2-6). Any heading with a part toward the builder was read as coming: in
+    /// rs173 two Construction Bots 1400-2300 from a Grunt in BARb's half (blip #18578, read by its speed) left it 31
+    /// times, each leave cut by the next job pick, and no extractor stood until 9:00 (`mex=0` at every ANV-CHECK).
+    pub fn threat(&self, g: &Game, o: &crate::world::Own, army: &[Vec3]) -> (f32, Vec<i32>) {
+        let (mut dps_in, mut who) = self.fire_on(g, o);
+        if dps_in > 0.0 {
+            return (dps_in, who);
+        }
+        let Some(d) = self.def(o.def) else {
+            return (0.0, who);
+        };
+        let cover = army
+            .iter()
+            .chain(std::iter::once(&self.home))
+            .map(|p| p.d2(&o.pos))
+            .fold(f32::INFINITY, f32::min);
+        let t_safe = cover / d.speed.max(f32::EPSILON);
+        // the frame it stands at finishes in what is left of its build time at its own build power: a raider that gets
+        // there later finds it done, and the builder leaves then. Left at once, the frame decays and the metal in it is
+        // lost (rs183 2:20: three Construction Bots left frames 82-91% built for one Gator 981-1523 off, `t_die=8.1`, none
+        // came back, one extractor at 3:00). A shortage slows the build; the frame's own progress shows the pace so far
+        let finish = self.frame_left(o, d);
+        for e in self.world.enemies.values().filter(|e| e.los || e.radar) {
+            let Some(ed) = self
+                .def(e.def)
+                .filter(|ed| ed.mobile && ed.is_armed() && !ed.flies)
+            else {
+                continue;
+            };
+            let hit = self.defs.dps(ed, d);
+            let reach = self.defs.range_vs(ed, d);
+            let v = (e.vel.x * e.vel.x + e.vel.z * e.vel.z).sqrt();
+            if hit <= 0.0 || v <= 0.0 {
+                continue;
+            }
+            // the builder against the enemy's line of travel: how far ahead along it, and how far off it
+            let (rx, rz) = (o.pos.x - e.pos.x, o.pos.z - e.pos.z);
+            let along = (rx * e.vel.x + rz * e.vel.z) / v;
+            let off2 = (rx * rx + rz * rz - along * along).max(0.0);
+            if along <= 0.0 || off2 > reach * reach {
+                continue;
+            }
+            // it fires from where its reach first touches the builder on that line
+            let t_arrive =
+                (along - (reach * reach - off2).sqrt()).max(0.0) / ed.speed.max(f32::EPSILON);
+            if t_arrive <= t_safe && finish.is_none_or(|f| f >= t_arrive) {
+                dps_in += hit;
+                who.push(e.id);
+            }
+        }
+        (dps_in, who)
+    }
+
+    /// A builder under fire does what a player does with it: it fights back if it kills what shoots it before it dies,
+    /// else it leaves for the army (or home), and picks a job again once the fire stops. It dies in hp / the dps it
+    /// takes; it kills in their hp / its dps on them (rs065: the commander stood 18 s on a lab while one Grunt took it
+    /// from 3724 hp to 0; rs061: a Leveler killed it at base on a build - nothing ever read that it was hit)
+    pub fn safety(&mut self, g: &mut Game) {
+        let ids: Vec<i32> = self
+            .world
+            .own
+            .values()
+            .filter(|o| {
+                o.done
+                    && !self.army.has(o.id)
+                    && self
+                        .def(o.def)
+                        .is_some_and(|d| d.builder && !d.factory && d.mobile)
+            })
+            .map(|o| o.id)
+            .collect();
+        let army: Vec<Vec3> = self
+            .army
+            .members
+            .iter()
+            .filter_map(|u| self.world.own.get(u))
+            .map(|o| o.pos)
+            .collect();
+        // cloak: who leaves under it this tick; the rest that wear it stop paying for it
+        let mut hide: Vec<i32> = Vec::new();
+        // under threat itself: no longer on a rescue (it fights or leaves as below)
+        let mut threatened: Vec<i32> = Vec::new();
+        let eco = self.eco(g);
+        let ends = self.setup.modoption("deathmode").is_none_or(|m| m == "com");
+        let everything: f32 = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter_map(|o| self.def(o.def))
+            .map(|d| d.value(self.defs.e_per_m))
+            .sum();
+        for id in ids {
+            let Some(o) = self.world.own.get(&id) else {
+                continue;
+            };
+            let Some(d) = self.def(o.def) else { continue };
+            let (mut dps_in, who) = self.threat(g, o, &army);
+            if dps_in <= 0.0 {
+                // a fight it took on holds while one of its foes is still there to fight: seen, and no farther off than
+                // when the fight began. A raider weaving toward and away reads as a threat one tick and none the next,
+                // and on the quiet tick the job pick sent the commander off to build (rs180 f=4320-4421: `fight` at
+                // 4320 and 4350 against Incisor #16061 699 off, `build:armvp` at 4364, `build:armlab` at 4421, the
+                // commander standing from 2:30 to 3:30 while that Incisor killed an extractor, two Construction Bots
+                // and a Twilight). One moving off ends it: it is driven away, and following it is the chase that took the
+                // commander 1100 from home (rs180 f=9090-10320)
+                if let Some(foes) = self.engaged.get(&id) {
+                    let on = foes.iter().any(|(f, d0)| {
+                        self.world
+                            .enemies
+                            .get(f)
+                            .is_some_and(|e| (e.los || e.radar) && e.pos.d2(&o.pos) <= *d0)
+                    });
+                    if on {
+                        continue;
+                    }
+                    g.log(&format!(
+                        "[ANV-SAFE] f={} {} #{id} fight over at ({:.0},{:.0})",
+                        g.frame, d.name, o.pos.x, o.pos.z
+                    ));
+                    self.engaged.remove(&id);
+                    g.stop(id);
+                    if let Some(o) = self.world.own.get_mut(&id) {
+                        if matches!(o.job, Job::Fight(_)) && !self.rescue.contains_key(&id) {
+                            o.job = Job::None;
+                            o.job_frame = g.frame;
+                        }
+                    }
+                    continue;
+                }
+                // not under threat itself: an armed builder may go to a building of ours under fire
+                if d.is_armed() {
+                    let rate = self.rescue.get(&id).map_or(o.spend * o.vpm, |r| r.0);
+                    let on = match (&o.job, self.rescue.get(&id)) {
+                        (Job::Fight(p), Some(r)) => Some((*p, r.1.clone())),
+                        _ => None,
+                    };
+                    let pick = self.rescue_target(g, o, d, rate, on);
+                    let (pos, fighting, since) =
+                        (o.pos, matches!(o.job, Job::Fight(_)), g.frame - o.job_frame);
+                    let name = d.name.clone();
+                    let my_speed = d.speed;
+                    match pick {
+                        Some((to, note, foes)) => {
+                            if let Some(r) = self.rescue.get_mut(&id) {
+                                r.1 = foes.clone();
+                            }
+                            if since >= SLOW || !fighting {
+                                // straight at the raider it kills first while it is in sight or radar, else to the
+                                // building; never a fight order: on one the commander stopped to repair a building
+                                // beside it at every step and went 100 in 25 s, while a Grunt killed the Bot Lab 515
+                                // off (rs175 f=4830-5600, `building=35` in the capture)
+                                // a raider faster than us is not chased: it leaves when hit and the chase holds us
+                                // away from both jobs; standing at the building drives it off as well (rs176 2:17-3:26:
+                                // the commander after a Rover 146 elmo/s against its 30, 4 shots in 70 s, the half-built
+                                // Hovercraft Platform left to decay)
+                                let first = foes.first().copied().filter(|f| {
+                                    self.world.enemies.get(f).is_some_and(|e| {
+                                        (e.los || e.radar)
+                                            && self
+                                                .def(e.def)
+                                                .is_some_and(|ed| ed.speed <= my_speed)
+                                    })
+                                });
+                                let how = match first {
+                                    Some(f) => {
+                                        g.attack(id, f, 0);
+                                        format!("attack #{f}")
+                                    }
+                                    None => {
+                                        g.move_to(id, to, 0);
+                                        "move".to_string()
+                                    }
+                                };
+                                g.log(&format!(
+                                    "[ANV-RESCUE] f={} {} #{id} at ({:.0},{:.0}) to ({:.0},{:.0}) {how} rate={rate:.1} {note}",
+                                    g.frame, name, pos.x, pos.z, to.x, to.z
+                                ));
+                                self.rescue.insert(id, (rate, foes));
+                                if !fighting {
+                                    self.claims.retain(|c| c.2 != id);
+                                }
+                                if let Some(o) = self.world.own.get_mut(&id) {
+                                    o.job = Job::Fight(to);
+                                    o.spend = 0.0;
+                                    o.job_frame = g.frame;
+                                }
+                            }
+                        }
+                        None => {
+                            // the building is saved or lost: back to the jobs
+                            if self.rescue.remove(&id).is_some() {
+                                g.log(&format!(
+                                    "[ANV-RESCUE] f={} {} #{id} done at ({:.0},{:.0})",
+                                    g.frame, name, pos.x, pos.z
+                                ));
+                                g.stop(id);
+                                if let Some(o) = self.world.own.get_mut(&id) {
+                                    o.job = Job::None;
+                                    o.job_frame = g.frame;
+                                }
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            threatened.push(id);
+            let hp = if o.hp > 0.0 { o.hp } else { d.health };
+            let foes: Vec<&crate::world::Enemy> = who
+                .iter()
+                .filter_map(|a| self.world.enemies.get(a))
+                .collect();
+            let (mut their_hp, mut my_dps) = (0.0f32, 0.0f32);
+            // and before it fires it walks into its reach of the nearest, under fire all the way (rs071: the commander
+            // fought an Aggravator (corstorm) on t_kill=1.9 from hp 961 down to 214, the estimate never coming true)
+            let mut run: f32 = 0.0;
+            for e in &foes {
+                if let Some(ed) = self.def(e.def) {
+                    their_hp += if e.hp > 0.0 { e.hp } else { ed.health };
+                    // one standing at a building or constructor of ours is closed on and every weapon lands, the D-gun too:
+                    // read as choosing its distance, BARb's commander in our base was fought by our lasers alone
+                    // (rs205 f=10470 `t_kill=172.3 dps=47` against `corcom#11289`, measured 92-154; it left at 0.34 hp)
+                    my_dps += if self.at_ours(e, id) {
+                        self.defs.dps_reach(d, ed, 1.0, self.defs.e_ours, self.defs.e_sto_ours, 0.0)
+                    } else {
+                        self.defs.dps_ours(d, ed)
+                    } / foes.len() as f32;
+                    // under fire only inside its reach: from where its reach begins (or where it stands, nearer) to
+                    // ours. Walked from where it stood, the whole gap was paid: one Grunt still 50 s off on radar read
+                    // `t_kill=53.3 taken=3946` against hp 3700 and the commander left its lab-side job at 1:42 (rs171
+                    // f=3075, `hold ... t_kill=4.2` once it was there)
+                    run = run.max(
+                        (e.pos.d2(&o.pos).min(self.defs.range_vs(ed, d)) - d.range_ground).max(0.0)
+                            / d.speed.max(f32::EPSILON),
+                    );
+                }
+            }
+            let t_kill = if my_dps > 0.0 && their_hp > 0.0 {
+                run + their_hp / my_dps
+            } else {
+                f32::INFINITY
+            };
+            // and the fight is with what joins it before it is won: every armed enemy we see that has us in its reach
+            // within that time fires too and must be killed too (rs073: the commander fought one Brute on t_kill=6.5;
+            // 30 frames later 5 were on it, t_die=0.8, and it died at 17:21)
+            let (mut their_hp, mut n) = (their_hp, foes.len() as f32);
+            let mut my_sum = my_dps * n;
+            let mut joined: Vec<i32> = Vec::new();
+            if t_kill.is_finite() {
+                // - a tower too, when its reach covers where we stand or where we would fight from, within our reach of
+                // the nearest attacker (rs119: the commander fought toward a Grunt at (1307,929) with BARb's LLT
+                // (corllt) by it, `foes=1`, then left at t_die=1.9 with 4 on it and died at 8:13)
+                let nearest = foes
+                    .iter()
+                    .min_by(|a, b| a.pos.d2(&o.pos).total_cmp(&b.pos.d2(&o.pos)))
+                    .map(|e| e.pos);
+                for e in self
+                    .world
+                    .enemies
+                    .values()
+                    .filter(|e| (e.los || e.radar) && !who.contains(&e.id))
+                {
+                    let Some(ed) = self.def(e.def).filter(|ed| ed.is_armed() && !ed.flies) else {
+                        continue;
+                    };
+                    let hit = self.defs.dps(ed, d);
+                    let joins = if ed.mobile {
+                        (e.pos.d2(&o.pos) - ed.range_ground).max(0.0) / ed.speed.max(f32::EPSILON)
+                            <= t_kill
+                    } else {
+                        e.pos.d2(&o.pos) <= ed.range_ground
+                            || nearest
+                                .is_some_and(|p| e.pos.d2(&p) <= ed.range_ground + d.range_ground)
+                    };
+                    if hit > 0.0 && joins {
+                        dps_in += hit;
+                        their_hp += if e.hp > 0.0 { e.hp } else { ed.health };
+                        my_sum += self.defs.dps_ours(d, ed);
+                        n += 1.0;
+                        joined.push(e.id);
+                    }
+                }
+            }
+            let my_dps = my_sum / n.max(1.0);
+            let t_kill = if my_dps > 0.0 && their_hp > 0.0 {
+                run + their_hp / my_dps
+            } else {
+                f32::INFINITY
+            };
+            let t_die = hp / dps_in;
+            // but they don't all fire till the end: it kills them one at a time, and each stops firing once dead. What
+            // it takes is each one's dps for as long as that one lives, the one hurting most per second of our fire
+            // first; t_kill against t_die counted every attacker alive to the last (rs083: the commander left two
+            // Instigators 9 times of 12 on `t_die=29.5 t_kill=39.4 foes=2`, while they lived in the base and killed a
+            // Solar and 2 extractors; fought in turn it takes about 3/4 of that)
+            let mut line: Vec<(f32, f32)> = who
+                .iter()
+                .chain(joined.iter())
+                .filter_map(|a| self.world.enemies.get(a))
+                .filter_map(|e| {
+                    self.def(e.def).map(|ed| {
+                        let mine = self.defs.dps_ours(d, ed);
+                        let ehp = if e.hp > 0.0 { e.hp } else { ed.health };
+                        (
+                            self.defs.dps(ed, d),
+                            if mine > 0.0 {
+                                ehp / mine
+                            } else {
+                                f32::INFINITY
+                            },
+                        )
+                    })
+                })
+                .collect();
+            let taken = if line.is_empty() || line.iter().any(|x| !x.1.is_finite()) {
+                f32::INFINITY
+            } else {
+                line.sort_by(|a, b| (b.0 * a.1).total_cmp(&(a.0 * b.1)));
+                let mut t = run;
+                let mut sum: f32 = 0.0;
+                for &(h, k) in &line {
+                    t += k;
+                    sum += h * t;
+                }
+                sum
+            };
+            let wins = taken < hp;
+            let near = foes
+                .iter()
+                .min_by(|a, b| a.pos.d2(&o.pos).total_cmp(&b.pos.d2(&o.pos)))
+                .map(|e| e.pos);
+            // help on the way: a unit of ours that kills the attackers before the builder dies saves it at its post, as a
+            // player keeps the constructor building while the commander or a Pawn takes the scout (rs079: 147 leaves in 4
+            // min, four Construction Bots fleeing a Rover (corfav) at `t_die=23.9` while the commander fought it at
+            // `t_kill=13.8`)
+            if !wins && their_hp > 0.0 {
+                let t_help = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|q| q.done && q.id != id)
+                    .filter_map(|q| {
+                        self.def(q.def)
+                            .filter(|qd| qd.mobile && qd.is_armed())
+                            .map(|qd| (q, qd))
+                    })
+                    .map(|(q, qd)| {
+                        let dps: f32 = foes
+                            .iter()
+                            .filter_map(|e| self.def(e.def))
+                            .map(|ed| self.defs.dps(qd, ed))
+                            .sum::<f32>()
+                            / foes.len().max(1) as f32;
+                        let reach = near.map_or(f32::INFINITY, |p| {
+                            (q.pos.d2(&p) - qd.range_ground).max(0.0) / qd.speed.max(f32::EPSILON)
+                        });
+                        if dps > 0.0 {
+                            reach + their_hp / dps
+                        } else {
+                            f32::INFINITY
+                        }
+                    })
+                    .fold(f32::INFINITY, f32::min);
+                if t_help < t_die {
+                    continue;
+                }
+            }
+            // a fight it wins is fought where it stands when its reach covers theirs: what hits it is in its reach and it
+            // fires while it builds, so walking at them only leaves the job, and a raider faster than it leads it on across
+            // the map (rs117: the commander `fight at (2781,1300) to (1212,845)` after one Grunt, from minute 2 to 9 on
+            // BARb's half at (461,698), while the Solar it rated v=10296 at home waited and energy stalled minutes 4-10).
+            // It walks at them only when one outranges it and it can close on that one; one that outranges it and is
+            // faster kites it, and it leaves.
+            let outranging: Vec<(i32, &Def)> = foes
+                .iter()
+                .filter_map(|e| self.def(e.def).map(|ed| (e.id, ed)))
+                .filter(|(_, ed)| ed.range_ground > d.range_ground)
+                .collect();
+            // - but one firing on a building of ours stands there till the building is down: it is not kiting, and the
+            // commander closes on it (rs177 8:22-9:00: 44 `leave` at hp 98-100% from Thuds - 45 elmo/s against 37.5, reach
+            // over its 300 - shelling the Vehicle Plant and the Bot Lab, `t_die=16.7 t_kill=12.7`; both labs lost)
+            let on_ours: Vec<i32> = self
+                .world
+                .own
+                .values()
+                .filter(|b| self.def(b.def).is_some_and(|bd| !bd.mobile))
+                .flat_map(|b| self.fire_on(g, b).1)
+                // - and one with a building of ours in its reach, between shots or between targets: read off its shots
+                // alone, a Gator on the lab dropped out each reload, read as `coming`, and the hold stopped the fight the
+                // commander had picked the tick before (rs203 f=4605 `fight ... corgator#12390`, STOP at f=4631, the
+                // commander still 17 s while it burnt the lab; again f=21414/21438). A constructor of ours is in it too: it
+                // stands at its job like a building (rs204 f=4620-4736: the hold stopped the commander while a Grunt shot
+                // Construction Bot #21145 and then an extractor)
+                .chain(
+                    self.world
+                        .enemies
+                        .iter()
+                        .filter(|(_, e)| self.at_ours(e, id))
+                        .map(|(&eid, _)| eid),
+                )
+                .collect();
+            // - nor one standing or coming on: kiting is moving off as we close, read off its heading as a player sees it
+            // (rs177 f=15960-16050: Thuds standing 520-560 off and firing, `t_die=16.7 t_kill=12.7`, left 32 times)
+            let going = |eid: &i32| {
+                self.world.enemies.get(eid).is_some_and(|e| {
+                    e.vel.x * (e.pos.x - o.pos.x) + e.vel.z * (e.pos.z - o.pos.z) > 0.0
+                })
+            };
+            let kited = !outranging.is_empty()
+                && outranging
+                    .iter()
+                    .all(|(eid, ed)| ed.speed >= d.speed && !on_ours.contains(eid) && going(eid));
+            // - with no job too: idle, it waits where it stands for what comes into its reach rather than follow a raider
+            // off (rs119: `fight at (1525,975) to (1307,929)` after one Grunt, into an LLT; dead at 8:13)
+            // It holds only while what it fights is in its reach, or is a faster foe moving off (the rs117 chase): a foe
+            // outside its reach shooting a building of ours is not fought from where it stands (rs179 2:43-2:57: 23 `hold`
+            // at (2453,1338), `t_kill=0.7`, no shot fired, while a Grunt killed the Bot Lab frame 180 off and then an
+            // extractor frame)
+            let first = foes
+                .iter()
+                .min_by(|a, b| a.pos.d2(&o.pos).total_cmp(&b.pos.d2(&o.pos)));
+            let in_reach = first.is_some_and(|e| e.pos.d2(&o.pos) <= d.range_ground);
+            let fleeing = first.is_some_and(|e| {
+                self.def(e.def).is_some_and(|ed| ed.speed >= d.speed)
+                    && going(&e.id)
+                    && !on_ours.contains(&e.id)
+            });
+            // - and one coming on: outranging nothing of ours, it must come into our reach to fire, and the commander fires
+            // while it builds; walking at it gives up the job for a fight that comes to it anyway (rs186 f=3105: the
+            // commander 280 off its Tidal turned back `fight at (1809,1158) to (2748,1487)` after a Rascal 996 off, the
+            // Tidal never built; the Hooked winner f2b2c46a had one at that very site by 0:34). A foe standing still is
+            // not coming: it fires on something else (the rs179 Grunt on the Bot Lab)
+            // (rs186 decide f=3765: a Gator shooting our Solars read as coming and the commander held while it burnt them)
+            let coming = first.is_some_and(|e| {
+                !on_ours.contains(&e.id)
+                    && e.vel.x * (o.pos.x - e.pos.x) + e.vel.z * (o.pos.z - e.pos.z) > 0.0
+            });
+            // - and one moving faster than it now, whatever its heading: the fight is its choice, a walk at it can't force
+            // one, and the job waits for nothing (rs186 f=3046-3105: a Rascal crossing at 111 elmo/s, firing on a building
+            // 996 off, drew the commander off its Tidal). One standing at a building of ours moves at nothing and is
+            // walked to (the rs179 Grunt on the Bot Lab frame)
+            // A raider firing on a building of ours is not that: it strafes while it fires, faster than the commander, and
+            // stays till the building is down, so it is walked to like the others on ours (rs197 f=6825-7080: `hold
+            // t_kill=4.7 t_die=39.5` while Incisor #3073 killed 5 Solars ~460 off; engaged later it killed 5 Incisors for
+            // 73 hp. rs195 f=4200: Grunt #27508 killed the Tidal 415-720 off the holding commander)
+            let outpaces = first.is_some_and(|e| {
+                !on_ours.contains(&e.id) && (e.vel.x * e.vel.x + e.vel.z * e.vel.z).sqrt() * FPS > d.speed
+            });
+            if wins
+                && near.is_some()
+                && outranging.is_empty()
+                && (in_reach || fleeing || coming || outpaces)
+            {
+                // an earlier fight order would walk it on: idle, it stops where it is
+                if matches!(o.job, Job::None | Job::Fight(_)) {
+                    g.stop(id);
+                }
+                if g.frame - o.job_frame >= SLOW {
+                    g.log(&format!(
+                        "[ANV-SAFE] f={} {} #{} hold at ({:.0},{:.0}) hp={hp:.0} dps_in={dps_in:.0} t_die={t_die:.1} t_kill={t_kill:.1} taken={taken:.0} range={:.0} foes={}",
+                        g.frame, d.name, id, o.pos.x, o.pos.z, d.range_ground, foes.len()
+                    ));
+                }
+                continue;
+            }
+            // a faster foe that outranges it is not left behind either: it follows and fires the whole walk out, so leaving
+            // pays only where the walk to cover costs less than the fight (rs155 6:38-8:00: the commander left one Brute
+            // 105 times in a row, `t_die=33.7 t_kill=5.0 taken=405` at hp=2723, cut each time by the next job pick, built
+            // nothing and fell from 2723 hp to 1711; the Brute followed it all the way). The walk is the one to home or
+            // the army, whichever is nearer
+            let chased = kited && {
+                let cover = army
+                    .iter()
+                    .chain(std::iter::once(&self.home))
+                    .map(|p| p.d2(&o.pos))
+                    .fold(f32::INFINITY, f32::min);
+                dps_in * cover / d.speed.max(f32::EPSILON) >= taken
+            };
+            let (what, to) = if wins && near.is_some() && (!kited || chased) {
+                let target = foes
+                    .iter()
+                    .filter(|e| {
+                        self.def(e.def)
+                            .is_some_and(|ed| ed.range_ground > d.range_ground)
+                    })
+                    .min_by(|a, b| a.pos.d2(&o.pos).total_cmp(&b.pos.d2(&o.pos)))
+                    .map(|e| e.pos);
+                ("fight", target.or(near).unwrap_or(o.pos))
+            } else {
+                // away from what shoots it: the nearest of our army that stands farther from the attackers than the
+                // builder does, else home (rs068: armck #21011 left 'to' the army, which was the fight, t_die=0.6)
+                let threat = near.unwrap_or(o.pos);
+                let mine = o.pos.d2(&threat);
+                // - and out of the reach of every armed enemy we see there, or it stands under their fire still (rs074: the
+                // commander 'left' to the nearest Pawn for 108 s, inside the Aggravators' 475 reach, and died at 13:13)
+                let shot = |p: &Vec3| {
+                    self.world
+                        .enemies
+                        .values()
+                        .filter(|e| e.los || e.radar)
+                        .filter_map(|e| {
+                            self.def(e.def)
+                                .filter(|ed| ed.is_armed() && !ed.flies)
+                                .map(|ed| (e, ed))
+                        })
+                        .any(|(e, ed)| e.pos.d2(p) <= ed.range_ground)
+                };
+                // - and reached moving away from the threat, not past it (rs076: armck #12104 at (2299,2818) sent 1950 east
+                // to a Pawn beyond the enemy while home lay 780 west)
+                let away = |p: &Vec3| {
+                    (p.x - o.pos.x) * (threat.x - o.pos.x) + (p.z - o.pos.z) * (threat.z - o.pos.z)
+                        <= 0.0
+                };
+                // home is cover too, and the nearer of the two wins (rs079: `armck #14928 leave at (1228,3196) to
+                // (5978,4141)` - a Pawn 4800 out by BARb's base preferred to home 300 away)
+                // home passes the same tests: when their army stands at our base, home is the fight, and a walk there
+                // crosses it (rs162 15:40: the commander left the corner (2930,568) 'to' home (2530,1374) through a
+                // Leveler, an Instigator and a Brute at our start, dps_in=771, and died at (2473,1370)). With no cover
+                // that passes, it walks straight off the threat until out of every foe's reach, within the map
+                let off = || {
+                    let reach = foes
+                        .iter()
+                        .filter_map(|e| self.def(e.def))
+                        .map(|ed| ed.range_ground)
+                        .fold(0.0, f32::max);
+                    let (dx, dz) = (o.pos.x - threat.x, o.pos.z - threat.z);
+                    let n = (dx * dx + dz * dz).sqrt().max(f32::EPSILON);
+                    let step = (reach - n).max(0.0) + d.speed * t_die.max(1.0 / 30.0);
+                    let (w, h) = g.map_size();
+                    Vec3::new(
+                        (o.pos.x + dx / n * step).clamp(0.0, w),
+                        o.pos.y,
+                        (o.pos.z + dz / n * step).clamp(0.0, h),
+                    )
+                };
+                let to = army
+                    .iter()
+                    .chain(std::iter::once(&self.home))
+                    .filter(|p| p.d2(&threat) > mine && !shot(p) && away(p))
+                    .min_by(|a, b| a.d2(&o.pos).total_cmp(&b.d2(&o.pos)))
+                    .copied()
+                    .unwrap_or_else(off);
+                ("leave", to)
+            };
+            // a player cloaks the commander to walk out of a fight it can't win (owner, 2026-11-30: "also use the fucking
+            // cloak"; rs144: the commander left at hp=424 with three Grunts on it, faster than it, and died 2 s later at
+            // (2530,1377)). What can't be seen can't be aimed at: it pays when the share of the unit lost on the walk out,
+            // at what the unit is worth (the commander: everything, when its death ends the game), exceeds the energy
+            // the walk costs cloaked and moving at what energy is worth now. It hides only from foes farther than its
+            // decloak distance, and only while the store pays the whole walk (an empty store drops it mid-way)
+            if what == "leave" && d.can_cloak {
+                let t_go = o.pos.d2(&to) / d.speed.max(f32::EPSILON);
+                let need = d.cloak_cost_moving * t_go;
+                let seen_by = foes.iter().any(|e| e.pos.d2(&o.pos) <= d.decloak_dist);
+                let worth = if ends && d.commander {
+                    everything
+                } else {
+                    d.value(self.defs.e_per_m)
+                } * (dps_in * t_go / hp.max(f32::EPSILON)).min(1.0);
+                let cost = need * eco.p_e;
+                if !seen_by && eco.e_cur >= need && worth > cost {
+                    hide.push(id);
+                    if !o.cloaked {
+                        g.cloak(id, true);
+                        g.log(&format!(
+                            "[ANV-CLOAK] f={} {} #{id} on at ({:.0},{:.0}) to ({:.0},{:.0}) t_go={t_go:.1} need_e={need:.0} e={:.0} worth={worth:.0} cost={cost:.0}",
+                            g.frame, d.name, o.pos.x, o.pos.z, to.x, to.z, eco.e_cur
+                        ));
+                    }
+                }
+            }
+            let pos = o.pos;
+            // who shoots, with its dps on this builder and how far it is (it showed our dps on them: always -0 for an unarmed
+            // builder, rs174 `corak#30170:-0@127` while `dps_in` was 57-373)
+            let names: Vec<String> = foes
+                .iter()
+                .map(|e| {
+                    format!(
+                        "{}#{}:{:.0}@{:.0}",
+                        self.def(e.def).map_or("?", |x| x.name.as_str()),
+                        e.id,
+                        self.def(e.def).map_or(0.0, |ed| self.defs.dps(ed, d)),
+                        e.pos.d2(&pos)
+                    )
+                })
+                .collect();
+            // the order once per tick of fire: the engine keeps it until the next
+            if g.frame - o.job_frame < SLOW && matches!(o.job, Job::None | Job::Fight(_)) {
+                continue;
+            }
+            if what == "fight" {
+                g.fight_to(id, to, 0);
+            } else {
+                g.move_to(id, to, 0);
+            }
+            let took: Vec<(i32, f32)> = foes.iter().map(|e| (e.id, e.pos.d2(&pos))).collect();
+            // the frame it stands at, seconds left at its build power: a coming foe that gets there later is not counted
+            // (threat); logged so a leave from a frame shows what it weighed (rs184 spectator: the leave could not be read)
+            let fin = self
+                .world
+                .own
+                .get(&id)
+                .and_then(|o| self.frame_left(o, d))
+                .map_or("-".to_string(), |f| format!("{f:.1}"));
+            g.log(&format!(
+                "[ANV-SAFE] f={} {} #{} {} at ({:.0},{:.0}) to ({:.0},{:.0}) hp={hp:.0} dps_in={dps_in:.0} t_die={t_die:.1} t_kill={t_kill:.1} taken={taken:.0} fin={fin} e_free={:.0} dps={my_dps:.0} foes={} [{}]",
+                g.frame, d.name, id, what, pos.x, pos.z, to.x, to.z, self.defs.e_ours, foes.len(), names.join(" ")
+            ));
+            if what == "fight" {
+                self.engaged.insert(id, took);
+            } else {
+                self.engaged.remove(&id);
+            }
+            // the extractor it walks away from is still the one it is taking (rs187 f=6000-6150: constructor 7562's claim
+            // at (1096,1272) came and went with each leave from one Gator, and the army's front flipped with it)
+            if let Some(Job::Build { def, pos }) = self.world.own.get(&id).map(|o| o.job.clone()) {
+                if self.def(def).is_some_and(|d| d.is_mex()) {
+                    self.leave_claim.insert(id, pos);
+                }
+            }
+            if let Some(o) = self.world.own.get_mut(&id) {
+                // a fight is a job: the pick leaves it be until it is over (above)
+                o.job = if what == "fight" {
+                    Job::Fight(to)
+                } else {
+                    Job::None
+                };
+                o.spend = 0.0;
+                o.job_frame = g.frame;
+            }
+        }
+        // a rescue that turns into a threat to the rescuer ends with its order: the engine kept the commander's ATTACK on
+        // a Rover for 70 s after safety took over, as `hold` gives no order (rs176 f=4100-6185, STOP only at the end)
+        for id in threatened {
+            if self.rescue.remove(&id).is_some() {
+                g.stop(id);
+            }
+        }
+        for o in self.world.own.values_mut() {
+            let on = hide.contains(&o.id);
+            if o.cloaked && !on {
+                g.cloak(o.id, false);
+                g.log(&format!(
+                    "[ANV-CLOAK] f={} #{} off at ({:.0},{:.0})",
+                    g.frame, o.id, o.pos.x, o.pos.z
+                ));
+            }
+            o.cloaked = on;
+        }
+        // old hits drop out once past the window
+        let f = g.frame;
+        for o in self.world.own.values_mut() {
+            o.hits.retain(|h| f - h.0 <= 2 * SLOW);
+        }
+    }
+
+    /// The worth in metal of `rate` energy a second over `secs` (a cost when negative). Energy short now is worth `p_e`, but
+    /// a lasting draw is met by building its energy: our builder's cheapest producer per energy a second (its metal and
+    /// energy cost, at what energy buys through a converter), paid once - so a draw costs the lesser of the two. Surplus
+    /// energy is worth `p_e` while it covers the shortage only as long as no producer is cheaper, so it takes the same bound.
+    pub fn energy_flow(&self, b: &Def, g: &Game, eco: &Eco, rate: f32, secs: f32) -> f32 {
+        let at_price = rate * eco.p_e * secs;
+        let make = b
+            .options
+            .iter()
+            .filter_map(|&i| self.def(i))
+            .filter(|d| d.weapons.is_empty() && !d.factory)
+            .filter_map(|d| {
+                let er = energy_rate(d, g);
+                (er > 0.0).then(|| d.value(self.defs.e_per_m) / er)
+            })
+            .fold(f32::INFINITY, f32::min);
+        if rate < 0.0 {
+            at_price.max(rate * make)
+        } else {
+            at_price.min(rate * make).max(rate * eco.e_floor * secs)
+        }
+    }
+
+    /// The measured life of an extractor at `at`: the time between our losses there - from when we first began one there
+    /// to now, over how many died there (the mean of an exponential life, as the constructors' life is reckoned). None
+    /// while none has died there. The time since counts while the spot stands empty too, so a spot the raids leave alone
+    /// reads safer again by the minute, as a player retakes it once the raiders are gone. The raid model counts one raid
+    /// and the army winning the spot back for the rest of the game; the game showed the raid coming back (rs180: (1984,640)
+    /// begun 3 times and lost each time, after 10 to 64 s, while it read `kept=263/369 held=0.00 won=0.92`)
+    fn spot_life(&self, g: &Game, at: Vec3, d: &Def) -> Option<f32> {
+        // the same spot: within the extractor's footprint of it (8 elmos a footprint square)
+        let r = (d.xsize.max(d.zsize).max(1) * 8) as f32;
+        let is_mex = |def: i32| self.def(def).is_some_and(|x| x.is_mex());
+        let (n, first) = self
+            .world
+            .deaths
+            .iter()
+            .filter(|x| is_mex(x.0) && x.1.d2(&at) <= r)
+            .fold((0usize, g.frame), |(n, f), x| (n + 1, f.min(x.4)));
+        (n > 0).then(|| (seconds(g.frame - first) / n as f32).max(1.0 / FPS))
+    }
+
+    /// Under a spot's measured life `l`: the seconds of `left` an extractor stands there once up, counting that its frame
+    /// must first live through the `tb` seconds of its build (rs181: capping the standing time alone left `v=505
+    /// kept=247/890` at (1984,1272), a frame begun at 9:25 and killed at 9:29 - 10 of 11 frames lost, 8 unfinished), and
+    /// the share of a builder standing there `tb` seconds that meets the next raid
+    fn spot_odds(l: Option<f32>, tb: f32, left: f32) -> (f32, f32) {
+        match l {
+            None => (left, 0.0),
+            Some(l) => {
+                let up = (-tb / l).exp();
+                (up * l * (1.0 - (-left / l).exp()), 1.0 - up)
+            }
+        }
+    }
+
+    /// The building of ours under fire an armed builder (the commander) goes to save, as a player sends the commander at
+    /// the raider on the lab: one it gets to before the attackers kill it (their dps on it against its hp), whose
+    /// attackers it beats (what they take of it, killed one at a time as `safety` reckons them), and that is worth more
+    /// than its time away - there and back and the fight, at the value a second of its time makes at its job (`rate`) -
+    /// and the hp it spends, at its value per hp. Worth: the building's value and the builder time a rebuild takes at that
+    /// rate. Without it one Grunt killed our Bot Lab in 32 s, 790 from the commander at home, which had beaten Grunts
+    /// alone at 2:43 (rs174 3:23-3:55; the army's one Pawn stood 480 off).
+    /// `on`: the building it is already going to. A raider fires in bursts and the last second's hits miss it between them,
+    /// so there one in sight with the building in its reach counts too (counted by hits alone, the rescue of the Bot Lab
+    /// ended and began again every 3-4 s in the rs174 replay, a stop order each time).
+    fn rescue_target(
+        &self,
+        g: &Game,
+        o: &crate::world::Own,
+        d: &Def,
+        rate: f32,
+        on: Option<(Vec3, Vec<i32>)>,
+    ) -> Option<(Vec3, String, Vec<i32>)> {
+        let hp = if o.hp > 0.0 { o.hp } else { d.health };
+        let ev = self.defs.e_per_m;
+        let mut best: Option<(f32, Vec3, String, Vec<i32>)> = None;
+        // a frame too, for the share of it already built (rs179 2:54-3:00: a Grunt killed a Bot Lab frame and an
+        // extractor frame while the commander stood 100-330 off; with finished buildings only, neither was a candidate)
+        for b in self.world.own.values() {
+            let Some(bd) = self.def(b.def).filter(|bd| !bd.mobile) else {
+                continue;
+            };
+            let built = if b.done {
+                1.0
+            } else {
+                g.unit_progress(b.id).clamp(0.0, 1.0)
+            };
+            if built <= 0.0 {
+                continue;
+            }
+            let (_, mut who) = self.fire_on(g, b);
+            if let Some((_, had)) = on.as_ref().filter(|x| x.0.d2(&b.pos) <= f32::EPSILON) {
+                // the raiders it came for stay until killed or seen gone (in sight or radar, out of their reach of it);
+                // a raider shooting from the dark leaves no mark between hits (rs174 f=6180-6510: the Bot Lab's
+                // Grunt out of sight, the rescue let go for 11 s), and one in sight in reach of it counts too
+                let body = bd.radius;
+                let reach = |e: &crate::world::Enemy| {
+                    self.def(e.def).is_some_and(|ed| {
+                        ed.mobile && ed.is_armed() && e.pos.d2(&b.pos) <= ed.range_ground + body
+                    })
+                };
+                let more: Vec<i32> = self
+                    .world
+                    .enemies
+                    .values()
+                    .filter(|e| !who.contains(&e.id))
+                    .filter(|e| {
+                        if e.los || e.radar {
+                            reach(e)
+                        } else {
+                            had.contains(&e.id)
+                        }
+                    })
+                    .map(|e| e.id)
+                    .collect();
+                who.extend(more);
+            }
+            let foes: Vec<(&crate::world::Enemy, &Def)> = who
+                .iter()
+                .filter_map(|a| self.world.enemies.get(a))
+                .filter_map(|e| {
+                    self.def(e.def)
+                        .filter(|ed| ed.mobile && ed.is_armed())
+                        .map(|ed| (e, ed))
+                })
+                .collect();
+            if foes.is_empty() {
+                continue;
+            }
+            let on_b: f32 = foes.iter().map(|(_, ed)| self.defs.dps(ed, bd)).sum();
+            let b_hp = if b.hp > 0.0 { b.hp } else { bd.health };
+            let t_b = b_hp / on_b.max(f32::EPSILON);
+            let t_go = (o.pos.d2(&b.pos) - d.range_ground).max(0.0) / d.speed.max(f32::EPSILON);
+            if t_go >= t_b {
+                continue;
+            }
+            // killed one at a time, the one hurting it most per second of our fire first (as in safety)
+            let mut line: Vec<(f32, f32, i32)> = foes
+                .iter()
+                .map(|(e, ed)| {
+                    let mine = self.defs.dps_ours(d, ed);
+                    let ehp = if e.hp > 0.0 { e.hp } else { ed.health };
+                    (
+                        self.defs.dps(ed, d),
+                        if mine > 0.0 {
+                            ehp / mine
+                        } else {
+                            f32::INFINITY
+                        },
+                        e.id,
+                    )
+                })
+                .collect();
+            if line.iter().any(|x| !x.1.is_finite()) {
+                continue;
+            }
+            line.sort_by(|a, b| (b.0 * a.1).total_cmp(&(a.0 * b.1)));
+            let (mut t, mut taken) = (0.0f32, 0.0f32);
+            for &(h, k, _) in &line {
+                t += k;
+                taken += h * t;
+            }
+            if taken >= hp {
+                continue;
+            }
+            let spent = taken / d.health.max(f32::EPSILON) * d.value(ev);
+            let rebuild = bd.build_time / d.build_speed.max(f32::EPSILON);
+            let worth = (bd.value(ev) + rate * rebuild) * built;
+            let cost = rate * (2.0 * t_go + t) + spent;
+            let net = worth - cost;
+            if net > 0.0 && best.as_ref().is_none_or(|x| net > x.0) {
+                let note = format!(
+                    "[save={}@{:.0},{:.0} worth={worth:.0} cost={cost:.0} t_go={t_go:.1} t_b={t_b:.1} t_fight={t:.1} taken={taken:.0}/{hp:.0} foes={}]",
+                    bd.name,
+                    b.pos.x,
+                    b.pos.z,
+                    foes.iter().map(|(e, ed)| format!("{}#{}", ed.name, e.id)).collect::<Vec<_>>().join(",")
+                );
+                // in the order it kills them: the first is the one it attacks
+                best = Some((net, b.pos, note, line.iter().map(|x| x.2).collect()));
+            }
+        }
+        best.map(|(_, p, n, f)| (p, n, f))
+    }
+
+    /// A build order given and not yet arrived at the unit (see on_frame), and not found lost.
+    pub fn in_flight(&self, u: i32) -> bool {
+        self.order_watch.iter().any(|w| w.0 == u && !w.4)
+    }
+
+    pub fn builders(&mut self, g: &mut Game) {
+        // a walk that does not get there: a builder that came no closer to its site than its best for as long as walking
+        // the rest from there takes (and its order to arrive) is blocked - a player sees a unit that should have arrived
+        // pushing at the same spot. Its job goes, and the site is out of reach for its move type (rs189: the commander's
+        // Beamer order at (2176,1488) from 6:23 to 12:20, the commander pressing north at (2205,1728), z unchanged for
+        // ten minutes, a cliff of 100 between it and the site; nothing built from 5:01 to 12:27)
+        let walkers: Vec<(i32, Vec3, f32, f32, f32, i32, i32)> = self
+            .world
+            .own
+            .values()
+            .filter_map(|o| match o.job {
+                // reached from the footprint's edge: a builder at work stands up to half the building off its centre
+                Job::Build { def, pos } => self
+                    .def(o.def)
+                    .filter(|d| d.mobile && d.speed > 0.0 && !d.flies)
+                    .map(|d| {
+                        let foot = self.def(def).map_or(0.0, |b| (b.xsize.max(b.zsize) * 8) as f32);
+                        // the way left along the path: a detour walks off from the site in a straight line (rs189
+                        // f=18150-19350: a Construction Bot 317 -> 681 straight off on its way round)
+                        let left = self
+                            .path_len(g, d.path_type, o.pos, pos, d.build_distance)
+                            .unwrap_or(o.pos.d2(&pos));
+                        (o.id, pos, left, d.build_distance + foot / 2.0, d.speed, d.path_type, o.hit)
+                    }),
+                _ => None,
+            })
+            .collect();
+        let mut stuck: Vec<(i32, i32, Vec3, f32, f32)> = Vec::new();
+        for (id, pos, dist, reach, speed, pt, hit) in walkers {
+            let e = self.walk_best.entry(id).or_insert((pos, dist, g.frame));
+            // one fighting or hit since is held by the fight or the safety check, not by the ground
+            if e.0.d2(&pos) > 0.0 || dist < e.1 || hit > e.2 || self.engaged.contains_key(&id) {
+                *e = (pos, dist, g.frame);
+                continue;
+            }
+            // the path is measured to the reach already; the reach to the footprint only tells one that arrived
+            let rest = if e.1 <= reach { 0.0 } else { e.1 };
+            // and still walking: one at work, or waiting on its order, stands (rs189 f=2100-2190: the commander built a
+            // Solar from 185 off its centre, the reach counted to the footprint's corner, at speed 0)
+            let v = g.unit_vel(id);
+            let walking = v.x.hypot(v.z) > 0.0;
+            if walking && rest > 0.0 && g.frame - e.2 > (rest / speed * FPS) as i32 + self.order_delay {
+                stuck.push((id, pt, pos, e.1, (g.frame - e.2) as f32 / FPS));
+            }
+        }
+        for (u, pt, pos, best, secs) in stuck {
+            g.log(&format!("[ANV-STUCK] f={} #{u} site ({:.0},{:.0}) best={best:.0} for {secs:.0} s: out of reach", g.frame, pos.x, pos.z));
+            self.no_reach.push((pt, pos));
+            self.walk_best.remove(&u);
+            self.claims.retain(|c| c.2 != u);
+            g.stop(u);
+            if let Some(o) = self.world.own.get_mut(&u) {
+                o.job = Job::None;
+                o.spend = 0.0;
+            }
+        }
+        let army: Vec<Vec3> = self
+            .army
+            .members
+            .iter()
+            .filter_map(|u| self.world.own.get(u))
+            .map(|o| o.pos)
+            .collect();
+        let idle: Vec<i32> = self
+            .world
+            .own
+            .values()
+            // a helper (a guard never ends, so the engine never calls it idle) weighs the jobs again each slow update
+            // (rs040: 7 picks between 1:40 and 5:00, the commander guarding the lab while extractors stood at 4)
+            // a build order the engine dropped without starting it (no site, blocked) leaves no order and no idle call:
+            // the builder is free once a slow update has passed with nothing queued (rs042: the commander stood from
+            // 1:36 to the end after a wind order that never started)
+            .filter(|o| {
+                o.done
+                    && (o.job == Job::None
+                        || matches!(o.job, Job::Assist(_)) && g.frame - o.job_frame >= SLOW
+                        // a reclaim order is held once the slowest order yet could have arrived (`order_delay`, measured)
+                        || matches!(o.job, Job::Reclaim(_))
+                            && g.unit_order_count(o.id) == 0
+                            && g.frame - o.job_frame > self.order_delay
+                        || matches!(o.job, Job::Build { .. })
+                            && g.unit_order_count(o.id) == 0
+                            && !self.in_flight(o.id))
+            })
+            .filter(|o| {
+                self.def(o.def)
+                    .is_some_and(|d| d.builder && !d.factory && d.mobile)
+            })
+            .filter(|o| !self.army.has(o.id))
+            // one under fire, or with a raider coming at it, is the safety check's: it fights back or leaves, and picks
+            // again once the threat passes. Under fire alone, one that left a raider still on its way was idle at once
+            // and sent back out by the next pick, 15 frames later (rs173: 31 leaves from blip #18578, `mex=0` to 9:00)
+            .filter(|o| self.threat(g, o, &army).0 <= 0.0)
+            // nor one in a fight it took on: the engine calls it idle when its fight order reaches the spot, which clears
+            // the job, and the pick sent it off with the foe still there (rs183 f=5190: `fight` on a Gator at 387 at
+            // f=5175, `energy:armtide@1560,1032` picked 15 frames later, and the Gator killed three Solars behind it)
+            .filter(|o| !self.engaged.contains_key(&o.id))
+            .map(|o| o.id)
+            .collect();
+        for bid in idle {
+            // a dropped build order is no job: its spend must not price the builder's next pick (rs043: an order given
+            // as a building finished was dropped by the engine every time, and its 8.4 metal/s still counted raised pM
+            // from 1.00 to 7.48 at the re-pick 15 frames later, which turned every Solar and lab pick into an extractor)
+            // and its claim goes with it: kept, the spot was hidden from the very builder that dropped it, which then
+            // took the next spot over and over (rs079: the commander's extractor orders at (1176,3336), (1256,3704),
+            // (1992,3288) gone 15 frames after each, one more spot each time; one extractor until 2:12)
+            let mut dropped = None;
+            let in_flight = self.in_flight(bid);
+            if let Some(o) = self.world.own.get_mut(&bid) {
+                if let Job::Build { def, pos } = o.job {
+                    if g.unit_order_count(bid) == 0 && !in_flight {
+                        dropped = Some((def, pos, g.frame - o.job_frame, o.pos));
+                        o.job = Job::None;
+                        o.spend = 0.0;
+                    }
+                }
+            }
+            if let Some((def, pos, age, at)) = dropped {
+                self.claims.retain(|c| c.2 != bid);
+                // was it built? a building of ours of that def standing there now means the order ended in it
+                let built = self.world.own.values().any(|q| {
+                    q.def == def
+                        && q.pos.d2(&pos)
+                            < self
+                                .def(def)
+                                .map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32)
+                });
+                if !built {
+                    g.log(&format!(
+                        "[ANV-DROP] f={} u={bid} {} at ({:.0},{:.0}) after {age} frames, builder at ({:.0},{:.0}) can_build={}",
+                        g.frame,
+                        self.def(def).map_or("?", |d| d.name.as_str()),
+                        pos.x,
+                        pos.z,
+                        at.x,
+                        at.z,
+                        g.can_build_at(def, pos, 0)
+                    ));
+                }
+            }
+            // a builder with orders but no job of ours is helping (a guard never ends): it takes a job as soon as one
+            // pays, and keeps helping otherwise
+            let helping = self
+                .world
+                .own
+                .get(&bid)
+                .is_some_and(|o| matches!(o.job, Job::Assist(_)))
+                || g.unit_order_count(bid) > 0;
+            let eco = self.eco(g);
+            let mut jobs = self.jobs(g, &eco, bid);
+            jobs.retain(|j| {
+                !self
+                    .refused
+                    .iter()
+                    .any(|r| r.0 == bid && r.1 == j.def && r.2.d2(&j.pos) < f32::EPSILON)
+            });
+            jobs.sort_by(|a, b| {
+                (b.value / b.busy.max(f32::EPSILON))
+                    .total_cmp(&(a.value / a.busy.max(f32::EPSILON)))
+            });
+            // the ratio rule (value per second of the builder's time) orders jobs that all start where the builder stands;
+            // a job far off also leaves it there, and the next job waits the walk back. Of two jobs, A goes first when the
+            // other waits less value that way: vB x (A's time + walk A->B - B's own walk) against vA x (B's time + walk B->A
+            // - A's own walk) (rs133: the commander walked 46 s to the corner extractor `v=10972` before the middle one 18 s
+            // off `v=4327`, a near tie by ratio; the lab went up at the corner, the middle extractor at 2:55, the first Tidal
+            // at 2:39. The winner from the same start, 1415ee6a team 0: middle extractor 0:14, Tidal 0:46, lab 0:54 by the
+            // pond, the corner extractor by a Construction Bot at 2:31)
+            if let Some((bd, cur)) = self
+                .world
+                .own
+                .get(&bid)
+                .and_then(|o| self.def(o.def).map(|d| (d, o.pos)))
+            {
+                // every job against every other: a running contest against the leader alone is not an order - the corner
+                // extractor (57 s off) beat the Tidal, the Radar beside the builder beat the corner extractor, and the Radar
+                // `v=157` went up first at 0:23 under the Tidal `v=4606` and the lab `v=3977`; the lab was done at 1:20
+                // (rs139 f=645; the winner's at 0:54, 1415ee6a team 0). The order is the one that leaves the least value
+                // waiting: each step - the walk to a job and its build - holds back every job not yet done, so the whole
+                // order is costed exactly by the jobs done so far and the last one (a subset search); the first job of the
+                // best order goes first. Pairwise advantages summed are not that order: they put the corner extractor first
+                // again (rs141 f=0: `mex@2976,32 v=10972 t=46` over the middle one `v=4327 t=18`; the lab went up at the
+                // corner at 1:08, 0 factories at 1:00 as in rs133)
+                // after one job the other goes up where the builder then stands if the ground there takes it (the engine's
+                // placement): a Solar or a lab is placed anywhere, a Tidal only in water (rs137: the Solar at the start
+                // `first` at f=0, its wait read as the walk back from the middle extractor; the extractor went up at 1:56,
+                // the winner's at 0:14 - 1415ee6a team 0); an extractor's worth is its spot: the engine places one
+                // anywhere, it extracts only there (rs138: the extractor moved beside the Solar read as no walk, and the
+                // Solar went first again at 0:07)
+                let next = |x: &Pick, from: Vec3| {
+                    self.def(x.def)
+                        .filter(|xd| !xd.is_mex())
+                        .and_then(|_| self.site(g, x.def, from, bd.build_distance))
+                        .map_or(x.pos, |p| {
+                            if p.d2(&from) < x.pos.d2(&from) {
+                                p
+                            } else {
+                                x.pos
+                            }
+                        })
+                };
+                // one site holds one building (engine fact): of the jobs placed on the same ground only the one worth most
+                // is in the order. Taken all, every order put up three labs on one site and two energy buildings on one
+                // spot, and the labs' draw buried what energy first does (rs148 f=0: `lab@2384,1408` x3, `energy@2536,1368`
+                // x2; the plans within 3% of each other)
+                let mut live: Vec<usize> = Vec::new();
+                for i in (0..jobs.len()).take_while(|&i| jobs[i].value > 0.0) {
+                    let foot = |x: &Pick| {
+                        self.def(x.def)
+                            .map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32)
+                    };
+                    if !live.iter().any(|&k| {
+                        jobs[k].pos.d2(&jobs[i].pos) < (foot(&jobs[k]) + foot(&jobs[i])) / 2.0
+                    }) {
+                        live.push(i);
+                    }
+                }
+                let own: Vec<f32> = live
+                    .iter()
+                    .map(|&i| self.travel_secs(g, bd, cur, jobs[i].pos))
+                    .collect();
+                let n = live.len();
+                // the walk from one job to the next, the next placed where the builder then stands when the ground takes it
+                let mut walk = vec![vec![0.0f32; n]; n];
+                for k in 0..n {
+                    for m in (0..n).filter(|&m| m != k) {
+                        let (a, b) = (&jobs[live[k]], &jobs[live[m]]);
+                        walk[k][m] = self.travel_secs(g, bd, a.pos, next(b, a.pos));
+                    }
+                }
+                let build: Vec<f32> = (0..n)
+                    .map(|m| (jobs[live[m]].busy - own[m]).max(0.0))
+                    .collect();
+                let val: Vec<f32> = (0..n).map(|m| jobs[live[m]].value).collect();
+                let full = (1usize << n) - 1;
+                let left_of = |set: usize| {
+                    (0..n)
+                        .filter(|&m| set & (1 << m) == 0)
+                        .map(|m| val[m])
+                        .sum::<f32>()
+                };
+                // cost[set][last]: the value held back so far by an order through `set` ending at `last`; first[..]: its
+                // first job
+                let mut cost = vec![vec![f32::INFINITY; n]; full + 1];
+                let mut first = vec![vec![0usize; n]; full + 1];
+                // the step before, to log the whole order
+                let mut prev = vec![vec![usize::MAX; n]; full + 1];
+                for k in 0..n {
+                    cost[1 << k][k] = (own[k] + build[k]) * left_of(0);
+                    first[1 << k][k] = k;
+                }
+                for set in 1..=full {
+                    let waiting = left_of(set);
+                    for k in 0..n {
+                        if set & (1 << k) == 0 || !cost[set][k].is_finite() {
+                            continue;
+                        }
+                        for m in (0..n).filter(|&m| set & (1 << m) == 0) {
+                            let c = cost[set][k] + (walk[k][m] + build[m]) * waiting;
+                            let to = set | (1 << m);
+                            if c < cost[to][m] {
+                                cost[to][m] = c;
+                                first[to][m] = first[set][k];
+                                prev[to][m] = k;
+                            }
+                        }
+                    }
+                }
+                let end = (0..n)
+                    .filter(|&k| cost[full][k].is_finite())
+                    .min_by(|&x, &y| cost[full][x].total_cmp(&cost[full][y]));
+                let trace = |k: usize| {
+                    let mut order = Vec::new();
+                    let (mut set, mut at) = (full, k);
+                    while at != usize::MAX {
+                        order.push(at);
+                        let p = prev[set][at];
+                        set &= !(1 << at);
+                        at = p;
+                    }
+                    order.reverse();
+                    order
+                };
+                // The search above times each job at full supply, alone. A job's time hangs on the others: a Tidal first
+                // feeds the lab after it, a lab first drains the energy every later job then waits on (rs145: the lab at
+                // 1:08 on 30 energy/s made its first Construction Bot in 71 s; the winner's two Tidals then the lab, one
+                // in 13 s - 1415ee6a team 0, 0:53-1:24). So each first job's best order is played forward in the economy
+                // simulator, on top of every job under way, and the one that holds the least value back by the times the
+                // simulator gives wins: the same measure as the search, with the times the economy allows
+                let mut lead = end.map_or(0, |k| live[first[full][k]]);
+                if n > 1 {
+                    let base = self.sim_state(g, &eco);
+                    let h = self.horizon(g).max(f32::EPSILON);
+                    let mut tried = Vec::new();
+                    // every job is tried first, the rest in the search's best order: the search offers a first only where an
+                    // order through it ends best, and at f=0 it weighed the corner extractor and a Solar but never the middle
+                    // extractor the winner takes at 0:14 (rs146 f=0, `sim h=1598` with two candidates; 1415ee6a team 0)
+                    let best = end.map(trace).unwrap_or_default();
+                    // where the lab goes is a choice of the plan too: the search priced it on today's energy and put it last
+                    // (rs150 f=0: `lab v=1240` at the end of every order, so only the lab-first plan made constructors,
+                    // `b3`, and the rest had the commander build all nine jobs). Each first job is tried with the lab at
+                    // every step after it
+                    let lab_m = best
+                        .iter()
+                        .copied()
+                        .find(|&m| self.def(jobs[live[m]].def).is_some_and(|d| d.factory));
+                    let mut plans: Vec<Vec<usize>> = Vec::new();
+                    for f0 in 0..n {
+                        let rest: Vec<usize> = best
+                            .iter()
+                            .copied()
+                            .filter(|&m| m != f0 && Some(m) != lab_m)
+                            .collect();
+                        match lab_m.filter(|&l| l != f0) {
+                            Some(l) => {
+                                for at in 0..=rest.len() {
+                                    let mut o = vec![f0];
+                                    o.extend_from_slice(&rest[..at]);
+                                    o.push(l);
+                                    o.extend_from_slice(&rest[at..]);
+                                    plans.push(o);
+                                }
+                            }
+                            None => plans
+                                .push(std::iter::once(f0).chain(rest.iter().copied()).collect()),
+                        }
+                    }
+                    // the share a lone extractor is held at against the raid (spot_hold)
+                    let spot_held = self.spot_hold(g).0;
+                    let eval = |order: &[usize]| -> Option<(f32, String)> {
+                        let mut st = base.clone();
+                        let k0 = base.flows.len();
+                        let mut ok = true;
+                        for (step, &m) in order.iter().enumerate() {
+                            let Some(b) = self.def(jobs[live[m]].def) else {
+                                ok = false;
+                                break;
+                            };
+                            let at = if step == 0 {
+                                jobs[live[m]].pos
+                            } else {
+                                next(&jobs[live[m]], jobs[live[order[step - 1]]].pos)
+                            };
+                            // a frame of ours standing there is resumed, only what is left of it to build (rs149 0:50: the
+                            // lab frame just placed at the corner priced afresh in every plan, dropped for the Tidal by
+                            // 1.1%, `3925` against `3883`, and left to die at 1:01)
+                            let foot = (b.xsize.max(b.zsize) * 8) as f32;
+                            let part = self
+                                .world
+                                .own
+                                .values()
+                                .filter(|q| !q.done && q.def == b.id && q.pos.d2(&at) <= foot)
+                                .map(|q| (q.hp / b.health.max(f32::EPSILON)).clamp(0.0, 1.0))
+                                .fold(0.0, f32::max);
+                            st.flows.push(self.job_flow(
+                                g,
+                                bd.build_speed,
+                                bd.build_speed,
+                                b,
+                                at,
+                                0.0,
+                                part,
+                            ));
+                        }
+                        if !ok {
+                            return None;
+                        }
+                        // the builders: the commander, and the constructors the plan's lab makes for the jobs still
+                        // waiting (sim::Crew). The lab makes the constructor that puts most build power up per metal
+                        // (unit facts); it walks from the lab at its own speed
+                        let lab = order
+                            .iter()
+                            .position(|&m| self.def(jobs[live[m]].def).is_some_and(|d| d.factory));
+                        let con = lab
+                            .and_then(|l| self.def(jobs[live[order[l]]].def))
+                            .and_then(|ld| {
+                                ld.options
+                                    .iter()
+                                    .filter_map(|&o| self.def(o))
+                                    // one that can build an extractor: the most build power per metal alone was a
+                                    // Lazarus (armrectr), which builds none (rs172 decide). (The Construction Bot builds
+                                    // no Tidal: the crew doesn't yet know which builder can take which job.)
+                                    .filter(|d| {
+                                        d.builder
+                                            && d.mobile
+                                            && d.build_speed > 0.0
+                                            && d.speed > 0.0
+                                            && d.options
+                                                .iter()
+                                                .any(|&o| self.def(o).is_some_and(|x| x.is_mex()))
+                                    })
+                                    .max_by(|a, b| {
+                                        (a.build_speed
+                                            / a.value(self.defs.e_per_m).max(f32::EPSILON))
+                                        .total_cmp(
+                                            &(b.build_speed
+                                                / b.value(self.defs.e_per_m).max(f32::EPSILON)),
+                                        )
+                                    })
+                            });
+                        let crew = crate::brain::sim::Crew {
+                            pool: (k0..k0 + order.len()).collect(),
+                            first_walk: order.iter().map(|&m| own[m]).collect(),
+                            walk: order
+                                .iter()
+                                .map(|&a| {
+                                    order
+                                        .iter()
+                                        .map(|&b| if a == b { 0.0 } else { walk[a][b] })
+                                        .collect()
+                                })
+                                .collect(),
+                            lab: con.and(lab),
+                            unit_m: con.map_or(0.0, |d| d.cost_m),
+                            power: con
+                                .map_or(0.0, |d| d.build_speed / bd.build_speed.max(f32::EPSILON)),
+                            slow: con.map_or(1.0, |d| bd.speed / d.speed.max(f32::EPSILON)),
+                        };
+                        let out = st.run_crew(h, &crew);
+                        // what the plan has realized by the horizon: each job its value for the share of the horizon it
+                        // stands (the search's measure, value x seconds waited, turned around); a lab, what it makes. Its
+                        // own value was priced on today's energy (rs146 f=0: `lab v=1240 [eFree=0.6 made=1756]`, the
+                        // Tidals the plan puts up before it unseen); here it makes what the plan's energy and metal let it:
+                        // the metal it spends producing, at what our spending turns a metal into
+                        // the lab's part apart, logged (`made=`): what the plan's value rests on is read from the log, not
+                        // guessed (owner, 2026-12-01: "always have feedback")
+                        // and what our standing labs make in the same plan: a new lab's metal comes out of theirs when metal is
+                        // short (the run slows every flow by one share), so counted for the new lab alone, a second Bot Lab
+                        // read as made from nothing (rs207 f=8955: `lab@2288,1424:got=22285 made=20992` against
+                        // `mex@1096,632:got=18656`, metal 118/1150 at 8.5 income; a third at f=10515, both while BARb had one
+                        // lab and 6 constructors) - the same as the lab pick's own (#139)
+                        let mine: f32 = (0..k0)
+                            .filter(|&i| base.flows[i].left.is_infinite())
+                            .map(|i| out.stood[i] * eco.use_m)
+                            .sum();
+                        let made: f32 = order
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, &m)| {
+                                self.def(jobs[live[m]].def).is_some_and(|d| d.factory)
+                            })
+                            .map(|(step, _)| out.stood[k0 + step] * eco.use_m)
+                            .sum::<f32>()
+                            + mine;
+                        let got: f32 = order
+                            .iter()
+                            .enumerate()
+                            .map(|(step, &m)| {
+                                let i = k0 + step;
+                                if self.def(jobs[live[m]].def).is_some_and(|d| d.factory) {
+                                    // each metal of fighters for the share of the horizon it stands, as every job (sim
+                                    // Out::stood)
+                                    out.stood[i] * eco.use_m
+                                } else if order[..step].contains(&m) {
+                                    // a second of the same, built beside the first: worth what it lets the rest do, which
+                                    // the times of the others show
+                                    0.0
+                                } else {
+                                    // from when it holds something (a tower: when a raid can be there), not before
+                                    val[m] * (1.0 - out.done[i].max(jobs[live[m]].from).min(h) / h)
+                                }
+                            })
+                            .sum::<f32>()
+                            + mine;
+                        // the lab's constructors take the open extractor spots the plan leaves (the commander's own are
+                        // in the order), one after another from the lab, each from when it is made: what an early lab
+                        // buys. The crew makes constructors only for the plan's own jobs, so a lab's worth was its
+                        // fighters and its first constructor, and the plans that put it after three Tidals read best
+                        // (rs172: `lab@2384,1408:got=5687[lab0 b1]` against 6150, lab at 2:13, one extractor by 3:00;
+                        // the winner 1415ee6a's constructor took the corner at 2:54, its lab done at 1:10)
+                        let expand: f32 = lab
+                            .zip(con)
+                            .and_then(|(l, cd)| {
+                                let ld = self.def(jobs[live[order[l]]].def)?;
+                                let mx = cd
+                                    .options
+                                    .iter()
+                                    .filter_map(|&o| self.def(o))
+                                    .filter(|d| d.is_mex())
+                                    .max_by(|a, b| a.extracts.total_cmp(&b.extracts))?;
+                                let at = jobs[live[order[l]]].pos;
+                                let mut free = out.done[k0 + l];
+                                if !free.is_finite() {
+                                    return None;
+                                }
+                                let each = cd.build_time / ld.build_speed.max(f32::EPSILON);
+                                let tb = mx.build_time / cd.build_speed.max(f32::EPSILON);
+                                // open spots, nearest the lab first; one the order already takes stands from when the
+                                // order has it done, and a constructor adds only what it gets there sooner. Left out,
+                                // a spot the commander's list held dropped from the lab's worth: rs174 f=525, the corner
+                                // `mex@2976,32` (5.2 metal/s) joined the list, x fell 15866 -> 8617, a plan with the lab
+                                // fifth won by 2.6% and the lab stood at 1:55 900 out (the order had that extractor at 225 s)
+                                let mut spots: Vec<(f32, f32, f32)> = self
+                                    .spots
+                                    .iter()
+                                    .filter(|sp| self.spot_open(g, sp, mx.id))
+                                    .map(|sp| {
+                                        let by_order = order
+                                            .iter()
+                                            .enumerate()
+                                            .filter(|(_, &m)| {
+                                                self.def(jobs[live[m]].def)
+                                                    .is_some_and(|d| d.is_mex())
+                                                    && jobs[live[m]].pos.d2(&sp.pos)
+                                                        < g.extractor_radius().max(1.0)
+                                            })
+                                            .map(|(step, _)| out.done[k0 + step].min(h))
+                                            .fold(h, f32::min);
+                                        (
+                                            sp.pos.d2(&at) / cd.speed.max(f32::EPSILON),
+                                            sp.metal * mx.extracts,
+                                            by_order,
+                                        )
+                                    })
+                                    .collect();
+                                spots.sort_by(|a, b| a.0.total_cmp(&b.0));
+                                let mut sum = 0.0;
+                                for (walk_s, gm, by_order) in spots {
+                                    // one constructor per spot, made one after another, sent where it gains
+                                    let done = free + each + walk_s + tb;
+                                    let gain = (by_order - done).max(0.0);
+                                    if gain > 0.0 {
+                                        free += each;
+                                        sum += gm * eco.p_m * spot_held * gain;
+                                    }
+                                }
+                                Some(sum)
+                            })
+                            .unwrap_or(0.0);
+                        let got = got + expand;
+                        let held = -got;
+                        let lab_at = order
+                            .iter()
+                            .position(|&m| Some(m) == lab_m)
+                            .map_or("-".to_string(), |p| p.to_string());
+                        Some((
+                            held,
+                            format!(
+                                "lab{lab_at} b{} made={made:.0} x={expand:.0} ",
+                                out.builders
+                            ) + &out.done[k0..]
+                                .iter()
+                                .map(|d| {
+                                    if d.is_finite() {
+                                        format!("{d:.0}")
+                                    } else {
+                                        "-".into()
+                                    }
+                                })
+                                .collect::<Vec<_>>()
+                                .join(","),
+                        ))
+                    };
+                    // energy is repeated beside the first while the plan gains by it: one Tidal can't feed a lab that
+                    // produces all along, and one site entered the order once (rs151 f=0: Tidal first, the lab done at
+                    // 50 s, the next job at 133 s on its draw; the winner's second Tidal went up at 1:12 and five stood by
+                    // 5:00, 1415ee6a team 0). A copy is added after each energy job in turn, the best kept, until none
+                    // gains
+                    for mut order in plans {
+                        let Some(mut cur) = eval(&order) else {
+                            continue;
+                        };
+                        loop {
+                            let mut better: Option<(Vec<usize>, (f32, String))> = None;
+                            for (p, &m) in order
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, &m)| jobs[live[m]].what == "energy")
+                            {
+                                let mut o = order.clone();
+                                o.insert(p + 1, m);
+                                if let Some(r) = eval(&o) {
+                                    if r.0 < better.as_ref().map_or(cur.0, |b| b.1 .0) {
+                                        better = Some((o, r));
+                                    }
+                                }
+                            }
+                            match better {
+                                Some((o, r)) => {
+                                    order = o;
+                                    cur = r;
+                                }
+                                None => break,
+                            }
+                        }
+                        let extra = order.len()
+                            - order
+                                .iter()
+                                .enumerate()
+                                .filter(|(k, m)| !order[..*k].contains(m))
+                                .count();
+                        tried.push((order[0], cur.0, format!("e+{extra} ") + &cur.1));
+                    }
+                    if let Some(&(f0, _, _)) = tried.iter().min_by(|a, b| a.1.total_cmp(&b.1)) {
+                        // the best plan for each first job
+                        let mut tops: Vec<&(usize, f32, String)> = Vec::new();
+                        for t in &tried {
+                            match tops.iter_mut().find(|x| x.0 == t.0) {
+                                Some(x) => {
+                                    if t.1 < x.1 {
+                                        *x = t;
+                                    }
+                                }
+                                None => tops.push(t),
+                            }
+                        }
+                        let shown: Vec<String> = tops
+                            .iter()
+                            .map(|(f, v, d)| {
+                                format!(
+                                    "{}@{:.0},{:.0}:got={:.0}[{d}]",
+                                    jobs[live[*f]].what,
+                                    jobs[live[*f]].pos.x,
+                                    jobs[live[*f]].pos.z,
+                                    -v
+                                )
+                            })
+                            .collect();
+                        g.log(&format!(
+                            "[ANV-ORDER] f={} u={bid} sim h={h:.0} {} -> {} | from {}",
+                            g.frame,
+                            shown.join(" "),
+                            jobs[live[f0]].what,
+                            base.line()
+                        ));
+                        lead = live[f0];
+                    }
+                }
+                // the search's inputs and answer: the best order in full and its cost, against the best order that starts with
+                // the ratio leader (rs142: no `first` at f=0 and the commander walked to the corner again, while the four jobs
+                // shown in the pick put the middle extractor first; the pick shows only the top jobs, so the log could not
+                // tell which others the order weighed)
+                if n > 1 {
+                    if let Some(k) = end {
+                        let order = trace(k);
+                        let lead0 = (0..n)
+                            .filter(|&m| first[full][m] == 0 && cost[full][m].is_finite())
+                            .map(|m| cost[full][m])
+                            .fold(f32::INFINITY, f32::min);
+                        let names: Vec<String> = order
+                            .iter()
+                            .map(|&m| {
+                                format!(
+                                    "{}@{:.0},{:.0}(v={:.0} b={:.0} w={:.0})",
+                                    jobs[live[m]].what,
+                                    jobs[live[m]].pos.x,
+                                    jobs[live[m]].pos.z,
+                                    val[m],
+                                    build[m],
+                                    own[m]
+                                )
+                            })
+                            .collect();
+                        g.log(&format!("[ANV-ORDER] f={} u={bid} n={n} best={:.0} ratio_first={lead0:.0} order {}", g.frame, cost[full][k], names.join(" > ")));
+                        // the lab in our best order while we have none: walks and builds up to it, in order
+                        let no_lab = !self
+                            .world
+                            .own
+                            .values()
+                            .any(|o| self.def(o.def).is_some_and(|d| d.factory && !d.mobile));
+                        if no_lab {
+                            let mut at = seconds(g.frame);
+                            let mut prev: Option<usize> = None;
+                            for &m in &order {
+                                at += prev.map_or(own[m], |k| walk[k][m]) + build[m];
+                                prev = Some(m);
+                                if self.def(jobs[live[m]].def).is_some_and(|d| d.factory) {
+                                    self.plan_lab.set(Some(at));
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                // a plan is carried out: the job the last plan put next goes next while it is still offered. Each pick
+                // weighed again put one more cheap job before the lab, the plans within 1-3% of each other, and the lab
+                // that led every order from 0:17 on came at 4:27 (rs176: `lab@2384,1408 v=7018` second at f=510, 855,
+                // 1410, 2145, 2490, 2775, 3105, each time after a Solar, a Tidal or a converter `first`)
+                if let Some((pd, pp)) = self.plan_next.remove(&bid) {
+                    let r = self
+                        .def(pd)
+                        .map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
+                    // - while the fresh search still has it in its best order: a plan it dropped is a plan that changed,
+                    // not one more cheap job put before it (rs207 f=8970: the search put a Construction Turret first and
+                    // left the second Bot Lab out, `nano@2312,1416(v=7203) > convert > mex`, and the lab planned 15 frames
+                    // earlier went first anyway; two labs and no turret against BARb's one and a turret)
+                    let kept = end.map(trace).is_some_and(|o| {
+                        o.iter()
+                            .any(|&m| jobs[live[m]].def == pd && jobs[live[m]].pos.d2(&pp) <= r)
+                    });
+                    if let Some(i) = jobs
+                        .iter()
+                        .position(|j| j.def == pd && j.pos.d2(&pp) <= r)
+                        .filter(|_| kept)
+                    {
+                        if i != lead {
+                            g.log(&format!(
+                                "[ANV-ORDER] f={} u={bid} {}@{:.0},{:.0} next as planned",
+                                g.frame, jobs[i].what, jobs[i].pos.x, jobs[i].pos.z
+                            ));
+                            lead = i;
+                        }
+                    }
+                }
+                let planned = end
+                    .map(trace)
+                    .and_then(|o| o.into_iter().map(|m| live[m]).find(|&i| i != lead))
+                    .map(|i| (jobs[i].def, jobs[i].pos));
+                match planned {
+                    Some(x) => {
+                        self.plan_next.insert(bid, x);
+                    }
+                    None => {
+                        self.plan_next.remove(&bid);
+                    }
+                }
+                if lead > 0 {
+                    let j = jobs.remove(lead);
+                    g.log(&format!("[ANV-ORDER] f={} u={bid} {}@{:.0},{:.0} first: the others wait least after it", g.frame, j.what, j.pos.x, j.pos.z));
+                    jobs.insert(0, j);
+                }
+            }
+            // a wreck worth more a second of the builder's time than the job that leads goes first (the jobs are ranked
+            // by value a second busy, and so is the wreck)
+            let lead_rate = jobs
+                .iter()
+                .find(|j| j.value > 0.0)
+                .map(|j| (j.value / j.busy.max(f32::EPSILON), j.what));
+            if let Some((f, p, v, busy, note)) = self.reclaim_best(g, &eco, bid) {
+                let rate = v / busy.max(f32::EPSILON);
+                if lead_rate.is_none_or(|(lr, _)| rate > lr) {
+                    g.log(&format!(
+                        "[ANV-RECLAIM] f={} u={bid} feature {f} at ({:.0},{:.0}) v={v:.0} t={busy:.0} rate={rate:.1} over {} {note}",
+                        g.frame,
+                        p.x,
+                        p.z,
+                        lead_rate.map_or("nothing pays".to_string(), |(lr, w)| format!("{w} rate={lr:.1}"))
+                    ));
+                    g.reclaim_feature(bid, f, 0);
+                    self.claims.retain(|c| c.2 != bid);
+                    self.plan_next.remove(&bid);
+                    if let Some(o) = self.world.own.get_mut(&bid) {
+                        o.job = Job::Reclaim(p);
+                        o.job_frame = g.frame;
+                        o.spend = 0.0;
+                    }
+                    continue;
+                }
+            }
+            if helping && !jobs.iter().any(|j| j.value > 0.0) {
+                if let Some(o) = self.world.own.get_mut(&bid) {
+                    if matches!(o.job, Job::Assist(_)) {
+                        o.job_frame = g.frame;
+                    }
+                }
+                continue;
+            }
+            // the top three, then the best of each other kind (why a kind lost is in its line)
+            let mut shown: Vec<&Pick> = jobs.iter().take(3).collect();
+            for j in &jobs {
+                if !shown.iter().any(|s| s.what == j.what) {
+                    shown.push(j);
+                }
+            }
+            let top: Vec<String> = shown
+                .iter()
+                .map(|j| {
+                    format!(
+                        "{}:{}@{:.0},{:.0} v={:.0} t={:.0}{}",
+                        j.what,
+                        self.def(j.def).map(|d| d.name.as_str()).unwrap_or("?"),
+                        j.pos.x,
+                        j.pos.z,
+                        j.value,
+                        j.busy,
+                        j.note
+                    )
+                })
+                .collect();
+            g.log(&format!(
+                "[ANV-PICK] f={} u={} H={:.0} pM={:.2} pE={:.3} dem={:.1}/{:.1} upkeep={:.1} mInc={:.1} mFull={:.1} spend={:.1} room={:.0} nosite={} | {}",
+                g.frame, bid, self.horizon(g), eco.p_m, eco.p_e, eco.dem_m, eco.dem_e, eco.e_upkeep, eco.m_inc, eco.m_full, eco.spend_m, eco.m_sto - eco.m_cur,
+                self.site_miss.borrow().iter().filter_map(|&i| self.def(i).map(|d| d.name.clone())).collect::<Vec<_>>().join(","), top.join(" | ")
+            ));
+            let Some(j) = jobs.into_iter().find(|j| j.value > 0.0) else {
+                self.help(g, bid);
+                continue;
+            };
+            let facing = self.facing_for(j.def, j.pos);
+            let ret = g.build(bid, j.def, j.pos, facing, 0);
+            // what the engine said to the order, and whether the unit holds it at once (rs080: 106 orders gone at the
+            // next slow update with can_build=true, the builder not moved)
+            // (an AI's order reaches the unit through the net a frame or more later: whether it holds it is watched
+            // frame by frame in on_frame)
+            if ret != 0 {
+                g.log(&format!(
+                    "[ANV-ORDER] f={} u={bid} build {} at ({:.0},{:.0},{:.0}) ret={ret}",
+                    g.frame,
+                    self.def(j.def).map_or("?", |d| d.name.as_str()),
+                    j.pos.x,
+                    j.pos.y,
+                    j.pos.z
+                ));
+            }
+            self.order_watch.retain(|w| w.0 != bid);
+            self.order_watch
+                .push((bid, g.frame, j.def, j.pos, false, false));
+            self.claims.push((j.def, j.pos, bid));
+            self.leave_claim.remove(&bid);
+            let cost = self.def(j.def).map(|d| d.cost_m).unwrap_or(0.0);
+            let worth = self
+                .def(j.def)
+                .map(|d| d.value(self.defs.e_per_m))
+                .unwrap_or(0.0)
+                .max(f32::EPSILON);
+            if let Some(o) = self.world.own.get_mut(&bid) {
+                o.job = Job::Build {
+                    def: j.def,
+                    pos: j.pos,
+                };
+                o.job_frame = g.frame;
+                o.spend = cost / j.busy.max(f32::EPSILON);
+                // at face value: a job priced by pM or pE (which come from these records) would feed its own price
+                o.vpm = (j.face.max(0.0) + worth) / worth;
+            }
+        }
+        // a claim the builder no longer works on is released
+        let own = &self.world.own;
+        self.claims.retain(|c| {
+            own.get(&c.2)
+                .is_some_and(|o| matches!(o.job, Job::Build { def, .. } if def == c.0))
+        });
+    }
+
+    /// The wreck or rock most worth this builder's time: what reclaiming it yields (metal at pM, energy at pE) over the
+    /// walk and the reclaim (the feature's reclaim time left over the builder's reclaim speed, engine facts), taken
+    /// only where no seen fighter of theirs can reach it before the builder is done. Players reclaim the wrecks after a
+    /// fight: the winner's commander took the Solar wrecks by its base at 2:52-3:55, 93 metal each, and Construction
+    /// Bots area-reclaimed the field at 7:04-9:42 (1415ee6a team 0, Hooked); we never reclaimed, and BARb's Necros
+    /// raised our wrecks instead (rs192: 34 resurrect orders from 4:12, reclaim income 39/s at 10:00). Returns
+    /// (feature, its place, value, seconds busy, note).
+    fn reclaim_best(&self, g: &mut Game, eco: &Eco, bid: i32) -> Option<(i32, Vec3, f32, f32, String)> {
+        let o = self.world.own.get(&bid)?;
+        let b = self.def(o.def)?;
+        if !b.can_reclaim || b.reclaim_speed <= 0.0 || b.speed <= 0.0 {
+            return None;
+        }
+        let h = self.horizon(g);
+        let at = o.pos;
+        // as far as it can walk within the horizon: a wreck past that is not reclaimed in it
+        let feats = g.features_in(at, b.speed * h);
+        // taken by another builder of ours already (its job is that wreck)
+        let taken: Vec<Vec3> = self
+            .world
+            .own
+            .values()
+            .filter(|q| q.id != bid)
+            .filter_map(|q| match q.job {
+                Job::Reclaim(p) => Some(p),
+                _ => None,
+            })
+            .collect();
+        let mut cand: Vec<(f32, i32, Vec3, f32, f32)> = feats
+            .into_iter()
+            .filter_map(|f| {
+                let (m, e) = g.feature_value(f);
+                let v = m * eco.p_m + e * eco.p_e;
+                if v <= 0.0 {
+                    return None;
+                }
+                let p = g.feature_pos(f);
+                if taken.iter().any(|t| t.d2(&p) <= f32::EPSILON) {
+                    return None;
+                }
+                let tr = g.feature_reclaim_time(f) / b.reclaim_speed;
+                // the straight walk bounds the path from below: its rate is the most the wreck can be worth a second
+                let tt0 = (at.d2(&p) - b.build_distance).max(0.0) / b.speed;
+                Some((v / (tt0 + tr).max(f32::EPSILON), f, p, v, tr))
+            })
+            .collect();
+        cand.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut best: Option<(i32, Vec3, f32, f32, String)> = None;
+        let mut best_rate = 0.0f32;
+        let n = cand.len();
+        for (bound, f, p, _, tr) in cand {
+            if bound <= best_rate {
+                break;
+            }
+            let tt = self.travel_secs(g, b, at, p);
+            let busy = tt + tr;
+            if !busy.is_finite() || busy > h {
+                continue;
+            }
+            let reach = self.foe_reach(g, p);
+            if reach <= busy {
+                continue;
+            }
+            // only what something spends is worth anything, as an extractor's metal is valued in `options`: what our
+            // spenders draw beyond the income over the time it takes, plus the room left in the store (rs199: 1296 of
+            // the 2342 metal reclaimed went into a full store; f=15990 our own lab's wreck taken `over lab rate=3.2` at
+            // 1150/1150). `v` above, uncapped, stays the bound the sort breaks on: the cap only lowers a rate
+            let (m, e) = g.feature_value(f);
+            let keep_m = m.min((eco.dem_m - eco.m_inc).max(0.0) * busy + (eco.m_sto - eco.m_cur).max(0.0));
+            let keep_e = e.min((eco.dem_e - eco.e_inc).max(0.0) * busy + (eco.e_sto - eco.e_cur).max(0.0));
+            // and a wreck their builders walk to within the horizon is metal they take if we leave it: taking it denies
+            // them all of it, whether our store has room or not (rs208: BARb's Construction Vehicles and commander reclaimed
+            // about 1800 metal of wrecks on their side, a sixth of all it made, while ours were valued at the room left in
+            // our store)
+            // ...unless our fighters get there first: a wreck their builder walks to under our guns is not theirs (rs209:
+            // all 50 picks read `deny` at full metal, 41 of them in our base, `t_them=14-42` from theirs)
+            let t_them = self.their_builder_reach(p);
+            let t_ours = self.our_guard_reach(p);
+            let deny_m = if t_them <= h && t_them < t_ours { m } else { 0.0 };
+            let v = (keep_m + deny_m) * eco.p_m + keep_e * eco.p_e;
+            let rate = v / busy.max(f32::EPSILON);
+            if rate > best_rate {
+                best_rate = rate;
+                best = Some((
+                    f,
+                    p,
+                    v,
+                    busy,
+                    format!("[walk={tt:.0} reclaim={tr:.0} foe={reach:.0} kept={keep_m:.0}/{m:.0} deny={deny_m:.0} t_them={t_them:.0} t_ours={t_ours:.0} feats={n}]"),
+                ));
+            }
+        }
+        best
+    }
+
+    /// No job pays: add build power where it is spent - the nearest unfinished building of ours, else a lab.
+    fn help(&mut self, g: &mut Game, bid: i32) {
+        let Some(p) = self.world.own.get(&bid).map(|o| o.pos) else {
+            return;
+        };
+        let target = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.id != bid && (!o.done || self.def(o.def).is_some_and(|d| d.factory)))
+            .min_by(|a, b| {
+                (a.pos.d2(&p) + if a.done { self.map.0 } else { 0.0 })
+                    .total_cmp(&(b.pos.d2(&p) + if b.done { self.map.0 } else { 0.0 }))
+            })
+            .map(|o| (o.id, o.done));
+        if let Some((t, done)) = target {
+            if done {
+                g.guard(bid, t, 0);
+            } else {
+                g.repair(bid, t, 0);
+            }
+            if let Some(o) = self.world.own.get_mut(&bid) {
+                o.job = Job::Assist(t);
+                o.job_frame = g.frame;
+            }
+        }
+    }
+
+    /// The value of one constructor from this lab: the best job it would take on arrival, less its own cost.
+    /// A constructor's worth from a lab at `lab`, asked once a frame per (lab, site, constructor, prices): a lab option
+    /// asks it for what it makes, for what each of our labs keeps, at face and for the plan - each a walk over every
+    /// spot (rs108: `lab=72068/1848` ms/calls at 12:00, 86-96% of the builders' time, 84-91 s of real time a game minute)
+    fn constructor_value(&self, g: &Game, eco: &Eco, lab_def: &Def, lab: Vec3, cv: &Def) -> f32 {
+        // every part of the economy it reads, as it stood: one builder's pick within the frame changes them for the next
+        let mut eh = std::collections::hash_map::DefaultHasher::new();
+        for x in [
+            eco.p_m,
+            eco.p_e,
+            eco.dem_e,
+            eco.dem_m,
+            eco.e_floor,
+            eco.e_inc,
+            eco.m_cur,
+            eco.m_inc,
+            eco.m_sto,
+        ] {
+            std::hash::Hash::hash(&x.to_bits(), &mut eh);
+        }
+        let key = (
+            lab_def.id,
+            lab.x as i32,
+            lab.z as i32,
+            cv.id,
+            std::hash::Hasher::finish(&eh),
+        );
+        {
+            let mut c = self.cv_cache.borrow_mut();
+            if c.0 != g.frame {
+                *c = (g.frame, Default::default());
+            }
+            if let Some(&v) = c.1.get(&key) {
+                return v;
+            }
+        }
+        let v = self.constructor_value_now(g, eco, lab_def, lab, cv);
+        self.cv_cache.borrow_mut().1.insert(key, v);
+        v
+    }
+
+    fn constructor_value_now(
+        &self,
+        g: &Game,
+        eco: &Eco,
+        lab_def: &Def,
+        lab: Vec3,
+        cv: &Def,
+    ) -> f32 {
+        let h = self.horizon(g);
+        let ev = self.defs.e_per_m;
+        let (lab_bp, draw) = (lab_def.build_speed, self.lab_draw(lab_def).0);
+        // the metal an extractor brings is worth what the lab turns it into, as a builder's extractor job prices it: the
+        // force that metal makes in this lab's best fighter while the enemy puts the same metal into theirs (the square law
+        // gives each later unit less), or the metal itself where nothing would make more of it (rs046: a Pawn valued at
+        // 15x its cost by the share it moves, a Construction Bot at its extractors' bare metal - first one at 4:33)
+        let fighter = lab_def
+            .options
+            .iter()
+            .filter_map(|&o| self.def(o))
+            .filter(|d| self.is_fighter(d))
+            .map(|d| (d, d.value(ev).max(f32::EPSILON)))
+            .max_by(|a, b| {
+                ((self.fighter_value(a.0) - a.1) / a.1)
+                    .total_cmp(&((self.fighter_value(b.0) - b.1) / b.1))
+            });
+        // only the metal that comes in before the armies meet can fight there: a fighter's value is the share it moves at
+        // that meeting, and metal arriving after it changes no share there - it is metal, at its price. Valued as force
+        // at the meeting, an extractor's yield over the whole horizon outweighed the fighters that decide it (rs054: the
+        // lab made only Construction Bots 5:30-9:45, 22 by 10:00 against the winners' 7, armck 17 -> 38 as they grew)
+        let meet = self.meet_secs();
+        // `m` comes evenly over `span` seconds from `from` on; the part before the meeting is force, the rest is metal
+        let worth = |m: f32, from: f32, span: f32| -> f32 {
+            let early = if span > 0.0 {
+                m * ((meet - from) / span).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let bare = m * eco.p_m;
+            fighter.map_or(bare, |(f, c)| {
+                bare.max(self.force_value(f, early / c, early) + (m - early) * eco.p_m)
+            })
+        };
+        // builders free before the new one is out take the best jobs first: those standing spare (no job of ours, or
+        // helping), those whose job ends within the lab's build time, and the constructors labs are making now - a new
+        // constructor gets the job after theirs (rs037: 180 Construction Bots, 17-25 idle at a time; rs047: 151, as
+        // builders busy for a few seconds more counted as never free and every new one was given the best job)
+        let build = cv.build_time / lab_bp.max(f32::EPSILON);
+        let free_by = |o: &crate::world::Own| match o.job {
+            Job::None | Job::Assist(_) => true,
+            Job::Build { def, .. } => self.def(def).is_some_and(|b| {
+                o.spend <= 0.0 || b.cost_m / o.spend - seconds(g.frame - o.job_frame) <= build
+            }),
+            _ => false,
+        };
+        let spare = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done && free_by(o) && !self.army.has(o.id))
+            .filter(|o| self.def(o.def).is_some_and(|d| d.builder && d.mobile))
+            .count()
+            + self
+                .fac_order
+                .iter()
+                .filter(|&(&lab, &(_, u, _))| {
+                    g.unit_order_count(lab) > 0
+                        && self.def(u).is_some_and(|d| d.builder && d.mobile)
+                })
+                .count();
+        // the spare + 1 best jobs found so far, best first; `best` is the one the new constructor would get
+        let mut top: Vec<f32> = Vec::with_capacity(spare + 2);
+        let mut best = f32::MIN;
+        let add = |v: f32, top: &mut Vec<f32>| -> f32 {
+            let i = top.partition_point(|&x| x >= v);
+            top.insert(i, v);
+            top.truncate(spare + 1);
+            if top.len() > spare {
+                top[spare]
+            } else {
+                f32::MIN
+            }
+        };
+        let straight =
+            |p: Vec3| (lab.d2(&p) - cv.build_distance).max(0.0) / cv.speed.max(f32::EPSILON);
+        let (whole, raider, ready) = self.spot_hold(g);
+        // how long our constructors live in this game: their seconds at risk (the dead ones' lives and the living ones'
+        // ages) over the deaths (the mean of an exponential life). A constructor gets its job's worth only if it lives
+        // to finish the job, and is lost in the meantime with the rest of that chance (rs047: 151 Construction Bots,
+        // 131 died to raiders in sight, each valued as if it lived the whole horizon)
+        let alive_s: f32 = self
+            .world
+            .own
+            .values()
+            .filter(|o| {
+                o.done
+                    && self
+                        .def(o.def)
+                        .is_some_and(|d| d.builder && d.mobile && !d.commander)
+            })
+            .map(|o| seconds(g.frame - o.born))
+            .sum();
+        let life = if self.world.builder_dead > 0 {
+            (alive_s + self.world.builder_dead_s) / self.world.builder_dead as f32
+        } else {
+            f32::INFINITY
+        };
+        let lives = |secs: f32| (-secs / life).exp();
+        let want = (eco.dem_m + draw - eco.m_inc).max(0.0);
+        let room = (eco.m_sto - eco.m_cur).max(0.0);
+        // energy at its face, as a builder's pick records it: the metal it lets our spending use while short, else the
+        // converter's rate. Not p_e: p_e is built from what our labs' orders record, and a lab that recorded a
+        // constructor valued at p_e priced the next one higher (rs034: pM 1 -> 188563 in seven minutes, the lab made
+        // only constructors)
+        let pe = if eco.dem_e > eco.e_inc && eco.dem_e > 0.0 {
+            (eco.dem_m / eco.dem_e).max(eco.e_floor)
+        } else {
+            eco.e_floor
+        };
+        // its energy jobs, valued as a builder's energy job is: built by the base, worth what it lets our spending run
+        // while energy is short (rs033: the lab waited on energy with the commander the only builder, while the lab
+        // weighed a constructor by extractors alone)
+        for &opt in &cv.options {
+            let Some(d) = self.def(opt) else { continue };
+            let er = energy_rate(d, g);
+            if d.mobile || er <= 0.0 || !d.weapons.is_empty() || d.factory {
+                continue;
+            }
+            let tt = straight(self.home) + build;
+            let tb = self.build_secs(eco, cv.build_speed, d);
+            let left = (h - tt - tb).max(0.0);
+            let short = eco.e_short(tt + tb, left);
+            let useful = er.min(short);
+            best = add(
+                lives(tt + tb) * (useful * pe + (er - useful) * eco.e_floor) * left
+                    - d.value(ev)
+                    - cv.value(ev) * (1.0 - lives(tt + tb)),
+                &mut top,
+            );
+        }
+        for &opt in &cv.options {
+            let Some(d) = self.def(opt).filter(|d| d.is_mex()) else {
+                continue;
+            };
+            let tb = self.build_secs(eco, cv.build_speed, d);
+            // the new constructor is a spender too: while it builds it draws its job's metal, so the metal its extractors
+            // bring is spent by it at least - capped by our spending without it, the extractor counted nothing while the
+            // bank was full and the lab the only spender (rs057: no Construction Bot 3:00-8:00, banked=1665/1700, the
+            // extractors 9-10 from 5:00 to 10:00 while BARb's went 9 -> 17)
+            let want = want + d.cost_m / tb.max(1.0 / FPS);
+            // the path is never shorter than the straight line: the straight-line metal and energy bound a spot from above
+            // (and `worth` grows with the metal), so spots in falling bound order stop at the first whose bound cannot
+            // beat the best found
+            let mut cands: Vec<(f32, &super::Spot)> = self
+                .spots
+                .iter()
+                .map(|s| {
+                    let t = (h - straight(s.pos) - build - tb).max(0.0);
+                    (
+                        worth((s.metal * d.extracts * t).min(want * t + room), h - t, t)
+                            + energy_rate(d, g) * pe * t
+                            - d.value(ev),
+                        s,
+                    )
+                })
+                .collect();
+            cands.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for (bound, s) in cands {
+                if bound <= best {
+                    break;
+                }
+                // a spot of ours whose extractor makes less is a job too, for the difference (a builder's upgrade job)
+                let ox = if self.spot_open(g, s, opt) {
+                    0.0
+                } else {
+                    let r = ((d.xsize.max(d.zsize) * 8) as f32).max(g.extractor_radius());
+                    match self
+                        .world
+                        .own
+                        .values()
+                        .filter(|q| q.done && q.pos.d2(&s.pos) < r)
+                        .find_map(|q| {
+                            self.def(q.def)
+                                .filter(|qd| qd.is_mex() && qd.extracts < d.extracts)
+                        }) {
+                        Some(od) if !self.claims.iter().any(|c| c.1.d2(&s.pos) < r) => od.extracts,
+                        _ => continue,
+                    }
+                };
+                let tt = self.travel_secs(g, cv, lab, s.pos) + build;
+                // each spot at its own hold, as a builder's job reads it: what of ours reaches it before the raid has
+                // killed it, not the whole army and the commander at home (rs107 2:38: `armck=5.86` over `armpw=4.31` at
+                // held=0.81 - the commander's strength counted at every spot - while three Incisors chased the two
+                // constructors we had off every far spot; extractors stayed at 4 from 3:00 to 5:00)
+                let (raid, en_raid, _) = self.raid_first(g, s.pos, ready, raider);
+                let held = self.spot_held(s.pos, d, &raid, en_raid, whole, None);
+                // kept as a builder's extractor job is: safe until a raider can be there, our share after, and only the
+                // metal something spends (our spenders' draw beyond the income, a second lab like this one included)
+                let left = (h - tt - tb).max(0.0);
+                let towered = self.tower_covers(s.pos, d);
+                let safe = if towered {
+                    0.0
+                } else {
+                    (ready + s.pos.d2(&self.enemy_home) / raider.max(f32::EPSILON) - tt - tb)
+                        .clamp(0.0, left)
+                };
+                // and won back after a raid, rebuilt, as the builder's job counts it: without it every spot a raid could
+                // reach read as lost for good to a new constructor, while the same spot was worth taking to the commander
+                // (rs159: one Construction Bot all game, at 1:16, armck missing from the lab's picks from 2:32; held=0.00 at
+                // every spot, one extractor of ours against BARb's 3-4, swing at 11:00)
+                let (back, won) = if towered {
+                    (left, 0.0)
+                } else {
+                    self.retake(s.pos, &raid, held)
+                };
+                let again = (left - safe - back - tb).max(0.0);
+                let (spot_kept, spot_met) = Self::spot_odds(self.spot_life(g, s.pos, d), tb, left);
+                let kept =
+                    (safe + (left - safe) * held + (1.0 - held) * won * again).min(spot_kept);
+                let rebuild = if again > 0.0 {
+                    d.value(ev) * (1.0 - held) * won
+                } else {
+                    0.0
+                };
+                let m = (s.metal * (d.extracts - ox) * kept).min(want * left + room);
+                // the spot's record is what happened with whatever guard we had: not discounted by the hold again (rs182)
+                let risk = cv.value(ev)
+                    * ((1.0 - held)
+                        * exposure(
+                            ready + s.pos.d2(&self.enemy_home) / raider.max(f32::EPSILON),
+                            tt + tb,
+                        ))
+                    .max(spot_met);
+                let v = lives(tt + tb) * (worth(m, tt + tb, left) + energy_rate(d, g) * pe * kept)
+                    - d.value(ev)
+                    - rebuild
+                    - risk.max(cv.value(ev) * (1.0 - lives(tt + tb)));
+                best = add(v, &mut top);
+            }
+        }
+        // and the build power it adds: income our builders and labs can't spend, fully supplied (dem_m), fills the
+        // storage and is lost; a constructor spends up to its build power's draw of it - the fastest metal per
+        // second among what it builds - and that metal becomes buildings at face. Builders standing spare spend it
+        // first. Counted only once the storage is full by the time the constructor is out (rs067: metal banked
+        // full 6:00-9:00 with one Construction Bot, armck 1.72 against armpw 2.76: its value was extractors alone)
+        let over = (eco.m_inc - eco.dem_m).max(0.0);
+        let spend = cv
+            .options
+            .iter()
+            .filter_map(|&o| self.def(o))
+            .filter(|d| !d.mobile && d.build_time > 0.0)
+            .map(|d| d.cost_m * cv.build_speed / d.build_time)
+            .fold(0.0, f32::max);
+        // and metal standing in the store is unspent too: what the engine spends now falls short of the income plus
+        // the stock spread over the time the constructor works (rs072: banked 1000-1776 from 5:00 to 14:00 with
+        // over=0.0 - the builders' full demand read above income while the bank never fell - so no constructor
+        // was worth its cost: armck 20.5 once at 6:52, then Pawns only, builders 4-8)
+        let work = (h - build).max(f32::EPSILON);
+        let drawn = g.usage(g.res_m);
+        let over = over.max(eco.m_inc + eco.m_cur / work - drawn).max(0.0);
+        let unspent = (over - spare as f32 * spend).max(0.0);
+        let power = lives(build) * unspent.min(spend) * (h - build).max(0.0);
+        // no job left for it (the builders out before it take them all, or it builds nothing: a Rector) is a job worth
+        // nothing, not f32::MIN: rs168's lab line read `armrectr=-2.2e36`
+        let best = if best == f32::MIN { 0.0 } else { best };
+        best + power - cv.value(ev)
+    }
+
+    pub fn factories(&mut self, g: &mut Game) {
+        let labs: Vec<(i32, i32, Vec3)> = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter(|o| self.def(o.def).is_some_and(|d| d.factory))
+            .map(|o| (o.id, o.def, o.pos))
+            .collect();
+        for (lid, ldef, lpos) in labs {
+            // a lab with a queue is busy; one ordered within the last slow update may not show the order yet (orders
+            // reach the engine through the command stream)
+            if g.unit_order_count(lid) > 0
+                || self
+                    .fac_order
+                    .get(&lid)
+                    .is_some_and(|&(f, _, _)| g.frame - f <= SLOW)
+            {
+                continue;
+            }
+            let eco = self.eco(g);
+            let Some(lab) = self.def(ldef) else { continue };
+            let mut picks: Vec<(f32, i32, &'static str)> = Vec::new();
+            let mut faces: std::collections::BTreeMap<i32, f32> = std::collections::BTreeMap::new();
+            let mut batches: std::collections::BTreeMap<i32, f32> =
+                std::collections::BTreeMap::new();
+            // the metal the lab turns into fighters by the time a raid of theirs can cross, and over the horizon: as fast
+            // as its quickest kind turns metal into units, as far as the metal held and coming in pays. Every kind is
+            // weighed at the same metal: on the square law's flattening curve a smaller batch always shows the better
+            // return per metal, so the cheap kind won whatever it was worth metal for metal (rs092: Rover n=5 for 185
+            // metal 19.97 against Blitz n=3 for 378 16.38, with one Incisor seen - force per metal 1.41 against 1.97 -
+            // and the Rovers lost an extractor, a Rover and most of a Construction Vehicle to it)
+            let meet = self.meet_secs();
+            let rate = lab
+                .options
+                .iter()
+                .filter_map(|&o| self.def(o))
+                .filter(|d| d.mobile && self.is_fighter(d) && d.build_time > 0.0)
+                .map(|d| d.cost_m / d.build_time)
+                .fold(0.0, f32::max);
+            let metal = |t: f32| (lab.build_speed * t * rate).min(eco.m_cur + eco.m_inc * t);
+            let (m_first, m_last) = (metal(meet), metal(self.h.max(meet)));
+            // a scout, as a player makes one: a look at their base is due and this lab makes a unit that gets there for
+            // less metal tied up (its value x its build and travel time) than any member - the cheapest look, not the
+            // cheapest unit. Worth the look's value beyond its cost (#133: 1v1 winners make a Rover or a Tick by ~2.8 min,
+            // 312 Rovers and 180 Ticks before 6:00 in 107 games, runs/replays.db `built`; rs100 sent Pawns, the one that
+            // reached their base dead at (6983,1287) having seen 50 metal)
+            let look = if self.army.scout.is_none() {
+                self.look_value()
+            } else {
+                0.0
+            };
+            let member_look = self.member_look_cost();
+            let mut scout_note = String::new();
+            if let Some((sv, so, sc)) = lab
+                .options
+                .iter()
+                .filter_map(|&o| self.def(o))
+                .filter(|d| d.mobile && !d.builder && d.speed > 0.0 && d.los > 0.0)
+                .map(|d| {
+                    let c = d.value(self.defs.e_per_m).max(f32::EPSILON);
+                    (
+                        c * (d.build_time / lab.build_speed.max(f32::EPSILON)
+                            + lpos.d2(&self.enemy_home) / d.speed),
+                        d.id,
+                        c,
+                    )
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+            {
+                scout_note = format!(
+                    " scout={}:{sv:.0}/{member_look:.0} look={look:.0}",
+                    self.def(so).map_or("?", |d| d.name.as_str())
+                );
+                if look > sc && sv < member_look {
+                    picks.push(((look - sc) / sc, so, "scout"));
+                }
+            }
+            for &o in &lab.options {
+                let Some(d) = self.def(o) else { continue };
+                if !d.mobile {
+                    continue;
+                }
+                let cost = d.value(self.defs.e_per_m).max(f32::EPSILON);
+                if d.builder && !d.is_armed() {
+                    // at face, metal at 1: the metal its extractors bring is worth what it is turned into, and so is the
+                    // metal it costs - scarce metal raises both alike, so the price cancels from its return on its
+                    // cost (a fighter's share is no price at all). Priced at pM it won while metal was short, which is
+                    // exactly when a raid is on (rs050: armck v=144 face=15.7 pM=13.3 against armpw=9.7, army 0 vs 606
+                    // at 5:00); recorded at pM it fed pM (rs048/rs049: pM 1 -> 18 -> 86, armck=569 against armpw=33)
+                    let face = Eco {
+                        p_m: 1.0,
+                        ..eco.clone()
+                    };
+                    let v = self.constructor_value(g, &face, lab, lpos, d) / cost;
+                    faces.insert(o, v);
+                    picks.push((v, o, "constructor"));
+                } else if self.is_fighter(d) {
+                    // the enemy puts the same metal into its own mix meanwhile: the fighter is worth what it moves
+                    // beyond that (a constructor's income is weighed against the enemy's the same way)
+                    // and a lab that turns to fighters makes a batch by the time a raid of theirs can cross: what its
+                    // build power makes of them in that time, as far as the metal held and coming in pays. One unit at a
+                    // time against their whole force is worth next to nothing (the square law: the share grows with the
+                    // square of a small army), so the lab made constructors until the enemy was in our base (rs081,
+                    // rs082: three Construction Bots 1:52-2:22, Pawn 0.27-0.64 against 1.9-4.7, army 0 at 3:00 against
+                    // BARb's 266, 54 at 4:00 against 506)
+                    // ...and not only the batch of one crossing: the square law is convex while our army is small, so
+                    // the first batch moves the share by next to nothing however many follow it. With BARb's army 9x ours
+                    // (4200 against 450 at 10:00) every fighter read -17 against a constructor's 1.9 and the lab made 36
+                    // constructors to 9 fighters while our income was twice theirs (rs087, 44.7 against 20.4) until we
+                    // lost at 14:45. A player weighs the army the lab can make: the batch is the one with the best return
+                    // per unit, from one crossing's batch up to what the lab makes over the horizon, doubling
+                    // ...and as far as the energy free for building pays for them: a kind that costs more energy than
+                    // comes in by then is made in a smaller batch (rs093: four Blitz, 900 energy each, on ~25 energy a
+                    // second; the plant made two by 2:09 and stalled the base on energy from 1:31 to the stop at 4:00 -
+                    // the commander's wind turbine stood unfinished 81 s, no extractor 1:08-4:07)
+                    // - and only the energy the other spenders leave: the other labs and our builders draw the same income
+                    // (rs202 5:00-9:59: two labs each read the whole 84/s as free and drew 110/s apiece, `[ANV-SIM] f=9000
+                    // flows=0.0:9.64:110.71:inf;...;0.0:9.64:110.71:inf missE=146`; energy at 0 for five minutes, a Mace
+                    // took 78 s and the Advanced Solar 4.5 min). This lab's own draw, if its last order is still counted
+                    // in the building draw, is not another's
+                    let own_e = self
+                        .fac_order
+                        .get(&lid)
+                        .and_then(|&(_, u, _)| self.def(u))
+                        .filter(|u| u.build_time > 0.0)
+                        .map_or(0.0, |u| lab.build_speed * u.cost_e / u.build_time);
+                    let others_e = (eco.e_build - own_e).max(0.0);
+                    let e_free =
+                        |t: f32| eco.e_cur + (eco.e_inc - eco.e_upkeep - others_e).max(0.0) * t;
+                    let by_e = |t: f32| {
+                        if d.cost_e > 0.0 {
+                            e_free(t) / d.cost_e
+                        } else {
+                            f32::MAX
+                        }
+                    };
+                    let batch =
+                        |m: f32, t: f32| (m / d.cost_m.max(f32::EPSILON)).min(by_e(t)).max(1.0);
+                    let (first, last) = (batch(m_first, meet), batch(m_last, self.h.max(meet)));
+                    let mut n = first;
+                    let mut best = f32::MIN;
+                    let mut best_n = n;
+                    loop {
+                        let r = (self.force_value(d, n, n * cost) - n * cost) / (n * cost);
+                        if r > best {
+                            best = r;
+                            best_n = n;
+                        }
+                        if n >= last {
+                            break;
+                        }
+                        n = (n * 2.0).min(last);
+                    }
+                    batches.insert(o, best_n);
+                    picks.push((best, o, "fighter"));
+                }
+            }
+            picks.sort_by(|a, b| b.0.total_cmp(&a.0));
+            // each pick with its inputs: a fighter's share of its life it can fire on the mix seen (r), its dps on that
+            // mix, hp and cost (rs066: Pawns first all game and the line could not show whether the reach acted)
+            let them = self.enemy_mix();
+            // the best four, and a constructor or scout wherever it ranks: a constructor below the fourth fighter showed
+            // nowhere, and its value could not be read (rs160 2:32-5:57: armck absent from every line)
+            let line: Vec<String> = picks
+                .iter()
+                .enumerate()
+                .filter(|(i, p)| *i < 4 || p.2 != "fighter")
+                .map(|(_, p)| p)
+                .map(|p| {
+                    let Some(d) = self.def(p.1) else {
+                        return format!("?={:.3}", p.0);
+                    };
+                    if p.2 != "fighter" || them.is_empty() {
+                        return format!("{}={:.3}", d.name, p.0);
+                    }
+                    let n: f32 = them.iter().map(|t| t.1).sum::<f32>().max(f32::EPSILON);
+                    let r: f32 = them
+                        .iter()
+                        .filter_map(|&(t, k)| self.def(t).map(|td| self.in_reach(d, td) * k))
+                        .sum::<f32>()
+                        / n;
+                    format!(
+                        "{}={:.3}(n={:.0} r={r:.2} dps={:.0} hp={:.0} c={:.0})",
+                        d.name,
+                        p.0,
+                        batches.get(&p.1).copied().unwrap_or(1.0),
+                        self.dps_vs(d, &them),
+                        d.health,
+                        d.value(self.defs.e_per_m)
+                    )
+                })
+                .collect();
+            // a unit worth less than its cost is not made: the metal kept is worth itself, and the lab looks again next
+            // update (rs051: armpw v=-0.371 made at f=8070, the best of four losing picks)
+            // the lab's best fighter against the raiders on our side, whichever it picks (rs054: raid=0 on every
+            // constructor line hid what a Pawn was worth while two Grunts were in)
+            let raid = lab
+                .options
+                .iter()
+                .filter_map(|&o| self.def(o))
+                .filter(|d| self.is_fighter(d))
+                .map(|d| self.raid_value(d, 1.0))
+                .fold(0.0, f32::max);
+            if let Some(&(v, def, what)) = picks.first().filter(|p| p.0 > 0.0) {
+                g.produce(lid, def, 0);
+                self.fac_order.insert(
+                    lid,
+                    (
+                        g.frame,
+                        def,
+                        faces.get(&def).copied().unwrap_or(v).max(0.0) + 1.0,
+                    ),
+                );
+                g.log(&format!(
+                    "[ANV-FAC] f={} execute {} {} v={:.3} face={:.3} pM={:.2} useM={:.2} over={:.1} room={:.0} raid={:.0} meet={:.0} lives={} dead={} held={:.2} en={:.0} {} | {}{}",
+                    g.frame, self.def(def).map(|d| d.name.as_str()).unwrap_or("?"), what, v, faces.get(&def).copied().unwrap_or(v), eco.p_m, eco.use_m,
+                    (eco.m_inc - eco.dem_m).max(0.0), (eco.m_sto - eco.m_cur).max(0.0),
+                    raid, self.meet_secs(),
+                    self.world.own.values().filter(|o| o.done && self.def(o.def).is_some_and(|d| d.builder && d.mobile && !d.commander)).count(), self.world.builder_dead, self.spot_hold(g).0, self.enemy_force().strength(), self.prior_note.borrow(), line.join(" "), scout_note
+                ));
+            }
+        }
+    }
+}
+
+pub fn seconds(frames: i32) -> f32 {
+    frames as f32 / FPS
+}
+
+/// Adds the time from its making to its drop to a part of the job search (each option's turn of the loop, whatever
+/// `continue` ends it)
+struct TimeOnDrop<'a>(&'a super::Brain, &'static str, std::time::Instant);
+
+impl Drop for TimeOnDrop<'_> {
+    fn drop(&mut self) {
+        let mut m = self.0.job_ms.borrow_mut();
+        let e = m.entry(self.1).or_insert((0.0, 0));
+        e.0 += self.2.elapsed().as_secs_f64() * 1000.0;
+        e.1 += 1;
+    }
+}

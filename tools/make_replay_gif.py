@@ -50,6 +50,15 @@ def load(rid_prefix):
     teams = {t: (name, won) for t, name, won in
              d.execute("select team, name, won from r.teams where replay_id=?", (rid,))}
     fmt = d.execute("select format from r.replays where id=?", (rid,)).fetchone()
+    if not teams:
+        # one of our games (`game_view.py capture`, id ours-<run>): it is in no replay library. The sides are the
+        # commanders' teams, the faction is the commander's, and the side whose commander stands at the end won
+        com = d.execute("select team, def, died_f from d_unit where replay_id=? and (def like '%com' or def like '%comlvl%')",
+                        (rid,)).fetchall()
+        fac = {"arm": "Armada", "cor": "Cortex", "leg": "Legion"}
+        teams = {t: (f"{'Anarvā' if t == 0 else 'BARb hard'} ({fac.get(df[:3], df)})", died is None)
+                 for t, df, died in com}
+        fmt = ("1v1 against BARb",)
     # ground: the first height grid
     ter = d.execute("select cols, rows, heights from d_terrain where replay_id=? order by f limit 1", (rid,)).fetchone()
     hgt = None
@@ -62,8 +71,8 @@ def load(rid_prefix):
     facts = {n: (cm or 0, a, s, b) for n, cm, a, s, b in
              d.execute("select name, cost_m, armed, static, builder from unitdefs")}
     pos = {}
-    for f, u, x, z, build in d.execute("select f, u, x, z, build from d_pos where replay_id=? order by f", (rid,)):
-        pos.setdefault(f, []).append((u, x, z, build))
+    for f, u, x, z, build, los in d.execute("select f, u, x, z, build, los from d_pos where replay_id=? order by f", (rid,)):
+        pos.setdefault(f, []).append((u, x, z, build, los or 0))
     res = {}
     for f, team, m_inc in d.execute("select f, team, m_inc from d_res where replay_id=? order by f", (rid,)):
         res.setdefault(team, []).append((f / FPS_GAME, m_inc))
@@ -80,7 +89,7 @@ def army_by_second(g):
     out = {t: [] for t in g["teams"]}
     for f in sorted(g["pos"]):
         tot = {t: 0.0 for t in g["teams"]}
-        for u, x, z, build in g["pos"][f]:
+        for u, x, z, build, _ in g["pos"][f]:
             df, team, *_ = g["units"].get(u, (None, None))
             fa = g["facts"].get(df)
             if fa is None or team not in tot or build < 1 or is_comm(df):
@@ -110,9 +119,13 @@ def main():
     ap.add_argument("--step", type=int, default=5, help="game seconds per GIF frame")
     ap.add_argument("--fps", type=int, default=8)
     ap.add_argument("--dpi", type=int, default=80)
+    ap.add_argument("--sight", type=int, default=-1,
+                    help="ally team whose sight to show (enemy units out of its sight drawn faint, radar blips hollow); "
+                         "default 0 for our games (ours-<run>), none for library replays")
     a = ap.parse_args()
 
     g = load(a.id)
+    sight = a.sight if a.sight >= 0 else (0 if g["rid"].startswith("ours-") else -1)
     name, sx, sz = g["map"]
     order = sorted(g["teams"], key=lambda t: -g["teams"][t][1])  # winner first
     col = {t: (WIN if g["teams"][t][1] else LOSE) for t in order}
@@ -136,8 +149,10 @@ def main():
     for ax in (axm, axi, axa):
         ax.set_facecolor(SURFACE)
 
-    fig.text(0.04, 0.95, f"{name} · {g['fmt']} · replay {g['rid'][:8]}", fontsize=15, fontweight="bold", color=INK)
-    fig.text(0.04, 0.905, "Every unit and building of both teams, every second, from the replay analyzer's deep capture "
+    fig.text(0.04, 0.95, f"{name} · {g['fmt']} · {('game ' + g['rid'][5:]) if g['rid'].startswith('ours-') else 'replay ' + g['rid'][:8]}", fontsize=15, fontweight="bold", color=INK)
+    fig.text(0.04, 0.905, ("Our game from its deep capture: enemy units faint where we had no sight of them, hollow where "
+                           "only radar saw them (d_pos.los)") if sight >= 0 else
+             "Every unit and building of both teams, every second, from the replay analyzer's deep capture "
              "(runs/replays_deep.db: d_pos, d_unit, d_res)", fontsize=10, color=INK2)
 
     # map: ground as grey shading, metal spots as rings
@@ -164,6 +179,9 @@ def main():
                Line2D([], [], ls="", marker="*", ms=11, mfc=INK2, mec=INK, label="commander"),
                Line2D([], [], ls="", marker="o", ms=5, mfc="none", mec="#8a8a8a", label="metal spot"),
                Line2D([], [], ls="", marker="x", ms=6, mec=INK, label="died (last step)")]
+    if sight >= 0:
+        handles += [Line2D([], [], ls="", marker="o", ms=5, mfc="none", mec=INK2, label="enemy on radar only"),
+                    Line2D([], [], ls="", marker="o", ms=5, mfc=INK2, mec=SURFACE, alpha=0.3, label="enemy unseen")]
     leg = axm.legend(handles=handles, loc="lower right", fontsize=8, facecolor=SURFACE, edgecolor=GRID,
                      labelcolor=INK, framealpha=0.85)
     leg.set_zorder(6)
@@ -174,7 +192,9 @@ def main():
             mob=axm.scatter([], [], s=14, c=col[t], edgecolors=SURFACE, linewidths=0.5, zorder=3),
             bld=axm.scatter([], [], s=18, marker="s", c=col[t], edgecolors=SURFACE, linewidths=0.5, zorder=2),
             wip=axm.scatter([], [], s=18, marker="s", facecolors="none", edgecolors=col[t], linewidths=0.8, zorder=2),
-            com=axm.scatter([], [], s=320, marker="*", c=col[t], edgecolors=INK, linewidths=1.0, zorder=5))
+            com=axm.scatter([], [], s=320, marker="*", c=col[t], edgecolors=INK, linewidths=1.0, zorder=5),
+            rad=axm.scatter([], [], s=16, facecolors="none", edgecolors=col[t], linewidths=0.9, zorder=3),
+            hid=axm.scatter([], [], s=14, c=col[t], edgecolors="none", alpha=0.28, zorder=2))
     dead = axm.scatter([], [], s=22, marker="x", c=INK, linewidths=1.0, zorder=4)
 
     def panel(ax, title, ylabel, data):
@@ -196,16 +216,17 @@ def main():
     pa = panel(axa, "Army: metal in armed mobile units (commander apart)", "metal", arm)
     leg2 = axi.legend([pi[0][t] for t in order], [lab[t] for t in order], loc="upper left", fontsize=9,
                       facecolor=SURFACE, edgecolor=GRID, labelcolor=INK, framealpha=0.9)
-    fig.text(0.04, 0.025, f"Source: replay {g['rid']} ({name}), played back headless once; data read from "
-             "runs/replays_deep.db and runs/replays.db by tools/make_replay_gif.py", fontsize=8, color=INK2)
+    fig.text(0.04, 0.025, (f"Source: our game runs/{g['rid'][5:]} (demo captured by tools/game_view.py capture); data read from "
+              if g['rid'].startswith('ours-') else f"Source: replay {g['rid']} ({name}), played back headless once; data read from ")
+             + "runs/replays_deep.db and runs/replays.db by tools/make_replay_gif.py", fontsize=8, color=INK2)
 
     def update(i):
         f = frames[i]
         tmin = f / FPS_GAME / 60
         clock.set_text(f"{int(f / FPS_GAME) // 60}:{int(f / FPS_GAME) % 60:02d}")
         cnt = {t: [0, 0] for t in order}
-        pts = {t: dict(mob=[], bld=[], wip=[], com=[]) for t in order}
-        for u, x, z, build in g["pos"][f]:
+        pts = {t: dict(mob=[], bld=[], wip=[], com=[], rad=[], hid=[]) for t in order}
+        for u, x, z, build, los in g["pos"][f]:
             df, team, *_ = g["units"].get(u, (None, None))
             if team not in pts:
                 continue
@@ -218,6 +239,10 @@ def main():
             else:
                 k = "mob"
                 cnt[team][0] += 1
+            if sight >= 0 and team != sight and k != "com":
+                seen, radar = (los >> (2 * sight)) & 1, (los >> (2 * sight)) & 2
+                if not seen:
+                    k = "rad" if radar else "hid"
             pts[team][k].append((x, z))
         for t in order:
             for k, sc in layers[t].items():

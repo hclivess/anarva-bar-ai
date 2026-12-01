@@ -1,0 +1,141 @@
+//! The engine side: one AI per skirmish AI id, and the dispatch of the engine's events to the brain.
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::os::raw::{c_int, c_void};
+
+use crate::brain::Brain;
+use crate::ffi::callback::SSkirmishAICallback;
+use crate::ffi::events::*;
+use crate::game::Game;
+
+pub struct Ai {
+    pub g: Game,
+    pub b: Brain,
+}
+
+thread_local! {
+    /// The engine calls an AI from its simulation thread only, so per-thread state is the whole state.
+    static AIS: RefCell<HashMap<c_int, Ai>> = RefCell::new(HashMap::new());
+}
+
+pub unsafe fn init(id: c_int, cb: *const SSkirmishAICallback) -> c_int {
+    let Some(cb) = cb.as_ref() else { return -1 };
+    // the decision tape (tape.rs), when the harness asks for it: the AI is given the recording table
+    let team = cb.Game_getMyTeam.map_or(0, |f| f(id));
+    let cb = crate::tape::start_record(id, team, cb).unwrap_or(cb);
+    let (g, b) = start(id, cb);
+    AIS.with(|m| m.borrow_mut().insert(id, Ai { g, b }));
+    0
+}
+
+/// The AI's start: the brain, the start position chosen and sent (live and in the offline replay alike)
+pub fn start(id: c_int, cb: &'static SSkirmishAICallback) -> (Game, Brain) {
+    let mut g = Game::new(id, cb);
+    let b = Brain::new(&mut g);
+    let p = b.choose_start(&g);
+    let r = g.send_start(p);
+    g.log(&format!("[ANV-START] sent ({:.0},{:.0}) r={r}", p.x, p.z));
+    (g, b)
+}
+
+pub unsafe fn release(id: c_int) -> c_int {
+    crate::tape::finish(id);
+    AIS.with(|m| m.borrow_mut().remove(&id));
+    0
+}
+
+/// The engine's event as numbers (what the brain reads of it): the tape keeps it so, and the replay gives it back so
+unsafe fn numbers(topic: c_int, data: *const c_void) -> Option<Vec<f64>> {
+    Some(match topic {
+        EVENT_UPDATE => vec![(*(data as *const SUpdateEvent)).frame as f64],
+        EVENT_UNIT_CREATED => {
+            let e = &*(data as *const SUnitCreatedEvent);
+            vec![e.unit as f64, e.builder as f64]
+        }
+        EVENT_UNIT_FINISHED => vec![(*(data as *const SUnitFinishedEvent)).unit as f64],
+        EVENT_UNIT_IDLE => vec![(*(data as *const SUnitIdleEvent)).unit as f64],
+        EVENT_UNIT_DAMAGED => {
+            let e = &*(data as *const SUnitDamagedEvent);
+            vec![
+                e.unit as f64,
+                e.attacker as f64,
+                e.damage as f64,
+                e.weaponDefId as f64,
+            ]
+        }
+        EVENT_UNIT_DESTROYED => {
+            let e = &*(data as *const SUnitDestroyedEvent);
+            vec![e.unit as f64, e.attacker as f64]
+        }
+        // both carry (unit, old team, new team)
+        EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED => {
+            let e = &*(data as *const SUnitGivenEvent);
+            vec![e.unitId as f64, e.newTeamId as f64]
+        }
+        EVENT_ENEMY_DESTROYED => vec![(*(data as *const SEnemyDestroyedEvent)).enemy as f64],
+        EVENT_ENEMY_DAMAGED => {
+            let e = &*(data as *const SEnemyDamagedEvent);
+            vec![
+                e.enemy as f64,
+                e.attacker as f64,
+                e.damage as f64,
+                e.weaponDefId as f64,
+            ]
+        }
+        EVENT_WEAPON_FIRED => vec![],
+        _ => return None,
+    })
+}
+
+pub unsafe fn event(id: c_int, topic: c_int, data: *const c_void) -> c_int {
+    let Some(n) = numbers(topic, data) else {
+        return 0;
+    };
+    AIS.with(|m| {
+        let mut m = m.borrow_mut();
+        let Some(Ai { g, b }) = m.get_mut(&id) else {
+            return 0;
+        };
+        if topic == EVENT_UPDATE && crate::tape::frame(id, n[0] as i32) {
+            // the recording reached its end: the engine's own table from here on
+            g.cb = crate::tape::real();
+        }
+        crate::tape::event(id, topic, &n);
+        dispatch(g, b, topic, &n);
+        0
+    })
+}
+
+/// One event to the brain (live, and from the tape offline)
+pub fn dispatch(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
+    let i = |k: usize| n.get(k).copied().unwrap_or(-1.0) as c_int;
+    match topic {
+        EVENT_UPDATE => {
+            g.frame = i(0);
+            b.on_frame(g);
+        }
+        EVENT_UNIT_CREATED => b.on_created(g, i(0), i(1)),
+        EVENT_UNIT_FINISHED => b.on_finished(g, i(0)),
+        EVENT_UNIT_IDLE => b.on_idle(g, i(0)),
+        EVENT_UNIT_DAMAGED => {
+            b.on_damaged(g, i(0), i(1), n.get(2).copied().unwrap_or(0.0) as f32, i(3))
+        }
+        EVENT_UNIT_DESTROYED => b.on_destroyed(g, i(0), i(1)),
+        EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED => {
+            // a unit that came to us is ours, finished
+            if i(1) == g.team {
+                b.on_finished(g, i(0));
+            } else if b.world.own.contains_key(&i(0)) {
+                // one of ours that went to another team is lost to us (rs194: the Cortex commander captured our Bot Lab)
+                g.log(&format!("[ANV-CAPTURED] f={} #{} to team {}", g.frame, i(0), i(1)));
+                b.on_destroyed(g, i(0), -1);
+            }
+        }
+        EVENT_ENEMY_DESTROYED => b.on_enemy_destroyed(i(0)),
+        EVENT_ENEMY_DAMAGED => {
+            b.on_enemy_damaged(g, i(0), i(1), n.get(2).copied().unwrap_or(0.0) as f32, i(3))
+        }
+        // sent for manual-fire weapons only (AISEvents.h); a unit's fire is read from its reload (Brain::micro)
+        _ => {}
+    }
+}
