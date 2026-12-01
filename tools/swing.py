@@ -177,7 +177,9 @@ def main():
                     proc.kill()
         fr, s, ours, theirs = swing
         what = "metal income" if s == "economy and army" else s
-        print(f"{'SWING (played on)' if a.no_stop else 'SWING'} at {fr // 1800}:{fr // 30 % 60:02d} (frame {fr}): {s} - {what} ours {ours:.2f} vs {'winners median' if win else 'BARb'} {theirs:.2f}")
+        # the mark is where we first ran behind on both two samples running; it reads as what it is, not a stop (owner,
+        # 2026-12-01: "why does the web interface say swinged?")
+        print(f"{'Behind on both from' if a.no_stop else 'Stopped, behind on both at'} {fr // 1800}:{fr // 30 % 60:02d} (frame {fr}): {s} - {what} ours {ours:.2f} vs {'winners median' if win else 'BARb'} {theirs:.2f}{' (played on)' if a.no_stop else ''}")
         last = samples[fr]
         for k in STATS:
             print(f"   {k:15} ours {last[0][k]:9.2f}  BARb {last[1][k]:9.2f}")
@@ -211,13 +213,14 @@ def main():
             # any stat without a stop (rs209: army 1912 vs 2760 at 20:00 printed "every stat even or ours"). Say what the
             # stop judged, then the last sample, every stat, with where we are behind
             end = max(samples) if samples else 0
+            fell = (f"behind on both from {swing[0] // 1800}:{swing[0] // 30 % 60:02d}" if swing is not None
+                      else "never behind on both metal income and army two samples running")
             if res is None:
-                print(f"no swing stop (never behind on both metal income and army two samples running): no winner, the "
-                      f"game ran to {end // 1800}:{end // 30 % 60:02d}")
+                print(f"RESULT: none, the game ran to {end // 1800}:{end // 30 % 60:02d}; {fell}")
             else:
                 won = [int(x) for x in res.group(1).split(",") if x]
                 verdict = "WIN" if 0 in won else ("DRAW" if not won else "LOSS")
-                print(f"no swing stop: {verdict}{when} (winners={res.group(1) or '-'}) before two samples ran behind on both")
+                print(f"RESULT: {verdict}{when} (winners={res.group(1) or '-'}); {fell}")
             if samples:
                 last = samples[end]
                 print(f"   last sample {end // 1800}:{end // 30 % 60:02d}:")

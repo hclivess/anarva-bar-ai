@@ -154,7 +154,14 @@ def data(run):
     sw = os.path.join(ROOT, "runs", run + ".swing.txt")
     if os.path.exists(sw):
         with open(sw, encoding="utf-8", errors="replace") as fh:
-            head = fh.readline().strip()
+            sl = fh.read().splitlines()
+        # the result first, then where we first fell behind on both; older files said "SWING (played on)" and "no swing
+        # stop", which read as a stop that never happened (owner, 2026-12-01: "why does the web interface say swinged?")
+        res = [l.strip() for l in sl if l.startswith(("RESULT:", "no swing stop", "CRASH"))]
+        fell = [l.strip() for l in sl if l.startswith(("Behind on both", "Stopped, behind", "SWING"))]
+        fell = [re.sub(r"^SWING at", "Stopped, behind on both at", re.sub(r"^SWING \(played on\) at", "Behind on both from", l)) for l in fell]
+        res = [re.sub(r"^no swing stop: (\S+)(.*?)\(winners=([^)]*)\).*", r"RESULT: \1\2(winners=\3)", l) for l in res]
+        head = " | ".join(res[:1] + fell[:1])
     dec = decisions(text, cfg)
     age = time.time() - os.path.getmtime(log)
     status = "finished" if ("RESULT" in text or head) else ("live" if age < 60 else "silent")

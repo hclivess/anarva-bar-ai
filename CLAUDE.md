@@ -208,7 +208,7 @@ is a decision nobody made.
   with a short headless game before saying it is ready.
 - **Every game: a spectator, played to its end** (owner, 2026-11-26: "always spec"; owner, 2026-12-01: "disable the
   stops to see how stuff plays out? full length from now on"). No game runs without a spectator agent writing
-  `docs/spectator/<run>.md` as it plays. Games run through `tools/swing.py`, which marks the swing (`SWING (played on)`)
+  `docs/spectator/<run>.md` as it plays. Games run through `tools/swing.py`, which marks where we first fell behind on both (`Behind on both from ... (played on)`)
   and lets the game run to its end; `--stop` brings the early stop back only when the owner asks for it.
 - **5 games per change** (owner, 2026-11-27: "yes you can run 5 games per change - with the fucking spectator"). Results on
   identical code vary as much as one change does (extractors at 4:00: 3-7), so one game can't judge a change. The 5 run
