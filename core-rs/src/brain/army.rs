@@ -85,6 +85,12 @@ pub struct EnemyCtx {
     /// in our sight or on our radar this moment - one seen once and gone stands somewhere we don't know (rs114: `unseen=0`
     /// from f=7200 with 282 of BARb's army never seen; owner 2026-11-30 "WHY NO RADAR", #135)
     pub unknown_m: f32,
+    /// their army we cannot rule out: with nothing of their base ever seen, the pace seen (a raider or two) says
+    /// nothing of what their lab turned out, so all metal we can't place may be army, as much as their lab could make.
+    /// Weighed only where a loss ends the game (the commander's jobs): the army's fights take the estimate (rs124)
+    pub bound_m: f32,
+    /// the estimate the `scaled` mix is spread over (`bound_m` scales it)
+    pub budget_m: f32,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -330,6 +336,20 @@ impl Brain {
         self.enemy_force_vs(&self.our_mix())
     }
 
+    /// The enemy force we can't rule out (`EnemyCtx::bound_m`), against our mix.
+    pub fn enemy_force_bound(&self) -> Force {
+        let c = self.enemy_ctx();
+        let us = self.our_mix();
+        let k = c.bound_m / c.budget_m.max(f32::EPSILON);
+        let mix: Vec<(i32, f32)> = c.scaled.iter().map(|&(u, w)| (u, w * k)).collect();
+        let (fs, fe) = (self.force_on(&c.seen, &c.base, &us), self.force_on(&mix, &c.base, &us));
+        if fe.strength() > fs.strength() {
+            fe
+        } else {
+            fs
+        }
+    }
+
     /// The enemy force against our mix `us`: its dps follows what it shoots at (area damage over a packed group,
     /// range against range), so it is taken against the army it meets.
     pub fn enemy_force_vs(&self, us: &[(i32, f32)]) -> Force {
@@ -488,6 +508,14 @@ impl Brain {
             + self.world.killed_builder_m;
         let so_far = self.start_m.max(0.0) + self.their_income_total;
         let unplaced = (so_far - seen_static - seen_b - shown - dead).max(0.0);
+        // the pace seen measures their output only once we have looked at where it is made: rs243 saw two Grunts and none
+        // of their base, and read `budget=98 unplaced=2473` at 3:47 (f=6810) against 691 of BARb's army at 4:00; our
+        // commander walked to a Floating Converter in the middle and died there at 4:51
+        let bound_m = if seen_static > 0.0 {
+            budget
+        } else {
+            budget.max((unplaced + shown).min((made - dead).max(shown)))
+        };
         let n: f32 = them.iter().map(|p| p.1).sum();
         let mean_cost = them
             .iter()
@@ -513,7 +541,7 @@ impl Brain {
             })
             .collect();
         self.prior_note.replace(format!(
-            "[inc={:.1} earned={so_far:.0} static={seen_static:.0} builders={seen_b:.0} shown={shown:.0} dead={dead:.0} rate={rate:.2} cap={cap:.2} made={:.0} budget={budget:.0} unplaced={unplaced:.0} fs={:.0} fe={:.0} mix={}]",
+            "[inc={:.1} earned={so_far:.0} static={seen_static:.0} builders={seen_b:.0} shown={shown:.0} dead={dead:.0} rate={rate:.2} cap={cap:.2} made={:.0} budget={budget:.0} unplaced={unplaced:.0} bound={bound_m:.0} fs={:.0} fe={:.0} mix={}]",
             self.their_m_inc,
             made.min(1e9),
             fs.strength(),
@@ -541,6 +569,8 @@ impl Brain {
             scaled,
             unplaced_m,
             unknown_m,
+            bound_m,
+            budget_m: budget,
         });
         *self.enemy_cache.borrow_mut() = Some((self.now, c.clone()));
         c

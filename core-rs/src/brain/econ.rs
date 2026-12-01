@@ -1560,11 +1560,8 @@ impl Brain {
 
     /// How a spot's income is kept: our share of the fight over it (`held`), the enemy's fastest ground raider's speed,
     /// and the seconds before they can field one at all.
-    pub fn spot_hold(&self, g: &Game) -> (f32, f32, f32) {
-        // what the armies fight over is kept in our share once the enemy's raiders can be there: a spot is safe for as
-        // long as their fastest ground fighter needs from their base, then holds our share of its income
-        // (our commander stands at home and fights for it as a unit of the army does: a raid on the spots by the base meets
-        // it too)
+    /// Our army and the commander, as they stand at home to fight for what is near it.
+    fn home_mix(&self) -> Vec<(i32, f32)> {
         let mut home: Vec<(i32, f32)> = self
             .army
             .members
@@ -1580,6 +1577,15 @@ impl Brain {
         {
             home.push((self.our_com, 1.0));
         }
+        home
+    }
+
+    pub fn spot_hold(&self, g: &Game) -> (f32, f32, f32) {
+        // what the armies fight over is kept in our share once the enemy's raiders can be there: a spot is safe for as
+        // long as their fastest ground fighter needs from their base, then holds our share of its income
+        // (our commander stands at home and fights for it as a unit of the army does: a raid on the spots by the base meets
+        // it too)
+        let home = self.home_mix();
         let held = super::army::share(
             self.force_of(&home, &self.enemy_mix()).strength(),
             self.enemy_force().strength(),
@@ -3021,23 +3027,39 @@ impl Brain {
         }
         if b.commander {
             let stake = self.at_stake(g, b);
-            let cover: Vec<Vec3> = self
+            // cover saves the commander only as far as it holds: home fully (its towers, the lab, the way out), the army at
+            // its share of the fight against what of theirs we can't rule out (`bound_m`: the commander's loss is the game).
+            // Taken as cover at any strength, the army beside a site in the middle made the
+            // commander's walk there read safe (rs243 f=7065: `convert:armfmkr@1512,1000 v=3197 [com_risk=101 way=0.00]`
+            // with our army at 216 against their 691, while a Converter at home read `com_risk=3067`); it died there at
+            // 4:51 to six Grunts and two Thuds
+            let hold = super::army::share(
+                self.force_of(&self.home_mix(), &self.enemy_mix()).strength(),
+                self.enemy_force_bound().strength(),
+            );
+            let cover: Vec<(Vec3, f32)> = self
                 .army
                 .members
                 .iter()
                 .filter_map(|u| self.world.own.get(u))
-                .map(|o| o.pos)
-                .chain(std::iter::once(self.home))
+                .map(|o| (o.pos, hold))
+                .chain(std::iter::once((self.home, 1.0)))
                 .collect();
+            // the share of a raid that catches it at q, `r` seconds before a raider gets there: by the cover it reaches
+            // first among those that hold
+            let caught_at = |q: &Vec3, r: f32| {
+                cover
+                    .iter()
+                    .map(|(c, hold)| {
+                        let bk = c.d2(q) / b.speed.max(f32::EPSILON);
+                        1.0 - (1.0 - (bk / r.max(bk).max(f32::EPSILON)).min(1.0)) * hold
+                    })
+                    .fold(1.0f32, f32::min)
+            };
             for p in out.iter_mut().filter(|p| p.what != "mex") {
                 let reach = (ready + p.pos.d2(&self.enemy_home) / raider.max(f32::EPSILON))
                     .min(self.foe_reach(g, p.pos));
-                let back = cover
-                    .iter()
-                    .map(|c| c.d2(&p.pos))
-                    .fold(f32::INFINITY, f32::min)
-                    / b.speed.max(f32::EPSILON);
-                let caught = (back / reach.max(back).max(f32::EPSILON)).min(1.0);
+                let caught = caught_at(&p.pos, reach);
                 // the way there too: the walk passes points nearer their side than the site, each reached `t` seconds in;
                 // where a raider gets there first the commander is caught on the way. Priced at the site alone, the walk
                 // to a Converter on the shelf beside our base read `com_risk=338` while the only path up ran by BARb's
@@ -3054,12 +3076,7 @@ impl Brain {
                     let t = walked / b.speed.max(f32::EPSILON);
                     let r = (ready + w[1].d2(&self.enemy_home) / raider.max(f32::EPSILON))
                         .min(self.foe_reach(g, w[1]));
-                    let bk = cover
-                        .iter()
-                        .map(|c| c.d2(&w[1]))
-                        .fold(f32::INFINITY, f32::min)
-                        / b.speed.max(f32::EPSILON);
-                    let x = exposure(r, t) * (bk / r.max(bk).max(f32::EPSILON)).min(1.0);
+                    let x = exposure(r, t) * caught_at(&w[1], r);
                     if x <= on_way {
                         continue;
                     }
@@ -3073,7 +3090,7 @@ impl Brain {
                     );
                     on_way = on_way.max(x * (1.0 - alone));
                 }
-                let risk = stake * ((1.0 - whole) * exposure(reach, p.busy) * caught).max(on_way);
+                let risk = stake * ((1.0 - hold) * exposure(reach, p.busy) * caught).max(on_way);
                 p.value -= risk;
                 p.face -= risk;
                 p.note
@@ -3705,6 +3722,10 @@ impl Brain {
             // first; t_kill against t_die counted every attacker alive to the last (rs083: the commander left two
             // Instigators 9 times of 12 on `t_die=29.5 t_kill=39.4 foes=2`, while they lived in the base and killed a
             // Solar and 2 extractors; fought in turn it takes about 3/4 of that)
+            // - and its D-gun is paid from one store for the whole fight: priced against each foe alone, every Grunt of eight
+            // got the store's shots and died in 1.3-2.0 s; the commander fought at `t_die=5.1 taken=2672` against hp 2859
+            // with `e_free=64`, the D-gun silent, and died 9 s later (rs243 f=8475)
+            let n_all = (who.len() + joined.len()).max(1) as f32;
             let parts: Vec<(i32, f32, f32)> = who
                 .iter()
                 .chain(joined.iter())
@@ -3718,13 +3739,13 @@ impl Brain {
                             self.defs.dps_reach(
                                 d,
                                 ed,
-                                1.0,
+                                n_all,
                                 self.defs.e_ours,
                                 self.defs.e_sto_ours,
                                 0.0,
                             )
                         } else {
-                            self.defs.dps_ours(d, ed)
+                            self.defs.dps_ours_n(d, ed, n_all)
                         };
                         let ehp = if e.hp > 0.0 { e.hp } else { ed.health };
                         (
@@ -3953,8 +3974,20 @@ impl Brain {
             } else {
                 // away from what shoots it: the nearest of our army that stands farther from the attackers than the
                 // builder does, else home (rs068: armck #21011 left 'to' the army, which was the fight, t_die=0.6)
-                let threat = near.unwrap_or(o.pos);
-                let mine = o.pos.d2(&threat);
+                // - where the fire comes from: the foes weighed by their fire on it. The nearest one alone pointed the walk into
+                // the others and turned it with each step (rs243 f=8550-8730: `to (1242,724)`, `(1358,751)`, `(1262,572)`,
+                // `(1271,451)` with home at (2530,1374); dead at (1422,723))
+                let (fx, fz, fw) = foes
+                    .iter()
+                    .filter_map(|e| self.def(e.def).map(|ed| (e.pos, self.defs.dps(ed, d))))
+                    .fold((0.0f32, 0.0f32, 0.0f32), |(x, z, w), (p, h)| {
+                        (x + p.x * h, z + p.z * h, w + h)
+                    });
+                let threat = if fw > 0.0 {
+                    Vec3::new(fx / fw, o.pos.y, fz / fw)
+                } else {
+                    near.unwrap_or(o.pos)
+                };
                 // - and out of the reach of every armed enemy we see there, or it stands under their fire still (rs074: the
                 // commander 'left' to the nearest Pawn for 108 s, inside the Aggravators' 475 reach, and died at 13:13)
                 let shot = |p: &Vec3| {
@@ -3968,12 +4001,6 @@ impl Brain {
                                 .map(|ed| (e, ed))
                         })
                         .any(|(e, ed)| e.pos.d2(p) <= ed.range_ground)
-                };
-                // - and reached moving away from the threat, not past it (rs076: armck #12104 at (2299,2818) sent 1950 east
-                // to a Pawn beyond the enemy while home lay 780 west)
-                let away = |p: &Vec3| {
-                    (p.x - o.pos.x) * (threat.x - o.pos.x) + (p.z - o.pos.z) * (threat.z - o.pos.z)
-                        <= 0.0
                 };
                 // home is cover too, and the nearer of the two wins (rs079: `armck #14928 leave at (1228,3196) to
                 // (5978,4141)` - a Pawn 4800 out by BARb's base preferred to home 300 away)
@@ -3997,13 +4024,59 @@ impl Brain {
                         (o.pos.z + dz / n * step).clamp(0.0, h),
                     )
                 };
+                // - and of those, the one reached under the least fire: a foe as fast as it fires all the way, and past the
+                // end too when the end is no cover (only cover ends a chase); a slower one while the walk is in its reach
+                // (a walk past the threat pays for it: rs076, armck #12104 sent 1950 east to a Pawn beyond the enemy),
+                // read every shortest reach of theirs along it so no reach is stepped over. Taken first by distance among
+                // those passing the tests above, home passed one tick and failed the next as the nearest foe changed,
+                // and the walk turned between home and the open ground toward their side (rs243 f=8505-8685: `to
+                // (2320,1278)`, `(1120,505)`, `(2297,1348)`, `(1528,398)`, `(1065,623)`)
+                let shortest = foes
+                    .iter()
+                    .filter_map(|e| self.def(e.def))
+                    .map(|ed| ed.range_ground)
+                    .filter(|r| *r > 0.0)
+                    .fold(f32::INFINITY, f32::min);
+                let walk_fire = |p: &Vec3, cover: bool| {
+                    let dist = o.pos.d2(p);
+                    let t_go = dist / d.speed.max(f32::EPSILON);
+                    let n = if shortest.is_finite() {
+                        (dist / shortest).ceil().max(1.0)
+                    } else {
+                        1.0
+                    };
+                    foes.iter()
+                        .filter_map(|e| self.def(e.def).map(|ed| (e, ed)))
+                        .map(|(e, ed)| {
+                            let h = self.defs.dps(ed, d);
+                            if ed.speed >= d.speed {
+                                h * if cover { t_go } else { t_go + t_die }
+                            } else {
+                                let inside = (0..=n as usize)
+                                    .filter(|&i| {
+                                        let k = i as f32 / n;
+                                        let q = Vec3::new(
+                                            o.pos.x + (p.x - o.pos.x) * k,
+                                            o.pos.y,
+                                            o.pos.z + (p.z - o.pos.z) * k,
+                                        );
+                                        e.pos.d2(&q) <= ed.range_ground
+                                    })
+                                    .count() as f32;
+                                h * inside / (n + 1.0) * t_go
+                            }
+                        })
+                        .sum::<f32>()
+                };
+                let off_at = off();
                 let to = army
                     .iter()
                     .chain(std::iter::once(&self.home))
-                    .filter(|p| p.d2(&threat) > mine && !shot(p) && away(p))
-                    .min_by(|a, b| a.d2(&o.pos).total_cmp(&b.d2(&o.pos)))
-                    .copied()
-                    .unwrap_or_else(off);
+                    .filter(|p| !shot(p))
+                    .map(|p| (*p, walk_fire(p, true)))
+                    .chain(std::iter::once((off_at, walk_fire(&off_at, false))))
+                    .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.d2(&o.pos).total_cmp(&b.0.d2(&o.pos))))
+                    .map_or(off_at, |x| x.0);
                 ("leave", to)
             };
             // a player cloaks the commander to walk out of a fight it can't win (owner, 2026-11-30: "also use the fucking

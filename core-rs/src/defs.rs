@@ -529,12 +529,18 @@ impl Defs {
     /// walked off, no shot of ours landed and no `[ANV-DGUN]` was fired all game). One slower than us, or a building,
     /// is closed on and every weapon counts.
     pub fn dps_ours(&self, a: &Def, t: &Def) -> f32 {
+        self.dps_ours_n(a, t, 1.0)
+    }
+
+    /// `dps_ours` in a fight against `n` of them: a manual weapon's store is spread over that whole fight, not paid
+    /// again for each one killed in turn
+    pub fn dps_ours_n(&self, a: &Def, t: &Def, n: f32) -> f32 {
         let reach = if t.mobile && t.speed >= a.speed {
             self.range_vs(t, a)
         } else {
             0.0
         };
-        self.dps_reach(a, t, 1.0, self.e_ours, self.e_sto_ours, reach)
+        self.dps_reach(a, t, n, self.e_ours, self.e_sto_ours, reach)
     }
 
     /// `dps_n` with the manual-fire shots paid from `e` energy a second
