@@ -377,7 +377,10 @@ impl Brain {
                     "[ANV-TIDE] {} can stand at {} points: {}",
                     d.name,
                     pts.len(),
-                    pts.iter().map(|p| format!("({:.0},{:.0})", p.x, p.z)).collect::<Vec<_>>().join(" ")
+                    pts.iter()
+                        .map(|p| format!("({:.0},{:.0})", p.x, p.z))
+                        .collect::<Vec<_>>()
+                        .join(" ")
                 ));
                 (d.id, pts)
             })
@@ -1225,13 +1228,21 @@ impl Brain {
             .world
             .enemies
             .values()
-            .filter_map(|e| self.defs.get(e.def).filter(|d| !d.mobile).map(|d| (e.pos, d.cost_m)))
+            .filter_map(|e| {
+                self.defs
+                    .get(e.def)
+                    .filter(|d| !d.mobile)
+                    .map(|d| (e.pos, d.cost_m))
+            })
             .collect();
         if let Some(&(top, _)) = st.iter().max_by(|a, b| a.1.total_cmp(&b.1)) {
             let near: Vec<&(Vec3, f32)> = st.iter().filter(|(p, _)| p.d2(&top) <= reach).collect();
             let w: f32 = near.iter().map(|(_, c)| c).sum();
             if w > 0.0 {
-                self.enemy_home = near.iter().fold(Vec3::default(), |a, (p, c)| a.add(&p.scale(*c))).scale(1.0 / w);
+                self.enemy_home = near
+                    .iter()
+                    .fold(Vec3::default(), |a, (p, c)| a.add(&p.scale(*c)))
+                    .scale(1.0 / w);
                 return;
             }
         }
@@ -1728,7 +1739,11 @@ impl Brain {
             .map(|e| e.id)
             .collect();
         for id in ids {
-            let (top, old, at) = (self.world.enemies[&id].top, self.world.enemies[&id].def, self.world.enemies[&id].pos);
+            let (top, old, at) = (
+                self.world.enemies[&id].top,
+                self.world.enemies[&id].def,
+                self.world.enemies[&id].pos,
+            );
             // and only what can stand where the dot is: a dot on land is no ship (rs226 f=25575: two blips in BARb's base on land,
             // measured at 82, read as Riptides `corpship` - the slowest of their faction's defs that fast was a ship - and
             // their army read 2510 against a real 1755 at 15:00, our army on defend with `home_lost` from it)
@@ -1736,7 +1751,8 @@ impl Brain {
             // constructors too: a dot is whatever moves that fast, and their constructors are on the map more than their
             // army early on (rs188: Construction Vehicles, top speed 51, measured at 51 and read as Lashers, 52, with
             // constructors left out; five of them made their army 995 against a real 235 at 9:00 and ours sat on defend)
-            let fits = |d: &&crate::defs::Def| d.speed >= top && (ground < 0.0 || d.min_water <= 0.0);
+            let fits =
+                |d: &&crate::defs::Def| d.speed >= top && (ground < 0.0 || d.min_water <= 0.0);
             let pick = |set: &mut dyn Iterator<Item = &crate::defs::Def>| {
                 set.filter(fits)
                     .min_by(|a, b| a.speed.total_cmp(&b.speed))

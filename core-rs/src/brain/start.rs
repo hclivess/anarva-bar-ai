@@ -224,7 +224,10 @@ fn value_why(
             }
             if let Some((ct, u)) = first_con_of(b, their) {
                 for (i, ti) in t.iter_mut().enumerate() {
-                    *ti = ti.min(ct + walk(u, &q, &items[i].0) + items[i].2 / u.build_speed.max(f32::EPSILON));
+                    *ti = ti.min(
+                        ct + walk(u, &q, &items[i].0)
+                            + items[i].2 / u.build_speed.max(f32::EPSILON),
+                    );
                 }
             }
             t
@@ -438,7 +441,9 @@ fn com_route(
     let (mut at, mut clock) = (q, 0.0f32);
     let mut left: Vec<usize> = (0..items.len()).collect();
     while clock < h && !left.is_empty() {
-        let step = |i: usize| items[i].2 / u.build_speed.max(f32::EPSILON) + walk_s(b, g, u, &at, &items[i].0);
+        let step = |i: usize| {
+            items[i].2 / u.build_speed.max(f32::EPSILON) + walk_s(b, g, u, &at, &items[i].0)
+        };
         let k = (0..left.len())
             .max_by(|&x, &y| {
                 let (sx, sy) = (step(left[x]), step(left[y]));
@@ -464,7 +469,11 @@ impl Brain {
         let Some(their) = self.def(self.their_com).or_else(|| self.def(self.our_com)) else {
             return vec![];
         };
-        let mex = their.options.iter().filter_map(|&o| self.def(o)).find(|d| d.is_mex());
+        let mex = their
+            .options
+            .iter()
+            .filter_map(|&o| self.def(o))
+            .find(|d| d.is_mex());
         let (items, rate) = places(self, their, mex, mex.map_or(0.0, |d| d.extracts));
         // the horizon before the game, as best_start reads it
         let h = their.value(self.defs.e_per_m) / their.make_m.max(f32::EPSILON)
@@ -511,8 +520,20 @@ fn first_con_of<'a>(b: &'a Brain, com: &Def) -> Option<(f32, &'a Def)> {
             l.options
                 .iter()
                 .filter_map(|&o| b.def(o))
-                .filter(|u| u.builder && u.mobile && u.options.iter().any(|&x| b.def(x).is_some_and(|x| x.is_mex())))
-                .map(move |u| (l.build_time / com.build_speed.max(f32::EPSILON) + u.build_time / l.build_speed, u))
+                .filter(|u| {
+                    u.builder
+                        && u.mobile
+                        && u.options
+                            .iter()
+                            .any(|&x| b.def(x).is_some_and(|x| x.is_mex()))
+                })
+                .map(move |u| {
+                    (
+                        l.build_time / com.build_speed.max(f32::EPSILON)
+                            + u.build_time / l.build_speed,
+                        u,
+                    )
+                })
         })
         .min_by(|x, y| x.0.total_cmp(&y.0))
 }

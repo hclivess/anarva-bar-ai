@@ -167,7 +167,13 @@ impl World {
             .collect();
         for id in taken {
             if let Some(o) = self.own.remove(&id) {
-                g.log(&format!("[ANV-CAPTURED] f={f} #{id} def={} at ({:.0},{:.0}) now team {}", o.def, o.pos.x, o.pos.z, g.unit_team(id)));
+                g.log(&format!(
+                    "[ANV-CAPTURED] f={f} #{id} def={} at ({:.0},{:.0}) now team {}",
+                    o.def,
+                    o.pos.x,
+                    o.pos.z,
+                    g.unit_team(id)
+                ));
             }
         }
         for id in gone {

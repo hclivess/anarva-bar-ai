@@ -195,7 +195,9 @@ impl Brain {
                 // building under way - once within reach of it. Left out, the jobs read 7.9 m/s against an engine pull of
                 // 40-75 with the store empty 13:20-14:15, and a third Bot Lab was begun on `free=3.4` (rs226 f=25605; the
                 // pull, read at one frame, had dropped to 9.6 as a burst refilled the store for an instant)
-                let Some(h) = self.world.own.get(&t) else { continue };
+                let Some(h) = self.world.own.get(&t) else {
+                    continue;
+                };
                 let Some(hd) = self.def(h.def) else { continue };
                 let job = if hd.factory {
                     self.fac_order.get(&t).and_then(|&(_, u, _)| self.def(u))
@@ -207,7 +209,9 @@ impl Brain {
                     None
                 };
                 if let Some(b) = job.filter(|b| b.build_time > 0.0) {
-                    if o.pos.d2(&h.pos) <= d.build_distance + (hd.xsize.max(hd.zsize) * 8) as f32 / 2.0 {
+                    if o.pos.d2(&h.pos)
+                        <= d.build_distance + (hd.xsize.max(hd.zsize) * 8) as f32 / 2.0
+                    {
                         let m = d.build_speed * b.cost_m / b.build_time;
                         dem_m += m;
                         dem_e += d.build_speed * b.cost_e / b.build_time;
@@ -931,7 +935,11 @@ impl Brain {
                 let there = match route.iter().position(|r| r.1 > when) {
                     // still on its route: building at its last place, or walking to the next
                     Some(k) => {
-                        let last = if k == 0 { self.enemy_home } else { route[k - 1].0 };
+                        let last = if k == 0 {
+                            self.enemy_home
+                        } else {
+                            route[k - 1].0
+                        };
                         walk_to(c, last, 0.0) <= 0.0 || walk_to(c, route[k].0, 0.0) <= 0.0
                     }
                     // done with it (or none): free to walk from its last place since
@@ -3186,36 +3194,39 @@ impl Brain {
             .filter_map(|&o| self.def(o))
             .filter(|d| d.mobile)
             .map(|d| {
-                (d.builder && !d.is_armed(), if d.builder && !d.is_armed() {
-                    // a constructor is paid from the same metal as a fighter: a lab whose free metal pays for none adds
-                    // none (rs035: 14 labs, the later ones at free=0 each valued at a whole constructor's jobs). One
-                    // constructor's jobs are the most it brings: a second would take the same best job
-                    let by_m = metal / d.cost_m.max(f32::EPSILON);
-                    let n = if d.cost_e > 0.0 {
-                        by_m.min(energy / d.cost_e)
+                (
+                    d.builder && !d.is_armed(),
+                    if d.builder && !d.is_armed() {
+                        // a constructor is paid from the same metal as a fighter: a lab whose free metal pays for none adds
+                        // none (rs035: 14 labs, the later ones at free=0 each valued at a whole constructor's jobs). One
+                        // constructor's jobs are the most it brings: a second would take the same best job
+                        let by_m = metal / d.cost_m.max(f32::EPSILON);
+                        let n = if d.cost_e > 0.0 {
+                            by_m.min(energy / d.cost_e)
+                        } else {
+                            by_m
+                        };
+                        self.constructor_value(g, eco, lab, pos, d) * n.min(1.0)
+                    } else if self.is_fighter(d) {
+                        // the metal is what nobody else spends (the flow is capped there): it would sit in the store, worth
+                        // itself while there is room - the lab is worth the force it makes of it beyond that. A unit takes its metal and its
+                        // energy: as many are made as the scarcer of the two pays for
+                        let by_m = metal / d.cost_m.max(f32::EPSILON);
+                        let n = if d.cost_e > 0.0 {
+                            by_m.min(energy / d.cost_e)
+                        } else {
+                            by_m
+                        };
+                        let used = n * d.cost_m;
+                        // only as much as the store has room for would keep: the rest overflows, worth nothing unspent
+                        let kept = used.min((eco.m_sto - eco.m_cur).max(0.0));
+                        let ne = n * early;
+                        self.force_value(d, ne, ne * d.value(ev)) + (used - ne * d.cost_m) * eco.p_m
+                            - kept
                     } else {
-                        by_m
-                    };
-                    self.constructor_value(g, eco, lab, pos, d) * n.min(1.0)
-                } else if self.is_fighter(d) {
-                    // the metal is what nobody else spends (the flow is capped there): it would sit in the store, worth
-                    // itself while there is room - the lab is worth the force it makes of it beyond that. A unit takes its metal and its
-                    // energy: as many are made as the scarcer of the two pays for
-                    let by_m = metal / d.cost_m.max(f32::EPSILON);
-                    let n = if d.cost_e > 0.0 {
-                        by_m.min(energy / d.cost_e)
-                    } else {
-                        by_m
-                    };
-                    let used = n * d.cost_m;
-                    // only as much as the store has room for would keep: the rest overflows, worth nothing unspent
-                    let kept = used.min((eco.m_sto - eco.m_cur).max(0.0));
-                    let ne = n * early;
-                    self.force_value(d, ne, ne * d.value(ev)) + (used - ne * d.cost_m) * eco.p_m
-                        - kept
-                } else {
-                    f32::MIN
-                })
+                        f32::MIN
+                    },
+                )
             });
         let (mut cons, mut fight) = (f32::MIN, f32::MIN);
         for (is_cons, v) in each {

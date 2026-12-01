@@ -7,6 +7,9 @@ use super::{Brain, FPS};
 use crate::defs::Def;
 use crate::game::{Game, Vec3};
 
+/// each member's formation place: its id, where it goes now, whether it holds, its distance to its place
+type Places = Vec<(i32, Vec3, bool, f32)>;
+
 #[derive(Default)]
 pub struct Army {
     pub members: BTreeSet<i32>,
@@ -595,10 +598,14 @@ impl Brain {
                 .map(|d| d.speed)
                 .fold(0.0, f32::max)
         };
-        let raid = [fastest(false), fastest(true), self.def(self.their_com).map_or(0.0, |c| c.speed)]
-            .into_iter()
-            .find(|&s| s > 0.0)
-            .unwrap_or(f32::EPSILON);
+        let raid = [
+            fastest(false),
+            fastest(true),
+            self.def(self.their_com).map_or(0.0, |c| c.speed),
+        ]
+        .into_iter()
+        .find(|&s| s > 0.0)
+        .unwrap_or(f32::EPSILON);
         self.home.d2(&self.enemy_home) / raid
     }
 
@@ -1378,7 +1385,8 @@ impl Brain {
         target: Vec3,
         line: bool,
         tick: f32,
-    ) -> (Vec<(i32, Vec3, bool, f32)>, f32) {
+        need: &dyn Fn(f32) -> f32,
+    ) -> (Places, f32, String) {
         let us: Vec<(i32, Vec3, &Def)> = units
             .iter()
             .filter_map(|u| {
@@ -1390,7 +1398,7 @@ impl Brain {
             .filter(|x| x.2.speed > 0.0)
             .collect();
         if us.is_empty() {
-            return (Vec::new(), 0.0);
+            return (Vec::new(), 0.0, String::new());
         }
         let c = us
             .iter()
@@ -1421,10 +1429,7 @@ impl Brain {
         // the gap between two neighbours' centres: their bodies, or a blast on one not reaching the other
         let gap = |a: &Def, b: &Def| (a.radius + b.radius).max(blast + a.radius.max(b.radius));
         let reach = |d: &Def| d.range_ground.max(d.radius);
-        let width: f32 = order
-            .windows(2)
-            .map(|w| gap(us[w[0]].2, us[w[1]].2))
-            .sum();
+        let width: f32 = order.windows(2).map(|w| gap(us[w[0]].2, us[w[1]].2)).sum();
         let near = us.iter().map(|x| reach(x.2)).fold(f32::MAX, f32::min);
         let rows = if line {
             1
@@ -1471,16 +1476,48 @@ impl Brain {
         // only a member getting nearer its place is waited for: a wedged one, or one standing where its last order left
         // it, may never come (rs229 f=9000-10110: a Pawn parked in their base after its scouting held 3 others for 31 s,
         // `slowest=34-48s`)
-        let slowest = us
+        let mut coming: Vec<(f32, &(i32, Vec3, &Def), &Vec3)> = us
             .iter()
             .zip(&place)
             .zip(&t)
             .filter(|((x, p), _)| {
                 !self.army.stuck.contains_key(&x.0)
-                    && self.army.slot_d.get(&x.0).is_none_or(|&was| x.1.d2(p) < was)
+                    && self
+                        .army
+                        .slot_d
+                        .get(&x.0)
+                        .is_none_or(|&was| x.1.d2(p) < was)
             })
-            .map(|(_, &ti)| ti)
-            .fold(0.0f32, f32::max);
+            .map(|((x, p), &ti)| (ti, x, p))
+            .collect();
+        coming.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // and only as many as the fight needs: the first to arrive, until together they beat what can meet them there by
+        // then. The rest stream in behind. Waiting for every one, the Pawns at the front stood still for each Mace or
+        // Hammer walking out from the lab, 1500-2000 away (rs230 f=9900-15240: `slowest=37-52s`, 3-6 of 4-8 holding for
+        // three minutes). None enough: all of them, as the fight was taken on the whole body
+        let mix = self.enemy_mix();
+        let mut wave: Vec<(i32, f32)> = Vec::new();
+        let mut slowest = (0.0f32, None);
+        for &(ti, x, p) in &coming {
+            wave.push((x.2.id, 1.0));
+            slowest = (ti, Some((x, p)));
+            if self.force_of(&wave, &mix).strength() > need(ti) {
+                break;
+            }
+        }
+        let who = slowest.1.map_or(String::new(), |(x, p)| {
+            format!(
+                "{}#{}@{:.0},{:.0} d={:.0} was={:.0}",
+                x.2.name,
+                x.0,
+                x.1.x,
+                x.1.z,
+                x.1.d2(p),
+                self.army.slot_d.get(&x.0).copied().unwrap_or(-1.0)
+            )
+        });
+        let slowest = slowest.0;
+        let who = format!("{who} wave={}/{}", wave.len(), coming.len());
         let places = us
             .iter()
             .zip(place)
@@ -1494,7 +1531,7 @@ impl Brain {
                 }
             })
             .collect();
-        (places, slowest)
+        (places, slowest, who)
     }
 
     /// The army's move: attack the enemy asset that pays most for the travel when we outfight what guards it, else
@@ -2163,7 +2200,9 @@ impl Brain {
                     // their raiders destroy our base only while they live: what stays home fights them, and when it is the
                     // stronger (square law) they last their hit points over its dps; else they outlast it and raid the whole trip
                     let raid_t = if home_force.strength() > rest.strength() {
-                        (away - meet).max(0.0).min(rest.hp / home_force.dps.max(f32::EPSILON))
+                        (away - meet)
+                            .max(0.0)
+                            .min(rest.hp / home_force.dps.max(f32::EPSILON))
                     } else {
                         (away - meet).max(0.0)
                     };
@@ -2734,6 +2773,18 @@ impl Brain {
                     posts.remove(u);
                 }
             }
+            let tick = (2 * super::SLOW) as f32 / FPS;
+            let (places, slowest, who): (Places, f32, String) =
+                if mode == "retreat" {
+                    (
+                        alive.iter().map(|&u| (u, target, false, 0.0)).collect(),
+                        0.0,
+                        String::new(),
+                    )
+                } else {
+                    let need = |t: f32| guard(target, t).strength();
+                    self.form_up(&alive, target, mode == "defend", tick, &need)
+                };
             if mode == "retreat" {
                 self.ctr.pulled_back += 1;
             }
@@ -2751,12 +2802,6 @@ impl Brain {
             // slowest gets to its own (owner: "army moves one by one", "your formations are shit": one fight order to one
             // point for all, the fast ones met the enemy alone and the rest piled on that point, most out of range -
             // rs228: more members idle with a target in reach than firing, in 18 of its minutes)
-            let tick = (2 * super::SLOW) as f32 / FPS;
-            let (places, slowest): (Vec<(i32, Vec3, bool, f32)>, f32) = if mode == "retreat" {
-                (alive.iter().map(|&u| (u, target, false, 0.0)).collect(), 0.0)
-            } else {
-                self.form_up(&alive, target, mode == "defend", tick)
-            };
             let (mut sent, mut waiting) = (0, 0);
             let mut holding = BTreeSet::new();
             for (u, at, wait, d) in places {
@@ -2800,7 +2845,7 @@ impl Brain {
             self.army.slot.retain(|u, _| members.contains(u));
             self.army.slot_d.retain(|u, _| members.contains(u));
             notes.push(format!(
-                "[ANV-FORM] f={f} {mode} n={} sent={sent} waiting={waiting} slowest={slowest:.0}s",
+                "[ANV-FORM] f={f} {mode} n={} sent={sent} waiting={waiting} slowest={slowest:.0}s {who}",
                 alive.len()
             ));
             // every decision with its inputs, kept or changed (rs091: no line from f=16530 to f=17820 while 4 Levelers killed

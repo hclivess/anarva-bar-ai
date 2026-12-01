@@ -556,7 +556,8 @@ impl Defs {
                     && w.range >= reach
             })
             .map(|w| {
-                let hit = w.damages.get(t.armor).copied().unwrap_or(0.0) * self.landed_share(w.id, t.armor);
+                let hit = w.damages.get(t.armor).copied().unwrap_or(0.0)
+                    * self.landed_share(w.id, t.armor);
                 if w.manual {
                     // paid from the income, and from the store spread over the fight: the store holds store/cost shots
                     // once, and the fight lasts while the shooter lives under the fire of the n it fights (their plain
@@ -568,10 +569,15 @@ impl Defs {
                         .weapons
                         .iter()
                         .filter(|v| {
-                            !v.shield && !v.manual && (v.only_target & a.category) != 0 && hits_where(v, a)
+                            !v.shield
+                                && !v.manual
+                                && (v.only_target & a.category) != 0
+                                && hits_where(v, a)
                         })
                         .map(|v| {
-                            v.damages.get(a.armor).copied().unwrap_or(0.0) * self.landed_share(v.id, a.armor) * v.salvo
+                            v.damages.get(a.armor).copied().unwrap_or(0.0)
+                                * self.landed_share(v.id, a.armor)
+                                * v.salvo
                                 / v.reload.max(1.0 / 30.0)
                         })
                         .sum::<f32>();
@@ -581,7 +587,7 @@ impl Defs {
                     } else {
                         f32::MAX
                     });
-hit.min(t.health) * w.salvo * rate * splash(w, t, n, self.spacing)
+                    hit.min(t.health) * w.salvo * rate * splash(w, t, n, self.spacing)
                 } else {
                     hit * w.salvo / w.reload.max(1.0 / 30.0) * splash(w, t, n, self.spacing)
                 }
@@ -625,7 +631,9 @@ hit.min(t.health) * w.salvo * rate * splash(w, t, n, self.spacing)
 pub fn underwater_gun(a: &Def, w: &Weapon, t: &Def) -> bool {
     w.submersed
         && !t.in_water
-        && a.weapons.iter().any(|o| !o.submersed && !o.shield && (o.only_target & t.category) != 0)
+        && a.weapons
+            .iter()
+            .any(|o| !o.submersed && !o.shield && (o.only_target & t.category) != 0)
 }
 
 pub fn hits_where(w: &Weapon, t: &Def) -> bool {
@@ -685,26 +693,98 @@ mod tests {
     fn underwater_gun_only_in_water() {
         // the commander's two lasers as rs190's `[ANV-DEF] armcom` reads them: armcomlaser d75 t0.40, armcomsealaser
         // d200 t1.00 firing submerged; a Brute on land, a Tidal in water
-        let laser = Weapon { damages: vec![75.0], reload: 0.4, salvo: 1.0, only_target: 1, ..Default::default() };
-        let sea = Weapon { damages: vec![200.0], reload: 1.0, salvo: 1.0, only_target: 1, submersed: true, ..Default::default() };
-        let com = Def { weapons: vec![laser, sea], ..Default::default() };
-        let brute = Def { category: 1, health: 2000.0, ..Default::default() };
-        let tidal = Def { category: 1, health: 2000.0, in_water: true, ..Default::default() };
-        let defs = Defs { all: vec![], by_name: Default::default(), cat_air: 0, cat_surface: 0, cat_under: 0, e_per_m: 1.0, spacing: 0.0, e_inc: 0.0, e_ours: 0.0, e_sto_theirs: 0.0, e_sto_ours: 0.0, landed: Default::default(), weapon: Default::default() };
+        let laser = Weapon {
+            damages: vec![75.0],
+            reload: 0.4,
+            salvo: 1.0,
+            only_target: 1,
+            ..Default::default()
+        };
+        let sea = Weapon {
+            damages: vec![200.0],
+            reload: 1.0,
+            salvo: 1.0,
+            only_target: 1,
+            submersed: true,
+            ..Default::default()
+        };
+        let com = Def {
+            weapons: vec![laser, sea],
+            ..Default::default()
+        };
+        let brute = Def {
+            category: 1,
+            health: 2000.0,
+            ..Default::default()
+        };
+        let tidal = Def {
+            category: 1,
+            health: 2000.0,
+            in_water: true,
+            ..Default::default()
+        };
+        let defs = Defs {
+            all: vec![],
+            by_name: Default::default(),
+            cat_air: 0,
+            cat_surface: 0,
+            cat_under: 0,
+            e_per_m: 1.0,
+            spacing: 0.0,
+            e_inc: 0.0,
+            e_ours: 0.0,
+            e_sto_theirs: 0.0,
+            e_sto_ours: 0.0,
+            landed: Default::default(),
+            weapon: Default::default(),
+        };
         assert!((defs.dps(&com, &brute) - 187.5).abs() < 1e-3);
         assert!((defs.dps(&com, &tidal) - 387.5).abs() < 1e-3);
         // a submarine's only weapon fires submerged and is its gun everywhere it can hit
-        let sub = Def { weapons: vec![com.weapons[1].clone()], ..Default::default() };
+        let sub = Def {
+            weapons: vec![com.weapons[1].clone()],
+            ..Default::default()
+        };
         assert!((defs.dps(&sub, &brute) - 200.0).abs() < 1e-3);
     }
     #[test]
     fn dgun_paid_from_income_and_store() {
         // their commander's D-gun as corcom reads: d99999 reload 0.9 cost 500 e; their commander's storage 500 read full
         // (rs191 f=18030: one shot a reload against our Pawns), the income 150/s; a Pawn of 370 hp
-        let dgun = Weapon { damages: vec![99999.0], reload: 0.9, salvo: 1.0, only_target: 1, manual: true, cost_e: 500.0, ..Default::default() };
-        let com = Def { commander: true, dgun: Some(dgun), ..Default::default() };
-        let pawn = Def { category: 1, health: 370.0, ..Default::default() };
-        let mut defs = Defs { all: vec![], by_name: Default::default(), cat_air: 0, cat_surface: 0, cat_under: 0, e_per_m: 1.0, spacing: 0.0, e_inc: 150.0, e_ours: 0.0, e_sto_theirs: 500.0, e_sto_ours: 0.0, landed: Default::default(), weapon: Default::default() };
+        let dgun = Weapon {
+            damages: vec![99999.0],
+            reload: 0.9,
+            salvo: 1.0,
+            only_target: 1,
+            manual: true,
+            cost_e: 500.0,
+            ..Default::default()
+        };
+        let com = Def {
+            commander: true,
+            dgun: Some(dgun),
+            ..Default::default()
+        };
+        let pawn = Def {
+            category: 1,
+            health: 370.0,
+            ..Default::default()
+        };
+        let mut defs = Defs {
+            all: vec![],
+            by_name: Default::default(),
+            cat_air: 0,
+            cat_surface: 0,
+            cat_under: 0,
+            e_per_m: 1.0,
+            spacing: 0.0,
+            e_inc: 150.0,
+            e_ours: 0.0,
+            e_sto_theirs: 500.0,
+            e_sto_ours: 0.0,
+            landed: Default::default(),
+            weapon: Default::default(),
+        };
         // (150 + 500/0.9)/500 = 1.41 shots a second, capped at one a reload: 370/0.9
         assert!((defs.dps(&com, &pawn) - 370.0 / 0.9).abs() < 1e-2);
         // from the income alone: 0.3 shots a second
@@ -718,14 +798,55 @@ mod tests {
     fn ours_only_from_weapons_that_land() {
         // rs192 f=7845: our commander (speed 37.5, laser 300) against a Thud (speed 45, reach 380) - the Thud stands at
         // its reach and the laser never fires; against one slower than us the laser counts
-        let laser = Weapon { damages: vec![100.0], reload: 1.0, salvo: 1.0, only_target: 1, range: 300.0, ..Default::default() };
-        let cannon = Weapon { damages: vec![100.0], reload: 1.0, salvo: 1.0, only_target: 1, range: 380.0, ..Default::default() };
-        let com = Def { category: 1, commander: true, mobile: true, speed: 37.5, weapons: vec![laser], ..Default::default() };
-        let mut thud = Def { category: 1, health: 1000.0, mobile: true, speed: 45.0, weapons: vec![cannon], ..Default::default() };
-        let defs = Defs { all: vec![], by_name: Default::default(), cat_air: 0, cat_surface: 0, cat_under: 0, e_per_m: 1.0, spacing: 0.0, e_inc: 0.0, e_ours: 0.0, e_sto_theirs: 0.0, e_sto_ours: 0.0, landed: Default::default(), weapon: Default::default() };
+        let laser = Weapon {
+            damages: vec![100.0],
+            reload: 1.0,
+            salvo: 1.0,
+            only_target: 1,
+            range: 300.0,
+            ..Default::default()
+        };
+        let cannon = Weapon {
+            damages: vec![100.0],
+            reload: 1.0,
+            salvo: 1.0,
+            only_target: 1,
+            range: 380.0,
+            ..Default::default()
+        };
+        let com = Def {
+            category: 1,
+            commander: true,
+            mobile: true,
+            speed: 37.5,
+            weapons: vec![laser],
+            ..Default::default()
+        };
+        let mut thud = Def {
+            category: 1,
+            health: 1000.0,
+            mobile: true,
+            speed: 45.0,
+            weapons: vec![cannon],
+            ..Default::default()
+        };
+        let defs = Defs {
+            all: vec![],
+            by_name: Default::default(),
+            cat_air: 0,
+            cat_surface: 0,
+            cat_under: 0,
+            e_per_m: 1.0,
+            spacing: 0.0,
+            e_inc: 0.0,
+            e_ours: 0.0,
+            e_sto_theirs: 0.0,
+            e_sto_ours: 0.0,
+            landed: Default::default(),
+            weapon: Default::default(),
+        };
         assert!(defs.dps_ours(&com, &thud).abs() < 1e-6);
         thud.speed = 30.0;
         assert!((defs.dps_ours(&com, &thud) - 100.0).abs() < 1e-3);
     }
-
 }

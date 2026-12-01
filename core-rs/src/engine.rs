@@ -127,7 +127,12 @@ pub fn dispatch(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
                 b.on_finished(g, i(0));
             } else if b.world.own.contains_key(&i(0)) {
                 // one of ours that went to another team is lost to us (rs194: the Cortex commander captured our Bot Lab)
-                g.log(&format!("[ANV-CAPTURED] f={} #{} to team {}", g.frame, i(0), i(1)));
+                g.log(&format!(
+                    "[ANV-CAPTURED] f={} #{} to team {}",
+                    g.frame,
+                    i(0),
+                    i(1)
+                ));
                 b.on_destroyed(g, i(0), -1);
             }
         }

@@ -101,7 +101,11 @@ pub fn start_record(
         out: Some(std::io::BufWriter::with_capacity(1 << 20, file)),
         // a game second is 30 frames (engine fact)
         // 0: the whole game (the harness has no cap then either)
-        end_frame: if minutes > 0.0 { (minutes * 60.0 * 30.0) as i32 } else { i32::MAX },
+        end_frame: if minutes > 0.0 {
+            (minutes * 60.0 * 30.0) as i32
+        } else {
+            i32::MAX
+        },
         frame: -1,
         ..Default::default()
     };
