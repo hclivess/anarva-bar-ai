@@ -2681,6 +2681,15 @@ impl Brain {
                     .fold(0.0, f32::max)
                     / speed.max(f32::EPSILON);
                 let mut held_log: Vec<String> = Vec::new();
+                // the commander is not a front's worth: it walks, and its own retreat and rescue keep it (rs240 3:30: its
+                // stakes, 5569-9039, put on the middle front it stood nearest while building a Sentry 900 out, held the
+                // army there while the lab died)
+                let labs = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|o| o.done && self.def(o.def).is_some_and(|d| d.factory))
+                    .count() as f32;
                 let front = cand
                     .into_iter()
                     // the front our army can stand at: not inside an enemy tower's reach, where it is shot and can't answer
@@ -2710,6 +2719,7 @@ impl Brain {
                     .map(|p| {
                         let ev = self.defs.e_per_m;
                         let mut worth = 0.0f32;
+                        let mut top = (0.0f32, "-");
                         for o in self.world.own.values().filter(|o| o.done) {
                             let Some(od) = self.def(o.def).filter(|od| !od.mobile) else {
                                 continue;
@@ -2724,18 +2734,20 @@ impl Brain {
                                     .min_by(|x, y| x.0.total_cmp(&y.0))
                                     .map_or(0.0, |x| x.1)
                                     * od.extracts
+                            } else if od.factory {
+                                // a lab yields the army: our income, as it is shared by the labs we have, turned into units
+                                // over the same horizon as an extractor's metal. At its cost alone the only lab read w=516
+                                // against the middle extractor's 8000+, and the army stood 600 out while one Incisor killed
+                                // it (rs240 3:30-3:40); no lab finished again and the game was lost at 8:57
+                                self.m_inc / labs.max(1.0)
                             } else {
                                 0.0
                             };
-                            worth += od.value(ev) + yield_m * self.h;
-                        }
-                        // the commander where it stands: its death ends the game, what both sides fight over (stakes_of)
-                        if self.world.own.values().any(|o| {
-                            o.done
-                                && self.def(o.def).is_some_and(|od| od.commander)
-                                && !fronts.iter().any(|q| q.d2(&o.pos) < p.d2(&o.pos))
-                        }) {
-                            worth += stakes_of(self);
+                            let v = od.value(ev) + yield_m * self.h;
+                            if v > top.0 {
+                                top = (v, od.name.as_str());
+                            }
+                            worth += v;
                         }
                         // what comes here: the enemies nearer this front than any other, and the unseen part of their
                         // army only at the front nearest their base, where it comes from. Each front read every enemy that
@@ -2772,7 +2784,10 @@ impl Brain {
                             share(with.strength(), threat.strength())
                                 - share(st.strength(), threat.strength())
                         };
-                        held_log.push(format!("{:.0},{:.0}:w={worth:.0}/g={gain:.2}", p.x, p.z));
+                        held_log.push(format!(
+                            "{:.0},{:.0}:w={worth:.0}({}={:.0})/g={gain:.2}",
+                            p.x, p.z, top.1, top.0
+                        ));
                         (p, worth * gain)
                     })
                     .collect::<Vec<_>>()
