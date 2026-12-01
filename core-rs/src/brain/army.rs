@@ -12,6 +12,9 @@ pub struct Army {
     pub members: BTreeSet<i32>,
     /// where each member was last sent by the body's formation (`form_up`)
     pub slot: BTreeMap<i32, Vec3>,
+    /// each member's distance to its formation place at the last tick, and the members holding for the slowest
+    pub slot_d: BTreeMap<i32, f32>,
+    pub holding: BTreeSet<i32>,
     pub target: Option<Vec3>,
     pub mode: &'static str,
     pub order_frame: i32,
@@ -1369,7 +1372,13 @@ impl Brain {
     /// hold, not an enemy: the members stand on a line through it, across the way from the enemy's base.
     /// They get there together: each one's time to its place, and those there a tick or more before the slowest hold
     /// where they are (on a fight order, so they fire on what comes) until they would not.
-    fn form_up(&self, units: &[i32], target: Vec3, line: bool, tick: f32) -> (Vec<(i32, Vec3, bool)>, f32) {
+    fn form_up(
+        &self,
+        units: &[i32],
+        target: Vec3,
+        line: bool,
+        tick: f32,
+    ) -> (Vec<(i32, Vec3, bool, f32)>, f32) {
         let us: Vec<(i32, Vec3, &Def)> = units
             .iter()
             .filter_map(|u| {
@@ -1459,11 +1468,17 @@ impl Brain {
             .zip(&place)
             .map(|(x, p)| x.1.d2(p) / x.2.speed)
             .collect();
-        // a wedged member is not waited for: it gets its place but may never reach it
+        // only a member getting nearer its place is waited for: a wedged one, or one standing where its last order left
+        // it, may never come (rs229 f=9000-10110: a Pawn parked in their base after its scouting held 3 others for 31 s,
+        // `slowest=34-48s`)
         let slowest = us
             .iter()
+            .zip(&place)
             .zip(&t)
-            .filter(|(x, _)| !self.army.stuck.contains_key(&x.0))
+            .filter(|((x, p), _)| {
+                !self.army.stuck.contains_key(&x.0)
+                    && self.army.slot_d.get(&x.0).is_none_or(|&was| x.1.d2(p) < was)
+            })
             .map(|(_, &ti)| ti)
             .fold(0.0f32, f32::max);
         let places = us
@@ -1471,10 +1486,11 @@ impl Brain {
             .zip(place)
             .zip(t)
             .map(|((x, p), ti)| {
+                let d = x.1.d2(&p);
                 if ti + tick < slowest {
-                    (x.0, x.1, true)
+                    (x.0, x.1, true, d)
                 } else {
-                    (x.0, p, false)
+                    (x.0, p, false, d)
                 }
             })
             .collect();
@@ -2736,13 +2752,25 @@ impl Brain {
             // point for all, the fast ones met the enemy alone and the rest piled on that point, most out of range -
             // rs228: more members idle with a target in reach than firing, in 18 of its minutes)
             let tick = (2 * super::SLOW) as f32 / FPS;
-            let (places, slowest): (Vec<(i32, Vec3, bool)>, f32) = if mode == "retreat" {
-                (alive.iter().map(|&u| (u, target, false)).collect(), 0.0)
+            let (places, slowest): (Vec<(i32, Vec3, bool, f32)>, f32) = if mode == "retreat" {
+                (alive.iter().map(|&u| (u, target, false, 0.0)).collect(), 0.0)
             } else {
                 self.form_up(&alive, target, mode == "defend", tick)
             };
             let (mut sent, mut waiting) = (0, 0);
-            for (u, at, wait) in places {
+            let mut holding = BTreeSet::new();
+            for (u, at, wait, d) in places {
+                self.army.slot_d.insert(u, d);
+                // one holding already keeps its first hold: sent again where it stands each tick, the chase a fight order
+                // allows moved the hold with it - 570 off the target in 15 s (rs229 f=9030-9460)
+                if wait && self.army.holding.contains(&u) && !changed {
+                    holding.insert(u);
+                    waiting += 1;
+                    continue;
+                }
+                if wait {
+                    holding.insert(u);
+                }
                 let pace = self
                     .world
                     .own
@@ -2767,8 +2795,10 @@ impl Brain {
                 }
                 waiting += i32::from(wait);
             }
+            self.army.holding = holding;
             let members = &self.army.members;
             self.army.slot.retain(|u, _| members.contains(u));
+            self.army.slot_d.retain(|u, _| members.contains(u));
             notes.push(format!(
                 "[ANV-FORM] f={f} {mode} n={} sent={sent} waiting={waiting} slowest={slowest:.0}s",
                 alive.len()
