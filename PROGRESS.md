@@ -3073,3 +3073,15 @@ Hooked 1.1.1, Armada against BARb's Cortex. rs229 W, 230 L, 231 W, 232-233 L, 23
   their number. On rs259's tape the army pass takes 2.9/5.3/9.0 s a minute at 47/50/52 min, against 37/85/164 s live
   (the replay machine is about 2.3x faster, judging by the builders). rs258's intercept on Grunt #9015 is unchanged.
   `[ANV-TIME]` now splits the army pass into its parts, and `[ANV-FAC]` logs a lab that finds no pick worth building.
+- **rs260 (WIN 17:05) and rs261 (LOSS 22:03) on ce70509.** In rs260 we were below the Hooked winners on both
+  economy and army from 3:00 (metal income 4.0 vs 7.2, army 129 vs 278). We won when their commander walked into our
+  base a second time and six of ours hunted it down by the Bot Lab (`[ANV-HUNT] f=30690 ... us=1937 them=1936`).
+  Army thinking time stayed at 0.3-1.0 s a minute with 34-39 enemies seen.
+  - From 6:27 to 7:20 their commander killed 18 of ours, the Vehicle Plant and both extractors among them. Our 9 units
+    stayed on `defend kept (1984,1280)` and never fought it together. The cause was a sight bug: its memory had been
+    dropped, and its radar dot came back read as a Pounder by its speed (f=7995).
+- **Changes after rs261 (a new batch of 5 from rs262):**
+  - A lab another builder is walking to place counts as that lab's frame (6d99f17). rs259 began four Advanced
+    Vehicle Plants on 14-24 income, two of them 90 frames apart (f=30960/31050), and two never finished. The
+    Hooked winners built one advanced lab each.
+  - A unit of theirs seen once keeps its type on radar, as the engine shows a player (68f1091).
