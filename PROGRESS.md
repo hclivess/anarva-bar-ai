@@ -3117,3 +3117,12 @@ Hooked 1.1.1, Armada against BARb's Cortex. rs229 W, 230 L, 231 W, 232-233 L, 23
   - A Leveler killed the Bot Lab at 6:20. The chain of death blasts through the converters packed around it killed
     all three constructors within 2 s.
   - The commander tried to leave toward its own position (`[ANV-SAFE] leave ... to (2530,1374)`) and died at 6:59.
+- **After rs263** (8c2688f, then the opening commit after it):
+  - Commander safety: a place ends a chase only once our fighters there can kill the chasers. Fire on a faster foe is
+    read at the distance it stands, not at its reach (rs263 f=12330-12570).
+  - `holds_spot`: the commander no longer counts as defending or retaking a spot that a faster raider reaches first
+    (rs263 f=2550).
+  - Raid forecast: before any fighter of theirs is seen, their lab makes a build of its own choice, then fighters in
+    turns with it. `decide` on rs263 now reads 134 for +60 s and 236 for +120 s at 1:00, against BARb's true 120
+    and 240. Before, it read one 26-metal Rascal. The lab now picks a Pawn after its first constructor at 1:25, as
+    the Hooked winner's lab did (1415ee6a: Maces at 1:25 and 1:36).
