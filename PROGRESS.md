@@ -2959,3 +2959,11 @@ Hooked 1.1.1, Armada against BARb's Cortex. rs229 W, 230 L, 231 W, 232-233 L, 23
   - Fix (uncommitted until rs252 ends): a unit that reaches its step place and still doesn't fire marks that target out
     of its kind's aim (`[ANV-NOREACH]`), so no further steps go to it.
   - Economy: 1-2 extractors until 13:00, then none. Four second labs were started and never finished.
+- **rs252 (LOSS 31:47) on 38186f4.**
+  - Moving Maces (armham; called Hammers above by mistake) fired in 44% of contacts under MOVE.
+    The idle seconds are mostly targets more than 40 higher.
+  - The army was again above the Hooked winners at 6:00-9:00: 636-1377 against 295-695. It was spent at 9:16 attacking
+    two Guards: lost 401 for 140.
+  - Graverobbers raised 19 of our dead.
+  - Both rs250 and rs252 lost their lead the same way (an attack into towers), which makes it the next decision to rework.
+- 93612dd (out-of-aim targets) is installed for rs253 onward.
