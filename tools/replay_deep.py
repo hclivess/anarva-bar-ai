@@ -305,6 +305,19 @@ def keep(rid, path):
     return dst
 
 
+def capture(db, rid, a, work):
+    """play the demo with the analyzer and keep its capture"""
+    import shutil
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import run_replay
+    out = run_replay.play(argparse.Namespace(out=work, minutes=a.minutes), a.path)
+    tsv = os.path.join(out, "LuaUI", "Config", "replay_deep.tsv")
+    if not os.path.exists(tsv):
+        sys.exit(f"no capture in {out}")
+    print(f"{rid}: {ingest(db, rid, keep(rid, tsv))} lines")
+    shutil.rmtree(out, ignore_errors=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["ingest", "reingest", "capture", "status"])
@@ -322,16 +335,29 @@ def main():
     elif a.cmd == "capture":
         # one of our own games (runs/<run>/gNN/demos/*.sdfz) or any demo: play it with the analyzer and keep the capture,
         # so it can be laid out next to a winner's (replay_view.py build ours-<run> / <winner id>)
-        import shutil
-        import run_replay
         rid = a.id or "ours-" + os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(a.path)))))
         work = os.path.join(ROOT, "runs", "replay_work")
-        out = run_replay.play(argparse.Namespace(out=work, minutes=a.minutes), a.path)
-        tsv = os.path.join(out, "LuaUI", "Config", "replay_deep.tsv")
-        if not os.path.exists(tsv):
-            sys.exit(f"no capture in {out}")
-        print(f"{rid}: {ingest(db, rid, keep(rid, tsv))} lines")
-        shutil.rmtree(out, ignore_errors=True)
+        # one capture of a demo at a time: two at once (swing.py's overview and a spectator, rs237) share one work dir, and
+        # the first to finish removed it under the other, which then reported "no capture" for a game already captured
+        os.makedirs(work, exist_ok=True)
+        lock = os.path.join(work, rid + ".lock")
+        while True:
+            try:
+                os.close(os.open(lock, os.O_CREAT | os.O_EXCL))
+                break
+            except FileExistsError:
+                if time.time() - os.path.getmtime(lock) > a.minutes * 60:
+                    os.remove(lock)  # left by a capture that died
+                else:
+                    time.sleep(5)
+        try:
+            row = db.execute("SELECT status, lines FROM d_meta WHERE replay_id=?", (rid,)).fetchone()
+            if row and row[0] == "done":
+                print(f"{rid}: already captured ({row[1]} lines)")
+                return
+            capture(db, rid, a, work)
+        finally:
+            os.remove(lock)
     elif a.cmd == "reingest":
         for fn in sorted(os.listdir(KEEP)):
             if fn.endswith(".tsv.gz"):
