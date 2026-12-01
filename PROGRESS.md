@@ -2978,3 +2978,12 @@ Hooked 1.1.1, Armada against BARb's Cortex. rs229 W, 230 L, 231 W, 232-233 L, 23
   - No extractor was started 8:03-23:46 while the army was above the Hooked winners at 5-9 min.
   - Graverobbers raised 18 of ours, and the raised units killed 34 of ours.
 - 32340e1 (towers measured on the walked route, rs252) is installed for rs254.
+- **rs254 (LOSS 25:00) on 32340e1.**
+  - The route change got no test.
+    - 74 attack lines asked for the path (`route=2..32`); no known tower stood on any.
+    - Guard #100, 193 from the 9:23 target, was first seen 4 s after the decision.
+  - The army was above the Hooked winners at 7-10 min but made no attack after 9:55.
+  - From 11:00 it flipped between defend, intercept and retreat 15-18 times a minute, and `n` jumped between 1 and 16.
+  - It lost 1942 for 470 to Thugs at home at 13:30-14:45, every killer in sight.
+  - One extractor from 11:30; the Advanced Bot Lab was tried three times and never finished.
+- fb1d3cf (a step stays under way until walk + reload) is installed for rs255.
