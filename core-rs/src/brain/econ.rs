@@ -2784,6 +2784,17 @@ impl Brain {
                     .values()
                     .filter(|q| !q.done && q.def == opt)
                     .map(|q| (q.pos, (q.hp / d.health.max(f32::EPSILON)).clamp(0.0, 1.0)))
+                    // and a frame another builder is on its way to place: it is the lab already, at nothing done. Seen
+                    // only once placed, the builder walking to it 266 s off left the lab unbegun, and the next builder
+                    // began a second Advanced Vehicle Plant 90 frames later (rs259 f=30960 #21447 at (2152,1416), f=31050
+                    // #25767 at (968,728)); four were begun on 14-24 income, two never finished. The Hooked winners
+                    // built one advanced lab each (f644ae, 1415ee)
+                    .chain(
+                        self.claims
+                            .iter()
+                            .filter(|c| c.0 == opt && c.2 != bid)
+                            .map(|c| (c.1, 0.0)),
+                    )
                     .min_by(|x, y| x.0.d2(&o.pos).total_cmp(&y.0.d2(&o.pos)));
                 // the sites: about the builder, and about home - where the commander works and the first fighters stand.
                 // Searched about the builder alone, the commander's walk chose the place: it built the corner extractor
