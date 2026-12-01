@@ -107,6 +107,8 @@ pub struct Def {
     pub max_slope: f32,
     /// stands or moves in water (a ship, a hovercraft, a floating or underwater building): what a torpedo can hit
     pub in_water: bool,
+    /// the least water depth it moves in (a ship or a submarine: above 0, it can't stand on land) - unit fact
+    pub min_water: f32,
     pub options: Vec<i32>,
     pub params: HashMap<String, String>,
     pub weapons: Vec<Weapon>,
@@ -329,9 +331,10 @@ impl Defs {
             };
             d.params = params(g, |k, v| cb!(g, UnitDef_getCustomParams, id, k, v));
             d.commander = d.params.contains_key("iscommander");
+            d.min_water = cb!(g, UnitDef_getMinWaterDepth, id);
             d.in_water = cb!(g, UnitDef_isFloater, id)
                 || cb!(g, UnitDef_isAbleToHover, id)
-                || cb!(g, UnitDef_getMinWaterDepth, id) > 0.0;
+                || d.min_water > 0.0;
             if let Some(c) = d
                 .param("energyconv_capacity")
                 .and_then(|s| s.parse::<f32>().ok())

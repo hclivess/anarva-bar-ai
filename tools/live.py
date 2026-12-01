@@ -127,6 +127,15 @@ def data(run):
         if f in pts:
             pts[f]["guess"] = int(b.group(2))
     rows = [p for _, p in sorted(pts.items()) if "us" in p and "them" in p]
+    # the game ends when a team's last commander dies; the blast that follows destroys all that team had and is no
+    # fight (owner, 2026-12-01: "endgame stats are broken because everything explodes when you kill commander"). The
+    # harness logs `decided` at that moment (rs227 on); before that, a side wiped to nothing marks the blast
+    dec = re.search(r"\[HARNESS\] decided f=(\d+)", text)
+    if dec:
+        rows = [p for p in rows if p["t"] * 30 <= int(dec.group(1))]
+    else:
+        while len(rows) > 1 and any(rows[-1][k]["army"] + rows[-1][k]["static"] == 0 for k in ("us", "them")):
+            rows.pop()
     units, uframe = [], 0
     un = os.path.join(cfg, "live_units.txt")
     if os.path.exists(un):

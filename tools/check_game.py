@@ -656,6 +656,24 @@ def commander_fights(game_dir):
         flag = "  LOW" if lo <= hp0 / 3 else ""
         print(f"    {sp[0][0] // 1800}:{sp[0][0] % 1800 // 30:02d}-{sp[-1][0] // 1800}:{sp[-1][0] % 1800 // 30:02d} "
               f"{' '.join(f'{k}={v}' for k, v in sorted(kinds.items()))}  hp {hp0:.0f} -> low {lo:.0f} -> {hp1:.0f}{flag}")
+    # the rescues of buildings under fire, per minute: sent, and refused with the first test each building failed (logged
+    # since rs219; rs218's base raid at 7:59-8:30 left no line at all)
+    sent = [int(f) for f in re.findall(r"\[ANV-RESCUE\] f=(\d+) \S+ #\d+ at \([^)]*\) to ", text)]
+    refused = {}
+    for f, rest in re.findall(r"\[ANV-RESCUE\] f=(\d+) \S+ #\d+ at \([^)]*\) none: ([^\n]*)", text):
+        m = int(f) // 1800
+        for part in rest.split("; "):
+            why = "worth<cost" if " worth=" in part else part.split(" ")[1] if " " in part else part
+            refused.setdefault(m, {}).setdefault(why, 0)
+            refused[m][why] += 1
+    if sent or refused:
+        by_min = {}
+        for f in sent:
+            by_min[f // 1800] = by_min.get(f // 1800, 0) + 1
+        print("  rescues (sent; refused buildings by reason):")
+        for m in sorted(set(by_min) | set(refused)):
+            why = " ".join(f"{k}={v}" for k, v in sorted(refused.get(m, {}).items()))
+            print(f"    {m:2d}m sent={by_min.get(m, 0)} {why}")
 
 
 def main():

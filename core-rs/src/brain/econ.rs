@@ -190,6 +190,31 @@ impl Brain {
                     drawn += m;
                     owed += u.cost_m;
                 }
+            } else if let Job::Assist(t) = o.job {
+                // an assisting builder draws its own build power at the rate of the job it helps - a lab's unit, a
+                // building under way - once within reach of it. Left out, the jobs read 7.9 m/s against an engine pull of
+                // 40-75 with the store empty 13:20-14:15, and a third Bot Lab was begun on `free=3.4` (rs226 f=25605; the
+                // pull, read at one frame, had dropped to 9.6 as a burst refilled the store for an instant)
+                let Some(h) = self.world.own.get(&t) else { continue };
+                let Some(hd) = self.def(h.def) else { continue };
+                let job = if hd.factory {
+                    self.fac_order.get(&t).and_then(|&(_, u, _)| self.def(u))
+                } else if let Job::Build { def, .. } = h.job {
+                    self.def(def)
+                } else if !h.done {
+                    Some(hd)
+                } else {
+                    None
+                };
+                if let Some(b) = job.filter(|b| b.build_time > 0.0) {
+                    if o.pos.d2(&h.pos) <= d.build_distance + (hd.xsize.max(hd.zsize) * 8) as f32 / 2.0 {
+                        let m = d.build_speed * b.cost_m / b.build_time;
+                        dem_m += m;
+                        dem_e += d.build_speed * b.cost_e / b.build_time;
+                        worth += m * o.vpm;
+                        drawn += m;
+                    }
+                }
             } else if let Job::Build { def, pos } = o.job {
                 // a builder draws only once it is at the site - within its build distance of the footprint's edge
                 // (footprints are in 8-elmo squares); on the way it draws nothing. Counted from the order, the demand
@@ -886,7 +911,36 @@ impl Brain {
                 // there. Walking since the game began, it stood at every spot by the time a raid did and no spot was
                 // held (rs169 decide: `armck=-0.192` at 1:16); raid_check had it forecast and not there 15-17 times in a
                 // game against 4 times there (rs167, rs168)
-                if walk_to(c, self.enemy_home, 0.0) <= t {
+                // - and building its base means walking its route, place to place (their_com_route, as the start reads
+                // it): from home straight at every site we weigh, their commander stood at the pond by 0:30 and every
+                // Tidal there read as lost (rs224 f=630: `energy:armtide@1576,1016 [frame_risk=270 won=0.00]`,
+                // `[ANV-RAID] +30:1.0/26c` - the `c` their commander), so the commander built a Radar and the lab at home
+                // while the start had been chosen for the pond; in truth BARb's commander built at its corner start
+                let stale = self
+                    .their_route
+                    .borrow()
+                    .as_ref()
+                    .is_none_or(|r| r.0.d2(&self.enemy_home) > 0.0);
+                if stale {
+                    let r = self.their_com_route(g, self.enemy_home);
+                    *self.their_route.borrow_mut() = Some((self.enemy_home, r));
+                }
+                let route = self.their_route.borrow();
+                let route = route.as_ref().map_or(&[][..], |r| &r.1[..]);
+                let when = now + t;
+                let there = match route.iter().position(|r| r.1 > when) {
+                    // still on its route: building at its last place, or walking to the next
+                    Some(k) => {
+                        let last = if k == 0 { self.enemy_home } else { route[k - 1].0 };
+                        walk_to(c, last, 0.0) <= 0.0 || walk_to(c, route[k].0, 0.0) <= 0.0
+                    }
+                    // done with it (or none): free to walk from its last place since
+                    None => match route.last() {
+                        Some(&(last, done)) => walk_to(c, last, 0.0) <= when - done,
+                        None => walk_to(c, self.enemy_home, 0.0) <= t,
+                    },
+                };
+                if there {
                     out.push((c.id, 1.0));
                 }
             }
@@ -1284,7 +1338,11 @@ impl Brain {
             .own
             .values()
             .filter(|o| o.done)
-            .filter_map(|o| self.def(o.def).filter(|d| d.is_armed() && (!d.builder || d.commander)).map(|d| (o.pos, d)))
+            .filter_map(|o| {
+                self.def(o.def)
+                    .filter(|d| d.is_armed() && (!d.builder || d.commander))
+                    .map(|d| (o.pos, d))
+            })
             .map(|(at, d)| {
                 let gap = (at.d2(&p) - d.range_ground).max(0.0);
                 if gap <= 0.0 {
@@ -1308,18 +1366,26 @@ impl Brain {
             .enemies
             .values()
             .filter(|e| e.los || e.radar)
-            .filter_map(|e| self.def(e.def).filter(|d| d.mobile && d.builder).map(|d| (e.pos, d)));
+            .filter_map(|e| {
+                self.def(e.def)
+                    .filter(|d| d.mobile && d.builder)
+                    .map(|d| (e.pos, d))
+            });
         let fastest_b = self
             .world
             .enemies
             .values()
             .filter_map(|e| self.def(e.def).filter(|d| d.mobile && d.builder))
             .map(|d| (d.speed, d.build_distance))
-            .fold(None, |a: Option<(f32, f32)>, x| Some(a.map_or(x, |a| if x.0 > a.0 { x } else { a })));
+            .fold(None, |a: Option<(f32, f32)>, x| {
+                Some(a.map_or(x, |a| if x.0 > a.0 { x } else { a }))
+            });
         let from_base = self
             .their_starts
             .first()
-            .and_then(|&(_, s)| fastest_b.map(|(sp, bd)| (s.d2(&p) - bd).max(0.0) / sp.max(f32::EPSILON)))
+            .and_then(|&(_, s)| {
+                fastest_b.map(|(sp, bd)| (s.d2(&p) - bd).max(0.0) / sp.max(f32::EPSILON))
+            })
             .unwrap_or(f32::INFINITY);
         seen.map(|(at, d)| (at.d2(&p) - d.build_distance).max(0.0) / d.speed.max(f32::EPSILON))
             .fold(from_base, f32::min)
@@ -1780,7 +1846,10 @@ impl Brain {
                 // Leveler killed 9 of them and then the commander, energy 0-2 stored; the only tower offered was at the
                 // middle extractor (1984,1184), `tower:armllt` never at the Solar field (2536-2664,1368-1496))
                 for a in self.world.own.values().filter(|a| {
-                    a.done && self.def(a.def).is_some_and(|ad| !ad.mobile && !ad.is_armed())
+                    a.done
+                        && self
+                            .def(a.def)
+                            .is_some_and(|ad| !ad.mobile && !ad.is_armed())
                 }) {
                     if cands.iter().all(|c| c.d2(&a.pos) >= d.range_ground / 2.0) {
                         cands.push(a.pos);
@@ -2287,8 +2356,11 @@ impl Brain {
                 // on land round our start; a tidal generator where it can stand, the nearest such water to the builder
                 let water = self.tide_sites.iter().find(|t| t.0 == opt).map(|t| &t.1);
                 let (at, radius) = match water {
+                    // the nearest stand still free: the nearest one is taken by our first generator, and searched round
+                    // it within one footprint the next found no site (rs219, rs220: one Tidal each all game, `nosite=armtide` in the picks after it)
                     Some(pts) => match pts
                         .iter()
+                        .filter(|p| g.can_build_at(opt, **p, 0))
                         .min_by(|a, b| a.d2(&o.pos).total_cmp(&b.d2(&o.pos)))
                     {
                         Some(&p) => (p, (d.xsize.max(d.zsize) * 8) as f32),
@@ -2930,7 +3002,8 @@ impl Brain {
                 let risk = stake * ((1.0 - whole) * exposure(reach, p.busy) * caught).max(on_way);
                 p.value -= risk;
                 p.face -= risk;
-                p.note.push_str(&format!("[com_risk={risk:.0} way={on_way:.2} pts={pts}]"));
+                p.note
+                    .push_str(&format!("[com_risk={risk:.0} way={on_way:.2} pts={pts}]"));
             }
         }
         // the way there: a builder walking through a tower's reach is shot for the time it is in it, and stands in it
@@ -3455,7 +3528,8 @@ impl Brain {
                     // read as choosing its distance, BARb's commander in our base was fought by our lasers alone
                     // (rs205 f=10470 `t_kill=172.3 dps=47` against `corcom#11289`, measured 92-154; it left at 0.34 hp)
                     my_dps += if self.at_ours(e, id, o.pos, d) {
-                        self.defs.dps_reach(d, ed, 1.0, self.defs.e_ours, self.defs.e_sto_ours, 0.0)
+                        self.defs
+                            .dps_reach(d, ed, 1.0, self.defs.e_ours, self.defs.e_sto_ours, 0.0)
                     } else {
                         self.defs.dps_ours(d, ed)
                     } / foes.len() as f32;
@@ -3510,7 +3584,14 @@ impl Brain {
                         dps_in += hit;
                         their_hp += if e.hp > 0.0 { e.hp } else { ed.health };
                         my_sum += if self.at_ours(e, id, o.pos, d) {
-                            self.defs.dps_reach(d, ed, 1.0, self.defs.e_ours, self.defs.e_sto_ours, 0.0)
+                            self.defs.dps_reach(
+                                d,
+                                ed,
+                                1.0,
+                                self.defs.e_ours,
+                                self.defs.e_sto_ours,
+                                0.0,
+                            )
                         } else {
                             self.defs.dps_ours(d, ed)
                         };
@@ -3541,7 +3622,14 @@ impl Brain {
                         // lab outranged and outpaced the commander, `taken=inf`, and it left 25 times while the lab fell
                         // (rs217 f=13935-14850, `t_kill=37.7 taken=inf` 70-150 from Bot Lab #25101)
                         let mine = if self.at_ours(e, id, o.pos, d) {
-                            self.defs.dps_reach(d, ed, 1.0, self.defs.e_ours, self.defs.e_sto_ours, 0.0)
+                            self.defs.dps_reach(
+                                d,
+                                ed,
+                                1.0,
+                                self.defs.e_ours,
+                                self.defs.e_sto_ours,
+                                0.0,
+                            )
                         } else {
                             self.defs.dps_ours(d, ed)
                         };
@@ -3549,7 +3637,12 @@ impl Brain {
                         (
                             e.id,
                             // one hitting us now fires on us; one joining fires its share (`fire_share`)
-                            self.defs.dps(ed, d) * if who.contains(&e.id) { 1.0 } else { self.fire_share(e, ed, id, o.pos, d) },
+                            self.defs.dps(ed, d)
+                                * if who.contains(&e.id) {
+                                    1.0
+                                } else {
+                                    self.fire_share(e, ed, id, o.pos, d)
+                                },
                             if mine > 0.0 {
                                 ehp / mine
                             } else {
@@ -3560,7 +3653,10 @@ impl Brain {
                 })
                 .collect();
             // each one's fire on us and our seconds to kill it, logged: one we cannot hurt reads `taken=inf`
-            let line_why: String = parts.iter().map(|(i, h, k)| format!(" #{i}:{h:.0}/{k:.1}")).collect();
+            let line_why: String = parts
+                .iter()
+                .map(|(i, h, k)| format!(" #{i}:{h:.0}/{k:.1}"))
+                .collect();
             let mut line: Vec<(f32, f32)> = parts.iter().map(|&(_, h, k)| (h, k)).collect();
             // one it cannot hurt (it outranges and outpaces us) fires on us while the fight lasts, until the last one it
             // can kill is dead and it walks off; read as forever, a Leveler 700 off (`#2450:106/inf`) made `taken=inf` and the
@@ -3650,7 +3746,8 @@ impl Brain {
                     } else {
                         self.def(b.def).map_or(0.0, |bd| bd.health)
                     };
-                    let close = (o.pos.d2(&b.pos) - d.range_ground).max(0.0) / d.speed.max(f32::EPSILON);
+                    let close =
+                        (o.pos.d2(&b.pos) - d.range_ground).max(0.0) / d.speed.max(f32::EPSILON);
                     if close <= hp / dps.max(f32::EPSILON) {
                         who
                     } else {
@@ -3716,7 +3813,8 @@ impl Brain {
             // t_kill=4.7 t_die=39.5` while Incisor #3073 killed 5 Solars ~460 off; engaged later it killed 5 Incisors for
             // 73 hp. rs195 f=4200: Grunt #27508 killed the Tidal 415-720 off the holding commander)
             let outpaces = first.is_some_and(|e| {
-                !on_ours.contains(&e.id) && (e.vel.x * e.vel.x + e.vel.z * e.vel.z).sqrt() * FPS > d.speed
+                !on_ours.contains(&e.id)
+                    && (e.vel.x * e.vel.x + e.vel.z * e.vel.z).sqrt() * FPS > d.speed
             });
             if wins
                 && near.is_some()
@@ -4004,6 +4102,28 @@ impl Brain {
         let hp = if o.hp > 0.0 { o.hp } else { d.health };
         let ev = self.defs.e_per_m;
         let mut best: Option<(f32, Vec3, String, Vec<i32>)> = None;
+        // each building under fire that was not taken, and the first test it failed: the refusals were never logged,
+        // and rs218's base raid (7:59-8:30, a Leveler and a Brute razing 12 buildings 150-450 from the commander) left
+        // no line at all to say why the commander stayed
+        let mut why: Vec<String> = Vec::new();
+        // a raider left alone razes one building after another until something kills it: rs218 7:59-8:30 a Leveler and a
+        // Brute took 3 Sentries, 3 radars, 2 nano turrets and 2 extractors, each refused alone as `late` (it fell before
+        // the commander got there) while the next stood behind it. As in the attack's `home_lost`: their dps on our
+        // buildings times our buildings' metal per hp, over the horizon, at most what stands
+        let (standing_m, standing_hp) = self
+            .world
+            .own
+            .values()
+            .filter(|b| b.done)
+            .filter_map(|b| self.def(b.def).filter(|bd| !bd.mobile).map(|bd| (b, bd)))
+            .fold((0.0f32, 0.0f32), |a, (b, bd)| {
+                (
+                    a.0 + bd.value(ev),
+                    a.1 + if b.hp > 0.0 { b.hp } else { bd.health },
+                )
+            });
+        let m_per_hp = standing_m / standing_hp.max(f32::EPSILON);
+        let horizon = self.horizon(g);
         // a frame too, for the share of it already built (rs179 2:54-3:00: a Grunt killed a Bot Lab frame and an
         // extractor frame while the commander stood 100-330 off; with finished buildings only, neither was a candidate)
         for b in self.world.own.values() {
@@ -4061,14 +4181,23 @@ impl Brain {
             let b_hp = if b.hp > 0.0 { b.hp } else { bd.health };
             let t_b = b_hp / on_b.max(f32::EPSILON);
             let t_go = (o.pos.d2(&b.pos) - d.range_ground).max(0.0) / d.speed.max(f32::EPSILON);
-            if t_go >= t_b {
-                continue;
-            }
+            // the building itself is saved only if reached before it falls; the raid goes on either way
+            let saved = t_go < t_b;
             // killed one at a time, the one hurting it most per second of our fire first (as in safety)
             let mut line: Vec<(f32, f32, i32)> = foes
                 .iter()
                 .map(|(e, ed)| {
-                    let mine = self.defs.dps_ours(d, ed);
+                    // it stands at what it fires on, so it is closed on at any speed and every weapon counts (rs218
+                    // f=15375: a Brute at the Bot Lab read `unhurtable`, faster than the commander and out of its
+                    // laser's range as if it chose the distance)
+                    let mine = self.defs.dps_reach(
+                        d,
+                        ed,
+                        1.0,
+                        self.defs.e_ours,
+                        self.defs.e_sto_ours,
+                        0.0,
+                    );
                     let ehp = if e.hp > 0.0 { e.hp } else { ed.health };
                     (
                         self.defs.dps(ed, d),
@@ -4082,6 +4211,17 @@ impl Brain {
                 })
                 .collect();
             if line.iter().any(|x| !x.1.is_finite()) {
+                let names: Vec<String> = foes
+                    .iter()
+                    .filter(|(_, ed)| self.defs.dps_ours(d, ed) <= 0.0)
+                    .map(|(e, ed)| format!("{}#{}", ed.name, e.id))
+                    .collect();
+                why.push(format!(
+                    "{}#{} unhurtable {}",
+                    bd.name,
+                    b.id,
+                    names.join(",")
+                ));
                 continue;
             }
             line.sort_by(|a, b| (b.0 * a.1).total_cmp(&(a.0 * b.1)));
@@ -4091,16 +4231,117 @@ impl Brain {
                 taken += h * t;
             }
             if taken >= hp {
+                why.push(format!(
+                    "{}#{} dies taken={taken:.0}/{hp:.0}",
+                    bd.name, b.id
+                ));
                 continue;
             }
             let spent = taken / d.health.max(f32::EPSILON) * d.value(ev);
             let rebuild = bd.build_time / d.build_speed.max(f32::EPSILON);
-            let worth = (bd.value(ev) + rate * rebuild) * built;
+            let here = if saved {
+                (bd.value(ev) + rate * rebuild) * built
+            } else {
+                0.0
+            };
+            // only a raider that cannot open our reach over the walk and the fight is ours to kill, and only then does
+            // its raid end: a faster one sees us coming and leaves to raid elsewhere (rs218 f=10380: a 29 s walk to an
+            // Incisor, 85 against the commander's 37.5, at an outer extractor; rs176 the Rover at 146)
+            let stays = |ed: &Def| (ed.speed - d.speed).max(0.0) * (t_go + t) <= d.range_ground;
+            let on_all: f32 = foes
+                .iter()
+                .filter(|(_, ed)| stays(ed))
+                .map(|(_, ed)| self.dps_vs(ed, &[(b.def, 1.0)]))
+                .sum();
+            // what stands besides the building already counted as saved
+            let rest = standing_m - if saved { bd.value(ev) * built } else { 0.0 };
+            // the raid runs until something of ours kills it: the first of our other armed units to get there and kill
+            // what stays (its walk plus its kill time), else the horizon. Counted to the horizon alone, every raider at
+            // any building was worth thousands and the commander walked 31.7 s for two Thuds while our army was 7x
+            // theirs (rs216 f=23925, replayed)
+            let by_other = self
+                .world
+                .own
+                .values()
+                .filter(|u| u.done && u.id != o.id)
+                .filter_map(|u| {
+                    self.def(u.def)
+                        .filter(|ud| ud.mobile && !ud.builder && ud.is_armed())
+                        .map(|ud| (u, ud))
+                })
+                .filter_map(|(u, ud)| {
+                    let go =
+                        (u.pos.d2(&b.pos) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON);
+                    // only a unit already answering: in reach of the building, or hunting one of them. rs218 f=14820: a
+                    // Warrior of the army's `defend kept (2530,1374)` read as the answer in 7.1 s, 538 from the Leveler
+                    // and closing to 451, while the Leveler razed the Sentries and lived to 11:26
+                    let coming = go <= 0.0
+                        || self
+                            .army
+                            .hunt
+                            .get(&u.id)
+                            .is_some_and(|h| foes.iter().any(|(e, _)| e.id == *h));
+                    if !coming {
+                        return None;
+                    }
+                    let k: f32 = foes
+                        .iter()
+                        .filter(|(_, ed)| stays(ed))
+                        .map(|(e, ed)| {
+                            let ehp = if e.hp > 0.0 { e.hp } else { ed.health };
+                            ehp / self
+                                .defs
+                                .dps_reach(ud, ed, 1.0, self.defs.e_ours, self.defs.e_sto_ours, 0.0)
+                                .max(f32::EPSILON)
+                        })
+                        .sum();
+                    // and only one that outlives them: rs218 f=14820 three units defended 250 from the Sentries and
+                    // the Leveler, a riot tank of 1400 hp, lived to 11:26
+                    let on_u: f32 = foes
+                        .iter()
+                        .filter(|(_, ed)| stays(ed))
+                        .map(|(_, ed)| self.defs.dps(ed, ud))
+                        .sum();
+                    let u_hp = if u.hp > 0.0 { u.hp } else { ud.health };
+                    (k < u_hp / on_u.max(f32::EPSILON)).then_some((
+                        go + k,
+                        u.id,
+                        ud.name.as_str(),
+                        u.pos,
+                    ))
+                })
+                .fold(
+                    (horizon, 0, "-", o.pos),
+                    |a, x| if x.0 < a.0 { x } else { a },
+                );
+            let (by_other, by_id, by_name, by_at) = by_other;
+            let by_d = foes
+                .iter()
+                .map(|(e, _)| e.pos.d2(&by_at))
+                .fold(f32::INFINITY, f32::min);
+            let raid = (on_all * m_per_hp * (by_other - t_go - t).max(0.0)).min(rest.max(0.0));
+            // ours to kill only if we are there first (rs216 f=23925: a 31.7 s walk for two Thuds the army met at 23.9)
+            let first = t_go + t <= by_other;
+            let kill: f32 = if first {
+                foes.iter()
+                    .filter(|(_, ed)| stays(ed))
+                    .map(|(_, ed)| ed.value(ev))
+                    .sum()
+            } else {
+                0.0
+            };
+            let worth = here + raid + kill;
             let cost = rate * (2.0 * t_go + t) + spent;
             let net = worth - cost;
+            if net <= 0.0 {
+                why.push(format!(
+                    "{}#{} worth={worth:.0} raid={raid:.0} by_other={by_other:.1}:{by_name}#{by_id}@{by_d:.0} kill={kill:.0} cost={cost:.0} t_go={t_go:.1} t_fight={t:.1}",
+                    bd.name, b.id
+                ));
+            }
             if net > 0.0 && best.as_ref().is_none_or(|x| net > x.0) {
                 let note = format!(
-                    "[save={}@{:.0},{:.0} worth={worth:.0} cost={cost:.0} t_go={t_go:.1} t_b={t_b:.1} t_fight={t:.1} taken={taken:.0}/{hp:.0} foes={}]",
+                    "[save={}@{:.0},{:.0} worth={worth:.0} here={here:.0} raid={raid:.0} by_other={by_other:.1}:{by_name}#{by_id}@{by_d:.0} kill={kill:.0} cost={cost:.0} t_go={t_go:.1} t_b={t_b:.1} t_fight={t:.1} taken={taken:.0}/{hp:.0} foes={}]",
                     bd.name,
                     b.pos.x,
                     b.pos.z,
@@ -4109,6 +4350,17 @@ impl Brain {
                 // in the order it kills them: the first is the one it attacks
                 best = Some((net, b.pos, note, line.iter().map(|x| x.2).collect()));
             }
+        }
+        if best.is_none() && !why.is_empty() {
+            g.log(&format!(
+                "[ANV-RESCUE] f={} {} #{} at ({:.0},{:.0}) none: {}",
+                g.frame,
+                d.name,
+                o.id,
+                o.pos.x,
+                o.pos.z,
+                why.join("; ")
+            ));
         }
         best.map(|(_, p, n, f)| (p, n, f))
     }
@@ -4134,13 +4386,23 @@ impl Brain {
                     .def(o.def)
                     .filter(|d| d.mobile && d.speed > 0.0 && !d.flies)
                     .map(|d| {
-                        let foot = self.def(def).map_or(0.0, |b| (b.xsize.max(b.zsize) * 8) as f32);
+                        let foot = self
+                            .def(def)
+                            .map_or(0.0, |b| (b.xsize.max(b.zsize) * 8) as f32);
                         // the way left along the path: a detour walks off from the site in a straight line (rs189
                         // f=18150-19350: a Construction Bot 317 -> 681 straight off on its way round)
                         let left = self
                             .path_len(g, d.path_type, o.pos, pos, d.build_distance)
                             .unwrap_or(o.pos.d2(&pos));
-                        (o.id, pos, left, d.build_distance + foot / 2.0, d.speed, d.path_type, o.hit)
+                        (
+                            o.id,
+                            pos,
+                            left,
+                            d.build_distance + foot / 2.0,
+                            d.speed,
+                            d.path_type,
+                            o.hit,
+                        )
                     }),
                 _ => None,
             })
@@ -4159,7 +4421,10 @@ impl Brain {
             // Solar from 185 off its centre, the reach counted to the footprint's corner, at speed 0)
             let v = g.unit_vel(id);
             let walking = v.x.hypot(v.z) > 0.0;
-            if walking && rest > 0.0 && g.frame - e.2 > (rest / speed * FPS) as i32 + self.order_delay {
+            if walking
+                && rest > 0.0
+                && g.frame - e.2 > (rest / speed * FPS) as i32 + self.order_delay
+            {
                 stuck.push((id, pt, pos, e.1, (g.frame - e.2) as f32 / FPS));
             }
         }
@@ -4963,7 +5228,12 @@ impl Brain {
     /// Bots area-reclaimed the field at 7:04-9:42 (1415ee6a team 0, Hooked); we never reclaimed, and BARb's Necros
     /// raised our wrecks instead (rs192: 34 resurrect orders from 4:12, reclaim income 39/s at 10:00). Returns
     /// (feature, its place, value, seconds busy, note).
-    fn reclaim_best(&self, g: &mut Game, eco: &Eco, bid: i32) -> Option<(i32, Vec3, f32, f32, String)> {
+    fn reclaim_best(
+        &self,
+        g: &mut Game,
+        eco: &Eco,
+        bid: i32,
+    ) -> Option<(i32, Vec3, f32, f32, String)> {
         let o = self.world.own.get(&bid)?;
         let b = self.def(o.def)?;
         if !b.can_reclaim || b.reclaim_speed <= 0.0 || b.speed <= 0.0 {
@@ -5024,8 +5294,10 @@ impl Brain {
             // the 2342 metal reclaimed went into a full store; f=15990 our own lab's wreck taken `over lab rate=3.2` at
             // 1150/1150). `v` above, uncapped, stays the bound the sort breaks on: the cap only lowers a rate
             let (m, e) = g.feature_value(f);
-            let keep_m = m.min((eco.dem_m - eco.m_inc).max(0.0) * busy + (eco.m_sto - eco.m_cur).max(0.0));
-            let keep_e = e.min((eco.dem_e - eco.e_inc).max(0.0) * busy + (eco.e_sto - eco.e_cur).max(0.0));
+            let keep_m =
+                m.min((eco.dem_m - eco.m_inc).max(0.0) * busy + (eco.m_sto - eco.m_cur).max(0.0));
+            let keep_e =
+                e.min((eco.dem_e - eco.e_inc).max(0.0) * busy + (eco.e_sto - eco.e_cur).max(0.0));
             // and a wreck their builders walk to within the horizon is metal they take if we leave it: taking it denies
             // them all of it, whether our store has room or not (rs208: BARb's Construction Vehicles and commander reclaimed
             // about 1800 metal of wrecks on their side, a sixth of all it made, while ours were valued at the room left in
@@ -5034,7 +5306,11 @@ impl Brain {
             // all 50 picks read `deny` at full metal, 41 of them in our base, `t_them=14-42` from theirs)
             let t_them = self.their_builder_reach(p);
             let t_ours = self.our_guard_reach(p);
-            let deny_m = if t_them <= h && t_them < t_ours { m } else { 0.0 };
+            let deny_m = if t_them <= h && t_them < t_ours {
+                m
+            } else {
+                0.0
+            };
             let v = (keep_m + deny_m) * eco.p_m + keep_e * eco.p_e;
             let rate = v / busy.max(f32::EPSILON);
             if rate > best_rate {

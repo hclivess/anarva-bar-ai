@@ -118,8 +118,8 @@ def main():
     ap.add_argument("--ai1", default="BARb:hard")
     ap.add_argument("--map", default="Avalanche 3.4")
     ap.add_argument("--n1", type=int, default=1, help="number of ai1 copies (all allied)")
-    ap.add_argument("--minutes", type=float, default=20.0, help="wall-clock limit")
-    ap.add_argument("--game-minutes", type=float, default=30.0, help="game-time cap (harness widget)")
+    ap.add_argument("--minutes", type=float, default=20.0, help="wall-clock limit (0: none)")
+    ap.add_argument("--game-minutes", type=float, default=30.0, help="game-time cap (harness widget; 0: none, the game ends when a side is dead)")
     ap.add_argument("--side0", default="Random", help="faction of ai0: Armada, Cortex or Random (fix the matchup to compare)")
     ap.add_argument("--side1", default="Random", help="faction of ai1")
     ap.add_argument("--startpostype", type=int, default=2, help="0 fixed, 2 choose in game (every 1v1 replay)")
@@ -142,7 +142,7 @@ def main():
     p = subprocess.Popen([ENGINE, "--write-dir", os.path.abspath(args.out), script],
                          env=env, stdout=log, stderr=subprocess.STDOUT, cwd=args.out)
     try:
-        p.wait(timeout=args.minutes * 60)
+        p.wait(timeout=args.minutes * 60 if args.minutes > 0 else None)
     except subprocess.TimeoutExpired:
         p.kill()
         print("timeout, killed")

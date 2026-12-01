@@ -90,8 +90,12 @@ def cmd_timeline(a):
     for sec, att, vic, w, dmg in r.db.execute("SELECT sec, att_u, vic_u, weapon, SUM(dmg) FROM d_dmg WHERE replay_id=? AND sec BETWEEN ? AND ? "
                                               "GROUP BY sec, att_u, vic_u", (r.id, f0 // rl.FPS, f1 // rl.FPS)):
         vd, ad = r.units.get(vic, {}), r.units.get(att, {})
+        # both ways: what we took and what we dealt (rs218 8:13-8:22: three Sentries died to Leveler #27037 and the
+        # timeline could not say whether they ever hit it)
         if vd.get("team") == a.team:
             ev.append((sec * rl.FPS, "truth", f"hit: {vd.get('def')}#{vd.get('uid')} took {dmg:.0f} from {ad.get('def')}#{ad.get('uid')}"))
+        elif ad.get("team") == a.team:
+            ev.append((sec * rl.FPS, "truth", f"dealt: {ad.get('def')}#{ad.get('uid')} hit {vd.get('def')}#{vd.get('uid')} for {dmg:.0f}"))
     keep = set(a.tags.split(","))
     for f, tag, txt in log_lines(a.run):
         if f0 <= f <= f1 and tag in keep:

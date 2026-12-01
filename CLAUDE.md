@@ -206,12 +206,13 @@ is a decision nobody made.
 - **One install only: `Anarva`.** No side-by-side copies in the owner's BAR (owner: "why do you keep multiple
   copies"). Install only while the owner is not playing (the installer refuses while BAR holds the DLL), then verify
   with a short headless game before saying it is ready.
-- **Every game: a spectator AND an early stop when outplayed** (owner, 2026-11-26: "always spec + early game stop on
-  being outplayed"; "keep to the rules"). No game runs without both: `tools/swing.py` stops it at the swing, a spectator
-  agent writes `docs/spectator/<run>.md` as it plays. Hunting for a result is no exception.
+- **Every game: a spectator, played to its end** (owner, 2026-11-26: "always spec"; owner, 2026-12-01: "disable the
+  stops to see how stuff plays out? full length from now on"). No game runs without a spectator agent writing
+  `docs/spectator/<run>.md` as it plays. Games run through `tools/swing.py`, which marks the swing (`SWING (played on)`)
+  and lets the game run to its end; `--stop` brings the early stop back only when the owner asks for it.
 - **5 games per change** (owner, 2026-11-27: "yes you can run 5 games per change - with the fucking spectator"). Results on
   identical code vary as much as one change does (extractors at 4:00: 3-7), so one game can't judge a change. The 5 run
-  one at a time (`tools/batch_vs_winners.sh 151 152 ...`), each with the spectator and the swing stop; the rework comes
+  one at a time (`tools/batch_vs_winners.sh 151 152 ...`), each with the spectator, played to its end; the rework comes
   between changes, not between the 5 games of one change. If the change's mechanism visibly doesn't act in the first game
   (judge it in the logs), stop the batch and rework instead of spending the other four.
 - **Every batch against the winners** (owner, 2026-11-27: "improve your feedback loop"; "keep testing and converging
@@ -224,13 +225,11 @@ is a decision nobody made.
   player's sight or radar, inferable by a player (faction, start, clock, the income shown), or hidden from players too.
   What a player would have and Anarva lacks is script blindness: expose it and record it in
   [SCRIPT_SIGHT.md](SCRIPT_SIGHT.md).
-- **End a game the moment we are outplayed** (owner, 2026-11-26: "monitor every stat - energy, metal, army, damage
-  taken vs dealt. the moment it swings in the enemy player, you should resign and rework yourself"; "end the spectated
-  games early ... when outplayed"). Run games through `tools/swing.py` (it stops the game when we are behind BARb by more
-  than a tenth on both the economy (metal income) and the army in two samples running, and prints every stat and our
-  decisions before it; owner, 2026-11-30: "stop only if the player is behind on both the economy and the army" - a
-  damage share alone stopped smk380 with our army 1241 vs 473); a spectated game ends there too. Playing a
-  lost game to 20:00 teaches nothing the swing didn't.
+- **Mark the moment we are outplayed** (owner, 2026-11-26: "monitor every stat - energy, metal, army, damage taken vs
+  dealt"). `tools/swing.py` finds the swing: behind BARb by more than a tenth on both the economy (metal income) and the
+  army, two samples running (owner, 2026-11-30: "stop only if the player is behind on both the economy and the army").
+  It prints every stat and our decisions before it. Since 2026-12-01 the game plays on past it (see above) so what
+  follows is seen; the swing is where the reading starts.
 - **Every game is assessed with [CHECKLIST.md](CHECKLIST.md)** (owner, 2026-11-25, #92: "Why don't you have a basic
   checklist?"): `python tools/check_game.py runs/<batch>/gNN`. Overflow, stalls, army value, whether the army moves
   and fights come before the score. A failure there is fixed before anything else.

@@ -2744,3 +2744,71 @@ over-counted enemy army.
   one-survivor line (3 x sqrt(0.112) = 1.004).
 - Tools: check_game now counts wedged scouts apart from looks and shows the commander's contacts with hp. game_view
   `fights` shows the units left (n x sqrt(keep)). The live page draws the commander's fights.
+- The changes for rs219, each replayed with `decide` on rs218 (f=14300-15100, the base raid):
+  - **The stand.** An intercept at our building counts our Sentries and commander that fight there too
+    (`Brain::stand_at`). It counts only those whose reach of the raider covers the raider's own reach of them, so a
+    Leveler (r315) can't stand off. Counted by their reach of the building alone, six Sentries read as covering
+    (2433,1601) `n=0 loss=0`.
+  - **Kept as sent.** A post is kept on the same fight it was sent on, with the stand. Posted at `loss=39`, it was
+    dropped on the members alone the next tick (`a=472 gs=1514`).
+  - **Unseen but hitting.** A post whose raider is unseen but hitting us stays where it hits: the latest hit from no
+    seen shooter, inside the raider's disc plus its reach. Before, Leveler #27037's post ended `raider unseen` each tick.
+  - Replayed: the post on #27037 is `kept` 44 of 52 ticks from f=14310, with 4-5 units (was `n=0`, or ended every
+    tick). The raid on #20878 is posted with 5-6 units, `kept` at a=1700 vs gs=1150-1380.
+  - **The commander's rescue** (`econ.rs rescue_target`) values the raid, not only the building under fire. A raider left
+    alone razes building after building (their dps x our buildings' metal per hp, over the horizon, at most what
+    stands) until the first of our other armed units that is already answering, and outlives it, kills it. Only a
+    raider that can't open our reach is ours to kill. Every refusal is logged with the first test it failed
+    (`[ANV-RESCUE]`), and check_game shows them.
+
+### rs219 (Hooked, Armada vs Cortex): swing-stop loss at 9:00, streak 0
+- **Result.** Income 7.2 vs 11.2, army 558 vs 1165. We were behind the winners from minute 1 (energy 50 vs 86) and
+  on extractors from minute 2 (1 vs 2.6). Our army was 0.47-0.76x BARb's from 5:00 on.
+- **The posts acted:** 112 `kept`, 49 sent with units, 27 `ended raider unseen`.
+  - Grunt #15567 was posted on with 2-3 Pawns at the base from f=7800 to f=8430.
+  - It was skipped at the forward extractors (1067,653) with `loss=inf gs=700`, and it killed 2 extractors, a
+    constructor, a Pawn and a Flea there from 3:57 to 4:41.
+- **What broke us:** a Thud and Grunt push at 7:28-8:38 (Thud #16664 killed 3 extractors and 4 Pawns), and our army
+  was smaller from the start.
+
+### rs220-rs224 (Hooked, Armada vs Cortex): streak 0
+- The spectator notes are in docs/spectator/rs220-224.md. They show the opening gap: the start at the edge and the
+  Tidal late or never. The owner's remarks ("take tidals first") are still open.
+
+### rs225 (Hooked, Armada vs Cortex): pts_win at 20:00, doesn't count, streak 0
+- Income 17.6 vs 10.2, army 2340 vs 1517.
+- The commander's opening: a Solar, the lab at home (2400,1392) at 0:35, then an extractor. The one Tidal came at 3:21.
+- `frame_risk` zeroed the pond until 3:10. The enemy start guess was (508,652), about 1310 off.
+- The owner then asked for full length: swing.py now defaults to `--minutes 0`. That 0 means no cap in swing,
+  run_match, the harness and the tape.
+
+### rs226 (Hooked, Armada vs Cortex, uncapped): WIN at 21:06 (their commander killed), streak 1
+- **Opening.** Tidal at 1:45, only one. 4 extractors all game against the winners' 8-23.
+- **Lead not converted.** We led on army from 4:00 to the end, but the army defended from 8:00 to 15:35.
+  - The best attack's `home_lost` was 2619-4743 against `taken` of 0-1728.
+  - The attack was valued on a body of 2-15 units while the rest stood posted at base.
+  - The united push at 15:37 killed their Vehicle Plant at f=33203.
+- **Bug: the army went to an empty corner after their lab died.** `refine_enemy_home` fell back to "an unlooked
+  start", and the look that had found their base at f=8850 had ruled that base out. The army walked to (362,218)
+  for 80 s.
+  - Fix: with no lab standing, their base is the cost-weighted centre of their buildings within their commander's
+    reach of the costliest one.
+  - In the offline `decide` replay, f=33210 goes to `attack (437,1676)`.
+- **Bug: an army estimate of 88424448000 metal at f=35580.** BARb's only lab was then a new Aircraft Plant, so
+  `meet_secs` found no ground fighter and divided by EPSILON. The attack flipped to defend.
+  - Fix: the fastest ground fighter, else the fastest plane, else their commander.
+  - In the replay, f=35580 reads `attack ... enemy=0`.
+- **Bug: 3 Bot Labs.** The 3rd lab was valued on `free=3.4` because `dem_m` left out assisting builders.
+  - Fix: assists now add their build power x the assisted job's cost / build time to the demand (econ.rs).
+- **Bug: radar blips read as ships on land** (shown 2510 vs a real 1755). Fix: a def with `min_water > 0` can't be
+  a blip on dry ground.
+- **Tooling: end-game stats.** The owner: "endgame stats are broken because everything explodes when you kill
+  commander". The final line read killed 8540 -> 11240 and BARb's army and buildings 0.
+  - The harness now logs `[HARNESS] decided` when a team's last commander dies and freezes the counters there.
+  - batch.py takes that line as the end state, swing.py takes it as the end time, and live.py drops the series
+    after it (older games: after the sample where a side is wiped to nothing).
+- **Live page.** The Battlefield and the unit lists are at the top again.
+  - Each unit kind has its own color, and the shape gives its role: commander, fighter, constructor, lab, tower or
+    building. The ring shows whose it is.
+  - The army chart's axis no longer follows a wild guess.
+- Still open: `home_lost` (the attack valuation's home risk) and the opening (Tidal first, lab placement).

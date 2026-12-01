@@ -47,6 +47,9 @@ pub struct Counters {
     pub still_hit: f32,
 }
 
+/// A commander's route: each place it builds at, and when the build there is done (game seconds)
+pub type Route = Vec<(Vec3, f32)>;
+
 pub struct Brain {
     pub defs: Defs,
     pub world: World,
@@ -103,6 +106,8 @@ pub struct Brain {
     /// When our own best order puts our first lab up, in seconds of the game: the mirror of when theirs can be (econ.rs
     /// `their_first`); the last such plan once ours stands
     pub plan_lab: std::cell::Cell<Option<f32>>,
+    /// their commander's route from where we read their start (`their_com_route`), kept for that start
+    pub their_route: std::cell::RefCell<Option<(Vec3, Route)>>,
     pub enemy_cache: std::cell::RefCell<Option<(f32, std::rc::Rc<army::EnemyCtx>)>>,
     /// their metal income as read from their extractors seen (at least ours), and its sum over the game
     pub their_m_inc: f32,
@@ -343,24 +348,36 @@ impl Brain {
             .filter_map(|i| defs.get(i))
             .filter(|d| d.tidal_gen > 0.0 && !d.mobile)
             .map(|d| {
-                let step = (d.xsize.max(d.zsize).max(1) * 8) as f32;
-                let mut pts = Vec::new();
-                let mut z = step / 2.0;
+                // searched on the engine's build grid (a building's centre snaps to 2 squares of 8), then thinned to
+                // footprints that don't overlap: each point is one generator that can stand beside the others. Stepped
+                // by the whole footprint, the grid hit the Hooked pond at 2 points (rs219/rs220 `[ANV-TIDE] armtide can
+                // stand at 2 points`) where the winners put 4-5 (1415ee.. TM_SlickLikeVik (1544,1064) (1576,1016)
+                // (1560,1000) (1560,1048); f2b2c4.. thompha (1560,1032) (1528,984) (1560,1048))
+                let grid = 16.0f32;
+                let (fx, fz) = ((d.xsize.max(1) * 8) as f32, (d.zsize.max(1) * 8) as f32);
+                let mut pts: Vec<Vec3> = Vec::new();
+                let mut z = grid / 2.0;
                 while z < map.1 {
-                    let mut x = step / 2.0;
+                    let mut x = grid / 2.0;
                     while x < map.0 {
                         let y = g.elevation(x, z);
-                        if y < 0.0 && g.can_build_at(d.id, Vec3::new(x, y, z), 0) {
+                        if y < 0.0
+                            && !pts
+                                .iter()
+                                .any(|q| (q.x - x).abs() < fx && (q.z - z).abs() < fz)
+                            && g.can_build_at(d.id, Vec3::new(x, y, z), 0)
+                        {
                             pts.push(Vec3::new(x, y, z));
                         }
-                        x += step;
+                        x += grid;
                     }
-                    z += step;
+                    z += grid;
                 }
                 g.log(&format!(
-                    "[ANV-TIDE] {} can stand at {} points",
+                    "[ANV-TIDE] {} can stand at {} points: {}",
                     d.name,
-                    pts.len()
+                    pts.len(),
+                    pts.iter().map(|p| format!("({:.0},{:.0})", p.x, p.z)).collect::<Vec<_>>().join(" ")
                 ));
                 (d.id, pts)
             })
@@ -455,6 +472,7 @@ impl Brain {
             enemy_cache: Default::default(),
             met_cache: Default::default(),
             plan_lab: Default::default(),
+            their_route: Default::default(),
             their_m_inc: 0.0,
             their_income_total: 0.0,
             wreck_share: 0.0,
@@ -662,7 +680,10 @@ impl Brain {
                         self.wreck_read.insert(def);
                         if share > self.wreck_share {
                             self.wreck_share = share;
-                            g.log(&format!("[ANV-WRECK] f={f} def={def} share={share:.2} after={}", f - f0));
+                            g.log(&format!(
+                                "[ANV-WRECK] f={f} def={def} share={share:.2} after={}",
+                                f - f0
+                            ));
                         }
                     }
                 }
@@ -1192,13 +1213,31 @@ impl Brain {
             self.enemy_home = s.scale(1.0 / n);
             return;
         }
-        // no lab seen: the best of their starts that no look has ruled out (a look clears their commander's build reach
-        // around where the scout stood: their first buildings would be there), so the army's every estimate and the
-        // scout's next look follow what was found empty (army.rs `scout`)
         let reach = self
             .defs
             .get(self.their_com)
             .map_or(0.0, |c| c.build_distance);
+        // no lab standing: their base is where their buildings still stand, as a player reads it - the costliest one
+        // known and those around it within their commander's reach, weighed by cost. rs226 f=33210: their Vehicle Plant
+        // died, the start fallback below ruled out their real base (32,1952), which a look had found at f=8850, and sent
+        // the army to (362,218), 1650 away, for 80 s
+        let st: Vec<(Vec3, f32)> = self
+            .world
+            .enemies
+            .values()
+            .filter_map(|e| self.defs.get(e.def).filter(|d| !d.mobile).map(|d| (e.pos, d.cost_m)))
+            .collect();
+        if let Some(&(top, _)) = st.iter().max_by(|a, b| a.1.total_cmp(&b.1)) {
+            let near: Vec<&(Vec3, f32)> = st.iter().filter(|(p, _)| p.d2(&top) <= reach).collect();
+            let w: f32 = near.iter().map(|(_, c)| c).sum();
+            if w > 0.0 {
+                self.enemy_home = near.iter().fold(Vec3::default(), |a, (p, c)| a.add(&p.scale(*c))).scale(1.0 / w);
+                return;
+            }
+        }
+        // nothing of theirs known to stand: the best of their starts that no look has ruled out (a look clears their
+        // commander's build reach around where the scout stood: their first buildings would be there), so the army's
+        // every estimate and the scout's next look follow what was found empty (army.rs `scout`)
         if let Some(&(_, p)) = self
             .their_starts
             .iter()
@@ -1452,7 +1491,9 @@ impl Brain {
         let ids: Vec<i32> = self.world.own.keys().copied().collect();
         for id in ids {
             let p = g.unit_capture_progress(id);
-            let Some(o) = self.world.own.get(&id) else { continue };
+            let Some(o) = self.world.own.get(&id) else {
+                continue;
+            };
             let (was, at, def) = (o.capture, o.pos, o.def);
             if let Some(o) = self.world.own.get_mut(&id) {
                 o.capture = p;
@@ -1470,17 +1511,35 @@ impl Brain {
                 .map_or(-1, |e| e.id);
             let hp = g.unit_max_health(id);
             let dmg = (p - was) * hp;
-            let per_hp = self
-                .def(def)
-                .map_or(0.0, |d| d.value(self.defs.e_per_m) / d.health.max(f32::EPSILON));
-            g.log(&format!("[ANV-CAPTURE] f={} #{id} at ({:.0},{:.0}) taken={p:.2} (+{:.2}) by #{by}", g.frame, at.x, at.z, p - was));
+            let per_hp = self.def(def).map_or(0.0, |d| {
+                d.value(self.defs.e_per_m) / d.health.max(f32::EPSILON)
+            });
+            g.log(&format!(
+                "[ANV-CAPTURE] f={} #{id} at ({:.0},{:.0}) taken={p:.2} (+{:.2}) by #{by}",
+                g.frame,
+                at.x,
+                at.z,
+                p - was
+            ));
             self.world.damaged(g, id, by, dmg * per_hp, dmg);
         }
     }
 
     /// A hit landed, ours on them or theirs on us: added to its shot, and the shots whose reload has passed measured
-    fn landed_hit(&mut self, g: &mut Game, victim: i32, victim_def: i32, attacker: i32, dmg: f32, weapon: i32) {
-        let reload = |defs: &Defs, w: i32| defs.weapon.get(&w).map(|x| (x.reload * FPS).max(1.0) as i32);
+    fn landed_hit(
+        &mut self,
+        g: &mut Game,
+        victim: i32,
+        victim_def: i32,
+        attacker: i32,
+        dmg: f32,
+        weapon: i32,
+    ) {
+        let reload = |defs: &Defs, w: i32| {
+            defs.weapon
+                .get(&w)
+                .map(|x| (x.reload * FPS).max(1.0) as i32)
+        };
         let f = g.frame;
         let done: Vec<(i32, i32, i32)> = self
             .shots
@@ -1493,9 +1552,15 @@ impl Brain {
                 if let Some((n, share)) = self.defs.land(k.2, vd, sum) {
                     // logged when first measured and at each doubling: the share as it settles
                     if (n as u32).is_power_of_two() {
-                        let w = self.defs.weapon.get(&k.2).map_or(String::new(), |x| x.name.clone());
+                        let w = self
+                            .defs
+                            .weapon
+                            .get(&k.2)
+                            .map_or(String::new(), |x| x.name.clone());
                         let v = self.def(vd).map_or("", |d| d.name.as_str());
-                        g.log(&format!("[ANV-LAND] f={f} {w} on {v} shots={n:.0} share={share:.2}"));
+                        g.log(&format!(
+                            "[ANV-LAND] f={f} {w} on {v} shots={n:.0} share={share:.2}"
+                        ));
                     }
                 }
             }
@@ -1663,11 +1728,15 @@ impl Brain {
             .map(|e| e.id)
             .collect();
         for id in ids {
-            let (top, old) = (self.world.enemies[&id].top, self.world.enemies[&id].def);
+            let (top, old, at) = (self.world.enemies[&id].top, self.world.enemies[&id].def, self.world.enemies[&id].pos);
+            // and only what can stand where the dot is: a dot on land is no ship (rs226 f=25575: two blips in BARb's base on land,
+            // measured at 82, read as Riptides `corpship` - the slowest of their faction's defs that fast was a ship - and
+            // their army read 2510 against a real 1755 at 15:00, our army on defend with `home_lost` from it)
+            let ground = g.elevation(at.x, at.z);
             // constructors too: a dot is whatever moves that fast, and their constructors are on the map more than their
             // army early on (rs188: Construction Vehicles, top speed 51, measured at 51 and read as Lashers, 52, with
             // constructors left out; five of them made their army 995 against a real 235 at 9:00 and ours sat on defend)
-            let fits = |d: &&crate::defs::Def| d.speed >= top;
+            let fits = |d: &&crate::defs::Def| d.speed >= top && (ground < 0.0 || d.min_water <= 0.0);
             let pick = |set: &mut dyn Iterator<Item = &crate::defs::Def>| {
                 set.filter(fits)
                     .min_by(|a, b| a.speed.total_cmp(&b.speed))

@@ -54,16 +54,22 @@ def main():
     ap.add_argument("--map", default="Canis River v1.4")
     ap.add_argument("--side0", default="Armada")
     ap.add_argument("--side1", default="Cortex")
-    ap.add_argument("--minutes", type=float, default=20.0)
+    ap.add_argument("--minutes", type=float, default=0.0,
+                    help="game-time cap (0, the default: none - the game ends when a side is dead; owner, 2026-12-01: \"what are you saying youll stop at 20\")")
     ap.add_argument("--opp", default="BARb:hard", help="Anarva:anarva for self-play (phase 2)")
     ap.add_argument("--n1", type=int, default=1, help="opponents on the other side (1vN lane)")
     ap.add_argument("--yardstick", choices=["barb", "winners"], default="barb",
                     help="winners: stop when we fall below 0.9 x the median 1v1 winner at that minute (replays.db, the "
                          "Armada bot-lab wins) on metal income, energy income or army - CLAUDE.md: compare with the best "
                          "players, not BARb")
+    ap.add_argument("--stop", action="store_true",
+                    help="stop the game at the swing. Off by default: the swing is found and printed and the game plays to "
+                         "its end (owner, 2026-12-01: \"disable the stops to see how stuff plays out? full length from now "
+                         "on\")")
     ap.add_argument("--no-post", action="store_true", help="skip the post-game assessment (check_game, symbolize, capture)")
     ap.add_argument("--no-capture", action="store_true", help="assess, but leave the deep capture to a later run")
     a = ap.parse_args()
+    a.no_stop = not a.stop
     win = {}
     if a.yardstick == "winners":
         import sqlite3, statistics
@@ -80,14 +86,14 @@ def main():
                           "army": statistics.median(v[2] for v in r)}
         print(f"yardstick: median of {len(ws)} Armada bot-lab 1v1 winners, minutes {min(win)}-{max(win)}")
     cmd = [sys.executable, "tools/batch.py", a.out, "--games", "1", "--par", "1", "--me", "Anarva:anarva", "--opp", a.opp, "--n1", str(a.n1),
-           "--side0", a.side0, "--side1", a.side1, "--maps", a.map, "--game-minutes", str(a.minutes), "--minutes", str(a.minutes + 15)]
+           "--side0", a.side0, "--side1", a.side1, "--maps", a.map, "--game-minutes", str(a.minutes), "--minutes", str(a.minutes + 15 if a.minutes > 0 else 0)]
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     log = os.path.join(a.out, "g00", "infolog.txt")
     seen = 0
     samples = {}  # frame -> {team: values}
     behind = {s: 0 for s in STATS + ["energy income"]}
     swing = None
-    while swing is None:
+    while swing is None or a.no_stop:
         # one more pass after the game ends: rs105's last minutes reached the log after the process had gone, and the loop
         # had already stopped reading (behind on income and army at 12:00 and 13:00, "no swing" printed)
         ended = proc.poll() is not None
@@ -157,20 +163,21 @@ def main():
         if ended:
             break
     if swing is not None:
-        # the harness widget quits the game when it sees STOP, so the demo is written (a taskkill left it 0 bytes); the
-        # kill stays for a game that doesn't quit - only our own game's process tree (never a spring the owner plays)
-        open(os.path.join(a.out, "g00", "LuaUI", "STOP"), "w").close()  # user widgets read only under LuaUI/
-        try:
-            proc.wait(timeout=60)
-        except subprocess.TimeoutExpired:
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if not a.no_stop:
+            # the harness widget quits the game when it sees STOP, so the demo is written (a taskkill left it 0 bytes); the
+            # kill stays for a game that doesn't quit - only our own game's process tree (never a spring the owner plays)
+            open(os.path.join(a.out, "g00", "LuaUI", "STOP"), "w").close()  # user widgets read only under LuaUI/
             try:
                 proc.wait(timeout=60)
             except subprocess.TimeoutExpired:
-                proc.kill()
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                try:
+                    proc.wait(timeout=60)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
         fr, s, ours, theirs = swing
         what = "metal income" if s == "economy and army" else s
-        print(f"SWING at {fr // 1800}:{fr // 30 % 60:02d} (frame {fr}): {s} - {what} ours {ours:.2f} vs {'winners median' if win else 'BARb'} {theirs:.2f}")
+        print(f"{'SWING (played on)' if a.no_stop else 'SWING'} at {fr // 1800}:{fr // 30 % 60:02d} (frame {fr}): {s} - {what} ours {ours:.2f} vs {'winners median' if win else 'BARb'} {theirs:.2f}")
         last = samples[fr]
         for k in STATS:
             print(f"   {k:15} ours {last[0][k]:9.2f}  BARb {last[1][k]:9.2f}")
@@ -185,7 +192,7 @@ def main():
         print(f"--- our decision lines {fr // 1800}:{(fr - 900) // 30 % 60:02d}-{fr // 1800}:{fr // 30 % 60:02d} ({len(sel)}; last 40):")
         for l in sel[-40:]:
             print("   " + l)
-    else:
+    if swing is None or a.no_stop:
         # a game that stopped by crashing is no result (swe395: an AI access violation at 4:53 read as "even or ours")
         txt = open(log, encoding="utf-8", errors="replace").read() if os.path.exists(log) else ""
         crash = re.search(r"\]\[f=0*(\d+)\] Error: Exception: (.*)", txt)
@@ -197,7 +204,8 @@ def main():
             # the game's own end says who won: a commander killed before two samples ran behind is a loss, not "even or
             # ours" (rs044: ahead on income at 11:00 and 12:00, behind at 13:00, commander dead at 13:43)
             res = re.search(r"\[HARNESS\] RESULT winners=([\d,]*)", txt)
-            fin = [int(x) for x in re.findall(r"\[HARNESS\] final f=(\d+)", txt)]
+            # the end is when the last commander died (`decided`), before the blast that follows it; `final` in older games
+            fin = [int(x) for x in re.findall(r"\[HARNESS\] (?:decided|final) f=(\d+)", txt)]
             when = f" at {fin[0] // 1800}:{fin[0] // 30 % 60:02d}" if fin else ""
             # "even or ours" was false: the stop judges only the economy and the army together, so a game can end behind on
             # any stat without a stop (rs209: army 1912 vs 2760 at 20:00 printed "every stat even or ours"). Say what the

@@ -35,13 +35,20 @@ select{font:inherit;padding:4px 8px;border-radius:8px;border:1px solid var(--lin
 .tile .v span{font-size:14px;color:var(--mut);font-weight:500}
 .tile .d{font-size:12px;font-weight:600;margin-top:2px}
 .up{color:var(--good)}.down{color:var(--bad)}.even{color:var(--mut)}
-.main{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:12px;align-items:start}
+.main{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(260px,1fr);gap:12px;align-items:start}
+.side .counts{grid-template-columns:1fr 1fr;margin-top:6px}
+.counts .k{display:flex;align-items:center;gap:5px;margin:0 0 1px}
+.counts .k svg{width:14px;height:14px;flex:none;overflow:visible}
+.counts h4{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--faint);margin:6px 0 2px;font-weight:600}
+.mleg svg{width:13px;height:13px;vertical-align:-2px;overflow:visible}
 @media (max-width:980px){.main{grid-template-columns:1fr}}
 .legend{display:flex;gap:16px;margin:0 2px 10px;color:var(--mut);font-size:13px;flex-wrap:wrap}
 .legend i{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
 .legend i.dash{background:repeating-linear-gradient(90deg,var(--guess) 0 5px,transparent 5px 8px)!important}
 .charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-@media (max-width:560px){.charts{grid-template-columns:1fr}}
+#charts{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media (max-width:980px){#charts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:560px){.charts,#charts{grid-template-columns:1fr}}
 .card{padding:14px 16px 10px;position:relative}
 .card h2{font-size:13px;font-weight:600;margin:0}
 .card p{margin:0 0 6px;color:var(--mut);font-size:12px}
@@ -64,7 +71,7 @@ svg{display:block;width:100%;height:auto;overflow:visible}
 .nomap{color:var(--mut);font-size:13px;padding:40px 12px;text-align:center}
 .counts{display:grid;grid-template-columns:1fr 1fr;gap:6px 20px;margin-top:12px;font-size:12px;color:var(--mut)}
 .counts h3{font-size:12px;margin:0 0 4px;color:var(--fg);font-weight:600;display:flex;align-items:center;gap:6px}
-.counts span{display:inline-block;margin:0 10px 2px 0}
+
 .counts b{color:var(--fg);font-weight:600}
 .logs{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px;margin-top:12px}
 .notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px;margin-bottom:12px}
@@ -105,6 +112,16 @@ svg{display:block;width:100%;height:auto;overflow:visible}
   <div id="sw" class="sw"></div>
 </header>
 <div class="tiles" id="tiles"></div>
+<div class="main">
+  <div class="card" id="mapcard">
+    <div class="mhead"><h2>Battlefield</h2><p id="mapnote" style="margin:0"></p></div>
+    <div class="mleg" id="shapes"></div>
+    <div class="mapbox" id="mapbox"><canvas id="ground"></canvas><svg id="units"></svg><div class="tip" id="utip"></div></div>
+  </div>
+  <div class="card side"><h2>Units on the field</h2><p>each kind its own color and shape, as on the map · ring: whose it is</p><div class="counts" id="counts"></div>
+    <div class="legend" style="margin:10px 0 0"><span><i style="background:var(--us)"></i>Anarva</span><span><i style="background:var(--them)"></i>BARb</span><span><i class="dash"></i>Anarva's guess of BARb's army</span></div></div>
+</div>
+<div class="charts" id="charts" style="margin-top:12px"></div>
 <h2 class="sec">Notes</h2>
 <div class="notes">
   <details class="card" open><summary><h2>Ours</h2></summary><p>this game in PROGRESS.md: the result, what the change did, what comes next</p><div id="notes-ours" class="md"></div></details>
@@ -115,18 +132,6 @@ svg{display:block;width:100%;height:auto;overflow:visible}
   <div class="card"><h2>Subsystems</h2><p>every log the AI writes: its source, its lines, per minute; a silent one is listed too. Click a row for its lines.</p>
     <div id="subs" class="subs"></div><div id="sublog" class="log" hidden></div></div>
   <div class="card"><h2>Tools</h2><p>every tool run on this game (tools/overview.py, swing.py's post-game), with its output</p><div id="tools"></div></div>
-</div>
-<div class="main">
-  <div class="card" id="mapcard">
-    <div class="mhead"><h2>Battlefield</h2><p id="mapnote" style="margin:0"></p></div>
-    <div class="mleg"><i class="ms us"></i>Anarva <i class="ms them"></i>BARb &nbsp;<i class="sq"></i>building <i class="ci"></i>unit <i class="ring"></i>being built &nbsp;dashed circle: start</div>
-    <div class="mapbox" id="mapbox"><canvas id="ground"></canvas><svg id="units"></svg><div class="tip" id="utip"></div></div>
-    <div class="counts" id="counts"></div>
-  </div>
-  <div>
-    <div class="legend"><span><i style="background:var(--us)"></i>Anarva</span><span><i style="background:var(--them)"></i>BARb</span><span><i class="dash"></i>Anarva's guess of BARb's army</span></div>
-    <div class="charts" id="charts"></div>
-  </div>
 </div>
 <h2 class="sec">Decisions</h2>
 <div class="card"><h2>Timeline</h2><p>every decision Anarva logged, by game time · hover a mark</p><div id="tl"></div><div class="tip" id="ttip"></div></div>
@@ -162,7 +167,8 @@ function nice(m){if(m<=0)return 1;const e=10**Math.floor(Math.log10(m)),f=m/e;re
 function chart(c,P){
  const W=420,H=170,L=40,R=8,T=8,B=22,w=W-L-R,h=H-T-B;
  const tmax=Math.max(60,...P.map(p=>p.t));
- const ymax=c.max||nice(Math.max(1,...P.flatMap(p=>c.s.map(s=>val(p,s,c.k)||0)))*1.05);
+ // the axis follows the truth; a wild guess is clipped at the top, not allowed to flatten both sides (rs226 19:46: 88424448000)
+ const ymax=c.max||nice(Math.max(1,...P.flatMap(p=>c.s.filter(s=>s!=='guess').map(s=>val(p,s,c.k)||0)))*1.05);
  const x=t=>L+w*t/tmax,y=v=>T+h-h*Math.min(v,ymax)/ymax;let g='';
  for(let i=0;i<=4;i++){const v=ymax*i/4;g+=`<line x1=${L} x2=${W-R} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-6} y=${y(v)+3} text-anchor=end>${Math.round(v).toLocaleString()}</text>`}
  const step=nice(tmax/60/5)*60;for(let t=0;t<=tmax+1;t+=step)g+=`<text class=ax x=${x(t)} y=${H-6} text-anchor=middle>${t/60}:00</text>`;
@@ -276,26 +282,58 @@ async function drawGround(D){
   img.data[o]=c[0]*k;img.data[o+1]=c[1]*k;img.data[o+2]=c[2]*k;img.data[o+3]=255}
  cx.putImageData(img,0,0);
 }
+// Every kind of unit its own mark (owner, 2026-12-01: "every unit should have its own icon or color or both so we can
+// actually know what is going on"): the shape says what it is (commander, fighter, constructor, lab, tower, building), the
+// fill which kind, the ring whose. A kind keeps its color for the whole game: colors go out in the order kinds are first
+// seen, within their shape, never by rank.
+const UPAL=['#00b894','#f2a600','#ec4647','#6a4ce2','#ee7fac','#0a8f1f','#13a8c2','#9b6b4f','#97c23a','#6b7685','#c0398f','#3f4fbf'];
+const ROLES=[['com','commander'],['arm','fighter'],['con','constructor'],['fac','lab'],['def','tower'],['eco','building']];
+let KEY={run:null,of:{},n:{}};
+const roleOf=(fl,name)=>/Commander/.test(name)?'com':fl&4?'fac':fl&8?'con':fl&1?(fl&2?'arm':'con'):fl&2?'def':'eco';
+function keyOf(run,name,fl){
+ if(KEY.run!==run)KEY={run,of:{},n:{}};
+ let k=KEY.of[name];if(k)return k;
+ const r=roleOf(fl,name),i=KEY.n[r]=(KEY.n[r]||0)+1;
+ return KEY.of[name]={r,c:UPAL[(i-1)%UPAL.length],dot:i>UPAL.length};
+}
+function shape(r,x,y,q){const p=pts=>'M'+pts.map(([a,b])=>`${(x+a*q).toFixed(1)},${(y+b*q).toFixed(1)}`).join('L')+'Z';
+ if(r==='com')return star(x,y,q*1.25);
+ if(r==='arm')return p([[0,-1.15],[1.05,.8],[-1.05,.8]]);
+ if(r==='con')return p([[0,-1.15],[1.15,0],[0,1.15],[-1.15,0]]);
+ if(r==='def'){const h=[];for(let i=0;i<6;i++){const a=Math.PI/3*i;h.push([Math.cos(a),Math.sin(a)])}return p(h)}
+ return p([[-1,-1],[1,-1],[1,1],[-1,1]])}
+const SIZE={com:1.15,arm:.6,con:.6,fac:1.25,def:.6,eco:.5};
+function mark(k,x,y,q,ring,sw,bld,extra){
+ return `<path d="${shape(k.r,x,y,q)}" fill="${k.c}" fill-opacity="${bld?.3:1}" stroke="${ring}" stroke-width=${sw} stroke-linejoin=round ${bld?`stroke-dasharray="${sw*1.6} ${sw}"`:''} ${extra||''}/>`+
+  (k.dot?`<circle cx=${x} cy=${y} r=${q*.32} fill="var(--card)" pointer-events=none />`:'')}
+function swatch(k,ring){return `<svg viewBox="-9 -9 18 18" aria-hidden="true">${mark(k,0,0,6,ring,1.8,false)}</svg>`}
 function drawUnits(D){
  const tip=$('#utip');
+ $('#shapes').innerHTML=ROLES.map(([r,n])=>`<span><svg viewBox="-9 -9 18 18">${mark({r,c:'var(--faint)'},0,0,6,'var(--fg)',1.2,false)}</svg> ${n}</span>`).join(' ')+
+  ` · <i class="ms us"></i>Anarva ring <i class="ms them"></i>BARb ring · dashed: being built · dashed circle: start`;
  if(!MAP){$('#counts').innerHTML='';return}
  $('#mapnote').textContent=`${MAP.name} · units at ${mm((D.uframe||0)/30)}`;
  const sv=$('#units');sv.setAttribute('viewBox',`0 0 ${MAP.x} ${MAP.z}`);sv.setAttribute('preserveAspectRatio','none');
  const s=MAP.x/110;let g='';
+ // first sight decides a kind's color: the most numerous kinds of a first snapshot get the first colors
+ const tally={};for(const u of D.units||[])tally[u[2]]=(tally[u[2]]||0)+1;
+ for(const u of [...(D.units||[])].sort((p,q)=>tally[q[2]]-tally[p[2]]||(p[2]<q[2]?-1:1)))keyOf(D.run,u[2],u[7]);
  for(const [t,[x,z]] of Object.entries(D.starts||{}))g+=`<circle cx=${x} cy=${z} r=${s*3} fill=none stroke="${col(t==0?'us':'them')}" stroke-width=${s/5} stroke-dasharray="${s/1.5} ${s/2}" opacity=.7 />`;
- const U=[...(D.units||[])].sort((p,q)=>(p[7]&1)-(q[7]&1));
+ const order=['eco','def','fac','con','arm','com'];
+ const U=[...(D.units||[])].sort((p,q)=>order.indexOf(keyOf(D.run,p[2],p[7]).r)-order.indexOf(keyOf(D.run,q[2],q[7]).r));
  for(const [t,code,name,x,z,hp,bp,fl] of U){
-  const c=col(t==0?'us':'them'),mob=fl&1,fac=fl&4,arm=fl&2,bld=bp<100;
-  const r=fac?s*1.1:mob?(arm?s*.5:s*.4):s*.45;
-  const st=bld?`fill=none stroke="${c}" stroke-width=${s/5} stroke-dasharray="${s/3} ${s/4}"`:`fill="${c}" stroke="var(--card)" stroke-width=${s/8}`;
+  const k=keyOf(D.run,name,fl),bld=bp<100,ring=col(t==0?'us':'them');
   const d=`data-u="${esc(name)} · ${t==0?'Anarva':'BARb'}${bld?` · being built ${bp}%`:''} · health ${hp}%"`;
-  g+=mob?`<circle cx=${x} cy=${z} r=${r} ${st} ${d} />`:`<rect x=${x-r} y=${z-r} width=${2*r} height=${2*r} rx=${r/4} ${st} ${d} />`}
+  g+=mark(k,x,z,s*SIZE[k.r],ring,s/4.5,bld,d)}
  sv.innerHTML=mapPlan(D,s)+g;
  sv.onmousemove=e=>{const el=e.target.closest('[data-u]'),bx=$('#mapbox').getBoundingClientRect();if(!el){tip.style.display='none';return}
   tip.textContent=el.dataset.u;tip.style.display='block';tip.style.left=Math.max(4,Math.min(e.clientX-bx.left+12,bx.width-tip.offsetWidth-6))+'px';tip.style.top=(e.clientY-bx.top+14)+'px'};
  sv.onmouseleave=()=>tip.style.display='none';
- const cnt=t=>{const m={};for(const u of D.units||[])if(u[0]==t&&(u[7]&1))m[u[2]]=(m[u[2]]||0)+1;
-  const e=Object.entries(m).sort((p,q)=>q[1]-p[1]);return e.length?e.slice(0,12).map(([n,c])=>`<span><b>${c}</b> ${esc(n)}</span>`).join(''):'–'};
+ const cnt=t=>{const m={};for(const u of D.units||[])if(u[0]==t&&u[6]>=100)m[u[2]]=(m[u[2]]||0)+1;
+  const ring=col(t==0?'us':'them');let h='';
+  for(const [r,n] of ROLES){const e=Object.entries(m).filter(([nm])=>KEY.of[nm]&&KEY.of[nm].r===r).sort((p,q)=>q[1]-p[1]);
+   if(e.length)h+=`<h4>${n}s</h4>`+e.map(([nm,c])=>`<div class=k>${swatch(KEY.of[nm],ring)}<b>${c}</b> ${esc(nm)}</div>`).join('')}
+  return h||'–'};
  $('#counts').innerHTML=`<div><h3><i class="ms us"></i>Anarva's units</h3>${cnt(0)}</div><div><h3><i class="ms them"></i>BARb's units</h3>${cnt(1)}</div>`;
 }
 

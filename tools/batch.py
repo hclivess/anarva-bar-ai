@@ -27,7 +27,7 @@ BIG_POOLS = {  # 7+ start positions, for 1vN
 DEFAULT_MAPS = [m for pool in MAP_POOLS.values() for m in pool]
 BIG_MAPS = [m for pool in BIG_POOLS.values() for m in pool]
 MAP_KIND = {m: k for pools in (MAP_POOLS, BIG_POOLS) for k, pool in pools.items() for m in pool}
-STAT = re.compile(r"\[HARNESS\] (final|timeout|stats) f=(\d+) dead=(\w+) team=(\d) units=(\d+) army_m=(\d+) static_m=(\d+) "
+STAT = re.compile(r"\[HARNESS\] (decided|final|timeout|stats) f=(\d+) dead=(\w+) team=(\d) units=(\d+) army_m=(\d+) static_m=(\d+) "
                   r"m_inc=([\d.]+) e_inc=(\d+) .* killed_m=(\d+) lost_m=(\d+)")
 
 
@@ -36,8 +36,14 @@ def parse(out, tac_team, n1=1):
     if not os.path.exists(log):
         return {"result": "crash"}
     text = open(log, encoding="utf-8", errors="replace").read()
-    teams = {}
+    teams, decided = {}, set()
     for m in STAT.finditer(text):
+        # the moment a team's last commander died is the game's end state: what the blast after it destroys is no kill
+        # (the harness's `decided` line; rs226 read killed 8540 -> 11240 and army 0 in the final line)
+        if int(m.group(4)) in decided:
+            continue
+        if m.group(1) == "decided":
+            decided.add(int(m.group(4)))
         teams[int(m.group(4))] = {"frame": int(m.group(2)), "army": int(m.group(6)), "static": int(m.group(7)),
                                  "m_inc": float(m.group(8)), "killed": int(m.group(10)), "lost": int(m.group(11))}
     res = {"teams": teams, "script_errors": len(re.findall(r"Anarva\w*-stable>.*(?:rror|xception)", text))}
@@ -126,7 +132,7 @@ def main():
     ap.add_argument("--maps", default=None)
     ap.add_argument("--pool", default="std", choices=["std", "big"])
     ap.add_argument("--minutes", type=float, default=60.0)
-    ap.add_argument("--game-minutes", type=float, default=30.0, help="game-time cap before scoring by points")
+    ap.add_argument("--game-minutes", type=float, default=30.0, help="game-time cap before scoring by points (0: none)")
     ap.add_argument("--side0", default="Random", help="our faction (Armada, Cortex, Random); fix both sides to compare like with like")
     ap.add_argument("--side1", default="Random", help="the opponent's faction")
     ap.add_argument("--startpos", default="choose", choices=["choose", "fixed", "alternate"],

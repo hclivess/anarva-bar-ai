@@ -184,65 +184,228 @@ fn value_why(
         .filter_map(|&o| b.def(o))
         .find(|d| d.is_mex());
     let extract = mex.map(|d| d.extracts).unwrap_or(0.0);
-    // the seconds a commander walks to stand in build reach: along the engine's path, not the straight line. Hooked's
-    // corner pocket is walled off by a cliff from the top edge down to z~1300 (x~2650-2800, the terrain in
-    // runs/replays_deep.db f644ae6a): from the corner, where rs127 started, the middle spot (1976,1272) is 59 s away
-    // (`[ANV-PICK] f=405 mex:armmex@1976,1272 t=59`) against 27 s in a straight line, and the winners who start at the
-    // pocket's mouth walk straight to the middle in 25 s (f2b2c46a thompha (2458,1473) to (1628,1183) by 0:30)
-    let walk = |u: &Def, from: &Vec3, to: &Vec3| -> f32 {
-        let l = if u.path_type < 0 {
-            from.d2(to)
-        } else {
-            b.path_len(g, u.path_type, *from, *to, u.build_distance)
-                .unwrap_or(from.d2(to))
-        };
-        (l - u.build_distance).max(0.0) / u.speed.max(f32::EPSILON)
-    };
+    // (walk_s: along the engine's path)
+    let walk = |u: &Def, from: &Vec3, to: &Vec3| walk_s(b, g, u, from, to);
     // their side holds a spot when their commander has walked there and built it, from wherever in their box it
     // starts: the box point nearest in a straight line can be behind a cliff (Hooked: for (1096,1272) it put them at
     // (614,1272), and the spot looked ours until 1:33 from our corner, while from their pocket's mouth they stand on it
     // by 0:30 - rs130 `[ANV-START] cand (2965,72) ... com(1096,1272)@93`); the fastest start of the box for each spot
-    let their_t: Vec<f32> = b
-        .spots
-        .iter()
-        .map(|s| match (from, other) {
-            (Some(q), _) => {
-                walk(their, &q, &s.pos)
-                    + mex.map_or(0.0, |d| d.build_time / their.build_speed.max(f32::EPSILON))
+    // what a commander builds on the way: the extractor spots, and the water a tidal generator stands in - each stand
+    // one generator earning its energy as the converters' metal. The start weighed spots alone, the pond only as the
+    // discount rate, so nothing drew the start to the middle: rs219/rs220 started at (2530,1378), 1000 from the pond, and
+    // put one Tidal up at 1:53, while the winners who start on this side stand at the pocket's mouth and walk to the pond
+    // (f2b2c4.. thompha (2458,1473): Tidal at (1560,1032) 0:27, lab beside it 0:38; 1415ee.. TM_SlickLikeVik
+    // (2461,1357): Tidal 0:46, 1:12). (position, metal-equivalent per second, build time, value)
+    let (items, rate) = places(b, com, mex, extract);
+    let worth = |t: f32| -> f32 {
+        if rate > 0.0 {
+            ((-rate * t).exp() - (-rate * h).exp()) / rate
+        } else {
+            (h - t).max(0.0)
+        }
+    };
+    // the commander is one unit: it walks from spot to spot, and every walk delays each build after it (owner, 2026-11-30:
+    // "walking ... doesnt really produce anything"). Its route takes next the spot that earns the most per second of
+    // walk and build, among those it reaches before their commander; the Comet Catcher 1v1 winners start beside two
+    // spots, both built by 0:16 (runs/replays.db 57d1df6a, ea25036b)
+    let c = &Vec3::new(c.x, g.elevation(c.x, c.z), c.z);
+    // an item built at t: its yield from then to the horizon, less its cost paid then
+    let net = |i: usize, t: f32| items[i].1 * worth(t) - items[i].3 * (-rate * t).exp();
+    // their side holds a place when their commander's route reaches it, or their first constructor does: one commander
+    // walks one route. Timed from their start straight to each place on its own, their commander stood at every place
+    // at once (rs222: from (218,1088) `them(32,1952)@26 them(1096,632)@29 them(1096,1272)@26 them(1976,1272)@49
+    // them(1544,1064)@39`), so every contested place read as theirs and our corner start won. Their route takes next the
+    // place that earns the most per second of walk and build (how we read a player who has not yet shown their plan)
+    let their_t: Vec<f32> = match (from, other) {
+        (Some(q), _) => {
+            let mut t = vec![f32::INFINITY; items.len()];
+            for (i, ti) in com_route(b, g, &items, &net, their, q, h) {
+                t[i] = ti;
             }
-            (None, Some(r)) => {
+            if let Some((ct, u)) = first_con_of(b, their) {
+                for (i, ti) in t.iter_mut().enumerate() {
+                    *ti = ti.min(ct + walk(u, &q, &items[i].0) + items[i].2 / u.build_speed.max(f32::EPSILON));
+                }
+            }
+            t
+        }
+        // their start not yet reasoned (reasoning it, from their box): the fastest box point for each place
+        (None, Some(r)) => items
+            .iter()
+            .map(|it| {
                 grid(r, their.build_distance)
                     .iter()
-                    .map(|q| walk(their, &Vec3::new(q.x, g.elevation(q.x, q.z), q.z), &s.pos))
+                    .map(|q| walk(their, &Vec3::new(q.x, g.elevation(q.x, q.z), q.z), &it.0))
                     .fold(f32::INFINITY, f32::min)
-                    + mex.map_or(0.0, |d| d.build_time / their.build_speed.max(f32::EPSILON))
+                    + it.2 / their.build_speed.max(f32::EPSILON)
+            })
+            .collect(),
+        (None, None) => vec![f32::INFINITY; items.len()],
+    };
+    // the spots the commander leaves are not lost: the lab's first constructor takes those it reaches before their side
+    // does (the Hooked winners' commanders took the middle and the lake, a Constructor Bot the corner spot behind them at
+    // 2:31: 1415ee6a TM_SlickLikeVik, armck at (2992,112)); the first constructor stands when the commander has built
+    // the lab and the lab the constructor, the fastest pair among its options
+    let first_con = first_con_of(b, com);
+    // and in a game of two, what they hold counts against us as much as what we hold counts for us: a place the
+    // commander leaves is the first constructor's if it is there first, else their income from when they stand on it
+    // (the winners took the contested middle first and the safe corner last)
+    let n = items.len();
+    let left_to: Vec<(f32, String)> = (0..n)
+        .map(|i| {
+            let theirs = their_t[i];
+            let ours = first_con.map_or(f32::INFINITY, |(t, u)| {
+                t + walk(u, c, &items[i].0) + items[i].2 / u.build_speed.max(f32::EPSILON)
+            });
+            let (x, z) = (items[i].0.x, items[i].0.z);
+            if ours < theirs && ours < h && net(i, ours) > 0.0 {
+                (net(i, ours), format!("con({x:.0},{z:.0})@{ours:.0}"))
+            } else if theirs < h && net(i, theirs) > 0.0 {
+                (-net(i, theirs), format!("them({x:.0},{z:.0})@{theirs:.0}"))
+            } else {
+                (0.0, String::new())
             }
-            (None, None) => f32::INFINITY,
         })
         .collect();
-    let their_time = |p: &Vec3| -> f32 {
-        b.spots
-            .iter()
-            .position(|s| s.pos.d2(p) <= 0.0)
-            .map_or(f32::INFINITY, |i| their_t[i])
+    // the commander's route, planned whole as a player plans the first minute, not one greedy step at a time: taken one
+    // step at a time, the richest step from the pocket's mouth was the corner (rs221 `cand (2530,1378) ... com(2976,32)@45
+    // ... them(1528,984)@74`), after which the pond and the middle were theirs, and the corner start won. Every order of
+    // the places it reaches before their side can is weighed (each step is a walk and a build, so few fit before them)
+    let step_t: Vec<Vec<f32>> = (0..=n)
+        .map(|a| {
+            let from = if a == n { *c } else { items[a].0 };
+            (0..n)
+                .map(|i| {
+                    items[i].2 / com.build_speed.max(f32::EPSILON) + walk(com, &from, &items[i].0)
+                })
+                .collect()
+        })
+        .collect();
+    struct Plan<'a> {
+        step_t: &'a [Vec<f32>],
+        lim: &'a [f32],
+        gain: &'a dyn Fn(usize, f32) -> f32,
+    }
+    impl Plan<'_> {
+        fn search(
+            &self,
+            at: usize,
+            clock: f32,
+            route: &mut Vec<(usize, f32)>,
+            sum: f32,
+            best: &mut (f32, Vec<(usize, f32)>),
+        ) {
+            if sum > best.0 {
+                *best = (sum, route.clone());
+            }
+            for i in 0..self.lim.len() {
+                if route.iter().any(|r| r.0 == i) {
+                    continue;
+                }
+                let done = clock + self.step_t[at][i];
+                if done >= self.lim[i] {
+                    continue;
+                }
+                let g = (self.gain)(i, done);
+                if g <= 0.0 {
+                    continue;
+                }
+                route.push((i, done));
+                self.search(i, done, route, sum + g, best);
+                route.pop();
+            }
+        }
+    }
+    let lim: Vec<f32> = (0..n).map(|i| their_t[i].min(h)).collect();
+    // what taking a place adds over leaving it (to the constructor or to them)
+    let gain = |i: usize, t: f32| net(i, t) - left_to[i].0;
+    let mut best = (0.0f32, Vec::new());
+    Plan {
+        step_t: &step_t,
+        lim: &lim,
+        gain: &gain,
+    }
+    .search(n, 0.0, &mut Vec::new(), 0.0, &mut best);
+    let total = left_to.iter().map(|l| l.0).sum::<f32>() + best.0;
+    let mut why: Vec<String> = best
+        .1
+        .iter()
+        .map(|&(i, t)| format!("com({:.0},{:.0})@{t:.0}", items[i].0.x, items[i].0.z))
+        .collect();
+    why.extend(
+        (0..n)
+            .filter(|i| !best.1.iter().any(|r| r.0 == *i) && !left_to[*i].1.is_empty())
+            .map(|i| left_to[i].1.clone()),
+    );
+    (
+        total,
+        format!(
+            "rate={rate:.4} con={:.0} {}",
+            first_con.map_or(f32::INFINITY, |x| x.0),
+            why.join(" ")
+        ),
+    )
+}
+
+/// A place a commander builds at: (position, metal-equivalent per second, build time, value)
+type Item = (Vec3, f32, f32, f32);
+
+/// The seconds a commander walks to stand in build reach: along the engine's path, not the straight line. Hooked's
+/// corner pocket is walled off by a cliff from the top edge down to z~1300 (x~2650-2800, the terrain in
+/// runs/replays_deep.db f644ae6a): from the corner, where rs127 started, the middle spot (1976,1272) is 59 s away
+/// (`[ANV-PICK] f=405 mex:armmex@1976,1272 t=59`) against 27 s in a straight line, and the winners who start at the
+/// pocket's mouth walk straight to the middle in 25 s (f2b2c46a thompha (2458,1473) to (1628,1183) by 0:30)
+fn walk_s(b: &Brain, g: &Game, u: &Def, from: &Vec3, to: &Vec3) -> f32 {
+    let l = if u.path_type < 0 {
+        from.d2(to)
+    } else {
+        b.path_len(g, u.path_type, *from, *to, u.build_distance)
+            .unwrap_or(from.d2(to))
     };
+    (l - u.build_distance).max(0.0) / u.speed.max(f32::EPSILON)
+}
+
+/// What a commander `com` builds on the way, and the rate metal grows at (the discount)
+fn places(b: &Brain, com: &Def, mex: Option<&Def>, extract: f32) -> (Vec<Item>, f32) {
+    let ev0 = b.defs.e_per_m.max(f32::EPSILON);
+    let mut items: Vec<Item> = b
+        .spots
+        .iter()
+        .map(|s| {
+            (
+                s.pos,
+                s.metal * extract,
+                mex.map_or(0.0, |d| d.build_time),
+                mex.map_or(0.0, |d| d.value(ev0)),
+            )
+        })
+        .collect();
+    for (id, pts) in &b.tide_sites {
+        let (Some(d), Some(&e)) = (b.def(*id), b.e_rates.get(id)) else {
+            continue;
+        };
+        items.extend(
+            pts.iter()
+                .map(|p| (*p, e / ev0, d.build_time, d.value(ev0))),
+        );
+    }
     // metal early is worth more than metal late: it is put into what earns more, so the economy grows at the rate its
     // best investment pays itself back, and income from t to h is worth its discounted sum (e^-rt - e^-rh)/r. That
     // investment is one we can repeat: an extractor pays back fastest, but the spots run out (Hooked has six, three a
     // side), and at the extractor's rate (0.046/s, metal at 77 s worth 3% of metal now) every start but the corner, beside
     // its one spot, was worth nothing. What the commander can build again and again is energy, worth the metal the
-    // converters make of it (`e_per_m`); on Hooked a Tidal Generator (80 energy/s for 90 metal) pays back at 0.0148/s.
+    // converters make of it (`e_per_m`) - built on land, where the commander can put one anywhere: a Tidal Generator
+    // stands only in the water there is, a place like a spot. Discounted at its own payback (Hooked 0.0148/s), a Tidal
+    // was worth exactly nothing, so no start counted the pond (rs223: no Tidal stand in any candidate's route).
     // Undiscounted, a spot reached 30 s later lost 30/h of its value and the best start was the middle of all spots
     // (rs102: (1522,3118), 409-500 elmos from its first three extractors)
     let ev = b.defs.e_per_m.max(f32::EPSILON);
-    let tidal_stands =
-        |d: &Def| d.tidal_gen <= 0.0 || b.tide_sites.iter().any(|t| t.0 == d.id && !t.1.is_empty());
     let mean = b.spots.iter().map(|s| s.metal).sum::<f32>() / (b.spots.len() as f32).max(1.0);
     let rate = com
         .options
         .iter()
         .filter_map(|&o| b.def(o))
-        .filter(|d| tidal_stands(d))
+        .filter(|d| d.tidal_gen <= 0.0)
         .filter_map(|d| {
             b.e_rates
                 .get(&d.id)
@@ -257,97 +420,68 @@ fn value_why(
             })
         })
         .unwrap_or(0.0);
-    let worth = |t: f32| -> f32 {
-        if rate > 0.0 {
-            ((-rate * t).exp() - (-rate * h).exp()) / rate
-        } else {
-            (h - t).max(0.0)
-        }
-    };
-    // the commander is one unit: it walks from spot to spot, and every walk delays each build after it (owner, 2026-11-30:
-    // "walking ... doesnt really produce anything"). Its route takes next the spot that earns the most per second of
-    // walk and build, among those it reaches before their commander; the Comet Catcher 1v1 winners start beside two
-    // spots, both built by 0:16 (runs/replays.db 57d1df6a, ea25036b)
-    let build = mex.map_or(0.0, |d| d.build_time / com.build_speed.max(f32::EPSILON));
-    let c = &Vec3::new(c.x, g.elevation(c.x, c.z), c.z);
-    let mut left: Vec<&super::Spot> = b.spots.iter().collect();
-    let mut rest: Vec<&super::Spot> = Vec::new();
-    let (mut at, mut clock, mut total) = (*c, 0.0f32, 0.0f32);
-    let mut why: Vec<String> = Vec::new();
+    (items, rate)
+}
+
+/// One commander's route from `q`: it takes next the place that earns the most per second of walk and build, while it
+/// pays (how we read a player who has not yet shown their plan). (item, seconds when it is done)
+fn com_route(
+    b: &Brain,
+    g: &Game,
+    items: &[Item],
+    net: &dyn Fn(usize, f32) -> f32,
+    u: &Def,
+    q: Vec3,
+    h: f32,
+) -> Vec<(usize, f32)> {
+    let mut out = Vec::new();
+    let (mut at, mut clock) = (q, 0.0f32);
+    let mut left: Vec<usize> = (0..items.len()).collect();
     while clock < h && !left.is_empty() {
-        let step = |s: &super::Spot| build + walk(com, &at, &s.pos);
+        let step = |i: usize| items[i].2 / u.build_speed.max(f32::EPSILON) + walk_s(b, g, u, &at, &items[i].0);
         let k = (0..left.len())
             .max_by(|&x, &y| {
                 let (sx, sy) = (step(left[x]), step(left[y]));
-                (left[x].metal * worth(clock + sx) / sx.max(f32::EPSILON))
-                    .total_cmp(&(left[y].metal * worth(clock + sy) / sy.max(f32::EPSILON)))
+                (net(left[x], clock + sx) / sx.max(f32::EPSILON))
+                    .total_cmp(&(net(left[y], clock + sy) / sy.max(f32::EPSILON)))
             })
             .unwrap_or(0);
-        let s = left.swap_remove(k);
-        let done = clock + step(s);
-        // theirs by then: not walked to, the time stays the commander's
-        if done >= h || done >= their_time(&s.pos) {
-            rest.push(s);
+        let i = left.swap_remove(k);
+        if net(i, clock + step(i)) <= 0.0 {
             continue;
         }
-        clock = done;
-        total += s.metal * extract * worth(clock);
-        at = s.pos;
-        why.push(format!("com({:.0},{:.0})@{clock:.0}", s.pos.x, s.pos.z));
+        clock += step(i);
+        out.push((i, clock));
+        at = items[i].0;
     }
-    // the spots the commander leaves are not lost: the lab's first constructor takes those it reaches before their side
-    // does (the Hooked winners' commanders took the middle and the lake, a Constructor Bot the corner spot behind them at
-    // 2:31: 1415ee6a TM_SlickLikeVik, armck at (2992,112)); the first constructor stands when the commander has built
-    // the lab and the lab the constructor, the fastest pair among its options
-    let first_con = com
-        .options
-        .iter()
-        .filter_map(|&o| b.def(o))
-        .filter(|l| l.factory && l.build_speed > 0.0)
-        .flat_map(|l| {
-            l.options
-                .iter()
-                .filter_map(|&o| b.def(o))
-                .filter(|u| {
-                    u.builder
-                        && u.mobile
-                        && u.options
-                            .iter()
-                            .any(|&x| b.def(x).is_some_and(|x| x.is_mex()))
-                })
-                .map(move |u| {
-                    (
-                        l.build_time / com.build_speed.max(f32::EPSILON)
-                            + u.build_time / l.build_speed,
-                        u,
-                    )
-                })
-        })
-        .min_by(|x, y| x.0.total_cmp(&y.0));
-    // and in a game of two, what they hold counts against us as much as what we hold counts for us: a spot left to them
-    // is their income from when they stand on it (the winners took the contested middle first and the safe corner last)
-    for s in rest {
-        let theirs = their_time(&s.pos);
-        let ours = first_con.map_or(f32::INFINITY, |(t, u)| {
-            t + walk(u, c, &s.pos)
-                + mex.map_or(0.0, |d| d.build_time / u.build_speed.max(f32::EPSILON))
-        });
-        if ours < theirs && ours < h {
-            total += s.metal * extract * worth(ours);
-            why.push(format!("con({:.0},{:.0})@{ours:.0}", s.pos.x, s.pos.z));
-        } else if theirs < h {
-            total -= s.metal * extract * worth(theirs);
-            why.push(format!("them({:.0},{:.0})@{theirs:.0}", s.pos.x, s.pos.z));
-        }
+    out
+}
+
+impl Brain {
+    /// Their commander's route from `q` as the start reasoning reads it (`com_route`): where it builds, and when each
+    /// place is done. Their commander, never seen, is there - not walking straight at every place we weigh at once
+    pub fn their_com_route(&self, g: &Game, q: Vec3) -> Vec<(Vec3, f32)> {
+        let Some(their) = self.def(self.their_com).or_else(|| self.def(self.our_com)) else {
+            return vec![];
+        };
+        let mex = their.options.iter().filter_map(|&o| self.def(o)).find(|d| d.is_mex());
+        let (items, rate) = places(self, their, mex, mex.map_or(0.0, |d| d.extracts));
+        // the horizon before the game, as best_start reads it
+        let h = their.value(self.defs.e_per_m) / their.make_m.max(f32::EPSILON)
+            + self.map.0.hypot(self.map.1) / their.speed.max(f32::EPSILON);
+        let worth = |t: f32| -> f32 {
+            if rate > 0.0 {
+                ((-rate * t).exp() - (-rate * h).exp()) / rate
+            } else {
+                (h - t).max(0.0)
+            }
+        };
+        let net = |i: usize, t: f32| items[i].1 * worth(t) - items[i].3 * (-rate * t).exp();
+        com_route(self, g, &items, &net, their, q, h)
+            .into_iter()
+            .map(|(i, t)| (items[i].0, t))
+            .collect()
     }
-    (
-        total,
-        format!(
-            "rate={rate:.4} con={:.0} {}",
-            first_con.map_or(f32::INFINITY, |x| x.0),
-            why.join(" ")
-        ),
-    )
 }
 
 /// The box on a grid of `step` (a commander's build reach: a start within reach of a point builds what that point would)
@@ -364,4 +498,21 @@ fn grid(r: Rect, step: f32) -> Vec<Vec3> {
         x += step;
     }
     out
+}
+
+/// The first constructor a commander `com` stands up: (seconds until it stands, its def) - the commander builds the
+/// lab and the lab the constructor, the fastest pair among its options
+fn first_con_of<'a>(b: &'a Brain, com: &Def) -> Option<(f32, &'a Def)> {
+    com.options
+        .iter()
+        .filter_map(|&o| b.def(o))
+        .filter(|l| l.factory && l.build_speed > 0.0)
+        .flat_map(|l| {
+            l.options
+                .iter()
+                .filter_map(|&o| b.def(o))
+                .filter(|u| u.builder && u.mobile && u.options.iter().any(|&x| b.def(x).is_some_and(|x| x.is_mex())))
+                .map(move |u| (l.build_time / com.build_speed.max(f32::EPSILON) + u.build_time / l.build_speed, u))
+        })
+        .min_by(|x, y| x.0.total_cmp(&y.0))
 }

@@ -16,13 +16,32 @@ local SPEED = 60
 -- swe310 read "kill share 0.33" from 2 kills vs 4 losses while we had killed 240 metal and lost 181; swe309-313 spectator).
 -- A death counts when an enemy team killed it (a cancelled frame or a self-destruct is no kill), at the metal built so far.
 local killedM, lostM = {}, {}
+-- The game is decided when a team's last commander dies: BAR then blows up everything that team has, and those deaths are
+-- no kills (owner, 2026-12-01: "endgame stats are broken because everything explodes when you kill commander"; rs226: killed
+-- 8540 at 21:00, 11240 in the final line at 21:12, army and buildings 0). `decided` logs every team at that moment and the
+-- counters stop there; the final line repeats the frozen counters, its army and buildings are what the blast left.
+local decided = false
+local logAll
+local function lastCommander(unitID, unitTeam)
+	for _, u in ipairs(Spring.GetTeamUnits(unitTeam) or {}) do
+		local d = UnitDefs[Spring.GetUnitDefID(u) or -1]
+		if u ~= unitID and d and d.customParams and d.customParams.iscommander then return false end
+	end
+	return true
+end
 function widget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, attackerDefID, attackerTeam)
 	local ud = UnitDefs[unitDefID]
-	if not ud or attackerTeam == nil or attackerTeam == unitTeam or Spring.AreTeamsAllied(attackerTeam, unitTeam) then return end
-	local _, _, _, _, progress = Spring.GetUnitHealth(unitID)
-	local m = ud.metalCost * (progress or 1)
-	lostM[unitTeam] = (lostM[unitTeam] or 0) + m
-	killedM[attackerTeam] = (killedM[attackerTeam] or 0) + m
+	if not ud or decided then return end
+	if attackerTeam ~= nil and attackerTeam ~= unitTeam and not Spring.AreTeamsAllied(attackerTeam, unitTeam) then
+		local _, _, _, _, progress = Spring.GetUnitHealth(unitID)
+		local m = ud.metalCost * (progress or 1)
+		lostM[unitTeam] = (lostM[unitTeam] or 0) + m
+		killedM[attackerTeam] = (killedM[attackerTeam] or 0) + m
+	end
+	if ud.customParams and ud.customParams.iscommander and lastCommander(unitID, unitTeam) then
+		logAll("decided")
+		decided = true
+	end
 end
 
 -- damage in metal: hp taken x the unit's metal per hp (dmg_out/dmg_in are hp, so a scout's 100 hp weighed as much as a lab's)
@@ -31,7 +50,7 @@ local dmgOutM, dmgInM = {}, {}
 -- allied with the victim, shared equally (in a 1v1, the one opponent)
 local gaia = Spring.GetGaiaTeamID()
 function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer)
-	if paralyzer or damage <= 0 or unitTeam == gaia then return end
+	if decided or paralyzer or damage <= 0 or unitTeam == gaia then return end
 	local ud = UnitDefs[unitDefID]
 	if not ud or (ud.health or 0) <= 0 then return end
 	local hp = Spring.GetUnitHealth(unitID) or 0
@@ -110,7 +129,7 @@ local function techLine(teamID)
 		teamID, c.lab1, c.lab2, c.lab3, c.mex1, c.mex2, c.conv1, c.conv2, c.fus, c.nano, c.con, c.arm1, c.arm2, c.arm3, c.def)
 end
 
-local function logAll(tag)
+function logAll(tag)
 	local teams = Spring.GetTeamList()
 	for i = 1, #teams do
 		local t = teams[i]
@@ -166,6 +185,7 @@ local function liveUnits(n)
 		end
 	end
 	f:close()
+	if decided then return end  -- the series ends where the game was decided, not in the blast after it
 	local s = io.open("LuaUI/Config/live_series.txt", n == 150 and "w" or "a")
 	if not s then return end
 	for _, t in ipairs(Spring.GetTeamList()) do
@@ -203,7 +223,8 @@ function widget:GameFrame(n)
 		Spring.Echo("[HARNESS] RESULT stopped")
 		Spring.SendCommands("quitforce")
 	end
-	if n >= MAX_FRAMES then
+	-- 0: no cap, the game ends when a side is dead (owner, 2026-12-01: "full length from now on")
+	if MAX_FRAMES > 0 and n >= MAX_FRAMES then
 		logAll("timeout")
 		Spring.Echo("[HARNESS] RESULT timeout")
 		Spring.SendCommands("quitforce")
