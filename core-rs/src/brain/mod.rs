@@ -150,6 +150,8 @@ pub struct Brain {
     /// factory -> (frame its current order was given, the unit ordered)
     /// lab -> (frame, unit ordered, what one metal put into it turns into)
     pub fac_order: BTreeMap<i32, (i32, i32, f32)>,
+    /// per lab left idle, the best pick it was logged with (none of its picks worth its cost)
+    pub fac_idle: BTreeMap<i32, i32>,
     /// planned buildings not yet placed (def, pos, builder) to keep two builders off one site
     pub claims: Vec<(i32, Vec3, i32)>,
     /// armed builders gone to a building of ours under fire (econ::rescue_target): builder -> the value a second of its
@@ -511,6 +513,7 @@ impl Brain {
             h: 0.0,
             now: 0.0,
             fac_order: BTreeMap::new(),
+            fac_idle: BTreeMap::new(),
             claims: Vec::new(),
             rescue: BTreeMap::new(),
             plan_next: BTreeMap::new(),
@@ -1699,6 +1702,17 @@ impl Brain {
     /// How our army fights, one slow update at a time, for the per-minute check (CHECKLIST.md: units with an enemy in
     /// reach not firing were 20-35% of contacts in the C++ core's `[ANV-IDLE]`; the Rust core logged `microContact=0` and
     /// the four others as fixed zeros, so check_game's micro checks never ran)
+    /// Adds the time since `t` to the part `name` of the `[ANV-TIME] jobs` line and starts `t` again (rs259: the army took
+    /// 189 of 213 s a minute at 52:00 and the line could not say on what)
+    pub(crate) fn time_part(&self, name: &'static str, t: &mut std::time::Instant) {
+        let now = std::time::Instant::now();
+        let mut m = self.job_ms.borrow_mut();
+        let e = m.entry(name).or_insert((0.0, 0));
+        e.0 += (now - *t).as_secs_f64() * 1000.0;
+        e.1 += 1;
+        *t = now;
+    }
+
     fn micro(&mut self, g: &Game) {
         let dt = SLOW as f32 / FPS;
         let mut steps: Vec<(i32, Vec3, String)> = Vec::new();

@@ -1606,8 +1606,11 @@ impl Brain {
         }
         self.army.stuck = stuck;
         self.defs.spacing = self.group_spacing();
+        let mut tp = std::time::Instant::now();
         self.hunt(g);
+        self.time_part("army.hunt", &mut tp);
         self.scout(g);
+        self.time_part("army.scout", &mut tp);
         let mut alive: Vec<i32> = alive.into_iter().filter(|u| !self.army.away(u)).collect();
         // an intercept takes the members it needs, nearest first, and the rest decide again: one raider took the whole
         // army (rs059: 168 of 170 decisions were intercepts, n=105 on one Incisor, while their army of 29029 came on)
@@ -1617,6 +1620,7 @@ impl Brain {
         let mut carried = false;
         let mut notes: Vec<String> = Vec::new();
         loop {
+            self.time_part("army.icpt", &mut tp);
             if alive.is_empty() {
                 break;
             }
@@ -1726,6 +1730,59 @@ impl Brain {
                 }
             };
             let mix = self.enemy_mix();
+            // their armed units as a player reads them: in groups, not one by one. Units of one kind within one weapon range of
+            // the group's first, last seen within the time that kind needs to cross that range of it, fight as one; the
+            // group is the disc that holds where every member may be. Every guard below walks the groups: walked unit by unit,
+            // inside the loops over raiders, buildings and our units, the army took 331 of 364 s a minute at 55:00 with 182 of
+            // theirs remembered - the game ran at a sixth of its speed (rs259 `[ANV-TIME] f=99000`)
+            let groups: Vec<Group> = {
+                let mut gs: Vec<Forming> = Vec::new();
+                for e in self.world.enemies.values() {
+                    let Some(d) = self
+                        .def(e.def)
+                        .filter(|d| d.is_armed() && (!d.builder || d.commander))
+                    else {
+                        continue;
+                    };
+                    let u = e.uncertainty(&self.defs, f, unknown);
+                    let join = gs.iter_mut().find(|(gr, seed, su, _)| {
+                        gr.def == e.def
+                            && seed.d2(&e.pos) <= d.range_ground
+                            && (u - su).abs() <= d.range_ground
+                    });
+                    match join {
+                        Some((gr, _, _, members)) => {
+                            gr.n += 1.0;
+                            members.push((e.pos, u));
+                        }
+                        None => gs.push((
+                            Group {
+                                def: e.def,
+                                pos: e.pos,
+                                u,
+                                n: 1.0,
+                            },
+                            e.pos,
+                            u,
+                            vec![(e.pos, u)],
+                        )),
+                    }
+                }
+                gs.into_iter()
+                    .map(|(mut gr, _, _, members)| {
+                        let k = members.len() as f32;
+                        let (sx, sz) = members
+                            .iter()
+                            .fold((0.0, 0.0), |a, m| (a.0 + m.0.x, a.1 + m.0.z));
+                        let mut c = members[0].0;
+                        c.x = sx / k;
+                        c.z = sz / k;
+                        gr.pos = c;
+                        gr.u = members.iter().map(|m| m.1 + m.0.d2(&c)).fold(0.0, f32::max);
+                        gr
+                    })
+                    .collect()
+            };
             // `from`: where the units would stand otherwise - the unseen part that reaches both meets them either way, so
             // only what reaches p and not there is what going to p adds
             // `army`: their army alone, without the towers and the commander, which stay where they are. Their army is what
@@ -1747,7 +1804,7 @@ impl Brain {
                             unseen_here: bool|
              -> Force {
                 let mut m: Vec<(i32, f32)> = Vec::new();
-                for e in self.world.enemies.values() {
+                for e in &groups {
                     if !mine(e.pos) {
                         continue;
                     }
@@ -1763,9 +1820,8 @@ impl Brain {
                     else {
                         continue;
                     };
-                    let u = e.uncertainty(&self.defs, f, unknown);
                     let near = d.range_ground + d.speed * (t_arrive - react).max(0.0);
-                    let w = disc_within(e.pos.d2(&p), u, near);
+                    let w = e.n * disc_within(e.pos.d2(&p), e.u, near);
                     if w > 0.0 {
                         // unseen, it is somewhere in the disc it may have crossed: it is at p's reach for the part of that
                         // disc within it (rs041: every Grunt ever seen counted in full everywhere; 20+ defend/retreat flips
@@ -1822,6 +1878,7 @@ impl Brain {
             // the body's own centre, speed and size, a post came and went every tick and took the front with it (rs191
             // f=14460-14760, `[ANV-POST] #8903 ... n=5`, none, `n=6`). One is dropped when its raider is gone from sight
             // (an unseen one is not where it was, rs089) or when what can meet the members there beats them
+            self.time_part("army.setup", &mut tp);
             if !carried {
                 carried = true;
                 let mut groups: BTreeMap<(i32, Option<i32>), Vec<i32>> = BTreeMap::new();
@@ -2000,6 +2057,7 @@ impl Brain {
             // `meet` seconds; what stands at home is lost at their dps for the rest of our trip there and back, at most all of
             // it). Gated on the whole estimated army, ours never left: rs100 attack=0 all game, ours 3591 against a real
             // 2890 at 10:00 and BARb's buildings 6055 (19080 by 17:00, its income 75 to our 35), the estimate `budget=7115`
+            self.time_part("army.carried", &mut tp);
             let fe_all = self.enemy_force();
             let meet = self.meet_secs();
             let standing_m: f32 = self
@@ -2379,6 +2437,7 @@ impl Brain {
             // disc that reaches the building in time (rs045: counted only while seen, the army flipped raid/intercept every
             // 1-10 s between targets 3500 apart as one raider went in and out of sight)
             // the chosen intercept: the raider, the building, our travel, the raider's time to kill it, the value it saves
+            self.time_part("army.attack", &mut tp);
             let mut icpt: Option<(i32, Vec3, f32, f32, Option<i32>)> = None;
             let standing: f32 = self
                 .world
@@ -2391,6 +2450,11 @@ impl Brain {
                         .map(|d| d.value(self.defs.e_per_m))
                 })
                 .sum();
+            // what guards a building of ours by the time we get there, and what of ours stands at it against a raider's
+            // kind, are the same for every raider: worked out once a pass, not once per raider and building (rs259 50:00:
+            // the army took 85 of 107 s a minute with 155 of theirs seen, each guard a walk over all of them)
+            let mut gs_at: BTreeMap<i32, f32> = BTreeMap::new();
+            let mut stand_s: BTreeMap<(i32, i32), f32> = BTreeMap::new();
             for e in self
                 .world
                 .enemies
@@ -2446,7 +2510,9 @@ impl Brain {
                     // the share of where it may be from which it reaches the building by the time we arrive
                     let reach = d.range_ground + d.speed * t;
                     let w = if u > reach { (reach / u).powi(2) } else { 1.0 };
-                    let gs = guard(o.pos, t).strength();
+                    let gs = *gs_at
+                        .entry(o.id)
+                        .or_insert_with(|| guard(o.pos, t).strength());
                     let keep = 1.0 - (gs / ours.strength().max(f32::EPSILON)).powi(2);
                     if keep <= 0.0 {
                         continue;
@@ -2457,11 +2523,16 @@ impl Brain {
                     // 128 of 177 posts `n=0`; Grunt #1938 got 60 of them, `stand=armbeamer`, and killed a Twilight and
                     // 3 extractors, never answered)
                     if !ours_com {
-                        let stand: Vec<(i32, f32)> =
-                            self.stand_at(o.pos, d).iter().map(|s| (s.0, s.1)).collect();
-                        if !stand.is_empty()
-                            && self.force_of(&stand, &self.enemy_mix()).strength() > gs
-                        {
+                        let held = *stand_s.entry((o.id, d.id)).or_insert_with(|| {
+                            let stand: Vec<(i32, f32)> =
+                                self.stand_at(o.pos, d).iter().map(|s| (s.0, s.1)).collect();
+                            if stand.is_empty() {
+                                0.0
+                            } else {
+                                self.force_of(&stand, &mix).strength()
+                            }
+                        });
+                        if held > 0.0 && held > gs {
                             continue;
                         }
                     }
@@ -2650,6 +2721,7 @@ impl Brain {
             // that outreaches them stands in reach. Its dps is what we took since the last decision; it is of the kind of
             // theirs that outreaches our sight the most (else their longest reach), as many as that dps takes (rs058: unseen
             // Wolverines took the army from 60 Pawns to 27 in 7 s at 10:24 with here=330 and no retreat)
+            self.time_part("army.raiders", &mut tp);
             let spread = pos.iter().map(|p| p.d2(&c)).fold(0.0, f32::max);
             let span = (2 * super::SLOW) as f32 / FPS;
             let taken: f32 = self
@@ -2911,6 +2983,7 @@ impl Brain {
             // loss there by more than it is worth in the main body over the hold - the share it moves against their army
             // over the horizon, per second (a rate from the body's last decision read 0 on defend, and posted every unit);
             // the rest decide again without this raider
+            self.time_part("army.mode", &mut tp);
             if let (Some((rid, at, t_kill, save, guarded)), "intercept") = (icpt, mode) {
                 // against the body where it stands: their unseen army that reaches both meets our units either way (rs094:
                 // 6814 skips on `loss=inf`, one Grunt at an extractor read as `gs=1417` - ten Grunts - every member that
@@ -3034,6 +3107,7 @@ impl Brain {
                     posts.remove(u);
                 }
             }
+            self.time_part("army.icpt", &mut tp);
             let tick = (2 * super::SLOW) as f32 / FPS;
             let (places, slowest, who): (Places, f32, String) = if mode == "retreat" {
                 (
@@ -3168,6 +3242,7 @@ impl Brain {
                     }
                 }
             }
+            self.time_part("army.orders", &mut tp);
             break;
         }
         for n in notes {
@@ -3351,6 +3426,18 @@ impl Brain {
         ));
     }
 }
+
+/// Their units of one kind that fight as one: where they are (the members' middle), the radius holding where every
+/// member may be, and how many.
+struct Group {
+    def: i32,
+    pos: Vec3,
+    u: f32,
+    n: f32,
+}
+
+/// A group while it forms: the group, its first member's place and uncertainty, and every member's.
+type Forming = (Group, Vec3, f32, Vec<(Vec3, f32)>);
 
 /// The share of a disc of radius `u` (where a unit may be) that lies within `reach` of a point `d` from its centre: the
 /// area of the two circles' lens over the disc's area; a unit seen just now (`u` = 0) is in or out.

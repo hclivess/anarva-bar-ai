@@ -6197,6 +6197,7 @@ impl Brain {
             .filter(|o| self.def(o.def).is_some_and(|d| d.factory))
             .map(|o| (o.id, o.def, o.pos))
             .collect();
+        let mut idle_now: Vec<(i32, Option<i32>)> = Vec::new();
         for (lid, ldef, lpos) in labs {
             // a lab with a queue is busy; one ordered within the last slow update may not show the order yet (orders
             // reach the engine through the command stream)
@@ -6392,6 +6393,30 @@ impl Brain {
                 .filter(|d| self.is_fighter(d))
                 .map(|d| self.raid_value(d, 1.0))
                 .fold(0.0, f32::max);
+            // a lab left idle says why, once when it stops and again when its best pick changes (rs259: the Advanced
+            // Vehicle Plant done at 22:25 made one Bull, one Luger and one Advanced Construction Vehicle in 30 minutes, and
+            // no line said why)
+            let best = picks.first().map_or(-1, |p| p.1);
+            if picks.first().is_none_or(|p| p.0 <= 0.0) {
+                if self.fac_idle.get(&lid) != Some(&best) {
+                    g.log(&format!(
+                        "[ANV-FAC] f={} idle {} #{lid} pM={:.2} m={:.0}+{:.1}/s e={:.0}+{:.1}/s build_e={:.0} | {}{}",
+                        g.frame,
+                        lab.name,
+                        eco.p_m,
+                        eco.m_cur,
+                        eco.m_inc,
+                        eco.e_cur,
+                        eco.e_inc,
+                        eco.e_build,
+                        line.join(" "),
+                        scout_note
+                    ));
+                }
+                idle_now.push((lid, Some(best)));
+            } else {
+                idle_now.push((lid, None));
+            }
             if let Some(&(v, def, what)) = picks.first().filter(|p| p.0 > 0.0) {
                 g.produce(lid, def, 0);
                 self.fac_order.insert(
@@ -6410,6 +6435,12 @@ impl Brain {
                     self.world.own.values().filter(|o| o.done && self.def(o.def).is_some_and(|d| d.builder && d.mobile && !d.commander)).count(), self.world.builder_dead, self.spot_hold(g).0, self.enemy_force().strength(), self.prior_note.borrow(), line.join(" "), scout_note
                 ));
             }
+        }
+        for (lid, b) in idle_now {
+            match b {
+                Some(b) => self.fac_idle.insert(lid, b),
+                None => self.fac_idle.remove(&lid),
+            };
         }
     }
 }
