@@ -3009,3 +3009,20 @@ Hooked 1.1.1, Armada against BARb's Cortex. rs229 W, 230 L, 231 W, 232-233 L, 23
   - We saw one at 3.6, 4.27, 4.23, 24.9, 9.38 and 5.88 min (rs250-255).
   - Our scouts went down one road. Ticks and Pawns sent at 1:20-4:40 were killed by Grunts at (527-541, 557-560) and
     (1195-1210, 957-965), on the way to their guessed start.
+- ddfe96d is installed for rs256-260.
+  - A commander's prize counts only when the fight kills it. Run through `decide`, rs255 f=10350 now intercepts with
+    keep 0.93; it had attacked with keep 0.01 and `razed=0.02`.
+  - A step that reaches its place now waits one reload before it is marked out of aim.
+- **rs256 (LOSS 56:44) on ddfe96d.** Never below the Hooked winners on both metal income and army two minutes
+  running. The army was at or above them at 4:00-10:00, and metal income was above them at 3:00-8:00.
+  - The commander prize acted. The one `com=1` tick had `razed=1.00`, and no attack went to a guessed commander.
+    Early attacks went at what was seen at the front: lost 964, killed 991 (rs255: lost 509, killed 129).
+  - Still: 6 of 8 attacks lasted 1-15 s, with 0 units within 800 of the target. At 12:26 the army went in with keep
+    0.41 and a forecast loss of 1868, and 3 of 13 arrived.
+  - The step wait acted. Every NOREACH came 30-195 frames after its step, and 8 of 15 steps fired within 10 s
+    (rs255: 0 of 5).
+  - Open: Mace #29033 fired at f=33630 and was still marked at f=33660 (the `fired_now` edge, to check).
+  - The economy never grew. Extractors peaked at 3; from 13:17, 24 factory frames were started under Thugs and died
+    unfinished (1605 metal), each picked at a negative value (`lab:armhp v=-371`). From 27:30 the commander stood at
+    1000/1000 metal and started nothing.
+  - Graverobbers made 17 raises, and no log line saw them.
