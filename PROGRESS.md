@@ -2967,3 +2967,14 @@ Hooked 1.1.1, Armada against BARb's Cortex. rs229 W, 230 L, 231 W, 232-233 L, 23
   - Graverobbers raised 19 of our dead.
   - Both rs250 and rs252 lost their lead the same way (an attack into towers), which makes it the next decision to rework.
 - 93612dd (out-of-aim targets) is installed for rs253 onward.
+- **rs253 (LOSS 31:23) on 93612dd.**
+  - Moving Maces under MOVE fired in 64% of contacts (rs252: 44%, players: 78%).
+  - 15 `[ANV-NOREACH]` marks, and no unit stepped at a marked target again. But a step re-ordered every half second never
+    reaches its place, so it never learns (Mace #13002: 19 steps in 10 s, minute 29).
+  - The attacks of 11:00-16:00 lost 2902 for 593. No towers were on the way this time (way=0/0 was true).
+    - The forecast counted the whole army; 0-4 of 10-17 units arrived.
+    - 13:16: forecast loss 23 for 254 killed, truth 1124 for 129.
+  - 22 one- or two-second flips to attack.
+  - No extractor was started 8:03-23:46 while the army was above the Hooked winners at 5-9 min.
+  - Graverobbers raised 18 of ours, and the raised units killed 34 of ours.
+- 32340e1 (towers measured on the walked route, rs252) is installed for rs254.
