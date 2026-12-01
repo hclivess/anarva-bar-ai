@@ -410,7 +410,11 @@ impl Brain {
             .unwrap_or(-1);
         let their_com = commander_of(&defs, &side(enemy_team));
         let their_t1 = t1_of(&defs, their_com);
-        let their_box = setup.boxes.iter().find(|(&a, _)| a != g.ally).map(|(_, r)| *r);
+        let their_box = setup
+            .boxes
+            .iter()
+            .find(|(&a, _)| a != g.ally)
+            .map(|(_, r)| *r);
         let enemy_box = setup
             .boxes
             .iter()

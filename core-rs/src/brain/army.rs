@@ -342,7 +342,10 @@ impl Brain {
         let us = self.our_mix();
         let k = c.bound_m / c.budget_m.max(f32::EPSILON);
         let mix: Vec<(i32, f32)> = c.scaled.iter().map(|&(u, w)| (u, w * k)).collect();
-        let (fs, fe) = (self.force_on(&c.seen, &c.base, &us), self.force_on(&mix, &c.base, &us));
+        let (fs, fe) = (
+            self.force_on(&c.seen, &c.base, &us),
+            self.force_on(&mix, &c.base, &us),
+        );
         if fe.strength() > fs.strength() {
             fe
         } else {
@@ -511,11 +514,11 @@ impl Brain {
         // the pace seen measures their output only once we have looked at where it is made: rs243 saw two Grunts and none
         // of their base, and read `budget=98 unplaced=2473` at 3:47 (f=6810) against 691 of BARb's army at 4:00; our
         // commander walked to a Floating Converter in the middle and died there at 4:51
-        let bound_m = if seen_static > 0.0 {
-            budget
-        } else {
-            budget.max((unplaced + shown).min((made - dead).max(shown)))
-        };
+        // - and a look is not a watch: gated on any building seen (rs244: `static=870` from 1:29), then on their lab seen
+        // (rs244 offline: the scout's look before it died at 1:48 put `bound=budget=31` at f=3030 against 146 of BARb's
+        // army at 2:00), the bound never acted, and the commander built the middle's Floating Converters at 1:43-3:31 on
+        // `com_risk=3-205`. What we have seen is already off `unplaced`; what is left we can't rule out, whatever we saw
+        let bound_m = budget.max((unplaced + shown).min((made - dead).max(shown)));
         let n: f32 = them.iter().map(|p| p.1).sum();
         let mean_cost = them
             .iter()
@@ -2705,10 +2708,7 @@ impl Brain {
                 // one span for every front: the army's walk from home to the farthest of them. Each timed by its own
                 // walk, home read what reaches it in 0 s - nothing - and the base was never worth the army's presence
                 // (decide rs238 7:00: `2530,1374:w=1774/g=0.00` while their army of 2053 walked toward it)
-                let span = fronts
-                    .iter()
-                    .map(|q| q.d2(&self.home))
-                    .fold(0.0, f32::max)
+                let span = fronts.iter().map(|q| q.d2(&self.home)).fold(0.0, f32::max)
                     / speed.max(f32::EPSILON);
                 let mut held_log: Vec<String> = Vec::new();
                 // the commander is not a front's worth: it walks, and its own retreat and rescue keep it (rs240 3:30: its
@@ -2796,9 +2796,7 @@ impl Brain {
                                 .min_by(|a, b| a.d2(&q).total_cmp(&b.d2(&q)))
                                 .unwrap_or(self.home)
                         };
-                        let nearest_front = |q: Vec3| {
-                            !fronts.iter().any(|r| r.d2(&q) < p.d2(&q))
-                        };
+                        let nearest_front = |q: Vec3| !fronts.iter().any(|r| r.d2(&q) < p.d2(&q));
                         let nearest = |q: Vec3| {
                             let hit = self
                                 .world
@@ -2812,7 +2810,14 @@ impl Brain {
                                 None => nearest_front(q),
                             }
                         };
-                        let threat = guard_in(p, span, None, false, &nearest, nearest_front(self.enemy_home));
+                        let threat = guard_in(
+                            p,
+                            span,
+                            None,
+                            false,
+                            &nearest,
+                            nearest_front(self.enemy_home),
+                        );
                         let mix = self.enemy_mix();
                         let mut st = Force::default();
                         for o in self.world.own.values().filter(|o| o.done) {
@@ -3013,7 +3018,10 @@ impl Brain {
                         .and_then(|o| self.def(o.def))
                         .filter(|md| md.kamikaze)
                         .map_or(0.0, |md| {
-                            md.weapons.iter().map(|w| w.aoe).fold(md.death_aoe, f32::max)
+                            md.weapons
+                                .iter()
+                                .map(|w| w.aoe)
+                                .fold(md.death_aoe, f32::max)
                         });
                     let mut at = at;
                     for c in &com_at {
@@ -3022,7 +3030,9 @@ impl Brain {
                             let away = if dd > f32::EPSILON {
                                 at.sub(c).scale(1.0 / dd)
                             } else {
-                                self.enemy_home.sub(c).scale(1.0 / self.enemy_home.d2(c).max(f32::EPSILON))
+                                self.enemy_home
+                                    .sub(c)
+                                    .scale(1.0 / self.enemy_home.d2(c).max(f32::EPSILON))
                             };
                             at = c.add(&away.scale(blast));
                         }

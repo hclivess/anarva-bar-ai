@@ -1317,7 +1317,7 @@ impl Brain {
     /// What losing this builder costs: its own value, and for the commander where its death ends the game (deathmode
     /// com, the default) everything we own and the income we would earn over the horizon (rs073: the commander went
     /// 1700 out for an extractor on `risk=0` priced at its 2500 metal, and its death lost the game at 17:21)
-    fn at_stake(&self, g: &Game, b: &Def) -> f32 {
+    fn at_stake(&self, g: &Game, eco: &Eco, b: &Def) -> f32 {
         let v = b.value(self.defs.e_per_m);
         if !b.commander
             || self
@@ -1327,15 +1327,104 @@ impl Brain {
         {
             return v;
         }
+        // the game: all we own and all we make over the horizon, at the prices the jobs it is set against are valued
+        // at. Its energy left out, the stake read 7800 at 1:43 while the middle's Tidal read `v=32465` for its energy
+        // over the same horizon, and the commander walked to it on `com_risk=2888 way=0.37` (rs244 f=3090, offline)
         let owned: f32 = self
             .world
             .own
             .values()
             .filter(|o| o.done)
             .filter_map(|o| self.def(o.def))
-            .map(|d| d.value(self.defs.e_per_m))
+            .map(|d| d.cost_m * eco.p_m + d.cost_e * eco.p_e)
             .sum();
-        v.max(owned + self.m_inc * self.horizon(g))
+        v.max(owned + (eco.m_inc * eco.p_m + eco.e_inc * eco.p_e) * self.horizon(g))
+    }
+
+    /// The commander's cover holds at our share of the fight against what of theirs we can't rule out.
+    // cover saves the commander only as far as it holds: home fully (its towers, the lab, the way out), the army at
+    // its share of the fight against what of theirs we can't rule out (`bound_m`: the commander's loss is the game).
+    // Taken as cover at any strength, the army beside a site in the middle made the
+    // commander's walk there read safe (rs243 f=7065: `convert:armfmkr@1512,1000 v=3197 [com_risk=101 way=0.00]`
+    // with our army at 216 against their 691, while a Converter at home read `com_risk=3067`); it died there at
+    // 4:51 to six Grunts and two Thuds
+    fn com_hold(&self) -> f32 {
+        super::army::share(
+            self.force_of(&self.home_mix(), &self.enemy_mix())
+                .strength(),
+            self.enemy_force_bound().strength(),
+        )
+    }
+
+    /// What the commander's job at `pos`, `busy` seconds from `from`, risks of `stake`: caught at the site by a raid
+    /// before it is back under cover, or on the way there alone. Returns (risk, the way's share, route points).
+    #[allow(clippy::too_many_arguments)]
+    fn com_risk(
+        &self,
+        g: &Game,
+        b: &Def,
+        def: i32,
+        from: Vec3,
+        pos: Vec3,
+        busy: f32,
+        stake: f32,
+        hold: f32,
+        (ready, raider): (f32, f32),
+    ) -> (f32, f32, usize) {
+        let cover: Vec<(Vec3, f32)> = self
+            .army
+            .members
+            .iter()
+            .filter_map(|u| self.world.own.get(u))
+            .map(|o| (o.pos, hold))
+            .chain(std::iter::once((self.home, 1.0)))
+            .collect();
+        // the share of a raid that catches it at q, `r` seconds before a raider gets there: by the cover it reaches
+        // first among those that hold
+        let caught_at = |q: &Vec3, r: f32| {
+            cover
+                .iter()
+                .map(|(c, hold)| {
+                    let bk = c.d2(q) / b.speed.max(f32::EPSILON);
+                    1.0 - (1.0 - (bk / r.max(bk).max(f32::EPSILON)).min(1.0)) * hold
+                })
+                .fold(1.0f32, f32::min)
+        };
+        let reach = (ready + pos.d2(&self.enemy_home) / raider.max(f32::EPSILON))
+            .min(self.foe_reach(g, pos));
+        let caught = caught_at(&pos, reach);
+        // the way there too: the walk passes points nearer their side than the site, each reached `t` seconds in;
+        // where a raider gets there first the commander is caught on the way. Priced at the site alone, the walk
+        // to a Converter on the shelf beside our base read `com_risk=338` while the only path up ran by BARb's
+        // base; the commander died there on its third trip, our army 2-4x theirs (rs204 f=30555
+        // `convert:armmakr@2568,1080 t=169`, at (580,256) f=32475, dead to a Brute at (520,563) 18:57)
+        let route = g.path_points(b.path_type, from, pos, b.build_distance);
+        let pts = route.len();
+        // no path given (already there, or none found): the straight walk, as `route_fire` reads it
+        let route = if pts >= 2 { route } else { vec![from, pos] };
+        let mut walked = 0.0f32;
+        let mut on_way = 0.0f32;
+        for w in route.windows(2) {
+            walked += w[0].d2(&w[1]);
+            let t = walked / b.speed.max(f32::EPSILON);
+            let r = (ready + w[1].d2(&self.enemy_home) / raider.max(f32::EPSILON))
+                .min(self.foe_reach(g, w[1]));
+            let x = exposure(r, t) * caught_at(&w[1], r);
+            if x <= on_way {
+                continue;
+            }
+            // - and on the way it fights alone: the army's share (`whole`, 0.96 with ours 2-4x theirs) is won where
+            // the army stands, not on a path through their side (rs204: `com_risk=812` with way=1.00 at f=30555)
+            let them = self.raid_by(g, w[1], t, self.their_first());
+            let mine = [(def, 1.0)];
+            let alone = super::army::share(
+                self.force_of(&mine, &them).strength(),
+                self.force_of(&them, &mine).strength(),
+            );
+            on_way = on_way.max(x * (1.0 - alone));
+        }
+        let risk = stake * ((1.0 - hold) * exposure(reach, busy) * caught).max(on_way);
+        (risk, on_way, pts)
     }
 
     /// Seconds before an enemy fighter we know of can have p in its reach: the nearest of those remembered, from where
@@ -1816,7 +1905,7 @@ impl Brain {
                     // happened with whatever guard we had, so the modelled hold does not discount it again: multiplied by
                     // (1 - held) it vanished where held read 1 (rs182: `1096,632 held=0.99 met=0.15 risk=1`; the spot at
                     // (1984,640) was begun 7 times and lost 7)
-                    let risk = self.at_stake(g, b)
+                    let risk = self.at_stake(g, eco, b)
                         * ((1.0 - held_b) * exposure(reach, tt + tb)).max(spot_met);
                     // its energy over the time it stands: an upkeep is met by building the energy for it, which a player
                     // does rather than skip the extractor - the shortage's price holds only until that producer stands
@@ -2696,11 +2785,10 @@ impl Brain {
                     // (rs242 f=8955 `free=2.9 disp=4.4`) and a second Advanced Vehicle Plant (f=106905 `free=0.0 disp=19.7
                     // made=127938 kept=101688`) went up with income stuck at 41.9 and 4-5 of 6-7 labs idle; no Hooked
                     // winner built two of one lab before 8:49 (1415ee: Bot Lab, Aircraft Plant, Bot Lab)
-                    let twin = self
-                        .world
-                        .own
-                        .values()
-                        .any(|q| self.def(q.def).is_some_and(|qd| qd.factory && qd.name == d.name));
+                    let twin = self.world.own.values().any(|q| {
+                        self.def(q.def)
+                            .is_some_and(|qd| qd.factory && qd.name == d.name)
+                    });
                     let disp = if twin {
                         0.0
                     } else {
@@ -3018,7 +3106,7 @@ impl Brain {
                 } else {
                     self.spot_held(p.pos, b, &raid, en_raid, whole, None)
                 };
-                let risk = self.at_stake(g, b) * (1.0 - own) * exposure(reach, p.busy);
+                let risk = self.at_stake(g, eco, b) * (1.0 - own) * exposure(reach, p.busy);
                 p.value -= risk;
                 p.face -= risk;
                 p.note
@@ -3026,71 +3114,20 @@ impl Brain {
             }
         }
         if b.commander {
-            let stake = self.at_stake(g, b);
-            // cover saves the commander only as far as it holds: home fully (its towers, the lab, the way out), the army at
-            // its share of the fight against what of theirs we can't rule out (`bound_m`: the commander's loss is the game).
-            // Taken as cover at any strength, the army beside a site in the middle made the
-            // commander's walk there read safe (rs243 f=7065: `convert:armfmkr@1512,1000 v=3197 [com_risk=101 way=0.00]`
-            // with our army at 216 against their 691, while a Converter at home read `com_risk=3067`); it died there at
-            // 4:51 to six Grunts and two Thuds
-            let hold = super::army::share(
-                self.force_of(&self.home_mix(), &self.enemy_mix()).strength(),
-                self.enemy_force_bound().strength(),
-            );
-            let cover: Vec<(Vec3, f32)> = self
-                .army
-                .members
-                .iter()
-                .filter_map(|u| self.world.own.get(u))
-                .map(|o| (o.pos, hold))
-                .chain(std::iter::once((self.home, 1.0)))
-                .collect();
-            // the share of a raid that catches it at q, `r` seconds before a raider gets there: by the cover it reaches
-            // first among those that hold
-            let caught_at = |q: &Vec3, r: f32| {
-                cover
-                    .iter()
-                    .map(|(c, hold)| {
-                        let bk = c.d2(q) / b.speed.max(f32::EPSILON);
-                        1.0 - (1.0 - (bk / r.max(bk).max(f32::EPSILON)).min(1.0)) * hold
-                    })
-                    .fold(1.0f32, f32::min)
-            };
+            let stake = self.at_stake(g, eco, b);
+            let hold = self.com_hold();
             for p in out.iter_mut().filter(|p| p.what != "mex") {
-                let reach = (ready + p.pos.d2(&self.enemy_home) / raider.max(f32::EPSILON))
-                    .min(self.foe_reach(g, p.pos));
-                let caught = caught_at(&p.pos, reach);
-                // the way there too: the walk passes points nearer their side than the site, each reached `t` seconds in;
-                // where a raider gets there first the commander is caught on the way. Priced at the site alone, the walk
-                // to a Converter on the shelf beside our base read `com_risk=338` while the only path up ran by BARb's
-                // base; the commander died there on its third trip, our army 2-4x theirs (rs204 f=30555
-                // `convert:armmakr@2568,1080 t=169`, at (580,256) f=32475, dead to a Brute at (520,563) 18:57)
-                let route = g.path_points(b.path_type, o.pos, p.pos, b.build_distance);
-                let pts = route.len();
-                // no path given (already there, or none found): the straight walk, as `route_fire` reads it
-                let route = if pts >= 2 { route } else { vec![o.pos, p.pos] };
-                let mut walked = 0.0f32;
-                let mut on_way = 0.0f32;
-                for w in route.windows(2) {
-                    walked += w[0].d2(&w[1]);
-                    let t = walked / b.speed.max(f32::EPSILON);
-                    let r = (ready + w[1].d2(&self.enemy_home) / raider.max(f32::EPSILON))
-                        .min(self.foe_reach(g, w[1]));
-                    let x = exposure(r, t) * caught_at(&w[1], r);
-                    if x <= on_way {
-                        continue;
-                    }
-                    // - and on the way it fights alone: the army's share (`whole`, 0.96 with ours 2-4x theirs) is won where
-                    // the army stands, not on a path through their side (rs204: `com_risk=812` with way=1.00 at f=30555)
-                    let them = self.raid_by(g, w[1], t, self.their_first());
-                    let mine = [(o.def, 1.0)];
-                    let alone = super::army::share(
-                        self.force_of(&mine, &them).strength(),
-                        self.force_of(&them, &mine).strength(),
-                    );
-                    on_way = on_way.max(x * (1.0 - alone));
-                }
-                let risk = stake * ((1.0 - hold) * exposure(reach, p.busy) * caught).max(on_way);
+                let (risk, on_way, pts) = self.com_risk(
+                    g,
+                    b,
+                    o.def,
+                    o.pos,
+                    p.pos,
+                    p.busy,
+                    stake,
+                    hold,
+                    (ready, raider),
+                );
                 p.value -= risk;
                 p.face -= risk;
                 p.note
@@ -3102,7 +3139,7 @@ impl Brain {
         // Guard #3259, seen since f=7350; the site itself was out of the Guard's reach, `energy:armtide@1560,1032 held=0.98`,
         // and it died there at 5:01 with our army 770 against 454)
         if b.speed > 0.0 {
-            let stake = self.at_stake(g, b);
+            let stake = self.at_stake(g, eco, b);
             let mine = b.value(ev);
             for p in out.iter_mut() {
                 let (secs, dmg, n) = self.route_fire(
@@ -4075,7 +4112,10 @@ impl Brain {
                     .filter(|p| !shot(p))
                     .map(|p| (*p, walk_fire(p, true)))
                     .chain(std::iter::once((off_at, walk_fire(&off_at, false))))
-                    .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.d2(&o.pos).total_cmp(&b.0.d2(&o.pos))))
+                    .min_by(|a, b| {
+                        a.1.total_cmp(&b.1)
+                            .then(a.0.d2(&o.pos).total_cmp(&b.0.d2(&o.pos)))
+                    })
                     .map_or(off_at, |x| x.0);
                 ("leave", to)
             };
@@ -5462,6 +5502,13 @@ impl Brain {
         let mut best: Option<(i32, Vec3, f32, f32, String)> = None;
         let mut best_rate = 0.0f32;
         let n = cand.len();
+        // the commander's walk to a wreck risks the game as its walk to a site does: reclaim was the one job priced
+        // without it, and the commander walked alone to wrecks on their side, `over nothing pays foe=inf`, 900 from our
+        // army, and died there to their commander (rs244 f=24060-24565, (644,648) to (109,970))
+        let com = b.commander.then(|| {
+            let (_, raider, ready) = self.spot_hold(g);
+            (self.at_stake(g, eco, b), self.com_hold(), raider, ready)
+        });
         for (bound, f, p, _, tr) in cand {
             if bound <= best_rate {
                 break;
@@ -5497,7 +5544,21 @@ impl Brain {
             } else {
                 0.0
             };
-            let v = (keep_m + deny_m) * eco.p_m + keep_e * eco.p_e;
+            let (risk, army_d) = com.map_or((0.0, f32::NAN), |(stake, hold, raider, ready)| {
+                let army_d = self
+                    .army
+                    .members
+                    .iter()
+                    .filter_map(|u| self.world.own.get(u))
+                    .map(|q| q.pos.d2(&p))
+                    .fold(f32::INFINITY, f32::min);
+                (
+                    self.com_risk(g, b, o.def, at, p, busy, stake, hold, (ready, raider))
+                        .0,
+                    army_d,
+                )
+            });
+            let v = (keep_m + deny_m) * eco.p_m + keep_e * eco.p_e - risk;
             let rate = v / busy.max(f32::EPSILON);
             if rate > best_rate {
                 best_rate = rate;
@@ -5506,7 +5567,7 @@ impl Brain {
                     p,
                     v,
                     busy,
-                    format!("[walk={tt:.0} reclaim={tr:.0} foe={reach:.0} kept={keep_m:.0}/{m:.0} deny={deny_m:.0} t_them={t_them:.0} t_ours={t_ours:.0} feats={n}]"),
+                    format!("[walk={tt:.0} reclaim={tr:.0} foe={reach:.0} kept={keep_m:.0}/{m:.0} deny={deny_m:.0} t_them={t_them:.0} t_ours={t_ours:.0} feats={n} com_risk={risk:.0} army_d={army_d:.0}]"),
                 ));
             }
         }
