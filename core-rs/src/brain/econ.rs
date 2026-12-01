@@ -1033,7 +1033,21 @@ impl Brain {
             // `armck=-0.438` at 1:16, a Pawn made instead); and a lab bound after one was seen read 12 fighters by 2:00
             // against 2 (their lab made constructors too, rs167)
             let shown = known_m + self.world.killed_army_m;
-            let rate_m = shown / (now - first).max(unit_bt / lab_bp.max(f32::EPSILON));
+            let one = unit_bt / lab_bp.max(f32::EPSILON);
+            let rate_m = shown / (now - first).max(one);
+            // - but what we have not seen is not none: a lab, once its first fighter is out, makes one build of its own
+            // choice (a constructor, as ours does) and then fighters as fast as its build power and their income (ours,
+            // the horizon's premise) let it. With the rate shown alone, one Rascal stood for their whole raid until a
+            // unit was seen, `+120:1.0/26` at 1:25 while the army read `enemy=389`; one Pawn beat that, every second
+            // fighter read `raid=55-120`, and the lab made three Construction Bots before an Incisor took the middle at
+            // 2:05 (rs263 f=2550). BARb's true army 43-146 at 2:00 and 120-386 at 3:00 (rs259-rs263 `[HARNESS] stats`);
+            // the full rate from `first` read 119-221 by 1:30 against 0-26 (rs168), which the one build of its own sets.
+            // The lab keeps taking turns: a build of its own choice, then a fighter, its time and metal shared between the
+            // two; the whole of it read 243 by 2:00 and 446 by 3:00 against BARb's 120 and 240 (rs263 decide f=1800, the
+            // truth 2 metal a second of fighters on 7.2 income)
+            let turns = 2.0;
+            let blind_rate = (unit_m / one.max(f32::EPSILON)).min(g.income(g.res_m)) / turns;
+            let blind_from = one;
             // made by the time it must leave to be here: the first at `first`, the rest at rate_m (none before the first's
             // build began - the count through the arrivals, as in the order search)
             let walk = at.d2(&self.enemy_home) / slowest.max(f32::EPSILON);
@@ -1044,7 +1058,7 @@ impl Brain {
             let made_m = if left < 0.0 {
                 0.0
             } else {
-                unit_m + left * rate_m
+                unit_m + (left * rate_m).max((left - blind_from).max(0.0) * blind_rate)
             };
             let unseen = (made_m - known_m - self.world.killed_army_m).max(0.0) / unit_m;
             for (d, w) in &mix {
@@ -1116,6 +1130,23 @@ impl Brain {
         out
     }
 
+    /// Whether `u` of def `ud` can hold a spot at `at` against `them`: a fighter is sent there and stays, but the commander
+    /// works elsewhere and holds it only against raiders that cannot open its reach while it walks there (the rescue's
+    /// `stays`, rs218): a faster one sees it coming, leaves and comes back once it has gone. Counted against every raid,
+    /// the commander held and won back every far spot, `armck=14.9` over `armham=4.4` at 1:25 and three Construction
+    /// Bots before a second fighter, while the rescue itself declined the Incisor at the middle (`armtide worth=0`) and
+    /// it took the Tidal and our one extractor (rs263 f=2550, f=3795)
+    fn holds_spot(&self, u: &crate::world::Own, ud: &Def, at: Vec3, them: &[(i32, f32)]) -> bool {
+        if !ud.commander {
+            return true;
+        }
+        let walk = (u.pos.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON);
+        them.iter()
+            .filter_map(|&(id, _)| self.def(id))
+            .filter(|rd| rd.mobile)
+            .all(|rd| (rd.speed - ud.speed).max(0.0) * walk <= ud.range_ground)
+    }
+
     /// Our ground fighters (the commander among them) that reach `at` within `t` seconds, as a force against `them`.
     pub fn fighters_in_time(&self, at: Vec3, t: f32, them: &[(i32, f32)]) -> Force {
         let mut have = Force::default();
@@ -1126,7 +1157,9 @@ impl Brain {
             else {
                 continue;
             };
-            if (u.pos.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON) <= t {
+            if (u.pos.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON) <= t
+                && self.holds_spot(u, ud, at, them)
+            {
                 let f = self.force_of(&[(ud.id, 1.0)], them);
                 have = Force {
                     dps: have.dps + f.dps,
@@ -1151,6 +1184,9 @@ impl Brain {
             else {
                 continue;
             };
+            if !self.holds_spot(u, ud, at, raid) {
+                continue;
+            }
             t = t.max((u.pos.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON));
         }
         // what we meet there: the raid, and what of theirs holds the place by the time we arrive
@@ -1167,6 +1203,9 @@ impl Brain {
             else {
                 continue;
             };
+            if !self.holds_spot(u, ud, at, raid) {
+                continue;
+            }
             let f = self.force_of(&[(ud.id, 1.0)], &them);
             have = Force {
                 dps: have.dps + f.dps,
