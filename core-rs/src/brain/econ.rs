@@ -1193,6 +1193,7 @@ impl Brain {
         whole: f32,
         frame: Option<(f32, f32)>,
         builder: Option<i32>,
+        guard: Option<&Def>,
     ) -> f32 {
         let me = [(mex.id, 1.0)];
         // the raid and, wherever it stands, what of theirs is there already: an extractor under their tower or by their
@@ -1236,6 +1237,13 @@ impl Brain {
             have = Force {
                 dps: have.dps + f.dps,
                 hp: have.hp + f.hp,
+            };
+        }
+        // a tower we would put up beside it: it stands by the spot, so whatever reaches the spot is in its reach
+        if let Some(t) = guard {
+            have = Force {
+                dps: have.dps + self.dps_vs(t, &them),
+                hp: have.hp + t.health,
             };
         }
         let stand = self.raider_stand(at, self.raid_reach(&them), None);
@@ -1891,7 +1899,7 @@ impl Brain {
                     let held = if towered {
                         0.0
                     } else {
-                        self.spot_held(s.pos, d, &raid_s, en_s, held, None, None)
+                        self.spot_held(s.pos, d, &raid_s, en_s, held, None, None, None)
                     };
                     // a spot the raid takes is not lost for good: our army comes back to it, wins it at its share against
                     // the raid and the extractor goes up again - the income runs again from then, for a second extractor's
@@ -1910,6 +1918,46 @@ impl Brain {
                         Self::spot_odds(self.spot_life(g, s.pos, d), tb, left);
                     let kept =
                         (safe + (left - safe) * held + (1.0 - held) * won * again).min(spot_kept);
+                    // or with a tower of ours beside it: a player who takes a spot the raid comes to puts a tower by it
+                    // within seconds (the Hooked winner 1415ee6a: extractor (1104,688) at 3:50, Sentries (944,592) and
+                    // (960,736) at 4:10 and 4:28; extractor (80,1952) at 7:27, Sentries (80,1840) and (144,1808) by 7:46;
+                    // f2b2c46a held the middle with towers at (1696-1760,1200-1408) from 2:47). Valued alone the spot read
+                    // lost and a tower guarded nothing until it stood, so neither went up: rs262 held one extractor for 20 of
+                    // 29 minutes, the best spot (1096,632) `held=0.00 won=0.11-0.18 raid=16-22` while 1415ee6a's spot was
+                    // the same. The pair is weighed: the extractor is held at the extractor's share until the tower
+                    // stands, at the share with the tower after, for the tower's metal and the part of it the raid kills
+                    let mut pair: Option<(f32, f32, f32, f32, &Def, f32)> = None;
+                    if !towered && held < 1.0 && en_s > 0.0 {
+                        for t in b.options.iter().filter_map(|&i| self.def(i)).filter(|t| {
+                            !t.mobile
+                                && !t.factory
+                                && !t.builder
+                                && !t.is_mex()
+                                && t.is_armed()
+                                && t.range_ground > 0.0
+                        }) {
+                            let held_t =
+                                self.spot_held(s.pos, d, &raid_s, en_s, held, None, None, Some(t));
+                            let tb_t = self.build_secs(eco, b.build_speed, t);
+                            let first = (tb_t - safe).clamp(0.0, (left - safe).max(0.0));
+                            let kept_t = (safe
+                                + first * held
+                                + (left - safe - first).max(0.0) * held_t
+                                + (1.0 - held_t) * won * again)
+                                .min(spot_kept);
+                            let cost = t.value(ev) * (1.0 + (1.0 - held_t));
+                            let extra = gain * (kept_t - kept) - cost;
+                            if extra > 0.0 && pair.as_ref().is_none_or(|p| extra > p.0) {
+                                pair = Some((extra, kept_t, cost, tb_t, t, held_t));
+                            }
+                        }
+                    }
+                    let (kept, guard_m, guard_s, guard_note) = match &pair {
+                        Some((_, k, c, tb_t, t, ht)) => {
+                            (*k, *c, *tb_t, format!(" pair={} held_t={ht:.2}", t.name))
+                        }
+                        None => (kept, 0.0, 0.0, String::new()),
+                    };
                     // the commander's build power is the only build power until the lab's constructors come: a spot one of
                     // them can take is worth to the commander only the income it brings forward of that. Counted over the
                     // whole horizon, the corner extractor (5.2 metal/s) read 16067 against the lab's 3967 at 0:00, the
@@ -1956,7 +2004,7 @@ impl Brain {
                     let own = if towered {
                         0.0
                     } else {
-                        self.spot_held(s.pos, b, &raid_s, en_s, whole, None, None)
+                        self.spot_held(s.pos, b, &raid_s, en_s, whole, None, None, None)
                     };
                     // - the army that can be there while it is out: whatever of theirs reaches the spot before the
                     // commander is home again (raid_by over its walk there, its build and its walk back). Their whole army
@@ -1972,7 +2020,7 @@ impl Brain {
                             .sum();
                         // (it holds what the raid by its first arrival holds, and more of theirs only lowers it; with
                         // nothing of theirs able to come, nothing is at stake)
-                        self.spot_held(s.pos, b, &late, late_hp, 1.0, None, None)
+                        self.spot_held(s.pos, b, &late, late_hp, 1.0, None, None, None)
                     } else {
                         own
                     };
@@ -1987,28 +2035,29 @@ impl Brain {
                     // (rs179 0:36: `pE=15.078`, the first extractor `v=-5622` for its upkeep at that price over 132 s, a
                     // Tidal built instead and the first extractor at 1:32; by 3:00 `v=-294653`, lost at 4:00)
                     let ge = self.energy_flow(b, g, eco, ge, kept);
-                    let v = gain * kept + ge - paid - rebuild - risk - idle;
+                    let v = gain * kept + ge - paid - rebuild - risk - idle - guard_m;
                     // (its metal kept, its energy, and what it costs in metal: the extractor, its rebuild, the builder at risk and the
                     // yield stopped while it goes up - each priced below at the same price as its metal)
                     mexes.push((
                         out.len(),
                         gm * kept,
                         ge,
-                        paid + rebuild + risk + idle / eco.p_m.max(f32::EPSILON),
+                        paid + rebuild + risk + guard_m + idle / eco.p_m.max(f32::EPSILON),
                         left,
                     ));
                     let face = (gm + energy_rate(d, g) * eco.e_floor) * kept
                         - paid
                         - rebuild
                         - risk
-                        - idle;
-                    let note = format!("[up={} gm={gm:.1} kept={kept:.0}/{left:.0} safe={safe:.0} held={held:.2} back={back:.0} won={won:.2} met={spot_met:.2} tw={} risk={risk:.0} arr={arrive:.0} raid={:.1}]", old.is_some() as u8, towered as u8, raid_s.iter().map(|r| r.1).sum::<f32>());
+                        - idle
+                        - guard_m;
+                    let note = format!("[up={} gm={gm:.1} kept={kept:.0}/{left:.0} safe={safe:.0} held={held:.2} back={back:.0} won={won:.2} met={spot_met:.2} tw={} risk={risk:.0} arr={arrive:.0} raid={:.1}{guard_note}]", old.is_some() as u8, towered as u8, raid_s.iter().map(|r| r.1).sum::<f32>());
                     out.push(Pick {
                         def: opt,
                         pos: s.pos,
                         value: v,
                         face,
-                        busy: tt + tb,
+                        busy: tt + tb + guard_s,
                         what: "mex",
                         note,
                         from: 0.0,
@@ -3155,6 +3204,7 @@ impl Brain {
                     whole,
                     Some((pd.health * done, pd.health / tb)),
                     Some(bid),
+                    None,
                 )
             };
             // a frame that dies makes nothing either: what it would make (the job's value plus its cost) is had only
@@ -3226,7 +3276,7 @@ impl Brain {
                 let own = if towered {
                     0.0
                 } else {
-                    self.spot_held(p.pos, b, &raid, en_raid, whole, None, None)
+                    self.spot_held(p.pos, b, &raid, en_raid, whole, None, None, None)
                 };
                 let risk = self.at_stake(g, eco, b) * (1.0 - own) * exposure(reach, p.busy);
                 p.value -= risk;
@@ -6132,7 +6182,7 @@ impl Brain {
                 // held=0.81 - the commander's strength counted at every spot - while three Incisors chased the two
                 // constructors we had off every far spot; extractors stayed at 4 from 3:00 to 5:00)
                 let (raid, en_raid, _) = self.raid_first(g, s.pos, ready, raider);
-                let held = self.spot_held(s.pos, d, &raid, en_raid, whole, None, None);
+                let held = self.spot_held(s.pos, d, &raid, en_raid, whole, None, None, None);
                 // kept as a builder's extractor job is: safe until a raider can be there, our share after, and only the
                 // metal something spends (our spenders' draw beyond the income, a second lab like this one included)
                 let left = (h - tt - tb).max(0.0);
