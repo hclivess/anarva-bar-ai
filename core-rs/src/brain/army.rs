@@ -1734,8 +1734,13 @@ impl Brain {
             // Levelers, Gators and Brute #1457 killed 2318 metal at our lab exits)
             // `mine`: the enemies counted at p (all of them, or those for which p is the nearest front) and whether the part of
             // their army we have not seen counts there
+            // `react`: the seconds before they can know of the fight - their units walk toward it only from then, the ones we
+            // remember and the ones we have not seen alike (rs258 f=4080: Grunt #955 last seen 1828 off at their side, its
+            // disc grazing the reach, counted as a second Grunt at our middle extractor - `gs=274` - and our one Pawn never
+            // went for the one Grunt that killed it)
             let guard_in = |p: Vec3,
                             t_arrive: f32,
+                            react: f32,
                             from: Option<Vec3>,
                             army: bool,
                             mine: &dyn Fn(Vec3) -> bool,
@@ -1759,12 +1764,14 @@ impl Brain {
                         continue;
                     };
                     let u = e.uncertainty(&self.defs, f, unknown);
-                    let near = d.range_ground + d.speed * t_arrive;
-                    if e.pos.d2(&p) <= near + u {
+                    let near = d.range_ground + d.speed * (t_arrive - react).max(0.0);
+                    let w = disc_within(e.pos.d2(&p), u, near);
+                    if w > 0.0 {
                         // unseen, it is somewhere in the disc it may have crossed: it is at p's reach for the part of that
                         // disc within it (rs041: every Grunt ever seen counted in full everywhere; 20+ defend/retreat flips
-                        // with here=4215 against a real army of ~1400)
-                        m.push((e.def, if u > near { (near / u).powi(2) } else { 1.0 }));
+                        // with here=4215 against a real army of ~1400) - the area the two share, not the disc's size
+                        // against the reach: a disc 1828 off grazing a reach of 1532 counted whole (rs258 f=4080)
+                        m.push((e.def, w));
                     }
                 }
                 let mut fg = self.force_of(&m, &us);
@@ -1774,6 +1781,11 @@ impl Brain {
                 // - the part of it fast enough to get there: each kind at its own speed, by its share of their army's value
                 // (rs072: 26 Pawns skipped Grunts in our base on gs=6105 against a real army of 949, `unknown` being their
                 // fastest mobile - a plane - so the whole unseen army counted as arrived from across the map in 28 s)
+                // - from when they can know of the fight: walking from their base the whole time our units take to get there,
+                // one Grunt at our middle extractor read `gs=274` (the unseen Grunts arriving from their base 1436 off in 18 s)
+                // against our one Pawn 590 away, so the Pawn stood by unfired while that one Grunt killed the extractor and the
+                // Radar (rs258 f=4080 `[ANV-SKIP] #9015 ... n=1 of 1 loss=inf gs=274`); no other Grunt came before 2:27
+                let t_unseen = (t_arrive - react).max(0.0);
                 let part_at = |q: Vec3| -> f32 {
                     let dist = self.enemy_home.d2(&q);
                     let (mut there, mut all) = (0.0f32, 0.0f32);
@@ -1781,7 +1793,7 @@ impl Brain {
                         if let Some(d) = self.def(t) {
                             let v = w * d.value(self.defs.e_per_m);
                             all += v;
-                            if d.speed * t_arrive >= dist {
+                            if d.speed * t_unseen >= dist {
                                 there += v;
                             }
                         }
@@ -1798,11 +1810,14 @@ impl Brain {
                 fg
             };
             let guard_kind = |p: Vec3, t_arrive: f32, from: Option<Vec3>, army: bool| {
-                guard_in(p, t_arrive, from, army, &|_| true, true)
+                guard_in(p, t_arrive, 0.0, from, army, &|_| true, true)
             };
             let guard_from =
                 |p: Vec3, t_arrive: f32, from: Option<Vec3>| guard_kind(p, t_arrive, from, false);
             let guard = |p: Vec3, t_arrive: f32| guard_from(p, t_arrive, None);
+            let guard_react = |p: Vec3, t_arrive: f32, react: f32, from: Option<Vec3>| {
+                guard_in(p, t_arrive, react, from, false, &|_| true, true)
+            };
             // the posts already out are kept first, on the body as it stood when they were sent: re-picked each tick from
             // the body's own centre, speed and size, a post came and went every tick and took the front with it (rs191
             // f=14460-14760, `[ANV-POST] #8903 ... n=5`, none, `n=6`). One is dropped when its raider is gone from sight
@@ -2847,6 +2862,7 @@ impl Brain {
                         let threat = guard_in(
                             p,
                             span,
+                            0.0,
                             None,
                             false,
                             &nearest,
@@ -2946,6 +2962,22 @@ impl Brain {
                         loss = m * (1.0 - (1.0 - (gs / a).powi(2)).sqrt());
                     }
                 }
+                // they know of the fight once their raider sees the first of ours coming (its sight from where it is), or
+                // now if something of ours already stands there
+                let react = if stand.is_empty() {
+                    near.first()
+                        .and_then(|x| self.world.own.get(&x.0))
+                        .zip(self.world.enemies.get(&rid))
+                        .zip(raider)
+                        .and_then(|((o, e), rd)| {
+                            self.def(o.def).map(|d| {
+                                (o.pos.d2(&e.pos) - rd.los).max(0.0) / d.speed.max(f32::EPSILON)
+                            })
+                        })
+                        .unwrap_or(0.0)
+                } else {
+                    0.0
+                };
                 let mut held = 0.0f32;
                 for (u, t_u, um, per_s) in near {
                     let def = self.world.own.get(&u).map_or(-1, |o| o.def);
@@ -2958,7 +2990,7 @@ impl Brain {
                                 .dps
                                 .max(f32::EPSILON)
                     });
-                    gs = guard_from(at, (t_u + t_fight).min(t_kill), Some(c)).strength();
+                    gs = guard_react(at, (t_u + t_fight).min(t_kill), react, Some(c)).strength();
                     let l = if a > gs {
                         (m + um) * (1.0 - (1.0 - (gs / a).powi(2)).sqrt())
                     } else {
@@ -2990,7 +3022,7 @@ impl Brain {
                 // (rs067: one Gator out of sight, w=0.02-0.04, no member within t_kill=13-49 s, so loss=inf and all 48
                 // went, to a different building every 2-4 s - attack=0 all game)
                 if !loss.is_finite() || save <= loss + held {
-                    notes.push(format!("[ANV-SKIP] f={f} #{rid} at ({:.0},{:.0}) n={n} of {} save={save:.0} loss={loss:.0} held={held:.0} gs={gs:.0} t_kill={t_kill:.0} stand={stand_names}", at.x, at.z, alive.len()));
+                    notes.push(format!("[ANV-SKIP] f={f} #{rid} at ({:.0},{:.0}) n={n} of {} save={save:.0} loss={loss:.0} held={held:.0} gs={gs:.0} t_kill={t_kill:.0} react={react:.0} stand={stand_names}", at.x, at.z, alive.len()));
                     for u in alive.iter() {
                         posts.remove(u);
                     }
@@ -3320,8 +3352,52 @@ impl Brain {
     }
 }
 
+/// The share of a disc of radius `u` (where a unit may be) that lies within `reach` of a point `d` from its centre: the
+/// area of the two circles' lens over the disc's area; a unit seen just now (`u` = 0) is in or out.
+fn disc_within(d: f32, u: f32, reach: f32) -> f32 {
+    if u <= f32::EPSILON {
+        return if d <= reach { 1.0 } else { 0.0 };
+    }
+    if d >= u + reach {
+        return 0.0;
+    }
+    if d + u <= reach {
+        return 1.0;
+    }
+    if d + reach <= u {
+        return (reach / u).powi(2);
+    }
+    let (r1, r2) = (u, reach);
+    let a1 = ((d * d + r1 * r1 - r2 * r2) / (2.0 * d * r1))
+        .clamp(-1.0, 1.0)
+        .acos();
+    let a2 = ((d * d + r2 * r2 - r1 * r1) / (2.0 * d * r2))
+        .clamp(-1.0, 1.0)
+        .acos();
+    let k = ((-d + r1 + r2) * (d + r1 - r2) * (d - r1 + r2) * (d + r1 + r2))
+        .max(0.0)
+        .sqrt();
+    let lens = r1 * r1 * a1 + r2 * r2 * a2 - 0.5 * k;
+    (lens / (std::f32::consts::PI * r1 * r1)).clamp(0.0, 1.0)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn disc_within_is_the_lens_share() {
+        use super::disc_within;
+        assert_eq!(disc_within(10.0, 0.0, 20.0), 1.0);
+        assert_eq!(disc_within(1828.0, 324.0, 1451.0), 0.0);
+        assert_eq!(disc_within(100.0, 50.0, 200.0), 1.0);
+        assert!((disc_within(0.0, 200.0, 100.0) - 0.25).abs() < 1e-4);
+        // a disc grazing the reach is in by a sliver, not whole (rs258 f=4080)
+        let w = disc_within(1828.0, 324.0, 1532.0);
+        assert!(w > 0.0 && w < 0.1, "{w}");
+        // half the disc's centre line in: about half
+        let h = disc_within(1000.0, 10.0, 1000.0);
+        assert!((h - 0.5).abs() < 0.02, "{h}");
+    }
+
     use super::*;
     #[test]
     fn square_law_share() {

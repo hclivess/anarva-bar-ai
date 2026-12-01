@@ -1183,6 +1183,7 @@ impl Brain {
     /// no help to an extractor it can't reach (rs066: every spot got the army's share alike, 24 Construction Bots died
     /// and 50 extractors were lost to Grunts at spots far from the army, `mex:armmex@2616,4600 v=11789`). `whole` is the
     /// share used before any raider is known.
+    #[allow(clippy::too_many_arguments)]
     fn spot_held(
         &self,
         at: Vec3,
@@ -1191,6 +1192,7 @@ impl Brain {
         raid_hp: f32,
         whole: f32,
         frame: Option<(f32, f32)>,
+        builder: Option<i32>,
     ) -> f32 {
         let me = [(mex.id, 1.0)];
         // the raid and, wherever it stands, what of theirs is there already: an extractor under their tower or by their
@@ -1215,6 +1217,27 @@ impl Brain {
             _ => mex.health / dps,
         };
         let mut have = self.fighters_in_time(at, t_kill, &them);
+        // the frame's own builder stands at it while it builds (an order to build walks it there), so an armed one is
+        // there whatever its way now: counted from where it stood when weighing, the commander about to walk to the
+        // pond read as 1043 away and every Tidal frame there `won=0.00` (rs258 f=1080 `energy:armtide@1576,1016
+        // [frame_risk=227 won=0.00]`), while the Hooked winner on our start built two there with its commander at
+        // 0:54 and 1:20 (1415ee.. TM_SlickLikeVik, d_unit armtide done_f)
+        if let Some((_, ud)) = builder
+            .and_then(|id| self.world.own.get(&id))
+            .and_then(|u| self.def(u.def).map(|ud| (u, ud)))
+            .filter(|(u, ud)| {
+                ud.is_armed()
+                    && !ud.flies
+                    && (u.pos.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON)
+                        > t_kill
+            })
+        {
+            let f = self.force_of(&[(ud.id, 1.0)], &them);
+            have = Force {
+                dps: have.dps + f.dps,
+                hp: have.hp + f.hp,
+            };
+        }
         let stand = self.raider_stand(at, self.raid_reach(&them), None);
         for q in self.world.own.values().filter(|q| q.done) {
             let Some(qd) = self
@@ -1868,7 +1891,7 @@ impl Brain {
                     let held = if towered {
                         0.0
                     } else {
-                        self.spot_held(s.pos, d, &raid_s, en_s, held, None)
+                        self.spot_held(s.pos, d, &raid_s, en_s, held, None, None)
                     };
                     // a spot the raid takes is not lost for good: our army comes back to it, wins it at its share against
                     // the raid and the extractor goes up again - the income runs again from then, for a second extractor's
@@ -1933,7 +1956,7 @@ impl Brain {
                     let own = if towered {
                         0.0
                     } else {
-                        self.spot_held(s.pos, b, &raid_s, en_s, whole, None)
+                        self.spot_held(s.pos, b, &raid_s, en_s, whole, None, None)
                     };
                     // - the army that can be there while it is out: whatever of theirs reaches the spot before the
                     // commander is home again (raid_by over its walk there, its build and its walk back). Their whole army
@@ -1949,7 +1972,7 @@ impl Brain {
                             .sum();
                         // (it holds what the raid by its first arrival holds, and more of theirs only lowers it; with
                         // nothing of theirs able to come, nothing is at stake)
-                        self.spot_held(s.pos, b, &late, late_hp, 1.0, None)
+                        self.spot_held(s.pos, b, &late, late_hp, 1.0, None, None)
                     } else {
                         own
                     };
@@ -3109,6 +3132,7 @@ impl Brain {
                     en_raid,
                     whole,
                     Some((pd.health * done, pd.health / tb)),
+                    Some(bid),
                 )
             };
             // a frame that dies makes nothing either: what it would make (the job's value plus its cost) is had only
@@ -3180,7 +3204,7 @@ impl Brain {
                 let own = if towered {
                     0.0
                 } else {
-                    self.spot_held(p.pos, b, &raid, en_raid, whole, None)
+                    self.spot_held(p.pos, b, &raid, en_raid, whole, None, None)
                 };
                 let risk = self.at_stake(g, eco, b) * (1.0 - own) * exposure(reach, p.busy);
                 p.value -= risk;
@@ -6086,7 +6110,7 @@ impl Brain {
                 // held=0.81 - the commander's strength counted at every spot - while three Incisors chased the two
                 // constructors we had off every far spot; extractors stayed at 4 from 3:00 to 5:00)
                 let (raid, en_raid, _) = self.raid_first(g, s.pos, ready, raider);
-                let held = self.spot_held(s.pos, d, &raid, en_raid, whole, None);
+                let held = self.spot_held(s.pos, d, &raid, en_raid, whole, None, None);
                 // kept as a builder's extractor job is: safe until a raider can be there, our share after, and only the
                 // metal something spends (our spenders' draw beyond the income, a second lab like this one included)
                 let left = (h - tt - tb).max(0.0);
@@ -6326,13 +6350,10 @@ impl Brain {
             // each pick with its inputs: a fighter's share of its life it can fire on the mix seen (r), its dps on that
             // mix, hp and cost (rs066: Pawns first all game and the line could not show whether the reach acted)
             let them = self.enemy_mix();
-            // the best four, and a constructor or scout wherever it ranks: a constructor below the fourth fighter showed
-            // nowhere, and its value could not be read (rs160 2:32-5:57: armck absent from every line)
+            // every pick: a constructor below the fourth fighter showed nowhere (rs160 2:32-5:57: armck absent from every
+            // line), and the Centurion the Hooked winner on our start made first (1415ee.. 1:26, 1:36) never showed in rs258
             let line: Vec<String> = picks
                 .iter()
-                .enumerate()
-                .filter(|(i, p)| *i < 4 || p.2 != "fighter")
-                .map(|(_, p)| p)
                 .map(|p| {
                     let Some(d) = self.def(p.1) else {
                         return format!("?={:.3}", p.0);
@@ -6346,14 +6367,17 @@ impl Brain {
                         .filter_map(|&(t, k)| self.def(t).map(|td| self.in_reach(d, td) * k))
                         .sum::<f32>()
                         / n;
+                    // the value's two parts for the batch: the fight with their army as it answers, and the raid on our side
+                    let k = batches.get(&p.1).copied().unwrap_or(1.0);
+                    let c = d.value(self.defs.e_per_m);
+                    let rv = self.raid_value(d, k);
+                    let fv = self.force_value(d, k, k * c) - rv;
                     format!(
-                        "{}={:.3}(n={:.0} r={r:.2} dps={:.0} hp={:.0} c={:.0})",
+                        "{}={:.3}(n={k:.0} r={r:.2} dps={:.0} hp={:.0} c={c:.0} fight={fv:.0} raid={rv:.0})",
                         d.name,
                         p.0,
-                        batches.get(&p.1).copied().unwrap_or(1.0),
                         self.dps_vs(d, &them),
                         d.health,
-                        d.value(self.defs.e_per_m)
                     )
                 })
                 .collect();

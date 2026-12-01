@@ -3044,8 +3044,20 @@ Hooked 1.1.1, Armada against BARb's Cortex. rs229 W, 230 L, 231 W, 232-233 L, 23
     pick was v=53193 against 50558 for a plain extractor there; the difference was `held`.
   - The middle extractor died at 2:27 to one Grunt. Its spot was never offered again while the wreck lay on it.
   - The army was one Pawn until 4:00. It skipped Grunt #9015, which killed the Flea, the extractor and the radar
-    (`[ANV-SKIP] n=1 of 1 loss=inf gs=274`). `gs` counted their unseen army as arriving from their guessed home
-    (508,652); the true start was (48,1880).
+    (`[ANV-SKIP] n=1 of 1 loss=inf gs=274`). Corrected after a check on the tape: the unseen part was 0. `gs` was a
+    second Grunt, #955, last seen 1828 off at (396,375). Its disc of uncertainty (324) only grazed the reach (1532) but
+    counted whole.
   - Energy at 1:00 was 50 against 110, the eighth game running.
 - The opening is where 7 of the last 8 games fell below the winners (3:00). It is designed next, as one pattern, from a
   replay view of the Hooked winners' first 4 minutes set beside ours.
+- **Changes after rs258 (to be played as one batch of 5):**
+  - The guard at an intercept weighs a remembered enemy by the share of its disc of uncertainty that lies within the
+    reach: the lens area over the disc's area, not 1 whenever the disc touches. Their units can move toward a fight
+    only from when they can know of it: when their raider sees the first of ours coming (`react=` on `[ANV-SKIP]`).
+    On rs258's tape the Pawn now keeps the intercept on Grunt #9015 at f=4080 instead of skipping it.
+  - A frame's own builder counts as standing at it when its risk is weighed. Before, the commander about to walk to the
+    pond read as 1043 away, and every Tidal there was `won=0.00` (rs258 f=1080). The Hooked winner on our start built
+    two Tidals there with its commander at 0:54 and 1:20 (1415ee, TM_SlickLikeVik). On the tape it now reads
+    `frame_risk=0 won=1.00`.
+  - `[ANV-FAC]` lists every unit the lab could pick, each with its fight and raid value, so the low Centurion value can
+    be read: the raid forecast is one Rover.
