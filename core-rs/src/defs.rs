@@ -102,6 +102,8 @@ pub struct Def {
     pub decloak_dist: f32,
     pub stealth: bool,
     pub commander: bool,
+    /// destroys itself to deal its damage (unit fact, `isAbleToKamikaze`: the Tumbleweed): its weapon fires once a life
+    pub kamikaze: bool,
     pub max_this: i32,
     pub path_type: i32,
     pub max_slope: f32,
@@ -327,6 +329,7 @@ impl Defs {
                 stealth: cb!(g, UnitDef_isStealth, id),
                 max_this: cb!(g, UnitDef_getMaxThisUnit, id),
                 has_dgun: cb!(g, UnitDef_canManualFire, id),
+                kamikaze: cb!(g, UnitDef_isAbleToKamikaze, id),
                 ..Default::default()
             };
             d.params = params(g, |k, v| cb!(g, UnitDef_getCustomParams, id, k, v));
@@ -558,7 +561,31 @@ impl Defs {
             .map(|w| {
                 let hit = w.damages.get(t.armor).copied().unwrap_or(0.0)
                     * self.landed_share(w.id, t.armor);
-                if w.manual {
+                if a.kamikaze {
+                    // a unit that destroys itself to hit fires once a life: its damage spread over the fight it lives
+                    // through under the fire of the n it meets, never per reload (rs233 f=23250: the Tumbleweed's one
+                    // 1000-damage blast read `dps=4455`; the Advanced Bot Lab made 12 at 5800 energy each, 9 died to
+                    // Guards and Thugs)
+                    let incoming: f32 = n * t
+                        .weapons
+                        .iter()
+                        .filter(|v| {
+                            !v.shield
+                                && !v.manual
+                                && (v.only_target & a.category) != 0
+                                && hits_where(v, a)
+                        })
+                        .map(|v| {
+                            v.damages.get(a.armor).copied().unwrap_or(0.0)
+                                * self.landed_share(v.id, a.armor)
+                                * v.salvo
+                                / v.reload.max(1.0 / 30.0)
+                        })
+                        .sum::<f32>();
+                    let fight =
+                        (a.health / incoming.max(f32::EPSILON)).max(w.reload.max(1.0 / 30.0));
+                    hit * w.salvo / fight * splash(w, t, n, self.spacing)
+                } else if w.manual {
                     // paid from the income, and from the store spread over the fight: the store holds store/cost shots
                     // once, and the fight lasts while the shooter lives under the fire of the n it fights (their plain
                     // weapons; a manual one would loop back here). Spread over one reload instead, a full store read

@@ -931,6 +931,23 @@ unsafe extern "C" fn w_UnitDef_getDecloakDistance(id: c_int, unitDefId: c_int) -
     }
 }
 
+unsafe extern "C" fn w_UnitDef_isAbleToKamikaze(id: c_int, unitDefId: c_int) -> bool {
+    let mut k = String::from("UnitDef_isAbleToKamikaze");
+    tape::kn(&mut k, unitDefId as f64);
+    if tape::recording(id) {
+        let r = (tape::real()
+            .UnitDef_isAbleToKamikaze
+            .expect("UnitDef_isAbleToKamikaze"))(id, unitDefId);
+        let mut a = Ans::default();
+        a.n(r as u8 as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "UnitDef_isAbleToKamikaze");
+        a.get_n(&mut j) != 0.0
+    }
+}
+
 unsafe extern "C" fn w_UnitDef_canManualFire(id: c_int, unitDefId: c_int) -> bool {
     let mut k = String::from("UnitDef_canManualFire");
     tape::kn(&mut k, unitDefId as f64);
@@ -2507,6 +2524,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.UnitDef_getCloakCost = Some(w_UnitDef_getCloakCost);
     c.UnitDef_getCloakCostMoving = Some(w_UnitDef_getCloakCostMoving);
     c.UnitDef_getDecloakDistance = Some(w_UnitDef_getDecloakDistance);
+    c.UnitDef_isAbleToKamikaze = Some(w_UnitDef_isAbleToKamikaze);
     c.UnitDef_canManualFire = Some(w_UnitDef_canManualFire);
     c.UnitDef_isAbleToResurrect = Some(w_UnitDef_isAbleToResurrect);
     c.UnitDef_isAbleToCapture = Some(w_UnitDef_isAbleToCapture);

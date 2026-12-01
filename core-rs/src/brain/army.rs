@@ -2774,17 +2774,16 @@ impl Brain {
                 }
             }
             let tick = (2 * super::SLOW) as f32 / FPS;
-            let (places, slowest, who): (Places, f32, String) =
-                if mode == "retreat" {
-                    (
-                        alive.iter().map(|&u| (u, target, false, 0.0)).collect(),
-                        0.0,
-                        String::new(),
-                    )
-                } else {
-                    let need = |t: f32| guard(target, t).strength();
-                    self.form_up(&alive, target, mode == "defend", tick, &need)
-                };
+            let (places, slowest, who): (Places, f32, String) = if mode == "retreat" {
+                (
+                    alive.iter().map(|&u| (u, target, false, 0.0)).collect(),
+                    0.0,
+                    String::new(),
+                )
+            } else {
+                let need = |t: f32| guard(target, t).strength();
+                self.form_up(&alive, target, mode == "defend", tick, &need)
+            };
             if mode == "retreat" {
                 self.ctr.pulled_back += 1;
             }
