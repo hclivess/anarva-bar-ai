@@ -2755,10 +2755,34 @@ impl Brain {
                         // it reaches, read lost (g=0.06-0.08) and an empty corner winnable (g=0.39-0.50), and the army
                         // stood at (2976,32) while Pounders and Brutes from the south edge killed the base solars (rs239
                         // 13:08-13:33)
-                        let nearest = |q: Vec3| {
+                        // - an enemy is at the front of what it shoots: our building nearest it, and that building's
+                        // front. Counted at the front nearest where it stood, Pounder #22525 at (2091,1738) shelling the
+                        // base counted at the middle, and the base read g=0.00-0.16 while the south-edge camp killed its
+                        // solars, a converter and Sentries (rs241 14:00-18:00, the army 1400 west at (1104,640))
+                        let front_of = |q: Vec3| -> Vec3 {
+                            fronts
+                                .iter()
+                                .copied()
+                                .min_by(|a, b| a.d2(&q).total_cmp(&b.d2(&q)))
+                                .unwrap_or(self.home)
+                        };
+                        let nearest_front = |q: Vec3| {
                             !fronts.iter().any(|r| r.d2(&q) < p.d2(&q))
                         };
-                        let threat = guard_in(p, span, None, false, &nearest, nearest(self.enemy_home));
+                        let nearest = |q: Vec3| {
+                            let hit = self
+                                .world
+                                .own
+                                .values()
+                                .filter(|o| self.def(o.def).is_some_and(|d| !d.mobile))
+                                .map(|o| o.pos)
+                                .min_by(|a, b| a.d2(&q).total_cmp(&b.d2(&q)));
+                            match hit {
+                                Some(b) => front_of(b).d2(&p) <= 0.0,
+                                None => nearest_front(q),
+                            }
+                        };
+                        let threat = guard_in(p, span, None, false, &nearest, nearest_front(self.enemy_home));
                         let mix = self.enemy_mix();
                         let mut st = Force::default();
                         for o in self.world.own.values().filter(|o| o.done) {
@@ -2939,6 +2963,43 @@ impl Brain {
             // rs228: more members idle with a target in reach than firing, in 18 of its minutes)
             let (mut sent, mut waiting) = (0, 0);
             let mut holding = BTreeSet::new();
+            // a member that blows up (a Tumbleweed: its weapon is its death) stands out of its blast's reach of our commander:
+            // seven Brutes shot one at the forming point by the Advanced Bot Lab and the chain of blasts killed the commander at
+            // full health, 1598 + 1004 + 922 from our own Tumbleweeds, and its death blast the two labs (rs241 22:15)
+            let com_at: Vec<Vec3> = self
+                .world
+                .own
+                .values()
+                .filter(|o| self.def(o.def).is_some_and(|d| d.commander))
+                .map(|o| o.pos)
+                .collect();
+            let places: Vec<_> = places
+                .into_iter()
+                .map(|(u, at, wait, d)| {
+                    let blast = self
+                        .world
+                        .own
+                        .get(&u)
+                        .and_then(|o| self.def(o.def))
+                        .filter(|md| md.kamikaze)
+                        .map_or(0.0, |md| {
+                            md.weapons.iter().map(|w| w.aoe).fold(md.death_aoe, f32::max)
+                        });
+                    let mut at = at;
+                    for c in &com_at {
+                        let dd = at.d2(c);
+                        if blast > 0.0 && dd < blast {
+                            let away = if dd > f32::EPSILON {
+                                at.sub(c).scale(1.0 / dd)
+                            } else {
+                                self.enemy_home.sub(c).scale(1.0 / self.enemy_home.d2(c).max(f32::EPSILON))
+                            };
+                            at = c.add(&away.scale(blast));
+                        }
+                    }
+                    (u, at, wait, d)
+                })
+                .collect();
             for (u, at, wait, d) in places {
                 self.army.slot_d.insert(u, d);
                 // one holding already keeps its first hold: sent again where it stands each tick, the chase a fight order
