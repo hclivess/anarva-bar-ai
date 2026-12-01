@@ -12,7 +12,7 @@ pub mod start;
 pub type PathKey = (i32, i32, i32, i32, i32, i32);
 pub type FrameCache<K, V> = std::cell::RefCell<(i32, std::collections::HashMap<K, V>)>;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::defs::{Def, Defs};
 use crate::game::{Game, Vec3};
@@ -82,6 +82,13 @@ pub struct Brain {
     /// the facing chosen for each lab site (brain/site.rs)
     pub lab_facing: std::cell::RefCell<Vec<(Vec3, i32)>>,
     pub ctr: Counters,
+    /// each unit's step to a firing place (`[ANV-STEP]`): the target, the place and when it was ordered
+    pub step_at: HashMap<i32, (i32, Vec3)>,
+    /// (our kind, their unit) a step was walked for and no shot came from the place: the engine's verdict that this kind
+    /// can't fire at that unit from below it. Each unit's script limits how high its gun can aim, and the AI interface does
+    /// not show that limit (SCRIPT_SIGHT.md). Steps aimed at Thugs on the plateau 145-190 above, 49-130 out, ended at the
+    /// foot of the cliff without a shot: 53 of 55 in rs251, one Hammer stepping four times to its death
+    pub out_of_aim: BTreeSet<(i32, i32)>,
     /// the terms of the last prior on the enemy army, for the log
     pub prior_note: std::cell::RefCell<String>,
     /// milliseconds this minute inside the builders' job search, per part (`[ANV-TIME] jobs:`): the builders' total
@@ -475,6 +482,8 @@ impl Brain {
             slope_w,
             lab_facing: Default::default(),
             ctr: Counters::default(),
+            step_at: Default::default(),
+            out_of_aim: Default::default(),
             prior_note: Default::default(),
             job_ms: Default::default(),
             site_cache: Default::default(),
@@ -1692,6 +1701,7 @@ impl Brain {
     fn micro(&mut self, g: &Game) {
         let dt = SLOW as f32 / FPS;
         let mut steps: Vec<(i32, Vec3, String)> = Vec::new();
+        let (mut ended, mut began, mut out) = (Vec::new(), Vec::new(), Vec::new());
         for &u in &self.army.members {
             let Some(o) = self.world.own.get(&u) else {
                 continue;
@@ -1702,6 +1712,24 @@ impl Brain {
             let mut in_reach = false;
             // the nearest one inside the flat range but out of reach at its height: where the unit must step to fire
             let mut short: Option<(f32, Vec3, f32, f32, i32)> = None;
+            // a step walked to its place with no shot from there: that target is out of this kind's aim
+            let fired_now = g.unit_last_shot(u) > g.frame - SLOW;
+            let mut learned = None;
+            if let Some(&(eid, to)) = self.step_at.get(&u) {
+                if fired_now || !self.world.enemies.contains_key(&eid) {
+                    ended.push(u);
+                } else if o.pos.d2(&to) <= d.speed * dt {
+                    learned = Some((o.def, eid));
+                    ended.push(u);
+                    g.log(&format!(
+                        "[ANV-NOREACH] f={} u={u} {} at ({:.0},{:.0}) #{eid}: no shot from its step",
+                        g.frame, d.name, o.pos.x, o.pos.z
+                    ));
+                }
+            }
+            let aimless = |k: (i32, i32)| {
+                self.out_of_aim.contains(&k) || learned == Some(k) || out.contains(&k)
+            };
             for e in self.world.enemies.values().filter(|e| e.los || e.radar) {
                 let Some(ed) = self.def(e.def) else { continue };
                 if self.defs.dps(d, ed) <= 0.0 {
@@ -1723,7 +1751,7 @@ impl Brain {
                 };
                 if clear_from(o.pos.x, o.pos.z, y0) {
                     in_reach = true;
-                } else if short.is_none_or(|s| dist < s.0) {
+                } else if short.is_none_or(|s| dist < s.0) && !aimless((o.def, e.id)) {
                     // the nearest place on the way to it it can fire from: from its own distance in, a map square at a
                     // time, to the target's body
                     let mut r = dist;
@@ -1778,6 +1806,7 @@ impl Brain {
                 if self.army.mode != "retreat" && !self.army.away(&u) {
                     let back = o.pos.sub(&at);
                     let to = at.add(&back.scale(reach / dist.max(f32::EPSILON)));
+                    began.push((u, (eid, to)));
                     steps.push((
                         u,
                         to,
@@ -1788,6 +1817,7 @@ impl Brain {
                     ));
                 }
             }
+            out.extend(learned);
             let still = g.unit_vel(u).len2() <= 0.0;
             let c = &mut self.ctr;
             if in_reach {
@@ -1812,6 +1842,11 @@ impl Brain {
                 c.short += dt;
             }
         }
+        for u in ended {
+            self.step_at.remove(&u);
+        }
+        self.step_at.extend(began);
+        self.out_of_aim.extend(out);
         for (u, to, note) in steps {
             // walked, as the army's places are (a fight order keeps a moving unit from firing: army.rs form-up)
             g.move_to(u, to, 0);
