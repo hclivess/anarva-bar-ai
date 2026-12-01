@@ -4016,7 +4016,21 @@ impl Brain {
                     .fold(f32::INFINITY, f32::min);
                 dps_in * cover / d.speed.max(f32::EPSILON) >= taken
             };
-            let (what, to) = if wins && near.is_some() && (!kited || chased) {
+            // a fight nothing of ours needs is the commander's own choice, and it pays only if what it kills is worth the
+            // share of its hp it gives, of the game it carries: `taken=1630` of 2931 for one tower 427 off in their half
+            // read as won, and it walked on at 1410 hp to die to the raiders behind it (rs246 f=21060-22399)
+            let chosen = on_ours.is_empty() && d.commander && ends;
+            let pays = !chosen || {
+                let kill: f32 = foes
+                    .iter()
+                    .filter_map(|e| self.def(e.def))
+                    .map(|ed| ed.value(self.defs.e_per_m))
+                    .sum();
+                let stake = self.at_stake(g, &eco, d);
+                kill * eco.p_m > (taken / hp.max(f32::EPSILON)).min(1.0) * stake
+            };
+            let mut cover_why = String::new();
+            let (what, to) = if wins && pays && near.is_some() && (!kited || chased) {
                 let target = foes
                     .iter()
                     .filter(|e| {
@@ -4124,12 +4138,64 @@ impl Brain {
                         .sum::<f32>()
                 };
                 let off_at = off();
-                let to = army
+                // the commander's walk out risks the game on the way as its jobs' walks do: priced by the fire of the foes
+                // it sees alone, a Pawn of ours deep in their half read as the cover, and it left `to (1173,778)`, `(905,0)`,
+                // `(582,579)` with home at (2530,1374), walked into a tower's reach and died at 12:26 (rs246 f=20430-22399).
+                // The fire taken is that share of its hp, so of the stake; the way's risk is `com_risk` along the path
+                let com = (d.commander && ends).then(|| {
+                    let (_, raider, ready) = self.spot_hold(g);
+                    (self.at_stake(g, &eco, d), self.com_hold(), raider, ready)
+                });
+                let price = |p: &Vec3, cover: bool| {
+                    let fire = walk_fire(p, cover);
+                    match com {
+                        Some((stake, hold, raider, ready)) => {
+                            (fire / hp.max(f32::EPSILON)).min(1.0) * stake
+                                + self
+                                    .com_risk(
+                                        g,
+                                        d,
+                                        o.def,
+                                        o.pos,
+                                        *p,
+                                        0.0,
+                                        stake,
+                                        hold,
+                                        (ready, raider),
+                                    )
+                                    .0
+                        }
+                        None => fire,
+                    }
+                };
+                // the covers it weighed, each with its price (home marked `shot` when under their reach): a leave
+                // toward their side said nothing of why (rs246 f=20430-20805)
+                // - and the commander weighs home under fire too, as no cover (the fire goes on past the walk, as on the
+                // walk off): left out, the walk off the raiders at our base was the only way left and it led into their
+                // half (rs246 f=20430 `cover=[home:shot (1173,778):11212]`)
+                let home_shot = (com.is_some() && shot(&self.home))
+                    .then(|| (self.home, price(&self.home, false)));
+                let mut cands: Vec<(Vec3, f32)> = army
                     .iter()
                     .chain(std::iter::once(&self.home))
                     .filter(|p| !shot(p))
-                    .map(|p| (*p, walk_fire(p, true)))
-                    .chain(std::iter::once((off_at, walk_fire(&off_at, false))))
+                    .map(|p| (*p, price(p, true)))
+                    .chain(std::iter::once((off_at, price(&off_at, false))))
+                    .chain(home_shot)
+                    .collect();
+                cands.sort_by(|a, b| a.1.total_cmp(&b.1));
+                cover_why = format!(
+                    " cover=[{}{}]",
+                    if shot(&self.home) { "home:shot " } else { "" },
+                    cands
+                        .iter()
+                        .take(4)
+                        .map(|(p, c)| format!("({:.0},{:.0}):{c:.0}", p.x, p.z))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                );
+                let to = cands
+                    .into_iter()
                     .min_by(|a, b| {
                         a.1.total_cmp(&b.1)
                             .then(a.0.d2(&o.pos).total_cmp(&b.0.d2(&o.pos)))
@@ -4198,7 +4264,7 @@ impl Brain {
                 .and_then(|o| self.frame_left(o, d))
                 .map_or("-".to_string(), |f| format!("{f:.1}"));
             g.log(&format!(
-                "[ANV-SAFE] f={} {} #{} {} at ({:.0},{:.0}) to ({:.0},{:.0}) hp={hp:.0} dps_in={dps_in:.0} t_die={t_die:.1} t_kill={t_kill:.1} taken={taken:.0} fin={fin} e_free={:.0} dps={my_dps:.0} foes={} [{}] line=[{line_why} ]",
+                "[ANV-SAFE] f={} {} #{} {} at ({:.0},{:.0}) to ({:.0},{:.0}) hp={hp:.0} dps_in={dps_in:.0} t_die={t_die:.1} t_kill={t_kill:.1} taken={taken:.0} fin={fin} e_free={:.0} dps={my_dps:.0} foes={} [{}] line=[{line_why} ]{cover_why}",
                 g.frame, d.name, id, what, pos.x, pos.z, to.x, to.z, self.defs.e_ours, foes.len(), names.join(" ")
             ));
             if what == "fight" {

@@ -2887,3 +2887,17 @@ Hooked 1.1.1, Armada against BARb's Cortex. rs229 W, 230 L, 231 W, 232-233 L, 23
 - `[ANV-TIDE]` says why the opening's pond Tidal finds no site (`nosite=armtide` at f=0/510 while 4 stands exist).
 - Open: from ~22:00 every commander job reads com_risk 100k-240k, home ones too (the unclamped bound against a thinned
   army); the opening (metal 2/4/4 at 1-3:00 against the winners' 4/6/7.2, army 54 against 278 at 3:00) stays the top gap.
+
+### rs246 (LOSS 12:26, below the Hooked winners on both from 10:00)
+
+- The base fell at 5:45-6:44 to their commander and one Leveler (army 345 -> 0, lab 1 -> 0) and was never rebuilt;
+  the winners went 295 -> 465 army over the same minute. See docs/spectator/rs246.md.
+- The commander's death: `[ANV-SAFE] leave` with raiders at our base had only the walk straight off them, into their
+  half (`to (1173,778)`, `(905,0)`, `(582,579)`; home excluded as `shot`), then `fight` a tower (corllt) 427 off at
+  `taken=1630` of 2931 hp. Fixes (offline on rs246 f=20430-22000, every leave now `to (2530,1374)`):
+  - the commander's leave prices each cover by the fire on the walk as that share of the stake plus `com_risk` along
+    the path; home under fire stays a candidate, priced as no cover; `cover=[...]` logs what was weighed;
+  - a fight nothing of ours needs is fought only if what it kills is worth the hp share of the stake it gives.
+- `[ANV-HELP]` acted: 11 assists at home, far ones refused; but it refused our own unfinished labs at home
+  (com_risk 24839-65652, way=0.04) - open: the help weighs the commander's risk against the rest of the building, not
+  what the building is worth to the game. `[ANV-TIDE]`: the stand list keeps the stand our own Tidal covers (open).

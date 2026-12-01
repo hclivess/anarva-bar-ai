@@ -194,6 +194,14 @@ def main():
     ap.add_argument("--to", type=float, default=600)
     ap.add_argument("--tags", default="ANV-CMD,ANV-HEARD,ANV-FIGHT,ANV-DEAD,ANV-PICKET")
     a = ap.parse_args()
+    # a path reads as its run's name; a run never captured is an error, not an empty answer (`timeline runs/rs245`
+    # printed nothing at all and read as "no events")
+    a.run = os.path.basename(os.path.normpath(a.run))
+    if a.cmd != "capture":
+        import sqlite3
+        n = sqlite3.connect(rl.DEEP).execute("SELECT COUNT(*) FROM d_unit WHERE replay_id=?", ("ours-" + a.run,)).fetchone()[0]
+        if not n:
+            sys.exit(f"ours-{a.run} is not in the deep capture: python tools/game_view.py capture {a.run}")
     {"blind": cmd_blind, "timeline": cmd_timeline, "capture": cmd_capture, "fights": cmd_fights}[a.cmd](a)
 
 
