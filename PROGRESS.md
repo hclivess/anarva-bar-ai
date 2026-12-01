@@ -2931,3 +2931,22 @@ Hooked 1.1.1, Armada against BARb's Cortex. rs229 W, 230 L, 231 W, 232-233 L, 23
   The moved metal is now capped by income + store over the horizon (`disp=2.2`).
 - Open: Hammers idle in range at targets 100-190 higher (rs248 13:00-18:00, hold position, 2D reach); the commander standing
   on its own spot under fire (rs249 11:50).
+
+## rs250 (LOSS 23:29) on d9ae300; rs251 on 38186f4 (units walk, step to a clear shot)
+
+- **The opening fix acted.** The commander's pick for the middle extractor read `v=225 held=1.00 risk=282` at 0:36
+  (rs249: `v=-14829 risk=10201`). It built the extractor from 0:49 to 0:55. From 4:00 to 9:00 we were above the Hooked
+  winners on metal income (11-18 against 6-11) and on army (1556 against 695 at 9:00), the first rs24x game to get there.
+  The swing at 3:00 (4.0 against 7.2) came from the 2:00-3:00 army and from energy at 1:00 (50 against 110).
+- **The lead was not converted.** At 9:33-10:16 the army attacked into Cortex's base past a Twin Guard and lost 584 for 153.
+  From 11:00 on it only defended.
+- **Graverobbers decided the game.** 21 were built from 5:18 and raised 13 of our dead, including 6 Hammers. From 11:21 to
+  13:05 the raised units killed 13 of ours (the middle extractors, the Sentries, the Tidal, the radar). At 20:26 a raised
+  Tumbleweed killed the Vehicle Plant. We built no Lazarus and left our wrecks lying on the field. We had 1-2 extractors from
+  13:00. Open: our wrecks are a resource for whoever reclaims or raises them first.
+- **Idle in reach, cause found** (rs248 deep capture against the library's Hammer 1v1s):
+  - Under FIGHT, our moving Hammers fired in 52 of 555 contacts with a clear shot. The players' Hammers, moved with MOVE,
+    fired in 258 of 330.
+  - The Hammer's arc hit the slope in 640 of our contacts, 567 of them without a shot. For the players this happened 3 times.
+  - Fix, 38186f4: positioning orders are now MOVE, and a unit steps to the nearest place it can fire from (`[ANV-STEP]`).
+- Spectator note: docs/spectator/rs250.md.

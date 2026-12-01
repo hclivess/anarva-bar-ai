@@ -77,6 +77,10 @@ AngelScript brain. A blind spot is fixed when first met, not worked around.
 
 ## Still blind (open)
 
+- **Resurrection** (rs250): a player sees the Graverobbers raise our dead. The AI logs nothing about it and only counts
+  the raised units as enemies. The tools reuse the raised unit's id as the killer (blind.txt: our lab killed by
+  `armstump#22279`, our own Stout after it was raised).
+
 - **hits taken by our unit types from each enemy type** (damage events: attacker def, victim def, damage) - to replace the modelled dodge (HitChance) with what this game shows; Levelers killed 130 Pawns the model said dodge half their shots (cmd_m75).
 
 | Fact | Where it would come from | Decision it would improve |
