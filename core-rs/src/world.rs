@@ -101,6 +101,11 @@ pub struct World {
     /// enemies we saw die: an enemy gone from memory is dead only if it is here (one proven out of our sight is
     /// dropped too; rs089 logged `end #18573 on #24554 raider dead` for a Crasher that lived)
     pub died: std::collections::BTreeSet<i32>,
+    /// what each unit of theirs was when last in sight (unit id -> def): a unit seen once is known on radar for what it is,
+    /// as the engine shows it to a player. A memory dropped and found again on radar came back as a dot, and was read by
+    /// its speed: their commander as a Pounder, and the guard and the army mix weighed it as one (rs260 f=7995 #9835,
+    /// known as their commander at f=2925; 18 of ours lost to it 6:27-7:20)
+    pub known: BTreeMap<i32, i32>,
     pub lost_m: f32,
     /// hits from shooters we could neither see nor had on radar, all game: (where, frame, metal lost - the damage times
     /// the victim's cost per hp, and the damage)
@@ -198,9 +203,10 @@ impl World {
             let in_los = los.contains(&id);
             let pos = g.unit_pos(id);
             let vel = g.unit_vel(id);
+            let was = self.known.get(&id).copied().unwrap_or(-1);
             let e = self.enemies.entry(id).or_insert(Enemy {
                 id,
-                def: -1,
+                def: was,
                 pos,
                 vel,
                 seen: f,
@@ -223,6 +229,7 @@ impl World {
                 if d >= 0 {
                     e.def = d;
                     e.by_speed = false;
+                    self.known.insert(id, d);
                 }
                 e.building = g.unit_being_built(id);
                 e.hp = g.unit_health(id);
