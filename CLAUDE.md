@@ -2,6 +2,18 @@
 
 These are the owner's standing rules. They apply to every change, every claim and every comment.
 
+## ALWAYS COMPARE YOURSELF TO PLAYERS, NOT BARB
+
+Owner, 2026-12-01: "COMPARE YOURSELF TO PLAYERS NOT TO FUCKING BARB ... YOU WILL ALWAYS DO THAT ... NEVER AGAINST
+FUCKING BARB" / "WRITE TO CLAUDE.MD : ALWAYS COMPARE YOURSELF TO PLAYERS, NOT BARB".
+
+- Every comparison is ours against the players who won 1v1 **on the same map** (`runs/replays.db`; all 1v1 winners only
+  when the map has none): reports, chat, spectator notes, issues, PROGRESS.md, commit messages, every tool
+  (`tools/swing.py`, `tools/vs_winners.py --map`, `tools/overview.py`).
+- BARb is only the opponent. Say the result (win/loss, when), never "behind/ahead of BARb", never BARb's curve as the
+  measure. Its numbers appear only as the situation we faced.
+- A spectator brief says this too; a tool that still prints a BARb comparison is a bug, fixed at once.
+
 ## PRIORITY 1: Think like the player
 
 Owner, 2026-11-25: "you have to think like the player does ... make it priority n1", after Anarvā was being
