@@ -1691,9 +1691,20 @@ impl Brain {
             // can raid our base while ours is away; with the towers in, `enemy army - guard` read below 0 at every base of
             // theirs (rs210: `home_lost=0` on 287 of 289 attack lines, 10:26-11:37 the army went for their commander while
             // Levelers, Gators and Brute #1457 killed 2318 metal at our lab exits)
-            let guard_kind = |p: Vec3, t_arrive: f32, from: Option<Vec3>, army: bool| -> Force {
+            // `mine`: the enemies counted at p (all of them, or those for which p is the nearest front) and whether the part of
+            // their army we have not seen counts there
+            let guard_in = |p: Vec3,
+                            t_arrive: f32,
+                            from: Option<Vec3>,
+                            army: bool,
+                            mine: &dyn Fn(Vec3) -> bool,
+                            unseen_here: bool|
+             -> Force {
                 let mut m: Vec<(i32, f32)> = Vec::new();
                 for e in self.world.enemies.values() {
+                    if !mine(e.pos) {
+                        continue;
+                    }
                     if army && self.def(e.def).is_some_and(|d| !d.mobile || d.commander) {
                         continue;
                     }
@@ -1736,10 +1747,17 @@ impl Brain {
                     }
                     there / all.max(f32::EPSILON)
                 };
-                let part = (part_at(p) - from.map_or(0.0, part_at)).max(0.0);
+                let part = if unseen_here {
+                    (part_at(p) - from.map_or(0.0, part_at)).max(0.0)
+                } else {
+                    0.0
+                };
                 fg.dps += unseen.dps * part;
                 fg.hp += unseen.hp * part;
                 fg
+            };
+            let guard_kind = |p: Vec3, t_arrive: f32, from: Option<Vec3>, army: bool| {
+                guard_in(p, t_arrive, from, army, &|_| true, true)
             };
             let guard_from =
                 |p: Vec3, t_arrive: f32, from: Option<Vec3>| guard_kind(p, t_arrive, from, false);
@@ -2719,7 +2737,16 @@ impl Brain {
                         }) {
                             worth += stakes_of(self);
                         }
-                        let threat = guard(p, span);
+                        // what comes here: the enemies nearer this front than any other, and the unseen part of their
+                        // army only at the front nearest their base, where it comes from. Each front read every enemy that
+                        // could reach it in the span, so one army counted in full at every front: the base, which all of
+                        // it reaches, read lost (g=0.06-0.08) and an empty corner winnable (g=0.39-0.50), and the army
+                        // stood at (2976,32) while Pounders and Brutes from the south edge killed the base solars (rs239
+                        // 13:08-13:33)
+                        let nearest = |q: Vec3| {
+                            !fronts.iter().any(|r| r.d2(&q) < p.d2(&q))
+                        };
+                        let threat = guard_in(p, span, None, false, &nearest, nearest(self.enemy_home));
                         let mix = self.enemy_mix();
                         let mut st = Force::default();
                         for o in self.world.own.values().filter(|o| o.done) {
