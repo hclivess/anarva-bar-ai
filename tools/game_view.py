@@ -105,7 +105,7 @@ def cmd_timeline(a):
 
 
 ARMY = re.compile(r"f=(\d+) (attack|defend|retreat|intercept|raid|hunt)( kept)? \((-?\d+),(-?\d+)\) n=(\d+).*?\[com=(\d)(?: search=-?\d+)?(?: case=\w+)? taken=(-?\d+) "
-                  r"killed=(-?\d+) loss=(-?\d+) home_lost=(-?\d+) army_m=(\d+) keep=([\d.]+)")
+                  r"killed=(-?\d+) loss=(-?\d+) home_lost=(-?\d+)(?: [a-z_]+=[-\d./]+)*? army_m=(\d+) keep=([\d.]+)")
 
 
 def cmd_fights(a):
@@ -123,12 +123,13 @@ def cmd_fights(a):
         m = re.match(r"f=(\d+) (\w+)", txt)
         if not m:
             continue
-        ticks.append((f, m.group(2), ARMY.search(txt)))
+        w = re.search(r" t=(\d+) ", txt)
+        ticks.append((f, m.group(2), ARMY.search(txt), int(w.group(1)) if w else 0))
     eps, cur = [], None
-    for f, mode, m in ticks:
+    for f, mode, m, walk in ticks:
         if mode == "attack" and m:
             if cur is None:
-                cur = {"f0": f, "m": m, "targets": set()}
+                cur = {"f0": f, "m": m, "targets": set(), "walk": walk}
             cur["targets"].add((int(m.group(4)), int(m.group(5))))
             cur["f1"] = f
         elif cur is not None:
@@ -139,9 +140,18 @@ def cmd_fights(a):
         eps.append(cur)
     print(f"{r.id}: attacks, forecast at the start against the truth to the next non-attack tick (metal)")
     print(f"{'from':>6} {'to':>6} {'tgts':>4} {'army':>5} {'keep':>5} {'left':>4} | {'loss':>5} {'killed':>6} {'taken':>6} | "
-          f"{'lost':>5} {'k_army':>6} {'k_bldg':>6}  exchange")
-    tot = [0.0] * 6
-    for e in eps:
+          f"{'lost':>5} {'k_army':>6} {'k_bldg':>6} {'after':>5}  exchange")
+    tot = [0.0] * 7
+    for k, e in enumerate(eps):
+        # the way out: the army walks back as long as it walked in (the decision's own `t=`), until the next attack begins;
+        # our fighters lost then die to the same fight (rs236 9:40-10:01: five Centurions to a Twin Guard after the attack
+        # tick turned to defend, uncounted in `lost`)
+        out_to = e["f1"] + e["walk"] * 30
+        if k + 1 < len(eps):
+            out_to = min(out_to, eps[k + 1]["f0"])
+        after = sum(cost.get(d["def"], 0.0) or 0.0 for d in r.units.values()
+                    if d["died_f"] and e["f1"] < d["died_f"] <= out_to and d["team"] == a.team and d["def"] in armed
+                    and d.get("killer_team") not in (None, a.team))
         m = e["m"]
         lost = k_army = k_bldg = 0.0
         for u, d in r.units.items():
@@ -156,15 +166,16 @@ def cmd_fights(a):
                 else:
                     k_bldg += c
         fc = [float(m.group(10)), float(m.group(9)), float(m.group(8))]
-        for i, v in enumerate(fc + [lost, k_army, k_bldg]):
+        for i, v in enumerate(fc + [lost, k_army, k_bldg, after]):
             tot[i] += v
         print(f"{rl.mmss(e['f0']):>6} {rl.mmss(e['f1']):>6} {len(e['targets']):>4} {m.group(12):>5} {m.group(13):>5} {int(m.group(6)) * float(m.group(13)) ** 0.5:4.1f} | "
-              f"{fc[0]:5.0f} {fc[1]:6.0f} {fc[2]:6.0f} | {lost:5.0f} {k_army:6.0f} {k_bldg:6.0f}  "
-              f"{(k_army + k_bldg) / max(lost, 1.0):.2f}")
+              f"{fc[0]:5.0f} {fc[1]:6.0f} {fc[2]:6.0f} | {lost:5.0f} {k_army:6.0f} {k_bldg:6.0f} {after:5.0f}  "
+              f"{(k_army + k_bldg) / max(lost + after, 1.0):.2f}")
     print(f"{'all':>6} {'':>6} {len(eps):>4} {'':>5} {'':>5} {'':>4} | {tot[0]:5.0f} {tot[1]:6.0f} {tot[2]:6.0f} | "
-          f"{tot[3]:5.0f} {tot[4]:6.0f} {tot[5]:6.0f}  {(tot[4] + tot[5]) / max(tot[3], 1.0):.2f}")
+          f"{tot[3]:5.0f} {tot[4]:6.0f} {tot[5]:6.0f} {tot[6]:5.0f}  {(tot[4] + tot[5]) / max(tot[3] + tot[6], 1.0):.2f}")
     print("(the forecast counts the commander's buildings as taken when the target is the commander; metal only;")
-    print(" left = units the square law leaves, n x sqrt(keep): under 1 the fight is not taken since rs218)")
+    print(" left = units the square law leaves, n x sqrt(keep): under 1 the fight is not taken since rs218;")
+    print(" after = our fighters lost on the way out, as long as the way in (`t=`); exchange counts them)")
 
 
 def cmd_capture(a):
