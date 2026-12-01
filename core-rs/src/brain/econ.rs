@@ -1317,8 +1317,15 @@ impl Brain {
     /// What losing this builder costs: its own value, and for the commander where its death ends the game (deathmode
     /// com, the default) everything we own and the income we would earn over the horizon (rs073: the commander went
     /// 1700 out for an extractor on `risk=0` priced at its 2500 metal, and its death lost the game at 17:21)
+    /// A unit at the prices our jobs are valued at: what its metal and energy would turn into if spent now.
+    // Counted at its bare metal cost instead, a Construction Bot's rest read 90 against a stake at the jobs' prices
+    // (p_m=86.8) of 1406126, and the commander refused to finish it at our lab (rs247 f=4200 `rest=90 com_risk=997`)
+    pub fn priced(&self, d: &Def, eco: &Eco) -> f32 {
+        d.cost_m * eco.p_m + d.cost_e * eco.p_e
+    }
+
     fn at_stake(&self, g: &Game, eco: &Eco, b: &Def) -> f32 {
-        let v = b.value(self.defs.e_per_m);
+        let v = self.priced(b, eco);
         if !b.commander
             || self
                 .setup
@@ -1336,7 +1343,7 @@ impl Brain {
             .values()
             .filter(|o| o.done)
             .filter_map(|o| self.def(o.def))
-            .map(|d| d.cost_m * eco.p_m + d.cost_e * eco.p_e)
+            .map(|d| self.priced(d, eco))
             .sum();
         v.max(owned + (eco.m_inc * eco.p_m + eco.e_inc * eco.p_e) * self.horizon(g))
     }
@@ -1370,7 +1377,7 @@ impl Brain {
         stake: f32,
         hold: f32,
         (ready, raider): (f32, f32),
-    ) -> (f32, f32, usize) {
+    ) -> (f32, f32, usize, f32, f32) {
         let cover: Vec<(Vec3, f32)> = self
             .army
             .members
@@ -1378,6 +1385,20 @@ impl Brain {
             .filter_map(|u| self.world.own.get(u))
             .map(|o| (o.pos, hold))
             .chain(std::iter::once((self.home, 1.0)))
+            // home is where what holds it stands, not the start point alone: our lab and our towers hold as it does.
+            // Home read as one point, the commander 150 from it at our own lab read caught, and it refused to finish a
+            // Construction Bot there at `com_risk=251327 way=0.00` and a Sentry at 303945 (rs247 f=4200)
+            .chain(
+                self.world
+                    .own
+                    .values()
+                    .filter(|o| o.done)
+                    .filter(|o| {
+                        self.def(o.def)
+                            .is_some_and(|d| d.factory || (!d.mobile && d.is_armed()))
+                    })
+                    .map(|o| (o.pos, 1.0)),
+            )
             .collect();
         // the share of a raid that catches it at q, `r` seconds before a raider gets there: by the cover it reaches
         // first among those that hold
@@ -1423,8 +1444,22 @@ impl Brain {
             );
             on_way = on_way.max(x * (1.0 - alone));
         }
-        let risk = stake * ((1.0 - hold) * exposure(reach, busy) * caught).max(on_way);
-        (risk, on_way, pts)
+        // - and at the site it stands with the army's share or its own against what can come there by the job's end,
+        // the better of the two: any raid read as one it loses, one Rascal-class raider 1.4 s off kept it from a Sentry
+        // at our base it would have won alone (`com_risk=303945 hold=0.73 reach=1.4 caught=1.00`, rs247 f=4200)
+        let them = self.raid_by(
+            g,
+            pos,
+            walked / b.speed.max(f32::EPSILON) + busy,
+            self.their_first(),
+        );
+        let mine = [(def, 1.0)];
+        let alone = super::army::share(
+            self.force_of(&mine, &them).strength(),
+            self.force_of(&them, &mine).strength(),
+        );
+        let risk = stake * ((1.0 - hold.max(alone)) * exposure(reach, busy) * caught).max(on_way);
+        (risk, on_way, pts, reach, caught)
     }
 
     /// Seconds before an enemy fighter we know of can have p in its reach: the nearest of those remembered, from where
@@ -3135,7 +3170,7 @@ impl Brain {
             let stake = self.at_stake(g, eco, b);
             let hold = self.com_hold();
             for p in out.iter_mut().filter(|p| p.what != "mex") {
-                let (risk, on_way, pts) = self.com_risk(
+                let (risk, on_way, pts, _, _) = self.com_risk(
                     g,
                     b,
                     o.def,
@@ -3158,7 +3193,7 @@ impl Brain {
         // and it died there at 5:01 with our army 770 against 454)
         if b.speed > 0.0 {
             let stake = self.at_stake(g, eco, b);
-            let mine = b.value(ev);
+            let mine = self.priced(b, eco);
             for p in out.iter_mut() {
                 let (secs, dmg, n) = self.route_fire(
                     g,
@@ -4020,16 +4055,19 @@ impl Brain {
             // share of its hp it gives, of the game it carries: `taken=1630` of 2931 for one tower 427 off in their half
             // read as won, and it walked on at 1410 hp to die to the raiders behind it (rs246 f=21060-22399)
             let chosen = on_ours.is_empty() && d.commander && ends;
+            // its verdict is logged (`chose=kill/hp-share`): rs247's spectator could not tell a refusal from no fight
+            let mut cover_why = String::new();
             let pays = !chosen || {
                 let kill: f32 = foes
                     .iter()
                     .filter_map(|e| self.def(e.def))
-                    .map(|ed| ed.value(self.defs.e_per_m))
+                    .map(|ed| self.priced(ed, &eco))
                     .sum();
                 let stake = self.at_stake(g, &eco, d);
-                kill * eco.p_m > (taken / hp.max(f32::EPSILON)).min(1.0) * stake
+                let give = (taken / hp.max(f32::EPSILON)).min(1.0) * stake;
+                cover_why = format!(" chose={kill:.0}/{give:.0}");
+                kill > give
             };
-            let mut cover_why = String::new();
             let (what, to) = if wins && pays && near.is_some() && (!kited || chased) {
                 let target = foes
                     .iter()
@@ -4184,7 +4222,7 @@ impl Brain {
                     .chain(home_shot)
                     .collect();
                 cands.sort_by(|a, b| a.1.total_cmp(&b.1));
-                cover_why = format!(
+                cover_why += &format!(
                     " cover=[{}{}]",
                     if shot(&self.home) { "home:shot " } else { "" },
                     cands
@@ -5701,7 +5739,6 @@ impl Brain {
         // in our Vehicle Plant at (2329,1032) with every job at home priced below zero, and the path from (2061,1434)
         // ran west through the middle: it was there at 23:05, fought there and died there at 24:25 (rs245 f=41171,
         // the deep capture's `REPAIR 16412`, the only order it had)
-        let ev = self.defs.e_per_m;
         let com = self.def(bdef).filter(|b| b.commander).map(|b| {
             let (_, raider, ready) = self.spot_hold(g);
             (b, self.at_stake(g, eco, b), self.com_hold(), raider, ready)
@@ -5720,14 +5757,14 @@ impl Brain {
                     return false;
                 };
                 let left = (1.0 - g.unit_progress(o.id)).clamp(0.0, 1.0);
-                let rest = od.value(ev) * left;
+                let rest = self.priced(od, eco) * left;
                 let busy = left * od.build_time / b.build_speed.max(f32::EPSILON);
-                let (risk, way, _) =
+                let (risk, way, _, reach, caught) =
                     self.com_risk(g, b, bdef, p, o.pos, busy, stake, hold, (ready, raider));
                 let ok = risk < rest;
                 if !ok {
                     why.push(format!(
-                        "{}#{}@{:.0},{:.0} rest={rest:.0} com_risk={risk:.0} way={way:.2}",
+                        "{}#{}@{:.0},{:.0} rest={rest:.0} com_risk={risk:.0} way={way:.2} stake={stake:.0} hold={hold:.2} reach={reach:.1} busy={busy:.1} caught={caught:.2}",
                         od.name, o.id, o.pos.x, o.pos.z
                     ));
                 }

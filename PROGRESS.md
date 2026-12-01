@@ -2901,3 +2901,19 @@ Hooked 1.1.1, Armada against BARb's Cortex. rs229 W, 230 L, 231 W, 232-233 L, 23
 - `[ANV-HELP]` acted: 11 assists at home, far ones refused; but it refused our own unfinished labs at home
   (com_risk 24839-65652, way=0.04) - open: the help weighs the commander's risk against the rest of the building, not
   what the building is worth to the game. `[ANV-TIDE]`: the stand list keeps the stand our own Tidal covers (open).
+
+### rs247 (WIN 5:39) and rs248 (LOSS 27:28) on 10f8d75
+
+- rs247: the commander's leaves stayed on our side (`cover=` all home-side). Their commander walked into our base
+  alone and died to a Sentry, Pawns and Hammers. See docs/spectator/rs247.md.
+- The help refusals at our own lab (rs247 f=4200 `armck rest=90 com_risk=251327 way=0.00`) came from three faults,
+  each fixed and checked offline on rs247's tape (at f=4200 it now assists the Construction Bot):
+  - **Units.** Every price was the jobs' (`p_m=86.8`, the stake 1406126), but the building's rest, a builder's own
+    loss and the fight gate's kill were counted at bare metal cost. All are now `priced()` = cost at p_m and p_e.
+  - **Home was one point.** Our finished labs and armed towers now hold as home does in `com_risk`'s cover.
+  - **The site read any raid as lost.** The commander's own share against what can reach the site by the end of the
+    job now counts, the better of it and the army's.
+  - The logs now show it: `stake= hold= reach= busy= caught=` on each HELP refusal, and the fight gate's verdict
+    (`chose=kill/hp-share`) on SAFE lines.
+- Open: `p_m` swings 1 <-> 87 within seconds (rs247 f=4200-4860), live and offline alike, so every priced stake
+  swings with it.
