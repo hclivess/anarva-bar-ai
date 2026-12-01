@@ -3061,3 +3061,15 @@ Hooked 1.1.1, Armada against BARb's Cortex. rs229 W, 230 L, 231 W, 232-233 L, 23
     `frame_risk=0 won=1.00`.
   - `[ANV-FAC]` lists every unit the lab could pick, each with its fight and raid value, so the low Centurion value can
     be read: the raid forecast is one Rover.
+- **rs259 (LOSS 55:27) on 88a4486, game 1 of the batch.** Below the Hooked winners on economy and army through 42:00,
+  though never on both two minutes running. The thinking time ran away late in the game: the army pass took 3.9 s a
+  minute at 40:00 with 68 of theirs remembered, 85 s at 50:00 (155), and 331 of 364 s at 55:00 (182). The game ran
+  at about a sixth of its speed.
+  - The advanced vehicle plant made a Bull at 25:49, then a Mauser only at 42:09. The tape to 46:00 logs no idle pick,
+    so it always had a unit it wanted. Metal sat at 0-0.1 of 1450-1500 from f=50100 to f=71700 (28:00-40:00), and the
+    plant was starved like every other spender. The economy never grew, as in rs256.
+- **Change after rs259 (ce70509):** the guard reads their army in groups, as a player does. Their armed units of one
+  kind within one weapon range of each other form one disc that holds every member's possible place, weighted by
+  their number. On rs259's tape the army pass takes 2.9/5.3/9.0 s a minute at 47/50/52 min, against 37/85/164 s live
+  (the replay machine is about 2.3x faster, judging by the builders). rs258's intercept on Grunt #9015 is unchanged.
+  `[ANV-TIME]` now splits the army pass into its parts, and `[ANV-FAC]` logs a lab that finds no pick worth building.
