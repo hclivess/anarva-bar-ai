@@ -1647,6 +1647,14 @@ impl Brain {
                 .filter_map(|u| self.world.own.get(u))
                 .map(|o| (o.def, 1.0))
                 .collect();
+            // the move type of the kind that sets the body's pace: the route the army walks is its route
+            let walker = body
+                .iter()
+                .filter_map(|u| self.world.own.get(u))
+                .filter_map(|o| self.def(o.def))
+                .filter(|d| d.path_type >= 0)
+                .min_by(|a, b| a.speed.total_cmp(&b.speed))
+                .map(|d| d.path_type);
             // the main body: the members not out on a chase
             let ours = self.force_of(&us, &self.enemy_mix());
             // what stays home while the body is out: the members posted on raiders or out on a chase, our armed buildings,
@@ -2104,21 +2112,40 @@ impl Brain {
                         .min(among())
                 };
                 let t = (at.d2(&c) + search) / speed.max(f32::EPSILON);
-                // the towers on the way are fought too: every armed building whose reach crosses the line from our army to
+                // the towers on the way are fought too: every armed building whose reach crosses the route from our army to
                 // the target (rs076: `attack (5784,1608) n=11 ... approach=0` through a belt of LLTs and HLLTs at x=4900-5800;
-                // 14 Pawns lost for no kill, 10:55-11:09)
-                let on_way: Vec<(i32, f32)> = self
+                // 14 Pawns lost for no kill, 10:55-11:09). The route is the one the army walks, the engine's path for its
+                // slowest kind: the straight line missed what the ground bends the walk past (rs252 9:16: `attack (72,1232)
+                // ... way=0/0` along z=1250, the walk went by z=860-940 under Guards #62 (1232,752), seen at 4:46, and #73;
+                // 5 Pawns and a Centurion lost). A path of length l keeps every point p with |c-p| + |p-at| <= l, so only
+                // towers whose reach touches that ellipse can be on it, and the path is asked for only when one does.
+                let towers: Vec<(i32, Vec3, f32)> = self
                     .world
                     .enemies
                     .values()
-                    .filter(|s| s.pos.d2(&at) > self.def(s.def).map_or(0.0, |sd| sd.range_ground))
                     .filter_map(|s| {
                         self.def(s.def)
                             .filter(|sd| !sd.mobile && sd.is_armed())
-                            .map(|sd| (s, sd))
+                            .map(|sd| (s.def, s.pos, sd.range_ground))
                     })
-                    .filter(|(s, sd)| seg_dist(s.pos, c, at) <= sd.range_ground)
-                    .map(|(s, _)| (s.def, 1.0))
+                    .filter(|t| t.1.d2(&at) > t.2)
+                    .collect();
+                let l = walker
+                    .and_then(|pt| self.path_len(g, pt, c, at, 0.0))
+                    .unwrap_or(c.d2(&at));
+                let near: Vec<&(i32, Vec3, f32)> = towers
+                    .iter()
+                    .filter(|t| t.1.d2(&c) + t.1.d2(&at) - 2.0 * t.2 <= l)
+                    .collect();
+                let route = match (near.is_empty(), walker) {
+                    (false, Some(pt)) => g.path_points(pt, c, at, 0.0),
+                    _ => Vec::new(),
+                };
+                let route = if route.len() >= 2 { route } else { vec![c, at] };
+                let on_way: Vec<(i32, f32)> = near
+                    .iter()
+                    .filter(|t| route.windows(2).any(|w| seg_dist(t.1, w[0], w[1]) <= t.2))
+                    .map(|t| (t.0, 1.0))
                     .collect();
                 let way = self.force_of(&on_way, &us);
                 let mut g = guard(at, t);
@@ -2286,7 +2313,7 @@ impl Brain {
                     let v = (taken + killed - loss - home_lost + field) / t.max(1.0 / FPS);
                     let home_s = home_force.strength();
                     let rest_s = rest.strength();
-                    let why = format!("taken={taken:.0} killed={killed:.0} loss={loss:.0} home_lost={home_lost:.0} home={home_s:.0}/{rest_s:.0} raid_t={raid_t:.0} army_m={army_m:.0} keep={keep:.2} approach={approach:.0} t={t:.0} t_fight={t_fight:.0} reinf={:.0} razed={razed:.2} t_hold={t_hold:.0} field={field:.0} hold={hold:.2} gs={gs:.0} guard={:.0}/{:.0} way={:.0}/{:.0} ours={:.0}/{:.0}", more.strength(), g.dps, g.hp, way.dps, way.hp, ours.dps, ours.hp);
+                    let why = format!("taken={taken:.0} killed={killed:.0} loss={loss:.0} home_lost={home_lost:.0} home={home_s:.0}/{rest_s:.0} raid_t={raid_t:.0} army_m={army_m:.0} keep={keep:.2} approach={approach:.0} t={t:.0} t_fight={t_fight:.0} reinf={:.0} razed={razed:.2} t_hold={t_hold:.0} field={field:.0} hold={hold:.2} gs={gs:.0} guard={:.0}/{:.0} way={:.0}/{:.0} route={} ours={:.0}/{:.0}", more.strength(), g.dps, g.hp, way.dps, way.hp, if near.is_empty() { 0 } else { route.len() }, ours.dps, ours.hp);
                     (gs, Some((v, why)))
                 };
                 let (gs, home) = eval(g, less(fe_all, g_army));
