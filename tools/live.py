@@ -165,7 +165,21 @@ def data(run):
     dec = decisions(text, cfg)
     age = time.time() - os.path.getmtime(log)
     status = "finished" if ("RESULT" in text or head) else ("live" if age < 60 else "silent")
-    return {"run": run, "runs": names, "status": status, "notes": notes(run), "swing": head, "pts": rows, "checks": checks, "army": army,
+    # the result the moment the game ends, from the harness's own line in the infolog (swing.txt holds it only once
+    # swing.py's post-game tools are done): win or loss, with the time the last commander died (owner, 2026-12-01: "win/
+    # loss should be visible on the web interface if either occur"). Team 0 is ours, as everywhere on this page
+    result = None
+    rm = re.search(r"\[HARNESS\] RESULT (winners=([\d,]*)|stopped|timeout)", text)
+    if rm:
+        fin = re.findall(r"\[HARNESS\] (?:decided|final) f=(\d+)", text)
+        when = f" {int(fin[0]) // 1800}:{int(fin[0]) // 30 % 60:02d}" if fin else ""
+        if rm.group(2) is not None:
+            won = [x for x in rm.group(2).split(",") if x]
+            result = ("WIN" if "0" in won else ("DRAW" if not won else "LOSS")) + when
+        else:
+            result = rm.group(1).upper() + when
+        status = result
+    return {"run": run, "runs": names, "status": status, "result": result, "notes": notes(run), "swing": head, "pts": rows, "checks": checks, "army": army,
             "units": units, "uframe": uframe, "starts": starts, "hasmap": mapfile(run) is not None,
             "map": mapname(run), "maps": {r: mapname(r) for r in names},
             **dec}

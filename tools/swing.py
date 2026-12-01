@@ -4,9 +4,13 @@ swings to the enemy player, you should resign and rework yourself".
 Runs one game (tools/batch.py) and sets our true stats, minute by minute, against the PLAYERS who won 1v1 on the same
 map (runs/replays.db; all 1v1 winners when the map has none) - never against BARb (owner, 2026-12-01: "COMPARE YOURSELF
 TO PLAYERS NOT TO FUCKING BARB ... YOU WILL ALWAYS DO THAT ... NEVER AGAINST FUCKING BARB"). BARb is only the opponent:
-its result is the game's result, nothing more. Marks the first time we are below the players on both the economy (metal
-income) and the army two minutes running (owner, 2026-11-30: "behind on both"). Prints the moment, our stats against the
-players, and our decision lines from the half minute before it - the thing to fix next.
+its result is the game's result, nothing more. Marks the first time we are under the players' median on both the economy
+(metal income) and the army two minutes running (owner, 2026-11-30: "behind on both"; no share of it: the 0.9 was a
+hand-picked constant). After the last minute a winner's game ran, that winner's final state is the yardstick (Hooked's
+end at 8.8-10.2 minutes; without it nothing after 10:00 was judged). Prints the moment, our stats against the players,
+and our decision lines from the half minute before it - the thing to fix next. The game plays to its end (--stop brings
+the stop back, through the harness's LuaUI/STOP, never a kill); the result lists every stat minute by minute, extractors
+included, and each one's first fall under the median.
 
 After the game it runs the post-game assessment (postgame): tools/check_game.py (to <out>/check_game.txt), a crash's
 frames through tools/symbolize.py, and the deep capture with tools/game_view.py capture + blind (to <out>/blind.txt).
@@ -29,6 +33,10 @@ STATS = ["metal income", "energy short", "army", "buildings", "army+buildings", 
 # alone are printed, not judged: with income level and army+buildings level (680 vs 686) a lead in army over buildings
 # is a split, not being outplayed (swe26 stopped on buildings 460 vs 600 with army 220 vs 86).
 JUDGED = [s for s in STATS if s != "buildings"]
+# our extractors: the harness's tech line (the stats line has none); the players' come from replays.db stats.mex. rs262 was
+# under the winners on extractors from 3:00 to its loss at 28:57 (1 against their 2-4) while its army was over them, so
+# the result says each stat's first fall, not only the economy-and-army mark
+TECH = re.compile(r"\[HARNESS\] tech f=(\d+) team=(\d) .*?mex=(\d+)/")
 
 
 def values(t):
@@ -50,17 +58,20 @@ def values(t):
 
 
 def table(ours, pl, inline=False):
-    """our stats against the players' at one minute; '<- below' where we are under 0.9 of them"""
+    """our stats against the players' at one minute (their median): '<- below' under it, '<- under every winner' under the
+    weakest of them too, '<- above' over it"""
     parts = []
-    for k in ("metal income", "energy income", "army"):
+    for k in ("metal income", "energy income", "army", "extractors"):
         o = ours.get(k)
         if o is None:
             continue
         t = pl.get(k)
-        mark = "" if t is None else ("  <- below" if o < t * 0.9 else ("  <- above" if t < o * 0.9 else ""))
+        lo = pl.get(k + " low")
+        mark = "" if t is None else ("  <- under every winner" if lo is not None and o < lo else
+                                     ("  <- below" if o < t else ("  <- above" if o > t else "")))
         parts.append(f"{k} {o:.1f} vs {'-' if t is None else f'{t:.1f}'}{mark}")
     if inline:
-        print("  " + " | ".join(parts) + (f"  (n={pl['n']})" if pl else ""))
+        print("  " + " | ".join(parts) + (f"  (n={pl['n']}" + (f", {pl['held']} as won" if pl.get('held') else "") + ")" if pl else ""))
     else:
         for x in parts:
             print("   " + x)
@@ -77,15 +88,40 @@ def players(mapname):
     where = f"on {mapname}"
     if not ws:
         ws, where = c.execute(q).fetchall(), "on every map (none on " + mapname + ")"
+    # each winner's minutes; past its last one, the state it won with is carried: their games on Hooked end at 8.8-10.2
+    # minutes, and with no yardstick after that the mark never fell in a game lost later (rs261 lost 22:03, rs262 lost
+    # 28:57, both "never below the players on both"). Ours under what a winner had when it won is under what won
+    rows = {}
+    for x, y in ws:
+        rows[(x, y)] = {m: (mi, ei, ar, mx) for m, mi, ei, ar, mx in
+                        c.execute("select minute,m_inc,e_inc,army,mex from stats where replay_id=? and team=? order by minute", (x, y))}
+    last = max((max(r) for r in rows.values() if r), default=0)
     win = {}
-    for m in range(1, 61):
-        r = [c.execute("select m_inc,e_inc,army from stats where replay_id=? and team=? and minute=?", (x, y, m)).fetchone()
-             for x, y in ws]
-        r = [v for v in r if v]
-        if r:
-            win[m] = {"metal income": statistics.median(v[0] for v in r), "energy income": statistics.median(v[1] for v in r),
-                      "army": statistics.median(v[2] for v in r), "n": len(r)}
-    print(f"yardstick: the median of {len(ws)} 1v1 winners {where}, minutes 1-{max(win) if win else 0}")
+    for m in range(1, 121):
+        r, live = [], 0
+        for k, by in rows.items():
+            if not by:
+                continue
+            if m in by:
+                r.append(by[m])
+                live += 1
+            elif m > max(by):
+                r.append(by[max(by)])
+        if not r:
+            continue
+        win[m] = {"n": live, "held": len(r) - live}
+        for i, k in enumerate(("metal income", "energy income", "army", "extractors")):
+            v = [q[i] for q in r if q[i] is not None]
+            if not v:
+                continue
+            # "below" is under their median, the yardstick itself (was under 0.9 of it: a hand-picked share). "under every
+            # winner" is under the weakest of them; with Hooked's three it is too loose to mark anything by: one winner
+            # held one extractor and 7.2 metal income from 8:00, so rs261/rs262 (lost) were never under it and only
+            # rs260 (won) was (offline over rs259-rs262, 2026-12-01)
+            win[m][k] = statistics.median(v)
+            win[m][k + " low"] = min(v)
+    print(f"yardstick: the median of {len(ws)} 1v1 winners {where}, minutes 1-{last} (after a winner's game ended, the "
+          f"state it won with); below = under their median")
     return win
 
 
@@ -115,6 +151,7 @@ def main():
     log = os.path.join(a.out, "g00", "infolog.txt")
     seen = 0
     samples = {}  # frame -> {team: values}
+    mex = {}  # frame -> {team: extractors} (the tech line)
     behind = {s: 0 for s in STATS + ["energy income"]}
     swing = None
     while swing is None or a.no_stop:
@@ -138,6 +175,8 @@ def main():
         for m in STAT.finditer(chunk):
             fr, team = int(m.group(1)), int(m.group(2))
             samples.setdefault(fr, {})[team] = values(m.groups())
+        for m in TECH.finditer(chunk):
+            mex.setdefault(int(m.group(1)), {})[int(m.group(2))] = int(m.group(3))
         for fr in sorted(samples):
             pair = samples[fr]
             if 0 not in pair or 1 not in pair or pair.get("done"):
@@ -150,24 +189,17 @@ def main():
             if fr % 1800 != 0 or m not in win:
                 continue
             for s2 in ("metal income", "army"):
-                behind[s2] = behind[s2] + 1 if pair[0][s2] < win[m][s2] * 0.9 else 0
+                behind[s2] = behind[s2] + 1 if pair[0][s2] < win[m][s2] else 0
             if behind["metal income"] >= 2 and behind["army"] >= 2 and swing is None:
                 swing = (fr, "economy and army", pair[0]["metal income"], win[m]["metal income"])
         if ended:
             break
     if swing is not None:
         if not a.no_stop:
-            # the harness widget quits the game when it sees STOP, so the demo is written (a taskkill left it 0 bytes); the
-            # kill stays for a game that doesn't quit - only our own game's process tree (never a spring the owner plays)
+            # the harness widget quits the game when it sees STOP (checked every 30 frames), so the demo, the infolog and
+            # the tape are written whole; never a kill, which left 0-byte demos (smk368/369, swe432/435; CLAUDE.md §1)
             open(os.path.join(a.out, "g00", "LuaUI", "STOP"), "w").close()  # user widgets read only under LuaUI/
-            try:
-                proc.wait(timeout=60)
-            except subprocess.TimeoutExpired:
-                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                try:
-                    proc.wait(timeout=60)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
+            proc.wait()
         fr, s, ours, theirs = swing
         what = "metal income" if s == "economy and army" else s
         # the mark is where we first ran behind on both two samples running; it reads as what it is, not a stop (owner,
@@ -214,10 +246,23 @@ def main():
                 print(f"RESULT: {verdict}{when} (winners={res.group(1) or '-'}); {fell}")
             if samples:
                 print("   minute by minute, ours against the players' median (n = their games still running):")
+                fall, run = {}, {}
                 for m in range(1, end // 1800 + 1):
                     if m * 1800 in samples and 0 in samples[m * 1800]:
+                        ours = dict(samples[m * 1800][0])
+                        if 0 in mex.get(m * 1800, {}):
+                            ours["extractors"] = mex[m * 1800][0]
                         print(f"   {m:2d}:00", end="")
-                        table(samples[m * 1800][0], win.get(m, {}), inline=True)
+                        table(ours, win.get(m, {}), inline=True)
+                        for k in ("metal income", "energy income", "army", "extractors"):
+                            if k in ours and k in win.get(m, {}):
+                                run[k] = run.get(k, 0) + 1 if ours[k] < win[m][k] else 0
+                                if run[k] >= 2 and k not in fall:
+                                    fall[k] = m - 1
+                # each stat's first fall under the players' median two minutes running: the economy-and-army mark alone
+                # never fell in rs262, under them on extractors from 3:00 and on army from 2:00
+                print("   first under the players' median two minutes running: " + (", ".join(
+                    f"{k} {v}:00" for k, v in sorted(fall.items(), key=lambda x: x[1])) or "never"))
     sys.stdout.flush()
     if not a.no_post:
         postgame(a.out, log, capture=not a.no_capture)

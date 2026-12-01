@@ -239,7 +239,8 @@ is a decision nobody made.
   [SCRIPT_SIGHT.md](SCRIPT_SIGHT.md).
 - **Mark the moment we are outplayed** (owner, 2026-11-26: "monitor every stat - energy, metal, army, damage taken vs
   dealt"). `tools/swing.py` finds the swing: below the players who won 1v1 on the same map (their median in
-  `runs/replays.db`) by more than a tenth on both the economy (metal income) and the army, two minutes running (owner,
+  `runs/replays.db`; past a winner's last minute, the state it won with) on both the economy (metal income) and the army,
+  two minutes running (owner,
   2026-11-30: "stop only if the player is behind on both the economy and the army"). Never against BARb (owner,
   2026-12-01: "COMPARE YOURSELF TO PLAYERS NOT TO FUCKING BARB ... YOU WILL ALWAYS DO THAT"): BARb is the opponent, its
   result is the result; every comparison in reports, notes and tools is against the players.

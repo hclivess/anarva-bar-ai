@@ -23,6 +23,8 @@ h1 small{font-weight:500;color:var(--mut);font-size:14px;margin-left:8px}
 .pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);background:var(--card);font-size:12px;font-weight:600}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--faint)}
 .live .dot{background:var(--good);animation:p 1.6s infinite}
+.pill.win{border-color:var(--good);color:var(--good);font-size:14px}.pill.win .dot{background:var(--good)}
+.pill.loss{border-color:var(--bad);color:var(--bad);font-size:14px}.pill.loss .dot{background:var(--bad)}
 @keyframes p{50%{opacity:.35}}
 select{font:inherit;padding:4px 8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
 .sp{flex:1}
@@ -232,7 +234,9 @@ function renderNotes(D){
 }
 
 function render(D){
- $('#stt').textContent=D.status;$('#st').className='pill '+(D.status==='live'?'live':'');
+ $('#stt').textContent=D.status;
+ const R=(D.result||'').split(' ')[0];
+ $('#st').className='pill '+(D.status==='live'?'live':'')+(R==='WIN'?' win':R==='LOSS'?' loss':'');
  renderNotes(D);
  $('#sw').textContent=D.swing||'';
  $('#run').innerHTML=D.runs.map(r=>`<option value="${esc(r)}" ${r===D.run?'selected':''}>${esc(r)}${(D.maps||{})[r]?' · '+esc(D.maps[r]):''}</option>`).join('');

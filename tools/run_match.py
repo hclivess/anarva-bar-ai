@@ -144,8 +144,11 @@ def main():
     try:
         p.wait(timeout=args.minutes * 60 if args.minutes > 0 else None)
     except subprocess.TimeoutExpired:
-        p.kill()
-        print("timeout, killed")
+        # through the harness, never a kill: the widget quits on LuaUI/STOP and the engine writes the demo, the infolog and
+        # the tape whole (a kill left 0-byte demos that could never be replayed: smk368/369, swe432/435)
+        open(os.path.join(args.out, "LuaUI", "STOP"), "w").close()
+        print("wall-clock limit: STOP written, waiting for the game to quit", flush=True)
+        p.wait()
     print(f"exit={p.returncode} wall={time.time() - t0:.0f}s")
 
 
