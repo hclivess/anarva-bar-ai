@@ -139,20 +139,43 @@ impl Brain {
         let key = (def, at.x as i32, at.z as i32, radius as i32, facing);
         {
             let mut c = self.site_cache.borrow_mut();
-            if c.0 != g.frame {
-                *c = (g.frame, Default::default());
+            if c.0 != self.epoch {
+                *c = (self.epoch, Default::default());
             }
             if let Some(&p) = c.1.get(&key) {
                 return p;
             }
         }
         let t = std::time::Instant::now();
-        let p = g.find_build_site(def, at, radius, self.spacing(), facing);
+        // a site kept from an earlier pass, nothing gone since: none stays none (an added blocker frees no square), a
+        // site stands if the engine still passes it - its search at the site itself takes it first, being the nearest
+        let kept = self
+            .site_keep
+            .borrow()
+            .get(&key)
+            .filter(|k| k.0 >= self.static_gone)
+            .map(|k| k.1);
+        let search = || g.find_build_site(def, at, radius, self.spacing(), facing);
+        let (p, what) = match kept {
+            Some(None) => (None, "site.keep"),
+            Some(Some(q)) => match g.find_build_site(def, q, 0.0, self.spacing(), facing) {
+                Some(r) if (r.x - q.x).abs() < 1.0 && (r.z - q.z).abs() < 1.0 => {
+                    (Some(q), "site.keep")
+                }
+                _ => (search(), "site"),
+            },
+            None => (search(), "site"),
+        };
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
         let mut m = self.job_ms.borrow_mut();
-        let e = m.entry("site").or_insert((0.0, 0));
-        e.0 += t.elapsed().as_secs_f64() * 1000.0;
+        let e = m.entry(what).or_insert((0.0, 0));
+        e.0 += ms;
         e.1 += 1;
         drop(m);
+        self.asked(what, ms);
+        if what == "site" {
+            self.site_keep.borrow_mut().insert(key, (self.epoch, p));
+        }
         self.site_cache.borrow_mut().1.insert(key, p);
         p
     }

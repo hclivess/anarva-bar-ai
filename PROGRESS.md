@@ -3143,3 +3143,147 @@ sends. Next: either the army answers a raid on a standing building (what a playe
 - rs263's army log at the Tidal's death (f=3300-3600): `defend kept (1984,1280) n=1 ours=169 enemy=324`. The one Pawn
   was guarding the corner extractor, 500 from the pond, and was outmatched there too. `guards_by` credits the same
   guard (and the ones the lab will make) to every site at once; the army can put it at only one.
+
+## 2026-12-02: the freeze and the catch-up (owner's game: two Anarvās vs a player, Comet Catcher Remake)
+
+Owner: "it was freezing down to 1 fps since the beginning", "it started stalling at 6m", "the game crashed", and "i think
+the catch up actually ruins your entire decision tree". Measured offline with `decide` on rs264 (Comet Catcher, the AI's
+own ms per game minute from `[ANV-TIME]`), no game until the end:
+
+- **Start, 1 fps from frame 0, and the panic at 5:43:** the start route search grew as n^2 and indexed a 16-wide bit
+  set (`index out of bounds: the len is 16 but the index is 16`). Rebuilt in start.rs; rs264 ran 22 minutes with no
+  panic, and its start choice now takes 2.8 s (`[ANV-START] ms start_all=2810`) where rs264 itself waited 60 s.
+- **Decisions depended on the wall clock.** The builders skipped weighing an Assist helper once the tick had used one
+  engine frame of real time (`tick.elapsed() > 1/FPS`), so a slow machine, or a second AI in the same process, took
+  other decisions than a fast one, and `decide` could not replay them. Now one helper is weighed per tick, the one
+  unweighed longest: the same on any machine.
+- **A unit's force value was rebuilt from scratch for every unit at every metal spot of every lab the commander
+  weighed:** 950k calls a game minute at 12 us (rs264 12:00: `force_value=11507` of `lab=13086` ms). What does not depend
+  on the unit (both mixes, both forces, their fighters, the raid on our side) is now taken once a frame (`force_ctx`).
+  It must be dropped wherever its inputs change in the frame (raid_home set after the D-gun, a unit joining or leaving
+  the army, the group spacing that splash reads), and `our_force_met`'s cache with the spacing too: kept, the values
+  after it differed from fresh ones (rs264 f=10950, a post's `held=39` cached against 32 fresh). Cached and uncached
+  runs of `decide` on rs264 to 15:05 now give the same log line for line.
+- **The spot bound cost more than it saved.** The straight-line bound in `constructor_value_now` took a force value
+  per spot to pass over 421 of 746460 spots a game minute. Removed, with the same decisions.
+
+AI ms per game minute on rs264, from 8:00 (before -> after): 1234/8407/12517/7344/10396/16663/12119/11029 ->
+889/5932/8792/5279/7121/11161/8418/7060. Still heavy at 12:00 (11 s of each 60 s); the rest is the lab's walk over
+every spot for every candidate (`cv.mexloop` about 5.9 s, `cv.head` 1.8 s): next to cut, deterministically.
+- Left: `[ANV-LAND]` lines vary in order between two `decide` runs (a HashMap's order), which is harmless to the
+  decisions but breaks a line-for-line diff.
+- **Second pass.** The force value's sums over their mix are kept once a frame (`MixSum`: adding n of a kind changes
+  one term of each sum, not the whole pair table). `can_build_at` is memoized for the frame, cleared when a unit is made
+  or dies. The raid paths (one engine path per building of ours, 100-260 us each live) are kept until a building of
+  either side goes up or comes down, not one frame. Each change was checked with `decide` on rs264: the same picks (the
+  `MixSum` change moved only digits, in 64 lines); AI ms per game minute from 8:00 is now
+  624/4356/6891/4051/5876/8567/6274/4809.
+- **Live is about 3x `decide`.** An engine path costs 100-260 us live against 2 us read off the tape. rs265 (self-play on
+  Comet Catcher, the code before the second pass, `docs/spectator/rs265.md`) ran with no panic to its end (Armada won at
+  20:54), at real time up to 7:00. It fell behind from 12:00 as Armada's base grew to 310 units, 62 constructors, 8 labs
+  and 75 Sentries. At 20:00 its AI took 73.5 s per game minute: `options=67681` ms, `tower=51907/1094` calls, `lab=10179`,
+  `path=7907/76084`. The tower job's cost grows with the base, so the next profile is rs265's own tape. (62
+  constructors and 8 tier-1 labs is a play gap too: no winner builds that.)
+- **Third pass, on rs265's own tape** (`decide`, AI ms per game minute at 20:00 with 310 units; 44615 at the start):
+  - who stands behind a tower site (the raid's ground up to each building) is kept per site until a building goes up,
+    finishes or comes down, with each extractor's spot metal found once (`behind_cache`): 22336;
+  - `raid_first` asked once a site and frame for every builder's tower and extractor jobs (`raid_first_memo`), and the
+    armed buildings framed by others gathered once a job instead of once a site (`armed_up`): 18838;
+  - the tower job's path sites are spaced against every site already in, not only those of the same path. rs265 put 731
+    sites in a job, of which 86 were half a reach apart: 8953. This one changes picks: 555 of 767 on rs265, mostly
+    which spot of the same ground a Sentry goes to. The mix: towers 403 -> 407, extractors 101 -> 132, energy 139 -> 147,
+    and the first tower at the same frame. On rs264, 1 pick of 1172 (a Sentry 190 away);
+  - the extractors standing (ours and theirs) gathered once a job search instead of a walk over every unit at every
+    spot (`extractors`, `spot_open_in`): `mex` 1933 -> 858, `cv.mexloop` 1522 -> 1130, total 7401.
+  - how a raid comes to each building of ours (where it stands to fire, the walk up to it, the box around both) is
+    worked out once per raid reach instead of again at each tower site (`raid_ways`); a site tests the box first:
+    `tower.behind` 1131 -> 361 ms, its misses 1054 -> 179.
+  Every step but the spacing gave the same picks and orders on rs264 and rs265 (only last-digit differences, which vary
+  between two runs of the same code). The rest at 20:00: `tower=2629/1258` calls (`tower.behind` 1095), `lab.out=1571`,
+  `plans=1281`.
+- **The play gap rs265 shows:** towers are about half of all builder picks (403 of 767), with 75 Sentries standing at
+  20:00. No winner builds that many; the tower's worth against a raid is the next thing to read in the replays.
+- **Tried and dropped: keeping path lengths until the ground changes.** It cut the engine path queries on rs264 from
+  547627 to 40443, but the engine updates its path estimate a little at a time after a building goes up, so a kept length
+  goes stale: the commander's path to the lab site read 243 at f=495 and 513 at f=765 with nothing built between, and
+  the lab moved in the build order (rs264 decide, a check that asked the tape again on every kept answer). Path lengths
+  stay kept for one frame.
+- **The army's late-game cost (rs266, Comet Catcher self-play).** From 25:00 the AI time per game minute rose from 10 s
+  to 149 s (31:00 live: `army=123727`, of it `army.attack=82170/1190`, `army.raiders=35853/1190`). Sub-timers on the
+  replayed tape put 38.8 of 44.4 s of the attack in the guards: `us` holds our units one by one, so every guard of every
+  target (65 a pass) worked out each enemy kind's dps against each of our ~100 units again, weapons and reach included.
+  Now each kind's dps against the body is worked out once a pass (`force_us`); their towers' dps and the attack's
+  approach, cover and prize once per target instead of once per case; a raider's places and its dps per kind pair once a
+  pass. rs266 team 0 at 31:00, replayed: army 85006 -> 11859 ms, total 98182 -> 24727 ms a game minute (`army.attack`
+  5516, `army.raiders` 2936). rs264 and rs265 decide: the same picks and orders (only digits differ).
+- **Per-kind memos, the raid's strength once a pass.** `retake`, `fighters_in_time` and `lab_held` value each kind once
+  (`force_of(&[(id, 1.0)])` is exact: weight 1.0), and `raid_strength` memoizes the raid against our mix by every input
+  it reads (`e_inc`, `e_sto_theirs`, `spacing`). rs266 team 1 at 31:00: 27504 -> 10322 ms a game minute; rs264 and rs265
+  decide unchanged.
+- **The freeze is a frame, not a minute (2026-12-02, owner's 1 fps game).** `[ANV-TIME]` now logs the worst frame of
+  the minute, its split by part and the frames over the 33 ms a frame has (`worst= over= worst_at= worst_parts=`).
+  rs266 team 0 replayed to 31:00: worst 557 ms (builders 172 + army 378, f=54360), 113 frames a minute over. Every pass
+  ran on the slow update's frame (f % 15 == 0) and the army's on every other one of those; the 14 frames between did
+  nothing. Now, by frame number (never the clock, so the same game takes the same decisions on any machine):
+  - the army decides on its own frame, the one farthest from both slow passes (f % 30 == 7), reading the world fresh;
+  - the idle builders are queued at the slow update and weighed one a frame (`pick_next`), each read where it stands;
+  - the pass memos (`FrameCache`) hold while the world they read stands (`epoch`, the frame of the last world read),
+    so the builders weighed one a frame share them as they did when weighed together (without it builders' time
+    doubled: team 1 18504 -> 28596 ms).
+  rs266 at 31:00 replayed: team 0 worst 557 -> 314 ms (now the army tick alone), builders' worst frame ~70 ms; team 1
+  worst 294 -> 115 ms, total 19639 -> 14839 ms. The army's own tick (att.eval/att.path over ~1300 targets) is the
+  remaining spike.
+  - Offline hides the engine: decide answers path and site queries from the tape. Live rs266 (old binary, 41:00-48:00)
+    spent `path=54209/167706` and `site=33843/23627` ms a game minute in the engine - most of it the lab sites (2 places
+    x 4 facings per lab kind per builder pick: `lab=42654/2505`). A path kept past its frame was stale before
+    (engine estimate updates lazily, rs264 f=495/765), so the next cut is fewer queries, not longer-kept answers.
+  - rs264 decide with the new cadence: army ticks and posts the same count (1179 FORM, 5634 POST); picks 1172 -> 920
+    and drops 3 -> 17, which the tape cannot judge (orders given on frames the game never ordered on read back as none).
+- **Fewer engine questions (2026-12-02).**
+  - The jobs line now counts each engine query under the timed part that asked it (`path@att.path=`, `site@lab.site=`).
+    rs266 team 0 replayed to 31:00: of 44061 path queries a game minute, the army's attack search asked 25484, the
+    constructor value's spot loop 5797, the lab sites 4984.
+  - Build sites kept past their pass (`site_keep`): the engine takes the nearest square no immobile object blocks within
+    the spacing (GameHelper.cpp `ClosestBuildPos`; mobile units read `OCCUPIED`, which passes), so an added building
+    only fails squares. A kept site is re-tested at itself (4 squares instead of up to (2 x radius / 16)^2) and stands
+    if it passes; one is searched again after any immobile unit we knew of is gone. Not seen: wrecks reclaimed and
+    buildings leaving sight, after which the kept site is still buildable but maybe not the nearest.
+  - The attack search asks the path only when a tower's place on the route depends on it (a path is no shorter than
+    the line: a tower inside the line's ellipse is near whatever the path). rs264 decide: army lines identical; rs266:
+    25484 -> 19469 queries a game minute.
+  - The harness widget: foes cached per team and only the last stats entry read (the whole history was fetched every 5
+    game seconds); rs266's widget ran LuaUI out of memory at 44:01, which also took the STOP and game-over quit with it.
+  - rs267 (Anarva vs Anarva, Comet Catcher, Armada won 18:21): stable, worst frame 626 ms (builders), the army never
+    spiked; it ended before the minutes rs266 froze in. The top asker was the constructor value's spot loop:
+    `options=14663/191`, `path@cv.mexloop=4987/66204` ms/queries a game minute at 18:00 for team 1.
+  - The spot loop now values each spot at its straight-line travel first: the path is no shorter, and every term of
+    the value falls with the travel except the rebuild, which the bound leaves out. A spot that can't make the jobs
+    that count even then is passed over without a path. Checked on every spot of rs267 team 1: the bound was never
+    below the spot's value; path queries 66204 -> 19698 a game minute.
+- **Decisions were not deterministic (2026-12-02).** Every `HashMap` was seeded at random per process, so walks over
+  them (sums of floats, ties) went in a different order each run: two runs of one binary on the rs267 tape differed in
+  318 log lines - and the same game on two machines could too, against the rule that the same game takes the same
+  decisions. `crate::det` gives every map the same hash with fixed keys; two runs now match line for line. (The
+  ANV-LAND differences between runs were likely this.)
+  - The tape still can't judge a change that drops engine queries: a path the live game read from the AI's own cache
+    was never asked, so it is not on the tape (rs267 with the spot bound: 25050 path questions unanswered, the
+    neutral answer given). A query cut is judged by its proof and a check that runs both ways, not by the log diff.
+- **rs268 (Hooked 1.1.1, Armada vs BARb hard Cortex): lost at 45:07.** Spectator: docs/spectator/rs268.md.
+  - Speed: 45 game minutes in 236 s, worst frame 110 ms; `path@cv.mexloop` 400-2200 a minute (22-84k in rs267). Only
+    24-50 of our units, so the late freeze at 400+ units is still untested. `options` grew to 24 ms a call by 41:00
+    with 32 units, and `path@lab.site` led the path askers in 39 of 45 minutes.
+  - Against the 3 players who won 1v1 on Hooked: income and extractors under theirs from 9:00 (7-13 against 14.2, 1-3
+    against 4); the commander built no extractor all game. Our army was 3-8x the one we faced at 7-11 but attacked
+    guessed starts ((1114,1209), (648,511)...) while theirs was at (48,1880); the commander was first seen at 7:43.
+  - The Armada types in `[ANV-FOES]` (`armwar#17719` in sight at f=81000, `armanac`, `armpw`) are not a stale record:
+    BARb fielded Graverobbers (`cornecro`, hit at 4:50, a blip read as one at 8:40), which raise our wrecks as theirs.
+- **The commander's extractor: the paired tower was dropped after it was chosen (2026-12-02).** rs268 f=630: the near
+  spot (1976,1272) read `pair=armllt held_t=0.99` and still `kept=3/1835 v=-223`. The commander's value is the income it
+  brings forward of the lab's first constructor (`lead`, ~3 s here) plus the later spots moved forward, and both that and
+  the rebuild read the bare spot's `held=0.00`, not the share the chosen option keeps. They now read `kept/left`: offline
+  the spot reads `kept=185/1835 v=642` and the commander's order becomes Solar, extractor, Solar, lab (before: Solar,
+  Solar, lab, no extractor). The replay view (docs/replay_view_hooked_commander_mex.md): the Hooked winners' commanders
+  took 5 extractors before 6:00 and lost 2, which made 3208 metal for 250; across 17 deep 1v1 games, 25 commander
+  extractors taken after the enemy's first fighter lost 2 (8%), a raider came in range of only 23% of them, a median 91 s
+  after. Still open: `safe` counts the raid from the earliest moment the fastest raider could be there.
+

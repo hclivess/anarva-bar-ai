@@ -1,7 +1,7 @@
 //! Unit and weapon facts, read live from the game's defs at start. They replace facts.as (gen_facts.py), the
 //! CircuitDef threat numbers and the JSON configs: what a unit is, costs, builds and does to each other unit comes
 //! from here and nowhere else.
-use std::collections::HashMap;
+use crate::det::HashMap;
 use std::ffi::CString;
 use std::os::raw::{c_char, c_int};
 
@@ -554,7 +554,7 @@ impl Defs {
             e_ours: 0.0,
             e_sto_theirs: 0.0,
             e_sto_ours: 0.0,
-            landed: HashMap::new(),
+            landed: HashMap::default(),
         }
     }
 

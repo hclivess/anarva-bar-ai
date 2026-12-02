@@ -17,8 +17,9 @@
 //! Replayed with changed code, the AI can ask what the game never asked: the last answer written for that question is
 //! given if there is one, else a miss is counted and a neutral answer given (a path: the straight line, its least
 //! length); the replay prints the misses, so a decision read against them is read knowing which answers were guessed.
+use crate::det::HashMap;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
 use std::io::Write;
 use std::os::raw::{c_char, c_int, c_void};
@@ -60,7 +61,7 @@ struct Tape {
 thread_local! {
     /// offline: the AI's log lines, as the engine would have written them
     static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-    static TAPES: RefCell<HashMap<c_int, Tape>> = RefCell::new(HashMap::new());
+    static TAPES: RefCell<HashMap<c_int, Tape>> = RefCell::new(HashMap::default());
 }
 
 fn with<R>(id: c_int, f: impl FnOnce(&mut Tape) -> R) -> R {

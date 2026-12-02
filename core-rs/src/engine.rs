@@ -1,6 +1,6 @@
 //! The engine side: one AI per skirmish AI id, and the dispatch of the engine's events to the brain.
+use crate::det::HashMap;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::os::raw::{c_int, c_void};
 
 use crate::brain::Brain;
@@ -15,7 +15,7 @@ pub struct Ai {
 
 thread_local! {
     /// The engine calls an AI from its simulation thread only, so per-thread state is the whole state.
-    static AIS: RefCell<HashMap<c_int, Ai>> = RefCell::new(HashMap::new());
+    static AIS: RefCell<HashMap<c_int, Ai>> = RefCell::new(HashMap::default());
 }
 
 pub unsafe fn init(id: c_int, cb: *const SSkirmishAICallback) -> c_int {

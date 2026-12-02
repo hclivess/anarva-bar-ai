@@ -70,6 +70,9 @@ pub const OPT_ALT: i16 = UNIT_COMMAND_OPTION_ALT_KEY as i16;
 pub const OPT_CTRL: i16 = UNIT_COMMAND_OPTION_CONTROL_KEY as i16;
 /// Game command ids (engine Sim/Units/CommandAI/Command.h and BAR's gadgets).
 pub const CMD_ATTACK: i32 = 20;
+/// engine command ids (Sim/Units/CommandAI/Command.h)
+pub const CMD_GUARD: i32 = 25;
+pub const CMD_REPAIR: i32 = 40;
 pub const CMD_STOCKPILE: i32 = 100;
 pub const CMD_MANUALFIRE: i32 = 105;
 pub const CMD_TRAJECTORY: i32 = 120;
@@ -88,6 +91,11 @@ pub struct Game {
     pub res_e: c_int,
     pub frame: i32,
     ids: Vec<c_int>,
+    /// `can_build_at`'s answers this frame (`build_frame`): the ground's blocking changes only as the sim steps or a unit
+    /// is created or dies (`forget_sites`). Asked again for every metal spot of every lab site and builder, 619k callbacks
+    /// a game minute (rs264 decide 12:00: 623 ms in the replay alone)
+    build_seen: std::cell::RefCell<crate::det::HashMap<(c_int, u32, u32, i32), bool>>,
+    build_frame: std::cell::Cell<i32>,
 }
 
 impl Game {
@@ -101,6 +109,8 @@ impl Game {
             res_e: 1,
             frame: 0,
             ids: vec![0; 32768],
+            build_seen: Default::default(),
+            build_frame: std::cell::Cell::new(-1),
         };
         g.team = cb!(g, Game_getMyTeam);
         g.ally = cb!(g, Game_getMyAllyTeam);
@@ -352,8 +362,23 @@ impl Game {
             .collect()
     }
     pub fn can_build_at(&self, def: c_int, p: Vec3, facing: i32) -> bool {
+        if self.build_frame.get() != self.frame {
+            self.forget_sites();
+            self.build_frame.set(self.frame);
+        }
+        let key = (def, p.x.to_bits(), p.z.to_bits(), facing);
+        if let Some(&ok) = self.build_seen.borrow().get(&key) {
+            return ok;
+        }
         let mut a = p.arr();
-        cb!(self, Map_isPossibleToBuildAt, def, a.as_mut_ptr(), facing)
+        let ok = cb!(self, Map_isPossibleToBuildAt, def, a.as_mut_ptr(), facing);
+        self.build_seen.borrow_mut().insert(key, ok);
+        ok
+    }
+
+    /// Drop `can_build_at`'s answers: a unit was created or died, and the ground it blocks with it.
+    pub fn forget_sites(&self) {
+        self.build_seen.borrow_mut().clear();
     }
     /// The engine's nearest buildable site within `radius`, `min_dist` squares clear of other buildings; None if none.
     pub fn find_build_site(

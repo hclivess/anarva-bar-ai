@@ -1,6 +1,6 @@
 //! The game's setup script (the lobby's start script): start boxes, teams, sides, mod options. A player reads all of
 //! this in the lobby before the game starts.
-use std::collections::HashMap;
+use crate::det::HashMap;
 
 use crate::game::Vec3;
 
@@ -88,9 +88,9 @@ pub struct Setup {
 impl Setup {
     pub fn read(script: &str, map_w: f32, map_h: f32) -> Setup {
         let game = parse(script);
-        let mut boxes = HashMap::new();
-        let mut sides = HashMap::new();
-        let mut team_ally = HashMap::new();
+        let mut boxes = HashMap::default();
+        let mut sides = HashMap::default();
+        let mut team_ally = HashMap::default();
         for (name, s) in &game.sub {
             if let Some(n) = name
                 .strip_prefix("allyteam")

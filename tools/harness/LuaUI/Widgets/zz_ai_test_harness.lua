@@ -49,16 +49,26 @@ local dmgOutM, dmgInM = {}, {}
 -- widgets get no attacker in UnitDamaged (unsynced code may not learn who fired): the damage is credited to the teams not
 -- allied with the victim, shared equally (in a 1v1, the one opponent)
 local gaia = Spring.GetGaiaTeamID()
+-- each team's foes, once: alliances are fixed for the game. A new table per hit was garbage made faster than LuaUI's
+-- collector frees it in the big late fights (rs266: LuaUI at 871 MB at 37:25, the widget removed at 44:01 with ~700 units)
+local foesCache = {}
+local function foesOf(team)
+	local f = foesCache[team]
+	if f then return f end
+	f = {}
+	for _, t in ipairs(Spring.GetTeamList()) do
+		if t ~= gaia and not Spring.AreTeamsAllied(t, team) then f[#f + 1] = t end
+	end
+	foesCache[team] = f
+	return f
+end
 function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer)
 	if decided or paralyzer or damage <= 0 or unitTeam == gaia then return end
 	local ud = UnitDefs[unitDefID]
 	if not ud or (ud.health or 0) <= 0 then return end
 	local hp = Spring.GetUnitHealth(unitID) or 0
 	local m = math.min(damage, math.max(0, hp + damage)) * ud.metalCost / ud.health  -- hp is after the hit; no overkill
-	local foes = {}
-	for _, t in ipairs(Spring.GetTeamList()) do
-		if t ~= gaia and not Spring.AreTeamsAllied(t, unitTeam) then foes[#foes + 1] = t end
-	end
+	local foes = foesOf(unitTeam)
 	if #foes == 0 then return end
 	dmgInM[unitTeam] = (dmgInM[unitTeam] or 0) + m
 	for _, t in ipairs(foes) do dmgOutM[t] = (dmgOutM[t] or 0) + m / #foes end
@@ -85,7 +95,9 @@ local function teamLine(teamID)
 			end
 		end
 	end
-	local hist = Spring.GetTeamStatsHistory(teamID, 0, Spring.GetTeamStatsHistory(teamID))
+	-- the last entry only: the whole history (one table per 16 s of game) was fetched on every line (rs266, see foesOf)
+	local n = Spring.GetTeamStatsHistory(teamID) or 0
+	local hist = n > 0 and Spring.GetTeamStatsHistory(teamID, math.max(0, n - 1), n) or nil
 	local last = hist and hist[#hist] or {}
 	return string.format("team=%d units=%d army_m=%d static_m=%d m_inc=%.1f e_inc=%.0f m=%d/%d e=%d/%d killed_m=%d lost_m=%d dmg_out=%d dmg_in=%d build_m=%d dmgm_out=%d dmgm_in=%d",
 		teamID, #units, army, eco, mInc or 0, eInc or 0, mCur or 0, mStor or 0, eCur or 0, eStor or 0,

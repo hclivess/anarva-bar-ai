@@ -93,6 +93,37 @@ pub struct EnemyCtx {
     pub budget_m: f32,
 }
 
+/// `Brain::force_ctx`: the per-frame part of a unit's force value.
+pub struct ForceCtx {
+    them: Vec<(i32, f32)>,
+    us: Vec<(i32, f32)>,
+    ours: Force,
+    en: Force,
+    raid: Option<RaidCtx>,
+    /// their units seen and their budget's mix (`EnemyCtx`), each with its `MixSum` against `us` and its dps on our base
+    seen: Vec<(i32, f32, MixSum, f32)>,
+    scaled: Vec<(i32, f32, MixSum, f32)>,
+    /// each of `fighters` with its `MixSum` against `us`
+    answer: Vec<(i32, MixSum)>,
+}
+
+/// `dps_vs(a, us)` kept as its two sums, so the dps against `us` with `n` more of one kind is the one kind's term
+/// changed: every other kind's term does not depend on it (a blast's share of one kind follows that kind's own count)
+#[derive(Clone, Copy, Default)]
+struct MixSum {
+    num: f32,
+    den: f32,
+}
+
+/// `Brain::raid_ctx`: the raid on our side (`inv`), our army (`mine`) and its force against it (`ours`), and what the
+/// raid stands to take (`stake`).
+struct RaidCtx {
+    inv: Vec<(i32, f32)>,
+    mine: Vec<(i32, f32)>,
+    ours: Force,
+    stake: f32,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Force {
     pub dps: f32,
@@ -761,28 +792,134 @@ impl Brain {
     /// player does - with what it sees: the metal goes into whichever of its tier-1 fighters does most against our
     /// army with the new units in it (a bomber is met by anti-air, not by the mix that cannot shoot it).
     pub fn force_value(&self, d: &Def, n: f32, their_metal: f32) -> f32 {
-        let them = self.enemy_mix();
-        let mut us = self.our_mix();
-        let ours = self.our_force_met();
-        let en = self.enemy_force_vs(&us);
+        let c = self.force_ctx();
         let with = Force {
-            dps: ours.dps + n * self.dps_vs(d, &them),
-            hp: ours.hp + n * d.health,
+            dps: c.ours.dps + n * self.dps_vs(d, &c.them),
+            hp: c.ours.hp + n * d.health,
         };
-        // the enemy spends the metal either way: against our army with the new units, or against it without them
-        let base = self.answer(en, &us, their_metal);
-        match us.iter_mut().find(|p| p.0 == d.id) {
-            Some(p) => p.1 += n,
-            None => us.push((d.id, n)),
-        }
-        // and what they already have hits the army with the new units in it: area damage takes more of a bigger clump
+        // what they already have hits the army with the new units in it: area damage takes more of a bigger clump
         // of one kind (rs078: Pawns ranked first at every lab pick, armpw=4.5-9.8 against armwar=2.5-7.9, while
         // Levelers killed 59 of them; the enemy's dps was taken against the army before the Pawn was added)
-        let en_with = self.enemy_force_vs(&us);
-        let met = self.answer(en_with, &us, their_metal);
+        // `dps_vs(a, &us)` from the sums taken once a frame: the kind added is the only term that changes (rs264 decide
+        // 12:00: rebuilt over the whole mix for every attacker at every spot, 7 us a call, 545k calls a game minute)
+        let w_old = c.us.iter().find(|p| p.0 == d.id).map_or(0.0, |p| p.1);
+        let term = |a: &Def, w: f32| {
+            if w > 0.0 {
+                w * d.health * self.defs.dps_n(a, d, w) * self.in_reach(a, d)
+            } else {
+                0.0
+            }
+        };
+        let plus = |a: &Def, m: MixSum| {
+            let den = m.den + n * d.health;
+            if den > 0.0 {
+                (m.num - term(a, w_old) + term(a, w_old + n)) / den
+            } else {
+                0.0
+            }
+        };
+        let on = |set: &[(i32, f32, MixSum, f32)]| {
+            let mut f = Force::default();
+            for &(u, w, m, on_base) in set {
+                if let Some(a) = self.def(u) {
+                    let on_us = plus(a, m);
+                    f.dps += w * if on_us > 0.0 { on_us } else { on_base };
+                    f.hp += w * a.health;
+                }
+            }
+            f
+        };
+        let (fs, fe) = (on(&c.seen), on(&c.scaled));
+        let en_with = if fe.strength() > fs.strength() {
+            fe
+        } else {
+            fs
+        };
+        // their metal goes into whichever of their fighters (`their_fighters`) does most against our army
+        let answer = |en: Force, dps: &dyn Fn(&Def, MixSum) -> f32| {
+            if their_metal <= 0.0 {
+                return en;
+            }
+            let ev = self.defs.e_per_m;
+            c.answer
+                .iter()
+                .filter_map(|&(i, m)| self.def(i).map(|r| (r, m)))
+                .map(|(r, m)| {
+                    let k = their_metal / r.value(ev).max(f32::EPSILON);
+                    Force {
+                        dps: en.dps + k * dps(r, m),
+                        hp: en.hp + k * r.health,
+                    }
+                })
+                .max_by(|a, b| a.strength().total_cmp(&b.strength()))
+                .unwrap_or(en)
+        };
+        let met = answer(en_with, &plus);
+        // the enemy spends the metal either way: against our army with the new units, or against it without them
+        let base = answer(c.en, &|_, m: MixSum| {
+            if m.den > 0.0 {
+                m.num / m.den
+            } else {
+                0.0
+            }
+        });
         stakes_of(self)
-            * (share(with.strength(), met.strength()) - share(ours.strength(), base.strength()))
-            + self.raid_value(d, n)
+            * (share(with.strength(), met.strength()) - share(c.ours.strength(), base.strength()))
+            + self.raid_value_in(&c, d, n)
+    }
+
+    /// What `force_value` and `raid_value` read that does not depend on the unit valued: both armies' mixes, our force
+    /// met and theirs against it, their fighters, and the raid on our side with what our buildings stand to lose - taken
+    /// once a frame, as `enemy_ctx`. Rebuilt for every unit at every metal spot of every lab the idle commander weighs,
+    /// 950k calls a game minute at 12 us each froze the game (rs264 decide 12:00: `force_value=11507` ms of `lab=13086`
+    /// a game minute; owner, 2026-12-02: "it was freezing down to 1 fps since the beginning")
+    pub fn force_ctx(&self) -> std::rc::Rc<ForceCtx> {
+        if let Some((t, c)) = self.force_cache.borrow().as_ref() {
+            if *t == self.now {
+                return c.clone();
+            }
+        }
+        let them = self.enemy_mix();
+        let us = self.our_mix();
+        let ours = self.our_force_met();
+        let en = self.enemy_force_vs(&us);
+        let fighters = self.their_fighters();
+        let sum = |a: &Def| {
+            let mut m = MixSum::default();
+            for &(t, w) in &us {
+                if let Some(td) = self.def(t) {
+                    m.num += w * td.health * self.defs.dps_n(a, td, w) * self.in_reach(a, td);
+                    m.den += w * td.health;
+                }
+            }
+            m
+        };
+        let e = self.enemy_ctx();
+        let with_sums = |set: &[(i32, f32)]| -> Vec<(i32, f32, MixSum, f32)> {
+            set.iter()
+                .map(|&(u, w)| match self.def(u) {
+                    Some(a) => (u, w, sum(a), self.dps_vs(a, &e.base)),
+                    None => (u, w, MixSum::default(), 0.0),
+                })
+                .collect()
+        };
+        let (seen, scaled) = (with_sums(&e.seen), with_sums(&e.scaled));
+        let answer = fighters
+            .iter()
+            .map(|&i| (i, self.def(i).map(sum).unwrap_or_default()))
+            .collect();
+        let c = std::rc::Rc::new(ForceCtx {
+            them,
+            us,
+            ours,
+            en,
+            raid: self.raid_ctx(),
+            seen,
+            scaled,
+            answer,
+        });
+        *self.force_cache.borrow_mut() = Some((self.now, c.clone()));
+        c
     }
 
     /// What `n` more of `d` are worth against the raiders seen on our side now: our standing buildings are what they
@@ -790,7 +927,27 @@ impl Brain {
     /// against the meeting of the whole armies, a Pawn read 0.009 of its cost while two Incisors took 8 extractors,
     /// 7 solars and 2 Construction Bots in 2:15 (rs052).
     pub fn raid_value(&self, d: &Def, n: f32) -> f32 {
-        let ev = self.defs.e_per_m;
+        self.raid_value_in(&self.force_ctx(), d, n)
+    }
+
+    fn raid_value_in(&self, c: &ForceCtx, d: &Def, n: f32) -> f32 {
+        let Some(r) = &c.raid else {
+            return 0.0;
+        };
+        let with = Force {
+            dps: r.ours.dps + n * self.dps_vs(d, &r.inv),
+            hp: r.ours.hp + n * d.health,
+        };
+        let mut against = r.mine.clone();
+        against.push((d.id, n));
+        let theirs = self.force_of(&r.inv, &against);
+        r.stake
+            * (share(with.strength(), theirs.strength())
+                - share(r.ours.strength(), theirs.strength()))
+    }
+
+    /// The raid on our side and what it meets, whatever unit is added: none when no raid is seen or forecast.
+    fn raid_ctx(&self) -> Option<RaidCtx> {
         let (home, enemy_home) = (self.home, self.enemy_home);
         let mut inv: BTreeMap<i32, f32> = BTreeMap::new();
         for e in self
@@ -821,7 +978,7 @@ impl Brain {
         }
         let inv: Vec<(i32, f32)> = inv.into_iter().collect();
         if inv.is_empty() {
-            return 0.0;
+            return None;
         }
         let mut mine: BTreeMap<i32, f32> = BTreeMap::new();
         for o in self
@@ -834,13 +991,7 @@ impl Brain {
         }
         let mine: Vec<(i32, f32)> = mine.into_iter().collect();
         let ours = self.force_of(&mine, &inv);
-        let with = Force {
-            dps: ours.dps + n * self.dps_vs(d, &inv),
-            hp: ours.hp + n * d.health,
-        };
-        let mut against = mine.clone();
-        against.push((d.id, n));
-        let theirs = self.force_of(&inv, &against);
+        let ev = self.defs.e_per_m;
         // a building is worth what it costs to replace plus what it makes over the horizon, as the jobs that build them
         // are valued: at cost alone, 7 extractors weighed ~350 here against ~1200 each in a constructor's job, and the
         // lab made constructors to rebuild what the raiders were taking (rs053: armck=15.8-17.3 against armpw=9.8-10.1
@@ -868,30 +1019,20 @@ impl Brain {
                 b.value(ev) + makes * self.h
             })
             .sum();
-        stake
-            * (share(with.strength(), theirs.strength())
-                - share(ours.strength(), theirs.strength()))
+        Some(RaidCtx {
+            inv,
+            mine,
+            ours,
+            stake,
+        })
     }
 
-    /// The enemy force `en` after it puts `metal` into whichever of its tier-1 fighters makes it strongest against `us`.
-    fn answer(&self, en: Force, us: &[(i32, f32)], metal: f32) -> Force {
-        if metal <= 0.0 {
-            return en;
-        }
-        let ev = self.defs.e_per_m;
+    /// Their labs' options that fight (`their_options`).
+    fn their_fighters(&self) -> Vec<i32> {
         self.their_options()
             .into_iter()
-            .filter_map(|i| self.def(i))
-            .filter(|r| self.is_fighter(r))
-            .map(|r| {
-                let k = metal / r.value(ev).max(f32::EPSILON);
-                Force {
-                    dps: en.dps + k * self.dps_vs(r, us),
-                    hp: en.hp + k * r.health,
-                }
-            })
-            .max_by(|a, b| a.strength().total_cmp(&b.strength()))
-            .unwrap_or(en)
+            .filter(|&i| self.def(i).is_some_and(|r| self.is_fighter(r)))
+            .collect()
     }
 
     /// Raiders on our side that the army as a whole cannot catch (it moves at its slowest unit) are run down by the
@@ -1605,7 +1746,15 @@ impl Brain {
             g.log(&format!("[ANV-WEDGED] f={} #{u} free", g.frame));
         }
         self.army.stuck = stuck;
-        self.defs.spacing = self.group_spacing();
+        let spacing = self.group_spacing();
+        if spacing != self.defs.spacing {
+            // splash reads it: every dps changes, and the forces taken this frame with it (`force_ctx`, `our_force_met`).
+            // Kept, the force values after it differed from the same values taken fresh (rs264 decide f=10950: a post's
+            // `held=39` cached against 32 fresh)
+            self.defs.spacing = spacing;
+            *self.force_cache.borrow_mut() = None;
+            self.met_cache.set(None);
+        }
         let mut tp = std::time::Instant::now();
         self.hunt(g);
         self.time_part("army.hunt", &mut tp);
@@ -1651,6 +1800,24 @@ impl Brain {
                 .filter_map(|u| self.world.own.get(u))
                 .map(|o| (o.def, 1.0))
                 .collect();
+            // a kind of theirs' dps against our body, the same for every guard of this pass: worked out once per kind. `us`
+            // holds our units one by one, so each was a walk over them and their weapons again for every guard of every
+            // target (rs266 31:00: `army.attack=46902/1190` ms a game minute replayed)
+            let dps_us: std::cell::RefCell<crate::det::HashMap<i32, f32>> = Default::default();
+            let force_us = |m: &[(i32, f32)]| -> Force {
+                let mut f = Force::default();
+                for &(u, w) in m {
+                    if let Some(d) = self.def(u) {
+                        let v = *dps_us
+                            .borrow_mut()
+                            .entry(u)
+                            .or_insert_with(|| self.dps_vs(d, &us));
+                        f.dps += w * v;
+                        f.hp += w * d.health;
+                    }
+                }
+                f
+            };
             // the move type of the kind that sets the body's pace: the route the army walks is its route
             let walker = body
                 .iter()
@@ -1723,7 +1890,7 @@ impl Brain {
                     })
                     .map(|e| (e.def, 1.0))
                     .collect();
-                let (fe, fs) = (self.enemy_force(), self.force_of(&seen, &us));
+                let (fe, fs) = (self.enemy_force(), force_us(&seen));
                 Force {
                     dps: (fe.dps - fs.dps).max(0.0),
                     hp: (fe.hp - fs.hp).max(0.0),
@@ -1830,7 +1997,7 @@ impl Brain {
                         m.push((e.def, w));
                     }
                 }
-                let mut fg = self.force_of(&m, &us);
+                let mut fg = force_us(&m);
                 // what of their army we have not seen stands where it comes from, their base, and defends what it reaches
                 // before we do (rs033: every raid read here=0 from seen units alone; the army went in 1-14 at a time and
                 // lost 2103 metal for 89)
@@ -2152,6 +2319,26 @@ impl Brain {
                 .map(|d| d.value(self.defs.e_per_m))
                 .sum::<f32>()
                 + their_army_m;
+            // their armed buildings, each with its dps against our body: the same for every target, worked out once
+            // instead of again for each target and each case (rs266 31:00: `army.attack=82170/1190` ms a game minute, every
+            // enemy unit walked five times per target)
+            let mut tower_dps: crate::det::HashMap<i32, f32> = Default::default();
+            let armed_static: Vec<(i32, Vec3, f32, f32)> = self
+                .world
+                .enemies
+                .values()
+                .filter_map(|s| {
+                    self.def(s.def)
+                        .filter(|sd| !sd.mobile && sd.is_armed())
+                        .map(|sd| (s.def, s.pos, sd.range_ground))
+                })
+                .map(|(k, p, r)| {
+                    let dps = *tower_dps
+                        .entry(k)
+                        .or_insert_with(|| force_us(&[(k, 1.0)]).dps);
+                    (k, p, r, dps)
+                })
+                .collect();
             for &(at, def, unseen_com) in &cands {
                 let Some(d) = self.def(def) else { continue };
                 let is_com = def == self.their_com;
@@ -2192,24 +2379,26 @@ impl Brain {
                 // ... way=0/0` along z=1250, the walk went by z=860-940 under Guards #62 (1232,752), seen at 4:46, and #73;
                 // 5 Pawns and a Centurion lost). A path of length l keeps every point p with |c-p| + |p-at| <= l, so only
                 // towers whose reach touches that ellipse can be on it, and the path is asked for only when one does.
-                let towers: Vec<(i32, Vec3, f32)> = self
-                    .world
-                    .enemies
-                    .values()
-                    .filter_map(|s| {
-                        self.def(s.def)
-                            .filter(|sd| !sd.mobile && sd.is_armed())
-                            .map(|sd| (s.def, s.pos, sd.range_ground))
-                    })
-                    .filter(|t| t.1.d2(&at) > t.2)
-                    .collect();
-                let l = walker
-                    .and_then(|pt| self.path_len(g, pt, c, at, 0.0))
-                    .unwrap_or(c.d2(&at));
-                let near: Vec<&(i32, Vec3, f32)> = towers
+                let towers: Vec<(i32, Vec3, f32)> = armed_static
                     .iter()
-                    .filter(|t| t.1.d2(&c) + t.1.d2(&at) - 2.0 * t.2 <= l)
+                    .filter(|t| t.1.d2(&at) > t.2)
+                    .map(|t| (t.0, t.1, t.2))
                     .collect();
+                let _tp = super::econ::TimeOnDrop::new(self, "att.path");
+                // a path is no shorter than the straight line: a tower inside the line's ellipse is near whatever the path,
+                // one past it needs the path to say. With none past it the engine is not asked (rs266 decide 31:00: 25484
+                // of 44061 path queries a game minute were this one, ~212 an army tick, most for targets with no tower about)
+                let line = c.d2(&at);
+                let reach = |t: &(i32, Vec3, f32)| t.1.d2(&c) + t.1.d2(&at) - 2.0 * t.2;
+                let l = if towers.iter().any(|t| reach(t) > line) {
+                    walker
+                        .and_then(|pt| self.path_len(g, pt, c, at, 0.0))
+                        .unwrap_or(line)
+                } else {
+                    line
+                };
+                let near: Vec<&(i32, Vec3, f32)> =
+                    towers.iter().filter(|t| reach(t) <= l).collect();
                 let route = match (near.is_empty(), walker) {
                     (false, Some(pt)) => g.path_points(pt, c, at, 0.0),
                     _ => Vec::new(),
@@ -2220,11 +2409,13 @@ impl Brain {
                     .filter(|t| route.windows(2).any(|w| seg_dist(t.1, w[0], w[1]) <= t.2))
                     .map(|t| (t.0, 1.0))
                     .collect();
-                let way = self.force_of(&on_way, &us);
+                drop(_tp);
+                let _tg = super::econ::TimeOnDrop::new(self, "att.guard");
+                let way = force_us(&on_way);
                 let mut g = guard(at, t);
                 // the commander we have not seen is not in the guard by itself: it stands there and fights
                 if unseen_com {
-                    let c = self.force_of(&[(def, 1.0)], &us);
+                    let c = force_us(&[(def, 1.0)]);
                     g = Force {
                         dps: g.dps + c.dps,
                         hp: g.hp + c.hp,
@@ -2243,6 +2434,49 @@ impl Brain {
                     hp: (a.hp - b.hp).max(0.0),
                 };
                 let back = less(g_army, g_there);
+                drop(_tg);
+                let _ta = super::econ::TimeOnDrop::new(self, "att.cover");
+                // what the fight costs: by the square law the winner keeps sqrt(1 - (b/a)^2) of its strength, so that share of
+                // our army is lost; and a tower that outreaches us fires unanswered while we close the difference. What it
+                // buys: every building of theirs under the same towers is ours once they fall (rs045: 22 Pawns went at two
+                // light laser towers on value x keep alone and lost 12 units, 653 metal for 290)
+                let mut approach = 0.0;
+                let mut cover = 0.0f32;
+                for &(_, pos, range, dps) in &armed_static {
+                    let at_target = pos.d2(&at) <= range;
+                    if !at_target && seg_dist(pos, c, at) > range {
+                        continue;
+                    }
+                    if at_target {
+                        cover = cover.max(range);
+                    }
+                    let gap = (range - our_range).max(0.0);
+                    approach += dps * gap / speed.max(f32::EPSILON);
+                }
+                let taken_all: f32 = self
+                    .world
+                    .enemies
+                    .values()
+                    .filter(|s| s.pos.d2(&at) <= cover)
+                    .filter_map(|s| self.def(s.def).filter(|sd| !sd.mobile))
+                    .map(|sd| sd.value(self.defs.e_per_m))
+                    .sum::<f32>()
+                    .max(d.value(self.defs.e_per_m));
+                // and only the survivors take them: our sqrt(keep) left after the fight destroys buildings at its dps until
+                // their new units (their army's strength a metal, at their income) stand as strong as it. A near-even fight
+                // read the whole base as taken by the few left (rs208: forecast 80899 metal taken over the game's attacks,
+                // 145 taken; `taken=6518 keep=0.23` at 10:20)
+                let taken_hp: f32 = self
+                    .world
+                    .enemies
+                    .values()
+                    .filter(|s| s.pos.d2(&at) <= cover)
+                    .filter_map(|s| self.def(s.def).filter(|sd| !sd.mobile))
+                    .map(|sd| sd.health)
+                    .sum::<f32>()
+                    .max(d.health);
+                drop(_ta);
+                let _te = super::econ::TimeOnDrop::new(self, "att.eval");
                 let eval = |g: Force, rest: Force| -> (f32, Option<(f32, String)>) {
                     // their labs make units while we fight: over the fight (the guard's hp at our dps) their income adds its metal
                     // of their army's mix to the guard (rs208: 24 attacks begun at keep 0.00-0.24, every one into a base whose
@@ -2269,50 +2503,6 @@ impl Brain {
                     if us.len() as f32 * keep.max(0.0).sqrt() < 1.0 {
                         return (gs, None);
                     }
-                    // what the fight costs: by the square law the winner keeps sqrt(1 - (b/a)^2) of its strength, so that share of
-                    // our army is lost; and a tower that outreaches us fires unanswered while we close the difference. What it
-                    // buys: every building of theirs under the same towers is ours once they fall (rs045: 22 Pawns went at two
-                    // light laser towers on value x keep alone and lost 12 units, 653 metal for 290)
-                    let mut approach = 0.0;
-                    let mut cover = 0.0f32;
-                    for s in self.world.enemies.values() {
-                        let Some(sd) = self.def(s.def).filter(|sd| !sd.mobile && sd.is_armed())
-                        else {
-                            continue;
-                        };
-                        let at_target = s.pos.d2(&at) <= sd.range_ground;
-                        if !at_target && seg_dist(s.pos, c, at) > sd.range_ground {
-                            continue;
-                        }
-                        if at_target {
-                            cover = cover.max(sd.range_ground);
-                        }
-                        let gap = (sd.range_ground - our_range).max(0.0);
-                        approach +=
-                            self.force_of(&[(s.def, 1.0)], &us).dps * gap / speed.max(f32::EPSILON);
-                    }
-                    let taken: f32 = self
-                        .world
-                        .enemies
-                        .values()
-                        .filter(|s| s.pos.d2(&at) <= cover)
-                        .filter_map(|s| self.def(s.def).filter(|sd| !sd.mobile))
-                        .map(|sd| sd.value(self.defs.e_per_m))
-                        .sum::<f32>()
-                        .max(d.value(self.defs.e_per_m));
-                    // and only the survivors take them: our sqrt(keep) left after the fight destroys buildings at its dps until
-                    // their new units (their army's strength a metal, at their income) stand as strong as it. A near-even fight
-                    // read the whole base as taken by the few left (rs208: forecast 80899 metal taken over the game's attacks,
-                    // 145 taken; `taken=6518 keep=0.23` at 10:20)
-                    let taken_hp: f32 = self
-                        .world
-                        .enemies
-                        .values()
-                        .filter(|s| s.pos.d2(&at) <= cover)
-                        .filter_map(|s| self.def(s.def).filter(|sd| !sd.mobile))
-                        .map(|sd| sd.health)
-                        .sum::<f32>()
-                        .max(d.health);
                     let surv = keep.sqrt();
                     // the field is ours while our survivors outfight what else of their army is left plus what their labs make
                     // meanwhile. Strength goes as the square of an army's size (square law), so sizes are compared by its
@@ -2333,7 +2523,7 @@ impl Brain {
                     let razed = (self.force_of(&us, &[(def, 1.0)]).dps * surv * t_hold.min(self.h)
                         / taken_hp.max(f32::EPSILON))
                     .min(1.0);
-                    let taken = taken * razed;
+                    let taken = taken_all * razed;
                     // and the way out: a tower the fight doesn't raze fires on the army again as it walks back across the
                     // same gap (rs236 7:49-9:40: loss forecast 1030 and 1057 lost in the attack, then 1080 more of Centurions
                     // to a Twin Guard 9:40-10:01 on the way back; `game_view.py fights rs236`, column `after`)
@@ -2455,6 +2645,26 @@ impl Brain {
             // the army took 85 of 107 s a minute with 155 of theirs seen, each guard a walk over all of them)
             let mut gs_at: BTreeMap<i32, f32> = BTreeMap::new();
             let mut stand_s: BTreeMap<(i32, i32), f32> = BTreeMap::new();
+            // and so are the places a raider can go for (our buildings, builders and commander) with our travel to each, and a
+            // raider kind's dps against each kind of ours: the walk over our units and the weapons was made again for every
+            // raider (rs266 31:00: `army.raiders=35853/1190` ms a game minute)
+            let all_ours = standing + army_m;
+            let places: Vec<(&crate::world::Own, &Def, bool, f32, f32)> = self
+                .world
+                .own
+                .values()
+                .filter_map(|o| {
+                    let ours_com = ends && o.def == self.our_com;
+                    self.def(o.def)
+                        .filter(|od| !od.mobile || (od.builder && !od.is_armed()) || ours_com)
+                        .map(|od| {
+                            let t = o.pos.d2(&c) / speed.max(f32::EPSILON);
+                            let hp = if o.hp > 0.0 { o.hp } else { od.health };
+                            (o, od, ours_com, t, hp)
+                        })
+                })
+                .collect();
+            let mut dps_of: crate::det::HashMap<(i32, i32), f32> = Default::default();
             for e in self
                 .world
                 .enemies
@@ -2486,21 +2696,13 @@ impl Brain {
                 // raid that grew from one Grunt to three and a Pounder and died at 8:08 at (2530,1377), after killing seven,
                 // while the army intercepted at our corner 1000 off for a Construction Bot (rs144 f=14340-14453). Its loss
                 // is everything we have, as their commander is everything they have (the attack above)
-                let all_ours = standing + army_m;
-                for o in self.world.own.values() {
-                    let ours_com = ends && o.def == self.our_com;
-                    let Some(od) = self
-                        .def(o.def)
-                        .filter(|od| !od.mobile || (od.builder && !od.is_armed()) || ours_com)
-                    else {
-                        continue;
-                    };
-                    let dps = self.defs.dps(d, od);
+                for &(o, od, ours_com, t, hp) in &places {
+                    let dps = *dps_of
+                        .entry((d.id, od.id))
+                        .or_insert_with(|| self.defs.dps(d, od));
                     if dps <= 0.0 {
                         continue;
                     }
-                    let t = o.pos.d2(&c) / speed.max(f32::EPSILON);
-                    let hp = if o.hp > 0.0 { o.hp } else { od.health };
                     let t_kill = (o.pos.d2(&e.pos) - d.range_ground).max(0.0)
                         / d.speed.max(f32::EPSILON)
                         + hp / dps;
@@ -2749,8 +2951,8 @@ impl Brain {
                         .unwrap_or(std::cmp::Ordering::Equal)
                 });
             let hidden = shooter.map_or(Force::default(), |d| {
-                let one = self.force_of(&[(d.id, 1.0)], &us);
-                self.force_of(&[(d.id, taken / one.dps.max(f32::EPSILON))], &us)
+                let one = force_us(&[(d.id, 1.0)]);
+                force_us(&[(d.id, taken / one.dps.max(f32::EPSILON))])
             });
             let g_here = guard(c, 0.0);
             let here = Force {

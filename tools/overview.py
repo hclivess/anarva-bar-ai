@@ -55,6 +55,8 @@ def steps(run):
          PY + [t("hold_check.py"), run], ROOT, None),
         ("sim_check", "the economy model replayed on every logged state against the harness truth",
          cargo + ["sim_check", "--", os.path.join("..", g)], os.path.join(ROOT, "core-rs"), CARGO_ENV),
+        ("sim_parts", "each part the economy model starts from (income, draw, converters) against the engine at the same frame "
+         "(needs the deep capture)", PY + [t("sim_parts.py"), run], ROOT, None),
         ("decide", "every decision log replayed from the game's tape with today's code (compare with the subsystems above)",
          cargo + ["decide", "--", os.path.join("..", g), "--grep", "[ANV-"], os.path.join(ROOT, "core-rs"), CARGO_ENV),
     ]
