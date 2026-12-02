@@ -89,6 +89,9 @@ pub struct Ghost {
 #[derive(Default)]
 pub struct World {
     pub own: BTreeMap<i32, Own>,
+    /// bumped whenever `own` gains or loses a unit or its units' places are read anew: lists drawn from `own` are kept
+    /// while it stands (`Brain::own_lists`)
+    pub own_gen: u64,
     pub enemies: BTreeMap<i32, Enemy>,
     /// metal value of enemy units we killed / of ours lost
     pub killed_m: f32,
@@ -126,6 +129,7 @@ pub struct World {
 
 impl World {
     pub fn add_own(&mut self, g: &Game, id: i32, done: bool) {
+        self.own_gen += 1;
         let def = g.unit_def(id);
         let pos = g.unit_pos(id);
         self.own.entry(id).or_insert(Own {
@@ -189,6 +193,7 @@ impl World {
                 ));
             }
         }
+        self.own_gen += 1;
         for o in self.own.values_mut() {
             o.pos = g.unit_pos(o.id);
             o.hp = g.unit_health(o.id);
@@ -254,6 +259,7 @@ impl World {
     }
 
     pub fn own_destroyed(&mut self, g: &Game, defs: &Defs, id: i32, attacker: i32) {
+        self.own_gen += 1;
         if let Some(o) = self.own.remove(&id) {
             if let Some(d) = defs.get(o.def) {
                 if o.done {

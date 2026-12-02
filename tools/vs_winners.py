@@ -120,11 +120,18 @@ def main(runs):
 
 
 if __name__ == '__main__':
-    a = sys.argv[1:]
-    while a and a[0].startswith('--'):
+    # options anywhere in the line: given after the run dirs, `--map` was taken as a run dir and the gaps were against all
+    # 110 1v1 winners (rs271 spectator, 2026-12-02)
+    a, runs = sys.argv[1:], []
+    while a:
         if a[0] == '--map':
             MAP = a[1]
+            a = a[2:]
         elif a[0] == '--minutes':
             MIN = list(range(1, int(a[1]) + 1))
-        a = a[2:]
-    main(a)
+            a = a[2:]
+        elif a[0].startswith('--'):
+            sys.exit('unknown option ' + a[0])
+        else:
+            runs.append(a.pop(0))
+    main(runs)

@@ -175,6 +175,8 @@ pub struct Defs {
     /// def) did 190 to ours in 5 s, and ours did 732 to it in 7 s against `dps=47-62` - the duel read `t_die=8.6
     /// t_kill=172` and our commander left it at 0.34 hp in our base
     pub landed: HashMap<(i32, usize), (f32, f32)>,
+    /// shots measured into `landed` so far: what a cache of the damage it shapes is stamped with
+    pub landed_n: u64,
     /// every weapon by its id, once (a hit names its weapon)
     pub weapon: HashMap<i32, Weapon>,
 }
@@ -555,6 +557,7 @@ impl Defs {
             e_sto_theirs: 0.0,
             e_sto_ours: 0.0,
             landed: HashMap::default(),
+            landed_n: 0,
         }
     }
 
@@ -581,6 +584,7 @@ impl Defs {
         let l = self.landed.entry((weapon, armor)).or_insert((0.0, 0.0));
         l.0 += dmg / hit;
         l.1 += 1.0;
+        self.landed_n += 1;
         Some((l.1, l.0 / l.1))
     }
 
@@ -886,6 +890,7 @@ mod tests {
             e_sto_theirs: 0.0,
             e_sto_ours: 0.0,
             landed: Default::default(),
+            landed_n: 0,
             weapon: Default::default(),
         };
         assert!((defs.dps(&com, &brute) - 187.5).abs() < 1e-3);
@@ -933,6 +938,7 @@ mod tests {
             e_sto_theirs: 500.0,
             e_sto_ours: 0.0,
             landed: Default::default(),
+            landed_n: 0,
             weapon: Default::default(),
         };
         // (150 + 500/0.9)/500 = 1.41 shots a second, capped at one a reload: 370/0.9
@@ -993,6 +999,7 @@ mod tests {
             e_sto_theirs: 0.0,
             e_sto_ours: 0.0,
             landed: Default::default(),
+            landed_n: 0,
             weapon: Default::default(),
         };
         assert!(defs.dps_ours(&com, &thud).abs() < 1e-6);

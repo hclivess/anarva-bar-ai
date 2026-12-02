@@ -3287,3 +3287,48 @@ every spot for every candidate (`cv.mexloop` about 5.9 s, `cv.head` 1.8 s): next
   extractors taken after the enemy's first fighter lost 2 (8%), a raider came in range of only 23% of them, a median 91 s
   after. Still open: `safe` counts the raid from the earliest moment the fastest raider could be there.
 
+
+### 2026-12-02: the builder's risk at an extractor was priced twice (rs269, rs270)
+
+rs269 lost at 11:54, rs270 at 10:06 (the commander killed at its base by a Wolverine; the Bot Lab 519 out at (2048,1184)
+killed at 5:46 by Incisors and their commander). In both, from 3:00 the constructors built Energy Converters with metal
+at 4-10 against the Hooked winners' 7-18. rs269 f=6285 offline: Construction Bot u=24635 had every free middle spot below
+zero, `(1976,632) risk=2058` against `kept=238`, at pM=13.77. The builder's risk (`at_stake`, metal at pM and energy at pE)
+was added to the extractor's metal costs and the line multiplied by the price again: pM counted twice. Now risk and idle
+go back to metal before the price, in the value and in `face`. Offline: f=6285 the top pick is `mex@1096,632 v=163114`
+(was the Advanced Solar at 34490); rs270 constructors with pM>3 picked extractors 6 times and Converters 2 (were 2 and 6);
+rs269 extractor picks 8 -> 15. The commander's middle extractors stay negative (pM=1.00 there; `arr=5 safe=0`, its stake
+the game) - the expected-vs-earliest raid arrival is next. Also next: a lab's standing risk reads only the first raid, so
+the forward and home sites tied (rs270 f=1605 `v=3698` against `3695`, both `up=1.00`). Batch: rs271-275.
+
+rs271 (game 1 of the risk-units batch): lost at 20:08, the longest of the three (rs269 11:54, rs270 10:06). The risk is
+counted once (f=6255 the commander's `mex@1096,1272 v=-234552 risk=219055`), but only two constructor picks came with pM>3,
+both with Grunts already on the middle (`mex@1976,632 v=-6602 risk=2601 kept=153 held=0.00 raid=8.9`). Extractors 1-2 all
+game against the Hooked winners' 2-4. The Bot Lab at (2048,1184) again (the f=1605 tie, third game running) died at 6:13
+to their commander with all three Construction Bots; the commander was the only builder 6:14-19:09. The army matched the
+winners' 1090-1775 from 11:00 to 19:00 and lost half at 13:17 at the empty guess (508,652); their start never found.
+- Offline at f=1605 both lab sites read the same first raid (one 90-hp scout 21-24 s out, `up=1.00`): a lab's standing
+  risk sees only the first raid while it stands the whole horizon. Next: scan the raid over the lab's life, our own
+  production growing with it.
+- `tools/vs_winners.py` read `--map` only before the run dirs; after them it compared with all 110 1v1 winners. Fixed.
+- A blip read by its speed is read again by the weapon that hits us when the guessed def can't fire it (the speed fits
+  many defs, the weapon few). rs271's commander read as a Leveler only 13 s (f=10185-10380) before sight named it, not
+  all game as the spectator wrote.
+
+### 2026-12-02: no frame over 33 ms - the work spread by count, never by the clock (rs266 replayed)
+
+Owner: "barb clicks a hundread times a seconds and still doesnt freeze"; "after you resolve it we need a performance test so
+it never crawls back"; "i think the catch up actually ruins your entire decision tree". rs266 froze the game: whole
+updates of AI work fell on single frames (37:00: one 292 ms frame, `army.raiders=166/89`, `rd.stand=111/50766`).
+- **The gate:** `python -I tools/perf_check.py runs/rs266/g00:1 --to 40:00` replays the game's tape through the AI and
+  fails on any frame over 33.3 ms (one frame at 30 fps). Run it before every install.
+- **Picks:** each builder pick takes a counted share of the last update's looks (cache misses in the job search, plans
+  played in the economy simulator, counted apart) over the frames left. A pick cut short goes on next frame with its job
+  list and played plans kept (`pick_jobs`, `plan_seen`). It was 375 plans on f=14 and `options` 45 ms on one frame.
+- **Army tick:** its passes (one per intercept, then the army's own) are spread the same way over the 28 frames to the
+  next tick (`army_share`, `ArmyRun`). The posts are given once the run ends. It was 76 passes, 40-57 ms on one frame,
+  31 frames a minute over at 35:00.
+- **Counted, never timed:** the same tape decides the same on any machine. Decisions replayed on rs269-272 (`decide`):
+  army modes match the recorded games within 1-2% (rs270 exact, rs271 816 defend vs 823), the rest from a pick or pass
+  landing a frame or two later.
+- **Result:** PASS. Slowest frame 31 ms at 1:00; heaviest minute 7.1 s of AI at 36:00 (163 of ours, 177 theirs).

@@ -21,6 +21,11 @@ pub type HeldKey = (u32, u32, i32, Vec<(i32, u32)>, u32, u32, i32);
 pub type BackKey = (u32, u32, u32, u32, u32);
 /// a raid against our mix, with the prices its dps reads (`Defs::dps_n`: their energy income and store, the spacing)
 pub type EnKey = (Vec<(i32, u32)>, Vec<(i32, u32)>, u32, u32, u32);
+/// (stamp: e_inc, e_sto_theirs, spacing bits, landed_n) and dps by (shooter, mix bits)
+pub type DpsCache = (
+    (u32, u32, u32, u64),
+    crate::det::HashMap<(i32, Vec<(i32, u32)>), f32>,
+);
 /// a spot's hold this frame: held, towered, back (if not towered), won, its life
 pub type SpotHold = (f32, bool, f32, f32, Option<f32>);
 
@@ -35,6 +40,11 @@ use crate::world::{Job, World};
 /// The engine's unit slow-update period (UNIT_SLOWUPDATE_RATE, frames): orders given faster than this act no sooner.
 pub const SLOW: i32 = 15;
 pub const FPS: f32 = 30.0;
+/// the kinds of look a pick's share is counted in (`may_miss`): a cache miss in the job search, a plan played in the
+/// economy simulator
+pub const LOOK: usize = 0;
+pub const PLAN: usize = 1;
+pub const KINDS: usize = 2;
 
 #[derive(Debug, Clone)]
 pub struct Spot {
@@ -62,6 +72,13 @@ pub struct Counters {
     /// steps into reach ordered for them
     pub short: f32,
     pub stepped: i32,
+}
+
+/// What a spot's hold reads of ours: the ground fighters (and the commander) and the armed buildings, (place, def)
+#[derive(Default)]
+pub struct OwnLists {
+    pub fighters: Vec<(Vec3, i32)>,
+    pub towers: Vec<(Vec3, i32)>,
 }
 
 /// A commander's route: each place it builds at, and when the build there is done (game seconds)
@@ -141,12 +158,42 @@ pub struct Brain {
     pub raid_first_cache: FrameCache<(u32, u32, u32, u32), (Vec<(i32, f32)>, f32, f32)>,
     /// `spot_held` this frame by its inputs (`spot_held_memo`): the same spot, raid and extractor for every builder
     pub held_cache: FrameCache<HeldKey, f32>,
+    /// looks of each kind (`LOOK`, `PLAN`) a pick may still take this frame (`may_miss`; unlimited outside a pick),
+    /// whether it ran out, the looks taken this update and in the last, and the update they are counted in
+    pub miss_left: [std::cell::Cell<i64>; KINDS],
+    pub miss_over: std::cell::Cell<bool>,
+    pub miss_now: [std::cell::Cell<i64>; KINDS],
+    pub miss_last: [std::cell::Cell<i64>; KINDS],
+    pub miss_period: std::cell::Cell<i32>,
+    /// the pick cut short and still going (builder, its queued job frame), and the jobs it drew
+    pub pick_cut: Option<(i32, i32)>,
+    pub pick_jobs: Option<(i32, crate::brain::econ::Eco, Vec<crate::brain::econ::Pick>)>,
+    /// the plans a builder's search played in its pick so far (builder, order by job kind and site -> its worth)
+    #[allow(clippy::type_complexity)]
+    pub plan_seen: std::cell::RefCell<(
+        i32,
+        crate::det::HashMap<Vec<(i32, u32, u32)>, Option<(f32, String)>>,
+    )>,
+    /// the army tick's run cut short, its passes taken this tick and in the last (and the tick), and the runs cut
+    pub army_run: Option<crate::brain::army::ArmyRun>,
+    pub army_passes: (i64, i64, i32),
+    pub ctr_army_cut: i64,
+    /// picks cut short and taken up again on the next frame
+    pub ctr_cut: i64,
+    /// our finished ground fighters (the commander among them) and armed buildings, (place, def) in id order: every
+    /// spot's hold walked all we own for them (rs266 39:00 replayed: 766 `spot_held`s on one builder's pick, each over
+    /// ~160 units twice). Kept while `world.own_gen` stands
+    pub own_lists_cache: std::cell::RefCell<(u64, std::rc::Rc<OwnLists>)>,
     /// a spot's win-back after the first raid this frame, by (spot, ready, raider, held): the mex job's `retake`s and
     /// `raid_by`, the same for every builder
     pub back_cache: FrameCache<BackKey, (f32, f32)>,
     /// a raid's strength against our mix (`raid_strength`), by everything it reads; emptied every frame. Every spot's
     /// hold asked it again for the same raid (rs266 31:00 replayed: `held.en=1739/89374` ms)
     pub en_cache: std::cell::RefCell<crate::det::HashMap<EnKey, f32>>,
+    /// `dps_vs` by (shooter, mix), under the stamp of everything else it reads (their energy income and store, the
+    /// group spacing, the shots measured): emptied when the stamp moves. Every spot's retake asked each kind's dps
+    /// against the same raid again (rs266 31:00 replayed: `rt.force=19/381` ms of a 45 ms frame)
+    pub dps_cache: std::cell::RefCell<DpsCache>,
     /// How a raid comes to each of our buildings, by the raid's reach (`raid_ways`), kept as the behind cache is
     pub raid_way_cache: std::cell::RefCell<HashMap<u32, std::rc::Rc<Vec<econ::RaidWay>>>>,
     /// `raid_paths` by building id, for the path type and their base it was found for (the key). The ground a path crosses
@@ -167,8 +214,13 @@ pub struct Brain {
     /// the first raid that can stand at home (raid_first), set each update before the builders and the labs weigh
     /// fighters: what a fighter is worth against before any raider of theirs is seen on our side (Brain::raid_value)
     pub raid_home: Vec<(i32, f32)>,
-    /// constructor_value per frame: (lab def, site x, z, constructor def, hash of the economy it reads)
+    /// constructor_value per update: (lab def, site x, z, constructor def, at face)
     pub cv_cache: FrameCache<(i32, i32, i32, i32, u64), f32>,
+    /// the spots an extractor def can take this frame, with what ours there extracts now (0 for a free spot): the same
+    /// for every constructor and lab site, found once instead of on every walk
+    pub cv_open: FrameCache<i32, std::rc::Rc<Vec<(usize, f32)>>>,
+    /// per frame: one more of a fighter def, at its own cost, against the army as seen this frame (`fighter_value`)
+    pub fighter_vals: FrameCache<i32, f32>,
     /// an extractor spot's hold this frame, the same from every lab site and lab: (spot x, z, extractor def) -> (held,
     /// towered, back, won, its life). Worked out again for every site, the lab pick took 40 ms a call on Comet Catcher
     /// Remake (rs264 4:24 `lab=32349/750`), the game at a third of real time
@@ -217,6 +269,8 @@ pub struct Brain {
     pub claims: Vec<(i32, Vec3, i32)>,
     /// idle builders waiting to weigh their jobs, one a frame (`pick_next`), with the job frame they were queued at
     pub pick_queue: std::collections::VecDeque<(i32, i32)>,
+    /// builders whose last weighing found nothing to take or help, and the frame of it: they wait their turn as helpers do
+    pub found_nothing: BTreeMap<i32, i32>,
     /// the frame the world was last read (`world.refresh`): the memos of a pass (`FrameCache`) hold while the world they
     /// read stands, so the builders weighed one a frame after a slow update share them as they did weighed together
     pub epoch: i32,
@@ -258,6 +312,10 @@ pub struct Brain {
     pub frame_worst: (f64, u32),
     /// that slowest frame by part (world, safety, builders, factories, army) and its frame number
     pub frame_worst_parts: ([f64; 5], i32),
+    /// the timed jobs at this frame's start, and the worst frame's own jobs (ms/calls), most first: which part of a part
+    /// made the minute's worst frame (rs266 37:00 replayed: `worst_parts=1/0/0/0/262`, the army, with nothing to say which)
+    pub frame_jobs_start: BTreeMap<&'static str, (f64, u32)>,
+    pub frame_worst_jobs: String,
     /// shots landing now: (attacker, victim, weapon) -> (victim def, first frame, damage so far); a shot is what lands
     /// within one reload of its first hit (a beam lands over several frames), measured into `Defs::landed`
     pub shots: crate::det::HashMap<(i32, i32, i32), (i32, i32, f32)>,
@@ -571,14 +629,31 @@ impl Brain {
             raid_path_cache: Default::default(),
             raid_first_cache: Default::default(),
             held_cache: Default::default(),
+            miss_left: std::array::from_fn(|_| std::cell::Cell::new(i64::MAX)),
+            miss_over: std::cell::Cell::new(false),
+            miss_now: Default::default(),
+            miss_last: Default::default(),
+            miss_period: std::cell::Cell::new(-1),
+            pick_cut: None,
+            army_run: None,
+            army_passes: (0, 0, -1),
+            ctr_army_cut: 0,
+            pick_jobs: None,
+            ctr_cut: 0,
+            plan_seen: std::cell::RefCell::new((-1, Default::default())),
+            own_lists_cache: std::cell::RefCell::new((u64::MAX, Default::default())),
             en_cache: Default::default(),
+            dps_cache: Default::default(),
             pick_queue: Default::default(),
+            found_nothing: Default::default(),
             epoch: -1,
             back_cache: Default::default(),
             raid_way_cache: Default::default(),
             behind_cache: Default::default(),
             raid_home: Vec::new(),
             cv_cache: Default::default(),
+            cv_open: Default::default(),
+            fighter_vals: Default::default(),
             spot_hold_cache: Default::default(),
             enemy_cache: Default::default(),
             force_cache: Default::default(),
@@ -619,6 +694,8 @@ impl Brain {
             time_ms: [0.0; 5],
             frame_worst: (0.0, 0),
             frame_worst_parts: ([0.0; 5], 0),
+            frame_jobs_start: Default::default(),
+            frame_worst_jobs: String::new(),
             shots: Default::default(),
         };
         {
@@ -713,6 +790,27 @@ impl Brain {
         self.defs.get(id)
     }
 
+    /// `OwnLists` as `own` stands now
+    pub fn own_lists(&self) -> std::rc::Rc<OwnLists> {
+        let gen = self.world.own_gen;
+        if self.own_lists_cache.borrow().0 == gen {
+            return self.own_lists_cache.borrow().1.clone();
+        }
+        let mut l = OwnLists::default();
+        for o in self.world.own.values().filter(|o| o.done) {
+            let Some(d) = self.def(o.def) else { continue };
+            if (self.is_fighter(d) || d.commander) && !d.flies {
+                l.fighters.push((o.pos, o.def));
+            }
+            if !d.mobile && d.is_armed() && d.range_ground > 0.0 {
+                l.towers.push((o.pos, o.def));
+            }
+        }
+        let l = std::rc::Rc::new(l);
+        *self.own_lists_cache.borrow_mut() = (gen, l.clone());
+        l
+    }
+
     /// Planning horizon (s): the time the enemy needs to build a force worth all we own (each enemy earns as fast as
     /// we do while unseen) plus the time to cross the map at the speed of the fastest raider they can field.
     /// Our metal income as a flow: the engine's, less what our builders reclaim this moment. Reclaim is a stock picked up
@@ -778,6 +876,40 @@ impl Brain {
     /// The frame's wall time against the frame's budget (1/30 s): the worst frame of the minute, its split by part and
     /// the frames over budget, logged in `[ANV-TIME]` - a stall is one frame, which a per-minute total hides
     /// After a world read: the pass memos start again, and an immobile unit gone since the last read is noted.
+    /// The engine's slow-update period this frame falls in: an order given on any frame of it acts no sooner than its
+    /// end, so what a decision weighs (paths, holds, raids) is the same on all its frames. Memos of those kept for one
+    /// frame were never reused: the builders pick about once every other frame (rs266 38:00 replayed)
+    /// Whether one more look of kind `k` may be taken now (`miss_left`); once not, `miss_over` holds until the pick
+    /// ends
+    pub fn may_miss(&self, k: usize) -> bool {
+        self.may_miss_period();
+        if self.miss_over.get() {
+            return false;
+        }
+        let l = self.miss_left[k].get();
+        if l <= 0 {
+            self.miss_over.set(true);
+            return false;
+        }
+        self.miss_left[k].set(l - 1);
+        self.miss_now[k].set(self.miss_now[k].get() + 1);
+        true
+    }
+
+    /// a new update: its misses start from none, the last update's kept (`miss_last`)
+    pub fn may_miss_period(&self) {
+        if self.miss_period.get() != self.period() {
+            for k in 0..KINDS {
+                self.miss_last[k].set(self.miss_now[k].replace(0));
+            }
+            self.miss_period.set(self.period());
+        }
+    }
+
+    pub fn period(&self) -> i32 {
+        self.epoch / SLOW
+    }
+
     fn new_epoch(&mut self, f: i32) {
         self.epoch = f;
         self.en_cache.get_mut().clear();
@@ -801,6 +933,14 @@ impl Brain {
         self.statics = now;
     }
 
+    /// A part's time, counted as a job (`worst_jobs=` in `[ANV-TIME]`) where `TimeOnDrop` can't hold `self` across it
+    fn job_done(&self, name: &'static str, t: std::time::Instant) {
+        let mut m = self.job_ms.borrow_mut();
+        let e = m.entry(name).or_insert((0.0, 0));
+        e.0 += t.elapsed().as_secs_f64() * 1000.0;
+        e.1 += 1;
+    }
+
     fn frame_cost(&mut self, t0: std::time::Instant, f: i32, before: [f64; 5]) {
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         if ms > self.frame_worst.0 {
@@ -809,6 +949,22 @@ impl Brain {
                 *p = self.time_ms[i] - before[i];
             }
             self.frame_worst_parts = (parts, f);
+            let mut jobs: Vec<(f64, u32, &str)> = self
+                .job_ms
+                .borrow()
+                .iter()
+                .map(|(k, &(ms, n))| {
+                    let (ms0, n0) = self.frame_jobs_start.get(k).copied().unwrap_or((0.0, 0));
+                    (ms - ms0, n - n0, *k)
+                })
+                .filter(|j| j.1 > 0)
+                .collect();
+            jobs.sort_by(|a, b| b.0.total_cmp(&a.0));
+            self.frame_worst_jobs = jobs
+                .iter()
+                .map(|(ms, n, k)| format!("{k}={ms:.0}/{n}"))
+                .collect::<Vec<_>>()
+                .join(",");
         }
         self.frame_worst.0 = self.frame_worst.0.max(ms);
         if ms > 1000.0 / FPS as f64 {
@@ -1014,6 +1170,7 @@ impl Brain {
             if f % (2 * SLOW) == SLOW / 2 {
                 let mut acc = self.time_ms;
                 let before = acc;
+                self.frame_jobs_start = self.job_ms.borrow().clone();
                 let mut t = t0;
                 self.now = f as f32 / FPS;
                 self.world.refresh(g);
@@ -1024,19 +1181,38 @@ impl Brain {
                 acc[4] += t.elapsed().as_secs_f64() * 1000.0;
                 self.time_ms = acc;
                 self.frame_cost(t0, f, before);
-            } else if !self.pick_queue.is_empty() {
+            } else if self.army_run.is_some() || !self.pick_queue.is_empty() {
                 let before = self.time_ms;
-                self.pick_next(g);
-                self.time_ms[2] += t0.elapsed().as_secs_f64() * 1000.0;
+                self.frame_jobs_start = self.job_ms.borrow().clone();
+                // the army's run goes on (`army_share`), then the next pick
+                if self.army_run.is_some() {
+                    let t = std::time::Instant::now();
+                    self.army_tick(g);
+                    self.time_ms[4] += t.elapsed().as_secs_f64() * 1000.0;
+                }
+                if !self.pick_queue.is_empty() {
+                    let t = std::time::Instant::now();
+                    self.pick_next(g);
+                    self.time_ms[2] += t.elapsed().as_secs_f64() * 1000.0;
+                }
                 self.frame_cost(t0, f, before);
             }
             return;
         }
+        let tw = std::time::Instant::now();
         self.world.refresh(g);
         self.new_epoch(f);
+        self.job_done("w.refresh", tw);
+        let tw = std::time::Instant::now();
         self.captures(g);
+        self.job_done("w.captures", tw);
+        let tw = std::time::Instant::now();
         self.read_blips(g);
+        self.job_done("w.blips", tw);
+        let tw = std::time::Instant::now();
         self.micro(g);
+        self.job_done("w.micro", tw);
+        let tw = std::time::Instant::now();
         // a remembered mobile enemy is gone when all the ground it can have reached since it was last seen lies in our
         // sight now and it isn't there: a player looking at the spot knows (rs069: a Grunt #17273, dead at
         // f=6386, was still intercepted at f=6810; 17 of 43 skip targets at f=21600 were already dead). A blip of an
@@ -1092,7 +1268,11 @@ impl Brain {
                 g.log(&format!("[ANV-HEARD] f={f} their commander #{id} not where last seen: at their start until seen"));
             }
         }
+        self.job_done("w.gone", tw);
+        let tw = std::time::Instant::now();
         self.update_ghosts(g);
+        self.job_done("w.ghosts", tw);
+        let tw = std::time::Instant::now();
         let seen_com = self
             .world
             .enemies
@@ -1271,8 +1451,10 @@ impl Brain {
             acc[i] += t.elapsed().as_secs_f64() * 1000.0;
             *t = std::time::Instant::now();
         };
+        self.job_done("w.rest", tw);
         let (mut t, mut acc) = (t0, self.time_ms);
         let before = acc;
+        self.frame_jobs_start = self.job_ms.borrow().clone();
         self.refine_enemy_home();
         lap(0, &mut t, &mut acc);
         self.safety(g);
@@ -1366,11 +1548,11 @@ impl Brain {
             self.check(g);
             let a = self.time_ms;
             g.log(&format!(
-                "[ANV-TIME] f={f} ms per minute: world={:.0} safety={:.0} builders={:.0} factories={:.0} army={:.0} total={:.0} own={} enemies={} worst={:.0} over={} worst_at={} worst_parts={:.0}/{:.0}/{:.0}/{:.0}/{:.0}",
+                "[ANV-TIME] f={f} ms per minute: world={:.0} safety={:.0} builders={:.0} factories={:.0} army={:.0} total={:.0} own={} enemies={} worst={:.0} over={} worst_at={} worst_parts={:.0}/{:.0}/{:.0}/{:.0}/{:.0} worst_jobs={}",
                 a[0], a[1], a[2], a[3], a[4], a.iter().sum::<f64>(), self.world.own.len(), self.world.enemies.len(),
                 self.frame_worst.0, self.frame_worst.1, self.frame_worst_parts.1,
                 self.frame_worst_parts.0[0], self.frame_worst_parts.0[1], self.frame_worst_parts.0[2],
-                self.frame_worst_parts.0[3], self.frame_worst_parts.0[4]
+                self.frame_worst_parts.0[3], self.frame_worst_parts.0[4], self.frame_worst_jobs
             ));
             self.time_ms = [0.0; 5];
             self.frame_worst = (0.0, 0);
@@ -1860,12 +2042,17 @@ impl Brain {
         // a blip that hits us is known by its weapon, as a player reads the shot: the costliest def that carries it (a
         // blip has no def; rs133: Guard corllt#18039, on radar all along and never in sight, killed 91 Tidal frames at the
         // pond 4:32-10:00 while every pick read the site as free of towers)
-        if let Some(e) = self
-            .world
-            .enemies
-            .get(&attacker)
-            .filter(|e| e.radar && !e.los && e.def < 0)
-        {
+        // - and a blip read by its speed is read again by its weapon when the def guessed can't fire it: the speed fits many
+        // defs, the weapon few. Read by speed, their commander was a Leveler all game while its laser hit us (rs270 f=7830
+        // `#4732 read as corlevlr by its speed 37`, then `[ANV-LAND] f=10141 corcom_corcomlaser`; rs271 the same at f=10185
+        // and f=10686) - and it killed the Bot Lab in rs269, rs270 and rs271 at a Leveler's health in every risk read
+        let carries = |defs: &crate::defs::Defs, d: i32| {
+            defs.get(d)
+                .is_some_and(|d| d.weapons.iter().any(|w| w.id == weapon))
+        };
+        if let Some(e) = self.world.enemies.get(&attacker).filter(|e| {
+            e.radar && !e.los && (e.def < 0 || e.by_speed && !carries(&self.defs, e.def))
+        }) {
             let id = e.id;
             let guess = self
                 .defs
@@ -1881,6 +2068,8 @@ impl Brain {
                 if let Some(e) = self.world.enemies.get_mut(&id) {
                     e.def = def;
                     e.hp = hp;
+                    // (its weapon now names it: no later speed reading replaces that)
+                    e.by_speed = false;
                     g.log(&format!(
                         "[ANV-HEARD] f={} blip #{id} at ({:.0},{:.0}) read as {name} by its weapon",
                         g.frame, e.pos.x, e.pos.z
@@ -1916,7 +2105,6 @@ impl Brain {
             let Some(d) = self.def(o.def) else { continue };
             // in reach at the target's height, as the engine tests a shot (Weapon::reach_at): read flat, Hammers 100-190
             // below Thugs and Levelers counted in reach at 300 and stood idle there (rs248 13:00-18:00)
-            let mut in_reach = false;
             // the nearest one inside the flat range but out of reach at its height: where the unit must step to fire
             let mut short: Option<(f32, Vec3, f32, f32, i32)> = None;
             // a step walked to its place with no shot from there: that target is out of this kind's aim
@@ -1957,30 +2145,49 @@ impl Brain {
             let aimless = |k: (i32, i32)| {
                 self.out_of_aim.contains(&k) || learned == Some(k) || out.contains(&k)
             };
-            for e in self.world.enemies.values().filter(|e| e.los || e.radar) {
-                let Some(ed) = self.def(e.def) else { continue };
-                if self.defs.dps(d, ed) <= 0.0 {
-                    continue;
-                }
-                let dist = e.pos.d2(&o.pos);
-                if dist > self.defs.range_vs(d, ed) {
-                    continue;
-                }
-                // muzzle and target at their bodies' middles, a radius above the ground they stand on
-                let ground = |x: f32, z: f32| g.elevation(x, z);
-                let (y0, y1) = (o.pos.y + d.radius, e.pos.y + ed.radius);
-                let clear_from = |x: f32, z: f32, y: f32| {
+            // a shot within the slowest reload of its guns: between two shots a weapon reloads, and a Hammer (reload over a
+            // second) read as idle two updates in three. Within one update alone, rs208 logged idleInRange 46-85 against
+            // fired 20-38 a minute from 10:00 while the army fought
+            let fired = g.unit_last_shot(u) > g.frame - SLOW.max(reload);
+            // muzzle and target at their bodies' middles, a radius above the ground they stand on
+            let ground = |x: f32, z: f32| g.elevation(x, z);
+            let y0 = o.pos.y + d.radius;
+            let clear_from =
+                |e: &crate::world::Enemy, ed: &crate::defs::Def, x: f32, z: f32, y: f32| {
+                    let y1 = e.pos.y + ed.radius;
                     self.defs.can_hit(d, ed).any(|w| {
                         w.path_clear(x, y, z, e.pos.x, y1, e.pos.z, &ground)
                             && ((x - e.pos.x).powi(2) + (z - e.pos.z).powi(2)).sqrt()
                                 <= w.reach_at(y1 - y)
                     })
                 };
-                if clear_from(o.pos.x, o.pos.z, y0) {
-                    in_reach = true;
-                } else if short.is_none_or(|s| dist < s.0) && !aimless((o.def, e.id)) {
-                    // the nearest place on the way to it it can fire from: from its own distance in, a map square at a
-                    // time, to the target's body
+            // those its guns can hurt within their flat range, nearest first (a stable sort: equals keep the order they
+            // were met in, so the step picked below is the one the single pass picked)
+            let mut near: Vec<(f32, &crate::world::Enemy, &crate::defs::Def)> = self
+                .world
+                .enemies
+                .values()
+                .filter(|e| e.los || e.radar)
+                .filter_map(|e| {
+                    let ed = self.def(e.def)?;
+                    let dist = e.pos.d2(&o.pos);
+                    (dist <= self.defs.range_vs(d, ed) && self.defs.dps(d, ed) > 0.0)
+                        .then_some((dist, e, ed))
+                })
+                .collect();
+            near.sort_by(|a, b| a.0.total_cmp(&b.0));
+            // in reach from where it stands: one is enough (rs266 39:00, f=68760: 74 ms of a 107 ms frame here, every
+            // target traced from every unit, and each out of reach walked in 8 at a time though one was in reach)
+            let in_reach = near
+                .iter()
+                .any(|&(_, e, ed)| clear_from(e, ed, o.pos.x, o.pos.z, y0));
+            // the nearest place on the way to the nearest target it can fire from: from its own distance in, a map square
+            // at a time, to the target's body. Wanted only by a unit that neither fired nor has one in reach
+            if !in_reach && !fired {
+                for &(dist, e, ed) in &near {
+                    if aimless((o.def, e.id)) {
+                        continue;
+                    }
                     let mut r = dist;
                     let mut at = None;
                     while r > ed.radius {
@@ -1989,7 +2196,7 @@ impl Brain {
                             e.pos.x + (o.pos.x - e.pos.x) * k,
                             e.pos.z + (o.pos.z - e.pos.z) * k,
                         );
-                        if clear_from(x, z, g.elevation(x, z) + d.radius) {
+                        if clear_from(e, ed, x, z, g.elevation(x, z) + d.radius) {
                             at = Some(r);
                             break;
                         }
@@ -1997,13 +2204,10 @@ impl Brain {
                     }
                     if let Some(r) = at {
                         short = Some((dist, e.pos, r, e.pos.y - o.pos.y, e.id));
+                        break;
                     }
                 }
             }
-            // a shot within the slowest reload of its guns: between two shots a weapon reloads, and a Hammer (reload over a
-            // second) read as idle two updates in three. Within one update alone, rs208 logged idleInRange 46-85 against
-            // fired 20-38 a minute from 10:00 while the army fought
-            let fired = g.unit_last_shot(u) > g.frame - SLOW.max(reload);
             let hits: Vec<i32> = o
                 .hits
                 .iter()

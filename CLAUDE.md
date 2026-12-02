@@ -253,6 +253,10 @@ is a decision nobody made.
   (`tools/replay_db.py run`). No replay is played twice.
 - Results and findings go into [PROGRESS.md](PROGRESS.md) and the issues. [FEATURES.md](FEATURES.md) is
   written by hand.
+- **No frame over 33 ms** (owner, 2026-12-02: "after you resolve it we need a performance test so it never crawls back"):
+  `python -I tools/perf_check.py runs/rs266/g00:1 --to 40:00` must PASS before every install. Work is spread over frames
+  by count (a share of the last update's), never by the clock: the same game decides the same on any machine (owner:
+  "i think the catch up actually ruins your entire decision tree").
 - The 1v1 release gate: a release is tagged only when Anarvā wins its 1v1s against BARb hard.
 
 ## 4. Collaboration
