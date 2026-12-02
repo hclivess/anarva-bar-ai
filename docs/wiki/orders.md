@@ -3,39 +3,70 @@
 [Back to the tree](index.md)
 
 An AI's orders reach units through the net, in the order given, 15-62 frames later in a fast headless game (rs080). A
-build order is therefore watched until the unit holds it. This is the order watch at the top of `on_frame`
-(mod.rs ~564-660), run every frame.
+build order is therefore watched until the unit holds it. This is the order watch in `on_frame` (mod.rs:1019-1162), run
+every frame before the slow update.
+
+```mermaid
+flowchart TD
+    pick["Builder pick sends a build"] --> flight["In flight"]
+    flight --> held["Held: in the queue or standing"]
+    held --> delay["order_delay: slowest seen, ANV-DELAY"]
+    flight --> resent["Older than the slowest: resent once"]
+    resent --> held
+    resent --> lost["Still not held at twice: never held"]
+    lost --> refused["Refused list"]
+    lost --> late["Late list"]
+    late --> arrived["Arrives late: refused cleared"]
+    arrived --> back["Taken back, plan next kept"]
+    back --> flight
+    held --> gone["Dropped from queue or new job: watch ends"]
+    refused --> pick
+    delay --> resent
+    gone --> dropjob["Dropped job cleared, ANV-DROP"]
+    dropjob --> pick
+    click pick "#builders"
+    click back "#order-search"
+```
 
 ## States of a build order
 
 | State | Test | Then |
 |---|---|---|
-| **in flight** | sent, not yet in the unit's queue | the builder keeps its job; `builders()` does not re-pick it |
-| **held** | the unit's queue has this build (command id = minus the def), or the building already stands there (rs081) | `order_delay` = the slowest delay seen so far; earlier orders to the same unit are no longer late |
-| **arrived late** | an order read as lost appears at its site after all | `order_delay` grows; `[ANV-ORDER] ... arrived late: N frames` (rs097) |
-| **resent** | not held, not resent yet, and older than the slowest delay seen (and some order has been heard) | sent once more with the same facing; `[ANV-ORDER] ... resent: N frames, the slowest order took D` (rs095) |
-| **lost** | resent and still not held after twice the slowest delay | `[ANV-ORDER] ... never held: N frames, resent, the slowest order took D`; the site goes on the **refused** list (rs093, rs096, rs134) |
+| **in flight** | sent, not yet in the unit's queue | the builder keeps its job; `builders()` does not queue it (`in_flight`, econ.rs:5389) |
+| **held** | the unit's queue has this build (command id = minus the def), or the building already stands there (rs081) | the slowest delay so far grows to this one when it was seen in the queue, `[ANV-DELAY] f= u= <name> sent f= held after N frames (stands=)` (mod.rs:1062; a building first seen standing is not a delay, rs213); earlier orders to the same unit are no longer late |
+| **resent** | not held, not resent yet, older than the slowest delay seen (and some order has been heard) | sent once more with the same facing; `[ANV-ORDER] f= u= build <name> resent: N frames, the slowest order took D` (mod.rs:1138; rs095) |
+| **lost** | resent and still not held after twice the slowest delay | `[ANV-ORDER] f= u= build <name> at (x,z) never held: N frames, resent, the slowest order took D` (mod.rs:1148); the site goes on the **refused** list and the order on the late list (rs093, rs096, rs134) |
+| **arrived late** | an order on the late list appears in the unit's queue at its site | the delay grows (`[ANV-DELAY] ... late order sent f= held after N frames`, mod.rs:1081); the site leaves the refused list (rs176); `[ANV-ORDER] ... arrived late: N frames` (mod.rs:1087; rs097) |
+| **taken back** | the late order's builder has another job by then | the build is sent again and becomes its job; the job picked in its place stays the plan's next (`plan_next`); `[ANV-ORDER] f= u= build <name> at (x,z) taken back` (mod.rs:1096-1123; rs178) |
 | **dropped** | held once, then no longer in the queue; or the unit died or took another job | the watch ends |
 
 Measured from the first send, resent or not (rs096). Orders to different units are not held in order (rs082), so only the
-age decides "lost".
+age decides "lost". A new pick for a builder drops its older watch and late entries (econ.rs:6471-6476; rs213).
 
 ## Refused
 
-A refused (unit, def, site) is left out of that builder's job list from then on (`builders()`), as a player whose order is
-refused builds elsewhere (rs134: a Wind Turbine order never held 15 times from 0:37 to 2:40).
+A refused (unit, def, site) is left out of that builder's job list (`weigh_builder`, econ.rs:5699-5703), as a player whose
+order is refused builds elsewhere (rs134: a Wind Turbine order never held 15 times from 0:37 to 2:40), until the order
+arrives late after all (rs176: the commander's Bot Lab read as lost at 15 frames, held at 30, and never offered again).
 
-## Dropped jobs (econ.rs ~3216)
+## Dropped jobs
 
-In `builders()`, a builder whose build job has no order left and nothing standing at the site has the job cleared and its
-claim removed: `[ANV-DROP] f= u= <name> at (x,z) after N frames, builder at (x,z) can_build=` (rs043, rs079).
+In `weigh_builder` (econ.rs:5636-5677), a builder whose build job has no order left and is not in flight has the job
+cleared and its claim removed: `[ANV-DROP] f= u= <name> at (x,z) after N frames, builder at (x,z) can_build=`
+(econ.rs:5666) when nothing of it stands there (rs043, rs079).
+
+## Stuck
+
+A builder whose walk to its site stops shortening is stopped and the site marked out of reach: `[ANV-STUCK]`
+(econ.rs:5452, [builders.md](builders.md)).
 
 ## Idle
 
-`on_idle` (mod.rs:1087) resets the job (`[ANV-ORDER] ... idle after N frames` when the building is not standing) and the
-lab order.
+`on_idle` (mod.rs:1738) resets the job (`[ANV-ORDER] f= u= build <name> at (x,z) idle after N frames, builder at (x,z)`,
+mod.rs:1753, when the building is not standing) and the lab order. A builder on a rescue stays the rescue's.
 
 ## Order delay as a measure
 
-`order_delay` is never a constant: it is the slowest delay measured in this game. Early in the game it is a floor from
-one or two orders, so a slow order is resent once rather than read as lost (rs095).
+`order_delay` is never a constant: it is the slowest delay measured in this game, on orders seen in the queue. Early in
+the game it is a floor from one or two orders, so a slow order is resent once rather than read as lost (rs095). It also
+sets how long a reclaim order and a stuck walk are waited on ([builders.md](builders.md)).

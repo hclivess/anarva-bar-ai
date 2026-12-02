@@ -2,68 +2,138 @@
 
 [Back to the tree](index.md)
 
-`safety(g)` (econ.rs:2752) runs every slow update (0.5 s), before the D-gun and the builders. For every finished
-mobile builder that is not an army member (the commander and every constructor), it decides: **nothing**, **hold**,
-**fight**, or **leave**, and on a leave whether to **cloak**. A builder it acts on is left out of the job search that
-tick (`builders()` skips a builder `under_fire`).
+`safety(g)` (econ.rs:4181) runs every slow update (0.5 s, see [frame-budget.md](frame-budget.md)), before the D-gun and
+the builders. For every finished mobile builder that is not an army member (the commander and every constructor), it
+decides: **nothing**, **hold**, **fight**, or **leave**, and on a leave whether to **cloak**. An armed builder with no
+threat on itself may instead go to **rescue** a building of ours under fire. A builder with a threat on it is left out
+of the job search (`builders()` keeps only builders whose `threat` is 0 and that are not `engaged` in a fight,
+econ.rs:5498).
 
 Why: rs065 (the commander stood 18 s on a lab while one Grunt took it from 3724 hp to 0); rs061 (a Leveler killed it at
 base on a build, and nothing read that it was hit).
 
+```mermaid
+flowchart TD
+  Hits["on_damaged hits, last 1 s"] --> Threat["threat: fire on it or foes coming"]
+  Sight["enemies in sight or radar"] --> Threat
+  Threat -->|"none"| Engaged{"in a fight it took?"}
+  Engaged -->|"foe still there"| Keep["keep fighting"]
+  Engaged -->|"foe gone"| Over["fight over: stop, job cleared"]
+  Engaged -->|"no fight, armed"| Rescue["rescue_target: save a building"]
+  Threat -->|"dps_in above 0"| Read["fight read: t_kill, joiners, taken"]
+  Read --> Help{"help kills them before t_die?"}
+  Help -->|"yes"| Stay["stay at its post"]
+  Help -->|"no"| Hold{"wins, nothing outranges, foe near?"}
+  Hold -->|"yes"| HoldO["hold: stop where it stands"]
+  Hold -->|"no"| Fight{"wins, pays, not kited or chased?"}
+  Fight -->|"yes"| FightO["fight order, engaged"]
+  Fight -->|"no"| Leave["leave: cheapest cover by fire on the walk"]
+  Leave --> Cloak["cloak if the walk's loss beats its energy"]
+  HoldO --> Log["ANV-SAFE line"]
+  FightO --> Log
+  Leave --> Log
+  Log --> Hits
+  Rescue --> Hits
+  click Cloak "#commander"
+  click Sight "#sight"
+```
+
 ## Inputs
 
-- **Fire on it** (`fire_on`, econ.rs:2726): the damage of the hits recorded by `on_damaged` within the last `2 x SLOW`
+- **Fire on it** (`fire_on`, econ.rs:4055): the damage of the hits recorded by `on_damaged` within the last `2 x SLOW`
   frames (1 s), divided by that window, gives `dps_in`; the attackers are the known enemies among the hits.
-- **Coming fire**, when nothing hit it yet (rs077): every armed mobile ground enemy in sight or on radar that is closing
-  (its velocity points at the builder) and has it in reach before the builder can reach cover (`t_arrive <= t_safe`,
-  where `t_safe` = distance to the nearest of our army members or home / the builder's speed) adds its dps on the builder.
-  rs077: 45 of 47 constructors died within 60 s of a leave that began at `t_die=0.2-6`.
+- **Coming fire** (`threat`, econ.rs:4127), when nothing hit it yet (rs077): every armed mobile ground enemy in sight or
+  on radar whose line of travel passes within its reach of the builder ahead of it, and whose arrival there
+  (`t_arrive`, from where its reach first touches the builder on that line) comes before the builder can reach cover
+  (`t_safe` = distance to the nearest army member or home / the builder's speed), adds its dps. A builder standing at a
+  frame that finishes before the raider arrives (`frame_left`, econ.rs:4096: the build time left at its own build power)
+  does not count that raider (rs183: three Construction Bots left frames 82-91% built for one Gator). rs173: any heading
+  with a part toward the builder read as coming, and two Construction Bots left a Grunt 1400-2300 off 31 times.
 - **hp**: its health now (its def health if unknown).
+- **At ours** (`at_ours`, econ.rs:4030): an armed mobile enemy with a finished building or a constructor of ours in its
+  reach (its range plus what it moves between two shots), one the builder reaches before that building is down. It stands
+  at what it fires on, so the fight comes to us at any speed and every weapon lands (rs203, rs204, rs205, rs214, rs215).
+- **Fire share** (`fire_share`, econ.rs:4077): a joiner busy at our buildings spreads its shots over what of ours stands
+  in its reach (rs217: three Thuds razing our lab read `dps_in=656` against the 30 a second the commander lost).
 
 ## The fight read
 
 ```
-run     = the walk into its own reach of the farthest attacker / its speed        (rs071)
-t_kill  = run + their hp / its mean dps on them
+land(e) = our dps on it; for a mobile foe at least as fast as us, read at the distance it stands now
+          (min of its reach and its distance), else at our full reach               (rs263 f=12330-12570)
+          a foe `at_ours` is closed on: every weapon, the D-gun too                   (rs205)
+run     = the walk into our reach of the farthest attacker (from where its reach begins, or nearer) / speed  (rs071, rs171)
+t_kill  = run + their hp / our mean dps on them
 joiners = every armed ground enemy in sight or on radar not among the attackers that joins before t_kill:
           a mobile one when its walk into reach <= t_kill; a tower when it covers the builder, or the nearest
           attacker within the tower's reach plus ours                              (rs073, rs119)
-          (their hp, their dps on us and our dps on them are added; t_kill is recomputed)
+          (their hp, their dps x fire share on us and our dps on them are added; t_kill is recomputed)
 t_die   = hp / dps_in
 taken   = the damage it takes killing them in turn: sorted by (their dps on us x seconds to kill), each one fires
-          until it dies, starting after `run`                                      (rs083)
+          until it dies, starting after `run`; one it cannot hurt fires until the last killable one is dead;
+          none killable: infinite. The D-gun's store is shared over all foes (`dps_ours_n`)   (rs083, rs217, rs243)
 wins    = taken < hp
 ```
 
-rs083: the commander left two Instigators 9 times of 12 on `t_die=29.5 t_kill=39.4 foes=2` while they killed a Solar and
-two extractors; fought in turn it takes about three quarters of that.
+rs263: a Leveler with 213 hp left, 293 off and inside the commander's 300 laser, read `dps=0 t_kill=inf` at its own
+reach alone, and the commander took its fire from 1887 hp to death without a shot.
 
 ## The choice (in this order)
 
 1. **Help comes in time** (rs079): if it does not win, and some armed mobile unit of ours (not this one) can walk into
    reach of the nearest attacker and kill them all before `t_die`, the builder stays at its post: nothing is done.
-   rs079: four Construction Bots fled a Rover at `t_die=23.9` while the commander fought it at `t_kill=13.8`.
-2. **Hold** (rs117, rs119): it wins and no attacker outranges it. An idle builder is stopped where it stands (an earlier
-   fight order would walk it on); a builder with a job keeps building and fires from where it is. rs117: the commander
-   followed one Grunt from minute 2 to 9 onto BARb's half while the Solar it rated v=10296 waited.
-3. **Fight**: it wins and either no outranging foe is at least as fast (not `kited`), or it is `chased`:
-   `kited` = some attacker outranges it and every outranging attacker is at least as fast as it;
-   `chased` = `dps_in x (distance to the nearest cover) / speed >= taken`, so the walk out costs more than the fight
-   (rs155: the commander left one Brute 105 times in a row at `t_die=33.7 t_kill=5.0 taken=405` and fell from 2723 hp to
-   1711, the Brute following it). The fight order goes to the nearest outranging attacker, else the nearest attacker.
-4. **Leave**, in every other case. The destination is the nearest of our army members and home that:
-   - stands farther from the threat than the builder (rs068: left "to" the army, which was the fight);
-   - is out of reach of every armed ground enemy in sight or on radar (rs074: left for 108 s to a Pawn inside the
-     Aggravators' 475 reach);
-   - is reached moving away from the threat, not past it (rs076, rs079);
-   - home passes the same tests (rs162: the commander walked "home" through a Leveler, an Instigator and a Brute and died).
-   With none passing, it walks straight away from the threat until out of every attacker's reach, plus its speed x
-   `t_die` (floored at one frame), clamped to the map.
+2. **Hold** (rs117, rs119, rs179, rs186, rs197): it wins, nothing outranges it, and the nearest foe is in its reach, or
+   fleeing (at least as fast, moving off, not at ours), or coming at it, or outpacing it now (moving faster than it, not
+   at ours). An idle or fighting builder is stopped where it stands; a builder with a job keeps building and fires from
+   where it is. A foe outside its reach shooting a building of ours is not held against (rs179).
+3. **Fight**: it wins, the fight **pays**, and it is not `kited` or it is `chased`:
+   - `kited` = some attacker outranges it, and every outranging attacker is at least as fast, not at ours, and moving off
+     (rs177: Thuds shelling our labs are walked to);
+   - `chased` = `dps_in x (distance to the nearest cover) / speed >= taken` (rs155);
+   - `pays`: a fight nothing of ours needs (no foe at ours) by the commander when its death ends the game is its own
+     choice: the price of what it kills (`priced`) must beat `taken / hp x at_stake` (rs246: `taken=1630` of 2931 for one
+     tower in their half). Logged as `chose=kill/give`.
+   The fight order goes to the nearest outranging attacker, else the nearest attacker; the builder is `engaged` with
+   those foes and their distances.
+4. **Leave**, in every other case. The candidates are every army member and home that is out of reach of every armed
+   ground enemy in sight or on radar (rs074), the straight-off point (away from the foes' dps-weighted centre, out of the
+   longest reach plus `speed x t_die`, clamped to the map; rs243), and, for the commander, home even when under fire (as
+   no cover; rs246). Each is priced by the fire taken on the walk (`walk_fire`):
+   - a foe at least as fast fires the whole walk and after it, until what stands at the place kills it (`after`: our
+     armed fighters whose reach covers the place, each chaser in turn, at most `t_die`); a place with nothing armed
+     ends no chase (rs263: the commander "left" 9 off to home with nothing armed left there, a Leveler kept firing, dead
+     at 6:59);
+   - a slower foe fires while the walk is in its reach, sampled every shortest reach along it (rs076);
+   - for the commander when its death ends the game: that fire as a share of hp times `at_stake`, plus `com_risk` along
+     the way (rs246: a Pawn deep in their half read as the cover).
+   The cheapest wins, ties to the nearer; the first four are logged as `cover=[...]`.
 
-The order is given at most once per slow update while the builder has no job; the builder's job is cleared, so it picks
-again once the fire stops.
+The order is given at most once per slow update while the builder has no job (or fights); a fight keeps the job
+`Fight(to)`, a leave clears the job, so it picks again once the threat passes. A constructor leaving an extractor keeps
+its claim (`leave_claim`, rs187).
 
-## Cloak on a leave (econ.rs:3083)
+**A fight that ends.** With no threat on it, an `engaged` builder keeps its fight while one of its foes is still in sight
+or radar no farther off than when the fight began; once none is, the fight is over: it is stopped and picks again (rs180).
+
+## Rescue: a building of ours under fire (econ.rs:5082)
+
+An armed builder with no threat on itself (in practice the commander) weighs every building of ours, frames included,
+under fire (`rescue_target`), as a player sends the commander at the raider on the lab (rs174):
+
+- the attackers, plus (for the building it is already going to) every armed enemy in sight in reach of it and the
+  raiders it came for while unseen;
+- the fight line as in safety, with everything in sight or radar that reaches the building before the fight ends
+  joining it (rs245); a foe it can't hurt: refused (`unhurtable`); `taken >= hp`: refused (`dies`);
+- `worth = here + raid + kill`: the building and its rebuild time if reached before it falls (`t_go < t_b`), the raid it
+  stops (their dps on our buildings x metal per hp until another armed unit already answering would kill them, capped at
+  what stands; rs216, rs218), and the raiders' value when we kill them first;
+- `cost = rate x (2 t_go + t_fight) + hp spent x value per hp`, `rate` the value a second of its job made.
+
+The best positive net is taken: `attack #id` on the first foe in kill order when it is seen and no faster than us
+(rs176: a Rover at 146 is not chased), else a move to the building. A threat on the rescuer ends the rescue with a stop
+(rs176).
+
+## Cloak on a leave (econ.rs:4910)
 
 Only for a unit that can cloak (the commander), when leaving (owner, 2026-11-30: "also use the fucking cloak"; rs144:
 the commander left at hp=424 with three Grunts on it, faster than it, and died 2 s later).
@@ -81,17 +151,22 @@ Every unit cloaked last tick and not chosen this tick is decloaked.
 
 ## Logs
 
-- `[ANV-SAFE] f= <name> #id hold at (x,z) hp= dps_in= t_die= t_kill= taken= range= foes=` (econ.rs:2992), at most once
-  per slow update per unit.
-- `[ANV-SAFE] f= <name> #id fight|leave at (x,z) to (x,z) hp= dps_in= t_die= t_kill= taken= foes= [name#id:dps ...]`
-  (econ.rs:3127); the bracket lists each attacker with our dps on it (0: we cannot hit it).
-- `[ANV-CLOAK] f= <name> #id on at (x,z) to (x,z) t_go= need_e= e= worth= cost=` (econ.rs:3098);
-  `[ANV-CLOAK] f= #id off at (x,z)` (econ.rs:3141).
+- `[ANV-SAFE] f= <name> #id hold at (x,z) hp= dps_in= t_die= t_kill= taken= range= foes= near= reach= fleeing=
+  coming= outpaces= on_ours=` (econ.rs:4664), at most once per slow update per unit.
+- `[ANV-SAFE] f= <name> #id fight|leave at (x,z) to (x,z) hp= dps_in= t_die= t_kill= taken= fin= e_free= dps= foes=
+  [name#id:dps@dist ...] line=[ #id:fire/secs ...] chose=kill/give cover=[home:shot (x,z):price ...]` (econ.rs:4965);
+  `fin` is the frame's seconds left (`-`: none).
+- `[ANV-SAFE] f= <name> #id fight over at (x,z)` (econ.rs:4241).
+- `[ANV-RESCUE] ... to (x,z) attack #id|move rate= [save=...]`, `... done`, `... none: <building> <why>; ...`
+  (econ.rs:4298, 4316, 5375).
+- `[ANV-CLOAK] f= <name> #id on at (x,z) to (x,z) t_go= need_e= e= worth= cost=` (econ.rs:4925);
+  `[ANV-CLOAK] f= #id off at (x,z)` (econ.rs:5003).
 
 ## Fixed numbers here
 
 The hit window `2 x SLOW` (1 s) for `dps_in` and for forgetting hits; the floor of one frame on `t_die` in the
 straight-off step. See [open-gaps.md](open-gaps.md).
 
-**Citations:** rs061, rs065, rs068, rs071, rs073, rs074, rs076, rs077, rs079, rs083, rs117, rs119, rs144, rs155, rs162;
-owner 2026-11-30.
+**Citations:** rs061, rs065, rs068, rs071, rs073, rs074, rs076, rs077, rs079, rs083, rs117, rs119, rs144, rs155, rs171,
+rs173, rs174, rs176, rs177, rs179, rs180, rs183, rs186, rs187, rs197, rs203-rs205, rs214-rs218, rs243, rs245, rs246,
+rs263; owner 2026-11-30.

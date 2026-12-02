@@ -3,51 +3,99 @@
 [Back to the tree](index.md)
 
 Towers (Sentry, Guard, Twin Guard, Dragon's Claw and other armed buildings) make no decisions of their own: the engine
-aims and fires them. Whether and where to build one is a builder job in `jobs()` (econ.rs ~1505-1808), valued like any
-other job and ranked in the same list ([builders.md](builders.md)).
+aims and fires them. Whether and where to build one is a builder job in `jobs()` (econ.rs:2512-2933), valued like any
+other job and ranked in the same list ([builders.md](builders.md)). An extractor job can also be weighed with a tower
+beside it (the pair, below).
 
-## Options
+```mermaid
+flowchart TD
+    paths["Their raid paths to our buildings"] --> cands["Candidate sites"]
+    frames["Our frames of this tower"] --> cands
+    builds["Our unarmed buildings"] --> cands
+    cands --> raid["Raid that can stand there"]
+    raid --> behind["What lies behind the site"]
+    behind --> have["Our hold: towers, fighters in time, guards"]
+    have --> gain["Gain of this tower"]
+    alt["Lab fighters for the same metal"] --> value["Value of the best site"]
+    gain --> value
+    value --> site["Site within half its range"]
+    site --> exp["Exposure while it goes up"]
+    exp --> pick["Tower job in the list"]
+    pick --> builders["Builder pick"]
+    builders --> frames
+    click raid "#raid-model"
+    click paths "#raid-model"
+    click builders "#builders"
+```
 
-Each armed building the builder can make, at candidate points:
+## Options (econ.rs:2531-2582)
 
-- at each extractor of ours;
-- on the ground their raiders cross to reach our buildings: points along each `raid_paths` path (their raider's engine
-  path from their base to each building), on our side, every tower range / 2 (econ.rs:1565);
-- at frames of this tower already started (the job there is what is left of it; rs087, rs140).
+Each armed building the builder can make, at candidate points spaced a tower's half-reach (range / 2) apart:
 
-The site is searched within tower range / 2 of the chosen point (econ.rs:1770).
+- frames of this tower already started (the job there is what is left of it; rs087, rs140);
+- every finished unarmed building of ours: with the extractors alone, the base's Solars were never a site (rs214: Incisors
+  and a Leveler killed 9 of them and then the commander);
+- points on our side of each `raid_paths` path (econ.rs:1437; their raider's engine path from their base to each
+  building), each a half-reach from every site already in: spaced along each path alone, 731 sites were priced for every
+  builder (rs265).
+
+The site is the frame itself when the point is a frame; else it is searched within range / 2 of the point (`site`,
+site.rs:183; econ.rs:2896-2902).
 
 **Citations:** owner 2026-11-30 ("an impenetrable line of combined llts and units ... catch the fish in a net"); Hooked
 winners 1415ee6a (a Sentry at (1696,1104) at 0:31, standing all game), f2b2c46a (three at the base mouth by 3:11, a Guard
 and a Twin Guard at the middle by 3:02); rs135, rs136 (Incisors and their commander walked that ground unopposed).
 
-## Value (per candidate point; the best point is kept)
+## Value (per candidate point; the best point is kept; econ.rs:2667-2890)
 
 ```
-raid    = the first raid that can stand there (raid_first), or the raid standing there once the tower is up if later;
-          before any raider is known, their mix (rs060: valued against their whole army, no Sentry ever built)
-worth   = sum over our buildings in the tower's reach of (value + metal they make x left)
-have    = our towers already in reach there, as a force;  hp = health of what it covers
-t_kill  = hp / raid dps         (how long what stands there lasts)
-fighters = ours that arrive within t_kill (they hold it as a tower does; rs062)
-held    = share(have + fighters in time, raid)             (with nothing there: share(0,0) = 0.5, see open-gaps)
-gain    = max(share(have + this tower + fighters, raid) - held, 0)
-v       = worth x gain - cost x (1 - share of an own frame already built)
-then:   v = v - guards x exposure - cost x (1 - held) x exposure     (exposure to foe_reach during travel + build)
-        x price (the extractor's metal price, econ.rs:2362)
+raid    = the first raid that can stand there (raid_first_memo), or, when the tower is up only after it, the raid
+          standing there then (raid_then); before any raider is known, their mix (rs060)
+behind  = our finished buildings whose raid way passes the site within the tower's reach (raid_ways, behind,
+          econ.rs:7447; cached per site in behind_cache)
+worth   = sum over those buildings of (value + (metal + energy / ev) x left)      (rs214)
+hp      = their health;   t_kill = min(hp / raid dps, H)     (how long what stands there lasts; rs186)
+have    = our towers behind it in reach, other frames of this tower in reach, other armed buildings framed or ordered in
+          reach by other builders (armed_up, rs156), and the fighters that hold this site and arrive within t_kill
+          (each fighter holds only the candidate it reaches first, rs137)
+guard   = with no fighter of ours but the commander: our lab's first fighters, if they arrive by raid arrival + t_kill
+          (guards_by, econ.rs:2100; rs158, rs161, rs170)
+held    = share(have, raid against what stands there)         (rs138)
+gain    = max(share(have + this tower, raid against that plus the tower) - held, 0)   (rs185)
+cost    = tower value x (1 - progress of an own frame here)
+alt     = the lab's best fighters for the same metal (n = cost x displaced / fighter value, displaced = the part of the
+          cost the metal store can't pay): out after their build at the lab's power plus the walk; if they are there by
+          max(raid arrival + t_kill, travel + build), what they would hold: max(worth x (share_alt - held) - cost x
+          displaced, 0); else 0     (rs185: 37 towers while the lab stood short of metal)
+v       = worth x gain - cost - alt
+at the best point's site:
+exp     = exposure(foe_reach, travel + build)
+lost    = tower value x (1 - held) x exp
+v       = v - guards x exp - lost       (rs092)
+v, face = x price (the extractor's metal price, econ.rs:3619-3622)
+from    = raid arrival there: the tower holds nothing before a raid can come (rs151, rs153)
 ```
 
-A tower that another builder already framed or ordered in reach counts as guarding (`guard=`). Our lab's first fighters,
-while we have none, count via `guards_by` (rs170: counting only the first, a Sentry outranked the lab at 0:49).
+**Note:** `[worth= have= with= en= bare= guard= covers= frame= enw= alt=/n/out/by at=x,z exp= lost= from=]`.
+**Citations:** rs060, rs062, rs087, rs092, rs137, rs138, rs140, rs151, rs153, rs156, rs158, rs161, rs170, rs185, rs186,
+rs214, rs265.
 
-**Note:** `[worth= have= with= en= bare= guard= covers= frame= at=x,z exp= lost= from=]`.
-**Citations:** rs060, rs062, rs087, rs137, rs138, rs140, rs170.
+## The tower beside an extractor (econ.rs:2353-2395)
+
+The extractor job weighs each armed building its builder can make as a pair: the spot is held at its bare share until
+the tower stands, at the share with the tower (`held_t`) after. The pair is taken when `gain x (kept_t - kept)` beats
+`tower value x (1 + (1 - held_t))` (its metal and the part the raid kills); its build is added to the job's time, and the
+note shows `pair=<name> held_t=` ([builders.md](builders.md#extractor-econrs2223-2511)). A player who takes a spot the
+raid comes to puts a tower by it within seconds (Hooked winner 1415ee6a: extractor (1104,688) at 3:50, Sentries at 4:10
+and 4:28; rs262, rs268).
 
 ## Towers in other decisions
 
-- `tower_covers(p, b)` (econ.rs:671): whether a seen tower of theirs reaches `p`. An extractor job there is read as lost
+- `tower_covers(p, b)` (econ.rs:939): whether a seen tower of theirs reaches `p`. An extractor job there is read as lost
   at once and until that tower dies (`tw=1`, `held=0`, `won=0`).
 - Safety counts our towers covering a builder or the nearest foe (rs073, rs119; [safety-retreat.md](safety-retreat.md)).
-- The army's attack counts their towers on the way and around a target ([army.md](army.md#the-options-the-best-value-per-second-wins)).
-- Their towers: a site under one is lost at once (rs133, rs144); a builder's walk through one is priced (`route_fire`, rs111).
-- An unseen tower that shoots us is placed as a ghost ([sight.md](sight.md#hearing-an-unseen-shooter-on_damaged-modrs1221-hear_shot-modrs1298)).
+- The army's attack counts their towers on the way and around a target ([army.md](army.md)).
+- Their towers: a site under one is lost at once (rs133, rs144); a builder's walk through one is priced (`route_fire`,
+  econ.rs:3877, rs111).
+- An unseen tower that shoots us is placed as a ghost ([sight.md](sight.md)).
+- A building going up or coming down clears the raid paths and `behind` caches (`forget_ground`, mod.rs:1655-1680).

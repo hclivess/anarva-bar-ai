@@ -2,159 +2,264 @@
 
 [Back to the tree](index.md)
 
-Every mobile builder (the commander and every constructor) uses the same job search. It runs in `builders(g)`
-(econ.rs:3159), once each slow update (0.5 s), after [safety](safety-retreat.md) and the [D-gun](commander.md#the-d-gun-dgun-modrs1127).
+Every mobile builder (the commander and every constructor) uses the same job search. `builders(g)` (econ.rs:5393) runs
+once each slow update (every 15 frames, 0.5 s), after [safety](safety-retreat.md) and the [D-gun](commander.md)
+(mod.rs:1460-1485). It does not weigh the builders itself: it queues them, and `pick_next` (econ.rs:5573) weighs one
+builder a frame over the frames up to the next slow update ([frame-budget.md](frame-budget.md)).
 
-## Who picks (econ.rs:3159-3225)
+```mermaid
+flowchart TD
+    slow["Slow update every 15 frames"] --> stuck["Stuck walk check"]
+    stuck --> idle["Idle builders, no threat, not engaged"]
+    idle --> queue["Pick queue, free builders first, one helper"]
+    queue --> next["pick_next: one builder a frame"]
+    next --> weigh["weigh_builder"]
+    weigh --> dropped["Dropped build cleared, ANV-DROP"]
+    dropped --> jobs["jobs: every option valued"]
+    raid["Raid model"] --> jobs
+    jobs --> towers["Tower jobs"]
+    jobs --> labs["Lab jobs"]
+    jobs --> adjust["Frame risk, builder risk, route fire"]
+    adjust --> search["Order search"]
+    search --> wreck["Wreck worth more a second"]
+    wreck -->|"yes"| reclaim["Reclaim order, ANV-RECLAIM"]
+    wreck -->|"no"| pick["ANV-PICK log"]
+    pick -->|"positive job"| build["Build order, claim"]
+    pick -->|"nothing pays"| help["Help or found nothing"]
+    build --> watch["Order watch"]
+    watch --> idle
+    help --> idle
+    next -->|"cut short"| queue
+    click next "#frame-budget"
+    click queue "#frame-budget"
+    click raid "#raid-model"
+    click towers "#towers"
+    click labs "#labs"
+    click search "#order-search"
+    click watch "#orders"
+```
 
-A builder picks this update when all hold:
+## Who picks (`builders`, econ.rs:5393-5571)
 
-- it is finished, mobile and not a factory, and not an army member;
-- it is not under fire (`under_fire`, hits in the last 2 slow updates; rs040, rs042). Safety decides for it instead;
-- its job is free: `None`, or `Assist` older than one slow update, or a `Build` with no orders left that is not in
-  flight on the [order watch](orders.md).
+**Stuck walks first** (econ.rs:5399-5466). A builder walking to a build site whose path length to it has not shrunk for
+longer than the rest of the walk at its speed plus `order_delay` (and that has not been hit or engaged meanwhile) is
+stopped, its claim released and its job cleared; the site goes on `no_reach` for its path type, so `jobs()` leaves it
+out (econ.rs:3866). **Log:** `[ANV-STUCK] f= #u site (x,z) best= for N s: out of reach` (econ.rs:5452).
 
-Before picking, builds that were dropped (the order gone, nothing standing) are cleared and their claims removed:
-`[ANV-DROP]` when it was never built (rs043, rs079). A builder's claim on a site is released once it no longer works
-on it, and when the building is created (`on_created`, mod.rs:1020).
+A builder is queued this update (econ.rs:5469-5517) when all hold:
 
-## The pick (econ.rs:3225-3755)
+- it is finished, a builder, mobile and not a factory, and not an army member;
+- its job is free: `None`; an `Assist` older than one slow update (a guard never ends, so the engine never calls it idle,
+  rs040); a `Reclaim` with no orders left once `order_delay` has passed; or a `Build` with no orders left that is not in
+  flight on the [order watch](orders.md) (rs042);
+- nothing threatens it: `threat(g, o, army)` (econ.rs:4127) is the fire it takes, or, not hit yet, an armed enemy whose
+  line of travel passes within its reach of the builder and that gets there before the builder reaches cover (rs077,
+  rs173). Such a builder is the safety check's ([safety-retreat.md](safety-retreat.md));
+- it is not in a fight it took on (`engaged`; rs183).
 
-1. `jobs(g, eco, bid)` (econ.rs:1328) values every option of this builder (below), minus the sites in the refused
-   list ([orders.md](orders.md#refused)).
-2. The jobs are sorted by `value / busy` (value per second of the builder's time; `busy` = travel + build).
-3. If more than one job has a positive value, the [order search](order-search.md) decides which goes first.
-4. If no job has a positive value: `help()` (below). A builder already helping and with no positive job keeps helping.
-5. Otherwise the first job is ordered: `g.build(builder, def, pos, facing)` (facing from `facing_for`,
-   [labs.md](labs.md)). A non-zero return is logged `[ANV-ORDER] build ... ret=`. The order goes on the watch,
-   the site is claimed, and the builder records `spend = cost / busy` and `vpm = (face + worth) / worth`.
+**The queue** (econ.rs:5518-5561). The builders are sorted by (waits, last weighed): builders with nothing to do first,
+then the ones that wait, the longest unweighed first. A builder waits when it is helping (`Assist`), or when its last
+weighing found nothing it could take or help (`found_nothing`; rs266: two such builders headed all 120 queues of a
+minute). Only one waiting builder is queued per update: a helper is building already, so weighing it again only asks
+whether a better job came up (rs228: 40 helpers weighed every update took 170 s of compute per game minute). A pick cut
+short in the last update goes first (`pick_cut`). Claims of builders no longer building that def are released
+(econ.rs:5565).
 
-**Log:** `[ANV-PICK] f= u= H= pM= pE= dem= upkeep= mInc= mFull= spend= room= nosite= | what:name@x,z v= t= note`,
-listing the top three jobs and then the best of each other kind. `nosite=` counts options with no site found.
+One builder is weighed a frame, by frame number, never by the clock: weighed all on the slow update's frame, ~7 builders
+at ~40 ms each made that frame 300 ms (rs266 replayed, team 1 at 30:00), and a cut by wall time made the same game choose
+differently on another machine (rs264; owner, 2026-12-02: "i think the catch up actually ruins your entire decision
+tree"). How a pick is cut and resumed: [frame-budget.md](frame-budget.md).
+
+## The pick (`pick_next` econ.rs:5573, `weigh_builder` econ.rs:5634)
+
+`pick_next` pops the queue, skips a builder that died, joined the army, engaged, or was given a new job since it was
+queued (`job_frame` changed), refreshes its position and health, and calls `weigh_builder`. If the pick ran out of its
+share of cache misses (`miss_over`), the builder goes back to the head of the queue and resumes on the next frame with
+its job list (`pick_jobs`) and the plans already played (`plan_seen`) kept; otherwise both are cleared
+([frame-budget.md](frame-budget.md)).
+
+`weigh_builder`:
+
+1. **Dropped build** (econ.rs:5636-5677): a `Build` job with no order left and not in flight is cleared and its claim
+   removed; `[ANV-DROP] f= u= <name> at (x,z) after N frames, builder at (x,z) can_build=` (econ.rs:5666) when nothing
+   stands there (rs043, rs079). See [orders.md](orders.md#dropped-jobs).
+2. `jobs(g, eco, bid)` (econ.rs:2172) values every option of this builder (below), unless a cut pick left its list in
+   `pick_jobs`. Sites in the refused list are removed ([orders.md](orders.md#refused)).
+3. Sorted by `value / busy` (value per second of the builder's time; `busy` = travel + build) (econ.rs:5705).
+4. More than one positive job: the [order search](order-search.md) picks the first (econ.rs:5715-6385).
+5. **A wreck first** (econ.rs:6386-6412): `reclaim_best` (econ.rs:6506) gives the wreck or rock most worth the builder's
+   time (metal at pM, energy at pE, over the walk and the reclaim; only where no seen fighter of theirs reaches it before
+   the builder is done; rs192, Hooked winner 1415ee6a reclaimed Solar wrecks 2:52-3:55). When its value per second beats
+   the leading job's: `[ANV-RECLAIM] f= u= feature F at (x,z) v= t= rate= over <kind> rate=` (econ.rs:6396), a reclaim
+   order, job `Reclaim`.
+6. A builder already on an order (helping, or a guard or walk of no job of ours) with no positive job keeps it; a helper's
+   `job_frame` is reset (it waits its turn again), any other is marked `found_nothing` (econ.rs:6413-6423).
+7. **Log:** `[ANV-PICK] f= u= H= pM= pE= dem=m/e upkeep= mInc= mFull= spend= room= nosite= | what:name@x,z v= t= note`
+   (econ.rs:6447): the top three jobs, then the best of each other kind. `nosite=` names the options with no site found
+   this pick (`site_miss`).
+8. No positive job: `help()` (below). Otherwise the first job is ordered (econ.rs:6455-6496): `g.build(builder, def,
+   pos, facing)` (facing from `facing_for`, [labs.md](labs.md)); a non-zero return is logged `[ANV-ORDER] f= u= build
+   <name> at (x,y,z) ret=` (econ.rs:6463). The builder's older watch and late entries are dropped, the new order goes on
+   the [order watch](orders.md), the site is claimed, and the builder records `spend = cost / busy` and
+   `vpm = (face + worth) / worth` (face value, so a job priced by pM or pE does not feed its own price).
 
 **Tie-break:** sort order; among equal values, the order `jobs()` produced them (the builder's option order).
 
-## The job kinds (`jobs`, econ.rs:1328)
+## The job kinds (`jobs`, econ.rs:2172-3870)
 
-Options are classed (econ.rs:1356-1370) as: extractor, lab, nano (immobile builder), tower (armed), converter
-(`energyconv_capacity`), radar, energy (energy rate > 0, unarmed, not a factory), other. Mobile options and those at
-their `max_this` are skipped. Each job is a `Pick { def, pos, value, face, busy, what, note, from }`; `face` is the value
-at a metal price of 1 (what the job is worth before scarcity).
+Options are classed (econ.rs:2204-2218) as extractor, lab, nano (immobile builder), tower (armed), converter
+(`energyconv_capacity`), radar, energy, other. Mobile options and those at their `max_this` are skipped. Each job is a
+`Pick { def, pos, value, face, busy, what, note, from }` (econ.rs:152); `face` is the value at a metal price of 1 (what
+the job is worth before scarcity), `from` when it begins to hold something (a tower: when a raid can be there).
 
-`h` is the [horizon](valuation.md#horizon-h-horizon-modrs524); `left = max(H - travel - build, 0)` is the time the job
-stands within H.
+`h` is the [horizon](valuation.md); `left = max(H - travel - build, 0)` is the time the job stands within H. A site out of
+reach (`travel_secs` infinite, see `[ANV-STUCK]`) is no job (econ.rs:3866).
 
-### Extractor (econ.rs ~1356-1505)
+### Extractor (econ.rs:2223-2511)
 
-**Options:** every metal spot that is open (`spot_open`, econ.rs:580: no extractor of ours or remembered of theirs, no
-claim), or that holds a weaker extractor of ours (an upgrade).
-**Inputs:** travel and build time, metal of the spot x (extracts - the old extractor's), [raid model](raid-model.md)
-(`raid_first`, `spot_held`, `retake`, `raid_by`), whether a seen tower of theirs reaches the spot (`tower_covers`,
-econ.rs:671), whether anything of theirs besides a raid fights for it (`defenders`, econ.rs:698: their towers, their
-armed units on their side in time, their commander), `at_stake` of the builder.
-**Value** (econ.rs ~1420-1490):
-
-```
-gm, ge = metal/s and energy/s gained (an upgrade: the difference with the old extractor)
-safe   = seconds of the stay before their first raider can arrive: ready + distance to enemy_home / raider speed
-         - travel - build, clamped to [0, left]; 0 when their tower covers it or a defender of theirs is there
-held   = share of the first raid we win there (spot_held); 0 under their tower
-back, won = retake: when our fighters are back, and the share they win against the raid grown by then (rs070, rs159);
-         under their tower: back = left, won = 0
-again  = max(left - safe - back - build, 0)      (time after a retake, the extractor rebuilt)
-kept   = safe + (left - safe) x held + (1 - held) x won x again
-rebuild = cost x (1 - held) x won   (only when again > 0)
-reach  = min(their raider's arrival, foe_reach)
-held_b = the builder's own share there (spot_held for the builder); for the commander at most the army's whole share (rs075)
-risk   = at_stake(builder) x (1 - held_b) x exposure(reach, travel + build)      (rs038, rs111)
-idle   = an upgrade's lost output while the old one is replaced (metal x old extracts x pM x build)
-first:  v = (gm x pM + ge x pE) x kept - cost - rebuild - risk - idle
-then (econ.rs:2362):
-        v = (min(gm x kept, want x left + room) - (cost + rebuild + risk + idle/pM)) x price + ge x pE x kept
-price  = max(pM, lab_rate)     want = max(dem_m + planned lab draw - m_inc, 0)    room = metal store room
-```
-
-Metal nothing will spend is worth nothing: the extractor's metal is capped by what our spenders, the best lab worth
-building included, draw beyond income, plus store room (rs112: `pM=14` flipped spot choices; rs138).
-**Note:** `[up= gm= kept=/left safe= held= back= won= tw= risk= arr= raid=]`.
-**Citations:** rs057, rs066, rs073, rs107, rs112, rs138, rs159.
-
-### Energy (econ.rs ~1960-2010)
-
-**Options:** each energy building. A tidal generator only at the nearest tidal site to the builder; any other within
-`max(build distance, speed x (H - build))` of home.
-**Value:** `short = e_short(travel + build, left)`, `useful = min(rate, short)`,
-`v = (useful x pE + (rate - useful) x e_floor) x left - cost`.
-Then (econ.rs ~2390): when a lab is planned, its energy draw at the share metal can feed it joins the shortage
-(`e_short_with`); the extra useful energy adds `more x (per_e x price - e_floor) x left` (rs120, rs132; Hooked winners
-1415ee.. Tidal 46 s, lab 54 s; f2b2c4.. Tidal 27 s, lab 38 s).
-**Note:** `[er= short=]`, `[lab_e= of fed= short_lab=]`.
-
-### Converter (econ.rs ~1902-1960)
-
-**Options:** each converter (`energyconv_capacity`, `energyconv_efficiency`), within reach of home as energy.
+**Options:** every open metal spot and every spot of ours whose extractor extracts less than this one, not claimed (an
+upgrade); found once a frame per extractor def (`cv_open_spots`, econ.rs:6700).
+**Inputs:** travel and build time, metal of the spot x (extracts - the old extractor's), the
+[raid model](raid-model.md) (`raid_first_memo` econ.rs:1336, `spot_held_memo` econ.rs:1298, `retake` econ.rs:1531,
+`raid_by` econ.rs:1104), the spot's own record (`spot_life` econ.rs:5045, `spot_odds` econ.rs:5062), whether a seen tower
+of theirs reaches the spot (`tower_covers`, econ.rs:939), whether anything of theirs besides a raid fights for it
+(`defenders`, econ.rs:966), and `at_stake` of the builder (econ.rs:1751).
 **Value:**
 
 ```
-room  = energy store room / left
-m_run = share of metal demand income and store cover (1 with no demand)
-asked = (dem_e - upkeep) x m_run + upkeep
-over  = max(e_inc - max(use, pull, asked) - room, 0)
-m     = min(over, capacity) x efficiency
-v     = m x pM x left - cost
+gm, ge = metal/s and energy/s gained (an upgrade: the difference with the old extractor)
+safe   = seconds of the stay before their first raider can arrive, clamped to [0, left];
+         0 when their tower covers it or a defender of theirs is there
+held   = share of the first raid we win there (spot_held); 0 under their tower
+back, won = retake: when our fighters are back, and the share they win against the raid grown by then (rs070, rs159)
+again  = max(left - safe - back - build, 0)      (time after a retake, the extractor rebuilt)
+spot_kept, met = the spot's record: the stay it is kept, and the share of builds there a raid met within a build
+kept   = min(safe + (left - safe) x held + (1 - held) x won x again, spot_kept)
+pair   = the best tower of this builder beside it (below); kept becomes kept_t, guard_m its cost
+share  = kept / left
+commander, when a constructor could take it: kept = min(kept x lead / left + saved x rest x share, kept), paid = 0
+         (lead = the other builder's time there - travel - build; saved = a constructor's build of it; rest = the other
+          open metal over this one's; rs171, rs172); otherwise paid = the extractor's value
+rebuild = value x (1 - share) x won   (only when again > 0)
+reach  = min(their raider's arrival, foe_reach)
+held_b = constructor: its own hold at the spot (a hidden extractor, its builder seen, rs111);
+         commander: the hold against whatever of theirs reaches the spot before it is home again (raid_by over the walk
+         out, the build and the walk back; rs075, rs249)
+risk   = at_stake(builder) x max((1 - held_b) x exposure(reach, travel + build), met)      (rs038, rs182)
+idle   = an upgrade's lost output while the old one is replaced
+ge     = energy_flow: the upkeep is met by building energy, priced only until that producer stands (rs179)
+cost   = paid + rebuild + (risk + idle) / pM + guard_m   (risk is priced in metal once, rs269)
+then (econ.rs:3613-3615):
+v      = (min(gm x kept, want x left + room) - cost) x price + ge
+price  = max(pM, lab_rate)    want = max(dem_m + planned lab draw - m_inc, 0)    room = metal store room
 ```
 
-**Note:** `[over= asked= m_run= have= cap= m=]`.
+**The pair** (econ.rs:2353-2395): a player who takes a spot the raid comes to puts a tower by it within seconds (Hooked
+winner 1415ee6a: extractor (1104,688) at 3:50, Sentries at 4:10 and 4:28; rs262 held one extractor for 20 of 29
+minutes). For each armed building the builder can make, the spot is held at `held` until the tower stands and at the
+tower's `held_t` after; `extra = gain x (kept_t - kept) - cost`, `cost = tower value x (1 + (1 - held_t))`. The best
+positive pair is kept and its tower's build added to `busy`. The share that follows reads the paired `kept` (rs268).
 
-### Radar (econ.rs ~1809-1902)
+Metal nothing will spend is worth nothing: the extractor's metal is capped by what our spenders, the best lab worth
+building included, draw beyond income, plus store room (rs112, rs138). Its cost is metal at the same price (rs112).
+**Note:** `[up= gm= kept=/left safe= held= back= won= met= tw= risk= arr= raid= pair= held_t=]` (econ.rs:2498).
+**Citations:** rs038, rs057, rs066, rs070, rs073, rs075, rs107, rs111, rs112, rs138, rs159, rs171, rs172, rs179, rs182,
+rs249, rs262, rs268, rs269.
 
-**Options:** each radar building. The site is near the building of ours that was hit most by unseen shooters (not under
-radar), else our front-most building (nearest `enemy_home`); search radius radar range / 2.
-**Value:** `lost / secs x left x answered + info - cost`, where `lost` is the value of hits by unseen shooters at that
-building, `secs` the game time so far, `answered` our share against their force, and
-`info = unknown_m x cover x left / H` (`cover` = the new share of the line home-enemy_home under radar).
-**Note:** `[lost= secs= answered= unknown_m= covered=/way cover= info=]`.
-
-### Tower
+### Tower (econ.rs:2512-2933)
 
 See [towers.md](towers.md).
 
-### Nano turret (econ.rs ~2010-2117)
+### Radar (econ.rs:2934-3053)
 
-**Options:** each immobile builder, at a site in its build distance of one of our labs.
+**Options:** each radar building. The site is near the building of ours that was hit most by unseen shooters (not under
+radar), else our front-most building (nearest `enemy_home`); searched within radar range / 2. Radars standing and the
+radars other builders are walking to build both count (owner, 2026-12-02, Comet Catcher: two radars ordered at once).
+**Value:** `lost / secs x left x answered + info - cost`: `lost` the value of hits by unseen shooters around the site,
+`secs` the game time so far, `answered` our share against their force, and `info = unknown_m x cover x left / H`
+(`cover` = the new share of the line home-enemy_home under radar, the union of the radars' spans; rs055, rs056, rs259).
+**Note:** `[lost= secs= answered= unknown_m= covered=/way cover= info=]`.
+
+### Converter (econ.rs:3059-3121)
+
+**Options:** each converter (`energyconv_capacity`, `energyconv_efficiency`), at a site within
+`max(build distance, speed x (H - build))` of home (rs116).
+**Value:**
+
+```
+room    = energy store room / left
+m_run   = share of metal demand that income and store cover (1 with no demand)
+asked   = (dem_e - upkeep) x m_run + upkeep
+m_share = metal used / metal pulled (the share of the metal draw that runs)
+pulled  = upkeep + (energy pull - upkeep) x m_share      (rs193)
+over    = max(e_inc - max(energy use, pulled, asked) - room, 0)
+m       = min(over, capacity) x efficiency
+v       = m x pM x left - cost
+```
+
+**Note:** `[over= asked= pulled= m_share= m_run= have= cap= m=]`.
+
+### Energy (econ.rs:3123-3205)
+
+**Options:** each energy building (energy rate > 0, unarmed, not a factory). A Tidal Generator stands at the nearest
+stand of the map's tide sites the engine says can be built now (`can_build_at`); the stand itself is the site, with no
+engine site search (rs259, rs261). With none buildable: `[ANV-TIDE] f= u= <name> no stand of N buildable now` and it
+joins `nosite=`. Any other energy building within `max(build distance, speed x (H - build))` of home.
+**Value:** `short = e_short(travel + build, left)`, `useful = min(rate, short)`,
+`v = (useful x pE + (rate - useful) x e_floor) x left - cost`.
+Then: when a lab is planned, its energy draw at the share metal can feed it joins the shortage (`e_short_with`); the
+extra useful energy adds `more x (per_e x price - e_floor) x left` (rs120, rs132; Hooked winners 1415ee6a Tidal 46 s, lab
+54 s; f2b2c46a Tidal 27 s, lab 38 s).
+**Note:** `[er= short=]`, `[lab_e= of fed= short_lab=]`.
+
+### Nano turret (econ.rs:3206-3319)
+
+**Options:** each immobile builder, at a site in its build distance of one of our labs (rs106).
 **Value:** what the lab makes more with this build power (`lab_output_value` on the free or moved metal over `left`),
-minus what the moved metal would make in our best lab now, minus cost.
-**Finished:** guards the nearest lab (`on_finished`, `[ANV-NANO] #u guards lab #l d=`). This is fixed, not valued.
+minus what the moved metal would make in our best lab now, minus cost (rs206).
+**Finished:** guards the nearest lab (`on_finished`, `[ANV-NANO] #u guards lab #l d=`, mod.rs:1725). This is fixed, not
+valued.
 
-### Lab
+### Lab (econ.rs:3320-3598)
 
-See [labs.md](labs.md#building-a-lab).
+See [labs.md](labs.md). A lab frame counts as a frame of ours when it stands, and when another builder is walking to place
+it (its claim): priced afresh, the walked-to lab was dropped for another job (rs259 f=30960). A second lab of a kind we
+have already moves no metal (rs242); what a lab moves is capped by income and store (rs249).
 
-## Adjustments after the list (econ.rs:2362-2600)
+## Adjustments after the list (econ.rs:3600-3868)
 
-1. Extractor and tower values are priced at `price` (above).
-2. Energy gets the planned lab's draw (above).
-3. **Risk to the frame** (econ.rs ~2420): what goes up where an enemy is before it is done is lost at the share of a raid
-   there we do not win; a frame under a tower of theirs is lost at once (rs083, rs088, rs117, rs133, rs143, rs144).
-4. **The commander's risk** for every other job (`com_risk`): the part of the trip and build an enemy can be there before
-   the commander is back at cover, at its `at_stake` (rs075, rs077). See [commander.md](commander.md#what-its-life-is-worth-at_stake-econrs1154).
-5. **The builder's own risk** at the site (rs140).
-6. **Lab risks** (econ.rs ~2490): a lab done before the raid comes is kept at the share of the fight won by what is there
-   in time (rs163, rs164).
-7. **Fire on the way** (`route_fire`, econ.rs:2605): a builder walking through a tower's reach is shot for the time it is
-   in it (rs111).
-8. **One site per lab** (econ.rs:2578): the better of two sites of one lab is kept; the other goes in its note
-   (rs164, rs165).
+1. Extractor and tower values are priced at `price` (econ.rs:3606-3622).
+2. Energy gets the planned lab's draw (econ.rs:3629-3660).
+3. **Risk to the frame** (econ.rs:3671-3734): what goes up where an enemy is before it is done is lost at the share of a
+   raid there we do not win; a frame under a tower of theirs is lost at once (rs083, rs088, rs117, rs133, rs143, rs144).
+   Note `[frame_risk= won= back= again= tw=]`.
+4. **A lab's standing risk** (econ.rs:3749-3761): a lab done before the raid comes is kept at the share of the fight won
+   by what is there in time (`lab_held` econ.rs:1678; rs163, rs164). Note `[up_risk= up=]`.
+5. **The builder's own risk** at the site, constructors (econ.rs:3767-3778; rs140). Note `[b_risk= b_won=]`.
+6. **The commander's risk** for every other job (`com_risk`, econ.rs:1793; applied econ.rs:3780-3800): the part of the
+   trip and build an enemy can be there before the commander is back at cover, along the engine's path, at its
+   `at_stake` (rs075, rs077, rs243, rs244, rs247). Note `[com_risk= way= pts=]`. See [commander.md](commander.md).
+7. **Fire on the way** (`route_fire`, econ.rs:3877; applied econ.rs:3805-3830): a builder walking through a tower's reach
+   is shot for the time it is in it (rs111). Note `[route_fire= secs= dmg= pts=]`.
+8. **One site per lab** (econ.rs:3831-3865): the better of two sites of one lab is kept; the other goes in its note
+   `[other_site@x,z ...]` (rs164, rs165).
 
-## Help (`help`, econ.rs:3756)
+## Help (`help`, econ.rs:6627)
 
-When no job is worth doing: repair the nearest unfinished building of ours; else guard the nearest lab (finished labs
-are counted as one map width farther, so an unfinished one is preferred). The job becomes `Assist`. There is no value
-check here ([open-gaps.md](open-gaps.md)).
+When no job is worth doing: repair the nearest unfinished building of ours; else guard the nearest lab (finished labs are
+counted as one map width farther, so an unfinished one is preferred). The job becomes `Assist`. A constructor's help has
+no value check ([open-gaps.md](open-gaps.md)). The commander's is priced like its jobs: it helps only an unfinished
+building whose metal left to build is worth more than its `com_risk` on the walk there (rs245: sent to assist a Bulldog
+across the middle, it died there at 24:25). **Log (commander):** `[ANV-HELP] f= u= at (x,z) assist #t|none refused:
+<name>#id@x,z rest= com_risk= way= stake= hold= reach= busy= caught=; ...` (econ.rs:6675). With nothing to help, the
+builder is marked `found_nothing` and waits its turn in the queue.
 
 ## Builder events
 
-- `on_idle` (mod.rs:1087): the job is reset to `None` (and `[ANV-ORDER] ... idle after N frames` when the build was not
-  standing), so the builder picks again on the next slow update.
-- `on_destroyed` (mod.rs:1117): the unit leaves the army, its claims and lab order are dropped; builder lifetimes feed the
+- `on_created` (mod.rs:1655): the builder's claim on that def becomes the unit; a new building clears the raid paths and
+  `behind` caches (`forget_ground`).
+- `on_idle` (mod.rs:1738): the job is reset to `None` (`[ANV-ORDER] f= u= build <name> at (x,z) idle after N frames,
+  builder at (x,z)` when nothing of it stands there, mod.rs:1753), and the lab order is dropped; a builder on a rescue
+  stays the rescue's ([safety-retreat.md](safety-retreat.md)).
+- `on_destroyed` (mod.rs:1774): the unit leaves the army, its claims and lab order are dropped; builder lifetimes feed the
   constructor's life expectancy ([labs.md](labs.md)).

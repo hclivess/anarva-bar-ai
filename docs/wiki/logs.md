@@ -5,82 +5,128 @@
 Every decision logs its inputs, so a blind input shows as `0` or `-` (CLAUDE.md, "Cover script blindness"). All lines go
 to the engine's infolog through `g.log`. `f=` is the game frame (30 per second). File:line is the writer.
 
+```mermaid
+flowchart LR
+    DEC["A decision and its inputs"] --> LINE["ANV tag line in the infolog"]
+    LINE --> CG["check_game.py and swing.py"]
+    LINE --> OV["overview.py and the live page"]
+    LINE --> SC["sim_check and decide offline"]
+    TRUTH["Harness truth and deep capture"] --> CMP["Compare: a 0 or a huge number"]
+    CG --> CMP
+    OV --> CMP
+    SC --> CMP
+    CMP --> FIX["Fix the decision or expose the blind fact"]
+    FIX --> DEC
+    TIME["ANV-TIME frame cost"] --> FBUD["Frame budget"]
+    click SC "#economy-sim"
+    click FBUD "#frame-budget"
+    click FIX "#open-gaps"
+```
+
 ## Before the game
 
 | Tag | Writer | Fields | Page |
 |---|---|---|---|
-| `[ANV-DEF]` | mod.rs:242 | `<name> hp= m= e= spd= los= armor= cat= w=` one per unit def | [init.md](init.md) |
-| `[ANV-SPOT]` | mod.rs:278, 282 | a metal spot that does not take an extractor: `moved to (x,z) d= of reach`, or `none fits in reach` | [init.md](init.md) |
-| `[ANV-SPOTS]` | mod.rs:331 | every spot | [init.md](init.md) |
-| `[ANV-TIDE]` | mod.rs:316 | `<tidal> can stand at N points` | [init.md](init.md) |
-| `[ANV-REACH]` | mod.rs:379 | move types with a path between the boxes | [init.md](init.md) |
-| `[ANV-SLOPE]` | mod.rs:455 | `squares=WxH max= sloped= labs' least climb:` | [init.md](init.md) |
-| `[ANV-INIT]` | mod.rs:463 | `core-rs <ver> defs= spots= map=WxH ourCom= theirCom= theirT1= ePerM= start= ourLabs=` | [init.md](init.md) |
-| `[ANV-THEIRSTART]` | mod.rs:512, 513 | `likeliest: (x,z)=v ...` (top 8); `box centre (x,z) assumed start (x,z) v= cands=` | [start.md](start.md) |
-| `[ANV-START]` | start.rs:40, 67, 74 | `box=... cands= H= best=(x,z) v= default=(x,z) v=`; `cand (x,z) v= <why>`; `path/straight from best:` | [start.md](start.md) |
-| `[ANV-START] sent` | engine.rs:37 | `(x,z) r=` the start sent to the engine and its return | [start.md](start.md) |
-| `[ANV-INIT] f= startMetal= startEnergy=` | mod.rs:558 | the starting store, read on the first frame | [init.md](init.md) |
+| `[ANV-DEF]` | mod.rs:437 | `<name> hp= m= e= spd= los= armor= cat= w=`, one per unit def | [init.md](init.md) |
+| `[ANV-SPOT]` | mod.rs:473, 477 | a metal spot that does not take an extractor: `moved to (x,z) d= of reach`, or `none fits in reach` | [init.md](init.md) |
+| `[ANV-TIDE]` | mod.rs:522 | `<tidal> can stand at N points` | [init.md](init.md) |
+| `[ANV-SPOTS]` | mod.rs:541 | every spot | [init.md](init.md) |
+| `[ANV-REACH]` | mod.rs:594 | the move types with a path between the boxes | [init.md](init.md) |
+| `[ANV-SLOPE]` | mod.rs:722 | `squares=WxH max= sloped= labs' least climb:` | [init.md](init.md) |
+| `[ANV-INIT]` | mod.rs:730 | `core-rs <ver> defs= spots= map=WxH ourCom= theirCom= theirT1= ePerM= start= ourLabs=` | [init.md](init.md) |
+| `[ANV-THEIRSTART]` | mod.rs:783, 784 | `likeliest: (x,z)=v ...` (top 8); `box centre (x,z) assumed start (x,z) v= cands=` | [start.md](start.md) |
+| `[ANV-START]` | start.rs:44, 68, 73, 85 | `box=... cands= H= best=(x,z) v= default=(x,z) v=`; `cand (x,z) v= <why>`; `path/straight from best:`; `ms ...` the search's time | [start.md](start.md) |
+| `[ANV-START] sent` | engine.rs:37 | `(x,z) r=`: the start sent to the engine, and its return | [start.md](start.md) |
+| `[ANV-INIT] f= startMetal= startEnergy=` | mod.rs:1014 | the starting store, read on the first frame | [init.md](init.md) |
 
 ## Builders and labs
 
 | Tag | Writer | Fields | Page |
 |---|---|---|---|
-| `[ANV-PICK]` | econ.rs:3702 | `f= u= H= pM= pE= dem=m/e upkeep= mInc= mFull= spend= room= nosite= \| top 3 jobs with their notes` | [builders.md](builders.md) |
-| `[ANV-ORDER] ... sim` | econ.rs:3616 | `u= sim h= <plan:got=[...]> -> <first> \| from <state>` | [order-search.md](order-search.md) |
-| `[ANV-ORDER] ... order` | econ.rs:3650 | `u= n= best= ratio_first= order a@x,z(v= b= w=) > ...` | [order-search.md](order-search.md) |
-| `[ANV-ORDER] ... first` | econ.rs:3667 | `u= what@x,z first: the others wait least after it` | [order-search.md](order-search.md) |
-| `[ANV-ORDER] ... build` | econ.rs:3718 | `u= build <name> at (x,y,z) ret=` the order sent | [builders.md](builders.md) |
-| `[ANV-ORDER]` watch | mod.rs:616, 636, 646 | `arrived late: N frames`; `resent: N frames, the slowest order took D`; `never held: ...` | [orders.md](orders.md) |
-| `[ANV-ORDER] ... idle` | mod.rs:1102 | `build <name> at (x,z) idle after N frames, builder at (x,z)` | [orders.md](orders.md) |
-| `[ANV-DROP]` | econ.rs:3216 | `u= <name> at (x,z) after N frames, builder at (x,z) can_build=` | [orders.md](orders.md) |
-| `[ANV-NANO]` | mod.rs:1075 | `#turret guards lab #lab d=` | [builders.md](builders.md) |
-| `[ANV-FAC]` | econ.rs:4289 | `execute <name> <kind> v= face= pM= useM= over= room= raid= meet= lives= dead= held= en= <prior_note> \| top 4 ... scout=` | [labs.md](labs.md) |
-| `[ANV] built` | mod.rs:1037 | `<name> t=<s>` each finished unit | |
+| `[ANV-PICK]` | econ.rs:6447 | `f= u= H= pM= pE= dem=m/e upkeep= mInc= mFull= spend= room= nosite= \| top 3 jobs with their notes` | [builders.md](builders.md) |
+| `[ANV-ORDER] ... sim` | econ.rs:6283 | `u= sim h= <plan:got=[...]> -> <first> \| from <state>` | [order-search.md](order-search.md) |
+| `[ANV-ORDER] ... order` | econ.rs:6314 | `u= n= best= ratio_first= order a@x,z(v= b= w=) > ...` | [order-search.md](order-search.md) |
+| `[ANV-ORDER] ... next as planned` | econ.rs:6358 | `u= what@x,z next as planned`: the plan's next job sent, not the search's lead | [order-search.md](order-search.md) |
+| `[ANV-ORDER] ... first` | econ.rs:6380 | `u= what@x,z first: the others wait least after it` | [order-search.md](order-search.md) |
+| `[ANV-ORDER] ... build` | econ.rs:6463 | `u= build <name> at (x,y,z) ret=`: the order sent | [builders.md](builders.md) |
+| `[ANV-ORDER]` watch | mod.rs:1087, 1110, 1138, 1148 | `arrived late: N frames`; `taken back`; `resent: N frames, the slowest order took D`; `never held: N frames, resent, ...` | [orders.md](orders.md) |
+| `[ANV-ORDER] ... idle` | mod.rs:1753 | `build <name> at (x,z) idle after N frames, builder at (x,z)` | [orders.md](orders.md) |
+| `[ANV-DELAY]` | mod.rs:1062, 1081 | `u= <name> sent f= held after N frames (stands=)`; `late order sent f= held after N frames`: the measured order delay | [orders.md](orders.md) |
+| `[ANV-DROP]` | econ.rs:5666 | `u= <name> at (x,z) after N frames, builder at (x,z) can_build=` | [orders.md](orders.md) |
+| `[ANV-STUCK]` | econ.rs:5452 | `#u site (x,z) best= for N s: out of reach` | [builders.md](builders.md) |
+| `[ANV-RECLAIM]` | econ.rs:6396 | `u= feature f at (x,z) v= t= rate= over ...`: a reclaim job taken | [builders.md](builders.md) |
+| `[ANV-HELP]` | econ.rs:6675 | `u= at (x,z) assist #t refused: <name#id@x,z rest= com_risk= way= stake= hold= reach= busy= caught=> ...`: the commander's assists priced above what they add | [builders.md](builders.md) |
+| `[ANV-RESCUE]` | econ.rs:4299, 4317, 5376 | `to (x,z) <how> rate= <note>`; `done`; `none: <why>` | [builders.md](builders.md) |
+| `[ANV-NANO]` | mod.rs:1725 | `#turret guards lab #lab d=` | [builders.md](builders.md) |
+| `[ANV-FAC] execute` | econ.rs:7379 | `<name> <kind> v= face= pM= useM= over= room= raid= meet= lives= dead= held= en= <prior_note> \| top 4 ... scout=` | [labs.md](labs.md) |
+| `[ANV-FAC] idle` | econ.rs:7351 | `<lab> #lid pM= m=cur+inc/s e=cur+inc/s build_e= \| <its picks>`: once when it stops, again when its best pick changes | [labs.md](labs.md) |
+| `[ANV] built` | mod.rs:1687 | `<name> t=<s>`, each finished unit | |
 
 ## Economy and raid forecasts
 
 | Tag | Writer | Fields | Page |
 |---|---|---|---|
-| `[ANV-SIM]` | mod.rs:925 | every 5 s: `<state> \| in30 m= e= wasteM= missE= \| now flows=m/e use=m/e pull=m/e` | [economy-sim.md](economy-sim.md) |
-| `[ANV-RAID]` | mod.rs:956 | every 30 s: `ready= mid=x,z n/metal +0:... +30:... +60:... +120:...` | [raid-model.md](raid-model.md) |
+| `[ANV-SIM]` | mod.rs:1503 | every 5 s: `<state> \| in30 m= e= wasteM= missE= \| now flows=m/e use=m/e pull=m/e` | [economy-sim.md](economy-sim.md) |
+| `[ANV-RAID]` | mod.rs:1535 | every 30 s: `ready= mid=x,z their_home=x,z n/metal +0:... +30:... +60:... +120:...` | [raid-model.md](raid-model.md) |
 
 ## Fire, safety and the commander
 
 | Tag | Writer | Fields | Page |
 |---|---|---|---|
-| `[ANV-SAFE] hold` | econ.rs:2992 | `<name> #id hold at (x,z) hp= dps_in= t_die= t_kill= taken= range= foes=` | [safety-retreat.md](safety-retreat.md) |
-| `[ANV-SAFE] fight/leave` | econ.rs:3127 | `<name> #id fight\|leave at (x,z) to (x,z) hp= dps_in= t_die= t_kill= taken= foes= [name#id:dps ...]` | [safety-retreat.md](safety-retreat.md) |
-| `[ANV-CLOAK]` | econ.rs:3098, 3141 | `on at (x,z) to (x,z) t_go= need_e= e= worth= cost=`; `#id off at (x,z)` | [safety-retreat.md](safety-retreat.md) |
-| `[ANV-DGUN]` | mod.rs:1217 | `at <name>#id v= gain= ours= cost=` | [commander.md](commander.md) |
+| `[ANV-SAFE] hold` | econ.rs:4664 | `<name> #id hold at (x,z) hp= dps_in= t_die= t_kill= taken= range= foes= near= reach= fleeing= coming= outpaces= on_ours=` | [safety-retreat.md](safety-retreat.md) |
+| `[ANV-SAFE] fight/leave` | econ.rs:4965 | `<name> #id fight\|leave at (x,z) to (x,z) hp= dps_in= t_die= t_kill= taken= fin= e_free= dps= foes= [name#id:dps ...] line=[...] <cover>` | [safety-retreat.md](safety-retreat.md) |
+| `[ANV-SAFE] fight over` | econ.rs:4241 | the fight ended | [safety-retreat.md](safety-retreat.md) |
+| `[ANV-CLOAK]` | econ.rs:4925, 5003 | `on at (x,z) to (x,z) t_go= need_e= e= worth= cost=`; `#id off at (x,z)` | [safety-retreat.md](safety-retreat.md) |
+| `[ANV-DGUN]` | mod.rs:1908 | `at <name>#id v= gain= ours= cost=` | [commander.md](commander.md) |
 
-## Sight
+## Sight and measured facts
 
 | Tag | Writer | Fields | Page |
 |---|---|---|---|
-| `[ANV-HEARD]` | mod.rs:718 | `their commander #id not where last seen: at their start until seen` | [sight.md](sight.md) |
-| `[ANV-HEARD] blip` | mod.rs:1277 | `blip #id at (x,z) read as <name> by its weapon` | [sight.md](sight.md) |
-| `[ANV-HEARD] unseen weapon` | mod.rs:1310 | `unseen weapon W on #ours: carriers ...` | [sight.md](sight.md) |
-| `[ANV-HEARD]` ghost | mod.rs:1397 | `<name> at (x,z) cells= from a hit at (x,z) reach=` | [sight.md](sight.md) |
-| `[ANV-HEARD] gone` | mod.rs:1424 | a ghost removed | [sight.md](sight.md) |
-| `[ANV-GONE]` | world.rs:153 | `#id def= at (x,z) no event`: an enemy that vanished from sight with no destroy event | [sight.md](sight.md) |
+| `[ANV-HEARD]` | mod.rs:1268 | `their commander #id not where last seen: at their start until seen` | [sight.md](sight.md) |
+| `[ANV-HEARD] blip` | mod.rs:2074, 2333 | `blip #id at (x,z) read as <name>`, by its weapon or by its speed | [sight.md](sight.md) |
+| `[ANV-HEARD] unseen weapon` | mod.rs:2376 | `unseen weapon W on #ours: carriers ...` (`none: a death blast` when no unit fires it) | [sight.md](sight.md) |
+| `[ANV-HEARD]` ghost | mod.rs:2460 | `<name> at (x,z) cells= from a hit at (x,z) reach=` | [sight.md](sight.md) |
+| `[ANV-HEARD] gone` | mod.rs:2487 | a ghost removed | [sight.md](sight.md) |
+| `[ANV-GONE]` | world.rs:191 | `#id def= at (x,z) no event`: an enemy that vanished from sight with no destroy event | [sight.md](sight.md) |
+| `[ANV-CAPTURED]` | engine.rs:131, world.rs:180 | `#id to team`; `#id def= at now team`: a unit that changed team | [sight.md](sight.md) |
+| `[ANV-CAPTURE]` | mod.rs:1944 | `#id at (x,z) taken=p (+d) by #by`: capture progress on one of ours, counted as damage | [sight.md](sight.md) |
+| `[ANV-LAND]` | mod.rs:1988 | `<weapon> on <armour> shots= share=`: the share of a weapon's damage that lands, logged at each doubling of shots | [valuation.md](valuation.md) |
+| `[ANV-WRECK]` | mod.rs:1001 | `def= share= after=`: a wreck's metal over its unit's cost, when it raises `wreck_share` | [valuation.md](valuation.md) |
+
+## Unit micro
+
+| Tag | Writer | Fields | Page |
+|---|---|---|---|
+| `[ANV-STEP]` | mod.rs:2239 | `u= <name> at (x,z) #eid dist= dy= reach= -> (x,z)`: a unit walked into reach of a foe it can't hit from where it holds | [army.md](army.md) |
+| `[ANV-NOREACH]` | mod.rs:2138 | `u= <name> at (x,z) #eid: no shot from its step` | [army.md](army.md) |
 
 ## Army and scouting
 
 | Tag | Writer | Fields | Page |
 |---|---|---|---|
-| `[ANV-ARMY]` | army.rs:1985 | `<mode>[ kept] (x,z) n= spacing= ours= enemy= unseen= unknown_m= here= hit= <prior_note> meet= att= n_att= [why] second=` | [army.md](army.md) |
-| `[ANV-POST]` | army.rs:1935 | `#raider at (x,z) n= of N save= loss= held= gs= t_kill=` | [army.md](army.md) |
-| `[ANV-SKIP]` | army.rs:1949 | the same fields | [army.md](army.md) |
-| `[ANV-HUNT]` | army.rs:1020 | `<name> #raider at (x,z) n= saved= loss= t= us= them= stayed=` | [army.md](army.md) |
-| `[ANV-HUNT] end` | army.rs:803 | `#hunter on #raider <reason>` | [army.md](army.md) |
-| `[ANV-SCOUT] send` | army.rs:1245 | `<name>#id to (x,z) t= cost= guessed= seen= looked=` | [scouting.md](scouting.md) |
-| `[ANV-SCOUT] end` | army.rs:1107, 1085 | `#id at (x,z) d= los= seen=`; `#id dead at (x,z) on the way to (x,z) seen= trail=` | [scouting.md](scouting.md) |
+| `[ANV-ARMY]` | army.rs:3679 | `<mode>[ kept] (x,z) n= spacing= ours= enemy= unseen= unknown_m= here= hit= <prior_note> meet= att= n_att= gs_min=v@x,z [why] second=` | [army.md](army.md) |
+| `[ANV-FORM]` | army.rs:3672 | `<mode> n= sent= waiting= slowest=Ns <who>`: the formation's orders this tick | [army.md](army.md) |
+| `[ANV-POST]` | army.rs:3532 | `<note> at (x,z) n= of N save= loss= held= gs= t_kill= stand=`: a post sent | [army.md](army.md) |
+| `[ANV-POST] ended` | army.rs:2241, 2287, 2304, 2314 | the raider gone, unseen, home, or the guarded unit gone | [army.md](army.md) |
+| `[ANV-POST] dropped/kept` | army.rs:2362, 2368 | `a= gs= t_raider= t_back=`; `a= gs= t_fight= t_raider= t_back=` | [army.md](army.md) |
+| `[ANV-SKIP]` | army.rs:3546 | the post's fields with `react=` and `stand=`: a post not sent | [army.md](army.md) |
+| `[ANV-HUNT]` | army.rs:1340 | `<name> #raider at (x,z) n= saved= loss= t= us= them= stayed=` | [army.md](army.md) |
+| `[ANV-HUNT] end` | army.rs:1123 | `#hunter on #raider <reason>` | [army.md](army.md) |
+| `[ANV-WEDGED]` | army.rs:1432, 1852 | `#u <name> at (x,z) moved d of D (speed x delay) from (x,z), N short of (x,z)`; `#u free` | [army.md](army.md) |
+| `[ANV-SCOUT] send` | army.rs:1594 | `<name>#id to (x,z) t= cost= guessed= seen= looked=` | [scouting.md](scouting.md) |
+| `[ANV-SCOUT] end` | army.rs:1455, 1405 | `#id at (x,z) d= los= seen= labs=[...]`; `#id dead at (x,z) on the way to (x,z) seen= trail=` | [scouting.md](scouting.md) |
+| `[ANV-FOES]` | army.rs:3798 | each minute: `n= [name#id@x,z:seen L R ...]`, every enemy fighter we keep, with its last sighting and whether it is in sight (L) or on radar (R) | [army.md](army.md) |
+
+The army's `[ANV-FORM]`, `[ANV-POST]` and `[ANV-SKIP]` lines are collected during a run and written when it ends.
 
 ## Self-assessment and timing
 
 | Tag | Writer | Fields |
 |---|---|---|
-| `[ANV-CHECK]` | army.rs:2105 | every 60 s, read by `tools/check_game.py` and `tools/swing.py`: `t=Nm metal= energy= banked= army= enemyArmyKnown= ratio= moving= attack= raid= defend= none= killed= lost= idleBuilders= idleFactories= mInc= eInc= mex= ops= created= pulledBack= microContact= microFired= microNoReply=0 microOutranged=0 microIdleInRange=0 microStillHit=0` (the last four are written as 0, see [open-gaps.md](open-gaps.md)) |
-| `[ANV-WALK]` | army.rs:2133 | after each check: `sum= n= id:job@dist s= age= ...` each builder's claim on our metal (rs105) |
-| `[ANV-TIME]` | mod.rs:968, 979 | each minute: `ms per minute: world= safety= builders= factories= army= total= own= enemies=`; `jobs ms/calls: ...` per part of the job search |
-| `[ANV-PANIC]` | lib.rs:53 | a Rust panic with its backtrace |
+| `[ANV-CHECK]` | army.rs:3833 | every 60 s, read by `tools/check_game.py` and `tools/swing.py`: `t=Nm metal= energy= banked= army= enemyArmyKnown= ratio= moving= attack= raid= defend= none= killed= lost= idleBuilders= idleFactories= mInc= eInc= mex= ops= created= pulledBack= microContact= microFired= microNoReply= microOutranged= microIdleInRange= microStillHit= microShort= microStepped=`. The `micro*` fields are unit-seconds this minute, counted in the micro pass (mod.rs:2249-2267); `microStepped` is the steps ordered |
+| `[ANV-WALK]` | army.rs:3869 | after each check: `sum= n= id:job@dist s= age= ...`, each builder's claim on our metal (rs105) |
+| `[ANV-TIME]` | mod.rs:1551, 1573 | each minute: `world= safety= builders= factories= army= total= own= enemies= worst= over= worst_at= worst_parts=a/b/c/d/e worst_jobs=`; then `jobs ms/calls: <part>=ms/n ... <kind>@<who>=ms/n`. `worst` is the slowest frame, `over` the frames over 1000/30 ms; see [frame-budget.md](frame-budget.md) |
+| `[ANV-PANIC]` | lib.rs:54 | a Rust panic with its backtrace |
+
+`[ANV-IDLE]` is no longer written; the micro counts in `[ANV-CHECK]` took its place.
