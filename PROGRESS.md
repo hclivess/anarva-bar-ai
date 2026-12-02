@@ -3126,3 +3126,17 @@ Hooked 1.1.1, Armada against BARb's Cortex. rs229 W, 230 L, 231 W, 232-233 L, 23
     turns with it. `decide` on rs263 now reads 134 for +60 s and 236 for +120 s at 1:00, against BARb's true 120
     and 240. Before, it read one 26-metal Rascal. The lab now picks a Pawn after its first constructor at 1:25, as
     the Hooked winner's lab did (1415ee6a: Maces at 1:25 and 1:36).
+
+**Standing price, offline (2026-12-02, tools/hold_check.py on rs259-rs263, no game).** The pond's Tidal was lost to the
+first raider in all three games where it was built (done at about 1:23, killed at 1:56-2:10 by an Incisor or Grunt) while
+priced `up=0.96`. Two changes were tried and scored, and neither was kept:
+- Applying holds_spot to the commander in `lab_held`: the Tidal stayed at 0.96 and rs259 went 0.284 -> 0.306.
+- Reading the first whole raid that comes once it stands instead of the raid at the first possible arrival: the Tidal
+  went to 0.98, and the Brier score was worse on 4 of 5 games.
+
+The cause, found with a debug line in `lab_held` (rs263 0:36): the raid is one unit (`them=[(353, 1.0)]`) and the
+defence is `have=135-269` with no fighter of ours, so the share comes from `guards_by`, the lab's first fighter counted
+as standing at the pond in time. In the truth (deep capture) our nearest Pawn was 400-500 away and the commander
+855-1009 away when the Tidal died, in each of rs261-rs263: nothing went to it. The price credits a guard the army never
+sends. Next: either the army answers a raid on a standing building (what a player does with the first units) or
+`guards_by` counts a guard only where the army's orders put one. That decision comes before the price.
