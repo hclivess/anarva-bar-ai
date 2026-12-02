@@ -3140,3 +3140,6 @@ as standing at the pond in time. In the truth (deep capture) our nearest Pawn wa
 855-1009 away when the Tidal died, in each of rs261-rs263: nothing went to it. The price credits a guard the army never
 sends. Next: either the army answers a raid on a standing building (what a player does with the first units) or
 `guards_by` counts a guard only where the army's orders put one. That decision comes before the price.
+- rs263's army log at the Tidal's death (f=3300-3600): `defend kept (1984,1280) n=1 ours=169 enemy=324`. The one Pawn
+  was guarding the corner extractor, 500 from the pond, and was outmatched there too. `guards_by` credits the same
+  guard (and the ones the lab will make) to every site at once; the army can put it at only one.
