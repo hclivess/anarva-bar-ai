@@ -2,7 +2,10 @@
 that link back, each decision loop's flowchart with its nodes linked to their pages, `file.rs:line` references linked
 to the code on GitHub, and a search over every page.
 
-    python -I tools/wiki_page.py [out.html]      (default: docs/wiki/site.html)
+    python -I tools/wiki_page.py [out.html] [--standalone]      (default: docs/wiki/site.html)
+
+`--standalone` writes a whole HTML document (GitHub Pages, `.github/workflows/wiki.yml`); without it the page is the
+body the Artifact viewer wraps.
 
 The pages are embedded as they are; the browser renders the Markdown (marked) and the diagrams (mermaid). Run it again
 after the wiki changes (CLAUDE.md: the tools that read a changed output change with it).
@@ -28,7 +31,9 @@ GROUPS = [
 
 
 def main():
-    out = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else WIKI / "site.html"
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    out = pathlib.Path(args[0]) if args else WIKI / "site.html"
+    out.parent.mkdir(parents=True, exist_ok=True)
     pages = {p.stem: p.read_text(encoding="utf-8") for p in sorted(WIKI.glob("*.md"))}
     named = {n for _, ns in GROUPS for n in ns}
     groups = [(g, [n for n in ns if n in pages]) for g, ns in GROUPS]
@@ -44,6 +49,9 @@ def main():
                           capture_output=True, text=True).stdout.strip()
     data = {"pages": pages, "groups": groups, "files": by_name, "repo": REPO, "head": head}
     html = TEMPLATE.replace("/*DATA*/null", json.dumps(data, ensure_ascii=False).replace("</", "<\\/"))
+    if "--standalone" in sys.argv:
+        html = ('<!doctype html>\n<html lang="en">\n<meta charset="utf-8">\n'
+                '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n' + html)
     out.write_text(html, encoding="utf-8")
     print(f"{out}: {len(pages)} pages, {sum(p.count('```mermaid') for p in pages.values())} diagrams")
 
@@ -69,6 +77,8 @@ TEMPLATE = r"""<title>Anarvā Decision Tree</title>
 :root[data-theme="dark"] {
   --bg: #12161d; --panel: #181e27; --fg: #dde3ec; --muted: #8b96a8; --line: #2a3340;
   --metal: #8fb0dc; --energy: #f0b429; --code-bg: #1f2631; --hit: #5a4510; color-scheme: dark; }
+body { margin: 0; }
+[hidden] { display: none !important; }
 body { background: var(--bg); color: var(--fg); font: 15px/1.6 var(--body); }
 body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--panel); }
 .shell { display: grid; grid-template-columns: 17rem minmax(0, 1fr); min-height: 100%; }
