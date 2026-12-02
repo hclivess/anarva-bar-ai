@@ -87,6 +87,13 @@ svg{display:block;width:100%;height:auto;overflow:visible}
 .subs td,.subs th{padding:3px 6px;border-bottom:1px solid var(--grid,rgba(127,127,127,.15))}.subs td:last-child{width:38%}
 .subs svg{height:14px;overflow:hidden}.subs .r{text-align:right}.subs tr[data-tag]{cursor:pointer}.subs tr[data-tag]:hover{background:rgba(127,127,127,.08)}.subs tr.silent td{color:var(--mut)}
 .tool{border-bottom:1px solid var(--grid,rgba(127,127,127,.15));padding:6px 0}.tool summary{cursor:pointer}.tool .log{max-height:420px}
+.rp{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;width:100%;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.rp[hidden],button[hidden]{display:none}
+.rp input[type=range]{flex:1;min-width:160px;accent-color:var(--us)}
+.rp .tm{font-variant-numeric:tabular-nums;font-weight:600;min-width:92px}
+button{font:inherit;font-size:13px;font-weight:600;padding:4px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
+button:hover{border-color:var(--us)}
+.pill.rpl{border-color:var(--us);color:var(--us)}.pill.rpl .dot{background:var(--us)}
 .mut{color:var(--mut)}.small{font-size:11.5px}.bad{color:#d9534f}
 .log{font:11.5px/1.6 'JetBrains Mono',ui-monospace,monospace;color:var(--mut);white-space:pre-wrap;word-break:break-word;max-height:240px;overflow:auto;margin-top:6px}
 .sec{font-size:16px;font-weight:700;margin:28px 2px 10px;letter-spacing:-.01em}
@@ -111,7 +118,17 @@ svg{display:block;width:100%;height:auto;overflow:visible}
   <span id="st" class="pill"><span class="dot"></span><span id="stt">…</span></span>
   <span class="sp"></span>
   <select id="run" aria-label="game"></select>
+  <button id="rpgo" title="play the game back over game time: charts, units, decisions">&#9654; Replay</button>
   <div id="sw" class="sw"></div>
+  <div id="rp" class="rp" hidden>
+    <button id="rpplay" aria-label="play or pause">&#10074;&#10074;</button>
+    <input id="rpt" type="range" min="0" max="60" step="1" value="0" aria-label="game time">
+    <span class="tm" id="rptm">0:00</span>
+    <select id="rpsp" aria-label="speed"><option value="10">10&times;</option><option value="30" selected>30&times;</option><option value="60">60&times;</option><option value="120">120&times;</option><option value="300">300&times;</option></select>
+    <span class="mut small" id="rpsrc"></span>
+    <span class="sp"></span>
+    <button id="rplive">Back to live</button>
+  </div>
 </header>
 <div class="tiles" id="tiles"></div>
 <div class="main">
@@ -166,11 +183,13 @@ const mm=t=>`${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`;
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function nice(m){if(m<=0)return 1;const e=10**Math.floor(Math.log10(m)),f=m/e;return (f<=1?1:f<=2?2:f<=5?5:10)*e}
 
+// the replay: the whole game (FULL) cut at the cursor; axes stay those of the whole game, so nothing rescales as it plays
+let FULL=null,RP=null,HISTD=null;
 function chart(c,P){
- const W=420,H=170,L=40,R=8,T=8,B=22,w=W-L-R,h=H-T-B;
- const tmax=Math.max(60,...P.map(p=>p.t));
+ const W=420,H=170,L=40,R=8,T=8,B=22,w=W-L-R,h=H-T-B,AP=RP?FULL.pts:P;
+ const tmax=RP?RP.end:Math.max(60,...P.map(p=>p.t));
  // the axis follows the truth; a wild guess is clipped at the top, not allowed to flatten both sides (rs226 19:46: 88424448000)
- const ymax=c.max||nice(Math.max(1,...P.flatMap(p=>c.s.filter(s=>s!=='guess').map(s=>val(p,s,c.k)||0)))*1.05);
+ const ymax=c.max||nice(Math.max(1,...AP.flatMap(p=>c.s.filter(s=>s!=='guess').map(s=>val(p,s,c.k)||0)))*1.05);
  const x=t=>L+w*t/tmax,y=v=>T+h-h*Math.min(v,ymax)/ymax;let g='';
  for(let i=0;i<=4;i++){const v=ymax*i/4;g+=`<line x1=${L} x2=${W-R} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-6} y=${y(v)+3} text-anchor=end>${Math.round(v).toLocaleString()}</text>`}
  const step=nice(tmax/60/5)*60;for(let t=0;t<=tmax+1;t+=step)g+=`<text class=ax x=${x(t)} y=${H-6} text-anchor=middle>${t/60}:00</text>`;
@@ -236,7 +255,7 @@ function renderNotes(D){
 function render(D){
  $('#stt').textContent=D.status;
  const R=(D.result||'').split(' ')[0];
- $('#st').className='pill '+(D.status==='live'?'live':'')+(R==='WIN'?' win':R==='LOSS'?' loss':'');
+ $('#st').className='pill '+(D.status==='live'?'live':'')+(R==='WIN'?' win':R==='LOSS'?' loss':'')+(RP&&!D.result?' rpl':'');
  renderNotes(D);
  $('#sw').textContent=D.swing||'';
  $('#run').innerHTML=D.runs.map(r=>`<option value="${esc(r)}" ${r===D.run?'selected':''}>${esc(r)}${(D.maps||{})[r]?' · '+esc(D.maps[r]):''}</option>`).join('');
@@ -316,7 +335,7 @@ function drawUnits(D){
  $('#shapes').innerHTML=ROLES.map(([r,n])=>`<span><svg viewBox="-9 -9 18 18">${mark({r,c:'var(--faint)'},0,0,6,'var(--fg)',1.2,false)}</svg> ${n}</span>`).join(' ')+
   ` · <i class="ms us"></i>Anarva ring <i class="ms them"></i>BARb ring · dashed: being built · dashed circle: start`;
  if(!MAP){$('#counts').innerHTML='';return}
- $('#mapnote').textContent=`${MAP.name} · units at ${mm((D.uframe||0)/30)}`;
+ $('#mapnote').textContent=D.unote||`${MAP.name} · units at ${mm((D.uframe||0)/30)}`;
  const sv=$('#units');sv.setAttribute('viewBox',`0 0 ${MAP.x} ${MAP.z}`);sv.setAttribute('preserveAspectRatio','none');
  const s=MAP.x/110;let g='';
  // first sight decides a kind's color: the most numerous kinds of a first snapshot get the first colors
@@ -351,7 +370,7 @@ function hoverTip(host,tip){host.onmousemove=e=>{const el=e.target.closest('[dat
  host.onmouseleave=()=>tip.style.display='none'}
 
 function timeline(D){
- const tmax=Math.max(60,...(D.pts||[]).map(p=>p.t),...(D.picks||[]).map(p=>p[0]));
+ const tmax=RP?RP.end:Math.max(60,...(D.pts||[]).map(p=>p.t),...(D.picks||[]).map(p=>p[0]));
  const W=1200,L=110,R=10,lanes=['Lab made','Built','Builders chose','Army did','Scouts sent','Units fled'],LH=30,T=6,H=T+LH*lanes.length+22;
  const x=t=>L+(W-L-R)*t/tmax,y=i=>T+LH*i;let g='';
  lanes.forEach((n,i)=>{g+=`<rect x=${L} y=${y(i)+3} width=${W-L-R} height=${LH-6} rx=4 fill="var(--grid)" /><text class=ax x=${L-8} y=${y(i)+LH/2+4} text-anchor=end style="font-size:11.5px;fill:var(--mut)">${n}</text>`});
@@ -373,7 +392,8 @@ function timeline(D){
 
 function lineChart(title,sub,series,unit){ // series: [{n,c,pts:[[t,v]],dash}]
  const W=420,H=170,L=44,R=8,T=8,B=22,w=W-L-R,h=H-T-B;const all=series.flatMap(s=>s.pts);
- const tmax=Math.max(60,...all.map(p=>p[0])),ymax=nice(Math.max(1,...all.map(p=>p[1]))*1.05);
+ const tmax=RP?RP.end:Math.max(60,...all.map(p=>p[0])),ymax=nice(Math.max(1,...all.map(p=>p[1]))*1.05);
+ if(RP)series=series.map(s=>({...s,pts:s.pts.filter(p=>p[0]<=RP.t)}));
  const x=t=>L+w*t/tmax,y=v=>T+h-h*Math.min(v,ymax)/ymax;let g='';
  for(let i=0;i<=4;i++){const v=ymax*i/4;g+=`<line x1=${L} x2=${W-R} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-6} y=${y(v)+3} text-anchor=end>${Math.round(v).toLocaleString()}</text>`}
  const step=nice(tmax/60/5)*60;for(let t=0;t<=tmax+1;t+=step)g+=`<text class=ax x=${x(t)} y=${H-6} text-anchor=middle>${t/60}:00</text>`;
@@ -382,8 +402,9 @@ function lineChart(title,sub,series,unit){ // series: [{n,c,pts:[[t,v]],dash}]
  return `<div class=card><h2>${title}</h2><p>${sub}</p><div class=lg>${series.map(s=>`<span><i style="background:${s.c}"></i>${s.n}</span>`).join('')}</div><svg viewBox="0 0 ${W} ${H}">${g}</svg><div class=tip></div></div>`}
 
 function barChart(title,sub,rows,keys,lab){ // rows: [{t, counts:{k:n}}]
+ const all=rows;if(RP)rows=rows.map(r=>r.t*60<RP.t?r:{t:r.t,c:{}});
  const W=420,H=170,L=36,R=8,T=8,B=22,w=W-L-R,h=H-T-B;const tot=r=>keys.reduce((a,k)=>a+(r.c[k]||0),0);
- const ymax=nice(Math.max(1,...rows.map(tot))),n=Math.max(1,rows.length),bw=w/n;let g='';
+ const ymax=nice(Math.max(1,...all.map(tot))),n=Math.max(1,rows.length),bw=w/n;let g='';
  const y=v=>T+h-h*v/ymax;for(let i=0;i<=4;i++){const v=ymax*i/4;g+=`<line x1=${L} x2=${W-R} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-6} y=${y(v)+3} text-anchor=end>${Math.round(v).toLocaleString()}</text>`}
  rows.forEach((r,i)=>{let acc=0;keys.forEach((k,j)=>{const v=r.c[k]||0;if(!v)return;
   g+=`<rect x=${L+i*bw+1} y=${y(acc+v)} width=${Math.max(1,bw-2)} height=${Math.max(0,y(acc)-y(acc+v)-1)} rx=1.5 fill="${C(j)}" data-u="<b>minute ${r.t+1}</b> ${esc(lab?lab(k):k)}: ${fmt(v,'')}" />`;acc+=v});
@@ -450,11 +471,54 @@ function mapPlan(D,s){ // the start choice, where scouts went, where units fled,
  return g}
 function star(x,y,r){let d='';for(let i=0;i<10;i++){const a=Math.PI*i/5-Math.PI/2,q=i%2?r*.45:r;d+=(i?'L':'M')+(x+q*Math.cos(a)).toFixed(0)+','+(y+q*Math.sin(a)).toFixed(0)}return d+'Z'}
 
+// ---------- replay ----------
+// owner, 2026-12-02: "add a replay option ... to replay all values in time". The page keeps the whole game (FULL) and
+// cuts every value at the cursor: tiles, charts, units (the snapshot at or before it), decisions, checks
+function snapAt(f){const F=HISTD&&HISTD.frames;if(!F||!F.length||f<F[0])return null;let lo=0,hi=F.length-1;
+ while(lo<hi){const m=(lo+hi+1)>>1;if(F[m]<=f)lo=m;else hi=m-1}return lo}
+function clip(F,t){
+ const D={...F},at=x=>x[0]<=t;
+ D.pts=(F.pts||[]).filter(p=>p.t<=t);
+ for(const k of ['built','fac','armyd','picks','scouts','flee','stand','think'])D[k]=(F[k]||[]).filter(at);
+ D.checkrows=(F.checkrows||[]).filter(r=>r.t*60<=t);
+ D.checks=(F.checks||[]).filter(c=>+(c.match(/^t=(\d+)m/)||[0,0])[1]*60<=t);
+ D.army=(F.army||[]).filter(a=>+(a.match(/^f=(\d+)/)||[0,0])[1]<=t*30);
+ const i=snapAt(t*30);
+ if(i!=null){D.units=HISTD.snaps[i].map(([k,x,z,hp,bp])=>{const q=HISTD.kinds[k];return [q[0],q[1],q[2],x,z,hp,bp,q[3]]});D.uframe=HISTD.frames[i]}
+ else{D.units=[];D.unote=HISTD&&HISTD.src?null:`${MAP?MAP.name+' · ':''}no unit history for this game (older games: python tools/game_view.py capture ${F.run})`}
+ const done=t>=RP.end-1e-6;
+ D.result=done?F.result:null;D.status=done?F.status:'replay '+mm(t)+' / '+mm(RP.end);D.swing=done?F.swing:'';
+ return D}
+function endOf(F){return Math.max(60,...(F.pts||[]).map(p=>p.t),...(HISTD&&HISTD.frames.length?[HISTD.frames[HISTD.frames.length-1]/30]:[]))}
+async function paint(){if(!FULL)return;const D=RP?clip(FULL,RP.t):FULL;
+ render(D);await drawGround(D);drawUnits(D);timeline(D);dcharts(RP?FULL:D);checkGrid(D);
+ if(RP){$('#rpt').max=Math.ceil(RP.end);$('#rpt').value=Math.round(RP.t);$('#rptm').textContent=mm(RP.t)+' / '+mm(RP.end);
+  $('#rpplay').innerHTML=RP.playing?'&#10074;&#10074;':'&#9654;'}}
 let busy=false;
 async function tick(){if(busy)return;busy=true;
- try{const r=await fetch('data.json?run='+encodeURIComponent(run));const D=await r.json();if(!D.error){render(D);await drawGround(D);drawUnits(D);timeline(D);dcharts(D);checkGrid(D)}}catch(e){console.error(e)}
+ try{const r=await fetch('data.json?run='+encodeURIComponent(run));const D=await r.json();
+  if(!D.error){FULL=D;if(RP)RP.end=endOf(FULL);if(!RP||!RP.playing)await paint()}}catch(e){console.error(e)}
  busy=false}
-$('#run').onchange=e=>{run=e.target.value;history.replaceState(null,'','?run='+encodeURIComponent(run));tick()};
-tick();setInterval(()=>{if(![...document.querySelectorAll('.tip')].some(t=>t.style.display==='block'))tick()},5000);
+// play: the cursor moves speed x real time; a step waits for the last paint, so a slow machine plays slower, never piles up
+let RPT=null,painting=false;
+function loop(){clearInterval(RPT);RPT=setInterval(async()=>{if(!RP||!RP.playing||painting)return;
+ RP.t=Math.min(RP.end,RP.t+(+$('#rpsp').value)*0.4);if(RP.t>=RP.end)RP.playing=false;painting=true;try{await paint()}finally{painting=false}},400)}
+async function startReplay(){
+ if(!FULL)return;
+ if(!HISTD||HISTD.run!==run){$('#rpsrc').textContent='loading the units…';
+  try{HISTD=await (await fetch('history.json?run='+encodeURIComponent(run))).json();HISTD.run=run}catch(e){HISTD={run,src:null,frames:[],snaps:[],kinds:[]}}}
+ $('#rpsrc').textContent=HISTD.src?`units from the ${HISTD.src}, every 5 s · space: play/pause · ←/→: 10 s`:'no unit history: charts and decisions only';
+ RP={t:0,end:endOf(FULL),playing:true};$('#rp').hidden=false;$('#rpgo').hidden=true;loop();paint()}
+function stopReplay(){RP=null;clearInterval(RPT);$('#rp').hidden=true;$('#rpgo').hidden=false;paint()}
+$('#rpgo').onclick=startReplay;
+$('#rplive').onclick=stopReplay;
+$('#rpplay').onclick=()=>{if(!RP)return;if(RP.t>=RP.end)RP.t=0;RP.playing=!RP.playing;paint()};
+$('#rpt').oninput=e=>{if(!RP)return;RP.t=+e.target.value;RP.playing=false;paint()};
+document.addEventListener('keydown',e=>{if(!RP||e.target.tagName==='SELECT'||(e.target.tagName==='INPUT'&&e.target.type!=='range'))return;
+ if(e.key===' '){e.preventDefault();$('#rpplay').click()}
+ else if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();RP.playing=false;RP.t=Math.max(0,Math.min(RP.end,RP.t+(e.key==='ArrowRight'?10:-10)));paint()}});
+$('#run').onchange=e=>{run=e.target.value;history.replaceState(null,'','?run='+encodeURIComponent(run));if(RP)stopReplay();tick()};
+if(new URLSearchParams(location.search).has('replay'))tick().then(startReplay);else tick();
+setInterval(()=>{if(![...document.querySelectorAll('.tip')].some(t=>t.style.display==='block'))tick()},5000);
 </script>
 </html>

@@ -182,7 +182,11 @@ end
 local function liveUnits(n)
 	local f = io and io.open("LuaUI/Config/live_units.txt", "w")
 	if not f then return end
-	f:write(n, "\n")
+	-- every snapshot is also kept, for the live page's replay (owner, 2026-12-02: "add a replay option ... to replay all
+	-- values in time"): live_units.txt is rewritten, live_units_hist.txt holds them all, each block headed by its frame
+	local h = io.open("LuaUI/Config/live_units_hist.txt", n == 150 and "w" or "a")
+	local function put(s) f:write(s) if h then h:write(s) end end
+	put(n .. "\n")
 	for _, t in ipairs(Spring.GetTeamList()) do
 		if t ~= Spring.GetGaiaTeamID() then
 			for _, u in ipairs(Spring.GetTeamUnits(t) or {}) do
@@ -190,13 +194,14 @@ local function liveUnits(n)
 				local ud = UnitDefs[Spring.GetUnitDefID(u) or -1]
 				local hp, mhp, _, _, bp = Spring.GetUnitHealth(u)
 				if x and ud then
-					f:write(string.format("%d\t%s\t%s\t%d\t%d\t%d\t%d\t%d\n", t, ud.name, ud.translatedHumanName or ud.humanName or ud.name, x, z, math.floor(100 * (hp or 0) / math.max(1, mhp or 1)),
+					put(string.format("%d\t%s\t%s\t%d\t%d\t%d\t%d\t%d\n", t, ud.name, ud.translatedHumanName or ud.humanName or ud.name, x, z, math.floor(100 * (hp or 0) / math.max(1, mhp or 1)),
 						math.floor(100 * (bp or 1)), (ud.canMove and 1 or 0) + (#ud.weapons > 0 and 2 or 0) + (ud.isFactory and 4 or 0) + (ud.isBuilder and 8 or 0)))
 				end
 			end
 		end
 	end
 	f:close()
+	if h then h:close() end
 	if decided then return end  -- the series ends where the game was decided, not in the blast after it
 	local s = io.open("LuaUI/Config/live_series.txt", n == 150 and "w" or "a")
 	if not s then return end

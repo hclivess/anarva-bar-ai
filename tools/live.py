@@ -6,8 +6,11 @@ Read-only: the game and its record are never touched. Sources, per run:
   runs/<run>/g00/infolog.txt                  the harness truth lines (both teams), our checks, the army's decisions
   runs/<run>/g00/LuaUI/Config/live_map.txt     the ground, written once by the harness widget
   runs/<run>/g00/LuaUI/Config/live_units.txt   every unit where it stands, rewritten every 5 game seconds
+  runs/<run>/g00/LuaUI/Config/live_units_hist.txt  every unit snapshot of the game, for the replay (older games: their
+                                               deep capture in runs/replays_deep.db, `tools/game_view.py capture`)
   runs/<run>/g00/LuaUI/Config/live_series.txt  each team's economy every 5 game seconds
-Serves /, /data.json, /map.json, /overview.json and /log.json?tag= (?run=rs106; default the newest run).
+Serves /, /data.json, /map.json, /overview.json, /history.json and /log.json?tag= (?run=rs106; default the newest run).
+The page's Replay plays the whole game back over game time: charts, tiles, units, decisions and checks up to the cursor.
   python tools/live.py
 """
 import glob
@@ -185,6 +188,70 @@ def data(run):
             **dec}
 
 
+HIST = {}  # run -> (stamp, history): a long game's history is read once, not on every replay request
+
+
+def history(run):
+    """Every unit snapshot of the game, for the page's replay (owner, 2026-12-02: "add a replay option ... to replay all
+    values in time"). From the harness's live_units_hist.txt (every 5 game seconds, games after 2026-12-02); an older
+    game falls back to its deep capture (`tools/game_view.py capture`, every 5 s of its d_pos); neither: no units.
+    Compact: each kind once (`kinds`: team, name, human name, flags as the widget writes them), each snapshot's rows
+    as [kind, x, z, hp%, built%]."""
+    cfg = os.path.join(ROOT, "runs", run or "-", "g00", "LuaUI", "Config")
+    hp = os.path.join(cfg, "live_units_hist.txt")
+    stamp = os.path.getmtime(hp) if os.path.exists(hp) else None
+    if run in HIST and HIST[run][0] == stamp and (stamp is not None or HIST[run][1]["src"]):
+        return HIST[run][1]
+    kinds, kid, frames, snaps = [], {}, [], []
+
+    def kind(team, name, human, fl):
+        k = (team, name)
+        if k not in kid:
+            kid[k] = len(kinds)
+            kinds.append([team, name, human, fl])
+        return kid[k]
+
+    src = None
+    if stamp is not None:
+        src = "harness"
+        with open(hp, encoding="utf-8", errors="replace") as fh:
+            for ln in fh:
+                c = ln.rstrip("\n").split("\t")
+                if len(c) == 1 and c[0].strip().isdigit():
+                    frames.append(int(c[0]))
+                    snaps.append([])
+                elif len(c) == 8 and snaps:
+                    snaps[-1].append([kind(int(c[0]), c[1], c[2], int(c[7])), int(c[3]), int(c[4]), int(c[5]), int(c[6])])
+    else:
+        deep = os.path.join(ROOT, "runs", "replays_deep.db")
+        if os.path.exists(deep):
+            import sqlite3
+            db = sqlite3.connect(f"file:{deep}?mode=ro", uri=True)
+            rid = "ours-" + (run or "")
+            units = {u: (d, t) for u, d, t in db.execute("SELECT u, def, team FROM d_unit WHERE replay_id=?", (rid,))}
+            if units:
+                src = "deep capture"
+                names = decisions("", cfg)["names"]
+                # the widget's flags from the defs: moves, armed, lab, builder
+                fl = {n: (0 if st else 1) + (2 if a else 0) + (4 if fa else 0) + (8 if b else 0)
+                      for n, st, a, fa, b in db.execute("SELECT name, static, armed, factory, builder FROM unitdefs")}
+                last = None
+                # the harness's own spacing (150 frames, 5 game seconds), so both sources replay alike
+                for f, u, x, z, h, b in db.execute("SELECT f, u, x, z, hp, build FROM d_pos WHERE replay_id=? AND f % 150 = 0 "
+                                                   "ORDER BY f", (rid,)):
+                    if f != last:
+                        frames.append(f)
+                        snaps.append([])
+                        last = f
+                    d, t = units.get(u, ("?", 0))
+                    snaps[-1].append([kind(t, d, names.get(d, d), fl.get(d, 0)), int(x), int(z), int(100 * (h or 0)),
+                                      int(100 * (b if b is not None else 1))])
+            db.close()
+    out = {"src": src, "kinds": kinds, "frames": frames, "snaps": snaps}
+    HIST[run] = (stamp, out)
+    return out
+
+
 def kv(s):
     """key=value pairs of a log line; numbers as numbers, a/b as [a, b]."""
     out = {}
@@ -355,6 +422,8 @@ class H(http.server.BaseHTTPRequestHandler):
             elif u.path.endswith("log.json"):
                 tag = (urllib.parse.parse_qs(u.query).get("tag") or [""])[0]
                 out, kind = json.dumps(loglines(run, tag)).encode(), "application/json"
+            elif u.path.endswith("history.json"):
+                out, kind = json.dumps(history(run or (runs() or [None])[0]), separators=(",", ":")).encode(), "application/json"
             elif u.path.endswith("data.json"):
                 out, kind = json.dumps(data(run)).encode(), "application/json"
             else:
