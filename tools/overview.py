@@ -51,6 +51,8 @@ def steps(run):
          PY + [t("game_view.py"), "timeline", run], ROOT, None),
         ("raid_check", "the raid forecast against the enemy's armed units that came",
          PY + [t("raid_check.py"), run], ROOT, None),
+        ("hold_check", "each spot's survival price against what happened to the building at the first raid on it",
+         PY + [t("hold_check.py"), run], ROOT, None),
         ("sim_check", "the economy model replayed on every logged state against the harness truth",
          cargo + ["sim_check", "--", os.path.join("..", g)], os.path.join(ROOT, "core-rs"), CARGO_ENV),
         ("decide", "every decision log replayed from the game's tape with today's code (compare with the subsystems above)",

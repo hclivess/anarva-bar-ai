@@ -1136,11 +1136,11 @@ impl Brain {
     /// the commander held and won back every far spot, `armck=14.9` over `armham=4.4` at 1:25 and three Construction
     /// Bots before a second fighter, while the rescue itself declined the Incisor at the middle (`armtide worth=0`) and
     /// it took the Tidal and our one extractor (rs263 f=2550, f=3795)
-    fn holds_spot(&self, u: &crate::world::Own, ud: &Def, at: Vec3, them: &[(i32, f32)]) -> bool {
+    fn holds_spot(&self, from: Vec3, ud: &Def, at: Vec3, them: &[(i32, f32)]) -> bool {
         if !ud.commander {
             return true;
         }
-        let walk = (u.pos.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON);
+        let walk = (from.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON);
         them.iter()
             .filter_map(|&(id, _)| self.def(id))
             .filter(|rd| rd.mobile)
@@ -1158,7 +1158,7 @@ impl Brain {
                 continue;
             };
             if (u.pos.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON) <= t
-                && self.holds_spot(u, ud, at, them)
+                && self.holds_spot(u.pos, ud, at, them)
             {
                 let f = self.force_of(&[(ud.id, 1.0)], them);
                 have = Force {
@@ -1184,7 +1184,7 @@ impl Brain {
             else {
                 continue;
             };
-            if !self.holds_spot(u, ud, at, raid) {
+            if !self.holds_spot(u.pos, ud, at, raid) {
                 continue;
             }
             t = t.max((u.pos.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON));
@@ -1203,7 +1203,7 @@ impl Brain {
             else {
                 continue;
             };
-            if !self.holds_spot(u, ud, at, raid) {
+            if !self.holds_spot(u.pos, ud, at, raid) {
                 continue;
             }
             let f = self.force_of(&[(ud.id, 1.0)], &them);
