@@ -52,7 +52,7 @@ impl Brain {
                 let l = if com.path_type < 0 {
                     None
                 } else {
-                    self.path_len(g, com.path_type, p, s.pos, com.build_distance)
+                    { let _t = super::econ::TimeOnDrop::new(self, "start.walk"); self.path_len(g, com.path_type, p, s.pos, com.build_distance) }
                 };
                 format!(
                     "({:.0},{:.0})={}/{:.0}",
@@ -488,7 +488,7 @@ fn walk_s(b: &Brain, g: &Game, u: &Def, from: &Vec3, to: &Vec3) -> f32 {
     let l = if u.path_type < 0 {
         from.d2(to)
     } else {
-        b.path_len(g, u.path_type, *from, *to, u.build_distance)
+        { let _t = super::econ::TimeOnDrop::new(b, "walk_s"); b.path_len(g, u.path_type, *from, *to, u.build_distance) }
             .unwrap_or(from.d2(to))
     };
     (l - u.build_distance).max(0.0) / u.speed.max(f32::EPSILON)
@@ -565,25 +565,48 @@ fn com_route(
 ) -> Vec<(usize, f32)> {
     let mut out = Vec::new();
     let (mut at, mut clock) = (q, 0.0f32);
+    let mut from: Option<usize> = None;
     let mut left: Vec<usize> = (0..items.len()).collect();
-    while clock < h && !left.is_empty() {
-        let step = |i: usize| {
-            items[i].2 / u.build_speed.max(f32::EPSILON) + walk_s(b, g, u, &at, &items[i].0)
+    // the walk between two places: they are the map's spots and Tidal sites, a set the map bounds, so each walk is kept
+    // for the game (`route_walks`); the first leg, from the start, is asked afresh. Asked again at each step for every
+    // place (twice a comparison), their commander's route was ~9500 path queries on one frame each time their base was
+    // read elsewhere (rs273 replayed 9:22: `walk_s=42/23190 path=37/9488`)
+    let walk = |from: Option<usize>, at: &Vec3, i: usize| -> f32 {
+        let Some(f) = from else {
+            return walk_s(b, g, u, at, &items[i].0);
         };
+        let key = (u.id, f as u32, i as u32);
+        if let Some(&w) = b.route_walks.borrow().get(&key) {
+            return w;
+        }
+        let w = walk_s(b, g, u, at, &items[i].0);
+        // (a walk whose path the look's share refused is the straight line: not kept)
+        if !b.miss_over.get() {
+            b.route_walks.borrow_mut().insert(key, w);
+        }
+        w
+    };
+    while clock < h && !left.is_empty() {
+        let steps: Vec<f32> = left
+            .iter()
+            .map(|&i| items[i].2 / u.build_speed.max(f32::EPSILON) + walk(from, &at, i))
+            .collect();
         let k = (0..left.len())
             .max_by(|&x, &y| {
-                let (sx, sy) = (step(left[x]), step(left[y]));
+                let (sx, sy) = (steps[x], steps[y]);
                 (net(left[x], clock + sx) / sx.max(f32::EPSILON))
                     .total_cmp(&(net(left[y], clock + sy) / sy.max(f32::EPSILON)))
             })
             .unwrap_or(0);
+        let step = steps[k];
         let i = left.swap_remove(k);
-        if net(i, clock + step(i)) <= 0.0 {
+        if net(i, clock + step) <= 0.0 {
             continue;
         }
-        clock += step(i);
+        clock += step;
         out.push((i, clock));
         at = items[i].0;
+        from = Some(i);
     }
     out
 }

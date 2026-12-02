@@ -252,6 +252,7 @@ impl Brain {
                 p.y,
                 (l.z0 + l.z1) / 2.0 + dz * (l.z1 - l.z0) / 2.0,
             );
+            let _t = crate::brain::econ::TimeOnDrop::new(self, "lab.door");
             let path = self
                 .path_len(g, pt, door, self.enemy_home, 0.0)
                 .unwrap_or(f32::MAX);

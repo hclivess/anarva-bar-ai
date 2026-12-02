@@ -3,7 +3,7 @@
 //! one more unit is worth, and where the army goes.
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Brain, FPS, SLOW};
+use super::{Brain, ARMY_MS, FPS, FRAME_MS, SLOW};
 use crate::defs::Def;
 use crate::game::{Game, Vec3};
 
@@ -1173,6 +1173,33 @@ impl Brain {
             .collect();
         let mut new: Vec<(i32, i32)> = Vec::new();
         let mut notes: Vec<String> = Vec::new();
+        // what does not change from one hunter to the next is taken once: each spot's metal with what our extractor
+        // there makes (or our cheapest), and per raider the armed enemies, the buildings it would kill and ours its blasts
+        // reach. Walked again for every hunter added, our units and the spots were scanned hunters x (units + spots x
+        // units) times a raider (rs273 Glitters replayed, 14:00: `army.hunt=33/1` ms, 812 ms a game minute)
+        let mexes: Vec<(Vec3, f32, f32)> = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter_map(|o| {
+                self.def(o.def)
+                    .filter(|od| od.is_mex())
+                    .map(|od| (o.pos, (od.xsize.max(od.zsize) * 8) as f32 / 2.0, od.extracts))
+            })
+            .collect();
+        let spot_x: Vec<(Vec3, f32)> = self
+            .spots
+            .iter()
+            .map(|sp| {
+                let x = mexes
+                    .iter()
+                    .filter(|(p, half, _)| p.d2(&sp.pos) < *half)
+                    .map(|m| m.2)
+                    .fold(mex_x, f32::max);
+                (sp.pos, sp.metal * x)
+            })
+            .collect();
         for (rid, rpos, rd) in raiders {
             let mut cands: Vec<(i32, Vec3, &Def)> = free
                 .iter()
@@ -1180,11 +1207,70 @@ impl Brain {
                 .filter(|(_, _, d)| d.speed > rd.speed)
                 .collect();
             cands.sort_by(|a, b| a.1.d2(&rpos).total_cmp(&b.1.d2(&rpos)));
+            let _hr = super::econ::TimeOnDrop::new(self, "hunt.raider");
+            // their armed units: def, distance to the raider, reach, speed, how far an unseen one may be from its place
+            let armed: Vec<(i32, f32, f32, f32, f32)> = self
+                .world
+                .enemies
+                .values()
+                .filter_map(|e| {
+                    self.def(e.def)
+                        .filter(|d| d.is_armed() && (!d.builder || d.commander))
+                        .map(|d| (e, d))
+                })
+                .map(|(e, d)| {
+                    let u = if e.los || e.radar {
+                        0.0
+                    } else {
+                        e.uncertainty(&self.defs, f, d.speed)
+                    };
+                    (d.id, e.pos.d2(&rpos), d.range_ground, d.speed, u)
+                })
+                .collect();
+            // ours a hunter's blast can reach at the raider: within the widest blast any hunter here carries
+            let blast = cands
+                .iter()
+                .flat_map(|c| c.2.weapons.iter())
+                .filter(|w| !w.shield && !w.manual)
+                .map(|w| w.aoe)
+                .fold(0.0, f32::max);
+            let in_blast: Vec<(i32, f32, &Def, f32)> = self
+                .world
+                .own
+                .values()
+                .filter_map(|o| self.def(o.def).map(|od| (o, od)))
+                .map(|(o, od)| (o.id, o.pos.d2(&rpos), od, if o.hp > 0.0 { o.hp } else { od.health }))
+                .filter(|x| x.1 < blast)
+                .collect();
+            // the buildings it kills while we close, nearest its path first: its run there, its time to kill, the value
+            let mut near_all: Vec<(f32, f32, f32)> = self
+                .world
+                .own
+                .values()
+                .filter_map(|o| self.def(o.def).filter(|od| !od.mobile).map(|od| (o, od)))
+                .filter_map(|(o, od)| {
+                    let dps = self.defs.dps(rd, od);
+                    let hp = if o.hp > 0.0 { o.hp } else { od.health };
+                    (dps > 0.0).then(|| {
+                        (
+                            (o.pos.d2(&rpos) - rd.range_ground).max(0.0) / rd.speed.max(f32::EPSILON),
+                            hp / dps,
+                            od.value(ev),
+                        )
+                    })
+                })
+                .collect();
+            near_all.sort_by(|x, y| x.0.total_cmp(&y.0));
+            drop(_hr);
             let mut picked: Vec<(i32, Vec3, &Def)> = Vec::new();
             let mut done = None;
             for cnd in cands {
                 picked.push(cnd);
-                let us: Vec<(i32, f32)> = picked.iter().map(|p| (p.2.id, 1.0)).collect();
+                // one entry per kind, as the tower's raid is (`merge_kinds`): force_of weighs each pair of entries, and the
+                // hunters and their armed units one by one were 642 force values in one hunt (rs273 Glitters replayed,
+                // 14:00: `hunt.force=31/642` ms)
+                let us: Vec<(i32, f32)> =
+                    super::econ::merge_kinds(&picked.iter().map(|p| (p.2.id, 1.0)).collect::<Vec<_>>());
                 // the chase closes at the slowest hunter's speed beyond the raider's, from the farthest hunter
                 let hs = picked.iter().map(|p| p.2.speed).fold(f32::MAX, f32::min);
                 let far = picked
@@ -1205,26 +1291,15 @@ impl Brain {
                 }
                 // what of theirs is at the raider by then: every armed enemy whose reach plus its run in that time covers
                 // it, an unseen one for the share of the disc it may have crossed that does
-                let them: Vec<(i32, f32)> = self
-                    .world
-                    .enemies
-                    .values()
-                    .filter_map(|e| {
-                        self.def(e.def)
-                            .filter(|d| d.is_armed() && (!d.builder || d.commander))
-                            .map(|d| (e, d))
-                    })
-                    .filter_map(|(e, d)| {
-                        let u = if e.los || e.radar {
-                            0.0
-                        } else {
-                            e.uncertainty(&self.defs, f, d.speed)
-                        };
-                        let near = d.range_ground + d.speed * t;
-                        (e.pos.d2(&rpos) <= near + u)
-                            .then(|| (d.id, if u > near { (near / u).powi(2) } else { 1.0 }))
+                let them: Vec<(i32, f32)> = armed
+                    .iter()
+                    .filter_map(|&(id, dist, reach, speed, u)| {
+                        let near = reach + speed * t;
+                        (dist <= near + u).then(|| (id, if u > near { (near / u).powi(2) } else { 1.0 }))
                     })
                     .collect();
+                let them = super::econ::merge_kinds(&them);
+                let _hf = super::econ::TimeOnDrop::new(self, "hunt.force");
                 let (a, b) = (
                     self.force_of(&us, &them).strength(),
                     self.force_of(&them, &us).strength(),
@@ -1239,14 +1314,10 @@ impl Brain {
                 // killed our Construction Aircraft #30846 at 3:55)
                 let on_raider: f32 = picked.iter().map(|p| self.defs.dps(p.2, rd)).sum();
                 let t_k = rd.health / on_raider.max(f32::EPSILON);
-                let ff: f32 = self
-                    .world
-                    .own
-                    .values()
-                    .filter(|o| !picked.iter().any(|p| p.0 == o.id))
-                    .filter_map(|o| self.def(o.def).map(|od| (o, od)))
-                    .map(|(o, od)| {
-                        let dist = o.pos.d2(&rpos);
+                let ff: f32 = in_blast
+                    .iter()
+                    .filter(|o| !picked.iter().any(|p| p.0 == o.0))
+                    .map(|&(_, dist, od, hp)| {
                         let dps: f32 = picked
                             .iter()
                             .flat_map(|p| p.2.weapons.iter())
@@ -1258,7 +1329,6 @@ impl Brain {
                                     / (w.aoe - dist * w.edge).max(f32::EPSILON)
                             })
                             .sum();
-                        let hp = if o.hp > 0.0 { o.hp } else { od.health };
                         od.value(ev) * (dps * t_k / hp.max(f32::EPSILON)).min(1.0)
                     })
                     .sum();
@@ -1267,26 +1337,7 @@ impl Brain {
                 // over the raider's dps against it, while the time lasts
                 let mut left = t;
                 let mut saved = rd.value(ev);
-                let mut near: Vec<(f32, f32, f32)> = self
-                    .world
-                    .own
-                    .values()
-                    .filter_map(|o| self.def(o.def).filter(|od| !od.mobile).map(|od| (o, od)))
-                    .filter_map(|(o, od)| {
-                        let dps = self.defs.dps(rd, od);
-                        let hp = if o.hp > 0.0 { o.hp } else { od.health };
-                        (dps > 0.0).then(|| {
-                            (
-                                (o.pos.d2(&rpos) - rd.range_ground).max(0.0)
-                                    / rd.speed.max(f32::EPSILON),
-                                hp / dps,
-                                od.value(ev),
-                            )
-                        })
-                    })
-                    .collect();
-                near.sort_by(|x, y| x.0.total_cmp(&y.0));
-                for (run, kill, v) in near {
+                for &(run, kill, v) in &near_all {
                     if run + kill > left {
                         break;
                     }
@@ -1299,27 +1350,10 @@ impl Brain {
                 // while BARb's went 11 -> 27; a hunt priced only the Grunt and what it killed in the chase - nothing)
                 let stay = (f - self.army.came.get(&rid).copied().unwrap_or(f)) as f32 / FPS;
                 let reach = rd.range_ground + rd.speed * t;
-                let denied: f32 = self
-                    .spots
+                let denied: f32 = spot_x
                     .iter()
-                    .filter(|sp| sp.pos.d2(&rpos) <= reach)
-                    .map(|sp| {
-                        let x = self
-                            .world
-                            .own
-                            .values()
-                            .filter(|o| o.done)
-                            .filter_map(|o| {
-                                self.def(o.def).filter(|od| {
-                                    od.is_mex()
-                                        && o.pos.d2(&sp.pos)
-                                            < (od.xsize.max(od.zsize) * 8) as f32 / 2.0
-                                })
-                            })
-                            .map(|od| od.extracts)
-                            .fold(mex_x, f32::max);
-                        sp.metal * x
-                    })
+                    .filter(|(p, _)| p.d2(&rpos) <= reach)
+                    .map(|x| x.1)
                     .sum::<f32>()
                     * stay;
                 saved += denied;
@@ -1558,7 +1592,7 @@ impl Brain {
                 if d.path_type < 0 {
                     a.d2(&b)
                 } else {
-                    self.path_len(g, d.path_type, a, b, 0.0).unwrap_or(a.d2(&b))
+                    { let _t = super::econ::TimeOnDrop::new(self, "scout.road"); self.path_len(g, d.path_type, a, b, 0.0) }.unwrap_or(a.d2(&b))
                 }
             };
             let way = len(o.pos, at);
@@ -1771,11 +1805,14 @@ impl Brain {
 
     /// The army's move: attack the enemy asset that pays most for the travel when we outfight what guards it, else
     /// hold in front of our most exposed extractor.
-    /// The passes this frame may take (`army_loop`): its share of the last tick's passes over the frames left to the
+    /// The looks this frame may take (`army_loop`; a pass is one, and each target it weighs one more): its share of the
+    /// last tick's looks over the frames left to the
     /// next tick (counted, never timed, so the same game decides the same on any machine); once this tick has taken
     /// more than the whole last one, as many as it has taken so far, which leaves one frame half of it at most. All on
     /// the tick's frame, 76 passes took 40 ms and 31 frames a minute went over the 33 ms a frame has (rs266 replayed,
-    /// 35:00), while the 29 frames to the next tick did nothing of the army's
+    /// 35:00), while the 29 frames to the next tick did nothing of the army's. Counted by passes alone, one frame took
+    /// 28 passes that weighed 1273 targets, a route asked for each (rs273 Glitters replayed, 25:00: `army.attack=56/28`
+    /// ms, `att.path=43/1273`): a pass near their base weighs every building of theirs, one far off none
     fn army_share(&mut self, f: i32) -> i64 {
         let tick = (f - SLOW / 2).div_euclid(2 * SLOW);
         if self.army_passes.2 != tick {
@@ -1787,12 +1824,12 @@ impl Brain {
             .filter(|d| (f + d).rem_euclid(SLOW) != 0)
             .count() as i64;
         let (now, last) = (self.army_passes.0, self.army_passes.1);
-        let share = if now > last {
-            now
-        } else {
-            (last + left) / (left + 1)
-        };
-        share.max(1)
+        // past the whole last tick's count, the last says nothing of what is left: the frame's ceiling alone bounds it,
+        // what the frame's measured time holds at the most one army look costs (`ARMY_MS`; owner, 2026-12-02: "anything
+        // that grows without limit is unacceptable"). One pass always goes, or the army never moves
+        let share = if now > last { i64::MAX } else { (last + left) / (left + 1) };
+        let room = (self.frame_left.get().min(FRAME_MS) / ARMY_MS) as i64;
+        share.min(room).max(1)
     }
 
     pub fn army_tick(&mut self, g: &mut Game) {
@@ -1979,8 +2016,15 @@ impl Brain {
                 })
                 .collect()
         };
+        let mut seen = self.army_looks.get();
         loop {
             self.time_part("army.icpt", &mut tp);
+            // the targets the last pass weighed (`army_share`)
+            let weighed = self.army_looks.get() - seen;
+            seen += weighed;
+            passes -= weighed;
+            self.army_passes.0 += weighed;
+            self.army_ever.set(self.army_ever.get() + weighed);
             if alive.is_empty() {
                 break;
             }
@@ -1998,6 +2042,7 @@ impl Brain {
             }
             passes -= 1;
             self.army_passes.0 += 1;
+            self.army_ever.set(self.army_ever.get() + 1);
             // the members that can go: a wedged one gets the orders but adds no strength or place
             let body: Vec<i32> = alive
                 .iter()
@@ -2512,6 +2557,7 @@ impl Brain {
                 let Some(d) = self.def(def) else { continue };
                 let is_com = def == self.their_com;
                 att.1 += 1;
+                self.army_looks.set(self.army_looks.get() + 1);
                 // a commander is killed where it is found: one out of sight is somewhere in the disc it may have crossed since
                 // seen, or, never seen, somewhere among their buildings, and the army walks that ground before it fights
                 // (rs210 10:26-11:37: the army went to (442,599), the middle of their base, while their commander built at
@@ -2561,7 +2607,7 @@ impl Brain {
                 let reach = |t: &(i32, Vec3, f32)| t.1.d2(&c) + t.1.d2(&at) - 2.0 * t.2;
                 let l = if towers.iter().any(|t| reach(t) > line) {
                     walker
-                        .and_then(|pt| self.path_len(g, pt, c, at, 0.0))
+                        .and_then(|pt| { let _t = super::econ::TimeOnDrop::new(self, "army.route"); self.path_len(g, pt, c, at, 0.0) })
                         .unwrap_or(line)
                 } else {
                     line
@@ -2569,7 +2615,12 @@ impl Brain {
                 let near: Vec<&(i32, Vec3, f32)> =
                     towers.iter().filter(|t| reach(t) <= l).collect();
                 let route = match (near.is_empty(), walker) {
-                    (false, Some(pt)) => g.path_points(pt, c, at, 0.0),
+                    (false, Some(pt)) => {
+                        let t = std::time::Instant::now();
+                        let r = g.path_points(pt, c, at, 0.0);
+                        self.asked("route", t.elapsed().as_secs_f64() * 1000.0);
+                        r
+                    }
                     _ => Vec::new(),
                 };
                 let route = if route.len() >= 2 { route } else { vec![c, at] };

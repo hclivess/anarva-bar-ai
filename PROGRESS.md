@@ -3332,3 +3332,21 @@ updates of AI work fell on single frames (37:00: one 292 ms frame, `army.raiders
   army modes match the recorded games within 1-2% (rs270 exact, rs271 816 defend vs 823), the rest from a pick or pass
   landing a frame or two later.
 - **Result:** PASS. Slowest frame 31 ms at 1:00; heaviest minute 7.1 s of AI at 36:00 (163 of ours, 177 theirs).
+
+## 2026-12-02: rs274 (LOSS 30:46) and the replay that costs what the game cost
+
+- **rs274** (All That Glitters, Armada v Cortex, BARb hard; `docs/spectator/rs274.md`): lost at 30:46. Against the
+  players who won 1v1 on this map: under their median on energy income from 1:00, army 2:00, metal income and
+  extractors 3:00; at 29:00 metal income 20 vs 67, energy 30 vs 1220. The opening walked ~950 to a far extractor with
+  the lab ranked first (lab 2:41, first constructor 4:02); energy short all game with metal banked; no tier 2.
+- **Live frames still over** (rs274 infolog): worst 285 ms (rs273: 1976), at most 122 frames a minute over 33 ms
+  (rs273: 852). Heaviest: `tower.setup` up to 202 ms in one call, `options` up to 235 ms; from 25:30 the commander
+  re-picked a Hover Platform at `v=-8966` every ~15 frames.
+- **The replay answered the engine free, so the gate passed frames the game ran over** (owner: "you also need to fix
+  your simulation"). vfy276: `path=` 12869 ms live, 441 replayed; f=72 57 ms live, 25 replayed. Now each real engine
+  call is timed live and the tape carries one `T <callback> <calls> <ns>` line per callback per update (+2.5% tape);
+  replayed, each answer spends its update's mean. vfy277: `path=` 13719 ms live, 13684 replayed; worst frame per
+  minute 64/37/38 live, 89/46/41 replayed; `decide --check` matches 713/713 lines.
+- `perf_check` reports a tape without `T` lines as UNMEASURED (exit 1): rs266 and rs273 were recorded before, so the
+  gate needs new tapes, recorded by the next games. `decide --check` now matches lines the engine cut at its log
+  buffer (the cap read from the log's longest line).

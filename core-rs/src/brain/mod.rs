@@ -44,7 +44,27 @@ pub const FPS: f32 = 30.0;
 /// economy simulator
 pub const LOOK: usize = 0;
 pub const PLAN: usize = 1;
-pub const KINDS: usize = 2;
+/// a spot a new constructor's value weighs (`constructor_value_now`), and a site a tower job weighs (`options`)
+pub const SPOT: usize = 2;
+pub const SITE: usize = 3;
+pub const KINDS: usize = 4;
+/// the walks a pick cut short takes again when it goes on: a spot walk's and a tower site walk's results are not kept
+pub const REDONE: [usize; 2] = [SPOT, SITE];
+/// A frame's time in all, an engine fact: 30 frames a second
+pub const FRAME_MS: f64 = 1000.0 / 30.0;
+/// What one look of each kind costs, measured, never picked: on the frames where that kind is most of the work, the
+/// frame's milliseconds over its count, the 99th percentile over the gate games replayed (`tools/perf_check.py --cost`,
+/// 2026-12-02: rs273 Glitters to 30:00 and rs266 to 40:00). A look (a cache miss) 0.018 ms at the median, 0.102 at the
+/// 99th; a job of a plan played in the economy 0.037 at the 99th (a plan is charged by its jobs: charged as one at 0.41,
+/// a late plan of many jobs ran over, rs273 24:00); a spot a new constructor's value weighs 0.012-0.013 and 0.071;
+/// a site a tower job weighs 0.047-0.094 and 0.249 (0.402 at the 99th of looks, rs273, once the hunt was
+/// merged by kind: the largest measured). A frame takes looks while their cost fits in `FRAME_MS`
+/// (`frame_left`), counted, so the same game decides the same on any machine; `perf_check --cost` measures them again
+/// and fails when a replay's 99th percentile is above these
+pub const LOOK_MS: [f64; KINDS] = [0.102, 0.037, 0.071, 0.402];
+/// the same for one army pass or one attack target it weighs (`army_share`): 0.022-0.030 ms at the median, 0.073 at
+/// the 99th
+pub const ARMY_MS: f64 = 0.073;
 
 #[derive(Debug, Clone)]
 pub struct Spot {
@@ -165,6 +185,28 @@ pub struct Brain {
     pub miss_now: [std::cell::Cell<i64>; KINDS],
     pub miss_last: [std::cell::Cell<i64>; KINDS],
     pub miss_period: std::cell::Cell<i32>,
+    /// the counted cost this frame may still take, in milliseconds of measured look cost (`LOOK_MS`, `ARMY_MS`): the
+    /// ceiling every share is under (owner, 2026-12-02: "anything that grows without limit is unacceptable")
+    pub frame_left: std::cell::Cell<f64>,
+    /// what the pick being weighed has charged (ms, at `LOOK_MS`) and what it may charge before it can be cut: when it
+    /// goes again after a cut, what that attempt must take again (the walks nothing keeps, `REDONE`) and the take it was
+    /// cut at, so each attempt gets past the one before and every pick ends. The looks and plans it found are kept for
+    /// the retry (the caches, `plan_seen`) and cost it nothing; counted in, the retry spent their whole charge on new
+    /// plans uncut (rs273 replayed, 24:00: 234 plans, 81 ms on one frame). Cut where the frame filled, a pick went again from its start and redid the walks nothing keeps (a
+    /// spot or site walk), and was cut at the same place every frame: the commander stood idle 2 minutes (vfy274,
+    /// Glitters, 2026-12-02: no `[ANV-PICK]`, `lab=596` calls a minute)
+    pub pick_spent: std::cell::Cell<f64>,
+    pub pick_floor: std::cell::Cell<f64>,
+    /// this attempt's charge for walks a retry takes again, and the take it was cut at (ms)
+    pub pick_redone: std::cell::Cell<f64>,
+    /// the update the pick being weighed began in (`memo_period`)
+    pub pick_period: std::cell::Cell<i32>,
+    pub pick_frame: std::cell::Cell<i32>,
+    /// the attempts the pick under way has taken (`[ANV-CUTS]` when it ends or is dropped)
+    pub pick_tries: std::cell::Cell<u32>,
+    /// where the pick being weighed began from, and its builder's health then
+    pub pick_at: (Vec3, f32),
+    pub pick_cut_ms: std::cell::Cell<f64>,
     /// the pick cut short and still going (builder, its queued job frame), and the jobs it drew
     pub pick_cut: Option<(i32, i32)>,
     pub pick_jobs: Option<(i32, crate::brain::econ::Eco, Vec<crate::brain::econ::Pick>)>,
@@ -174,10 +216,18 @@ pub struct Brain {
         i32,
         crate::det::HashMap<Vec<(i32, u32, u32)>, Option<(f32, String)>>,
     )>,
+    /// the tower sites a pick cut short already walked, by tower kind: its best site and the frames standing (cleared when
+    /// the pick ends or another begins)
+    #[allow(clippy::type_complexity)]
+    pub tower_seen: std::cell::RefCell<
+        crate::det::HashMap<i32, (Option<(f32, Vec3, String, f32, f32)>, Vec<(Vec3, f32)>)>,
+    >,
     /// the army tick's run cut short, its passes taken this tick and in the last (and the tick), and the runs cut
     pub army_run: Option<crate::brain::army::ArmyRun>,
     pub army_passes: (i64, i64, i32),
     pub ctr_army_cut: i64,
+    /// the attack targets the army has weighed (`army_share` counts them)
+    pub army_looks: std::cell::Cell<i64>,
     /// picks cut short and taken up again on the next frame
     pub ctr_cut: i64,
     /// our finished ground fighters (the commander among them) and armed buildings, (place, def) in id order: every
@@ -232,6 +282,9 @@ pub struct Brain {
     pub plan_lab: std::cell::Cell<Option<f32>>,
     /// their commander's route from where we read their start (`their_com_route`), kept for that start
     pub their_route: std::cell::RefCell<Option<(Vec3, Route)>>,
+    /// the walks between two places of the start model's routes (unit kind, place, place -> seconds): the places are the
+    /// map's spots and Tidal sites, so it holds at most their number squared per commander kind
+    pub route_walks: std::cell::RefCell<crate::det::HashMap<(i32, u32, u32), f32>>,
     pub enemy_cache: std::cell::RefCell<Option<(f32, std::rc::Rc<army::EnemyCtx>)>>,
     pub force_cache: std::cell::RefCell<Option<(f32, std::rc::Rc<army::ForceCtx>)>>,
     /// their metal income as read from their extractors seen (at least ours), and its sum over the game
@@ -316,6 +369,13 @@ pub struct Brain {
     /// made the minute's worst frame (rs266 37:00 replayed: `worst_parts=1/0/0/0/262`, the army, with nothing to say which)
     pub frame_jobs_start: BTreeMap<&'static str, (f64, u32)>,
     pub frame_worst_jobs: String,
+    /// every look ever taken, by kind (`may_miss`), and every army pass and weighed target (`army_share`); with
+    /// `ANV_FRAMES` set, each frame's milliseconds and its looks go to stderr (`[ANV-FRAME]`): what one look costs,
+    /// measured by `tools/perf_check.py --cost`, sets how many a frame may take (`LOOK_MS`)
+    pub looks_ever: [std::cell::Cell<i64>; KINDS],
+    pub army_ever: std::cell::Cell<i64>,
+    pub frame_looks: ([i64; KINDS], i64),
+    pub frame_tape: bool,
     /// shots landing now: (attacker, victim, weapon) -> (victim def, first frame, damage so far); a shot is what lands
     /// within one reload of its first hit (a beam lands over several frames), measured into `Defs::landed`
     pub shots: crate::det::HashMap<(i32, i32, i32), (i32, i32, f32)>,
@@ -634,13 +694,24 @@ impl Brain {
             miss_now: Default::default(),
             miss_last: Default::default(),
             miss_period: std::cell::Cell::new(-1),
+            frame_left: std::cell::Cell::new(f64::INFINITY),
+            pick_spent: std::cell::Cell::new(0.0),
+            pick_floor: std::cell::Cell::new(0.0),
+            pick_redone: std::cell::Cell::new(0.0),
+            pick_period: std::cell::Cell::new(0),
+            pick_frame: std::cell::Cell::new(0),
+            pick_tries: std::cell::Cell::new(0),
+            pick_at: (Vec3::default(), 0.0),
+            pick_cut_ms: std::cell::Cell::new(0.0),
             pick_cut: None,
             army_run: None,
             army_passes: (0, 0, -1),
             ctr_army_cut: 0,
+            army_looks: std::cell::Cell::new(0),
             pick_jobs: None,
             ctr_cut: 0,
             plan_seen: std::cell::RefCell::new((-1, Default::default())),
+            tower_seen: Default::default(),
             own_lists_cache: std::cell::RefCell::new((u64::MAX, Default::default())),
             en_cache: Default::default(),
             dps_cache: Default::default(),
@@ -660,6 +731,7 @@ impl Brain {
             met_cache: Default::default(),
             plan_lab: Default::default(),
             their_route: Default::default(),
+            route_walks: Default::default(),
             their_m_inc: 0.0,
             their_income_total: 0.0,
             wreck_share: 0.0,
@@ -696,6 +768,10 @@ impl Brain {
             frame_worst_parts: ([0.0; 5], 0),
             frame_jobs_start: Default::default(),
             frame_worst_jobs: String::new(),
+            looks_ever: Default::default(),
+            army_ever: std::cell::Cell::new(0),
+            frame_looks: ([0; KINDS], 0),
+            frame_tape: std::env::var_os("ANV_FRAMES").is_some(),
             shots: Default::default(),
         };
         {
@@ -882,17 +958,32 @@ impl Brain {
     /// Whether one more look of kind `k` may be taken now (`miss_left`); once not, `miss_over` holds until the pick
     /// ends
     pub fn may_miss(&self, k: usize) -> bool {
+        self.may_take(k, 1)
+    }
+
+    /// Whether `n` looks of kind `k` that can't be split (one walk over `n` spots) may be taken now: within the kind's
+    /// share and the frame's ceiling, or at once whatever they cost until the pick has charged more than its last
+    /// attempt (`pick_floor`; none for a new pick, so its first take always goes) - a walk longer than a frame's
+    /// ceiling would otherwise never be taken, and it is bounded by the map's spots or sites
+    pub fn may_take(&self, k: usize, n: i64) -> bool {
         self.may_miss_period();
         if self.miss_over.get() {
             return false;
         }
-        let l = self.miss_left[k].get();
-        if l <= 0 {
+        let (l, room, cost) = (self.miss_left[k].get(), self.frame_left.get(), LOOK_MS[k] * n as f64);
+        if self.pick_spent.get() > self.pick_floor.get() && (l < n || room < cost) {
+            self.pick_cut_ms.set(cost);
             self.miss_over.set(true);
             return false;
         }
-        self.miss_left[k].set(l - 1);
-        self.miss_now[k].set(self.miss_now[k].get() + 1);
+        self.miss_left[k].set(l.saturating_sub(n));
+        self.frame_left.set(room - cost);
+        self.pick_spent.set(self.pick_spent.get() + cost);
+        if REDONE.contains(&k) {
+            self.pick_redone.set(self.pick_redone.get() + cost);
+        }
+        self.miss_now[k].set(self.miss_now[k].get() + n);
+        self.looks_ever[k].set(self.looks_ever[k].get() + n);
         true
     }
 
@@ -908,6 +999,27 @@ impl Brain {
 
     pub fn period(&self) -> i32 {
         self.epoch / SLOW
+    }
+
+    /// The update the look caches hold: the clock's, but while a pick is cut short the one it began in, so what it found
+    /// is kept until it ends and it weighs one game throughout. Emptied at each new update, a pick longer than one update
+    /// lost its looks and began again, every update: the builders froze (rs266 replayed, 17:00-37:00: no pick in 16
+    /// minutes the live game picked in; rs273: 178 picks against 703)
+    /// The frame a pick weighs the clock at: the one it began on while it is cut short (`memo_period`)
+    pub fn pick_clock(&self, now: i32) -> i32 {
+        if self.pick_cut.is_some() {
+            self.pick_frame.get()
+        } else {
+            now
+        }
+    }
+
+    pub fn memo_period(&self) -> i32 {
+        if self.pick_cut.is_some() {
+            self.pick_period.get()
+        } else {
+            self.period()
+        }
     }
 
     fn new_epoch(&mut self, f: i32) {
@@ -943,6 +1055,18 @@ impl Brain {
 
     fn frame_cost(&mut self, t0: std::time::Instant, f: i32, before: [f64; 5]) {
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        if self.frame_tape {
+            let now: [i64; KINDS] = std::array::from_fn(|k| self.looks_ever[k].get());
+            let army = self.army_ever.get();
+            let (l0, a0) = self.frame_looks;
+            let parts: Vec<String> = (0..5).map(|i| format!("{:.2}", self.time_ms[i] - before[i])).collect();
+            eprintln!(
+                "[ANV-FRAME] f={f} ms={ms:.3} parts={} look={} plan={} spot={} site={} army={}",
+                parts.join("/"), now[LOOK] - l0[LOOK], now[PLAN] - l0[PLAN], now[SPOT] - l0[SPOT], now[SITE] - l0[SITE],
+                army - a0
+            );
+            self.frame_looks = (now, army);
+        }
         if ms > self.frame_worst.0 {
             let mut parts = [0.0; 5];
             for (i, p) in parts.iter_mut().enumerate() {
@@ -1167,6 +1291,8 @@ impl Brain {
             // frame 557 ms (172 ms builders + 378 ms army, f=54360) and 113 frames a minute over the 33 ms a frame has,
             // while the 14 frames between did nothing - the game froze to 1 fps on the owner's machine (2026-12-02). Set
             // by frame number, never by the clock: the same game takes the same decisions on any machine
+            // each frame starts with its whole time to count against (`frame_left`)
+            self.frame_left.set(FRAME_MS);
             if f % (2 * SLOW) == SLOW / 2 {
                 let mut acc = self.time_ms;
                 let before = acc;
@@ -1187,7 +1313,10 @@ impl Brain {
                 // the army's run goes on (`army_share`), then the next pick
                 if self.army_run.is_some() {
                     let t = std::time::Instant::now();
+                    let a0 = self.army_ever.get();
                     self.army_tick(g);
+                    // what the army took leaves the pick the rest of the frame
+                    self.frame_left.set(self.frame_left.get() - ARMY_MS * (self.army_ever.get() - a0) as f64);
                     self.time_ms[4] += t.elapsed().as_secs_f64() * 1000.0;
                 }
                 if !self.pick_queue.is_empty() {
@@ -1199,6 +1328,8 @@ impl Brain {
             }
             return;
         }
+        // the slow pass's own looks are not shared out (no pick runs on its frame)
+        self.frame_left.set(f64::INFINITY);
         let tw = std::time::Instant::now();
         self.world.refresh(g);
         self.new_epoch(f);
@@ -1668,6 +1799,10 @@ impl Brain {
 
     /// A building of either side went up or came down: the raid paths and what lies behind each site are found again
     pub fn forget_ground(&self) {
+        // a pick cut short keeps its paths until it ends (emptied then): emptied under it, it began again (`memo_period`)
+        if self.pick_cut.is_none() {
+            self.path_cache.borrow_mut().1.clear();
+        }
         self.raid_path_cache.borrow_mut().1.clear();
         self.behind_cache.borrow_mut().clear();
         self.raid_way_cache.borrow_mut().clear();

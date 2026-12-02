@@ -13,7 +13,7 @@ use std::os::raw::{c_char, c_float, c_int, c_short, c_uint};
 unsafe extern "C" fn w_Game_getMyTeam(id: c_int) -> c_int {
     let mut k = String::from("Game_getMyTeam");
     if tape::recording(id) {
-        let r = (tape::real().Game_getMyTeam.expect("Game_getMyTeam"))(id);
+        let r = tape::timed(|| (tape::real().Game_getMyTeam.expect("Game_getMyTeam"))(id));
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -27,7 +27,7 @@ unsafe extern "C" fn w_Game_getMyTeam(id: c_int) -> c_int {
 unsafe extern "C" fn w_Game_getMyAllyTeam(id: c_int) -> c_int {
     let mut k = String::from("Game_getMyAllyTeam");
     if tape::recording(id) {
-        let r = (tape::real().Game_getMyAllyTeam.expect("Game_getMyAllyTeam"))(id);
+        let r = tape::timed(|| (tape::real().Game_getMyAllyTeam.expect("Game_getMyAllyTeam"))(id));
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -47,9 +47,11 @@ unsafe extern "C" fn w_Game_getTeamResourceIncome(
     tape::kn(&mut k, otherTeamId as f64);
     tape::kn(&mut k, resourceId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .Game_getTeamResourceIncome
-            .expect("Game_getTeamResourceIncome"))(id, otherTeamId, resourceId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .Game_getTeamResourceIncome
+                .expect("Game_getTeamResourceIncome"))(id, otherTeamId, resourceId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -63,9 +65,11 @@ unsafe extern "C" fn w_Game_getTeamResourceIncome(
 unsafe extern "C" fn w_Game_getSetupScript(id: c_int) -> *const c_char {
     let mut k = String::from("Game_getSetupScript");
     if tape::recording(id) {
-        let r = (tape::real()
-            .Game_getSetupScript
-            .expect("Game_getSetupScript"))(id);
+        let r = tape::timed(|| {
+            (tape::real()
+                .Game_getSetupScript
+                .expect("Game_getSetupScript"))(id)
+        });
         let mut a = Ans::default();
         a.s(r);
         tape::record(id, &k, a);
@@ -80,9 +84,11 @@ unsafe extern "C" fn w_Game_getCategoryFlag(id: c_int, categoryName: *const c_ch
     let mut k = String::from("Game_getCategoryFlag");
     tape::ks(&mut k, categoryName);
     if tape::recording(id) {
-        let r = (tape::real()
-            .Game_getCategoryFlag
-            .expect("Game_getCategoryFlag"))(id, categoryName);
+        let r = tape::timed(|| {
+            (tape::real()
+                .Game_getCategoryFlag
+                .expect("Game_getCategoryFlag"))(id, categoryName)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -97,7 +103,9 @@ unsafe extern "C" fn w_getResourceByName(id: c_int, resourceName: *const c_char)
     let mut k = String::from("getResourceByName");
     tape::ks(&mut k, resourceName);
     if tape::recording(id) {
-        let r = (tape::real().getResourceByName.expect("getResourceByName"))(id, resourceName);
+        let r = tape::timed(|| {
+            (tape::real().getResourceByName.expect("getResourceByName"))(id, resourceName)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -112,7 +120,9 @@ unsafe extern "C" fn w_Economy_getCurrent(id: c_int, resourceId: c_int) -> c_flo
     let mut k = String::from("Economy_getCurrent");
     tape::kn(&mut k, resourceId as f64);
     if tape::recording(id) {
-        let r = (tape::real().Economy_getCurrent.expect("Economy_getCurrent"))(id, resourceId);
+        let r = tape::timed(|| {
+            (tape::real().Economy_getCurrent.expect("Economy_getCurrent"))(id, resourceId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -127,7 +137,9 @@ unsafe extern "C" fn w_Economy_getIncome(id: c_int, resourceId: c_int) -> c_floa
     let mut k = String::from("Economy_getIncome");
     tape::kn(&mut k, resourceId as f64);
     if tape::recording(id) {
-        let r = (tape::real().Economy_getIncome.expect("Economy_getIncome"))(id, resourceId);
+        let r = tape::timed(|| {
+            (tape::real().Economy_getIncome.expect("Economy_getIncome"))(id, resourceId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -142,7 +154,9 @@ unsafe extern "C" fn w_Economy_getUsage(id: c_int, resourceId: c_int) -> c_float
     let mut k = String::from("Economy_getUsage");
     tape::kn(&mut k, resourceId as f64);
     if tape::recording(id) {
-        let r = (tape::real().Economy_getUsage.expect("Economy_getUsage"))(id, resourceId);
+        let r = tape::timed(|| {
+            (tape::real().Economy_getUsage.expect("Economy_getUsage"))(id, resourceId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -157,7 +171,9 @@ unsafe extern "C" fn w_Economy_getStorage(id: c_int, resourceId: c_int) -> c_flo
     let mut k = String::from("Economy_getStorage");
     tape::kn(&mut k, resourceId as f64);
     if tape::recording(id) {
-        let r = (tape::real().Economy_getStorage.expect("Economy_getStorage"))(id, resourceId);
+        let r = tape::timed(|| {
+            (tape::real().Economy_getStorage.expect("Economy_getStorage"))(id, resourceId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -172,7 +188,9 @@ unsafe extern "C" fn w_Economy_getPull(id: c_int, resourceId: c_int) -> c_float 
     let mut k = String::from("Economy_getPull");
     tape::kn(&mut k, resourceId as f64);
     if tape::recording(id) {
-        let r = (tape::real().Economy_getPull.expect("Economy_getPull"))(id, resourceId);
+        let r = tape::timed(|| {
+            (tape::real().Economy_getPull.expect("Economy_getPull"))(id, resourceId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -193,8 +211,9 @@ unsafe extern "C" fn w_getUnitDefs(
     tape::kn(&mut k, unitDefIds_sizeMax as f64);
     if tape::recording(id) {
         tape::fill_i32(unitDefIds, unitDefIds_sizeMax);
-        let r =
-            (tape::real().getUnitDefs.expect("getUnitDefs"))(id, unitDefIds, unitDefIds_sizeMax);
+        let r = tape::timed(|| {
+            (tape::real().getUnitDefs.expect("getUnitDefs"))(id, unitDefIds, unitDefIds_sizeMax)
+        });
         let mut a = Ans::default();
         a.filled_i32(unitDefIds, unitDefIds_sizeMax);
         a.n(r as f64);
@@ -211,7 +230,9 @@ unsafe extern "C" fn w_UnitDef_getRadius(id: c_int, unitDefId: c_int) -> c_float
     let mut k = String::from("UnitDef_getRadius");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real().UnitDef_getRadius.expect("UnitDef_getRadius"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real().UnitDef_getRadius.expect("UnitDef_getRadius"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -226,7 +247,8 @@ unsafe extern "C" fn w_UnitDef_getName(id: c_int, unitDefId: c_int) -> *const c_
     let mut k = String::from("UnitDef_getName");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real().UnitDef_getName.expect("UnitDef_getName"))(id, unitDefId);
+        let r =
+            tape::timed(|| (tape::real().UnitDef_getName.expect("UnitDef_getName"))(id, unitDefId));
         let mut a = Ans::default();
         a.s(r);
         tape::record(id, &k, a);
@@ -241,9 +263,11 @@ unsafe extern "C" fn w_UnitDef_getHumanName(id: c_int, unitDefId: c_int) -> *con
     let mut k = String::from("UnitDef_getHumanName");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getHumanName
-            .expect("UnitDef_getHumanName"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getHumanName
+                .expect("UnitDef_getHumanName"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.s(r);
         tape::record(id, &k, a);
@@ -263,8 +287,9 @@ unsafe extern "C" fn w_UnitDef_getUpkeep(
     tape::kn(&mut k, unitDefId as f64);
     tape::kn(&mut k, resourceId as f64);
     if tape::recording(id) {
-        let r =
-            (tape::real().UnitDef_getUpkeep.expect("UnitDef_getUpkeep"))(id, unitDefId, resourceId);
+        let r = tape::timed(|| {
+            (tape::real().UnitDef_getUpkeep.expect("UnitDef_getUpkeep"))(id, unitDefId, resourceId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -284,9 +309,11 @@ unsafe extern "C" fn w_UnitDef_getResourceMake(
     tape::kn(&mut k, unitDefId as f64);
     tape::kn(&mut k, resourceId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getResourceMake
-            .expect("UnitDef_getResourceMake"))(id, unitDefId, resourceId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getResourceMake
+                .expect("UnitDef_getResourceMake"))(id, unitDefId, resourceId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -302,7 +329,9 @@ unsafe extern "C" fn w_UnitDef_getCost(id: c_int, unitDefId: c_int, resourceId: 
     tape::kn(&mut k, unitDefId as f64);
     tape::kn(&mut k, resourceId as f64);
     if tape::recording(id) {
-        let r = (tape::real().UnitDef_getCost.expect("UnitDef_getCost"))(id, unitDefId, resourceId);
+        let r = tape::timed(|| {
+            (tape::real().UnitDef_getCost.expect("UnitDef_getCost"))(id, unitDefId, resourceId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -322,9 +351,11 @@ unsafe extern "C" fn w_UnitDef_getExtractsResource(
     tape::kn(&mut k, unitDefId as f64);
     tape::kn(&mut k, resourceId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getExtractsResource
-            .expect("UnitDef_getExtractsResource"))(id, unitDefId, resourceId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getExtractsResource
+                .expect("UnitDef_getExtractsResource"))(id, unitDefId, resourceId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -344,9 +375,11 @@ unsafe extern "C" fn w_UnitDef_getWindResourceGenerator(
     tape::kn(&mut k, unitDefId as f64);
     tape::kn(&mut k, resourceId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getWindResourceGenerator
-            .expect("UnitDef_getWindResourceGenerator"))(id, unitDefId, resourceId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getWindResourceGenerator
+                .expect("UnitDef_getWindResourceGenerator"))(id, unitDefId, resourceId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -366,9 +399,11 @@ unsafe extern "C" fn w_UnitDef_getTidalResourceGenerator(
     tape::kn(&mut k, unitDefId as f64);
     tape::kn(&mut k, resourceId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getTidalResourceGenerator
-            .expect("UnitDef_getTidalResourceGenerator"))(id, unitDefId, resourceId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getTidalResourceGenerator
+                .expect("UnitDef_getTidalResourceGenerator"))(id, unitDefId, resourceId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -388,9 +423,11 @@ unsafe extern "C" fn w_UnitDef_getStorage(
     tape::kn(&mut k, unitDefId as f64);
     tape::kn(&mut k, resourceId as f64);
     if tape::recording(id) {
-        let r = (tape::real().UnitDef_getStorage.expect("UnitDef_getStorage"))(
-            id, unitDefId, resourceId,
-        );
+        let r = tape::timed(|| {
+            (tape::real().UnitDef_getStorage.expect("UnitDef_getStorage"))(
+                id, unitDefId, resourceId,
+            )
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -405,9 +442,11 @@ unsafe extern "C" fn w_UnitDef_getBuildTime(id: c_int, unitDefId: c_int) -> c_fl
     let mut k = String::from("UnitDef_getBuildTime");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getBuildTime
-            .expect("UnitDef_getBuildTime"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getBuildTime
+                .expect("UnitDef_getBuildTime"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -422,7 +461,9 @@ unsafe extern "C" fn w_UnitDef_getHealth(id: c_int, unitDefId: c_int) -> c_float
     let mut k = String::from("UnitDef_getHealth");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real().UnitDef_getHealth.expect("UnitDef_getHealth"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real().UnitDef_getHealth.expect("UnitDef_getHealth"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -437,9 +478,11 @@ unsafe extern "C" fn w_UnitDef_getCategory(id: c_int, unitDefId: c_int) -> c_int
     let mut k = String::from("UnitDef_getCategory");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getCategory
-            .expect("UnitDef_getCategory"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getCategory
+                .expect("UnitDef_getCategory"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -454,7 +497,9 @@ unsafe extern "C" fn w_UnitDef_getSpeed(id: c_int, unitDefId: c_int) -> c_float 
     let mut k = String::from("UnitDef_getSpeed");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real().UnitDef_getSpeed.expect("UnitDef_getSpeed"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real().UnitDef_getSpeed.expect("UnitDef_getSpeed"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -469,9 +514,11 @@ unsafe extern "C" fn w_UnitDef_getTurnRate(id: c_int, unitDefId: c_int) -> c_flo
     let mut k = String::from("UnitDef_getTurnRate");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getTurnRate
-            .expect("UnitDef_getTurnRate"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getTurnRate
+                .expect("UnitDef_getTurnRate"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -486,9 +533,11 @@ unsafe extern "C" fn w_UnitDef_getLosRadius(id: c_int, unitDefId: c_int) -> c_fl
     let mut k = String::from("UnitDef_getLosRadius");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getLosRadius
-            .expect("UnitDef_getLosRadius"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getLosRadius
+                .expect("UnitDef_getLosRadius"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -503,9 +552,11 @@ unsafe extern "C" fn w_UnitDef_getRadarRadius(id: c_int, unitDefId: c_int) -> c_
     let mut k = String::from("UnitDef_getRadarRadius");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getRadarRadius
-            .expect("UnitDef_getRadarRadius"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getRadarRadius
+                .expect("UnitDef_getRadarRadius"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -520,9 +571,11 @@ unsafe extern "C" fn w_UnitDef_getSonarRadius(id: c_int, unitDefId: c_int) -> c_
     let mut k = String::from("UnitDef_getSonarRadius");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getSonarRadius
-            .expect("UnitDef_getSonarRadius"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getSonarRadius
+                .expect("UnitDef_getSonarRadius"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -537,9 +590,11 @@ unsafe extern "C" fn w_UnitDef_getJammerRadius(id: c_int, unitDefId: c_int) -> c
     let mut k = String::from("UnitDef_getJammerRadius");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getJammerRadius
-            .expect("UnitDef_getJammerRadius"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getJammerRadius
+                .expect("UnitDef_getJammerRadius"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -554,7 +609,9 @@ unsafe extern "C" fn w_UnitDef_isStealth(id: c_int, unitDefId: c_int) -> bool {
     let mut k = String::from("UnitDef_isStealth");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real().UnitDef_isStealth.expect("UnitDef_isStealth"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real().UnitDef_isStealth.expect("UnitDef_isStealth"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -569,9 +626,11 @@ unsafe extern "C" fn w_UnitDef_getBuildDistance(id: c_int, unitDefId: c_int) -> 
     let mut k = String::from("UnitDef_getBuildDistance");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getBuildDistance
-            .expect("UnitDef_getBuildDistance"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getBuildDistance
+                .expect("UnitDef_getBuildDistance"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -586,9 +645,11 @@ unsafe extern "C" fn w_UnitDef_getBuildSpeed(id: c_int, unitDefId: c_int) -> c_f
     let mut k = String::from("UnitDef_getBuildSpeed");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getBuildSpeed
-            .expect("UnitDef_getBuildSpeed"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getBuildSpeed
+                .expect("UnitDef_getBuildSpeed"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -603,9 +664,11 @@ unsafe extern "C" fn w_UnitDef_getReclaimSpeed(id: c_int, unitDefId: c_int) -> c
     let mut k = String::from("UnitDef_getReclaimSpeed");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getReclaimSpeed
-            .expect("UnitDef_getReclaimSpeed"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getReclaimSpeed
+                .expect("UnitDef_getReclaimSpeed"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -620,9 +683,11 @@ unsafe extern "C" fn w_UnitDef_getMinWaterDepth(id: c_int, unitDefId: c_int) -> 
     let mut k = String::from("UnitDef_getMinWaterDepth");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getMinWaterDepth
-            .expect("UnitDef_getMinWaterDepth"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getMinWaterDepth
+                .expect("UnitDef_getMinWaterDepth"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -637,9 +702,11 @@ unsafe extern "C" fn w_UnitDef_getArmorType(id: c_int, unitDefId: c_int) -> c_in
     let mut k = String::from("UnitDef_getArmorType");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getArmorType
-            .expect("UnitDef_getArmorType"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getArmorType
+                .expect("UnitDef_getArmorType"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -654,9 +721,11 @@ unsafe extern "C" fn w_UnitDef_getDeathExplosion(id: c_int, unitDefId: c_int) ->
     let mut k = String::from("UnitDef_getDeathExplosion");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getDeathExplosion
-            .expect("UnitDef_getDeathExplosion"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getDeathExplosion
+                .expect("UnitDef_getDeathExplosion"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -671,9 +740,11 @@ unsafe extern "C" fn w_UnitDef_isAbleToFly(id: c_int, unitDefId: c_int) -> bool 
     let mut k = String::from("UnitDef_isAbleToFly");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_isAbleToFly
-            .expect("UnitDef_isAbleToFly"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_isAbleToFly
+                .expect("UnitDef_isAbleToFly"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -688,9 +759,11 @@ unsafe extern "C" fn w_UnitDef_isAbleToMove(id: c_int, unitDefId: c_int) -> bool
     let mut k = String::from("UnitDef_isAbleToMove");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_isAbleToMove
-            .expect("UnitDef_isAbleToMove"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_isAbleToMove
+                .expect("UnitDef_isAbleToMove"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -705,9 +778,11 @@ unsafe extern "C" fn w_UnitDef_isAbleToHover(id: c_int, unitDefId: c_int) -> boo
     let mut k = String::from("UnitDef_isAbleToHover");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_isAbleToHover
-            .expect("UnitDef_isAbleToHover"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_isAbleToHover
+                .expect("UnitDef_isAbleToHover"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -722,7 +797,9 @@ unsafe extern "C" fn w_UnitDef_isFloater(id: c_int, unitDefId: c_int) -> bool {
     let mut k = String::from("UnitDef_isFloater");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real().UnitDef_isFloater.expect("UnitDef_isFloater"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real().UnitDef_isFloater.expect("UnitDef_isFloater"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -737,7 +814,9 @@ unsafe extern "C" fn w_UnitDef_isBuilder(id: c_int, unitDefId: c_int) -> bool {
     let mut k = String::from("UnitDef_isBuilder");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real().UnitDef_isBuilder.expect("UnitDef_isBuilder"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real().UnitDef_isBuilder.expect("UnitDef_isBuilder"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -752,9 +831,11 @@ unsafe extern "C" fn w_UnitDef_isAbleToRepair(id: c_int, unitDefId: c_int) -> bo
     let mut k = String::from("UnitDef_isAbleToRepair");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_isAbleToRepair
-            .expect("UnitDef_isAbleToRepair"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_isAbleToRepair
+                .expect("UnitDef_isAbleToRepair"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -769,9 +850,11 @@ unsafe extern "C" fn w_UnitDef_isAbleToReclaim(id: c_int, unitDefId: c_int) -> b
     let mut k = String::from("UnitDef_isAbleToReclaim");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_isAbleToReclaim
-            .expect("UnitDef_isAbleToReclaim"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_isAbleToReclaim
+                .expect("UnitDef_isAbleToReclaim"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -786,9 +869,11 @@ unsafe extern "C" fn w_UnitDef_isAbleToAttack(id: c_int, unitDefId: c_int) -> bo
     let mut k = String::from("UnitDef_isAbleToAttack");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_isAbleToAttack
-            .expect("UnitDef_isAbleToAttack"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_isAbleToAttack
+                .expect("UnitDef_isAbleToAttack"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -803,9 +888,11 @@ unsafe extern "C" fn w_UnitDef_isAbleToAssist(id: c_int, unitDefId: c_int) -> bo
     let mut k = String::from("UnitDef_isAbleToAssist");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_isAbleToAssist
-            .expect("UnitDef_isAbleToAssist"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_isAbleToAssist
+                .expect("UnitDef_isAbleToAssist"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -820,9 +907,11 @@ unsafe extern "C" fn w_UnitDef_getMaxAcceleration(id: c_int, unitDefId: c_int) -
     let mut k = String::from("UnitDef_getMaxAcceleration");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getMaxAcceleration
-            .expect("UnitDef_getMaxAcceleration"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getMaxAcceleration
+                .expect("UnitDef_getMaxAcceleration"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -837,7 +926,9 @@ unsafe extern "C" fn w_UnitDef_getXSize(id: c_int, unitDefId: c_int) -> c_int {
     let mut k = String::from("UnitDef_getXSize");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real().UnitDef_getXSize.expect("UnitDef_getXSize"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real().UnitDef_getXSize.expect("UnitDef_getXSize"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -852,7 +943,9 @@ unsafe extern "C" fn w_UnitDef_getZSize(id: c_int, unitDefId: c_int) -> c_int {
     let mut k = String::from("UnitDef_getZSize");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real().UnitDef_getZSize.expect("UnitDef_getZSize"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real().UnitDef_getZSize.expect("UnitDef_getZSize"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -867,9 +960,11 @@ unsafe extern "C" fn w_UnitDef_isAbleToCloak(id: c_int, unitDefId: c_int) -> boo
     let mut k = String::from("UnitDef_isAbleToCloak");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_isAbleToCloak
-            .expect("UnitDef_isAbleToCloak"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_isAbleToCloak
+                .expect("UnitDef_isAbleToCloak"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -884,9 +979,11 @@ unsafe extern "C" fn w_UnitDef_getCloakCost(id: c_int, unitDefId: c_int) -> c_fl
     let mut k = String::from("UnitDef_getCloakCost");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getCloakCost
-            .expect("UnitDef_getCloakCost"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getCloakCost
+                .expect("UnitDef_getCloakCost"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -901,9 +998,11 @@ unsafe extern "C" fn w_UnitDef_getCloakCostMoving(id: c_int, unitDefId: c_int) -
     let mut k = String::from("UnitDef_getCloakCostMoving");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getCloakCostMoving
-            .expect("UnitDef_getCloakCostMoving"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getCloakCostMoving
+                .expect("UnitDef_getCloakCostMoving"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -918,9 +1017,11 @@ unsafe extern "C" fn w_UnitDef_getDecloakDistance(id: c_int, unitDefId: c_int) -
     let mut k = String::from("UnitDef_getDecloakDistance");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getDecloakDistance
-            .expect("UnitDef_getDecloakDistance"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getDecloakDistance
+                .expect("UnitDef_getDecloakDistance"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -935,9 +1036,11 @@ unsafe extern "C" fn w_UnitDef_isAbleToKamikaze(id: c_int, unitDefId: c_int) -> 
     let mut k = String::from("UnitDef_isAbleToKamikaze");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_isAbleToKamikaze
-            .expect("UnitDef_isAbleToKamikaze"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_isAbleToKamikaze
+                .expect("UnitDef_isAbleToKamikaze"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -952,9 +1055,11 @@ unsafe extern "C" fn w_UnitDef_canManualFire(id: c_int, unitDefId: c_int) -> boo
     let mut k = String::from("UnitDef_canManualFire");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_canManualFire
-            .expect("UnitDef_canManualFire"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_canManualFire
+                .expect("UnitDef_canManualFire"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -969,9 +1074,11 @@ unsafe extern "C" fn w_UnitDef_isAbleToResurrect(id: c_int, unitDefId: c_int) ->
     let mut k = String::from("UnitDef_isAbleToResurrect");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_isAbleToResurrect
-            .expect("UnitDef_isAbleToResurrect"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_isAbleToResurrect
+                .expect("UnitDef_isAbleToResurrect"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -986,9 +1093,11 @@ unsafe extern "C" fn w_UnitDef_isAbleToCapture(id: c_int, unitDefId: c_int) -> b
     let mut k = String::from("UnitDef_isAbleToCapture");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_isAbleToCapture
-            .expect("UnitDef_isAbleToCapture"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_isAbleToCapture
+                .expect("UnitDef_isAbleToCapture"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -1003,9 +1112,11 @@ unsafe extern "C" fn w_UnitDef_getMaxThisUnit(id: c_int, unitDefId: c_int) -> c_
     let mut k = String::from("UnitDef_getMaxThisUnit");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getMaxThisUnit
-            .expect("UnitDef_getMaxThisUnit"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getMaxThisUnit
+                .expect("UnitDef_getMaxThisUnit"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1028,11 +1139,13 @@ unsafe extern "C" fn w_UnitDef_getBuildOptions(
     tape::kn(&mut k, unitDefIds_sizeMax as f64);
     if tape::recording(id) {
         tape::fill_i32(unitDefIds, unitDefIds_sizeMax);
-        let r = (tape::real()
-            .UnitDef_getBuildOptions
-            .expect("UnitDef_getBuildOptions"))(
-            id, unitDefId, unitDefIds, unitDefIds_sizeMax
-        );
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getBuildOptions
+                .expect("UnitDef_getBuildOptions"))(
+                id, unitDefId, unitDefIds, unitDefIds_sizeMax
+            )
+        });
         let mut a = Ans::default();
         a.filled_i32(unitDefIds, unitDefIds_sizeMax);
         a.n(r as f64);
@@ -1056,9 +1169,11 @@ unsafe extern "C" fn w_UnitDef_getCustomParams(
     tape::kn(&mut k, if keys.is_null() { 0.0 } else { 1.0 });
     tape::kn(&mut k, if values.is_null() { 0.0 } else { 1.0 });
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getCustomParams
-            .expect("UnitDef_getCustomParams"))(id, unitDefId, keys, values);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getCustomParams
+                .expect("UnitDef_getCustomParams"))(id, unitDefId, keys, values)
+        });
         let mut a = Ans::default();
         a.strs(keys, r as i32);
         a.strs(values, r as i32);
@@ -1077,9 +1192,11 @@ unsafe extern "C" fn w_UnitDef_isMoveDataAvailable(id: c_int, unitDefId: c_int) 
     let mut k = String::from("UnitDef_isMoveDataAvailable");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_isMoveDataAvailable
-            .expect("UnitDef_isMoveDataAvailable"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_isMoveDataAvailable
+                .expect("UnitDef_isMoveDataAvailable"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -1094,9 +1211,11 @@ unsafe extern "C" fn w_UnitDef_MoveData_getMaxSlope(id: c_int, unitDefId: c_int)
     let mut k = String::from("UnitDef_MoveData_getMaxSlope");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_MoveData_getMaxSlope
-            .expect("UnitDef_MoveData_getMaxSlope"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_MoveData_getMaxSlope
+                .expect("UnitDef_MoveData_getMaxSlope"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1111,9 +1230,11 @@ unsafe extern "C" fn w_UnitDef_MoveData_getPathType(id: c_int, unitDefId: c_int)
     let mut k = String::from("UnitDef_MoveData_getPathType");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_MoveData_getPathType
-            .expect("UnitDef_MoveData_getPathType"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_MoveData_getPathType
+                .expect("UnitDef_MoveData_getPathType"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1128,9 +1249,11 @@ unsafe extern "C" fn w_UnitDef_getWeaponMounts(id: c_int, unitDefId: c_int) -> c
     let mut k = String::from("UnitDef_getWeaponMounts");
     tape::kn(&mut k, unitDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_getWeaponMounts
-            .expect("UnitDef_getWeaponMounts"))(id, unitDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_getWeaponMounts
+                .expect("UnitDef_getWeaponMounts"))(id, unitDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1150,11 +1273,13 @@ unsafe extern "C" fn w_UnitDef_WeaponMount_getWeaponDef(
     tape::kn(&mut k, unitDefId as f64);
     tape::kn(&mut k, weaponMountId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_WeaponMount_getWeaponDef
-            .expect("UnitDef_WeaponMount_getWeaponDef"))(
-            id, unitDefId, weaponMountId
-        );
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_WeaponMount_getWeaponDef
+                .expect("UnitDef_WeaponMount_getWeaponDef"))(
+                id, unitDefId, weaponMountId
+            )
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1174,11 +1299,13 @@ unsafe extern "C" fn w_UnitDef_WeaponMount_getOnlyTargetCategory(
     tape::kn(&mut k, unitDefId as f64);
     tape::kn(&mut k, weaponMountId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .UnitDef_WeaponMount_getOnlyTargetCategory
-            .expect("UnitDef_WeaponMount_getOnlyTargetCategory"))(
-            id, unitDefId, weaponMountId
-        );
+        let r = tape::timed(|| {
+            (tape::real()
+                .UnitDef_WeaponMount_getOnlyTargetCategory
+                .expect("UnitDef_WeaponMount_getOnlyTargetCategory"))(
+                id, unitDefId, weaponMountId
+            )
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1199,7 +1326,9 @@ unsafe extern "C" fn w_getEnemyUnits(
     tape::kn(&mut k, unitIds_sizeMax as f64);
     if tape::recording(id) {
         tape::fill_i32(unitIds, unitIds_sizeMax);
-        let r = (tape::real().getEnemyUnits.expect("getEnemyUnits"))(id, unitIds, unitIds_sizeMax);
+        let r = tape::timed(|| {
+            (tape::real().getEnemyUnits.expect("getEnemyUnits"))(id, unitIds, unitIds_sizeMax)
+        });
         let mut a = Ans::default();
         a.filled_i32(unitIds, unitIds_sizeMax);
         a.n(r as f64);
@@ -1222,9 +1351,11 @@ unsafe extern "C" fn w_getEnemyUnitsInRadarAndLos(
     tape::kn(&mut k, unitIds_sizeMax as f64);
     if tape::recording(id) {
         tape::fill_i32(unitIds, unitIds_sizeMax);
-        let r = (tape::real()
-            .getEnemyUnitsInRadarAndLos
-            .expect("getEnemyUnitsInRadarAndLos"))(id, unitIds, unitIds_sizeMax);
+        let r = tape::timed(|| {
+            (tape::real()
+                .getEnemyUnitsInRadarAndLos
+                .expect("getEnemyUnitsInRadarAndLos"))(id, unitIds, unitIds_sizeMax)
+        });
         let mut a = Ans::default();
         a.filled_i32(unitIds, unitIds_sizeMax);
         a.n(r as f64);
@@ -1247,7 +1378,9 @@ unsafe extern "C" fn w_getTeamUnits(
     tape::kn(&mut k, unitIds_sizeMax as f64);
     if tape::recording(id) {
         tape::fill_i32(unitIds, unitIds_sizeMax);
-        let r = (tape::real().getTeamUnits.expect("getTeamUnits"))(id, unitIds, unitIds_sizeMax);
+        let r = tape::timed(|| {
+            (tape::real().getTeamUnits.expect("getTeamUnits"))(id, unitIds, unitIds_sizeMax)
+        });
         let mut a = Ans::default();
         a.filled_i32(unitIds, unitIds_sizeMax);
         a.n(r as f64);
@@ -1264,7 +1397,7 @@ unsafe extern "C" fn w_Unit_getDef(id: c_int, unitId: c_int) -> c_int {
     let mut k = String::from("Unit_getDef");
     tape::kn(&mut k, unitId as f64);
     if tape::recording(id) {
-        let r = (tape::real().Unit_getDef.expect("Unit_getDef"))(id, unitId);
+        let r = tape::timed(|| (tape::real().Unit_getDef.expect("Unit_getDef"))(id, unitId));
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1279,7 +1412,7 @@ unsafe extern "C" fn w_Unit_getTeam(id: c_int, unitId: c_int) -> c_int {
     let mut k = String::from("Unit_getTeam");
     tape::kn(&mut k, unitId as f64);
     if tape::recording(id) {
-        let r = (tape::real().Unit_getTeam.expect("Unit_getTeam"))(id, unitId);
+        let r = tape::timed(|| (tape::real().Unit_getTeam.expect("Unit_getTeam"))(id, unitId));
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1294,7 +1427,9 @@ unsafe extern "C" fn w_Unit_getStockpile(id: c_int, unitId: c_int) -> c_int {
     let mut k = String::from("Unit_getStockpile");
     tape::kn(&mut k, unitId as f64);
     if tape::recording(id) {
-        let r = (tape::real().Unit_getStockpile.expect("Unit_getStockpile"))(id, unitId);
+        let r = tape::timed(|| {
+            (tape::real().Unit_getStockpile.expect("Unit_getStockpile"))(id, unitId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1309,9 +1444,11 @@ unsafe extern "C" fn w_Unit_getStockpileQueued(id: c_int, unitId: c_int) -> c_in
     let mut k = String::from("Unit_getStockpileQueued");
     tape::kn(&mut k, unitId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .Unit_getStockpileQueued
-            .expect("Unit_getStockpileQueued"))(id, unitId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .Unit_getStockpileQueued
+                .expect("Unit_getStockpileQueued"))(id, unitId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1326,7 +1463,9 @@ unsafe extern "C" fn w_Unit_getMaxHealth(id: c_int, unitId: c_int) -> c_float {
     let mut k = String::from("Unit_getMaxHealth");
     tape::kn(&mut k, unitId as f64);
     if tape::recording(id) {
-        let r = (tape::real().Unit_getMaxHealth.expect("Unit_getMaxHealth"))(id, unitId);
+        let r = tape::timed(|| {
+            (tape::real().Unit_getMaxHealth.expect("Unit_getMaxHealth"))(id, unitId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1341,9 +1480,11 @@ unsafe extern "C" fn w_Unit_getCurrentCommands(id: c_int, unitId: c_int) -> c_in
     let mut k = String::from("Unit_getCurrentCommands");
     tape::kn(&mut k, unitId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .Unit_getCurrentCommands
-            .expect("Unit_getCurrentCommands"))(id, unitId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .Unit_getCurrentCommands
+                .expect("Unit_getCurrentCommands"))(id, unitId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1363,9 +1504,11 @@ unsafe extern "C" fn w_Unit_CurrentCommand_getId(
     tape::kn(&mut k, unitId as f64);
     tape::kn(&mut k, commandId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .Unit_CurrentCommand_getId
-            .expect("Unit_CurrentCommand_getId"))(id, unitId, commandId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .Unit_CurrentCommand_getId
+                .expect("Unit_CurrentCommand_getId"))(id, unitId, commandId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1390,15 +1533,17 @@ unsafe extern "C" fn w_Unit_CurrentCommand_getParams(
     tape::kn(&mut k, params_sizeMax as f64);
     if tape::recording(id) {
         tape::fill_f32(params, params_sizeMax);
-        let r = (tape::real()
-            .Unit_CurrentCommand_getParams
-            .expect("Unit_CurrentCommand_getParams"))(
-            id,
-            unitId,
-            commandId,
-            params,
-            params_sizeMax,
-        );
+        let r = tape::timed(|| {
+            (tape::real()
+                .Unit_CurrentCommand_getParams
+                .expect("Unit_CurrentCommand_getParams"))(
+                id,
+                unitId,
+                commandId,
+                params,
+                params_sizeMax,
+            )
+        });
         let mut a = Ans::default();
         a.filled_f32(params, params_sizeMax);
         a.n(r as f64);
@@ -1415,7 +1560,7 @@ unsafe extern "C" fn w_Unit_getHealth(id: c_int, unitId: c_int) -> c_float {
     let mut k = String::from("Unit_getHealth");
     tape::kn(&mut k, unitId as f64);
     if tape::recording(id) {
-        let r = (tape::real().Unit_getHealth.expect("Unit_getHealth"))(id, unitId);
+        let r = tape::timed(|| (tape::real().Unit_getHealth.expect("Unit_getHealth"))(id, unitId));
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1430,9 +1575,11 @@ unsafe extern "C" fn w_Unit_getCaptureProgress(id: c_int, unitId: c_int) -> c_fl
     let mut k = String::from("Unit_getCaptureProgress");
     tape::kn(&mut k, unitId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .Unit_getCaptureProgress
-            .expect("Unit_getCaptureProgress"))(id, unitId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .Unit_getCaptureProgress
+                .expect("Unit_getCaptureProgress"))(id, unitId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1447,9 +1594,11 @@ unsafe extern "C" fn w_Unit_getBuildProgress(id: c_int, unitId: c_int) -> c_floa
     let mut k = String::from("Unit_getBuildProgress");
     tape::kn(&mut k, unitId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .Unit_getBuildProgress
-            .expect("Unit_getBuildProgress"))(id, unitId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .Unit_getBuildProgress
+                .expect("Unit_getBuildProgress"))(id, unitId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1465,9 +1614,11 @@ unsafe extern "C" fn w_Unit_getResourceUse(id: c_int, unitId: c_int, resourceId:
     tape::kn(&mut k, unitId as f64);
     tape::kn(&mut k, resourceId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .Unit_getResourceUse
-            .expect("Unit_getResourceUse"))(id, unitId, resourceId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .Unit_getResourceUse
+                .expect("Unit_getResourceUse"))(id, unitId, resourceId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1487,9 +1638,11 @@ unsafe extern "C" fn w_Unit_getResourceMake(
     tape::kn(&mut k, unitId as f64);
     tape::kn(&mut k, resourceId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .Unit_getResourceMake
-            .expect("Unit_getResourceMake"))(id, unitId, resourceId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .Unit_getResourceMake
+                .expect("Unit_getResourceMake"))(id, unitId, resourceId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1504,7 +1657,9 @@ unsafe extern "C" fn w_Unit_getPos(id: c_int, unitId: c_int, return_posF3_out: *
     let mut k = String::from("Unit_getPos");
     tape::kn(&mut k, unitId as f64);
     if tape::recording(id) {
-        let r = (tape::real().Unit_getPos.expect("Unit_getPos"))(id, unitId, return_posF3_out);
+        let r = tape::timed(|| {
+            (tape::real().Unit_getPos.expect("Unit_getPos"))(id, unitId, return_posF3_out)
+        });
         let mut a = Ans::default();
         a.arr_f32(return_posF3_out, 3);
         tape::record(id, &k, a);
@@ -1519,7 +1674,9 @@ unsafe extern "C" fn w_Unit_getVel(id: c_int, unitId: c_int, return_posF3_out: *
     let mut k = String::from("Unit_getVel");
     tape::kn(&mut k, unitId as f64);
     if tape::recording(id) {
-        let r = (tape::real().Unit_getVel.expect("Unit_getVel"))(id, unitId, return_posF3_out);
+        let r = tape::timed(|| {
+            (tape::real().Unit_getVel.expect("Unit_getVel"))(id, unitId, return_posF3_out)
+        });
         let mut a = Ans::default();
         a.arr_f32(return_posF3_out, 3);
         tape::record(id, &k, a);
@@ -1534,7 +1691,9 @@ unsafe extern "C" fn w_Unit_isBeingBuilt(id: c_int, unitId: c_int) -> bool {
     let mut k = String::from("Unit_isBeingBuilt");
     tape::kn(&mut k, unitId as f64);
     if tape::recording(id) {
-        let r = (tape::real().Unit_isBeingBuilt.expect("Unit_isBeingBuilt"))(id, unitId);
+        let r = tape::timed(|| {
+            (tape::real().Unit_isBeingBuilt.expect("Unit_isBeingBuilt"))(id, unitId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -1549,7 +1708,8 @@ unsafe extern "C" fn w_Unit_isParalyzed(id: c_int, unitId: c_int) -> bool {
     let mut k = String::from("Unit_isParalyzed");
     tape::kn(&mut k, unitId as f64);
     if tape::recording(id) {
-        let r = (tape::real().Unit_isParalyzed.expect("Unit_isParalyzed"))(id, unitId);
+        let r =
+            tape::timed(|| (tape::real().Unit_isParalyzed.expect("Unit_isParalyzed"))(id, unitId));
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -1564,9 +1724,11 @@ unsafe extern "C" fn w_Unit_getBuildingFacing(id: c_int, unitId: c_int) -> c_int
     let mut k = String::from("Unit_getBuildingFacing");
     tape::kn(&mut k, unitId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .Unit_getBuildingFacing
-            .expect("Unit_getBuildingFacing"))(id, unitId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .Unit_getBuildingFacing
+                .expect("Unit_getBuildingFacing"))(id, unitId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1581,7 +1743,8 @@ unsafe extern "C" fn w_Unit_getWeapons(id: c_int, unitId: c_int) -> c_int {
     let mut k = String::from("Unit_getWeapons");
     tape::kn(&mut k, unitId as f64);
     if tape::recording(id) {
-        let r = (tape::real().Unit_getWeapons.expect("Unit_getWeapons"))(id, unitId);
+        let r =
+            tape::timed(|| (tape::real().Unit_getWeapons.expect("Unit_getWeapons"))(id, unitId));
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1603,11 +1766,13 @@ unsafe extern "C" fn w_Team_getRulesParamFloat(
     tape::ks(&mut k, teamRulesParamName);
     tape::kn(&mut k, defaultValue as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .Team_getRulesParamFloat
-            .expect("Team_getRulesParamFloat"))(
-            id, teamId, teamRulesParamName, defaultValue
-        );
+        let r = tape::timed(|| {
+            (tape::real()
+                .Team_getRulesParamFloat
+                .expect("Team_getRulesParamFloat"))(
+                id, teamId, teamRulesParamName, defaultValue
+            )
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1621,7 +1786,9 @@ unsafe extern "C" fn w_Team_getRulesParamFloat(
 unsafe extern "C" fn w_Map_getStartPos(id: c_int, return_posF3_out: *mut c_float) {
     let mut k = String::from("Map_getStartPos");
     if tape::recording(id) {
-        let r = (tape::real().Map_getStartPos.expect("Map_getStartPos"))(id, return_posF3_out);
+        let r = tape::timed(|| {
+            (tape::real().Map_getStartPos.expect("Map_getStartPos"))(id, return_posF3_out)
+        });
         let mut a = Ans::default();
         a.arr_f32(return_posF3_out, 3);
         tape::record(id, &k, a);
@@ -1635,7 +1802,7 @@ unsafe extern "C" fn w_Map_getStartPos(id: c_int, return_posF3_out: *mut c_float
 unsafe extern "C" fn w_Map_getWidth(id: c_int) -> c_int {
     let mut k = String::from("Map_getWidth");
     if tape::recording(id) {
-        let r = (tape::real().Map_getWidth.expect("Map_getWidth"))(id);
+        let r = tape::timed(|| (tape::real().Map_getWidth.expect("Map_getWidth"))(id));
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1649,7 +1816,7 @@ unsafe extern "C" fn w_Map_getWidth(id: c_int) -> c_int {
 unsafe extern "C" fn w_Map_getHeight(id: c_int) -> c_int {
     let mut k = String::from("Map_getHeight");
     if tape::recording(id) {
-        let r = (tape::real().Map_getHeight.expect("Map_getHeight"))(id);
+        let r = tape::timed(|| (tape::real().Map_getHeight.expect("Map_getHeight"))(id));
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1670,8 +1837,9 @@ unsafe extern "C" fn w_Map_getSlopeMap(
     tape::kn(&mut k, slopes_sizeMax as f64);
     if tape::recording(id) {
         tape::fill_f32(slopes, slopes_sizeMax);
-        let r =
-            (tape::real().Map_getSlopeMap.expect("Map_getSlopeMap"))(id, slopes, slopes_sizeMax);
+        let r = tape::timed(|| {
+            (tape::real().Map_getSlopeMap.expect("Map_getSlopeMap"))(id, slopes, slopes_sizeMax)
+        });
         let mut a = Ans::default();
         a.filled_f32(slopes, slopes_sizeMax);
         a.n(r as f64);
@@ -1696,14 +1864,16 @@ unsafe extern "C" fn w_Map_getResourceMapSpotsPositions(
     tape::kn(&mut k, spots_AposF3_sizeMax as f64);
     if tape::recording(id) {
         tape::fill_f32(spots_AposF3, spots_AposF3_sizeMax);
-        let r = (tape::real()
-            .Map_getResourceMapSpotsPositions
-            .expect("Map_getResourceMapSpotsPositions"))(
-            id,
-            resourceId,
-            spots_AposF3,
-            spots_AposF3_sizeMax,
-        );
+        let r = tape::timed(|| {
+            (tape::real()
+                .Map_getResourceMapSpotsPositions
+                .expect("Map_getResourceMapSpotsPositions"))(
+                id,
+                resourceId,
+                spots_AposF3,
+                spots_AposF3_sizeMax,
+            )
+        });
         let mut a = Ans::default();
         a.filled_f32(spots_AposF3, spots_AposF3_sizeMax);
         a.n(r as f64);
@@ -1719,7 +1889,7 @@ unsafe extern "C" fn w_Map_getResourceMapSpotsPositions(
 unsafe extern "C" fn w_Map_getName(id: c_int) -> *const c_char {
     let mut k = String::from("Map_getName");
     if tape::recording(id) {
-        let r = (tape::real().Map_getName.expect("Map_getName"))(id);
+        let r = tape::timed(|| (tape::real().Map_getName.expect("Map_getName"))(id));
         let mut a = Ans::default();
         a.s(r);
         tape::record(id, &k, a);
@@ -1735,7 +1905,9 @@ unsafe extern "C" fn w_Map_getElevationAt(id: c_int, x: c_float, z: c_float) -> 
     tape::kn(&mut k, x as f64);
     tape::kn(&mut k, z as f64);
     if tape::recording(id) {
-        let r = (tape::real().Map_getElevationAt.expect("Map_getElevationAt"))(id, x, z);
+        let r = tape::timed(|| {
+            (tape::real().Map_getElevationAt.expect("Map_getElevationAt"))(id, x, z)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1750,9 +1922,11 @@ unsafe extern "C" fn w_Map_getExtractorRadius(id: c_int, resourceId: c_int) -> c
     let mut k = String::from("Map_getExtractorRadius");
     tape::kn(&mut k, resourceId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .Map_getExtractorRadius
-            .expect("Map_getExtractorRadius"))(id, resourceId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .Map_getExtractorRadius
+                .expect("Map_getExtractorRadius"))(id, resourceId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1766,7 +1940,7 @@ unsafe extern "C" fn w_Map_getExtractorRadius(id: c_int, resourceId: c_int) -> c
 unsafe extern "C" fn w_Map_getMinWind(id: c_int) -> c_float {
     let mut k = String::from("Map_getMinWind");
     if tape::recording(id) {
-        let r = (tape::real().Map_getMinWind.expect("Map_getMinWind"))(id);
+        let r = tape::timed(|| (tape::real().Map_getMinWind.expect("Map_getMinWind"))(id));
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1780,7 +1954,7 @@ unsafe extern "C" fn w_Map_getMinWind(id: c_int) -> c_float {
 unsafe extern "C" fn w_Map_getMaxWind(id: c_int) -> c_float {
     let mut k = String::from("Map_getMaxWind");
     if tape::recording(id) {
-        let r = (tape::real().Map_getMaxWind.expect("Map_getMaxWind"))(id);
+        let r = tape::timed(|| (tape::real().Map_getMaxWind.expect("Map_getMaxWind"))(id));
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1794,9 +1968,11 @@ unsafe extern "C" fn w_Map_getMaxWind(id: c_int) -> c_float {
 unsafe extern "C" fn w_Map_getTidalStrength(id: c_int) -> c_float {
     let mut k = String::from("Map_getTidalStrength");
     if tape::recording(id) {
-        let r = (tape::real()
-            .Map_getTidalStrength
-            .expect("Map_getTidalStrength"))(id);
+        let r = tape::timed(|| {
+            (tape::real()
+                .Map_getTidalStrength
+                .expect("Map_getTidalStrength"))(id)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1810,7 +1986,7 @@ unsafe extern "C" fn w_Map_getTidalStrength(id: c_int) -> c_float {
 unsafe extern "C" fn w_Map_getGravity(id: c_int) -> c_float {
     let mut k = String::from("Map_getGravity");
     if tape::recording(id) {
-        let r = (tape::real().Map_getGravity.expect("Map_getGravity"))(id);
+        let r = tape::timed(|| (tape::real().Map_getGravity.expect("Map_getGravity"))(id));
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1832,9 +2008,11 @@ unsafe extern "C" fn w_Map_isPossibleToBuildAt(
     tape::kf3(&mut k, pos_posF3);
     tape::kn(&mut k, facing as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .Map_isPossibleToBuildAt
-            .expect("Map_isPossibleToBuildAt"))(id, unitDefId, pos_posF3, facing);
+        let r = tape::timed(|| {
+            (tape::real()
+                .Map_isPossibleToBuildAt
+                .expect("Map_isPossibleToBuildAt"))(id, unitDefId, pos_posF3, facing)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -1861,17 +2039,19 @@ unsafe extern "C" fn w_Map_findClosestBuildSite(
     tape::kn(&mut k, minDist as f64);
     tape::kn(&mut k, facing as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .Map_findClosestBuildSite
-            .expect("Map_findClosestBuildSite"))(
-            id,
-            unitDefId,
-            pos_posF3,
-            searchRadius,
-            minDist,
-            facing,
-            return_posF3_out,
-        );
+        let r = tape::timed(|| {
+            (tape::real()
+                .Map_findClosestBuildSite
+                .expect("Map_findClosestBuildSite"))(
+                id,
+                unitDefId,
+                pos_posF3,
+                searchRadius,
+                minDist,
+                facing,
+                return_posF3_out,
+            )
+        });
         let mut a = Ans::default();
         a.arr_f32(return_posF3_out, 3);
         tape::record(id, &k, a);
@@ -1892,11 +2072,11 @@ unsafe extern "C" fn w_FeatureDef_getContainedResource(
     tape::kn(&mut k, featureDefId as f64);
     tape::kn(&mut k, resourceId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .FeatureDef_getContainedResource
-            .expect("FeatureDef_getContainedResource"))(
-            id, featureDefId, resourceId
-        );
+        let r = tape::timed(|| {
+            (tape::real()
+                .FeatureDef_getContainedResource
+                .expect("FeatureDef_getContainedResource"))(id, featureDefId, resourceId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1911,9 +2091,11 @@ unsafe extern "C" fn w_FeatureDef_getReclaimTime(id: c_int, featureDefId: c_int)
     let mut k = String::from("FeatureDef_getReclaimTime");
     tape::kn(&mut k, featureDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .FeatureDef_getReclaimTime
-            .expect("FeatureDef_getReclaimTime"))(id, featureDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .FeatureDef_getReclaimTime
+                .expect("FeatureDef_getReclaimTime"))(id, featureDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1940,14 +2122,16 @@ unsafe extern "C" fn w_getFeaturesIn(
     tape::kn(&mut k, featureIds_sizeMax as f64);
     if tape::recording(id) {
         tape::fill_i32(featureIds, featureIds_sizeMax);
-        let r = (tape::real().getFeaturesIn.expect("getFeaturesIn"))(
-            id,
-            pos_posF3,
-            radius,
-            spherical,
-            featureIds,
-            featureIds_sizeMax,
-        );
+        let r = tape::timed(|| {
+            (tape::real().getFeaturesIn.expect("getFeaturesIn"))(
+                id,
+                pos_posF3,
+                radius,
+                spherical,
+                featureIds,
+                featureIds_sizeMax,
+            )
+        });
         let mut a = Ans::default();
         a.filled_i32(featureIds, featureIds_sizeMax);
         a.n(r as f64);
@@ -1964,7 +2148,8 @@ unsafe extern "C" fn w_Feature_getDef(id: c_int, featureId: c_int) -> c_int {
     let mut k = String::from("Feature_getDef");
     tape::kn(&mut k, featureId as f64);
     if tape::recording(id) {
-        let r = (tape::real().Feature_getDef.expect("Feature_getDef"))(id, featureId);
+        let r =
+            tape::timed(|| (tape::real().Feature_getDef.expect("Feature_getDef"))(id, featureId));
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -1979,9 +2164,11 @@ unsafe extern "C" fn w_Feature_getReclaimLeft(id: c_int, featureId: c_int) -> c_
     let mut k = String::from("Feature_getReclaimLeft");
     tape::kn(&mut k, featureId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .Feature_getReclaimLeft
-            .expect("Feature_getReclaimLeft"))(id, featureId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .Feature_getReclaimLeft
+                .expect("Feature_getReclaimLeft"))(id, featureId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -2000,9 +2187,11 @@ unsafe extern "C" fn w_Feature_getPosition(
     let mut k = String::from("Feature_getPosition");
     tape::kn(&mut k, featureId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .Feature_getPosition
-            .expect("Feature_getPosition"))(id, featureId, return_posF3_out);
+        let r = tape::timed(|| {
+            (tape::real()
+                .Feature_getPosition
+                .expect("Feature_getPosition"))(id, featureId, return_posF3_out)
+        });
         let mut a = Ans::default();
         a.arr_f32(return_posF3_out, 3);
         tape::record(id, &k, a);
@@ -2017,9 +2206,11 @@ unsafe extern "C" fn w_Feature_getResurrectDef(id: c_int, featureId: c_int) -> c
     let mut k = String::from("Feature_getResurrectDef");
     tape::kn(&mut k, featureId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .Feature_getResurrectDef
-            .expect("Feature_getResurrectDef"))(id, featureId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .Feature_getResurrectDef
+                .expect("Feature_getResurrectDef"))(id, featureId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -2034,7 +2225,9 @@ unsafe extern "C" fn w_WeaponDef_getName(id: c_int, weaponDefId: c_int) -> *cons
     let mut k = String::from("WeaponDef_getName");
     tape::kn(&mut k, weaponDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real().WeaponDef_getName.expect("WeaponDef_getName"))(id, weaponDefId);
+        let r = tape::timed(|| {
+            (tape::real().WeaponDef_getName.expect("WeaponDef_getName"))(id, weaponDefId)
+        });
         let mut a = Ans::default();
         a.s(r);
         tape::record(id, &k, a);
@@ -2049,7 +2242,9 @@ unsafe extern "C" fn w_WeaponDef_getType(id: c_int, weaponDefId: c_int) -> *cons
     let mut k = String::from("WeaponDef_getType");
     tape::kn(&mut k, weaponDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real().WeaponDef_getType.expect("WeaponDef_getType"))(id, weaponDefId);
+        let r = tape::timed(|| {
+            (tape::real().WeaponDef_getType.expect("WeaponDef_getType"))(id, weaponDefId)
+        });
         let mut a = Ans::default();
         a.s(r);
         tape::record(id, &k, a);
@@ -2064,7 +2259,9 @@ unsafe extern "C" fn w_WeaponDef_getRange(id: c_int, weaponDefId: c_int) -> c_fl
     let mut k = String::from("WeaponDef_getRange");
     tape::kn(&mut k, weaponDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real().WeaponDef_getRange.expect("WeaponDef_getRange"))(id, weaponDefId);
+        let r = tape::timed(|| {
+            (tape::real().WeaponDef_getRange.expect("WeaponDef_getRange"))(id, weaponDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -2079,9 +2276,11 @@ unsafe extern "C" fn w_WeaponDef_getHeightMod(id: c_int, weaponDefId: c_int) -> 
     let mut k = String::from("WeaponDef_getHeightMod");
     tape::kn(&mut k, weaponDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .WeaponDef_getHeightMod
-            .expect("WeaponDef_getHeightMod"))(id, weaponDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .WeaponDef_getHeightMod
+                .expect("WeaponDef_getHeightMod"))(id, weaponDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -2104,11 +2303,13 @@ unsafe extern "C" fn w_WeaponDef_Damage_getTypes(
     tape::kn(&mut k, types_sizeMax as f64);
     if tape::recording(id) {
         tape::fill_f32(types, types_sizeMax);
-        let r = (tape::real()
-            .WeaponDef_Damage_getTypes
-            .expect("WeaponDef_Damage_getTypes"))(
-            id, weaponDefId, types, types_sizeMax
-        );
+        let r = tape::timed(|| {
+            (tape::real()
+                .WeaponDef_Damage_getTypes
+                .expect("WeaponDef_Damage_getTypes"))(
+                id, weaponDefId, types, types_sizeMax
+            )
+        });
         let mut a = Ans::default();
         a.filled_f32(types, types_sizeMax);
         a.n(r as f64);
@@ -2125,9 +2326,11 @@ unsafe extern "C" fn w_WeaponDef_getAreaOfEffect(id: c_int, weaponDefId: c_int) 
     let mut k = String::from("WeaponDef_getAreaOfEffect");
     tape::kn(&mut k, weaponDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .WeaponDef_getAreaOfEffect
-            .expect("WeaponDef_getAreaOfEffect"))(id, weaponDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .WeaponDef_getAreaOfEffect
+                .expect("WeaponDef_getAreaOfEffect"))(id, weaponDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -2142,9 +2345,11 @@ unsafe extern "C" fn w_WeaponDef_getEdgeEffectiveness(id: c_int, weaponDefId: c_
     let mut k = String::from("WeaponDef_getEdgeEffectiveness");
     tape::kn(&mut k, weaponDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .WeaponDef_getEdgeEffectiveness
-            .expect("WeaponDef_getEdgeEffectiveness"))(id, weaponDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .WeaponDef_getEdgeEffectiveness
+                .expect("WeaponDef_getEdgeEffectiveness"))(id, weaponDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -2159,9 +2364,11 @@ unsafe extern "C" fn w_WeaponDef_getSalvoSize(id: c_int, weaponDefId: c_int) -> 
     let mut k = String::from("WeaponDef_getSalvoSize");
     tape::kn(&mut k, weaponDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .WeaponDef_getSalvoSize
-            .expect("WeaponDef_getSalvoSize"))(id, weaponDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .WeaponDef_getSalvoSize
+                .expect("WeaponDef_getSalvoSize"))(id, weaponDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -2176,9 +2383,11 @@ unsafe extern "C" fn w_WeaponDef_getReload(id: c_int, weaponDefId: c_int) -> c_f
     let mut k = String::from("WeaponDef_getReload");
     tape::kn(&mut k, weaponDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .WeaponDef_getReload
-            .expect("WeaponDef_getReload"))(id, weaponDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .WeaponDef_getReload
+                .expect("WeaponDef_getReload"))(id, weaponDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -2198,11 +2407,13 @@ unsafe extern "C" fn w_WeaponDef_getCost(
     tape::kn(&mut k, weaponDefId as f64);
     tape::kn(&mut k, resourceId as f64);
     if tape::recording(id) {
-        let r = (tape::real().WeaponDef_getCost.expect("WeaponDef_getCost"))(
-            id,
-            weaponDefId,
-            resourceId,
-        );
+        let r = tape::timed(|| {
+            (tape::real().WeaponDef_getCost.expect("WeaponDef_getCost"))(
+                id,
+                weaponDefId,
+                resourceId,
+            )
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -2217,9 +2428,11 @@ unsafe extern "C" fn w_WeaponDef_isWaterWeapon(id: c_int, weaponDefId: c_int) ->
     let mut k = String::from("WeaponDef_isWaterWeapon");
     tape::kn(&mut k, weaponDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .WeaponDef_isWaterWeapon
-            .expect("WeaponDef_isWaterWeapon"))(id, weaponDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .WeaponDef_isWaterWeapon
+                .expect("WeaponDef_isWaterWeapon"))(id, weaponDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -2234,9 +2447,11 @@ unsafe extern "C" fn w_WeaponDef_isFireSubmersed(id: c_int, weaponDefId: c_int) 
     let mut k = String::from("WeaponDef_isFireSubmersed");
     tape::kn(&mut k, weaponDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .WeaponDef_isFireSubmersed
-            .expect("WeaponDef_isFireSubmersed"))(id, weaponDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .WeaponDef_isFireSubmersed
+                .expect("WeaponDef_isFireSubmersed"))(id, weaponDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -2251,7 +2466,9 @@ unsafe extern "C" fn w_WeaponDef_isTracks(id: c_int, weaponDefId: c_int) -> bool
     let mut k = String::from("WeaponDef_isTracks");
     tape::kn(&mut k, weaponDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real().WeaponDef_isTracks.expect("WeaponDef_isTracks"))(id, weaponDefId);
+        let r = tape::timed(|| {
+            (tape::real().WeaponDef_isTracks.expect("WeaponDef_isTracks"))(id, weaponDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -2266,9 +2483,11 @@ unsafe extern "C" fn w_WeaponDef_isParalyzer(id: c_int, weaponDefId: c_int) -> b
     let mut k = String::from("WeaponDef_isParalyzer");
     tape::kn(&mut k, weaponDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .WeaponDef_isParalyzer
-            .expect("WeaponDef_isParalyzer"))(id, weaponDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .WeaponDef_isParalyzer
+                .expect("WeaponDef_isParalyzer"))(id, weaponDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -2283,9 +2502,11 @@ unsafe extern "C" fn w_WeaponDef_isManualFire(id: c_int, weaponDefId: c_int) -> 
     let mut k = String::from("WeaponDef_isManualFire");
     tape::kn(&mut k, weaponDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .WeaponDef_isManualFire
-            .expect("WeaponDef_isManualFire"))(id, weaponDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .WeaponDef_isManualFire
+                .expect("WeaponDef_isManualFire"))(id, weaponDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -2300,9 +2521,11 @@ unsafe extern "C" fn w_WeaponDef_isStockpileable(id: c_int, weaponDefId: c_int) 
     let mut k = String::from("WeaponDef_isStockpileable");
     tape::kn(&mut k, weaponDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .WeaponDef_isStockpileable
-            .expect("WeaponDef_isStockpileable"))(id, weaponDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .WeaponDef_isStockpileable
+                .expect("WeaponDef_isStockpileable"))(id, weaponDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -2317,9 +2540,11 @@ unsafe extern "C" fn w_WeaponDef_getStockpileTime(id: c_int, weaponDefId: c_int)
     let mut k = String::from("WeaponDef_getStockpileTime");
     tape::kn(&mut k, weaponDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .WeaponDef_getStockpileTime
-            .expect("WeaponDef_getStockpileTime"))(id, weaponDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .WeaponDef_getStockpileTime
+                .expect("WeaponDef_getStockpileTime"))(id, weaponDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -2334,9 +2559,11 @@ unsafe extern "C" fn w_WeaponDef_getMyGravity(id: c_int, weaponDefId: c_int) -> 
     let mut k = String::from("WeaponDef_getMyGravity");
     tape::kn(&mut k, weaponDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .WeaponDef_getMyGravity
-            .expect("WeaponDef_getMyGravity"))(id, weaponDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .WeaponDef_getMyGravity
+                .expect("WeaponDef_getMyGravity"))(id, weaponDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -2351,9 +2578,11 @@ unsafe extern "C" fn w_WeaponDef_getProjectileSpeed(id: c_int, weaponDefId: c_in
     let mut k = String::from("WeaponDef_getProjectileSpeed");
     tape::kn(&mut k, weaponDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .WeaponDef_getProjectileSpeed
-            .expect("WeaponDef_getProjectileSpeed"))(id, weaponDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .WeaponDef_getProjectileSpeed
+                .expect("WeaponDef_getProjectileSpeed"))(id, weaponDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -2368,7 +2597,9 @@ unsafe extern "C" fn w_WeaponDef_isShield(id: c_int, weaponDefId: c_int) -> bool
     let mut k = String::from("WeaponDef_isShield");
     tape::kn(&mut k, weaponDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real().WeaponDef_isShield.expect("WeaponDef_isShield"))(id, weaponDefId);
+        let r = tape::timed(|| {
+            (tape::real().WeaponDef_isShield.expect("WeaponDef_isShield"))(id, weaponDefId)
+        });
         let mut a = Ans::default();
         a.n(r as u8 as f64);
         tape::record(id, &k, a);
@@ -2383,9 +2614,11 @@ unsafe extern "C" fn w_WeaponDef_getHeightBoostFactor(id: c_int, weaponDefId: c_
     let mut k = String::from("WeaponDef_getHeightBoostFactor");
     tape::kn(&mut k, weaponDefId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .WeaponDef_getHeightBoostFactor
-            .expect("WeaponDef_getHeightBoostFactor"))(id, weaponDefId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .WeaponDef_getHeightBoostFactor
+                .expect("WeaponDef_getHeightBoostFactor"))(id, weaponDefId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -2407,9 +2640,11 @@ unsafe extern "C" fn w_WeaponDef_getCustomParams(
     tape::kn(&mut k, if keys.is_null() { 0.0 } else { 1.0 });
     tape::kn(&mut k, if values.is_null() { 0.0 } else { 1.0 });
     if tape::recording(id) {
-        let r = (tape::real()
-            .WeaponDef_getCustomParams
-            .expect("WeaponDef_getCustomParams"))(id, weaponDefId, keys, values);
+        let r = tape::timed(|| {
+            (tape::real()
+                .WeaponDef_getCustomParams
+                .expect("WeaponDef_getCustomParams"))(id, weaponDefId, keys, values)
+        });
         let mut a = Ans::default();
         a.strs(keys, r as i32);
         a.strs(values, r as i32);
@@ -2433,9 +2668,11 @@ unsafe extern "C" fn w_Unit_Weapon_getReloadFrame(
     tape::kn(&mut k, unitId as f64);
     tape::kn(&mut k, weaponId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .Unit_Weapon_getReloadFrame
-            .expect("Unit_Weapon_getReloadFrame"))(id, unitId, weaponId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .Unit_Weapon_getReloadFrame
+                .expect("Unit_Weapon_getReloadFrame"))(id, unitId, weaponId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);
@@ -2455,9 +2692,11 @@ unsafe extern "C" fn w_Unit_Weapon_getReloadTime(
     tape::kn(&mut k, unitId as f64);
     tape::kn(&mut k, weaponId as f64);
     if tape::recording(id) {
-        let r = (tape::real()
-            .Unit_Weapon_getReloadTime
-            .expect("Unit_Weapon_getReloadTime"))(id, unitId, weaponId);
+        let r = tape::timed(|| {
+            (tape::real()
+                .Unit_Weapon_getReloadTime
+                .expect("Unit_Weapon_getReloadTime"))(id, unitId, weaponId)
+        });
         let mut a = Ans::default();
         a.n(r as f64);
         tape::record(id, &k, a);

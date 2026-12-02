@@ -176,6 +176,11 @@ is a decision nobody made.
 
 - Allowed numbers: game and physics facts (30 frames per second, 65536 angle units, a unit's cost, range,
   speed, turn rate, storage, read from its def), unit conversions, numeric guards against division by zero.
+- **System-wide constants that don't change gameplay directly are approved** (owner, 2026-12-02: "a system wide
+  constant that doesn't impact gameplay directly is automatically approved"): the frame ceiling (`FRAME_MS`), the
+  measured cost of one look (`LOOK_MS`, `ARMY_MS`), log cadences, tool settings. They set how the work is spread, not
+  what is decided. Still measure them and write the measurement next to them (`perf_check --cost`). A constant that
+  changes what a unit does or what gets built is still a decision and must be computed.
   Everything else must be derived and the derivation written next to it.
 - Not allowed: `AiRandom`, dice (`AiDice`), probabilities, "chance", fixed minutes, fixed income levels, fixed
   ratios, caps, fudge factors, hand-tuned weights, magic distances, inherited BARb config curves.

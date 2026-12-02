@@ -74,6 +74,12 @@ fn main() {
         emit(tape::take_log(), &mut out);
     }
     eprintln!("replayed in {:.1} s", t0.elapsed().as_secs_f32());
+    let (eng, has) = tape::engine_ms(id);
+    if has {
+        eprintln!("engine time charged as the game measured it: {eng:.0} ms");
+    } else {
+        eprintln!("ENGINE TIME NOT ON TAPE: answers were free, every frame reads without the engine's part");
+    }
     let (miss, first) = tape::misses(id);
     if miss.is_empty() {
         eprintln!("every question was answered from the tape");
@@ -90,13 +96,19 @@ fn main() {
             let m = l.split_once("Skirmish AI <")?.1.split_once(">: ")?.1;
             Some(m.to_string())
         };
-        let skip = |m: &str| m.contains("[ANV-TIME]") || m.contains("[ANV-PANIC]");
-        let live: Vec<String> = log
+        // the lines that hold wall time (`[ANV-START] ms ...` too): they differ by the machine's speed, not the decision
+        let skip = |m: &str| {
+            m.contains("[ANV-TIME]") || m.contains("[ANV-PANIC]") || m.contains("[ANV-START] ms ")
+        };
+        // the engine cuts an infolog line at its buffer: a line as long as the log's longest was cut, and matches a
+        // replay line it begins (vfy276 f=72 `[ANV-ORDER] ... sim`: 32798 chars in the log, 42375 replayed)
+        let cap = log.lines().map(str::len).max().unwrap_or(0);
+        let live: Vec<(String, bool)> = log
             .lines()
             .filter(|l| l.contains("[ANV"))
-            .filter_map(msg)
-            .filter(|m| !skip(m))
-            .filter(|m| grep.is_empty() || grep.iter().any(|t| m.contains(t.as_str())))
+            .filter_map(|l| msg(l).map(|m| (m, l.len() == cap)))
+            .filter(|(m, _)| !skip(m))
+            .filter(|(m, _)| grep.is_empty() || grep.iter().any(|t| m.contains(t.as_str())))
             .collect();
         let ours: Vec<String> = out
             .iter()
@@ -104,7 +116,8 @@ fn main() {
             .filter(|m| !skip(m))
             .collect();
         let n = live.len().min(ours.len());
-        match (0..n).find(|&i| live[i] != ours[i]) {
+        let same = |i: usize| live[i].0 == ours[i] || (live[i].1 && ours[i].starts_with(live[i].0.as_str()));
+        match (0..n).find(|&i| !same(i)) {
             None => eprintln!(
                 "check: the replay matches the game, {n} lines (game {}, replay {})",
                 live.len(),
@@ -112,7 +125,7 @@ fn main() {
             ),
             Some(i) => {
                 eprintln!("check: parted at line {i} of {n}");
-                eprintln!("  game:   {}", live[i]);
+                eprintln!("  game:   {}", live[i].0);
                 eprintln!("  replay: {}", ours[i]);
             }
         }

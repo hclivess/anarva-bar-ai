@@ -88,7 +88,7 @@ def main():
         pre = [x for x in rec if x.startswith("tape::fill")]
         post = [x for x in rec if not x.startswith("tape::fill")]
         L += ["        " + x for x in pre]
-        L.append(f"        let r = (tape::real().{name}.expect(\"{name}\"))({call});")
+        L.append(f"        let r = tape::timed(|| (tape::real().{name}.expect(\"{name}\"))({call}));")
         L.append("        let mut a = Ans::default();")
         L += ["        " + x for x in post]
         if ret == "*const c_char":

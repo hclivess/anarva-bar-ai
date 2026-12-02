@@ -13,6 +13,10 @@
 //!   `D <i> <question>`          the question numbered i (first time asked)
 //!   `K <i> <n> <answer>`        the answer to the n-th asking of question i in this update, written only when it
 //!                               differs from the answer last written for i (most answers repeat: a building's place)
+//!   `T <callback> <calls> <ns>` the engine's time answering that callback in the update just ended (a command:
+//!                               `cmd <topic>`); replayed, each answer spends that update's mean, so the replay's
+//!                               timers hold the engine's part as the game did (vfy277: path=13719 ms live, 13684
+//!                               replayed; 441 before, answered free)
 //!   `END`                       the recording stopped (`ANV_TAPE` minutes reached)
 //! Replayed with changed code, the AI can ask what the game never asked: the last answer written for that question is
 //! given if there is one, else a miss is counted and a neutral answer given (a path: the straight line, its least
@@ -40,6 +44,8 @@ struct Block {
     frame: i32,
     events: Vec<Vec<f64>>,
     ans: HashMap<(u32, u32), String>,
+    /// what the engine took live to answer, by callback: (calls, ns) in this update (`T` lines)
+    cost: HashMap<String, (u64, u64)>,
 }
 
 #[derive(Default)]
@@ -56,6 +62,38 @@ struct Tape {
     cur: usize,
     pub misses: BTreeMap<String, u32>,
     miss_keys: Vec<String>,
+    /// live: this update's engine time by callback, written as `T` lines before the next update's `F`
+    spent: BTreeMap<String, (u64, u64)>,
+    /// offline: the whole game's engine time by callback, for a question asked in an update that had none of its kind
+    game_cost: HashMap<String, (u64, u64)>,
+    /// offline: the engine time charged so far (ns)
+    pub charged: u64,
+}
+
+thread_local! {
+    /// the last engine call's time (`timed`), taken by the `record` that follows it
+    static LAST_NS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Live: a call to the engine, timed: its time goes on the tape with its answer (`record`), so a replay costs what the
+/// game cost. Answered free offline, the replay read 441 ms of path queries the game spent 12869 ms on (vfy276
+/// `[ANV-START] ms path=`), and the frame gate passed frames the game ran over (vfy276 f=72: 57 ms live, 25 replayed)
+pub fn timed<R>(f: impl FnOnce() -> R) -> R {
+    let t = std::time::Instant::now();
+    let r = f();
+    LAST_NS.with(|c| c.set(t.elapsed().as_nanos() as u64));
+    r
+}
+
+/// The callback a question belongs to: its first word, or a command's word and topic
+fn cost_name(key: &str) -> &str {
+    let mut ends = key.match_indices(' ').map(|(i, _)| i);
+    let first = ends.next().unwrap_or(key.len());
+    if &key[..first] == "cmd" {
+        &key[..ends.next().unwrap_or(key.len())]
+    } else {
+        &key[..first]
+    }
 }
 
 thread_local! {
@@ -116,6 +154,14 @@ pub fn start_record(
 }
 
 impl Tape {
+    /// the update's engine time by callback, before the next update begins
+    fn write_costs(&mut self) {
+        let spent = std::mem::take(&mut self.spent);
+        for (name, (n, ns)) in spent {
+            self.line(&format!("T {name} {n} {ns}"));
+        }
+    }
+
     fn line(&mut self, s: &str) {
         if let Some(o) = self.out.as_mut() {
             let _ = o.write_all(s.as_bytes());
@@ -137,6 +183,7 @@ pub fn frame(id: c_int, f: i32) -> bool {
         }
         t.occ.clear();
         t.frame = f;
+        t.write_costs();
         if f > t.end_frame {
             t.line("END");
             if let Some(mut o) = t.out.take() {
@@ -175,6 +222,9 @@ pub fn event(id: c_int, topic: c_int, nums: &[f64]) {
 pub fn finish(id: c_int) {
     TAPES.with(|m| {
         if let Some(mut t) = m.borrow_mut().remove(&id) {
+            if t.rec {
+                t.write_costs();
+            }
             if let Some(mut o) = t.out.take() {
                 let _ = o.flush();
             }
@@ -183,7 +233,11 @@ pub fn finish(id: c_int) {
 }
 
 pub fn record(id: c_int, key: &str, a: Ans) {
+    let ns = LAST_NS.with(|c| c.replace(0));
     with(id, |t| {
+        let e = t.spent.entry(cost_name(key).to_string()).or_insert((0, 0));
+        e.0 += 1;
+        e.1 += ns;
         let n = t.keys.len() as u32;
         let i = match t.keys.get(key) {
             Some(&i) => i,
@@ -230,6 +284,22 @@ pub fn open_replay(
                     t.keys.insert(k.to_string(), i.parse().unwrap_or(u32::MAX));
                 }
             }
+            "T" => {
+                let mut w = rest.split(' ');
+                if let (Some(name), Some(n), Some(ns), Some(b)) = (w.next(), w.next(), w.next(), t.blocks.last_mut()) {
+                    // a command's name is two words ("cmd 72")
+                    let (name, n, ns) = if name == "cmd" {
+                        (format!("cmd {n}"), ns, w.next().unwrap_or("0"))
+                    } else {
+                        (name.to_string(), n, ns)
+                    };
+                    let c = (n.parse().unwrap_or(0), ns.parse().unwrap_or(0));
+                    let g = t.game_cost.entry(name.clone()).or_insert((0, 0));
+                    g.0 += c.0;
+                    g.1 += c.1;
+                    b.cost.insert(name, c);
+                }
+            }
             "K" => {
                 let mut w = rest.splitn(3, ' ');
                 if let (Some(i), Some(o), Some(a), Some(b)) =
@@ -270,9 +340,31 @@ pub fn misses(id: c_int) -> (BTreeMap<String, u32>, Vec<String>) {
     with(id, |t| (t.misses.clone(), t.miss_keys.clone()))
 }
 
+/// Offline: the engine time the replay spent as the game measured it (ms), and whether the tape held any (a tape
+/// recorded before `T` lines answers free: its frames read without the engine's part)
+pub fn engine_ms(id: c_int) -> (f64, bool) {
+    with(id, |t| (t.charged as f64 / 1e6, !t.game_cost.is_empty()))
+}
+
 /// Offline: the answer to a question (and the cursor to read it with); empty on a miss.
 pub fn answer(id: c_int, key: &str, name: &str) -> (Ans, usize) {
     with(id, |t| {
+        // the engine's time for this answer, as the game measured it: the update's mean for its callback, else the
+        // game's; spent here, so every timer the brain reads offline holds the engine's part as it did live
+        let cn = cost_name(key);
+        let (n, ns) = t
+            .blocks
+            .get(t.cur)
+            .and_then(|b| b.cost.get(cn))
+            .or_else(|| t.game_cost.get(cn))
+            .copied()
+            .unwrap_or((0, 0));
+        if n > 0 && ns > 0 {
+            let d = std::time::Duration::from_nanos(ns / n);
+            let s = std::time::Instant::now();
+            while s.elapsed() < d {}
+            t.charged += ns / n;
+        }
         if let Some(&i) = t.keys.get(key) {
             let o = t.occ.entry(i).or_insert(0);
             *o += 1;
@@ -570,8 +662,9 @@ unsafe extern "C" fn w_command(
     data: *mut c_void,
 ) -> c_int {
     let rec = recording(id);
-    let call =
-        || (real().Engine_handleCommand.expect("Engine_handleCommand"))(id, to, cmd, topic, data);
+    let call = || {
+        timed(|| (real().Engine_handleCommand.expect("Engine_handleCommand"))(id, to, cmd, topic, data))
+    };
     let mut k = format!("cmd {topic}");
     match topic {
         COMMAND_PATH_GET_APPROXIMATE_LENGTH => {
