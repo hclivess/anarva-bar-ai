@@ -34,6 +34,8 @@ pub struct Army {
     pub order_frame: i32,
     /// members detached to run down one raider (unit -> enemy id); the rest of the army takes the main decision
     pub hunt: BTreeMap<i32, i32>,
+    /// where each hunter was last sent: sent again only when its raider moved off it (see the chase)
+    pub hunt_at: BTreeMap<i32, Vec3>,
     /// members posted at one of our buildings a raider is going for (unit -> where), decided again every army tick
     pub post: BTreeMap<i32, Vec3>,
     /// the raider each posted member was sent for (unit -> enemy id): a post is kept while that raider is seen and the
@@ -1388,11 +1390,22 @@ impl Brain {
             g.log(&n);
         }
         self.army.hunt.extend(new);
-        // the chase: each hunter goes at the raider where it is now
+        // the chase: each hunter goes at the raider where it is now, sent again only when the raider moved farther than the
+        // hunter walks in an army tick, or its order ran out: the same place again only restarts its path. Sent every tick,
+        // `command fight@army.tick` was 4,136 orders a game minute at 19:00 (rs275 replayed)
+        let tick = (2 * super::SLOW) as f32 / FPS;
+        let hunt_at = std::mem::take(&mut self.army.hunt_at);
         for (&u, e) in &self.army.hunt {
-            if let Some(e) = self.world.enemies.get(e) {
-                g.fight_to(u, e.pos, 0);
-            }
+            let Some(e) = self.world.enemies.get(e) else { continue };
+            let pace = self.world.own.get(&u).and_then(|o| self.def(o.def)).map_or(0.0, |d| d.speed);
+            let at = match hunt_at.get(&u) {
+                Some(p) if p.d2(&e.pos) <= pace * tick && g.unit_order_count(u) > 0 => *p,
+                _ => {
+                    g.fight_to(u, e.pos, 0);
+                    e.pos
+                }
+            };
+            self.army.hunt_at.insert(u, at);
         }
     }
 
@@ -3824,9 +3837,15 @@ impl Brain {
             ));
             }
             if !changed {
-                // a member that finished its orders (a new one, or one that arrived) gets the army's
+                let _scope = crate::tape::Scope::new("army.rejoin");
+                // a member that finished its orders short of the army's place (a new one, or one stopped on the way) gets
+                // the army's; one that arrived stands there. Sent to every member without an order, arrived ones too, it
+                // was `command fight@army.rejoin` 347 orders a game minute at 14:00 (rs275 replayed)
+                let tick = (2 * super::SLOW) as f32 / FPS;
                 for &u in &alive {
-                    if g.unit_order_count(u) == 0 {
+                    let Some(o) = self.world.own.get(&u) else { continue };
+                    let step = self.def(o.def).map_or(0.0, |d| d.speed) * tick;
+                    if o.pos.d2(&target) > step && g.unit_order_count(u) == 0 {
                         g.fight_to(u, target, 0);
                     }
                 }
@@ -3837,11 +3856,25 @@ impl Brain {
         for n in notes {
             g.log(&n);
         }
+        let _scope = crate::tape::Scope::new("army.post");
         // the posted members go to their building; one already sent there keeps its order
+        // A post on a raider moves with it: sent again only where it moved farther than the member walks in an army tick,
+        // or where the member's order ran out short of it. Sent on any change, and to every member standing at its post
+        // with no order left, `command fight@army.post` was 3,652 orders a game minute at 19:00 (rs275 replayed)
+        let tick = (2 * super::SLOW) as f32 / FPS;
+        let mut kept: BTreeMap<i32, Vec3> = BTreeMap::new();
         for (&u, &at) in &posts {
-            if self.army.post.get(&u).is_none_or(|p| p.d2(&at) > 0.0) || g.unit_order_count(u) == 0
-            {
+            let Some(o) = self.world.own.get(&u) else { continue };
+            let pace = self.def(o.def).map_or(0.0, |d| d.speed);
+            let step = pace * tick;
+            let sent = self.army.post.get(&u).copied();
+            let off = sent.is_none_or(|p| p.d2(&at) > step);
+            let short = sent.is_some_and(|p| o.pos.d2(&p) > step) && g.unit_order_count(u) == 0;
+            if off || short {
                 g.fight_to(u, at, 0);
+                kept.insert(u, at);
+            } else if let Some(p) = sent {
+                kept.insert(u, p);
             }
         }
         // a member that leaves a post rejoins the body's order
@@ -3855,7 +3888,7 @@ impl Brain {
         }
         post_rid.retain(|u, _| posts.contains_key(u));
         self.army.post_rid = post_rid;
-        self.army.post = posts;
+        self.army.post = kept;
     }
 
     /// The per-minute self-assessment the tools read (tools/check_game.py, swing.py): same keys as before.

@@ -236,6 +236,12 @@ from BARb.
 | The game's start rules (`tooCloseToSpawn`, a feature def's blocking, the features under a start) | before frame 0, only for the best starts down to the first the game allows | never (game and def facts; the start is chosen once) | `brain/start.rs` `refused` |
 | A unit's capture progress (`Unit_getCaptureProgress`, the capture watch) | each update, only for a unit an enemy capturer can reach: one in our sight or radar now, or one unseen (walked on by its speed since) when the unit sees less than the capturer's build reach | each update while one can reach it (a capturer seen now outside the unit's reach, or unseen while the unit would see it, captures nothing; rs278 tape_0 15:00 was 9,903 of 9,912 asked again, now out of the top) | `brain/mod.rs` |
 | A member's scout road against where scouts died | the first time | the death points change, its spot moves, or it walks half its sight off | `brain/army.rs` `scout_roads` |
+| What an extractor or a unit with its own make makes (`Unit_getResourceMake`, the metal flow) | the first time | an extractor near it comes or goes (they share the spot's metal: `make_seen` let go), or the energy store can't pay the pull to the next team update (the engine scales an unpaid upkeep down). A converter is read at every flow read; a builder, mobile or standing, adds only its def's make (its reclaim is stock, not income). At every read before: 3,581 of 3,641 the same at 19:00, then 2,850 of 2,904 for the standing builders at 15:00 (rs275) | `brain/mod.rs` `metal_flow_read`, `engine.rs` |
+| An enemy's health | when a decision weighs it, and only while it is in sight (a player reads the bar of a unit they see); out of sight, its def's | each decision that weighs it (the engine tells an ally no hit, so it can't be kept until one) | `world.rs` `enemy_hp` |
+| An enemy's velocity | when it is first seen | never while it stays seen (in sight or on radar): its change of place between two reads, as a player sees a unit or a blip move. 2 to 21 questions a unit in use from 10:00 to 14:00 before, 4,446 to 79 a minute (rs275) | `world.rs` `refresh` |
+| An order to a unit that has one (a hunter's chase, a post, a member rejoining the army) | when its place is new | its place moved farther than the unit walks in an army tick, or its order ran out short of it; a member that arrived stands. At every tick before: 4,136 fight orders a minute at 19:00 (rs275: `command fight@army.post` 3,652) | `brain/army.rs` |
+| An army's cover for the commander (`safety`) | one walk per army group (members within one weapon reach of a group's first) | as the walk's course | `brain/econ.rs` `safety` |
+| Their raider's path to each of our buildings (`raid_paths`) | the first time for (raider path type, building), a walk charged to the frame budget (`WALK`) | a building lands near the path, the building goes, or their base moves; each raider kind keeps its own set (their raids change kind: 6 path types and 10 changes in rs275, each change walked every path again, up to 52 in one frame) | `brain/econ.rs`, `brain/mod.rs` |
 
 **A walk ends where the walker can stand.** Asked to a point it can never reach (the square under a building, the middle
 of their base), the engine's search covers all the ground around it before it gives up: on rs275, the lab-door walks to
@@ -269,7 +275,13 @@ offline:
   call is charged the update's mean for its callback: a change to *which* walks are asked (a new goal, fewer long walks)
   is still charged the old mean on an old tape, so a change to a question's cost is judged on a tape recorded with it.
 - An order is an action, not a question: the tape keys it by its kind alone and its answer is always 0, so it is never
-  counted as asked again.
+  counted as asked again. `decide` counts orders by kind (`command move`, `command fight`, `command build`...), so a
+  part that orders too often shows by what it orders.
+- `[ANV-ASK-ALL] m=<minute> name@scope=again/asked ...` lists every question of the minute by the part that asked it,
+  most asked first. The scope is the part's own tag (`tape::Scope`, `TimeOnDrop`): the event or update being handled
+  (`update`, `ev.idle`, `ev.damaged`...) and the part inside it (`w.refresh`, `army.tick`, `army.post`, `safety`,
+  `pick`...). Two minutes set side by side, each divided by its units in use, show which part grows faster than the
+  units.
 - `[ANV-PLAN] ... replanned (why): same job | other job X (planned Y)` says, at each full pick after a plan was let go,
   whether the new pick chose what the plan had next: the feedback on whether a reason to let a plan go is a real change.
 

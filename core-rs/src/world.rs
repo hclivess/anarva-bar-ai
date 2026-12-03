@@ -245,9 +245,19 @@ impl World {
             let kept = if in_los && was_los.contains(&id) { self.enemies.get(&id).cloned() } else { None };
             // a building seen in sight stays where it stood
             let still = kept.as_ref().filter(|e| defs.get(e.def).is_some_and(|d| !d.mobile));
-            let (pos, vel) = match still {
-                Some(e) => (e.pos, e.vel),
-                None => (g.unit_pos(id), g.unit_vel(id)),
+            // one seen at both reads, in sight or on radar, shows its motion as a player sees a unit or a blip move: its
+            // change of place over the frames between the reads. The engine's velocity only for one just seen. Asked of
+            // every enemy at every read, `Unit_getVel@w.refresh` grew from 2 to 21 questions a unit in use from 10:00 to
+            // 14:00 as their army came into sight and radar (rs275 replayed)
+            let before = self.enemies.get(&id).filter(|e| e.seen == since);
+            let (pos, vel) = match (still, before) {
+                (Some(e), _) => (e.pos, e.vel),
+                (None, Some(k)) if f > since => {
+                    let p = g.unit_pos(id);
+                    let dt = (f - since) as f32;
+                    (p, Vec3 { x: (p.x - k.pos.x) / dt, y: (p.y - k.pos.y) / dt, z: (p.z - k.pos.z) / dt })
+                }
+                _ => (g.unit_pos(id), g.unit_vel(id)),
             };
             let was = self.known.get(&id).copied().unwrap_or(-1);
             let e = self.enemies.entry(id).or_insert(Enemy {
@@ -292,8 +302,21 @@ impl World {
                 if held.map_or(true, |k| k.building) {
                     e.building = g.unit_being_built(id);
                 }
-                e.hp = g.unit_health(id);
             }
+        }
+    }
+
+    /// An enemy's health, asked when a decision needs it and only while it is in sight (a player reads the bar of a unit
+    /// they see); out of sight, its def's. Asked of every enemy in sight at every read before, for the commander-fight
+    /// sums alone: `Unit_getHealth@w.refresh` 3,358 of 5,496 the same answer at 19:00 (rs275 replayed). It can't be kept
+    /// until a hit: the engine tells a team only of the damage its own units deal (`CEngineOutHandler::UnitDamaged`),
+    /// never an ally's.
+    pub fn enemy_hp(&self, g: &Game, e: &Enemy, d: &crate::defs::Def) -> f32 {
+        let hp = if e.los { g.unit_health(e.id) } else { 0.0 };
+        if hp > 0.0 {
+            hp
+        } else {
+            d.health
         }
     }
 

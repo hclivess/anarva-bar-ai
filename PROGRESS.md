@@ -3474,3 +3474,49 @@ rs275 replayed to 25:00 with `decide` (All That Glitters, team 0), not yet insta
   - With `walk_len` probed back onto the engine's walks, the same diff PASSes: 0.99 of the line at 19:00, those asked
     again 0.84, slowest frame 32 ms, 181 picks.
   - A tape recorded with the ground-model start is needed to judge it: the gate tapes' re-recording, from rs278 on.
+
+## 2026-12-03: the start the game allows; the late game's questions by part (rs275, rs278 replayed)
+
+- **Start (7798064).** rs278's team 0 sent (5148,7345). The game refused it for its ground and placed the team itself, in a
+  corner behind its allies. The start now passes the game's own rules before it is sent:
+  - ground the commander stands on;
+  - no blocking feature under its footprint;
+  - the box margin;
+  - `tooCloseToSpawn` from another team's start.
+
+  Replayed on rs278 tape_0, the first start allowed is (3698,9230). `[ANV-START] placed ... sent ...` (with `REFUSED`) is
+  the check in the next game.
+- **Questions by part.** `decide` now tags every question with the part that asked it (`tape::Scope`) and prints
+  `[ANV-ASK-ALL]`; orders are counted by kind. Setting minute 8 or 10 against minutes 14-19, per unit in use, found what
+  grew faster than the units (rs275 replayed). Each fix below is in the README's rule table.
+
+  | What grew | Fix | Questions a minute |
+  |---|---|---|
+  | `path waypoint@safety`: the commander's cover priced once per army member | one cover per army group | 4,764 -> 1,252 |
+  | `command fight@army.post`: posts on a raider re-sent each tick, and to members already there | re-sent only when the place moved farther than a tick's walk, or the order ran out short of it | 3,652 -> 1,189 |
+  | The same pattern for the hunters' chase and the army's rejoin | the same rule | not judged offline: rejoin 371 at 14:00 |
+  | `Unit_getVel@w.refresh`: every enemy's velocity at every read | derived from its change of place while it stays seen | 4,446 -> 79 (14:00) |
+  | `Unit_getHealth`: enemy health at every read | read only when a decision weighs an enemy in sight | - |
+  | `Unit_getResourceMake`: extractors' make at every read | kept, until a nearby extractor comes or goes, or an energy stall | 3,641 -> about 2,200 (15:00) |
+  | Standing builders' make at every read | a builder adds only its def's make | - |
+
+  - An order rule can't be judged on an old tape. The replayed units keep the recorded game's places and queues, which
+    never got our new orders, so a member short of its place with no order stays so at every tick. The next game shows
+    whether the rejoin and post orders fell.
+  - The standing-builder change also stops a Construction Turret's reclaim from counting as income, as for mobile
+    builders since rs209.
+  - Extractors are still asked during an energy stall, because their make can change at each unit update. The changed
+    reads (424 of 14,732) follow no store level that a test could catch. rs275 runs its energy store at or near zero
+    from 10:00 to 25:00; that is an economy problem of its own.
+- **The slowest frame: raid paths.** The raider kind their raids are read as changed 10 times (path types 16, 39, 34, 30,
+  24, 15). Each change threw away every raid path and walked up to 52 again in one frame (35-36 ms at 15:00).
+  - Each kind now keeps its own set.
+  - A path not found yet is charged as a `WALK` to the frame budget, so a new kind's first walks spread over frames.
+- **perf_check rs275 to 25:00: PASS.**
+  - Line 4,326 + 133.7 a unit; the closest minute is 15:00 at 1.00 of it.
+  - Questions asked again: at most 0.89 of their line.
+  - Slowest frame 29 ms.
+  - The pass is thin, and rs275's tape predates `EVENT_COMMAND_FINISHED`: its queues are read again at every update
+    (`Unit_getCurrentCommands@army.rejoin` 426 of 489 asked again), which a new tape won't do.
+- **Next.** rs278's tape parts at its first line, since it predates the start rules. The gate tapes are re-recorded with
+  the next games.

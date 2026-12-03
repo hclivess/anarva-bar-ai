@@ -107,6 +107,12 @@ fn main() {
         // every question asked again for its answer, for the gate (tools/perf_check.py)
         let all: Vec<String> = top.iter().filter(|e| e.1 .1 > 0).map(show).collect();
         eprintln!("[ANV-ASK-AGAIN] m={m} {}", all.join(" "));
+        // every question by how often it was asked, new answers included: what grows with the units when nothing is
+        // asked again (perf_check's line per unit in use)
+        let mut most = top.clone();
+        most.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
+        let all: Vec<String> = most.iter().map(show).collect();
+        eprintln!("[ANV-ASK-ALL] m={m} {}", all.join(" "));
     }
     let modelled = tape::modelled(id);
     if !modelled.is_empty() {

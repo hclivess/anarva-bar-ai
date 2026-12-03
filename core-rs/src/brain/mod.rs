@@ -291,12 +291,16 @@ pub struct Brain {
     pub dps_cache: std::cell::RefCell<DpsCache>,
     /// How a raid comes to each of our buildings, by the raid's reach (`raid_ways`), kept as the behind cache is
     pub raid_way_cache: std::cell::RefCell<HashMap<u32, std::rc::Rc<Vec<econ::RaidWay>>>>,
-    /// `raid_paths` by building id, for the path type and their base it was found for (the key). The ground a path crosses
+    /// `raid_paths` by (path type, building id), for their base it was found from (the key, with the path type last asked
+    /// for, whose derived caches go when it changes). One set per raider's path type: their raids change kind, and one
+    /// set for the last kind only walked every path again at each change (rs275 replayed: 16 -> 39 -> 34 -> 30 -> 24 -> 16
+    /// -> 15 -> 39 -> 34 -> 39 from f=3550 to f=30512, 50-52 paths in one frame each time, the slowest frame 35 ms at
+    /// 15:00). Path types are the defs' few, so the sets are bounded by the buildings. The ground a path crosses
     /// changes only when a building goes up or comes down (`on_created`, `on_destroyed`, `on_enemy_destroyed` clear it):
     /// kept for one frame, about 100 engine paths were found again for every tower job, 100-260 us each in the engine
     /// (rs265 20:00: `path=7907/76084` ms/calls a game minute, `tower=51907`)
     #[allow(clippy::type_complexity)]
-    pub raid_path_cache: std::cell::RefCell<((i32, i32, i32), HashMap<i32, Vec<Vec3>>)>,
+    pub raid_path_cache: std::cell::RefCell<((i32, i32, i32), HashMap<(i32, i32), Vec<Vec3>>)>,
     /// half the diagonal of the raider the raid paths are found for (`raid_paths`): how near a building must stand to
     /// a path to have turned it (`forget_ground`)
     pub raid_half: std::cell::Cell<f32>,
@@ -310,6 +314,8 @@ pub struct Brain {
     /// `metal_flow` this frame, by the frame and our units' count and finished count
     #[allow(clippy::type_complexity)]
     pub flow_seen: std::cell::Cell<Option<((i32, usize, usize), f32)>>,
+    /// what a fixed maker (an extractor, a unit with its own make) made when last read; see `metal_flow_read`
+    pub make_seen: std::cell::RefCell<crate::det::HashMap<i32, f32>>,
     /// The tower job's buildings behind a site (its `behind`), by site, the tower's reach and the raid's reach (their bits):
     /// the buildings whose raid path or raider stand comes into the tower's reach, each with its spot's metal (an
     /// extractor's; 0 for the rest). Geometry only, so kept as long as the
@@ -784,6 +790,7 @@ impl Brain {
             route_cache: Default::default(),
             army_ticks: std::cell::Cell::new((0, 0)),
             flow_seen: std::cell::Cell::new(None),
+            make_seen: Default::default(),
             raid_first_cache: Default::default(),
             held_cache: Default::default(),
             hold_seen: Default::default(),
@@ -1025,6 +1032,16 @@ impl Brain {
 
     fn metal_flow_read(&self, g: &Game, inc: f32) -> f32 {
         let mut any = false;
+        // An extractor's make changes while it stands only when its energy upkeep can't be paid (the engine scales it
+        // down) or when an extractor near it comes or goes (they share the spot's metal; `dispatch` lets the kept
+        // makes go then). So it is kept, and asked again only while the energy store can't pay the pull to the next
+        // team update. Asked at every read before: `Unit_getResourceMake@-` 3,581 of 3,641 the same answer at 19:00
+        // (rs275 replayed). A converter (its make follows the energy level) is asked at every read. A builder, mobile or
+        // standing, adds only its own make, a def fact, and is not asked at all: what it reclaims is stock, not income
+        // (see `metal_flow`). A standing builder's reclaim was still read as income, and every lab (which makes nothing)
+        // asked at every read: `Unit_getResourceMake@update` 2,850 of 2,904 the same at 15:00 (rs275 replayed).
+        let stalled = g.current(g.res_e) < g.pull(g.res_e) * crate::game::TEAM_UPDATE as f32 / 30.0;
+        let mut kept = self.make_seen.borrow_mut();
         let flow: f32 = self
             .world
             .own
@@ -1037,14 +1054,22 @@ impl Brain {
             // makes none. Asked of every unit, 211k questions a game minute at 30:00, 99.9% the same answer (rs266
             // replayed, `Unit_getResourceMake`); on rs266 the defs that made metal were exactly these (Extractor,
             // Advanced Extractor, Exploiter, both converters, the commander, and the constructors' reclaim)
-            .filter(|(_, d)| d.make_m > 0.0 || d.is_mex() || d.param("energyconv_capacity").is_some() || (d.builder && !d.mobile))
+            .filter(|(_, d)| d.make_m > 0.0 || d.is_mex() || d.param("energyconv_capacity").is_some())
             .map(|(u, d)| {
-                let made = g.unit_resource_make(u, g.res_m);
-                if d.builder && d.mobile {
-                    made.min(d.make_m.max(0.0))
-                } else {
-                    made
+                if d.builder {
+                    return d.make_m.max(0.0);
                 }
+                let fixed = !d.builder && d.param("energyconv_capacity").is_none();
+                if fixed && !stalled {
+                    if let Some(&v) = kept.get(&u) {
+                        return v;
+                    }
+                }
+                let made = g.unit_resource_make(u, g.res_m);
+                if fixed {
+                    kept.insert(u, made);
+                }
+                made
             })
             .sum();
         if any {
@@ -1463,14 +1488,18 @@ impl Brain {
                 if self.army_run.is_some() {
                     let t = std::time::Instant::now();
                     let a0 = self.army_ever.get();
+                    let prev = crate::tape::scope_enter("army.tick");
                     self.army_tick(g);
+                    crate::tape::scope_leave(prev);
                     // what the army took leaves the pick the rest of the frame
                     self.frame_left.set(self.frame_left.get() - ARMY_MS * (self.army_ever.get() - a0) as f64);
                     self.time_ms[4] += t.elapsed().as_secs_f64() * 1000.0;
                 }
                 if !self.pick_queue.is_empty() {
                     let t = std::time::Instant::now();
+                    let prev = crate::tape::scope_enter("pick");
                     self.pick_next(g);
+                    crate::tape::scope_leave(prev);
                     self.time_ms[2] += t.elapsed().as_secs_f64() * 1000.0;
                 }
                 self.frame_cost(t0, f, before);
@@ -1488,13 +1517,19 @@ impl Brain {
         self.new_epoch(f);
         self.job_done("w.refresh", tw);
         let tw = std::time::Instant::now();
+        let prev = crate::tape::scope_enter("w.captures");
         self.captures(g);
+        crate::tape::scope_leave(prev);
         self.job_done("w.captures", tw);
         let tw = std::time::Instant::now();
+        let prev = crate::tape::scope_enter("w.read_blips");
         self.read_blips(g);
+        crate::tape::scope_leave(prev);
         self.job_done("w.blips", tw);
         let tw = std::time::Instant::now();
+        let prev = crate::tape::scope_enter("w.micro");
         self.micro(g);
+        crate::tape::scope_leave(prev);
         self.job_done("w.micro", tw);
         let tw = std::time::Instant::now();
         // a remembered mobile enemy is gone when all the ground it can have reached since it was last seen lies in our
@@ -2003,14 +2038,15 @@ impl Brain {
         // building of either side, every tower job asked the engine again for a path to each of ours: 270-1300 a minute,
         // the job 76-202 ms a call live (rs274 21:00-24:00, `q:path_init@raid_paths.miss`), the slowest frame of most
         // minutes from 12:00
-        let reach = econ::footprint_half(d) + self.raid_half.get();
+        let pts: std::collections::BTreeSet<i32> = self.raid_path_cache.borrow().1.keys().map(|k| k.0).collect();
+        let reach: HashMap<i32, f32> = pts.into_iter().map(|pt| (pt, bh + self.pt_half(pt))).collect();
         let mut c = self.raid_path_cache.borrow_mut();
-        if let Some(id) = gone {
-            c.1.remove(&id);
-        }
-        c.1.retain(|_, p| {
+        c.1.retain(|k, p| {
+            if Some(k.1) == gone {
+                return false;
+            }
             let (near, step) = econ::path_near(p, at);
-            near > reach + step
+            near > reach.get(&k.0).copied().unwrap_or(0.0) + step
         });
         drop(c);
         // a walk's course comes from the same estimator as its length and is let go by the same ellipse (its length the

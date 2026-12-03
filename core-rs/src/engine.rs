@@ -134,6 +134,26 @@ pub unsafe fn event(id: c_int, topic: c_int, data: *const c_void) -> c_int {
 
 /// One event to the brain (live, and from the tape offline)
 pub fn dispatch(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
+    // the questions an event's handling asks are counted under its kind (`[ANV-ASK-ALL]`), an update's untimed rest under
+    // "update": counted as "-", 4,764 waypoints a game minute at 19:00 had no source (rs275 replayed)
+    let prev = crate::tape::scope_enter(match topic {
+        EVENT_UPDATE => "update",
+        EVENT_UNIT_CREATED => "ev.created",
+        EVENT_UNIT_FINISHED => "ev.finished",
+        EVENT_UNIT_IDLE => "ev.idle",
+        EVENT_UNIT_MOVE_FAILED => "ev.move_failed",
+        EVENT_UNIT_DAMAGED => "ev.damaged",
+        EVENT_UNIT_DESTROYED => "ev.destroyed",
+        EVENT_ENEMY_ENTER_LOS | EVENT_ENEMY_LEAVE_LOS | EVENT_ENEMY_ENTER_RADAR | EVENT_ENEMY_LEAVE_RADAR => "ev.enemy_seen",
+        EVENT_ENEMY_DAMAGED | EVENT_ENEMY_DESTROYED | EVENT_ENEMY_CREATED | EVENT_ENEMY_FINISHED => "ev.enemy",
+        EVENT_COMMAND_FINISHED => "ev.cmd_done",
+        _ => "ev.other",
+    });
+    dispatch_in(g, b, topic, n);
+    crate::tape::scope_leave(prev);
+}
+
+fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
     let i = |k: usize| n.get(k).copied().unwrap_or(-1.0) as c_int;
     if topic == EVENT_UPDATE {
         g.forget_econ();
@@ -144,6 +164,17 @@ pub fn dispatch(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
     if matches!(topic, EVENT_UNIT_CREATED | EVENT_UNIT_FINISHED | EVENT_UNIT_DESTROYED | EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED) {
         b.flow_seen.set(None);
         g.forget_storage();
+    }
+    // an extractor finished or lost changes what the extractors near it make (they share the spot's metal); a lost unit
+    // leaves the kept makes
+    if matches!(topic, EVENT_UNIT_FINISHED | EVENT_UNIT_DESTROYED | EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED) {
+        let u = i(0);
+        let mex = b.world.own.get(&u).and_then(|o| b.def(o.def)).map_or(true, |d| d.is_mex());
+        if mex {
+            b.make_seen.borrow_mut().clear();
+        } else {
+            b.make_seen.borrow_mut().remove(&u);
+        }
     }
     if matches!(topic, EVENT_UNIT_DESTROYED | EVENT_ENEMY_DESTROYED | EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED) {
         g.forget_unit(i(0));

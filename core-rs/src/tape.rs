@@ -107,6 +107,19 @@ pub fn scope_leave(prev: &'static str) {
     SCOPE.with(|c| c.set(prev));
 }
 
+/// A part's name for the questions it asks, until dropped: for a part that holds `&mut Brain` (no `TimeOnDrop`)
+pub struct Scope(&'static str);
+impl Scope {
+    pub fn new(s: &'static str) -> Self {
+        Scope(scope_enter(s))
+    }
+}
+impl Drop for Scope {
+    fn drop(&mut self) {
+        scope_leave(self.0);
+    }
+}
+
 /// Offline: the engine calls each timed part made, by callback, since the last take: ((part, callback), (calls, ns))
 pub fn take_by() -> Vec<((&'static str, &'static str), (u64, u64))> {
     BY.with(|m| m.borrow_mut().drain().collect())
@@ -543,7 +556,7 @@ pub fn answer(id: c_int, key: &str, name: &'static str) -> (Ans, usize) {
             if let Some(a) = t.carried.get(&i).cloned() {
                 // an order is the AI acting, not asking: its key is only its kind (`cmd 42`) and its answer the engine's
                 // 0, so every order after the first read as asked again (rs275 23:00: `command` 5,126 of 5,126)
-                let again = name != "command" && t.given.get(&i) == Some(&a);
+                let again = !name.starts_with("command") && t.given.get(&i) == Some(&a);
                 let minute = t.frame.max(0) / (30 * 60);
                 let e = t.asks.entry(minute).or_default().entry((scope, name)).or_insert((0, 0));
                 e.0 += 1;
@@ -555,7 +568,7 @@ pub fn answer(id: c_int, key: &str, name: &'static str) -> (Ans, usize) {
             }
         }
         // an order the game never gave has no answer to guess: it is the AI acting, not asking
-        if name == "command" {
+        if name.starts_with("command") {
             return (Ans::default(), 0);
         }
         if name == "Map_findClosestBuildSite" {
@@ -979,7 +992,22 @@ unsafe extern "C" fn w_command(
                 record(id, &k, a);
                 r
             } else {
-                let (a, mut j) = answer(id, &k, "command");
+                // counted by kind, so a part's orders show what it orders (`[ANV-ASK-ALL]`)
+                let name = match topic {
+                    COMMAND_UNIT_MOVE => "command move",
+                    COMMAND_UNIT_FIGHT => "command fight",
+                    COMMAND_UNIT_ATTACK => "command attack",
+                    COMMAND_UNIT_STOP => "command stop",
+                    COMMAND_UNIT_BUILD => "command build",
+                    COMMAND_UNIT_GUARD => "command guard",
+                    COMMAND_UNIT_REPAIR => "command repair",
+                    COMMAND_UNIT_PATROL => "command patrol",
+                    COMMAND_UNIT_CUSTOM => "command custom",
+                    COMMAND_UNIT_SET_FIRE_STATE | COMMAND_UNIT_SET_MOVE_STATE => "command state",
+                    COMMAND_UNIT_RECLAIM_UNIT | COMMAND_UNIT_RECLAIM_AREA | COMMAND_UNIT_RECLAIM_FEATURE => "command reclaim",
+                    _ => "command",
+                };
+                let (a, mut j) = answer(id, &k, name);
                 a.get_n(&mut j) as c_int
             }
         }

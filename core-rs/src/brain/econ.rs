@@ -1630,7 +1630,12 @@ impl Brain {
         let key = (pt, self.enemy_home.x as i32, self.enemy_home.z as i32);
         if c.0 != key {
             let _t = TimeOnDrop::new(self, "raid_paths.reset");
-            *c = (key, Default::default());
+            // their base moved: every path is from elsewhere. Another raider kind: its own set is kept, and what was
+            // drawn from the last kind's paths goes
+            if (c.0 .1, c.0 .2) != (key.1, key.2) {
+                c.1.clear();
+            }
+            c.0 = key;
             self.behind_cache.borrow_mut().clear();
             self.raid_way_cache.borrow_mut().clear();
         }
@@ -1641,13 +1646,18 @@ impl Brain {
             .values()
             .filter(|o| o.done && self.def(o.def).is_some_and(|d| !d.mobile && !d.is_armed()))
         {
-            let p =
-                c.1.entry(o.id)
-                    .or_insert_with(|| {
-                        let _t = TimeOnDrop::new(self, "raid_paths.miss");
-                        g.path_points(pt, self.enemy_home, o.pos, 0.0)
-                    })
-                    .clone();
+            // a path not yet found is a walk the engine works out, charged as one (`WALK`): a raider kind seen for the
+            // first time walked all 51 at once, 31 ms of one frame (rs275 replayed, 15:00, path type 30). Past the
+            // frame's ceiling the pick goes on next frame (`miss_over`: the sites below are not weighed), the walks
+            // found so far kept
+            if !c.1.contains_key(&(pt, o.id)) {
+                if !self.may_miss(super::WALK) {
+                    continue;
+                }
+                let _t = TimeOnDrop::new(self, "raid_paths.miss");
+                c.1.insert((pt, o.id), g.path_points(pt, self.enemy_home, o.pos, 0.0));
+            }
+            let p = c.1[&(pt, o.id)].clone();
             if !p.is_empty() {
                 out.push((o.id, p));
             }
@@ -4549,6 +4559,7 @@ impl Brain {
     /// takes; it kills in their hp / its dps on them (rs065: the commander stood 18 s on a lab while one Grunt took it
     /// from 3724 hp to 0; rs061: a Leveler killed it at base on a build - nothing ever read that it was hit)
     pub fn safety(&mut self, g: &mut Game) {
+        let _scope = crate::tape::Scope::new("safety");
         let ids: Vec<i32> = self
             .world
             .own
@@ -4562,13 +4573,17 @@ impl Brain {
             })
             .map(|o| o.id)
             .collect();
-        let army: Vec<Vec3> = self
-            .army
-            .members
-            .iter()
-            .filter_map(|u| self.world.own.get(u))
-            .map(|o| o.pos)
-            .collect();
+        // the army as cover, as a player reads it: in groups. A member within its weapon's reach of a group's first fights
+        // with it, so the group holds one place, its first unit's. Weighed member by member, every leave priced one walk
+        // to each unit of the army, a new course each time: `path waypoint@safety` 4,764 and `path init@safety` 268 a
+        // game minute at 19:00, the most of any part that grew with the units (rs275 replayed)
+        let mut army: Vec<Vec3> = Vec::new();
+        for o in self.army.members.iter().filter_map(|u| self.world.own.get(u)) {
+            let reach = self.def(o.def).map_or(0.0, |d| d.range_ground);
+            if !army.iter().any(|p| p.d2(&o.pos) <= reach) {
+                army.push(o.pos);
+            }
+        }
         // cloak: who leaves under it this tick; the rest that wear it stop paying for it
         let mut hide: Vec<i32> = Vec::new();
         // under threat itself: no longer on a rescue (it fights or leaves as below)
@@ -4723,7 +4738,7 @@ impl Brain {
             let mut run: f32 = 0.0;
             for e in &foes {
                 if let Some(ed) = self.def(e.def) {
-                    their_hp += if e.hp > 0.0 { e.hp } else { ed.health };
+                    their_hp += self.world.enemy_hp(g, e, ed);
                     // one standing at a building or constructor of ours is closed on and every weapon lands, the D-gun too:
                     // read as choosing its distance, BARb's commander in our base was fought by our lasers alone
                     // (rs205 f=10470 `t_kill=172.3 dps=47` against `corcom#11289`, measured 92-154; it left at 0.34 hp)
@@ -4782,7 +4797,7 @@ impl Brain {
                     };
                     if hit > 0.0 && joins {
                         dps_in += hit;
-                        their_hp += if e.hp > 0.0 { e.hp } else { ed.health };
+                        their_hp += self.world.enemy_hp(g, e, ed);
                         my_sum += if self.at_ours(e, id, o.pos, d) {
                             self.defs.dps_reach(
                                 d,
@@ -4837,7 +4852,7 @@ impl Brain {
                         } else {
                             self.defs.dps_ours_n(d, ed, n_all)
                         };
-                        let ehp = if e.hp > 0.0 { e.hp } else { ed.health };
+                        let ehp = self.world.enemy_hp(g, e, ed);
                         (
                             e.id,
                             // one hitting us now fires on us; one joining fires its share (`fire_share`)
@@ -5168,7 +5183,7 @@ impl Brain {
                             })
                             .map(|ud| self.defs.dps(ud, ed))
                             .sum();
-                        let ehp = if e.hp > 0.0 { e.hp } else { ed.health };
+                        let ehp = self.world.enemy_hp(g, e, ed);
                         t += ehp / ours.max(f32::EPSILON);
                     }
                     t.min(t_die)
@@ -5549,7 +5564,7 @@ impl Brain {
                 let mine =
                     self.defs
                         .dps_reach(d, ed, 1.0, self.defs.e_ours, self.defs.e_sto_ours, 0.0);
-                let ehp = if e.hp > 0.0 { e.hp } else { ed.health };
+                let ehp = self.world.enemy_hp(g, e, ed);
                 (
                     self.defs.dps(ed, d),
                     if mine > 0.0 {
@@ -5678,7 +5693,7 @@ impl Brain {
                         .iter()
                         .filter(|(_, ed)| stays(ed))
                         .map(|(e, ed)| {
-                            let ehp = if e.hp > 0.0 { e.hp } else { ed.health };
+                            let ehp = self.world.enemy_hp(g, e, ed);
                             ehp / self
                                 .defs
                                 .dps_reach(ud, ed, 1.0, self.defs.e_ours, self.defs.e_sto_ours, 0.0)
@@ -7120,6 +7135,7 @@ impl Brain {
         eco: &Eco,
         bid: i32,
     ) -> Option<(i32, Vec3, f32, f32, String)> {
+        let _scope = crate::tape::Scope::new("reclaim_best");
         let o = self.world.own.get(&bid)?;
         let b = self.def(o.def)?;
         if !b.can_reclaim || b.reclaim_speed <= 0.0 || b.speed <= 0.0 {
@@ -7277,6 +7293,7 @@ impl Brain {
 
     /// No job pays: add build power where it is spent - the nearest unfinished building of ours, else a lab.
     fn help(&mut self, g: &mut Game, bid: i32, eco: &Eco) {
+        let _scope = crate::tape::Scope::new("help");
         let Some((p, bdef)) = self.world.own.get(&bid).map(|o| (o.pos, o.def)) else {
             return;
         };
