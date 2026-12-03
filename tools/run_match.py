@@ -5,7 +5,10 @@ usage: python run_match.py <out_dir> [--ai0 Anarva:anarva] [--ai1 BARb:hard]
 Each AI is "<shortName>:<profile>". Team 0 starts top-left, team 1 bottom-right.
 """
 import argparse
+import glob
+import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -113,6 +116,35 @@ nohelperais=0;
 """
 
 
+def seed_widgets(out):
+    """Only the harness runs in LuaUI. A headless game draws nothing, yet BAR's ~240 interface widgets loaded and grew
+    with the units: LuaUI reached its 1.5 GB limit at 15:17 of the 16-AI rs278 and died (OOM), ~120 MB a game minute
+    after the harness was off. The harness asks the engine itself and uses none of them. BAR reads LuaUI/Config/BYAR.lua
+    (`order`, 0 = off) and turns on any widget it doesn't list, so the list comes from the newest game's own BYAR.lua (BAR
+    writes every widget it knows there at exit): a widget new to the game runs one game, then is off. Hidden widgets and
+    the widget selector always load (barwidgets.lua)."""
+    cfg = os.path.join(out, "LuaUI", "Config", "BYAR.lua")
+    if os.path.exists(cfg):
+        return
+    runs = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runs")
+    names, newest = set(), 0.0
+    for path in glob.glob(os.path.join(runs, "*", "g*", "LuaUI", "Config", "BYAR.lua")):
+        t = os.path.getmtime(path)
+        if t <= newest:
+            continue
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            m = re.search(r"\border = \{(.*?)\n\t\}", fh.read(), re.S)
+        if m:
+            newest, names = t, set(re.findall(r'\["(.+?)"\] = -?\d+', m.group(1)))
+    names.discard("AI Test Harness")
+    os.makedirs(os.path.dirname(cfg), exist_ok=True)
+    with open(cfg, "w", encoding="utf-8") as f:
+        f.write('return {\n\tallowUserWidgets = true,\n\tdata = {},\n\torder = {\n\t\t["AI Test Harness"] = 1,\n')
+        for n in sorted(names):
+            f.write("\t\t[%s] = 0,\n" % json.dumps(n, ensure_ascii=False))
+        f.write("\t},\n}\n")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
@@ -136,7 +168,11 @@ def main():
     shutil.copytree(harness, args.out, dirs_exist_ok=True)
     with open(os.path.join(args.out, "springsettings.cfg"), "a") as f:
         f.write("HarnessMaxFrames = %d\n" % int(args.game_minutes * 60 * 30))
-    script = os.path.join(args.out, "script.txt")
+        # BAR turns off "the user widget most likely to blame" at 80% of LuaUI's memory, and only user widgets can be
+        # blamed: the harness went (rs278, f=22944), and with it the STOP, the quit at game over and the results
+        f.write("UserWidgetMemoryLimits = 0\n")
+    seed_widgets(args.out)
+    script =os.path.join(args.out, "script.txt")
     with open(script, "w") as f:
         f.write(make_script(args))
     # ANV_TAPE: Anarva records its decision tape (core-rs/src/tape.rs) for the whole game, tape_<team>.txt here, so

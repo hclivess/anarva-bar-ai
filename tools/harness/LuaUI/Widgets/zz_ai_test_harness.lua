@@ -221,6 +221,9 @@ function widget:GameFrame(n)
 	end
 	if n % 1800 == 0 then
 		logAll("stats")
+		-- LuaUI's memory each minute (KB): rs278 died of it at 15:17 (OOM, 1.5 GB) with nothing in the log before BAR's own
+		-- warnings at 60%; run_match.py now turns off every other widget, and this line shows whether that held
+		if collectgarbage then Spring.Echo(string.format("[HARNESS] lua f=%d kb=%d", n, collectgarbage("count"))) end
 	end
 	if n == 5 then  -- where each team actually started (its first unit: the commander), for the per-game yardstick
 		for _, t in ipairs(Spring.GetTeamList()) do

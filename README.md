@@ -529,6 +529,11 @@ repo root (`python -I tools/<tool>.py ...`), the Rust examples from `core-rs/`.
 #### `run_match.py`: one headless game
 Starts the headless engine with a game script (AIs, map, start rules, factions) and keeps the game's whole record in
 the run's folder: the infolog, the demo, the harness widget's files and Anarvā's decision tape (`ANV_TAPE`).
+In LuaUI only the harness widget runs: the game's `LuaUI/Config/BYAR.lua` is seeded with every other widget off (the
+list from the newest game's own BYAR.lua) and BAR's user-widget memory guard off (`UserWidgetMemoryLimits = 0`). In the
+16-AI rs278 BAR's interface widgets filled LuaUI's 1.5 GB at 15:17; the guard had turned the harness off at 12:45 and
+with it STOP and the quit, so the game could only be killed (0-byte demo). The harness logs LuaUI's memory each minute
+(`[HARNESS] lua f= kb=`; 13-17 MB in the 3-minute check hv001).
 `python tools/run_match.py runs/x/g00 --ai0 Anarva:anarva --ai1 BARb:hard --map "Hooked 1.1.1"`
 Team games: `--n0 8 --n1 8` (allied copies of each AI), `--boxes 'l,r,t,b;l,r,t,b'` for start boxes as fractions of the
 map when no 1v1 replay gives them, and `--tape-teams 0,8` so only those teams record a decision tape (`ANV_TAPE_TEAMS`;
