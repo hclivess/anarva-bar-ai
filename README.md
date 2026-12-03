@@ -553,6 +553,10 @@ client runs), then compares the batch with the 1v1 winners (`vs_winners.py`).
 #### `live.py`: the live page
 A read-only web page of the game being played (or any finished run): score, battlefield, economy, every decision, the
 checks. See [Watching a game live](#watching-a-game-live). `python tools/live.py`, then <http://localhost:8790>.
+The sides come from the game's start script (`[teamN]` ally team and faction, `[aiN]` who plays it): ours is team 0's
+ally team, the other is the rest, each named by who plays it ("Anarva · Armada" against "BARb · Cortex", or "Anarva ×8"
+on both sides in an Anarva 8v8, rs278). A side's numbers are the sum of its teams. With more than one Anarva the
+decisions in the log come from all of them and the page says so.
 
 #### `install.ps1`: install the AI into BAR
 Copies the built library and the AI's info into the one install, `AI/Skirmish/Anarva/stable`. Only while BAR is closed:

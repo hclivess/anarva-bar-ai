@@ -23,7 +23,7 @@ import urllib.parse
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 PORT = 8790
-TEAM = (r"team=(\d) units=\d+ army_m=(\d+) static_m=(\d+) m_inc=([\d.]+) e_inc=(\d+) m=(\d+)/(\d+) e=(\d+)/(\d+) "
+TEAM = (r"team=(\d+) units=\d+ army_m=(\d+) static_m=(\d+) m_inc=([\d.]+) e_inc=(\d+) m=(\d+)/(\d+) e=(\d+)/(\d+) "
         r"killed_m=(\d+) lost_m=(\d+)")
 STAT = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ " + TEAM)
 SER = re.compile(r"(\d+) " + TEAM)
@@ -61,6 +61,66 @@ def mapfile(run):
             if fh.readline().split(" ", 3)[-1].strip() == name:
                 return p
     return None
+
+
+def setup(run):
+    """Who plays whom, from the game's start script (`_script.txt`, the harness's copy; else `script.txt`): each team's
+    ally team, faction and the AI that plays it (its short name; a team with no AI is a player's). The page is not
+    always Anarva against BARb (owner, 2026-12-03, rs278: an 8v8 of Anarva against Anarva): the sides come from here."""
+    teams = {}
+    for fn in ("_script.txt", "script.txt"):
+        path = os.path.join(ROOT, "runs", run or "-", "g00", fn)
+        if not os.path.exists(path):
+            continue
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+        stack, secs, head = [], {}, None
+        for ln in text.splitlines():
+            ln = ln.strip()
+            m = re.fullmatch(r"\[(\w+)\]", ln)
+            if m:
+                head = m.group(1).lower()
+            elif ln == "{":
+                stack.append(head)
+                if len(stack) == 2:
+                    secs.setdefault(head, {})
+            elif ln == "}":
+                if stack:
+                    stack.pop()
+            elif "=" in ln and len(stack) == 2:
+                k, v = ln.rstrip(";").split("=", 1)
+                secs[stack[1]][k.strip().lower()] = v.strip()
+        for name, kv_ in secs.items():
+            m = re.fullmatch(r"team(\d+)", name)
+            if m:
+                t = teams.setdefault(int(m.group(1)), {"ai": None})
+                t["ally"] = int(kv_.get("allyteam", 0))
+                t["side"] = kv_.get("side", "")
+        for name, kv_ in secs.items():
+            if re.fullmatch(r"ai\d+", name) and kv_.get("team", "").isdigit():
+                teams.setdefault(int(kv_["team"]), {"ally": 0, "side": ""})["ai"] = kv_.get("shortname") or kv_.get("name")
+        break
+    return teams
+
+
+def sides(teams):
+    """The two sides of the page: `us`, the ally team of team 0 (the harness's first AI), and `them`, everyone else;
+    each named by who plays it ("Anarva ×8 · Armada", "BARb · Cortex")."""
+    if not teams:
+        return {"us": {"name": "Anarva", "short": "Anarva", "teams": [0]},
+                "them": {"name": "enemy", "short": "enemy", "teams": [1]}}
+    a0 = teams.get(0, {}).get("ally", 0)
+    out = {}
+    for key, members in (("us", [t for t, v in teams.items() if v.get("ally") == a0]),
+                         ("them", [t for t, v in teams.items() if v.get("ally") != a0])):
+        who = {}
+        for t in members:
+            n = teams[t].get("ai") or "player"
+            who[n] = who.get(n, 0) + 1
+        fac = sorted({teams[t].get("side") for t in members if teams[t].get("side")})
+        name = " + ".join(f"{n} ×{c}" if c > 1 else n for n, c in sorted(who.items())) or ("Anarva" if key == "us" else "enemy")
+        out[key] = {"name": name + (" · " + "/".join(fac) if fac else ""), "short": name, "teams": sorted(members)}
+    return out
 
 
 def side(m):
@@ -109,11 +169,14 @@ def data(run):
     with open(log, encoding="utf-8", errors="replace") as fh:
         text = fh.read()
     cfg = os.path.join(ROOT, "runs", run, "g00", "LuaUI", "Config")
-    pts = {}
+    teams = setup(run)
+    sd = sides(teams)
+    of = {t: k for k, v in sd.items() for t in v["teams"]}
+    per = {}  # frame -> team -> its stats (the infolog and live_series hold the same line: kept once)
 
     def put(f, team, v):
         if f % STEP == 0:
-            pts.setdefault(f, {"t": f / 30})["us" if team == 0 else "them"] = v
+            per.setdefault(f, {})[team] = v
 
     for m in STAT.finditer(text):
         put(*side(m))
@@ -124,8 +187,19 @@ def data(run):
                 m = SER.match(line)
                 if m:
                     put(*side(m))
-    # the army's guess of BARb's army metal, from its estimate note
-    for b in re.finditer(r"f=(\d+)[^\n]*?\[inc=[^\]\n]*?budget=(\d+)", text):
+    # each side's stats summed over its teams, at the frames every team of the side reported
+    pts = {}
+    for f, tv in per.items():
+        p = {"t": f / 30}
+        for k, v in sd.items():
+            got = [tv[t] for t in v["teams"] if t in tv]
+            if got and len(got) == len(v["teams"]):
+                p[k] = {x: sum(g[x] for g in got) for x in got[0]}
+        pts[f] = p
+    # the army's guess of the enemy's army metal, from its estimate note: only when one Anarva plays (the lines of
+    # several AIs in one log don't say whose they are)
+    n_anv = sum(1 for v in teams.values() if (v.get("ai") or "").lower().startswith("anarv"))
+    for b in ([] if n_anv > 1 else re.finditer(r"f=(\d+)[^\n]*?\[inc=[^\]\n]*?budget=(\d+)", text)):
         f = int(b.group(1)) // STEP * STEP
         if f in pts:
             pts[f]["guess"] = int(b.group(2))
@@ -150,7 +224,9 @@ def data(run):
                 c = ln.split("\t")
                 if len(c) == 8:
                     units.append([int(c[0]), c[1], c[2], int(c[3]), int(c[4]), int(c[5]), int(c[6]), int(c[7])])
-    starts = {int(t): (int(x), int(z)) for t, x, z in re.findall(r"\[HARNESS\] start team=(\d) x=(\d+) z=(\d+)", text)}
+    starts = {int(t): (int(x), int(z)) for t, x, z in re.findall(r"\[HARNESS\] start team=(\d+) x=(\d+) z=(\d+)", text)}
+    if of:  # Gaia and any team outside the two sides
+        starts = {t: v for t, v in starts.items() if t in of}
     checks = re.findall(r"\[ANV-CHECK\] (t=\d+m[^\n]*)", text)[-5:]
     army = [re.sub(r"^.*?\[ANV-ARMY\] ", "", x)[:240] for x in re.findall(r"\[ANV-ARMY\][^\n]*", text)[-8:]]
     head = ""
@@ -178,12 +254,13 @@ def data(run):
         when = f" {int(fin[0]) // 1800}:{int(fin[0]) // 30 % 60:02d}" if fin else ""
         if rm.group(2) is not None:
             won = [x for x in rm.group(2).split(",") if x]
-            result = ("WIN" if "0" in won else ("DRAW" if not won else "LOSS")) + when
+            mine = str(teams.get(0, {}).get("ally", 0))
+            result = ("WIN" if mine in won else ("DRAW" if not won else "LOSS")) + when
         else:
             result = rm.group(1).upper() + when
         status = result
     return {"run": run, "runs": names, "status": status, "result": result, "notes": notes(run), "swing": head, "pts": rows, "checks": checks, "army": army,
-            "units": units, "uframe": uframe, "starts": starts, "hasmap": mapfile(run) is not None,
+            "units": units, "uframe": uframe, "starts": starts, "sides": sd, "of": of, "anarvas": n_anv, "hasmap": mapfile(run) is not None,
             "map": mapname(run), "maps": {r: mapname(r) for r in names},
             **dec}
 

@@ -114,7 +114,7 @@ button:hover{border-color:var(--us)}
 </style>
 <div class="wrap">
 <header>
-  <h1>Anarva <small>vs BARb hard</small></h1>
+  <h1 id="h1">Anarva <small id="vs"></small></h1>
   <span id="st" class="pill"><span class="dot"></span><span id="stt">…</span></span>
   <span class="sp"></span>
   <select id="run" aria-label="game"></select>
@@ -138,7 +138,7 @@ button:hover{border-color:var(--us)}
     <div class="mapbox" id="mapbox"><canvas id="ground"></canvas><svg id="units"></svg><div class="tip" id="utip"></div></div>
   </div>
   <div class="card side"><h2>Units on the field</h2><p>each kind its own color and shape, as on the map · ring: whose it is</p><div class="counts" id="counts"></div>
-    <div class="legend" style="margin:10px 0 0"><span><i style="background:var(--us)"></i>Anarva</span><span><i style="background:var(--them)"></i>BARb</span><span><i class="dash"></i>Anarva's guess of BARb's army</span></div></div>
+    <div class="legend" id="sidelegend" style="margin:10px 0 0"></div></div>
 </div>
 <div class="charts" id="charts" style="margin-top:12px"></div>
 <h2 class="sec">Notes</h2>
@@ -153,7 +153,7 @@ button:hover{border-color:var(--us)}
   <div class="card"><h2>Tools</h2><p>every tool run on this game (tools/overview.py, swing.py's post-game), with its output</p><div id="tools"></div></div>
 </div>
 <h2 class="sec">Decisions</h2>
-<div class="card"><h2>Timeline</h2><p>every decision Anarva logged, by game time · hover a mark</p><div id="tl"></div><div class="tip" id="ttip"></div></div>
+<div class="card"><h2>Timeline</h2><p id="tlnote">every decision Anarva logged, by game time · hover a mark</p><div id="tl"></div><div class="tip" id="ttip"></div></div>
 <div class="charts dchart" id="dcharts"></div>
 <h2 class="sec">Checks, minute by minute</h2>
 <div class="card"><p>the game's own check each minute · <span class="good">ok</span> / <span class="bad">problem</span> / plain = figure</p><div id="chk" class="chk"></div></div>
@@ -166,7 +166,9 @@ button:hover{border-color:var(--us)}
 const $=s=>document.querySelector(s);
 let run=new URLSearchParams(location.search).get('run')||'';
 {const th=new URLSearchParams(location.search).get('theme');if(th)document.documentElement.dataset.theme=th}
-const NM={us:'Anarva',them:'BARb',guess:'guess'};
+// the sides come from the game (live.py `sides`): not always Anarva against BARb (owner, 2026-12-03, rs278 8v8)
+let NM={us:'Anarva',them:'enemy',guess:'guess'};
+const sideOf=(D,t)=>(D.of&&D.of[t])||(t==0?'us':'them');
 const CH=[
  {k:'minc',t:'Metal income',u:'/s',p:'metal per second',s:['us','them']},
  {k:'army',t:'Army',u:'',p:'metal in fighting units',s:['us','them','guess']},
@@ -253,17 +255,23 @@ function renderNotes(D){
 }
 
 function render(D){
+ NM={us:(D.sides&&D.sides.us.short)||'Anarva',them:(D.sides&&D.sides.them.short)||'enemy',guess:'guess'};
+ if(NM.us===NM.them){NM.us+=' (ours)';NM.them+=' (theirs)'}
+ $('#vs').textContent=D.sides?`${D.sides.us.name} vs ${D.sides.them.name}`:'';
+ $('#h1').firstChild.textContent=(D.sides?D.sides.us.short:'Anarva')+' ';
+ $('#sidelegend').innerHTML=`<span><i style="background:var(--us)"></i>${esc(NM.us)}</span><span><i style="background:var(--them)"></i>${esc(NM.them)}</span>`+(D.anarvas>1?'':`<span><i class="dash"></i>our guess of their army</span>`);
  $('#stt').textContent=D.status;
  const R=(D.result||'').split(' ')[0];
  $('#st').className='pill '+(D.status==='live'?'live':'')+(R==='WIN'?' win':R==='LOSS'?' loss':'')+(RP&&!D.result?' rpl':'');
  renderNotes(D);
+ $('#tlnote').textContent=D.anarvas>1?`every decision the ${D.anarvas} Anarva AIs logged (one log, not told apart), by game time · hover a mark`:'every decision Anarva logged, by game time · hover a mark';
  $('#sw').textContent=D.swing||'';
  $('#run').innerHTML=D.runs.map(r=>`<option value="${esc(r)}" ${r===D.run?'selected':''}>${esc(r)}${(D.maps||{})[r]?' · '+esc(D.maps[r]):''}</option>`).join('');
  const P=D.pts||[],l=P[P.length-1];
  if(l){
   const tile=(k,a,b)=>{const r=b?a/b:1,cls=r>=1.1?'up':r<0.9?'down':'even',lab=r>=1.1?'ahead':r<0.9?'behind':'even';
-   return `<div class=tile><div class=k>${k} · ours / BARb</div><div class=v>${fmt(a,'')} <span>/ ${fmt(b,'')}</span></div><div class="d ${cls}">${lab}${b?` ${r>=1?'+':''}${Math.round((r-1)*100)}%`:''}</div></div>`};
-  let gt='';if(l.guess!=null){const r=l.guess/Math.max(1,l.them.army);gt=`<div class=tile><div class=k>Our guess of BARb's army</div><div class=v>${fmt(l.guess,'')} <span>/ ${fmt(l.them.army,'')} real</span></div><div class="d ${Math.abs(r-1)<.25?'up':'down'}">off by ${r>=1?'+':''}${Math.round((r-1)*100)}%</div></div>`}
+   return `<div class=tile><div class=k>${k} · ${esc(NM.us)} / ${esc(NM.them)}</div><div class=v>${fmt(a,'')} <span>/ ${fmt(b,'')}</span></div><div class="d ${cls}">${lab}${b?` ${r>=1?'+':''}${Math.round((r-1)*100)}%`:''}</div></div>`};
+  let gt='';if(l.guess!=null){const r=l.guess/Math.max(1,l.them.army);gt=`<div class=tile><div class=k>Our guess of their army</div><div class=v>${fmt(l.guess,'')} <span>/ ${fmt(l.them.army,'')} real</span></div><div class="d ${Math.abs(r-1)<.25?'up':'down'}">off by ${r>=1?'+':''}${Math.round((r-1)*100)}%</div></div>`}
   $('#tiles').innerHTML=`<div class=tile><div class=k>Game clock</div><div class=v>${mm(l.t)}</div><div class="d even">${esc(D.run)}${D.map?' · '+esc(D.map):''}</div></div>`+
    tile('Metal income',l.us.minc,l.them.minc)+tile('Army',l.us.army,l.them.army)+tile('Buildings',l.us.static,l.them.static)+tile('Killed (metal)',l.us.killed,l.them.killed)+gt;
  } else $('#tiles').innerHTML='';
@@ -333,7 +341,7 @@ function swatch(k,ring){return `<svg viewBox="-9 -9 18 18" aria-hidden="true">${
 function drawUnits(D){
  const tip=$('#utip');
  $('#shapes').innerHTML=ROLES.map(([r,n])=>`<span><svg viewBox="-9 -9 18 18">${mark({r,c:'var(--faint)'},0,0,6,'var(--fg)',1.2,false)}</svg> ${n}</span>`).join(' ')+
-  ` · <i class="ms us"></i>Anarva ring <i class="ms them"></i>BARb ring · dashed: being built · dashed circle: start`;
+  ` · <i class="ms us"></i>${esc(NM.us)} ring <i class="ms them"></i>${esc(NM.them)} ring · dashed: being built · dashed circle: start`;
  if(!MAP){$('#counts').innerHTML='';return}
  $('#mapnote').textContent=D.unote||`${MAP.name} · units at ${mm((D.uframe||0)/30)}`;
  const sv=$('#units');sv.setAttribute('viewBox',`0 0 ${MAP.x} ${MAP.z}`);sv.setAttribute('preserveAspectRatio','none');
@@ -341,23 +349,23 @@ function drawUnits(D){
  // first sight decides a kind's color: the most numerous kinds of a first snapshot get the first colors
  const tally={};for(const u of D.units||[])tally[u[2]]=(tally[u[2]]||0)+1;
  for(const u of [...(D.units||[])].sort((p,q)=>tally[q[2]]-tally[p[2]]||(p[2]<q[2]?-1:1)))keyOf(D.run,u[2],u[7]);
- for(const [t,[x,z]] of Object.entries(D.starts||{}))g+=`<circle cx=${x} cy=${z} r=${s*3} fill=none stroke="${col(t==0?'us':'them')}" stroke-width=${s/5} stroke-dasharray="${s/1.5} ${s/2}" opacity=.7 />`;
+ for(const [t,[x,z]] of Object.entries(D.starts||{}))g+=`<circle cx=${x} cy=${z} r=${s*3} fill=none stroke="${col(sideOf(D,t))}" stroke-width=${s/5} stroke-dasharray="${s/1.5} ${s/2}" opacity=.7 />`;
  const order=['eco','def','fac','con','arm','com'];
  const U=[...(D.units||[])].sort((p,q)=>order.indexOf(keyOf(D.run,p[2],p[7]).r)-order.indexOf(keyOf(D.run,q[2],q[7]).r));
  for(const [t,code,name,x,z,hp,bp,fl] of U){
-  const k=keyOf(D.run,name,fl),bld=bp<100,ring=col(t==0?'us':'them');
-  const d=`data-u="${esc(name)} · ${t==0?'Anarva':'BARb'}${bld?` · being built ${bp}%`:''} · health ${hp}%"`;
+  const k=keyOf(D.run,name,fl),bld=bp<100,ring=col(sideOf(D,t));
+  const d=`data-u="${esc(name)} · ${esc(NM[sideOf(D,t)])} (team ${t})${bld?` · being built ${bp}%`:''} · health ${hp}%"`;
   g+=mark(k,x,z,s*SIZE[k.r],ring,s/4.5,bld,d)}
  sv.innerHTML=mapPlan(D,s)+g;
  sv.onmousemove=e=>{const el=e.target.closest('[data-u]'),bx=$('#mapbox').getBoundingClientRect();if(!el){tip.style.display='none';return}
   tip.textContent=el.dataset.u;tip.style.display='block';tip.style.left=Math.max(4,Math.min(e.clientX-bx.left+12,bx.width-tip.offsetWidth-6))+'px';tip.style.top=(e.clientY-bx.top+14)+'px'};
  sv.onmouseleave=()=>tip.style.display='none';
- const cnt=t=>{const m={};for(const u of D.units||[])if(u[0]==t&&u[6]>=100)m[u[2]]=(m[u[2]]||0)+1;
-  const ring=col(t==0?'us':'them');let h='';
+ const cnt=sd=>{const m={};for(const u of D.units||[])if(sideOf(D,u[0])===sd&&u[6]>=100)m[u[2]]=(m[u[2]]||0)+1;
+  const ring=col(sd);let h='';
   for(const [r,n] of ROLES){const e=Object.entries(m).filter(([nm])=>KEY.of[nm]&&KEY.of[nm].r===r).sort((p,q)=>q[1]-p[1]);
    if(e.length)h+=`<h4>${n}s</h4>`+e.map(([nm,c])=>`<div class=k>${swatch(KEY.of[nm],ring)}<b>${c}</b> ${esc(nm)}</div>`).join('')}
   return h||'–'};
- $('#counts').innerHTML=`<div><h3><i class="ms us"></i>Anarva's units</h3>${cnt(0)}</div><div><h3><i class="ms them"></i>BARb's units</h3>${cnt(1)}</div>`;
+ $('#counts').innerHTML=`<div><h3><i class="ms us"></i>${esc(NM.us)}</h3>${cnt('us')}</div><div><h3><i class="ms them"></i>${esc(NM.them)}</h3>${cnt('them')}</div>`;
 }
 
 // ---------- decisions ----------
@@ -418,13 +426,13 @@ function dcharts(D){
  const real=(D.pts||[]).map(p=>[p.t,p.them.army]);
  const A=(D.armyd||[]).filter((_,i,a)=>a.length<300||i%Math.ceil(a.length/300)==0);
  // metal and square-law strength are different units: one chart each, never on one axis
- let h=lineChart("BARb's army: estimate vs truth",'metal in fighting units · the estimate each army decision used',[
-  {n:'Anarva, real',c:'var(--us)',pts:(D.pts||[]).map(p=>[p.t,p.us.army])},
-  {n:'BARb, real',c:'var(--them)',pts:real},
-  {n:'BARb, estimated',c:'var(--guess)',pts:A.map(a=>[a[0],a[7]]),dash:1}],'');
+ let h=lineChart(D.anarvas>1?'Army: both sides':"Their army: estimate vs truth",'metal in fighting units · the estimate each army decision used',[
+  {n:NM.us+', real',c:'var(--us)',pts:(D.pts||[]).map(p=>[p.t,p.us.army])},
+  {n:NM.them+', real',c:'var(--them)',pts:real}].concat(D.anarvas>1?[]:[
+  {n:NM.them+', estimated',c:'var(--guess)',pts:A.map(a=>[a[0],a[7]]),dash:1}]),'');
  h+=lineChart('Army: strength weighed','square-law strength (√(dps·hp)) of each side at each army decision',[
   {n:'ours',c:'var(--us)',pts:A.map(a=>[a[0],a[5]])},
-  {n:'BARb, as we thought',c:'var(--them)',pts:A.map(a=>[a[0],a[6]])}],'');
+  {n:NM.them+', as we thought',c:'var(--them)',pts:A.map(a=>[a[0],a[6]])}],'');
  const kinds=cats((D.picks||[]).map(p=>p[1]));
  h+=barChart("Builders' choices",'what the best-valued job was, each pick, per minute',perMinute(D.picks||[],p=>p[1]),kinds);
  const units=cats((D.fac||[]).map(f=>f[1]));
@@ -467,7 +475,7 @@ function mapPlan(D,s){ // the start choice, where scouts went, where units fled,
  const last={};for(const a of D.armyd||[])last[a[1]]=a;
  for(const a of Object.values(last))g+=`<circle cx=${a[2]} cy=${a[3]} r=${s*1.6} fill=none stroke="var(--c4)" stroke-width=${s/4} data-u="army's last ${a[1]} point · ${mm(a[0])} · ${a[4]} units" />`;
  if(P.best)g+=`<path d="${star(P.best[0],P.best[1],s*1.6)}" fill="var(--us)" stroke="var(--card)" stroke-width=${s/6} data-u="start we chose" />`;
- if(P.theirs)g+=`<path d="${star(P.theirs[0],P.theirs[1],s*1.6)}" fill="none" stroke="var(--them)" stroke-width=${s/4} data-u="where we expected BARb to start" />`;
+ if(P.theirs)g+=`<path d="${star(P.theirs[0],P.theirs[1],s*1.6)}" fill="none" stroke="var(--them)" stroke-width=${s/4} data-u="where we expected ${esc(NM.them)} to start" />`;
  return g}
 function star(x,y,r){let d='';for(let i=0;i<10;i++){const a=Math.PI*i/5-Math.PI/2,q=i%2?r*.45:r;d+=(i?'L':'M')+(x+q*Math.cos(a)).toFixed(0)+','+(y+q*Math.sin(a)).toFixed(0)}return d+'Z'}
 
