@@ -138,6 +138,8 @@ pub struct Brain {
     pub enemy_home: Vec3,
     /// the starts our allies sent before ours (engine.rs `SENT`): the places their commanders take first are our side's
     pub ally_starts: Vec<Vec3>,
+    /// the start we sent, until the game placed us: a start it refused is put elsewhere by its guesser, with no event
+    pub start_sent: Option<Vec3>,
     /// the candidates whose route the last start reasoning searched (the rest were bounded out, start.rs)
     pub start_searched: std::cell::Cell<usize>,
     pub our_com: i32,
@@ -748,6 +750,7 @@ impl Brain {
             home: g.start_pos(),
             enemy_home,
             ally_starts: Vec::new(),
+            start_sent: None,
             start_searched: Default::default(),
             our_com,
             their_com,

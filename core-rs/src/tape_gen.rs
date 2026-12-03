@@ -77,6 +77,22 @@ unsafe extern "C" fn w_Game_getCategoryFlag(id: c_int, categoryName: *const c_ch
     }
 }
 
+unsafe extern "C" fn w_Game_getRulesParamFloat(id: c_int, gameRulesParamName: *const c_char, defaultValue: c_float) -> c_float {
+    let mut k = String::from("Game_getRulesParamFloat");
+    tape::ks(&mut k, gameRulesParamName);
+    tape::kn(&mut k, defaultValue as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().Game_getRulesParamFloat.expect("Game_getRulesParamFloat"))(id, gameRulesParamName, defaultValue));
+        let mut a = Ans::default();
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "Game_getRulesParamFloat");
+        a.get_n(&mut j) as c_float
+    }
+}
+
 unsafe extern "C" fn w_getResourceByName(id: c_int, resourceName: *const c_char) -> c_int {
     let mut k = String::from("getResourceByName");
     tape::ks(&mut k, resourceName);
@@ -1683,6 +1699,21 @@ unsafe extern "C" fn w_FeatureDef_getReclaimTime(id: c_int, featureDefId: c_int)
     }
 }
 
+unsafe extern "C" fn w_FeatureDef_isBlocking(id: c_int, featureDefId: c_int) -> bool {
+    let mut k = String::from("FeatureDef_isBlocking");
+    tape::kn(&mut k, featureDefId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().FeatureDef_isBlocking.expect("FeatureDef_isBlocking"))(id, featureDefId));
+        let mut a = Ans::default();
+        a.n(r as u8 as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "FeatureDef_isBlocking");
+        a.get_n(&mut j) != 0.0
+    }
+}
+
 unsafe extern "C" fn w_getFeaturesIn(id: c_int, pos_posF3: *mut c_float, radius: c_float, spherical: bool, featureIds: *mut c_int, featureIds_sizeMax: c_int) -> c_int {
     let mut k = String::from("getFeaturesIn");
     tape::kf3(&mut k, pos_posF3);
@@ -2146,6 +2177,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.Game_getTeamResourceIncome = Some(w_Game_getTeamResourceIncome);
     c.Game_getSetupScript = Some(w_Game_getSetupScript);
     c.Game_getCategoryFlag = Some(w_Game_getCategoryFlag);
+    c.Game_getRulesParamFloat = Some(w_Game_getRulesParamFloat);
     c.getResourceByName = Some(w_getResourceByName);
     c.Economy_getCurrent = Some(w_Economy_getCurrent);
     c.Economy_getIncome = Some(w_Economy_getIncome);
@@ -2249,6 +2281,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.Map_findClosestBuildSite = Some(w_Map_findClosestBuildSite);
     c.FeatureDef_getContainedResource = Some(w_FeatureDef_getContainedResource);
     c.FeatureDef_getReclaimTime = Some(w_FeatureDef_getReclaimTime);
+    c.FeatureDef_isBlocking = Some(w_FeatureDef_isBlocking);
     c.getFeaturesIn = Some(w_getFeaturesIn);
     c.Feature_getDef = Some(w_Feature_getDef);
     c.Feature_getReclaimLeft = Some(w_Feature_getReclaimLeft);

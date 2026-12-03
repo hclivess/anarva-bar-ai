@@ -86,6 +86,12 @@ impl Ground {
         !blocked[i] && self.slope[i] <= m.max_slope && d <= m.max_depth && d >= m.min_water
     }
 
+    /// Can move type `pt` stand at `p` (its square's slope and water); None when the type is not known
+    pub fn stands_at(&self, pt: i32, p: Vec3) -> Option<bool> {
+        let m = self.movers.get(&pt)?;
+        Some(self.stands(m, self.sq(p), &self.blocked.borrow()))
+    }
+
     /// Is the walk to `to` for move type `pt` already known (a lookup, no work)?
     pub fn has(&self, pt: i32, to: Vec3) -> bool {
         self.fields.borrow().contains_key(&(pt, self.sq(to) as u32))

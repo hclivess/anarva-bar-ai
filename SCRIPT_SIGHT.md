@@ -19,6 +19,7 @@ AngelScript brain. A blind spot is fixed when first met, not worked around.
 
 | Fact | Script name | Exposed | Needed by |
 |---|---|---|---|
+| the game's start spacing; a feature def's blocking | `Game::game_param("tooCloseToSpawn")`, `Game::feature_def_blocking` | 2026-12-03 | the start: BAR refuses a start within 350 of another's, on ground the commander can't stand on or under a blocking feature, and puts the team elsewhere (rs278: team 0 refused at (5148,7345), placed at (2308,11647) behind its allies) |
 | weapon splash radius | `def.GetAoe()` | 2026-11-26 | unit strength vs massed small units (44 Pawns lost to Pounders) |
 | projectile speed | `def.GetShotSpeed()` | 2026-11-26 | hit chance against moving targets (dodging) |
 | shields | `def.GetShieldRadius()`, `def.GetMaxShield()` | 2026-11-26 | strength of shielded groups |

@@ -51,9 +51,10 @@ pub fn start(id: c_int, cb: &'static SSkirmishAICallback) -> (Game, Brain) {
         .chunks_exact(2)
         .map(|c| crate::game::Vec3::new(c[0] as f32, g.elevation(c[0] as f32, c[1] as f32), c[1] as f32))
         .collect();
-    let p = b.choose_start(&g);
+    let p = b.choose_start(&mut g);
     let r = g.send_start(p);
     SENT.with(|s| s.borrow_mut().push((ally, p.x, p.z)));
+    b.start_sent = Some(p);
     g.log(&format!("[ANV-START] sent ({:.0},{:.0}) r={r}", p.x, p.z));
     (g, b)
 }
@@ -155,6 +156,18 @@ pub fn dispatch(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
     match topic {
         EVENT_UPDATE => {
             g.frame = i(0);
+            // where the game put us against where we asked (asked once, at the first update)
+            if let Some(p) = b.start_sent.take() {
+                let at = g.start_pos();
+                g.log(&format!(
+                    "[ANV-START] placed ({:.0},{:.0}) sent ({:.0},{:.0}){}",
+                    at.x,
+                    at.z,
+                    p.x,
+                    p.z,
+                    if at.d2(&p) > 1.0 { " REFUSED" } else { "" }
+                ));
+            }
             b.on_frame(g);
         }
         EVENT_UNIT_CREATED => b.on_created(g, i(0), i(1)),

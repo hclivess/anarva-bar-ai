@@ -6,7 +6,7 @@ use crate::game::{Game, Vec3};
 use crate::setup::Rect;
 
 impl Brain {
-    pub fn choose_start(&self, g: &Game) -> Vec3 {
+    pub fn choose_start(&self, g: &mut Game) -> Vec3 {
         let fallback = g.start_pos();
         // 2: chosen in game; any other start type is the engine's (fixed or random) and ours is already set
         if self.setup.start_type != 2 {
@@ -37,9 +37,19 @@ impl Brain {
         }
         let (vals, h) = self.start_values_why(g, rect, (enemy_rect, from), com, their, &[], &self.ally_starts);
         let n = vals.len();
-        let best = vals
-            .first()
-            .map_or((f32::MIN, rect.center()), |x| (x.0, x.1));
+        // the best the game allows, as a player sees a refused spot and takes the next (best first, so the checks stop at
+        // the first allowed: a handful of questions, not one per candidate)
+        let close = g.game_param("tooCloseToSpawn", 0.0);
+        let mut best = (f32::MIN, rect.center());
+        for (v, c, _) in &vals {
+            match refused(self, g, rect, com, &self.ally_starts, close, *c) {
+                None => {
+                    best = (*v, *c);
+                    break;
+                }
+                Some(why) => g.log(&format!("[ANV-START] refused ({:.0},{:.0}) v={v:.0} {why}", c.x, c.z)),
+            }
+        }
         let v_fallback = best_value(self, g, (enemy_rect, from), com, their, &self.ally_starts, h, &fallback);
         let best = (best.0, best.1, v_fallback);
         let cands = n;
@@ -657,14 +667,10 @@ fn walk_s(b: &Brain, g: &Game, u: &Def, from: &Vec3, to: &Vec3) -> f32 {
     (l - u.build_distance).max(0.0) / u.speed.max(f32::EPSILON)
 }
 
-/// The walk from `from` to within `goal` of `to` for move type `pt` (elmos), over the ground read once (`ground::Coarse`):
-/// the start's reasoning weighs every place from every candidate, 922,814 walks for one AI on Supreme Isthmus 8v8, each
-/// an engine question of ~0.5 ms: ~8 min before frame 0 (rs277). Over the pieces all of them took 4.6 s, the median 2.4%
-/// under the engine's own estimate, 76% within 10% of it (`ground_check --coarse --block 16`, rs277 tape; its worst walks
-/// cross a ledge the engine's estimator walks over and the 16-elmo ground too). `None`: no way
-pub(super) fn walk_len(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, goal: f32) -> Option<f32> {
-    use super::ground::{Coarse, Ground, Mover};
-    let ground = b.ground.get_or_init(|| {
+/// The ground model, made once from the slope map and the heightmap read once
+pub(super) fn ground_of<'a>(b: &'a Brain, g: &Game) -> &'a super::ground::Ground {
+    use super::ground::{Ground, Mover};
+    b.ground.get_or_init(|| {
         // the water depth per heightmap square (8 elmos) at its middle, from the heightmap read once (`elevation`)
         let (w, h) = (2 * b.slope_w, if b.slope_w == 0 { 0 } else { 2 * b.slope.len() / b.slope_w });
         let heights: Vec<f32> =
@@ -674,7 +680,44 @@ pub(super) fn walk_len(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, goal:
             movers.entry(d.path_type).or_insert(Mover { max_slope: d.max_slope, max_depth: d.max_depth, min_water: d.min_water });
         }
         Ground::new(b.slope.clone(), b.slope_w, &heights, movers)
-    });
+    })
+}
+
+/// Why the game would refuse a start at `c`, as BAR's start gadget decides (`game_initial_spawn.lua`
+/// `AllowStartPosition`): within a square of the box edge, within `tooCloseToSpawn` of a start already placed (the game
+/// rules param), ground the commander can't stand on, or a blocking feature under its footprint. A refused start is
+/// placed by the game's guesser instead: rs278, team 0 sent (5148,7345) and was put at (2308,11647), the back corner
+/// behind its seven allies; teams 1 and 6 sent starts 145 and 290 from an ally's and went to (4795,10868), (2400,8014).
+/// None: allowed
+fn refused(b: &Brain, g: &mut Game, rect: Rect, com: &Def, allies: &[Vec3], close: f32, c: Vec3) -> Option<String> {
+    if c.x <= rect.x0 + 1.0 || c.x >= rect.x1 - 1.0 || c.z <= rect.z0 + 1.0 || c.z >= rect.z1 - 1.0 {
+        return Some("edge".into());
+    }
+    if let Some(a) = allies.iter().find(|a| a.d2(&c) <= close) {
+        return Some(format!("ally({:.0},{:.0})", a.x, a.z));
+    }
+    // the gadget asks a move to the point and a step each way from it; the ground's square holds all five
+    if com.path_type >= 0 && ground_of(b, g).stands_at(com.path_type, c) == Some(false) {
+        return Some("ground".into());
+    }
+    // its rectangle of the commander's half footprint (`xsize` squares of 8 elmos)
+    let half = com.xsize.max(1) as f32 * 4.0;
+    for f in g.features_in(c, half * std::f32::consts::SQRT_2) {
+        let Some(x) = g.feature_facts(f) else { continue };
+        if (x.pos.x - c.x).abs() <= half && (x.pos.z - c.z).abs() <= half && g.feature_def_blocking(x.def) {
+            return Some(format!("feature#{f}"));
+        }
+    }
+    None
+}
+
+/// The walk from `from` to within `goal` of `to` for move type `pt` (elmos), over the ground read once (`ground::Coarse`):
+/// the start's reasoning weighs every place from every candidate, 922,814 walks for one AI on Supreme Isthmus 8v8, each
+/// an engine question of ~0.5 ms: ~8 min before frame 0 (rs277). Over the pieces all of them took 4.6 s, the median 2.4%
+/// under the engine's own estimate, 76% within 10% of it (`ground_check --coarse --block 16`, rs277 tape; its worst walks
+/// cross a ledge the engine's estimator walks over and the 16-elmo ground too). `None`: no way
+pub(super) fn walk_len(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, goal: f32) -> Option<f32> {
+    let ground = ground_of(b, g);
     if !ground.knows(pt) {
         return b.path_len(g, pt, from, to, goal);
     }
@@ -685,7 +728,7 @@ pub(super) fn walk_len(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, goal:
             None => {
                 // the engine's low-resolution path estimator's block: 32 heightmap squares, 16 of the slope map's (engine
                 // fact); against the engine's answers no finer block came closer (8: 78% within 10% in 13.5 s, 4: 75%)
-                let c: std::rc::Rc<Coarse> = std::rc::Rc::new(ground.coarse(pt, 2 * super::ground::BLOCK)?);
+                let c: std::rc::Rc<super::ground::Coarse> = std::rc::Rc::new(ground.coarse(pt, 2 * super::ground::BLOCK)?);
                 b.coarse.borrow_mut().insert(pt, c.clone());
                 c
             }

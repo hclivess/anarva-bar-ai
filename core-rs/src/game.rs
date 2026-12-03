@@ -150,6 +150,8 @@ pub struct Game {
     /// The features kept, by square of the map (`FEAT_CELL`): an area asked again lets go those it no longer holds, at
     /// the cost of the area, not of every feature kept
     feature_cells: std::cell::RefCell<crate::det::HashMap<(i32, i32), Vec<c_int>>>,
+    /// per feature def: does it block the ground (`feature_def_blocking`)
+    feature_blocking: std::cell::RefCell<crate::det::HashMap<c_int, bool>>,
 }
 
 /// A feature as last read: def, place, the share left to reclaim (and the frame it was read), what it raises into.
@@ -216,6 +218,7 @@ impl Game {
             fdef_seen: Default::default(),
             feature_seen: Default::default(),
             feature_cells: Default::default(),
+            feature_blocking: Default::default(),
         };
         g.team = cb!(g, Game_getMyTeam);
         g.ally = cb!(g, Game_getMyAllyTeam);
@@ -674,6 +677,21 @@ impl Game {
             n.as_ptr(),
             default
         )
+    }
+    /// A game rules param (`default` when the game sets none): BAR's start gadget publishes `tooCloseToSpawn`, the
+    /// least distance between two players' starts
+    pub fn game_param(&self, name: &str, default: f32) -> f32 {
+        let n = CString::new(name).unwrap_or_default();
+        cb!(self, Game_getRulesParamFloat, n.as_ptr(), default)
+    }
+    /// Does a feature of this def block the ground (a def fact, read once)
+    pub fn feature_def_blocking(&self, def: c_int) -> bool {
+        if let Some(&x) = self.feature_blocking.borrow().get(&def) {
+            return x;
+        }
+        let x = cb!(self, FeatureDef_isBlocking, def);
+        self.feature_blocking.borrow_mut().insert(def, x);
+        x
     }
     pub fn tidal(&self) -> f32 {
         self.facts().tidal
