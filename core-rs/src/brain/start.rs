@@ -196,7 +196,25 @@ fn value_why(b: &Brain, g: &Game, com: &Def, h: f32, their_t: &[f32], c: &Vec3) 
     // (f2b2c4.. thompha (2458,1473): Tidal at (1560,1032) 0:27, lab beside it 0:38; 1415ee.. TM_SlickLikeVik
     // (2461,1357): Tidal 0:46, 1:12). (position, metal-equivalent per second, build time, value)
     let t_all = std::time::Instant::now();
-    let (items, rate) = places(b, com, mex, extract);
+    let (all, rate) = places(b, com, mex, extract);
+    // the water this start can use: water earns the same per stand wherever it is, so of two water places the nearer is
+    // taken first, and the commander finishes no more of them than their build times alone fit in the horizon. Every spot
+    // is weighed; of the water, the nearest (by the least walk) while their builds sum within `h`. Every place weighed from
+    // every candidate was 5-6 s a candidate on Supreme Isthmus (6,485 places, 1,321 candidates, `h` 2,038 s: ~2 h for one
+    // start; rs276 replayed with a probe)
+    let n_spots = b.spots.len().min(all.len());
+    let mut water: Vec<(f32, usize)> = (n_spots..all.len()).map(|i| (least_s(com, c, &all[i].0), i)).collect();
+    water.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut busy = 0.0f32;
+    let gi: Vec<usize> = (0..n_spots)
+        .chain(water.into_iter().map(|w| w.1).take_while(|&i| {
+            let fits = busy < h;
+            busy += all[i].2 / com.build_speed.max(f32::EPSILON);
+            fits
+        }))
+        .collect();
+    let items: Vec<Item> = gi.iter().map(|&i| all[i]).collect();
+    let their_t: Vec<f32> = gi.iter().map(|&i| their_t[i]).collect();
     let worth = |t: f32| -> f32 {
         if rate > 0.0 {
             ((-rate * t).exp() - (-rate * h).exp()) / rate
@@ -265,7 +283,8 @@ fn value_why(b: &Brain, g: &Game, com: &Def, h: f32, their_t: &[f32], c: &Vec3) 
         let w = if a == n {
             walk(com, c, &items[i].0)
         } else {
-            let key = (com.id, a as u32, i as u32);
+            // (keyed by the places' index among all of `places`, as `com_route` keys them)
+            let key = (com.id, gi[a] as u32, gi[i] as u32);
             let kept = b.route_walks.borrow().get(&key).copied();
             kept.unwrap_or_else(|| {
                 let w = walk(com, &items[a].0, &items[i].0);
@@ -485,16 +504,36 @@ fn their_times(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h: f32) 
             t
         }
         // their start not yet reasoned (reasoning it, from their box): the fastest box point for each place
-        (None, Some(r)) => items
-            .iter()
-            .map(|it| {
-                grid(r, their.build_distance)
-                    .iter()
-                    .map(|q| walk(their, &Vec3::new(q.x, g.elevation(q.x, q.z), q.z), &it.0))
-                    .fold(f32::INFINITY, f32::min)
-                    + it.2 / their.build_speed.max(f32::EPSILON)
-            })
-            .collect(),
+        // Exact, by bounds: no walk is shorter than its least (`least_s`), so the box points are walked nearest first and
+        // stop once the next one's least can't beat the best walk found; a place their side can't build before the horizon
+        // even at its least counts as never (as `lim` and `left_to` read it: past `h` is the same as never). Every box point
+        // to every place was 1,296 path questions a place on Supreme Isthmus (rs276)
+        (None, Some(r)) => {
+            let pts: Vec<Vec3> = grid(r, their.build_distance)
+                .iter()
+                .map(|q| Vec3::new(q.x, g.elevation(q.x, q.z), q.z))
+                .collect();
+            let build_s = |it: &Item| it.2 / their.build_speed.max(f32::EPSILON);
+            items
+                .iter()
+                .map(|it| {
+                    let mut near: Vec<(f32, usize)> =
+                        pts.iter().enumerate().map(|(k, q)| (least_s(their, q, &it.0), k)).collect();
+                    near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+                    if near.first().is_none_or(|n| n.0 + build_s(it) >= h) {
+                        return f32::INFINITY;
+                    }
+                    let mut best = f32::INFINITY;
+                    for (lb, k) in near {
+                        if lb >= best {
+                            break;
+                        }
+                        best = best.min(walk(their, &pts[k], &it.0));
+                    }
+                    best + build_s(it)
+                })
+                .collect()
+        }
         (None, None) => vec![f32::INFINITY; items.len()],
     };
     spent(b, "start_their", t_their);
@@ -548,14 +587,39 @@ fn places(b: &Brain, com: &Def, mex: Option<&Def>, extract: f32) -> (Vec<Item>, 
             )
         })
         .collect();
+    // the water as a player reads it: stands the commander builds from where it stands are one place, not one each. Any two
+    // stands in a square of side reach/sqrt(2) are within its build reach of each other, so the commander that walks to
+    // one builds every stand of the square without another step: one job of their sum. One place per stand made the
+    // start reasoning grow with the sea: Supreme Isthmus has 26,079 Tidal stands (rs276 `[ANV-TIDE]`), and their box
+    // was walked from 1,296 points to each, ~34 M path questions before frame 0 (rs276 tape_0, 1.0 M at 9 minutes)
+    let reach = com.build_distance.max(f32::EPSILON) / std::f32::consts::SQRT_2;
     for (id, pts) in &b.tide_sites {
         let (Some(d), Some(&e)) = (b.def(*id), b.e_rates.get(id)) else {
             continue;
         };
-        items.extend(
-            pts.iter()
-                .map(|p| (*p, e / ev0, d.build_time, d.value(ev0))),
-        );
+        let mut sq: std::collections::BTreeMap<(i32, i32), Vec<Vec3>> = Default::default();
+        for p in pts {
+            sq.entry(((p.x / reach).floor() as i32, (p.z / reach).floor() as i32))
+                .or_default()
+                .push(*p);
+        }
+        items.extend(sq.into_values().map(|ps| {
+            let k = ps.len() as f32;
+            let (mx, mz) = (
+                ps.iter().map(|p| p.x).sum::<f32>() / k,
+                ps.iter().map(|p| p.z).sum::<f32>() / k,
+            );
+            // (the stand nearest the square's middle: a place the commander can stand on)
+            let at = ps
+                .iter()
+                .copied()
+                .min_by(|a, b| {
+                    ((a.x - mx).powi(2) + (a.z - mz).powi(2))
+                        .total_cmp(&((b.x - mx).powi(2) + (b.z - mz).powi(2)))
+                })
+                .unwrap_or(ps[0]);
+            (at, k * e / ev0, k * d.build_time, k * d.value(ev0))
+        }));
     }
     // metal early is worth more than metal late: it is put into what earns more, so the economy grows at the rate its
     // best investment pays itself back, and income from t to h is worth its discounted sum (e^-rt - e^-rh)/r. That

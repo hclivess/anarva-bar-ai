@@ -3404,3 +3404,25 @@ rs275 replayed to 25:00 with `decide` (All That Glitters, team 0), not yet insta
     once `restTime` > `idleTime`), but those def facts aren't exposed yet;
   - re-recording the gate tapes. rs275 was recorded before these changes; `decide --check` parts at line 602 as
     expected.
+
+## 2026-12-03: the 8v8 hung before frame 0 (rs276, Supreme Isthmus): the start reasoning grew with the sea
+
+- **rs276** (8v8 Anarvā against Anarvā, Supreme Isthmus v2.1; `docs/spectator/rs276.md`) never reached frame 0.
+  - `[ANV-TIDE] armtide can stand at 26079 points`, and each stand was one place.
+  - Their box was walked from 1,296 points to each place: ~34 M path questions, ~6 h for one AI's first pass.
+  - The tape held 1.0 M `cmd 17` at 9 minutes. The engine's watchdog flagged the AI every 30 s.
+  - It can't be stopped through the harness: the stop widget runs only once the game plays.
+- **Fixes in `brain/start.rs`, measured offline on rs276's tape with a probe build:**
+  - **Water stands within the commander's reach of each other are one place**, one job of their sum: stands in a square
+    of side build reach / sqrt(2). 26,079 stands become 6,395 places, plus the 90 spots.
+  - **Their box is walked nearest first** and stops once the next point's least walk can't beat the best found. A place
+    they can't build before the horizon even at its least counts as never. Both are exact. `start_their` went from
+    ~6 h to 0.6 s.
+  - **Each candidate weighs every spot, and of the water the nearest places whose build times fit the horizon.** Water
+    earns the same per stand, so the nearer is taken first. That is 162-174 places a candidate, against 6,485. A
+    candidate went from 5-6 s to 5-40 ms.
+  - The whole start (4 passes of ~1,320 candidates) takes 63 s replayed (`start_route` 44 s). With 16 AIs reasoning on
+    one load thread, an 8v8 still loads for ~16 minutes. Bounding the route search (each first place in turn) is next.
+- **On All That Glitters (no water) nothing changed:** `decide --check` on rs275 matches 602 of 602 lines to 0:03.
+  `perf_check` on rs275 gave a slowest frame of 34 ms at 22:00 with the same questions as the 28 ms PASS run. It ran
+  while the hung game held a core (4.8 CPU-s in 5 s, 5.5 GB), so it is rerun on a quiet machine before any install.
