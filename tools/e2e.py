@@ -1,0 +1,117 @@
+"""End to end on the headless engine: the installed AI plays a short game, and the game is checked from its record.
+
+    python -I tools/e2e.py runs/e2e001 [--map "All That Glitters v2.2.3"] [--game-minutes 6]
+    python -I tools/e2e.py runs/e2e001 --only-check      # check a game already played
+
+The game runs through `run_match.py` (the harness the test games use: Anarva against BARb, start chosen in game,
+Armada against Cortex so the matchup is fixed), with the game-time cap at `--game-minutes`. The checks, each PASS or
+FAIL with what it read:
+
+  loaded     the AI started (`[ANV-INIT]`), with defs and spots read
+  start      it chose its own start (`[ANV-START]`) before frame 0
+  builds     its builders took jobs (`[ANV-PICK]`, `[ANV-ORDER]`) and its lab made units (`[ANV-FAC]`)
+  economy    the economy model ran (`[ANV-SIM]`) and the per-minute checklist line came (`[ANV-CHECK]`)
+  army       the army was commanded (`[ANV-ARMY]`)
+  reached    the game reached the cap: the last frame the AI logged is within one minute of it
+  clean      no panic of the core, no error line from the AI (the harness's own widget errors are not the AI's)
+  record     the demo and the decision tape are on disk and not empty (a game must leave its full record)
+  replay     the tape replays to the same log (`decide --check`): the AI is deterministic on its own senses
+
+It tests the AI that is installed: build, `perf_check`, `install.ps1` first. Exit status 0 only if every check passes.
+"""
+import argparse
+import glob
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+FPS = 30
+
+
+def play(out, a):
+    cmd = [sys.executable, '-I', os.path.join(HERE, 'run_match.py'), out, '--ai0', 'Anarva:anarva', '--ai1', 'BARb:hard',
+           '--map', a.map, '--game-minutes', str(a.game_minutes), '--minutes', str(a.wall_minutes), '--side0', 'Armada',
+           '--side1', 'Cortex', '--startpostype', '2', '--tape-teams', '0']
+    print('playing:', ' '.join(cmd[2:]), flush=True)
+    subprocess.run(cmd, check=False)
+
+
+def check(g, a):
+    log = os.path.join(g, 'infolog.txt')
+    res = []
+
+    def put(name, ok, what):
+        res.append((name, ok))
+        print(f'{"PASS" if ok else "FAIL"}  {name:8s} {what}')
+
+    if not os.path.exists(log):
+        put('loaded', False, f'no infolog at {log}')
+        return False
+    text = open(log, encoding='utf-8', errors='replace').read().split('\n')
+    tags = {}
+    last_f = -1
+    for l in text:
+        m = re.search(r'\[ANV-([A-Z-]+)\]', l)
+        if not m:
+            continue
+        tags.setdefault(m.group(1), []).append(l)
+        f = re.search(r'\]\[f=(-?\d+)\]', l)
+        if f:
+            last_f = max(last_f, int(f.group(1)))
+    n = lambda t: len(tags.get(t, []))
+    init = (tags.get('INIT') or [''])[0]
+    put('loaded', n('INIT') > 0 and 'defs=' in init and 'spots=' in init, init.split('[ANV-INIT]')[-1].strip() or 'no [ANV-INIT]')
+    st = tags.get('START', [])
+    pre = [l for l in st if '[f=-0' in l]
+    put('start', bool(pre), f'{len(st)} [ANV-START] lines, {len(pre)} before frame 0')
+    put('builds', n('PICK') > 0 and n('ORDER') > 0 and n('FAC') > 0, f'PICK={n("PICK")} ORDER={n("ORDER")} FAC={n("FAC")}')
+    put('economy', n('SIM') > 0 and n('CHECK') > 0, f'SIM={n("SIM")} CHECK={n("CHECK")}')
+    put('army', n('ARMY') > 0, f'ARMY={n("ARMY")}')
+    cap = int(a.game_minutes * 60 * FPS)
+    put('reached', last_f >= cap - 60 * FPS, f'last AI frame {last_f} ({last_f / FPS / 60:.1f} min) of the cap {cap}')
+    panic = [l for l in text if 'panicked' in l or 'RUST_BACKTRACE' in l]
+    lua = [l for l in text if 'Skirmish AI <Anarv' in l and re.search(r'error|failed', l, re.I) and '[ANV-' not in l]
+    put('clean', not panic and not lua, f'{len(panic)} panic lines, {len(lua)} AI error lines'
+        + (f': {(panic or lua)[0][:120]}' if panic or lua else ''))
+    demos = glob.glob(os.path.join(g, 'demos', '*.sdfz'))
+    tape = os.path.join(g, 'tape_0.txt')
+    dsz = max((os.path.getsize(d) for d in demos), default=0)
+    tsz = os.path.getsize(tape) if os.path.exists(tape) else 0
+    put('record', dsz > 0 and tsz > 0, f'demo {dsz} bytes, tape {tsz} bytes')
+    if tsz > 0:
+        r = subprocess.run(['cargo', 'run', '--release', '--locked', '--target-dir', 'target/tools3', '--example', 'decide',
+                            '--', os.path.relpath(g, os.path.join(ROOT, 'core-rs')), '--check'],
+                           cwd=os.path.join(ROOT, 'core-rs'), capture_output=True, text=True, encoding='utf-8',
+                           errors='replace')
+        v = [l for l in r.stderr.split('\n') if l.startswith('check:') or l.startswith('  game:') or
+             l.startswith('  replay:')]
+        put('replay', any('the replay matches the game' in l for l in v), ' | '.join(v)[:300] or r.stderr[-300:])
+    else:
+        put('replay', False, 'no tape')
+    ok = all(o for _, o in res)
+    print(f'{"PASS" if ok else "FAIL"}: {sum(o for _, o in res)} of {len(res)} checks ({g})')
+    return ok
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('out')
+    ap.add_argument('--map', default='All That Glitters v2.2.3')
+    ap.add_argument('--game-minutes', type=float, default=6.0)
+    ap.add_argument('--wall-minutes', type=float, default=20.0, help='wall-clock limit of the harness')
+    ap.add_argument('--only-check', action='store_true')
+    a = ap.parse_args()
+    g = os.path.join(a.out, 'g00') if os.path.isdir(os.path.join(a.out, 'g00')) or not a.only_check else a.out
+    if not a.only_check:
+        if subprocess.run('tasklist', capture_output=True, text=True).stdout.lower().count('spring') and \
+                re.search(r'^spring', subprocess.run('tasklist', capture_output=True, text=True).stdout, re.I | re.M):
+            sys.exit('an engine is running: one game at a time')
+        play(g, a)
+    sys.exit(0 if check(g, a) else 1)
+
+
+if __name__ == '__main__':
+    main()

@@ -159,6 +159,17 @@ fn main() {
         let skip = |m: &str| {
             m.contains("[ANV-TIME]") || m.contains("[ANV-PANIC]") || m.contains("[ANV-START] ms ")
         };
+        // a wall time inside a decision line ("ground pieces for 26 move types in 547 ms", e2e001) is masked, not the
+        // line: "<number> ms" reads as "# ms" on both sides
+        let mask = |m: String| -> String {
+            let w: Vec<&str> = m.split(' ').collect();
+            let mut out: Vec<&str> = Vec::with_capacity(w.len());
+            for (i, s) in w.iter().enumerate() {
+                let timed = w.get(i + 1) == Some(&"ms") && !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == '.');
+                out.push(if timed { "#" } else { s });
+            }
+            out.join(" ")
+        };
         // the engine cuts an infolog line at its buffer: a line as long as the log's longest was cut, and matches a
         // replay line it begins (vfy276 f=72 `[ANV-ORDER] ... sim`: 32798 chars in the log, 42375 replayed)
         let cap = log.lines().map(str::len).max().unwrap_or(0);
@@ -166,13 +177,13 @@ fn main() {
         let live: Vec<(String, bool, i32)> = log
             .lines()
             .filter(|l| l.contains("[ANV"))
-            .filter_map(|l| msg(l).map(|m| (m, l.len() == cap, frame(l))))
+            .filter_map(|l| msg(l).map(|m| (mask(m), l.len() == cap, frame(l))))
             .filter(|(m, _, _)| !skip(m))
             .filter(|(m, _, _)| grep.is_empty() || grep.iter().any(|t| m.contains(t.as_str())))
             .collect();
         let ours: Vec<(String, i32)> = out
             .iter()
-            .filter_map(|l| l.split_once("] ").map(|x| (x.1.to_string(), frame(l))))
+            .filter_map(|l| l.split_once("] ").map(|x| (mask(x.1.to_string()), frame(l))))
             .filter(|(m, _)| !skip(m))
             .collect();
         // every Anarva of a game writes to the one infolog under the same name, with no team on the line (rs278: 16, their

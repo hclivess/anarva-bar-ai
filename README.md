@@ -174,7 +174,9 @@ cargo run --release --example decide -- ../runs/rs167/g00 --check               
 cargo run --release --example decide -- ../runs/rs167/g00 --to 3:00 --grep ANV-ORDER,ANV-FAC   # what would this code decide?
 ```
 
-- Unchanged code gives the game's log back line for line (`--check` reports the first line where they part).
+- Unchanged code gives the game's log back line for line (`--check` reports the first line where they part). Wall time
+  is not a decision: the `[ANV-TIME]` lines and the start's `ms` line are left out, and a time inside a line
+  (`ground pieces ... in 547 ms`) reads as `# ms` on both sides.
 - Changed code shows what it would have decided in the same situation, in seconds, before any game is played.
   - It decides from the game as it really was up to the first changed order. After that the real game went on without
     the new orders, so later decisions are read against what actually happened, not what would have.
@@ -589,6 +591,13 @@ decisions in the log come from all of them and the page says so.
 #### `install.ps1`: install the AI into BAR
 Copies the built library and the AI's info into the one install, `AI/Skirmish/Anarva/stable`. Only while BAR is closed:
 the engine holds the DLL. `powershell -File tools/install.ps1`
+
+#### `e2e.py`: end to end on the headless engine
+After an install: the installed AI plays a short game (Armada against Cortex, start chosen in game, 6 game minutes)
+and the game is checked from its record: the AI loaded, chose its start, built, ran its economy model and army,
+reached the cap, left no panic or error line, left its demo and tape, and its tape replays to the same log
+(`decide --check`). Exit status 0 only if all pass. `python -I tools/e2e.py runs/e2e001`; `--only-check` on a game
+already played.
 
 ### Assessing our games
 
