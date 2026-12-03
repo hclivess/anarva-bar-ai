@@ -35,9 +35,9 @@ through `&Game` questions that a memo keeps.
 
 | file | what it estimates |
 |---|---|
-| `est/hold.rs` | what a spot or a lab holds against the raids that can come: `spot_held`, `lab_held`, `mex_facts_at`, `spot_hold` |
-| `est/raid.rs` | who can raid where and when: `raid_by`, `defenders`, `theirs_unseen` |
-| `est/walk.rs` | how long a walk takes, and its course: the ground model's fields, `path_len`, `army_route` |
+| `est/hold.rs` | what a spot or a lab holds against the raids that can come: `spot_held`, `lab_held`, `mex_facts_at`, `spot_hold`, `retake` |
+| `est/raid.rs` | who can raid where and when: `raid_by`, `raid_first`, `raid_paths`, `defenders`, `fighters_in_time`, `theirs_unseen` |
+| `est/walk.rs` | how long a walk takes, and its course: `travel_secs`, `path_len`, `walk_route`, `army_route`; how near a building a walk or a site answer runs (`pt_half`, `site_half`, `ground_seen`). The fields they walk are the ground model's (`ground.rs`) |
 | `army.rs` (force) | the square-law force of both sides: `enemy_ctx`, `force_value` |
 | `sim.rs` | the economy played forward (already its own model, checked by `sim_check`) |
 
@@ -82,6 +82,7 @@ Migration from the one-struct brain (2026-12-03), in this order. Each step passe
 2. Done: facts: `Memo` and `Forget` (with `memo::Gen` for a tuple stamp); the keyed caches moved to it. Single values
    (`enemy_cache`, `force_cache`) and the log dedups (`hold_seen`, `plan_seen`) stay plain fields.
 3. Done: scheduler: `Budget` out of `Brain`'s fields; value code reads `budget.cut()`, never `miss_over`.
-4. Estimators moved to `est/`.
+4. Done: estimators: `est/walk.rs`, `est/raid.rs`, `est/hold.rs` out of `econ.rs` (1,254 lines). The force estimators
+   (`enemy_ctx`, `force_value`) stay in `army.rs` with the force types they share.
 5. Decisions: `jobs` split into its job kinds.
 6. Clean-up: misplaced doc comments, dead fields, the wiki's `file:line` references.

@@ -4,6 +4,7 @@
 pub mod army;
 pub mod budget;
 pub mod econ;
+pub mod est;
 pub mod ground;
 pub mod memo;
 pub mod sim;

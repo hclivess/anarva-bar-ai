@@ -1,0 +1,633 @@
+//! Who can raid where, and when: their raiders' walks to our ground, the first of them to arrive, the defenders
+//! that reach it in time, and the strength they meet.
+
+use crate::brain::army::Force;
+use crate::brain::econ::{RaidWay, TimeOnDrop, footprint_half, seconds};
+use crate::brain::{Brain, FPS};
+use crate::defs::Def;
+use crate::game::{Game, Vec3};
+
+impl Brain {
+    /// A spot in their start box that their commander could have reached and put an extractor on by now, and that none
+    /// of ours sees free this moment: a player takes it as theirs - the opponent's start metal is the first thing it
+    /// builds (rs119: from 3:28 to 5:27 our builders' top pick was `armmex@32,1952`, BARb's start spot, `held=0.00`,
+    /// 65 picks; three Construction Bots died on the way and constructors fell from 6 to 2)
+    pub fn theirs_unseen(&self, g: &Game, at: Vec3) -> bool {
+        let Some(r) = self
+            .setup
+            .boxes
+            .iter()
+            .find(|(&a, _)| a != g.ally)
+            .map(|(_, r)| *r)
+        else {
+            return false;
+        };
+        if at.x < r.x0 || at.x > r.x1 || at.z < r.z0 || at.z > r.z1 {
+            return false;
+        }
+        let Some(c) = self.def(self.their_com) else {
+            return false;
+        };
+        // their extractor: the quickest one their commander builds
+        let build = c
+            .options
+            .iter()
+            .filter_map(|&i| self.def(i))
+            .filter(|d| d.is_mex())
+            .map(|d| d.build_time / c.build_speed.max(f32::EPSILON))
+            .fold(f32::INFINITY, f32::min);
+        let walk =
+            (self.enemy_home.d2(&at) - c.build_distance).max(0.0) / c.speed.max(f32::EPSILON);
+        if g.frame as f32 / FPS < walk + build {
+            return false;
+        }
+        !self
+            .world
+            .own
+            .values()
+            .any(|o| self.def(o.def).is_some_and(|d| o.pos.d2(&at) <= d.los))
+    }
+
+    /// Whether an enemy tower we have seen (still standing as far as we know) reaches `p` against `u`.
+    /// Where a raider of reach `r` stands to hit `target`: the first point of its way in (`path`, from their base) within
+    /// its reach of the target, or with no way known, the target moved by its reach toward their base. A tower guards a
+    /// building only if it reaches that point: the raider never has to come nearer (rs237: our Sentries at (2304,1312)
+    /// and (2336,1472), 321 and 400 behind the middle extractor (1984,1280) on our side, read it covered at reach 430;
+    /// Gators (reach 230) killed it from the west 6 times 2:01-11:58. The Hooked winner 1415ee6a put its Sentry at
+    /// (1696,1104) at 0:39, on the raiders' side of its middle extractor (2048,1344), where they stand to fire)
+    pub fn raider_stand(&self, target: Vec3, r: f32, path: Option<&[Vec3]>) -> Vec3 {
+        if let Some(p) = path.and_then(|p| p.iter().find(|x| x.d2(&target) <= r)) {
+            return *p;
+        }
+        let to = self.enemy_home.sub(&target);
+        let n = to.len2();
+        if n <= r {
+            return self.enemy_home;
+        }
+        target.add(&to.scale(r / n))
+    }
+
+    /// The reach a raid fires from: its longest-reaching ground weapon (the raider stops at its own reach)
+    pub fn raid_reach(&self, raid: &[(i32, f32)]) -> f32 {
+        raid.iter()
+            .filter_map(|&(i, _)| self.def(i))
+            .map(|d| d.range_ground)
+            .fold(0.0, f32::max)
+    }
+
+    pub fn tower_covers(&self, p: Vec3, u: &Def) -> bool {
+        // to the building's edge, not its middle: the shot lands anywhere on its footprint (8 elmos a footprint square,
+        // engine fact) (rs141 3:11-3:43: a Guard heard 442 from the Tidal sites, reach 435, `tw=0`; 11 Tidal frames killed
+        // in 1-10 s each)
+        let edge = if u.mobile {
+            0.0
+        } else {
+            (u.xsize.max(u.zsize) * 4) as f32
+        };
+        self.world.enemies.values().any(|e| {
+            self.def(e.def).is_some_and(|t| {
+                !t.mobile
+                    && t.is_armed()
+                    && self.defs.dps(t, u) > 0.0
+                    && e.pos.d2(&p)
+                        <= t.range_ground
+                            .max(self.world.hit_reach.get(&e.id).copied().unwrap_or(0.0))
+                            + edge
+            })
+        })
+    }
+
+    /// What of theirs fights for `at` within `t` seconds besides the raid on our side: their towers whose reach covers it,
+    /// their armed units on their side that get there in time (from where last seen), and their commander - from its last
+    /// known place, or before it was seen from their start, where a player knows it stands (rs110 on Hooked: our commander
+    /// sent for the extractor on BARb's own corner, `mex:armmex@32,1952 ... held=0.00 won=1.00`, their army 0 but their
+    /// commander and a Guard there; it died to the Guard at 7:41 with our army 735 against 0)
+    pub fn defenders(&self, at: Vec3, t: f32) -> Vec<(i32, f32)> {
+        let mut out = Vec::new();
+        let mut com_known = false;
+        for e in self.world.enemies.values() {
+            let Some(d) = self.def(e.def).filter(|d| d.is_armed() && !d.flies) else {
+                continue;
+            };
+            // a mobile one out of our sight and radar is not where we saw it: it is in the army we place below
+            if d.mobile && !(e.los || e.radar) {
+                continue;
+            }
+            com_known |= d.commander;
+            let ours = e.pos.d2(&self.home) < e.pos.d2(&self.enemy_home);
+            let reach = if d.mobile {
+                !ours && (e.pos.d2(&at) - d.range_ground).max(0.0) / d.speed.max(f32::EPSILON) <= t
+            } else {
+                e.pos.d2(&at) <= d.range_ground
+            };
+            if reach {
+                out.push((e.def, 1.0));
+            }
+        }
+        if !com_known {
+            if let Some(c) = self.def(self.their_com) {
+                if (self.enemy_home.d2(&at) - c.range_ground).max(0.0) / c.speed.max(f32::EPSILON)
+                    <= t
+                {
+                    out.push((c.id, 1.0));
+                }
+            }
+        }
+        // and the part of their army we have not seen stands where it comes from, their base, as a player takes it: what
+        // they made and we never saw is between their labs and us, not nowhere (rs112: BARb's own corner (32,1952) read
+        // unguarded with only its commander and Grunts there, last seen elsewhere - `mex:armmex@32,1952 v=19322
+        // held=0.00`, the commander's top pick five times, 10 Construction Bots lost in BARb's half)
+        let ctx = self.enemy_ctx();
+        let total: f32 = ctx
+            .scaled
+            .iter()
+            .filter_map(|&(u, w)| self.def(u).map(|d| w * d.cost_m))
+            .sum();
+        if ctx.unknown_m > 0.0 && total > 0.0 {
+            let share = (ctx.unknown_m / total).min(1.0);
+            for &(u, w) in &ctx.scaled {
+                let Some(d) = self.def(u).filter(|d| !d.flies) else {
+                    continue;
+                };
+                if (self.enemy_home.d2(&at) - d.range_ground).max(0.0) / d.speed.max(f32::EPSILON)
+                    <= t
+                {
+                    out.push((u, w * share));
+                }
+            }
+        }
+        out
+    }
+
+    /// When their first ground fighter can be out, in seconds of the game: the quickest lab a commander builds, then
+    /// their quickest ground fighter from it (the clock tells a player as much; our commander's options and build power
+    /// stand for theirs). A build runs only as fast as its energy comes: the lab draws its energy cost over its build,
+    /// and past the energy the game starts us with, a commander's own make pays it - unless it puts up energy first, which
+    /// is what a player does and takes as long: the lab done no sooner than its energy beyond the start is made. Charged
+    /// build time alone it read 0:24, every spot raided from 1:00 on (rs168 raid_check: 119-221 metal at the middle at
+    /// 1:00-1:30 against 0-26); BARb's lab stood at 1:04-1:20 after an extractor and three Solars, its first fighter at
+    /// 1:20-1:28 (rs167-rs169 deep capture). That is the soonest the game allows, not when a player has it: the
+    /// starting store pays for a lab at 0:25 and leaves the commander no income, and no player does it (rs170: `ready=25`,
+    /// every spot raided from 0:25, four Sentries before the lab at 4:05; BARb's lab at 1:14). A player reads the
+    /// opponent's opening by their own: they face the same choice, so their lab stands no sooner than our best order puts
+    /// ours (`plan_lab`, the order search), and their first fighter one build after it.
+    pub fn their_first(&self) -> f32 {
+        self.their_first_physical().max(
+            self.plan_lab
+                .get()
+                .map_or(0.0, |lab| lab + self.their_unit_secs()),
+        )
+    }
+
+    /// Their quickest ground fighter's build time at their quickest lab.
+    pub(crate) fn their_unit_secs(&self) -> f32 {
+        let Some(c) = self.def(self.their_com).or_else(|| self.def(self.our_com)) else {
+            return 0.0;
+        };
+        c.options
+            .iter()
+            .filter_map(|&l| self.def(l))
+            .filter(|l| l.factory && l.build_speed > 0.0)
+            .flat_map(|l| {
+                self.their_t1
+                    .iter()
+                    .filter_map(|&i| self.def(i))
+                    .filter(move |d| self.is_fighter(d) && !d.flies && l.options.contains(&d.id))
+                    .map(move |d| d.build_time / l.build_speed.max(f32::EPSILON))
+            })
+            .fold(f32::MAX, f32::min)
+    }
+
+    /// The soonest their lab and first fighter can be, by build time and the energy beyond the start alone.
+    pub(crate) fn their_first_physical(&self) -> f32 {
+        let unit = |l: &Def| {
+            self.their_t1
+                .iter()
+                .filter_map(|&i| self.def(i))
+                .filter(|d| self.is_fighter(d) && !d.flies && l.options.contains(&d.id))
+                .map(|d| d.build_time / l.build_speed.max(f32::EPSILON))
+                .fold(f32::MAX, f32::min)
+        };
+        self.def(self.their_com)
+            .or_else(|| self.def(self.our_com))
+            .map(|c| {
+                c.options
+                    .iter()
+                    .filter_map(|&l| self.def(l))
+                    .filter(|l| l.factory && l.build_speed > 0.0)
+                    .map(|l| {
+                        let built = l.build_time / c.build_speed.max(f32::EPSILON);
+                        let paid = (l.cost_e - self.start_e).max(0.0) / c.make_e.max(f32::EPSILON);
+                        built.max(paid) + unit(l)
+                    })
+                    .fold(f32::MAX, f32::min)
+            })
+            .unwrap_or(0.0)
+    }
+
+    /// The raid that can stand at `at` within `t` seconds: every fighter of theirs that can be there by then, and what
+    /// it is. Checked against the truth by tools/raid_check.py on the `[ANV-RAID]` line (owner, 2026-12-01: "nothing is
+    /// to be left unmodelled, always have feedback"); rs167 set the parts:
+    /// - each armed ground unit of theirs we know of, by its walk from where it was last seen less the ground it may
+    ///   have covered since. Their commander too, from their start while never seen (building there until then): it is their
+    ///   strongest unit early and it walks (rs167: their commander on our half from 3:00, `c` in raid_check, killed the second Bot Lab at 5:09;
+    ///   counted only while in sight, the model read our commander alone as winning every spot back, `won=1.00`);
+    /// - what their labs have made and we haven't seen, on the game clock: a lab up and its first fighter out `first`
+    ///   seconds into the game (spot_hold's clock, a player's too), then fighter metal as fast as the lab's build power
+    ///   and their metal (theirs taken as ours while unseen, the horizon's premise) let it, less the fighters we know of
+    ///   and those we killed. Counted from now instead, every forecast began again at none (rs167 `[ANV-RAID]` 1:00-4:30:
+    ///   `+0:0.0` each time with one or two of theirs on our half);
+    /// - made as the kinds of fighter we have seen them make, the fastest while none is seen. As the fastest always, the
+    ///   metal was right and the count three times too high, scouts our commander beats (rs167: forecast 15.6 by +120 s,
+    ///   five 120-metal fighters in truth).
+    pub fn raid_by(&self, g: &Game, at: Vec3, t: f32, first: f32) -> Vec<(i32, f32)> {
+        let now = seconds(g.frame);
+        let fastest = self
+            .their_options()
+            .into_iter()
+            .filter_map(|i| self.def(i))
+            .filter(|d| !d.flies)
+            .map(|d| d.speed)
+            .fold(0.0, f32::max);
+        let walk_to = |d: &Def, from: Vec3, unsure: f32| {
+            (from.d2(&at) - d.range_ground - unsure).max(0.0) / d.speed.max(f32::EPSILON)
+        };
+        let mut out: Vec<(i32, f32)> = Vec::new();
+        // each known enemy's walk here doesn't depend on the time asked: worked out once a frame and place
+        // (`raid_by_base`), only compared with `t` at each call
+        let key = (at.x.to_bits(), at.z.to_bits());
+        let base = match self.raid_by_base.get(g.frame as i64, &key) {
+            Some(b) => b,
+            None => {
+                let mut walks: Vec<(i32, f32)> = Vec::new();
+                let mut known_m = 0.0;
+                let mut kinds: Vec<(i32, f32)> = Vec::new();
+                let mut com_known = false;
+                for e in self.world.enemies.values() {
+                    let Some(d) = self
+                        .def(e.def)
+                        .filter(|d| d.mobile && d.is_armed() && (!d.builder || d.commander) && !d.flies)
+                    else {
+                        continue;
+                    };
+                    com_known |= d.commander;
+                    if !d.commander {
+                        known_m += d.cost_m;
+                        match kinds.iter_mut().find(|k| k.0 == d.id) {
+                            Some(k) => k.1 += 1.0,
+                            None => kinds.push((d.id, 1.0)),
+                        }
+                    }
+                    walks.push((e.def, walk_to(d, e.pos, e.uncertainty(&self.defs, g.frame, fastest))));
+                }
+                let b = std::rc::Rc::new((walks, known_m, kinds, com_known));
+                self.raid_by_base.put(key, b.clone());
+                b
+            }
+        };
+        for &(def, w) in &base.0 {
+            if w <= t {
+                out.push((def, 1.0));
+            }
+        }
+        let (known_m, mut kinds, com_known) = (base.1, base.2.clone(), base.3);
+        if !com_known {
+            if let Some(c) = self.def(self.their_com) {
+                // never seen: at their start now, building there (a commander builds its base first) and walking from
+                // there. Walking since the game began, it stood at every spot by the time a raid did and no spot was
+                // held (rs169 decide: `armck=-0.192` at 1:16); raid_check had it forecast and not there 15-17 times in a
+                // game against 4 times there (rs167, rs168)
+                // - and building its base means walking its route, place to place (their_com_route, as the start reads
+                // it): from home straight at every site we weigh, their commander stood at the pond by 0:30 and every
+                // Tidal there read as lost (rs224 f=630: `energy:armtide@1576,1016 [frame_risk=270 won=0.00]`,
+                // `[ANV-RAID] +30:1.0/26c` - the `c` their commander), so the commander built a Radar and the lab at home
+                // while the start had been chosen for the pond; in truth BARb's commander built at its corner start
+                // planned again only once their base is read past their commander's build reach from where it was
+                // planned: a start within its reach builds what that one would (start.rs `grid`). Planned again at every
+                // move of the base's estimate (a lab's centroid, buildings weighed by cost), it was ~9500 path queries
+                // on one frame (rs273 replayed 9:22: `path=38/9488`, `path@walk_s=146528` in the 10:00 minute)
+                let stale = self
+                    .their_route
+                    .borrow()
+                    .as_ref()
+                    .is_none_or(|r| r.0.d2(&self.enemy_home) > c.build_distance);
+                if stale {
+                    let r = self.their_com_route(g, self.enemy_home);
+                    *self.their_route.borrow_mut() = Some((self.enemy_home, r));
+                }
+                let route = self.their_route.borrow();
+                let route = route.as_ref().map_or(&[][..], |r| &r.1[..]);
+                let when = now + t;
+                let there = match route.iter().position(|r| r.1 > when) {
+                    // still on its route: building at its last place, or walking to the next
+                    Some(k) => {
+                        let last = if k == 0 {
+                            self.enemy_home
+                        } else {
+                            route[k - 1].0
+                        };
+                        walk_to(c, last, 0.0) <= 0.0 || walk_to(c, route[k].0, 0.0) <= 0.0
+                    }
+                    // done with it (or none): free to walk from its last place since
+                    None => match route.last() {
+                        Some(&(last, done)) => walk_to(c, last, 0.0) <= when - done,
+                        None => walk_to(c, self.enemy_home, 0.0) <= t,
+                    },
+                };
+                if there {
+                    out.push((c.id, 1.0));
+                }
+            }
+        }
+        // the unseen: what they make, by the kinds seen (by count) - those we killed too: counted only while alive, the
+        // forecast went back to Rascals once the Grunt that showed their Bot Lab died (rs171 spectator: `corfav` expected
+        // from 1:42 to the end against Grunts) - else their fastest ground fighter
+        for (&id, &n) in &self.world.killed_kinds {
+            if self.def(id).is_some_and(|d| !d.flies) {
+                match kinds.iter_mut().find(|k| k.0 == id) {
+                    Some(k) => k.1 += n,
+                    None => kinds.push((id, n)),
+                }
+            }
+        }
+        if kinds.is_empty() {
+            if let Some(r) = self
+                .their_options()
+                .into_iter()
+                .filter_map(|i| self.def(i))
+                .filter(|d| self.is_fighter(d) && !d.flies)
+                .max_by(|a, b| a.speed.total_cmp(&b.speed))
+            {
+                kinds.push((r.id, 1.0));
+            }
+        }
+        let n_k: f32 = kinds.iter().map(|k| k.1).sum::<f32>().max(f32::EPSILON);
+        let mix: Vec<(&Def, f32)> = kinds
+            .iter()
+            .filter_map(|&(i, n)| self.def(i).map(|d| (d, n / n_k)))
+            .collect();
+        let unit_m: f32 = mix.iter().map(|(d, w)| w * d.cost_m).sum();
+        let unit_bt: f32 = mix.iter().map(|(d, w)| w * d.build_time).sum();
+        let slowest = mix
+            .iter()
+            .map(|(d, _)| d.speed)
+            .fold(f32::INFINITY, f32::min);
+        if unit_m > 0.0 && slowest.is_finite() {
+            // the lab that makes it soonest: the quickest a commander puts up (our commander's options, as spot_hold reads)
+            let lab_bp = self
+                .def(self.our_com)
+                .map(|c| {
+                    c.options
+                        .iter()
+                        .filter_map(|&l| self.def(l))
+                        .filter(|l| l.factory)
+                        .map(|l| l.build_speed)
+                        .fold(0.0, f32::max)
+                })
+                .unwrap_or(0.0);
+            // fighter metal a second: the rate they have shown, the fighter metal seen and killed over the time since their
+            // first could be out. Before any is seen that is none beyond the first (the one that can be out, the raid a
+            // player guards against blind). Priced at the most their lab and metal can make while none was seen, the
+            // forecast put 119-221 metal of raiders at the middle at 1:00-1:30 against 0-26 in truth (rs168 raid_check),
+            // every spot read raided and a Construction Bot from the lab was worth less than its cost (rs169 decide:
+            // `armck=-0.438` at 1:16, a Pawn made instead); and a lab bound after one was seen read 12 fighters by 2:00
+            // against 2 (their lab made constructors too, rs167)
+            let shown = known_m + self.world.killed_army_m;
+            let one = unit_bt / lab_bp.max(f32::EPSILON);
+            let rate_m = shown / (now - first).max(one);
+            // - but what we have not seen is not none: a lab, once its first fighter is out, makes one build of its own
+            // choice (a constructor, as ours does) and then fighters as fast as its build power and their income (ours,
+            // the horizon's premise) let it. With the rate shown alone, one Rascal stood for their whole raid until a
+            // unit was seen, `+120:1.0/26` at 1:25 while the army read `enemy=389`; one Pawn beat that, every second
+            // fighter read `raid=55-120`, and the lab made three Construction Bots before an Incisor took the middle at
+            // 2:05 (rs263 f=2550). BARb's true army 43-146 at 2:00 and 120-386 at 3:00 (rs259-rs263 `[HARNESS] stats`);
+            // the full rate from `first` read 119-221 by 1:30 against 0-26 (rs168), which the one build of its own sets.
+            // The lab keeps taking turns: a build of its own choice, then a fighter, its time and metal shared between the
+            // two; the whole of it read 243 by 2:00 and 446 by 3:00 against BARb's 120 and 240 (rs263 decide f=1800, the
+            // truth 2 metal a second of fighters on 7.2 income)
+            let turns = 2.0;
+            let blind_rate = (unit_m / one.max(f32::EPSILON)).min(g.income(g.res_m)) / turns;
+            let blind_from = one;
+            // made by the time it must leave to be here: the first at `first`, the rest at rate_m (none before the first's
+            // build began - the count through the arrivals, as in the order search)
+            let walk = at.d2(&self.enemy_home) / slowest.max(f32::EPSILON);
+            // none before the first is out: with no rate shown, `unit_m + 0` stood the first at every spot from 0:00 whatever
+            // `first` said (rs170 spectator: `held=0.00 raid=1.0` at the corner extractor at 0:00, four Sentries before
+            // the lab)
+            let left = now + t - walk - first;
+            let made_m = if left < 0.0 {
+                0.0
+            } else {
+                unit_m + (left * rate_m).max((left - blind_from).max(0.0) * blind_rate)
+            };
+            let unseen = (made_m - known_m - self.world.killed_army_m).max(0.0) / unit_m;
+            for (d, w) in &mix {
+                if unseen * w > 0.0 {
+                    out.push((d.id, unseen * w));
+                }
+            }
+        }
+        out
+    }
+
+    /// The first raid that can stand at `at`, as every reader of a spot's risk sees it (an extractor job, its builder, a
+    /// tower, the lab's constructor): when it can first be there - their raider's walk from their base once a fighter of
+    /// theirs can be out (`ready`, `raider` from spot_hold), or sooner where a unit of theirs already stands near - and
+    /// the raid_by force standing there then, with its health. One picture for all: the lab valued constructors against
+    /// the units seen on our side (`raid_mix`) while the builders it made picked spots against raid_by, so the lab and
+    /// its builders read different raids at the same spot (rs168).
+    pub fn raid_first(
+        &self,
+        g: &Game,
+        at: Vec3,
+        ready: f32,
+        raider: f32,
+    ) -> (Vec<(i32, f32)>, f32, f32) {
+        let arrive =
+            (ready + at.d2(&self.enemy_home) / raider.max(f32::EPSILON)).min(self.foe_reach(g, at));
+        self.raid_then(g, at, arrive)
+    }
+
+    pub fn raid_first_memo(
+        &self,
+        g: &Game,
+        at: Vec3,
+        ready: f32,
+        raider: f32,
+    ) -> (Vec<(i32, f32)>, f32, f32) {
+        let key = (
+            at.x.to_bits(),
+            at.z.to_bits(),
+            ready.to_bits(),
+            raider.to_bits(),
+        );
+        self.memo(
+            &self.raid_first_cache,
+            key,
+            "memo.raid_miss",
+            (Vec::new(), 0.0, 0.0),
+            || self.raid_first(g, at, ready, raider)
+        )
+    }
+
+    /// How a raid reaching `r_raid` comes to each of our buildings, along its raid path (`raid_paths`) where it has one:
+    /// the same for every tower site, worked out once per reach until a building goes up or comes down (rs265 decide
+    /// 20:00: `tower.behind_miss=1054/25710` ms, every own building's stand worked out again at each site)
+    pub fn raid_ways(
+        &self,
+        r_raid: f32,
+        path_of: &crate::det::HashMap<i32, &Vec<Vec3>>,
+    ) -> std::rc::Rc<Vec<RaidWay>> {
+        if let Some(w) = self.raid_way_cache.peek(&r_raid.to_bits()) {
+            return w;
+        }
+        let ways: Vec<RaidWay> = self
+            .world
+            .own
+            .values()
+            .filter_map(|q| self.def(q.def).filter(|qd| !qd.mobile).map(|qd| (q, qd)))
+            .map(|(q, qd)| {
+                let path = path_of.get(&q.id).map(|p| p.as_slice());
+                let stand = self.raider_stand(q.pos, r_raid, path);
+                let walk: Vec<Vec3> = path.map_or(Vec::new(), |p| {
+                    p.iter()
+                        .take_while(|x| x.d2(&q.pos) > r_raid)
+                        .copied()
+                        .collect()
+                });
+                let (mut lo, mut hi) = ((stand.x, stand.z), (stand.x, stand.z));
+                for x in &walk {
+                    lo = (lo.0.min(x.x), lo.1.min(x.z));
+                    hi = (hi.0.max(x.x), hi.1.max(x.z));
+                }
+                let spot = if qd.is_mex() {
+                    self.spots
+                        .iter()
+                        .map(|s| (s.pos.d2(&q.pos), s.metal))
+                        .min_by(|x, y| x.0.total_cmp(&y.0))
+                        .map_or(0.0, |x| x.1)
+                } else {
+                    0.0
+                };
+                RaidWay {
+                    id: q.id,
+                    spot,
+                    stand,
+                    walk,
+                    lo,
+                    hi,
+                }
+            })
+            .collect();
+        let ways = std::rc::Rc::new(ways);
+        self.raid_way_cache
+            .put(r_raid.to_bits(), ways.clone());
+        ways
+    }
+
+    /// The raid_by force standing at `at` at `t` seconds from now, with its health
+    pub fn raid_then(&self, g: &Game, at: Vec3, t: f32) -> (Vec<(i32, f32)>, f32, f32) {
+        let raid = self.raid_by(g, at, t, self.their_first());
+        let en = raid
+            .iter()
+            .filter_map(|&(i, k)| self.def(i).map(|d| k * d.health))
+            .sum();
+        (raid, en, t)
+    }
+
+    /// The way their raider walks from their base to each standing building of ours (the engine's path for its move
+    /// type), by building id: the ground it must cross to reach it
+    pub fn raid_paths(&self, g: &Game) -> Vec<(i32, Vec<Vec3>)> {
+        let raider = self
+            .raid_by(g, self.home, self.horizon(g), self.their_first())
+            .iter()
+            .filter_map(|&(d, _)| self.def(d))
+            .find(|d| d.path_type >= 0)
+            .map(|d| (d.path_type, footprint_half(d)));
+        let Some((pt, half)) = raider else { return Vec::new() };
+        self.raid_half.set(half);
+        let mut c = self.raid_path_cache.borrow_mut();
+        let key = (pt, self.enemy_home.x as i32, self.enemy_home.z as i32);
+        if c.0 != key {
+            let _t = TimeOnDrop::new(self, "raid_paths.reset");
+            // their base moved: every path is from elsewhere. Another raider kind: its own set is kept, and what was
+            // drawn from the last kind's paths goes
+            if (c.0 .1, c.0 .2) != (key.1, key.2) {
+                c.1.clear();
+            }
+            c.0 = key;
+            self.behind_cache.clear();
+            self.raid_way_cache.clear();
+        }
+        let mut out = Vec::new();
+        for o in self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done && self.def(o.def).is_some_and(|d| !d.mobile && !d.is_armed()))
+        {
+            // a path not yet found is a walk the engine works out, charged as one (`WALK`): a raider kind seen for the
+            // first time walked all 51 at once, 31 ms of one frame (rs275 replayed, 15:00, path type 30). Past the
+            // frame's ceiling the pick goes on next frame (`miss_over`: the sites below are not weighed), the walks
+            // found so far kept
+            let p = match c.1.get(&(pt, o.id)) {
+                Some(p) => p.clone(),
+                None => {
+                    if !self.may_miss(crate::brain::WALK) {
+                        continue;
+                    }
+                    let _t = TimeOnDrop::new(self, "raid_paths.miss");
+                    let p = g.path_points(pt, self.enemy_home, o.pos, 0.0);
+                    c.1.insert((pt, o.id), p.clone());
+                    p
+                }
+            };
+            if !p.is_empty() {
+                out.push((o.id, p));
+            }
+        }
+        out
+    }
+
+    /// Their `them` against our mix: the strength a spot's hold sets ours against, once a frame per raid (`en_cache`)
+    pub(crate) fn raid_strength(&self, them: &[(i32, f32)]) -> f32 {
+        let mix = self.our_mix();
+        let bits = |v: &[(i32, f32)]| v.iter().map(|&(d, w)| (d, w.to_bits())).collect::<Vec<_>>();
+        let key = (
+            bits(them),
+            bits(&mix),
+            self.defs.e_inc.to_bits(),
+            self.defs.e_sto_theirs.to_bits(),
+            self.defs.spacing.to_bits(),
+        );
+        if let Some(v) = self.en_cache.get(self.stamp_of(crate::brain::memo::Forget::Frame), &key) {
+            return v;
+        }
+        let v = self.force_of(them, &mix).strength();
+        self.en_cache.put(key, v);
+        v
+    }
+
+    /// Our ground fighters (the commander among them) that reach `at` within `t` seconds, as a force against `them`.
+    pub fn fighters_in_time(&self, at: Vec3, t: f32, them: &[(i32, f32)]) -> Force {
+        let mut have = Force::default();
+        // each kind's force against them once, not once per unit
+        let mut per_kind: crate::det::HashMap<i32, Force> = Default::default();
+        let lists = self.own_lists();
+        for &(pos, ud) in &lists.fighters {
+            let Some(ud) = self.def(ud) else { continue };
+            if (pos.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON) <= t
+                && self.holds_spot(pos, ud, at, them)
+            {
+                let f = *per_kind
+                    .entry(ud.id)
+                    .or_insert_with(|| self.force_of(&[(ud.id, 1.0)], them));
+                have = Force {
+                    dps: have.dps + f.dps,
+                    hp: have.hp + f.hp,
+                };
+            }
+        }
+        have
+    }
+}

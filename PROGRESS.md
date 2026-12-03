@@ -3626,4 +3626,5 @@ filled the share. Two causes:
   - Facts: the keyed caches are `Memo`s, each with its one reason to forget (`Never`, `Update`, `Frame`, `Stamp`,
     `Unused`); a tuple stamp goes through `memo::Gen`.
   - Scheduler: the look budget is `brain/budget.rs` `Budget`; value code reads `budget.cut()`.
-  - Still to do: estimators to `est/`, the builder's job kinds to `jobs/`, the wiki's `file:line` references.
+  - Estimators: `brain/est/` (`walk.rs`, `raid.rs`, `hold.rs`), 1,254 lines out of `econ.rs`; same decisions.
+  - Still to do: the builder's job kinds to `jobs/`, the wiki's `file:line` references (221 into `econ.rs`).
