@@ -802,7 +802,12 @@ release installers were removed from the repository; they remain in its git hist
 
 You need Beyond All Reason installed and started at least once (so it has downloaded an engine).
 
-There is no release of the Rust core yet: a release follows once Anarvā wins its 1v1s. Until then, build from source.
+### From a release (Windows)
+
+Pre-releases for testing are on the [releases page](https://github.com/hclivess/anarva-bar-ai/releases): extract
+`anarva-<version>-windows-x64.zip` and double-click `install.cmd` (`install.cmd -Uninstall` removes it). A tag
+`v<VERSION>` builds and publishes one (`.github/workflows/release.yml`, notes in `installer/NOTES.md`). The 1v1 release
+gate (CLAUDE.md §3) still holds for a release that is not marked pre-release.
 
 ### From source (developers)
 
