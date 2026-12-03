@@ -7,8 +7,8 @@ use super::{Brain, ARMY_MS, FPS, FRAME_MS, SLOW};
 use crate::defs::Def;
 use crate::game::{Game, Vec3};
 
-/// each member's formation place: its id, where it goes now, whether it holds, its distance to its place
-type Places = Vec<(i32, Vec3, bool, f32)>;
+/// each member: where it is sent, whether it holds for the slowest, its distance to its place, and its place in the formation
+type Places = Vec<(i32, Vec3, bool, f32, Vec3)>;
 
 /// An army tick's run cut short (`army_loop`): the members still to decide, the raiders already met, the posts given
 /// so far with their raiders, whether the army's own decision was taken, and the notes still to log
@@ -26,6 +26,10 @@ pub struct Army {
     pub members: BTreeSet<i32>,
     /// where each member was last sent by the body's formation (`form_up`)
     pub slot: BTreeMap<i32, Vec3>,
+    /// each member's place in the formation at the last tick and the target it was for (a held member is sent where it
+    /// stands, not there): the line keeps its members' places while its target holds (`form_up`), and a new order says
+    /// its cause (`[ANV-FORM] why=`)
+    pub slot_t: BTreeMap<i32, (Vec3, Vec3)>,
     /// each member's distance to its formation place at the last tick, and the members holding for the slowest
     pub slot_d: BTreeMap<i32, f32>,
     pub holding: BTreeSet<i32>,
@@ -1590,7 +1594,9 @@ impl Brain {
                     // a start within their commander's build reach of a lab seen is that player's: found
                     .filter(|(_, p)| !labs.iter().any(|(_, l)| l.d2(p) < reach))
                     .collect();
-                return left
+                // every guessed start looked at and a player still unfound: the box is searched as below (a guess can be
+                // wrong; one per player runs out where the box's every candidate never did)
+                let best = left
                     .iter()
                     .map(|&&(_, p)| {
                         let gain: f32 = left
@@ -1605,6 +1611,9 @@ impl Brain {
                     })
                     .max_by(|a, b| a.0.total_cmp(&b.0))
                     .map(|x| x.1);
+                if best.is_some() {
+                    return best;
+                }
             }
             if lookable(&home, los) {
                 return Some(home);
@@ -1763,7 +1772,18 @@ impl Brain {
             .filter_map(|&(k, _)| self.def(k))
             .flat_map(|d| d.weapons.iter().map(|w| w.aoe))
             .fold(0.0f32, f32::max);
-        let side = |i: usize| (us[i].1.x - c.x) * px + (us[i].1.z - c.z) * pz;
+        // each member's side along the line: where it was placed when it has a place for this target (it is walking
+        // there), else where it stands. Sorted by where they stand, two walking past each other swapped places and both
+        // were sent again (rs279 replayed: 283 defend orders were places moved after the line kept its offset)
+        let side = |i: usize| {
+            let p = self
+                .army
+                .slot_t
+                .get(&us[i].0)
+                .filter(|(t, _)| t.d2(&target) <= f32::EPSILON)
+                .map_or(&us[i].1, |x| &x.1);
+            (p.x - target.x) * px + (p.z - target.z) * pz
+        };
         let mut order: Vec<usize> = (0..us.len()).collect();
         order.sort_by(|&a, &b| side(a).total_cmp(&side(b)));
         // the gap between two neighbours' centres: their bodies, or a blast on one not reaching the other
@@ -1787,7 +1807,28 @@ impl Brain {
             for k in 1..mine.len() {
                 at[k] = at[k - 1] + gap(us[mine[k - 1]].2, us[mine[k]].2);
             }
-            let mid = at.last().copied().unwrap_or(0.0) / 2.0;
+            // a held line stays where it stood: centred on its new middle, every join or leave moved each member half a
+            // gap and each was sent again (rs279 replayed, team 0 to 9:00: 438 of 516 defend orders were places moved
+            // with the target still, while posts took a different 1-7 of the army each tick). So the line keeps the
+            // offset its members already had (the median of theirs, where the target is the one they were sent for),
+            // and only the side where one joined or left moves
+            let mut mid = at.last().copied().unwrap_or(0.0) / 2.0;
+            if line {
+                let mut was: Vec<f32> = mine
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(k, &i)| {
+                        let (t, p) = self.army.slot_t.get(&us[i].0)?;
+                        (t.d2(&target) <= f32::EPSILON).then(|| {
+                            at[k] - ((p.x - target.x) * px + (p.z - target.z) * pz)
+                        })
+                    })
+                    .collect();
+                if !was.is_empty() {
+                    was.sort_by(f32::total_cmp);
+                    mid = was[was.len() / 2];
+                }
+            }
             let back = row as f32 * deep;
             for (k, &i) in mine.iter().enumerate() {
                 let s = at[k] - mid;
@@ -1875,9 +1916,9 @@ impl Brain {
             .map(|((x, p), ti)| {
                 let d = x.1.d2(&p);
                 if ti + tick < slowest {
-                    (x.0, x.1, true, d)
+                    (x.0, x.1, true, d, p)
                 } else {
-                    (x.0, p, false, d)
+                    (x.0, p, false, d, p)
                 }
             })
             .collect();
@@ -3713,7 +3754,7 @@ impl Brain {
             let tick = (2 * super::SLOW) as f32 / FPS;
             let (places, slowest, who): (Places, f32, String) = if mode == "retreat" {
                 (
-                    alive.iter().map(|&u| (u, target, false, 0.0)).collect(),
+                    alive.iter().map(|&u| (u, target, false, 0.0, target)).collect(),
                     0.0,
                     String::new(),
                 )
@@ -3739,6 +3780,8 @@ impl Brain {
             // point for all, the fast ones met the enemy alone and the rest piled on that point, most out of range -
             // rs228: more members idle with a target in reach than firing, in 18 of its minutes)
             let (mut sent, mut waiting) = (0, 0);
+            // why each order was sent: a new member, the target moved, or its place in the formation moved
+            let (mut why_new, mut why_tgt, mut why_form, mut why_go) = (0, 0, 0, 0);
             let mut holding = BTreeSet::new();
             // a member that blows up (a Tumbleweed: its weapon is its death) stands out of its blast's reach of our commander:
             // seven Brutes shot one at the forming point by the Advanced Bot Lab and the chain of blasts killed the commander at
@@ -3752,7 +3795,7 @@ impl Brain {
                 .collect();
             let places: Vec<_> = places
                 .into_iter()
-                .map(|(u, at, wait, d)| {
+                .map(|(u, at, wait, d, fp)| {
                     let blast = self
                         .world
                         .own
@@ -3779,11 +3822,12 @@ impl Brain {
                             at = c.add(&away.scale(blast));
                         }
                     }
-                    (u, at, wait, d)
+                    (u, at, wait, d, fp)
                 })
                 .collect();
-            for (u, at, wait, d) in places {
+            for (u, at, wait, d, fp) in places {
                 self.army.slot_d.insert(u, d);
+                let was_t = self.army.slot_t.insert(u, (target, fp)).map(|x| x.0);
                 // one holding already keeps its first hold: sent again where it stands each tick, the chase a fight order
                 // allows moved the hold with it - 570 off the target in 15 s (rs229 f=9030-9460)
                 if wait && self.army.holding.contains(&u) && !changed {
@@ -3808,6 +3852,17 @@ impl Brain {
                     .get(&u)
                     .is_none_or(|p| p.d2(&at) > pace * tick);
                 if changed || moved {
+                    match (self.army.slot.get(&u), was_t) {
+                        _ if !wait && self.army.holding.contains(&u) => why_go += 1,
+                        (Some(p), Some(t)) => {
+                            if target.d2(&t) >= at.sub(&target).d2(&p.sub(&t)) {
+                                why_tgt += 1
+                            } else {
+                                why_form += 1
+                            }
+                        }
+                        _ => why_new += 1,
+                    }
                     // a place is walked to, as the players do: on the way a unit fires at whatever its weapon reaches. Under a
                     // fight order our Hammers on the move fired in 52 of 555 contacts with a clear shot, however old the order
                     // (rs248 13:00-18:00); the players' Hammers, moved with MOVE (2825 of 2884 orders to Hammers and Maces in
@@ -3821,9 +3876,10 @@ impl Brain {
             self.army.holding = holding;
             let members = &self.army.members;
             self.army.slot.retain(|u, _| members.contains(u));
+            self.army.slot_t.retain(|u, _| members.contains(u));
             self.army.slot_d.retain(|u, _| members.contains(u));
             notes.push(format!(
-                "[ANV-FORM] f={f} {mode} n={} sent={sent} waiting={waiting} slowest={slowest:.0}s {who}",
+                "[ANV-FORM] f={f} {mode} n={} sent={sent} why=new{why_new}/tgt{why_tgt}/form{why_form}/go{why_go} waiting={waiting} slowest={slowest:.0}s {who}",
                 alive.len()
             ));
             // every decision with its inputs, kept or changed (rs091: no line from f=16530 to f=17820 while 4 Levelers killed

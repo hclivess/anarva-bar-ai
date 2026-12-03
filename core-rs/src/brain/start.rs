@@ -35,7 +35,7 @@ impl Brain {
             let seen: Vec<String> = self.ally_starts.iter().map(|p| format!("({:.0},{:.0})", p.x, p.z)).collect();
             g.log(&format!("[ANV-START] allies seen {}", seen.join(" ")));
         }
-        let (vals, h) = self.start_values_why(g, rect, (enemy_rect, from), com, their, &[], &self.ally_starts);
+        let (vals, h) = self.start_values_why(g, rect, (enemy_rect, from), com, their, &[], &self.ally_starts, 0.0);
         let n = vals.len();
         // the best the game allows, as a player sees a refused spot and takes the next (best first, so the checks stop at
         // the first allowed: a handful of questions, not one per candidate)
@@ -58,6 +58,7 @@ impl Brain {
             "[ANV-START] box=({:.0},{:.0})-({:.0},{:.0}) cands={} H={:.0} best=({:.0},{:.0}) v={:.0} default=({:.0},{:.0}) v={:.0}",
             rect.x0, rect.z0, rect.x1, rect.z1, cands, h, p.x, p.z, best.0, fallback.x, fallback.z, best.2
         ));
+        pieces_ahead(self, g);
         // the path lengths the values rest on, against the straight line: a `-` is a query the engine did not answer
         let paths: Vec<String> = self
             .spots
@@ -112,9 +113,55 @@ impl Brain {
         their: &Def,
         extra: &[Vec3],
     ) -> ((f32, Vec3), usize, f32) {
-        let (v, h) = self.start_values_why(g, rect, them, com, their, extra, &[]);
+        let (v, h) = self.start_values_why(g, rect, them, com, their, extra, &[], 0.0);
         let best = v.first().map_or((f32::MIN, rect.center()), |x| (x.0, x.1));
         (best, v.len(), h)
+    }
+
+    /// Where each of the `n` players of the side in `rect` starts, as each chooses: the best start the game allows,
+    /// seeing the starts its allies placed before it (`ally_times`: a place an ally takes first adds nothing), as our own
+    /// start is chosen (`choose_start`). `first` is the first player's candidates, already weighed. A player in a team game
+    /// knows the box holds n commanders kept apart by the game; one start stretched over n players put every candidate
+    /// in the corner nearest us: rs278, all 88 of ally 0's scout sends went within ~500 of (7345,5148) while their other
+    /// seven started at (8360,5002) ... (10390,3698), (7200,1958), none of them looked at.
+    /// After the first, the box is weighed on a grid of `look` (and at every spot): a guess finer than what one scout's
+    /// look rules out tells the scout nothing more, and the build-reach grid searched ~900 routes a player, ~6 s each
+    /// (rs278 team 0 replayed: `start_theirs=41714/7`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn their_players_starts(
+        &self,
+        g: &mut Game,
+        rect: Rect,
+        them: Them,
+        com: &Def,
+        their: &Def,
+        first: &[(f32, Vec3)],
+        n: usize,
+        look: f32,
+    ) -> Vec<(f32, Vec3)> {
+        let close = g.game_param("tooCloseToSpawn", 0.0);
+        let mut placed: Vec<(f32, Vec3)> = Vec::new();
+        for k in 0..n {
+            let allies: Vec<Vec3> = placed.iter().map(|p| p.1).collect();
+            let vals: Vec<(f32, Vec3)> = if k == 0 {
+                first.to_vec()
+            } else {
+                let _t = super::econ::TimeOnDrop::new(self, "start_theirs");
+                self.start_values_why(g, rect, them, com, their, &[], &allies, look)
+                    .0
+                    .into_iter()
+                    .map(|(v, c, _)| (v, c))
+                    .collect()
+            };
+            let Some(&(v, c)) = vals
+                .iter()
+                .find(|(_, c)| refused(self, g, rect, com, &allies, close, *c).is_none())
+            else {
+                break;
+            };
+            placed.push((v, Vec3::new(c.x, g.elevation(c.x, c.z), c.z)));
+        }
+        placed
     }
 
     /// Every candidate start in `rect` with its value, best first (as `best_start` weighs them).
@@ -126,7 +173,7 @@ impl Brain {
         com: &Def,
         their: &Def,
     ) -> Vec<(f32, Vec3)> {
-        self.start_values_why(g, rect, them, com, their, &[], &[])
+        self.start_values_why(g, rect, them, com, their, &[], &[], 0.0)
             .0
             .into_iter()
             .map(|(v, c, _)| (v, c))
@@ -134,8 +181,10 @@ impl Brain {
     }
 
     /// Every candidate start with its value and its steps, best first (ties in the order weighed), and the horizon.
+    /// The box is weighed on a grid of `grid`, or of the commander's build reach if that is finer.
     /// Each candidate is valued once: the pick, the list and the log lines each valued all 476 again on Comet Catcher
     /// Remake (rs264 decide: `start_all=72286/4285`, a minute before frame 0)
+    #[allow(clippy::too_many_arguments)]
     pub fn start_values_why(
         &self,
         g: &Game,
@@ -145,13 +194,14 @@ impl Brain {
         their: &Def,
         extra: &[Vec3],
         allies: &[Vec3],
+        grid: f32,
     ) -> (Vec<(f32, Vec3, String)>, f32) {
         // the horizon before the game: the commander is all we own, earning its own make
         let h = com.value(self.defs.e_per_m) / com.make_m.max(f32::EPSILON)
             + self.map.0.hypot(self.map.1) / their.speed.max(f32::EPSILON);
         // candidates: the box on a grid of the commander's build reach (a start within reach of a point builds what
         // that point would) and every spot inside the box
-        let step = com.build_distance.max(f32::EPSILON);
+        let step = com.build_distance.max(grid).max(f32::EPSILON);
         let mut cands: Vec<Vec3> = extra.to_vec();
         let mut x = rect.x0 + step / 2.0;
         while x < rect.x1 {
@@ -696,12 +746,27 @@ fn refused(b: &Brain, g: &mut Game, rect: Rect, com: &Def, allies: &[Vec3], clos
     if let Some(a) = allies.iter().find(|a| a.d2(&c) <= close) {
         return Some(format!("ally({:.0},{:.0})", a.x, a.z));
     }
-    // the gadget asks a move to the point and a step each way from it; the ground's square holds all five
-    if com.path_type >= 0 && ground_of(b, g).stands_at(com.path_type, c) == Some(false) {
-        return Some("ground".into());
-    }
-    // its rectangle of the commander's half footprint (`xsize` squares of 8 elmos)
+    // the gadget asks a move to the point and a step each way from it (`isFootingUntraversable`: `TestMoveOrder`, not
+    // centre-only), and the engine tests every heightmap square of the move type's footprint, `xsize/2` each side of the
+    // point's square (`MoveDef::TestMoveSquareRange`): the commander's is footprint 3, ±24-31 elmos, wider than the unit's
+    // own ±16. The square under the point alone passed starts the game refused: rs279's fifth AI sent (1667.5,9519.5), a
+    // 0.261 square beside a 0.852 one (`ground_check --at 1668,9520`; the commander climbs 0.412), and the game put it at
+    // (2688,7957). A tape without the footprint answers 0: the unit's own is taken
     let half = com.xsize.max(1) as f32 * 4.0;
+    if com.path_type >= 0 {
+        let ground = ground_of(b, g);
+        let hs = 8.0; // a heightmap square, elmos (engine fact, SQUARE_SIZE)
+        let xh = if com.move_xsize > 0 { com.move_xsize / 2 } else { (half / hs) as i32 };
+        let (xm, zm) = ((c.x / hs) as i32, (c.z / hs) as i32);
+        for i in xm - xh..=xm + xh {
+            for j in zm - xh..=zm + xh {
+                let p = Vec3::new((i as f32 + 0.5) * hs, 0.0, (j as f32 + 0.5) * hs);
+                if ground.stands_at(com.path_type, p) == Some(false) {
+                    return Some(format!("ground({:.0},{:.0})", p.x, p.z));
+                }
+            }
+        }
+    }
     for f in g.features_in(c, half * std::f32::consts::SQRT_2) {
         let Some(x) = g.feature_facts(f) else { continue };
         if (x.pos.x - c.x).abs() <= half && (x.pos.z - c.z).abs() <= half && g.feature_def_blocking(x.def) {
@@ -717,49 +782,135 @@ fn refused(b: &Brain, g: &mut Game, rect: Rect, com: &Def, allies: &[Vec3], clos
 /// under the engine's own estimate, 76% within 10% of it (`ground_check --coarse --block 16`, rs277 tape; its worst walks
 /// cross a ledge the engine's estimator walks over and the 16-elmo ground too). `None`: no way
 pub(super) fn walk_len(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, goal: f32) -> Option<f32> {
-    let ground = ground_of(b, g);
-    if !ground.knows(pt) {
+    if !ground_of(b, g).knows(pt) {
         return b.path_len(g, pt, from, to, goal);
     }
+    let (co, f) = walk_field(b, g, pt, to)?;
+    let (w, h) = (ground_of(b, g).w, ground_of(b, g).h);
+    let straight = from.d2(&to);
+    let t_len = std::time::Instant::now();
+    let l = co.length(w, h, &f, from, to).map(|l| (l - goal).max(straight));
+    spent(b, "walk_len", t_len);
+    l
+}
+
+/// The walk's course from `from` to within `goal` of `to` for move type `pt`, over the same pieces and field as its
+/// length (`walk_len`): the engine's waypoints were asked for each builder's trip to weigh the way (`com_risk`,
+/// `route_fire`), 2-5 a frame for 15-20 frames of each late pick, each an engine walk (rs275 replayed, 27:47, `walk`
+/// looks at f=50011-50029). Cut where the walk comes within `goal` of `to`, as the engine's path stops. `None`: no way,
+/// or a move type the ground doesn't know
+pub(super) fn walk_way(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, goal: f32) -> Option<Vec<Vec3>> {
+    if !ground_of(b, g).knows(pt) {
+        return None;
+    }
+    let (co, f) = walk_field(b, g, pt, to)?;
+    let (w, h) = (ground_of(b, g).w, ground_of(b, g).h);
+    let t_way = std::time::Instant::now();
+    let r = super::ground::cut_at(co.route(w, h, &f, from, to)?, to, goal);
+    spent(b, "walk_way", t_way);
+    Some(r)
+}
+
+/// Every move type's pieces, before frame 0: the ground is a fact of the map, and built at the first walk of a mover in
+/// the game, each took a frame past 33 ms (rs275 replayed: `walk_pieces` 36, 37 and 31 ms at the first scout walks of
+/// 3:00, 4:00 and 10:00, `perf_check`)
+fn pieces_ahead(b: &Brain, g: &Game) {
+    let t = std::time::Instant::now();
+    let mut pts: Vec<i32> = b.defs.all.iter().map(|d| d.path_type).filter(|&p| p >= 0).collect();
+    pts.sort_unstable();
+    pts.dedup();
+    let mut made = 0;
+    for pt in pts {
+        if b.coarse.borrow().contains_key(&pt) || !ground_of(b, g).knows(pt) {
+            continue;
+        }
+        let c = ground_of(b, g).coarse(pt, 2 * super::ground::BLOCK).map(std::rc::Rc::new);
+        b.coarse.borrow_mut().insert(pt, c);
+        made += 1;
+    }
+    g.log(&format!("[ANV-START] ground pieces for {made} move types in {:.0} ms", t.elapsed().as_secs_f64() * 1e3));
+}
+
+/// The pieces of move type `pt` and the field over them to `to`: read once and kept (`walk_len`)
+#[allow(clippy::type_complexity)]
+fn walk_field(
+    b: &Brain,
+    g: &Game,
+    pt: i32,
+    to: Vec3,
+) -> Option<(std::rc::Rc<super::ground::Coarse>, std::rc::Rc<(Vec<u32>, Vec<f32>)>)> {
+    let ground = ground_of(b, g);
     let co = {
         let kept = b.coarse.borrow().get(&pt).cloned();
         match kept {
             Some(c) => c,
             None => {
                 // the engine's low-resolution path estimator's block: 32 heightmap squares, 16 of the slope map's (engine
-                // fact); against the engine's answers no finer block came closer (8: 78% within 10% in 13.5 s, 4: 75%)
-                let c: std::rc::Rc<super::ground::Coarse> = std::rc::Rc::new(ground.coarse(pt, 2 * super::ground::BLOCK)?);
+                // fact); against the engine's answers no finer block came closer (8: 78% within 10% in 13.5 s, 4: 75%).
+                // A move type with no pieces is kept as none too: a fact of the ground, read once
+                let t_co = std::time::Instant::now();
+                let c = ground.coarse(pt, 2 * super::ground::BLOCK).map(std::rc::Rc::new);
+                spent(b, "walk_pieces", t_co);
                 b.coarse.borrow_mut().insert(pt, c.clone());
                 c
             }
         }
-    };
+    }?;
     let (w, h) = (ground.w, ground.h);
     // the field to the walk's end (the pieces' steps go both ways: the walk to `to` is the walk from it), kept for the
     // update. The start's walks end at its places (the map's spots and Tidal stands, 171 on Supreme Isthmus) from every
     // candidate and box point: rooted at the walk's start, a field was made for each of the 1,322 candidates and each box
     // point (rs277 replayed: `start_bound=22841`, `start_their=36888` ms). Bounded by the update's walk ends
+    // Kept across updates while in use: the builders walk to the same spots and sites update after update (a field a
+    // walk end, ~0.25 ms each: rs275's 854,250 engine walks ended at 7,117, `ground_check --coarse --block 16`). Bounded
+    // as `path_len`'s walks are: once it holds twice what it held after its last trim, what the last update didn't ask is
+    // let go (anything that grows without limit is unacceptable: owner, 2026-12-02)
     let now = b.period();
     let key = (pt, ((to.z / super::ground::SQ) as u32) << 16 | (to.x / super::ground::SQ) as u32);
     let f = {
         let mut c = b.coarse_fields.borrow_mut();
         if c.0 != now {
             c.0 = now;
-            c.1.clear();
+            let base = b.coarse_base.get();
+            if base == 0 {
+                b.coarse_base.set(c.1.len());
+            } else if c.1.len() > 2 * base {
+                // a field to a spot is kept for good: the spots are a fact of the map (bounded by it: 171 places on
+                // Supreme Isthmus, ~2.5 MB of fields) and the lab's constructor pick walks to every one of them at each
+                // look; let go between its looks, 1,298 fields a minute were made again (rs275 replayed, 12:00:
+                // `walk_field@cv.full=734/1298` ms/fields)
+                let spot_sq: crate::det::HashSet<u32> = b
+                    .spots
+                    .iter()
+                    .map(|s| ((s.pos.z / super::ground::SQ) as u32) << 16 | (s.pos.x / super::ground::SQ) as u32)
+                    .collect();
+                c.1.retain(|k, v| v.1 >= now - 1 || spot_sq.contains(&k.1));
+                b.coarse_base.set(c.1.len().max(1));
+            }
         }
-        match c.1.get(&key) {
-            Some(f) => f.clone(),
+        match c.1.get_mut(&key) {
+            Some(f) => {
+                f.1 = now;
+                f.0.clone()
+            }
             None => {
+                // a walk end no piece stands near is kept as none as well: its search went over the whole map
                 let t_field = std::time::Instant::now();
-                let f = std::rc::Rc::new(co.field(w, h, to)?);
-                spent(b, "start_field", t_field);
-                c.1.insert(key, f.clone());
+                let f = co.field(w, h, to).map(std::rc::Rc::new);
+                spent(b, "walk_field", t_field);
+                b.asked("walk_field", t_field.elapsed().as_secs_f64() * 1000.0);
+                c.1.insert(key, (f.clone(), now));
                 f
             }
         }
-    };
-    let straight = from.d2(&to);
-    co.length(w, h, &f, from, to).map(|l| (l - goal).max(straight))
+    }?;
+    Some((co, f))
+}
+
+/// Is the walk to `to` for move type `pt` a lookup (its pieces and its field kept), no work?
+pub(super) fn walk_kept(b: &Brain, pt: i32, to: Vec3) -> bool {
+    let key = (pt, ((to.z / super::ground::SQ) as u32) << 16 | (to.x / super::ground::SQ) as u32);
+    b.coarse.borrow().contains_key(&pt) && b.coarse_fields.borrow().1.contains_key(&key)
 }
 
 /// The least seconds `walk_s` can give: the straight line less the reach at each end (the engine's path stops within

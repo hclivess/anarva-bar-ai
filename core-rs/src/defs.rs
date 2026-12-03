@@ -106,6 +106,15 @@ pub struct Def {
     pub kamikaze: bool,
     pub max_this: i32,
     pub path_type: i32,
+    /// its move type's footprint in heightmap squares (unit fact, `MoveData_getXSize`): the ground the engine tests under
+    /// it for a move or a start (`TestMoveSquareRange`: `xsize/2` squares each side); 0 for none or a tape without it
+    pub move_xsize: i32,
+    /// health it regains a second on its own (unit fact, `UnitDef_getAutoHeal`), and on top of it once `idle_time`
+    /// frames passed unhit (`getIdleAutoHeal`, `getIdleTime`): with a builder's repair, the only ways its health changes
+    /// without an event (`World::refresh`); 0 on a tape without them
+    pub auto_heal: f32,
+    pub idle_heal: f32,
+    pub idle_time: i32,
     pub max_slope: f32,
     /// stands or moves in water (a ship, a hovercraft, a floating or underwater building): what a torpedo can hit
     pub in_water: bool,
@@ -412,6 +421,9 @@ impl Defs {
                 tidal_gen: cb!(g, UnitDef_getTidalResourceGenerator, id, re),
                 xsize: cb!(g, UnitDef_getXSize, id),
                 zsize: cb!(g, UnitDef_getZSize, id),
+                auto_heal: cb!(g, UnitDef_getAutoHeal, id),
+                idle_heal: cb!(g, UnitDef_getIdleAutoHeal, id),
+                idle_time: cb!(g, UnitDef_getIdleTime, id),
                 category: cat_of[&id].0,
                 armor: cb!(g, UnitDef_getArmorType, id).max(0) as usize,
                 mobile: cb!(g, UnitDef_isAbleToMove, id),
@@ -450,6 +462,7 @@ impl Defs {
             if cb!(g, UnitDef_isMoveDataAvailable, id) {
                 d.path_type = cb!(g, UnitDef_MoveData_getPathType, id);
                 d.max_slope = cb!(g, UnitDef_MoveData_getMaxSlope, id);
+                d.move_xsize = cb!(g, UnitDef_MoveData_getXSize, id);
                 d.max_depth = if d.in_water { f32::INFINITY } else { cb!(g, UnitDef_MoveData_getDepth, id) };
             } else {
                 d.path_type = -1;

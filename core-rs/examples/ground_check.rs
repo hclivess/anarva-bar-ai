@@ -26,8 +26,129 @@ fn main() {
     let t = std::time::Instant::now();
     let ground = Ground::new(b.slope.clone(), b.slope_w, &[], movers);
     eprintln!("ground {}x{} squares", ground.w, ground.h);
+    // `--at x,z`: the ground at a point as the start gadget tests it (a stand there and a step each way): each square's
+    // slope and whether the commander's move type stands on it (why a start was refused)
+    if let Some(at) = args.iter().position(|a| a == "--at").and_then(|i| args.get(i + 1)) {
+        let v: Vec<f32> = at.split(',').filter_map(|x| x.parse().ok()).collect();
+        let c = Vec3::new(v[0], 0.0, v[1]);
+        for d in b.defs.all.iter().filter(|d| d.path_type >= 0 && d.name.ends_with("com")) {
+            println!("{} path_type={} max_slope={:.3}", d.name, d.path_type, d.max_slope);
+            for dz in [-32.0f32, -16.0, 0.0, 16.0, 32.0] {
+                let row: Vec<String> = [-32.0f32, -16.0, 0.0, 16.0, 32.0]
+                    .iter()
+                    .map(|&dx| {
+                        let p = Vec3::new(c.x + dx, 0.0, c.z + dz);
+                        let ok = ground.stands_at(d.path_type, p) == Some(true);
+                        format!("{:.3}{}", ground.slope_at(p), if ok { " " } else { "x" })
+                    })
+                    .collect();
+                println!("  {}", row.join(" "));
+            }
+        }
+        return;
+    }
     // the questions and their first answers
     let text = std::fs::read_to_string(&path).unwrap();
+    // `--route [N]`: the engine's waypoints (`cmd 18 n 16 <walk>`, the n-th of the walk asked by `cmd 16`) against the
+    // course over the pieces (`Coarse::route`, cut at the goal as `start::walk_way` cuts it): the length of each and
+    // the farthest our course strays from theirs (each of our points to their nearest segment)
+    if let Some(i) = args.iter().position(|a| a == "--route") {
+        let n_max: usize = args.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(usize::MAX);
+        let mut wq: SkirmishAI::det::HashMap<u64, (String, usize)> = Default::default();
+        let mut ways: std::collections::BTreeMap<String, Vec<(usize, Vec3)>> = Default::default();
+        for l in text.lines() {
+            if let Some(r) = l.strip_prefix("D ") {
+                let (id, rest) = r.split_once(' ').unwrap_or(("", ""));
+                if let Some(c) = rest.strip_prefix("cmd 18 ") {
+                    let mut it = c.splitn(3, ' ');
+                    let (Some(nth), Some("16"), Some(walk)) = (it.next(), it.next(), it.next()) else { continue };
+                    if let (Ok(id), Ok(nth)) = (id.parse(), nth.parse()) {
+                        wq.insert(id, (walk.to_string(), nth));
+                    }
+                }
+            } else if let Some(r) = l.strip_prefix("K ") {
+                let mut it = r.splitn(3, ' ');
+                let id: u64 = it.next().unwrap_or("").parse().unwrap_or(u64::MAX);
+                if let Some((walk, nth)) = wq.remove(&id) {
+                    let a = it.nth(1).and_then(|a| a.split('\t').next()).and_then(|a| a.strip_prefix('a')).unwrap_or("");
+                    let v: Vec<f32> = a.split(' ').filter_map(|x| x.parse().ok()).collect();
+                    if v.len() == 3 && v[0] >= 0.0 && v[2] >= 0.0 {
+                        let w = ways.entry(walk).or_default();
+                        if !w.iter().any(|x| x.0 == nth) {
+                            w.push((nth, Vec3::new(v[0], v[1], v[2])));
+                        }
+                    }
+                }
+            }
+        }
+        let (w, h) = (ground.w, ground.h);
+        let mut co: SkirmishAI::det::HashMap<i32, Coarse> = Default::default();
+        let mut fields: SkirmishAI::det::HashMap<(i32, u32), (Vec<u32>, Vec<f32>)> = Default::default();
+        let len = |r: &[Vec3]| r.windows(2).map(|x| x[0].d2(&x[1])).sum::<f32>();
+        let seg = |p: Vec3, a: Vec3, b: Vec3| {
+            let (dx, dz) = (b.x - a.x, b.z - a.z);
+            let l2 = dx * dx + dz * dz;
+            let t = if l2 > 0.0 { (((p.x - a.x) * dx + (p.z - a.z) * dz) / l2).clamp(0.0, 1.0) } else { 0.0 };
+            ((p.x - a.x - t * dx).powi(2) + (p.z - a.z - t * dz).powi(2)).sqrt()
+        };
+        let (mut ratio, mut stray, mut none) = (vec![], vec![], 0usize);
+        let t = std::time::Instant::now();
+        for (walk, mut pts) in ways.into_iter().take(n_max) {
+            let v: Vec<f32> = walk.split(' ').filter_map(|x| x.parse().ok()).collect();
+            if v.len() < 8 {
+                continue;
+            }
+            let (a, e, pt, goal) = (Vec3::new(v[0], v[1], v[2]), Vec3::new(v[3], v[4], v[5]), v[6] as i32, v[7]);
+            pts.sort_by_key(|x| x.0);
+            let mut theirs = vec![a];
+            for (_, p) in pts {
+                if theirs.last().is_some_and(|q| q.d2(&p) < 1.0) {
+                    break;
+                }
+                theirs.push(p);
+            }
+            if theirs.len() < 2 {
+                continue;
+            }
+            if !co.contains_key(&pt) {
+                let Some(c) = ground.coarse(pt, 2 * SkirmishAI::brain::ground::BLOCK) else { continue };
+                co.insert(pt, c);
+            }
+            let c = &co[&pt];
+            let key = (pt, ((e.z / 16.0) as u32) << 16 | (e.x / 16.0) as u32);
+            if !fields.contains_key(&key) {
+                if let Some(f) = c.field(w, h, e) {
+                    fields.insert(key, f);
+                }
+            }
+            let Some(ours) = fields.get(&key).and_then(|f| c.route(w, h, f, a, e)).map(|r| SkirmishAI::brain::ground::cut_at(r, e, goal)) else {
+                none += 1;
+                continue;
+            };
+            // the engine's waypoints are the start of its walk only (its long search not finished in the call: ~4 points,
+            // ~40 elmos, then the last repeated), so ours is set against them where they go - their points' distance
+            // from our course - and its length against the walk's length the AI reads (`Coarse::length`)
+            let lw = fields.get(&key).and_then(|f| c.length(w, h, f, a, e)).map(|l| (l - goal).max(a.d2(&e))).unwrap_or(0.0);
+            ratio.push(len(&ours) / lw.max(1.0));
+            let far = theirs.iter().map(|&p| ours.windows(2).map(|s| seg(p, s[0], s[1])).fold(f32::INFINITY, f32::min)).fold(0.0, f32::max);
+            stray.push(far);
+            if std::env::var("ROUTE_SHOW").is_ok() && ratio.len() <= 6 {
+                let f = |r: &[Vec3]| r.iter().map(|p| format!("{:.0},{:.0}", p.x, p.z)).collect::<Vec<_>>().join(" ");
+                println!("pt={pt} goal={goal:.0} engine[{:.0}]: {}
+  ours[{:.0}]: {}", len(&theirs), f(&theirs), len(&ours), f(&ours));
+            }
+        }
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        let q = |v: &mut Vec<f32>, p: f64| {
+            v.sort_by(|a, b| a.total_cmp(b));
+            v.get(((v.len().max(1) - 1) as f64 * p) as usize).copied().unwrap_or(0.0)
+        };
+        println!(
+            "routes {} (no course of ours: {none}) in {ms:.0} ms: course length / walk length p10 {:.2} median {:.2} p90 {:.2}; the engine's waypoints off our course (elmos) median {:.0} p90 {:.0} p99 {:.0}",
+            ratio.len(), q(&mut ratio, 0.1), q(&mut ratio, 0.5), q(&mut ratio, 0.9), q(&mut stray, 0.5), q(&mut stray, 0.9), q(&mut stray, 0.99)
+        );
+        return;
+    }
     let mut q: SkirmishAI::det::HashMap<u64, Vec<f32>> = Default::default();
     let mut rows = vec![];
     for l in text.lines() {
@@ -64,6 +185,8 @@ fn main() {
         let mut fields: SkirmishAI::det::HashMap<(i32, u32), (Vec<u32>, Vec<f32>)> = Default::default();
         let (mut err, mut both_none, mut we_none, mut they_none) = (vec![], 0, 0, 0);
         let mut worst: Vec<(f32, Vec3, Vec3, i32, f32, f32, f32)> = vec![];
+        let (mut they_kind, mut they_ex) = ([0usize; 2], Vec::<String>::new());
+        let mut they_dest: std::collections::BTreeMap<(i32, i32, i32, i32), usize> = Default::default();
         let (w, h) = (ground.w, ground.h);
         let bs: usize = args.iter().position(|a| a == "--block").and_then(|i| args.get(i + 1)).and_then(|s| s.parse().ok()).unwrap_or(SkirmishAI::brain::ground::BLOCK);
         for (v, ans) in &rows {
@@ -89,9 +212,25 @@ fn main() {
                 }
                 (None, None) => both_none += 1,
                 (None, Some(_)) => we_none += 1,
-                (Some(_), None) => they_none += 1,
+                (Some(o), None) => {
+                    they_none += 1;
+                    // the engine's answer when it had none: 0 (the walker already within the goal) or below (no way)
+                    let k = if *ans == 0.0 { 0 } else { 1 };
+                    they_kind[k] += 1;
+                    if k == 1 {
+                        *they_dest.entry((pt, e.x as i32, e.z as i32, goal as i32)).or_insert(0usize) += 1;
+                    }
+                    if they_ex.len() < 6 && k == 1 {
+                        they_ex.push(format!("{:.0},{:.0}->{:.0},{:.0} pt={pt} goal={goal:.0} ours={o:.0} engine={ans}", a.x, a.z, e.x, e.z));
+                    }
+                }
             }
         }
+        eprintln!("engine had no walk where ours had one: answered 0 (already there) {}, no way {}", they_kind[0], they_kind[1]);
+        for x in &they_ex { eprintln!("  no way by the engine: {x}"); }
+        let mut td: Vec<_> = they_dest.iter().collect();
+        td.sort_by(|a, b| b.1.cmp(a.1));
+        eprintln!("  ... at {} destinations; most: {:?}", td.len(), &td[..td.len().min(8)]);
         let ms = t.elapsed().as_secs_f64() * 1000.0;
         // the walks the pieces overrate most, with the fine field's answer beside them
         worst.sort_by(|a, b| b.0.total_cmp(&a.0));

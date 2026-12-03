@@ -777,6 +777,22 @@ impl Brain {
     /// 16710 path queries), so a pick past its share stops and goes on next frame with the paths it already has. Kept
     /// for one update only, the paths a cut pick had found were gone before it went on
     pub fn path_len(&self, g: &Game, pt: i32, from: Vec3, to: Vec3, goal: f32) -> Option<f32> {
+        // the walk from the ground read once (`start::walk_len`, the engine's path estimator's blocks), as a player reads
+        // the map: no engine question. Asked of the engine, the walks were a fifth of the AI's time in an 8v8 and grew
+        // with it - each answer ~1 ms at 10:00 and ~2 ms at 35:00 as the pathfinder filled, 16 AIs asking (rs279
+        // `[ANV-TIME]` summed: `path` 84 s a game minute at 10:00, 140 s at 35:00; `path@cv.full` 42 -> 91 s on the same
+        // ~45k walks). Against the engine's own 854,250 answers on rs275: median 4% under, 79% within 10%, over 4000
+        // elmos 98% within -15%..+14% (`ground_check --coarse --block 16`). Its 48,399 walks the engine had no way for
+        // are walks to a point no walker stands on (goal 0 into a base, ~1,190 each to 8 points), which the model walks to
+        // the ground beside. A move type the ground doesn't know (a flyer has none) asks the engine as before
+        if super::start::ground_of(self, g).knows(pt) {
+            // a field not kept is work (~0.25 ms, rs275: 7,117 in 1,958 ms with the pieces), a look the pick counts as
+            // it counted the engine's walk: past its share the pick stops and goes on next frame (`may_miss`)
+            if !super::start::walk_kept(self, pt, to) && !self.may_miss(super::FIELD) {
+                return None;
+            }
+            return super::start::walk_len(self, g, pt, from, to, goal);
+        }
         let key = (
             pt,
             from.x as i32,
@@ -847,6 +863,16 @@ impl Brain {
                 v.1 = now;
                 return v.0.clone();
             }
+        }
+        // the course over the ground read once, as its length (`start::walk_way`): no engine question; a field not kept is
+        // the pick's work as for a length (`FIELD`)
+        if super::start::ground_of(self, g).knows(pt) {
+            if !super::start::walk_kept(self, pt, to) && !self.may_miss(super::FIELD) {
+                return Vec::new();
+            }
+            let r = super::start::walk_way(self, g, pt, from, to, goal).unwrap_or_default();
+            self.walk_routes.borrow_mut().1.insert(key, (r.clone(), now));
+            return r;
         }
         // an engine walk, counted as the pick's like a walk's length (`path_len`): uncounted, a frame of a builder's pick
         // took 24 ms of courses after its budget was spent (rs275 replayed, 22:00: `after=24/1`, 43 ms). Refused, the pick
@@ -1293,28 +1319,51 @@ impl Brain {
             (from.d2(&at) - d.range_ground - unsure).max(0.0) / d.speed.max(f32::EPSILON)
         };
         let mut out: Vec<(i32, f32)> = Vec::new();
-        let mut known_m = 0.0;
-        let mut kinds: Vec<(i32, f32)> = Vec::new();
-        let mut com_known = false;
-        for e in self.world.enemies.values() {
-            let Some(d) = self
-                .def(e.def)
-                .filter(|d| d.mobile && d.is_armed() && (!d.builder || d.commander) && !d.flies)
-            else {
-                continue;
-            };
-            com_known |= d.commander;
-            if !d.commander {
-                known_m += d.cost_m;
-                match kinds.iter_mut().find(|k| k.0 == d.id) {
-                    Some(k) => k.1 += 1.0,
-                    None => kinds.push((d.id, 1.0)),
-                }
+        // each known enemy's walk here doesn't depend on the time asked: worked out once a frame and place
+        // (`raid_by_base`), only compared with `t` at each call
+        let key = (at.x.to_bits(), at.z.to_bits());
+        let kept = {
+            let mut c = self.raid_by_base.borrow_mut();
+            if c.0 != g.frame {
+                *c = (g.frame, Default::default());
             }
-            if walk_to(d, e.pos, e.uncertainty(&self.defs, g.frame, fastest)) <= t {
-                out.push((e.def, 1.0));
+            c.1.get(&key).cloned()
+        };
+        let base = match kept {
+            Some(b) => b,
+            None => {
+                let mut walks: Vec<(i32, f32)> = Vec::new();
+                let mut known_m = 0.0;
+                let mut kinds: Vec<(i32, f32)> = Vec::new();
+                let mut com_known = false;
+                for e in self.world.enemies.values() {
+                    let Some(d) = self
+                        .def(e.def)
+                        .filter(|d| d.mobile && d.is_armed() && (!d.builder || d.commander) && !d.flies)
+                    else {
+                        continue;
+                    };
+                    com_known |= d.commander;
+                    if !d.commander {
+                        known_m += d.cost_m;
+                        match kinds.iter_mut().find(|k| k.0 == d.id) {
+                            Some(k) => k.1 += 1.0,
+                            None => kinds.push((d.id, 1.0)),
+                        }
+                    }
+                    walks.push((e.def, walk_to(d, e.pos, e.uncertainty(&self.defs, g.frame, fastest))));
+                }
+                let b = std::rc::Rc::new((walks, known_m, kinds, com_known));
+                self.raid_by_base.borrow_mut().1.insert(key, b.clone());
+                b
+            }
+        };
+        for &(def, w) in &base.0 {
+            if w <= t {
+                out.push((def, 1.0));
             }
         }
+        let (known_m, mut kinds, com_known) = (base.1, base.2.clone(), base.3);
         if !com_known {
             if let Some(c) = self.def(self.their_com) {
                 // never seen: at their start now, building there (a commander builds its base first) and walking from
@@ -1514,6 +1563,101 @@ impl Brain {
             self.held_cache.borrow_mut().1.insert(key, v);
         }
         v
+    }
+
+    /// What a spot holds for an extractor `d` put up by a builder of kind `b` this update, whoever the builder is: the
+    /// towers over it, their defenders there, the raid that first comes, the share held, won back, its record, the
+    /// builder's own hold, when the first raider can be there and the hold with each tower `b` can put beside it.
+    /// `whole`: the share held without it (`spot_hold`)
+    #[allow(clippy::too_many_arguments)]
+    pub fn mex_facts_at(
+        &self,
+        g: &Game,
+        at: Vec3,
+        b: &Def,
+        d: &Def,
+        ready: f32,
+        raider: f32,
+        whole: f32,
+    ) -> super::MexFacts {
+        // a spot inside the reach of an enemy tower we have seen is theirs from the start: what goes up there,
+        // and the builder putting it up, is under fire at once (rs068: armamex@4312,1832 by a Twin Guard, the
+        // army sent to defend it lost 17 Pawns, 9 to the tower)
+        let _m1 = TimeOnDrop::new(self, "mex.cover");
+        let towered = self.tower_covers(at, b);
+        // and where their defenders already stand (their base, their commander, a tower over it), it is never
+        // safe for a moment: the raid's trip from their base is not what we meet there (rs111: Construction
+        // Bots sent to BARb's own corner, `mex:armmex@32,1952 v=8925 held=0.00 won=0.62`, as if it were
+        // ours until a raid walked out)
+        let guarded = !self.defenders(at, 0.0).is_empty();
+        drop(_m1);
+        let _m2 = TimeOnDrop::new(self, "mex.held");
+        // the raid as it stands when it can first be there (raid_by)
+        let (raid, raid_hp, arrive) = self.raid_first_memo(g, at, ready, raider);
+        let held = if towered { 0.0 } else { self.spot_held_memo(at, d, &raid, raid_hp, whole, None) };
+        // a spot the raid takes is not lost for good: our army comes back to it, wins it at its share against
+        // the raid and the extractor goes up again - the income runs again from then, for a second extractor's
+        // cost (rs070: `mex:armmex@904,2296 v=8 [kept=8/555 held=0.00]` 1027 from our start, with nobody
+        // there; extractors stopped at 11 from 8:19 while the army stood forward)
+        // won back against the raid as it stands by the time we are there: it has grown meanwhile
+        // (under a tower of theirs: the whole time left, read by the pick)
+        let (back, won) = if towered {
+            (0.0, 0.0)
+        } else {
+            let key = (at.x.to_bits(), at.z.to_bits(), ready.to_bits(), raider.to_bits(), held.to_bits());
+            let cached = {
+                let mut c = self.back_cache.borrow_mut();
+                if c.0 != self.memo_period() {
+                    *c = (self.memo_period(), Default::default());
+                }
+                c.1.get(&key).copied()
+            };
+            cached.unwrap_or_else(|| {
+                if !self.may_miss(LOOK) {
+                    return (0.0, 0.0);
+                }
+                let _t = TimeOnDrop::new(self, "memo.back_miss");
+                let back = self.retake(at, &raid, held).0;
+                let _rb = TimeOnDrop::new(self, "rt.raid_by");
+                let later = self.raid_by(g, at, arrive + back, self.their_first());
+                drop(_rb);
+                let v = (back, self.retake(at, &later, held).1);
+                if !self.miss_over.get() {
+                    self.back_cache.borrow_mut().1.insert(key, v);
+                }
+                v
+            })
+        };
+        drop(_m2);
+        let _m3 = TimeOnDrop::new(self, "mex.life");
+        let life = self.spot_life(g, at, d);
+        drop(_m3);
+        // or with a tower of ours beside it: a player who takes a spot the raid comes to puts a tower by it
+        // within seconds (the Hooked winner 1415ee6a: extractor (1104,688) at 3:50, Sentries (944,592) and
+        // (960,736) at 4:10 and 4:28; extractor (80,1952) at 7:27, Sentries (80,1840) and (144,1808) by 7:46;
+        // f2b2c46a held the middle with towers at (1696-1760,1200-1408) from 2:47). Valued alone the spot read
+        // lost and a tower guarded nothing until it stood, so neither went up: rs262 held one extractor for 20 of
+        // 29 minutes, the best spot (1096,632) `held=0.00 won=0.11-0.18 raid=16-22` while 1415ee6a's spot was
+        // the same. The pair is weighed: the extractor is held at the extractor's share until the tower
+        // stands, at the share with the tower after, for the tower's metal and the part of it the raid kills
+        let _m4 = TimeOnDrop::new(self, "mex.pair");
+        let mut towers = Vec::new();
+        if !towered && held < 1.0 && raid_hp > 0.0 {
+            for t in b.options.iter().filter_map(|&i| self.def(i)).filter(|t| {
+                !t.mobile && !t.factory && !t.builder && !t.is_mex() && t.is_armed() && t.range_ground > 0.0
+            }) {
+                towers.push((t.id, self.spot_held_memo(at, d, &raid, raid_hp, held, Some(t))));
+            }
+        }
+        drop(_m4);
+        // the builder's own hold: the extractor may be hidden from them (a Twilight, cloaked), the builder
+        // putting it up is not (rs111: `mex:armamex@32,1952 v=18024 [held=1.00 won=0.64 risk=0]`, the plain
+        // extractor at the same spot `held=0.00`)
+        let own = if towered { 0.0 } else { self.spot_held_memo(at, b, &raid, raid_hp, whole, None) };
+        // the builder is at risk too: for the part of its trip and build a raider can already be there, it
+        // is lost at the enemy's share (rs038: 5 of 9 Construction Bots died at far extractors by 5:00)
+        let reach = (ready + at.d2(&self.enemy_home) / raider.max(f32::EPSILON)).min(self.foe_reach(g, at));
+        super::MexFacts { towered, guarded, raid, raid_hp, arrive, held, back, won, life, own, reach, towers }
     }
 
     pub fn raid_first_memo(
@@ -2594,7 +2738,7 @@ impl Brain {
                     .filter(|(_, o)| **o)
                     .map(|(s, _)| s.metal * d.extracts)
                     .sum();
-                for (s, &is_open) in self.spots.iter().zip(&open) {
+                for (si, (s, &is_open)) in self.spots.iter().zip(&open).enumerate() {
                     // an extractor of ours that makes less than this one is a spot too: built over, it makes the difference
                     // (a player's advanced constructors go to their extractors first; rs077: BARb's advanced lab at 13:39,
                     // Mohos from 17:00, 12 by 26:00 and income 162.6 against our 57.1 - we had no such job, so an advanced
@@ -2619,7 +2763,9 @@ impl Brain {
                             _ => continue,
                         }
                     };
+                    let _m0 = TimeOnDrop::new(self, "mex.walk");
                     let tt = self.travel_secs(g, b, o.pos, s.pos);
+                    drop(_m0);
                     if !tt.is_finite() {
                         continue;
                     }
@@ -2640,112 +2786,58 @@ impl Brain {
                     // a spot inside the reach of an enemy tower we have seen is theirs from the start: what goes up there,
                     // and the builder putting it up, is under fire at once (rs068: armamex@4312,1832 by a Twin Guard, the
                     // army sent to defend it lost 17 Pawns, 9 to the tower)
-                    let _m1 = TimeOnDrop::new(self, "mex.cover");
-                    let towered = self.tower_covers(s.pos, b);
-                    // and where their defenders already stand (their base, their commander, a tower over it), it is never
-                    // safe for a moment: the raid's trip from their base is not what we meet there (rs111: Construction
-                    // Bots sent to BARb's own corner, `mex:armmex@32,1952 v=8925 held=0.00 won=0.62`, as if it were
-                    // ours until a raid walked out)
-                    // (now: with the unseen army standing at their base, their base reads guarded; with the trip's time, every spot
-                    // a raider reaches would, and the raid's own timing below already says when that is)
-                    let guarded = !self.defenders(s.pos, 0.0).is_empty();
-                    let safe = if towered || guarded {
+                    // the spot's facts for this builder's kind, worked out once an update (`mex_facts_at`)
+                    let f = {
+                        let key = (si, b.id, d.id);
+                        let kept = {
+                            let mut c = self.mex_facts.borrow_mut();
+                            if c.0 != self.memo_period() {
+                                *c = (self.memo_period(), Default::default());
+                            }
+                            c.1.get(&key).cloned()
+                        };
+                        match kept {
+                            Some(f) => f,
+                            None => {
+                                let f = std::rc::Rc::new(self.mex_facts_at(g, s.pos, b, d, ready, raider, held));
+                                if !self.miss_over.get() {
+                                    self.mex_facts.borrow_mut().1.insert(key, f.clone());
+                                }
+                                f
+                            }
+                        }
+                    };
+                    let towered = f.towered;
+                    let safe = if towered || f.guarded {
                         0.0
                     } else {
                         (ready + s.pos.d2(&self.enemy_home) / raider.max(f32::EPSILON) - tt - tb)
                             .clamp(0.0, left)
                     };
-                    drop(_m1);
-                    let _m2 = TimeOnDrop::new(self, "mex.held");
-                    // the raid as it stands when it can first be there (raid_by)
-                    let (raid_s, en_s, arrive) = self.raid_first_memo(g, s.pos, ready, raider);
-                    let held = if towered {
-                        0.0
-                    } else {
-                        self.spot_held_memo(s.pos, d, &raid_s, en_s, held, None)
-                    };
-                    // a spot the raid takes is not lost for good: our army comes back to it, wins it at its share against
-                    // the raid and the extractor goes up again - the income runs again from then, for a second extractor's
-                    // cost (rs070: `mex:armmex@904,2296 v=8 [kept=8/555 held=0.00]` 1027 from our start, with nobody
-                    // there; extractors stopped at 11 from 8:19 while the army stood forward)
-                    // won back against the raid as it stands by the time we are there: it has grown meanwhile
-                    let (back, won) = if towered {
-                        (left, 0.0)
-                    } else {
-                        let key = (
-                            s.pos.x.to_bits(),
-                            s.pos.z.to_bits(),
-                            ready.to_bits(),
-                            raider.to_bits(),
-                            held.to_bits(),
-                        );
-                        let cached = {
-                            let mut c = self.back_cache.borrow_mut();
-                            if c.0 != self.memo_period() {
-                                *c = (self.memo_period(), Default::default());
-                            }
-                            c.1.get(&key).copied()
-                        };
-                        cached.unwrap_or_else(|| {
-                            if !self.may_miss(LOOK) {
-                                return (0.0, 0.0);
-                            }
-                            let _t = TimeOnDrop::new(self, "memo.back_miss");
-                            let back = self.retake(s.pos, &raid_s, held).0;
-                            let _rb = TimeOnDrop::new(self, "rt.raid_by");
-                            let later = self.raid_by(g, s.pos, arrive + back, self.their_first());
-                            drop(_rb);
-                            let v = (back, self.retake(s.pos, &later, held).1);
-                            if !self.miss_over.get() {
-                                self.back_cache.borrow_mut().1.insert(key, v);
-                            }
-                            v
-                        })
-                    };
-                    drop(_m2);
-                    let _m3 = TimeOnDrop::new(self, "mex.life");
+                    let (raid_s, arrive) = (&f.raid, f.arrive);
+                    let held = f.held;
+                    let (back, won) = if towered { (left, 0.0) } else { (f.back, f.won) };
                     let again = (left - safe - back - tb).max(0.0);
-                    let (spot_kept, spot_met) =
-                        Self::spot_odds(self.spot_life(g, s.pos, d), tb, left);
+                    let (spot_kept, spot_met) = Self::spot_odds(f.life, tb, left);
                     let kept =
                         (safe + (left - safe) * held + (1.0 - held) * won * again).min(spot_kept);
-                    // or with a tower of ours beside it: a player who takes a spot the raid comes to puts a tower by it
-                    // within seconds (the Hooked winner 1415ee6a: extractor (1104,688) at 3:50, Sentries (944,592) and
-                    // (960,736) at 4:10 and 4:28; extractor (80,1952) at 7:27, Sentries (80,1840) and (144,1808) by 7:46;
-                    // f2b2c46a held the middle with towers at (1696-1760,1200-1408) from 2:47). Valued alone the spot read
-                    // lost and a tower guarded nothing until it stood, so neither went up: rs262 held one extractor for 20 of
-                    // 29 minutes, the best spot (1096,632) `held=0.00 won=0.11-0.18 raid=16-22` while 1415ee6a's spot was
-                    // the same. The pair is weighed: the extractor is held at the extractor's share until the tower
-                    // stands, at the share with the tower after, for the tower's metal and the part of it the raid kills
-                    drop(_m3);
-                    let _m4 = TimeOnDrop::new(self, "mex.pair");
+                    // or with a tower of ours beside it (the pair: see `mex_facts_at`)
                     let mut pair: Option<(f32, f32, f32, f32, &Def, f32)> = None;
-                    if !towered && held < 1.0 && en_s > 0.0 {
-                        for t in b.options.iter().filter_map(|&i| self.def(i)).filter(|t| {
-                            !t.mobile
-                                && !t.factory
-                                && !t.builder
-                                && !t.is_mex()
-                                && t.is_armed()
-                                && t.range_ground > 0.0
-                        }) {
-                            let held_t =
-                                self.spot_held_memo(s.pos, d, &raid_s, en_s, held, Some(t));
-                            let tb_t = self.build_secs(eco, b.build_speed, t);
-                            let first = (tb_t - safe).clamp(0.0, (left - safe).max(0.0));
-                            let kept_t = (safe
-                                + first * held
-                                + (left - safe - first).max(0.0) * held_t
-                                + (1.0 - held_t) * won * again)
-                                .min(spot_kept);
-                            let cost = t.value(ev) * (1.0 + (1.0 - held_t));
-                            let extra = gain * (kept_t - kept) - cost;
-                            if extra > 0.0 && pair.as_ref().is_none_or(|p| extra > p.0) {
-                                pair = Some((extra, kept_t, cost, tb_t, t, held_t));
-                            }
+                    for &(tid, held_t) in &f.towers {
+                        let Some(t) = self.def(tid) else { continue };
+                        let tb_t = self.build_secs(eco, b.build_speed, t);
+                        let first = (tb_t - safe).clamp(0.0, (left - safe).max(0.0));
+                        let kept_t = (safe
+                            + first * held
+                            + (left - safe - first).max(0.0) * held_t
+                            + (1.0 - held_t) * won * again)
+                            .min(spot_kept);
+                        let cost = t.value(ev) * (1.0 + (1.0 - held_t));
+                        let extra = gain * (kept_t - kept) - cost;
+                        if extra > 0.0 && pair.as_ref().is_none_or(|p| extra > p.0) {
+                            pair = Some((extra, kept_t, cost, tb_t, t, held_t));
                         }
                     }
-                    drop(_m4);
                     let (kept, guard_m, guard_s, guard_note) = match &pair {
                         Some((_, k, c, tb_t, t, ht)) => {
                             (*k, *c, *tb_t, format!(" pair={} held_t={ht:.2}", t.name))
@@ -2764,6 +2856,7 @@ impl Brain {
                     // this map, 1415ee6a 54.6 skill, took the middle extractor at 0:20 and the corner by constructor at 2:54)
                     // Its cost is paid whoever builds it, so against that it cancels (charged in full, the middle
                     // extractor 480 from home read below its cost and left the opening too, rs171 decide f=0).
+                    let _m5 = TimeOnDrop::new(self, "mex.risk");
                     let other = if b.commander {
                         self.other_builder_at(g, s.pos, bid)
                     } else {
@@ -2789,27 +2882,13 @@ impl Brain {
                     } else {
                         0.0
                     };
-                    // the builder is at risk too: for the part of its trip and build a raider can already be there, it
-                    // is lost at the enemy's share (rs038: 5 of 9 Construction Bots died at far extractors by 5:00)
-                    let reach = (ready + s.pos.d2(&self.enemy_home) / raider.max(f32::EPSILON))
-                        .min(self.foe_reach(g, s.pos));
+                    // the builder is at risk too (when a raider can first be there, and its own hold: `mex_facts_at`)
+                    let (reach, own) = (f.reach, f.own);
                     // and the commander is the one unit their whole army comes for: where its death ends the game, a raid
                     // the spot's guard beats is not the fight it meets - the share it is held at is the whole army's
                     // (rs075: armcom at (3636,2891), 2100 out, `held=1.00 ... risk=72` against the raid mix, killed by
                     // 4 Lashers (cormist) and a Brute while our army was 3078 against 5210)
-                    // the builder's own hold: the extractor may be hidden from them (a Twilight, cloaked), the builder
-                    // putting it up is not (rs111: `mex:armamex@32,1952 v=18024 [held=1.00 won=0.64 risk=0]`, the plain
-                    // extractor at the same spot `held=0.00`)
-                    let own = if towered {
-                        0.0
-                    } else {
-                        self.spot_held(s.pos, b, &raid_s, en_s, whole, None, None, None)
-                    };
-                    // - the army that can be there while it is out: whatever of theirs reaches the spot before the
-                    // commander is home again (raid_by over its walk there, its build and its walk back). Their whole army
-                    // read at once held our commander at its home share before their first lab was up (rs249 0:36: the
-                    // middle extractor `held=1.00 raid=1.0 risk=10201`, a Hovercraft Platform instead; one extractor all
-                    // game, the winner 1415ee6a's commander took it at 0:20); late in a game the window covers it all (rs075)
+                    let _r3 = TimeOnDrop::new(self, "mex.r.com");
                     let held_b = if b.commander {
                         let out = tt + tb + s.pos.d2(&self.home) / b.speed.max(f32::EPSILON);
                         let late = self.raid_by(g, s.pos, out, self.their_first());
@@ -2827,13 +2906,18 @@ impl Brain {
                     // happened with whatever guard we had, so the modelled hold does not discount it again: multiplied by
                     // (1 - held) it vanished where held read 1 (rs182: `1096,632 held=0.99 met=0.15 risk=1`; the spot at
                     // (1984,640) was begun 7 times and lost 7)
+                    drop(_r3);
+                    let _r4 = TimeOnDrop::new(self, "mex.r.stake");
                     let risk = self.at_stake(g, eco, b)
                         * ((1.0 - held_b) * exposure(reach, tt + tb)).max(spot_met);
+                    drop(_r4);
                     // its energy over the time it stands: an upkeep is met by building the energy for it, which a player
                     // does rather than skip the extractor - the shortage's price holds only until that producer stands
                     // (rs179 0:36: `pE=15.078`, the first extractor `v=-5622` for its upkeep at that price over 132 s, a
                     // Tidal built instead and the first extractor at 1:32; by 3:00 `v=-294653`, lost at 4:00)
                     let ge = self.energy_flow(b, g, eco, ge, kept);
+                    drop(_m5);
+                    let _m6 = TimeOnDrop::new(self, "mex.note");
                     let v = gain * kept + ge - paid - rebuild - risk - idle - guard_m;
                     // (its metal kept, its energy, and what it costs in metal: the extractor, its rebuild, the builder at risk and the
                     // yield stopped while it goes up - each priced below at the same price as its metal)
@@ -6059,13 +6143,20 @@ impl Brain {
                     .collect();
                 moved.sort_unstable_by(|a, b| b.cmp(a));
                 eprintln!(
-                    "[ANV-ATTEMPT] f={} bid={bid} retry={} cut={} spent={:.1} floor={:.1} looks={:?} {}",
+                    "[ANV-ATTEMPT] f={} bid={bid} retry={} cut={} spent={:.1} floor={:.1} looks={:?} kept=p{}:held{}/{}:facts{}/{}:raid{}/{} {}",
                     g.frame,
                     self.pick_cut == Some((bid, queued)),
                     self.miss_over.get(),
                     self.pick_spent.get(),
                     self.pick_floor.get(),
                     std::array::from_fn::<i64, KINDS, _>(|k| self.looks_ever[k].get() - ever0[k]),
+                    self.memo_period(),
+                    self.held_cache.borrow().0,
+                    self.held_cache.borrow().1.len(),
+                    self.mex_facts.borrow().0,
+                    self.mex_facts.borrow().1.len(),
+                    self.raid_first_cache.borrow().0,
+                    self.raid_first_cache.borrow().1.len(),
                     moved.iter().take(6).map(|(n, k)| format!("{k}={n}")).collect::<Vec<_>>().join(" ")
                 );
             }
@@ -7223,19 +7314,32 @@ impl Brain {
             let (_, raider, ready) = self.spot_hold(g);
             (self.at_stake(g, eco, b), self.com_hold(), raider, ready)
         });
-        for (bound, f, _, _, _) in cand {
+        for (bound, f, p0, _, _) in cand {
             if bound <= best_rate {
                 break;
+            }
+            // first what the place last read decides: the reclaim takes no less than nothing, so busy is at least the walk,
+            // and a wreck whose walk alone outlasts the horizon, or that a foe reaches before the walk ends, is out whatever
+            // its share is now. Asking every weighed wreck's share first was 18,027 questions in one minute with 17,989 of
+            // them the answer they had (rs275 replayed, minute 34, `Feature_getReclaimLeft@reclaim_best`)
+            let tt0 = self.travel_secs(g, b, at, p0);
+            if !tt0.is_finite() || tt0 > h {
+                continue;
+            }
+            let reach0 = self.foe_reach(g, p0);
+            if reach0 <= tt0 {
+                continue;
             }
             // asked now: the share left may have fallen and the wreck been shoved since they were read
             let tr = g.feature_reclaim_time(f) / b.reclaim_speed;
             let p = g.feature_pos(f);
-            let tt = self.travel_secs(g, b, at, p);
+            let moved = p.d2(&p0) > f32::EPSILON;
+            let tt = if moved { self.travel_secs(g, b, at, p) } else { tt0 };
             let busy = tt + tr;
             if !busy.is_finite() || busy > h {
                 continue;
             }
-            let reach = self.foe_reach(g, p);
+            let reach = if moved { self.foe_reach(g, p) } else { reach0 };
             if reach <= busy {
                 continue;
             }

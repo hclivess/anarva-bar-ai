@@ -182,6 +182,14 @@ impl World {
         self.read_at = f;
         let mut gone: Vec<i32> = Vec::new();
         let mut taken: Vec<i32> = Vec::new();
+        // where a builder of ours can mend by now: its reach from where it stood at the last read, plus the way it can
+        // have come since (unit facts)
+        let menders: Vec<(Vec3, f32)> = self
+            .own
+            .values()
+            .filter_map(|o| defs.get(o.def).filter(|d| d.builder && o.done).map(|d| (o.pos, d)))
+            .map(|(p, d)| (p, d.build_distance + d.speed * (f - since).max(0) as f32 / 30.0))
+            .collect();
         for o in self.own.values_mut() {
             let d = defs.get(o.def);
             if d.map_or(true, |d| d.mobile) {
@@ -192,7 +200,21 @@ impl World {
                 o.progress = g.unit_progress(o.id);
             }
             let full = o.done && d.is_some_and(|d| o.hp >= d.health) && o.hit < since;
-            if !full {
+            // a finished one hurt before, unhit since and out of every builder's reach regains only its own healing
+            // (unit facts: `auto_heal` a second, `idle_heal` on top from `idle_time` frames after its last hit): worked
+            // out, not asked. Asked again each read while damaged, the questions grew with the hurt units the game
+            // piled up (rs275 replayed: `Unit_getHealth@w.refresh` 4.3 a unit in use a minute at 10:00-12:00, 13.7 at
+            // 19:00-24:00). Read once it would be whole, to see it so
+            let healed = d.filter(|_| !full && o.done && o.hit < since).and_then(|d| {
+                let secs = (f - since).max(0) as f32 / 30.0;
+                let idle = (f - since.max(o.hit + d.idle_time)).max(0) as f32 / 30.0;
+                let hp = o.hp + d.auto_heal * secs + d.idle_heal * idle;
+                let mended = menders.iter().any(|(p, r)| p.d2(&o.pos) <= *r);
+                (hp < d.health && !mended).then_some(hp)
+            });
+            if let Some(hp) = healed {
+                o.hp = hp;
+            } else if !full {
                 o.hp = g.unit_health(o.id);
                 // a unit the engine no longer knows is gone, whether or not an event said so: kept, it reads (0,0) from
                 // here on (rs116: from 12:00 the army stood on `defend kept (0,0)` for 8 minutes, the front being the

@@ -317,7 +317,7 @@ Owner: "army moves one by one", "your formations are shit" (rs228: more members 
   `changed` or its place moved more than it walks in a tick.
 - While unchanged, a member with an empty queue gets `fight_to` the target. Posted members get `fight_to` their post; a
   member leaving a post rejoins the body's target.
-- Logs: `[ANV-FORM] f= <mode> n= sent= waiting= slowest=<s>s <name>#id@x,z d= was= wave=a/b` (army.rs:3672), then every tick,
+- Logs: `[ANV-FORM] f= <mode> n= sent= why=new/tgt/form/go waiting= slowest=<s>s <name>#id@x,z d= was= wave=a/b` (army.rs:3882), then every tick,
   kept or changed (rs091): `[ANV-ARMY] f= <mode>[ kept] (x,z) n= spacing= ours= enemy= unseen= unknown_m= here= hit=
   <prior_note> meet= att= n_att= gs_min=<s>@x,z <why>` (army.rs:3679). `why`: attack `[com= search= case= taken= killed=
   loss= home_lost= home= raid_t= army_m= keep= approach= t= t_fight= reinf= razed= t_hold= field= hold= gs= guard= way= route=

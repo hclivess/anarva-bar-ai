@@ -20,6 +20,23 @@ pub type FrameCache<K, V> = std::cell::RefCell<(i32, crate::det::HashMap<K, V>)>
 pub type HeldKey = (u32, u32, i32, Vec<(i32, u32)>, u32, u32, i32);
 /// a spot's win-back inputs as bits: the spot, when their first raider is ready, its speed, the share held
 pub type BackKey = (u32, u32, u32, u32, u32);
+/// what a spot holds for an extractor of one kind put up by a builder of one kind this update, whoever the builder is
+/// (`Brain::mex_facts`): everything of the extractor pick but the builder's own walk and what depends on it
+pub struct MexFacts {
+    pub towered: bool,
+    pub guarded: bool,
+    pub raid: Vec<(i32, f32)>,
+    pub raid_hp: f32,
+    pub arrive: f32,
+    pub held: f32,
+    pub back: f32,
+    pub won: f32,
+    pub life: Option<f32>,
+    pub own: f32,
+    pub reach: f32,
+    /// each tower the builder can put beside it, and the share held with it
+    pub towers: Vec<(i32, f32)>,
+}
 /// a raid against our mix, with the prices its dps reads (`Defs::dps_n`: their energy income and store, the spacing)
 pub type EnKey = (Vec<(i32, u32)>, Vec<(i32, u32)>, u32, u32, u32);
 /// (stamp: e_inc, e_sto_theirs, spacing bits, landed_n) and dps by (shooter, mix bits)
@@ -52,7 +69,9 @@ pub const SITE: usize = 3;
 pub const WALK: usize = 4;
 /// a build site searched by the engine (`build_site`): uncounted, a builder's order took 137-193 in one frame
 pub const BUILD: usize = 5;
-pub const KINDS: usize = 6;
+/// a walk field the ground model works out (`start::walk_len`): a search over the ground's pieces, ours, no engine question
+pub const FIELD: usize = 6;
+pub const KINDS: usize = 7;
 /// the walks a pick cut short takes again when it goes on: a tower site walk's results are not kept (a spot walk's are,
 /// spot by spot: `cv_spot_cache`)
 pub const REDONE: [usize; 1] = [SITE];
@@ -79,7 +98,11 @@ pub const FRAME_MS: f64 = 1000.0 / 30.0;
 /// Walks and searches charged at the 99.9th percentile (6.092, 5.229): at the 99th, the frames where several of the tail's
 /// walks or searches came together ran 34-47 ms (16 frames to 25:00, rs275 replayed with the questions bound by change:
 /// 8 walks at 5.2 ms against 3.991 charged, f=42117), and picks no longer starve at it (the site and queue caches)
-pub const LOOK_MS: [f64; KINDS] = [0.102, 0.037, 0.071, 0.447, 6.092, 5.229];
+/// A walk field of the ground model, not the engine's walk: charged as the engine's walk (6.092), a pick at 33:00 took
+/// 2-5 of them a frame and was cut every frame for the rest of the minute, each attempt redoing its cheap part
+/// (rs275 replayed 32:00-33:00, `ANV-ATTEMPT`: 1,599 attempts of 8 builders, the commander 401); a field measured
+/// 0.25 ms at the mean (rs275, `walk_field` 7,117 in 1,958 ms) and 2.5 at the most of a minute's mean
+pub const LOOK_MS: [f64; KINDS] = [0.102, 0.037, 0.071, 0.447, 6.092, 5.229, 2.5];
 /// the same for one army pass or one attack target it weighs (`army_share`): 0.022-0.030 ms at the median, 0.073 at
 /// the 99th on rs266; 0.188 at the 99th on rs275 to 25:00 (`perf_check --cost`), the walks of army routes now counted
 /// with the pass
@@ -282,6 +305,15 @@ pub struct Brain {
     /// a spot's win-back after the first raid this frame, by (spot, ready, raider, held): the mex job's `retake`s and
     /// `raid_by`, the same for every builder
     pub back_cache: FrameCache<BackKey, (f32, f32)>,
+    /// a spot's facts for the extractor pick, by (spot, builder kind, extractor kind), for the update (`MexFacts`): the
+    /// same for every builder of a kind, worked out once instead of at each builder's pick (rs275 replayed, 33:00:
+    /// `mex=7272/2596` ms/picks a game minute over 226,676 spots). Bounded by the spots and the kinds
+    pub mex_facts: FrameCache<(usize, i32, i32), std::rc::Rc<MexFacts>>,
+    /// `raid_by`'s part that doesn't read the time asked, by place for the frame: each known armed enemy's walk there (in
+    /// the world's order), the fighter metal known, the kinds seen, whether their commander is known. Walked over every
+    /// enemy at each call, the commander's round trip at every spot alone was `mex.r.com=421/123239` ms a game minute
+    /// (rs275 replayed, 12:00). Bounded by the places asked in one frame
+    pub raid_by_base: FrameCache<(u32, u32), std::rc::Rc<(Vec<(i32, f32)>, f32, Vec<(i32, f32)>, bool)>>,
     /// a raid's strength against our mix (`raid_strength`), by everything it reads; emptied every frame. Every spot's
     /// hold asked it again for the same raid (rs266 31:00 replayed: `held.en=1739/89374` ms)
     pub en_cache: std::cell::RefCell<crate::det::HashMap<EnKey, f32>>,
@@ -358,10 +390,12 @@ pub struct Brain {
     /// The ground, read once when a walk first needs it (`walk_len`): the slope map, the water depth, the move types
     pub ground: std::cell::OnceCell<ground::Ground>,
     /// each move type's pieces (`ground::Coarse`), made once: the ground has no building at the start
-    pub coarse: std::cell::RefCell<crate::det::HashMap<i32, std::rc::Rc<ground::Coarse>>>,
+    pub coarse: std::cell::RefCell<crate::det::HashMap<i32, Option<std::rc::Rc<ground::Coarse>>>>,
     /// the fields from the walks' starts, by (move type, square), for the update they were made in: the start's
     /// reasoning walks from one place to all it weighs, then moves on (see `walk_len`)
-    pub coarse_fields: std::cell::RefCell<(i32, crate::det::HashMap<(i32, u32), std::rc::Rc<(Vec<u32>, Vec<f32>)>>)>,
+    pub coarse_fields: std::cell::RefCell<(i32, crate::det::HashMap<(i32, u32), (Option<std::rc::Rc<(Vec<u32>, Vec<f32>)>>, i32)>)>,
+    /// `coarse_fields`' size after its last trim (`walk_len`)
+    pub coarse_base: std::cell::Cell<usize>,
     pub enemy_cache: std::cell::RefCell<Option<(f32, std::rc::Rc<army::EnemyCtx>)>>,
     pub force_cache: std::cell::RefCell<Option<(f32, std::rc::Rc<army::ForceCtx>)>>,
     /// their metal income as read from their extractors seen (at least ours), and its sum over the game
@@ -824,6 +858,8 @@ impl Brain {
             found_nothing: Default::default(),
             epoch: -1,
             back_cache: Default::default(),
+            mex_facts: Default::default(),
+            raid_by_base: Default::default(),
             raid_way_cache: Default::default(),
             behind_cache: Default::default(),
             raid_home: Vec::new(),
@@ -842,6 +878,7 @@ impl Brain {
             ground: Default::default(),
             coarse: Default::default(),
             coarse_fields: Default::default(),
+            coarse_base: Default::default(),
             their_m_inc: 0.0,
             their_income_total: 0.0,
             wreck_share: 0.0,
@@ -955,16 +992,39 @@ impl Brain {
                 .first()
                 .copied()
                 .unwrap_or((f32::MIN, theirs.center()));
+            // where they may stand, likeliest first: where a scout looks while no lab of theirs is seen. One player: every
+            // start it may have taken. n players: one start each, as each chooses seeing its allies' (start.rs
+            // `their_players_starts`): the box's every candidate summed near our corner and drew every scout there (rs278)
+            let n_their = b.setup.team_ally.values().filter(|&&a| a != g.ally).count();
+            let guessed = if n_their > 1 {
+                // what one look rules out: the least sight of the fighters our labs make (a scout is one of them) and their
+                // commander's build reach, where its first buildings stand (army.rs `scout`: `out`)
+                let sight = oc
+                    .options
+                    .iter()
+                    .filter_map(|&l| b.def(l))
+                    .filter(|l| l.factory)
+                    .flat_map(|l| l.options.iter().filter_map(|&u| b.def(u)))
+                    .filter(|u| u.mobile && !u.builder && u.los > 0.0)
+                    .map(|u| u.los)
+                    .fold(f32::INFINITY, f32::min);
+                let look = if sight.is_finite() { sight + tc.build_distance } else { 0.0 };
+                b.their_players_starts(g, theirs, (ours, mine), tc, oc, &starts, n_their, look)
+            } else {
+                starts
+                    .into_iter()
+                    .map(|(v, p)| (v, Vec3::new(p.x, g.elevation(p.x, p.z), p.z)))
+                    .collect()
+            };
             // a value below zero is a start too: what the other side holds counts against it (start.rs), so any weighed
             // candidate stands (rs128: v=-182 left the assumed start at the box centre)
-            if v > f32::MIN {
+            // (the first the game allows: a start it refuses is not where they stand)
+            if let Some(&(_, q)) = guessed.first() {
+                b.enemy_home = q;
+            } else if v > f32::MIN {
                 b.enemy_home = Vec3::new(p.x, g.elevation(p.x, p.z), p.z);
             }
-            // the other starts they may have taken, likeliest first: where a scout looks while no lab of theirs is seen
-            b.their_starts = starts
-                .into_iter()
-                .map(|(v, p)| (v, Vec3::new(p.x, g.elevation(p.x, p.z), p.z)))
-                .collect();
+            b.their_starts = guessed;
             let top: Vec<String> = b
                 .their_starts
                 .iter()
@@ -1220,9 +1280,9 @@ impl Brain {
             let (l0, a0) = self.frame_looks;
             let parts: Vec<String> = (0..5).map(|i| format!("{:.2}", self.time_ms[i] - before[i])).collect();
             eprintln!(
-                "[ANV-FRAME] f={f} ms={ms:.3} parts={} look={} plan={} spot={} site={} walk={} build={} army={}",
+                "[ANV-FRAME] f={f} ms={ms:.3} parts={} look={} plan={} spot={} site={} walk={} build={} field={} army={}",
                 parts.join("/"), now[LOOK] - l0[LOOK], now[PLAN] - l0[PLAN], now[SPOT] - l0[SPOT], now[SITE] - l0[SITE],
-                now[WALK] - l0[WALK], now[BUILD] - l0[BUILD],
+                now[WALK] - l0[WALK], now[BUILD] - l0[BUILD], now[FIELD] - l0[FIELD],
                 army - a0
             );
             self.frame_looks = (now, army);

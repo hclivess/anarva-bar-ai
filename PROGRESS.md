@@ -3520,3 +3520,80 @@ rs275 replayed to 25:00 with `decide` (All That Glitters, team 0), not yet insta
     (`Unit_getCurrentCommands@army.rejoin` 426 of 489 asked again), which a new tape won't do.
 - **Next.** rs278's tape parts at its first line, since it predates the start rules. The gate tapes are re-recorded with
   the next games.
+
+### Scouts look at every enemy start (owner: "you sent the scouts behind yourself ... you knew the enemy starting position and sent nothing there")
+
+rs278 (8v8 Anarvā, Supreme Isthmus): no scout went to our own box. But all 88 of ally 0's scout sends went within ~500 of
+(7345,5148). That is one enemy start, the corner nearest us, while seven enemies started elsewhere. The guess held all
+1,321 candidates of one player's valuation, and the scout's gain sums the values within reach, so the dense corner won
+every time. The fix places one start per enemy player, each seeing those placed before it, as their players place them,
+and refuses a start where the game would. The scout takes the best unseen guess, then searches the box. Replayed on
+rs278 (team 0): 5 of 8 guesses fall within 220 of a real start, and the cost is 5.4 s for 7 starts (the build-reach grid
+took 41.7 s). Against humans their markers are visible to players but not to the AI (SCRIPT_SIGHT, still blind).
+
+### The start check covers the commander's whole footprint (rs279)
+
+rs279 ran 7798064's start check: 2 of team 0's 8 starts were still refused by the game. The fifth AI sent
+(1667.5,9519.5); the log rounds it to (1668,9520), a different square. The square under the point has a slope of 0.261,
+but the next square, which the commander's footprint covers, has 0.852 (the commander climbs 0.412). BAR's gadget tests
+the whole footprint (`TestMoveOrder`, not centre-only), so the game refused the start and placed the AI at (2688,7957).
+The check now walks every square under the footprint (`ground_check --at` shows the ground). The third AI's refusal at
+(3988,7490) is still unexplained: the ground is flat and its nearest ally is 410 away. Open.
+
+### The defend line keeps its members' places (rs279 replayed)
+
+The 8v8 formation tally (rs279 infolog) had defend at 8,569 orders in 5,225 ticks, mostly a few members at a time. The
+`[ANV-FORM]` line now names each order's cause (`why=new/tgt/form/go`). Replayed on team 0's tape to 9:00, 438 of 516
+defend orders were places that moved while the target held: the posts took a different 1-7 of the army each tick (each
+post ends `raider unseen` and is decided again), and every join or leave re-centred the line, shifting every member by
+half a gap. A held member's hold spot was also kept as its "place", so its release read as a move.
+
+- The line keeps the offset its members already had: the median of their old places, along the line, for the same
+  target. Only the side where one joined or left moves.
+- Members are ranked along the line by their place, not by where they stand: two walking past each other swapped.
+- Each member's formation place is kept apart from where it was sent (`slot_t`), so a hold no longer moves its place,
+  and a release from holding is counted as its own cause (`go`).
+
+Same tape, same span: defend 516 orders -> 303 (new 19, target 77, place 147, release 60). Of the 147, 88 are on ticks
+where the line's size changed.
+
+### The start check tests the ground the engine tests (rs279)
+
+The engine's footing test for a start (`isFootingUntraversable` -> `TestMoveOrder` -> `MoveDef::TestMoveSquareRange`)
+walks the move type's footprint: `xsize/2` heightmap squares each side of the point's square. The commander's move
+type is footprint 3 (`COMMANDERBOT`), ±24-31 elmos, against the unit's ±16 we tested. `refused` now asks the def's move
+footprint (`UnitDef_MoveData_getXSize`, once per def) and tests each of those squares. A tape without the answer gets
+0, and the unit's own footprint is used.
+
+Team 2's refusal at (3988,7490) is still open. The ground is flat at ±32, the nearest ally is 410 off (the gadget's
+350 is compared squared, as ours is), and the point is in the box. Left: the map's terrain types, which the footing
+test reads and the AI interface doesn't show (SCRIPT_SIGHT, still blind), or a feature the gadget's rectangle finds
+and ours doesn't. A harness line for the gadget's refusal would tell which.
+
+### Wrecks: the place decides before the share is asked (rs275 replayed)
+
+`reclaim_best` asked every weighed wreck's share left and place before rejecting it on the walk (longer than the
+horizon) or a foe's reach (before the walk ends). Neither needs the share: the reclaim takes no less than nothing, so
+busy is at least the walk. Both are now decided from the place last read, and the share is asked only for wrecks that
+pass. rs275 minute 34: `Feature_getReclaimLeft@reclaim_best` asked again 17,989 of 18,027 -> 343 of 381 (`decide
+--check`). The replay parts from the game at line 386, at the guess of their start (`[ANV-THEIRSTART]`, 0:00): the
+start-rule changes, and the tape predates the move footprint (`UnitDef_MoveData_getXSize`: 255 neutral answers). A tape
+recorded with this code is needed for a line-for-line match.
+
+### Builder walks: courses from the ground model, and a field is not charged as an engine walk (rs275 replayed)
+
+Late picks were cut every frame. rs275 replayed at 32:00-33:00 shows 1,599 attempts by 8 builders, and 2-5 looks a frame
+filled the share. Two causes:
+
+- **Fields were charged as engine walks.** A walk field of our ground model was charged at `WALK` (6.1 ms) while it
+  costs ~0.25 ms. It is now its own kind, `FIELD` (`LOOK_MS` 2.5, the largest minute's mean; `perf_check --cost` sets
+  it).
+- **Courses came from the engine.** A builder's course (`walk_route`: `com_risk`, `route_fire`) was still the engine's
+  path. That path held only the start of the walk, ~4 waypoints over ~40 elmos (the tape's `cmd 18` answers), so the
+  risk on the way was the first step and then a straight line. The course now follows the same field as the walk's
+  length (`Coarse::route`, cut at the goal; `start::walk_way`).
+- **Feedback** (`ground_check --route`, rs275, 19,473 courses): course over walk length 0.97/0.99/1.00 (p10/median/p90).
+  The engine's first waypoints lie 181 elmos off ours at the median (a piece's middle).
+- **Replayed** (counts; wall time inflated by the owner's BAR running alongside): finished picks per 3-minute bucket at
+  0/15/30/33 went 3/24/26/27 -> 6/33/45/64, and attempts per pick 74/66/55/56 -> 41/46/30/21. Engine walks fell to 421 in
+  the whole game.

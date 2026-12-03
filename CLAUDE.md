@@ -271,9 +271,9 @@ is a decision nobody made.
     have changed: an event, a building near it, the unit moved. Never "every look, to be safe".
   - Count before you build. A new decision states its engine questions per call and per minute. `decide <game> --check`
     prints them (`[ANV-ASK]`: questions a minute, those asked again for the answer they had, and the units in use), and
-    `perf_check` fails on any fixed fact asked twice or on questions a minute above the first half's line per unit in
-    use (overhead + a share per unit, fitted on the first half; the same for questions asked again): more units are
-    more moving state, bounded by the unit limit, but more questions per unit is growth.
+    `perf_check` fails on any fixed fact asked twice or on questions a unit in use above the first half's busiest
+    minutes (the same for questions asked again): more units are more moving state, bounded by the unit limit, but more
+    questions per unit is growth.
   - Every cache and list is bounded by what is in use: nothing grows with the game's length.
   - Scale like the players do (owner, 2026-12-02: "there are 128*128 matches sometimes and it still works.. not one
     fucking querytard among those players"). A decision's work grows with what changed (a building done, a raid seen, a

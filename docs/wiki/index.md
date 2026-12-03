@@ -26,6 +26,7 @@ lines). The work is spread over frames by count, never by the clock, for the sam
 | [sight.md](sight.md) | What we know of the enemy: memory, sight and radar, hearing unseen shots, ghosts, their income, where their base is |
 | [valuation.md](valuation.md) | Horizon H, prices of metal and energy (`eco`), energy shortage, build and travel time |
 | [economy-sim.md](economy-sim.md) | The economy simulator (`sim.rs`) and the `[ANV-SIM]` line |
+| [offline.md](offline.md) | The offline tools (`sim_check`, `decide`, `ground_check`, `perf_check`): how they replay a recorded game with no BAR process |
 | [raid-model.md](raid-model.md) | When and with what the enemy can raid a spot; how long a spot is held; risk to the builder |
 | [builders.md](builders.md) | Which builders pick, the job list (extractor, energy, converter, radar, nano turret), adjustments, help |
 | [towers.md](towers.md) | Defensive tower jobs |

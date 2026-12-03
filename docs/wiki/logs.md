@@ -106,7 +106,7 @@ flowchart LR
 | Tag | Writer | Fields | Page |
 |---|---|---|---|
 | `[ANV-ARMY]` | army.rs:3679 | `<mode>[ kept] (x,z) n= spacing= ours= enemy= unseen= unknown_m= here= hit= <prior_note> meet= att= n_att= gs_min=v@x,z [why] second=` | [army.md](army.md) |
-| `[ANV-FORM]` | army.rs:3672 | `<mode> n= sent= waiting= slowest=Ns <who>`: the formation's orders this tick | [army.md](army.md) |
+| `[ANV-FORM]` | army.rs:3882 | `<mode> n= sent= why=newA/tgtB/formC/goD waiting= slowest=Ns <who>`: the formation's orders this tick, each by its cause: a member with no place yet, the target moved, its place in the line moved, released from holding for the slowest | [army.md](army.md) |
 | `[ANV-POST]` | army.rs:3532 | `<note> at (x,z) n= of N save= loss= held= gs= t_kill= stand=`: a post sent | [army.md](army.md) |
 | `[ANV-POST] ended` | army.rs:2241, 2287, 2304, 2314 | the raider gone, unseen, home, or the guarded unit gone | [army.md](army.md) |
 | `[ANV-POST] dropped/kept` | army.rs:2362, 2368 | `a= gs= t_raider= t_back=`; `a= gs= t_fight= t_raider= t_back=` | [army.md](army.md) |

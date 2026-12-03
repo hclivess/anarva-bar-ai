@@ -100,19 +100,12 @@ FIXED = ("UnitDef_", "WeaponDef_", "FeatureDef_", "Map_getElevationAt", "Map_get
 GROUND = ("path length", "Map_isPossibleToBuildAt", "Map_findClosestBuildSite")
 
 
-def per_unit_fit(xs, ys):
-    """least squares of questions against units in use: (overhead, per unit)"""
-    n = len(xs)
-    mx, my = sum(xs) / n, sum(ys) / n
-    vx = sum((x - mx) ** 2 for x in xs)
-    b = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / vx if vx > 0 else 0.0
-    return my - b * mx, b
-
-
 def ask_gate(game, asked, again):
     """Fails on a fixed fact asked again, and on questions that grow faster than the game's units: a later minute asking
-    more than the first half's own line (questions = overhead + a share per unit in use, fitted on the first half's
-    minutes, the first, which reads the map, aside) gives at its units. Both the questions and those asked again for the
+    more a unit in use than the first half's busiest minutes did (the third of its minutes with the most units; the
+    first, which reads the map, aside). A line fitted on the first half (overhead + a share a unit) was dropped: fitted
+    on 4 to 167 units and carried to 270, it failed rs275 at 14:00-24:00 with 118-146 questions a unit against 124-160
+    at 9:00-12:00 (no growth a unit, the line's slope too low for the minute-to-minute spread). Both the questions and those asked again for the
     answer they had. A unit's moving state read once an update scales with the units, which the unit limit bounds; a
     pairwise pass, a watch that never empties or a fact asked again with no reason grows past the line.
     The raw minutes are printed too: judged on them alone, an army that tripled after 12:00 failed with every unit asked
@@ -136,13 +129,18 @@ def ask_gate(game, asked, again):
         print(f"{game}: questions a minute: first {asked.get(0, 0)}, then busiest of the first half {early}; "
               + (f"more in minutes {grew} (" + ", ".join(str(asked[m]) for m in grew[:8]) + ")" if grew else "no later minute more"))
         if all(units.get(m, 0) > 0 for m in mins):
+            # the first half's busiest minutes (the third with the most units): the rate a unit costs once the army is
+            # there, its own minute-to-minute spread included (rs275: 124 to 160 a unit at 9:00-12:00)
+            ref = sorted(half, key=lambda m: units[m])[-max(1, len(half) // 3):]
             for name, q in (("questions", asked), ("asked again", repeats)):
-                a, b = per_unit_fit([units[m] for m in half], [q.get(m, 0) for m in half])
-                over = [(m, q.get(m, 0), a + b * units[m]) for m in mins[len(half):] if q.get(m, 0) > a + b * units[m]]
-                worst = max((q.get(m, 0) / max(a + b * units[m], 1.0), m) for m in mins[len(half):])
-                print(f"{game}: {name} against the first half's line ({a:.0f} + {b:.1f} a unit in use): "
-                      + (f"OVER in minutes " + ", ".join(f"{m} ({n} > {p:.0f}, {units[m]:.0f} units)" for m, n, p in over[:8])
-                         if over else f"no later minute over (the closest {worst[0]:.2f} of it at {worst[1]}:00)"))
+                bound = max(q.get(m, 0) / units[m] for m in ref)
+                rate = {m: q.get(m, 0) / units[m] for m in mins[len(half):]}
+                over = [m for m in rate if rate[m] > bound]
+                worst = max((r, m) for m, r in rate.items())
+                print(f"{game}: {name} a unit in use against the first half's busiest minutes "
+                      f"({', '.join(str(m) for m in ref)}: at most {bound:.1f}): "
+                      + (f"OVER in minutes " + ", ".join(f"{m} ({rate[m]:.1f}, {units[m]:.0f} units)" for m in over[:8])
+                         if over else f"no later minute over (the most {worst[0]:.1f} at {worst[1]}:00)"))
                 failed |= bool(over)
         else:
             print(f"{game}: NO UNITS IN USE on the tape's replay (decide without `units=`): judged on the raw minutes")
@@ -165,8 +163,8 @@ def live_picks(path, to):
     return out
 
 
-FRAME = re.compile(r"f=(\d+) ms=([\d.]+) parts=([\d./-]+) look=(\d+) plan=(\d+) spot=(\d+) site=(\d+) walk=(\d+) build=(\d+) army=(\d+)")
-KINDS = ["look", "plan", "spot", "site", "walk", "build"]
+FRAME = re.compile(r"f=(\d+) ms=([\d.]+) parts=([\d./-]+) look=(\d+) plan=(\d+) spot=(\d+) site=(\d+) walk=(\d+) build=(\d+) field=(\d+) army=(\d+)")
+KINDS = ["look", "plan", "spot", "site", "walk", "build", "field"]
 
 
 def solve(a, b):

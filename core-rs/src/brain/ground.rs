@@ -86,6 +86,11 @@ impl Ground {
         !blocked[i] && self.slope[i] <= m.max_slope && d <= m.max_depth && d >= m.min_water
     }
 
+    /// The slope of the square holding `p` (the slope map's scale; a tool's look at the ground)
+    pub fn slope_at(&self, p: Vec3) -> f32 {
+        self.slope[self.sq(p)]
+    }
+
     /// Can move type `pt` stand at `p` (its square's slope and water); None when the type is not known
     pub fn stands_at(&self, pt: i32, p: Vec3) -> Option<bool> {
         let m = self.movers.get(&pt)?;
@@ -235,6 +240,23 @@ pub const BLOCK: usize = 8;
 /// The fine field costs a search over every square of the map per place (35 ms on Supreme Isthmus' 768x768); the start
 /// walked from 5,869 places to 12,996 (rs277 tape, 922,814 walks), minutes of fields. Over the pieces a field is a
 /// 64th of the squares
+/// A course cut where it first comes within `goal` of `to`, on the edge of that reach, as the engine's path stops
+pub fn cut_at(mut r: Vec<Vec3>, to: Vec3, goal: f32) -> Vec<Vec3> {
+    if let Some(i) = r.iter().position(|p| p.d2(&to) <= goal) {
+        if i > 0 {
+            let (a, c) = (r[i - 1], r[i]);
+            let (la, lc) = (a.d2(&to), c.d2(&to));
+            // (along the step, the share of its approach to `to` at which the reach begins)
+            let k = if la > lc { ((la - goal) / (la - lc)).clamp(0.0, 1.0) } else { 1.0 };
+            r.truncate(i);
+            r.push(Vec3::new(a.x + (c.x - a.x) * k, a.y, a.z + (c.z - a.z) * k));
+        } else {
+            r.truncate(1);
+        }
+    }
+    r
+}
+
 pub struct Coarse {
     /// the piece each square is in (`u32::MAX`: the mover can't stand on it)
     piece: Vec<u32>,
@@ -521,6 +543,47 @@ impl Coarse {
     /// straight line
     pub fn length(&self, w: usize, h: usize, f: &(Vec<u32>, Vec<f32>), from: Vec3, to: Vec3) -> Option<f32> {
         let d = &f.1;
+        let (p, s) = self.entry(w, h, f, from)?;
+        let straight = from.d2(&to);
+        if f.0.contains(&p) {
+            return Some(straight.max(s));
+        }
+        let a = self.mid[p as usize];
+        let into = ((from.x - a.0).powi(2) + (from.z - a.1).powi(2)).sqrt().max(s);
+        Some((into + d[p as usize]).max(straight))
+    }
+
+    /// The walk's course over a field made by `field(to)`: `from`, the middles of the pieces the field leads through
+    /// (each step the one on the shortest way: `d[next] + step = d[here]`), and `to`, as the engine's path gives its
+    /// waypoints. Its length is `length`'s. No new search: the field already holds the way. Bounded by the pieces
+    pub fn route(&self, w: usize, h: usize, f: &(Vec<u32>, Vec<f32>), from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {
+        let d = &f.1;
+        let (mut p, _) = self.entry(w, h, f, from)?;
+        let mut out = vec![from];
+        // each step lowers the field: at most every piece once
+        for _ in 0..self.mid.len() {
+            if f.0.contains(&p) {
+                break;
+            }
+            let m = self.mid[p as usize];
+            out.push(Vec3::new(m.0, from.y, m.1));
+            let Some(&(n, _)) = self.next[p as usize]
+                .iter()
+                // (the least of them is the field's own step here; a lower field makes every step progress)
+                .filter(|&&(n, _)| d[n as usize] < d[p as usize])
+                .min_by(|a, b| (d[a.0 as usize] + a.1).total_cmp(&(d[b.0 as usize] + b.1)))
+            else {
+                break;
+            };
+            p = n;
+        }
+        out.push(to);
+        Some(out)
+    }
+
+    /// Where a walk from `from` joins the field: the nearest piece that leads there and the step to it
+    fn entry(&self, w: usize, h: usize, f: &(Vec<u32>, Vec<f32>), from: Vec3) -> Option<(u32, f32)> {
+        let d = &f.1;
         // the pieces that lead there are those of the seeds' parts: the ring search over them is the nearest of each
         // part (kept), the one found in the first ring, the nearest within it (as the search itself takes it)
         let at = self.sq(w, h, from);
@@ -545,12 +608,6 @@ impl Coarse {
             // (a step one way only: the parts read joined, the field did not reach it)
             _ => self.snap(w, h, from, &|q| d[q as usize].is_finite())?,
         };
-        let straight = from.d2(&to);
-        if f.0.contains(&p) {
-            return Some(straight.max(s));
-        }
-        let a = self.mid[p as usize];
-        let into = ((from.x - a.0).powi(2) + (from.z - a.1).powi(2)).sqrt().max(s);
-        Some((into + d[p as usize]).max(straight))
+        Some((p, s))
     }
 }

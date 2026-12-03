@@ -78,6 +78,18 @@ AngelScript brain. A blind spot is fixed when first met, not worked around.
   **When a producer being built gives**: `Eco.e_coming` holds, for each frame, its energy and the seconds until it is
   done, at the build power of the builders on it (`Unit_getBuildProgress`).
 
+### Exposed 2026-12-03 (the ground a start stands on, rs279)
+
+- A def's move footprint (`UnitDef_MoveData_getXSize`). The game refuses a start where its footing test fails, and the
+  engine tests every heightmap square of the move type's footprint, `xsize/2` each side (the commander's footprint 3:
+  ±24-31 elmos). We had tested the unit's own ±16, so a start beside a steep square could pass ours and fail the game's.
+
+### Exposed 2026-12-03 (how a unit heals, rs275)
+
+- `UnitDef_getAutoHeal`, `getIdleAutoHeal`, `getIdleTime` (`defs.rs`, once per def). A hurt unit's health changes
+  without an event only by its own healing and a builder's repair, so `World::refresh` works the healing out and asks
+  only after a hit, within a builder's reach, or once it would be whole. A tape recorded before has 0 for them.
+
 ## Still blind (open)
 
 - **Resurrection** (rs250): a player sees the Graverobbers raise our dead. The AI logs nothing about it and only counts
@@ -88,6 +100,8 @@ AngelScript brain. A blind spot is fixed when first met, not worked around.
 
 | Fact | Where it would come from | Decision it would improve |
 |---|---|---|
+| a human enemy's start marker | BAR's `luaui/widgets/map_startbox.lua` draws every human's marker for every player (an enemy AI's only with the mod option `allow_enemy_ai_spawn_placement`); the AI interface gives only our own start (`Map_getStartPos`) and `game_initial_spawn.lua` sets no rules param with the starts | the start guess and the first scout: against humans a player knows their starts before frame 0 (owner, 2026-12-03: "youre not aware of the starting box configurations?"); until exposed, we guess them (above) |
+| the map's terrain types (speed per type) | the engine's footing test (`MoveDef::TestMoveSquareRange`, `CMoveMath::GetPosSpeedMod`) reads the type map with the slope and the depth; the AI interface has no type map callback | the start check: rs279's third AI sent (3988,7490), flat (slope 0.001 in ±32), 410 from its nearest ally, in the box, and the game placed it at (4828,8588). A type with no speed there would refuse it; not shown yet (the other suspect is the feature rectangle) |
 | armour classes and damage per armour type | unit files (`weapondefs.damage`), via gen_facts | matchups (light vs heavy vs air) |
 | weapon accuracy, spread, reload vs burst | unit files, via gen_facts | effective dps against small and fast units |
 | splash falloff (edge effectiveness) | unit files | splash damage away from the centre |
@@ -136,6 +150,13 @@ seen, killed ~14 Pawns in two attacks on the same place (9:34, 12:00).
   boxes swapped - where a player assumes they stand, as they would. rs095's scout looked from the box centre (7373,3072)
   while BARb stood at (6899,684). Their buildings seen replace it (refine_enemy_home). Scouting (`[ANV-SCOUT]`) then looks
   there; `tools/check_game.py` prints the budget and the seen economy against the truth each minute.
+- **Every enemy player's start, not one** (2026-12-03, rs278): with n players against us the evaluator places n starts
+  one after another, each seeing those placed before it as allies and refused where the game would refuse it
+  (`tooCloseToSpawn`, the ground), as their players place them. After the first, the box is weighed on a grid of one
+  look (the least sight among our labs' fighters plus their commander's build reach; 5.4 s for 7 starts instead of 41.7 s on
+  the build-reach grid). rs278 replayed (team 0): 5 of the 8 guesses are within 220 of a real start, while before all 88 of
+  ally 0's scout sends went within ~500 of (7345,5148) and the other seven starts were never looked at. A scout that has
+  seen every guessed start searches the box.
 
 ### The Rust core reads the engine directly (2026-11-30)
 

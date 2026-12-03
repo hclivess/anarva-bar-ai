@@ -374,6 +374,51 @@ unsafe extern "C" fn w_UnitDef_getBuildTime(id: c_int, unitDefId: c_int) -> c_fl
     }
 }
 
+unsafe extern "C" fn w_UnitDef_getAutoHeal(id: c_int, unitDefId: c_int) -> c_float {
+    let mut k = String::from("UnitDef_getAutoHeal");
+    tape::kn(&mut k, unitDefId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().UnitDef_getAutoHeal.expect("UnitDef_getAutoHeal"))(id, unitDefId));
+        let mut a = Ans::default();
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "UnitDef_getAutoHeal");
+        a.get_n(&mut j) as c_float
+    }
+}
+
+unsafe extern "C" fn w_UnitDef_getIdleAutoHeal(id: c_int, unitDefId: c_int) -> c_float {
+    let mut k = String::from("UnitDef_getIdleAutoHeal");
+    tape::kn(&mut k, unitDefId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().UnitDef_getIdleAutoHeal.expect("UnitDef_getIdleAutoHeal"))(id, unitDefId));
+        let mut a = Ans::default();
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "UnitDef_getIdleAutoHeal");
+        a.get_n(&mut j) as c_float
+    }
+}
+
+unsafe extern "C" fn w_UnitDef_getIdleTime(id: c_int, unitDefId: c_int) -> c_int {
+    let mut k = String::from("UnitDef_getIdleTime");
+    tape::kn(&mut k, unitDefId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().UnitDef_getIdleTime.expect("UnitDef_getIdleTime"))(id, unitDefId));
+        let mut a = Ans::default();
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "UnitDef_getIdleTime");
+        a.get_n(&mut j) as c_int
+    }
+}
+
 unsafe extern "C" fn w_UnitDef_getHealth(id: c_int, unitDefId: c_int) -> c_float {
     let mut k = String::from("UnitDef_getHealth");
     tape::kn(&mut k, unitDefId as f64);
@@ -967,6 +1012,21 @@ unsafe extern "C" fn w_UnitDef_isMoveDataAvailable(id: c_int, unitDefId: c_int) 
     } else {
         let (a, mut j) = tape::answer(id, &k, "UnitDef_isMoveDataAvailable");
         a.get_n(&mut j) != 0.0
+    }
+}
+
+unsafe extern "C" fn w_UnitDef_MoveData_getXSize(id: c_int, unitDefId: c_int) -> c_int {
+    let mut k = String::from("UnitDef_MoveData_getXSize");
+    tape::kn(&mut k, unitDefId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().UnitDef_MoveData_getXSize.expect("UnitDef_MoveData_getXSize"))(id, unitDefId));
+        let mut a = Ans::default();
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "UnitDef_MoveData_getXSize");
+        a.get_n(&mut j) as c_int
     }
 }
 
@@ -2196,6 +2256,9 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.UnitDef_getTidalResourceGenerator = Some(w_UnitDef_getTidalResourceGenerator);
     c.UnitDef_getStorage = Some(w_UnitDef_getStorage);
     c.UnitDef_getBuildTime = Some(w_UnitDef_getBuildTime);
+    c.UnitDef_getAutoHeal = Some(w_UnitDef_getAutoHeal);
+    c.UnitDef_getIdleAutoHeal = Some(w_UnitDef_getIdleAutoHeal);
+    c.UnitDef_getIdleTime = Some(w_UnitDef_getIdleTime);
     c.UnitDef_getHealth = Some(w_UnitDef_getHealth);
     c.UnitDef_getCategory = Some(w_UnitDef_getCategory);
     c.UnitDef_getSpeed = Some(w_UnitDef_getSpeed);
@@ -2235,6 +2298,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.UnitDef_getBuildOptions = Some(w_UnitDef_getBuildOptions);
     c.UnitDef_getCustomParams = Some(w_UnitDef_getCustomParams);
     c.UnitDef_isMoveDataAvailable = Some(w_UnitDef_isMoveDataAvailable);
+    c.UnitDef_MoveData_getXSize = Some(w_UnitDef_MoveData_getXSize);
     c.UnitDef_MoveData_getDepth = Some(w_UnitDef_MoveData_getDepth);
     c.UnitDef_MoveData_getMaxSlope = Some(w_UnitDef_MoveData_getMaxSlope);
     c.UnitDef_MoveData_getPathType = Some(w_UnitDef_MoveData_getPathType);

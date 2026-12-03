@@ -75,6 +75,12 @@ svg{display:block;width:100%;height:auto;overflow:visible}
 .counts h3{font-size:12px;margin:0 0 4px;color:var(--fg);font-weight:600;display:flex;align-items:center;gap:6px}
 
 .counts b{color:var(--fg);font-weight:600}
+/* hover a kind in the legend: its marks on the map light up, the rest fade (owner, 2026-12-03) */
+.counts .k[data-k]{cursor:default;border-radius:4px;padding:0 3px;margin-left:-3px}
+.counts .k[data-k]:hover,.counts .k.on{background:rgba(127,127,127,.14)}
+#units g[data-k]{transition:opacity .12s}
+#units.hl g[data-k]{opacity:.12}
+#units.hl g[data-k].on{opacity:1;filter:brightness(1.35) drop-shadow(0 0 3px var(--fg))}
 .logs{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px;margin-top:12px}
 .notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px;margin-bottom:12px}
 .notes summary{cursor:pointer;list-style:none}.notes summary h2{display:inline}.notes summary::before{content:'▸ ';color:var(--mut)}.notes details[open] summary::before{content:'▾ '}
@@ -320,6 +326,7 @@ async function drawGround(D){
 const UPAL=['#00b894','#f2a600','#ec4647','#6a4ce2','#ee7fac','#0a8f1f','#13a8c2','#9b6b4f','#97c23a','#6b7685','#c0398f','#3f4fbf'];
 const ROLES=[['com','commander'],['arm','fighter'],['con','constructor'],['fac','lab'],['def','tower'],['eco','building']];
 let KEY={run:null,of:{},n:{}};
+let HL=null; // the kind hovered in the legend: {k: name, s: side}
 const roleOf=(fl,name)=>/Commander/.test(name)?'com':fl&4?'fac':fl&8?'con':fl&1?(fl&2?'arm':'con'):fl&2?'def':'eco';
 function keyOf(run,name,fl){
  if(KEY.run!==run)KEY={run,of:{},n:{}};
@@ -355,7 +362,7 @@ function drawUnits(D){
  for(const [t,code,name,x,z,hp,bp,fl] of U){
   const k=keyOf(D.run,name,fl),bld=bp<100,ring=col(sideOf(D,t));
   const d=`data-u="${esc(name)} · ${esc(NM[sideOf(D,t)])} (team ${t})${bld?` · being built ${bp}%`:''} · health ${hp}%"`;
-  g+=mark(k,x,z,s*SIZE[k.r],ring,s/4.5,bld,d)}
+  g+=`<g data-k="${esc(name)}" data-s="${sideOf(D,t)}">`+mark(k,x,z,s*SIZE[k.r],ring,s/4.5,bld,d)+'</g>'}
  sv.innerHTML=mapPlan(D,s)+g;
  sv.onmousemove=e=>{const el=e.target.closest('[data-u]'),bx=$('#mapbox').getBoundingClientRect();if(!el){tip.style.display='none';return}
   tip.textContent=el.dataset.u;tip.style.display='block';tip.style.left=Math.max(4,Math.min(e.clientX-bx.left+12,bx.width-tip.offsetWidth-6))+'px';tip.style.top=(e.clientY-bx.top+14)+'px'};
@@ -363,9 +370,17 @@ function drawUnits(D){
  const cnt=sd=>{const m={};for(const u of D.units||[])if(sideOf(D,u[0])===sd&&u[6]>=100)m[u[2]]=(m[u[2]]||0)+1;
   const ring=col(sd);let h='';
   for(const [r,n] of ROLES){const e=Object.entries(m).filter(([nm])=>KEY.of[nm]&&KEY.of[nm].r===r).sort((p,q)=>q[1]-p[1]);
-   if(e.length)h+=`<h4>${n}s</h4>`+e.map(([nm,c])=>`<div class=k>${swatch(KEY.of[nm],ring)}<b>${c}</b> ${esc(nm)}</div>`).join('')}
+   if(e.length)h+=`<h4>${n}s</h4>`+e.map(([nm,c])=>`<div class=k data-k="${esc(nm)}" data-s="${sd}">${swatch(KEY.of[nm],ring)}<b>${c}</b> ${esc(nm)}</div>`).join('')}
   return h||'–'};
  $('#counts').innerHTML=`<div><h3><i class="ms us"></i>${esc(NM.us)}</h3>${cnt('us')}</div><div><h3><i class="ms them"></i>${esc(NM.them)}</h3>${cnt('them')}</div>`;
+ // hover a kind: light up its marks (kept across the page's refreshes while the pointer stays on it)
+ const lit=()=>{const h=HL&&[...sv.querySelectorAll('g[data-k]')].filter(el=>el.dataset.k===HL.k&&el.dataset.s===HL.s);
+  sv.classList.toggle('hl',!!HL);for(const el of sv.querySelectorAll('g.on'))el.classList.remove('on');if(h)for(const el of h)el.classList.add('on');
+  for(const el of $('#counts').querySelectorAll('.k[data-k]'))el.classList.toggle('on',!!HL&&el.dataset.k===HL.k&&el.dataset.s===HL.s)};
+ const C0=$('#counts');
+ C0.onmouseover=e=>{const el=e.target.closest('.k[data-k]');const n=el?{k:el.dataset.k,s:el.dataset.s}:null;if((n&&n.k)!==(HL&&HL.k)||(n&&n.s)!==(HL&&HL.s)){HL=n;lit()}};
+ C0.onmouseleave=()=>{HL=null;lit()};
+ lit();
 }
 
 // ---------- decisions ----------
