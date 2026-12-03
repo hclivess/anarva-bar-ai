@@ -533,7 +533,9 @@ pub fn answer(id: c_int, key: &str, name: &'static str) -> (Ans, usize) {
             .unwrap_or((0, 0));
         if n > 0 && ns > 0 {
             let d = std::time::Duration::from_nanos(ns / n);
-            let s = std::time::Instant::now();
+            // spent on the clock the frame is timed by (`clock`): spun on the wall clock, a spin the system took the
+            // thread from ended short of the engine's time on the thread's own
+            let s = crate::clock::Instant::now();
             while s.elapsed() < d {}
             t.charged += ns / n;
         }

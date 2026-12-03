@@ -3597,3 +3597,20 @@ filled the share. Two causes:
 - **Replayed** (counts; wall time inflated by the owner's BAR running alongside): finished picks per 3-minute bucket at
   0/15/30/33 went 3/24/26/27 -> 6/33/45/64, and attempts per pick 74/66/55/56 -> 41/46/30/21. Engine walks fell to 421 in
   the whole game.
+
+### The frame gate passes: fields ahead, army routes on the ground model, frames on the thread's own clock (rs275 replayed, 2026-12-03)
+- **Fields to every spot before frame 0.** The lab's constructor pick walked to spots it had no field for yet: 8 fields
+  on one frame, `walk_field=30/8` (21:48, f=39251). Now every builder move type's field to every spot is made at the
+  start: 1,520 fields for 152 spots and 15 move types in 2.9 s (BAR open). The first minute's two 29 ms frames are gone.
+- **Army routes over the ground model** (`army_route` → `start::walk_way`), like the builders' walks: one field to a
+  target, a course for every body read from it. On the engine, 32 routes took 23 ms of one army frame (21:00). A move type
+  the model doesn't know still asks the engine.
+- **The replay times a frame by its thread's own CPU cycles** (`core-rs/src/clock.rs`). With the owner's BAR open, the
+  wall clock made the same minute's frames 7x slower: `memo.back_miss` took 1.1 ms a call in one run and 0.15 in the
+  next, and 16:00 had 41 frames over in one run and none in the next. Only the frame is timed so: a cycle read at every
+  part's entry and exit doubled the time it measured (5:00: 1,569 ms against 705). The engine's charged time spins on
+  the same clock.
+- **`perf_check` on rs275 to 25:00: PASS.** Slowest frame 32 ms at 12:00. Questions a unit at most 144.5 against 147.9;
+  asked again 53.2 against 73.1. Picks replayed 593 (live 508).
+- Still open: re-record the gate tapes (headless games load the installed DLL, so they wait until BAR closes), then
+  `decide --check` on them.

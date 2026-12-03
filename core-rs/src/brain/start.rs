@@ -829,6 +829,28 @@ fn pieces_ahead(b: &Brain, g: &Game) {
         made += 1;
     }
     g.log(&format!("[ANV-START] ground pieces for {made} move types in {:.0} ms", t.elapsed().as_secs_f64() * 1e3));
+    // and every builder's field to every spot: the spots are a fact of the map, and a lab weighing a new constructor walks
+    // to each of them; made at its first look, 8 fields came on one frame of 30 ms (rs275 replayed 21:48, f=39251:
+    // `walk_field=30/8` within `cv.full`, 3.75 ms a field against 0.25 at the mean)
+    let t = std::time::Instant::now();
+    let mut pts: Vec<i32> = b.defs.all.iter().filter(|d| d.builder && d.speed > 0.0).map(|d| d.path_type).filter(|&p| p >= 0).collect();
+    pts.sort_unstable();
+    pts.dedup();
+    let spots: Vec<Vec3> = b.spots.iter().map(|s| s.pos).collect();
+    let mut fields = 0;
+    for &pt in &pts {
+        for &to in &spots {
+            if walk_field(b, g, pt, to).is_some() {
+                fields += 1;
+            }
+        }
+    }
+    g.log(&format!(
+        "[ANV-START] fields to {} spots for {} builder move types: {fields} in {:.0} ms",
+        spots.len(),
+        pts.len(),
+        t.elapsed().as_secs_f64() * 1e3
+    ));
 }
 
 /// The pieces of move type `pt` and the field over them to `to`: read once and kept (`walk_len`)

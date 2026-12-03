@@ -62,6 +62,10 @@ def run(exe, game, to):
     out = done.stdout
     # the engine's time, as the game measured it (tape `T` lines): a tape without it replays every engine answer free,
     # and its frames read short of the game's (vfy276 f=72: 25 ms replayed, 57 live)
+    # which clock the frames were timed by: the replaying thread's own cycles (`core-rs/src/clock.rs`), so the owner's
+    # game running beside it isn't counted as ours, or the wall clock where there is no thread counter
+    clock = re.search(r"timed by .*", done.stderr)
+    print(f"{game}: frames {clock.group(0) if clock else 'timed by the wall clock'}")
     eng = re.search(r"engine time charged as the game measured it: (\d+) ms", done.stderr)
     engine_ms = int(eng.group(1)) if eng else None
     rows = [tuple(int(x) for x in m.groups()) for m in map(LINE.search, out.splitlines()) if m]

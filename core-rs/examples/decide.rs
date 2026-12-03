@@ -40,6 +40,14 @@ fn main() {
         .unwrap_or_default();
     let check = args.iter().any(|a| a == "--check");
     let path = format!("{dir}/tape_{team}.txt");
+    // the AI's time is its own thread's, not what the machine gave to everything else meanwhile (`clock`): replays run
+    // while the owner plays. `--wall` keeps the wall clock
+    if !args.iter().any(|a| a == "--wall") {
+        match anarva_clock() {
+            Some(r) => eprintln!("timed by the thread's own cycles, {:.3} GHz", r / 1e9),
+            None => eprintln!("timed by the wall clock (no thread counter)"),
+        }
+    }
     let id = 0;
     let t0 = std::time::Instant::now();
     let (cb, blocks) = tape::open_replay(id, &path).unwrap_or_else(|e| panic!("{path}: {e}"));
@@ -211,4 +219,8 @@ fn main() {
             }
         }
     }
+}
+
+fn anarva_clock() -> Option<f64> {
+    SkirmishAI::clock::thread_cpu()
 }

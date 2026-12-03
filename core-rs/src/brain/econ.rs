@@ -1,7 +1,7 @@
 //! Economy: what each builder does next and what each lab makes next, by one valuation (metal equivalent over the
 //! horizon per second of the builder's or lab's time).
 use super::army::Force;
-use super::{Brain, FPS, KINDS, LOOK, PLAN, SITE, SLOW, SPOT, WALK};
+use super::{Brain, FIELD, FPS, KINDS, LOOK, PLAN, SITE, SLOW, SPOT, WALK};
 use crate::defs::Def;
 use crate::game::{Game, Vec3};
 use crate::world::Job;
@@ -971,12 +971,28 @@ impl Brain {
             }
         }
         drop(cache);
+        // the walk over the ground model, as the builders' (`start::walk_way`): the field to the target is kept while in
+        // use, so every body walking to it reads its course from that one field. Asked of the engine, each route was a
+        // search of its own: 32 routes took 23 ms of one army frame (rs275 replayed 21:00, `army.route=23/32`)
+        let known = super::start::ground_of(self, g).knows(pt);
+        let made = !known || !super::start::walk_kept(self, pt, to);
         let t = std::time::Instant::now();
-        let r = g.path_points(pt, from, to, goal);
+        // a move type the ground model doesn't know walks as the engine finds it
+        let r = if known {
+            super::start::walk_way(self, g, pt, from, to, goal).unwrap_or_default()
+        } else {
+            g.path_points(pt, from, to, goal)
+        };
         self.asked("route", t.elapsed().as_secs_f64() * 1000.0);
-        // the walk is charged to the army's frame as what a walk costs (`LOOK_MS[WALK]`), in passes (`army_share`): folded into
-        // a pass's 0.188 ms, one army frame of 33 passes took 33 ms (rs275 replayed, f=40042) and its routes went uncounted
-        self.army_looks.set(self.army_looks.get() + (super::LOOK_MS[WALK] / super::ARMY_MS).ceil() as i64);
+        // charged to the army's frame in passes (`army_share`): a field made at what a field costs (`LOOK_MS[FIELD]`), a
+        // course read from a kept one as a pass. Folded into a pass's 0.188 ms, one army frame of 33 passes took 33 ms
+        // (rs275 replayed, f=40042) and its routes went uncounted
+        let cost = match (known, made) {
+            (false, _) => super::LOOK_MS[WALK],
+            (true, true) => super::LOOK_MS[FIELD],
+            (true, false) => super::ARMY_MS,
+        };
+        self.army_looks.set(self.army_looks.get() + (cost / super::ARMY_MS).ceil() as i64);
         // a walk with none found is kept too, as where it was asked from: 232,478 of 350,000 routes asked were to ends with
         // no walk, never kept and asked again every pass (rs275 replayed to 24:15; 57 routes let go by the ground and 330
         // by the tick in all)

@@ -643,6 +643,10 @@ fixed fact asked twice, or questions (and questions asked again) a unit in use a
 (see
 [Engine questions](#engine-questions-what-the-ai-asks-and-when)). `--cost` measures what one look of each kind costs
 (its 99th percentile) and fails when it is above `LOOK_MS`. Must pass before every install.
+Each frame is timed by the replaying thread's own CPU cycles (`core-rs/src/clock.rs`, `decide --wall` for the wall
+clock), so it can run while BAR is open: on the wall clock the owner's game made the same frames up to 7x slower (rs275
+to 25:00, 41 frames over at 16:00 in one run, none in the next). Only the frame is timed so; the parts (`[ANV-TIME]
+jobs`) stay on the wall clock, since a cycle read at every part's entry and exit doubled the time it measured.
 `python -I tools/perf_check.py runs/rs275/g00:0 [--to 40:00] [--cost]`
 
 #### `ground_check` (`core-rs/examples/ground_check.rs`): a ground model against the engine's walks

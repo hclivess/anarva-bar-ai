@@ -1272,7 +1272,7 @@ impl Brain {
         e.1 += 1;
     }
 
-    fn frame_cost(&mut self, t0: std::time::Instant, f: i32, before: [f64; 5]) {
+    fn frame_cost(&mut self, t0: crate::clock::Instant, f: i32, before: [f64; 5]) {
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         if self.frame_tape {
             let now: [i64; KINDS] = std::array::from_fn(|k| self.looks_ever[k].get());
@@ -1318,6 +1318,10 @@ impl Brain {
 
     pub fn on_frame(&mut self, g: &mut Game) {
         let t0 = std::time::Instant::now();
+        // the frame's own time (`frame_cost`): in a replay the thread's cycles, not what the machine gave elsewhere
+        // (`clock`); two reads a frame, the parts' timers stay on the wall clock (a cycle read each part's entry and exit,
+        // millions a minute, doubled the time it measured: rs275 replayed to 5:00, 1569 ms against 705)
+        let c0 = crate::clock::Instant::now();
         let f = g.frame;
         // the starting store is handed out after the AI's init: read it at the first update, before anything is spent
         // the wrecks of our dead: a wreck appears where the unit died, its resurrect def the unit's, some frames after the
@@ -1540,7 +1544,7 @@ impl Brain {
                 crate::tape::scope_leave(prev);
                 acc[4] += t.elapsed().as_secs_f64() * 1000.0;
                 self.time_ms = acc;
-                self.frame_cost(t0, f, before);
+                self.frame_cost(c0, f, before);
             } else if self.army_run.is_some() || !self.pick_queue.is_empty() {
                 let before = self.time_ms;
                 self.frame_jobs_start = self.job_ms.borrow().clone();
@@ -1562,7 +1566,7 @@ impl Brain {
                     crate::tape::scope_leave(prev);
                     self.time_ms[2] += t.elapsed().as_secs_f64() * 1000.0;
                 }
-                self.frame_cost(t0, f, before);
+                self.frame_cost(c0, f, before);
             }
             return;
         }
@@ -1921,7 +1925,7 @@ impl Brain {
         }
         lap(4, &mut t, &mut acc);
         self.time_ms = acc;
-        self.frame_cost(t0, f, before);
+        self.frame_cost(c0, f, before);
         if f - self.last_check >= 60 * FPS as i32 {
             self.last_check = f;
             self.check(g);
