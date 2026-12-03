@@ -3421,8 +3421,14 @@ rs275 replayed to 25:00 with `decide` (All That Glitters, team 0), not yet insta
   - **Each candidate weighs every spot, and of the water the nearest places whose build times fit the horizon.** Water
     earns the same per stand, so the nearer is taken first. That is 162-174 places a candidate, against 6,485. A
     candidate went from 5-6 s to 5-40 ms.
-  - The whole start (4 passes of ~1,320 candidates) takes 63 s replayed (`start_route` 44 s). With 16 AIs reasoning on
-    one load thread, an 8v8 still loads for ~16 minutes. Bounding the route search (each first place in turn) is next.
+  - **A route climb that meets a route already climbed stops there with that climb's end.** Each move depends only on
+    the route, so this gives the same result. `start_route` went from 44 s to 15 s.
+  - **What a commander builds on the way (`places`) is made once for each commander kind and kept.** It reads only fixed
+    facts; regrouping 26,079 stands for every candidate cost ~16 s.
+  - **The whole start went from 63 s to 17.5 s per AI, at 455 MB peak with the tape** (the live rs276 game had reached
+    21 GB). It sends the same start, (5148,7200). 16 AIs load one after another, so an 8v8 still waits ~4.7 minutes;
+    most of that is the route search (15 s).
 - **On All That Glitters (no water) nothing changed:** `decide --check` on rs275 matches 602 of 602 lines to 0:03.
-  `perf_check` on rs275 gave a slowest frame of 34 ms at 22:00 with the same questions as the 28 ms PASS run. It ran
-  while the hung game held a core (4.8 CPU-s in 5 s, 5.5 GB), so it is rerun on a quiet machine before any install.
+  `perf_check` on rs275 gave a slowest frame of 34 ms at 22:00 while the hung game held a core (4.8 CPU-s in 5 s), with
+  the same questions as the passing run. Rerun once the owner had ended it: **PASS**, 29 ms. Installed; the 8v8 is rerun
+  as rs277.

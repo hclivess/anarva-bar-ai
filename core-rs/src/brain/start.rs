@@ -196,7 +196,8 @@ fn value_why(b: &Brain, g: &Game, com: &Def, h: f32, their_t: &[f32], c: &Vec3) 
     // (f2b2c4.. thompha (2458,1473): Tidal at (1560,1032) 0:27, lab beside it 0:38; 1415ee.. TM_SlickLikeVik
     // (2461,1357): Tidal 0:46, 1:12). (position, metal-equivalent per second, build time, value)
     let t_all = std::time::Instant::now();
-    let (all, rate) = places(b, com, mex, extract);
+    let kept = places(b, com, mex, extract);
+    let (all, rate) = (&kept.0, kept.1);
     // the water this start can use: water earns the same per stand wherever it is, so of two water places the nearer is
     // taken first, and the commander finishes no more of them than their build times alone fit in the horizon. Every spot
     // is weighed; of the water, the nearest (by the least walk) while their builds sum within `h`. Every place weighed from
@@ -347,12 +348,25 @@ fn value_why(b: &Brain, g: &Game, com: &Def, h: f32, their_t: &[f32], c: &Vec3) 
                 && st(n, i) < lim[i]
         })
         .collect();
+    // the moves taken from a route depend on that route alone, so two first places whose climbs meet at one route end
+    // where the first ended: each route met is kept with the end its climb reached, and a climb that meets one stops
+    // there with that end (the same result, the same order; the many first places mostly meet within a move or two).
+    // Bounded by the routes met for this candidate.
+    let mut met: std::collections::HashMap<Vec<usize>, usize> = Default::default();
+    let mut ends: Vec<(f32, Vec<usize>)> = Vec::new();
     for start in std::iter::once(None).chain(can.iter().copied().map(Some)) {
         let mut route: Vec<usize> = start.into_iter().collect();
         let Some(mut here) = go((n, 0.0, 0.0), &mut route.iter().copied()) else {
             continue;
         };
+        let mut climbed: Vec<Vec<usize>> = Vec::new();
+        let mut known: Option<usize> = None;
         loop {
+            if let Some(&e) = met.get(&route) {
+                known = Some(e);
+                break;
+            }
+            climbed.push(route.clone());
             let len = route.len();
             // the point after each first k steps
             let mut pre = vec![(n, 0.0f32, 0.0f32)];
@@ -424,8 +438,15 @@ fn value_why(b: &Brain, g: &Game, com: &Def, h: f32, their_t: &[f32], c: &Vec3) 
             }
             here = v;
         }
-        if here > best_route.0 {
-            best_route = (here, route);
+        let e = known.unwrap_or_else(|| {
+            ends.push((here, route));
+            ends.len() - 1
+        });
+        for r in climbed {
+            met.insert(r, e);
+        }
+        if ends[e].0 > best_route.0 {
+            best_route = ends[e].clone();
         }
     }
     // the route that won, each place with when it is done
@@ -473,7 +494,8 @@ fn their_times(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h: f32) 
         .find(|d| d.is_mex());
     let extract = mex.map(|d| d.extracts).unwrap_or(0.0);
     let walk = |u: &Def, from: &Vec3, to: &Vec3| walk_s(b, g, u, from, to);
-    let (items, rate) = places(b, com, mex, extract);
+    let kept = places(b, com, mex, extract);
+    let (items, rate) = (&kept.0, kept.1);
     let worth = |t: f32| -> f32 {
         if rate > 0.0 {
             ((-rate * t).exp() - (-rate * h).exp()) / rate
@@ -549,7 +571,7 @@ fn spent(b: &Brain, part: &'static str, t: std::time::Instant) {
 }
 
 /// A place a commander builds at: (position, metal-equivalent per second, build time, value)
-type Item = (Vec3, f32, f32, f32);
+pub type Item = (Vec3, f32, f32, f32);
 
 /// The seconds a commander walks to stand in build reach: along the engine's path, not the straight line. Hooked's
 /// corner pocket is walled off by a cliff from the top edge down to z~1300 (x~2650-2800, the terrain in
@@ -572,8 +594,20 @@ fn least_s(u: &Def, from: &Vec3, to: &Vec3) -> f32 {
     (from.d2(to) - 2.0 * u.build_distance).max(0.0) / u.speed.max(f32::EPSILON)
 }
 
-/// What a commander `com` builds on the way, and the rate metal grows at (the discount)
-fn places(b: &Brain, com: &Def, mex: Option<&Def>, extract: f32) -> (Vec<Item>, f32) {
+/// What a commander `com` builds on the way, and the rate metal grows at (the discount): read from fixed facts (the
+/// spots, the Tidal stands, the energy rates and the defs, all set when the AI starts), so made once for each commander
+/// kind and kept (`Brain::places_kept`, one entry a kind). Made again for each candidate start it was half the start's
+/// time on Supreme Isthmus (26,079 stands put into squares 5,287 times: ~16 of 31 s, rs276 replayed)
+fn places(b: &Brain, com: &Def, mex: Option<&Def>, extract: f32) -> std::rc::Rc<(Vec<Item>, f32)> {
+    if let Some(p) = b.places_kept.borrow().get(&com.id) {
+        return p.clone();
+    }
+    let p = std::rc::Rc::new(places_of(b, com, mex, extract));
+    b.places_kept.borrow_mut().insert(com.id, p.clone());
+    p
+}
+
+fn places_of(b: &Brain, com: &Def, mex: Option<&Def>, extract: f32) -> (Vec<Item>, f32) {
     let ev0 = b.defs.e_per_m.max(f32::EPSILON);
     let mut items: Vec<Item> = b
         .spots
@@ -746,7 +780,8 @@ impl Brain {
             .iter()
             .filter_map(|&o| self.def(o))
             .find(|d| d.is_mex());
-        let (items, rate) = places(self, their, mex, mex.map_or(0.0, |d| d.extracts));
+        let kept = places(self, their, mex, mex.map_or(0.0, |d| d.extracts));
+        let (items, rate) = (&kept.0, kept.1);
         // the horizon before the game, as best_start reads it
         let h = their.value(self.defs.e_per_m) / their.make_m.max(f32::EPSILON)
             + self.map.0.hypot(self.map.1) / their.speed.max(f32::EPSILON);

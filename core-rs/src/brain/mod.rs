@@ -340,6 +340,9 @@ pub struct Brain {
     /// the walks between two places of the start model's routes (unit kind, place, place -> seconds): the places are the
     /// map's spots and Tidal sites, so it holds at most their number squared per commander kind
     pub route_walks: std::cell::RefCell<crate::det::HashMap<(i32, u32, u32), f32>>,
+    /// what each commander kind builds on the way in the start model (`start::places`), made once from fixed facts: one
+    /// entry a commander kind
+    pub places_kept: std::cell::RefCell<crate::det::HashMap<i32, std::rc::Rc<(Vec<start::Item>, f32)>>>,
     pub enemy_cache: std::cell::RefCell<Option<(f32, std::rc::Rc<army::EnemyCtx>)>>,
     pub force_cache: std::cell::RefCell<Option<(f32, std::rc::Rc<army::ForceCtx>)>>,
     /// their metal income as read from their extractors seen (at least ours), and its sum over the game
@@ -812,6 +815,7 @@ impl Brain {
             plan_lab: Default::default(),
             their_route: Default::default(),
             route_walks: Default::default(),
+            places_kept: Default::default(),
             their_m_inc: 0.0,
             their_income_total: 0.0,
             wreck_share: 0.0,
