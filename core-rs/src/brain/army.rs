@@ -1413,6 +1413,37 @@ impl Brain {
     /// more than the member put at risk in their base; the one that ties up the least metal for the trip (its value x
     /// its travel time) goes. It looks at their base's centre, then at the spots of their box not yet looked at, one
     /// line of sight apart, until something new is seen.
+    /// Their labs seen (whose, where), how many of their players' bases they show, and how many players they are. In a
+    /// team game each enemy player has a base (rs278 8v8: after the first lab seen at the front every scout went round it,
+    /// (7556,4719) and the box points nearest, while seven bases stood unseen deeper in their box). Their players are in
+    /// the start script, their colours in sight (`Enemy::team`); alone, any lab is theirs
+    fn bases_found(&self, g: &Game) -> (Vec<(i32, Vec3)>, usize, usize) {
+        let their_players = self
+            .setup
+            .team_ally
+            .values()
+            .filter(|&&a| a != g.ally)
+            .count()
+            .max(1);
+        let labs: Vec<(i32, Vec3)> = self
+            .world
+            .enemies
+            .values()
+            .filter(|e| self.def(e.def).is_some_and(|d| d.factory && !d.mobile))
+            .map(|e| (e.team, e.pos))
+            .collect();
+        let found = if their_players == 1 {
+            usize::from(!labs.is_empty())
+        } else {
+            labs.iter()
+                .filter(|l| l.0 >= 0)
+                .map(|l| l.0)
+                .collect::<std::collections::BTreeSet<i32>>()
+                .len()
+        };
+        (labs, found, their_players)
+    }
+
     fn scout(&mut self, g: &mut Game) {
         let f = g.frame;
         let ev = self.defs.e_per_m;
@@ -1429,7 +1460,10 @@ impl Brain {
             .filter(|d| d.factory && !d.mobile)
             .map(|d| d.cost_m)
             .sum();
-        if labs_seen > self.army.looked_eco {
+        // ...once every one of their players' bases is found: before, a new lab is another player's base, and the spots
+        // looked at are still empty (rs278 8v8: each lab seen cleared the looks and sent the next scout back to the front)
+        let (_, found, their_players) = self.bases_found(g);
+        if labs_seen > self.army.looked_eco && found >= their_players {
             self.army.looked.clear();
             self.army.looked_eco = labs_seen;
             self.army.scout_dead.clear();
@@ -1525,11 +1559,8 @@ impl Brain {
         // no lab of theirs seen: their base is at one of the starts they may have taken, and a player looks at the
         // likeliest not yet looked at - not at the box spot nearest a guess already found empty (rs100: the scouts
         // worked outward from (6626,2828) and died at z 2100-3100 while BARb stood at (6899,684))
-        let lab_seen = self
-            .world
-            .enemies
-            .values()
-            .any(|e| self.def(e.def).is_some_and(|d| d.factory && !d.mobile));
+        let (labs, found, their_players) = self.bases_found(g);
+        let lab_seen = found >= their_players;
         // ...and a look rules out every start within the scout's sight plus their commander's build reach: their first
         // buildings stand there, and none was seen. Of the starts left, the look that rules out the most of their value
         // per second of the scout's travel - the starts are near equal in value (rs101: `(6626,2828)=152881
@@ -1543,6 +1574,8 @@ impl Brain {
                     .their_starts
                     .iter()
                     .filter(|(_, p)| !self.army.looked.iter().any(|(l, r)| l.d2(p) < r + reach))
+                    // a start within their commander's build reach of a lab seen is that player's: found
+                    .filter(|(_, p)| !labs.iter().any(|(_, l)| l.d2(p) < reach))
                     .collect();
                 return left
                     .iter()
@@ -1660,7 +1693,7 @@ impl Brain {
             .and_then(|o| self.def(o.def))
             .map_or("?", |d| d.name.as_str());
         g.log(&format!(
-            "[ANV-SCOUT] f={f} send {name}#{u} to ({:.0},{:.0}) t={t:.0} cost={cost:.0} guessed={guessed:.0} seen={seen:.0} looked={}",
+            "[ANV-SCOUT] f={f} send {name}#{u} to ({:.0},{:.0}) t={t:.0} cost={cost:.0} guessed={guessed:.0} seen={seen:.0} looked={} bases={found}/{their_players}",
             at.x, at.z, self.army.looked.len()
         ));
     }

@@ -66,6 +66,9 @@ pub struct Enemy {
     pub top: f32,
     /// its def is read from that speed, not seen: read again as the speed grows, until seen
     pub by_speed: bool,
+    /// whose it is (-1 not yet seen): read with its def when it comes into sight, as a player sees its colour. In a team
+    /// game each enemy player has a base, and a base found is one player's (rs278 8v8: every scout went to the first)
+    pub team: i32,
 }
 
 impl Enemy {
@@ -259,6 +262,7 @@ impl World {
                 hp: 0.0,
                 top: 0.0,
                 by_speed: false,
+                team: -1,
             });
             e.pos = pos;
             e.vel = vel;
@@ -273,6 +277,9 @@ impl World {
                 // asked of the engine when it comes into sight: one that died out of sight tells no event, and its id can
                 // come back as another unit
                 let d = held.map_or_else(|| g.unit_def_now(id), |k| k.def);
+                if held.is_none() || e.team < 0 {
+                    e.team = g.unit_team_now(id);
+                }
                 if d >= 0 {
                     if e.def != d {
                         self.first_seen.push((id, d, pos));

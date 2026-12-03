@@ -2894,6 +2894,7 @@ impl Brain {
                 hp,
                 top: 0.0,
                 by_speed: false,
+                team: -1,
             },
         );
         if !known {
