@@ -230,6 +230,7 @@ from BARb.
 | A member's velocity in micro | only when it was hit and didn't fire (to tell standing still under fire) | each look that needs it (11.8k of 14.2k velocity questions a minute were for members never hit, 19:00) | `brain/mod.rs` `micro` |
 | Our storage (`Economy_getStorage`) | the first time | a unit of ours made, done, lost, given or taken (`forget_storage`: only a store changes it; 2,702 of 2,710 asked again at 24:00) | `game.rs`, `engine.rs` |
 | A dead unit's wreck (`getFeaturesIn` at its place) | each slow pass until found | found, its def's wreck known, or the longest delay seen this game for a wreck to appear (`wreck_after`, measured on the first found: rs209, 2-50 frames) passed by a slow update. Watched for ever, 1,934 of 1,942 looks were asked again (24:00) | `brain/mod.rs` |
+| A feature's def, place, share left (`Game::feature_facts`, `feature_left`) | def and resurrect def: once while the feature lasts; place and share: once an update, only for a wreck a pick weighs (`reclaim_best` ranks on what was kept: the share only falls, so the kept share bounds it from above) | a `getFeaturesIn` answer that no longer holds it lets it go (kept by 512-elmo square, bounded by what is in reach); a share above the one kept is another feature under the reused id, read anew. Before: cleared every update, 40,000-100,000 a minute (rs278 tape_0; over the game 0 of 2,925 defs changed, 144 places, 806 shares) | `game.rs`, `brain/econ.rs` |
 | A builder's plan: the rest of its best job order | at a full pick | a building or builder of ours lost or hit, a lab done (`plan_gen`), the economy's state flips (`eco_class`), the next job refused, its site taken, unsafe or unbuildable, a wreck worth more, the order dropped | `brain/econ.rs` `follow_plan` |
 | An army body's route to a target, or that it has none | the first time that body walks to it | the body stands off it, a building lands on it (a target with no walk: any building), or no pass of this tick or the last walked it (trimmed once a tick, for all bodies) | `brain/econ.rs` `army_route`, `brain/army.rs` |
 | A member's scout road against where scouts died | the first time | the death points change, its spot moves, or it walks half its sight off | `brain/army.rs` `scout_roads` |
@@ -535,8 +536,10 @@ list from the newest game's own BYAR.lua) and BAR's user-widget memory guard off
 with it STOP and the quit, so the game could only be killed (0-byte demo). The harness logs LuaUI's memory each minute
 (`[HARNESS] lua f= kb=`; 13-17 MB in the 3-minute check hv001).
 `python tools/run_match.py runs/x/g00 --ai0 Anarva:anarva --ai1 BARb:hard --map "Hooked 1.1.1"`
-Team games: `--n0 8 --n1 8` (allied copies of each AI), `--boxes 'l,r,t,b;l,r,t,b'` for start boxes as fractions of the
-map when no 1v1 replay gives them, and `--tape-teams 0,8` so only those teams record a decision tape (`ANV_TAPE_TEAMS`;
+Team games: `--n0 8 --n1 8` (allied copies of each AI). The start boxes are the ones players had on that map with those
+team sizes: the most frequent pair over every replay in `ref/lib/*` (any format), read once per library into
+`runs/boxes.json` (Supreme Isthmus 8v8: (0-0.565, 0.365-1) against (0.435-1, 0-0.635), 59 of its 73 sixteen-player games).
+`--boxes 'l,r,t,b;l,r,t,b'` gives them by hand, only for a map and sizes no player game has. And `--tape-teams 0,8` so only those teams record a decision tape (`ANV_TAPE_TEAMS`;
 sixteen tapes would hold the disk and the frame). `batch.py` and `swing.py` take the same three.
 
 #### `batch.py`: a batch of games with a scoreboard

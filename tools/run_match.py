@@ -46,37 +46,59 @@ handicap=0;
 """
 
 
-def replay_boxes(map_name):
-    """The start boxes top players had on this map in 1v1 (the most frequent pair in the replay library), as
-    startrect fractions; None when no 1v1 replay of the map exists. A comparison with players holds only under their
-    conditions (owner, 2026-11-25)."""
-    import gzip, re, sqlite3, collections
+def replay_boxes(map_name, n0=1, n1=1):
+    """The start boxes players had on this map with these team sizes (the most frequent pair in the replay library, every
+    format: ref/lib/*), as startrect fractions; None when no player game of the map and sizes exists. A comparison with
+    players holds only under their conditions (owner, 2026-11-25). Before, only the 1v1s in replays.db were read: the 8v8
+    rs278 on Supreme Isthmus ran in hand-made 0.42 boxes while players had (0-0.56, 0.36-1) against (0.43-1, 0-0.64) in
+    59 of its 73 sixteen-player games (owner, 2026-12-03: "youre not aware of the starting box configurations?").
+    Read once per library and kept in runs/boxes.json (map, sizes -> pair counts)."""
+    import gzip, collections
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    db_path = os.path.join(root, "runs", "replays.db")
-    if not os.path.exists(db_path):
-        return None
+    lib = os.path.join(root, "ref", "lib")
+    cache = os.path.join(root, "runs", "boxes.json")
+    files = sorted(glob.glob(os.path.join(lib, "*", "*")))
+    got = {}
+    if os.path.exists(cache):
+        with open(cache, encoding="utf-8") as fh:
+            got = json.load(fh)
+    if got.get("files") != len(files):
+        table = collections.defaultdict(collections.Counter)
+        for path in files:
+            try:
+                raw = gzip.open(path).read(600000)
+            except (OSError, EOFError):
+                continue
+            i = raw.find(b"[game]")
+            st = raw[i:i + 400000].decode("latin-1")
+            m = re.search(r"mapname=([^;]+);", st)
+            if not m:
+                continue
+            ally = {t: a for t, a in re.findall(r"\[team(\d+)\]\s*\{[^}]*?allyteam=(\d+);", st)}
+            size = collections.Counter(ally.values())
+            boxes = []
+            for a, body in sorted(re.findall(r"\[allyteam(\d+)\]\s*\{([^}]*)\}", st), key=lambda x: int(x[0])):
+                g = dict(re.findall(r"startrect(left|right|top|bottom)=([\d.]+)", body))
+                if len(g) == 4:
+                    boxes.append((size[a], [g[k] for k in ("left", "right", "top", "bottom")]))
+            if len(boxes) == 2:
+                key = "%s|%d|%d" % (m.group(1), boxes[0][0], boxes[1][0])
+                table[key][json.dumps([boxes[0][1], boxes[1][1]])] += 1
+        got = {"files": len(files), "boxes": {k: dict(v) for k, v in table.items()}}
+        with open(cache, "w", encoding="utf-8") as fh:
+            json.dump(got, fh)
     seen = collections.Counter()
-    for (f,) in sqlite3.connect(db_path).execute("select file from replays where format='1v1' and map=?", (map_name,)):
-        path = os.path.join(root, "ref", "lib", f)
-        if not os.path.exists(path):
-            continue
-        raw = gzip.open(path).read(300000)
-        i = raw.find(b"[game]")
-        st = raw[i:i + 80000].decode("latin-1")
-        boxes = []
-        for a, body in sorted(re.findall(r"\[allyteam(\d+)\]\s*\{([^}]*)\}", st)):
-            g = dict(re.findall(r"startrect(left|right|top|bottom)=([\d.]+)", body))
-            if len(g) == 4:
-                boxes.append(tuple(g[k] for k in ("left", "right", "top", "bottom")))
-        if len(boxes) == 2:
-            seen[tuple(boxes)] += 1
-    return seen.most_common(1)[0][0] if seen else None
+    for a, b in ((n0, n1), (n1, n0)):
+        seen.update(got["boxes"].get("%s|%d|%d" % (map_name, a, b), {}))
+    if not seen:
+        return None
+    return tuple(tuple(x) for x in json.loads(seen.most_common(1)[0][0]))
 
 
 def make_script(args):
     # given (`--boxes l,r,t,b;l,r,t,b`), else the players' own on this map, else two corners
     given = [tuple(b.split(",")) for b in args.boxes.split(";")] if args.boxes else None
-    boxes = given or replay_boxes(args.map) or (("0", "0.25", "0", "0.25"), ("0.75", "1", "0.75", "1"))
+    boxes = given or replay_boxes(args.map, args.n0, args.n1) or (("0", "0.25", "0", "0.25"), ("0.75", "1", "0.75", "1"))
     b0, b1 = boxes
     return f"""[game]
 {{
@@ -153,7 +175,7 @@ def main():
     ap.add_argument("--map", default="Avalanche 3.4")
     ap.add_argument("--n0", type=int, default=1, help="number of ai0 copies (all allied, teams 0..n0-1)")
     ap.add_argument("--n1", type=int, default=1, help="number of ai1 copies (all allied, teams n0..)")
-    ap.add_argument("--boxes", default="", help="start boxes as fractions 'left,right,top,bottom;...' for ally teams 0 and 1 (team games on maps with no 1v1 replay)")
+    ap.add_argument("--boxes", default="", help="start boxes as fractions 'left,right,top,bottom;...' for ally teams 0 and 1 (only for a map and team sizes no player game in ref/lib has)")
     ap.add_argument("--tape-teams", default="", help="teams that record a decision tape, e.g. 0,8 (empty: every Anarva)")
     ap.add_argument("--minutes", type=float, default=20.0, help="wall-clock limit (0: none)")
     ap.add_argument("--game-minutes", type=float, default=30.0, help="game-time cap (harness widget; 0: none, the game ends when a side is dead)")

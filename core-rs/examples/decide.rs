@@ -123,7 +123,8 @@ fn main() {
     }
     if check {
         // the game's own lines of this AI, from the infolog: "[t=..][f=NNNNNNN] Skirmish AI <name>: msg"
-        let log = std::fs::read_to_string(format!("{dir}/infolog.txt")).expect("infolog");
+        // read leniently: BAR colours its own warnings with raw bytes (rs278: "\255\255\170..." from its memory guard)
+        let log = String::from_utf8_lossy(&std::fs::read(format!("{dir}/infolog.txt")).expect("infolog")).into_owned();
         let msg = |l: &str| -> Option<String> {
             let m = l.split_once("Skirmish AI <")?.1.split_once(">: ")?.1;
             Some(m.to_string())
@@ -135,18 +136,60 @@ fn main() {
         // the engine cuts an infolog line at its buffer: a line as long as the log's longest was cut, and matches a
         // replay line it begins (vfy276 f=72 `[ANV-ORDER] ... sim`: 32798 chars in the log, 42375 replayed)
         let cap = log.lines().map(str::len).max().unwrap_or(0);
-        let live: Vec<(String, bool)> = log
+        let frame = |l: &str| -> i32 { l.split_once("[f=").and_then(|x| x.1.split_once(']')).and_then(|x| x.0.parse().ok()).unwrap_or(i32::MIN) };
+        let live: Vec<(String, bool, i32)> = log
             .lines()
             .filter(|l| l.contains("[ANV"))
-            .filter_map(|l| msg(l).map(|m| (m, l.len() == cap)))
-            .filter(|(m, _)| !skip(m))
-            .filter(|(m, _)| grep.is_empty() || grep.iter().any(|t| m.contains(t.as_str())))
+            .filter_map(|l| msg(l).map(|m| (m, l.len() == cap, frame(l))))
+            .filter(|(m, _, _)| !skip(m))
+            .filter(|(m, _, _)| grep.is_empty() || grep.iter().any(|t| m.contains(t.as_str())))
             .collect();
-        let ours: Vec<String> = out
+        let ours: Vec<(String, i32)> = out
             .iter()
-            .filter_map(|l| l.split_once("] ").map(|x| x.1.to_string()))
-            .filter(|m| !skip(m))
+            .filter_map(|l| l.split_once("] ").map(|x| (x.1.to_string(), frame(l))))
+            .filter(|(m, _)| !skip(m))
             .collect();
+        // every Anarva of a game writes to the one infolog under the same name, with no team on the line (rs278: 16, their
+        // lines mixed frame by frame). There ours are found in order among each frame's lines (the engine runs the AIs one
+        // after another, so ours keep their order); alone, the log is ours line for line
+        let anarvas = std::fs::read_to_string(format!("{dir}/script.txt"))
+            .map_or(1, |s| s.matches("shortname=Anarva").count().max(1));
+        if anarvas > 1 {
+            let (mut j, mut found) = (0usize, 0usize);
+            let mut parted = None;
+            for (i, (m, f)) in ours.iter().enumerate() {
+                while j < live.len() && live[j].2 < *f {
+                    j += 1;
+                }
+                let k = (j..live.len())
+                    .take_while(|&k| live[k].2 == *f)
+                    .find(|&k| live[k].0 == *m || (live[k].1 && m.starts_with(live[k].0.as_str())));
+                match k {
+                    Some(k) => {
+                        j = k + 1;
+                        found += 1;
+                    }
+                    None if j >= live.len() => break,
+                    None => {
+                        parted = Some(i);
+                        break;
+                    }
+                }
+            }
+            match parted {
+                None => eprintln!(
+                    "check: the replay matches the game, {found} lines found in order among the {anarvas} Anarvas' (game {}, replay {})",
+                    live.len(),
+                    ours.len()
+                ),
+                Some(i) => {
+                    eprintln!("check: parted at replay line {i} of {} (f={}), not among the game's lines of its frame", ours.len(), ours[i].1);
+                    eprintln!("  replay: {}", ours[i].0);
+                }
+            }
+            return;
+        }
+        let ours: Vec<String> = ours.into_iter().map(|x| x.0).collect();
         let n = live.len().min(ours.len());
         let same = |i: usize| live[i].0 == ours[i] || (live[i].1 && ours[i].starts_with(live[i].0.as_str()));
         match (0..n).find(|&i| !same(i)) {

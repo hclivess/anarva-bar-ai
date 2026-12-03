@@ -7148,10 +7148,14 @@ impl Brain {
         let room_e = (eco.dem_e - eco.e_inc).max(0.0) * h + (eco.e_sto - eco.e_cur).max(0.0);
         // the wrecks worth anything and free, as the log has counted them (`feats=`)
         let mut worth = 0usize;
+        // ranked on what was last read of each (`feature_kept`: content, place, share left), no question asked: the share
+        // only falls, so the share kept bounds the value from above; only those the search weighs below are asked now
+        // (every rock in reach asked at every pick was 40,000-100,000 questions a minute, rs278 tape_0)
         let mut cand: Vec<(f32, i32, Vec3, f32, f32)> = feats
             .into_iter()
             .filter_map(|f| {
-                let (m, e) = g.feature_value(f);
+                let (m1, e1, t1, lk) = g.feature_kept(f)?;
+                let (m, e) = (m1 * lk, e1 * lk);
                 let v = m * eco.p_m + e * eco.p_e;
                 if v <= 0.0 {
                     return None;
@@ -7161,19 +7165,35 @@ impl Brain {
                     return None;
                 }
                 worth += 1;
-                let tr = g.feature_reclaim_time(f) / b.reclaim_speed;
                 // the straight walk bounds the path from below: busy is at least this, and past the horizon it is
                 // never taken (below)
                 let tt0 = (at.d2(&p) - b.build_distance).max(0.0) / b.speed;
-                if tt0 + tr > h {
+                if tt0 > h {
                     return None;
                 }
-                let deny = if self.their_builder_reach(p) <= h { m } else { 0.0 };
-                let most = (m.min(room_m) + deny) * eco.p_m + e.min(room_e) * eco.p_e;
-                if most <= 0.0 {
+                let tfull = t1 / b.reclaim_speed;
+                let deny = self.their_builder_reach(p) <= h;
+                // the rate at a share l: what is kept (capped by the room) and denied over the walk and the reclaim. Over
+                // the shares it may hold now (0..the share kept, and busy within the horizon) it is highest at the share
+                // kept or where a cap starts to bind: its bound is the most of those
+                let rate = |l: f32| {
+                    let most = ((m1 * l).min(room_m) + if deny { m1 * l } else { 0.0 }) * eco.p_m + (e1 * l).min(room_e) * eco.p_e;
+                    most / (tt0 + tfull * l).max(f32::EPSILON)
+                };
+                let lmax = if tfull > 0.0 { lk.min((h - tt0) / tfull) } else { lk };
+                if lmax <= 0.0 {
                     return None;
                 }
-                Some((most / (tt0 + tr).max(f32::EPSILON), f, p, v, tr))
+                let mut bound = rate(lmax);
+                for l in [room_m / m1.max(f32::EPSILON), room_e / e1.max(f32::EPSILON)] {
+                    if l > 0.0 && l < lmax {
+                        bound = bound.max(rate(l));
+                    }
+                }
+                if bound <= 0.0 {
+                    return None;
+                }
+                Some((bound, f, p, v, tfull * lk))
             })
             .collect();
         cand.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -7187,10 +7207,13 @@ impl Brain {
             let (_, raider, ready) = self.spot_hold(g);
             (self.at_stake(g, eco, b), self.com_hold(), raider, ready)
         });
-        for (bound, f, p, _, tr) in cand {
+        for (bound, f, _, _, _) in cand {
             if bound <= best_rate {
                 break;
             }
+            // asked now: the share left may have fallen and the wreck been shoved since they were read
+            let tr = g.feature_reclaim_time(f) / b.reclaim_speed;
+            let p = g.feature_pos(f);
             let tt = self.travel_secs(g, b, at, p);
             let busy = tt + tr;
             if !busy.is_finite() || busy > h {

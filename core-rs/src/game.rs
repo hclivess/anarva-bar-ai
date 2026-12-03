@@ -142,10 +142,29 @@ pub struct Game {
     /// A feature def's facts, fixed for the game: (metal, energy, reclaim time). Asked at every look at a wreck
     /// (vfy279 replayed, 2:00: `FeatureDef_getContainedResource` 320 of 324 the same)
     fdef_seen: std::cell::RefCell<crate::det::HashMap<c_int, (f32, f32, f32)>>,
-    /// Each feature's def, this event: a feature's id is let go when it is reclaimed and may come back as another
-    /// wreck, with no event to tell (`forget_econ`)
-    feature_seen: std::cell::RefCell<crate::det::HashMap<c_int, c_int>>,
+    /// Each feature's facts while it lasts (`FeatFacts`): its def and place never change, its reclaim share only falls.
+    /// Cleared at every update before, so every builder's pick asked every rock in reach again: 40,000-100,000 a minute of
+    /// `Feature_getReclaimLeft`, `getDef`, `getPosition`, a third to three quarters of all questions, while over the game
+    /// 0 of 2,925 defs changed, positions only in height (craters), 806 shares (rs278 tape_0, all 16 minutes)
+    feature_seen: std::cell::RefCell<crate::det::HashMap<c_int, FeatFacts>>,
+    /// The features kept, by square of the map (`FEAT_CELL`): an area asked again lets go those it no longer holds, at
+    /// the cost of the area, not of every feature kept
+    feature_cells: std::cell::RefCell<crate::det::HashMap<(i32, i32), Vec<c_int>>>,
 }
+
+/// A feature as last read: def, place, the share left to reclaim (and the frame it was read), what it raises into.
+#[derive(Clone, Copy)]
+pub struct FeatFacts {
+    pub def: c_int,
+    pub pos: Vec3,
+    pub left: f32,
+    pub left_frame: i32,
+    pub rez: Option<c_int>,
+}
+
+/// The square the kept features are filed by (elmos): a lookup layout, no decision rests on it (CLAUDE.md: a system
+/// constant that sets how work is spread). 512 = a 64-square block of the heightmap
+const FEAT_CELL: f32 = 512.0;
 
 #[derive(Default, Clone)]
 struct UnitFacts {
@@ -196,6 +215,7 @@ impl Game {
             orders_told: Default::default(),
             fdef_seen: Default::default(),
             feature_seen: Default::default(),
+            feature_cells: Default::default(),
         };
         g.team = cb!(g, Game_getMyTeam);
         g.ally = cb!(g, Game_getMyAllyTeam);
@@ -261,9 +281,32 @@ impl Game {
     pub fn enemies_los(&mut self) -> Vec<c_int> {
         self.list(|g, p, n| cb!(g, getEnemyUnits, p, n))
     }
+    /// The features in a circle (the engine's cylinder: every feature whose middle lies within r is in it). Those kept
+    /// whose middle lies within r and that the answer no longer holds are gone (reclaimed, crushed, burned) and let go
     pub fn features_in(&mut self, p: Vec3, r: f32) -> Vec<c_int> {
         let mut a = p.arr();
-        self.list(move |g, ids, n| cb!(g, getFeaturesIn, a.as_mut_ptr(), r, false, ids, n))
+        let out = self.list(move |g, ids, n| cb!(g, getFeaturesIn, a.as_mut_ptr(), r, false, ids, n));
+        let here: crate::det::HashSet<c_int> = out.iter().copied().collect();
+        let mut seen = self.feature_seen.borrow_mut();
+        let mut cells = self.feature_cells.borrow_mut();
+        let c = |v: f32| (v / FEAT_CELL).floor() as i32;
+        for cx in c(p.x - r)..=c(p.x + r) {
+            for cz in c(p.z - r)..=c(p.z + r) {
+                if let Some(v) = cells.get_mut(&(cx, cz)) {
+                    v.retain(|f| {
+                        let keep = here.contains(f) || seen.get(f).map_or(false, |x| x.pos.d2(&p) > r);
+                        if !keep {
+                            seen.remove(f);
+                        }
+                        keep
+                    });
+                    if v.is_empty() {
+                        cells.remove(&(cx, cz));
+                    }
+                }
+            }
+        }
+        out
     }
     /// What a unit is: read once while it lives (`UnitFacts`). Asked at every event that named it, 1,768 of 1,799 a game
     /// minute were the answer already had (rs275 replayed, 23:00, `Unit_getDef`); a unit not yet known (-1) is asked again
@@ -491,7 +534,6 @@ impl Game {
             self.orders_seen.borrow_mut().clear();
             self.count_seen.borrow_mut().clear();
         }
-        self.feature_seen.borrow_mut().clear();
     }
     fn econ(&self, kind: u8, res: c_int, read: impl FnOnce() -> f32) -> f32 {
         let mut c = self.econ_seen.borrow_mut();
@@ -812,25 +854,64 @@ impl Game {
     }
 
     // ---- features ----------------------------------------------------------------------------------------------
-    pub fn feature_pos(&self, f: c_int) -> Vec3 {
+    /// The feature's facts, read once while it lasts (def, place, share left); None for one gone (def -1)
+    pub fn feature_facts(&self, f: c_int) -> Option<FeatFacts> {
+        if let Some(x) = self.feature_seen.borrow().get(&f) {
+            return Some(*x);
+        }
+        let def = cb!(self, Feature_getDef, f);
+        if def < 0 {
+            return None;
+        }
         let mut a = [0f32; 3];
         cb!(self, Feature_getPosition, f, a.as_mut_ptr());
-        Vec3::of(a)
+        let x = FeatFacts { def, pos: Vec3::of(a), left: cb!(self, Feature_getReclaimLeft, f), left_frame: self.frame, rez: None };
+        self.feature_seen.borrow_mut().insert(f, x);
+        let k = ((x.pos.x / FEAT_CELL).floor() as i32, (x.pos.z / FEAT_CELL).floor() as i32);
+        self.feature_cells.borrow_mut().entry(k).or_default().push(f);
+        Some(x)
+    }
+    pub fn feature_pos(&self, f: c_int) -> Vec3 {
+        self.feature_facts(f).map_or(Vec3::new(0.0, 0.0, 0.0), |x| x.pos)
+    }
+    /// The share left to reclaim and the place, asked now (once an update) for a feature weighed: the share falls while
+    /// something reclaims it, and an explosion shoves a wreck, with no event for either (rs278: 144 places changed in 16
+    /// minutes, f=14429 feature 1757 x 7556 kept against 7557). A share above the one kept is another feature under the
+    /// same id (ids are let go when a feature goes, no event tells): read anew
+    fn feature_left(&self, f: c_int) -> f32 {
+        let Some(x) = self.feature_facts(f) else { return 0.0 };
+        if x.left_frame == self.frame {
+            return x.left;
+        }
+        let left = cb!(self, Feature_getReclaimLeft, f);
+        if left > x.left + f32::EPSILON {
+            self.feature_seen.borrow_mut().remove(&f);
+            return self.feature_facts(f).map_or(0.0, |y| y.left);
+        }
+        let mut a = [0f32; 3];
+        cb!(self, Feature_getPosition, f, a.as_mut_ptr());
+        if let Some(y) = self.feature_seen.borrow_mut().get_mut(&f) {
+            y.left = left;
+            y.left_frame = self.frame;
+            y.pos = Vec3::of(a);
+        }
+        left
     }
     /// What reclaiming the feature yields now (metal, energy).
     pub fn feature_value(&self, f: c_int) -> (f32, f32) {
-        let fd = self.feature_def(f);
-        let left = cb!(self, Feature_getReclaimLeft, f);
-        let (m, e, _) = self.fdef(fd);
+        let left = self.feature_left(f);
+        let (m, e, _) = self.fdef(self.feature_def(f));
         (m * left, e * left)
     }
+    /// The feature's whole content (metal, energy, reclaim time at a share of 1) and the share last read: the share only
+    /// falls, so the share kept bounds what it holds now from above (`reclaim_best` ranks by it, asks only those it weighs)
+    pub fn feature_kept(&self, f: c_int) -> Option<(f32, f32, f32, f32)> {
+        let x = self.feature_facts(f)?;
+        let (m, e, t) = self.fdef(x.def);
+        Some((m, e, t, x.left))
+    }
     fn feature_def(&self, f: c_int) -> c_int {
-        if let Some(&d) = self.feature_seen.borrow().get(&f) {
-            return d;
-        }
-        let d = cb!(self, Feature_getDef, f);
-        self.feature_seen.borrow_mut().insert(f, d);
-        d
+        self.feature_facts(f).map_or(-1, |x| x.def)
     }
     fn fdef(&self, fd: c_int) -> (f32, f32, f32) {
         if let Some(&v) = self.fdef_seen.borrow().get(&fd) {
@@ -851,10 +932,18 @@ impl Game {
     /// this over its reclaim speed in seconds.
     pub fn feature_reclaim_time(&self, f: c_int) -> f32 {
         let fd = self.feature_def(f);
-        self.fdef(fd).2 * cb!(self, Feature_getReclaimLeft, f)
+        self.fdef(fd).2 * self.feature_left(f)
     }
+    /// What the feature raises into: fixed while it lasts, read once
     pub fn feature_rez_def(&self, f: c_int) -> c_int {
-        cb!(self, Feature_getResurrectDef, f)
+        if let Some(r) = self.feature_seen.borrow().get(&f).and_then(|x| x.rez) {
+            return r;
+        }
+        let r = cb!(self, Feature_getResurrectDef, f);
+        if let Some(x) = self.feature_seen.borrow_mut().get_mut(&f) {
+            x.rez = Some(r);
+        }
+        r
     }
 
     // ---- orders ------------------------------------------------------------------------------------------------
