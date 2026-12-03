@@ -157,7 +157,9 @@ IMPROVEMENT ONLY THEN YOU CAN TEST."
   - When a tool or script changes, the tools that read its output change with it, in the same step.
   - Every game must leave its full record: the demo, the infolog and the deep capture. Nothing may destroy it: smk368/369
     and swe432/435 were stopped by `taskkill`, which left 0-byte demos, so those games could never be replayed. A stop
-    goes through the harness (`LuaUI/STOP`), which quits cleanly.
+    goes through the harness (`LuaUI/STOP`), which quits cleanly. A game that can't read it (hung in loading, before
+    frame 0) is killed by its PID without asking (owner, 2026-12-03: "you kill the fucking process stop asking me"): its
+    `spring-headless.exe` only, never the owner's BAR.
   - **One page per run holds all the work done on it** (owner, 2026-12-01: "all work done on a replay should be in that
     page as an overview, every subsystem logged, every tool used, a complete overview of a run"): the live page
     (`tools/live.py`, http://localhost:8790/?run=<run>) shows our notes (PROGRESS.md) and the spectator's, every `[ANV-*]`

@@ -95,7 +95,39 @@ impl Ground {
     /// gives it: at least the straight line; `None` when there is no way. `now`: this update, to keep the fields in use
     pub fn length(&self, pt: i32, from: Vec3, to: Vec3, goal: f32, now: i32) -> Option<f32> {
         let f = self.field(pt, to, now)?;
-        let d = f[self.sq(from)];
+        // a walk from ground the mover can't stand on (a slope, a footprint) starts as the engine starts it: from the
+        // nearest square that leads to the goal, the step there counted, searched ring by ring out to the first ring that
+        // holds one (the field's own values; no new search). Measured on the rs277 tape (`ground_check --to 40`, 18,059
+        // walks) against the engine's answers:
+        //   - no snap: no way for 2,018 the engine walked;
+        //   - the nearest square it stands on, whether it leads anywhere: no way for 1,757 the engine walked, a way for 30
+        //     it had none for;
+        //   - the nearest square that leads to the goal (this): a way for 231 (1.3%) the engine had none for, none
+        //     missed. The engine's estimator reads the ground in coarser blocks than this model's 16-elmo squares, so
+        //     its ground is looser; erring to "a way" credits 1.3% of walks with a place they can't reach, erring to
+        //     "no way" rules out 11% of starts
+        let (fx, fz) = ((from.x / SQ) as isize, (from.z / SQ) as isize);
+        let at = |x: isize, z: isize| -> f32 {
+            if x < 0 || z < 0 || x >= self.w as isize || z >= self.h as isize {
+                return f32::INFINITY;
+            }
+            f[z as usize * self.w + x as usize]
+        };
+        let mut d = at(fx, fz);
+        let mut r = 1isize;
+        // (out to the map's size at most: a mover with no square it can stand on has no walk)
+        while !d.is_finite() && r < self.w.max(self.h) as isize {
+            for k in -r..=r {
+                for (x, z) in [(fx + k, fz - r), (fx + k, fz + r), (fx - r, fz + k), (fx + r, fz + k)] {
+                    let v = at(x, z);
+                    if v.is_finite() {
+                        let step = (((x - fx) * (x - fx) + (z - fz) * (z - fz)) as f32).sqrt() * SQ;
+                        d = d.min(v + step);
+                    }
+                }
+            }
+            r += 1;
+        }
         if !d.is_finite() {
             return None;
         }
@@ -184,5 +216,335 @@ impl Ground {
                 b[z * self.w + x] = up;
             }
         }
+    }
+}
+
+/// The engine's medium path estimator reads the ground in blocks of 16 heightmap squares, 8 of the slope map's (engine
+/// fact, Recoil `PathEstimator` medium resolution); the coarse walk below reads it the same way
+pub const BLOCK: usize = 8;
+
+/// One move type's ground as the engine's path estimator sees it: each block's standing squares split into the pieces
+/// that join inside the block (a ridge through a block makes two), a piece joined to a piece of a neighbouring block
+/// where their squares touch. A walk is a shortest way over the pieces, each step from a piece's middle to the next's.
+/// The fine field costs a search over every square of the map per place (35 ms on Supreme Isthmus' 768x768); the start
+/// walked from 5,869 places to 12,996 (rs277 tape, 922,814 walks), minutes of fields. Over the pieces a field is a
+/// 64th of the squares
+pub struct Coarse {
+    /// the piece each square is in (`u32::MAX`: the mover can't stand on it)
+    piece: Vec<u32>,
+    /// each piece's middle: its square nearest the mean of its squares (x, z in elmos)
+    mid: Vec<(f32, f32)>,
+    /// each piece's neighbours and the step's length (elmos)
+    next: Vec<Vec<(u32, f32)>>,
+    /// the part of the ground each piece is in: pieces joined by steps, the same part both ways (a field reaches every
+    /// piece of its seeds' parts and no other)
+    part: Vec<u32>,
+    /// each part's squares (by the part's id) and their bounds (x0, z0, x1, z1 in squares)
+    part_sq: crate::det::HashMap<u32, (Vec<u32>, (isize, isize, isize, isize))>,
+    /// each square a walk was asked from, by part: the nearest piece of that part, the step there and its ring. Kept:
+    /// the start asks every candidate and box point once for each place, and a point whose nearest piece is in another
+    /// part (across water, a cliff band) rang outward for every place (rs277 replayed: 749,327 of 1,853,883 walks,
+    /// `start_len` 179 s). Bounded by the squares walked from and the parts walked to
+    near: std::cell::RefCell<crate::det::HashMap<((isize, isize), u32), Option<(u32, f32, isize)>>>,
+}
+
+impl Ground {
+    /// The move type's pieces (made from the fine ground as it stands now: buildings' footprints included)
+    pub fn coarse(&self, pt: i32, bs: usize) -> Option<Coarse> {
+        let m = *self.movers.get(&pt)?;
+        let (w, h) = (self.w, self.h);
+        let blocked = self.blocked.borrow();
+        let ok: Vec<bool> = (0..w * h).map(|i| self.stands(&m, i, &blocked)).collect();
+        drop(blocked);
+        // a step between two squares the mover stands on, diagonals only past two standing corners (as `make`)
+        let step = |x: isize, z: isize, dx: isize, dz: isize| -> Option<usize> {
+            let (nx, nz) = (x + dx, z + dz);
+            if nx < 0 || nz < 0 || nx >= w as isize || nz >= h as isize {
+                return None;
+            }
+            let n = nz as usize * w + nx as usize;
+            if !ok[n] {
+                return None;
+            }
+            if dx != 0 && dz != 0 && !(ok[z as usize * w + nx as usize] && ok[nz as usize * w + x as usize]) {
+                return None;
+            }
+            Some(n)
+        };
+        const DIRS: [(isize, isize); 8] = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)];
+        let mut piece = vec![u32::MAX; w * h];
+        let mut mid: Vec<(f32, f32)> = Vec::new();
+        let block = |i: usize| ((i % w) / bs, (i / w) / bs);
+        let mut stack = Vec::new();
+        let mut members = Vec::new();
+        for i0 in 0..w * h {
+            if !ok[i0] || piece[i0] != u32::MAX {
+                continue;
+            }
+            let id = mid.len() as u32;
+            let b0 = block(i0);
+            piece[i0] = id;
+            stack.push(i0);
+            members.clear();
+            while let Some(i) = stack.pop() {
+                members.push(i);
+                let (x, z) = ((i % w) as isize, (i / w) as isize);
+                for (dx, dz) in DIRS {
+                    if let Some(n) = step(x, z, dx, dz) {
+                        if piece[n] == u32::MAX && block(n) == b0 {
+                            piece[n] = id;
+                            stack.push(n);
+                        }
+                    }
+                }
+            }
+            let c = |i: usize| (((i % w) as f32 + 0.5) * SQ, ((i / w) as f32 + 0.5) * SQ);
+            let n = members.len() as f32;
+            let (mx, mz) = members.iter().fold((0.0, 0.0), |a, &i| (a.0 + c(i).0 / n, a.1 + c(i).1 / n));
+            let best = members
+                .iter()
+                .map(|&i| c(i))
+                .min_by(|a, b| ((a.0 - mx).powi(2) + (a.1 - mz).powi(2)).total_cmp(&((b.0 - mx).powi(2) + (b.1 - mz).powi(2))))
+                .unwrap();
+            mid.push(best);
+        }
+        let mut next: Vec<Vec<(u32, f32)>> = vec![Vec::new(); mid.len()];
+        for i in 0..w * h {
+            let p = piece[i];
+            if p == u32::MAX {
+                continue;
+            }
+            let (x, z) = ((i % w) as isize, (i / w) as isize);
+            for (dx, dz) in DIRS {
+                if let Some(n) = step(x, z, dx, dz) {
+                    let q = piece[n];
+                    if q != p && !next[p as usize].iter().any(|e| e.0 == q) {
+                        let (a, b) = (mid[p as usize], mid[q as usize]);
+                        next[p as usize].push((q, ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()));
+                    }
+                }
+            }
+        }
+        // and a straight step to each piece of the blocks two round whose middle the mover sees over standing ground
+        // (every square under the line stands): steps between touching pieces alone go in the 8 directions, up to 8%
+        // over the straight line between them (1/cos 22.5deg); with the blocks two round, 16 directions
+        let bw = w.div_ceil(bs);
+        let mut in_block: HashMap<(usize, usize), Vec<u32>> = HashMap::default();
+        for (id, m) in mid.iter().enumerate() {
+            in_block.entry(((m.0 / SQ) as usize / bs, (m.1 / SQ) as usize / bs)).or_default().push(id as u32);
+        }
+        let clear = |a: (f32, f32), b: (f32, f32)| -> bool {
+            let n = (((b.0 - a.0).abs().max((b.1 - a.1).abs())) / SQ * 2.0).ceil().max(1.0) as usize;
+            (0..=n).all(|k| {
+                let t = k as f32 / n as f32;
+                let (x, z) = (((a.0 + (b.0 - a.0) * t) / SQ) as usize, ((a.1 + (b.1 - a.1) * t) / SQ) as usize);
+                x < w && z < h && ok[z * w + x]
+            })
+        };
+        for p in 0..mid.len() {
+            let a = mid[p];
+            let (bx, bz) = ((a.0 / SQ) as usize / bs, (a.1 / SQ) as usize / bs);
+            for zz in bz.saturating_sub(2)..=(bz + 2) {
+                for xx in bx.saturating_sub(2)..=(bx + 2).min(bw) {
+                    if (xx as isize - bx as isize).abs() < 2 && (zz as isize - bz as isize).abs() < 2 {
+                        continue;
+                    }
+                    for &q in in_block.get(&(xx, zz)).map_or(&[][..], |v| &v[..]) {
+                        let b = mid[q as usize];
+                        if !next[p].iter().any(|e| e.0 == q) && clear(a, b) {
+                            next[p].push((q, ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()));
+                        }
+                    }
+                }
+            }
+        }
+                // the parts: pieces joined by any step
+        let mut up: Vec<u32> = (0..mid.len() as u32).collect();
+        fn root(up: &mut [u32], mut i: u32) -> u32 {
+            while up[i as usize] != i {
+                up[i as usize] = up[up[i as usize] as usize];
+                i = up[i as usize];
+            }
+            i
+        }
+        for p in 0..next.len() {
+            for &(q, _) in &next[p] {
+                let (a, b) = (root(&mut up, p as u32), root(&mut up, q));
+                if a != b {
+                    up[a.max(b) as usize] = a.min(b);
+                }
+            }
+        }
+        let part: Vec<u32> = (0..mid.len() as u32).map(|i| root(&mut up, i)).collect();
+        let mut part_sq: HashMap<u32, (Vec<u32>, (isize, isize, isize, isize))> = HashMap::default();
+        for (i, &q) in piece.iter().enumerate() {
+            if q == u32::MAX {
+                continue;
+            }
+            let (x, z) = ((i % w) as isize, (i / w) as isize);
+            let e = part_sq.entry(part[q as usize]).or_insert((Vec::new(), (x, z, x, z)));
+            e.0.push(i as u32);
+            e.1 = (e.1 .0.min(x), e.1 .1.min(z), e.1 .2.max(x), e.1 .3.max(z));
+        }
+        Some(Coarse { piece, mid, next, part, part_sq, near: Default::default() })
+    }
+}
+
+impl Coarse {
+    pub fn parts(&self) -> usize {
+        let mut p = self.part.clone();
+        p.sort_unstable();
+        p.dedup();
+        p.len()
+    }
+
+    pub fn pieces(&self) -> usize {
+        self.mid.len()
+    }
+
+    fn sq(&self, w: usize, h: usize, p: Vec3) -> (isize, isize) {
+        (((p.x / SQ) as isize).clamp(0, w as isize - 1), ((p.z / SQ) as isize).clamp(0, h as isize - 1))
+    }
+
+    /// The piece a point stands in, or the nearest standing square's (ring by ring) and the step there; `want`: only a
+    /// piece it holds true for
+    fn snap(&self, w: usize, h: usize, p: Vec3, want: &dyn Fn(u32) -> bool) -> Option<(u32, f32)> {
+        self.snap_ring(w, h, p, want).map(|x| (x.0, x.1))
+    }
+
+    /// `snap_ring` to a piece of part `c`: by its squares when they are fewer than the rings to reach its bounds would
+    /// look at, the nearest by ring then by step as the ring search takes it (a pocket the slopes cut off: 1,908 parts of
+    /// 3,645 pieces on Supreme Isthmus, a mean 166 rings out to one, rs277 replayed)
+    fn snap_part(&self, w: usize, h: usize, p: Vec3, c: u32) -> Option<(u32, f32, isize)> {
+        let (sq, (x0, z0, x1, z1)) = self.part_sq.get(&c)?;
+        let (fx, fz) = self.sq(w, h, p);
+        let r0 = (x0 - fx).max(fx - x1).max(z0 - fz).max(fz - z1).max(0);
+        if ((2 * r0 + 1) * (2 * r0 + 1)) as usize <= sq.len() {
+            return self.snap_ring(w, h, p, &|q| self.part[q as usize] == c);
+        }
+        sq.iter()
+            .map(|&i| {
+                let (x, z) = ((i as usize % w) as isize, (i as usize / w) as isize);
+                let r = (x - fx).abs().max((z - fz).abs());
+                let s = (((x - fx) * (x - fx) + (z - fz) * (z - fz)) as f32).sqrt() * SQ;
+                (self.piece[i as usize], s, r)
+            })
+            .min_by(|a, b| a.2.cmp(&b.2).then(a.1.total_cmp(&b.1)))
+    }
+
+    /// `snap` with the ring the piece was found in
+    fn snap_ring(&self, w: usize, h: usize, p: Vec3, want: &dyn Fn(u32) -> bool) -> Option<(u32, f32, isize)> {
+        let (fx, fz) = self.sq(w, h, p);
+        for r in 0..w.max(h) as isize {
+            let mut best: Option<(f32, u32)> = None;
+            for k in -r..=r {
+                let ring: [(isize, isize); 4] = [(fx + k, fz - r), (fx + k, fz + r), (fx - r, fz + k), (fx + r, fz + k)];
+                for (x, z) in ring {
+                    if x < 0 || z < 0 || x >= w as isize || z >= h as isize {
+                        continue;
+                    }
+                    let q = self.piece[z as usize * w + x as usize];
+                    if q != u32::MAX && want(q) {
+                        let s = (((x - fx) * (x - fx) + (z - fz) * (z - fz)) as f32).sqrt() * SQ;
+                        if best.map_or(true, |b| s < b.0) {
+                            best = Some((s, q));
+                        }
+                    }
+                }
+            }
+            if let Some((s, q)) = best {
+                return Some((q, s, r));
+            }
+        }
+        None
+    }
+
+    /// The field over the pieces to `to`: the walk from every piece's middle to `to`. It ends in the pieces of the
+    /// nearest standing squares round `to` (all of that ring: a place on a ledge or in a footprint is reached from any
+    /// side, as the fine field reaches it from its neighbours), each at its middle's distance to `to`. With `seeds`, the
+    /// pieces it ends in
+    pub fn field(&self, w: usize, h: usize, to: Vec3) -> Option<(Vec<u32>, Vec<f32>)> {
+        let (fx, fz) = self.sq(w, h, to);
+        let mut seeds: Vec<u32> = Vec::new();
+        for r in 0..w.max(h) as isize {
+            for k in -r..=r {
+                let ring: [(isize, isize); 4] = [(fx + k, fz - r), (fx + k, fz + r), (fx - r, fz + k), (fx + r, fz + k)];
+                for (x, z) in ring {
+                    if x < 0 || z < 0 || x >= w as isize || z >= h as isize {
+                        continue;
+                    }
+                    let q = self.piece[z as usize * w + x as usize];
+                    if q != u32::MAX && !seeds.contains(&q) {
+                        seeds.push(q);
+                    }
+                }
+            }
+            if !seeds.is_empty() {
+                break;
+            }
+        }
+        if seeds.is_empty() {
+            return None;
+        }
+        let mut d = vec![f32::INFINITY; self.mid.len()];
+        let mut q = BinaryHeap::new();
+        for &t in &seeds {
+            let m = self.mid[t as usize];
+            let v = ((to.x - m.0).powi(2) + (to.z - m.1).powi(2)).sqrt();
+            d[t as usize] = v;
+            q.push(Reverse((v.to_bits(), t)));
+        }
+        while let Some(Reverse((k, i))) = q.pop() {
+            let di = f32::from_bits(k);
+            if di > d[i as usize] {
+                continue;
+            }
+            for &(n, c) in &self.next[i as usize] {
+                let nd = di + c;
+                if nd < d[n as usize] {
+                    d[n as usize] = nd;
+                    q.push(Reverse((nd.to_bits(), n)));
+                }
+            }
+        }
+        Some((seeds, d))
+    }
+
+    /// The walk from `from` to `to` over a field made by `field(to)`: from the point to the nearest piece that leads
+    /// there, its middle, and the field on to `to`; in a piece the walk ends in, the straight line. Never under the
+    /// straight line
+    pub fn length(&self, w: usize, h: usize, f: &(Vec<u32>, Vec<f32>), from: Vec3, to: Vec3) -> Option<f32> {
+        let d = &f.1;
+        // the pieces that lead there are those of the seeds' parts: the ring search over them is the nearest of each
+        // part (kept), the one found in the first ring, the nearest within it (as the search itself takes it)
+        let at = self.sq(w, h, from);
+        let mut parts: Vec<u32> = f.0.iter().map(|&q| self.part[q as usize]).collect();
+        parts.sort_unstable();
+        parts.dedup();
+        let mut pick: Option<(u32, f32, isize)> = None;
+        for c in parts {
+            let n = *self
+                .near
+                .borrow_mut()
+                .entry((at, c))
+                .or_insert_with(|| self.snap_part(w, h, from, c));
+            if let Some(n) = n {
+                if pick.is_none_or(|b| (n.2, n.1) < (b.2, b.1)) {
+                    pick = Some(n);
+                }
+            }
+        }
+        let (p, s) = match pick {
+            Some((q, s, _)) if d[q as usize].is_finite() => (q, s),
+            // (a step one way only: the parts read joined, the field did not reach it)
+            _ => self.snap(w, h, from, &|q| d[q as usize].is_finite())?,
+        };
+        let straight = from.d2(&to);
+        if f.0.contains(&p) {
+            return Some(straight.max(s));
+        }
+        let a = self.mid[p as usize];
+        let into = ((from.x - a.0).powi(2) + (from.z - a.1).powi(2)).sqrt().max(s);
+        Some((into + d[p as usize]).max(straight))
     }
 }

@@ -190,6 +190,9 @@ cargo run --release --example decide -- ../runs/rs167/g00 --to 3:00 --grep ANV-O
   - `END`: the recording stopped.
 - A question the game never asked gets the last answer written for it, else a neutral one (a path: the straight line),
   counted as a miss and listed at the end.
+- `shared <key>` answers carry what one AI hands another in the same process: the starts the allies loaded before it
+  sent (`Anv_allyStarts <ally>`, as a player sees the allies' markers; `tape::shared`). `decide --shared
+  "Anv_allyStarts 0=x,z,x,z"` replays a decision as if those had been there.
 - `python tools/gen_tape.py` regenerates the callback wrappers (`src/tape_gen.rs`) after the core starts calling an
   engine function it didn't call before.
 
@@ -217,6 +220,8 @@ from BARb.
 | A build check at a site | the first time | a building lands near it (`ground_seen`) | `brain/econ.rs` |
 | A build-site search (`Map_findClosestBuildSite`) | the first time for (def, place, radius, spacing, facing) | a building lands near it; a search not kept is a counted look of its own (`BUILD`: up to 137 in one frame uncounted, 35.7 ms, rs275 f=41180) | `brain/site.rs` `build_site` |
 | A walk's length (the path estimator) | the first time for (path type, from, to, goal) | a building lands inside the walk's ellipse (`forget_ground`); once the cache holds twice what it held after its last trim, what the last update didn't ask is let go | `brain/econ.rs` `path_len`, `brain/mod.rs` |
+| The start's walks (the commander's and their box's, before frame 0) | never: read off the ground model (`Coarse` pieces of the slope map, a field per walk end, kept for the start; `walk_len`); the engine is asked only when the model has no ground for the mover | - (the start is chosen once) | `brain/start.rs`, `brain/ground.rs` |
+| A def's deepest water (`UnitDef_MoveData_getDepth`) | once per def | never (a def fact) | `defs.rs` |
 | A walk's course (waypoints: a builder's risk on the way, `com_risk`, `route_fire`) | the first time for (path type, from, to, goal) | as its length: the same ellipse, the same bound | `brain/econ.rs` `walk_route` |
 | A lab's site and facing (`lab_site`) | the first time for (lab, search radius) | the place asked about is beyond the search radius from it, or a building of ours lands on its body or door lane (`forget_ground`) | `brain/site.rs` |
 | A builder's job order (the walks between its jobs) | each pair at the straight line first; the engine's walk only for the pairs the best order uses, searched again until every pair it uses is the engine's | as the walk's length | `brain/econ.rs` (the order search) |
@@ -607,8 +612,10 @@ unit in use (see
 
 #### `ground_check` (`core-rs/examples/ground_check.rs`): a ground model against the engine's walks
 Answers every walk a game asked the engine (the approximate path length) with the ground model in
-`src/brain/ground.rs` and sets the two side by side: feedback before a model replaces an engine question. Shelved
-while the walk cache answers instead. `cargo run --release --example ground_check -- ../runs/vfy279/g00`
+`src/brain/ground.rs` and sets the two side by side: feedback before a model replaces an engine question. `--coarse`
+checks the piece model the start reasoning walks on (`--block N` its piece size, `--to N` the first N walk ends only):
+rs277, 544k walks, median 2.4% under the engine, 76% within 10%.
+`cargo run --release --example ground_check -- ../runs/rs277/g00 --coarse`
 
 #### `sim_parts.py`: the economy model part by part
 Sets each part `sim_check` starts from (income, draw, converters) against the engine's own measure at the same frame

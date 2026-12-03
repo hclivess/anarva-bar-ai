@@ -136,6 +136,10 @@ pub struct Brain {
     pub map: (f32, f32),
     pub home: Vec3,
     pub enemy_home: Vec3,
+    /// the starts our allies sent before ours (engine.rs `SENT`): the places their commanders take first are our side's
+    pub ally_starts: Vec<Vec3>,
+    /// the candidates whose route the last start reasoning searched (the rest were bounded out, start.rs)
+    pub start_searched: std::cell::Cell<usize>,
     pub our_com: i32,
     pub their_com: i32,
     /// defs the enemy's faction can make in tier 1 (its commander's options and their labs' options)
@@ -343,6 +347,13 @@ pub struct Brain {
     /// what each commander kind builds on the way in the start model (`start::places`), made once from fixed facts: one
     /// entry a commander kind
     pub places_kept: std::cell::RefCell<crate::det::HashMap<i32, std::rc::Rc<(Vec<start::Item>, f32)>>>,
+    /// The ground, read once when a walk first needs it (`walk_len`): the slope map, the water depth, the move types
+    pub ground: std::cell::OnceCell<ground::Ground>,
+    /// each move type's pieces (`ground::Coarse`), made once: the ground has no building at the start
+    pub coarse: std::cell::RefCell<crate::det::HashMap<i32, std::rc::Rc<ground::Coarse>>>,
+    /// the fields from the walks' starts, by (move type, square), for the update they were made in: the start's
+    /// reasoning walks from one place to all it weighs, then moves on (see `walk_len`)
+    pub coarse_fields: std::cell::RefCell<(i32, crate::det::HashMap<(i32, u32), std::rc::Rc<(Vec<u32>, Vec<f32>)>>)>,
     pub enemy_cache: std::cell::RefCell<Option<(f32, std::rc::Rc<army::EnemyCtx>)>>,
     pub force_cache: std::cell::RefCell<Option<(f32, std::rc::Rc<army::ForceCtx>)>>,
     /// their metal income as read from their extractors seen (at least ours), and its sum over the game
@@ -736,6 +747,8 @@ impl Brain {
             map,
             home: g.start_pos(),
             enemy_home,
+            ally_starts: Vec::new(),
+            start_searched: Default::default(),
             our_com,
             their_com,
             their_t1,
@@ -816,6 +829,9 @@ impl Brain {
             their_route: Default::default(),
             route_walks: Default::default(),
             places_kept: Default::default(),
+            ground: Default::default(),
+            coarse: Default::default(),
+            coarse_fields: Default::default(),
             their_m_inc: 0.0,
             their_income_total: 0.0,
             wreck_share: 0.0,

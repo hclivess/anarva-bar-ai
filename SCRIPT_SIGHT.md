@@ -27,6 +27,8 @@ AngelScript brain. A blind spot is fixed when first met, not worked around.
 | cloak cost moving, decloak distance | `UnitDef_getCloakCostMoving`, `UnitDef_getDecloakDistance` | 2026-11-30 | when our commander or a builder cloaks to leave a fight (`[ANV-CLOAK]`) |
 | amphibious, jump range | `def.IsAmphibious()`, `def.GetJumpRange()` | 2026-11-26 | who can cross water and cliffs |
 | footprint | `def.GetMoveXSize()` | 2026-11-26 | squad spacing (splash) |
+| deepest water a mover enters | `UnitDef_MoveData_getDepth` (`Def::max_depth`) | 2026-12-03 | the ground model's walks for the start (a Tidal stand reached by wading, rs277) |
+| where allies started | the starts allies loaded before us sent, kept in the process (`Anv_allyStarts`, as a player sees allies' markers) | 2026-12-03 | the start choice in team games (rs277: four AIs sent the same point) |
 | builder abilities | `def.IsAbleToRepair/Reclaim/Resurrect()` | 2026-11-26 | rez bots and builders, without name lists |
 | a job's decision value | `task.value` | 2026-11-26 | towers and evacuations competing on value |
 | a job's metal and energy (a wreck's, for reclaim) | `task.GetCostM()`, `task.GetCostE()` | 2026-11-26 | rez bots' evacuation (their jobs counted 0) |

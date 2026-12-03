@@ -16,6 +16,10 @@ pub struct Ai {
 thread_local! {
     /// The engine calls an AI from its simulation thread only, so per-thread state is the whole state.
     static AIS: RefCell<HashMap<c_int, Ai>> = RefCell::new(HashMap::default());
+    /// The starts our AIs have sent this game: (ally team, x, z). The engine inits the AIs of a game one after another
+    /// in this process, and each sees its allies' starts as a player sees their markers in the start box; emptied when
+    /// the game's last AI is released (the library outlives one game in the owner's BAR)
+    static SENT: RefCell<Vec<(c_int, f32, f32)>> = const { RefCell::new(Vec::new()) };
 }
 
 pub unsafe fn init(id: c_int, cb: *const SSkirmishAICallback) -> c_int {
@@ -31,9 +35,25 @@ pub unsafe fn init(id: c_int, cb: *const SSkirmishAICallback) -> c_int {
 /// The AI's start: the brain, the start position chosen and sent (live and in the offline replay alike)
 pub fn start(id: c_int, cb: &'static SSkirmishAICallback) -> (Game, Brain) {
     let mut g = Game::new(id, cb);
-    let b = Brain::new(&mut g);
+    let mut b = Brain::new(&mut g);
+    // the starts our allies sent before us (x, z pairs), taped so the replay sees them as the game did
+    let ally = g.ally;
+    let seen = crate::tape::shared(id, &format!("Anv_allyStarts {ally}"), || {
+        SENT.with(|s| {
+            s.borrow()
+                .iter()
+                .filter(|e| e.0 == ally)
+                .flat_map(|e| [e.1 as f64, e.2 as f64])
+                .collect()
+        })
+    });
+    b.ally_starts = seen
+        .chunks_exact(2)
+        .map(|c| crate::game::Vec3::new(c[0] as f32, g.elevation(c[0] as f32, c[1] as f32), c[1] as f32))
+        .collect();
     let p = b.choose_start(&g);
     let r = g.send_start(p);
+    SENT.with(|s| s.borrow_mut().push((ally, p.x, p.z)));
     g.log(&format!("[ANV-START] sent ({:.0},{:.0}) r={r}", p.x, p.z));
     (g, b)
 }
@@ -41,6 +61,9 @@ pub fn start(id: c_int, cb: &'static SSkirmishAICallback) -> (Game, Brain) {
 pub unsafe fn release(id: c_int) -> c_int {
     crate::tape::finish(id);
     AIS.with(|m| m.borrow_mut().remove(&id));
+    if AIS.with(|m| m.borrow().is_empty()) {
+        SENT.with(|s| s.borrow_mut().clear());
+    }
     0
 }
 

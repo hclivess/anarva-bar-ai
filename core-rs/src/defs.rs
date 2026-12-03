@@ -111,6 +111,9 @@ pub struct Def {
     pub in_water: bool,
     /// the least water depth it moves in (a ship or a submarine: above 0, it can't stand on land) - unit fact
     pub min_water: f32,
+    /// the deepest water it moves in: its move type's depth for a walker (unit fact, `MoveData_getDepth`); a ship's, a
+    /// hovercraft's and anything that floats: no bound
+    pub max_depth: f32,
     pub options: Vec<i32>,
     pub params: HashMap<String, String>,
     pub weapons: Vec<Weapon>,
@@ -447,6 +450,7 @@ impl Defs {
             if cb!(g, UnitDef_isMoveDataAvailable, id) {
                 d.path_type = cb!(g, UnitDef_MoveData_getPathType, id);
                 d.max_slope = cb!(g, UnitDef_MoveData_getMaxSlope, id);
+                d.max_depth = if d.in_water { f32::INFINITY } else { cb!(g, UnitDef_MoveData_getDepth, id) };
             } else {
                 d.path_type = -1;
             }

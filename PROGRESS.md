@@ -3432,3 +3432,45 @@ rs275 replayed to 25:00 with `decide` (All That Glitters, team 0), not yet insta
   `perf_check` on rs275 gave a slowest frame of 34 ms at 22:00 while the hung game held a core (4.8 CPU-s in 5 s), with
   the same questions as the passing run. Rerun once the owner had ended it: **PASS**, 29 ms. Installed; the 8v8 is rerun
   as rs277.
+
+## 2026-12-03: the start's walks from the ground model; allies' starts seen (rs277 replayed offline)
+
+- **rs277 (8v8, Supreme Isthmus) also never reached frame 0** (`docs/spectator/rs277.md`): ~8.2 minutes per AI, all of it
+  engine path answers. The 17.5 s above was wrong: it was measured offline, where the tape answers each walk at once.
+  The live engine took ~0.5 ms a walk, and team 0 asked 544,543 distinct walks.
+- **The start's walks now come from the ground model, not the engine** (`walk_len` in `brain/start.rs`, `Coarse` in
+  `brain/ground.rs`).
+  - The slope map is cut into pieces of 16 squares (the engine's own path-estimator block). A field is made per walk end
+    and kept, and a walk is read off it.
+  - Against the engine's own 544k answers on the rs277 tape (`ground_check --coarse`): median 2.4% under, 76% within 10%.
+- **The candidates are searched best bound first** and stop once no bound can beat the best found.
+  - A candidate's bound is the value its places would have at their least walk (net falls with time).
+  - The pick is exact: searched 250 of 1,322 candidates, same start (5148,7345).
+- **A walk's start is snapped to the nearest piece of each part the field reaches.** The pieces form 1,908 connected
+  parts among 3,645, mostly pockets cut off by slopes. A small part is found from its own squares, not by rings: a mean
+  of 166 rings had been walked out to one.
+- **Team 0's start, replayed offline on the rs277 tape:**
+  - 465 s on engine walks;
+  - 71 s with the ground model;
+  - 47 s with the bound;
+  - **12 s with the per-part snaps**;
+  - the same pick at each step.
+- **Allies' starts are seen.** All AIs load in one process, one after another. Each start sent is kept (`SENT` in
+  `engine.rs`), and later AIs of the same ally read it as a player reads the allies' markers.
+  - It is recorded on the tape as a `shared` answer (`tape::shared`). `decide --shared "Anv_allyStarts 0=x,z,..."`
+    replays a start as if allies had placed.
+  - A place an ally reaches first is theirs (`ally_times`).
+  - With one ally at (5148,7345), team 0 picks (5148,7200); with two, (4472,7560).
+- **Still open: allies still crowd.**
+  - Humans in 206 Supreme Isthmus 8v8s start a median of 1,531 elmos from their nearest ally (p10 1,128, p90 2,286; 1%
+    within 300).
+  - Ours start 145-700 apart. The enemy is modelled as one commander, and the allies not yet placed are not counted.
+- **perf_check rs275 0-25:00 FAILs on this code, and only on the start's walk source.**
+  - Its busiest minute is that of HEAD, which passes: 53,714 questions against 53,085 at 19:00, 272 units in use.
+  - The line it is judged against fell, from 4,672 + 183.9 a unit to 4,523 + 172.5.
+  - The cause: rs275 was recorded with the start on engine walks. The ground model's start parts from the tape at its
+    first line (`[ANV-THEIRSTART] likeliest`, line 386). The replay then makes 125 picks against the game's 184, and
+    the first half is fitted on that other game.
+  - With `walk_len` probed back onto the engine's walks, the same diff PASSes: 0.99 of the line at 19:00, those asked
+    again 0.84, slowest frame 32 ms, 181 picks.
+  - A tape recorded with the ground-model start is needed to judge it: the gate tapes' re-recording, from rs278 on.

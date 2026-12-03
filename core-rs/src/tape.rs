@@ -83,6 +83,8 @@ struct Tape {
     /// offline: each queue question's unit (`Unit_getCurrentCommands`, `Unit_CurrentCommand_get*`), built at first use
     queue_unit: Option<HashMap<u32, i32>>,
     pub asks: BTreeMap<i32, HashMap<(&'static str, &'static str), (u64, u64)>>,
+    /// offline: shared facts given in place of the tape's (`decide --shared`): what the brain would decide had it seen them
+    given_shared: HashMap<String, Vec<f64>>,
 }
 
 thread_local! {
@@ -162,6 +164,37 @@ fn with<R>(id: c_int, f: impl FnOnce(&mut Tape) -> R) -> R {
         f(t.borrow_mut()
             .get_mut(&id)
             .expect("tape: no tape for this AI"))
+    })
+}
+
+/// A fact our AIs share in the process, not asked of the engine (the starts our allies have sent: the markers a player
+/// sees): taped as an answer under `key`, so the replay reads what the game read. Offline it comes from the tape (a tape
+/// without it reads none); live it is `live()`, recorded when the tape runs.
+pub fn shared(id: c_int, key: &str, live: impl FnOnce() -> Vec<f64>) -> Vec<f64> {
+    if TAPES.with(|t| t.borrow().get(&id).is_some_and(|t| t.offline)) {
+        if let Some(v) = with(id, |t| t.given_shared.get(key).cloned()) {
+            return v;
+        }
+        let (a, mut j) = answer(id, key, "shared");
+        let n = a.get_n(&mut j).max(0.0) as usize;
+        return (0..n).map(|_| a.get_n(&mut j)).collect();
+    }
+    let v = live();
+    if recording(id) {
+        let mut a = Ans::default();
+        a.n(v.len() as f64);
+        for &x in &v {
+            a.n(x);
+        }
+        record(id, key, a);
+    }
+    v
+}
+
+/// Offline: the shared fact `key` reads `v` instead of the tape's answer
+pub fn give_shared(id: c_int, key: &str, v: Vec<f64>) {
+    with(id, |t| {
+        t.given_shared.insert(key.to_string(), v);
     })
 }
 

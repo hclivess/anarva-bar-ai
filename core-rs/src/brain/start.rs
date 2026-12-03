@@ -31,12 +31,16 @@ impl Brain {
         let from = enemy_rect
             .filter(|r| r.contains(&self.enemy_home))
             .map(|_| self.enemy_home);
-        let (vals, h) = self.start_values_why(g, rect, (enemy_rect, from), com, their, &[]);
+        if !self.ally_starts.is_empty() {
+            let seen: Vec<String> = self.ally_starts.iter().map(|p| format!("({:.0},{:.0})", p.x, p.z)).collect();
+            g.log(&format!("[ANV-START] allies seen {}", seen.join(" ")));
+        }
+        let (vals, h) = self.start_values_why(g, rect, (enemy_rect, from), com, their, &[], &self.ally_starts);
         let n = vals.len();
         let best = vals
             .first()
             .map_or((f32::MIN, rect.center()), |x| (x.0, x.1));
-        let v_fallback = best_value(self, g, (enemy_rect, from), com, their, h, &fallback);
+        let v_fallback = best_value(self, g, (enemy_rect, from), com, their, &self.ally_starts, h, &fallback);
         let best = (best.0, best.1, v_fallback);
         let cands = n;
         let p = Vec3::new(best.1.x, g.elevation(best.1.x, best.1.z), best.1.z);
@@ -52,7 +56,7 @@ impl Brain {
                 let l = if com.path_type < 0 {
                     None
                 } else {
-                    { let _t = super::econ::TimeOnDrop::new(self, "start.walk"); self.path_len(g, com.path_type, p, s.pos, com.build_distance) }
+                    { let _t = super::econ::TimeOnDrop::new(self, "start.walk"); walk_len(self, g, com.path_type, p, s.pos, com.build_distance) }
                 };
                 format!(
                     "({:.0},{:.0})={}/{:.0}",
@@ -82,7 +86,7 @@ impl Brain {
             .filter(|(k, _)| k.starts_with("start_") || **k == "path")
             .map(|(k, (t, c))| format!("{k}={t:.0}/{c}"))
             .collect();
-        g.log(&format!("[ANV-START] ms {}", ms.join(" ")));
+        g.log(&format!("[ANV-START] ms {} searched={}/{}", ms.join(" "), self.start_searched.get(), n));
         p
     }
 
@@ -98,7 +102,7 @@ impl Brain {
         their: &Def,
         extra: &[Vec3],
     ) -> ((f32, Vec3), usize, f32) {
-        let (v, h) = self.start_values_why(g, rect, them, com, their, extra);
+        let (v, h) = self.start_values_why(g, rect, them, com, their, extra, &[]);
         let best = v.first().map_or((f32::MIN, rect.center()), |x| (x.0, x.1));
         (best, v.len(), h)
     }
@@ -112,7 +116,7 @@ impl Brain {
         com: &Def,
         their: &Def,
     ) -> Vec<(f32, Vec3)> {
-        self.start_values_why(g, rect, them, com, their, &[])
+        self.start_values_why(g, rect, them, com, their, &[], &[])
             .0
             .into_iter()
             .map(|(v, c, _)| (v, c))
@@ -130,6 +134,7 @@ impl Brain {
         com: &Def,
         their: &Def,
         extra: &[Vec3],
+        allies: &[Vec3],
     ) -> (Vec<(f32, Vec3, String)>, f32) {
         // the horizon before the game: the commander is all we own, earning its own make
         let h = com.value(self.defs.e_per_m) / com.make_m.max(f32::EPSILON)
@@ -154,15 +159,32 @@ impl Brain {
                 .map(|s| s.pos),
         );
         let their_t = their_times(self, g, them, com, their, h);
-        let mut v: Vec<(f32, Vec3, String)> = cands
+        let ally_t = ally_times(self, g, allies, com, h);
+        // each candidate's bound first (`value_why` with `bound`: no route searched), then the routes from the highest
+        // bound down, until the best value found is at least the next bound: no candidate left can beat it. Every
+        // candidate's route searched was ~50 s of an 8v8 AI's start (rs277 replayed: `start_route=50326/5287`, 1,322
+        // candidates). The pick is the same; a candidate not searched keeps its bound, marked `bound` in its steps
+        let mut v: Vec<(f32, Vec3, String, usize)> = cands
             .into_iter()
-            .map(|c| {
-                let (val, why) = value_why(self, g, com, h, &their_t, &c);
-                (val, c, why)
-            })
+            .enumerate()
+            .map(|(k, c)| (value_why(self, g, com, h, &their_t, &ally_t, &c, true).0, c, String::new(), k))
             .collect();
-        v.sort_by(|a, b| b.0.total_cmp(&a.0));
-        (v, h)
+        v.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.3.cmp(&b.3)));
+        let mut best = f32::MIN;
+        let mut searched = 0;
+        for e in v.iter_mut() {
+            if e.0 <= best {
+                e.2 = "bound".to_string();
+                continue;
+            }
+            let (val, why) = value_why(self, g, com, h, &their_t, &ally_t, &e.1, false);
+            (e.0, e.2) = (val, why);
+            best = best.max(val);
+            searched += 1;
+        }
+        self.start_searched.set(searched);
+        v.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.3.cmp(&b.3)));
+        (v.into_iter().map(|(a, c, w, _)| (a, c, w)).collect(), h)
     }
 }
 
@@ -171,12 +193,47 @@ pub type Them = (Option<Rect>, Option<Vec3>);
 
 /// The metal a commander starting at `c` and the constructors after it hold before the other side, less what the other
 /// side holds, over the horizon `h`.
-fn best_value(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h: f32, c: &Vec3) -> f32 {
-    value_why(b, g, com, h, &their_times(b, g, them, com, their, h), c).0
+fn best_value(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, allies: &[Vec3], h: f32, c: &Vec3) -> f32 {
+    let ally_t = ally_times(b, g, allies, com, h);
+    value_why(b, g, com, h, &their_times(b, g, them, com, their, h), &ally_t, c, false).0
+}
+
+/// When our side's other commanders hold each place (`places` of `com`): of the allies whose starts we have seen (their
+/// markers in the box), the first there by its commander's route or its first constructor, as `their_times` reckons a
+/// side from its start. A place an ally takes first is our side's whatever we do: taking it adds nothing, and it is not
+/// lost to them. In an 8v8 every AI weighed the whole box as its own, all eight chose (5002,7635) and each reasoned ~64 s
+/// over 171 places (rs277 replayed); in 206 human 8v8s on Supreme Isthmus (local BAR demos) the nearest ally starts a
+/// median 1,531 elmos away (p10 1,128, p90 2,286) and 1% within 300
+fn ally_times(b: &Brain, g: &Game, allies: &[Vec3], com: &Def, h: f32) -> Vec<f32> {
+    let mut t: Vec<f32> = Vec::new();
+    for &q in allies {
+        let a = their_times(b, g, (None, Some(q)), com, com, h);
+        if t.is_empty() {
+            t = a;
+        } else {
+            for (x, y) in t.iter_mut().zip(a) {
+                *x = x.min(y);
+            }
+        }
+    }
+    t
 }
 
 /// `best_value` with its steps: each spot, who holds it and from when, and the growth rate
-fn value_why(b: &Brain, g: &Game, com: &Def, h: f32, their_t: &[f32], c: &Vec3) -> (f32, String) {
+/// With `bound`, no route is searched: the value is bounded from above by each place it can take done at its direct
+/// step from the start (`st(n, i)`), the soonest any route reaches it (the same reading `can` rests on), each adding
+/// at most its gain then (a place worth taking earns less the later it is done, `com_route`)
+#[allow(clippy::too_many_arguments)]
+fn value_why(
+    b: &Brain,
+    g: &Game,
+    com: &Def,
+    h: f32,
+    their_t: &[f32],
+    ally_t: &[f32],
+    c: &Vec3,
+    bound: bool,
+) -> (f32, String) {
     let mex = com
         .options
         .iter()
@@ -216,6 +273,8 @@ fn value_why(b: &Brain, g: &Game, com: &Def, h: f32, their_t: &[f32], c: &Vec3) 
         .collect();
     let items: Vec<Item> = gi.iter().map(|&i| all[i]).collect();
     let their_t: Vec<f32> = gi.iter().map(|&i| their_t[i]).collect();
+    // (none seen: every place is ours or theirs)
+    let ally_t: Vec<f32> = gi.iter().map(|&i| ally_t.get(i).copied().unwrap_or(f32::INFINITY)).collect();
     let worth = |t: f32| -> f32 {
         if rate > 0.0 {
             ((-rate * t).exp() - (-rate * h).exp()) / rate
@@ -243,21 +302,25 @@ fn value_why(b: &Brain, g: &Game, com: &Def, h: f32, their_t: &[f32], c: &Vec3) 
     let left_to: Vec<(f32, String)> = (0..n)
         .map(|i| {
             let theirs = their_t[i];
+            let ally = ally_t[i];
             // walked only when the walk can matter: no walk is shorter than its least (`least_s`), and a place done later
             // is worth no more (`com_route`), so one the constructor can't reach first, or that earns nothing even reached
             // at its least, is not asked of the engine (a path query each, for every place from every candidate start)
             let ours = first_con.map_or(f32::INFINITY, |(t, u)| {
                 let build = items[i].2 / u.build_speed.max(f32::EPSILON);
                 let lb = t + least_s(u, c, &items[i].0) + build;
-                if lb >= theirs.min(h) || net(i, lb) <= 0.0 {
+                if lb >= theirs.min(ally).min(h) || net(i, lb) <= 0.0 {
                     lb
                 } else {
                     t + walk(u, c, &items[i].0) + build
                 }
             });
             let (x, z) = (items[i].0.x, items[i].0.z);
-            if ours < theirs && ours < h && net(i, ours) > 0.0 {
+            if ours < theirs && ours < ally && ours < h && net(i, ours) > 0.0 {
                 (net(i, ours), format!("con({x:.0},{z:.0})@{ours:.0}"))
+            } else if ally < theirs && ally < h {
+                // our side's either way: the same for every start of ours
+                (0.0, format!("ally({x:.0},{z:.0})@{ally:.0}"))
             } else if theirs < h && net(i, theirs) > 0.0 {
                 (-net(i, theirs), format!("them({x:.0},{z:.0})@{theirs:.0}"))
             } else {
@@ -300,7 +363,7 @@ fn value_why(b: &Brain, g: &Game, com: &Def, h: f32, their_t: &[f32], c: &Vec3) 
         step_memo.borrow_mut()[a * n + i] = Some(v);
         v
     };
-    let lim: Vec<f32> = (0..n).map(|i| their_t[i].min(h)).collect();
+    let lim: Vec<f32> = (0..n).map(|i| their_t[i].min(ally_t[i]).min(h)).collect();
     // what taking a place adds over leaving it (to the constructor or to them)
     let gain = |i: usize, t: f32| net(i, t) - left_to[i].0;
     // a route's worth from a point reached (the place it stands at, the clock, the worth so far), each place after it
@@ -348,6 +411,12 @@ fn value_why(b: &Brain, g: &Game, com: &Def, h: f32, their_t: &[f32], c: &Vec3) 
                 && st(n, i) < lim[i]
         })
         .collect();
+    if bound {
+        let left: f32 = left_to.iter().map(|l| l.0).sum();
+        let most: f32 = can.iter().map(|&i| gain(i, st(n, i)).max(0.0)).sum();
+        spent(b, "start_bound", t_route);
+        return (left + most, String::new());
+    }
     // the moves taken from a route depend on that route alone, so two first places whose climbs meet at one route end
     // where the first ended: each route met is kept with the end its climb reached, and a climb that meets one stops
     // there with that end (the same result, the same order; the many first places mostly meet within a move or two).
@@ -582,10 +651,72 @@ fn walk_s(b: &Brain, g: &Game, u: &Def, from: &Vec3, to: &Vec3) -> f32 {
     let l = if u.path_type < 0 {
         from.d2(to)
     } else {
-        { let _t = super::econ::TimeOnDrop::new(b, "walk_s"); b.path_len(g, u.path_type, *from, *to, u.build_distance) }
+        { let _t = super::econ::TimeOnDrop::new(b, "walk_s"); walk_len(b, g, u.path_type, *from, *to, u.build_distance) }
             .unwrap_or(from.d2(to))
     };
     (l - u.build_distance).max(0.0) / u.speed.max(f32::EPSILON)
+}
+
+/// The walk from `from` to within `goal` of `to` for move type `pt` (elmos), over the ground read once (`ground::Coarse`):
+/// the start's reasoning weighs every place from every candidate, 922,814 walks for one AI on Supreme Isthmus 8v8, each
+/// an engine question of ~0.5 ms: ~8 min before frame 0 (rs277). Over the pieces all of them took 4.6 s, the median 2.4%
+/// under the engine's own estimate, 76% within 10% of it (`ground_check --coarse --block 16`, rs277 tape; its worst walks
+/// cross a ledge the engine's estimator walks over and the 16-elmo ground too). `None`: no way
+pub(super) fn walk_len(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, goal: f32) -> Option<f32> {
+    use super::ground::{Coarse, Ground, Mover};
+    let ground = b.ground.get_or_init(|| {
+        // the water depth per heightmap square (8 elmos) at its middle, from the heightmap read once (`elevation`)
+        let (w, h) = (2 * b.slope_w, if b.slope_w == 0 { 0 } else { 2 * b.slope.len() / b.slope_w });
+        let heights: Vec<f32> =
+            (0..w * h).map(|i| g.elevation((i % w) as f32 * 8.0 + 4.0, (i / w) as f32 * 8.0 + 4.0)).collect();
+        let mut movers: crate::det::HashMap<i32, Mover> = Default::default();
+        for d in b.defs.all.iter().filter(|d| d.path_type >= 0) {
+            movers.entry(d.path_type).or_insert(Mover { max_slope: d.max_slope, max_depth: d.max_depth, min_water: d.min_water });
+        }
+        Ground::new(b.slope.clone(), b.slope_w, &heights, movers)
+    });
+    if !ground.knows(pt) {
+        return b.path_len(g, pt, from, to, goal);
+    }
+    let co = {
+        let kept = b.coarse.borrow().get(&pt).cloned();
+        match kept {
+            Some(c) => c,
+            None => {
+                // the engine's low-resolution path estimator's block: 32 heightmap squares, 16 of the slope map's (engine
+                // fact); against the engine's answers no finer block came closer (8: 78% within 10% in 13.5 s, 4: 75%)
+                let c: std::rc::Rc<Coarse> = std::rc::Rc::new(ground.coarse(pt, 2 * super::ground::BLOCK)?);
+                b.coarse.borrow_mut().insert(pt, c.clone());
+                c
+            }
+        }
+    };
+    let (w, h) = (ground.w, ground.h);
+    // the field to the walk's end (the pieces' steps go both ways: the walk to `to` is the walk from it), kept for the
+    // update. The start's walks end at its places (the map's spots and Tidal stands, 171 on Supreme Isthmus) from every
+    // candidate and box point: rooted at the walk's start, a field was made for each of the 1,322 candidates and each box
+    // point (rs277 replayed: `start_bound=22841`, `start_their=36888` ms). Bounded by the update's walk ends
+    let now = b.period();
+    let key = (pt, ((to.z / super::ground::SQ) as u32) << 16 | (to.x / super::ground::SQ) as u32);
+    let f = {
+        let mut c = b.coarse_fields.borrow_mut();
+        if c.0 != now {
+            c.0 = now;
+            c.1.clear();
+        }
+        match c.1.get(&key) {
+            Some(f) => f.clone(),
+            None => {
+                let t_field = std::time::Instant::now();
+                let f = std::rc::Rc::new(co.field(w, h, to)?);
+                spent(b, "start_field", t_field);
+                c.1.insert(key, f.clone());
+                f
+            }
+        }
+    };
+    let straight = from.d2(&to);
+    co.length(w, h, &f, from, to).map(|l| (l - goal).max(straight))
 }
 
 /// The least seconds `walk_s` can give: the straight line less the reach at each end (the engine's path stops within

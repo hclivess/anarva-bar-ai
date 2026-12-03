@@ -954,6 +954,21 @@ unsafe extern "C" fn w_UnitDef_isMoveDataAvailable(id: c_int, unitDefId: c_int) 
     }
 }
 
+unsafe extern "C" fn w_UnitDef_MoveData_getDepth(id: c_int, unitDefId: c_int) -> c_float {
+    let mut k = String::from("UnitDef_MoveData_getDepth");
+    tape::kn(&mut k, unitDefId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().UnitDef_MoveData_getDepth.expect("UnitDef_MoveData_getDepth"))(id, unitDefId));
+        let mut a = Ans::default();
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "UnitDef_MoveData_getDepth");
+        a.get_n(&mut j) as c_float
+    }
+}
+
 unsafe extern "C" fn w_UnitDef_MoveData_getMaxSlope(id: c_int, unitDefId: c_int) -> c_float {
     let mut k = String::from("UnitDef_MoveData_getMaxSlope");
     tape::kn(&mut k, unitDefId as f64);
@@ -2188,6 +2203,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.UnitDef_getBuildOptions = Some(w_UnitDef_getBuildOptions);
     c.UnitDef_getCustomParams = Some(w_UnitDef_getCustomParams);
     c.UnitDef_isMoveDataAvailable = Some(w_UnitDef_isMoveDataAvailable);
+    c.UnitDef_MoveData_getDepth = Some(w_UnitDef_MoveData_getDepth);
     c.UnitDef_MoveData_getMaxSlope = Some(w_UnitDef_MoveData_getMaxSlope);
     c.UnitDef_MoveData_getPathType = Some(w_UnitDef_MoveData_getPathType);
     c.UnitDef_getWeaponMounts = Some(w_UnitDef_getWeaponMounts);
