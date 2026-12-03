@@ -259,9 +259,43 @@ is a decision nobody made.
 - Results and findings go into [PROGRESS.md](PROGRESS.md) and the issues. [FEATURES.md](FEATURES.md) is
   written by hand.
 - **No frame over 33 ms** (owner, 2026-12-02: "after you resolve it we need a performance test so it never crawls back"):
-  `python -I tools/perf_check.py runs/rs266/g00:1 --to 40:00` must PASS before every install. Work is spread over frames
+  `python -I tools/perf_check.py runs/rs275/g00:0 --to 25:00` must PASS before every install (until the re-recorded gate tapes replace it). Work is spread over frames
   by count (a share of the last update's), never by the clock: the same game decides the same on any machine (owner:
   "i think the catch up actually ruins your entire decision tree").
+- **Design for the budget and a real player's pace** (owner, 2026-12-02: "you thought we are developing in vacuum or a
+  supercomputer?", "idk why you have to requery ANYTHING more than once", "anything that grows without limit is
+  unacceptable"). The AI runs beside the game on an ordinary PC, and a player reads the map once.
+  - A fixed fact (a def, the ground, the map) is read once and kept. A changing fact is asked again only when it can
+    have changed: an event, a building near it, the unit moved. Never "every look, to be safe".
+  - Count before you build. A new decision states its engine questions per call and per minute. `decide <game> --check`
+    prints them (`[ANV-ASK]`: questions a minute, those asked again for the answer they had, and the units in use), and
+    `perf_check` fails on any fixed fact asked twice or on questions a minute above the first half's line per unit in
+    use (overhead + a share per unit, fitted on the first half; the same for questions asked again): more units are
+    more moving state, bounded by the unit limit, but more questions per unit is growth.
+  - Every cache and list is bounded by what is in use: nothing grows with the game's length.
+  - Scale like the players do (owner, 2026-12-02: "there are 128*128 matches sometimes and it still works.. not one
+    fucking querytard among those players"). A decision's work grows with what changed (a building done, a raid seen, a
+    spot lost), never with what exists (all jobs × all jobs, every spot every pick). Cached work is still work: 16,799
+    cached walks cost 16 ms on one frame (vfy280 1:00, the order sequencing's pairwise walks).
+- **The question layer and the decision tape are ours** (written with the Rust core, 71aa2a5, 2026-12-01; nothing from
+  BARb), and so is every query fault in them: own them, don't blame inherited code. Both are documented in the
+  [README](README.md) (*Engine questions*, *The decision replay*: the rule table, the tape format, the checks); a change
+  to either updates that section in the same step.
+  - Every fact has a named reason to be asked again: never (defs, the ground, a wreck's def), an engine event
+    (`forget_econ`, `forget_unit`), a building landing near it (`ground_seen`, `forget_ground`), or moving state read
+    each update (velocity, order queue, economy flows). A repeat with no such reason is a bug. A new reason is measured
+    before it is trusted (the walk ellipse: 1,104 of 4,426 walks asked again came back changed, vfy280 0:00-3:00).
+  - The feedback, before any game: `decide <game> --check` (the replay matches the game; `[ANV-ASK]` per minute;
+    `[ANV-ASK-AGAIN]` every callback answered the same again) and `perf_check` (frames, fixed facts, growth, `--cost`).
+    A tape without `T` lines or without the read-once heightmap (rs266, rs273) can't judge current code: the gate tapes
+    are re-recorded (rs275 onward, 5 games with spectators) and the gate command above points at them.
+- **The frame budget is a guard, to be removed** (owner, 2026-12-02: "maybe remove the artificial cap after it is all
+  fixed"). `FRAME_MS`/`LOOK_MS`/`may_take` spread a long pick over frames. It counts only engine calls (cached work goes
+  free) and decides on a state some frames old. Order of work: bound every decision by change (#125, #121), then remove
+  the budget once `perf_check` passes without it. Removing it first brings back rs266 (680 s of AI time in one game
+  minute).
+- **Every analysis tool is in the README** (*Tools*), one section each: what it answers and its command. A new tool gets
+  its section in the same step, and a per-game tool also goes into `overview.py`.
 - The 1v1 release gate: a release is tagged only when Anarvā wins its 1v1s against BARb hard.
 
 ## 4. Collaboration

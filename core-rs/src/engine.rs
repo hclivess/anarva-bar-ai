@@ -83,6 +83,8 @@ unsafe fn numbers(topic: c_int, data: *const c_void) -> Option<Vec<f64>> {
             ]
         }
         EVENT_WEAPON_FIRED => vec![],
+        // a unit's order done: its queue changed (`Game::forget_orders`)
+        EVENT_COMMAND_FINISHED => vec![(*(data as *const SCommandFinishedEvent)).unitId as f64],
         _ => return None,
     })
 }
@@ -109,6 +111,24 @@ pub unsafe fn event(id: c_int, topic: c_int, data: *const c_void) -> c_int {
 /// One event to the brain (live, and from the tape offline)
 pub fn dispatch(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
     let i = |k: usize| n.get(k).copied().unwrap_or(-1.0) as c_int;
+    if topic == EVENT_UPDATE {
+        g.forget_econ();
+    }
+    // the metal our units make is read again when the units change; a hit, a shot or an idle unit leaves it (the memo's
+    // key holds the frame and the units' count): let go at every event, it was asked 57k times a game minute, 99.8% the
+    // same (rs266 replayed, 30:00, `Unit_getResourceMake`)
+    if matches!(topic, EVENT_UNIT_CREATED | EVENT_UNIT_FINISHED | EVENT_UNIT_DESTROYED | EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED) {
+        b.flow_seen.set(None);
+        g.forget_storage();
+    }
+    if matches!(topic, EVENT_UNIT_DESTROYED | EVENT_ENEMY_DESTROYED | EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED) {
+        g.forget_unit(i(0));
+    }
+    // a unit's queue changes when we order it (`Game::command`), when an order of it is done or it falls idle: the engine
+    // tells both, and only that unit's kept queue goes
+    if matches!(topic, EVENT_COMMAND_FINISHED | EVENT_UNIT_IDLE | EVENT_UNIT_DESTROYED | EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED) {
+        g.forget_orders(i(0), topic == EVENT_COMMAND_FINISHED);
+    }
     match topic {
         EVENT_UPDATE => {
             g.frame = i(0);
@@ -136,7 +156,7 @@ pub fn dispatch(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
                 b.on_destroyed(g, i(0), -1);
             }
         }
-        EVENT_ENEMY_DESTROYED => b.on_enemy_destroyed(i(0)),
+        EVENT_ENEMY_DESTROYED => b.on_enemy_destroyed(g, i(0)),
         EVENT_ENEMY_DAMAGED => {
             b.on_enemy_damaged(g, i(0), i(1), n.get(2).copied().unwrap_or(0.0) as f32, i(3))
         }

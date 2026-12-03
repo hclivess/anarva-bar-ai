@@ -53,6 +53,12 @@ pub struct Army {
     /// did not see, and another scout down it dies the same (rs122: from 4:53 every scout went to (218,1812), 12 Pawns
     /// and 2 Fleas one after another, ~1000 metal, `looked` frozen at 19; rs120 7 to (429,1287); rs121 5 of 6)
     pub scout_dead: Vec<(Vec3, f32)>,
+    /// Each member's road verdict against `scout_dead` (the death points it was weighed on): the spot it would look at,
+    /// where it stood, and whether a death point lies on its road. Kept until the death points change, its spot moves or
+    /// it walks off by half its sight: the test allows the sight on each side, and a move of d shifts both of its sides by
+    /// at most d. Weighed again every army tick, every member's roads were asked anew as it stood (rs275 replayed 7:00:
+    /// `q:path_length@scout.road=3912/1874` ms/calls a game minute, 65 ms an army tick)
+    pub scout_roads: (Vec<(Vec3, f32)>, BTreeMap<i32, (Vec3, Vec3, bool)>),
     /// where the scout out now was last seen alive, and its sight
     pub scout_at: (Vec3, f32),
     /// where the scout out now stood when it was sent
@@ -1431,6 +1437,11 @@ impl Brain {
         // a death point stops holding the road once we know more of them than when it fell: what killed it may be what
         // we see now, and the road is weighed on that
         self.army.scout_dead.retain(|&(_, was)| seen <= was);
+        if self.army.scout_roads.0 != self.army.scout_dead {
+            self.army.scout_roads = (self.army.scout_dead.clone(), BTreeMap::new());
+        }
+        let members = &self.army.members;
+        self.army.scout_roads.1.retain(|u, _| members.contains(u));
         if let Some((u, at, sent)) = self.army.scout {
             let Some(o) = self.world.own.get(&u) else {
                 // dead on the way: what it saw is the trail it walked (kept below as it went), not the spot it was sent to
@@ -1569,7 +1580,10 @@ impl Brain {
             }
             best
         };
-        let mut pick: Option<(f32, i32, Vec3, f32, f32)> = None;
+        // the cheapest scout by cost x time first, and the roads walked only until one is clear: the same pick as walking
+        // every member's road, without asking the engine for the roads of those it would not have picked (rs275: 56-98
+        // ms frames at 6:00-9:00 in `scout.road`, every member's road and each dead scout's asked again as they moved)
+        let mut order: Vec<(f32, i32, Vec3, f32, f32)> = Vec::new();
         for &u in self.army.members.iter().filter(|u| {
             !self.army.away(u)
                 && !self.army.post.contains_key(u)
@@ -1584,6 +1598,15 @@ impl Brain {
             let Some(at) = spot(d.los, o.pos, d.speed) else {
                 continue;
             };
+            let (cost, t) = (d.value(ev), o.pos.d2(&at) / d.speed);
+            order.push((cost * t, u, at, cost, t));
+        }
+        order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut pick: Option<(f32, i32, Vec3, f32, f32)> = None;
+        for &(key, u, at, cost, t) in &order {
+            let Some((o, d)) = self.world.own.get(&u).and_then(|o| self.def(o.def).map(|d| (o, d))) else {
+                continue;
+            };
             // not down a road a scout died on: it was killed by what it did not see within its sight of that point, and
             // this one sees no further. The road is the ground path: a death point is on it when going by it is no
             // longer than the way itself, give or take the sight on each side (rs123: the straight line missed the hook
@@ -1595,19 +1618,31 @@ impl Brain {
                     { let _t = super::econ::TimeOnDrop::new(self, "scout.road"); self.path_len(g, d.path_type, a, b, 0.0) }.unwrap_or(a.d2(&b))
                 }
             };
-            let way = len(o.pos, at);
-            if self
-                .army
-                .scout_dead
-                .iter()
-                .any(|&(p, _)| len(o.pos, p) + len(p, at) <= way + 2.0 * d.los)
-            {
-                continue;
+            // no road walked when no scout died yet: the way's length only weighs against a death point
+            if !self.army.scout_dead.is_empty() {
+                let kept = self
+                    .army
+                    .scout_roads
+                    .1
+                    .get(&u)
+                    .filter(|r| r.0.d2(&at) <= f32::EPSILON && r.1.d2(&o.pos) <= d.los / 2.0)
+                    .map(|r| r.2);
+                let blocked = kept.unwrap_or_else(|| {
+                    let way = len(o.pos, at);
+                    self.army
+                        .scout_dead
+                        .iter()
+                        .any(|&(p, _)| len(o.pos, p) + len(p, at) <= way + 2.0 * d.los)
+                });
+                if kept.is_none() {
+                    self.army.scout_roads.1.insert(u, (at, o.pos, blocked));
+                }
+                if blocked {
+                    continue;
+                }
             }
-            let (cost, t) = (d.value(ev), o.pos.d2(&at) / d.speed);
-            if pick.is_none_or(|p| cost * t < p.0) {
-                pick = Some((cost * t, u, at, cost, t));
-            }
+            pick = Some((key, u, at, cost, t));
+            break;
         }
         let Some((_, u, at, cost, t)) = pick else {
             return;
@@ -1872,6 +1907,15 @@ impl Brain {
             .filter(|u| self.world.own.contains_key(u))
             .collect();
         self.army.members = alive.iter().copied().collect();
+        let t = self.army_ticks.get();
+        self.army_ticks.set((t.1, g.frame));
+        // the routes kept are those a pass of the last tick walked on (`army_route`): the cache holds no more than the
+        // bodies use. Trimmed instead to each group's own targets, one group's pass dropped the others' routes, and
+        // 231,623 of 350,000 routes asked were ones the cache had held and lost (rs275 replayed to 24:15, 723 ends in all)
+        self.route_cache.borrow_mut().retain(|_, routes| {
+            routes.retain(|r| r.2 >= t.1);
+            !routes.is_empty()
+        });
         // a wedged member seen to move again (freed, or pushed) counts again
         let delay = self.order_delay as f32 / FPS;
         let stuck: BTreeMap<i32, Vec3> = self
@@ -2060,6 +2104,8 @@ impl Brain {
                 .iter()
                 .fold(Vec3::default(), |a, p| a.add(p))
                 .scale(1.0 / pos.len() as f32);
+            // how far the members stand from the middle: the body walks anywhere within it (`army_route`)
+            let spread = pos.iter().map(|p| p.d2(&c)).fold(0.0, f32::max);
             let speed = body
                 .iter()
                 .filter_map(|u| self.world.own.get(u))
@@ -2097,6 +2143,13 @@ impl Brain {
                 .filter(|d| d.path_type >= 0)
                 .min_by(|a, b| a.speed.total_cmp(&b.speed))
                 .map(|d| d.path_type);
+            let walker_half = body
+                .iter()
+                .filter_map(|u| self.world.own.get(u))
+                .filter_map(|o| self.def(o.def))
+                .filter(|d| Some(d.path_type) == walker)
+                .map(super::econ::footprint_half)
+                .fold(0.0, f32::max);
             // the main body: the members not out on a chase
             let ours = self.force_of(&us, &self.enemy_mix());
             // what stays home while the body is out: the members posted on raiders or out on a chase, our armed buildings,
@@ -2605,24 +2658,28 @@ impl Brain {
                 // of 44061 path queries a game minute were this one, ~212 an army tick, most for targets with no tower about)
                 let line = c.d2(&at);
                 let reach = |t: &(i32, Vec3, f32)| t.1.d2(&c) + t.1.d2(&at) - 2.0 * t.2;
-                let l = if towers.iter().any(|t| reach(t) > line) {
-                    walker
-                        .and_then(|pt| { let _t = super::econ::TimeOnDrop::new(self, "army.route"); self.path_len(g, pt, c, at, 0.0) })
-                        .unwrap_or(line)
+                // the walk's length is the kept route's (`army_route`: the engine's path to this target, asked again only
+                // when the army stands off it). Asked as a walk from the army's middle, every tick asked anew - the middle
+                // moves as the army walks (rs275: `att.path` 165-347k questions a game minute, 47 in the 1,681 ms frame
+                // at 31:00)
+                let route = if towers.iter().any(|t| reach(t) > line) {
+                    walker.map_or(Vec::new(), |pt| {
+                        let _t = super::econ::TimeOnDrop::new(self, "army.route");
+                        // no walker stands inside the target: the walk ends where its edge meets the target's
+                        // (`army_route`)
+                        let goal = super::econ::footprint_half(d) + walker_half;
+                        self.army_route(g, pt, walker_half, spread, c, at, goal)
+                    })
+                } else {
+                    Vec::new()
+                };
+                let l = if route.len() >= 2 {
+                    route.windows(2).map(|w| w[0].d2(&w[1])).sum::<f32>().max(line)
                 } else {
                     line
                 };
                 let near: Vec<&(i32, Vec3, f32)> =
                     towers.iter().filter(|t| reach(t) <= l).collect();
-                let route = match (near.is_empty(), walker) {
-                    (false, Some(pt)) => {
-                        let t = std::time::Instant::now();
-                        let r = g.path_points(pt, c, at, 0.0);
-                        self.asked("route", t.elapsed().as_secs_f64() * 1000.0);
-                        r
-                    }
-                    _ => Vec::new(),
-                };
                 let route = if route.len() >= 2 { route } else { vec![c, at] };
                 let on_way: Vec<(i32, f32)> = near
                     .iter()
@@ -3771,27 +3828,16 @@ impl Brain {
     /// The per-minute self-assessment the tools read (tools/check_game.py, swing.py): same keys as before.
     pub fn check(&mut self, g: &Game) {
         let eco = self.eco(g);
-        // stalling: the store cannot cover one slow update of the demand beyond income (the engine then slows every job)
-        let dt = super::SLOW as f32 / FPS;
+        // stalling: the store cannot cover one slow update of the demand beyond income (the engine then slows every job);
         // wasting: the room left fills within one slow update at the income we don't use (rs067: banked 1648/1650 read
-        // "ok" for three minutes - full to within the last update's income, never to the exact unit)
-        let m_state = if eco.m_sto > 0.0
-            && eco.m_sto - eco.m_cur <= (eco.m_inc - g.usage(g.res_m)).max(0.0) * dt
-        {
-            "WASTE"
-        } else if eco.m_cur < (eco.dem_m - eco.m_inc) * dt {
-            "STALL"
-        } else {
-            "ok"
-        };
-        let e_state = if eco.e_sto > 0.0
-            && eco.e_sto - eco.e_cur <= (eco.e_inc - g.usage(g.res_e)).max(0.0) * dt
-        {
-            format!("WASTE {:.1}/s", (eco.e_inc - g.usage(g.res_e)).max(0.0))
-        } else if eco.e_cur < (eco.dem_e - eco.e_inc) * dt {
-            "STALL".to_string()
-        } else {
-            "ok".to_string()
+        // "ok" for three minutes - full to within the last update's income, never to the exact unit). One rule with the
+        // builders' plans (econ::eco_class)
+        let (mc, ec) = self.eco_class(g, &eco);
+        let m_state = ["ok", "WASTE", "STALL"][mc as usize];
+        let e_state = match ec {
+            1 => format!("WASTE {:.1}/s", (eco.e_inc - g.usage(g.res_e)).max(0.0)),
+            2 => "STALL".to_string(),
+            _ => "ok".to_string(),
         };
         let army_v: f32 = self
             .army

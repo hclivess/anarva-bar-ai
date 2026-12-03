@@ -3350,3 +3350,57 @@ updates of AI work fell on single frames (37:00: one 292 ms frame, `army.raiders
 - `perf_check` reports a tape without `T` lines as UNMEASURED (exit 1): rs266 and rs273 were recorded before, so the
   gate needs new tapes, recorded by the next games. `decide --check` now matches lines the engine cut at its log
   buffer (the cap read from the log's longest line).
+
+## 2026-12-03: questions by change, picks that end, walks that end where the walker can stand (rs275 replayed)
+
+All on the rs275 tape (All That Glitters, team 0, replayed to 25:00 with `decide`), not yet installed.
+
+- **Questions a minute** (m19 / m23): 132k / 124.6k → 111k / 104k. Unit facts and wrecks are let go at each update,
+  not at each event (126,474 events, no answer changed within one update). Income and pull are re-read after each
+  15-frame team update (Recoil `TEAM_SLOWUPDATE_RATE`). A member's last shot is kept until its first weapon reloads,
+  and while no enemy is within reach of it.
+- **Build-site searches are counted** (`BUILD` look, 3.225 ms by `perf_check --cost`). Uncounted, one builder's order
+  took 137 in one frame (35.7 ms, f=41180).
+- **Picks end.** A cut pick re-read the raid share (`spot_hold`) at every attempt. The enemies seen between attempts
+  moved it, so every spot's held value missed again. One builder's pick was dropped after 686 attempts over 762 frames,
+  and no pick was made in minutes 15 and 17. The share is now read once for the frame the pick began on. Picks replayed
+  to 18:00 went from 90 to 164 (218 to 25:00), with none frozen. Each update still works out ~2.2k fresh held values
+  (spots × tower kinds × raid shapes against the live army). Bounding that by change is #125.
+- **Walks to a point nobody can stand on.** 6 of the 8 frames still over 33 ms were lab-door walks to their base with
+  goal radius 0: 5-6 ms each, against ~1 ms for a builder walk as long with a 130 goal (rs275 f=19814, 20546, 28344,
+  34228, 40918, 41728, 42117). A door walk now ends within the shortest ground range of the lab's fighters. An army
+  route ends at the target's footprint half plus the walker's (f=32451: 63 routes, 28 ms).
+- **The gate can't judge the last fix on an old tape.** The replay charges each walk its update's mean walk cost, which
+  the old walks set. The new walks are tape misses (straight line). `perf_check` on rs275 still FAILs: 1 frame a minute
+  over (34-41 ms, the old door walks' charge), and growth in minutes 14-24 (119-138k against 108k), with twice as many
+  picks made. A fresh tape (the 8v8) is needed for both.
+
+## 2026-12-03 (later): questions by unit, not by minute; perf_check PASS on rs275
+
+rs275 replayed to 25:00 with `decide` (All That Glitters, team 0), not yet installed when written.
+
+- **The army no longer re-reads the world.** It decides on the slow pass's read: an order on any frame of the engine's
+  slow update acts at its end. `Unit_getPos` was 13.1k a minute at 12:00 and 24.4k at 19:00, every place asked three
+  times a second.
+- **Micro asks a member's velocity only when it was hit and didn't fire.** Of 14.2k velocity questions a minute (19:00),
+  11.8k were for members never hit.
+- **Build progress is kept in `Own.progress`**, read once a slow pass. `Unit_getBuildProgress@eco` was 4,786 of 7,129
+  asked again (14:00).
+- **Storage is kept until a unit of ours is made, done, lost, given or taken** (`forget_storage`). 2,702 of 2,710 were
+  asked again (24:00).
+- **A dead unit's wreck is watched only as long as wrecks take to appear in this game.** `wreck_after` is the longest
+  delay measured, plus one slow update. Watched for ever, 1,934 of 1,942 `getFeaturesIn` were asked again (24:00).
+- **The gate judges questions per unit in use.** `decide` prints `units=`; `perf_check` fits questions = overhead + a
+  share per unit on the first half's minutes. It fails a later minute above that line, both for all questions and for
+  those asked again. On raw minutes rs275 failed for its army alone: per unit, 189 at 12:00 (167 units), 148-195 after
+  (232-272 units).
+- **perf_check rs275 0-25:00: PASS.** Questions reach at most 0.97 of the line (19:00), and those asked again 0.84
+  (20:00). Slowest frame 28 ms, no fixed fact asked twice, 184 picks. The busiest raw minute is 53k (19:00); it was
+  132k before this day's work.
+- **Still open:**
+  - the pick rate (184 against 218 earlier today; #125);
+  - the moving-state repeats at their update rate: `ResourceMake` ~5.2k a minute and `Health@w.refresh` 3.4k. Health
+    could follow the engine's autoheal (Recoil `CUnit::SlowUpdate` adds `autoHeal` every 15 frames, and `idleAutoHeal`
+    once `restTime` > `idleTime`), but those def facts aren't exposed yet;
+  - re-recording the gate tapes. rs275 was recorded before these changes; `decide --check` parts at line 602 as
+    expected.

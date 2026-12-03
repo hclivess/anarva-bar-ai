@@ -68,11 +68,58 @@ struct Tape {
     game_cost: HashMap<String, (u64, u64)>,
     /// offline: the engine time charged so far (ns)
     pub charged: u64,
+    /// offline: the last answer given to each question, and per game minute each part's questions by callback: (asked,
+    /// asked again with the answer it got last time). A question asked again for the answer it already had is waste: the
+    /// brain could have kept it (owner, 2026-12-02: "fix your fucking query spam")
+    given: HashMap<u32, String>,
+    /// offline: each build-site search without its radius, and the radius and question of every one the game asked
+    /// (`site_model`), built at the first miss
+    site_sib: Option<HashMap<String, Vec<(f32, u32)>>>,
+    /// offline: misses answered by a model instead of a guess, by callback
+    pub modelled: BTreeMap<String, u32>,
+    /// offline: the tape holds the engine's finished orders (`EVENT_COMMAND_FINISHED`); one recorded before they were
+    /// read has them modelled from its queue answers (`enter`)
+    told: bool,
+    /// offline: each queue question's unit (`Unit_getCurrentCommands`, `Unit_CurrentCommand_get*`), built at first use
+    queue_unit: Option<HashMap<u32, i32>>,
+    pub asks: BTreeMap<i32, HashMap<(&'static str, &'static str), (u64, u64)>>,
 }
 
 thread_local! {
     /// the last engine call's time (`timed`), taken by the `record` that follows it
     static LAST_NS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// every engine call so far, live (timed) or replayed (answered): (calls, ns), read before and after a part of the
+    /// brain to count what it asked of the engine (`engine_so_far`)
+    static ENG: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+    /// the brain's innermost timed part (`scope_enter`), and offline the engine calls each part made by callback
+    static SCOPE: std::cell::Cell<&'static str> = const { std::cell::Cell::new("-") };
+    static BY: RefCell<HashMap<(&'static str, &'static str), (u64, u64)>> = RefCell::new(HashMap::default());
+}
+
+/// The brain enters a timed part; returns the part it was in, given back to `scope_leave`
+pub fn scope_enter(s: &'static str) -> &'static str {
+    SCOPE.with(|c| c.replace(s))
+}
+
+pub fn scope_leave(prev: &'static str) {
+    SCOPE.with(|c| c.set(prev));
+}
+
+/// Offline: the engine calls each timed part made, by callback, since the last take: ((part, callback), (calls, ns))
+pub fn take_by() -> Vec<((&'static str, &'static str), (u64, u64))> {
+    BY.with(|m| m.borrow_mut().drain().collect())
+}
+
+/// The engine calls made so far and their time (ns): live as measured, replayed as charged (none on a tape without `T`)
+pub fn engine_so_far() -> (u64, u64) {
+    ENG.with(|c| c.get())
+}
+
+fn engine_add(ns: u64) {
+    ENG.with(|c| {
+        let (n, t) = c.get();
+        c.set((n + 1, t + ns));
+    });
 }
 
 /// Live: a call to the engine, timed: its time goes on the tape with its answer (`record`), so a replay costs what the
@@ -81,7 +128,9 @@ thread_local! {
 pub fn timed<R>(f: impl FnOnce() -> R) -> R {
     let t = std::time::Instant::now();
     let r = f();
-    LAST_NS.with(|c| c.set(t.elapsed().as_nanos() as u64));
+    let ns = t.elapsed().as_nanos() as u64;
+    LAST_NS.with(|c| c.set(ns));
+    engine_add(ns);
     r
 }
 
@@ -97,6 +146,12 @@ fn cost_name(key: &str) -> &str {
 }
 
 thread_local! {
+    /// The paths open now, by the engine's id: the question that opened each (its `cmd` key) and the waypoints asked of
+    /// it so far. A waypoint is put on the tape under its path's question and its place on the path, not under the id:
+    /// the engine gives a freed id to the next path, so an id-keyed answer belonged to whichever path the game opened
+    /// n-th in that update, and a replay that asked one path fewer read the next path's waypoints off the one before
+    /// (vfy277 f=686: the commander's way to a solar 7 points replayed, 3 live, after a raid path was kept)
+    static PATHS: RefCell<HashMap<c_int, (String, u32)>> = RefCell::new(HashMap::default());
     /// offline: the AI's log lines, as the engine would have written them
     static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static TAPES: RefCell<HashMap<c_int, Tape>> = RefCell::new(HashMap::default());
@@ -133,6 +188,13 @@ pub fn start_record(
     cb: &'static SSkirmishAICallback,
 ) -> Option<&'static SSkirmishAICallback> {
     let minutes: f32 = std::env::var("ANV_TAPE").ok()?.parse().ok()?;
+    // only the teams named, when any are (`ANV_TAPE_TEAMS=0,8`): sixteen Anarvas each writing a game's tape (rs275: 1.07
+    // GB for 34 minutes) would fill the disk and slow the game they record
+    if let Some(list) = std::env::var("ANV_TAPE_TEAMS").ok().filter(|s| !s.trim().is_empty()) {
+        if !list.split(',').any(|t| t.trim().parse::<c_int>().ok() == Some(team)) {
+            return None;
+        }
+    }
     let file = std::fs::File::create(format!("tape_{team}.txt")).ok()?;
     let _ = REAL.set(cb as *const _ as usize);
     let mut t = Tape {
@@ -315,6 +377,23 @@ pub fn open_replay(
         }
     }
     t.offline = true;
+    // a game second's events: the finished order's topic is 22 (`EVENT_COMMAND_FINISHED`, AISEvents.h)
+    t.told = t.blocks.iter().any(|b| b.events.iter().any(|e| e.first() == Some(&22.0)));
+    // the models' indexes, built here and not at their first use: there they fell in a timed frame and read as the AI's
+    // (rs275 replayed, f=425: `site=218/6`, the whole tape's keys walked once)
+    let mut sib: HashMap<String, Vec<(f32, u32)>> = HashMap::default();
+    let mut qu: HashMap<u32, i32> = HashMap::default();
+    for (k, &i) in &t.keys {
+        if let Some((b, r, _)) = site_split(k) {
+            sib.entry(b).or_default().push((r, i));
+        } else if k.starts_with("Unit_getCurrentCommands ") || k.starts_with("Unit_CurrentCommand_get") {
+            if let Some(u) = k.split(' ').nth(1).and_then(parse) {
+                qu.insert(i, u as i32);
+            }
+        }
+    }
+    t.site_sib = Some(sib);
+    t.queue_unit = Some(qu);
     let n = t.blocks.len();
     TAPES.with(|m| m.borrow_mut().insert(id, t));
     Ok((table(None), n))
@@ -323,10 +402,42 @@ pub fn open_replay(
 /// Offline: enter block i; returns its frame and its events.
 pub fn enter(id: c_int, i: usize) -> (i32, Vec<Vec<f64>>) {
     with(id, |t| {
+        // the game's last answer of the block just left stands for every question, asked again in the replay or not:
+        // changed code that asks less (a fact kept, an unchanged unit not read) finds what the game had when it asks
+        // later. Carried only from the answers the replay asked for, a question skipped once had no answer after
+        // (vfy279 replayed with the world read once: `Unit_getTeam 27103` unanswered from f=1)
+        if i > 0 && i - 1 < t.blocks.len() {
+            let mut last: HashMap<u32, (u32, String)> = HashMap::default();
+            for (&(k, o), a) in &t.blocks[i - 1].ans {
+                if last.get(&k).map_or(true, |l| o > l.0) {
+                    last.insert(k, (o, a.clone()));
+                }
+            }
+            for (k, (_, a)) in last {
+                t.carried.insert(k, a);
+            }
+        }
         t.cur = i;
         t.occ.clear();
         t.frame = t.blocks[i].frame;
-        (t.frame, std::mem::take(&mut t.blocks[i].events))
+        let mut events = std::mem::take(&mut t.blocks[i].events);
+        // A tape recorded before the finished orders were read: the engine tells a unit's changed queue by its event, and
+        // the tape writes an answer only when it changed, so a queue answer in this block for a question answered before
+        // is a queue changed by now - told at the block's start, as the engine would have told it at the latest. Without
+        // it the replay read every queue again at every update (rs275 replayed, 14:00: 57k queue questions a game minute)
+        if !t.told && i > 0 {
+            let qu = t.queue_unit.as_ref().expect("built above");
+            let units: std::collections::BTreeSet<i32> = t.blocks[i]
+                .ans
+                .keys()
+                .filter(|(k, _)| t.carried.contains_key(k))
+                .filter_map(|(k, _)| qu.get(k).copied())
+                .collect();
+            *t.modelled.entry("EVENT_COMMAND_FINISHED".to_string()).or_insert(0) += units.len() as u32;
+            let told: Vec<Vec<f64>> = units.into_iter().map(|u| vec![22.0, u as f64]).collect();
+            events.splice(0..0, told);
+        }
+        (t.frame, events)
     })
 }
 
@@ -340,14 +451,29 @@ pub fn misses(id: c_int) -> (BTreeMap<String, u32>, Vec<String>) {
     with(id, |t| (t.misses.clone(), t.miss_keys.clone()))
 }
 
+/// Offline: the questions the game never asked that a model answered from what it did ask (`site_model`), by callback.
+pub fn modelled(id: c_int) -> BTreeMap<String, u32> {
+    with(id, |t| t.modelled.clone())
+}
+
 /// Offline: the engine time the replay spent as the game measured it (ms), and whether the tape held any (a tape
 /// recorded before `T` lines answers free: its frames read without the engine's part)
+/// offline: per game minute, each (part, callback)'s questions and those asked again for the answer they had
+pub fn asks(id: c_int) -> BTreeMap<i32, HashMap<(&'static str, &'static str), (u64, u64)>> {
+    with(id, |t| std::mem::take(&mut t.asks))
+}
+
 pub fn engine_ms(id: c_int) -> (f64, bool) {
     with(id, |t| (t.charged as f64 / 1e6, !t.game_cost.is_empty()))
 }
 
 /// Offline: the answer to a question (and the cursor to read it with); empty on a miss.
-pub fn answer(id: c_int, key: &str, name: &str) -> (Ans, usize) {
+/// offline: whether the tape holds answers to this question at all
+fn known(id: c_int, key: &str) -> bool {
+    with(id, |t| t.keys.contains_key(key))
+}
+
+pub fn answer(id: c_int, key: &str, name: &'static str) -> (Ans, usize) {
     with(id, |t| {
         // the engine's time for this answer, as the game measured it: the update's mean for its callback, else the
         // game's; spent here, so every timer the brain reads offline holds the engine's part as it did live
@@ -365,6 +491,15 @@ pub fn answer(id: c_int, key: &str, name: &str) -> (Ans, usize) {
             while s.elapsed() < d {}
             t.charged += ns / n;
         }
+        let each = if n > 0 { ns / n } else { 0 };
+        engine_add(each);
+        let scope = SCOPE.with(|c| c.get());
+        BY.with(|m| {
+            let mut m = m.borrow_mut();
+            let e = m.entry((scope, name)).or_insert((0, 0));
+            e.0 += 1;
+            e.1 += each;
+        });
         if let Some(&i) = t.keys.get(key) {
             let o = t.occ.entry(i).or_insert(0);
             *o += 1;
@@ -372,13 +507,29 @@ pub fn answer(id: c_int, key: &str, name: &str) -> (Ans, usize) {
             if let Some(a) = t.blocks.get(t.cur).and_then(|b| b.ans.get(&(i, o))) {
                 t.carried.insert(i, a.clone());
             }
-            if let Some(a) = t.carried.get(&i) {
-                return (Ans::decode(a), 0);
+            if let Some(a) = t.carried.get(&i).cloned() {
+                // an order is the AI acting, not asking: its key is only its kind (`cmd 42`) and its answer the engine's
+                // 0, so every order after the first read as asked again (rs275 23:00: `command` 5,126 of 5,126)
+                let again = name != "command" && t.given.get(&i) == Some(&a);
+                let minute = t.frame.max(0) / (30 * 60);
+                let e = t.asks.entry(minute).or_default().entry((scope, name)).or_insert((0, 0));
+                e.0 += 1;
+                e.1 += u64::from(again);
+                if !again {
+                    t.given.insert(i, a.clone());
+                }
+                return (Ans::decode(&a), 0);
             }
         }
         // an order the game never gave has no answer to guess: it is the AI acting, not asking
         if name == "command" {
             return (Ans::default(), 0);
+        }
+        if name == "Map_findClosestBuildSite" {
+            if let Some(a) = site_model(t, key) {
+                *t.modelled.entry(name.to_string()).or_insert(0) += 1;
+                return (a, 0);
+            }
         }
         *t.misses.entry(name.to_string()).or_insert(0) += 1;
         if t.miss_keys.len() < 20 {
@@ -386,6 +537,44 @@ pub fn answer(id: c_int, key: &str, name: &str) -> (Ans, usize) {
         }
         (Ans::default(), 0)
     })
+}
+
+/// A build-site search's key without its radius, the radius, and the place searched round (x, z): "Map_findClosestBuildSite
+/// def x y z radius minDist facing"
+fn site_split(k: &str) -> Option<(String, f32, [f32; 2])> {
+    let p: Vec<&str> = k.split(' ').collect();
+    if p.len() != 8 || p[0] != "Map_findClosestBuildSite" {
+        return None;
+    }
+    let r = parse(p[5])? as f32;
+    let at = [parse(p[2])? as f32, parse(p[4])? as f32];
+    Some((format!("{} {} {} {} {} {} {}", p[0], p[1], p[2], p[3], p[4], p[6], p[7]), r, at))
+}
+
+/// A build-site search the game never asked at this radius, answered from one it asked at the same place with another:
+/// the engine takes the first square, nearest out, that passes (Recoil `CGameHelper::ClosestBuildPos`, offsets sorted by
+/// distance up to the radius), so a site found at distance d answers every radius from d up, and none below it; none
+/// found to R is none to any radius up to R. The game's latest answer to each (`carried`) stands for now.
+fn site_model(t: &mut Tape, key: &str) -> Option<Ans> {
+    let (base, radius, at) = site_split(key)?;
+    let sibs = t.site_sib.as_ref()?.get(&base)?;
+    let none = || Ans(vec![F::A(vec![-1.0, 0.0, 0.0])]);
+    let mut out: Option<Ans> = None;
+    for &(r, i) in sibs {
+        let Some(a) = t.carried.get(&i) else { continue };
+        let a = Ans::decode(a);
+        let Some(F::A(v)) = a.0.first() else { continue };
+        match v.as_slice() {
+            [x, _, z] if *x >= 0.0 => {
+                let d = ((*x as f32 - at[0]).powi(2) + (*z as f32 - at[1]).powi(2)).sqrt();
+                // a site found is the nearest: it settles every radius
+                return Some(if d <= radius { a } else { none() });
+            }
+            _ if r >= radius => out = Some(none()),
+            _ => {}
+        }
+    }
+    out
 }
 
 // ---- answers ------------------------------------------------------------------------------------------------------
@@ -707,16 +896,29 @@ unsafe extern "C" fn w_command(
                 a.n(c.ret_pathId as f64);
                 a.n(r as f64);
                 record(id, &k, a);
+                PATHS.with(|p| p.borrow_mut().insert(c.ret_pathId, (k.clone(), 0)));
                 r
             } else {
                 let (a, mut j) = answer(id, &k, "path init");
                 c.ret_pathId = a.get_n(&mut j) as c_int;
-                a.get_n(&mut j) as c_int
+                let r = a.get_n(&mut j) as c_int;
+                PATHS.with(|p| p.borrow_mut().insert(c.ret_pathId, (k.clone(), 0)));
+                r
             }
         }
         COMMAND_PATH_GET_NEXT_WAYPOINT => {
             let c = &mut *(data as *mut SGetNextWaypointPathCommand);
-            kn(&mut k, c.pathId as f64);
+            // keyed by the path's question and the waypoint's place (`PATHS`); a tape recorded before keyed by the id
+            let by_path = PATHS.with(|p| {
+                p.borrow_mut().get_mut(&c.pathId).map(|(q, n)| {
+                    *n += 1;
+                    format!("cmd {topic} {n} {}", &q[q.find(' ').map_or(0, |i| i + 1)..])
+                })
+            });
+            match by_path {
+                Some(w) if rec || known(id, &w) => k = w,
+                _ => kn(&mut k, c.pathId as f64),
+            }
             if rec {
                 let r = call();
                 let mut a = Ans::default();
@@ -733,6 +935,10 @@ unsafe extern "C" fn w_command(
             }
         }
         _ => {
+            if topic == COMMAND_PATH_FREE {
+                let c = &*(data as *const SFreePathCommand);
+                PATHS.with(|p| p.borrow_mut().remove(&c.pathId));
+            }
             if rec {
                 let r = call();
                 let mut a = Ans::default();

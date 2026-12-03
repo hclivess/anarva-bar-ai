@@ -82,6 +82,10 @@ pub const CMD_BAR_PRIORITY: i32 = 34571;
 /// "No time-out" as the engine reads it (AISCommands.h: timeOut = INT_MAX).
 const NO_TIMEOUT: c_int = c_int::MAX;
 
+/// The engine's team update runs every 15 frames (Recoil's `TEAM_SLOWUPDATE_RATE`, half a game second): a team's
+/// income and pull move only then (rs275, `team_seen`)
+pub const TEAM_UPDATE: i32 = 15;
+
 pub struct Game {
     pub id: c_int,
     pub cb: &'static SSkirmishAICallback,
@@ -91,11 +95,80 @@ pub struct Game {
     pub res_e: c_int,
     pub frame: i32,
     ids: Vec<c_int>,
-    /// `can_build_at`'s answers this frame (`build_frame`): the ground's blocking changes only as the sim steps or a unit
-    /// is created or dies (`forget_sites`). Asked again for every metal spot of every lab site and builder, 619k callbacks
-    /// a game minute (rs264 decide 12:00: 623 ms in the replay alone)
+    /// `can_build_at`'s answers, kept until the ground near the site changes (`forget_sites`): bounded by the sites
+    /// the map has. Asked again for every metal spot of every lab site and builder, 619k callbacks a game minute (rs264
+    /// decide 12:00: 623 ms in the replay alone)
     build_seen: std::cell::RefCell<crate::det::HashMap<(c_int, u32, u32, i32), bool>>,
-    build_frame: std::cell::Cell<i32>,
+    /// `find_build_site`'s answers, kept the same way: a site search was asked again for the site it had found 442 times
+    /// in 632 (vfy279 replayed, `Map_findClosestBuildSite@order`)
+    site_seen: std::cell::RefCell<crate::det::HashMap<(c_int, u32, u32, u32, i32, i32), Option<Vec3>>>,
+    /// The map's facts, fixed for the game: read once on first use. Asked of the engine at every use, the extractor
+    /// radius alone was 3.3M callbacks a game minute in the extractor pick and the winds and tides 0.6M (rs274 21:00,
+    /// `q:Map_getExtractorRadius@mex`)
+    facts: std::cell::OnceCell<MapFacts>,
+    /// the heightmap's vertices, read once (`corners`)
+    corners: std::cell::RefCell<Option<Vec<f32>>>,
+    /// The team's economy readings this frame, by reading and resource: the engine moves them only as the sim steps.
+    /// Asked again by every job's value, the tower job alone read the income 122k times a game minute (rs274 21:00,
+    /// `q:Economy_getIncome@tower.raid`)
+    econ_seen: std::cell::RefCell<(i32, crate::det::HashMap<(u8, c_int), f32>)>,
+    /// The team's income and pull, kept for the engine's team update: they move only when it runs, every
+    /// `TEAM_UPDATE` frames (rs275 to the end: Economy_getPull's 2,548 changes all at the frame after a 15th, Economy_
+    /// getIncome's 2,818 all but 7; the usage, 247 of 2,905 between, and the stores are read each update)
+    team_seen: std::cell::RefCell<(i32, crate::det::HashMap<(u8, c_int), f32>)>,
+    /// The team's stores by resource, until our units change (`storage`)
+    storage_seen: std::cell::RefCell<crate::det::HashMap<c_int, f32>>,
+    /// A unit's moving state this frame (velocity, build progress, the last shot): it changes only when the sim steps, so
+    /// it is read once a frame and kept for the frame (let go at the next frame or event). Read anew at each ask, one
+    /// update asked the same unit's again (rs275 replayed, 21:00: `Unit_getBuildProgress@mex` 30,783 of 30,799 and
+    /// `Unit_Weapon_getReloadFrame` 24,099 of 24,148 asked again for the answer they had). Bounded by the units in use
+    moving_seen: std::cell::RefCell<(i32, crate::det::HashMap<(u8, c_int), Vec3>)>,
+    /// A unit's facts for its life, read once: a building's facing, its weapons and their reload times; let go when it
+    /// dies or changes hands (`forget_unit`). Asked at every look, the facing was 76k callbacks a game minute and the
+    /// weapons 7k (rs266 replayed, 30:00 and 20:00: `Unit_getBuildingFacing@lab.site` 40836 of 40836 the same answer)
+    unit_seen: std::cell::RefCell<crate::det::HashMap<c_int, UnitFacts>>,
+    /// Our units' order queues, read once an event: a queue moves only as the sim steps or as we order, and an order
+    /// lets them all go (`command`). Read again by every look at a builder, 24k-40k a game minute, 99.9% the same
+    /// (rs266 replayed, 30:00: `Unit_getCurrentCommands@cv.head` 39912 of 39914)
+    orders_seen: std::cell::RefCell<crate::det::HashMap<c_int, Vec<(i32, Vec<f32>)>>>,
+    /// the engine has told a finished order (`EVENT_COMMAND_FINISHED`): from then on a kept queue goes only with its unit's
+    /// own events. Read again at every event of the game, 85,903 of 86,480 queue questions a game minute were the answer
+    /// already had (rs275 replayed, 23:00: `Unit_getCurrentCommands`, `Unit_CurrentCommand_getId/getParams`)
+    orders_told: std::cell::Cell<bool>,
+    /// A queue's length alone, for a unit whose orders were not read (`unit_order_count`), let go with them. Asked anew at
+    /// each look at a builder's head, 11,340 of 11,344 a game minute were the answer already had (rs275 replayed with the
+    /// finished orders told, 23:00: `Unit_getCurrentCommands@cv.head`)
+    count_seen: std::cell::RefCell<crate::det::HashMap<c_int, i32>>,
+    /// A feature def's facts, fixed for the game: (metal, energy, reclaim time). Asked at every look at a wreck
+    /// (vfy279 replayed, 2:00: `FeatureDef_getContainedResource` 320 of 324 the same)
+    fdef_seen: std::cell::RefCell<crate::det::HashMap<c_int, (f32, f32, f32)>>,
+    /// Each feature's def, this event: a feature's id is let go when it is reclaimed and may come back as another
+    /// wreck, with no event to tell (`forget_econ`)
+    feature_seen: std::cell::RefCell<crate::det::HashMap<c_int, c_int>>,
+}
+
+#[derive(Default, Clone)]
+struct UnitFacts {
+    facing: Option<i32>,
+    /// what it is and whose: changed only by its death or a change of hands, which the engine tells
+    /// (`EVENT_UNIT_DESTROYED`, `EVENT_ENEMY_DESTROYED`, `EVENT_UNIT_GIVEN`, `EVENT_UNIT_CAPTURED`: `forget_unit`)
+    def: Option<i32>,
+    team: Option<i32>,
+    /// each weapon's reload time (frames)
+    reload: Option<Vec<i32>>,
+    /// The last shot read and the first frame any weapon of it is reloaded: no weapon fires before it is reloaded, so the
+    /// last shot holds until then. Read at every micro look, 13,570 of 13,600 a game minute were the answer had (rs275
+    /// replayed, 23:00, `Unit_Weapon_getReloadFrame`)
+    shot: Option<(i32, i32)>,
+}
+
+#[derive(Clone, Copy)]
+struct MapFacts {
+    size: (f32, f32),
+    wind: (f32, f32),
+    tidal: f32,
+    gravity: f32,
+    extractor_radius: f32,
 }
 
 impl Game {
@@ -110,7 +183,19 @@ impl Game {
             frame: 0,
             ids: vec![0; 32768],
             build_seen: Default::default(),
-            build_frame: std::cell::Cell::new(-1),
+            facts: Default::default(),
+            corners: Default::default(),
+            site_seen: Default::default(),
+            econ_seen: Default::default(),
+            team_seen: Default::default(),
+            storage_seen: Default::default(),
+            moving_seen: Default::default(),
+            unit_seen: Default::default(),
+            orders_seen: Default::default(),
+            count_seen: Default::default(),
+            orders_told: Default::default(),
+            fdef_seen: Default::default(),
+            feature_seen: Default::default(),
         };
         g.team = cb!(g, Game_getMyTeam);
         g.ally = cb!(g, Game_getMyAllyTeam);
@@ -137,6 +222,15 @@ impl Game {
     }
 
     pub fn command<T>(&self, to: c_int, topic: c_int, data: &mut T) -> c_int {
+        // an order changes one unit's queue: only that unit's kept queue goes. Every unit command's struct starts with the
+        // unit's id (src/ffi/commands.rs, `S*UnitCommand`); the unit topics are 35..=78 and 82 (79-81: cheats, trace,
+        // pause). Cleared for all on every order, the queues of every builder were asked again after each order given
+        // (rs275 replayed, 23:00: `Unit_getCurrentCommands` 27,470 of 28,228 asked again for the answer they had)
+        if (COMMAND_UNIT_BUILD..=COMMAND_UNIT_CUSTOM).contains(&topic) || topic == COMMAND_UNIT_RECLAIM_FEATURE {
+            let u = unsafe { *(data as *mut T as *const c_int) };
+            self.orders_seen.borrow_mut().remove(&u);
+            self.count_seen.borrow_mut().remove(&u);
+        }
         cb!(
             self,
             Engine_handleCommand,
@@ -171,42 +265,116 @@ impl Game {
         let mut a = p.arr();
         self.list(move |g, ids, n| cb!(g, getFeaturesIn, a.as_mut_ptr(), r, false, ids, n))
     }
+    /// What a unit is: read once while it lives (`UnitFacts`). Asked at every event that named it, 1,768 of 1,799 a game
+    /// minute were the answer already had (rs275 replayed, 23:00, `Unit_getDef`); a unit not yet known (-1) is asked again
     pub fn unit_def(&self, u: c_int) -> c_int {
+        if let Some(d) = self.unit_seen.borrow().get(&u).and_then(|f| f.def) {
+            return d;
+        }
+        let d = self.unit_def_now(u);
+        if d >= 0 {
+            self.unit_seen.borrow_mut().entry(u).or_default().def = Some(d);
+        }
+        d
+    }
+    /// The engine asked now: whether the unit still exists, for a loss no event told (`World::refresh`, `[ANV-GONE]`)
+    pub fn unit_def_now(&self, u: c_int) -> c_int {
         cb!(self, Unit_getDef, u)
     }
+    /// Whose a unit is: read once while it lives, as its def (1,482 of 1,493 asked again, rs275 23:00 `Unit_getTeam`)
     pub fn unit_team(&self, u: c_int) -> c_int {
+        if let Some(t) = self.unit_seen.borrow().get(&u).and_then(|f| f.team) {
+            return t;
+        }
+        let t = self.unit_team_now(u);
+        if t >= 0 {
+            self.unit_seen.borrow_mut().entry(u).or_default().team = Some(t);
+        }
+        t
+    }
+    /// The engine asked now: a capture under way, which may change hands with no event (`World::refresh`)
+    pub fn unit_team_now(&self, u: c_int) -> c_int {
         cb!(self, Unit_getTeam, u)
     }
     pub fn unit_pos(&self, u: c_int) -> Vec3 {
-        let mut a = [0f32; 3];
-        cb!(self, Unit_getPos, u, a.as_mut_ptr());
-        Vec3::of(a)
+        self.moving(3, u, || {
+            let mut a = [0f32; 3];
+            cb!(self, Unit_getPos, u, a.as_mut_ptr());
+            Vec3::of(a)
+        })
+    }
+    /// A unit's moving state, kept for the frame (`moving_seen`)
+    fn moving(&self, kind: u8, u: c_int, read: impl FnOnce() -> Vec3) -> Vec3 {
+        if let Some(v) = {
+            let mut c = self.moving_seen.borrow_mut();
+            if c.0 != self.frame {
+                c.0 = self.frame;
+                c.1.clear();
+            }
+            c.1.get(&(kind, u)).copied()
+        } {
+            return v;
+        }
+        let v = read();
+        self.moving_seen.borrow_mut().1.insert((kind, u), v);
+        v
     }
     pub fn unit_vel(&self, u: c_int) -> Vec3 {
-        let mut a = [0f32; 3];
-        cb!(self, Unit_getVel, u, a.as_mut_ptr());
-        Vec3::of(a)
+        self.moving(0, u, || {
+            let mut a = [0f32; 3];
+            cb!(self, Unit_getVel, u, a.as_mut_ptr());
+            Vec3::of(a)
+        })
     }
     pub fn unit_health(&self, u: c_int) -> f32 {
-        cb!(self, Unit_getHealth, u)
+        self.moving(4, u, || Vec3 { x: cb!(self, Unit_getHealth, u), y: 0.0, z: 0.0 }).x
     }
     /// The frame each weapon of a unit last fired: the frame it is reloaded again less its reload time (the engine's
     /// `reloadStatus`); only our own units' weapons are readable. Exposed for the micro check (EVENT_WEAPON_FIRED
     /// comes only for manual-fire weapons, the D-Gun: `microFired` counted D-Gun shots)
+    /// The last shot read of a unit, with no question: for a unit nothing could have come in reach of since
+    pub fn unit_shot_kept(&self, u: c_int) -> Option<i32> {
+        self.unit_seen.borrow().get(&u).and_then(|f| f.shot).map(|s| s.0)
+    }
     pub fn unit_last_shot(&self, u: c_int) -> i32 {
-        let n: c_int = cb!(self, Unit_getWeapons, u);
-        (0..n)
-            .map(|w| {
-                let r: c_int = cb!(self, Unit_Weapon_getReloadFrame, u, w);
-                let t: c_int = cb!(self, Unit_Weapon_getReloadTime, u, w);
-                if r < 0 {
-                    i32::MIN
-                } else {
-                    r - t
-                }
-            })
-            .max()
-            .unwrap_or(i32::MIN)
+        let known = self.unit_seen.borrow().get(&u).and_then(|f| f.reload.clone());
+        let times = known.unwrap_or_else(|| {
+            let n: c_int = cb!(self, Unit_getWeapons, u);
+            let t: Vec<i32> = (0..n).map(|w| cb!(self, Unit_Weapon_getReloadTime, u, w)).collect();
+            self.unit_seen.borrow_mut().entry(u).or_default().reload = Some(t.clone());
+            t
+        });
+        if let Some((last, ready)) = self.unit_seen.borrow().get(&u).and_then(|f| f.shot) {
+            if self.frame < ready {
+                return last;
+            }
+        }
+        // a weapon ready can fire at any update: read once an update (`moving_seen`), the frame kept as a float (exact
+        // below 2^24, every frame a game reaches)
+        let v = self.moving(2, u, || {
+            let mut ready = i32::MAX;
+            let last = times
+                .iter()
+                .enumerate()
+                .map(|(w, &t)| {
+                    let r: c_int = cb!(self, Unit_Weapon_getReloadFrame, u, w as c_int);
+                    ready = ready.min(r);
+                    if r < 0 {
+                        i32::MIN
+                    } else {
+                        r - t
+                    }
+                })
+                .max()
+                .unwrap_or(i32::MIN);
+            self.unit_seen.borrow_mut().entry(u).or_default().shot = Some((last, ready));
+            Vec3 { x: last as f32, y: (last == i32::MIN) as i32 as f32, z: 0.0 }
+        });
+        if v.y > 0.0 {
+            i32::MIN
+        } else {
+            v.x as i32
+        }
     }
     /// The share of the unit an enemy has captured so far (0..1; at 1 it changes team)
     pub fn unit_capture_progress(&self, u: c_int) -> f32 {
@@ -216,7 +384,7 @@ impl Game {
         cb!(self, Unit_getMaxHealth, u)
     }
     pub fn unit_progress(&self, u: c_int) -> f32 {
-        cb!(self, Unit_getBuildProgress, u)
+        self.moving(1, u, || Vec3 { x: cb!(self, Unit_getBuildProgress, u), y: 0.0, z: 0.0 }).x
     }
     pub fn unit_being_built(&self, u: c_int) -> bool {
         cb!(self, Unit_isBeingBuilt, u)
@@ -232,6 +400,14 @@ impl Game {
     }
     /// The unit's queued orders: (command id, params).
     pub fn unit_orders(&self, u: c_int) -> Vec<(i32, Vec<f32>)> {
+        if let Some(v) = self.orders_seen.borrow().get(&u) {
+            return v.clone();
+        }
+        let v = self.unit_orders_read(u);
+        self.orders_seen.borrow_mut().insert(u, v.clone());
+        v
+    }
+    fn unit_orders_read(&self, u: c_int) -> Vec<(i32, Vec<f32>)> {
         let n = cb!(self, Unit_getCurrentCommands, u).max(0);
         let mut out = Vec::with_capacity(n as usize);
         for i in 0..n {
@@ -252,19 +428,45 @@ impl Game {
     }
     /// The facing a building was built with (0 south, 1 east, 2 north, 3 west).
     pub fn unit_facing(&self, u: c_int) -> i32 {
-        cb!(self, Unit_getBuildingFacing, u)
+        if let Some(f) = self.unit_seen.borrow().get(&u).and_then(|f| f.facing) {
+            return f;
+        }
+        let f = cb!(self, Unit_getBuildingFacing, u);
+        self.unit_seen.borrow_mut().entry(u).or_default().facing = Some(f);
+        f
+    }
+    /// A unit's queue changed by the engine (an order done, the unit idle or gone): read again when next asked
+    pub fn forget_orders(&self, u: c_int, finished: bool) {
+        if finished {
+            self.orders_told.set(true);
+        }
+        self.orders_seen.borrow_mut().remove(&u);
+        self.count_seen.borrow_mut().remove(&u);
+    }
+    /// A unit died or changed hands: its id may come back as another unit
+    pub fn forget_unit(&self, u: c_int) {
+        self.unit_seen.borrow_mut().remove(&u);
     }
     /// The engine's slope map: squares of 16 elmos (half the heightmap's), row by row, and the row's width.
     pub fn slope_map(&self) -> (Vec<f32>, usize) {
-        let w = (cb!(self, Map_getWidth) / 2).max(0) as usize;
-        let h = (cb!(self, Map_getHeight) / 2).max(0) as usize;
+        // the slope map's squares are 2 heightmap squares of 8 elmos (engine fact)
+        let (mw, mh) = self.map_size();
+        let (w, h) = ((mw / 16.0) as usize, (mh / 16.0) as usize);
         let mut v = vec![0f32; w * h];
         let n = cb!(self, Map_getSlopeMap, v.as_mut_ptr(), v.len() as c_int).max(0) as usize;
         v.truncate(n);
         (v, w)
     }
     pub fn unit_order_count(&self, u: c_int) -> i32 {
-        cb!(self, Unit_getCurrentCommands, u)
+        if let Some(v) = self.orders_seen.borrow().get(&u) {
+            return v.len() as i32;
+        }
+        if let Some(&n) = self.count_seen.borrow().get(&u) {
+            return n;
+        }
+        let n = cb!(self, Unit_getCurrentCommands, u);
+        self.count_seen.borrow_mut().insert(u, n);
+        n
     }
     pub fn unit_resource_use(&self, u: c_int, res: c_int) -> f32 {
         cb!(self, Unit_getResourceUse, u, res)
@@ -275,41 +477,149 @@ impl Game {
     }
 
     // ---- economy -----------------------------------------------------------------------------------------------
+    /// A new update: the sim stepped. Only then: no answer changed between two askings in one update, the events
+    /// included (rs275, 126,474 events to the end: 0 changes inside an update of Economy_getCurrent's 58,851, Unit_getPos's
+    /// 428,090, Unit_getVel's 261,513, Unit_getHealth's 61,078, the queues', the features'). Let go at every event
+    /// before, the economy was asked 1.7 times an update, 98% the same (rs275 replayed, 23:00: `Economy_getStorage@eco`
+    /// 2,974 of 2,986)
+    pub fn forget_econ(&self) {
+        self.econ_seen.borrow_mut().1.clear();
+        self.moving_seen.borrow_mut().1.clear();
+        // a game that tells its finished orders tells every change of a queue but ours; one that has not yet (a tape
+        // recorded before the event was read) has the queues read again at every event as before
+        if !self.orders_told.get() {
+            self.orders_seen.borrow_mut().clear();
+            self.count_seen.borrow_mut().clear();
+        }
+        self.feature_seen.borrow_mut().clear();
+    }
+    fn econ(&self, kind: u8, res: c_int, read: impl FnOnce() -> f32) -> f32 {
+        let mut c = self.econ_seen.borrow_mut();
+        if c.0 != self.frame {
+            c.0 = self.frame;
+            c.1.clear();
+        }
+        *c.1.entry((kind, res)).or_insert_with(read)
+    }
     pub fn current(&self, res: c_int) -> f32 {
-        cb!(self, Economy_getCurrent, res)
+        self.econ(0, res, || cb!(self, Economy_getCurrent, res))
+    }
+    /// kept for the team update this frame falls in (`team_seen`)
+    fn team_flow(&self, kind: u8, res: c_int, read: impl FnOnce() -> f32) -> f32 {
+        let at = (self.frame - 1).div_euclid(TEAM_UPDATE);
+        let mut c = self.team_seen.borrow_mut();
+        if c.0 != at {
+            c.0 = at;
+            c.1.clear();
+        }
+        *c.1.entry((kind, res)).or_insert_with(read)
     }
     pub fn income(&self, res: c_int) -> f32 {
-        cb!(self, Economy_getIncome, res)
+        self.team_flow(1, res, || cb!(self, Economy_getIncome, res))
     }
     pub fn usage(&self, res: c_int) -> f32 {
-        cb!(self, Economy_getUsage, res)
+        self.econ(2, res, || cb!(self, Economy_getUsage, res))
     }
+    /// kept until a unit of ours is finished, lost or changes hands (`forget_storage`): the stores are the units' that hold
+    /// them. Read at every update it was asked, 2,702 of 2,710 a game minute were the answer had (rs275 replayed, 24:00,
+    /// `Economy_getStorage@eco`)
     pub fn storage(&self, res: c_int) -> f32 {
-        cb!(self, Economy_getStorage, res)
+        if let Some(&v) = self.storage_seen.borrow().get(&res) {
+            return v;
+        }
+        let v = cb!(self, Economy_getStorage, res);
+        self.storage_seen.borrow_mut().insert(res, v);
+        v
+    }
+    pub fn forget_storage(&self) {
+        self.storage_seen.borrow_mut().clear();
     }
     pub fn pull(&self, res: c_int) -> f32 {
-        cb!(self, Economy_getPull, res)
+        self.team_flow(4, res, || cb!(self, Economy_getPull, res))
     }
     pub fn team_income(&self, team: c_int, res: c_int) -> f32 {
         cb!(self, Game_getTeamResourceIncome, team, res)
     }
 
     // ---- map ---------------------------------------------------------------------------------------------------
+    fn facts(&self) -> MapFacts {
+        *self.facts.get_or_init(|| MapFacts {
+            // the engine counts heightmap squares of 8 elmos
+            size: (
+                cb!(self, Map_getWidth) as f32 * 8.0,
+                cb!(self, Map_getHeight) as f32 * 8.0,
+            ),
+            wind: (cb!(self, Map_getMinWind), cb!(self, Map_getMaxWind)),
+            tidal: cb!(self, Map_getTidalStrength),
+            gravity: cb!(self, Map_getGravity),
+            extractor_radius: cb!(self, Map_getExtractorRadius, self.res_m),
+        })
+    }
     pub fn map_size(&self) -> (f32, f32) {
-        // the engine counts heightmap squares of 8 elmos
-        (
-            cb!(self, Map_getWidth) as f32 * 8.0,
-            cb!(self, Map_getHeight) as f32 * 8.0,
-        )
+        self.facts().size
     }
     pub fn map_name(&self) -> String {
         cstr(cb!(self, Map_getName))
     }
     pub fn elevation(&self, x: f32, z: f32) -> f32 {
-        cb!(self, Map_getElevationAt, x, z)
+        // the ground's height from the heightmap read once, as the engine reads it (CGround::GetHeightReal: the square's
+        // upper-left or lower-right triangle, linear over it). Asked of the engine point by point, the tidal-site scan
+        // and the start's reasoning were 277k questions in the first minute (vfy279 replayed, `Map_getElevationAt`)
+        let (w, h) = self.map_size();
+        let c = self.corners();
+        if c.is_empty() {
+            drop(c);
+            return cb!(self, Map_getElevationAt, x, z);
+        }
+        // heightmap squares of 8 elmos (engine fact); the engine clamps to the map
+        let (x, z) = (x.clamp(0.0, w - 1.0), z.clamp(0.0, h - 1.0));
+        let cw = (w / 8.0) as usize + 1;
+        let (sx, sz) = ((x / 8.0) as usize, (z / 8.0) as usize);
+        let (dx, dz) = ((x - sx as f32 * 8.0) / 8.0, (z - sz as f32 * 8.0) / 8.0);
+        let i = sx + sz * cw;
+        if dx + dz < 1.0 {
+            let (h00, h10, h01) = (c[i], c[i + 1], c[i + cw]);
+            h00 + dx * (h10 - h00) + dz * (h01 - h00)
+        } else {
+            let (h11, h10, h01) = (c[i + 1 + cw], c[i + 1], c[i + cw]);
+            h11 + (1.0 - dx) * (h01 - h11) + (1.0 - dz) * (h10 - h11)
+        }
+    }
+    /// The heightmap's vertices ((width+1) x (height+1), row by row), read once: the ground does not change height
+    /// (empty when the engine gives none: then each point is asked)
+    fn corners(&self) -> std::cell::Ref<'_, Vec<f32>> {
+        if self.corners.borrow().is_none() {
+            let (w, h) = self.map_size();
+            let n = ((w / 8.0) as usize + 1) * ((h / 8.0) as usize + 1);
+            let mut v = vec![0f32; n];
+            let got = cb!(self, Map_getCornersHeightMap, v.as_mut_ptr(), n as c_int).max(0) as usize;
+            v.truncate(if got == n { n } else { 0 });
+            // feedback, once: the steepest square's vertex and two points inside it against the engine's own answers
+            // (on flat ground any reading would agree)
+            if !v.is_empty() {
+                let cw = (w / 8.0) as usize + 1;
+                let rows = v.len() / cw;
+                let steep = |i: usize| (v[i + 1] - v[i]).abs() + (v[i + cw] - v[i]).abs() + (v[i + cw + 1] - v[i]).abs();
+                let i = (0..rows.saturating_sub(1))
+                    .flat_map(|z| (0..cw - 1).map(move |x| z * cw + x))
+                    .max_by(|&a, &b| steep(a).total_cmp(&steep(b)))
+                    .unwrap_or(0);
+                let (ix, iz) = (i % cw, i / cw);
+                let (x, z) = (ix as f32 * 8.0, iz as f32 * 8.0);
+                let engine = cb!(self, Map_getElevationAt, x, z);
+                // and between vertices, on each of the square's two triangles
+                let (a, b) = ((x + 2.0, z + 3.0), (x + 6.0, z + 5.0));
+                let (ea, eb) = (cb!(self, Map_getElevationAt, a.0, a.1), cb!(self, Map_getElevationAt, b.0, b.1));
+                *self.corners.borrow_mut() = Some(v.clone());
+                let (ma, mb) = (self.elevation(a.0, a.1), self.elevation(b.0, b.1));
+                self.log(&format!("[ANV-GROUND] heightmap read once: {n} vertices; vertex ({x:.0},{z:.0}) map={:.2} engine={engine:.2}; between map={ma:.3},{mb:.3} engine={ea:.3},{eb:.3}", v[iz * cw + ix]));
+            }
+            *self.corners.borrow_mut() = Some(v);
+        }
+        std::cell::Ref::map(self.corners.borrow(), |c| c.as_ref().unwrap())
     }
     pub fn wind(&self) -> (f32, f32) {
-        (cb!(self, Map_getMinWind), cb!(self, Map_getMaxWind))
+        self.facts().wind
     }
     /// A rules param of our team (`default` when the game sets none): BAR's converter gadget publishes the energy share
     /// above which our converters run (`mmLevel`) and what they convert now (`mmUse`)
@@ -324,13 +634,13 @@ impl Game {
         )
     }
     pub fn tidal(&self) -> f32 {
-        cb!(self, Map_getTidalStrength)
+        self.facts().tidal
     }
     pub fn gravity(&self) -> f32 {
-        cb!(self, Map_getGravity)
+        self.facts().gravity
     }
     pub fn extractor_radius(&self) -> f32 {
-        cb!(self, Map_getExtractorRadius, self.res_m)
+        self.facts().extractor_radius
     }
     pub fn start_pos(&self) -> Vec3 {
         let mut a = [0f32; 3];
@@ -362,10 +672,6 @@ impl Game {
             .collect()
     }
     pub fn can_build_at(&self, def: c_int, p: Vec3, facing: i32) -> bool {
-        if self.build_frame.get() != self.frame {
-            self.forget_sites();
-            self.build_frame.set(self.frame);
-        }
         let key = (def, p.x.to_bits(), p.z.to_bits(), facing);
         if let Some(&ok) = self.build_seen.borrow().get(&key) {
             return ok;
@@ -376,11 +682,27 @@ impl Game {
         ok
     }
 
-    /// Drop `can_build_at`'s answers: a unit was created or died, and the ground it blocks with it.
-    pub fn forget_sites(&self) {
-        self.build_seen.borrow_mut().clear();
+    /// Drop `can_build_at`'s answers for the sites within `reach` of `at`: something that blocks the ground (a
+    /// building, a wreck) came or went there. A site's answer is a fact of its ground, kept until then: dropped at every
+    /// unit created or gone anywhere, the extractor and expansion sites were asked again for the answer they had (vfy279
+    /// replayed, first minute: `isPossibleToBuildAt@plans.expand` 16532 of 16532, `@mex` 9220 of 9220)
+    pub fn forget_sites(&self, at: Vec3, reach: f32) {
+        self.build_seen.borrow_mut().retain(|k, _| {
+            let (x, z) = (f32::from_bits(k.1), f32::from_bits(k.2));
+            (x - at.x).hypot(z - at.z) > reach
+        });
+        // a search sees every site within its radius of its point
+        self.site_seen.borrow_mut().retain(|k, _| {
+            let (x, z, r) = (f32::from_bits(k.1), f32::from_bits(k.2), f32::from_bits(k.3));
+            (x - at.x).hypot(z - at.z) > reach + r
+        });
     }
     /// The engine's nearest buildable site within `radius`, `min_dist` squares clear of other buildings; None if none.
+    /// Whether `find_build_site` has this answer already (no engine search)
+    pub fn site_known(&self, def: c_int, p: Vec3, radius: f32, min_dist: i32, facing: i32) -> bool {
+        let key = (def, p.x.to_bits(), p.z.to_bits(), radius.to_bits(), min_dist, facing);
+        self.site_seen.borrow().contains_key(&key)
+    }
     pub fn find_build_site(
         &self,
         def: c_int,
@@ -389,6 +711,10 @@ impl Game {
         min_dist: i32,
         facing: i32,
     ) -> Option<Vec3> {
+        let key = (def, p.x.to_bits(), p.z.to_bits(), radius.to_bits(), min_dist, facing);
+        if let Some(&o) = self.site_seen.borrow().get(&key) {
+            return o;
+        }
         let mut a = p.arr();
         let mut o = [0f32; 3];
         cb!(
@@ -401,11 +727,9 @@ impl Game {
             facing,
             o.as_mut_ptr()
         );
-        if o[0] < 0.0 {
-            None
-        } else {
-            Some(Vec3::of(o))
-        }
+        let found = if o[0] < 0.0 { None } else { Some(Vec3::of(o)) };
+        self.site_seen.borrow_mut().insert(key, found);
+        found
     }
     /// The engine pathfinder's length from a to b for a move type (path type from the def's MoveData); None when
     /// there is no path. Never less than the straight line.
@@ -495,18 +819,39 @@ impl Game {
     }
     /// What reclaiming the feature yields now (metal, energy).
     pub fn feature_value(&self, f: c_int) -> (f32, f32) {
-        let fd = cb!(self, Feature_getDef, f);
+        let fd = self.feature_def(f);
         let left = cb!(self, Feature_getReclaimLeft, f);
-        (
-            cb!(self, FeatureDef_getContainedResource, fd, self.res_m) * left,
-            cb!(self, FeatureDef_getContainedResource, fd, self.res_e) * left,
-        )
+        let (m, e, _) = self.fdef(fd);
+        (m * left, e * left)
+    }
+    fn feature_def(&self, f: c_int) -> c_int {
+        if let Some(&d) = self.feature_seen.borrow().get(&f) {
+            return d;
+        }
+        let d = cb!(self, Feature_getDef, f);
+        self.feature_seen.borrow_mut().insert(f, d);
+        d
+    }
+    fn fdef(&self, fd: c_int) -> (f32, f32, f32) {
+        if let Some(&v) = self.fdef_seen.borrow().get(&fd) {
+            return v;
+        }
+        let v = (
+            cb!(self, FeatureDef_getContainedResource, fd, self.res_m),
+            cb!(self, FeatureDef_getContainedResource, fd, self.res_e),
+            cb!(self, FeatureDef_getReclaimTime, fd),
+        );
+        // an unknown def (the feature gone) answers nothing worth keeping
+        if fd >= 0 {
+            self.fdef_seen.borrow_mut().insert(fd, v);
+        }
+        v
     }
     /// The feature's reclaim time left (engine: the def's reclaim time x the share still to reclaim); a builder takes
     /// this over its reclaim speed in seconds.
     pub fn feature_reclaim_time(&self, f: c_int) -> f32 {
-        let fd = cb!(self, Feature_getDef, f);
-        cb!(self, FeatureDef_getReclaimTime, fd) * cb!(self, Feature_getReclaimLeft, f)
+        let fd = self.feature_def(f);
+        self.fdef(fd).2 * cb!(self, Feature_getReclaimLeft, f)
     }
     pub fn feature_rez_def(&self, f: c_int) -> c_int {
         cb!(self, Feature_getResurrectDef, f)

@@ -20,7 +20,7 @@ pub struct Rect2 {
 }
 
 impl Rect2 {
-    fn overlaps(&self, o: &Rect2) -> bool {
+    pub fn overlaps(&self, o: &Rect2) -> bool {
         self.x0 < o.x1 && o.x0 < self.x1 && self.z0 < o.z1 && o.z0 < self.z1
     }
 }
@@ -136,35 +136,73 @@ impl Brain {
         radius: f32,
         facing: i32,
     ) -> Option<Vec3> {
-        let key = (def, at.x as i32, at.z as i32, radius as i32, facing);
+        // The engine walks its squares nearest out and takes the first that passes (Recoil `CGameHelper::ClosestBuildPos`:
+        // offsets sorted by distance, up to the radius), so one search answers every radius: a site found at distance d is
+        // the answer to any radius from d up and none below it, and none found within R is none for any radius up to R.
+        // Keyed by the radius too, the energy picks searched again at each pick (their radius is the builder's walk in the
+        // time the job leaves, which moves with the economy): rs275 replayed, 19:00: `Map_findClosestBuildSite@other`
+        // 2,066 searches a game minute, 5 of them for an answer already had
+        let key = (def, at.x as i32, at.z as i32, facing);
+        let within = |rr: f32, p: Option<Vec3>| -> Option<Option<Vec3>> {
+            match p {
+                Some(q) => Some(Some(q).filter(|q| q.d2(&at) <= radius)),
+                None if radius <= rr => Some(None),
+                None => None,
+            }
+        };
         {
             let mut c = self.site_cache.borrow_mut();
             if c.0 != self.epoch {
                 *c = (self.epoch, Default::default());
             }
-            if let Some(&p) = c.1.get(&key) {
-                return p;
+            if let Some(v) = c.1.get(&key).and_then(|&(rr, p)| within(rr, p)) {
+                return v;
             }
         }
-        let t = std::time::Instant::now();
-        // a site kept from an earlier pass, nothing gone since: none stays none (an added blocker frees no square), a
-        // site stands if the engine still passes it - its search at the site itself takes it first, being the nearest
+        // a site kept from an earlier pass, nothing gone since: none stays none (an added blocker frees no square), a site
+        // stands if the engine still passes it - its search at the site itself takes it first, being the nearest. One kept
+        // beyond the radius is none without asking: taken since, the nearest that passes lies farther still
         let kept = self
             .site_keep
             .borrow()
             .get(&key)
             .filter(|k| k.0 >= self.static_gone)
-            .map(|k| k.1);
-        let search = || g.find_build_site(def, at, radius, self.spacing(), facing);
-        let (p, what) = match kept {
-            Some(None) => (None, "site.keep"),
-            Some(Some(q)) => match g.find_build_site(def, q, 0.0, self.spacing(), facing) {
-                Some(r) if (r.x - q.x).abs() < 1.0 && (r.z - q.z).abs() < 1.0 => {
-                    (Some(q), "site.keep")
+            .and_then(|&(_, rr, p)| within(rr, p).map(|v| (rr, p, v)));
+        // an engine search, counted as the pick's (`may_miss`): refused, the pick goes on next frame and nothing is kept
+        // the engine call it takes: none for a site kept as none or beyond the radius, the check at a kept site, else the
+        // search
+        // (the check at a kept site known to have failed leaves the search: counted too, it was 11 of a frame's 12 searches
+        // uncounted, 37 ms, rs275 replayed f=23881)
+        let sp = self.spacing();
+        let asks = match kept {
+            Some((_, _, None)) => false,
+            Some((_, _, Some(q))) => {
+                !g.site_known(def, q, 0.0, sp, facing)
+                    || (g.find_build_site(def, q, 0.0, sp, facing).is_none() && !g.site_known(def, at, radius, sp, facing))
+            }
+            None => !g.site_known(def, at, radius, sp, facing),
+        };
+        if asks && !self.may_miss(super::BUILD) {
+            return None;
+        }
+        let t = std::time::Instant::now();
+        let search = || g.find_build_site(def, at, radius, sp, facing);
+        let (rr, p, what) = match kept {
+            // none kept stays none to its radius; one kept beyond this radius is known only to be none within it
+            Some((rr, kp, None)) => if kp.is_some() { (radius, None, "site.keep") } else { (rr, None, "site.keep") },
+            // the engine's answer at the kept site is a site it passes there, snapped to its grid a square or two off (808
+            // asked, 792 given; rs275 replayed f=23881): kept as the site. Held to the exact place, every such check failed
+            // and searched again
+            Some((rr, _, Some(q))) => match g.find_build_site(def, q, 0.0, sp, facing) {
+                Some(r) => {
+                    if r.x != q.x || r.z != q.z {
+                        self.site_keep.borrow_mut().insert(key, (self.epoch, rr, Some(r)));
+                    }
+                    (rr, Some(r), "site.keep")
                 }
-                _ => (search(), "site"),
+                None => (radius, search(), "site"),
             },
-            None => (search(), "site"),
+            None => (radius, search(), "site"),
         };
         let ms = t.elapsed().as_secs_f64() * 1000.0;
         let mut m = self.job_ms.borrow_mut();
@@ -174,10 +212,10 @@ impl Brain {
         drop(m);
         self.asked(what, ms);
         if what == "site" {
-            self.site_keep.borrow_mut().insert(key, (self.epoch, p));
+            self.site_keep.borrow_mut().insert(key, (self.epoch, rr, p));
         }
-        self.site_cache.borrow_mut().1.insert(key, p);
-        p
+        self.site_cache.borrow_mut().1.insert(key, (rr, p));
+        within(rr, p).flatten()
     }
 
     pub fn site(&self, g: &Game, def: i32, at: Vec3, radius: f32) -> Option<Vec3> {
@@ -226,6 +264,38 @@ impl Brain {
         at: Vec3,
         radius: f32,
     ) -> Option<(Vec3, i32, String)> {
+        // a player picks the lab's place once and keeps it while it is still about where they work: searched afresh
+        // about each step of the builder, the site moved with it, and each new site walked to every extractor spot
+        // again for the constructors it would make (rs275 replayed, 23:00: 5,743 walks a minute from sites never asked
+        // before, `cv.full`; frames of 111-304 ms from 21:00). Kept while within the search's own radius of the place
+        // asked about, until a building lands on it or its door lane (`forget_ground`); bounded by the sites in use
+        let now = self.period();
+        {
+            let mut k = self.lab_sites.borrow_mut();
+            if let Some(e) = k
+                .iter_mut()
+                .find(|e| e.0 == def && e.1 == radius && e.2.d2(&at) <= radius)
+            {
+                e.5 = now;
+                return Some((e.2, e.3, e.4.clone()));
+            }
+        }
+        let found = self.lab_site_search(g, def, at, radius);
+        if let Some((p, f, note)) = &found {
+            let mut k = self.lab_sites.borrow_mut();
+            k.retain(|e| e.5 >= now - 1);
+            k.push((def, radius, *p, *f, note.clone(), now));
+        }
+        found
+    }
+
+    fn lab_site_search(
+        &self,
+        g: &Game,
+        def: i32,
+        at: Vec3,
+        radius: f32,
+    ) -> Option<(Vec3, i32, String)> {
         let d = self.def(def)?;
         let (max, pt) = self.lab_ground(d)?;
         let built: Vec<Rect2> = self
@@ -238,6 +308,18 @@ impl Brain {
                     .map(|q| body(q, o.pos, if q.factory { g.unit_facing(o.id) } else { 0 }))
             })
             .collect();
+        // the lab's units walk to their base only until their guns reach it: the walk ends within the shortest ground
+        // range among the lab's fighters. Asked to the point itself, a point their buildings stand on is never reached and
+        // the engine searched all the ground around it before giving up: 5-6 ms a walk against 1 ms for a builder's walk
+        // as long (rs275, the over-budget frames f=19814/20546/28344: up to 9 door walks a frame, 33-38 ms)
+        let reach = d
+            .options
+            .iter()
+            .filter_map(|&o| self.def(o))
+            .filter(|u| self.is_fighter(u) && u.range_ground > 0.0)
+            .map(|u| u.range_ground)
+            .reduce(f32::min)
+            .unwrap_or(0.0);
         let mut note = String::new();
         let mut best: Option<((usize, f32), Vec3, i32)> = None;
         for facing in 0..4 {
@@ -254,7 +336,7 @@ impl Brain {
             );
             let _t = crate::brain::econ::TimeOnDrop::new(self, "lab.door");
             let path = self
-                .path_len(g, pt, door, self.enemy_home, 0.0)
+                .path_len(g, pt, door, self.enemy_home, reach)
                 .unwrap_or(f32::MAX);
             note.push_str(&format!(
                 " f{facing}:{blocked}/{}",

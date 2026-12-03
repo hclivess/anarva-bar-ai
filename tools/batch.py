@@ -101,7 +101,7 @@ def _replay_engine(action):
 
 def run_one(args, i):
     m = args.maps[i % len(args.maps)]
-    tac_team = 0 if args.n1 > 1 else ((i // len(args.maps)) % 2 if args.games > len(args.maps) else i % 2)
+    tac_team = 0 if args.n1 > 1 or args.n0 > 1 else ((i // len(args.maps)) % 2 if args.games > len(args.maps) else i % 2)
     out = os.path.join(args.out, f"g{i:02d}")
     # starts: chosen in game (as every 1v1 replay) or fixed (the start is given: the AI must judge and play it)
     spt = {"choose": 2, "fixed": 0}.get(args.startpos, 2 if (i + args.startpos_offset) % 2 == 0 else 0)
@@ -109,7 +109,8 @@ def run_one(args, i):
     if tac_team == 1:
         ai.reverse()
     subprocess.run([sys.executable, "-I", os.path.join(HERE, "run_match.py"), out, "--ai0", ai[0], "--ai1", ai[1],
-                    "--map", m, "--minutes", str(args.minutes), "--game-minutes", str(args.game_minutes), "--n1", str(args.n1 if tac_team == 0 else 1), "--startpostype", str(spt), "--side0", args.side0, "--side1", args.side1], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    "--map", m, "--minutes", str(args.minutes), "--game-minutes", str(args.game_minutes), "--n1", str(args.n1 if tac_team == 0 else 1), "--n0", str(args.n0),
+                    "--boxes", args.boxes, "--tape-teams", args.tape_teams, "--startpostype", str(spt), "--side0", args.side0, "--side1", args.side1], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     r = parse(out, tac_team, args.n1)
     r.update({"game": i, "map": m, "tac_team": tac_team, "start": "choose" if spt == 2 else "fixed"})
     t = r.get("teams", {})
@@ -129,6 +130,9 @@ def main():
     ap.add_argument("--me", default="Anarva:anarva", help="AI under test, shortName:profile")
     ap.add_argument("--opp", default="BARb:hard")
     ap.add_argument("--n1", type=int, default=1, help="opponents (allied); >1 keeps Anarva on team 0")
+    ap.add_argument("--n0", type=int, default=1, help="players on Anarva's side (allied, teams 0..n0-1); >1 keeps Anarva on team 0")
+    ap.add_argument("--boxes", default="", help="start boxes 'l,r,t,b;l,r,t,b' (run_match.py)")
+    ap.add_argument("--tape-teams", default="", help="teams that record a decision tape, e.g. '0,8' (all when empty)")
     ap.add_argument("--maps", default=None)
     ap.add_argument("--pool", default="std", choices=["std", "big"])
     ap.add_argument("--minutes", type=float, default=60.0)

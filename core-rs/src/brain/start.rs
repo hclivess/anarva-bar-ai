@@ -224,8 +224,17 @@ fn value_why(b: &Brain, g: &Game, com: &Def, h: f32, their_t: &[f32], c: &Vec3) 
     let left_to: Vec<(f32, String)> = (0..n)
         .map(|i| {
             let theirs = their_t[i];
+            // walked only when the walk can matter: no walk is shorter than its least (`least_s`), and a place done later
+            // is worth no more (`com_route`), so one the constructor can't reach first, or that earns nothing even reached
+            // at its least, is not asked of the engine (a path query each, for every place from every candidate start)
             let ours = first_con.map_or(f32::INFINITY, |(t, u)| {
-                t + walk(u, c, &items[i].0) + items[i].2 / u.build_speed.max(f32::EPSILON)
+                let build = items[i].2 / u.build_speed.max(f32::EPSILON);
+                let lb = t + least_s(u, c, &items[i].0) + build;
+                if lb >= theirs.min(h) || net(i, lb) <= 0.0 {
+                    lb
+                } else {
+                    t + walk(u, c, &items[i].0) + build
+                }
             });
             let (x, z) = (items[i].0.x, items[i].0.z);
             if ours < theirs && ours < h && net(i, ours) > 0.0 {
@@ -243,16 +252,34 @@ fn value_why(b: &Brain, g: &Game, com: &Def, h: f32, their_t: &[f32], c: &Vec3) 
     // the places it reaches before their side can is weighed (each step is a walk and a build, so few fit before them)
     spent(b, "start_left", t_left);
     let t_step = std::time::Instant::now();
-    let step_t: Vec<Vec<f32>> = (0..=n)
-        .map(|a| {
-            let from = if a == n { *c } else { items[a].0 };
-            (0..n)
-                .map(|i| {
-                    items[i].2 / com.build_speed.max(f32::EPSILON) + walk(com, &from, &items[i].0)
-                })
-                .collect()
-        })
-        .collect();
+    // each step's time (walk and build) from place a (n: the start) to place i, walked when the search first needs it:
+    // the route only ever stands on places it can take (`can`), so most of the (n+1) x n walks are never needed
+    let step_memo: std::cell::RefCell<Vec<Option<f32>>> = std::cell::RefCell::new(vec![None; (n + 1) * n]);
+    let st = |a: usize, i: usize| -> f32 {
+        if let Some(v) = step_memo.borrow()[a * n + i] {
+            return v;
+        }
+        // a walk between two places is the same from every candidate start: kept for the game in `route_walks` (the key
+        // `com_route` keeps its legs under, the places being `places`' for the same commander), so the 829 candidates
+        // walk each leg once (vfy278: 93k path queries before the start, nearly all legs asked again per candidate)
+        let w = if a == n {
+            walk(com, c, &items[i].0)
+        } else {
+            let key = (com.id, a as u32, i as u32);
+            let kept = b.route_walks.borrow().get(&key).copied();
+            kept.unwrap_or_else(|| {
+                let w = walk(com, &items[a].0, &items[i].0);
+                // (a walk whose path the look's share refused is the straight line: not kept)
+                if !b.miss_over.get() {
+                    b.route_walks.borrow_mut().insert(key, w);
+                }
+                w
+            })
+        };
+        let v = items[i].2 / com.build_speed.max(f32::EPSILON) + w;
+        step_memo.borrow_mut()[a * n + i] = Some(v);
+        v
+    };
     let lim: Vec<f32> = (0..n).map(|i| their_t[i].min(h)).collect();
     // what taking a place adds over leaving it (to the constructor or to them)
     let gain = |i: usize, t: f32| net(i, t) - left_to[i].0;
@@ -262,7 +289,7 @@ fn value_why(b: &Brain, g: &Game, com: &Def, h: f32, their_t: &[f32], c: &Vec3) 
               rest: &mut dyn Iterator<Item = usize>|
      -> Option<f32> {
         for i in rest {
-            clock += step_t[at][i];
+            clock += st(at, i);
             let g = gain(i, clock);
             if clock >= lim[i] || g <= 0.0 {
                 return None;
@@ -294,7 +321,13 @@ fn value_why(b: &Brain, g: &Game, com: &Def, h: f32, their_t: &[f32], c: &Vec3) 
     let mut best_route: (f32, Vec<usize>) = (0.0, Vec::new());
     // only the places it can stand on before their side and the horizon: walked to first it is there soonest, and a
     // place it can't take first it can't take after another step (on Comet Catcher Remake most of the map's places)
-    let can: Vec<usize> = (0..n).filter(|&i| step_t[n][i] < lim[i]).collect();
+    // (one whose least step from the start is past that already is not walked)
+    let can: Vec<usize> = (0..n)
+        .filter(|&i| {
+            items[i].2 / com.build_speed.max(f32::EPSILON) + least_s(com, c, &items[i].0) < lim[i]
+                && st(n, i) < lim[i]
+        })
+        .collect();
     for start in std::iter::once(None).chain(can.iter().copied().map(Some)) {
         let mut route: Vec<usize> = start.into_iter().collect();
         let Some(mut here) = go((n, 0.0, 0.0), &mut route.iter().copied()) else {
@@ -306,7 +339,7 @@ fn value_why(b: &Brain, g: &Game, com: &Def, h: f32, their_t: &[f32], c: &Vec3) 
             let mut pre = vec![(n, 0.0f32, 0.0f32)];
             for &i in &route {
                 let (at, clock, sum) = pre[pre.len() - 1];
-                let c = clock + step_t[at][i];
+                let c = clock + st(at, i);
                 pre.push((i, c, sum + gain(i, c)));
             }
             let r = &route;
@@ -380,7 +413,7 @@ fn value_why(b: &Brain, g: &Game, com: &Def, h: f32, their_t: &[f32], c: &Vec3) 
     let mut best = (best_route.0, Vec::new());
     let (mut at, mut clock) = (n, 0.0f32);
     for &i in &best_route.1 {
-        clock += step_t[at][i];
+        clock += st(at, i);
         best.1.push((i, clock));
         at = i;
     }
@@ -494,6 +527,12 @@ fn walk_s(b: &Brain, g: &Game, u: &Def, from: &Vec3, to: &Vec3) -> f32 {
     (l - u.build_distance).max(0.0) / u.speed.max(f32::EPSILON)
 }
 
+/// The least seconds `walk_s` can give: the straight line less the reach at each end (the engine's path stops within
+/// the goal radius, the walk within the build reach); no path is shorter
+fn least_s(u: &Def, from: &Vec3, to: &Vec3) -> f32 {
+    (from.d2(to) - 2.0 * u.build_distance).max(0.0) / u.speed.max(f32::EPSILON)
+}
+
 /// What a commander `com` builds on the way, and the rate metal grows at (the discount)
 fn places(b: &Brain, com: &Def, mex: Option<&Def>, extract: f32) -> (Vec<Item>, f32) {
     let ev0 = b.defs.e_per_m.max(f32::EPSILON);
@@ -586,19 +625,39 @@ fn com_route(
         }
         w
     };
+    // the walk is no shorter than the straight line less the reach at each end (the engine's path stops within the goal
+    // radius, the walk within the build reach): the least step a place can take
+    let least = |at: &Vec3, i: usize| -> f32 {
+        items[i].2 / u.build_speed.max(f32::EPSILON) + least_s(u, at, &items[i].0)
+    };
     while clock < h && !left.is_empty() {
-        let steps: Vec<f32> = left
-            .iter()
-            .map(|&i| items[i].2 / u.build_speed.max(f32::EPSILON) + walk(from, &at, i))
-            .collect();
-        let k = (0..left.len())
-            .max_by(|&x, &y| {
-                let (sx, sy) = (steps[x], steps[y]);
-                (net(left[x], clock + sx) / sx.max(f32::EPSILON))
-                    .total_cmp(&(net(left[y], clock + sy) / sy.max(f32::EPSILON)))
-            })
-            .unwrap_or(0);
-        let step = steps[k];
+        // the place that earns the most per second of walk and build. A place worth anything at all is worth less the
+        // later it is done (`net` falls with time when the metal it brings beats the discount on its cost, and is below
+        // nothing for all time otherwise), so its least step bounds its rate from above: the engine's path is asked only
+        // for the places whose bound can still beat the best rate found, the best bound first. Asked for every place,
+        // their commander's first leg was ~715 path queries on one frame each time their start was read (vfy278 2:59,
+        // `walk_s=67/715`), and our start ~146k (vfy277 `[ANV-START] ms path=13719/146528`)
+        let c = clock;
+        let r = |i: usize, s: f32| net(i, c + s) / s.max(f32::EPSILON);
+        let mut order: Vec<(f32, usize)> = (0..left.len()).map(|k| (r(left[k], least(&at, left[k])), k)).collect();
+        order.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.cmp(&a.1)));
+        if order.first().is_none_or(|o| o.0 <= 0.0) {
+            // nothing earns: no place is ever taken from here (each one's rate only falls), so the route ends
+            break;
+        }
+        // (rate, position in `left`, step): the highest rate, the later position on a tie (as `max_by` takes)
+        let mut best: Option<(f32, usize, f32)> = None;
+        for (bound, k) in order {
+            if best.is_some_and(|b| bound < b.0) {
+                break;
+            }
+            let s = items[left[k]].2 / u.build_speed.max(f32::EPSILON) + walk(from, &at, left[k]);
+            let v = r(left[k], s);
+            if best.is_none_or(|b| v > b.0 || (v == b.0 && k > b.1)) {
+                best = Some((v, k, s));
+            }
+        }
+        let Some((_, k, step)) = best else { break };
         let i = left.swap_remove(k);
         if net(i, clock + step) <= 0.0 {
             continue;

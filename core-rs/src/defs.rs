@@ -361,9 +361,13 @@ impl Defs {
         // weapons aim at categories such as NOTSUB (rs118: `armcom_armcomlaser ... r300 ... m64` and every Pawn, Grunt and
         // Instigator `m64` with range_ground 0, so the commander read every foe as outranging it, or none)
         let (mut cats_ground, mut cats_air) = (0, 0);
+        // read once here and kept for the defs below (a def's facts are fixed)
+        let mut cat_of: HashMap<i32, (c_int, bool)> = HashMap::default();
         for &id in &ids[..n] {
             let c = cb!(g, UnitDef_getCategory, id);
-            if cb!(g, UnitDef_isAbleToFly, id) {
+            let flies = cb!(g, UnitDef_isAbleToFly, id);
+            cat_of.insert(id, (c, flies));
+            if flies {
                 cats_air |= c;
             } else {
                 cats_ground |= c;
@@ -371,6 +375,9 @@ impl Defs {
         }
         let (rm, re) = (g.res_m, g.res_e);
         let mut all = Vec::with_capacity(n);
+        // a weapon def is read once: many units share one (death explosions above all), and its facts are the same
+        let mut seen_w: HashMap<i32, Weapon> = HashMap::default();
+        let mut read = |wd: i32| seen_w.entry(wd).or_insert_with(|| weapon(g, wd)).clone();
         for &id in &ids[..n] {
             let mut d = Def {
                 id,
@@ -402,10 +409,10 @@ impl Defs {
                 tidal_gen: cb!(g, UnitDef_getTidalResourceGenerator, id, re),
                 xsize: cb!(g, UnitDef_getXSize, id),
                 zsize: cb!(g, UnitDef_getZSize, id),
-                category: cb!(g, UnitDef_getCategory, id),
+                category: cat_of[&id].0,
                 armor: cb!(g, UnitDef_getArmorType, id).max(0) as usize,
                 mobile: cb!(g, UnitDef_isAbleToMove, id),
-                flies: cb!(g, UnitDef_isAbleToFly, id),
+                flies: cat_of[&id].1,
                 builder: cb!(g, UnitDef_isBuilder, id),
                 can_attack: cb!(g, UnitDef_isAbleToAttack, id),
                 can_assist: cb!(g, UnitDef_isAbleToAssist, id),
@@ -462,7 +469,7 @@ impl Defs {
                 if wd < 0 {
                     continue;
                 }
-                let mut w = weapon(g, wd);
+                let mut w = read(wd);
                 w.only_target = cb!(g, UnitDef_WeaponMount_getOnlyTargetCategory, id, m);
                 if w.manual && d.has_dgun {
                     if d.dgun.as_ref().is_none_or(|o| o.reload > w.reload) {
@@ -482,7 +489,7 @@ impl Defs {
             }
             let de = cb!(g, UnitDef_getDeathExplosion, id);
             if de >= 0 {
-                let w = weapon(g, de);
+                let w = read(de);
                 d.death_aoe = w.aoe;
                 d.death_damage = w.damages.first().copied().unwrap_or(0.0);
             }

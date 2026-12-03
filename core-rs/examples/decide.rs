@@ -63,11 +63,17 @@ fn main() {
         engine::dispatch(&mut g, &mut b, e[0] as i32, &e[1..]);
     }
     emit(tape::take_log(), &mut out);
+    // the units in use each game minute (ours and the enemy's we know), the mean over its updates: what the questions are
+    // set against (`[ANV-ASK]` units=, the gate's questions per unit)
+    let mut units: std::collections::BTreeMap<i32, (f64, f64)> = Default::default();
     for i in 1..blocks {
         let (f, events) = tape::enter(id, i);
         if f > to {
             break;
         }
+        let u = units.entry(f / (30 * 60)).or_insert((0.0, 0.0));
+        u.0 += (b.world.own.len() + b.world.enemies.len()) as f64;
+        u.1 += 1.0;
         for e in &events {
             engine::dispatch(&mut g, &mut b, e[0] as i32, &e[1..]);
         }
@@ -79,6 +85,23 @@ fn main() {
         eprintln!("engine time charged as the game measured it: {eng:.0} ms");
     } else {
         eprintln!("ENGINE TIME NOT ON TAPE: answers were free, every frame reads without the engine's part");
+    }
+    // the engine questions each game minute, and how many were asked again for the answer they already had (waste)
+    for (m, by) in tape::asks(id) {
+        let (n, again) = by.values().fold((0, 0), |a, v| (a.0 + v.0, a.1 + v.1));
+        let mut top: Vec<_> = by.into_iter().collect();
+        top.sort_by(|a, b| b.1 .1.cmp(&a.1 .1).then(b.1 .0.cmp(&a.1 .0)));
+        let show = |e: &((&str, &str), (u64, u64))| format!("{}@{}={}/{}", e.0 .1, e.0 .0, e.1 .1, e.1 .0);
+        let first: Vec<String> = top.iter().take(8).map(show).collect();
+        let u = units.get(&(m as i32)).map_or(0.0, |u| u.0 / u.1.max(1.0));
+        eprintln!("[ANV-ASK] m={m} asked={n} again={again} units={u:.0} top(again/asked): {}", first.join(" "));
+        // every question asked again for its answer, for the gate (tools/perf_check.py)
+        let all: Vec<String> = top.iter().filter(|e| e.1 .1 > 0).map(show).collect();
+        eprintln!("[ANV-ASK-AGAIN] m={m} {}", all.join(" "));
+    }
+    let modelled = tape::modelled(id);
+    if !modelled.is_empty() {
+        eprintln!("questions the game never asked, answered by a model of the engine from those it did: {modelled:?}");
     }
     let (miss, first) = tape::misses(id);
     if miss.is_empty() {

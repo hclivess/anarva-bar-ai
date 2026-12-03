@@ -75,7 +75,79 @@ def run(exe, game, to):
     picks = {}
     for m in re.finditer(r"\[ANV-PICK\] f=(\d+)", out):
         picks[int(m.group(1)) // (FPS * 60)] = picks.get(int(m.group(1)) // (FPS * 60), 0) + 1
-    return rows, parts, worst_jobs, time.time() - t0, picks, engine_ms
+    # the engine questions each game minute (`[ANV-ASK]`) and every one asked again for the answer it had
+    asked = {int(m.group(1)): int(m.group(2)) for m in re.finditer(r"\[ANV-ASK\] m=(\d+) asked=(\d+)", done.stderr)}
+    # the questions asked again for the answer they had, and the units in use, each minute (`units=`: ours and the enemy's
+    # known, the minute's mean)
+    repeats = {int(m.group(1)): int(m.group(2)) for m in re.finditer(r"\[ANV-ASK\] m=(\d+) asked=\d+ again=(\d+)", done.stderr)}
+    units = {int(m.group(1)): float(m.group(2)) for m in re.finditer(r"\[ANV-ASK\] m=(\d+) .*?units=(\d+)", done.stderr)}
+    asked = (asked, repeats, units)
+    again = {}
+    for m in re.finditer(r"\[ANV-ASK-AGAIN\] m=(\d+) ?(.*)", done.stderr):
+        for name, a, k in re.findall(r"(\S+?)@\S*=(\d+)/(\d+)", m.group(2)):
+            x = again.setdefault(name, [0, 0])
+            x[0] += int(a)
+            x[1] += int(k)
+    return rows, parts, worst_jobs, time.time() - t0, picks, engine_ms, asked, again
+
+
+# Facts of the game that never change once read: asked twice is a question for an answer already had (owner, 2026-12-02:
+# "idk why you have to requery ANYTHING more than once"). The ground's questions (a walk, a site) change when a building
+# comes or goes near them and are let go there; their repeats are shown, not failed.
+FIXED = ("UnitDef_", "WeaponDef_", "FeatureDef_", "Map_getElevationAt", "Map_getCornersHeightMap", "Map_getSlopeMap",
+         "Map_getWidth", "Map_getHeight", "Map_getResourceMapSpots", "Map_getExtractorRadius", "Map_getMinWind",
+         "Map_getMaxWind", "Map_getTidalStrength", "Map_getGravity")
+GROUND = ("path length", "Map_isPossibleToBuildAt", "Map_findClosestBuildSite")
+
+
+def per_unit_fit(xs, ys):
+    """least squares of questions against units in use: (overhead, per unit)"""
+    n = len(xs)
+    mx, my = sum(xs) / n, sum(ys) / n
+    vx = sum((x - mx) ** 2 for x in xs)
+    b = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / vx if vx > 0 else 0.0
+    return my - b * mx, b
+
+
+def ask_gate(game, asked, again):
+    """Fails on a fixed fact asked again, and on questions that grow faster than the game's units: a later minute asking
+    more than the first half's own line (questions = overhead + a share per unit in use, fitted on the first half's
+    minutes, the first, which reads the map, aside) gives at its units. Both the questions and those asked again for the
+    answer they had. A unit's moving state read once an update scales with the units, which the unit limit bounds; a
+    pairwise pass, a watch that never empties or a fact asked again with no reason grows past the line.
+    The raw minutes are printed too: judged on them alone, an army that tripled after 12:00 failed with every unit asked
+    of at most once an update (rs275 replayed: 189 questions a unit at 12:00 with 167 units in use, 148-195 after with
+    232-272)."""
+    asked, repeats, units = asked
+    failed = False
+    fixed = {n: v for n, v in again.items() if n.startswith(FIXED)}
+    if fixed:
+        print(f"{game}: FIXED FACTS ASKED AGAIN: " + " ".join(f"{n}={a}/{k}" for n, (a, k) in sorted(fixed.items())))
+        failed = True
+    ground = {n: v for n, v in again.items() if n.startswith(GROUND)}
+    if ground:
+        print(f"{game}: ground questions asked again (let go when a building came near): "
+              + " ".join(f"{n}={a}/{k}" for n, (a, k) in sorted(ground.items())))
+    mins = sorted(m for m in asked if m > 0)
+    if len(mins) >= 2:
+        half = mins[: len(mins) // 2] or mins[:1]
+        early = max(asked[m] for m in half)
+        grew = [m for m in mins[len(half):] if asked[m] > early]
+        print(f"{game}: questions a minute: first {asked.get(0, 0)}, then busiest of the first half {early}; "
+              + (f"more in minutes {grew} (" + ", ".join(str(asked[m]) for m in grew[:8]) + ")" if grew else "no later minute more"))
+        if all(units.get(m, 0) > 0 for m in mins):
+            for name, q in (("questions", asked), ("asked again", repeats)):
+                a, b = per_unit_fit([units[m] for m in half], [q.get(m, 0) for m in half])
+                over = [(m, q.get(m, 0), a + b * units[m]) for m in mins[len(half):] if q.get(m, 0) > a + b * units[m]]
+                worst = max((q.get(m, 0) / max(a + b * units[m], 1.0), m) for m in mins[len(half):])
+                print(f"{game}: {name} against the first half's line ({a:.0f} + {b:.1f} a unit in use): "
+                      + (f"OVER in minutes " + ", ".join(f"{m} ({n} > {p:.0f}, {units[m]:.0f} units)" for m, n, p in over[:8])
+                         if over else f"no later minute over (the closest {worst[0]:.2f} of it at {worst[1]}:00)"))
+                failed |= bool(over)
+        else:
+            print(f"{game}: NO UNITS IN USE on the tape's replay (decide without `units=`): judged on the raw minutes")
+            failed |= bool(grew)
+    return failed
 
 
 def live_picks(path, to):
@@ -93,8 +165,8 @@ def live_picks(path, to):
     return out
 
 
-FRAME = re.compile(r"f=(\d+) ms=([\d.]+) parts=([\d./-]+) look=(\d+) plan=(\d+) spot=(\d+) site=(\d+) army=(\d+)")
-KINDS = ["look", "plan", "spot", "site"]
+FRAME = re.compile(r"f=(\d+) ms=([\d.]+) parts=([\d./-]+) look=(\d+) plan=(\d+) spot=(\d+) site=(\d+) walk=(\d+) build=(\d+) army=(\d+)")
+KINDS = ["look", "plan", "spot", "site", "walk", "build"]
 
 
 def solve(a, b):
@@ -144,11 +216,11 @@ def cost(exe, games, to):
             if not m or int(m.group(1)) % 15 == 0 or int(m.group(1)) < FPS:
                 continue
             parts = [float(x) for x in m.group(3).split("/")]
-            n = [int(m.group(i)) for i in range(4, 8)]
+            n = [int(m.group(i)) for i in range(4, 4 + len(KINDS))]
             if sum(n):
                 picks.append((parts[2], n))
-            if int(m.group(8)):
-                army.append((parts[4], int(m.group(8))))
+            if int(m.group(4 + len(KINDS))):
+                army.append((parts[4], int(m.group(4 + len(KINDS)))))
         c = solve([[1.0] + [float(x) for x in n] for _, n in picks], [ms for ms, _ in picks])
         out = []
         for k, name in enumerate(KINDS):
@@ -179,7 +251,8 @@ def main():
     failed = False
     unmeasured = []
     for game in a.games:
-        rows, parts, worst_jobs, secs, picks, engine_ms = run(exe, game, a.to)
+        rows, parts, worst_jobs, secs, picks, engine_ms, asked, again = run(exe, game, a.to)
+        failed |= ask_gate(game, asked, again)
         if engine_ms is None:
             unmeasured.append(game)
             print(f"{game}: ENGINE TIME NOT ON TAPE (recorded before the tape timed the engine): its frames read without "

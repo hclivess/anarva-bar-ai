@@ -1,7 +1,7 @@
 //! Economy: what each builder does next and what each lab makes next, by one valuation (metal equivalent over the
 //! horizon per second of the builder's or lab's time).
 use super::army::Force;
-use super::{Brain, FPS, KINDS, LOOK, PLAN, SITE, SLOW, SPOT};
+use super::{Brain, FPS, KINDS, LOOK, PLAN, SITE, SLOW, SPOT, WALK};
 use crate::defs::Def;
 use crate::game::{Game, Vec3};
 use crate::world::Job;
@@ -146,6 +146,25 @@ impl Eco {
             .sum();
         (draw - coming - e_then / left).max(0.0)
     }
+}
+
+/// What a builder's last full pick chose after the job it took: the rest of the best order, followed job by job while
+/// nothing it rests on changed (owner, 2026-12-02: "idk why you have to requery ANYTHING more than once"; #125). A
+/// player keeps a build order until something happens; weighed again at every free moment, the same search asked the
+/// same walks again (rs275: `path waypoint@jobs` 434k of 849k questions at 31:00 answered as before)
+#[derive(Debug, Clone)]
+pub struct Plan {
+    /// the jobs still to do, in order: each at the site the search placed it from the job before, busy for the walk from
+    /// there and its build, and whether no seen fighter could reach it before it was done when planned
+    pub jobs: std::collections::VecDeque<(Pick, bool)>,
+    /// `Brain::plan_gen` when made: a building or builder lost or hit, a lab done since, and every plan is weighed again
+    pub gen: u64,
+    /// `Brain::wreck_gen` the wrecks were last weighed at, and the best wreck's value a second then (none: none paid)
+    pub wreck_gen: u64,
+    pub wreck_rate: Option<f32>,
+    /// the economy's state (metal, energy) when made: `Brain::eco_class`
+    pub eco: (u8, u8),
+    pub frame: i32,
 }
 
 #[derive(Debug, Clone)]
@@ -407,7 +426,7 @@ impl Brain {
                 let bp: f32 = self.world.own.values().filter(|b| matches!(b.job, Job::Build { def, pos } if def == o.def && pos.d2(&o.pos) <= (d.xsize.max(d.zsize) * 8) as f32))
                     .filter_map(|b| self.def(b.def).filter(|bd| b.pos.d2(&o.pos) <= bd.build_distance + (d.xsize.max(d.zsize) * 8) as f32))
                     .map(|bd| bd.build_speed).sum::<f32>() * e_cover;
-                let left = (1.0 - g.unit_progress(o.id)).max(0.0) * d.build_time;
+                let left = (1.0 - o.progress).max(0.0) * d.build_time;
                 (energy_rate(d, g), if bp > 0.0 { left / bp } else { f32::INFINITY })
             }).collect(),
             e_upkeep, e_build: (dem_e - e_upkeep).max(e_build), m_full,
@@ -533,7 +552,7 @@ impl Brain {
                         .own
                         .values()
                         .find(|q| !q.done && q.def == k.0 && q.pos.d2(&at) <= foot)
-                        .map_or(0.0, |q| g.unit_progress(q.id));
+                        .map_or(0.0, |q| q.progress);
                     let bp = bp_on.get(&k).copied().unwrap_or(d.build_speed);
                     let mut f = self.job_flow(g, d.build_speed, bp, b, at, start, done_part);
                     // the income and the lab's own draw it gives once up are the builder's that put it there
@@ -587,7 +606,7 @@ impl Brain {
                 .own
                 .values()
                 .find(|q| !q.done && q.def == def && q.pos.d2(&pos) <= foot)
-                .map_or(0.0, |q| g.unit_progress(q.id));
+                .map_or(0.0, |q| q.progress);
             let bp = bp_on
                 .get(&(def, pos.x as i32, pos.z as i32))
                 .copied()
@@ -724,10 +743,12 @@ impl Brain {
             return f32::INFINITY;
         }
         // a flyer has no move type and goes straight; the engine's path query dereferences the move type unchecked
+        // not timed per call: the engine's part is timed where it is asked (`path_len`: `path`, `q:path_length`), and
+        // a clock read and a map entry on each of ~1.2 million cached answers a minute cost more than the answer
+        // (vfy280 replayed, 0:00-1:00: `travel=803/1207474`); the caller's own timer (`order`, `lab`...) holds the rest
         let l = if b.path_type < 0 {
             from.d2(&to)
         } else {
-            let _t = TimeOnDrop::new(self, "travel");
             self.path_len(g, b.path_type, from, to, b.build_distance)
                 .unwrap_or(from.d2(&to))
         };
@@ -764,10 +785,31 @@ impl Brain {
             to.z as i32,
             goal as i32,
         );
-        if let Some(&l) = self.path_cache.borrow().1.get(&key) {
-            return l;
+        // a walk is a fact of the ground, kept until a building can have turned it (`forget_ground`), as a player
+        // remembers how far things are on the map. Emptied at every pick's end, 99% of the paths the builders asked were
+        // the answer they had a moment before (vfy279 replayed, 1:00-2:00: `path length@travel` 14406 of 14548); kept
+        // two updates, the start's walks (93k at f=0) were asked again as the commander went over them (35239 of 37235
+        // in the first minute). Bounded by the walks in use: once it holds twice what it held after its last trim, what
+        // the last update didn't ask is let go (anything that grows without limit is unacceptable: owner, 2026-12-02)
+        let now = self.period();
+        {
+            let mut c = self.path_cache.borrow_mut();
+            if c.0 != now {
+                let base = self.path_base.get();
+                if base == 0 {
+                    self.path_base.set(c.1.len());
+                } else if c.1.len() > 2 * base {
+                    c.1.retain(|_, v| v.1 >= now - 1);
+                    self.path_base.set(c.1.len().max(1));
+                }
+                c.0 = now;
+            }
+            if let Some(v) = c.1.get_mut(&key) {
+                v.1 = now;
+                return v.0;
+            }
         }
-        if !self.may_miss(LOOK) {
+        if !self.may_miss(WALK) {
             return None;
         }
         let t = std::time::Instant::now();
@@ -779,8 +821,142 @@ impl Brain {
         e.1 += 1;
         drop(m);
         self.asked("path", ms);
-        self.path_cache.borrow_mut().1.insert(key, l);
+        self.path_cache.borrow_mut().1.insert(key, (l, now));
         l
+    }
+
+    /// A walk's course, its waypoints (`Game::path_points`): a fact of the ground like its length (`path_len`), kept and
+    /// let go by the same rules. Asked anew at each look, the builders' risk on the way (`com_risk`, `route_fire`) asked
+    /// the same courses again (rs275 replayed, 23:00: `path waypoint@jobs` 119,403 of 149,862 the answer they had)
+    pub fn walk_route(&self, g: &Game, pt: i32, from: Vec3, to: Vec3, goal: f32) -> Vec<Vec3> {
+        let key = (pt, from.x as i32, from.z as i32, to.x as i32, to.z as i32, goal as i32);
+        let now = self.period();
+        {
+            let mut c = self.walk_routes.borrow_mut();
+            if c.0 != now {
+                let base = self.walk_routes_base.get();
+                if base == 0 {
+                    self.walk_routes_base.set(c.1.len());
+                } else if c.1.len() > 2 * base {
+                    c.1.retain(|_, v| v.1 >= now - 1);
+                    self.walk_routes_base.set(c.1.len().max(1));
+                }
+                c.0 = now;
+            }
+            if let Some(v) = c.1.get_mut(&key) {
+                v.1 = now;
+                return v.0.clone();
+            }
+        }
+        // an engine walk, counted as the pick's like a walk's length (`path_len`): uncounted, a frame of a builder's pick
+        // took 24 ms of courses after its budget was spent (rs275 replayed, 22:00: `after=24/1`, 43 ms). Refused, the pick
+        // is cut (`miss_over`) and its jobs thrown away; nothing is kept
+        if !self.may_miss(WALK) {
+            return Vec::new();
+        }
+        let r = g.path_points(pt, from, to, goal);
+        self.walk_routes.borrow_mut().1.insert(key, (r.clone(), now));
+        r
+    }
+
+    /// The largest half-diagonal of a building any side can put up (`footprint_half`): how near another footprint a
+    /// site's answer can be changed by it
+    pub fn site_half(&self) -> f32 {
+        if let Some(&h) = self.pt_halves.borrow().get(&i32::MIN) {
+            return h;
+        }
+        let h = self.defs.all.iter().filter(|d| !d.mobile).map(footprint_half).fold(0.0, f32::max);
+        self.pt_halves.borrow_mut().insert(i32::MIN, h);
+        h
+    }
+
+    /// The enemy buildings seen for the first time since the last read change the ground under them: the build answers
+    /// and the walks about them are let go
+    pub fn ground_seen(&mut self, g: &Game) {
+        for (_, def, at) in std::mem::take(&mut self.world.first_seen) {
+            if let Some(d) = self.def(def).filter(|d| !d.mobile).cloned() {
+                g.forget_sites(at, footprint_half(&d) + self.site_half());
+                self.forget_ground(at, &d, None, false);
+            }
+        }
+    }
+
+    /// The largest half-diagonal of a walker of move type `pt` (`footprint_half`): how near a building a path of that
+    /// move type runs
+    pub fn pt_half(&self, pt: i32) -> f32 {
+        if let Some(&h) = self.pt_halves.borrow().get(&pt) {
+            return h;
+        }
+        let h = self.defs.all.iter().filter(|d| d.mobile && d.path_type == pt).map(footprint_half).fold(0.0, f32::max);
+        self.pt_halves.borrow_mut().insert(pt, h);
+        h
+    }
+
+    /// The engine's path for a walker of move type `pt` (and half-diagonal `half`) from `from` to `to`, kept by its end
+    /// until the ground under it changes (`forget_ground`). An army that has walked on along a kept path is on it at the
+    /// path's own resolution (within one of its steps): the rest of the path from there is its route, so the engine is
+    /// asked again only when the army stands off it. Asked fresh at every army tick for every target with a tower about,
+    /// 530k waypoints a game minute (rs274 21:00, `q:path_waypoint@att.path`)
+    ///
+    /// A target keeps one route for each body that walks to it (#121): a tick's passes weigh it from the whole army and
+    /// from what is left after each intercept, each body from its own middle. One route a target, each pass took the
+    /// last pass's route away and asked the engine again (rs275 replayed 18:00: `q:path_init@att.path=4213/25595` ms/calls
+    /// a game minute, ~9 routes an army pass). A route no pass of this tick or the last walked on is let go: they are
+    /// bounded by the passes of a tick, not by the game
+    ///
+    /// `spread` is how far the body's members stand from its middle: they walk anywhere within it, so a route that far
+    /// from the middle is still the body's walk. Held to the path's own step, a member joining from the lab moved the
+    /// middle off and the engine was asked again (rs275 replayed 25:00: `q:path_init@army.route=8340/38615`)
+    ///
+    /// `goal` is how near the target the walk ends: no walker stands on the target's own ground. Asked to its middle, the
+    /// square under a building is never reached and the engine searched the ground around it before giving up: routes
+    /// cost 0.218 ms each over the game but 0.43 ms in the army's frame over budget (rs275, f=32451: 63 routes, 28 ms),
+    /// and the lab-door walks asked the same way cost 5-6 ms against 1 ms for a builder's walk as long
+    #[allow(clippy::too_many_arguments)]
+    pub fn army_route(&self, g: &Game, pt: i32, half: f32, spread: f32, from: Vec3, to: Vec3, goal: f32) -> Vec<Vec3> {
+        let key = (pt, to.x as i32, to.z as i32);
+        let (prev, _) = self.army_ticks.get();
+        let mut cache = self.route_cache.borrow_mut();
+        let routes = cache.entry(key).or_default();
+        routes.retain(|r| r.2 >= prev);
+        for r in routes.iter_mut() {
+            // a walk the engine found none for, from where the body stood: none again while the ground is as it was
+            if r.1.len() < 2 {
+                if r.1.first().is_some_and(|p| p.d2(&from) <= spread.max(half)) {
+                    r.2 = g.frame;
+                    return Vec::new();
+                }
+                continue;
+            }
+            let (near, step) = path_near(&r.1, from);
+            if near <= step.max(spread) {
+                r.2 = g.frame;
+                let r = &r.1;
+                let i = r
+                    .windows(2)
+                    .enumerate()
+                    .min_by(|a, b| {
+                        seg_d(from, a.1[0], a.1[1]).total_cmp(&seg_d(from, b.1[0], b.1[1]))
+                    })
+                    .map_or(0, |(i, _)| i);
+                let mut out = vec![from];
+                out.extend_from_slice(&r[i + 1..]);
+                return out;
+            }
+        }
+        drop(cache);
+        let t = std::time::Instant::now();
+        let r = g.path_points(pt, from, to, goal);
+        self.asked("route", t.elapsed().as_secs_f64() * 1000.0);
+        // the walk is charged to the army's frame as what a walk costs (`LOOK_MS[WALK]`), in passes (`army_share`): folded into
+        // a pass's 0.188 ms, one army frame of 33 passes took 33 ms (rs275 replayed, f=40042) and its routes went uncounted
+        self.army_looks.set(self.army_looks.get() + (super::LOOK_MS[WALK] / super::ARMY_MS).ceil() as i64);
+        // a walk with none found is kept too, as where it was asked from: 232,478 of 350,000 routes asked were to ends with
+        // no walk, never kept and asked again every pass (rs275 replayed to 24:15; 57 routes let go by the ground and 330
+        // by the tick in all)
+        let kept = if r.len() >= 2 { r.clone() } else { vec![from] };
+        self.route_cache.borrow_mut().entry(key).or_default().push((half, kept, g.frame));
+        r
     }
 
     /// An engine query of `kind` that took `ms`, counted under the timed part that asked it (the innermost
@@ -1442,16 +1618,18 @@ impl Brain {
     /// The way their raider walks from their base to each standing building of ours (the engine's path for its move
     /// type), by building id: the ground it must cross to reach it
     pub fn raid_paths(&self, g: &Game) -> Vec<(i32, Vec<Vec3>)> {
-        let pt = self
+        let raider = self
             .raid_by(g, self.home, self.horizon(g), self.their_first())
             .iter()
             .filter_map(|&(d, _)| self.def(d))
-            .map(|d| d.path_type)
-            .find(|&p| p >= 0);
-        let Some(pt) = pt else { return Vec::new() };
+            .find(|d| d.path_type >= 0)
+            .map(|d| (d.path_type, footprint_half(d)));
+        let Some((pt, half)) = raider else { return Vec::new() };
+        self.raid_half.set(half);
         let mut c = self.raid_path_cache.borrow_mut();
         let key = (pt, self.enemy_home.x as i32, self.enemy_home.z as i32);
         if c.0 != key {
+            let _t = TimeOnDrop::new(self, "raid_paths.reset");
             *c = (key, Default::default());
             self.behind_cache.borrow_mut().clear();
             self.raid_way_cache.borrow_mut().clear();
@@ -1465,7 +1643,10 @@ impl Brain {
         {
             let p =
                 c.1.entry(o.id)
-                    .or_insert_with(|| g.path_points(pt, self.enemy_home, o.pos, 0.0))
+                    .or_insert_with(|| {
+                        let _t = TimeOnDrop::new(self, "raid_paths.miss");
+                        g.path_points(pt, self.enemy_home, o.pos, 0.0)
+                    })
                     .clone();
             if !p.is_empty() {
                 out.push((o.id, p));
@@ -1850,7 +2031,7 @@ impl Brain {
         // to a Converter on the shelf beside our base read `com_risk=338` while the only path up ran by BARb's
         // base; the commander died there on its third trip, our army 2-4x theirs (rs204 f=30555
         // `convert:armmakr@2568,1080 t=169`, at (580,256) f=32475, dead to a Brute at (520,563) 18:57)
-        let route = g.path_points(b.path_type, from, pos, b.build_distance);
+        let route = self.walk_route(g, b.path_type, from, pos, b.build_distance);
         let pts = route.len();
         // no path given (already there, or none found): the straight walk, as `route_fire` reads it
         let route = if pts >= 2 { route } else { vec![from, pos] };
@@ -1891,6 +2072,146 @@ impl Brain {
         );
         let risk = stake * ((1.0 - hold.max(alone)) * exposure(reach, busy) * caught).max(on_way);
         (risk, on_way, pts, reach, caught)
+    }
+
+    /// The economy's state, metal and energy: 0 ok, 1 wasting (the room left fills within one slow update at the
+    /// income not used), 2 stalling (the store can't cover one slow update of the demand beyond income). Read by the
+    /// per-minute check (`[ANV-CHECK]`) and by a builder's plan: a plan made in one state is weighed again in another,
+    /// as the prices it was made at (pM, pE) moved past what its order rested on
+    pub fn eco_class(&self, g: &Game, eco: &Eco) -> (u8, u8) {
+        let dt = SLOW as f32 / FPS;
+        let one = |sto: f32, cur: f32, inc: f32, used: f32, dem: f32| {
+            if sto > 0.0 && sto - cur <= (inc - used).max(0.0) * dt {
+                1
+            } else if cur < (dem - inc) * dt {
+                2
+            } else {
+                0
+            }
+        };
+        (
+            one(eco.m_sto, eco.m_cur, eco.m_inc, g.usage(g.res_m), eco.dem_m),
+            one(eco.e_sto, eco.e_cur, eco.e_inc, g.usage(g.res_e), eco.dem_e),
+        )
+    }
+
+    /// The builder's kept plan, followed when nothing it rests on changed: its next job is issued as a full pick would
+    /// issue it, without weighing every job again. Returns false when there is no plan or it is stale (logged with the
+    /// reason, `[ANV-PLAN] ... stale`), and the full pick runs
+    fn follow_plan(&mut self, g: &mut Game, bid: i32) -> bool {
+        let Some(next) = self.plans.get(&bid).and_then(|p| p.jobs.front()).map(|x| (x.0.def, x.0.pos)) else {
+            if self.plans.contains_key(&bid) {
+                self.drop_plan(g, bid, "done");
+            }
+            return false;
+        };
+        // a job other than an extractor goes up where the builder then stands when the ground takes it, as the search
+        // placed it (`next`): the site it found from the job before is beside that job, and that job's building stands
+        // there now (vfy280 replayed: 2 of 7 plans read "can't be built" at the next job)
+        let stand = self.world.own.get(&bid).and_then(|o| self.def(o.def).map(|d| (o.pos, d.build_distance)));
+        if let Some((at, r)) = stand.filter(|_| self.def(next.0).is_some_and(|d| !d.is_mex())) {
+            // and a planned site taken since (a lab and a Solar, vfy280 replayed f=1471, f=2521) goes up there too
+            let open = g.can_build_at(next.0, next.1, self.facing_for(next.0, next.1));
+            if let Some(p) = self.site(g, next.0, at, r).filter(|p| !open || p.d2(&at) < next.1.d2(&at)) {
+                if let Some(j) = self.plans.get_mut(&bid).and_then(|p| p.jobs.front_mut()) {
+                    j.0.pos = p;
+                }
+            }
+        }
+        let Some(plan) = self.plans.get(&bid) else {
+            return false;
+        };
+        let eco = self.eco(g);
+        let class = self.eco_class(g, &eco);
+        let why = if plan.gen != self.plan_gen {
+            Some("a building or builder lost, or a lab done".to_string())
+        } else if plan.eco != class {
+            Some(format!("economy {:?} -> {:?}", plan.eco, class))
+        } else if let Some((j, safe)) = plan.jobs.front() {
+            let foot = self.def(j.def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
+            let foe = self.foe_reach(g, j.pos);
+            if self.refused.iter().any(|r| r.0 == bid && r.1 == j.def && r.2.d2(&j.pos) < f32::EPSILON) {
+                Some("its next job refused".to_string())
+            } else if self.claims.iter().any(|c| c.2 != bid && c.0 == j.def && c.1.d2(&j.pos) <= foot) {
+                Some("its next site taken by another builder".to_string())
+            } else if *safe && foe < j.busy {
+                Some(format!(
+                    "a fighter of theirs reaches the next site in {foe:.0} s, before the job is done in {:.0} s",
+                    j.busy
+                ))
+            } else if !g.can_build_at(j.def, j.pos, self.facing_for(j.def, j.pos)) {
+                Some(format!(
+                    "its next site can't be built ({}:{} at {:.0},{:.0})",
+                    j.what,
+                    self.def(j.def).map_or("?", |d| d.name.as_str()),
+                    j.pos.x,
+                    j.pos.z
+                ))
+            } else {
+                None
+            }
+        } else {
+            Some("done".to_string())
+        };
+        if let Some(w) = why {
+            self.drop_plan(g, bid, &w);
+            return false;
+        }
+        // a wreck can have fallen since the wrecks were weighed: weighed again then, and one that pays more a second than
+        // the next job sends the builder to the full pick, which reclaims it
+        let Some((j, _)) = self.plans.get(&bid).and_then(|p| p.jobs.front().cloned()) else {
+            return false;
+        };
+        let rate = j.value / j.busy.max(f32::EPSILON);
+        let wg = self.wreck_gen;
+        if self.plans.get(&bid).is_some_and(|p| p.wreck_gen != wg) {
+            let r = self.reclaim_best(g, &eco, bid).map(|x| x.2 / x.3.max(f32::EPSILON));
+            if let Some(p) = self.plans.get_mut(&bid) {
+                p.wreck_gen = wg;
+                p.wreck_rate = r;
+            }
+        }
+        if self.plans.get(&bid).and_then(|p| p.wreck_rate).is_some_and(|r| r > rate) {
+            self.drop_plan(g, bid, "a wreck pays more a second than the next job");
+            return false;
+        }
+        let left = self.plans.get_mut(&bid).map_or(0, |p| {
+            p.jobs.pop_front();
+            p.jobs.len()
+        });
+        if left == 0 {
+            self.plans.remove(&bid);
+        }
+        self.plan_next.remove(&bid);
+        g.log(&format!(
+            "[ANV-PLAN] f={} u={bid} next as planned: {}:{}@{:.0},{:.0} v={:.0} t={:.0}, {left} left",
+            g.frame,
+            j.what,
+            self.def(j.def).map_or("?", |d| d.name.as_str()),
+            j.pos.x,
+            j.pos.z,
+            j.value,
+            j.busy
+        ));
+        self.issue_job(g, bid, j);
+        true
+    }
+
+    /// A plan let go, and why (`[ANV-PLAN] ... stale`): the count of these against the jobs followed is the feedback on
+    /// how long a plan holds
+    fn drop_plan(&mut self, g: &Game, bid: i32, why: &str) {
+        if let Some(p) = self.plans.remove(&bid) {
+            if let Some((j, _)) = p.jobs.front() {
+                let kind = why.split([',', '(']).next().unwrap_or(why).trim().to_string();
+                self.plan_was.insert(bid, (kind, j.def, j.pos));
+            }
+            g.log(&format!(
+                "[ANV-PLAN] f={} u={bid} stale: {why}, {} jobs left, made at f={}",
+                g.frame,
+                p.jobs.len(),
+                p.frame
+            ));
+        }
     }
 
     /// Seconds before an enemy fighter we know of can have p in its reach: the nearest of those remembered, from where
@@ -1996,7 +2317,7 @@ impl Brain {
     /// is there, the seconds each one takes).
     fn first_from_lab(
         &self,
-        g: &Game,
+        _g: &Game,
         at: Vec3,
         want: impl Fn(&Def) -> bool,
     ) -> Option<(i32, f32, f32)> {
@@ -2015,7 +2336,7 @@ impl Brain {
                             if o.done {
                                 0.0
                             } else {
-                                (1.0 - g.unit_progress(o.id)).max(0.0) * d.build_time / bp
+                                (1.0 - o.progress).max(0.0) * d.build_time / bp
                             },
                         )
                     })
@@ -2136,6 +2457,24 @@ impl Brain {
     }
 
     pub fn spot_hold(&self, g: &Game) -> (f32, f32, f32) {
+        // read once a frame, and a pick cut short keeps the one it began with (`pick_clock`): read anew at each attempt,
+        // the enemies seen between moved the share, every spot's held memo missed again and the pick never ended
+        // (rs275 replayed, 15:00: no pick in the minute, a builder's pick dropped after 686 attempts over 762 frames,
+        // each re-missing 36-247 `memo.held`)
+        // kept for this frame and for the frame the pick under way began on, no other (the army asks it between attempts)
+        let at = self.pick_clock(g.frame);
+        if let Some(&v) = self.hold_seen.borrow().get(&at) {
+            return v;
+        }
+        let v = self.spot_hold_now(g);
+        let begun = self.pick_cut.map(|_| self.pick_frame.get());
+        let mut c = self.hold_seen.borrow_mut();
+        c.retain(|&f, _| f == g.frame || Some(f) == begun);
+        c.insert(at, v);
+        v
+    }
+
+    fn spot_hold_now(&self, g: &Game) -> (f32, f32, f32) {
         // what the armies fight over is kept in our share once the enemy's raiders can be there: a spot is safe for as
         // long as their fastest ground fighter needs from their base, then holds our share of its income
         // (our commander stands at home and fights for it as a unit of the army does: a raid on the spots by the base meets
@@ -2547,7 +2886,10 @@ impl Brain {
                 // Twin Guard at the middle (1744-1760,1200-1344) by 3:02. rs135/rs136: Incisors and their commander walked
                 // that ground into our base unopposed, 5 extractors and the lab lost)
                 let _ts = TimeOnDrop::new(self, "tower.setup");
-                let paths = self.raid_paths(g);
+                let paths = {
+                    let _t = TimeOnDrop::new(self, "raid_paths");
+                    self.raid_paths(g)
+                };
                 // each building's raid path by its id: found by a scan of every path for every building at every site, the
                 // tower job took 129 s of compute per game minute late in rs228 (`tower=128813/10692` at f=48600), the game
                 // ran at a third of its speed
@@ -2563,7 +2905,7 @@ impl Brain {
                     .own
                     .values()
                     .filter(|q| !q.done && q.def == opt)
-                    .map(|q| (q.pos, g.unit_progress(q.id).clamp(0.0, 1.0)))
+                    .map(|q| (q.pos, q.progress.clamp(0.0, 1.0)))
                     .collect();
                 let mut cands: Vec<Vec3> = frames.iter().map(|f| f.0).collect();
                 // every building a raid walks to is a site, the same ones `raid_paths` leads to, spaced a tower's half-reach
@@ -3937,7 +4279,7 @@ impl Brain {
         if near.is_empty() {
             return (0.0, 0.0, 0);
         }
-        let route = g.path_points(b.path_type, from, to, b.build_distance);
+        let route = self.walk_route(g, b.path_type, from, to, b.build_distance);
         let n = route.len();
         let route = if n >= 2 { route } else { vec![from, to] };
         let end = *route.last().unwrap_or(&to);
@@ -5149,7 +5491,7 @@ impl Brain {
             let built = if b.done {
                 1.0
             } else {
-                g.unit_progress(b.id).clamp(0.0, 1.0)
+                b.progress.clamp(0.0, 1.0)
             };
             if built <= 0.0 {
                 continue;
@@ -5614,7 +5956,6 @@ impl Brain {
         self.pick_jobs = None;
         self.plan_seen.borrow_mut().1.clear();
         self.tower_seen.borrow_mut().clear();
-        self.path_cache.borrow_mut().1.clear();
     }
 
     /// The next queued idle builder weighs its jobs and takes the best (`builders` queues them at the slow update). One
@@ -5730,9 +6071,6 @@ impl Brain {
                 self.pick_jobs = None;
                 self.plan_seen.borrow_mut().1.clear();
                 self.tower_seen.borrow_mut().clear();
-                // the paths are kept for a pick cut short only: emptied when a pick ends, the cache never holds more
-                // than one pick's queries (owner, 2026-12-02: "anything that grows without limit is unacceptable")
-                self.path_cache.borrow_mut().1.clear();
             }
             return;
         }
@@ -5760,6 +6098,8 @@ impl Brain {
         }
         if let Some((def, pos, age, at)) = dropped {
             self.claims.retain(|c| c.2 != bid);
+            // the job the plan rested on failed: the plan goes with it
+            self.drop_plan(g, bid, "its order was dropped");
             // was it built? a building of ours of that def standing there now means the order ended in it
             let built = self.world.own.values().any(|q| {
                 q.def == def
@@ -5789,13 +6129,24 @@ impl Brain {
             .get(&bid)
             .is_some_and(|o| matches!(o.job, Job::Assist(_)))
             || g.unit_order_count(bid) > 0;
+        // the kept plan first, while nothing it rests on changed; a pick cut short is a full pick under way
+        if self.pick_jobs.as_ref().is_none_or(|p| p.0 != bid) && self.follow_plan(g, bid) {
+            return;
+        }
+        self.plans.remove(&bid);
         // a pick cut short goes on with the jobs it drew (`pick_jobs`): drawn again, their sites moved and none of the
         // plans it had played was met again (rs266 replayed: the first search done only at f=59, 364 plans on that frame)
         let (eco, mut jobs) = match self.pick_jobs.take().filter(|p| p.0 == bid) {
             Some((_, eco, jobs)) => (eco, jobs),
             None => {
+                // timed as parts: untimed, a 55 ms frame showed ~20 ms in its named jobs and nothing for the rest (vfy280
+                // replayed, f=69)
+                let t = TimeOnDrop::new(self, "eco");
                 let eco = self.eco(g);
+                drop(t);
+                let t = TimeOnDrop::new(self, "jobs");
                 let jobs = self.jobs(g, &eco, bid);
+                drop(t);
                 if self.miss_over.get() {
                     return;
                 }
@@ -5819,6 +6170,7 @@ impl Brain {
         // off `v=4327`, a near tie by ratio; the lab went up at the corner, the middle extractor at 2:55, the first Tidal
         // at 2:39. The winner from the same start, 1415ee6a team 0: middle extractor 0:14, Tidal 0:46, lab 0:54 by the
         // pond, the corner extractor by a Construction Bot at 2:31)
+        let mut new_plan = None;
         if let Some((bd, cur)) = self
             .world
             .own
@@ -5874,6 +6226,7 @@ impl Brain {
             // n^2) froze the game at 1 fps from the start and panicked at 5:43 once n passed the bit set's width
             // (owner's game, Comet Catcher Remake: `index out of bounds: the len is 16 but the index is 16`); the
             // order below is polynomial and takes every job
+            let bd_own = bd.clone();
             let _order_t = TimeOnDrop::new(self, "order");
             let own: Vec<f32> = live
                 .iter()
@@ -5882,10 +6235,34 @@ impl Brain {
             let n = live.len();
             // the walk from one job to the next, the next placed where the builder then stands when the ground takes it
             let mut walk = vec![vec![0.0f32; n]; n];
+            // where a building of a kind goes up from where the builder stands depends on the kind and the stand, not
+            // on which job of that kind it is: found once per kind and stand, not once per pair. Asked per pair, each
+            // ask laid out every lab's door lane again from all we own, n^2 x our units a pick (vfy280 replayed,
+            // 0:00-1:00: 128 orders of ~130 jobs, `order=598` ms)
+            let mut placed: Vec<(i32, Option<Vec3>)> = Vec::new();
+            // where each job goes up after each other: the plan keeps the site its order walks to
+            let mut to_at = vec![vec![Vec3::default(); n]; n];
             for k in 0..n {
+                placed.clear();
+                let from = jobs[live[k]].pos;
                 for m in (0..n).filter(|&m| m != k) {
-                    let (a, b) = (&jobs[live[k]], &jobs[live[m]]);
-                    walk[k][m] = self.travel_secs(g, bd, a.pos, next(b, a.pos));
+                    let b = &jobs[live[m]];
+                    let to = if self.def(b.def).is_some_and(|d| !d.is_mex()) {
+                        let p = match placed.iter().find(|e| e.0 == b.def) {
+                            Some(e) => e.1,
+                            None => {
+                                let p = self.site(g, b.def, from, bd.build_distance);
+                                placed.push((b.def, p));
+                                p
+                            }
+                        };
+                        p.filter(|p| p.d2(&from) < b.pos.d2(&from)).unwrap_or(b.pos)
+                    } else {
+                        b.pos
+                    };
+                    debug_assert_eq!(to, next(b, from));
+                    to_at[k][m] = to;
+                    walk[k][m] = self.travel_line_secs(bd, from, to);
                 }
                 // the pick ran out of its share (`path_len`): it goes on next frame, and an order searched on walks it
                 // has not found would be thrown away
@@ -5900,7 +6277,7 @@ impl Brain {
             // the value held back by an order: each step's walk and build, times the value of the jobs still waiting
             // (that step's included)
             let total: f32 = val.iter().sum();
-            let held_back = |ord: &[usize]| -> f32 {
+            let held_back = |ord: &[usize], walk: &[Vec<f32>]| -> f32 {
                 let mut waiting = total;
                 let mut c = 0.0;
                 for (step, &m) in ord.iter().enumerate() {
@@ -5924,8 +6301,18 @@ impl Brain {
             // by building each order anew, a sweep took n^3 steps (and n^2 copies of the order): with 130 jobs the
             // search alone was 41 ms of a 111 ms frame (rs273 Glitters replayed, 24:00: `order=41/1`). A move is taken
             // only when the whole order, counted again, holds back less, so the search still ends
+            // the walks are asked only where an order goes. Every pair starts at its straight line, which no path is
+            // shorter than; the search runs, the walks between the jobs its order puts one after the other are asked of
+            // the engine, and it runs again from there until every walk its order takes is the engine's. A move the
+            // search turns down on a straight line it would turn down on the longer path too, so the order it ends on
+            // can't be bettered by one move on the engine's walks either: the same order as with every pair asked. Asked
+            // all, every pick walked n^2 pairs (rs275 replayed, 24:00: `path length@order` 37,491 a minute, 26,224 of
+            // them asked again after a building near their course, `q:path_length@order` 8.4 s a minute)
+            let mut known = vec![vec![false; n]; n];
             let mut order: Vec<usize> = (0..n).collect();
-            let mut cur = held_back(&order);
+            let mut cur;
+            loop {
+            cur = held_back(&order, &walk);
             loop {
                 let mut gained = false;
                 for from in 0..n {
@@ -5972,7 +6359,7 @@ impl Brain {
                     }
                     if let Some((_, to)) = best_here {
                         rest.insert(to, m);
-                        let c = held_back(&rest);
+                        let c = held_back(&rest, &walk);
                         if c < cur {
                             order = rest;
                             cur = c;
@@ -5983,6 +6370,23 @@ impl Brain {
                 if !gained {
                     break;
                 }
+            }
+            let need: Vec<(usize, usize)> = order
+                .windows(2)
+                .map(|w| (w[0], w[1]))
+                .filter(|&(a, b)| !known[a][b])
+                .collect();
+            if need.is_empty() {
+                break;
+            }
+            for (a, b) in need {
+                walk[a][b] = self.travel_secs(g, bd, jobs[live[a]].pos, to_at[a][b]);
+                known[a][b] = true;
+            }
+            // the pick ran out of its share: it goes on next frame, with these walks kept
+            if self.miss_over.get() {
+                return;
+            }
             }
             drop(_order_t);
             // The search above times each job at full supply, alone. A job's time hangs on the others: a Tidal first
@@ -6450,7 +6854,7 @@ impl Brain {
             if n > 1 {
                 {
                     // ratio_first: the order by value per second alone, before the walks moved any job
-                    let lead0 = held_back(&(0..n).collect::<Vec<_>>());
+                    let lead0 = held_back(&(0..n).collect::<Vec<_>>(), &walk);
                     let names: Vec<String> = order
                         .iter()
                         .map(|&m| {
@@ -6528,6 +6932,30 @@ impl Brain {
                     self.plan_next.remove(&bid);
                 }
             }
+            // the plan: the rest of the best order after the lead, each job at the site it goes up from the one before
+            if let Some(lk) = live.iter().position(|&i| i == lead) {
+                // the builder's def held apart from self: the steps asked below go through self's walk cache
+                let bd = &bd_own;
+                let mut prev = lk;
+                let mut t = jobs[lead].busy;
+                let mut seq = std::collections::VecDeque::new();
+                for &m in order.iter().filter(|&&m| m != lk) {
+                    let mut j = jobs[live[m]].clone();
+                    j.pos = to_at[prev][m];
+                    // a step the search's order didn't take (the lead taken out of it) is asked here: the plan follows
+                    // engine walks, never a straight line
+                    if !known[prev][m] {
+                        walk[prev][m] = self.travel_secs(g, bd, jobs[live[prev]].pos, to_at[prev][m]);
+                        known[prev][m] = true;
+                    }
+                    j.busy = walk[prev][m] + build[m];
+                    t += j.busy;
+                    let safe = self.foe_reach(g, j.pos) >= t;
+                    seq.push_back((j, safe));
+                    prev = m;
+                }
+                new_plan = (!seq.is_empty()).then_some(seq);
+            }
             if lead > 0 {
                 let j = jobs.remove(lead);
                 g.log(&format!(
@@ -6543,7 +6971,9 @@ impl Brain {
             .iter()
             .find(|j| j.value > 0.0)
             .map(|j| (j.value / j.busy.max(f32::EPSILON), j.what));
-        if let Some((f, p, v, busy, note)) = self.reclaim_best(g, &eco, bid) {
+        let wreck = self.reclaim_best(g, &eco, bid);
+        let wreck_rate = wreck.as_ref().map(|x| x.2 / x.3.max(f32::EPSILON));
+        if let Some((f, p, v, busy, note)) = wreck {
             let rate = v / busy.max(f32::EPSILON);
             if lead_rate.is_none_or(|(lr, _)| rate > lr) {
                 g.log(&format!(
@@ -6606,6 +7036,33 @@ impl Brain {
             self.help(g, bid, &eco);
             return;
         };
+        if let Some((why, pd, pp)) = self.plan_was.remove(&bid) {
+            let foot = self.def(pd).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
+            let same = j.def == pd && j.pos.d2(&pp) <= foot;
+            g.log(&format!(
+                "[ANV-PLAN] f={} u={bid} replanned ({why}): {} {}@{:.0},{:.0} (planned {}@{:.0},{:.0})",
+                g.frame,
+                if same { "same job" } else { "other job" },
+                self.def(j.def).map_or("?", |d| d.name.as_str()),
+                j.pos.x,
+                j.pos.z,
+                self.def(pd).map_or("?", |d| d.name.as_str()),
+                pp.x,
+                pp.z
+            ));
+        }
+        if let Some(seq) = new_plan {
+            let class = self.eco_class(g, &eco);
+            self.plans.insert(
+                bid,
+                Plan { jobs: seq, gen: self.plan_gen, wreck_gen: self.wreck_gen, wreck_rate, eco: class, frame: g.frame },
+            );
+        }
+        self.issue_job(g, bid, j);
+    }
+
+    /// The job given to the builder: the order, its watch, the claim on the site and the builder's spend
+    fn issue_job(&mut self, g: &mut Game, bid: i32, j: Pick) {
         let facing = self.facing_for(j.def, j.pos);
         let ret = g.build(bid, j.def, j.pos, facing, 0);
         // what the engine said to the order, and whether the unit holds it at once (rs080: 106 orders gone at the
@@ -6683,6 +7140,14 @@ impl Brain {
                 _ => None,
             })
             .collect();
+        // the most a wreck's value can be below, taken by the horizon: what is kept grows with the time busy, so it is at
+        // most what is kept over the whole horizon; denied is at most all its metal; the risk is never below none. Bound
+        // by its whole metal and energy, a start among rocks (All That Glitters) priced every one above the store's room
+        // and the search walked and risk-priced every rock: 53 ms of one 59 ms frame (vfy280 replayed, f=69)
+        let room_m = (eco.dem_m - eco.m_inc).max(0.0) * h + (eco.m_sto - eco.m_cur).max(0.0);
+        let room_e = (eco.dem_e - eco.e_inc).max(0.0) * h + (eco.e_sto - eco.e_cur).max(0.0);
+        // the wrecks worth anything and free, as the log has counted them (`feats=`)
+        let mut worth = 0usize;
         let mut cand: Vec<(f32, i32, Vec3, f32, f32)> = feats
             .into_iter()
             .filter_map(|f| {
@@ -6695,16 +7160,26 @@ impl Brain {
                 if taken.iter().any(|t| t.d2(&p) <= f32::EPSILON) {
                     return None;
                 }
+                worth += 1;
                 let tr = g.feature_reclaim_time(f) / b.reclaim_speed;
-                // the straight walk bounds the path from below: its rate is the most the wreck can be worth a second
+                // the straight walk bounds the path from below: busy is at least this, and past the horizon it is
+                // never taken (below)
                 let tt0 = (at.d2(&p) - b.build_distance).max(0.0) / b.speed;
-                Some((v / (tt0 + tr).max(f32::EPSILON), f, p, v, tr))
+                if tt0 + tr > h {
+                    return None;
+                }
+                let deny = if self.their_builder_reach(p) <= h { m } else { 0.0 };
+                let most = (m.min(room_m) + deny) * eco.p_m + e.min(room_e) * eco.p_e;
+                if most <= 0.0 {
+                    return None;
+                }
+                Some((most / (tt0 + tr).max(f32::EPSILON), f, p, v, tr))
             })
             .collect();
         cand.sort_by(|a, b| b.0.total_cmp(&a.0));
         let mut best: Option<(i32, Vec3, f32, f32, String)> = None;
         let mut best_rate = 0.0f32;
-        let n = cand.len();
+        let n = worth;
         // the commander's walk to a wreck risks the game as its walk to a site does: reclaim was the one job priced
         // without it, and the commander walked alone to wrecks on their side, `over nothing pays foe=inf`, 900 from our
         // army, and died there to their commander (rs244 f=24060-24565, (644,648) to (109,970))
@@ -6805,7 +7280,7 @@ impl Brain {
                 let Some(od) = self.def(o.def).filter(|_| !o.done) else {
                     return false;
                 };
-                let left = (1.0 - g.unit_progress(o.id)).clamp(0.0, 1.0);
+                let left = (1.0 - o.progress).clamp(0.0, 1.0);
                 let rest = self.priced(od, eco) * left;
                 let busy = left * od.build_time / b.build_speed.max(f32::EPSILON);
                 let (risk, way, _, reach, caught) =
@@ -7128,7 +7603,18 @@ impl Brain {
             .filter_map(|&o| self.def(o).filter(|d| d.is_mex()).map(|d| (o, d)))
             .map(|(o, d)| self.cv_open_spots(g, o, d, &ext).len())
             .sum();
-        for &opt in &cv.options {
+        // each spot's outcome, kept for the pick's update (`memo_period`, the inputs the walk reads): a walk cut short
+        // goes on from where it stopped instead of again from its first spot, so it is counted spot by spot and cut
+        // anywhere. Charged as one walk that can't be split, a retry had to be let over the frame's ceiling to get past
+        // it, and spent that on new looks: 43 ms frames at 0:00 (vfy279 f=11 `spot=608`, then f=12 `look=425`)
+        let kept_key = |opt: i32, si: usize| (lab_def.id, lab.x as i32, lab.z as i32, cv.id, u64::from(eco.p_m == 1.0), opt, si);
+        {
+            let mut c = self.cv_spot_cache.borrow_mut();
+            if c.0 != self.memo_period() {
+                *c = (self.memo_period(), Default::default());
+            }
+        }
+        'opts: for &opt in &cv.options {
             let Some(d) = self.def(opt).filter(|d| d.is_mex()) else {
                 continue;
             };
@@ -7150,13 +7636,29 @@ impl Brain {
             if shared(opt) && top.len() + shared_jobs <= spare {
                 continue;
             }
-            // the walk is counted, spot by spot, against the frame's ceiling (`may_take`): one constructor's walk over
-            // every open spot took 11 ms, five of them 57 ms in one frame (rs273 Glitters replayed, 20:00: `lab.cv=57/5`,
-            // `cv.mexloop=54/5`)
-            if !self.may_take(SPOT, open_spots.len() as i64) {
-                break;
+            // the spots not yet weighed are charged as one walk (`may_take`): charged spot by spot, a walk cut halfway
+            // was begun again on every retry after the plans were played again, and the commander's first pick ran 338
+            // frames (vfy279 replayed: `plan=774` a frame from f=18, picked at f=429 against f=71 live)
+            let left = open_spots
+                .iter()
+                .filter(|&&(si, _)| !self.cv_spot_cache.borrow().1.contains_key(&kept_key(opt, si)))
+                .count() as i64;
+            if left > 0 && !self.may_take(SPOT, left) {
+                break 'opts;
             }
             for &(si, ox) in open_spots.iter() {
+                // (None: passed over on its bound)
+                let kept = self.cv_spot_cache.borrow().1.get(&kept_key(opt, si)).copied();
+                if let Some(k) = kept {
+                    if let Some(v) = k {
+                        if shared(opt) {
+                            best = add(v, &mut top);
+                        } else {
+                            own_best = own_best.max(v);
+                        }
+                    }
+                    continue;
+                }
                 let s = &self.spots[si];
                 // each spot at its own hold, as a builder's job reads it: what of ours reaches it before the raid has
                 // killed it, not the whole army and the commander at home (rs107 2:38: `armck=5.86` over `armpw=4.31` at
@@ -7254,11 +7756,17 @@ impl Brain {
                 let passed = value(self.travel_line_secs(cv, lab, s.pos) + build, true) <= at_least;
                 drop(t_line);
                 if passed {
+                    if !self.miss_over.get() {
+                        self.cv_spot_cache.borrow_mut().1.insert(kept_key(opt, si), None);
+                    }
                     continue;
                 }
                 let t_full = TimeOnDrop::new(self, "cv.full");
                 let v = value(self.travel_secs(g, cv, lab, s.pos) + build, false);
                 drop(t_full);
+                if !self.miss_over.get() {
+                    self.cv_spot_cache.borrow_mut().1.insert(kept_key(opt, si), Some(v));
+                }
                 if shared(opt) {
                     best = add(v, &mut top);
                 } else {
@@ -7553,6 +8061,36 @@ impl Brain {
     }
 }
 
+/// Half the diagonal of the ground a unit stands on: `xsize` by `zsize` squares of 8 elmos (engine: SQUARE_SIZE)
+pub fn footprint_half(d: &Def) -> f32 {
+    4.0 * ((d.xsize * d.xsize + d.zsize * d.zsize) as f32).sqrt()
+}
+
+/// The distance from `p` to the segment `a`-`b` on the ground plane
+pub fn seg_d(p: Vec3, a: Vec3, b: Vec3) -> f32 {
+    path_near(&[a, b], p).0
+}
+
+/// The least distance from `p` to the path through `pts` (on the ground plane), and the path's longest step
+pub fn path_near(pts: &[Vec3], p: Vec3) -> (f32, f32) {
+    let mut best = pts.first().map_or(f32::MAX, |a| a.d2(&p));
+    let mut step = 0.0f32;
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let (dx, dz) = (b.x - a.x, b.z - a.z);
+        let len2 = dx * dx + dz * dz;
+        step = step.max(len2.sqrt());
+        let t = if len2 > 0.0 {
+            (((p.x - a.x) * dx + (p.z - a.z) * dz) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let (cx, cz) = (a.x + t * dx - p.x, a.z + t * dz - p.z);
+        best = best.min((cx * cx + cz * cz).sqrt());
+    }
+    (best, step)
+}
+
 pub fn seconds(frames: i32) -> f32 {
     frames as f32 / FPS
 }
@@ -7563,13 +8101,18 @@ pub(super) struct TimeOnDrop<'a>(
     pub &'a super::Brain,
     pub &'static str,
     pub std::time::Instant,
+    /// the engine's calls and time when it began (`tape::engine_so_far`)
+    pub (u64, u64),
+    /// the part it was entered from (`tape::scope_enter`)
+    pub &'static str,
 );
 
 impl<'a> TimeOnDrop<'a> {
     /// Times `name` until dropped; while it runs, the engine queries asked are counted under it too (`asked`).
     pub fn new(b: &'a super::Brain, name: &'static str) -> Self {
         b.scope.borrow_mut().push(name);
-        TimeOnDrop(b, name, std::time::Instant::now())
+        let prev = crate::tape::scope_enter(name);
+        TimeOnDrop(b, name, std::time::Instant::now(), crate::tape::engine_so_far(), prev)
     }
 }
 
@@ -7581,10 +8124,22 @@ impl Drop for TimeOnDrop<'_> {
                 s.remove(i);
             }
         }
+        crate::tape::scope_leave(self.4);
         let mut m = self.0.job_ms.borrow_mut();
         let e = m.entry(self.1).or_insert((0.0, 0));
         e.0 += self.2.elapsed().as_secs_f64() * 1000.0;
         e.1 += 1;
+        drop(m);
+        // what it asked of the engine, its inner parts with it (`eng@name=ms/calls` on the jobs line): rs274's
+        // `tower.setup` took 76-202 ms a call live and 0-1 ms replayed on a tape that answered free, and no line said
+        // which of its engine calls held the rest
+        let (n, ns) = crate::tape::engine_so_far();
+        if n > self.3 .0 {
+            let mut a = self.0.asked_by.borrow_mut();
+            let e = a.entry(("eng", self.1)).or_insert((0.0, 0));
+            e.0 += (ns - self.3 .1) as f64 / 1e6;
+            e.1 += (n - self.3 .0) as u32;
+        }
     }
 }
 

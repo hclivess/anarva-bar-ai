@@ -35,6 +35,10 @@ pub struct Own {
     pub vpm: f32,
     pub pos: Vec3,
     pub hp: f32,
+    /// the share of it built when last read (`refresh`; 1 once finished): read again of an unfinished one only, at each
+    /// world read. Read by every pick's economy, frame after frame, 4,786 of 7,129 answers a game minute were the one
+    /// had: a frame nobody works on stands (rs275 replayed, 14:00, `Unit_getBuildProgress@eco`)
+    pub progress: f32,
     /// frame the unit last took damage
     pub hit: i32,
     /// the hits it took lately: (frame, damage, attacker)
@@ -109,6 +113,9 @@ pub struct World {
     /// its speed: their commander as a Pounder, and the guard and the army mix weighed it as one (rs260 f=7995 #9835,
     /// known as their commander at f=2925; 18 of ours lost to it 6:27-7:20)
     pub known: BTreeMap<i32, i32>,
+    /// enemies whose kind was seen this refresh for the first time (id, def, where): their buildings change the
+    /// ground (read and emptied by the brain after each refresh)
+    pub first_seen: Vec<(i32, i32, Vec3)>,
     pub lost_m: f32,
     /// hits from shooters we could neither see nor had on radar, all game: (where, frame, metal lost - the damage times
     /// the victim's cost per hp, and the damage)
@@ -125,6 +132,8 @@ pub struct World {
     /// our mobile constructors (commander aside) that died: how many, and the seconds they had lived in all
     pub builder_dead: i32,
     pub builder_dead_s: f32,
+    /// the frame of the last `refresh`: a unit not hit since keeps the health it had
+    pub read_at: i32,
 }
 
 impl World {
@@ -143,6 +152,7 @@ impl World {
             vpm: 1.0,
             pos,
             hp: 0.0,
+            progress: if done { 1.0 } else { g.unit_progress(id) },
             hit: -1,
             hits: Vec::new(),
             cloaked: false,
@@ -151,41 +161,64 @@ impl World {
         if done {
             if let Some(o) = self.own.get_mut(&id) {
                 o.done = true;
+                o.progress = 1.0;
             }
         }
     }
 
-    pub fn refresh(&mut self, g: &mut Game) {
+    /// What can have changed since the last read, read again; nothing else is asked. A player is told when a unit of
+    /// theirs dies or changes hands (the engine's events, `on_destroyed`, `EVENT_UNIT_CAPTURED`), sees a building stay
+    /// where it was built and a unit's health bar move only when it is hit, built or mended. Asked of every unit at every
+    /// read, the def, team, place and health were 99% the answer of the read before (rs266 replayed, 30:00:
+    /// `Unit_getDef` 58339 of 58427, `Unit_getTeam` 27221 of 27235, `Unit_getHealth` 29037 of 31055 a minute), and
+    /// the questions grew with the army; the def-and-team watch caught 2 losses the events missed in 1933 games
+    /// (rs162 f=27585, rs184 f=5595, `[ANV-GONE]`) and no capture
+    pub fn refresh(&mut self, g: &mut Game, defs: &Defs) {
         let f = g.frame;
-        // a unit the engine no longer knows is gone, whether or not an event said so: kept, it reads (0,0) from here on
-        // (rs116: from 12:00 the army stood on `defend kept (0,0)` for 8 minutes, the front being the extractor of ours
-        // nearest their base - one at the map's corner, while BARb's army was 0 and ours 3841)
-        let gone: Vec<i32> = self
-            .own
-            .keys()
-            .copied()
-            .filter(|&id| g.unit_def(id) < 0)
-            .collect();
-        // one that changed team is gone from us too, whether or not the event came (rs194: the Cortex commander captured
-        // our Tidal at f=8760-9060 and our Bot Lab at f=10050-10540, and they stayed ours in the world)
-        let taken: Vec<i32> = self
-            .own
-            .keys()
-            .copied()
-            .filter(|&id| g.unit_def(id) >= 0 && g.unit_team(id) != g.team)
-            .collect();
+        let since = self.read_at;
+        self.read_at = f;
+        let mut gone: Vec<i32> = Vec::new();
+        let mut taken: Vec<i32> = Vec::new();
+        for o in self.own.values_mut() {
+            let d = defs.get(o.def);
+            if d.map_or(true, |d| d.mobile) {
+                o.pos = g.unit_pos(o.id);
+            }
+            // a finished unit at its full health that nothing hit since the last read is as it was
+            if !o.done {
+                o.progress = g.unit_progress(o.id);
+            }
+            let full = o.done && d.is_some_and(|d| o.hp >= d.health) && o.hit < since;
+            if !full {
+                o.hp = g.unit_health(o.id);
+                // a unit the engine no longer knows is gone, whether or not an event said so: kept, it reads (0,0) from
+                // here on (rs116: from 12:00 the army stood on `defend kept (0,0)` for 8 minutes, the front being the
+                // extractor of ours nearest their base)
+                if o.hp <= 0.0 && g.unit_def_now(o.id) < 0 {
+                    gone.push(o.id);
+                    continue;
+                }
+            }
+            // one being captured that changed team is gone from us too, whether or not the event came (rs194: the
+            // Cortex commander captured our Tidal at f=8760-9060 and our Bot Lab at f=10050-10540)
+            if o.capture > 0.0 && g.unit_team_now(o.id) != g.team {
+                taken.push(o.id);
+            }
+        }
         for id in taken {
+            g.forget_unit(id);
             if let Some(o) = self.own.remove(&id) {
                 g.log(&format!(
                     "[ANV-CAPTURED] f={f} #{id} def={} at ({:.0},{:.0}) now team {}",
                     o.def,
                     o.pos.x,
                     o.pos.z,
-                    g.unit_team(id)
+                    g.unit_team_now(id)
                 ));
             }
         }
         for id in gone {
+            g.forget_unit(id);
             if let Some(o) = self.own.remove(&id) {
                 g.log(&format!(
                     "[ANV-GONE] f={f} #{id} def={} at ({:.0},{:.0}) no event",
@@ -194,20 +227,25 @@ impl World {
             }
         }
         self.own_gen += 1;
-        for o in self.own.values_mut() {
-            o.pos = g.unit_pos(o.id);
-            o.hp = g.unit_health(o.id);
-        }
         let los: std::collections::BTreeSet<i32> = g.enemies_los().into_iter().collect();
         let seen = g.enemies_seen();
+        // in sight at the last read: the same unit while it stays in sight (one that died in sight was told by
+        // `EVENT_ENEMY_DESTROYED`)
+        let was_los: std::collections::BTreeSet<i32> =
+            self.enemies.values().filter(|e| e.los && e.seen == since).map(|e| e.id).collect();
         for e in self.enemies.values_mut() {
             e.los = false;
             e.radar = false;
         }
         for id in seen {
             let in_los = los.contains(&id);
-            let pos = g.unit_pos(id);
-            let vel = g.unit_vel(id);
+            let kept = if in_los && was_los.contains(&id) { self.enemies.get(&id).cloned() } else { None };
+            // a building seen in sight stays where it stood
+            let still = kept.as_ref().filter(|e| defs.get(e.def).is_some_and(|d| !d.mobile));
+            let (pos, vel) = match still {
+                Some(e) => (e.pos, e.vel),
+                None => (g.unit_pos(id), g.unit_vel(id)),
+            };
             let was = self.known.get(&id).copied().unwrap_or(-1);
             let e = self.enemies.entry(id).or_insert(Enemy {
                 id,
@@ -230,13 +268,23 @@ impl World {
             e.radar = !in_los;
             e.los = in_los;
             if in_los {
-                let d = g.unit_def(id);
+                // what it is, read when it comes into sight; in sight since, it is what it was
+                let held = kept.as_ref().filter(|k| k.def >= 0);
+                // asked of the engine when it comes into sight: one that died out of sight tells no event, and its id can
+                // come back as another unit
+                let d = held.map_or_else(|| g.unit_def_now(id), |k| k.def);
                 if d >= 0 {
+                    if e.def != d {
+                        self.first_seen.push((id, d, pos));
+                    }
                     e.def = d;
                     e.by_speed = false;
                     self.known.insert(id, d);
                 }
-                e.building = g.unit_being_built(id);
+                // a finished unit is never under construction again
+                if held.map_or(true, |k| k.building) {
+                    e.building = g.unit_being_built(id);
+                }
                 e.hp = g.unit_health(id);
             }
         }

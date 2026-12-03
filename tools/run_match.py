@@ -71,7 +71,9 @@ def replay_boxes(map_name):
 
 
 def make_script(args):
-    boxes = replay_boxes(args.map) or (("0", "0.25", "0", "0.25"), ("0.75", "1", "0.75", "1"))
+    # given (`--boxes l,r,t,b;l,r,t,b`), else the players' own on this map, else two corners
+    given = [tuple(b.split(",")) for b in args.boxes.split(";")] if args.boxes else None
+    boxes = given or replay_boxes(args.map) or (("0", "0.25", "0", "0.25"), ("0.75", "1", "0.75", "1"))
     b0, b1 = boxes
     return f"""[game]
 {{
@@ -83,8 +85,8 @@ startrectleft={b0[0]}; startrectright={b0[1]}; startrecttop={b0[2]}; startrectbo
 {{
 startrectleft={b1[0]}; startrectright={b1[1]}; startrecttop={b1[2]}; startrectbottom={b1[3]}; numallies=0;
 }}
-{ai_block(0, args.ai0, side=args.side0)}
-{"".join(ai_block(1 + k, args.ai1, 1, side=args.side1) for k in range(args.n1))}
+{"".join(ai_block(k, args.ai0, 0, side=args.side0) for k in range(args.n0))}
+{"".join(ai_block(args.n0 + k, args.ai1, 1, side=args.side1) for k in range(args.n1))}
 [player0]
 {{
 name=Observer;
@@ -100,7 +102,7 @@ ishost=1;
 hostip=127.0.0.1;
 hostport=0;
 numplayers=1;
-numusers={2 + args.n1};
+numusers={1 + args.n0 + args.n1};
 startpostype={args.startpostype};
 gametype={GAME};
 mapname={args.map};
@@ -117,7 +119,10 @@ def main():
     ap.add_argument("--ai0", default="Anarva:anarva")
     ap.add_argument("--ai1", default="BARb:hard")
     ap.add_argument("--map", default="Avalanche 3.4")
-    ap.add_argument("--n1", type=int, default=1, help="number of ai1 copies (all allied)")
+    ap.add_argument("--n0", type=int, default=1, help="number of ai0 copies (all allied, teams 0..n0-1)")
+    ap.add_argument("--n1", type=int, default=1, help="number of ai1 copies (all allied, teams n0..)")
+    ap.add_argument("--boxes", default="", help="start boxes as fractions 'left,right,top,bottom;...' for ally teams 0 and 1 (team games on maps with no 1v1 replay)")
+    ap.add_argument("--tape-teams", default="", help="teams that record a decision tape, e.g. 0,8 (empty: every Anarva)")
     ap.add_argument("--minutes", type=float, default=20.0, help="wall-clock limit (0: none)")
     ap.add_argument("--game-minutes", type=float, default=30.0, help="game-time cap (harness widget; 0: none, the game ends when a side is dead)")
     ap.add_argument("--side0", default="Random", help="faction of ai0: Armada, Cortex or Random (fix the matchup to compare)")
@@ -136,7 +141,8 @@ def main():
         f.write(make_script(args))
     # ANV_TAPE: Anarva records its decision tape (core-rs/src/tape.rs) for the whole game, tape_<team>.txt here, so
     # every decision can be replayed offline (core-rs/examples/decide.rs)
-    env = dict(os.environ, SPRING_DATADIR=BAR_DATA, ANV_TAPE=str(args.game_minutes))
+    # (a tape of a long game is ~1 GB: in a game of many Anarvas only the teams named in ANV_TAPE_TEAMS record)
+    env = dict(os.environ, SPRING_DATADIR=BAR_DATA, ANV_TAPE=str(args.game_minutes), ANV_TAPE_TEAMS=args.tape_teams)
     log = open(os.path.join(args.out, "stdout.txt"), "w")
     t0 = time.time()
     p = subprocess.Popen([ENGINE, "--write-dir", os.path.abspath(args.out), script],

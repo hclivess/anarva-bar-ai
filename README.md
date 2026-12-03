@@ -179,8 +179,124 @@ cargo run --release --example decide -- ../runs/rs167/g00 --to 3:00 --grep ANV-O
     the new orders, so later decisions are read against what actually happened, not what would have.
   - When the changed code asks the engine something the game never asked (a path to a new site), the tape has no
     answer. A neutral one is given (a path's straight line), and the replay lists every such miss at the end.
+- The tape's format (`core-rs/src/tape.rs`), one record a line:
+  - `F <frame>`: a new update (`F -1` is the init);
+  - `E <topic> <n>...`: an event, as the engine gave it;
+  - `D <i> <question>`: question number i, the first time it is asked;
+  - `K <i> <n> <answer>`: the answer to the n-th asking of question i in this update, written only when it differs
+    from the last answer written for i;
+  - `T <callback> <calls> <ns>`: the engine's time answering that callback in the update just ended; replayed, each
+    answer spends that mean, so a replayed frame costs what the live one did;
+  - `END`: the recording stopped.
+- A question the game never asked gets the last answer written for it, else a neutral one (a path: the straight line),
+  counted as a miss and listed at the end.
 - `python tools/gen_tape.py` regenerates the callback wrappers (`src/tape_gen.rs`) after the core starts calling an
   engine function it didn't call before.
+
+## Engine questions: what the AI asks, and when
+
+Anarvā sees the game only through the engine's callback table: every unit's position, every def, every path length,
+every build check is a question to the engine, and each one costs time on the frame the game is waiting for. A player
+reads the map once and looks again only where something happened; the AI is held to the same. Both this question layer
+and the tape that records it are Anarvā's own, written with the Rust core (71aa2a5, 2026-12-01); nothing of it came
+from BARb.
+
+**The rule** ([CLAUDE.md](CLAUDE.md) §3, "Design for the budget and a real player's pace"):
+
+| What | Read | Asked again when | Where |
+|---|---|---|---|
+| Unit and weapon defs | once at start | never | `defs.rs` |
+| The ground (heightmap: 985,089 vertices on All That Glitters) | once at start | never | `world.rs`, `game.rs` |
+| A wreck's def and its metal, energy, reclaim time | the first time the wreck is seen | never | `game.rs` `fdef` |
+| What one of our units is and whose (`Unit_getDef`, `Unit_getTeam`) | the first time | its death or change of hands (`forget_unit`), or a loss no event told (`World::refresh` asks the engine itself: `unit_def_now`, `unit_team_now`). An enemy's def is asked when it comes into sight: one that died out of sight tells no event | `game.rs` |
+| A unit's facts, a wreck's def id, this update | the first time in an update | the next update (`forget_econ` at `EVENT_UPDATE` only: of 126,474 events on rs275, no answer changed within one update), or the unit's death or change of hands (`forget_unit`) | `game.rs`, `engine.rs` |
+| Our team's income and pull | the first time after a team update | the next team update (`TEAM_UPDATE`, 15 frames: Recoil's `TEAM_SLOWUPDATE_RATE`; rs275: 0 of 2,548 pull changes and 7 of 2,818 income changes fell outside one). Usage and storage are not bound to it (247 of 2,905 usage changes off it) and stay per update | `game.rs` `team_flow` |
+| A unit's moving state (velocity, build progress, position, health) | the first time in a frame | the next frame (`moving_seen`) | `game.rs` |
+| A unit's last shot | the first time | its first weapon is reloaded (no shot can be newer before it), or, for a member with no enemy in reach at its last two micro looks, not before its next look that has one (`Brain::quiet`, `unit_shot_kept`) | `game.rs`, `brain/mod.rs` `micro` |
+| A unit's order queue | the first time | we order that unit (`Game::command`: only its queue goes), an order of it is done or it falls idle, dies or changes hands (`EVENT_COMMAND_FINISHED`, `EVENT_UNIT_IDLE`...: `forget_orders`). Until the game has told one finished order (a tape recorded before the event was read), at every event as before | `game.rs`, `engine.rs` |
+| A build check at a site | the first time | a building lands near it (`ground_seen`) | `brain/econ.rs` |
+| A build-site search (`Map_findClosestBuildSite`) | the first time for (def, place, radius, spacing, facing) | a building lands near it; a search not kept is a counted look of its own (`BUILD`: up to 137 in one frame uncounted, 35.7 ms, rs275 f=41180) | `brain/site.rs` `build_site` |
+| A walk's length (the path estimator) | the first time for (path type, from, to, goal) | a building lands inside the walk's ellipse (`forget_ground`); once the cache holds twice what it held after its last trim, what the last update didn't ask is let go | `brain/econ.rs` `path_len`, `brain/mod.rs` |
+| A walk's course (waypoints: a builder's risk on the way, `com_risk`, `route_fire`) | the first time for (path type, from, to, goal) | as its length: the same ellipse, the same bound | `brain/econ.rs` `walk_route` |
+| A lab's site and facing (`lab_site`) | the first time for (lab, search radius) | the place asked about is beyond the search radius from it, or a building of ours lands on its body or door lane (`forget_ground`) | `brain/site.rs` |
+| A builder's job order (the walks between its jobs) | each pair at the straight line first; the engine's walk only for the pairs the best order uses, searched again until every pair it uses is the engine's | as the walk's length | `brain/econ.rs` (the order search) |
+| Moving state (velocity, order queue, economy flows) | each update it is needed | each update: it changes without an event | `world.rs` |
+| A unit's place and health, an unfinished building's progress | once a slow pass (`World::refresh`, scope `w.refresh`), kept in `Own` (`progress`) | the next slow pass. The army tick decides on that read (an order given on any frame of the engine's slow update acts at its end): read again there, every place was asked three times a second (rs275: `Unit_getPos` 13.1k a minute at 12:00, 24.4k at 19:00). The economy reads `Own.progress` (`Unit_getBuildProgress@eco` 4,786 of 7,129 asked again, 14:00) | `world.rs`, `brain/mod.rs` |
+| A member's velocity in micro | only when it was hit and didn't fire (to tell standing still under fire) | each look that needs it (11.8k of 14.2k velocity questions a minute were for members never hit, 19:00) | `brain/mod.rs` `micro` |
+| Our storage (`Economy_getStorage`) | the first time | a unit of ours made, done, lost, given or taken (`forget_storage`: only a store changes it; 2,702 of 2,710 asked again at 24:00) | `game.rs`, `engine.rs` |
+| A dead unit's wreck (`getFeaturesIn` at its place) | each slow pass until found | found, its def's wreck known, or the longest delay seen this game for a wreck to appear (`wreck_after`, measured on the first found: rs209, 2-50 frames) passed by a slow update. Watched for ever, 1,934 of 1,942 looks were asked again (24:00) | `brain/mod.rs` |
+| A builder's plan: the rest of its best job order | at a full pick | a building or builder of ours lost or hit, a lab done (`plan_gen`), the economy's state flips (`eco_class`), the next job refused, its site taken, unsafe or unbuildable, a wreck worth more, the order dropped | `brain/econ.rs` `follow_plan` |
+| An army body's route to a target, or that it has none | the first time that body walks to it | the body stands off it, a building lands on it (a target with no walk: any building), or no pass of this tick or the last walked it (trimmed once a tick, for all bodies) | `brain/econ.rs` `army_route`, `brain/army.rs` |
+| A member's scout road against where scouts died | the first time | the death points change, its spot moves, or it walks half its sight off | `brain/army.rs` `scout_roads` |
+
+**A walk ends where the walker can stand.** Asked to a point it can never reach (the square under a building, the middle
+of their base), the engine's search covers all the ground around it before it gives up: on rs275, the lab-door walks to
+their base (goal 0) cost 5-6 ms each, against about 1 ms for a builder's walk just as long with a 130-elmo goal, and they
+made 6 of the 8 frames over 33 ms. So a lab's door walk ends within the shortest ground range of the lab's fighters (they
+stop once their guns reach), and an army's route to a target ends at the target's footprint half plus the walker's
+(`site.rs` `lab_site`, `econ.rs` `army_route`).
+
+The walk rule is measured, not assumed: of 4,426 walks asked again after a building landed in their ellipse, 1,104
+came back with a different length (vfy280, 0:00-3:00: -1.7% to +1.3% at 5-95%, at most -30%), so they are not
+unchanged questions. A tighter bound saved 3% and kept answers the engine had already changed (vfy280 f=1034: a far
+Extractor job valued 23,259 against the live 19,789).
+
+**How it is checked.** The decision tape (below) holds every question and every answer, so the counting is exact and
+offline:
+
+- `decide <game> --check` prints `[ANV-ASK] m=<minute> asked=<n> again=<n>` for each game minute with the callbacks
+  asked most, and `[ANV-ASK-AGAIN]` lists every callback asked again for the answer it already had. "Again" counts
+  the same answer to the same question at any time: waste for a fixed fact, an ordinary poll for moving state (a unit
+  at rest answers the same velocity).
+- `decide` also prints `units=` on each `[ANV-ASK]` line: the units in use that minute (ours and the enemy's we know,
+  the mean over its updates), what the questions are set against.
+- `tools/perf_check.py` fails when a fixed fact (a def, the ground, a wreck's def) is asked twice, when a minute of
+  the game's second half asks more than the first half's own line gives at its units (questions = overhead + a share
+  per unit in use, least squares over the first half's minutes, the map-reading first minute aside; the same for the
+  questions asked again), or when a frame takes longer than the engine's frame (33.3 ms). A unit's moving state read
+  once an update scales with the units, which the unit limit bounds; a pairwise pass, a watch that never empties or a
+  fact asked again with no reason grows past the line. Judged on raw minutes, rs275 failed for its army alone: 189
+  questions a unit at 12:00 (167 units), 148-195 after (232-272 units); against the line, 0.97 at most (19:00).
+- The tape's `T` lines hold the engine's own time per callback, so a replayed frame costs what the game's did. Each
+  call is charged the update's mean for its callback: a change to *which* walks are asked (a new goal, fewer long walks)
+  is still charged the old mean on an old tape, so a change to a question's cost is judged on a tape recorded with it.
+- An order is an action, not a question: the tape keys it by its kind alone and its answer is always 0, so it is never
+  counted as asked again.
+- `[ANV-PLAN] ... replanned (why): same job | other job X (planned Y)` says, at each full pick after a plan was let go,
+  whether the new pick chose what the plan had next: the feedback on whether a reason to let a plan go is a real change.
+
+Example (vfy280, 3 minutes, this rule in place): 709 of 709 log lines replayed the same, every question was answered
+from the tape, no fixed fact was asked twice, no growth. Wreck facts asked again went from 320 of 324 to 0 when the
+wreck memo landed.
+
+**The builder's plan (`[ANV-PLAN]`).** A full pick orders every job (walk and build, the order that keeps the others
+waiting least) and takes the first. The rest of that order is kept as the builder's plan: each job at the site the
+order walks to from the job before, busy for that walk and its build, and whether no fighter seen could reach it before
+it is done. At its next free moment the builder takes the plan's next job without weighing every job again, as a player
+keeps a build order until something happens. Each such job logs `[ANV-PLAN] f u next as planned: what:name@x,z v= t=,
+N left`; a plan let go logs `[ANV-PLAN] f u stale: <why>, N jobs left, made at f=`, and the count of the two is the
+feedback on how long a plan holds. A changed decision can't be judged on an old tape past its first divergence
+(questions the game never asked get neutral answers): plans are judged in games.
+
+### The frame budget, and why it is temporary
+
+While a decision's work is not yet bounded by what changed, one long pick could hold a frame far past 33 ms (rs266, 59
+minutes: 680 s of AI time in the game minute at 58:00). The frame budget spreads that work: a frame takes looks (cache
+misses) while their measured cost fits in `FRAME_MS` (`brain/mod.rs` `may_take`, `LOOK_MS` measured by
+`perf_check --cost`), counted rather than timed, so the same game decides the same on any machine.
+
+It is a guard, not a design. Games of 128 players run on ordinary machines because each player's work scales with
+what changed, not with what exists. The budget has two known faults:
+
+- it charges only engine calls, so cached work goes uncounted (vfy280 1:00: the commander's order sequencing compared
+  ~130 jobs pairwise, 16,799 cached walks, 16 ms on one frame);
+- it cuts a pick into pieces across frames, so a decision can be made on a state some frames old. A cut pick holds
+  what it weighs to the frame it began on (`pick_clock`, `memo_period`, and the raid share `spot_hold`, read once for that
+  frame): read anew at each attempt, the share moved, every spot's held value missed again and picks never ended (rs275
+  replayed to 18:00: 90 picks, a builder dropped after 686 attempts; with it, 164).
+
+The plan: bound every decision's work by change (re-plan when a building is done, a raid is seen, a spot is lost:
+#125, #121), then remove the budget once `perf_check` passes without it.
 
 ## The replay analyzer
 
@@ -409,6 +525,9 @@ repo root (`python -I tools/<tool>.py ...`), the Rust examples from `core-rs/`.
 Starts the headless engine with a game script (AIs, map, start rules, factions) and keeps the game's whole record in
 the run's folder: the infolog, the demo, the harness widget's files and Anarvā's decision tape (`ANV_TAPE`).
 `python tools/run_match.py runs/x/g00 --ai0 Anarva:anarva --ai1 BARb:hard --map "Hooked 1.1.1"`
+Team games: `--n0 8 --n1 8` (allied copies of each AI), `--boxes 'l,r,t,b;l,r,t,b'` for start boxes as fractions of the
+map when no 1v1 replay gives them, and `--tape-teams 0,8` so only those teams record a decision tape (`ANV_TAPE_TEAMS`;
+sixteen tapes would hold the disk and the frame). `batch.py` and `swing.py` take the same three.
 
 #### `batch.py`: a batch of games with a scoreboard
 Runs games through `run_match.py` (Anarvā alternates teams), prints a scoreboard and writes `results.json`. Under the
@@ -477,6 +596,40 @@ harness measured. See [The economy simulator](#the-economy-simulator).
 Replays a game's decision tape through the brain: every pick, order, lab and retreat decided again by the current
 code. See [The decision replay](#the-decision-replay).
 `cargo run --release --example decide -- ../runs/rs167/g00 --to 3:00 --grep ANV-ORDER`
+
+#### `perf_check.py`: the AI's time and questions at scale
+Replays a recorded game through the current code (`decide`) and fails on any frame over the engine's 33.3 ms, any
+fixed fact asked twice, or questions (and questions asked again) a minute above the first half's line of questions per
+unit in use (see
+[Engine questions](#engine-questions-what-the-ai-asks-and-when)). `--cost` measures what one look of each kind costs
+(its 99th percentile) and fails when it is above `LOOK_MS`. Must pass before every install.
+`python -I tools/perf_check.py runs/rs275/g00:0 [--to 40:00] [--cost]`
+
+#### `ground_check` (`core-rs/examples/ground_check.rs`): a ground model against the engine's walks
+Answers every walk a game asked the engine (the approximate path length) with the ground model in
+`src/brain/ground.rs` and sets the two side by side: feedback before a model replaces an engine question. Shelved
+while the walk cache answers instead. `cargo run --release --example ground_check -- ../runs/vfy279/g00`
+
+#### `sim_parts.py`: the economy model part by part
+Sets each part `sim_check` starts from (income, draw, converters) against the engine's own measure at the same frame
+(the deep capture's `d_res`), so a wrong forecast is traced to the part that is wrong from its first second.
+`python -I tools/sim_parts.py rs124`
+
+#### `hold_check.py`: a site's survival as priced, against what happened
+Every pick prices a site with the share of a raid on it we win (`held=`, `won=`). This sets each price against the
+building put there and whether the enemy killed it within the pick's horizon. `python -I tools/hold_check.py rs263`
+
+#### `shots.py`: how weapons really land
+Damage landed per shot fired against the def's damage, split by the target's speed and by the distance as a share of
+range, over the deep capture: what the AI's `[ANV-LAND] share=` should read. `python tools/shots.py --weapon NAME`
+
+#### `firing_range.py`: every weapon against every target, in the engine
+A headless game with cheats where each attacker fires on each target (still and moving, near and far), and the damage
+landed is set against what `Defs::dps_reach` assumes. `python tools/firing_range.py run runs/range1`, then `show`.
+
+#### `overview.py`: every per-game tool on one run
+Runs each per-game tool on a run and keeps its output (`runs/<run>/overview/`) for the live page, so all the work on a
+game is on one page. `swing.py` runs it after every game. `python tools/overview.py rs218`
 
 #### `gen_tape.py`: the tape's callback wrappers
 Generates `core-rs/src/tape_gen.rs`: a recording and replaying wrapper for every engine callback the core calls, read
@@ -565,6 +718,10 @@ Each 30 s forecast against the measured stores, from `sim_check --paths` (`docs/
 
 #### `viz_replays.py`: the winners' curves against one of our games
 What 1v1 winners have by each minute (median and middle half) next to one Anarvā game (`docs/replay_research.gif`).
+
+#### `wiki_page.py`: the wiki as one page
+Builds `docs/wiki/*.md` into one page with a sidebar, back-links, each decision loop's flowchart and code links
+(GitHub Pages: `.github/workflows/wiki.yml`). `python -I tools/wiki_page.py --standalone`
 
 #### `viz_units.py`: unit and placement figures
 Which units winners build each minute, metal killed per unit type, and where winners place extractors, energy and
