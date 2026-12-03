@@ -1,0 +1,460 @@
+//! The builder's tower jobs: kind `tower` of `JOB_KINDS`, weighed for each option in `Brain::jobs`.
+
+use crate::brain::{Brain, SITE};
+use crate::brain::army::Force;
+use crate::brain::econ::{Eco, Pick, TimeOnDrop, energy_rate, exposure, merge_kinds};
+use crate::brain::jobs::{JobCtx, Then};
+use crate::defs::Def;
+use crate::game::{Game, Vec3};
+
+impl Brain {
+    /// A tower where it holds ground: at an extractor of ours or on the ground their raiders cross
+    pub(crate) fn job_tower(&self, g: &Game, eco: &Eco, cx: &mut JobCtx, opt: i32, d: &Def) -> Then {
+        let JobCtx { o, b, h, ev, raider, ready, .. } = *cx;
+        let out = &mut cx.out;
+        let towers = &mut cx.towers;
+        if d.is_armed() && !d.factory && d.range_ground > 0.0 {
+            // a tower holds what stands in its reach: the buildings there and what our extractors there yield over
+            // the time left. It holds the share of them that it and the towers already there win against the army
+            // that can come for them - the whole enemy army, the unseen part with it (rs037: BARb put 4660 metal into
+            // towers and held; we had none, and lost our extractors to every raid)
+            // what comes for an extractor while our army is elsewhere is the raid, not their whole army: the armed
+            // units of theirs seen on our side (remembered where last seen), or before any came, one of their fastest
+            // ground fighters - their army in full is met by ours (rs060: valued against en=5435, the whole army, no
+            // Sentry ever ranked and none was built; 16 extractors lost to single Grunts 8:05-10:15)
+            // (each site's defenders are measured against the raid that comes there, below)
+            // a pick cut short weighs at the frame and from the place it began (`pick_clock`, `pick_at`), so the sites
+            // it walked are walked once: redone at every retry, the walk of 81 sites charged 33 ms alone and the pick
+            // was cut at the same place each frame (rs266 replayed 17:00: `looks=[2, 0, 10, 81]` at every retry, no
+            // pick in 8 minutes the live game picked in)
+            let seen = self.tower_seen.borrow().get(&opt).cloned();
+            let (best, frames) = match seen {
+                Some(x) => x,
+                None => {
+            let them = self.enemy_mix();
+            let mut best: Option<(f32, Vec3, String, f32, f32)> = None;
+            // where it stands: at an extractor of ours, or on the ground their raiders cross to reach ours - a tower
+            // in reach of that ground fights every raid on what lies behind it, as a player closes a gap with a line
+            // of Sentries (owner, 2026-11-30: "an impenetrable line of combined llts and units ... catch the fish in
+            // a net"; Hooked winners: 1415ee6a a Sentry at (1696,1104) at 0:31, between the middle extractor and the
+            // pond, standing all game; f2b2c46a three at their base's mouth (2208-2272,1344-1488) by 3:11, a Guard and a
+            // Twin Guard at the middle (1744-1760,1200-1344) by 3:02. rs135/rs136: Incisors and their commander walked
+            // that ground into our base unopposed, 5 extractors and the lab lost)
+            let _ts = TimeOnDrop::new(self, "tower.setup");
+            let paths = {
+                let _t = TimeOnDrop::new(self, "raid_paths");
+                self.raid_paths(g)
+            };
+            // each building's raid path by its id: found by a scan of every path for every building at every site, the
+            // tower job took 129 s of compute per game minute late in rs228 (`tower=128813/10692` at f=48600), the game
+            // ran at a third of its speed
+            let path_of: crate::det::HashMap<i32, &Vec<Vec3>> =
+                paths.iter().map(|(id, p)| (*id, p)).collect();
+            // a frame of this tower we already started is a site too, and the job there is only what is left of it; it
+            // stands for every other site in its reach, as the lab's frame does (rs087). Each new site priced a whole
+            // tower afresh and the frames already up counted for nothing: a builder flipped between sites 50-200 apart
+            // every 15 frames, and 20 of 21 Sentry frames were left to decay (rs140 17:31-17:48: 8 frames at
+            // (2112-2432,1808-1936), each `have=0`, none finished)
+            let frames: Vec<(Vec3, f32)> = self
+                .world
+                .own
+                .values()
+                .filter(|q| !q.done && q.def == opt)
+                .map(|q| (q.pos, q.progress.clamp(0.0, 1.0)))
+                .collect();
+            let mut cands: Vec<Vec3> = frames.iter().map(|f| f.0).collect();
+            // every building a raid walks to is a site, the same ones `raid_paths` leads to, spaced a tower's half-reach
+            // apart: with the extractors alone, the base's Solars were never one (rs214 2:07-6:41: Incisors and a
+            // Leveler killed 9 of them and then the commander, energy 0-2 stored; the only tower offered was at the
+            // middle extractor (1984,1184), `tower:armllt` never at the Solar field (2536-2664,1368-1496))
+            for a in self.world.own.values().filter(|a| {
+                a.done
+                    && self
+                        .def(a.def)
+                        .is_some_and(|ad| !ad.mobile && !ad.is_armed())
+            }) {
+                if cands.iter().all(|c| c.d2(&a.pos) >= d.range_ground / 2.0) {
+                    cands.push(a.pos);
+                }
+            }
+            for (_, p) in &paths {
+                // the path's points on our side, a tower's half-reach from every site already in, as the buildings
+                // are (the site is then sought within that half-reach, `site` below). Spaced along each path alone,
+                // the paths to 150 buildings that share most of their ground gave 731 sites a job, of which 86 stood
+                // half a reach apart, each priced for every builder (rs265 decide 20:00: `tower=12926` ms a game
+                // minute, 585933 sites)
+                for q in p
+                    .iter()
+                    .filter(|q| q.d2(&self.home) < q.d2(&self.enemy_home))
+                {
+                    if cands.iter().all(|c| c.d2(q) >= d.range_ground / 2.0) {
+                        cands.push(*q);
+                    }
+                }
+            }
+            // a fighter stands in one place: it holds the site it reaches first, and the raid takes the others (rs137:
+            // the commander counted at every site, `have=1197` against `en=214` everywhere, no Sentry ranked above
+            // -104; Incisors and a Rascal killed three Solars at the start 2:13-2:23 while it fought at (2133,1332))
+            let fighters: Vec<(Vec3, &Def)> = self
+                .world
+                .own
+                .values()
+                .filter(|u| u.done)
+                .filter_map(|u| {
+                    self.def(u.def)
+                        .filter(|ud| (self.is_fighter(ud) || ud.commander) && !ud.flies)
+                        .map(|ud| (u.pos, ud))
+                })
+                .collect();
+            let reach = |(p, ud): &(Vec3, &Def), at: Vec3| {
+                (p.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON)
+            };
+            let holds: Vec<usize> = fighters
+                .iter()
+                .map(|f| {
+                    (0..cands.len())
+                        .min_by(|&i, &j| reach(f, cands[i]).total_cmp(&reach(f, cands[j])))
+                        .unwrap_or(0)
+                })
+                .collect();
+            // what the tower's metal makes instead: the fighters our lab turns it into (its best fighter by the share it
+            // moves, as the extractor job prices metal), which hold the site too if they get there in time, and every
+            // other site and the attack besides. A player puts a tower only where the army it would have been can't be
+            // in time: valued against no alternative, every tower worth its metal went up while the lab stood short of
+            // metal (rs185: 37 Light Laser Towers, 3145 metal against BARb's 935, our metal stalled from 3:00 to the end
+            // and our army 204 against 573 at 4:00, 703 against 1665 at 10:00; the Hooked winners 1415ee6a and
+            // f2b2c46a one to three Sentries by 4:00, armies 540-650 and 364 by 2:00-3:00, runs/replays.db stats)
+            let alt_lab: Option<(Vec3, f32, &Def)> = self
+                .world
+                .own
+                .values()
+                .filter(|q| q.done)
+                .filter_map(|q| {
+                    self.def(q.def)
+                        .filter(|ld| ld.factory && !ld.flies)
+                        .map(|ld| (q.pos, ld))
+                })
+                .filter_map(|(lp, ld)| {
+                    ld.options
+                        .iter()
+                        .filter_map(|&x| self.def(x))
+                        .filter(|fd| self.is_fighter(fd) && !fd.flies)
+                        .map(|fd| (fd, fd.value(ev).max(f32::EPSILON)))
+                        .max_by(|a, b| {
+                            (self.fighter_value(a.0) / a.1)
+                                .total_cmp(&(self.fighter_value(b.0) / b.1))
+                        })
+                        .map(|(fd, _)| (lp, ld.build_speed, fd))
+                })
+                .next();
+            // only metal the store can't pay comes out of the lab's fighters: stored metal waits for a spender
+            let displaced =
+                ((d.cost_m - eco.m_cur) / d.cost_m.max(f32::EPSILON)).clamp(0.0, 1.0);
+            // a tower of another kind going up in reach guards here as well, framed or ordered by another builder:
+            // counted by its own kind's frames only, a Dragon's Claw read `have=0` beside the Light Laser Tower
+            // just ordered at the same extractor (rs156 0:50: `armdl@2976,112 have=0` 16 px from `armllt@2976,128`;
+            // three towers before the lab, which stood at 3:53). The same at every site: taken once, not walked over
+            // every unit of ours at each site
+            let armed_up: Vec<(&Def, Vec3)> = self
+                .world
+                .own
+                .values()
+                .filter(|q| q.done && q.id != o.id)
+                .filter_map(|q| match q.job {
+                    crate::world::Job::Build { def, pos } => Some((def, pos)),
+                    _ => None,
+                })
+                .chain(
+                    self.world
+                        .own
+                        .values()
+                        .filter(|q| !q.done && q.def != opt)
+                        .map(|q| (q.def, q.pos)),
+                )
+                .filter_map(|(k, p)| {
+                    self.def(k)
+                        .filter(|kd| !kd.mobile && kd.is_armed())
+                        .map(|kd| (kd, p))
+                })
+                .collect();
+            drop(_ts);
+            let _tl = TimeOnDrop::new(self, "tower.loop");
+            // the sites are counted against the frame's ceiling (`may_take`): 8 builders' sites took 22 ms of one
+            // frame (rs266 replayed, 30:00: `tower.loop=22/8`, `tower.raid=14/211`); past it the pick goes on next frame
+            let n_sites = if self.may_take(SITE, cands.len() as i64) { cands.len() } else { 0 };
+            for (ci, &at) in cands.iter().enumerate().take(n_sites) {
+                let tb = self.build_secs(eco, b.build_speed, d);
+                let tt = at.d2(&o.pos) / b.speed.max(f32::EPSILON);
+                // the raid it fights: the first to stand at its site, or the one standing there once it is up, if
+                // that is later (raid_first, the extractors' raid; it was the units seen on our side, the same at
+                // every site and none from the unseen)
+                let raid = {
+                    let _t = TimeOnDrop::new(self, "tower.raid");
+                    let (raid, _, first_at) = self.raid_first_memo(g, at, ready, raider);
+                    if tt + tb > first_at {
+                        self.raid_then(g, at, tt + tb).0
+                    } else {
+                        raid
+                    }
+                };
+                // one entry per kind: force_of weighs each pair of kinds, so a raid of 40 Grunts listed one by one
+                // against 100 buildings one by one was 4000 pairs for what 2 kinds against 10 tell (rs228 f=48600)
+                let raid = merge_kinds(&raid);
+                let en = self.force_of(&raid, &[(opt, 1.0)]).strength();
+                // who holds it (the towers, the fighters, the guard) is measured against the raid it meets, as the raid is measured against them (`bare`):
+                // measured against every unit their faction has (`enemy_mix` before any is seen), the lab's first Pawn
+                // read `have=16` against one Rover's `bare=54`, and a Sentry went up at 0:59, three more before the lab
+                // at 4:05 (rs170: `tower:armllt@3008,256 v=6401 ... en=0 bare=54 guard=31` over `lab v=3171`)
+                let vs_raid = if raid.is_empty() {
+                    them.clone()
+                } else {
+                    raid.clone()
+                };
+                // each kind's dps against the raid once a site, for the towers and the fighters alike: it was worked out
+                // for every building and fighter of ours, kind by kind again (rs266 31:00 replayed: `tower=4455/1886` ms)
+                let kind_dps: std::cell::RefCell<crate::det::HashMap<i32, f32>> =
+                    Default::default();
+                let tower = |t: &Def| Force {
+                    dps: *kind_dps
+                        .borrow_mut()
+                        .entry(t.id)
+                        .or_insert_with(|| self.dps_vs(t, &vs_raid)),
+                    hp: t.health,
+                };
+                let left = (h - tt - tb).max(0.0);
+                let (mut worth, mut have, mut hp) = (0.0, Force::default(), 0.0f32);
+                // behind it: what their raid can reach only through its reach - the ground it walks up to where it stands
+                // to fire (raider_stand). A building merely in reach is not guarded when the raider fires on it from
+                // outside (rs237: middle extractor 321 from our Sentry, killed 6 times by Gators firing from the west)
+                let r_raid = self.raid_reach(&raid);
+                let mut covered = 0;
+                let mut stands: Vec<(i32, f32)> = Vec::new();
+                let _tb = TimeOnDrop::new(self, "tower.behind");
+                let key = (
+                    at.x.to_bits(),
+                    at.z.to_bits(),
+                    d.range_ground.to_bits(),
+                    r_raid.to_bits(),
+                );
+                let cached = self.behind_cache.peek(&key);
+                // with each one the metal of the spot it stands on (an extractor's; none for the rest): the same spot
+                // every time, found once instead of at every site for every builder
+                let ids = cached.unwrap_or_else(|| {
+                    let _tm = TimeOnDrop::new(self, "tower.behind_miss");
+                    let ways = self.raid_ways(r_raid, &path_of);
+                    let ids: std::rc::Rc<Vec<(i32, f32)>> = std::rc::Rc::new(
+                        ways.iter()
+                            .filter(|w| w.behind(at, d.range_ground))
+                            .map(|w| (w.id, w.spot))
+                            .collect(),
+                    );
+                    self.behind_cache.put(key, ids.clone());
+                    ids
+                });
+                for (q, spot) in ids
+                    .iter()
+                    .filter_map(|(i, m)| self.world.own.get(i).map(|q| (q, *m)))
+                    .filter(|(q, _)| q.done)
+                {
+                    let Some(qd) = self.def(q.def).filter(|qd| !qd.mobile) else {
+                        continue;
+                    };
+                    if qd.is_armed() {
+                        if q.pos.d2(&at) <= d.range_ground {
+                            let f = tower(qd);
+                            have = Force {
+                                dps: have.dps + f.dps,
+                                hp: have.hp + f.hp,
+                            };
+                        }
+                    } else {
+                        covered += 1;
+                        stands.push((q.def, 1.0));
+                        let metal = if qd.is_mex() { spot * qd.extracts } else { 0.0 };
+                        // and an energy building what it makes over the time left, at the converter's rate as its cost
+                        // is: priced at its build cost alone, the base's 8 Solars read `worth=671` against an Incisor
+                        // raid, the tower lost to it (v=-6081), and the energy it cost left the commander without its
+                        // D-gun (rs214 3:01 decide `tower:armllt@2536,1496 worth=671 have=1207 en=1642`; dead at 8:38)
+                        let energy = energy_rate(qd, g).max(0.0) / ev.max(f32::EPSILON);
+                        worth += qd.value(ev) + (metal + energy) * left;
+                        hp += if q.hp > 0.0 { q.hp } else { qd.health };
+                    }
+                }
+                // our fighters that reach it before the raid has killed what stands there hold it as a tower does:
+                // a tower pays where the army can't be in time (rs062: both Dragon's Claws at the start, 250 out,
+                // where the army stood; all 21 extractors lost stood 400-1700 from them)
+                drop(_tb);
+                let raid_dps = self.force_of(&raid, &[(d.id, 1.0)]).dps;
+                // within the horizon every job is valued over: a raid that can't hurt what stands there (no dps) read
+                // `t_kill` ~3e10 and every fighter "in time" (rs186: `by=32212254720` in the tower notes)
+                let t_kill = (hp / raid_dps.max(f32::EPSILON)).min(h);
+                for (_, fd) in fighters
+                    .iter()
+                    .enumerate()
+                    .filter(|(k, fd)| holds[*k] == ci && reach(fd, at) <= t_kill)
+                {
+                    let f = tower(fd.1);
+                    have = Force {
+                        dps: have.dps + f.dps,
+                        hp: have.hp + f.hp,
+                    };
+                }
+                // before we have a fighter, the lab's first one holds the site if it stands there before their first
+                // raider can (one clock for both: their lab and raider from the start, ours from now). A player puts the
+                // lab up first because its units get to every extractor before the raid does, and a tower guards only
+                // where they can't (rs158 0:59-2:34: four Light Laser Towers before the lab, each `have=0 en=0`, the lab
+                // done at 4:27 and outplayed at 6:00; the Hooked winner 1415ee6a one Sentry, lab at 0:54). In time is
+                // before the raid has killed what stands there, as for the fighters above: a weak early raider still
+                // needs `t_kill` (rs161 0:49: `from=22 en=0 guard=-1`, a Light Laser Tower at v=7000 over the lab's 3171,
+                // four towers before the lab, the lab done at 3:06)
+                let raid_at = (ready + at.d2(&self.enemy_home) / raider.max(f32::EPSILON))
+                    .min(self.foe_reach(g, at));
+                let guard = if fighters.iter().any(|f| !f.1.commander) {
+                    None
+                } else {
+                    self.guards_by(g, at, raid_at + t_kill)
+                };
+                if let Some((gd, k)) = guard {
+                    let f = self.force_of(&[(gd, k)], &vs_raid);
+                    have = Force {
+                        dps: have.dps + f.dps,
+                        hp: have.hp + f.hp,
+                    };
+                }
+                let f = tower(d);
+                // the frames in its reach go up as the job at their own site; here they stand as towers
+                let own_frame = frames.get(ci).map(|fr| fr.1);
+                for _ in frames.iter().enumerate().filter(|(k, fr)| {
+                    Some(*k) != (ci < frames.len()).then_some(ci)
+                        && fr.0.d2(&at) <= d.range_ground
+                }) {
+                    have = Force {
+                        dps: have.dps + f.dps,
+                        hp: have.hp + f.hp,
+                    };
+                }
+                for &(qd, qp) in &armed_up {
+                    if qp.d2(&at) <= d.range_ground {
+                        let t = tower(qd);
+                        have = Force {
+                            dps: have.dps + t.dps,
+                            hp: have.hp + t.hp,
+                        };
+                    }
+                }
+                let with = Force {
+                    dps: have.dps + f.dps,
+                    hp: have.hp + f.hp,
+                };
+                // without the tower the raid fights what stands there - our fighters in time and the buildings, which
+                // don't shoot back - not a tower (rs138: Grunts read `en=0` against a Sentry that outranges them, and
+                // with nothing of ours there `share(0, 0)` held half; the Grunts killed 4 extractors and the lab 2:28-5:03)
+                let mut vs = stands.clone();
+                vs.extend(
+                    fighters
+                        .iter()
+                        .enumerate()
+                        .filter(|(k, fd)| holds[*k] == ci && reach(fd, at) <= t_kill)
+                        .map(|(_, fd)| (fd.1.id, 1.0)),
+                );
+                vs.extend(guard);
+                let vs = merge_kinds(&vs);
+                let en_bare = if vs.is_empty() {
+                    en
+                } else {
+                    self.force_of(&raid, &vs).strength()
+                };
+                let held = crate::brain::army::share(have.strength(), en_bare);
+                // with the tower the raid fights the tower and all that stood there before, as `held` reads it without:
+                // measured against the tower alone, the gain was mostly the change of yardstick (rs185 decide:
+                // `have=2683 with=3033` - the tower's +13% - against `bare=4210 en=2588`, v=10986, and 37 Light Laser
+                // Towers went up)
+                let mut vs_with = vs.clone();
+                vs_with.push((opt, 1.0));
+                let en_with = self.force_of(&raid, &vs_with).strength();
+                let gain = (crate::brain::army::share(with.strength(), en_with) - held).max(0.0);
+                let cost = d.value(ev) * (1.0 - own_frame.unwrap_or(0.0));
+                // the same metal as the lab's fighters: out after their build at the lab's power, then the walk; they
+                // hold the site when there before the raid has killed what stands there (as the fighters above). Their
+                // net worth here (worth they hold less their metal, never below none) is what the tower must beat
+                let mut alt_in = (0.0f32, -1.0f32);
+                let alt = alt_lab.map_or(0.0, |(lp, lbp, fd)| {
+                    let n = cost * displaced / fd.value(ev).max(f32::EPSILON);
+                    let out = n * fd.build_time / lbp.max(f32::EPSILON) + reach(&(lp, fd), at);
+                    alt_in = (n, out);
+                    // on the tower's clock: it holds nothing before it stands either (rs185 decide: `out20/by18`
+                    // against a tower up in 70-125 s, every fighter alternative read too late)
+                    if n <= 0.0 || out > (raid_at + t_kill).max(tt + tb) {
+                        return 0.0;
+                    }
+                    let f = self.force_of(&[(fd.id, n)], &vs_raid);
+                    let mut vs_alt = vs.clone();
+                    vs_alt.push((fd.id, n));
+                    let s_alt = crate::brain::army::share(
+                        Force {
+                            dps: have.dps + f.dps,
+                            hp: have.hp + f.hp,
+                        }
+                        .strength(),
+                        self.force_of(&raid, &vs_alt).strength(),
+                    );
+                    (worth * (s_alt - held).max(0.0) - cost * displaced).max(0.0)
+                });
+                let v = worth * gain - cost - alt;
+                if best.as_ref().is_none_or(|x| v > x.0) {
+                    best = Some((v, at, format!("[worth={worth:.0} have={:.0} with={:.0} en={en:.0} bare={en_bare:.0} guard={:.0} covers={covered} frame={:.2} enw={en_with:.0} alt={alt:.0}/n{:.2}/out{:.0}/by{:.0} at={:.0},{:.0}", have.strength(), with.strength(), guard.map_or(-1.0, |x| x.1), own_frame.unwrap_or(-1.0), alt_in.0, alt_in.1, (raid_at + t_kill).max(tt + tb), at.x, at.z), worth * gain, held));
+                }
+            }
+            drop(_tl);
+            if !self.budget.cut() {
+                self.tower_seen.borrow_mut().insert(opt, (best.clone(), frames.clone()));
+            }
+            (best, frames)
+                }
+            };
+            let _tsite = TimeOnDrop::new(self, "tower.site");
+            let Some((v, at, note, guards, held)) = best else {
+                return Then::NextOption;
+            };
+            // on a frame, the order builds the frame on
+            let Some(pos) = (if frames.iter().any(|f| f.0.d2(&at) < f32::EPSILON) {
+                Some(at)
+            } else {
+                self.site(g, opt, at, d.range_ground / 2.0)
+            }) else {
+                return Then::NextOption;
+            };
+            let tt = self.travel_secs(g, b, o.pos, pos);
+            let tb = self.build_secs(eco, b.build_speed, d);
+            // a tower guards from when it stands: for the part of its build a raider can already be there it guards
+            // nothing, and the frame is lost at the share the guard already there loses (rs092: a Dragon's Claw,
+            // `t=130`, chosen by three constructors at 3:14 against an Incisor in our base, stood at 6:33 - the
+            // commander had killed the Incisor at 3:50 - while no extractor went up 2:53-4:35. The 1v1 Armada players
+            // build Sentries, up in seconds, in 70 of 86 games before 6:00 and no Dragon's Claw: runs/replays.db built)
+            let exp = exposure(self.foe_reach(g, pos), tt + tb);
+            let lost = d.value(ev) * (1.0 - held) * exp;
+            let v = v - guards * exp - lost;
+            // and it guards from when a raid can first stand there: before, what it covers is not under threat, and
+            // a tower standing then holds no more than one put up just in time (rs151/rs153 0:49: a Light Laser Tower
+            // at the corner extractor (2976,128), 2900 from their base, `v=7000 ... en=0` against the lab's 3171, no
+            // enemy unit out; three went up before the lab and none was ever shot at. The Hooked winner 1415ee6a put
+            // its first Sentry at the middle, on the raid's way, and its lab at 0:54)
+            let from = (ready + pos.d2(&self.enemy_home) / raider.max(f32::EPSILON))
+                .min(self.foe_reach(g, pos));
+            let note = format!("{note} exp={exp:.2} lost={lost:.0} from={from:.0}]");
+            towers.push(out.len());
+            out.push(Pick {
+                def: opt,
+                pos,
+                value: v,
+                face: v,
+                busy: tt + tb,
+                what: "tower",
+                note,
+                from,
+            });
+            return Then::NextOption;
+        }
+        Then::NextKind
+    }
+}

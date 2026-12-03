@@ -1,0 +1,138 @@
+//! The builder's radar jobs: kind `radar` of `JOB_KINDS`, weighed for each option in `Brain::jobs`.
+
+use crate::brain::{Brain, FPS};
+use crate::brain::econ::{Eco, Pick, chord_span, energy_rate, span_union};
+use crate::brain::jobs::{JobCtx, Then};
+use crate::defs::Def;
+use crate::game::{Game, Vec3};
+use crate::world::Job;
+
+impl Brain {
+    /// A radar where it shows what our sight misses
+    pub(crate) fn job_radar(&self, g: &Game, eco: &Eco, cx: &mut JobCtx, opt: i32, d: &Def) -> Then {
+        let JobCtx { o, b, h, ev, .. } = *cx;
+        let out = &mut cx.out;
+        if d.radar > 0.0
+            && d.weapons.is_empty()
+            && !d.factory
+            && !d.builder
+            && !d.is_mex()
+            && energy_rate(d, g) <= 0.0
+        {
+            // a radar shows what hits us unseen: where shooters we could neither see nor had on radar cost us metal
+            // (measured this game, the rate so far), seen they are answered - the army takes its square-law share
+            // of that loss back. Hits already in a radar's reach are not counted again (rs055/rs056: no radar all
+            // game; Wolverines and Levelers never seen killed 95 Pawns in 13:xx and the commander)
+            let secs = (g.frame as f32 / FPS).max(1.0 / FPS);
+            // the radars we have: standing, still a frame, or another builder's job. Counted only once standing, a
+            // second builder saw the way uncovered while the first one's radar went up and put another beside it
+            // (owner's game, Comet Catcher Remake, 2026-12-02: "you also built 2 radars next to one another")
+            let radars: Vec<(Vec3, f32)> =
+                self.world
+                    .own
+                    .values()
+                    .filter_map(|r| {
+                        self.def(r.def)
+                            .filter(|rd| !rd.mobile && rd.radar > 0.0)
+                            .map(|rd| (r.pos, rd.radar))
+                    })
+                    .chain(
+                        self.world.own.values().filter(|w| w.id != o.id).filter_map(
+                            |w| match w.job {
+                                Job::Build { def, pos } => self
+                                    .def(def)
+                                    .filter(|rd| !rd.mobile && rd.radar > 0.0)
+                                    .map(|rd| (pos, rd.radar)),
+                                _ => None,
+                            },
+                        ),
+                    )
+                    .collect();
+            let hits: Vec<(Vec3, f32)> = self
+                .world
+                .unseen_hits
+                .iter()
+                .filter(|h| !radars.iter().any(|r| h.0.d2(&r.0) <= r.1))
+                .map(|h| (h.0, h.2))
+                .collect();
+            let answered =
+                crate::brain::army::share(self.our_force().strength(), self.enemy_force().strength());
+            let best = self
+                .world
+                .own
+                .values()
+                .filter(|a| a.done && self.def(a.def).is_some_and(|ad| !ad.mobile))
+                .map(|a| {
+                    (
+                        hits.iter()
+                            .filter(|h| h.0.d2(&a.pos) <= d.radar)
+                            .map(|h| h.1)
+                            .sum::<f32>(),
+                        a.pos,
+                    )
+                })
+                .max_by(|x, y| x.0.total_cmp(&y.0));
+            // and what it tells: their army comes to ours along the way between the bases, and a radar on our front
+            // edge of that way sees it pass - the metal of their army we only estimate is then counted, not assumed,
+            // for the share of that way its reach covers. A player puts one up by 3:20 (99 of 107 1v1 winners,
+            // runs/replays.db `built`, quartiles 2.6-3.8 min, 4 by 10:00) and needs no unseen hit to do it (rs100: no
+            // radar all game, `radar ... v=-71 [lost=33]`, while the army stood on defend against `budget=7115`, BARb's
+            // real army 2890; #133)
+            // - the army whose place we don't know now: their army (the estimate, or the fighters seen if more) less
+            // what is in our sight or on our radar this moment. A unit seen once and gone is not known: where it
+            // stood is stale (rs114 3:00-6:00: `unseen=0` with BARb's army last seen, the radar valued at its cost
+            // and never built - owner, 2026-11-30: "WHY NO RADAR")
+            let unseen_m = self.enemy_ctx().unknown_m;
+            let way = self.home.d2(&self.enemy_home).max(f32::EPSILON);
+            let front = self
+                .world
+                .own
+                .values()
+                .filter(|a| a.done && self.def(a.def).is_some_and(|ad| !ad.mobile))
+                .map(|a| a.pos)
+                .min_by(|x, y| x.d2(&self.enemy_home).total_cmp(&y.d2(&self.enemy_home)));
+            // the share of the way between the bases a radar reaches, less what our standing radars reach of it
+            // already: one that died leaves its part uncovered again
+            let spans: Vec<(f32, f32)> = radars
+                .iter()
+                .filter_map(|r| chord_span(self.home, self.enemy_home, r.0, r.1))
+                .collect();
+            let covered = span_union(spans.clone());
+            let (_, at) = match best.filter(|b| b.0 > 0.0) {
+                Some(b) => b,
+                None => match front {
+                    Some(f) => (0.0, f),
+                    None => return Then::NextOption,
+                },
+            };
+            let Some(pos) = self.site(g, opt, at, d.radar / 2.0) else {
+                return Then::NextOption;
+            };
+            // the unseen hits it shows are those in its reach from where it will stand, not from the building it was
+            // looked for by: counted from that building, a radar 129 out from a standing one was paid for hits only
+            // the standing one reached (rs259 f=15450: `radar:armrad@2800,1344 v=4 [lost=52 ... cover=0.11]`, the
+            // first at 2784,1472 up since f=13367)
+            let lost: f32 = hits
+                .iter()
+                .filter(|h| h.0.d2(&pos) <= d.radar)
+                .map(|h| h.1)
+                .sum::<f32>();
+            // what this one adds: the stretch of the way it reaches that no other radar reaches. Taken as its chord
+            // less the total covered, one beside a standing radar still added its whole chord
+            let cover =
+                chord_span(self.home, self.enemy_home, pos, d.radar).map_or(0.0, |sp| {
+                    let mut with = spans.clone();
+                    with.push(sp);
+                    ((span_union(with) - covered).max(0.0) / way).min(1.0)
+                });
+            let tt = self.travel_secs(g, b, o.pos, pos);
+            let tb = self.build_secs(eco, b.build_speed, d);
+            let left = (h - tt - tb).max(0.0);
+            let info = unseen_m * cover * left / h.max(f32::EPSILON);
+            let v = lost / secs * left * answered + info - d.value(ev);
+            out.push(Pick { def: opt, pos, value: v, face: v, busy: tt + tb, what: "radar", note: format!("[lost={lost:.0} secs={secs:.0} answered={answered:.2} unknown_m={unseen_m:.0} covered={covered:.0}/{way:.0} cover={cover:.2} info={info:.0}]"), from: 0.0 });
+            return Then::NextOption;
+        }
+        Then::NextKind
+    }
+}

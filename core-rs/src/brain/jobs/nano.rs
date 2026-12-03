@@ -1,0 +1,130 @@
+//! The builder's nano jobs: kind `nano` of `JOB_KINDS`, weighed for each option in `Brain::jobs`.
+
+use crate::brain::Brain;
+use crate::brain::econ::{Eco, Pick};
+use crate::brain::jobs::{JobCtx, Then};
+use crate::defs::Def;
+use crate::game::{Game, Vec3};
+
+impl Brain {
+    /// A builder building (nano turret): its build power where the work is
+    pub(crate) fn job_nano(&self, g: &Game, eco: &Eco, cx: &mut JobCtx, opt: i32, d: &Def) -> Then {
+        let JobCtx { o, b, h, ev, .. } = *cx;
+        let out = &mut cx.out;
+        if d.builder && !d.factory && d.build_speed > 0.0 {
+            // a construction turret is build power for a lab of ours in its reach: the lab makes more of the same
+            // units, as a second lab would, for the turret's cost and without a lab's frame - the share of the lab's
+            // draw its build power adds (rs106: 8 tier-1 labs, 4000 metal of frames, against BARb's one lab and 4
+            // turrets; the option was never offered, a static builder fell through every case)
+            let labs: Vec<(i32, Vec3)> = self
+                .world
+                .own
+                .values()
+                .filter(|q| {
+                    q.done
+                        && self
+                            .def(q.def)
+                            .is_some_and(|qd| qd.factory && qd.build_speed > 0.0)
+                })
+                .map(|q| (q.def, q.pos))
+                .collect();
+            let mut best: Option<(f32, f32, Vec3, String, f32)> = None;
+            for &(ld, lp) in &labs {
+                let Some(ldef) = self.def(ld) else { continue };
+                let Some(pos) = self.build_site(g, opt, lp, d.build_distance, 0) else {
+                    continue;
+                };
+                // in reach: its build range to the lab's footprint edge
+                if pos.d2(&lp)
+                    > d.build_distance + (ldef.xsize.max(ldef.zsize) * 8) as f32 / 2.0
+                {
+                    continue;
+                }
+                let (ldm, _) = self.lab_draw(ldef);
+                let dm = ldm * d.build_speed / ldef.build_speed;
+                let tt = self.travel_secs(g, b, o.pos, pos);
+                if !tt.is_finite() {
+                    continue;
+                }
+                let tb = self.build_secs(eco, b.build_speed, d);
+                let left = (h - tt - tb).max(0.0);
+                if left <= 0.0 {
+                    continue;
+                }
+                // the metal it takes, as a lab's: the free flow first, then what our spending uses now, which no
+                // longer makes what our labs make of it
+                let owed: f32 = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|q| !q.done)
+                    .filter_map(|q| {
+                        self.def(q.def).filter(|qd| !qd.mobile).map(|qd| {
+                            qd.cost_m
+                                * (1.0 - q.hp / qd.health.max(f32::EPSILON)).clamp(0.0, 1.0)
+                        })
+                    })
+                    .sum();
+                let inc = eco
+                    .m_inc
+                    .max(self.def(self.our_com).map(|c| c.make_m).unwrap_or(0.0));
+                let free = (inc + (eco.m_cur - owed) / left - eco.spend_m).max(0.0);
+                let disp = (dm - free).max(0.0).min(eco.spend_m);
+                let flow = dm.min(free + disp);
+                let e_ratio = if eco.dem_m > 0.0 {
+                    eco.dem_e / eco.dem_m
+                } else {
+                    0.0
+                };
+                let e_free =
+                    (eco.e_inc + eco.e_cur / left - eco.dem_e).max(0.0) + disp * e_ratio;
+                let made = self.lab_output_value(
+                    g,
+                    eco,
+                    ldef,
+                    lp,
+                    flow * left,
+                    e_free * left,
+                    tt + tb,
+                    left,
+                );
+                // what it takes leaves our spending only once the turret works (tt + tb), with the same energy: valued
+                // from now, the kept units met the enemy early (force) while the turret's met it late, so the turret
+                // read as a loss whatever it added (rs206 f=1785: `nano:armnanotc v=-3686 made=7566 kept=10966`;
+                // f=4965 `made=4808 kept=6584`) - no Construction Turret before 16:13, as the lab bug (#139)
+                let kept = if disp > 0.0 {
+                    self.lab_output_value(
+                        g,
+                        eco,
+                        ldef,
+                        lp,
+                        disp * left,
+                        e_free.min(disp * e_ratio) * left,
+                        tt + tb,
+                        left,
+                    )
+                } else {
+                    0.0
+                };
+                let v = made - kept - d.value(ev);
+                if best.as_ref().is_none_or(|x| v > x.0) {
+                    best = Some((v, tt + tb, pos, format!("[lab={} bp={:.0}/{:.0} dm={dm:.1} free={free:.1} disp={disp:.1} made={made:.0} kept={kept:.0} left={left:.0}]", ldef.name, d.build_speed, ldef.build_speed), tt));
+                }
+            }
+            if let Some((v, busy, pos, note, _)) = best {
+                out.push(Pick {
+                    def: opt,
+                    pos,
+                    value: v,
+                    face: v,
+                    busy,
+                    what: "nano",
+                    note,
+                    from: 0.0,
+                });
+            }
+            return Then::NextOption;
+        }
+        Then::NextKind
+    }
+}

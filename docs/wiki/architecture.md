@@ -57,8 +57,10 @@ A decision lists its options, values each one on one scale (metal-equivalent ove
 | builder building (nano turret) | `jobs/nano.rs` |
 | lab | `jobs/lab.rs` |
 
-A kind is taken out or added by its line in `JOB_KINDS`. What every kind shares (the hold of the spots, the lab's
-rate, the pricing after the list) lives in `JobCtx`.
+A kind is taken out or added by its line in `JOB_KINDS`. What the kinds share (the builder, the horizon, the hold of
+the spots, and what they have found so far: the jobs, the extractor and tower picks, the planned lab's draw and its
+rate) lives in `JobCtx`; the pricing after the list stays in `jobs`. A kind returns `Then::NextOption` when the option
+is done with, and `Then::NextKind` to let the next kind weigh it too.
 
 ## Layer 4: the scheduler (`brain/budget.rs`)
 
@@ -84,5 +86,5 @@ Migration from the one-struct brain (2026-12-03), in this order. Each step passe
 3. Done: scheduler: `Budget` out of `Brain`'s fields; value code reads `budget.cut()`, never `miss_over`.
 4. Done: estimators: `est/walk.rs`, `est/raid.rs`, `est/hold.rs` out of `econ.rs` (1,254 lines). The force estimators
    (`enemy_ctx`, `force_value`) stay in `army.rs` with the force types they share.
-5. Decisions: `jobs` split into its job kinds.
+5. Done: decisions: `jobs` split into its seven kinds in `brain/jobs/` (1,347 lines out of `econ.rs`, now 5,613).
 6. Clean-up: misplaced doc comments, dead fields, the wiki's `file:line` references.

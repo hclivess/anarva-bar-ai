@@ -1,0 +1,298 @@
+//! The builder's lab jobs: kind `lab` of `JOB_KINDS`, weighed for each option in `Brain::jobs`.
+
+use crate::brain::Brain;
+use crate::brain::econ::{Eco, Pick, TimeOnDrop};
+use crate::brain::jobs::{JobCtx, Then};
+use crate::defs::Def;
+use crate::game::{Game, Vec3};
+use crate::world::Job;
+
+impl Brain {
+    /// A lab: the units it turns metal into, and what it plans to draw once it stands
+    pub(crate) fn job_lab(&self, g: &Game, eco: &Eco, cx: &mut JobCtx, opt: i32, d: &Def) -> Then {
+        let JobCtx { bid, o, b, h, ev, .. } = *cx;
+        let out = &mut cx.out;
+        let (mut planned, mut planned_e, mut lab_rate) = (cx.planned, cx.planned_e, cx.lab_rate);
+        if d.factory {
+            // a lab is worth what it makes: the net value per metal of its best product, times the metal it turns
+            // into products while it works - its draw, up to the income nobody else spends plus the stock it drains
+            let (dm, de) = self.lab_draw(d);
+            let place = o.pos.lerp(
+                &self.enemy_home,
+                b.build_distance / o.pos.d2(&self.enemy_home).max(1.0),
+            );
+            // a frame of this lab we already started is the job: the builder resumes it (a build order on the frame
+            // builds it on) and only what is left of it is still to pay. Every new site priced the whole lab afresh
+            // and the frames already up counted for nothing, so 53 Bot Lab, 8 Vehicle Plant and 17 Hovercraft
+            // Platform frames were left at 0-7% to decay, 35 of them in 9-12 min with metal at 0 (rs087)
+            let frame = self
+                .world
+                .own
+                .values()
+                .filter(|q| !q.done && q.def == opt)
+                .map(|q| (q.pos, (q.hp / d.health.max(f32::EPSILON)).clamp(0.0, 1.0)))
+                // and a frame another builder is on its way to place: it is the lab already, at nothing done. Seen
+                // only once placed, the builder walking to it 266 s off left the lab unbegun, and the next builder
+                // began a second Advanced Vehicle Plant 90 frames later (rs259 f=30960 #21447 at (2152,1416), f=31050
+                // #25767 at (968,728)); four were begun on 14-24 income, two never finished. The Hooked winners
+                // built one advanced lab each (f644ae, 1415ee)
+                .chain(
+                    self.claims
+                        .iter()
+                        .filter(|c| c.0 == opt && c.2 != bid)
+                        .map(|c| (c.1, 0.0)),
+                )
+                .min_by(|x, y| x.0.d2(&o.pos).total_cmp(&y.0.d2(&o.pos)));
+            // the sites: about the builder, and about home - where the commander works and the first fighters stand.
+            // Searched about the builder alone, the commander's walk chose the place: it built the corner extractor
+            // first and the Bot Lab went up there, 1150 from home, and died to the first two Instigators at 2:32
+            // while the commander built at home (rs163; at 0:00 the site by home `lab:armlab@2384,1408 v=3966`, at
+            // 0:49 only the corner `@2864,272 v=3171` was in the list)
+            let sites: Vec<(Vec3, f32, String)> = match frame {
+                Some(f) => vec![(f.0, f.1, String::new())],
+                None => {
+                    let at_home = self.home.lerp(
+                        &self.enemy_home,
+                        b.build_distance / self.home.d2(&self.enemy_home).max(1.0),
+                    );
+                    let mut v: Vec<(Vec3, f32, String)> = Vec::new();
+                    for c in [place, at_home] {
+                        let t_site = TimeOnDrop::new(self, "lab.site");
+                        let found = self.lab_site(g, opt, c, b.build_distance * 4.0);
+                        drop(t_site);
+                        let Some((p, facing, note)) = found else {
+                            continue;
+                        };
+                        if v.iter().any(|x| x.0.d2(&p) < 1.0) {
+                            continue;
+                        }
+                        let mut faced = self.lab_facing.borrow_mut();
+                        if let Some(e) = faced.iter_mut().find(|e| e.0.d2(&p) < 1.0) {
+                            e.1 = facing;
+                        } else {
+                            faced.push((p, facing));
+                        }
+                        v.push((p, 0.0, note));
+                    }
+                    v
+                }
+            };
+            for (pos, done_part, lab_note) in sites {
+                let cost_left = d.value(ev) * (1.0 - done_part);
+                let tt = self.travel_secs(g, b, o.pos, pos);
+                // built with the help of every builder that has no job of its own: those help the nearest unfinished
+                // building (help), as a player puts every spare constructor on the advanced lab (rs078:
+                // `lab:armalab@2712,2664 ... left=11` at one builder's pace with metal banked 1596-2349 at 11-13 min and
+                // 26 builders; BARb's advanced lab at 13:39)
+                let spare: f32 = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|q| {
+                        q.done
+                            && q.id != bid
+                            && !self.army.has(q.id)
+                            && matches!(q.job, Job::None | Job::Assist(_))
+                    })
+                    .filter_map(|q| self.def(q.def).filter(|qd| qd.builder && qd.mobile))
+                    .map(|qd| qd.build_speed)
+                    .sum();
+                let tb = self.build_secs(eco, b.build_speed + spare, d) * (1.0 - done_part);
+                let left = (h - tt - tb).max(0.0);
+                let inc = eco
+                    .m_inc
+                    .max(self.def(self.our_com).map(|c| c.make_m).unwrap_or(0.0));
+                // one balance: the stock spread over the time left joins the income before what is already spent comes
+                // off, so a lab that already drains the stock leaves none of it to another
+                // (the labs we have draw what their own picks cost - already in what is spent: a lab making Pawns
+                // does not spend what its costliest unit would; rs028 banked 1100-3000 metal with two labs at 48 m/s)
+                // (a lab done past the horizon makes nothing within it: no stock is spread over no time)
+                if left <= 0.0 {
+                    continue;
+                }
+                // the metal still owed to our unfinished buildings is spoken for: a frame waits for its builder to come
+                // back, and a builder that left (a raid) cuts the spend without freeing what the frame still needs
+                // (rs082: builders fleeing two raiders cut spend 15.0 -> 4.8, `free=7.9 disp=0.0`, and 11 lab frames
+                // went up 3:12-4:05 - 8 Aircraft Plants - one of them finished)
+                let owed: f32 = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|q| !q.done)
+                    .filter_map(|q| {
+                        self.def(q.def).filter(|qd| !qd.mobile).map(|qd| {
+                            qd.cost_m
+                                * (1.0 - q.hp / qd.health.max(f32::EPSILON)).clamp(0.0, 1.0)
+                        })
+                    })
+                    .sum();
+                let free = (inc + (eco.m_cur - owed) / left - eco.spend_m).max(0.0);
+                // beyond the free metal it can take what our spending uses now, as a player moves the metal from the
+                // tier-1 lab to the advanced one: that metal then no longer makes what it makes now (pM a metal); it
+                // pays where the lab makes more of it (rs080: armalab `free=0.0 made=-0` in every pick 10-15 min with
+                // all income spent, v=-2859; no advanced lab, no Moho all game)
+                // a lab like one we have (built or under way) makes the same units of the same metal: moving our metal to it
+                // gains nothing, so it pays only from what our labs leave unspent. Valued on the moved metal, the gap
+                // between the two was its place and the constructor counted on one side, and a second Bot Lab
+                // (rs242 f=8955 `free=2.9 disp=4.4`) and a second Advanced Vehicle Plant (f=106905 `free=0.0 disp=19.7
+                // made=127938 kept=101688`) went up with income stuck at 41.9 and 4-5 of 6-7 labs idle; no Hooked
+                // winner built two of one lab before 8:49 (1415ee: Bot Lab, Aircraft Plant, Bot Lab)
+                let twin = self.world.own.values().any(|q| {
+                    self.def(q.def)
+                        .is_some_and(|qd| qd.factory && qd.name == d.name)
+                });
+                // - and no more than our income and store can pay over that time: the spending of the moment is the
+                // store going into the first lab, gone with it (rs249 f=1080: `spend=30.0 mInc=2.0`, a Hovercraft
+                // Platform at 0:37 credited with `disp=9.1` a second, `v=1229`; begun, 74% paid, left to decay)
+                let disp = if twin {
+                    0.0
+                } else {
+                    (dm - free)
+                        .max(0.0)
+                        .min(eco.spend_m)
+                        .min(eco.m_inc + eco.m_cur / left.max(f32::EPSILON))
+                };
+                let flow = dm.min(free + disp);
+                // and the units need their energy too: what our income and store leave over after what is drawn now,
+                // plus what the moved spending drew (no converter turns the free metal into energy)
+                let e_ratio = if eco.dem_m > 0.0 {
+                    eco.dem_e / eco.dem_m
+                } else {
+                    0.0
+                };
+                let e_free =
+                    (eco.e_inc + eco.e_cur / left - eco.dem_e).max(0.0) + disp * e_ratio;
+                let made = self.lab_output_value(
+                    g,
+                    eco,
+                    d,
+                    pos,
+                    flow * left,
+                    e_free * left,
+                    tt + tb,
+                    left,
+                );
+                if free < dm && flow * left > 0.0 {
+                    lab_rate = lab_rate.max((made + flow * left) / (flow * left));
+                }
+                // the moved metal no longer makes what our labs make of it now: the best of them, with that metal and
+                // its energy over the same time (rs081: the moved metal valued at pM=1.00, as if our Bot Lab made
+                // nothing of it - a second and third Bot Lab at 4:02 and 4:44 took the first one's 7.3 metal/s, made
+                // 3490-5873 'over' it, and the army stood at 0 against 1174-1348)
+                let kept = if disp > 0.0 {
+                    let labs: Vec<(i32, Vec3)> = self
+                        .world
+                        .own
+                        .values()
+                        .filter(|q| q.done && self.def(q.def).is_some_and(|qd| qd.factory))
+                        .map(|q| (q.def, q.pos))
+                        .collect();
+                    labs.iter()
+                        .filter_map(|&(ld, lp)| {
+                            self.def(ld).map(|ldef| {
+                                self.lab_output_value(
+                                    g,
+                                    eco,
+                                    ldef,
+                                    lp,
+                                    disp * left,
+                                    e_free * left,
+                                    tt + tb,
+                                    left,
+                                )
+                            })
+                        })
+                        .fold(0.0, f32::max)
+                } else {
+                    0.0
+                };
+                // the moved metal leaves our lab only once the new one is done (tt + tb): until then our lab spends it,
+                // so both are valued over that same window, and with the same energy: the free energy is the
+                // economy's, which our lab draws as well as a new one (given to the new lab alone, it made more units
+                // of the same metal). Valued from now, the metal our lab spends before the armies
+                // meet was force while the new lab's later share was metal at pM, and the delay itself read as a gain
+                // (rs206 f=3660: a second Bot Lab at pM=14.04, `free=0.0 disp=7.3 made=70854 kept=62389`, while the
+                // first one's metal at 4/s already went to Construction Bots; the winners add build power there)
+                let v = made - kept - cost_left;
+                // at face, metal at 1: the job's record prices pM (`worth / drawn` of the jobs under way), so a lab valued
+                // at pM fed pM itself (rs085: `pM=10.56` at 23:00 with metal stalled and 183 energy/s wasted, extractors
+                // at v=36404 and a converter at 154)
+                let fe = Eco {
+                    p_m: 1.0,
+                    ..eco.clone()
+                };
+                let face = if eco.p_m > 1.0 {
+                    let made_f = self.lab_output_value(
+                        g,
+                        &fe,
+                        d,
+                        pos,
+                        flow * left,
+                        e_free * left,
+                        tt + tb,
+                        left,
+                    );
+                    let kept_f = if disp > 0.0 {
+                        self.world
+                            .own
+                            .values()
+                            .filter(|q| q.done)
+                            .filter_map(|q| {
+                                self.def(q.def).filter(|qd| qd.factory).map(|ldef| {
+                                    self.lab_output_value(
+                                        g,
+                                        &fe,
+                                        ldef,
+                                        q.pos,
+                                        disp * left,
+                                        e_free * left,
+                                        tt + tb,
+                                        left,
+                                    )
+                                })
+                            })
+                            .fold(0.0, f32::max)
+                    } else {
+                        0.0
+                    };
+                    made_f - kept_f - cost_left
+                } else {
+                    v
+                };
+                // the lab is planned once it would pay fed in full: the extractors that feed it are worth its draw
+                // (an extractor and the lab that spends it are one decision - neither pays without the other)
+                if v > 0.0
+                    || (flow < dm
+                        && self.lab_output_value(
+                            g,
+                            eco,
+                            d,
+                            pos,
+                            dm * left,
+                            e_free * left,
+                            tt + tb,
+                            left,
+                        ) > d.value(ev))
+                {
+                    planned = planned.max(dm);
+                    if de > planned_e.1 {
+                        planned_e = (dm, de);
+                    }
+                }
+                let note = format!("[{lab_note} frame={done_part:.2} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} made={made:.0} stakes={:.0} us={:.0} en={:.0}]", b.build_speed + spare, crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
+                out.push(Pick {
+                    def: opt,
+                    pos,
+                    value: v,
+                    face,
+                    busy: tt + tb,
+                    what: "lab",
+                    note,
+                    from: 0.0,
+                });
+            }
+        }
+        (cx.planned, cx.planned_e, cx.lab_rate) = (planned, planned_e, lab_rate);
+        Then::NextKind
+    }
+}
