@@ -2317,14 +2317,23 @@ impl Brain {
             .collect();
         let blind_reach = capturers.iter().map(|d| d.build_distance).fold(0.0, f32::max);
         let blind_speed = capturers.iter().map(|d| d.speed).fold(0.0, f32::max);
-        let reach: Vec<(Vec3, f32)> = self
+        // (where, its build reach, how far it may have gone since seen, in our sight or radar now). One capturing a unit of
+        // ours stands within its build reach of it, inside that unit's sight when the unit sees farther: a capturer not
+        // seen now is weighed only for the units that see less than its reach. Weighed for all with its walk since, a
+        // blip of long ago reached the whole army and every unit was asked at every update (rs278 tape_0 15:00: 9,903 of
+        // 9,912 `Unit_getCaptureProgress` a minute the answer of the time before)
+        let reach: Vec<(Vec3, f32, f32, bool)> = self
             .world
             .enemies
             .values()
-            .filter_map(|e| match self.def(e.def) {
-                Some(d) if d.can_capture => Some((e.pos, d.build_distance + e.uncertainty(&self.defs, f, blind_speed))),
-                None if !capturers.is_empty() => Some((e.pos, blind_reach + e.uncertainty(&self.defs, f, blind_speed))),
-                _ => None,
+            .filter_map(|e| {
+                let r = match self.def(e.def) {
+                    Some(d) if d.can_capture => d.build_distance,
+                    None if !capturers.is_empty() => blind_reach,
+                    _ => return None,
+                };
+                let now = e.los || e.radar;
+                Some((e.pos, r, e.uncertainty(&self.defs, f, blind_speed), now))
             })
             .collect();
         let ids: Vec<i32> = self.world.own.keys().copied().collect();
@@ -2334,7 +2343,12 @@ impl Brain {
             };
             let (was, at, def) = (o.capture, o.pos, o.def);
             let half = self.def(def).map_or(0.0, econ::footprint_half);
-            if was <= 0.0 && !reach.iter().any(|(p, r)| p.d2(&at) <= r + half) {
+            let los = self.def(def).map_or(0.0, |d| d.los);
+            if was <= 0.0
+                && !reach
+                    .iter()
+                    .any(|&(p, r, unc, now)| (now || los < r + half) && p.d2(&at) <= r + half + unc)
+            {
                 continue;
             }
             let p = g.unit_capture_progress(id);
