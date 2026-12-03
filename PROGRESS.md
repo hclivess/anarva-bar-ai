@@ -3634,3 +3634,26 @@ filled the share. Two causes:
   - Clean-up: seven doc comments sat above the wrong item since the port (71aa2a5); `ctr_cut`, `ctr_army_cut` and
     `m_stored` were written and never read, and `m_stored` was the only use of the store read each slow update
     (`g.current(res_m)`): one engine question an update asked for nothing. Same decisions (tools/same.py).
+
+## 2026-12-03: end to end on the headless engine (e2e001-003); orders read as lost by a kept queue
+
+`tools/e2e.py` plays a 6-minute game with the installed AI (Armada against Cortex, All That Glitters, start chosen in
+game) and checks it from its record, ten checks (README, *Tools*).
+
+- **e2e001**, after the brain-layer install: 9 of 9, and the spectator found every build order read as lost and resent:
+  21 resends in 6 minutes, each `held` the frame after its resend, the slowest order climbing 2 frames a time (30 to 64).
+  rs275, before the queue cache: 2 resends, delays 31 33 42; rs278 (8v8, recorded with it): 2,071 resends.
+- Cause, 1ded318 (the queue kept until an event): an order reaches the queue 30-50 frames after it is sent and no event
+  tells it, so the queue read in the frame of the order stood until the resend let it go. Not caught offline: rs275 was
+  recorded before the cache, and its replay tells every changed queue as an event.
+- Fix (`Game::orders_sent`): a unit with an order on its way has its queue read each update, a build until its own order
+  is in it (e2e002: a queue changed by the build before it ending read as arrived), a later move or leave order not ending
+  the wait. e2e002: 6 resends; **e2e003: 4, delays 30 33 44 46 49, held 1-10 frames after their resend** (real late
+  orders; the stale queue gave exactly 1). e2e.py's `orders` check fails when most resends are held the frame after.
+- same.py baseline re-recorded (rs275: 30,427 orders, 46,598 lines; rs278: 3,182 and 10,571).
+- What the spectators saw in play (docs/spectator/e2e001-003.md), against all 110 1v1 winners (none on this map): the
+  commander's first job is the Bot Lab with no extractor or energy (`lab first: the others wait least after it`), metal
+  income 2.0 to 3:00, 0 extractors at 1:00 against their 3; at 6:00 7-8 extractors and 14.8-18.0 metal against 14 and
+  30.5. Also: a Radar at 0 energy (e2e001, e2e003), a lone Pawn into Guard towers, an Incisor or a Rascal raiding for
+  1:46-4:00 unanswered, labs picked on an empty bank and never finished, the enemy army believed at a third of the truth
+  from 4:00 while their shown income rose.

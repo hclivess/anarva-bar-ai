@@ -135,6 +135,15 @@ pub struct Game {
     /// own events. Read again at every event of the game, 85,903 of 86,480 queue questions a game minute were the answer
     /// already had (rs275 replayed, 23:00: `Unit_getCurrentCommands`, `Unit_CurrentCommand_getId/getParams`)
     orders_told: std::cell::Cell<bool>,
+    /// Units with an order sent and not yet in their queue, with the queue before it (when it was read): the order reaches
+    /// the queue some frames on (30-42, e2e001 and rs275 `[ANV-DELAY]`) and no event tells it, so their queue is read again
+    /// each update until it holds the order (a build: its def's order), or, for another order, until it differs from the
+    /// one before; or an event of the unit tells it. A build waits for its own order: the queue changed by the build before
+    /// it ending read as the new one arrived (e2e002 f=6391-6434, held the frame after its resend). Kept until the next event, the
+    /// queue read in the frame of the order stood as the order's: every build order read as lost and resent, and the
+    /// slowest order rose 2 frames with each (e2e001: 21 resends in 6 minutes, `the slowest order took` 30 to 63; rs275,
+    /// read again at every update: 2 in 34)
+    orders_sent: std::cell::RefCell<crate::det::HashMap<c_int, (Option<Vec<(i32, Vec<f32>)>>, Option<i32>)>>,
     /// A queue's length alone, for a unit whose orders were not read (`unit_order_count`), let go with them. Asked anew at
     /// each look at a builder's head, 11,340 of 11,344 a game minute were the answer already had (rs275 replayed with the
     /// finished orders told, 23:00: `Unit_getCurrentCommands@cv.head`)
@@ -215,6 +224,7 @@ impl Game {
             orders_seen: Default::default(),
             count_seen: Default::default(),
             orders_told: Default::default(),
+            orders_sent: Default::default(),
             fdef_seen: Default::default(),
             feature_seen: Default::default(),
             feature_cells: Default::default(),
@@ -251,8 +261,19 @@ impl Game {
         // (rs275 replayed, 23:00: `Unit_getCurrentCommands` 27,470 of 28,228 asked again for the answer they had)
         if (COMMAND_UNIT_BUILD..=COMMAND_UNIT_CUSTOM).contains(&topic) || topic == COMMAND_UNIT_RECLAIM_FEATURE {
             let u = unsafe { *(data as *mut T as *const c_int) };
-            self.orders_seen.borrow_mut().remove(&u);
+            let before = self.orders_seen.borrow_mut().remove(&u);
             self.count_seen.borrow_mut().remove(&u);
+            // a build is told by its own order in the queue (`-def`, the engine's id of a build order)
+            let want = (topic == COMMAND_UNIT_BUILD)
+                .then(|| -unsafe { (*(data as *mut T as *const SBuildUnitCommand)).toBuildUnitDefId });
+            // the first order's queue before stands for a second one sent before the first arrived; the latest build is
+            // waited for, and a move or leave order after it does not end the wait (e2e002 f=6181-6434: an `[ANV-SAFE] leave`
+            // sent while a build was on its way, the queue's change by it read as the build arrived)
+            let mut sent = self.orders_sent.borrow_mut();
+            let e = sent.entry(u).or_insert((before, None));
+            if want.is_some() {
+                e.1 = want;
+            }
         }
         cb!(
             self,
@@ -457,6 +478,20 @@ impl Game {
         }
         let v = self.unit_orders_read(u);
         self.orders_seen.borrow_mut().insert(u, v.clone());
+        let mut sent = self.orders_sent.borrow_mut();
+        match sent.get_mut(&u) {
+            Some((_, Some(id))) => {
+                if v.iter().any(|o| o.0 == *id) {
+                    sent.remove(&u);
+                }
+            }
+            // read in the frame it was sent, or not read before: what is read now is the queue the order has to change
+            Some((b @ None, None)) => *b = Some(v.clone()),
+            Some((Some(b), None)) if *b != v => {
+                sent.remove(&u);
+            }
+            _ => {}
+        }
         v
     }
     fn unit_orders_read(&self, u: c_int) -> Vec<(i32, Vec<f32>)> {
@@ -494,10 +529,12 @@ impl Game {
         }
         self.orders_seen.borrow_mut().remove(&u);
         self.count_seen.borrow_mut().remove(&u);
+        self.orders_sent.borrow_mut().remove(&u);
     }
     /// A unit died or changed hands: its id may come back as another unit
     pub fn forget_unit(&self, u: c_int) {
         self.unit_seen.borrow_mut().remove(&u);
+        self.orders_sent.borrow_mut().remove(&u);
     }
     /// The engine's slope map: squares of 16 elmos (half the heightmap's), row by row, and the row's width.
     pub fn slope_map(&self) -> (Vec<f32>, usize) {
@@ -518,6 +555,11 @@ impl Game {
         }
         let n = cb!(self, Unit_getCurrentCommands, u);
         self.count_seen.borrow_mut().insert(u, n);
+        // a queue of another length than before the order has it (one of the same length is told by a full read or an event)
+        let mut sent = self.orders_sent.borrow_mut();
+        if sent.get(&u).is_some_and(|(b, want)| want.is_none() && b.as_ref().is_some_and(|b| b.len() as i32 != n)) {
+            sent.remove(&u);
+        }
         n
     }
     pub fn unit_resource_use(&self, u: c_int, res: c_int) -> f32 {
@@ -542,6 +584,12 @@ impl Game {
         if !self.orders_told.get() {
             self.orders_seen.borrow_mut().clear();
             self.count_seen.borrow_mut().clear();
+        } else {
+            let (mut seen, mut count) = (self.orders_seen.borrow_mut(), self.count_seen.borrow_mut());
+            for u in self.orders_sent.borrow().keys() {
+                seen.remove(u);
+                count.remove(u);
+            }
         }
     }
     fn econ(&self, kind: u8, res: c_int, read: impl FnOnce() -> f32) -> f32 {

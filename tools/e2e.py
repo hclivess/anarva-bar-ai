@@ -12,6 +12,10 @@ FAIL with what it read:
   builds     its builders took jobs (`[ANV-PICK]`, `[ANV-ORDER]`) and its lab made units (`[ANV-FAC]`)
   economy    the economy model ran (`[ANV-SIM]`) and the per-minute checklist line came (`[ANV-CHECK]`)
   army       the army was commanded (`[ANV-ARMY]`)
+  orders     resent orders are not, most of them, "held" the frame after their resend: that is a stale queue, every order
+             read as lost and the slowest order climbing 2 frames a time (e2e001: 17 of 19, 30 to 64). One late order
+             landing just after its resend happens (e2e003: 1 of 4, a Solar at 46 frames; delays 30 33 44 46 49, as
+             rs275's 31 33 42 before the queue cache)
   reached    the game reached the cap: the last frame the AI logged is within one minute of it
   clean      no panic of the core, no error line from the AI (the harness's own widget errors are not the AI's)
   record     the demo and the decision tape are on disk and not empty (a game must leave its full record)
@@ -70,6 +74,15 @@ def check(g, a):
     put('builds', n('PICK') > 0 and n('ORDER') > 0 and n('FAC') > 0, f'PICK={n("PICK")} ORDER={n("ORDER")} FAC={n("FAC")}')
     put('economy', n('SIM') > 0 and n('CHECK') > 0, f'SIM={n("SIM")} CHECK={n("CHECK")}')
     put('army', n('ARMY') > 0, f'ARMY={n("ARMY")}')
+    resent = {}
+    for l in tags.get('ORDER', []):
+        m = re.search(r'f=(\d+) u=(\d+) build \S+ resent', l)
+        if m:
+            resent[(m.group(2), int(m.group(1)))] = l
+    stale = [l for l in tags.get('DELAY', []) if (m := re.search(r'f=(\d+) u=(\d+)', l))
+             and (m.group(2), int(m.group(1)) - 1) in resent]
+    put('orders', 2 * len(stale) <= len(resent), f'{len(resent)} resent, {len(stale)} held the frame after their resend, '
+        f'{n("DELAY")} [ANV-DELAY]' + (f': {stale[-1].split("[ANV-DELAY]")[-1].strip()[:90]}' if stale else ''))
     cap = int(a.game_minutes * 60 * FPS)
     put('reached', last_f >= cap - 60 * FPS, f'last AI frame {last_f} ({last_f / FPS / 60:.1f} min) of the cap {cap}')
     panic = [l for l in text if 'panicked' in l or 'RUST_BACKTRACE' in l]
