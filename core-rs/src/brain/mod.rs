@@ -212,11 +212,8 @@ pub struct Brain {
     /// the army tick's run cut short, its passes taken this tick and in the last (and the tick), and the runs cut
     pub army_run: Option<crate::brain::army::ArmyRun>,
     pub army_passes: (i64, i64, i32),
-    pub ctr_army_cut: i64,
     /// the attack targets the army has weighed (`army_share` counts them)
     pub army_looks: std::cell::Cell<i64>,
-    /// picks cut short and taken up again on the next frame
-    pub ctr_cut: i64,
     /// our finished ground fighters (the commander among them) and armed buildings, (place, def) in id order: every
     /// spot's hold walked all we own for them (rs266 39:00 replayed: 766 `spot_held`s on one builder's pick, each over
     /// ~160 units twice). Kept while `world.own_gen` stands
@@ -324,8 +321,6 @@ pub struct Brain {
     wreck_watch: Vec<(Vec3, i32, i32, i32)>,
     /// The defs whose wreck share has been read.
     wreck_read: BTreeSet<i32>,
-    /// metal in our store at the last slow update
-    pub m_stored: f32,
     /// the most our extractors and commander have yielded at once
     pub our_peak_inc: f32,
     /// metal income now (/s)
@@ -743,10 +738,8 @@ impl Brain {
             pick_cut: None,
             army_run: None,
             army_passes: (0, 0, -1),
-            ctr_army_cut: 0,
             army_looks: std::cell::Cell::new(0),
             pick_jobs: None,
-            ctr_cut: 0,
             plan_seen: std::cell::RefCell::new((-1, Default::default())),
             tower_seen: Default::default(),
             own_lists_cache: std::cell::RefCell::new((u64::MAX, Default::default())),
@@ -783,7 +776,6 @@ impl Brain {
             wreck_watch: Vec::new(),
             wreck_after: -1,
             wreck_read: BTreeSet::new(),
-            m_stored: 0.0,
             our_peak_inc: 0.0,
             m_inc: 0.0,
             start_m: -1.0,
@@ -1587,7 +1579,7 @@ impl Brain {
         if let Some(d) = seen_com {
             self.learn_commander(d, false);
         }
-        let (mi, mc) = (g.income(g.res_m), g.current(g.res_m));
+        let mi = g.income(g.res_m);
         let dt = SLOW as f32 / FPS;
         // what they earn, as a player reads it: at least what the extractors of theirs we have seen (and not seen die)
         // yield on their spots, plus their commander; at least what we earn (they play the same map). Taken as what we
@@ -1734,7 +1726,6 @@ impl Brain {
         });
         self.their_income_total += self.their_m_inc * dt;
         self.m_inc = self.metal_flow(g, mi);
-        self.m_stored = mc;
         self.h = self.horizon(g);
         self.now = g.frame as f32 / FPS;
         // what our eyes cover now: a spot inside some unit's sight radius is seen this frame

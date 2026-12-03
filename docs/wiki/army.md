@@ -2,11 +2,11 @@
 
 [Back to the tree](index.md)
 
-Every armed mobile non-builder that finishes joins the army (`on_finished`, mod.rs:1733 -> `Army::join`, army.rs:70). The
-army is commanded by `army_tick` (army.rs:1798), once a second, on its own frame (`f % 30 == 7`, mod.rs:1170), with its
+Every armed mobile non-builder that finishes joins the army (`on_finished`, mod.rs:2116 -> `Army::join`, army.rs:82). The
+army is commanded by `army_tick` (army.rs:1944), once a second, on its own frame (`f % 30 == 7`, mod.rs:1444), with its
 work spread over the frames to the next tick (`ArmyRun`, below and [frame-budget.md](frame-budget.md)). The force model it
 reads also values every fighter a lab makes ([labs.md](labs.md#fighter-batch-rs081-rs082-rs087-rs092-rs093-rs202)) and the stakes
-of every extractor and tower. How each member fires once it is at its place is the micro (below, mod.rs:2096).
+of every extractor and tower. How each member fires once it is at its place is the micro (below, mod.rs:2546).
 
 ```mermaid
 flowchart TD
@@ -40,33 +40,33 @@ flowchart TD
   click Value "#labs"
 ```
 
-## The force model (army.rs:86-1087)
+## The force model (army.rs:98-1099)
 
 ### Strength and share
 
-- `Force { dps, hp }`; `strength = sqrt(dps x hp)` (army.rs:139-148).
-- `share(a, b) = a^2 / (a^2 + b^2)`, and 0.5 when both are 0 (army.rs:152). A force twice as strong ends the fight with
+- `Force { dps, hp }`; `strength = sqrt(dps x hp)` (army.rs:151-160).
+- `share(a, b) = a^2 / (a^2 + b^2)`, and 0.5 when both are 0 (army.rs:164). A force twice as strong ends the fight with
   sqrt(3)/2 of itself.
-- `stakes_of` (army.rs:163): `2 x inc x H`, `inc` = max(our metal income, our commander's make): both economies' income over
+- `stakes_of` (army.rs:175): `2 x inc x H`, `inc` = max(our metal income, our commander's make): both economies' income over
   the horizon, theirs taken as ours while unseen.
-- `dps_vs(a, mix)` (army.rs:283, cached per mix; `dps_vs_now`, army.rs:310): a's dps against a mix, each target weighted by
+- `dps_vs(a, mix)` (army.rs:295, cached per mix; `dps_vs_now`, army.rs:317): a's dps against a mix, each target weighted by
   its health, times `in_reach`.
-- `in_reach(a, t)` (army.rs:330): the share of its life `a` fires at `t`: an outranged unit walks the range gap under
+- `in_reach(a, t)` (army.rs:337): the share of its life `a` fires at `t`: an outranged unit walks the range gap under
   fire first (rs064: Pawns ranked over Hammers and Warriors and about 30 died to Pounders and Brutes).
-- `group_spacing` (army.rs:347): the median distance from each mobile unit to its nearest mobile neighbour, ours and theirs
+- `group_spacing` (army.rs:354): the median distance from each mobile unit to its nearest mobile neighbour, ours and theirs
   in sight, squared (rs180); area damage over a group uses it (`defs.spacing`).
 
 ### The two mixes
 
-- `their_options` (army.rs:193): what the labs of theirs we have seen make; before one is seen, their faction's tier 1
+- `their_options` (army.rs:205): what the labs of theirs we have seen make; before one is seen, their faction's tier 1
   (rs187: the scout saw a Vehicle Plant, the mix stayed every unit of tier 1 while a Gator burnt the base).
-- `enemy_mix` (army.rs:211): the armed mobile non-builders of theirs we know of, by kind and count. Before any is seen:
+- `enemy_mix` (army.rs:223): the armed mobile non-builders of theirs we know of, by kind and count. Before any is seen:
   every fighter of `their_options` that flies or can reach us by ground, **once each**. Towers are counted where they
   stand, not in the mix (rs091).
-- `our_mix` (army.rs:237): our army members; with none, each fighter our labs can make once; with no lab, each fighter
+- `our_mix` (army.rs:249): our army members; with none, each fighter our labs can make once; with no lab, each fighter
   the labs our commander can build would make (rs030-032: with no army, share(0,0) made no lab worth building).
 
-### Their army (`enemy_ctx`, army.rs:467)
+### Their army (`enemy_ctx`, army.rs:474)
 
 Taken once per frame (rs099: rebuilt per spot it slowed the game until the engine stopped the AI).
 
@@ -84,88 +84,88 @@ bound_m  = max(budget, min(unplaced + shown, max(made - dead, shown)))     (rs24
 unknown_m = max(max(budget, seen metal) - metal of their fighters in sight or on radar now, 0)
 ```
 
-- The enemy force is the stronger of the seen units and the scaled budget (`enemy_force_vs`, army.rs:427). Each of their
-  units fires on our army when it can hurt it, else on our buildings (`force_on`, army.rs:444; rs087: Thunderbirds read
+- The enemy force is the stronger of the seen units and the scaled budget (`enemy_force_vs`, army.rs:434). Each of their
+  units fires on our army when it can hurt it, else on our buildings (`force_on`, army.rs:451; rs087: Thunderbirds read
   Cortex vehicles as no force). Not mirrored from our own spending (rs124: the mirror read 1129 at 7:00 against a real 43;
   rs125).
 - `bound_m` is the army we cannot rule out: all metal we cannot place may be army, as much as their lab could make. Only
-  the commander's jobs read it (`enemy_force_bound`, army.rs:409); the army's fights take the budget (rs124).
+  the commander's jobs read it (`enemy_force_bound`, army.rs:416); the army's fights take the budget (rs124).
 
-**Note** (`prior_note`, army.rs:615, in `[ANV-ARMY]` and `[ANV-FAC]`): `[inc= earned= static= builders= shown= dead= rate=
+**Note** (`prior_note`, army.rs:622, in `[ANV-ARMY]` and `[ANV-FAC]`): `[inc= earned= static= builders= shown= dead= rate=
 cap= made= budget= unplaced= bound= fs= fe= mix=name xN(dps= hp= c=),...]`.
 
 ### Meeting and our army then
 
-- `meet_secs` (army.rs:686): distance home-enemy_home / their fastest ground fighter's speed; with no ground fighter among
+- `meet_secs` (army.rs:693): distance home-enemy_home / their fastest ground fighter's speed; with no ground fighter among
   their options, their planes; with none, their commander (rs226: a lone Aircraft Plant left made the distance divide by
   zero and read their army as 8.8e10 metal).
-- `our_force_met` (army.rs:733, `our_force_met_now` army.rs:745): our army now plus what our labs add by `meet`, at the rate
+- `our_force_met` (army.rs:740, `our_force_met_now` army.rs:752): our army now plus what our labs add by `meet`, at the rate
   our labs have made fighters so far (fighter metal out, alive or dead, over the time since our first lab), capped by our
   income x meet, spread over our mix (rs048, rs050). Cached per frame.
 
 ### What fighters are worth
 
-- `force_value(d, n, their_metal)` (army.rs:845): `stakes x (share(ours_met + n of d, met) - share(ours_met, base)) +
+- `force_value(d, n, their_metal)` (army.rs:846): `stakes x (share(ours_met + n of d, met) - share(ours_met, base)) +
   raid_value(d, n)`. The enemy answers with the same metal: it goes into whichever of their fighters (`their_fighters`,
-  army.rs:1082) makes them strongest against our army with or without the new units; their existing force is taken against
+  army.rs:1083) makes them strongest against our army with or without the new units; their existing force is taken against
   the army with the new units in it (rs078: area damage on a bigger clump).
-- `force_ctx` (army.rs:927): everything `force_value` reads that does not depend on the unit valued (both mixes, our force
+- `force_ctx` (army.rs:928): everything `force_value` reads that does not depend on the unit valued (both mixes, our force
   met, theirs, their fighters, the raid), once a frame. Each kind's dps against our mix is kept as two sums (`MixSum`,
-  army.rs:124), so adding n of one kind changes one term (rs264: 950k calls a game minute froze the game).
-- `fighter_value(d)` (army.rs:824): `force_value(d, 1, its own value)`, cached per epoch (rs266).
-- `raid_value(d, n)` (army.rs:980, `raid_value_in` army.rs:984): with raiders of theirs on our side, the stake of our
+  army.rs:135), so adding n of one kind changes one term (rs264: 950k calls a game minute froze the game).
+- `fighter_value(d)` (army.rs:831): `force_value(d, 1, its own value)`, cached per epoch (rs266).
+- `raid_value(d, n)` (army.rs:981, `raid_value_in` army.rs:984): with raiders of theirs on our side, the stake of our
   standing buildings (value + what they make over H, an extractor at its spot's metal) x the change in our share against
   those raiders when n of d join the army (rs052, rs053). The raid is the raiders in sight or on radar on our side, at
-  least the raid forecast to stand at home (`raid_ctx`, army.rs:1001; rs184, rs186; [raid-model.md](raid-model.md)).
-- `stand_at(at, rd)` (army.rs:809): our armed buildings and commander that fight raider kind `rd` at `at` for sure: within
+  least the raid forecast to stand at home (`raid_ctx`, army.rs:1002; rs184, rs186; [raid-model.md](raid-model.md)).
+- `stand_at(at, rd)` (army.rs:815): our armed buildings and commander that fight raider kind `rd` at `at` for sure: within
   their reach of it less the raider's own reach of them, so it cannot hit the building from outside them (rs218).
 
 ## The army tick
 
-### Spread over frames (`army_share`, army.rs:1779; `ArmyRun`, army.rs:15)
+### Spread over frames (`army_share`, army.rs:1925; `ArmyRun`, army.rs:15)
 
-A tick's passes run on the tick's frame and, if cut, on the frames after it up to the next tick (mod.rs:1184), never on a
+A tick's passes run on the tick's frame and, if cut, on the frames after it up to the next tick (mod.rs:1462), never on a
 slow update's frame. Each frame takes `army_share`: its share of the last tick's passes over the frames left, or, once
 this tick has taken more than the whole last one, as many as it has taken so far; at least 1. Counted, never timed: the
 same game decides the same on any machine (rs266: 76 passes on one frame took 40 ms). When the share is spent the loop
 stores an `ArmyRun` (the members still to decide, the raiders covered, the posts so far, the post groups, whether the
-carried posts were judged, the notes) and counts `ctr_army_cut` (army.rs:1987-1997). Posts are given and notes logged
+carried posts were judged, the notes) (army.rs:2150-2160). Posts are given and notes logged
 only when the run ends. See [frame-budget.md](frame-budget.md).
 
-### The start (`army_start`, army.rs:1829)
+### The start (`army_start`, army.rs:1975)
 
 - Prune the dead.
 - **Wedged** members (`army.stuck`, set by the scout, rs213) that moved more than their speed x the order delay are free
-  again: `[ANV-WEDGED] f= #u free` (army.rs:1852). A wedged member gets the body's orders but adds no strength or place to
-  it (army.rs:2001-2007).
+  again: `[ANV-WEDGED] f= #u free` (army.rs:2007). A wedged member gets the body's orders but adds no strength or place to
+  it (army.rs:2164-2170).
 - Spacing: when it changes, the force caches are cleared (rs264: a cached `held=39` against 32 fresh).
 - [Hunt](#hunt-detachments-armyrs1095), then [scout](scouting.md). The members not away (hunting or scouting) decide.
 
-### Their army in groups (army.rs:1934)
+### Their army in groups (army.rs:2089)
 
 Their armed units (their commander included) are read as a player reads them, in groups: units of one kind within one
 ground range of the group's first and with uncertainties within that range of each other form a group at their centre,
 whose disc `u` holds where every member may be (max of member uncertainty + distance to the centre). Every guard below
 walks the groups, not the units (rs259: unit by unit the army took 331 of 364 s a minute with 182 of theirs remembered).
 
-### Inputs per pass (army.rs:2002-2117)
+### Inputs per pass (army.rs:2165-2280)
 
 - `body` = the members not wedged; `c` = its centre; `speed` = its slowest member; `ours` = its force against `enemy_mix`;
   `army_m` = its metal; `our_range` = its shortest ground range; `walker` = the move type of its slowest kind (the route
   the army walks).
-- `home_force` (army.rs:2061): what stays home while the body is out: members posted or hunting, our armed buildings, and
+- `home_force` (army.rs:2233): what stays home while the body is out: members posted or hunting, our armed buildings, and
   our commander while it stands nearer our base than theirs (rs227).
 - `unseen` = the enemy force less the fighters seen.
 - `same`: the body is the one the last pass worked on (only a raider was skipped); the attack values, each raider's best
   meeting place and the raids are then taken from the memo, not worked out again (rs266: once per skip, the square of the
   raiders).
 
-### What can be there: `guard_in` (army.rs:2130)
+### What can be there: `guard_in` (army.rs:2302)
 
 `guard_in(p, t_arrive, react, from, army, mine, unseen_here)`: what can be at `p` when we arrive.
 
 - Each group counted by `mine` (all, or for a front only those whose nearest front is `p`) counts for `n x
-  disc_within(dist, u, reach + speed x (t_arrive - react))` (army.rs:3892): the share of the disc where it may be that lies
+  disc_within(dist, u, reach + speed x (t_arrive - react))` (army.rs:4098): the share of the disc where it may be that lies
   within its reach of `p`, as the lens of the two circles (rs041; rs258: a disc 1828 off grazing a reach of 1532 counted
   whole).
 - `react`: the seconds before they can know of the fight; their units walk toward it only from then (rs258).
@@ -173,23 +173,23 @@ walks the groups, not the units (rs259: unit by unit the army took 331 of 364 s 
   its speed x (t_arrive - react) covers the distance (rs033, rs072). With `from`, only what reaches `p` and not `from`
   is added. `army` leaves out towers and their commander (rs210).
 - Shorthands: `guard_kind(p, t, from, army)`, `guard_from(p, t, from)`, `guard(p, t)`, `guard_react(p, t, react, from)`
-  (army.rs:2200-2208).
+  (army.rs:2372-2380).
 
-### Posts carried from the last tick (army.rs:2209-2382)
+### Posts carried from the last tick (army.rs:2381-2554)
 
 The posts already out are judged first, each on the members at it and what stands there (rs191: re-picked from the body
 each tick, a post came and went every tick). Each post ends, and says why:
 
-- `[ANV-POST] f= #raider ended n= raider gone` (army.rs:2241), `raider unseen` (army.rs:2287; one unseen that hit ours
-  within 2 slow updates inside its disc plus reach is where it hit, rs218), `raider home` (army.rs:2304; rs203: a post held
-  8 units 4.5 min on a Brute parked at their base), `guarded #o gone` (army.rs:2314).
+- `[ANV-POST] f= #raider ended n= raider gone` (army.rs:2413), `raider unseen` (army.rs:2459; one unseen that hit ours
+  within 2 slow updates inside its disc plus reach is where it hit, rs218), `raider home` (army.rs:2476; rs203: a post held
+  8 units 4.5 min on a Brute parked at their base), `guarded #o gone` (army.rs:2486).
 - Otherwise judged with the stand there (`stand_at`, rs218): `a` = members + stand against their mix, `gs` =
   `guard_from(at, t_u + t_fight, c)`, `t_raider` = the raider's time into reach of the post. Dropped when `a <= gs` or
-  `t_raider > H`: `[ANV-POST] f= #raider dropped at (x,z) n= a= gs= t_raider= t_back=` (army.rs:2362); else kept, the
+  `t_raider > H`: `[ANV-POST] f= #raider dropped at (x,z) n= a= gs= t_raider= t_back=` (army.rs:2534); else kept, the
   members stay posted and the raider is covered: `[ANV-POST] f= #raider kept at (x,z) n= a= gs= t_fight= t_raider= t_back=`
-  (army.rs:2368; rs089, rs191).
+  (army.rs:2540; rs089, rs191).
 
-### Base loss (army.rs:2393-2436)
+### Base loss (army.rs:2565-2608)
 
 ```
 m_per_hp    = metal of our standing buildings / their hp                     (rs216: read as 1, 19 s razed the base)
@@ -201,18 +201,18 @@ their_army_m = max(budget metal, seen metal)
 
 All are compared on one scale: metal per second of the trip. The first strictly better candidate replaces the best.
 
-1. **Attack** (army.rs:2464-2790; rs045, rs076, rs115, rs117, rs142, rs208-rs217, rs236, rs252, rs255). Candidates: every
+1. **Attack** (army.rs:2636-2962; rs045, rs076, rs115, rs117, rs142, rs208-rs217, rs236, rs252, rs255). Candidates: every
    enemy that is not an armed mobile unit, and their commander when deathmode is com.
    - **Their commander** stands where last seen, else at `enemy_home`; unseen, its own force is added to the guard.
      `search` = the ground it may be on: its uncertainty, at most the farthest of their buildings; never seen, the
      farthest of their buildings (rs210, rs216). `t = (distance + search) / speed`.
-   - **Towers on the walked route** (army.rs:2544-2583; rs076, rs252): a path of length `l` keeps every point within the
+   - **Towers on the walked route** (army.rs:2717-2756; rs076, rs252): a path of length `l` keeps every point within the
      ellipse `|c-p| + |p-at| <= l`, so only towers whose reach touches the straight line's ellipse can be on it, and the
      engine's path (`path_len`, `path_points` by `walker`) is asked only when one lies past it (rs266: 25484 of 44061
      path queries were this). Each route segment within a tower's reach puts it in `way`.
    - **Two cases** (rs210): their army comes home to guard (`home`: the guard as it can gather, the rest raids) or stays
      out (`out`: only what stands there now guards, the rest raids). The attack is worth the lesser.
-   - **`eval(g, rest)`** (army.rs:2649):
+   - **`eval(g, rest)`** (army.rs:2831):
      ```
      t_fight  = (guard hp + way hp) / our dps
      reinf    = their income x t_fight as a share of their army        (rs208: their lab kept making Levelers)
@@ -233,7 +233,7 @@ All are compared on one scale: metal per second of the trip. The first strictly 
      ```
    - `att` keeps the best attack value whether taken or not (rs055), `best_att` its terms (shown on defend, rs216), and
      `gs_min` the least guarded target (rs200).
-2. **Intercept** (army.rs:2804-3083; rs041, rs044, rs045, rs051, rs056, rs123, rs144, rs174, rs219). For each armed mobile
+2. **Intercept** (army.rs:2986-3265; rs041, rs044, rs045, rs051, rs056, rs123, rs144, rs174, rs219). For each armed mobile
    ground enemy on our side, not covered this tick, for each of our buildings, unarmed builders and our commander (deathmode
    com) it can hurt: skip if we arrive after it kills it (`t >= t_kill`, `t_kill` = its walk into reach + hp / its dps).
    ```
@@ -249,7 +249,7 @@ All are compared on one scale: metal per second of the trip. The first strictly 
    standing; rs063, rs065, rs089); a faster or unseen one is met at the building, for the buildings it reaches around it
    (rs071); our commander is met where it stands, and the save is `lost`. `t_save` adds the rest of the save at the
    raider's rate (rs188).
-3. **Raid an unseen spot** (army.rs:3089-3156; rs057). For each metal spot nearer `enemy_home` than `home` with no known
+3. **Raid an unseen spot** (army.rs:3271-3338; rs057). For each metal spot nearer `enemy_home` than `home` with no known
    building of theirs:
    ```
    share = our extractors / their side's spots (at most 1)     (they expand as we do)
@@ -258,12 +258,12 @@ All are compared on one scale: metal per second of the trip. The first strictly 
    loss  = army_m x (1 - sqrt(keep)) + base_loss(t)
    v     = (worth - loss) / t
    ```
-4. **Retreat** comes first if the force here beats ours (army.rs:3162-3205): `here` = guard(c, 0) plus the **hidden**
+4. **Retreat** comes first if the force here beats ours (army.rs:3344-3387): `here` = guard(c, 0) plus the **hidden**
    shooter: the unseen damage taken in the last 2 slow updates within the body's spread, as that many of their ground
    fighter that outranges our shortest sight (else their longest range) (rs058). `here > ours`: move home.
-5. **Defend** when nothing is worth going for (army.rs:3209-3423; rs068, rs078, rs123, rs187, rs238-rs241). The fronts are
+5. **Defend** when nothing is worth going for (army.rs:3391-3605; rs068, rs078, rs123, rs187, rs238-rs241). The fronts are
    our extractors, the extractors our constructors are going to build (and claims left while the builder is idle or
-   fighting), and home. A front under an enemy tower's reach is out (`tower_covers`, econ.rs:939; rs068). One span for all:
+   fighting), and home. A front under an enemy tower's reach is out (`tower_covers`, est/raid.rs:78; rs068). One span for all:
    the walk from home to the farthest front (rs238).
    ```
    worth  = each building of ours at its nearest front: value + yield x H
@@ -275,7 +275,7 @@ All are compared on one scale: metal per second of the trip. The first strictly 
    ```
    Logs `[front ours= x,z:all(army= seen=) ...]` and `[held x,z:w=worth(top building=v)/g=gain ...]`.
 
-### Detachments: post or skip (army.rs:3425-3557)
+### Detachments: post or skip (army.rs:3607-3739)
 
 On an intercept, the members that arrive before `t_kill` are added nearest first; the stand at the building
 (`stand_at`) counts first. `react` = the time until the raider's sight meets our first unit, 0 when a stand is there
@@ -285,13 +285,13 @@ hold (`fighter_value / H x t_kill`, summed as `held`).
 
 - **Post** when the loss is finite, `save > loss + held`, and not all members are needed: the picked go to the post, the
   raider is covered, the rest decide again. `[ANV-POST] f= #raider at (x,z) n= of N save= loss= held= gs= t_kill= stand=`
-  (army.rs:3532).
+  (army.rs:3714).
 - **Skip** when no member reaches in time or the save does not pay: the raider is covered (left to the base) and the body
   decides again (rs061, rs067). `[ANV-SKIP] f= #raider at (x,z) n= of N save= loss= held= gs= t_kill= react= stand=`
-  (army.rs:3546).
+  (army.rs:3728).
 - Otherwise all are needed and pay: the whole body intercepts.
 
-### Formation (`form_up`, army.rs:1607)
+### Formation (`form_up`, army.rs:1720)
 
 Owner: "army moves one by one", "your formations are shit" (rs228: more members idle with a target in reach than firing).
 
@@ -305,11 +305,11 @@ Owner: "army moves one by one", "your formations are shit" (rs228: more members 
   before that fight is over (`fight_end` = arrival + guard hp / wave dps) joins it (rs230, rs236). The rest stream in.
 - **Hold:** a member that would arrive a tick or more before the slowest of the wave holds where it is; one already holding
   keeps its first hold (rs229).
-- **Tumbleweeds** (a unit whose weapon is its death) stand out of their blast's reach of our commander (army.rs:3589-3630;
+- **Tumbleweeds** (a unit whose weapon is its death) stand out of their blast's reach of our commander (army.rs:3773-3814;
   rs241: our own Tumbleweeds' chain of blasts killed the commander at full health).
 - A retreat has no formation: every member moves home at its own speed.
 
-### Giving the order (army.rs:3573-3717)
+### Giving the order (army.rs:3755-3899)
 
 - `changed` = the target moved by more than the body's walk in 2 slow updates, or the mode changed.
 - A member is sent (`move_to`, a MOVE order, so it fires at whatever it passes: players moved Hammers and Maces with MOVE
@@ -317,40 +317,40 @@ Owner: "army moves one by one", "your formations are shit" (rs228: more members 
   `changed` or its place moved more than it walks in a tick.
 - While unchanged, a member with an empty queue gets `fight_to` the target. Posted members get `fight_to` their post; a
   member leaving a post rejoins the body's target.
-- Logs: `[ANV-FORM] f= <mode> n= sent= why=new/tgt/form/go waiting= slowest=<s>s <name>#id@x,z d= was= wave=a/b` (army.rs:3882), then every tick,
+- Logs: `[ANV-FORM] f= <mode> n= sent= why=new/tgt/form/go waiting= slowest=<s>s <name>#id@x,z d= was= wave=a/b` (army.rs:3869), then every tick,
   kept or changed (rs091): `[ANV-ARMY] f= <mode>[ kept] (x,z) n= spacing= ours= enemy= unseen= unknown_m= here= hit=
-  <prior_note> meet= att= n_att= gs_min=<s>@x,z <why>` (army.rs:3679). `why`: attack `[com= search= case= taken= killed=
+  <prior_note> meet= att= n_att= gs_min=<s>@x,z <why>` (army.rs:3876). `why`: attack `[com= search= case= taken= killed=
   loss= home_lost= home= raid_t= army_m= keep= approach= t= t_fight= reinf= razed= t_hold= field= hold= gs= guard= way= route=
   ours= ws= other=] second=`, intercept `[raider= seen= v= save= t= t_kill= w= keep= second=]`, raid `[v= worth= share= since=
   t_c= loss= t=] second=`, defend `[front ...] [held ...] best_att=[...]`.
 
-## The micro: each member to a clear shot (`micro`, mod.rs:2096)
+## The micro: each member to a clear shot (`micro`, mod.rs:2546)
 
-Every slow update (mod.rs:1213), for each member:
+Every slow update (mod.rs:1509), for each member:
 
 - **In reach**: any enemy in sight or on radar it can hurt, within its flat range, with a clear line over the ground
-  (`path_clear`, defs.rs:306) and within the reach at the target's height (`reach_at`, defs.rs:265; rs248: Hammers 100-190
+  (`path_clear`, defs.rs:318) and within the reach at the target's height (`reach_at`, defs.rs:277; rs248: Hammers 100-190
   below Thugs counted in reach and stood idle). One is enough (rs266).
 - **Fired**: a shot within its slowest reload (or one slow update) (rs208).
 - **Step**: one neither in reach nor firing walks toward the nearest target, from its distance in, 8 elmos at a time, to
   the first place with a clear shot, and is sent there (`move_to`): `[ANV-STEP] f= u= <name> at (x,z) #target dist= dy=
-  reach= -> (x,z)` (mod.rs:2239). Not while the army retreats or the member is away, and not while a step is under way:
+  reach= -> (x,z)` (mod.rs:2706). Not while the army retreats or the member is away, and not while a step is under way:
   ordered again toward a moving target the step never ended (rs253), nor at another target (rs257).
 - **Out of aim**: a step is due by its walk plus one reload, and on reaching the place one reload more (rs255). It ends on a
   shot or the target gone. No shot by then: `[ANV-NOREACH] f= u= <name> at (x,z) #target: no shot from its step`
-  (mod.rs:2138), and (our kind, their unit) goes into `out_of_aim` (mod.rs:122): a unit's script limits how high its gun
+  (mod.rs:2605), and (our kind, their unit) goes into `out_of_aim` (mod.rs:144): a unit's script limits how high its gun
   aims, which the AI interface does not show (rs251: 53 of 55 steps at Thugs on a plateau ended without a shot).
   ([SCRIPT_SIGHT.md](../../SCRIPT_SIGHT.md)).
-- **Counters**, per minute in `[ANV-CHECK]` (army.rs:3832): `microContact microFired microNoReply microOutranged
+- **Counters**, per minute in `[ANV-CHECK]` (army.rs:4038): `microContact microFired microNoReply microOutranged
   microIdleInRange microStillHit microShort microStepped`.
 
-## Hunt: detachments (army.rs:1095)
+## Hunt: detachments (army.rs:1096)
 
 Raiders the body cannot catch are run down by members faster than them (rs046: one Grunt killed 4 extractors alone).
 
 - **Ends** when the hunter or raider is gone, the raider leaves sight and radar, or it is back on their side:
   `[ANV-HUNT] f= end #hunter on #raider <hunter dead|raider dead|raider gone from sight|raider lost|raider home>`
-  (army.rs:1123; rs054).
+  (army.rs:1124; rs054).
 - **Targets:** every armed or builder mobile ground enemy in sight or on radar on our side, not already hunted (rs090: a
   Rezzer raising our dead).
 - **Hunters:** free members (not away) faster than the raider, nearest first, added one at a time until a set pays:
@@ -364,8 +364,8 @@ Raiders the body cannot catch are run down by members faster than them (rs046: o
           + spots it denies: the metal of each spot in its reach x the best extractor we have or could build x the time it has stayed (rs108)
   hunt when saved > loss
   ```
-  `[ANV-HUNT] f= <name> #raider at (x,z) n= saved= loss= t= us= them= stayed=` (army.rs:1340). Each hunter gets a
-  `fight` at the raider's current place every tick (army.rs:1352).
+  `[ANV-HUNT] f= <name> #raider at (x,z) n= saved= loss= t= us= them= stayed=` (army.rs:1375). Each hunter gets a
+  `fight` at the raider's current place every tick (army.rs:1391).
 
 ## Their commander and ours in the army
 

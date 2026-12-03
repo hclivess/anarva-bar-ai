@@ -3629,4 +3629,8 @@ filled the share. Two causes:
   - Estimators: `brain/est/` (`walk.rs`, `raid.rs`, `hold.rs`), 1,254 lines out of `econ.rs`; same decisions.
   - Decisions: the builder's seven job kinds in `brain/jobs/`, one function each on `JOB_KINDS`, sharing `JobCtx`;
     `econ.rs` 8,217 -> 5,613 lines over both steps; same decisions.
-  - Still to do: the wiki's `file:line` references (221 into `econ.rs`).
+  - The wiki's 593 code references point at their code again (`tools/wiki_refs.py`: 573 found by their code, the rest
+    by hand where code moved into `jobs/` or the budget; the memo and look paragraphs of frame-budget.md rewritten).
+  - Clean-up: seven doc comments sat above the wrong item since the port (71aa2a5); `ctr_cut`, `ctr_army_cut` and
+    `m_stored` were written and never read, and `m_stored` was the only use of the store read each slow update
+    (`g.current(res_m)`): one engine question an update asked for nothing. Same decisions (tools/same.py).

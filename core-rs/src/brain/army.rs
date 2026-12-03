@@ -95,7 +95,6 @@ impl Army {
     }
 }
 
-/// A force as the square law sees it: total damage per second against the other side, total health.
 /// The part of the enemy force taken once a frame (`Brain::enemy_ctx`): their units seen, our buildings, and their
 /// budget spread over their mix.
 pub struct EnemyCtx {
@@ -147,6 +146,7 @@ struct RaidCtx {
     stake: f32,
 }
 
+/// A force as the square law sees it: total damage per second against the other side, total health.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Force {
     pub dps: f32,
@@ -806,7 +806,6 @@ impl Brain {
         }
     }
 
-    /// What one more of `d` is worth while the enemy answers it with the same metal.
     /// Our armed buildings and commander that fight a raider at `at` for sure: within their reach of it less the raider's
     /// own reach of them, so it cannot stand off and hit the building from outside them. As (def, 1, value). The fight at
     /// our building is not the detachment alone, as a player defends at home under the towers (rs218 f=14400-14550:
@@ -828,6 +827,7 @@ impl Brain {
             .map(|(_, d)| (d.id, 1.0, d.value(self.defs.e_per_m)))
             .collect()
     }
+    /// What one more of `d` is worth while the enemy answers it with the same metal.
     pub fn fighter_value(&self, d: &Def) -> f32 {
         // the same all frame (the force context is taken once a frame): each lab's constructor value picked its best fighter
         // over every option again (rs266 38:00 replayed: `cv.head=3849/25156` ms/calls a game minute)
@@ -2156,7 +2156,6 @@ impl Brain {
                     carried,
                     notes,
                 });
-                self.ctr_army_cut += 1;
                 return;
             }
             passes -= 1;

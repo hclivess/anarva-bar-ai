@@ -34,12 +34,12 @@ flowchart TD
 
 ## The clock of their first fighter
 
-- **`their_first`** (econ.rs:1035) gives the seconds into the game when their first ground fighter can be out. It is
+- **`their_first`** (est/raid.rs:174) gives the seconds into the game when their first ground fighter can be out. It is
   the later of two clocks:
-  - **`their_first_physical`** (econ.rs:1063) is the soonest the game allows. For each lab their commander can build,
+  - **`their_first_physical`** (est/raid.rs:202) is the soonest the game allows. For each lab their commander can build,
     it takes the later of two times: the lab's build time, and the time their commander's make needs to pay the lab's
     energy beyond the starting store. It adds their quickest ground fighter from that lab (`their_unit_secs`,
-    econ.rs:1044), and the quickest lab wins. Our commander stands in while theirs is unknown.
+    est/raid.rs:183), and the quickest lab wins. Our commander stands in while theirs is unknown.
     - rs168: build time alone read 0:24, and every spot was raided from 1:00 on.
     - rs167-rs169: BARb's lab stood at 1:04-1:20, its first fighter at 1:20-1:28.
   - **The mirror** is when our own best order puts our first lab up (`plan_lab`), plus their quickest fighter's build
@@ -47,14 +47,14 @@ flowchart TD
     lab, and kept once ours stands. They face the same choice, so their lab stands no sooner than our best order puts
     ours.
     - rs170: `ready=25`, every spot raided from 0:25, four Sentries before the lab at 4:05; BARb's lab stood at 1:14.
-- **`spot_hold`** (econ.rs:2131) returns three values:
+- **`spot_hold`** (est/hold.rs:347) returns three values:
   - `held`: our share of the fight. It sets our army members plus our commander (`home_mix`), against `enemy_mix`,
     against the enemy force.
   - `raider`: the speed of their fastest ground fighter.
   - `ready`: the seconds before they can field one. It is **0 once any armed mobile non-builder of theirs has been
     seen**, else the first-fighter clock.
 
-## What can stand at a point (`raid_by`, econ.rs:1104)
+## What can stand at a point (`raid_by`, est/raid.rs:243)
 
 `raid_by` gives the raid that can stand at `at` within `t` seconds, as a list of (def, count). It has four parts.
 
@@ -62,7 +62,7 @@ flowchart TD
 is placed by its walk into reach from where it was last seen, less the ground it may have covered since
 (`uncertainty`).
 
-**2. Their commander, while never seen.** It walks its build route (`their_com_route`, start.rs:594), computed once per
+**2. Their commander, while never seen.** It walks its build route (`their_com_route`, start.rs:1108), computed once per
 `enemy_home` and kept in `their_route`:
 - While it is still on the route, it counts at a point only if that point is in its reach from its current place or its
   next place.
@@ -87,12 +87,12 @@ The metal made by the time it must leave their base to be at `at` is
 - From that total it subtracts the fighters known and those killed. The rest is spread over the mix of kinds.
 
 **4. Feedback.** Every 30 s the slow pass logs `[ANV-RAID] f= ready= mid=x,z their_home=x,z n/metal +0:n/m +30:...
-+60:... +120:...` (mod.rs:1534). It reads the midpoint between the two bases, with `c` when their commander can be
++60:... +120:...` (mod.rs:1830). It reads the midpoint between the two bases, with `c` when their commander can be
 there. `tools/raid_check.py` sets it against the fighters that really stood on our half (owner, 2026-12-01).
 
 ## Who holds a spot
 
-### `spot_held` (econ.rs:1583)
+### `spot_held` (est/hold.rs:189)
 
 `spot_held` is the share of a raid on an extractor (or a frame) that we win. It is computed in these steps:
 
@@ -101,36 +101,36 @@ there. `tools/raid_check.py` sets it against the fighters that really stood on o
 2. **How long the building lasts.** `t_kill` is the building's health divided by their dps on it. A frame's health
    rises with its build progress, so it dies only once their dps outruns that growth (rs139).
 3. **Our side.** These are added together:
-   - our fighters that reach it within `t_kill` (`fighters_in_time`, econ.rs:1507). The commander counts only against
+   - our fighters that reach it within `t_kill` (`fighters_in_time`, est/raid.rs:612). The commander counts only against
      raiders that cannot open its reach while it walks there (`holds_spot`, rs263).
    - the frame's own armed builder, when it is not already counted, since it stands at the site while it builds (rs258).
    - a **tower we would put up beside it** (`guard`): whatever reaches the spot is in its reach.
-   - **our towers that reach the raider's firing point.** This is `raider_stand` (econ.rs:919) at the raid's longest
-     ground reach (`raid_reach`, econ.rs:932): the first point of its way in that is within its reach of the target,
+   - **our towers that reach the raider's firing point.** This is `raider_stand` (est/raid.rs:57) at the raid's longest
+     ground reach (`raid_reach`, est/raid.rs:70): the first point of its way in that is within its reach of the target,
      or, with no way known, the target moved by its reach toward their base. A tower that only reaches the spot itself
      does not guard it (rs237: Sentries 321 and 400 behind the middle extractor; Gators killed it from the west 6
      times).
-4. **The share.** `share(ours, raid_strength(them))`. `raid_strength` (econ.rs:1488) is their force against our mix,
+4. **The share.** `share(ours, raid_strength(them))`. `raid_strength` (est/raid.rs:593) is their force against our mix,
    kept per frame in `en_cache`. The army's share against their whole army is not used here (rs066, rs069).
 
-### `lab_held` (econ.rs:1678)
+### `lab_held` (est/hold.rs:284)
 
 `lab_held` is the same for a standing lab, with these differences:
 - the commander counts from home, where it works once the lab stands;
 - while we have no fighter of our own, it counts the guards our lab will have made by then (`guards_by`,
-  econ.rs:2100, built on `first_guard`, econ.rs:1984; rs170);
+  econ.rs:1318, built on `first_guard`, econ.rs:1202; rs170);
 - towers count only when they reach the raider's firing point, as above.
 
-### `retake` (econ.rs:1531)
+### `retake` (est/hold.rs:137)
 
 `retake` gives two things: the seconds until the last of our fighters that hold the spot is there, and the share they
 win against the raid plus what of theirs holds the place by then (`defenders`). The extractor job asks it twice: once
 for how long until we are back, and once against the raid as it will have grown by then (`raid_by` at
-`arrive + back`). Both are kept in `back_cache` (econ.rs:2316).
+`arrive + back`). Both are kept in `back_cache` (est/hold.rs:78).
 
 ## An extractor with a tower beside it
 
-The extractor job (econ.rs:2353) also weighs the pair: the extractor plus each armed building the builder can make.
+The extractor job (est/hold.rs:90) also weighs the pair: the extractor plus each armed building the builder can make.
 Each pair is valued the same way:
 - the extractor is held at its own share until the tower stands, and at `spot_held` with that tower as `guard` after;
 - the cost is the tower's value plus the part of it the raid kills;
@@ -140,7 +140,7 @@ Why: valued alone, the spot read lost and a tower guarded nothing until it stood
 extractor for 20 of 29 minutes (`held=0.00 won=0.11-0.18`), while the Hooked winner 1415ee6a put Sentries by its
 extractors within 20 s (3:50 extractor, 4:10 and 4:28 Sentries).
 
-## A spot's measured life (`spot_life`, `spot_odds`, econ.rs:5045, 5062)
+## A spot's measured life (`spot_life`, `spot_odds`, econ.rs:2872, 5062)
 
 The raid model counts one raid, with the army winning the spot back for the rest of the game. The game shows the raid
 coming back (rs180: one spot begun 3 times and lost each time). `spot_life` handles this with the extractor deaths at
@@ -153,11 +153,11 @@ died. `spot_odds` then gives, under that mean life, two values:
 
 ## Towers: what lies behind a site (`raid_paths`, `raid_ways`)
 
-- **`raid_paths`** (econ.rs:1437) is the engine path of their raider from `enemy_home` to each finished unarmed
+- **`raid_paths`** (est/raid.rs:540) is the engine path of their raider from `enemy_home` to each finished unarmed
   building of ours, using the path type of the raid's kinds.
-- **`raid_ways`** (econ.rs:1372) gives one `RaidWay` (econ.rs:1434) per building, for a raid reach: where the raider
+- **`raid_ways`** (est/raid.rs:476) gives one `RaidWay` (econ.rs:5606) per building, for a raid reach: where the raider
   stands to fire on it, the stretch of path walked up to that point, and the box around both.
-  - `RaidWay::behind(at, range)` (econ.rs:1447) says a tower at `at` stands in the way: its reach covers the stand or
+  - `RaidWay::behind(at, range)` (est/raid.rs:551) says a tower at `at` stands in the way: its reach covers the stand or
     the walk. The box is tested first.
   - The [tower job](towers.md) counts only the buildings behind its site.
 
@@ -166,27 +166,27 @@ died. `spot_odds` then gives, under that mean life, two values:
 - `raid_way_cache` is keyed by raid reach.
 - `behind_cache` is keyed by site, tower reach and raid reach.
 
-`forget_ground` (mod.rs:1670) clears all three when a building of either side goes up or comes down. `on_finished`
+`forget_ground` (mod.rs:1979) clears all three when a building of either side goes up or comes down. `on_finished`
 clears the last two when one of ours is finished (rs265: `tower.behind_miss=1054/25710` ms a minute before).
 
 The per-frame caches below are cleared each `period()`, and a miss is computed only while the frame budget allows
 (`may_miss(LOOK)`, see [frame-budget.md](frame-budget.md)):
-- `raid_first_memo` (econ.rs:1336);
-- `spot_held_memo` (econ.rs:1298, with no frame and no builder; rs266: `mex.held=14036/11981` ms a game minute for 65
+- `raid_first_memo` (est/raid.rs:451);
+- `spot_held_memo` (est/hold.rs:17, with no frame and no builder; rs266: `mex.held=14036/11981` ms a game minute for 65
   constructors).
 
 ## Other readers
 
 | Function | Line | Returns |
 |---|---|---|
-| `raid_first(at, ready, raider)` | econ.rs:1280 | the first raid at `at`: when it can be there and the `raid_by` force then, with its hp. The time is their raider's walk from their base after `ready`, or sooner from a known fighter (`foe_reach`). |
-| `raid_then(at, t)` | econ.rs:1426 | the `raid_by` force at `at` at `t`, with hp |
-| `defenders(at, t)` | econ.rs:966 | what of theirs fights for a place besides the raid: towers covering it, armed units on their side in time, their commander from its last place or start, their unseen army from their base (rs110, rs112) |
-| `tower_covers(p, u)` | econ.rs:939 | whether a tower of theirs reaches `p`, to the building's edge (rs141) |
-| `at_stake(b)` | econ.rs:1751 | what losing this builder costs: its priced value; for the commander under deathmode com, everything we own plus our income over the horizon, at the jobs' prices (rs073, rs244, rs247) |
-| `com_hold()` / `com_risk(...)` | econ.rs:1782 / 1793 | the commander's cover and the risk of a job: caught at the site or alone on the way (rs204, rs243, rs247); see [commander.md](commander.md) |
-| `foe_reach(p)` | econ.rs:1892 | seconds before a known enemy fighter in sight or on radar can have `p` in reach (rs073, rs076) |
-| `first_guard(at)` / `guards_by(at, by)` | econ.rs:1984 / 2100 | while we have no fighter: our lab's quickest ground fighter, when it can stand at `at`, and how many by `by`, within the horizon (rs169, rs170) |
+| `raid_first(at, ready, raider)` | est/raid.rs:439 | the first raid at `at`: when it can be there and the `raid_by` force then, with its hp. The time is their raider's walk from their base after `ready`, or sooner from a known fighter (`foe_reach`). |
+| `raid_then(at, t)` | est/raid.rs:529 | the `raid_by` force at `at` at `t`, with hp |
+| `defenders(at, t)` | est/raid.rs:105 | what of theirs fights for a place besides the raid: towers covering it, armed units on their side in time, their commander from its last place or start, their unseen army from their base (rs110, rs112) |
+| `tower_covers(p, u)` | est/raid.rs:78 | whether a tower of theirs reaches `p`, to the building's edge (rs141) |
+| `at_stake(b)` | econ.rs:829 | what losing this builder costs: its priced value; for the commander under deathmode com, everything we own plus our income over the horizon, at the jobs' prices (rs073, rs244, rs247) |
+| `com_hold()` / `com_risk(...)` | econ.rs:860 / 1793 | the commander's cover and the risk of a job: caught at the site or alone on the way (rs204, rs243, rs247); see [commander.md](commander.md) |
+| `foe_reach(p)` | econ.rs:1110 | seconds before a known enemy fighter in sight or on radar can have `p` in reach (rs073, rs076) |
+| `first_guard(at)` / `guards_by(at, by)` | econ.rs:1202 / 2100 | while we have no fighter: our lab's quickest ground fighter, when it can stand at `at`, and how many by `by`, within the horizon (rs169, rs170) |
 
 The midpoint between `home` and `enemy_home` is taken as the edge of our half here and in the army
 ([open-gaps.md](open-gaps.md)).

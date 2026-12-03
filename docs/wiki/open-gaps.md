@@ -29,18 +29,18 @@ flowchart TD
 
 | Gap | Where | What reads it |
 |---|---|---|
-| `enemy_home` falls back to the **map centre** when no enemy start box is set | mod.rs:566 | every distance to their base: `meet_secs`, `raid_by`, raid paths, the extractor and tower risk, lab facing and lab sites, attack and raid travel, the scout, the midline |
-| An **unseen commander is assumed at their start** (`enemy_home`), and is put back there when its remembered spot is seen empty | mod.rs:1249-1268 | the attack on their commander, `raid_by` (their commander's walk), guards |
+| `enemy_home` falls back to the **map centre** when no enemy start box is set | mod.rs:654 | every distance to their base: `meet_secs`, `raid_by`, raid paths, the extractor and tower risk, lab facing and lab sites, attack and raid travel, the scout, the midline |
+| An **unseen commander is assumed at their start** (`enemy_home`), and is put back there when its remembered spot is seen empty | mod.rs:1546-1565 | the attack on their commander, `raid_by` (their commander's walk), guards |
 | Our start is the **engine's position unless start_type == 2** (choose in game) | start.rs:12 | every start decision; under fixed or random starts no start is chosen |
-| `enemy_home` before refinement is the best-reply start in their box: a model of their choice, not a sighting | mod.rs:750-784 | as `enemy_home` |
+| `enemy_home` before refinement is the best-reply start in their box: a model of their choice, not a sighting | mod.rs:866-900 | as `enemy_home` |
 
 ## 2. The midline as "their side"
 
 The point halfway between `home` and `enemy_home` is taken as the edge of our half:
 
-- hunts end there, and a chase longer than the raider's run to it is refused (army.rs:1195-1202);
-- intercepts take only raiders nearer `home` (army.rs:1008, 1099);
-- unseen spots on their side are raid targets on "they hold as many as we do" (army.rs:3084);
+- hunts end there, and a chase longer than the raider's run to it is refused (army.rs:1282-1289);
+- intercepts take only raiders nearer `home` (army.rs:1009, 1099);
+- unseen spots on their side are raid targets on "they hold as many as we do" (army.rs:3266);
 - `[ANV-RAID]` measures the raid there.
 
 Where their army really stands, or where their territory ends, is not computed.
@@ -49,52 +49,52 @@ Where their army really stands, or where their territory ends, is not computed.
 
 | Gap | Where |
 |---|---|
-| `share(0, 0) = 0.5`: with no force on either side a fight is even (towers with nothing there, the first jobs) | army.rs:152 |
-| `stakes = 2 x inc x H`: **their income taken as ours** while unseen (a worst case, not an estimate) | army.rs:163 |
-| `enemy_mix` before anything is seen: **each fighter they can make, once**, a uniform prior | army.rs:211 |
-| `our_mix` before we have a lab: each fighter our labs could make, once | army.rs:237 |
-| Unseen extractors: they hold **as many of their side's spots as we hold extractors** | army.rs:3084 |
-| `spot_hold` `ready = 0` once **any** armed mobile non-builder of theirs has been seen, wherever it is | econ.rs:2151-2156 |
-| Their lab **takes turns**: one build of its own choice, then a fighter (`turns = 2.0`), for the clock of their first fighters | econ.rs:1249 |
-| `e_floor = 0` when we neither own nor can build a converter: surplus energy is worth nothing | econ.rs:363 |
-| A heard shot from a building weapon is put on **the most valuable carrier** of that weapon; no ghost when any carrier is mobile | mod.rs:2380-2390 |
-| `raid_by` makes unseen fighters as **the fastest kind** while no fighter of theirs has been seen | econ.rs:1104 |
-| `their_first` takes **our own commander** as theirs when theirs is unknown | econ.rs:1045 |
-| The hidden shooter in the army's retreat is taken as the fighter they can make whose reach beats our sight most | army.rs:3184-3193 |
-| The enemy's manual-fire energy is our energy income scaled by their metal income over ours, and their stores are read as full | mod.rs:1465-1476 |
+| `share(0, 0) = 0.5`: with no force on either side a fight is even (towers with nothing there, the first jobs) | army.rs:164 |
+| `stakes = 2 x inc x H`: **their income taken as ours** while unseen (a worst case, not an estimate) | army.rs:175 |
+| `enemy_mix` before anything is seen: **each fighter they can make, once**, a uniform prior | army.rs:223 |
+| `our_mix` before we have a lab: each fighter our labs could make, once | army.rs:249 |
+| Unseen extractors: they hold **as many of their side's spots as we hold extractors** | army.rs:3266 |
+| `spot_hold` `ready = 0` once **any** armed mobile non-builder of theirs has been seen, wherever it is | est/hold.rs:385-390 |
+| Their lab **takes turns**: one build of its own choice, then a fighter (`turns = 2.0`), for the clock of their first fighters | est/raid.rs:408 |
+| `e_floor = 0` when we neither own nor can build a converter: surplus energy is worth nothing | econ.rs:382 |
+| A heard shot from a building weapon is put on **the most valuable carrier** of that weapon; no ghost when any carrier is mobile | mod.rs:2850-2860 |
+| `raid_by` makes unseen fighters as **the fastest kind** while no fighter of theirs has been seen | est/raid.rs:243 |
+| `their_first` takes **our own commander** as theirs when theirs is unknown | est/raid.rs:184 |
+| The hidden shooter in the army's retreat is taken as the fighter they can make whose reach beats our sight most | army.rs:3366-3375 |
+| The enemy's manual-fire energy is our energy income scaled by their metal income over ours, and their stores are read as full | mod.rs:1761-1772 |
 
 ## 4. Fixed search radii and grids
 
 | Gap | Where |
 |---|---|
-| Lab sites searched within **build_distance x 4** of two fixed centres (the builder, and home moved toward the enemy by one build distance) | econ.rs:3358-3365 |
-| Tower candidate points kept **range / 2** apart; site radius **range / 2** | econ.rs:2561, 2575, 2899 |
-| Radar site radius **radar / 2** | econ.rs:3027 |
-| Building spacing **(biggest + 1) / 2** footprint | econ.rs:897-909 |
-| Scout grid step **2 x los**; death-road tolerance **2 x los** | army.rs:1522, 1569 |
+| Lab sites searched within **build_distance x 4** of two fixed centres (the builder, and home moved toward the enemy by one build distance) | jobs/lab.rs:54-61 |
+| Tower candidate points kept **range / 2** apart; site radius **range / 2** | jobs/tower.rs:76, 2575, 2899 |
+| Radar site radius **radar / 2** | jobs/radar.rs:108 |
+| Building spacing **(biggest + 1) / 2** footprint | econ.rs:804-816 |
+| Scout grid step **2 x los**; death-road tolerance **2 x los** | army.rs:1611, 1569 |
 | Lab door lane one lab depth out; slope squares of 16 elmos | site.rs |
 
 ## 5. Fixed time windows and steps
 
 | Gap | Where |
 |---|---|
-| Hit window **2 x SLOW** (1 s) for `dps_in` in safety, and for the unseen hits in the army's retreat | econ.rs:4056-4060, 5012; army.rs:3174, 2278 |
-| `t_die` floored at **one frame** in the step of the straight-off leave | econ.rs:4756 |
-| An order is "never held" at **2 x the slowest delay** seen, after one resend | mod.rs:1148 |
-| An attack away from home counts the way out and back as **2 x t** (except a kill of their commander that ends the game) | army.rs:2729 |
+| Hit window **2 x SLOW** (1 s) for `dps_in` in safety, and for the unseen hits in the army's retreat | econ.rs:1878-1882, 5012; army.rs:3356, 2278 |
+| `t_die` floored at **one frame** in the step of the straight-off leave | econ.rs:2583 |
+| An order is "never held" at **2 x the slowest delay** seen, after one resend | mod.rs:1420 |
+| An attack away from home counts the way out and back as **2 x t** (except a kill of their commander that ends the game) | army.rs:2911 |
 | Simulator **STEP = 1 s** | sim.rs:110 |
-| `[ANV-SIM]` every **5 s** with a **30 s** forecast; `[ANV-RAID]` every **30 s** at **0/30/60/120 s**; `[ANV-CHECK]` every **60 s** (logs only; the harness samples at the same rate) | mod.rs:1491, 1511, 1546 |
-| The slow update **SLOW = 15 frames** (the engine's unit slow-update rate) and the army tick every **2 x SLOW** | mod.rs:41, 1170 |
+| `[ANV-SIM]` every **5 s** with a **30 s** forecast; `[ANV-RAID]` every **30 s** at **0/30/60/120 s**; `[ANV-CHECK]` every **60 s** (logs only; the harness samples at the same rate) | mod.rs:1787, 1511, 1546 |
+| The slow update **SLOW = 15 frames** (the engine's unit slow-update rate) and the army tick every **2 x SLOW** | mod.rs:57, 1170 |
 
 ## 6. Search shortcuts
 
 | Gap | Where |
 |---|---|
-| The fighter batch size `n` is **doubled** from the first batch to the last, not searched | econ.rs:7251-7292 |
-| The order search is a **local search**: each job moved to the place that holds back least, until no move gains. It finds a local best, not the best order | econ.rs:5805-5834 |
-| The plan search takes **its two choices in turn** (each first job with the lab where the plan has it, then the lab at each step after the best first), not jointly | econ.rs:6170-6185 |
+| The fighter batch size `n` is **doubled** from the first batch to the last, not searched | econ.rs:5377-5418 |
+| The order search is a **local search**: each job moved to the place that holds back least, until no move gains. It finds a local best, not the best order | econ.rs:3757-3786 |
+| The plan search takes **its two choices in turn** (each first job with the lab where the plan has it, then the lab at each step after the best first), not jointly | econ.rs:4191-4206 |
 | Ties go to the **first strictly better** in iteration order (jobs, labs, targets, D-gun) | throughout |
-| `[ANV-PICK]` shows the top 3, `[ANV-FAC]` the top 4, `[ANV-THEIRSTART]` the top 8 (logs only) | econ.rs:6425, 4890; mod.rs:780 |
+| `[ANV-PICK]` shows the top 3, `[ANV-FAC]` the top 4, `[ANV-THEIRSTART]` the top 8 (logs only) | econ.rs:4472, 4890; mod.rs:919 |
 
 The cache-miss and plan budget per frame is not a fixed number: each frame takes its share of what the last update
 used ([frame-budget.md](frame-budget.md)).
@@ -103,14 +103,14 @@ used ([frame-budget.md](frame-budget.md)).
 
 | Gap | Where |
 |---|---|
-| `help()`: a builder with no positive job **assists the nearest unfinished building, else a lab**; no value check except for the commander, whose walk is priced (`com_risk` against what is left to build, `[ANV-HELP]`) | econ.rs:6627 |
-| A nano turret **guards the nearest lab** in its reach when it finishes, for good | mod.rs:1710-1725 |
-| The D-gun counts **only enemies in sight**; units on radar on the line are ignored | mod.rs:1797 and on |
-| The army moves as **one body at its slowest member's speed**; only detachments (post, hunt, scout) split off | army.rs:1607 (`form_up`) |
+| `help()`: a builder with no positive job **assists the nearest unfinished building, else a lab**; no value check except for the commander, whose walk is priced (`com_risk` against what is left to build, `[ANV-HELP]`) | econ.rs:4756 |
+| A nano turret **guards the nearest lab** in its reach when it finishes, for good | mod.rs:2093-2108 |
+| The D-gun counts **only enemies in sight**; units on radar on the line are ignored | mod.rs:2191 and on |
+| The army moves as **one body at its slowest member's speed**; only detachments (post, hunt, scout) split off | army.rs:1720 (`form_up`) |
 | Weapons fire, targeting, formation and pathing are the **engine's** (`fight`/`move` orders) | engine |
 | Air, sea and tier 2 have no decisions of their own beyond what the same value formulas give | |
 
-Removed since 2026-12-01: the `[ANV-CHECK]` micro counts written as 0 (they are now counted, mod.rs:2249-2267), and the
+Removed since 2026-12-01: the `[ANV-CHECK]` micro counts written as 0 (they are now counted, mod.rs:2715-2733), and the
 exact 2^n order DP (now the local search in §6).
 
 ## The five that matter most

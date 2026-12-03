@@ -96,11 +96,11 @@ flowchart TD
 ### Before the game (once)
 
 ```
-engine init (engine.rs:21)
+engine init (engine.rs:25)
   tape::start_record (decision tape, when the harness asks)
-  start() engine.rs:32
+  start() engine.rs:36
     Game::new
-    Brain::new                          -> init.md   (mod.rs:397)
+    Brain::new                          -> init.md   (mod.rs:485)
       unit facts [ANV-DEF], our/their commander, their tier-1 list
       metal spots moved onto buildable ground  [ANV-SPOT] [ANV-SPOTS]
       tidal sites                              [ANV-TIDE]
@@ -112,22 +112,22 @@ engine init (engine.rs:21)
     send_start                                                       [ANV-START] sent
 ```
 
-### Every engine event (engine.rs:110 `dispatch`)
+### Every engine event (engine.rs:138 `dispatch`)
 
 | Event | Handler | Decides | Page |
 |---|---|---|---|
-| UPDATE (every frame) | `Brain::on_frame` (mod.rs:975) | everything below | this page, [frame-budget.md](frame-budget.md) |
-| UNIT_CREATED | `on_created` (mod.rs:1655) | releases the builder's claim on that site; a building forgets the raid paths and what lies behind each tower site (`forget_ground`) | [builders.md](builders.md) |
-| UNIT_FINISHED, and GIVEN/CAPTURED to us | `on_finished` (mod.rs:1676) | home (when we own one commander); a lab's order cleared; a nano turret guards the nearest lab `[ANV-NANO]`; an armed mobile non-builder joins the army | [builders.md](builders.md), [army.md](army.md) |
-| GIVEN/CAPTURED away from us | `on_destroyed` (engine.rs:124) | counted as lost `[ANV-CAPTURED]` | [sight.md](sight.md) |
-| UNIT_IDLE | `on_idle` (mod.rs:1738) | the unit's job is reset, so it picks again `[ANV-ORDER] idle after`; a builder on a rescue stays on it | [orders.md](orders.md) |
-| UNIT_DAMAGED | `on_damaged` (mod.rs:2009) | the hit is recorded (for safety) and measured as a shot (`landed_hit`, `[ANV-LAND]`); an unseen shooter is heard and placed `[ANV-HEARD]`; a blip is read by the weapon that hit | [sight.md](sight.md) |
-| ENEMY_DAMAGED | `on_enemy_damaged` (mod.rs:2004) | our hit measured as a shot `[ANV-LAND]` | [army.md](army.md) |
-| UNIT_DESTROYED | `on_destroyed` (mod.rs:1774) | our losses, builder lives; its wreck watched for the wreck share `[ANV-WRECK]`; a building forgets the ground | [builders.md](builders.md) |
-| ENEMY_DESTROYED | `on_enemy_destroyed` (mod.rs:2491) | removes it from memory, counts killed metal | [sight.md](sight.md) |
+| UPDATE (every frame) | `Brain::on_frame` (mod.rs:1233) | everything below | this page, [frame-budget.md](frame-budget.md) |
+| UNIT_CREATED | `on_created` (mod.rs:1960) | releases the builder's claim on that site; a building forgets the raid paths and what lies behind each tower site (`forget_ground`) | [builders.md](builders.md) |
+| UNIT_FINISHED, and GIVEN/CAPTURED to us | `on_finished` (mod.rs:2055) | home (when we own one commander); a lab's order cleared; a nano turret guards the nearest lab `[ANV-NANO]`; an armed mobile non-builder joins the army | [builders.md](builders.md), [army.md](army.md) |
+| GIVEN/CAPTURED away from us | `on_destroyed` (engine.rs:213) | counted as lost `[ANV-CAPTURED]` | [sight.md](sight.md) |
+| UNIT_IDLE | `on_idle` (mod.rs:2121) | the unit's job is reset, so it picks again `[ANV-ORDER] idle after`; a builder on a rescue stays on it | [orders.md](orders.md) |
+| UNIT_DAMAGED | `on_damaged` (mod.rs:2456) | the hit is recorded (for safety) and measured as a shot (`landed_hit`, `[ANV-LAND]`); an unseen shooter is heard and placed `[ANV-HEARD]`; a blip is read by the weapon that hit | [sight.md](sight.md) |
+| ENEMY_DAMAGED | `on_enemy_damaged` (mod.rs:2451) | our hit measured as a shot `[ANV-LAND]` | [army.md](army.md) |
+| UNIT_DESTROYED | `on_destroyed` (mod.rs:2157) | our losses, builder lives; its wreck watched for the wreck share `[ANV-WRECK]`; a building forgets the ground | [builders.md](builders.md) |
+| ENEMY_DESTROYED | `on_enemy_destroyed` (mod.rs:2962) | removes it from memory, counts killed metal | [sight.md](sight.md) |
 | WEAPON_FIRED | none (sent for manual-fire weapons only; a unit's fire is read from its reload in `micro`) | nothing | |
 
-### Every frame (`on_frame`, mod.rs:975)
+### Every frame (`on_frame`, mod.rs:1233)
 
 ```
 on_frame
@@ -151,7 +151,7 @@ on_frame
   learn their commander when seen
   their metal income estimate                   -> sight.md
   our metal flow, H, now; spots looked at
-  refine_enemy_home (mod.rs:1584)               -> sight.md
+  refine_enemy_home (mod.rs:1889)               -> sight.md
   safety()          builders under fire         -> safety-retreat.md   [ANV-SAFE] [ANV-CLOAK]
   energy facts for dps (theirs from their metal income, ours spare)  -> commander.md
   dgun()            commander's D-gun           -> commander.md        [ANV-DGUN]
@@ -165,7 +165,7 @@ on_frame
   every 30 s: [ANV-RAID] raid forecast at mid-map -> raid-model.md
   every 60 s: check() self-assessment           [ANV-CHECK] [ANV-WALK] [ANV-FOES]; [ANV-TIME] (two lines)
 
-army_tick (f % 30 == 7, army.rs:1798)          -> army.md, scouting.md
+army_tick (f % 30 == 7, army.rs:1944)          -> army.md, scouting.md
   army_start: members, wedged ones freed, group spacing          [ANV-WEDGED]
     hunt()   detach fast members onto raiders   [ANV-HUNT]
     scout()  send / end a look                  [ANV-SCOUT]

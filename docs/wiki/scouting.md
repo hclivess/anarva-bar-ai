@@ -3,8 +3,8 @@
 [Back to the tree](index.md)
 
 A player looks at the opponent's base when what they do not know moves more than the look costs. Anarvā does this two
-ways: a lab makes a scout ([labs.md](labs.md#scout-133-rs100-rs101)), or one army member is sent (`scout`, army.rs:1376,
-called from `army_start`, army.rs:1866, every army tick).
+ways: a lab makes a scout ([labs.md](labs.md#scout-133-rs100-rs101)), or one army member is sent (`scout`, army.rs:1453,
+called from `army_start`, army.rs:2021, every army tick).
 
 ```mermaid
 flowchart TD
@@ -33,7 +33,7 @@ flowchart TD
   click Eco "#army"
 ```
 
-## What a look is worth (`look_value`, army.rs:654)
+## What a look is worth (`look_value`, army.rs:661)
 
 ```
 look = min(unplaced_m, army metal + our metal income x meet)
@@ -43,42 +43,42 @@ look = min(unplaced_m, army metal + our metal income x meet)
   their buildings seen, their builders seen or killed, their fighters seen and killed
   ([army.md](army.md#their-army-enemy_ctx-armyrs467)).
 - Capped at the metal the decisions it informs move: the army, plus what we spend in one crossing of their fastest raider
-  (`meet_secs`, army.rs:686; rs101: capped at the army alone, the look was worth 0 while we had none, and the lab never
+  (`meet_secs`, army.rs:693; rs101: capped at the army alone, the look was worth 0 while we had none, and the lab never
   made a scout).
 
-`member_look_cost` (army.rs:672): the metal-seconds the cheapest army member with speed and sight ties up to reach their
+`member_look_cost` (army.rs:679): the metal-seconds the cheapest army member with speed and sight ties up to reach their
 base (its value x distance / speed; none: no cost can be met). A lab scout is made only when it is cheaper than that
 ([labs.md](labs.md)).
 
-## Reset (army.rs:1392)
+## Reset (army.rs:1472)
 
 A lab of theirs seen with more lab metal than at the last reset (`looked_eco`) means their base is found or moved: the
 looked-at points and the death points are cleared (rs099: an outlying extractor cleared the looks and seven scouts died in
 turn at the same spot). Death points are otherwise kept while we know no more of their economy than when the scout fell.
 
-## While it goes (army.rs:1397-1475)
+## While it goes (army.rs:1477-1560)
 
 - **Dead on the way:** the trail it walked counts as looked at, not the target (rs100); its death point is kept.
-  `[ANV-SCOUT] f= end #id dead at (x,z) on the way to (x,z) seen= trail=` (army.rs:1405).
-- Each time it has moved one sight past the last mark, the ground it stands on is marked looked at (army.rs:1414).
+  `[ANV-SCOUT] f= end #id dead at (x,z) on the way to (x,z) seen= trail=` (army.rs:1490).
+- Each time it has moved one sight past the last mark, the ground it stands on is marked looked at (army.rs:1499).
 - Nothing is judged before its order can have arrived (`order_delay`, rs093).
 - **Wedged:** not within its sight of the target and moved no more than its speed x the order delay since it was sent:
   it is stuck (`army.stuck`), the target is not marked looked, and it goes back to the body, which gives it orders but
   counts no strength or place for it until it moves again ([army.md](army.md)).
   `[ANV-WEDGED] f= #id <name> at (x,z) moved .. of .. (speed .. x delay ..) from (x,z), .. short of (x,z)`
-  (army.rs:1432; rs213: a Centurion wedged by the Bot Lab was sent 33 times and each time added strength the body could
+  (army.rs:1517; rs213: a Centurion wedged by the Bot Lab was sent 33 times and each time added strength the body could
   never bring).
 - **Arrived or stopped:** within its sight of the target, or its queue is empty: the spot is marked, it rejoins the body
   with a `fight` to the body's target. `[ANV-SCOUT] f= end #id at (x,z) d= los= seen= labs= [their buildings seen]`
-  (army.rs:1455).
+  (army.rs:1540).
 
-## Sending a member (army.rs:1466-1597)
+## Sending a member (army.rs:1551-1682)
 
 **When:** no scout is out.
 **Chooses:** which member and where.
-**Options:** members that are not away (hunting), not posted and not wedged, with speed and sight (army.rs:1539).
+**Options:** members that are not away (hunting), not posted and not wedged, with speed and sight (army.rs:1631).
 
-**Where** (per member, by its sight `los`; the spot closure, army.rs:1494):
+**Where** (per member, by its sight `los`; the spot closure, army.rs:1576):
 
 - **No lab of theirs seen:** their base is at one of the starts they may have taken (`their_starts`, valued at the
   start pick). Starts already looked at (within the look's radius plus their commander's build distance) are out. Of
@@ -88,13 +88,13 @@ turn at the same spot). Death points are otherwise kept while we know no more of
 - **A lab seen:** `enemy_home` when not yet looked at; else the point of their start box, on a grid of step `2 x los`,
   not looked at, nearest `enemy_home`.
 
-**Not down a road a scout died on** (army.rs:1557; rs123): a death point is on the way when going by it is no longer
+**Not down a road a scout died on** (army.rs:1658; rs123): a death point is on the way when going by it is no longer
 than the way itself plus `2 x los` (ground path length by the member's move type).
 
-**Which member:** the least `value x travel time` (army.rs:1574).
-**Sent when** the guessed metal (`unplaced_m`) is more than that cost (army.rs:1581); it gets a move to the spot and its
+**Which member:** the least `value x travel time` (army.rs:1646).
+**Sent when** the guessed metal (`unplaced_m`) is more than that cost (army.rs:1694); it gets a move to the spot and its
 start is kept for the wedged test.
-**Log:** `[ANV-SCOUT] f= send <name>#id to (x,z) t= cost= guessed= seen= looked=` (army.rs:1594).
+**Log:** `[ANV-SCOUT] f= send <name>#id to (x,z) t= cost= guessed= seen= looked=` (army.rs:1707).
 
 ## What sight feeds
 

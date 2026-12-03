@@ -763,12 +763,12 @@ impl Game {
             (x - at.x).hypot(z - at.z) > reach + r
         });
     }
-    /// The engine's nearest buildable site within `radius`, `min_dist` squares clear of other buildings; None if none.
     /// Whether `find_build_site` has this answer already (no engine search)
     pub fn site_known(&self, def: c_int, p: Vec3, radius: f32, min_dist: i32, facing: i32) -> bool {
         let key = (def, p.x.to_bits(), p.z.to_bits(), radius.to_bits(), min_dist, facing);
         self.site_seen.borrow().contains_key(&key)
     }
+    /// The engine's nearest buildable site within `radius`, `min_dist` squares clear of other buildings; None if none.
     pub fn find_build_site(
         &self,
         def: c_int,

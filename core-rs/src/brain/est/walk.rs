@@ -49,7 +49,6 @@ impl Brain {
         (from.d2(&to) - b.build_distance).max(0.0) / b.speed
     }
 
-    /// A spot is open when no extractor stands on it (ours or one remembered of theirs) and no builder claimed it.
     /// The engine pathfinder's length, asked once per query until the builder's pick ends or a building of either side
     /// goes up or comes down
     /// (`forget_ground`: only the ground changes a path) and timed (`[ANV-TIME] jobs: path=` the queries that reached

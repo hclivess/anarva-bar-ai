@@ -706,6 +706,12 @@ from the engine header's argument names. Rerun when the core starts calling a ne
 Generates the Rust bindings of the engine's AI interface (`core-rs/src/ffi/`) from the engine's C headers: the
 callback table's layout is the ABI, so it is never written by hand.
 
+#### `wiki_refs.py`: the wiki's code references
+Whether each `file.rs:line` in `docs/wiki/` still points at the code it was written for (the code at that line in the
+commit that last wrote the reference, by `git blame`), and `fix` rewrites the stale ones to where that code stands now.
+Code that changed since is placed by the function it sits in and listed with its likeness, to be read by hand. Run
+after moving code: `python -I tools/wiki_refs.py check` (fails on any stale reference), `... fix`.
+
 ### The replay library (top players)
 
 #### `fetch_leaderboard.py`: the official leaderboard

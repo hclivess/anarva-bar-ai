@@ -4,33 +4,33 @@
 
 ## Building a lab
 
-A lab is a builder job in `jobs()` (econ.rs:3320-3598), ranked with every other job ([builders.md](builders.md)).
+A lab is a builder job in `jobs()` (jobs/lab.rs:16-294), ranked with every other job ([builders.md](builders.md)).
 
-### Sites (econ.rs:3324-3370; site.rs)
+### Sites (jobs/lab.rs:20-66; site.rs)
 
 - **Where:** a frame of this lab we already started is the one site, and so is one another builder is walking to
-  place (its claim): the job is what is left of it (econ.rs:3332-3349; rs087: 53 Bot Lab frames left to decay when each
+  place (its claim): the job is what is left of it (jobs/lab.rs:28-45; rs087: 53 Bot Lab frames left to decay when each
   site priced a whole lab; rs259: two builders each priced a new lab while the first was still on its way). Otherwise two
-  sites are searched by `lab_site` (site.rs:222), each within `build_distance x 4` (econ.rs:3365): about `place` (the
+  sites are searched by `lab_site` (site.rs:255), each within `build_distance x 4` (jobs/lab.rs:61): about `place` (the
   builder moved toward `enemy_home` by its build distance) and about `at_home` (home moved the same way). rs163:
   searched about the builder alone, the Bot Lab went up by the corner extractor 1150 from home and died at 2:32. Both
   are priced; one is kept later.
-- **`lab_site`** (site.rs:222-275) tries the four facings. For each, the key is (blocked squares in the door lane +
+- **`lab_site`** (site.rs:255-308) tries the four facings. For each, the key is (blocked squares in the door lane +
   buildings in the lane, path length from the door to `enemy_home`). The door lane runs one lab depth out of the door
   (`body` site.rs:39, `lane` site.rs:56); a square is blocked when steeper than the least `max_slope` among the lab's
   ground units (`steep`, site.rs:94, SQ=16 elmos; the slope map from [init.md](init.md)). The lexicographic minimum wins
   (fewest blocked squares, then the shortest path to them). rs098. **Note:** `face=F f0:b/path f1:... `.
-- **`site`/`site_in`** (site.rs:183, 191) keep every other building out of lab door lanes: a site in a lane is searched
+- **`site`/`site_in`** (site.rs:216, 191) keep every other building out of lab door lanes: a site in a lane is searched
   again from the lane's four sides and the nearest clear one taken. A miss is counted in `nosite=`.
 - **`build_site`** (site.rs:131) is cached per frame and timed in `[ANV-TIME] jobs: site=`
-  ([frame-budget.md](frame-budget.md)); it spaces buildings by `spacing` (econ.rs:896).
+  ([frame-budget.md](frame-budget.md)); it spaces buildings by `spacing` (econ.rs:803).
 
-### Facing (`facing_for`, site.rs:278)
+### Facing (`facing_for`, site.rs:356)
 
 The facing chosen by `lab_site` for that site (remembered in `lab_facing`); for any other building, toward the enemy
-(`facing_to`, econ.rs:877).
+(`facing_to`, econ.rs:783).
 
-### Value (econ.rs:3391-3598)
+### Value (jobs/lab.rs:87-294)
 
 ```
 cost_left = cost x (1 - share already built)
@@ -39,7 +39,7 @@ build     = build time at this builder's power plus that of every builder with n
 left      = H - travel - build                 (none left: no value)
 owed      = metal still owed to our unfinished buildings
 free      = max(income + (store - owed) / left - spend, 0)
-dm        = the lab's metal draw (`lab_draw`, econ.rs:172)
+dm        = the lab's metal draw (`lab_draw`, econ.rs:191)
 disp      = 0 for a twin (a lab of the same name we have, built or under way)
             else min(max(dm - free, 0), spend, income + store / left)   (metal moved from what we spend now, rs080)
 flow      = min(dm, free + disp)
@@ -57,25 +57,25 @@ v         = made - kept - cost_left
   into the first lab and gone with it (rs249 f=1080: `spend=30.0 mInc=2.0`, a Hovercraft Platform at 0:37 credited
   `disp=9.1` a second, `v=1229`; begun, 74% paid, left to decay).
 
-`face` is the same at a metal price of 1 (econ.rs:3524-3565, rs085). A lab that would be held back by metal sets
+`face` is the same at a metal price of 1 (jobs/lab.rs:220-261, rs085). A lab that would be held back by metal sets
 `lab_rate`, the price of one metal of flow in it, which reprices extractors (`price = max(pM, lab_rate)`,
-econ.rs:3600-3614; [builders.md](builders.md)). Its draw becomes `planned` and `planned_e` (econ.rs:3568-3585), and its
-energy draw is added to the energy jobs (econ.rs:3629-3660, rs120, rs132).
+econ.rs:1421-1435; [builders.md](builders.md)). Its draw becomes `planned` and `planned_e` (jobs/lab.rs:264-281), and its
+energy draw is added to the energy jobs (econ.rs:1450-1481, rs120, rs132).
 
-Then the post-adjustments (econ.rs:3600-3868, [builders.md](builders.md)) apply: frame risk with retake (rs075, rs083,
-rs088, rs117, rs133, rs144), the standing lab's risk from `lab_held` (econ.rs:1678, every non-tower job; rs163, rs164,
+Then the post-adjustments (econ.rs:1421-1689, [builders.md](builders.md)) apply: frame risk with retake (rs075, rs083,
+rs088, rs117, rs133, rs144), the standing lab's risk from `lab_held` (est/hold.rs:284, every non-tower job; rs163, rs164,
 rs206), the commander's risk ([commander.md](commander.md)), and one site per lab, the other shown as
 `[other_site@x,z v= note]` (rs164, rs165).
 
-**Note:** `[face=... frame= bp= free= owed= disp= kept= dm= left= eFree= made= stakes= us= en=]` (econ.rs:3586).
+**Note:** `[face=... frame= bp= free= owed= disp= kept= dm= left= eFree= made= stakes= us= en=]` (jobs/lab.rs:282).
 **Citations:** rs028, rs078, rs080, rs081, rs082, rs083, rs085, rs087, rs088, rs098, rs163, rs206, rs242, rs249, rs259.
 
-### Construction turret (econ.rs:3206-3318)
+### Construction turret (jobs/nano.rs:14-126)
 
 A Construction Turret in reach of a finished lab is valued like the lab's own extra build power: what the lab makes
 faster with it, less what the metal it draws would make in our best lab now, less its cost (rs106, rs206).
 
-### What a lab is worth (`lab_output_value`, econ.rs:3941-4020)
+### What a lab is worth (`lab_output_value`, econ.rs:1763-1842)
 
 Over the lab's options, with `early = clamp((meet - from) / span)` (the share of the time before the armies meet):
 
@@ -87,33 +87,33 @@ Over the lab's options, with `early = clamp((meet - from) / span)` (the share of
 A lab with both is worth its best fighter plus its constructor when that is above 0 (rs228, 1272835: the best of the two
 priced a Bot Lab as only an army and left its constructors out); with one kind only, that kind.
 
-At the army's fronts a lab of ours yields `income / our labs x H`, the army it makes, beside its cost (army.rs:3336;
+At the army's fronts a lab of ours yields `income / our labs x H`, the army it makes, beside its cost (army.rs:3518;
 rs240: at its cost alone the only lab read `w=516` against the middle extractor's 8000+, the army stood 600 out while one
 Incisor killed it at 3:30-3:40) ([army.md](army.md)).
 
-## What each lab makes (`factories`, econ.rs:7139-7393)
+## What each lab makes (`factories`, econ.rs:5265-5519)
 
 **When:** each slow update, for each finished lab with an empty queue and no order given within the last slow update.
 **Chooses:** one of: a scout, constructors, a batch of one fighter kind, or nothing.
 
 Common inputs: `rate` = the lab's highest fighter metal per build second; `metal(t) = min(bp x t x rate, store + income x t)`;
 `m_first = metal(meet)`, `m_last = metal(max(H, meet))`; `meet` = seconds until the armies meet (`meet_secs`,
-army.rs:686; [army.md](army.md)).
+army.rs:693; [army.md](army.md)).
 
 ### Scout (#133, rs100, rs101)
 
 Only while no scout is out (`army.scout` is None).
 
-- `look` = `look_value()` (army.rs:654): what a look at their base is worth ([scouting.md](scouting.md)).
+- `look` = `look_value()` (army.rs:661): what a look at their base is worth ([scouting.md](scouting.md)).
 - Candidate: the option (mobile, not a builder, with sight) with the least `value x (build time + distance to enemy_home / speed)`.
 - Picked when `look > its cost` and its value is under what sending an army member would cost (`member_look_cost`,
-  army.rs:672). Pick value `(look - cost) / cost`.
+  army.rs:679). Pick value `(look - cost) / cost`.
 
 ### Constructor (rs048, rs049, rs050)
 
 Unarmed builder options: `constructor_value` at a metal price of 1, over its cost.
 
-### Constructor value (`constructor_value`, econ.rs:6750; `constructor_value_now`, econ.rs:6789)
+### Constructor value (`constructor_value`, econ.rs:4872; `constructor_value_now`, econ.rs:4894)
 
 Cached per frame by a hash of the economy (rs108). What one more constructor adds over H:
 
@@ -125,7 +125,7 @@ Cached per frame by a hash of the economy (rs108). What one more constructor add
 - **Life:** `(ages of the living + lifetimes of the dead) / deaths`; `lives(t) = exp(-t / life)` (rs047).
 - **Prices:** `pe = max(dem_m / dem_e, e_floor)` while energy is short, else `e_floor` (rs034).
 - **Energy jobs:** `lives x (useful x pe + (rate - useful) x e_floor) x left - cost - the constructor's value lost` (rs033).
-- **Extractor jobs** (open spots from `cv_open_spots`, econ.rs:6700): spots in bound order with an early stop; upgrades
+- **Extractor jobs** (open spots from `cv_open_spots`, econ.rs:4830): spots in bound order with an early stop; upgrades
   over weaker extractors. The same raid terms as a builder's extractor (raid_first, spot_held, retake, kept, rebuild),
   the metal capped by `want x left + room`, the risk `constructor value x (1 - held) x exposure` (rs057, rs107, rs159).
 - **Build power:** `over = max(m_inc - dem_m, m_inc + store / work - use)`, `unspent = over - spare x spend`,
@@ -139,11 +139,11 @@ draw (from `fac_order`, rs202), limits how many can be made (`by_e`); `batch = m
 is doubled from the first batch to the last; for each `n` the return is
 `(force_value(d, n, n x cost) - n x cost) / (n x cost)`, the best kept.
 
-`force_value` (army.rs:845) reads the frame's `force_ctx` (army.rs:927, built once a frame, rs264):
+`force_value` (army.rs:846) reads the frame's `force_ctx` (army.rs:928, built once a frame, rs264):
 `stakes x (share(ours + these, met) - share(ours, met)) + raid_value`, with the enemy answering by putting the same
-metal into its best tier-1 fighter against us. `raid_value` (army.rs:980, `raid_value_in` 984, `raid_ctx` 1001): the
+metal into its best tier-1 fighter against us. `raid_value` (army.rs:981, `raid_value_in` 984, `raid_ctx` 1001): the
 stake of our buildings on the raid's side (value + make x H) x the change in our share against the raiders there, at the
-raid's forecast home (rs048, rs050, rs052, rs053, rs078, rs184, rs186). Their army is `enemy_ctx` (army.rs:467).
+raid's forecast home (rs048, rs050, rs052, rs053, rs078, rs184, rs186). Their army is `enemy_ctx` (army.rs:474).
 
 ### Choice
 
@@ -151,9 +151,9 @@ All candidates are sorted by value; the first is produced if its value is > 0 (r
 order is recorded in `fac_order` (frame, def, value + 1).
 
 **Log:** `[ANV-FAC] f= execute <name> kind v= face= pM= useM= over= room= raid= meet= lives= dead= held= en= <prior_note> |`
-(econ.rs:7379), then the top 4 and every constructor and scout candidate `name=v(n= r= dps= hp= c= fight= raid=)`, and
+(econ.rs:5505), then the top 4 and every constructor and scout candidate `name=v(n= r= dps= hp= c= fight= raid=)`, and
 `scout=` (rs160, rs258). An idle lab logs `[ANV-FAC] f= idle <lab> #id pM= m=+/s e=+/s build_e= | picks scout=`
-(econ.rs:7351) once when it stops and again when its best pick changes (`fac_idle`, rs259).
+(econ.rs:5477) once when it stops and again when its best pick changes (`fac_idle`, rs259).
 
 ```mermaid
 flowchart TD

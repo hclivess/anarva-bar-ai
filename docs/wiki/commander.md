@@ -10,9 +10,9 @@ is on this page.
 
 Chosen before the game by `choose_start` ([start.md](start.md)).
 
-## The D-gun (`dgun`, mod.rs:1797)
+## The D-gun (`dgun`, mod.rs:2191)
 
-**When:** every slow update, after safety and before the builders (mod.rs:1477). Only when our commander is finished,
+**When:** every slow update, after safety and before the builders (mod.rs:1773). Only when our commander is finished,
 its D-gun has reloaded since the last shot (`dgun_at`), and the energy store holds the shot's cost.
 **Chooses:** which enemy in sight to fire at, or none.
 **Options:** every enemy in sight within the weapon's range.
@@ -33,12 +33,12 @@ v    = gain - ours - cost
 **Tie-break:** the best `v > 0`, first strictly better in the order enemies are iterated (a deterministic map, see
 [init.md](init.md)).
 **Action:** `manual_fire` at the target; `dgun_at` = now.
-**Log:** `[ANV-DGUN] f= at <name>#id v= gain= ours= cost=` (mod.rs:1908).
+**Log:** `[ANV-DGUN] f= at <name>#id v= gain= ours= cost=` (mod.rs:2314).
 **Not seen by it:** enemies on radar only, and enemies out of sight on the line (see [open-gaps.md](open-gaps.md)).
 
-## What its life is worth (`at_stake`, econ.rs:1751)
+## What its life is worth (`at_stake`, econ.rs:829)
 
-Every unit is priced at the jobs' prices (`priced`, econ.rs:1747: `cost_m x pM + cost_e x pE`; rs247: at its bare metal
+Every unit is priced at the jobs' prices (`priced`, econ.rs:822: `cost_m x pM + cost_e x pE`; rs247: at its bare metal
 a Construction Bot's rest read 90 against a stake of 1406126 at pM=86.8). Under deathmode `com` (the default) the
 commander's death ends the game, so its stake is
 
@@ -50,13 +50,13 @@ stake = max(priced(commander), priced(everything we own) + (m_inc x pM + e_inc x
 17:21; rs244: with its energy left out the stake read 7800 while the middle's Tidal read 32465). Under any other
 deathmode it is its own priced value.
 
-### Its hold (`com_hold`, econ.rs:1782)
+### Its hold (`com_hold`, econ.rs:860)
 
 `hold = share(our home mix against their mix, the bound of their army we can't rule out)`: cover saves the commander only
 as far as it holds (rs243: the army beside a site in the middle, 216 against 691, made the walk there read
 `com_risk=101`; it died there at 4:51 to six Grunts and two Thuds).
 
-### Its jobs (`com_risk`, econ.rs:1793; applied in `jobs()` at econ.rs:3780-3800)
+### Its jobs (`com_risk`, econ.rs:871; applied in `jobs()` at econ.rs:1601-1621)
 
 For every non-extractor job of the commander:
 
@@ -77,11 +77,11 @@ risk     = stake x max(at site, on_way)
 rs075 (it died picking a radar and a lab 2200-2700 out, neither carrying any risk), rs077 (`com_risk=4821` 460 from home
 with no enemy within 2570, before reach used the raid's approach).
 
-### Its extractors (econ.rs:2349-2509)
+### Its extractors (jobs/mex.rs:11-236)
 
 An extractor job carries its own terms ([builders.md](builders.md)); for the commander:
 
-- **The commander's lead.** `other = other_builder_at(spot)` (econ.rs:2078): when another builder can first be there,
+- **The commander's lead.** `other = other_builder_at(spot)` (econ.rs:1296): when another builder can first be there,
   a constructor we have or the first one our lab makes. The commander's extractor is worth only the income it brings
   forward of that: `lead = clamp(other - travel - build, 0, left)`,
   `kept = min(kept x lead / left + con_build_secs x rest x share, kept)`, where `rest` is the open spots' metal after
@@ -89,7 +89,7 @@ An extractor job carries its own terms ([builders.md](builders.md)); for the com
   is paid whoever builds it). rs171: counted over the whole horizon the corner extractor read 16067 against the lab's
   3967 and the lab went up in the corner; rs172: counted for this spot alone the middle read `kept=24/1580`; the winner
   1415ee6a's commander took the middle at 0:20.
-- **The paired tower** (econ.rs:2353-2395). For a spot not under their tower and not held (`held < 1`) with a raid
+- **The paired tower** (est/hold.rs:90-132). For a spot not under their tower and not held (`held < 1`) with a raid
   coming, each armed tower the commander builds is weighed: `held_t` (the spot held with the tower), `kept_t` (held at
   the bare share until the tower stands, at `held_t` after), its cost `tower value x (1 + (1 - held_t))` (its metal and
   the part the raid kills). The best `extra = gain x (kept_t - kept) - cost > 0` is taken: the job's busy time adds the
@@ -107,16 +107,16 @@ An extractor job carries its own terms ([builders.md](builders.md)); for the com
 
 ### Elsewhere
 
-- **`foe_reach(p)`** (econ.rs:1892): seconds before an armed mobile enemy in sight or on radar now (their commander
+- **`foe_reach(p)`** (econ.rs:1110): seconds before an armed mobile enemy in sight or on radar now (their commander
   included) can have `p` in reach, less its position uncertainty. Only those seen now: one remembered long ago may be
   anywhere and soon covers the base itself (rs076: every commander job read `com_risk=23379` from 10:55).
-- **Fire on the way** (`route_fire`, econ.rs:3877; applied at econ.rs:3805-3830): a job whose walk crosses an enemy
+- **Fire on the way** (`route_fire`, econ.rs:1698; applied at econ.rs:1626-1651): a job whose walk crosses an enemy
   tower's reach loses the stake when the damage on the way reaches its health, else its priced value x damage / health
   (rs111: sent to a Tidal Generator past a Guard, it died at 5:01).
-- **Holding a spot** (`holds_spot`, econ.rs:1476): in `fighters_in_time` and the retake the commander counts only
+- **Holding a spot** (`holds_spot`, est/hold.rs:124): in `fighters_in_time` and the retake the commander counts only
   against raiders that can't open its reach while it walks there; a faster one sees it coming, leaves and comes back
   (rs263 f=2550: `armck=14.9` over `armham=4.4` at 1:25, three Construction Bots before a second fighter).
-- **`lab_held`** (econ.rs:1678) counts it walking from home, not from where it weighs the job.
+- **`lab_held`** (est/hold.rs:284) counts it walking from home, not from where it weighs the job.
 - **The cloak on a leave**: worth everything we own x the share lost on the walk ([safety-retreat.md](safety-retreat.md)).
 - **The army's intercept**: a raider on it is worth all we own ([army.md](army.md)).
 
@@ -124,25 +124,25 @@ An extractor job carries its own terms ([builders.md](builders.md)); for the com
 
 Safety ([safety-retreat.md](safety-retreat.md)) has two terms for the commander alone:
 
-- **A fight nothing needs must pay its hp** (econ.rs:4687-4700). With nothing of ours under fire, the fight is the
+- **A fight nothing needs must pay its hp** (econ.rs:2514-2527). With nothing of ours under fire, the fight is the
   commander's own choice: taken only if what it kills, at pM, is worth more than `min(taken / hp, 1) x stake` (rs246
   f=21060-22399: `taken=1630` of 2931 for one tower in their half read as won, and it walked on at 1410 hp to die).
-- **It leaves home-ward** (econ.rs:4843-4900). Every cover (each army member, home, the point straight off the foes, and
+- **It leaves home-ward** (econ.rs:2670-2727). Every cover (each army member, home, the point straight off the foes, and
   home under fire as no cover) is priced `min(fire on the walk / hp, 1) x stake + com_risk along the path`, and the
   cheapest is taken (rs246 f=20430: with raiders at our base the only leave left was straight off them, into their half;
   it fought a tower for 55% of its hp and died). **Log:** `[ANV-SAFE] ... cover=[home:shot (x,z):price ...]`.
 
 ## Their commander
 
-- Learned from the lobby's faction (`their_com`, `commander_of` mod.rs:328), or when seen (`learn_commander`,
-  mod.rs:385).
+- Learned from the lobby's faction (`their_com`, `commander_of` mod.rs:416), or when seen (`learn_commander`,
+  mod.rs:473).
 - Its start: from the best-reply chain over their box ([start.md](start.md)); its memory is reset when the spot is seen
   empty ([sight.md](sight.md)).
 - In `raid_by`, never seen, it walks its start route (`their_com_route`, place to place) and is free to walk from its
   last place after (rs167, rs224) ([raid-model.md](raid-model.md)).
 - In the army: part of every guard, and an attack target worth all they own under deathmode com, taken at their start
   while unseen (rs117, rs142; [army.md](army.md)). That prize counts only when the fight kills it (`razed >= 1`,
-  army.rs:2709): a commander left wounded is repaired and takes nothing (rs255 f=10350: `com=1 taken=4031 loss=838
+  army.rs:2891): a commander left wounded is repaired and takes nothing (rs255 f=10350: `com=1 taken=4031 loss=838
   keep=0.01 razed=0.02`, the army went out and lost 15 for 3 Grunts).
 - Its clock sets when their first lab and fighter can be out (`their_first`, [raid-model.md](raid-model.md)).
 

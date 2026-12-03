@@ -737,6 +737,7 @@ impl Brain {
         e.1 += 1;
     }
 
+    /// A spot is open when no extractor stands on it (ours or one remembered of theirs) and no builder claimed it.
     pub fn spot_open(&self, g: &Game, s: &super::Spot, mex: i32) -> bool {
         self.spot_open_in(g, s, mex, &self.extractors())
     }
@@ -815,9 +816,6 @@ impl Brain {
         (biggest + 1) / 2
     }
 
-    /// What losing this builder costs: its own value, and for the commander where its death ends the game (deathmode
-    /// com, the default) everything we own and the income we would earn over the horizon (rs073: the commander went
-    /// 1700 out for an extractor on `risk=0` priced at its 2500 metal, and its death lost the game at 17:21)
     /// A unit at the prices our jobs are valued at: what its metal and energy would turn into if spent now.
     // Counted at its bare metal cost instead, a Construction Bot's rest read 90 against a stake at the jobs' prices
     // (p_m=86.8) of 1406126, and the commander refused to finish it at our lab (rs247 f=4200 `rest=90 com_risk=997`)
@@ -825,6 +823,9 @@ impl Brain {
         d.cost_m * eco.p_m + d.cost_e * eco.p_e
     }
 
+    /// What losing this builder costs: its own value, and for the commander where its death ends the game (deathmode
+    /// com, the default) everything we own and the income we would earn over the horizon (rs073: the commander went
+    /// 1700 out for an extractor on `risk=0` priced at its 2500 metal, and its death lost the game at 17:21)
     pub(crate) fn at_stake(&self, g: &Game, eco: &Eco, b: &Def) -> f32 {
         let v = self.priced(b, eco);
         if !b.commander
@@ -3523,7 +3524,6 @@ impl Brain {
             if self.budget.miss_over.replace(false) {
                 self.pick_queue.push_front((bid, queued));
                 self.pick_cut = Some((bid, queued));
-                self.ctr_cut += 1;
             } else {
                 // a pick spread over frames says how many and how long (a pick that never ends shows as none here, and
                 // as the builder idle in `[ANV-CHECK]`)
@@ -4866,7 +4866,6 @@ impl Brain {
         })
     }
 
-    /// The value of one constructor from this lab: the best job it would take on arrival, less its own cost.
     /// A constructor's worth from a lab at `lab`, asked once a frame per (lab, site, constructor, prices): a lab option
     /// asks it for what it makes, for what each of our labs keeps, at face and for the plan - each a walk over every
     /// spot (rs108: `lab=72068/1848` ms/calls at 12:00, 86-96% of the builders' time, 84-91 s of real time a game minute)
@@ -4891,6 +4890,7 @@ impl Brain {
         self.memo(&self.cv_cache, key, "lab.cv", 0.0, || self.constructor_value_now(g, eco, lab_def, lab, cv))
     }
 
+    /// The value of one constructor from this lab: the best job it would take on arrival, less its own cost.
     fn constructor_value_now(
         &self,
         g: &Game,
@@ -5601,7 +5601,6 @@ impl Drop for TimeOnDrop<'_> {
     }
 }
 
-/// The same units with one entry per kind, the weights summed (`force_of` and `dps_vs` are sums over weighted kinds).
 /// The way a raid comes to one of our buildings (`Brain::raid_ways`): where it stands to fire, the stretch of its path
 /// walked up to that, and the box around both
 pub struct RaidWay {
@@ -5635,6 +5634,7 @@ pub struct Extractors {
     pub theirs: Vec<Vec3>,
 }
 
+/// The same units with one entry per kind, the weights summed (`force_of` and `dps_vs` are sums over weighted kinds).
 pub(crate) fn merge_kinds(u: &[(i32, f32)]) -> Vec<(i32, f32)> {
     let mut m: std::collections::BTreeMap<i32, f32> = std::collections::BTreeMap::new();
     for &(k, w) in u {

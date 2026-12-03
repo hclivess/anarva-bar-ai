@@ -87,4 +87,5 @@ Migration from the one-struct brain (2026-12-03), in this order. Each step passe
 4. Done: estimators: `est/walk.rs`, `est/raid.rs`, `est/hold.rs` out of `econ.rs` (1,254 lines). The force estimators
    (`enemy_ctx`, `force_value`) stay in `army.rs` with the force types they share.
 5. Done: decisions: `jobs` split into its seven kinds in `brain/jobs/` (1,347 lines out of `econ.rs`, now 5,613).
-6. Clean-up: misplaced doc comments, dead fields, the wiki's `file:line` references.
+6. Done: clean-up: seven doc comments moved back to their items, three fields set and never read removed (with the
+   engine question only one of them used), the wiki's 593 `file:line` references checked by `tools/wiki_refs.py`.

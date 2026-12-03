@@ -48,7 +48,6 @@ impl Brain {
             .any(|o| self.def(o.def).is_some_and(|d| o.pos.d2(&at) <= d.los))
     }
 
-    /// Whether an enemy tower we have seen (still standing as far as we know) reaches `p` against `u`.
     /// Where a raider of reach `r` stands to hit `target`: the first point of its way in (`path`, from their base) within
     /// its reach of the target, or with no way known, the target moved by its reach toward their base. A tower guards a
     /// building only if it reaches that point: the raider never has to come nearer (rs237: our Sentries at (2304,1312)
@@ -75,6 +74,7 @@ impl Brain {
             .fold(0.0, f32::max)
     }
 
+    /// Whether an enemy tower we have seen (still standing as far as we know) reaches `p` against `u`.
     pub fn tower_covers(&self, p: Vec3, u: &Def) -> bool {
         // to the building's edge, not its middle: the shot lands anywhere on its footprint (8 elmos a footprint square,
         // engine fact) (rs141 3:11-3:43: a Guard heard 442 from the Tidal sites, reach 435, `tw=0`; 11 Tidal frames killed
