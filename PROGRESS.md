@@ -3680,3 +3680,25 @@ fixed facts, the engine's rules for the rest, the same infolog as a real game ([
   the cause; the value is. Next: a replay view of the winners' first minute (why the lab waits for 3 extractors and 3
   energy) set against what `sim.rs` forecasts for a lab first, then the forecast fixed, not the order.
 
+### 2026-12-03 later: the order search reworked (self03-05), not kept; the commander's first minute is the gap
+
+- **The replay view** (all 110 1v1 winners in `runs/replays.db`; none on All That Glitters): their commander makes a
+  median **8 builds by 0:70**, the first at 0:03 and one every ~7 s, **all within ~175 of the start** (extractors median
+  154): it stands in build reach and never walks. Example 0a82046b team 0: mex 3 s, mex 10, mex 17, solar 23, mex 33,
+  wind 39, solar 45, wind 54, lab 61. At 1:00 the winners have 2.6 extractors and 81 e/s; we have 1 and 30.
+- **Ours** (self05, start (1378,2392)): the first job is the 3.2 m/s extractor at (1080,3736), 33 s of walking out of the
+  start box (`mex@1080,3736 v=6631 b=14 w=33` against the near `mex@1160,2136 v=4898 b=6 w=5`), done at 0:43; the plans
+  score within 1% of each other (`177873` against `175642` for the near one first), so the walk decides nothing in the
+  value.
+- **Tried, uncommitted:** the energy pass started from each first's best order, energy copies right after the lab, the
+  lab second in round 1, and the economy run's best plan carried out in full (self03 had the Bot Lab never finished on
+  the order by value a second). The lab came at 63 s, the winners' median, but against the winners minute by minute
+  self05 is worse than self01 (extractors at 4/6/8 min: 6/7/10 against 6/10/14, winners 8.6/14.4/20.0; army 129/616/1123
+  against 357/768/1782, winners 602/1123/2374). The lab time was a symptom; the gap is the commander's build rate in
+  its first minute.
+- **Tooling:** in-memory games now write the harness truth line once a minute, so `sim_check` runs on them (self05:
+  8 states, 30 s ahead, metal |err| 117, energy |err| 282; most of it the jobs started after each state).
+- **Next:** why a plan pays nothing for the commander's walk. Its build power is the team's whole build power in the
+  first minute, and the winners spend none of it walking; the start choice (`[ANV-START] best=(1378,2392)`) should set
+  the spots in build reach against the walk. Model that, check it in self-play, then compare again with the winners.
+

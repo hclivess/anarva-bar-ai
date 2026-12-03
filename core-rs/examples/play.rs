@@ -91,6 +91,33 @@ fn main() {
 {}", w.borrow().describe());
         }
         if f % 1800 == 0 {
+            // the harness's truth line, as the engine's widget writes it into the infolog once a minute for both
+            // teams: `sim_check` sets the economy forecast against it and `check_game` reads the army and income
+            let stats: Vec<String> = (0..teams as i32)
+                .map(|t| {
+                    let mut p = w.borrow_mut();
+                    let sto = p.storage(t);
+                    let own: Vec<(i32, bool)> =
+                        p.units.values().filter(|u| u.team == t && u.built).map(|u| (u.def, u.built)).collect();
+                    let (mut army, mut fixed) = (0.0f32, 0.0f32);
+                    for &(d, _) in &own {
+                        let df = p.def(d);
+                        if df.mobile && !df.weapons.is_empty() && !df.builder {
+                            army += df.cost[0];
+                        } else if !df.mobile {
+                            fixed += df.cost[0];
+                        }
+                    }
+                    let tm = &p.teams[t as usize];
+                    format!(
+                        "[t=00:00:00.000000][f={f:07}] [HARNESS] stats f={f} dead=false team={t} units={} army_m={army:.0}                          static_m={fixed:.0} m_inc={:.1} e_inc={:.0} m={:.0}/{:.0} e={:.0}/{:.0}",
+                        own.len(), tm.income[0], tm.income[1], tm.cur[0], sto[0], tm.cur[1], sto[1]
+                    )
+                })
+                .collect();
+            for l in stats {
+                let _ = writeln!(logs[0], "{l}");
+            }
             let p = w.borrow();
             let mut line = format!("{:>2}:00", f / 1800);
             for t in 0..teams {

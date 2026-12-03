@@ -505,7 +505,8 @@ impl Play {
         self.occ.retain(|_, v| *v != u);
     }
 
-    fn storage(&mut self, t: i32) -> [f32; 2] {
+    /// a team's store capacity: the start's and every finished building's
+    pub fn storage(&mut self, t: i32) -> [f32; 2] {
         let mut s = self.teams[t as usize].base_sto;
         let ids: Vec<(i32, bool)> = self.units.values().filter(|u| u.team == t).map(|u| (u.def, u.built)).collect();
         for (d, b) in ids {
