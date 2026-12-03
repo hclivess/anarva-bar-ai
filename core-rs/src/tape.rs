@@ -527,6 +527,58 @@ pub fn engine_ms(id: c_int) -> (f64, bool) {
     with(id, |t| (t.charged as f64 / 1e6, !t.game_cost.is_empty()))
 }
 
+// ---- the in-memory world (`play.rs`) ------------------------------------------------------------------------------
+
+/// An engine played in memory: it answers every question and takes every command, in place of the engine and the
+/// tape (owner, 2026-12-03: "JUST THESE SIMULATIONS AGAINST YOURSELF IN MEMORY"). An answer is given in the tape's
+/// encoding (`Ans::encode`); None is a question the world has no model for, counted as a miss.
+pub trait World {
+    fn answer(&mut self, id: c_int, key: &str, name: &str) -> Option<String>;
+    /// a command (an order, a path question, the start): its return code, the struct's answers written in place
+    ///
+    /// # Safety
+    /// `data` points at the engine's command struct for `topic`, as `handleCommand` hands it on.
+    unsafe fn command(&mut self, id: c_int, topic: c_int, data: *mut c_void) -> c_int;
+}
+
+thread_local! {
+    static WORLD: RefCell<Option<std::rc::Rc<RefCell<dyn World>>>> = const { RefCell::new(None) };
+}
+
+/// Offline: the AI `id` plays in `w`; the table it is given answers from it. The world is stepped by its driver between
+/// the brain's calls (never inside one: the world is borrowed while it answers)
+pub fn open_world(id: c_int, w: std::rc::Rc<RefCell<dyn World>>) -> &'static SSkirmishAICallback {
+    WORLD.with(|c| *c.borrow_mut() = Some(w));
+    let t = Tape {
+        offline: true,
+        told: true,
+        blocks: vec![Block { frame: -1, ..Default::default() }],
+        site_sib: Some(HashMap::default()),
+        queue_unit: Some(HashMap::default()),
+        ..Default::default()
+    };
+    TAPES.with(|m| m.borrow_mut().insert(id, t));
+    table(None)
+}
+
+/// Offline, in a world: the frame the AI's log lines carry
+pub fn world_frame(id: c_int, f: i32) {
+    with(id, |t| t.frame = f);
+}
+
+fn world_answer(id: c_int, key: &str, name: &str) -> Option<Option<String>> {
+    let w = WORLD.with(|c| c.borrow().clone())?;
+    let a = w.borrow_mut().answer(id, key, name);
+    Some(a)
+}
+
+fn world_command(id: c_int, topic: c_int, data: *mut c_void) -> Option<c_int> {
+    let w = WORLD.with(|c| c.borrow().clone())?;
+    // SAFETY: `data` is the command struct the AI handed `handleCommand` for this topic
+    let r = unsafe { w.borrow_mut().command(id, topic, data) };
+    Some(r)
+}
+
 /// Offline: the answer to a question (and the cursor to read it with); empty on a miss.
 /// offline: whether the tape holds answers to this question at all
 fn known(id: c_int, key: &str) -> bool {
@@ -534,6 +586,24 @@ fn known(id: c_int, key: &str) -> bool {
 }
 
 pub fn answer(id: c_int, key: &str, name: &'static str) -> (Ans, usize) {
+    if let Some(a) = world_answer(id, key, name) {
+        return with(id, |t| {
+            let minute = t.frame.max(0) / (30 * 60);
+            let scope = SCOPE.with(|c| c.get());
+            let e = t.asks.entry(minute).or_default().entry((scope, name)).or_insert((0, 0));
+            e.0 += 1;
+            match a {
+                Some(a) => (Ans::decode(&a), 0),
+                None => {
+                    *t.misses.entry(name.to_string()).or_insert(0) += 1;
+                    if t.miss_keys.len() < 20 {
+                        t.miss_keys.push(format!("f={} {key}", t.frame));
+                    }
+                    (Ans::default(), 0)
+                }
+            }
+        });
+    }
     with(id, |t| {
         // the engine's time for this answer, as the game measured it: the update's mean for its callback, else the
         // game's; spent here, so every timer the brain reads offline holds the engine's part as it did live
@@ -850,7 +920,7 @@ impl Ans {
         }
         o
     }
-    fn decode(s: &str) -> Ans {
+    pub fn decode(s: &str) -> Ans {
         Ans(s
             .split('\t')
             .filter(|f| !f.is_empty())
@@ -913,6 +983,11 @@ unsafe extern "C" fn w_command(
     data: *mut c_void,
 ) -> c_int {
     let rec = recording(id);
+    if !rec {
+        if let Some(r) = world_command(id, topic, data) {
+            return r;
+        }
+    }
     let call = || {
         timed(|| (real().Engine_handleCommand.expect("Engine_handleCommand"))(id, to, cmd, topic, data))
     };

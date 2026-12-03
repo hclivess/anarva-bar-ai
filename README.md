@@ -646,6 +646,27 @@ Replays a game's decision tape through the brain: every pick, order, lab and ret
 code. See [The decision replay](#the-decision-replay).
 `cargo run --release --example decide -- ../runs/rs167/g00 --to 3:00 --grep ANV-ORDER`
 
+#### `play` (`core-rs/examples/play.rs`, `core-rs/src/play.rs`): games played in memory, no engine
+The real brain, one per team, plays against a world model instead of the engine: alone (`--teams 1`) or against
+itself (`--teams 2`). The fixed facts (unit and weapon defs, the map, its ground and metal spots, the wind range, the
+converter level, the setup) are the engine's own answers on a recorded tape. The world plays out the rest by the
+engine's rules: economy (make, upkeep, extraction = the def's share x the spot's metal, wind, BAR's converters,
+stores), building (build power x 1/buildTime a second, paid in all-or-nothing steps), labs, straight-line movement at
+the def's speed, sight and radar, and combat (each weapon's damage to the target's armour class x salvo, per reload).
+It leaves the same record as a real game: team 0's log in `<out>/g00/infolog.txt` (team 1's in `infolog_t1.txt`) and a
+summary per minute in `play.txt`. About 8x real time over 6 minutes, 23x after the opening (solo01: 6:00 in 47 s;
+the brain's own work is nearly all of it).
+Not modelled (don't judge these here): features and reclaim, pathing (a cliff is no detour), acceleration and turning,
+accuracy and projectile flight (every shot hits at once), build slope, water, air, cloak, stockpiles, the D-gun.
+`cargo run --release --target-dir target/tools3 --example play -- ../runs/e2e003/g00/tape_0.txt ../runs/sim/self01 --teams 2 --minutes 10 [--seed 1] [--trace 150]`
+
+#### `play_check.py`: the world against the engine
+Pairs each unit and building a game finished with the same one (same kind, same order) in another game, by time:
+an in-memory game against the recorded game its tape came from (the default), or any two games. The opening is
+where the world is checked; once the games choose differently they part because of the choices. solo01 against
+e2e003: lab 20 s / 22 s, first extractor 70 / 68, first Constructor Bot 72 / 73, first Tick 81 / 82.
+`python -I tools/play_check.py runs/sim/solo01/g00 [runs/e2e003/g00]`
+
 #### `perf_check.py`: the AI's time and questions at scale
 Replays a recorded game through the current code (`decide`) and fails on any frame over the engine's 33.3 ms, any
 fixed fact asked twice, or questions (and questions asked again) a unit in use above the first half's busiest minutes

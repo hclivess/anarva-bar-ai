@@ -59,7 +59,11 @@ def steps(run):
          "(needs the deep capture)", PY + [t("sim_parts.py"), run], ROOT, None),
         ("decide", "every decision log replayed from the game's tape with today's code (compare with the subsystems above)",
          cargo + ["decide", "--", os.path.join("..", g), "--grep", "[ANV-"], os.path.join(ROOT, "core-rs"), CARGO_ENV),
-    ]
+    ] + ([
+        # an in-memory game (`play`, runs/sim/<name>): its world against the recorded game its tape came from
+        ("play_check", "the in-memory world's build timeline against the recorded game its tape came from",
+         PY + [t("play_check.py"), g], ROOT, None),
+    ] if os.path.exists(os.path.join(ROOT, g, "play.txt")) else [])
 
 
 def main():

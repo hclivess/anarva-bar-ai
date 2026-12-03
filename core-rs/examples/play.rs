@@ -1,0 +1,130 @@
+//! A game played in memory (`SkirmishAI::play`): the real brain, one per team, against the world model, with no engine.
+//!
+//!     cargo run --release --target-dir target/tools3 --example play -- ../runs/e2e003/g00/tape_0.txt \
+//!         ../runs/sim/self01 [--teams 2] [--minutes 8] [--seed 1]
+//!
+//! The tape gives the fixed facts (defs, map, spots, setup). The game is written as the engine writes it: team 0's AI
+//! log in `<out>/g00/infolog.txt` (`[t=..][f=NNNNNNN] Skirmish AI <Anarva>: msg`), so `check_game`, `vs_winners`, `swing`
+//! and `overview` read it unchanged; team 1's in `infolog_t1.txt`. A summary per minute (both teams' income, units and
+//! kills) goes to stdout and `<out>/g00/play.txt`.
+use std::cell::RefCell;
+use std::io::Write;
+use std::rc::Rc;
+
+use SkirmishAI::{engine, play, tape};
+
+type Logs = Vec<std::io::BufWriter<std::fs::File>>;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let opt = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
+    let tape_path = args.first().expect("tape path").clone();
+    let out = args.get(1).expect("out dir").clone();
+    let teams: usize = opt("--teams").and_then(|s| s.parse().ok()).unwrap_or(2);
+    let minutes: f32 = opt("--minutes").and_then(|s| s.parse().ok()).unwrap_or(8.0);
+    let seed: u64 = opt("--seed").and_then(|s| s.parse().ok()).unwrap_or(1);
+    let trace: Option<i32> = opt("--trace").and_then(|s| s.parse().ok());
+    let g00 = format!("{out}/g00");
+    std::fs::create_dir_all(&g00).expect("out dir");
+
+    let facts = play::Facts::load(&tape_path).unwrap_or_else(|e| panic!("{tape_path}: {e}"));
+    let w = Rc::new(RefCell::new(play::Play::new(facts, teams, seed)));
+    let shared: Rc<RefCell<dyn tape::World>> = Rc::new(RefCell::new(play::Shared(w.clone())));
+
+    let mut logs: Logs = (0..teams)
+        .map(|t| {
+            let p = if t == 0 { format!("{g00}/infolog.txt") } else { format!("{g00}/infolog_t{t}.txt") };
+            std::io::BufWriter::new(std::fs::File::create(p).expect("log"))
+        })
+        .collect();
+    let wall = std::time::Instant::now();
+    let mut emit = |t: usize, lines: Vec<String>, logs: &mut Logs| {
+        let s = wall.elapsed().as_secs_f64();
+        for l in lines {
+            // "[f=0000123] msg" as the engine writes it
+            let (f, msg) = l.split_once("] ").unwrap_or(("[f=-000001", l.as_str()));
+            let _ = writeln!(logs[t], "[t={:02}:{:02}:{:09.6}]{f}] Skirmish AI <Anarva>: {msg}", (s / 3600.0) as u32,
+                ((s / 60.0) as u32) % 60, s % 60.0);
+        }
+    };
+
+    // the start: every brain built and its start sent before frame 0, then the commanders put down
+    let mut ais = Vec::new();
+    for t in 0..teams {
+        let id = t as i32;
+        let cb = tape::open_world(id, shared.clone());
+        tape::world_frame(id, -1);
+        let (g, b) = engine::start(id, cb);
+        emit(t, tape::take_log(), &mut logs);
+        ais.push((g, b));
+    }
+    let coms: Vec<i32> = ais.iter().map(|(_, b)| b.our_com).collect();
+    w.borrow_mut().spawn_commanders(&coms);
+    let deliver = |ais: &mut Vec<(SkirmishAI::game::Game, SkirmishAI::brain::Brain)>,
+                   logs: &mut Logs,
+                   emit: &mut dyn FnMut(usize, Vec<String>, &mut Logs),
+                   frame: Option<i32>| {
+        for (t, (g, b)) in ais.iter_mut().enumerate() {
+            let id = t as i32;
+            let evs = std::mem::take(&mut w.borrow_mut().events[t]);
+            tape::world_frame(id, frame.unwrap_or(-1));
+            if let Some(f) = frame {
+                engine::dispatch(g, b, 3, &[f as f64]);
+            }
+            for e in evs {
+                engine::dispatch(g, b, e[0] as i32, &e[1..]);
+            }
+            emit(t, tape::take_log(), logs);
+        }
+    };
+    deliver(&mut ais, &mut logs, &mut emit, None);
+
+    let mut summary = std::io::BufWriter::new(std::fs::File::create(format!("{g00}/play.txt")).expect("summary"));
+    let _ = writeln!(summary, "tape: {tape_path}");
+    let _ = writeln!(summary, "teams: {teams} seed: {seed} minutes: {minutes}");
+    let last = (minutes * 60.0 * 30.0) as i32;
+    for f in 0..=last {
+        w.borrow_mut().step();
+        deliver(&mut ais, &mut logs, &mut emit, Some(f));
+        if trace.is_some_and(|k| f % k == 0) {
+            eprintln!("f={f}
+{}", w.borrow().describe());
+        }
+        if f % 1800 == 0 {
+            let p = w.borrow();
+            let mut line = format!("{:>2}:00", f / 1800);
+            for t in 0..teams {
+                let tm = &p.teams[t];
+                let n = p.units.values().filter(|u| u.team == t as i32 && u.built).count();
+                line += &format!(
+                    " | t{t} m {:.1}/s e {:.0}/s store {:.0}/{:.0} units {n} waste {:.0}/{:.0}",
+                    tm.income[0], tm.income[1], tm.cur[0], tm.cur[1], tm.waste[0], tm.waste[1]
+                );
+            }
+            line += &format!(" | kills {} | {:.1}s", p.kills.len(), wall.elapsed().as_secs_f64());
+            println!("{line}");
+            let _ = writeln!(summary, "{line}");
+        }
+    }
+    for l in &mut logs {
+        let _ = l.flush();
+    }
+    let p = w.borrow();
+    let mut built: std::collections::BTreeMap<(i32, String), u32> = Default::default();
+    let names: Vec<(i32, i32)> = p.units.values().map(|u| (u.team, u.def)).collect();
+    drop(p);
+    for (t, d) in names {
+        let nm = w.borrow_mut().def(d).name.clone();
+        *built.entry((t, nm)).or_insert(0) += 1;
+    }
+    let p = w.borrow();
+    let _ = writeln!(summary, "units at the end: {built:?}");
+    let _ = writeln!(summary, "unanswered questions: {:?}", p.misses);
+    for t in 0..teams {
+        let (m, first) = tape::misses(t as i32);
+        let _ = writeln!(summary, "team {t} misses: {m:?} first {first:?}");
+    }
+    eprintln!("units at the end: {built:?}");
+    eprintln!("unanswered: {:?}", p.misses);
+    eprintln!("{last} frames in {:.1}s", wall.elapsed().as_secs_f64());
+}

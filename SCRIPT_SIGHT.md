@@ -90,6 +90,15 @@ AngelScript brain. A blind spot is fixed when first met, not worked around.
   without an event only by its own healing and a builder's repair, so `World::refresh` works the healing out and asks
   only after a hit, within a builder's reach, or once it would be whole. A tape recorded before has 0 for them.
 
+### Unmodelled in the in-memory world (2026-12-03, `core-rs/src/play.rs`)
+
+The world the brain plays in memory answers every question the brain asks (solo01, self01: no unanswered callback),
+but some of the game is not modelled, so a decision that rests on these can't be judged there: features (wrecks and
+trees: `getFeaturesIn` is always empty, reclaim ends at once), pathing (`PATH_INIT` gives the straight line), terrain
+and slope at build sites, acceleration and turning, weapon accuracy and projectile flight, water, air, cloak,
+stockpiles and the D-gun. Each is listed in the README (*play*) and closes when the world models it, checked with
+`play_check.py` against a recorded game.
+
 ## Still blind (open)
 
 - **Resurrection** (rs250): a player sees the Graverobbers raise our dead. The AI logs nothing about it and only counts

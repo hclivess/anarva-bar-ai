@@ -14,6 +14,38 @@ FUCKING BARB" / "WRITE TO CLAUDE.MD : ALWAYS COMPARE YOURSELF TO PLAYERS, NOT BA
   measure. Its numbers appear only as the situation we faced.
 - A spectator brief says this too; a tool that still prints a BARb comparison is a bug, fixed at once.
 
+## EVERY PART FEEDS BACK, NOTHING STALE
+
+Owner, 2026-12-03: "EVERY PART OF THE SYSTEM MUST FEED BACK INTO THE RELEVANT PARTS, LEAVING NOTHING STALE".
+
+- A change to any part (the Brain, the world model `play.rs`, `sim.rs`, an estimator, a tool, a log line, a doc) updates
+  every part that reads it or describes it, in the same step: the code that consumes it, the tools that parse it
+  (`overview.py`, `check_game`, `vs_winners`, `swing`, `e2e.py`, `decide`), the models that forecast it, and the README,
+  wiki, PROGRESS.md, SCRIPT_SIGHT.md, AUDIT.md and the issues that describe it.
+- A part whose inputs changed and that was not updated is stale, and stale is a bug: found, it is fixed at once.
+
+## SIMULATE IN MEMORY, NO REAL GAMES
+
+Owner, 2026-12-03: "YOU KNOW THE MAP, YOU KNOW YOUR DECISION TREE, YOU MUST SIMULATE IT FOR ACCELERATED PROGRESS OR
+PLAY AGAINST YOURSELF" / "WITHOUT EVER STARTING THE GAME" / "I DONT WANT YOU TO RUN ANY REAL GAMES, JUST THESE
+SIMULATIONS AGAINST YOURSELF IN MEMORY NOW" / "YEAH YOU ALSO HAVE THE TAPES" / "PROJECT EVERYTHING YOU LEARN DURING
+THOSE SIMULATIONS BACK INTO OUR ENTIRE ECOSYSTEM AND ALL ITS PARTS WHERE APPLICABLE" / "WRITE IT IN CLAUDE.MD".
+
+- **No real games** until the owner says otherwise. Changes are judged by in-memory games: the real Brain plays
+  behind a world model (`core-rs/src/play.rs`, `examples/play.rs`), alone or against itself, with no engine.
+- The static facts (unit and weapon defs, the map, the spots, the ground) come from a recorded tape. The world plays
+  out the rest by the engine's rules: economy, building, labs, movement, sight and combat.
+- **Every simulated game leaves the same record as a real one** (an infolog under `runs/sim/<name>/g00`), so
+  `check_game`, `vs_winners`, `swing` and `overview` read it unchanged. Compare it with the 1v1 winners on the
+  same map, as always.
+- **The world is a model, so check it against the truth.** Replay a recorded game's orders through it and set what
+  it says against the tape, as `sim_check` does for the economy. When it disagrees with the engine, extend the model.
+  Don't tune the AI to the model's error. Every part still unmodelled (features, pathing, terrain) is listed in the
+  README and in SCRIPT_SIGHT.md.
+- **Project every finding back into the whole ecosystem, in the same step.** A wrong forecast goes into `sim.rs` and
+  the estimators. A bad decision goes into the Brain. A missing view goes into the tools and `overview.py`. The
+  record goes into PROGRESS.md, the README, the wiki, SCRIPT_SIGHT.md and the issues.
+
 ## PRIORITY 1: Think like the player
 
 Owner, 2026-11-25: "you have to think like the player does ... make it priority n1", after Anarvā was being

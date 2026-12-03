@@ -3657,3 +3657,26 @@ game) and checks it from its record, ten checks (README, *Tools*).
   30.5. Also: a Radar at 0 energy (e2e001, e2e003), a lone Pawn into Guard towers, an Incisor or a Rascal raiding for
   1:46-4:00 unanswered, labs picked on an empty bank and never finished, the enemy army believed at a third of the truth
   from 4:00 while their shown income rose.
+
+## 2026-12-03: games in memory (`play`), no engine; self-play self01
+
+Owner: "I DONT WANT YOU TO RUN ANY REAL GAMES, JUST THESE SIMULATIONS AGAINST YOURSELF IN MEMORY NOW". The real brain
+now plays behind a world model (`core-rs/src/play.rs`, `examples/play.rs`, the `World` hook in `tape.rs`): the tape's
+fixed facts, the engine's rules for the rest, the same infolog as a real game ([offline.md](docs/wiki/offline.md) §4).
+
+- **Speed:** 6:00 alone in 47 s (7.6x real time, the start choice and first minute most of it); self-play 12:00 in
+  207 s. The brain's own work is nearly all the cost.
+- **Checked against the engine** (`tools/play_check.py`, solo01 against e2e003, the tape's own game): lab 20/22 s,
+  first extractor 70/68, first Constructor Bot 72/73, first Tick 81/82. The opening agrees within 2 s.
+- **World faults found by self-play, fixed:** a walk 0.0006 short of its reach never arrived (the Cortex commander
+  stood 9 minutes); ships and Tidals built on a map with no water.
+- **self01, Armada against Cortex (both Anarva), All That Glitters, 12:00:** metal 44.4 and 34.4 a second at 12:00, 31
+  kills. Against all 110 1v1 winners (none on this map; `vs_winners`): the lab at 20 s against their 63, 0 extractors
+  and 0 energy before it against their 3 and 3; `check_game`: energy stall minutes 1-6, 8, 10, 11, behind the winners
+  on extractors, constructors, energy and army every minute.
+- **Why the lab still comes first:** the order search (the econ.rs change in this commit) now weighs the lab after the
+  best other first at every step, and the economy model still values the lab first highest: `lab@1456,2512:got=175638`
+  against the best extractor first `mex@1416,3000:got=171528` with the lab 12th (self01 f=117). The search is no longer
+  the cause; the value is. Next: a replay view of the winners' first minute (why the lab waits for 3 extractors and 3
+  energy) set against what `sim.rs` forecasts for a lab first, then the forecast fixed, not the order.
+

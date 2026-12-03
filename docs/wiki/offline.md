@@ -107,9 +107,33 @@ it needs no game either.
 commander's move type stands there; `--route` sets our walk courses against the engine's waypoints. Like the others, it
 reads only the tape.
 
+## 4. `play`: whole games in memory, against ourselves
+
+`examples/play.rs` plays a game with no engine: the real brain, one per team, behind the world model
+`src/play.rs`. The tape gives the fixed facts (defs, the map, the spots, the setup); the world plays out the rest by
+the engine's rules: the economy (make, upkeep, wind, extraction, converters, stores), building in build-power steps,
+labs, straight-line walking, guard and repair, sight and radar, and combat from each weapon's damage, salvo and reload.
+It writes the record a real game writes (`runs/sim/<name>/g00/infolog.txt`, team 1 in `infolog_t1.txt`, a per-minute
+summary in `play.txt`), so `check_game`, `vs_winners`, `swing` and `overview` read it unchanged. 12 game minutes of
+self-play take about 3.5 minutes.
+
+`tools/play_check.py <sim g00>` sets the world against the engine: each build paired with the same one in the game
+the tape came from. solo01 against e2e003: the lab at 20 s against 22 s, the first extractor 70 against 68, the first
+Constructor Bot 72 against 73, the first Tick 81 against 82; after that the games part (no enemy in solo01).
+
+What self-play found in the world itself (self01, 2026-12-03), each fixed in `play.rs`:
+- a walk that ended 0.0006 short of its reach never arrived (the Cortex commander stood 9 minutes at its first
+  Solar): a unit within one step of its reach is there;
+- Shipyards, Decades and Tidals went up on a map with no water: a site now needs the water its def asks for
+  (`getMinWaterDepth`), and the rest stands on land unless it floats.
+
+Still unmodelled (features and reclaim, pathing round the ground, terrain under fire, the commander's death blast):
+[SCRIPT_SIGHT.md](../../SCRIPT_SIGHT.md).
+
 ## What still needs a game
 
 - Recording a tape in the first place (one harness game).
-- Anything that depends on what the world does after our orders: fights, BARb's reactions, pathing under traffic.
+- What the world model leaves out (above): pathing under traffic, features, BARb's own reactions (self-play plays
+  ourselves, not BARb).
 - `tools/firing_range.py` and the replay analyzer (`tools/run_replay.py`, `tools/replay_deep.py`). These do launch
   `spring-headless`, because they measure the engine itself or play back a human's replay.

@@ -4199,12 +4199,22 @@ impl Brain {
                 // still gains (each round must hold back less than the last, so it ends)
                 let mut lab_at: Option<usize> = None;
                 let mut won: Option<(f32, Vec<usize>, (f32, String))> = None;
+                // the best plan whose first job is not the lab: when the lab leads, the lab after the best other first
+                // is what it is weighed against. Searched only after a first other than the lab, the lab first was set
+                // against each extractor first with the lab where the ratio left it, 27th (e2e003 f=108: `lab@1408,2512:
+                // got=134705[lab0` against `mex@1160,2136:got=126391[lab27`, the Bot Lab at 0:03 and no extractor until
+                // 1:00, the 110 1v1 winners' lab at 63 s after 3)
+                let mut other: Option<(f32, usize)> = None;
                 loop {
                     let mut round: Option<(f32, Vec<usize>, (f32, String))> = None;
                     let mut firsts: Vec<Vec<usize>> = (0..n).map(|f0| plan(f0, lab_at)).collect();
-                    if let Some((_, o, _)) = &won {
+                    let lead_first = won
+                        .as_ref()
+                        .map(|w| w.1[0])
+                        .filter(|&f| Some(f) != lab_m)
+                        .or(other.map(|o| o.1));
+                    if let Some(f0) = lead_first {
                         // the lab at every step after the best first so far
-                        let f0 = o[0];
                         if let Some(l) = lab_m.filter(|&l| l != f0) {
                             let len = best.iter().filter(|&&m| m != f0 && m != l).count();
                             firsts.extend((0..=len).map(|at| plan(f0, Some(at))));
@@ -4213,6 +4223,9 @@ impl Brain {
                     for o in firsts {
                         let Some(r) = eval(&o) else { continue };
                         tried.push((o[0], r.0, "e+0 ".to_string() + &r.1));
+                        if Some(o[0]) != lab_m && other.is_none_or(|b| r.0 < b.0) {
+                            other = Some((r.0, o[0]));
+                        }
                         if round.as_ref().is_none_or(|b| r.0 < b.0) {
                             round = Some((r.0, o, r));
                         }

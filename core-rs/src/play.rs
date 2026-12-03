@@ -1,0 +1,1252 @@
+//! A game played in memory: the engine's part, modelled, so the real brain plays without the engine (owner, 2026-12-03:
+//! "YOU KNOW THE MAP, YOU KNOW YOUR DECISION TREE, YOU MUST SIMULATE IT ... OR PLAY AGAINST YOURSELF" / "WITHOUT EVER
+//! STARTING THE GAME"). The brain asks its questions and gives its orders through the same table as live
+//! (`tape::open_world`); this world answers them and plays the orders out frame by frame.
+//!
+//! The fixed facts (unit and weapon defs, the map's size, ground, metal spots, wind range, the converter level, the
+//! setup) are read from a recorded tape: the engine's own answers. The rest is played by the engine's rules, each
+//! written next to its code with where it comes from:
+//!   - economy: a unit's make and upkeep, extraction as the def's share times the spot's metal (e2e003: three
+//!     extractors' `Unit_getResourceMake` within 0.7% of it), wind drawn between the map's least and most every
+//!     15 s and capped by the generator (Recoil `CWind`), BAR's converters above the team's `mmLevel`, stores capped;
+//!   - building: a builder in reach (its build distance and the target's radius) adds build power x 1/buildTime a
+//!     second and takes cost x the same share, a step taken only when the team holds both (Recoil `CBuilder`: no
+//!     resources, no progress);
+//!   - labs: one unit at a time at the lab, out in front when done;
+//!   - movement: straight at the def's speed;
+//!   - sight: an enemy is seen within the line of sight of a finished unit of ours, on radar within its radar range;
+//!   - combat: each finished armed unit fires each weapon at the nearest enemy in range when reloaded, the weapon's
+//!     damage to the target's armour class times its salvo.
+//!
+//! Not modelled, so not to be judged here (README, *play*): features and reclaim (no wrecks, no trees), pathing
+//! (straight lines; a cliff is no detour), acceleration and turning, accuracy and projectile flight (every shot hits at
+//! once), terrain slope at build sites, water, air, cloak, stockpiles, the commander's D-gun, transports.
+use std::cell::RefCell;
+use std::collections::{BTreeMap, VecDeque};
+use std::os::raw::{c_int, c_void};
+use std::rc::Rc;
+
+use crate::det::HashMap;
+use crate::ffi::commands::*;
+
+/// The engine's command ids as a unit's queue reads them (Recoil `Sim/Units/CommandAI/Command.h`)
+const CMD_STOP: i32 = 0;
+const CMD_MOVE: i32 = 10;
+const CMD_PATROL: i32 = 15;
+const CMD_FIGHT: i32 = 16;
+const CMD_ATTACK: i32 = 20;
+const CMD_GUARD: i32 = 25;
+const CMD_REPAIR: i32 = 40;
+/// 30 frames a game second (engine fact)
+const FPS: f32 = 30.0;
+/// the map's square (elmos): build positions and footprints are counted in them (engine fact, `SQUARE_SIZE`)
+const SQ: f32 = 8.0;
+
+// ---- the fixed facts, from a tape ---------------------------------------------------------------------------------
+
+/// The answers a tape holds, the last one per question: the fixed facts are the same in every game on the map
+pub struct Facts {
+    last: HashMap<String, String>,
+}
+
+fn fields(a: &str) -> Vec<&str> {
+    a.split('\t').filter(|f| !f.is_empty()).collect()
+}
+fn num_of(f: &str) -> f64 {
+    f.get(1..).and_then(|r| r.trim_end_matches('d').parse().ok()).unwrap_or(0.0)
+}
+fn arr_of(f: &str) -> Vec<f64> {
+    f.get(1..).unwrap_or("").split(' ').filter_map(|x| x.trim_end_matches('d').parse().ok()).collect()
+}
+fn strs_of(f: &str) -> Vec<String> {
+    let r = f.get(1..).unwrap_or("");
+    if r.is_empty() {
+        Vec::new()
+    } else {
+        r.split('\x1e').map(String::from).collect()
+    }
+}
+fn fmt(x: f64) -> String {
+    format!("{}", x as f32)
+}
+fn n(x: f64) -> String {
+    format!("n{}", fmt(x))
+}
+fn a(v: &[f64]) -> String {
+    let s: Vec<String> = v.iter().map(|x| fmt(*x)).collect();
+    format!("a{}", s.join(" "))
+}
+
+impl Facts {
+    pub fn load(path: &str) -> std::io::Result<Facts> {
+        let text = std::fs::read_to_string(path)?;
+        let mut keys: HashMap<u32, String> = HashMap::default();
+        let mut last: HashMap<String, String> = HashMap::default();
+        for l in text.lines() {
+            if let Some(r) = l.strip_prefix("D ") {
+                if let Some((i, k)) = r.split_once(' ') {
+                    if let Ok(i) = i.parse() {
+                        keys.insert(i, k.to_string());
+                    }
+                }
+            } else if let Some(r) = l.strip_prefix("K ") {
+                let mut w = r.splitn(3, ' ');
+                if let (Some(i), Some(_), Some(ans)) = (w.next(), w.next(), w.next()) {
+                    if let Some(k) = i.parse().ok().and_then(|i: u32| keys.get(&i)) {
+                        last.insert(k.clone(), ans.to_string());
+                    }
+                }
+            }
+        }
+        Ok(Facts { last })
+    }
+    pub fn get(&self, k: &str) -> Option<&String> {
+        self.last.get(k)
+    }
+    fn n(&self, k: &str) -> f64 {
+        self.last.get(k).and_then(|a| fields(a).first().map(|f| num_of(f))).unwrap_or(0.0)
+    }
+    /// an array answer asked with a buffer: the one key starting with `prefix`
+    fn arr_prefix(&self, prefix: &str) -> Vec<f64> {
+        let mut ks: Vec<&String> = self.last.keys().filter(|k| k.starts_with(prefix)).collect();
+        ks.sort();
+        ks.last().and_then(|k| self.last.get(*k)).and_then(|a| fields(a).first().map(|f| arr_of(f))).unwrap_or_default()
+    }
+}
+
+#[derive(Clone, Default, Debug)]
+pub struct Wpn {
+    pub def: i32,
+    pub range: f32,
+    /// frames between salvos
+    pub reload: i32,
+    pub salvo: f32,
+    pub dmg: Vec<f64>,
+}
+
+#[derive(Clone, Default, Debug)]
+pub struct Def {
+    pub name: String,
+    pub cost: [f32; 2],
+    pub build_time: f32,
+    pub build_speed: f32,
+    /// elmos a second
+    pub speed: f32,
+    pub make: [f32; 2],
+    pub upkeep: [f32; 2],
+    pub extracts: f32,
+    pub storage: [f32; 2],
+    pub health: f32,
+    /// footprint in squares
+    pub xs: i32,
+    pub zs: i32,
+    pub build_dist: f32,
+    pub radius: f32,
+    pub wind: f32,
+    pub builder: bool,
+    pub mobile: bool,
+    pub los: f32,
+    pub radar: f32,
+    /// the water it needs under it (> 0: a ship or a tidal; the engine's "none" is -1e7)
+    pub min_water: f32,
+    pub floater: bool,
+    pub armor: usize,
+    pub weapons: Vec<Wpn>,
+    /// BAR converter: energy a second taken, metal per energy given
+    pub conv: Option<(f32, f32)>,
+}
+
+fn load_def(f: &Facts, d: i32) -> Def {
+    let g = |name: &str| f.n(&format!("UnitDef_{name} {d}")) as f32;
+    let r = |name: &str, res: i32| f.n(&format!("UnitDef_{name} {d} {res}")) as f32;
+    let params: Vec<(String, String)> = f
+        .last
+        .iter()
+        .find(|(k, _)| k.starts_with(&format!("UnitDef_getCustomParams {d} 1 ")))
+        .map(|(_, a)| {
+            let fs = fields(a);
+            let ks = fs.first().map(|x| strs_of(x)).unwrap_or_default();
+            let vs = fs.get(1).map(|x| strs_of(x)).unwrap_or_default();
+            ks.into_iter().zip(vs).collect()
+        })
+        .unwrap_or_default();
+    let param = |k: &str| params.iter().find(|p| p.0 == k).and_then(|p| p.1.parse::<f32>().ok());
+    let mounts = f.n(&format!("UnitDef_getWeaponMounts {d}")) as i32;
+    let weapons = (0..mounts)
+        .filter_map(|i| {
+            let w = f.n(&format!("UnitDef_WeaponMount_getWeaponDef {d} {i}")) as i32;
+            let range = f.n(&format!("WeaponDef_getRange {w}")) as f32;
+            if range <= 0.0 {
+                return None;
+            }
+            Some(Wpn {
+                def: w,
+                range,
+                reload: ((f.n(&format!("WeaponDef_getReload {w}")) as f32) * FPS).round().max(1.0) as i32,
+                salvo: (f.n(&format!("WeaponDef_getSalvoSize {w}")) as f32).max(1.0),
+                dmg: f.arr_prefix(&format!("WeaponDef_Damage_getTypes {w} 1 ")),
+            })
+        })
+        .collect();
+    Def {
+        name: f.get(&format!("UnitDef_getName {d}")).and_then(|a| fields(a).first().map(|s| s[1..].to_string())).unwrap_or_default(),
+        cost: [r("getCost", 0), r("getCost", 1)],
+        build_time: g("getBuildTime").max(1.0),
+        build_speed: g("getBuildSpeed"),
+        speed: g("getSpeed"),
+        make: [r("getResourceMake", 0), r("getResourceMake", 1)],
+        upkeep: [r("getUpkeep", 0), r("getUpkeep", 1)],
+        extracts: r("getExtractsResource", 0),
+        storage: [r("getStorage", 0), r("getStorage", 1)],
+        health: g("getHealth").max(1.0),
+        xs: (g("getXSize") as i32).max(1),
+        zs: (g("getZSize") as i32).max(1),
+        build_dist: g("getBuildDistance"),
+        radius: g("getRadius"),
+        wind: r("getWindResourceGenerator", 1),
+        builder: g("isBuilder") != 0.0,
+        mobile: g("isAbleToMove") != 0.0 && g("getSpeed") > 0.0,
+        los: g("getLosRadius"),
+        min_water: g("getMinWaterDepth"),
+        floater: g("isFloater") != 0.0,
+        radar: g("getRadarRadius"),
+        armor: g("getArmorType").max(0.0) as usize,
+        weapons,
+        conv: param("energyconv_capacity").zip(param("energyconv_efficiency")),
+    }
+}
+
+// ---- the world ----------------------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+enum Order {
+    Build { def: i32, pos: [f32; 3], facing: i32 },
+    Move([f32; 3]),
+    Fight([f32; 3]),
+    Patrol([f32; 3]),
+    Guard(i32),
+    Repair(i32),
+    Attack(i32),
+    /// an order with nothing to model (reclaim with no features): done at once
+    Done(i32),
+}
+
+impl Order {
+    fn id_params(&self) -> (i32, Vec<f64>) {
+        let p3 = |p: &[f32; 3]| p.iter().map(|x| *x as f64).collect::<Vec<_>>();
+        match self {
+            Order::Build { def, pos, facing } => (-def, [p3(pos), vec![*facing as f64]].concat()),
+            Order::Move(p) => (CMD_MOVE, p3(p)),
+            Order::Fight(p) => (CMD_FIGHT, p3(p)),
+            Order::Patrol(p) => (CMD_PATROL, p3(p)),
+            Order::Guard(u) => (CMD_GUARD, vec![*u as f64]),
+            Order::Repair(u) => (CMD_REPAIR, vec![*u as f64]),
+            Order::Attack(u) => (CMD_ATTACK, vec![*u as f64]),
+            Order::Done(c) => (*c, vec![]),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Unit {
+    pub id: i32,
+    pub team: i32,
+    pub def: i32,
+    pub pos: [f32; 3],
+    vel: [f32; 3],
+    pub hp: f32,
+    /// 0..1 while built; the commander, spawned whole, reads 0 as in the engine
+    pub progress: f32,
+    pub built: bool,
+    queue: VecDeque<Order>,
+    facing: i32,
+    /// a lab's unit in the making
+    making: Option<i32>,
+    reload: Vec<i32>,
+    /// an extractor's metal spot value
+    spot: f32,
+    /// metal this unit made in the last frame (`Unit_getResourceMake`)
+    made: [f32; 2],
+}
+
+#[derive(Default, Clone, Debug)]
+pub struct Team {
+    pub cur: [f32; 2],
+    base_sto: [f32; 2],
+    /// the last game second's income, usage and pull (the engine's figures, per second)
+    pub income: [f32; 2],
+    pub usage: [f32; 2],
+    pub pull: [f32; 2],
+    acc: [[f32; 2]; 3],
+    pub start: Option<[f32; 3]>,
+    pub waste: [f32; 2],
+}
+
+pub struct Play {
+    pub facts: Facts,
+    defs: HashMap<i32, Def>,
+    pub frame: i32,
+    pub units: BTreeMap<i32, Unit>,
+    pub teams: Vec<Team>,
+    next_id: i32,
+    /// events per team, given to its brain after the frame
+    pub events: Vec<Vec<Vec<f64>>>,
+    map_w: f32,
+    map_h: f32,
+    heights: Vec<f32>,
+    hw: usize,
+    spots: Vec<[f32; 3]>,
+    ext_r: f32,
+    wind: (f32, f32),
+    wind_now: f32,
+    mm_level: f32,
+    /// the engine's dice for the wind (the world's, not a decision): xorshift, seeded per game
+    rng: u64,
+    /// occupied squares: structure (and nanoframe) per square
+    occ: HashMap<(i32, i32), i32>,
+    paths: HashMap<c_int, ([f32; 3], u32)>,
+    next_path: c_int,
+    /// the commander def of each team (from the tape's first unit)
+    com_def: i32,
+    pub misses: BTreeMap<String, u32>,
+    pub kills: Vec<(i32, i32, i32, i32)>,
+}
+
+fn d2(a: &[f32; 3], b: &[f32; 3]) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+impl Play {
+    pub fn new(facts: Facts, teams: usize, seed: u64) -> Play {
+        let map_w = facts.n("Map_getWidth") as f32 * SQ;
+        let map_h = facts.n("Map_getHeight") as f32 * SQ;
+        let heights: Vec<f32> = facts.arr_prefix("Map_getCornersHeightMap 1 ").iter().map(|x| *x as f32).collect();
+        let hw = (map_w / SQ) as usize + 1;
+        let sp = facts.arr_prefix("Map_getResourceMapSpotsPositions 0 1 ");
+        let spots = sp.chunks(3).filter(|c| c.len() == 3).map(|c| [c[0] as f32, c[1] as f32, c[2] as f32]).collect();
+        let ext_r = facts.n("Map_getExtractorRadius 0") as f32;
+        let wind = (facts.n("Map_getMinWind") as f32, facts.n("Map_getMaxWind") as f32);
+        let mm_level = facts.n("Team_getRulesParamFloat 0 mmLevel 0") as f32;
+        let com_def = facts.n("Unit_getDef 7972") as i32;
+        let mut p = Play {
+            facts,
+            defs: HashMap::default(),
+            frame: -1,
+            units: BTreeMap::new(),
+            teams: vec![Team::default(); teams],
+            next_id: 1000,
+            events: vec![Vec::new(); teams],
+            map_w,
+            map_h,
+            heights,
+            hw,
+            spots,
+            ext_r,
+            wind,
+            wind_now: 0.0,
+            mm_level,
+            rng: seed.max(1),
+            occ: HashMap::default(),
+            paths: HashMap::default(),
+            next_path: 1,
+            com_def,
+            misses: BTreeMap::new(),
+            kills: Vec::new(),
+        };
+        p.com_def = p.first_commander();
+        // the team's own store: what the first answer had, less the commander's (it is counted with the units)
+        let cd = p.def(p.com_def).storage;
+        for t in &mut p.teams {
+            t.cur = [1000.0, 1000.0];
+            t.base_sto = [1000.0 - cd[0], 1000.0 - cd[1]];
+        }
+        p.draw_wind();
+        p
+    }
+
+    /// the tape's own commander: the def of the unit created before frame 0
+    fn first_commander(&self) -> i32 {
+        let mut ks: Vec<(&String, &String)> = self.facts.last.iter().filter(|(k, _)| k.starts_with("Unit_getDef ")).collect();
+        ks.sort();
+        // BAR's commanders are the defs named <faction>com: the one the tape's units include
+        for (_, a) in &ks {
+            let d = num_of(fields(a).first().copied().unwrap_or("n-1")) as i32;
+            let name = self.facts.get(&format!("UnitDef_getName {d}")).cloned().unwrap_or_default();
+            if name.ends_with("com") {
+                return d;
+            }
+        }
+        self.com_def
+    }
+
+    pub fn def(&mut self, d: i32) -> &Def {
+        if !self.defs.contains_key(&d) {
+            let x = load_def(&self.facts, d);
+            self.defs.insert(d, x);
+        }
+        &self.defs[&d]
+    }
+
+    fn rand(&mut self) -> f32 {
+        let mut x = self.rng;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.rng = x;
+        (x >> 40) as f32 / (1u64 << 24) as f32
+    }
+    fn draw_wind(&mut self) {
+        let r = self.rand();
+        self.wind_now = self.wind.0 + (self.wind.1 - self.wind.0) * r;
+    }
+
+    pub fn elevation(&self, x: f32, z: f32) -> f32 {
+        if self.heights.is_empty() {
+            return 0.0;
+        }
+        let fx = (x / SQ).clamp(0.0, (self.hw - 1) as f32);
+        let hh = self.heights.len() / self.hw;
+        let fz = (z / SQ).clamp(0.0, (hh - 1) as f32);
+        let (x0, z0) = (fx.floor() as usize, fz.floor() as usize);
+        let (x1, z1) = ((x0 + 1).min(self.hw - 1), (z0 + 1).min(hh - 1));
+        let (tx, tz) = (fx - x0 as f32, fz - z0 as f32);
+        let h = |x: usize, z: usize| self.heights[z * self.hw + x];
+        let a = h(x0, z0) * (1.0 - tx) + h(x1, z0) * tx;
+        let b = h(x0, z1) * (1.0 - tx) + h(x1, z1) * tx;
+        a * (1.0 - tz) + b * tz
+    }
+
+    /// the footprint in squares, turned by the facing (1 and 3 lie east-west)
+    fn foot(&mut self, d: i32, facing: i32) -> (i32, i32) {
+        let df = self.def(d);
+        if facing % 2 == 1 {
+            (df.zs, df.xs)
+        } else {
+            (df.xs, df.zs)
+        }
+    }
+    /// Recoil `CGameHelper::Pos2BuildPos`: a footprint of an odd number of double squares sits on a square's middle
+    fn snap(&mut self, d: i32, p: [f32; 3], facing: i32) -> [f32; 3] {
+        let (xs, zs) = self.foot(d, facing);
+        let s = |v: f32, size: i32| {
+            if size & 2 != 0 {
+                (v / (SQ * 2.0)).floor() * SQ * 2.0 + SQ
+            } else {
+                ((v + SQ) / (SQ * 2.0)).floor() * SQ * 2.0
+            }
+        };
+        let (x, z) = (s(p[0], xs), s(p[2], zs));
+        [x, self.elevation(x, z), z]
+    }
+    fn squares(&mut self, d: i32, p: [f32; 3], facing: i32, pad: i32) -> Vec<(i32, i32)> {
+        let (xs, zs) = self.foot(d, facing);
+        let x0 = ((p[0] / SQ) as i32) - xs / 2 - pad;
+        let z0 = ((p[2] / SQ) as i32) - zs / 2 - pad;
+        let mut v = Vec::with_capacity(((xs + 2 * pad) * (zs + 2 * pad)) as usize);
+        for x in x0..x0 + xs + 2 * pad {
+            for z in z0..z0 + zs + 2 * pad {
+                v.push((x, z));
+            }
+        }
+        v
+    }
+    /// free to build on: in the map and no structure on any square (a mobile unit stands aside)
+    fn free(&mut self, d: i32, p: [f32; 3], facing: i32, pad: i32, except: Option<i32>) -> bool {
+        // the water under it: what needs water stands in it as deep as it asks, the rest on land unless it floats
+        // (self01 before this: a Shipyard, Decades and a Tidal built on All That Glitters, which has no water)
+        let (mw_need, floats) = {
+            let df = self.def(d);
+            (df.min_water, df.floater)
+        };
+        let h = self.elevation(p[0], p[2]);
+        if (mw_need > 0.0 && h > -mw_need) || (mw_need <= 0.0 && !floats && h < 0.0) {
+            return false;
+        }
+        let (mw, mh) = ((self.map_w / SQ) as i32, (self.map_h / SQ) as i32);
+        self.squares(d, p, facing, pad).iter().all(|&(x, z)| {
+            x >= 0 && z >= 0 && x < mw && z < mh && self.occ.get(&(x, z)).is_none_or(|u| Some(*u) == except)
+        })
+    }
+    /// Recoil `CGameHelper::ClosestBuildPos`: the nearest place within the radius, out from the asked place by
+    /// distance, where the footprint (with minDist squares round it) is free; (-1, 0, 0) when there is none
+    fn closest_site(&mut self, d: i32, p: [f32; 3], radius: f32, min_dist: i32, facing: i32) -> [f32; 3] {
+        let step = SQ * 2.0;
+        let k = (radius / step).ceil() as i32;
+        let mut offs: Vec<(i32, i32)> = Vec::new();
+        for i in -k..=k {
+            for j in -k..=k {
+                if ((i * i + j * j) as f32).sqrt() * step <= radius {
+                    offs.push((i, j));
+                }
+            }
+        }
+        offs.sort_by_key(|&(i, j)| (i * i + j * j, j, i));
+        for (i, j) in offs {
+            let q = self.snap(d, [p[0] + i as f32 * step, p[1], p[2] + j as f32 * step], facing);
+            if self.free(d, q, facing, min_dist / 2, None) {
+                return q;
+            }
+        }
+        [-1.0, 0.0, 0.0]
+    }
+    fn place(&mut self, u: i32) {
+        let (d, p, f) = {
+            let x = &self.units[&u];
+            (x.def, x.pos, x.facing)
+        };
+        if self.def(d).mobile {
+            return;
+        }
+        for s in self.squares(d, p, f, 0) {
+            self.occ.insert(s, u);
+        }
+    }
+    fn unplace(&mut self, u: i32) {
+        self.occ.retain(|_, v| *v != u);
+    }
+
+    fn storage(&mut self, t: i32) -> [f32; 2] {
+        let mut s = self.teams[t as usize].base_sto;
+        let ids: Vec<(i32, bool)> = self.units.values().filter(|u| u.team == t).map(|u| (u.def, u.built)).collect();
+        for (d, b) in ids {
+            if b {
+                let st = self.def(d).storage;
+                s[0] += st[0];
+                s[1] += st[1];
+            }
+        }
+        s
+    }
+
+    fn new_unit(&mut self, team: i32, def: i32, pos: [f32; 3], facing: i32, built: bool) -> i32 {
+        let id = self.next_id + team;
+        self.next_id += 7;
+        let df = self.def(def).clone();
+        let spot = if df.extracts > 0.0 {
+            self.spots
+                .iter()
+                .filter(|s| d2(s, &pos) <= self.ext_r + SQ * 2.0)
+                .map(|s| s[1])
+                .fold(0.0, f32::max)
+        } else {
+            0.0
+        };
+        self.units.insert(
+            id,
+            Unit {
+                id,
+                team,
+                def,
+                pos,
+                vel: [0.0; 3],
+                hp: if built { df.health } else { (df.health * 0.0001).max(0.1) },
+                progress: 0.0,
+                built,
+                queue: VecDeque::new(),
+                facing,
+                making: None,
+                reload: vec![0; df.weapons.len()],
+                spot,
+                made: [0.0; 2],
+            },
+        );
+        self.place(id);
+        id
+    }
+
+    fn ev(&mut self, team: i32, e: Vec<f64>) {
+        self.events[team as usize].push(e);
+    }
+
+    /// The start sent: the commander is put there before frame 0 (created and finished, as the engine tells it)
+    /// `coms`: each team's commander def, by its side in the setup (the engine's start unit; the brain reads the same rule,
+    /// `brain::commander_of`)
+    pub fn spawn_commanders(&mut self, coms: &[i32]) {
+        for t in 0..self.teams.len() as i32 {
+            let Some(p) = self.teams[t as usize].start else { continue };
+            let p = [p[0], self.elevation(p[0], p[2]), p[2]];
+            let d = coms.get(t as usize).copied().filter(|d| *d > 0).unwrap_or(self.com_def);
+            let c = self.new_unit(t, d, p, 0, true);
+            self.ev(t, vec![5.0, c as f64, -1.0]);
+            self.ev(t, vec![6.0, c as f64]);
+        }
+    }
+
+    /// one sim frame
+    pub fn step(&mut self) {
+        self.frame += 1;
+        if self.frame % (15 * FPS as i32) == 0 {
+            self.draw_wind();
+        }
+        self.economy();
+        let ids: Vec<i32> = self.units.keys().copied().collect();
+        for u in ids {
+            if self.units.contains_key(&u) {
+                self.act(u);
+            }
+        }
+        self.combat();
+        if self.frame % FPS as i32 == 0 {
+            for t in &mut self.teams {
+                t.income = t.acc[0];
+                t.usage = t.acc[1];
+                t.pull = t.acc[2];
+                t.acc = [[0.0; 2]; 3];
+            }
+        }
+    }
+
+    fn economy(&mut self) {
+        let dt = 1.0 / FPS;
+        let ids: Vec<i32> = self.units.keys().copied().collect();
+        for u in ids {
+            let (t, d, built, spot) = {
+                let x = &self.units[&u];
+                (x.team as usize, x.def, x.built, x.spot)
+            };
+            if !built {
+                continue;
+            }
+            let df = self.def(d).clone();
+            let mut made = [df.make[0], df.make[1]];
+            // a negative upkeep is a production (BAR's solars: energyUpkeep -20)
+            if df.upkeep[1] < 0.0 {
+                made[1] -= df.upkeep[1];
+            }
+            if df.wind > 0.0 {
+                made[1] += self.wind_now.min(df.wind);
+            }
+            let up = df.upkeep[1].max(0.0) * dt;
+            let tm = &mut self.teams[t];
+            // an upkeep the team can't pay stops the unit's own work (an extractor without energy extracts nothing)
+            let on = up <= 0.0 || tm.cur[1] >= up;
+            if on && up > 0.0 {
+                tm.cur[1] -= up;
+                tm.acc[1][1] += up;
+                tm.acc[2][1] += up;
+            }
+            if on && df.extracts > 0.0 {
+                made[0] += df.extracts * spot;
+            }
+            tm.cur[0] += made[0] * dt;
+            tm.cur[1] += made[1] * dt;
+            tm.acc[0][0] += made[0] * dt;
+            tm.acc[0][1] += made[1] * dt;
+            self.units.get_mut(&u).expect("live").made = made;
+        }
+        // converters (BAR gadget): above the level they take their energy and give metal
+        for t in 0..self.teams.len() as i32 {
+            let sto = self.storage(t);
+            let mut cap = 0.0f32;
+            let mut eff = 0.0f32;
+            let defs: Vec<i32> = self.units.values().filter(|u| u.team == t && u.built).map(|u| u.def).collect();
+            for d in defs {
+                if let Some((c, e)) = self.def(d).conv {
+                    cap += c;
+                    eff = e;
+                }
+            }
+            let tm = &mut self.teams[t as usize];
+            let conv = (cap * dt).min((tm.cur[1] - self.mm_level * sto[1]).max(0.0));
+            tm.cur[1] -= conv;
+            tm.cur[0] += conv * eff;
+            tm.acc[1][1] += conv;
+            tm.acc[0][0] += conv * eff;
+            for r in 0..2 {
+                if tm.cur[r] > sto[r] {
+                    tm.waste[r] += tm.cur[r] - sto[r];
+                    tm.cur[r] = sto[r];
+                }
+            }
+        }
+    }
+
+    /// a build step of `bp` on nanoframe `f`, paid by team `t` if it holds the share; true when it finished it
+    fn build_step(&mut self, t: i32, f: i32, bp: f32, builder: i32) -> bool {
+        let Some(fr) = self.units.get(&f) else { return false };
+        if fr.built {
+            return false;
+        }
+        let df = self.def(fr.def).clone();
+        let share = bp / df.build_time / FPS;
+        let need = [df.cost[0] * share, df.cost[1] * share];
+        let tm = &mut self.teams[t as usize];
+        tm.acc[2][0] += need[0];
+        tm.acc[2][1] += need[1];
+        if tm.cur[0] < need[0] || tm.cur[1] < need[1] {
+            return false;
+        }
+        tm.cur[0] -= need[0];
+        tm.cur[1] -= need[1];
+        tm.acc[1][0] += need[0];
+        tm.acc[1][1] += need[1];
+        let x = self.units.get_mut(&f).expect("frame");
+        x.progress = (x.progress + share).min(1.0);
+        x.hp = (x.hp + df.health * share).min(df.health);
+        if x.progress >= 1.0 {
+            x.built = true;
+            x.hp = df.health;
+            self.ev(t, vec![6.0, f as f64]);
+            let _ = builder;
+            return true;
+        }
+        false
+    }
+
+    /// the unit's order done: next one, the engine's word, and idle when none is left
+    fn pop(&mut self, u: i32) {
+        let Some(x) = self.units.get_mut(&u) else { return };
+        x.queue.pop_front();
+        x.vel = [0.0; 3];
+        let (t, empty) = (x.team, x.queue.is_empty());
+        self.ev(t, vec![22.0, u as f64]);
+        if empty {
+            self.ev(t, vec![7.0, u as f64]);
+        }
+    }
+
+    /// toward p at the def's speed; true when there (within `reach`)
+    fn walk(&mut self, u: i32, p: [f32; 3], reach: f32) -> bool {
+        let (pos, d) = {
+            let x = &self.units[&u];
+            (x.pos, x.def)
+        };
+        let sp = self.def(d).speed / FPS;
+        let dist = d2(&pos, &p);
+        // within one step of reach is there: the step left would be lost to rounding (self01: 178.0006 from a site
+        // reached at 178, a step of 0.0006 a frame that never landed, the commander stood still for 9 minutes)
+        if dist <= reach + sp {
+            self.units.get_mut(&u).expect("u").vel = [0.0; 3];
+            return true;
+        }
+        if sp <= 0.0 {
+            return false;
+        }
+        let k = sp.min(dist - reach) / dist;
+        let (dx, dz) = ((p[0] - pos[0]) * k, (p[2] - pos[2]) * k);
+        let (nx, nz) = ((pos[0] + dx).clamp(0.0, self.map_w), (pos[2] + dz).clamp(0.0, self.map_h));
+        let y = self.elevation(nx, nz);
+        let x = self.units.get_mut(&u).expect("u");
+        x.pos = [nx, y, nz];
+        x.vel = [dx, 0.0, dz];
+        false
+    }
+
+    fn act(&mut self, u: i32) {
+        let (t, d, built, head, pos) = {
+            let x = &self.units[&u];
+            (x.team, x.def, x.built, x.queue.front().cloned(), x.pos)
+        };
+        if !built {
+            return;
+        }
+        let df = self.def(d).clone();
+        let Some(o) = head else { return };
+        match o {
+            Order::Done(_) => self.pop(u),
+            Order::Move(p) => {
+                if self.walk(u, p, SQ) {
+                    self.pop(u);
+                }
+            }
+            Order::Fight(p) | Order::Patrol(p) => {
+                // a fighter holds to shoot at what is in reach (its weapons fire in `combat`)
+                if self.target_in_range(u).is_some() {
+                    self.units.get_mut(&u).expect("u").vel = [0.0; 3];
+                    return;
+                }
+                if self.walk(u, p, SQ) && matches!(o, Order::Fight(_)) {
+                    self.pop(u);
+                }
+            }
+            Order::Attack(e) => {
+                let Some(ep) = self.units.get(&e).map(|x| x.pos) else {
+                    self.pop(u);
+                    return;
+                };
+                let r = df.weapons.iter().map(|w| w.range).fold(0.0, f32::max);
+                self.walk(u, ep, r * 0.9);
+            }
+            Order::Build { def, pos: site, facing } => {
+                if !df.mobile {
+                    // a lab: makes the unit at itself
+                    let f = match self.units[&u].making {
+                        Some(f) if self.units.contains_key(&f) => f,
+                        _ => {
+                            let f = self.new_unit(t, def, pos, 0, false);
+                            self.units.get_mut(&u).expect("lab").making = Some(f);
+                            self.ev(t, vec![5.0, f as f64, u as f64]);
+                            f
+                        }
+                    };
+                    if self.build_step(t, f, df.build_speed, u) {
+                        // out in front of the lab (south: facing 0), done
+                        let (_, zs) = self.foot(d, self.units[&u].facing);
+                        let out = [pos[0], 0.0, (pos[2] + zs as f32 * SQ / 2.0 + SQ * 2.0).min(self.map_h)];
+                        let out = [out[0], self.elevation(out[0], out[2]), out[2]];
+                        let nu = self.units.get_mut(&f).expect("made");
+                        nu.pos = out;
+                        self.units.get_mut(&u).expect("lab").making = None;
+                        self.ev(t, vec![7.0, f as f64]);
+                        self.pop(u);
+                    }
+                    return;
+                }
+                let r = df.build_dist + self.def(def).radius;
+                if !self.walk(u, site, r) {
+                    return;
+                }
+                // a frame of ours on the site: built on; a free site: begun; anything else: the order fails
+                let sq = self.squares(def, site, facing, 0);
+                let there = sq.first().and_then(|s| self.occ.get(s).copied());
+                let f = match there {
+                    Some(f) if self.units.get(&f).is_some_and(|x| x.team == t && x.def == def && !x.built) => f,
+                    Some(_) => {
+                        self.pop(u);
+                        return;
+                    }
+                    None => {
+                        if !self.free(def, site, facing, 0, None) {
+                            self.pop(u);
+                            return;
+                        }
+                        let f = self.new_unit(t, def, site, facing, false);
+                        self.ev(t, vec![5.0, f as f64, u as f64]);
+                        f
+                    }
+                };
+                if self.build_step(t, f, df.build_speed, u) {
+                    self.done_building(f);
+                }
+            }
+            Order::Guard(g) | Order::Repair(g) => {
+                let Some(gx) = self.units.get(&g).cloned() else {
+                    self.pop(u);
+                    return;
+                };
+                // the frame to help: the target itself while built, or what it is making (a lab, a builder)
+                let job = if !gx.built {
+                    Some(g)
+                } else if let Some(m) = gx.making.filter(|m| self.units.contains_key(m)) {
+                    Some(m)
+                } else {
+                    match gx.queue.front() {
+                        Some(Order::Build { pos: s, def: bd, facing: bf }) => {
+                            let s = *s;
+                            let (bd, bf) = (*bd, *bf);
+                            self.squares(bd, s, bf, 0).first().and_then(|q| self.occ.get(q).copied())
+                                .filter(|f| self.units.get(f).is_some_and(|x| !x.built && x.team == t))
+                        }
+                        _ => None,
+                    }
+                };
+                let reach = df.build_dist + self.def(gx.def).radius;
+                match job {
+                    Some(f) => {
+                        let fp = self.units[&f].pos;
+                        let fr = self.def(self.units[&f].def).radius;
+                        if self.walk(u, fp, df.build_dist + fr) && self.build_step(t, f, df.build_speed, u) {
+                            self.done_building(f);
+                        }
+                    }
+                    None => {
+                        if matches!(o, Order::Repair(_)) {
+                            self.pop(u);
+                        } else {
+                            self.walk(u, gx.pos, reach);
+                        }
+                    }
+                }
+                let _ = pos;
+            }
+        }
+    }
+
+    /// a structure finished by builders: each whose order was on it moves on
+    fn done_building(&mut self, f: i32) {
+        let (fd, fp, team) = {
+            let x = &self.units[&f];
+            (x.def, x.pos, x.team)
+        };
+        let on: Vec<i32> = self
+            .units
+            .values()
+            .filter(|x| x.team == team)
+            .filter(|x| match x.queue.front() {
+                Some(Order::Build { def, pos, .. }) => *def == fd && d2(pos, &fp) < SQ * 2.0,
+                Some(Order::Repair(r)) => *r == f,
+                _ => false,
+            })
+            .map(|x| x.id)
+            .collect();
+        for b in on {
+            self.pop(b);
+        }
+    }
+
+    fn visible(&self, team: i32, e: &Unit) -> (bool, bool) {
+        let mut los = false;
+        let mut radar = false;
+        for x in self.units.values().filter(|x| x.team == team && x.built) {
+            let Some(df) = self.defs.get(&x.def) else { continue };
+            let dist = d2(&x.pos, &e.pos);
+            if dist <= df.los {
+                los = true;
+                break;
+            }
+            if dist <= df.radar {
+                radar = true;
+            }
+        }
+        (los, los || radar)
+    }
+
+    fn target_in_range(&self, u: i32) -> Option<i32> {
+        let x = &self.units[&u];
+        let df = self.defs.get(&x.def)?;
+        let r = df.weapons.iter().map(|w| w.range).fold(0.0, f32::max);
+        if r <= 0.0 {
+            return None;
+        }
+        self.units
+            .values()
+            .filter(|e| e.team != x.team && d2(&e.pos, &x.pos) <= r)
+            .min_by(|a, b| d2(&a.pos, &x.pos).total_cmp(&d2(&b.pos, &x.pos)).then(a.id.cmp(&b.id)))
+            .map(|e| e.id)
+    }
+
+    fn combat(&mut self) {
+        let ids: Vec<i32> = self.units.keys().copied().collect();
+        let mut hits: Vec<(i32, i32, f32, i32)> = Vec::new();
+        for u in ids {
+            let (x, df) = {
+                let x = self.units[&u].clone();
+                if !x.built {
+                    continue;
+                }
+                let df = self.def(x.def).clone();
+                (x, df)
+            };
+            if df.weapons.is_empty() {
+                continue;
+            }
+            for (i, w) in df.weapons.iter().enumerate() {
+                if x.reload.get(i).copied().unwrap_or(0) > self.frame {
+                    continue;
+                }
+                let tgt = self
+                    .units
+                    .values()
+                    .filter(|e| e.team != x.team && d2(&e.pos, &x.pos) <= w.range)
+                    .min_by(|a, b| d2(&a.pos, &x.pos).total_cmp(&d2(&b.pos, &x.pos)).then(a.id.cmp(&b.id)))
+                    .map(|e| (e.id, e.def));
+                let Some((e, ed)) = tgt else { continue };
+                let armor = self.def(ed).armor;
+                let dmg = w.dmg.get(armor).or(w.dmg.first()).copied().unwrap_or(0.0) as f32 * w.salvo;
+                hits.push((e, u, dmg, w.def));
+                if let Some(r) = self.units.get_mut(&u).and_then(|x| x.reload.get_mut(i)) {
+                    *r = self.frame + w.reload;
+                }
+            }
+        }
+        for (e, by, dmg, wd) in hits {
+            let Some(t) = self.units.get(&e).map(|x| x.team) else { continue };
+            let bt = self.units.get(&by).map_or(-1, |x| x.team);
+            let hp = {
+                let x = self.units.get_mut(&e).expect("hit");
+                x.hp -= dmg;
+                x.hp
+            };
+            self.ev(t, vec![9.0, e as f64, by as f64, dmg as f64, wd as f64]);
+            if bt >= 0 {
+                self.ev(bt, vec![17.0, e as f64, by as f64, dmg as f64, wd as f64]);
+            }
+            if hp <= 0.0 {
+                let ed = self.units[&e].def;
+                self.kills.push((self.frame, e, ed, by));
+                self.units.remove(&e);
+                self.unplace(e);
+                self.ev(t, vec![10.0, e as f64, by as f64]);
+                if bt >= 0 {
+                    self.ev(bt, vec![18.0, e as f64]);
+                }
+            }
+        }
+    }
+
+    fn give(&mut self, u: i32, o: Order, opt: i16) {
+        let Some(x) = self.units.get_mut(&u) else { return };
+        if (opt as c_int) & UNIT_COMMAND_OPTION_SHIFT_KEY == 0 {
+            x.queue.clear();
+            x.vel = [0.0; 3];
+        }
+        x.queue.push_back(o);
+    }
+
+    // ---- the questions --------------------------------------------------------------------------------------------
+
+    fn unit_answer(&mut self, team: i32, name: &str, args: &[f64]) -> Option<String> {
+        let u = *args.first()? as i32;
+        let Some(x) = self.units.get(&u).cloned() else {
+            // gone: what the engine gives for a dead id
+            return Some(match name {
+                "Unit_getDef" | "Unit_getTeam" => n(-1.0),
+                "Unit_getPos" | "Unit_getVel" => a(&[0.0, 0.0, 0.0]),
+                "Unit_CurrentCommand_getParams" => format!("a\t{}", n(0.0)),
+                _ => n(0.0),
+            });
+        };
+        let own = x.team == team;
+        let (los, seen) = if own { (true, true) } else { self.visible(team, &x) };
+        if !seen {
+            return Some(match name {
+                "Unit_getDef" => n(-1.0),
+                "Unit_getTeam" => n(x.team as f64),
+                "Unit_getPos" | "Unit_getVel" => a(&[0.0, 0.0, 0.0]),
+                _ => n(0.0),
+            });
+        }
+        let df = self.def(x.def).clone();
+        Some(match name {
+            "Unit_getPos" => a(&x.pos.map(|v| v as f64)),
+            "Unit_getVel" => a(&x.vel.map(|v| v as f64)),
+            "Unit_getDef" => n(if los { x.def as f64 } else { -1.0 }),
+            "Unit_getTeam" | "Unit_getAllyTeam" => n(x.team as f64),
+            "Unit_getHealth" => n(x.hp as f64),
+            "Unit_getMaxHealth" => n(df.health as f64),
+            "Unit_getBuildProgress" => n(x.progress as f64),
+            "Unit_isBeingBuilt" => n(if x.built { 0.0 } else { 1.0 }),
+            "Unit_getCurrentCommands" => n(x.queue.len() as f64),
+            "Unit_CurrentCommand_getId" => {
+                let i = *args.get(1)? as usize;
+                n(x.queue.get(i).map_or(0, |o| o.id_params().0) as f64)
+            }
+            "Unit_CurrentCommand_getParams" => {
+                let i = *args.get(1)? as usize;
+                let p = x.queue.get(i).map(|o| o.id_params().1).unwrap_or_default();
+                format!("{}\t{}", a(&p), n(p.len() as f64))
+            }
+            "Unit_getWeapons" => n(df.weapons.len() as f64),
+            "Unit_Weapon_getReloadTime" => n(df.weapons.get(*args.get(1)? as usize).map_or(0, |w| w.reload) as f64),
+            "Unit_Weapon_getReloadFrame" => n(x.reload.get(*args.get(1)? as usize).copied().unwrap_or(0) as f64),
+            "Unit_getResourceMake" => n(x.made.get(*args.get(1)? as usize).copied().unwrap_or(0.0) as f64),
+            "Unit_getBuildingFacing" => n(x.facing as f64),
+            "Unit_isActivated" => n(1.0),
+            "Unit_isCloaked" | "Unit_isParalyzed" | "Unit_getStockpile" | "Unit_getStockpileQueued" => n(0.0),
+            "Unit_getSpeed" => n(df.speed as f64),
+            _ => return None,
+        })
+    }
+
+    fn list(ids: Vec<i32>) -> String {
+        let v: Vec<f64> = ids.iter().map(|x| *x as f64).collect();
+        format!("{}\t{}", a(&v), n(v.len() as f64))
+    }
+
+    pub fn answer_for(&mut self, team: i32, key: &str, name: &str) -> Option<String> {
+        let args: Vec<f64> = key.split(' ').skip(1).filter_map(|s| s.trim_end_matches('d').parse().ok()).collect();
+        if name.starts_with("Unit_") && !name.starts_with("UnitDef_") {
+            return self.unit_answer(team, name, &args);
+        }
+        let t = team as usize;
+        let res = || args.first().copied().unwrap_or(0.0) as usize;
+        let r = match name {
+            "Game_getMyTeam" | "Game_getMyAllyTeam" => n(team as f64),
+            "Game_getCurrentFrame" => n(self.frame as f64),
+            "Economy_getCurrent" => n(self.teams[t].cur[res().min(1)] as f64),
+            "Economy_getIncome" => n(self.teams[t].income[res().min(1)] as f64),
+            "Economy_getUsage" => n(self.teams[t].usage[res().min(1)] as f64),
+            "Economy_getPull" => n(self.teams[t].pull[res().min(1)] as f64),
+            "Economy_getStorage" => n(self.storage(team)[res().min(1)] as f64),
+            "Economy_getExcess" => n(0.0),
+            "shared" => n(0.0),
+            "Map_getStartPos" => a(&self.teams[t].start.unwrap_or([0.0; 3]).map(|v| v as f64)),
+            "Map_getElevationAt" => n(self.elevation(args[0] as f32, args[1] as f32) as f64),
+            "Map_isPossibleToBuildAt" => {
+                let (d, f) = (args[0] as i32, args[4] as i32);
+                let p = self.snap(d, [args[1] as f32, args[2] as f32, args[3] as f32], f);
+                n(if self.free(d, p, f, 0, None) { 1.0 } else { 0.0 })
+            }
+            "Map_findClosestBuildSite" => {
+                let d = args[0] as i32;
+                let p = [args[1] as f32, args[2] as f32, args[3] as f32];
+                let q = self.closest_site(d, p, args[4] as f32, args[5] as i32, args[6] as i32);
+                a(&q.map(|v| v as f64))
+            }
+            "getEnemyUnits" | "getEnemyUnitsInRadarAndLos" => {
+                let radar = name.ends_with("RadarAndLos");
+                let es: Vec<Unit> = self.units.values().filter(|x| x.team != team).cloned().collect();
+                let ids = es
+                    .iter()
+                    .filter(|e| {
+                        let (l, s) = self.visible(team, e);
+                        if radar { s } else { l }
+                    })
+                    .map(|e| e.id)
+                    .collect();
+                Self::list(ids)
+            }
+            "getTeamUnits" | "getFriendlyUnits" => {
+                Self::list(self.units.values().filter(|x| x.team == team).map(|x| x.id).collect())
+            }
+            "getFeaturesIn" | "getFeatures" => Self::list(Vec::new()),
+            "Feature_getDef" => n(-1.0),
+            "Feature_getReclaimLeft" => n(0.0),
+            "Feature_getPosition" => a(&[0.0, 0.0, 0.0]),
+            _ => {
+                // a fixed fact: the tape's answer (the team's own rules read as team 0's)
+                let k = if name == "Team_getRulesParamFloat" {
+                    let mut w: Vec<&str> = key.split(' ').collect();
+                    if w.len() > 1 {
+                        w[1] = "0";
+                    }
+                    w.join(" ")
+                } else {
+                    key.to_string()
+                };
+                match self.facts.get(&k) {
+                    Some(a) => a.clone(),
+                    None => {
+                        *self.misses.entry(name.to_string()).or_insert(0) += 1;
+                        return None;
+                    }
+                }
+            }
+        };
+        Some(r)
+    }
+
+    pub unsafe fn command_for(&mut self, team: i32, topic: c_int, data: *mut c_void) -> c_int {
+        let p3 = |p: *mut f32| -> [f32; 3] {
+            if p.is_null() {
+                [0.0; 3]
+            } else {
+                let s = std::slice::from_raw_parts(p, 3);
+                [s[0], s[1], s[2]]
+            }
+        };
+        match topic {
+            COMMAND_SEND_START_POS => {
+                let c = &*(data as *const SSendStartPosCommand);
+                self.teams[team as usize].start = Some(p3(c.pos_posF3));
+            }
+            COMMAND_PATH_GET_APPROXIMATE_LENGTH => {
+                let c = &mut *(data as *mut SGetApproximateLengthPathCommand);
+                c.ret_approximatePathLength = d2(&p3(c.start_posF3), &p3(c.end_posF3));
+            }
+            COMMAND_PATH_INIT => {
+                let c = &mut *(data as *mut SInitPathCommand);
+                let id = self.next_path;
+                self.next_path += 1;
+                self.paths.insert(id, (p3(c.end_posF3), 0));
+                c.ret_pathId = id;
+            }
+            COMMAND_PATH_GET_NEXT_WAYPOINT => {
+                let c = &mut *(data as *mut SGetNextWaypointPathCommand);
+                let o = std::slice::from_raw_parts_mut(c.ret_nextWaypoint_posF3_out, 3);
+                match self.paths.get_mut(&c.pathId) {
+                    Some((end, k)) if *k == 0 => {
+                        *k = 1;
+                        o.copy_from_slice(end);
+                    }
+                    _ => o.fill(-1.0),
+                }
+            }
+            COMMAND_PATH_FREE => {
+                let c = &*(data as *const SFreePathCommand);
+                self.paths.remove(&c.pathId);
+            }
+            COMMAND_UNIT_BUILD => {
+                let c = &*(data as *const SBuildUnitCommand);
+                if self.units.get(&c.unitId).is_some_and(|x| x.team == team) {
+                    let lab = self.units.get(&c.unitId).map(|x| x.def).map(|d| !self.def(d).mobile).unwrap_or(false);
+                    let pos = if lab { [0.0; 3] } else { self.snap(c.toBuildUnitDefId, p3(c.buildPos_posF3), c.facing) };
+                    // a lab's order is queued behind its others whatever the option (the engine's factory queue)
+                    let opt = if lab { UNIT_COMMAND_OPTION_SHIFT_KEY as i16 } else { c.options };
+                    self.give(c.unitId, Order::Build { def: c.toBuildUnitDefId, pos, facing: c.facing }, opt);
+                }
+            }
+            COMMAND_UNIT_STOP => {
+                let c = &*(data as *const SStopUnitCommand);
+                if let Some(x) = self.units.get_mut(&c.unitId).filter(|x| x.team == team) {
+                    x.queue.clear();
+                    x.vel = [0.0; 3];
+                }
+                let _ = CMD_STOP;
+            }
+            COMMAND_UNIT_MOVE | COMMAND_UNIT_FIGHT | COMMAND_UNIT_PATROL => {
+                let c = &*(data as *const SMoveUnitCommand);
+                let p = p3(c.toPos_posF3);
+                let o = match topic {
+                    COMMAND_UNIT_MOVE => Order::Move(p),
+                    COMMAND_UNIT_FIGHT => Order::Fight(p),
+                    _ => Order::Patrol(p),
+                };
+                if self.units.get(&c.unitId).is_some_and(|x| x.team == team) {
+                    self.give(c.unitId, o, c.options);
+                }
+            }
+            COMMAND_UNIT_GUARD | COMMAND_UNIT_REPAIR | COMMAND_UNIT_ATTACK => {
+                let c = &*(data as *const SGuardUnitCommand);
+                let o = match topic {
+                    COMMAND_UNIT_GUARD => Order::Guard(c.toGuardUnitId),
+                    COMMAND_UNIT_REPAIR => Order::Repair(c.toGuardUnitId),
+                    _ => Order::Attack(c.toGuardUnitId),
+                };
+                if self.units.get(&c.unitId).is_some_and(|x| x.team == team) {
+                    self.give(c.unitId, o, c.options);
+                }
+            }
+            COMMAND_UNIT_RECLAIM_UNIT | COMMAND_UNIT_RECLAIM_FEATURE | COMMAND_UNIT_RECLAIM_AREA => {
+                let c = &*(data as *const SStopUnitCommand);
+                if self.units.get(&c.unitId).is_some_and(|x| x.team == team) {
+                    self.give(c.unitId, Order::Done(90), c.options);
+                }
+            }
+            _ => {}
+        }
+        0
+    }
+}
+
+/// The world as the tape layer sees it: one per process, the AIs' ids are their teams
+pub struct Shared(pub Rc<RefCell<Play>>);
+
+impl crate::tape::World for Shared {
+    fn answer(&mut self, id: c_int, key: &str, name: &str) -> Option<String> {
+        self.0.borrow_mut().answer_for(id, key, name)
+    }
+    unsafe fn command(&mut self, id: c_int, topic: c_int, data: *mut c_void) -> c_int {
+        // SAFETY: as the trait's: `data` is the struct for `topic`
+        unsafe { self.0.borrow_mut().command_for(id, topic, data) }
+    }
+}
+
+impl Play {
+    /// the units and their orders, one line each (the world's state for a trace)
+    pub fn describe(&self) -> String {
+        let mut o = String::new();
+        for u in self.units.values() {
+            let name = self.defs.get(&u.def).map_or("?", |d| d.name.as_str());
+            o += &format!(
+                "  {} t{} {} ({:.0},{:.0}) hp={:.0} p={:.2} q={:?}
+",
+                u.id, u.team, name, u.pos[0], u.pos[2], u.hp, u.progress,
+                u.queue.iter().map(|q| q.id_params()).collect::<Vec<_>>()
+            );
+        }
+        o
+    }
+}
+
+pub fn order_name(o: i32) -> &'static str {
+    match o {
+        CMD_MOVE => "move",
+        CMD_FIGHT => "fight",
+        CMD_PATROL => "patrol",
+        CMD_GUARD => "guard",
+        CMD_REPAIR => "repair",
+        CMD_ATTACK => "attack",
+        _ => "build",
+    }
+}
