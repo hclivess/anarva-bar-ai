@@ -93,6 +93,8 @@ impl Instant {
 
 impl std::ops::Sub for Instant {
     type Output = Duration;
+    // the thread clock counts ticks at `r` a second: dividing turns them into seconds
+    #[allow(clippy::suspicious_arithmetic_impl)]
     fn sub(self, earlier: Instant) -> Duration {
         match (self, earlier) {
             (Instant::Wall(a), Instant::Wall(b)) => a.saturating_duration_since(b),

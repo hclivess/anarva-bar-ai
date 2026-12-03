@@ -150,14 +150,9 @@ impl Brain {
                 None => None,
             }
         };
-        {
-            let mut c = self.site_cache.borrow_mut();
-            if c.0 != self.epoch {
-                *c = (self.epoch, Default::default());
-            }
-            if let Some(v) = c.1.get(&key).and_then(|&(rr, p)| within(rr, p)) {
+        if let Some(v) = self
+            .kept(&self.site_cache, &key).and_then(|(rr, p)| within(rr, p)) {
                 return v;
-            }
         }
         // a site kept from an earlier pass, nothing gone since: none stays none (an added blocker frees no square), a site
         // stands if the engine still passes it - its search at the site itself takes it first, being the nearest. One kept
@@ -214,7 +209,7 @@ impl Brain {
         if what == "site" {
             self.site_keep.borrow_mut().insert(key, (self.epoch, rr, p));
         }
-        self.site_cache.borrow_mut().1.insert(key, (rr, p));
+        self.site_cache.put(key, (rr, p));
         within(rr, p).flatten()
     }
 

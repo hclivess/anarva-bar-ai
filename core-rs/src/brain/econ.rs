@@ -1,7 +1,7 @@
 //! Economy: what each builder does next and what each lab makes next, by one valuation (metal equivalent over the
 //! horizon per second of the builder's or lab's time).
 use super::army::Force;
-use super::{Brain, FIELD, FPS, KINDS, LOOK, PLAN, SITE, SLOW, SPOT, WALK};
+use super::{Brain, FIELD, FPS, KINDS, PLAN, SITE, SLOW, SPOT, WALK};
 use crate::defs::Def;
 use crate::game::{Game, Vec3};
 use crate::world::Job;
@@ -807,23 +807,8 @@ impl Brain {
         // two updates, the start's walks (93k at f=0) were asked again as the commander went over them (35239 of 37235
         // in the first minute). Bounded by the walks in use: once it holds twice what it held after its last trim, what
         // the last update didn't ask is let go (anything that grows without limit is unacceptable: owner, 2026-12-02)
-        let now = self.period();
-        {
-            let mut c = self.path_cache.borrow_mut();
-            if c.0 != now {
-                let base = self.path_base.get();
-                if base == 0 {
-                    self.path_base.set(c.1.len());
-                } else if c.1.len() > 2 * base {
-                    c.1.retain(|_, v| v.1 >= now - 1);
-                    self.path_base.set(c.1.len().max(1));
-                }
-                c.0 = now;
-            }
-            if let Some(v) = c.1.get_mut(&key) {
-                v.1 = now;
-                return v.0;
-            }
+        if let Some(v) = self.kept(&self.path_cache, &key) {
+            return v;
         }
         if !self.may_miss(WALK) {
             return None;
@@ -837,7 +822,7 @@ impl Brain {
         e.1 += 1;
         drop(m);
         self.asked("path", ms);
-        self.path_cache.borrow_mut().1.insert(key, (l, now));
+        self.path_cache.put(key, l);
         l
     }
 
@@ -846,23 +831,8 @@ impl Brain {
     /// the same courses again (rs275 replayed, 23:00: `path waypoint@jobs` 119,403 of 149,862 the answer they had)
     pub fn walk_route(&self, g: &Game, pt: i32, from: Vec3, to: Vec3, goal: f32) -> Vec<Vec3> {
         let key = (pt, from.x as i32, from.z as i32, to.x as i32, to.z as i32, goal as i32);
-        let now = self.period();
-        {
-            let mut c = self.walk_routes.borrow_mut();
-            if c.0 != now {
-                let base = self.walk_routes_base.get();
-                if base == 0 {
-                    self.walk_routes_base.set(c.1.len());
-                } else if c.1.len() > 2 * base {
-                    c.1.retain(|_, v| v.1 >= now - 1);
-                    self.walk_routes_base.set(c.1.len().max(1));
-                }
-                c.0 = now;
-            }
-            if let Some(v) = c.1.get_mut(&key) {
-                v.1 = now;
-                return v.0.clone();
-            }
+        if let Some(v) = self.kept(&self.walk_routes, &key) {
+            return v;
         }
         // the course over the ground read once, as its length (`start::walk_way`): no engine question; a field not kept is
         // the pick's work as for a length (`FIELD`)
@@ -871,7 +841,7 @@ impl Brain {
                 return Vec::new();
             }
             let r = super::start::walk_way(self, g, pt, from, to, goal).unwrap_or_default();
-            self.walk_routes.borrow_mut().1.insert(key, (r.clone(), now));
+            self.walk_routes.put(key, r.clone());
             return r;
         }
         // an engine walk, counted as the pick's like a walk's length (`path_len`): uncounted, a frame of a builder's pick
@@ -881,18 +851,18 @@ impl Brain {
             return Vec::new();
         }
         let r = g.path_points(pt, from, to, goal);
-        self.walk_routes.borrow_mut().1.insert(key, (r.clone(), now));
+        self.walk_routes.put(key, r.clone());
         r
     }
 
     /// The largest half-diagonal of a building any side can put up (`footprint_half`): how near another footprint a
     /// site's answer can be changed by it
     pub fn site_half(&self) -> f32 {
-        if let Some(&h) = self.pt_halves.borrow().get(&i32::MIN) {
+        if let Some(h) = self.pt_halves.peek(&i32::MIN) {
             return h;
         }
         let h = self.defs.all.iter().filter(|d| !d.mobile).map(footprint_half).fold(0.0, f32::max);
-        self.pt_halves.borrow_mut().insert(i32::MIN, h);
+        self.pt_halves.put(i32::MIN, h);
         h
     }
 
@@ -910,11 +880,11 @@ impl Brain {
     /// The largest half-diagonal of a walker of move type `pt` (`footprint_half`): how near a building a path of that
     /// move type runs
     pub fn pt_half(&self, pt: i32) -> f32 {
-        if let Some(&h) = self.pt_halves.borrow().get(&pt) {
+        if let Some(h) = self.pt_halves.peek(&pt) {
             return h;
         }
         let h = self.defs.all.iter().filter(|d| d.mobile && d.path_type == pt).map(footprint_half).fold(0.0, f32::max);
-        self.pt_halves.borrow_mut().insert(pt, h);
+        self.pt_halves.put(pt, h);
         h
     }
 
@@ -1338,14 +1308,7 @@ impl Brain {
         // each known enemy's walk here doesn't depend on the time asked: worked out once a frame and place
         // (`raid_by_base`), only compared with `t` at each call
         let key = (at.x.to_bits(), at.z.to_bits());
-        let kept = {
-            let mut c = self.raid_by_base.borrow_mut();
-            if c.0 != g.frame {
-                *c = (g.frame, Default::default());
-            }
-            c.1.get(&key).cloned()
-        };
-        let base = match kept {
+        let base = match self.raid_by_base.get(g.frame as i64, &key) {
             Some(b) => b,
             None => {
                 let mut walks: Vec<(i32, f32)> = Vec::new();
@@ -1370,7 +1333,7 @@ impl Brain {
                     walks.push((e.def, walk_to(d, e.pos, e.uncertainty(&self.defs, g.frame, fastest))));
                 }
                 let b = std::rc::Rc::new((walks, known_m, kinds, com_known));
-                self.raid_by_base.borrow_mut().1.insert(key, b.clone());
+                self.raid_by_base.put(key, b.clone());
                 b
             }
         };
@@ -1561,24 +1524,7 @@ impl Brain {
             whole.to_bits(),
             guard.map_or(-1, |t| t.id),
         );
-        {
-            let mut c = self.held_cache.borrow_mut();
-            if c.0 != self.memo_period() {
-                *c = (self.memo_period(), Default::default());
-            }
-            if let Some(&v) = c.1.get(&key) {
-                return v;
-            }
-        }
-        if !self.may_miss(LOOK) {
-            return 0.0;
-        }
-        let _t = TimeOnDrop::new(self, "memo.held_miss");
-        let v = self.spot_held(at, mex, raid, raid_hp, whole, None, None, guard);
-        if !self.miss_over.get() {
-            self.held_cache.borrow_mut().1.insert(key, v);
-        }
-        v
+        self.memo(&self.held_cache, key, "memo.held_miss", 0.0, || self.spot_held(at, mex, raid, raid_hp, whole, None, None, guard))
     }
 
     /// What a spot holds for an extractor `d` put up by a builder of kind `b` this update, whoever the builder is: the
@@ -1621,27 +1567,12 @@ impl Brain {
             (0.0, 0.0)
         } else {
             let key = (at.x.to_bits(), at.z.to_bits(), ready.to_bits(), raider.to_bits(), held.to_bits());
-            let cached = {
-                let mut c = self.back_cache.borrow_mut();
-                if c.0 != self.memo_period() {
-                    *c = (self.memo_period(), Default::default());
-                }
-                c.1.get(&key).copied()
-            };
-            cached.unwrap_or_else(|| {
-                if !self.may_miss(LOOK) {
-                    return (0.0, 0.0);
-                }
-                let _t = TimeOnDrop::new(self, "memo.back_miss");
+            self.memo(&self.back_cache, key, "memo.back_miss", (0.0, 0.0), || {
                 let back = self.retake(at, &raid, held).0;
                 let _rb = TimeOnDrop::new(self, "rt.raid_by");
                 let later = self.raid_by(g, at, arrive + back, self.their_first());
                 drop(_rb);
-                let v = (back, self.retake(at, &later, held).1);
-                if !self.miss_over.get() {
-                    self.back_cache.borrow_mut().1.insert(key, v);
-                }
-                v
+                (back, self.retake(at, &later, held).1)
             })
         };
         drop(_m2);
@@ -1689,24 +1620,13 @@ impl Brain {
             ready.to_bits(),
             raider.to_bits(),
         );
-        {
-            let mut c = self.raid_first_cache.borrow_mut();
-            if c.0 != self.memo_period() {
-                *c = (self.memo_period(), Default::default());
-            }
-            if let Some(r) = c.1.get(&key) {
-                return r.clone();
-            }
-        }
-        if !self.may_miss(LOOK) {
-            return (Vec::new(), 0.0, 0.0);
-        }
-        let _t = TimeOnDrop::new(self, "memo.raid_miss");
-        let r = self.raid_first(g, at, ready, raider);
-        if !self.miss_over.get() {
-            self.raid_first_cache.borrow_mut().1.insert(key, r.clone());
-        }
-        r
+        self.memo(
+            &self.raid_first_cache,
+            key,
+            "memo.raid_miss",
+            (Vec::new(), 0.0, 0.0),
+            || self.raid_first(g, at, ready, raider)
+        )
     }
 
     /// How a raid reaching `r_raid` comes to each of our buildings, along its raid path (`raid_paths`) where it has one:
@@ -1717,8 +1637,8 @@ impl Brain {
         r_raid: f32,
         path_of: &crate::det::HashMap<i32, &Vec<Vec3>>,
     ) -> std::rc::Rc<Vec<RaidWay>> {
-        if let Some(w) = self.raid_way_cache.borrow().get(&r_raid.to_bits()) {
-            return w.clone();
+        if let Some(w) = self.raid_way_cache.peek(&r_raid.to_bits()) {
+            return w;
         }
         let ways: Vec<RaidWay> = self
             .world
@@ -1760,8 +1680,7 @@ impl Brain {
             .collect();
         let ways = std::rc::Rc::new(ways);
         self.raid_way_cache
-            .borrow_mut()
-            .insert(r_raid.to_bits(), ways.clone());
+            .put(r_raid.to_bits(), ways.clone());
         ways
     }
 
@@ -1796,8 +1715,8 @@ impl Brain {
                 c.1.clear();
             }
             c.0 = key;
-            self.behind_cache.borrow_mut().clear();
-            self.raid_way_cache.borrow_mut().clear();
+            self.behind_cache.clear();
+            self.raid_way_cache.clear();
         }
         let mut out = Vec::new();
         for o in self
@@ -1810,14 +1729,18 @@ impl Brain {
             // first time walked all 51 at once, 31 ms of one frame (rs275 replayed, 15:00, path type 30). Past the
             // frame's ceiling the pick goes on next frame (`miss_over`: the sites below are not weighed), the walks
             // found so far kept
-            if !c.1.contains_key(&(pt, o.id)) {
-                if !self.may_miss(super::WALK) {
-                    continue;
+            let p = match c.1.get(&(pt, o.id)) {
+                Some(p) => p.clone(),
+                None => {
+                    if !self.may_miss(super::WALK) {
+                        continue;
+                    }
+                    let _t = TimeOnDrop::new(self, "raid_paths.miss");
+                    let p = g.path_points(pt, self.enemy_home, o.pos, 0.0);
+                    c.1.insert((pt, o.id), p.clone());
+                    p
                 }
-                let _t = TimeOnDrop::new(self, "raid_paths.miss");
-                c.1.insert((pt, o.id), g.path_points(pt, self.enemy_home, o.pos, 0.0));
-            }
-            let p = c.1[&(pt, o.id)].clone();
+            };
             if !p.is_empty() {
                 out.push((o.id, p));
             }
@@ -1853,11 +1776,11 @@ impl Brain {
             self.defs.e_sto_theirs.to_bits(),
             self.defs.spacing.to_bits(),
         );
-        if let Some(&v) = self.en_cache.borrow().get(&key) {
+        if let Some(v) = self.en_cache.get(self.stamp_of(super::memo::Forget::Frame), &key) {
             return v;
         }
         let v = self.force_of(them, &mix).strength();
-        self.en_cache.borrow_mut().insert(key, v);
+        self.en_cache.put(key, v);
         v
     }
 
@@ -2715,7 +2638,7 @@ impl Brain {
         self.job_time("setup", &mut tj);
         for &opt in &b.options {
             // the pick is cut for this frame (`may_miss`): its finds are kept, the rest is looked at next frame
-            if self.miss_over.get() {
+            if self.budget.cut() {
                 return vec![];
             }
             let Some(d) = self.def(opt) else { continue };
@@ -2805,20 +2728,11 @@ impl Brain {
                     // the spot's facts for this builder's kind, worked out once an update (`mex_facts_at`)
                     let f = {
                         let key = (si, b.id, d.id);
-                        let kept = {
-                            let mut c = self.mex_facts.borrow_mut();
-                            if c.0 != self.memo_period() {
-                                *c = (self.memo_period(), Default::default());
-                            }
-                            c.1.get(&key).cloned()
-                        };
-                        match kept {
+                        match self.kept(&self.mex_facts, &key) {
                             Some(f) => f,
                             None => {
                                 let f = std::rc::Rc::new(self.mex_facts_at(g, s.pos, b, d, ready, raider, held));
-                                if !self.miss_over.get() {
-                                    self.mex_facts.borrow_mut().1.insert(key, f.clone());
-                                }
+                                self.keep(&self.mex_facts, key, f.clone());
                                 f
                             }
                         }
@@ -3191,7 +3105,7 @@ impl Brain {
                         d.range_ground.to_bits(),
                         r_raid.to_bits(),
                     );
-                    let cached = self.behind_cache.borrow().get(&key).cloned();
+                    let cached = self.behind_cache.peek(&key);
                     // with each one the metal of the spot it stands on (an extractor's; none for the rest): the same spot
                     // every time, found once instead of at every site for every builder
                     let ids = cached.unwrap_or_else(|| {
@@ -3203,7 +3117,7 @@ impl Brain {
                                 .map(|w| (w.id, w.spot))
                                 .collect(),
                         );
-                        self.behind_cache.borrow_mut().insert(key, ids.clone());
+                        self.behind_cache.put(key, ids.clone());
                         ids
                     });
                     for (q, spot) in ids
@@ -3361,7 +3275,7 @@ impl Brain {
                     }
                 }
                 drop(_tl);
-                if !self.miss_over.get() {
+                if !self.budget.cut() {
                     self.tower_seen.borrow_mut().insert(opt, (best.clone(), frames.clone()));
                 }
                 (best, frames)
@@ -6123,15 +6037,15 @@ impl Brain {
             let left = (SLOW - 1 - g.frame.rem_euclid(SLOW)) as i64;
             self.may_miss_period();
             for k in 0..KINDS {
-                let (now, last) = (self.miss_now[k].get(), self.miss_last[k].get());
+                let (now, last) = (self.budget.miss_now[k].get(), self.budget.miss_last[k].get());
                 // past the whole last update's count, the last says nothing of what is left: the frame's ceiling
                 // alone bounds it (`frame_left`)
                 // a kind the last update took none of says nothing either: its share read 0, and a walk of a kind never
                 // taken was cut every frame, so never taken (vfy274)
                 let share = if now >= last { i64::MAX } else { (last + left) / (left + 1) };
-                self.miss_left[k].set(share.max(1));
+                self.budget.miss_left[k].set(share.max(1));
             }
-            self.miss_over.set(false);
+            self.budget.miss_over.set(false);
             let retry = self.pick_cut == Some((bid, queued));
             if !retry {
                 self.pick_period.set(self.period());
@@ -6139,10 +6053,10 @@ impl Brain {
                 self.pick_tries.set(0);
                 self.tower_seen.borrow_mut().clear();
             }
-            self.pick_floor.set(if retry { self.pick_redone.get() + self.pick_cut_ms.get() } else { 0.0 });
-            self.pick_spent.set(0.0);
-            self.pick_redone.set(0.0);
-            let ever0: [i64; KINDS] = std::array::from_fn(|k| self.looks_ever[k].get());
+            self.budget.pick_floor.set(if retry { self.budget.pick_redone.get() + self.budget.pick_cut_ms.get() } else { 0.0 });
+            self.budget.pick_spent.set(0.0);
+            self.budget.pick_redone.set(0.0);
+            let ever0: [i64; KINDS] = std::array::from_fn(|k| self.budget.looks_ever[k].get());
             let jobs0 = self.frame_tape.then(|| self.job_ms.borrow().iter().map(|(k, v)| (*k, v.1)).collect::<Vec<_>>());
             self.weigh_builder(g, bid);
             self.pick_tries.set(self.pick_tries.get() + 1);
@@ -6162,24 +6076,24 @@ impl Brain {
                     "[ANV-ATTEMPT] f={} bid={bid} retry={} cut={} spent={:.1} floor={:.1} looks={:?} kept=p{}:held{}/{}:facts{}/{}:raid{}/{} {}",
                     g.frame,
                     self.pick_cut == Some((bid, queued)),
-                    self.miss_over.get(),
-                    self.pick_spent.get(),
-                    self.pick_floor.get(),
-                    std::array::from_fn::<i64, KINDS, _>(|k| self.looks_ever[k].get() - ever0[k]),
+                    self.budget.cut(),
+                    self.budget.pick_spent.get(),
+                    self.budget.pick_floor.get(),
+                    std::array::from_fn::<i64, KINDS, _>(|k| self.budget.looks_ever[k].get() - ever0[k]),
                     self.memo_period(),
-                    self.held_cache.borrow().0,
-                    self.held_cache.borrow().1.len(),
-                    self.mex_facts.borrow().0,
-                    self.mex_facts.borrow().1.len(),
-                    self.raid_first_cache.borrow().0,
-                    self.raid_first_cache.borrow().1.len(),
+                    self.held_cache.stamp(),
+                    self.held_cache.len(),
+                    self.mex_facts.stamp(),
+                    self.mex_facts.len(),
+                    self.raid_first_cache.stamp(),
+                    self.raid_first_cache.len(),
                     moved.iter().take(6).map(|(n, k)| format!("{k}={n}")).collect::<Vec<_>>().join(" ")
                 );
             }
             for k in 0..KINDS {
-                self.miss_left[k].set(i64::MAX);
+                self.budget.miss_left[k].set(i64::MAX);
             }
-            if self.miss_over.replace(false) {
+            if self.budget.miss_over.replace(false) {
                 self.pick_queue.push_front((bid, queued));
                 self.pick_cut = Some((bid, queued));
                 self.ctr_cut += 1;
@@ -6269,7 +6183,7 @@ impl Brain {
                 let t = TimeOnDrop::new(self, "jobs");
                 let jobs = self.jobs(g, &eco, bid);
                 drop(t);
-                if self.miss_over.get() {
+                if self.budget.cut() {
                     return;
                 }
                 (eco, jobs)
@@ -6388,7 +6302,7 @@ impl Brain {
                 }
                 // the pick ran out of its share (`path_len`): it goes on next frame, and an order searched on walks it
                 // has not found would be thrown away
-                if self.miss_over.get() {
+                if self.budget.cut() {
                     return;
                 }
             }
@@ -6506,7 +6420,7 @@ impl Brain {
                 known[a][b] = true;
             }
             // the pick ran out of its share: it goes on next frame, with these walks kept
-            if self.miss_over.get() {
+            if self.budget.cut() {
                 return;
             }
             }
@@ -6568,7 +6482,8 @@ impl Brain {
                 // frame's own, the same for every plan. Asked again in each plan, each spot walked every unit and asked
                 // the engine whether it can be built (rs266 1:00 replayed: `plans.expand=439/275` of a 462 ms frame)
                 #[allow(clippy::type_complexity)]
-                let open_spots: std::cell::RefCell<Option<(i32, Vec<(Vec3, f32)>)>> =
+                let open_spots: std::cell::RefCell<Option<(i32, Vec<(Vec3, f32)>)>,
+                > =
                     std::cell::RefCell::new(None);
                 let eval_now = |order: &[usize]| -> Option<(f32, String)> {
                     let _te = TimeOnDrop::new(self, "plans.eval");
@@ -6841,7 +6756,7 @@ impl Brain {
                         return None;
                     }
                     let r = eval_now(order);
-                    if !self.miss_over.get() {
+                    if !self.budget.cut() {
                         self.plan_seen.borrow_mut().1.insert(key, r.clone());
                     }
                     r
@@ -6934,7 +6849,7 @@ impl Brain {
                     tried.push((order[0], cur.0, format!("e+{extra} ") + &cur.1));
                 }
                 // cut short: the plans played so far are kept, the search goes on next frame
-                if self.miss_over.get() {
+                if self.budget.cut() {
                     return;
                 }
                 if let Some(&(f0, _, _)) = tried.iter().min_by(|a, b| a.1.total_cmp(&b.1)) {
@@ -7493,14 +7408,7 @@ impl Brain {
         d: &Def,
         ext: &Extractors,
     ) -> std::rc::Rc<Vec<(usize, f32)>> {
-        let open_spots = {
-            let mut c = self.cv_open.borrow_mut();
-            if c.0 != self.epoch {
-                *c = (self.epoch, Default::default());
-            }
-            c.1.get(&opt).cloned()
-        };
-        open_spots.unwrap_or_else(|| {
+        self.kept(&self.cv_open, &opt).unwrap_or_else(|| {
             let t_open = TimeOnDrop::new(self, "cv.open");
             let r = ((d.xsize.max(d.zsize) * 8) as f32).max(g.extractor_radius());
             let v: Vec<(usize, f32)> = self
@@ -7527,7 +7435,7 @@ impl Brain {
                 .collect();
             drop(t_open);
             let v = std::rc::Rc::new(v);
-            self.cv_open.borrow_mut().1.insert(opt, v.clone());
+            self.cv_open.put(opt, v.clone());
             v
         })
     }
@@ -7550,29 +7458,11 @@ impl Brain {
             cv.id,
             u64::from(eco.p_m == 1.0),
         );
-        {
-            // kept for the engine's slow-update period: an order given on any frame of it acts no sooner than its end, so
-            // a value worked out on its first frame is the value of every pick within it. Per frame, nothing was ever
-            // reused: the builders pick one at a time, about one pick every other frame (rs266 38:00 replayed: 966 picks,
+        // kept for the engine's slow-update period (`Forget::Update`): an order given on any frame of it acts no sooner than
+        // its end, so a value worked out on its first frame is the value of every pick within it. Per frame, nothing was
+        // ever reused: the builders pick one at a time, about one pick every other frame (rs266 38:00 replayed: 966 picks,
             // 26620 constructor values computed a game minute - 27 a pick)
-            let mut c = self.cv_cache.borrow_mut();
-            if c.0 != self.memo_period() {
-                *c = (self.memo_period(), Default::default());
-            }
-            if let Some(&v) = c.1.get(&key) {
-                return v;
-            }
-        }
-        if !self.may_miss(LOOK) {
-            return 0.0;
-        }
-        let t_cv = TimeOnDrop::new(self, "lab.cv");
-        let v = self.constructor_value_now(g, eco, lab_def, lab, cv);
-        drop(t_cv);
-        if !self.miss_over.get() {
-            self.cv_cache.borrow_mut().1.insert(key, v);
-        }
-        v
+        self.memo(&self.cv_cache, key, "lab.cv", 0.0, || self.constructor_value_now(g, eco, lab_def, lab, cv))
     }
 
     fn constructor_value_now(
@@ -7768,12 +7658,7 @@ impl Brain {
         // anywhere. Charged as one walk that can't be split, a retry had to be let over the frame's ceiling to get past
         // it, and spent that on new looks: 43 ms frames at 0:00 (vfy279 f=11 `spot=608`, then f=12 `look=425`)
         let kept_key = |opt: i32, si: usize| (lab_def.id, lab.x as i32, lab.z as i32, cv.id, u64::from(eco.p_m == 1.0), opt, si);
-        {
-            let mut c = self.cv_spot_cache.borrow_mut();
-            if c.0 != self.memo_period() {
-                *c = (self.memo_period(), Default::default());
-            }
-        }
+        self.cv_spot_cache.turn(self.stamp_of(self.cv_spot_cache.forget));
         'opts: for &opt in &cv.options {
             let Some(d) = self.def(opt).filter(|d| d.is_mex()) else {
                 continue;
@@ -7801,14 +7686,14 @@ impl Brain {
             // frames (vfy279 replayed: `plan=774` a frame from f=18, picked at f=429 against f=71 live)
             let left = open_spots
                 .iter()
-                .filter(|&&(si, _)| !self.cv_spot_cache.borrow().1.contains_key(&kept_key(opt, si)))
+                .filter(|&&(si, _)| !self.cv_spot_cache.has(&kept_key(opt, si)))
                 .count() as i64;
             if left > 0 && !self.may_take(SPOT, left) {
                 break 'opts;
             }
             for &(si, ox) in open_spots.iter() {
                 // (None: passed over on its bound)
-                let kept = self.cv_spot_cache.borrow().1.get(&kept_key(opt, si)).copied();
+                let kept = self.cv_spot_cache.peek(&kept_key(opt, si));
                 if let Some(k) = kept {
                     if let Some(v) = k {
                         if shared(opt) {
@@ -7827,19 +7712,13 @@ impl Brain {
                 // the same from every lab site and lab this frame: worked out once (spot_hold_cache)
                 let t_hk = TimeOnDrop::new(self, "cv.hold");
                 let hold_key = (s.pos.x as i32, s.pos.z as i32, d.id);
-                let cached = {
-                    let mut c = self.spot_hold_cache.borrow_mut();
-                    if c.0 != self.memo_period() {
-                        *c = (self.memo_period(), Default::default());
-                    }
-                    c.1.get(&hold_key).copied()
-                };
-                let (held, towered, back_raid, won_raid, life) = cached.unwrap_or_else(|| {
-                    if !self.may_miss(LOOK) {
-                        return (0.0, false, 0.0, 0.0, None);
-                    }
-                    let _t_miss = TimeOnDrop::new(self, "cv.hold_miss");
-                    let (raid, en_raid, _) = self.raid_first(g, s.pos, ready, raider);
+                let (held, towered, back_raid, won_raid, life) = self.memo(
+                    &self.spot_hold_cache,
+                    hold_key,
+                    "cv.hold_miss",
+                    (0.0, false, 0.0, 0.0, None),
+                    || {
+                        let (raid, en_raid, _) = self.raid_first(g, s.pos, ready, raider);
                     let held = self.spot_held_memo(s.pos, d, &raid, en_raid, whole, None);
                     let towered = self.tower_covers(s.pos, d);
                     let (back, won) = if towered {
@@ -7847,12 +7726,9 @@ impl Brain {
                     } else {
                         self.retake(s.pos, &raid, held)
                     };
-                    let v = (held, towered, back, won, self.spot_life(g, s.pos, d));
-                    if !self.miss_over.get() {
-                        self.spot_hold_cache.borrow_mut().1.insert(hold_key, v);
-                    }
-                    v
-                });
+                        (held, towered, back, won, self.spot_life(g, s.pos, d))
+                    },
+                );
                 drop(t_hk);
                 // the spot's value at a travel time `tt` (seconds to the spot plus the lab's build); `bound`: without the
                 // rebuild, the one term that can fall as the travel grows (a spot reached too late to be raided and built
@@ -7916,17 +7792,13 @@ impl Brain {
                 let passed = value(self.travel_line_secs(cv, lab, s.pos) + build, true) <= at_least;
                 drop(t_line);
                 if passed {
-                    if !self.miss_over.get() {
-                        self.cv_spot_cache.borrow_mut().1.insert(kept_key(opt, si), None);
-                    }
+                    self.keep(&self.cv_spot_cache, kept_key(opt, si), None);
                     continue;
                 }
                 let t_full = TimeOnDrop::new(self, "cv.full");
                 let v = value(self.travel_secs(g, cv, lab, s.pos) + build, false);
                 drop(t_full);
-                if !self.miss_over.get() {
-                    self.cv_spot_cache.borrow_mut().1.insert(kept_key(opt, si), Some(v));
-                }
+                self.keep(&self.cv_spot_cache, kept_key(opt, si), Some(v));
                 if shared(opt) {
                     best = add(v, &mut top);
                 } else {

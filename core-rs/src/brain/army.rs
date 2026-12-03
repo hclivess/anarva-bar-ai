@@ -305,17 +305,12 @@ impl Brain {
                 .map(|&(d, w)| (d, w.to_bits()))
                 .collect::<Vec<_>>(),
         );
-        {
-            let mut c = self.dps_cache.borrow_mut();
-            if c.0 != stamp {
-                *c = (stamp, Default::default());
-            }
-            if let Some(&v) = c.1.get(&key) {
+        let g = self.dps_gen.of(stamp);
+        if let Some(v) = self.dps_cache.get(g, &key) {
                 return v;
-            }
         }
         let v = self.dps_vs_now(a, mix);
-        self.dps_cache.borrow_mut().1.insert(key, v);
+        self.dps_cache.put(key, v);
         v
     }
 
@@ -836,17 +831,11 @@ impl Brain {
     pub fn fighter_value(&self, d: &Def) -> f32 {
         // the same all frame (the force context is taken once a frame): each lab's constructor value picked its best fighter
         // over every option again (rs266 38:00 replayed: `cv.head=3849/25156` ms/calls a game minute)
-        {
-            let mut c = self.fighter_vals.borrow_mut();
-            if c.0 != self.epoch {
-                *c = (self.epoch, Default::default());
-            }
-            if let Some(&v) = c.1.get(&d.id) {
+        if let Some(v) = self.kept(&self.fighter_vals, &d.id) {
                 return v;
-            }
         }
         let v = self.force_value(d, 1.0, d.value(self.defs.e_per_m));
-        self.fighter_vals.borrow_mut().1.insert(d.id, v);
+        self.fighter_vals.put(d.id, v);
         v
     }
 
@@ -1819,9 +1808,7 @@ impl Brain {
                     .enumerate()
                     .filter_map(|(k, &i)| {
                         let (t, p) = self.army.slot_t.get(&us[i].0)?;
-                        (t.d2(&target) <= f32::EPSILON).then(|| {
-                            at[k] - ((p.x - target.x) * px + (p.z - target.z) * pz)
-                        })
+                        (t.d2(&target) <= f32::EPSILON).then(|| at[k] - ((p.x - target.x) * px + (p.z - target.z) * pz))
                     })
                     .collect();
                 if !was.is_empty() {
@@ -1950,7 +1937,7 @@ impl Brain {
         // what the frame's measured time holds at the most one army look costs (`ARMY_MS`; owner, 2026-12-02: "anything
         // that grows without limit is unacceptable"). One pass always goes, or the army never moves
         let share = if now > last { i64::MAX } else { (last + left) / (left + 1) };
-        let room = (self.frame_left.get().min(FRAME_MS) / ARMY_MS) as i64;
+        let room = (self.budget.frame_left.get().min(FRAME_MS) / ARMY_MS) as i64;
         share.min(room).max(1)
     }
 
@@ -2155,7 +2142,8 @@ impl Brain {
             seen += weighed;
             passes -= weighed;
             self.army_passes.0 += weighed;
-            self.army_ever.set(self.army_ever.get() + weighed);
+            self.budget
+                .army_ever.set(self.budget.army_ever.get() + weighed);
             if alive.is_empty() {
                 break;
             }
@@ -2173,7 +2161,7 @@ impl Brain {
             }
             passes -= 1;
             self.army_passes.0 += 1;
-            self.army_ever.set(self.army_ever.get() + 1);
+            self.budget.army_ever.set(self.budget.army_ever.get() + 1);
             // the members that can go: a wedged one gets the orders but adds no strength or place
             let body: Vec<i32> = alive
                 .iter()

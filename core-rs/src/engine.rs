@@ -48,7 +48,9 @@ pub fn start(id: c_int, cb: &'static SSkirmishAICallback) -> (Game, Brain) {
         })
     });
     b.ally_starts = seen
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| crate::game::Vec3::new(c[0] as f32, g.elevation(c[0] as f32, c[1] as f32), c[1] as f32))
         .collect();
     let p = b.choose_start(&mut g);
@@ -169,7 +171,7 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
     // leaves the kept makes
     if matches!(topic, EVENT_UNIT_FINISHED | EVENT_UNIT_DESTROYED | EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED) {
         let u = i(0);
-        let mex = b.world.own.get(&u).and_then(|o| b.def(o.def)).map_or(true, |d| d.is_mex());
+        let mex = b.world.own.get(&u).and_then(|o| b.def(o.def)).is_none_or(|d| d.is_mex());
         if mex {
             b.make_seen.borrow_mut().clear();
         } else {

@@ -306,7 +306,7 @@ feedback on how long a plan holds. A changed decision can't be judged on an old 
 
 While a decision's work is not yet bounded by what changed, one long pick could hold a frame far past 33 ms (rs266, 59
 minutes: 680 s of AI time in the game minute at 58:00). The frame budget spreads that work: a frame takes looks (cache
-misses) while their measured cost fits in `FRAME_MS` (`brain/mod.rs` `may_take`, `LOOK_MS` measured by
+misses) while their measured cost fits in `FRAME_MS` (`brain/budget.rs` `Budget::take`, `LOOK_MS` measured by
 `perf_check --cost`), counted rather than timed, so the same game decides the same on any machine. Each kind of look has its own cost: a walk
 field of our ground model (`FIELD`, ~0.25 ms) is not charged as an engine walk (`WALK`, 6.1 ms): charged so, a late pick
 took 2-5 fields a frame and was cut every frame (rs275 replayed 32:00-33:00: 1,599 attempts by 8 builders).
@@ -648,6 +648,16 @@ clock), so it can run while BAR is open: on the wall clock the owner's game made
 to 25:00, 41 frames over at 16:00 in one run, none in the next). Only the frame is timed so; the parts (`[ANV-TIME]
 jobs`) stay on the wall clock, since a cycle read at every part's entry and exit doubled the time it measured.
 `python -I tools/perf_check.py runs/rs275/g00:0 [--to 40:00] [--cost]`
+
+#### `same.py`: a change of structure decides as before
+Replays the gate tapes (rs275 team 0, the 1v1; rs278 team 8, an 8v8 of Anarvas) through the current code and keeps what
+the AI decided: every order with its content (`decide --orders`, from `tape::note_order`) and the log without the lines
+that hold time. `record` keeps that as a baseline in `runs/same/<set>/`; `check` replays again and fails at the first
+order or line that differs, with its frame. A replay is deterministic (two replays of rs275 on one code differ only in
+`[ANV-TIME]` and the start's load timings), so a difference was made by the change. Every step of a restructure passes
+it before the next (base: 30,622 orders and 46,686 lines on rs275 to 25:00; 3,183 and 10,512 on rs278); a change of
+behaviour records a new baseline in the same commit. See [architecture.md](docs/wiki/architecture.md).
+`python -I tools/same.py check --to 25:00 --set base`
 
 #### `ground_check` (`core-rs/examples/ground_check.rs`): a ground model against the engine's walks
 Answers every walk a game asked the engine (the approximate path length) with the ground model in

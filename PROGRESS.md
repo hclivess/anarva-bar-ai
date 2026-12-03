@@ -3614,3 +3614,16 @@ filled the share. Two causes:
   asked again 53.2 against 73.1. Picks replayed 593 (live 508).
 - Still open: re-record the gate tapes (headless games load the installed DLL, so they wait until BAR closes), then
   `decide --check` on them.
+
+## 2026-12-03: v0.2.0 released; the brain's layers, first half (same decisions, rs275 and rs278)
+
+- **Release v0.2.0** (Windows and Linux, built from 83e80d5): `release.yml` builds both, runs the tests, installs and
+  uninstalls each archive on a fake BAR folder, and publishes the release as Latest. Not yet played from the archives.
+- **CI was red on every commit** (`cargo clippy -D warnings`, 36 lints) since at least 800fce3; now clean.
+- **Restructure to four layers** ([architecture.md](docs/wiki/architecture.md)), each step checked by
+  `tools/same.py check --to 25:00 --set base`: every order and log line the same on rs275 (30,622 orders, 46,686 lines)
+  and rs278 (3,183, 10,512).
+  - Facts: the keyed caches are `Memo`s, each with its one reason to forget (`Never`, `Update`, `Frame`, `Stamp`,
+    `Unused`); a tuple stamp goes through `memo::Gen`.
+  - Scheduler: the look budget is `brain/budget.rs` `Budget`; value code reads `budget.cut()`.
+  - Still to do: estimators to `est/`, the builder's job kinds to `jobs/`, the wiki's `file:line` references.

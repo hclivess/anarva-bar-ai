@@ -49,7 +49,7 @@ pub struct Ground {
 impl Ground {
     /// `heights`: the heightmap (squares of 8 elmos, `2*w` wide), empty when not known (land everywhere)
     pub fn new(slope: Vec<f32>, w: usize, heights: &[f32], movers: HashMap<i32, Mover>) -> Ground {
-        let h = if w == 0 { 0 } else { slope.len() / w };
+        let h = slope.len().checked_div(w).unwrap_or(0);
         let hw = 2 * w;
         let depth = (0..w * h)
             .map(|i| {
@@ -395,8 +395,8 @@ impl Ground {
             }
             i
         }
-        for p in 0..next.len() {
-            for &(q, _) in &next[p] {
+        for (p, nx) in next.iter().enumerate() {
+            for &(q, _) in nx {
                 let (a, b) = (root(&mut up, p as u32), root(&mut up, q));
                 if a != b {
                     up[a.max(b) as usize] = a.min(b);
@@ -474,7 +474,7 @@ impl Coarse {
                     let q = self.piece[z as usize * w + x as usize];
                     if q != u32::MAX && want(q) {
                         let s = (((x - fx) * (x - fx) + (z - fz) * (z - fz)) as f32).sqrt() * SQ;
-                        if best.map_or(true, |b| s < b.0) {
+                        if best.is_none_or(|b| s < b.0) {
                             best = Some((s, q));
                         }
                     }

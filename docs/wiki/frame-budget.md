@@ -77,7 +77,7 @@ miss_left[k] = max(share, 1)
 more than the last one says nothing of what is left: each frame then takes as many as the update's frames before it
 together, which leaves one frame about half of it at most.
 
-`may_miss(k)` (`mod.rs:884`) takes one look of kind `k` from `miss_left`. Once a kind runs out it sets `miss_over`,
+`may_miss(k)` (`Budget::take`, `brain/budget.rs`) takes one look of kind `k` from `miss_left`. Once a kind runs out it sets `miss_over`,
 which holds until the pick ends: every later `may_miss` of either kind says no, `jobs` returns empty
 (`econ.rs:2198`), the order search returns (`econ.rs:6257`), and the weighing gives no order. A cut look's answer is
 never stored in a memo (`if !self.miss_over.get()` before each insert), so nothing decided on a cut answer survives.

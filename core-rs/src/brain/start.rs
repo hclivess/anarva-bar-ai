@@ -253,6 +253,7 @@ pub type Them = (Option<Rect>, Option<Vec3>);
 
 /// The metal a commander starting at `c` and the constructors after it hold before the other side, less what the other
 /// side holds, over the horizon `h`.
+#[allow(clippy::too_many_arguments)]
 fn best_value(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, allies: &[Vec3], h: f32, c: &Vec3) -> f32 {
     let ally_t = ally_times(b, g, allies, com, h);
     value_why(b, g, com, h, &their_times(b, g, them, com, their, h), &ally_t, c, false).0
@@ -409,12 +410,12 @@ fn value_why(
         } else {
             // (keyed by the places' index among all of `places`, as `com_route` keys them)
             let key = (com.id, gi[a] as u32, gi[i] as u32);
-            let kept = b.route_walks.borrow().get(&key).copied();
+            let kept = b.route_walks.peek(&key);
             kept.unwrap_or_else(|| {
                 let w = walk(com, &items[a].0, &items[i].0);
                 // (a walk whose path the look's share refused is the straight line: not kept)
-                if !b.miss_over.get() {
-                    b.route_walks.borrow_mut().insert(key, w);
+                if !b.budget.cut() {
+                    b.route_walks.put(key, w);
                 }
                 w
             })
@@ -641,7 +642,7 @@ fn their_times(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h: f32) 
     match (from, other) {
         (Some(q), _) => {
             let mut t = vec![f32::INFINITY; items.len()];
-            for (i, ti) in com_route(b, g, &items, &net, their, q, h) {
+            for (i, ti) in com_route(b, g, items, &net, their, q, h) {
                 t[i] = ti;
             }
             if let Some((ct, u)) = first_con_of(b, their) {
@@ -722,7 +723,9 @@ pub(super) fn ground_of<'a>(b: &'a Brain, g: &Game) -> &'a super::ground::Ground
     use super::ground::{Ground, Mover};
     b.ground.get_or_init(|| {
         // the water depth per heightmap square (8 elmos) at its middle, from the heightmap read once (`elevation`)
-        let (w, h) = (2 * b.slope_w, if b.slope_w == 0 { 0 } else { 2 * b.slope.len() / b.slope_w });
+        let (w, h) = (2 * b.slope_w,
+            (2 * b.slope.len()).checked_div(b.slope_w).unwrap_or(0)
+        );
         let heights: Vec<f32> =
             (0..w * h).map(|i| g.elevation((i % w) as f32 * 8.0 + 4.0, (i / w) as f32 * 8.0 + 4.0)).collect();
         let mut movers: crate::det::HashMap<i32, Mover> = Default::default();
@@ -821,11 +824,11 @@ fn pieces_ahead(b: &Brain, g: &Game) {
     pts.dedup();
     let mut made = 0;
     for pt in pts {
-        if b.coarse.borrow().contains_key(&pt) || !ground_of(b, g).knows(pt) {
+        if b.coarse.has(&pt) || !ground_of(b, g).knows(pt) {
             continue;
         }
         let c = ground_of(b, g).coarse(pt, 2 * super::ground::BLOCK).map(std::rc::Rc::new);
-        b.coarse.borrow_mut().insert(pt, c);
+        b.coarse.put(pt, c);
         made += 1;
     }
     g.log(&format!("[ANV-START] ground pieces for {made} move types in {:.0} ms", t.elapsed().as_secs_f64() * 1e3));
@@ -863,7 +866,7 @@ fn walk_field(
 ) -> Option<(std::rc::Rc<super::ground::Coarse>, std::rc::Rc<(Vec<u32>, Vec<f32>)>)> {
     let ground = ground_of(b, g);
     let co = {
-        let kept = b.coarse.borrow().get(&pt).cloned();
+        let kept = b.coarse.peek(&pt);
         match kept {
             Some(c) => c,
             None => {
@@ -873,7 +876,7 @@ fn walk_field(
                 let t_co = std::time::Instant::now();
                 let c = ground.coarse(pt, 2 * super::ground::BLOCK).map(std::rc::Rc::new);
                 spent(b, "walk_pieces", t_co);
-                b.coarse.borrow_mut().insert(pt, c.clone());
+                b.coarse.put(pt, c.clone());
                 c
             }
         }
@@ -883,47 +886,32 @@ fn walk_field(
     // update. The start's walks end at its places (the map's spots and Tidal stands, 171 on Supreme Isthmus) from every
     // candidate and box point: rooted at the walk's start, a field was made for each of the 1,322 candidates and each box
     // point (rs277 replayed: `start_bound=22841`, `start_their=36888` ms). Bounded by the update's walk ends
-    // Kept across updates while in use: the builders walk to the same spots and sites update after update (a field a
-    // walk end, ~0.25 ms each: rs275's 854,250 engine walks ended at 7,117, `ground_check --coarse --block 16`). Bounded
-    // as `path_len`'s walks are: once it holds twice what it held after its last trim, what the last update didn't ask is
-    // let go (anything that grows without limit is unacceptable: owner, 2026-12-02)
-    let now = b.period();
+    // Kept across updates while in use (`Forget::Unused`): the builders walk to the same spots and sites update after
+    // update (a field a walk end, ~0.25 ms each: rs275's 854,250 engine walks ended at 7,117, `ground_check --coarse
+    // --block 16`).
     let key = (pt, ((to.z / super::ground::SQ) as u32) << 16 | (to.x / super::ground::SQ) as u32);
-    let f = {
-        let mut c = b.coarse_fields.borrow_mut();
-        if c.0 != now {
-            c.0 = now;
-            let base = b.coarse_base.get();
-            if base == 0 {
-                b.coarse_base.set(c.1.len());
-            } else if c.1.len() > 2 * base {
-                // a field to a spot is kept for good: the spots are a fact of the map (bounded by it: 171 places on
-                // Supreme Isthmus, ~2.5 MB of fields) and the lab's constructor pick walks to every one of them at each
-                // look; let go between its looks, 1,298 fields a minute were made again (rs275 replayed, 12:00:
-                // `walk_field@cv.full=734/1298` ms/fields)
-                let spot_sq: crate::det::HashSet<u32> = b
+    // a field to a spot is kept for good: the spots are a fact of the map (bounded by it: 171 places on Supreme Isthmus,
+    // ~2.5 MB of fields) and the lab's constructor pick walks to every one of them at each look; let go between its
+    // looks, 1,298 fields a minute were made again (rs275 replayed, 12:00: `walk_field@cv.full=734/1298` ms/fields)
+    b.coarse_fields
+        .turn_keeping(b.stamp_of(b.coarse_fields.forget), || {
+            let spot_sq: crate::det::HashSet<u32> = b
                     .spots
                     .iter()
                     .map(|s| ((s.pos.z / super::ground::SQ) as u32) << 16 | (s.pos.x / super::ground::SQ) as u32)
                     .collect();
-                c.1.retain(|k, v| v.1 >= now - 1 || spot_sq.contains(&k.1));
-                b.coarse_base.set(c.1.len().max(1));
-            }
-        }
-        match c.1.get_mut(&key) {
-            Some(f) => {
-                f.1 = now;
-                f.0.clone()
-            }
-            None => {
+            move |k: &(i32, u32)| spot_sq.contains(&k.1)
+        });
+    let f = match b.coarse_fields.peek(&key) {
+            Some(f) => f,
+        None => {
                 // a walk end no piece stands near is kept as none as well: its search went over the whole map
                 let t_field = std::time::Instant::now();
                 let f = co.field(w, h, to).map(std::rc::Rc::new);
                 spent(b, "walk_field", t_field);
                 b.asked("walk_field", t_field.elapsed().as_secs_f64() * 1000.0);
-                c.1.insert(key, (f.clone(), now));
+            b.coarse_fields.put(key, f.clone());
                 f
-            }
         }
     }?;
     Some((co, f))
@@ -932,7 +920,7 @@ fn walk_field(
 /// Is the walk to `to` for move type `pt` a lookup (its pieces and its field kept), no work?
 pub(super) fn walk_kept(b: &Brain, pt: i32, to: Vec3) -> bool {
     let key = (pt, ((to.z / super::ground::SQ) as u32) << 16 | (to.x / super::ground::SQ) as u32);
-    b.coarse.borrow().contains_key(&pt) && b.coarse_fields.borrow().1.contains_key(&key)
+    b.coarse.has(&pt) && b.coarse_fields.has(&key)
 }
 
 /// The least seconds `walk_s` can give: the straight line less the reach at each end (the engine's path stops within
@@ -946,11 +934,11 @@ fn least_s(u: &Def, from: &Vec3, to: &Vec3) -> f32 {
 /// kind and kept (`Brain::places_kept`, one entry a kind). Made again for each candidate start it was half the start's
 /// time on Supreme Isthmus (26,079 stands put into squares 5,287 times: ~16 of 31 s, rs276 replayed)
 fn places(b: &Brain, com: &Def, mex: Option<&Def>, extract: f32) -> std::rc::Rc<(Vec<Item>, f32)> {
-    if let Some(p) = b.places_kept.borrow().get(&com.id) {
+    if let Some(p) = b.places_kept.peek(&com.id) {
         return p.clone();
     }
     let p = std::rc::Rc::new(places_of(b, com, mex, extract));
-    b.places_kept.borrow_mut().insert(com.id, p.clone());
+    b.places_kept.put(com.id, p.clone());
     p
 }
 
@@ -1060,13 +1048,13 @@ fn com_route(
             return walk_s(b, g, u, at, &items[i].0);
         };
         let key = (u.id, f as u32, i as u32);
-        if let Some(&w) = b.route_walks.borrow().get(&key) {
+        if let Some(w) = b.route_walks.peek(&key) {
             return w;
         }
         let w = walk_s(b, g, u, at, &items[i].0);
         // (a walk whose path the look's share refused is the straight line: not kept)
-        if !b.miss_over.get() {
-            b.route_walks.borrow_mut().insert(key, w);
+        if !b.budget.cut() {
+            b.route_walks.put(key, w);
         }
         w
     };
@@ -1140,7 +1128,7 @@ impl Brain {
             }
         };
         let net = |i: usize, t: f32| items[i].1 * worth(t) - items[i].3 * (-rate * t).exp();
-        com_route(self, g, &items, &net, their, q, h)
+        com_route(self, g, items, &net, their, q, h)
             .into_iter()
             .map(|(i, t)| (items[i].0, t))
             .collect()

@@ -20,6 +20,7 @@ lines). The work is spread over frames by count, never by the clock, for the sam
 
 | Page | What it covers |
 |---|---|
+| [architecture.md](architecture.md) | The brain's four layers (facts, estimators, decisions, scheduler), `Memo` and its reasons to forget, the `same.py` check a restructure passes |
 | [init.md](init.md) | `Brain::new`: unit facts, metal spots, tidal sites, reachability, slope map, their likely start |
 | [start.md](start.md) | Choosing the start position in the start box |
 | [frame-budget.md](frame-budget.md) | How the work is spread over frames by count: the slow pass, the army tick's frame, one builder pick a frame, cut picks and army runs, the `perf_check` gate |

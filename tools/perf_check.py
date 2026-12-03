@@ -20,7 +20,7 @@ A fast frame that decides nothing passes that test too: a pick cut every frame a
 `--cost` replays with `ANV_FRAMES` set (each frame's ms and its counted looks, `[ANV-FRAME]`) and measures what one
 look of each kind costs: the frame's ms past its fixed part (the intercept of a least-squares fit of ms on the counts)
 over the count, on the frames where that kind is more than half the work, at the 99th percentile of looks. A frame's ceiling
-counts looks at `LOOK_MS`/`ARMY_MS` (core-rs/src/brain/mod.rs); it fails when a replay measures more than those.
+counts looks at `LOOK_MS`/`ARMY_MS` (core-rs/src/brain/budget.rs); it fails when a replay measures more than those.
 
 Run before every install that touches the brain (CLAUDE.md §3). Builds `decide` in target/tools2 (never the
 release target a game may hold).
@@ -201,7 +201,7 @@ def p99(v):
 
 
 def cost(exe, games, to):
-    src = open(os.path.join(CORE, "src", "brain", "mod.rs"), encoding="utf-8").read()
+    src = open(os.path.join(CORE, "src", "brain", "budget.rs"), encoding="utf-8").read()
     have = [float(x) for x in re.search(r"LOOK_MS: \[f64; KINDS\] = \[([^\]]*)\]", src).group(1).split(",")]
     have_army = float(re.search(r"ARMY_MS: f64 = ([\d.]+)", src).group(1))
     failed = False

@@ -4,7 +4,7 @@
 //! in the same situation, in seconds, without playing a game (rs164-166: three games spent on one lab-site choice made
 //! at 0:50).
 //!
-//!     cargo run --release --example decide -- ../runs/rs167/g00 [--team 0] [--to 3:00] [--grep ANV-ORDER,ANV-FAC] [--check]
+//!     cargo run --release --example decide -- ../runs/rs167/g00 [--team 0] [--to 3:00] [--grep ANV-ORDER,ANV-FAC] [--check] [--orders FILE]
 //!
 //! `--shared "KEY=a,b;..."` reads a shared fact (`tape::shared`) as given instead of from the tape.
 //! `--to` stops at a game time (m:ss) or frame; `--grep` prints only lines holding one of the tags; `--check` sets the
@@ -39,6 +39,15 @@ fn main() {
         .map(|s| s.split(',').map(String::from).collect())
         .unwrap_or_default();
     let check = args.iter().any(|a| a == "--check");
+    // `--orders FILE`: every order given, with its content, frame by frame (`tape::note_order`): the replay's decisions
+    // as the engine got them, for `tools/same.py` (a change of structure leaves them as they were)
+    let mut orders = opt("--orders").map(|p| std::io::BufWriter::new(std::fs::File::create(&p).unwrap_or_else(|e| panic!("{p}: {e}"))));
+    let put_orders = |orders: &mut Option<std::io::BufWriter<std::fs::File>>| if let Some(w) = orders {
+            use std::io::Write;
+            for l in tape::take_orders() {
+                let _ = writeln!(w, "{l}");
+            }
+        };
     let path = format!("{dir}/tape_{team}.txt");
     // the AI's time is its own thread's, not what the machine gave to everything else meanwhile (`clock`): replays run
     // while the owner plays. `--wall` keeps the wall clock
@@ -80,6 +89,7 @@ fn main() {
         engine::dispatch(&mut g, &mut b, e[0] as i32, &e[1..]);
     }
     emit(tape::take_log(), &mut out);
+    put_orders(&mut orders);
     // the units in use each game minute (ours and the enemy's we know), the mean over its updates: what the questions are
     // set against (`[ANV-ASK]` units=, the gate's questions per unit)
     let mut units: std::collections::BTreeMap<i32, (f64, f64)> = Default::default();
@@ -95,7 +105,9 @@ fn main() {
             engine::dispatch(&mut g, &mut b, e[0] as i32, &e[1..]);
         }
         emit(tape::take_log(), &mut out);
+        put_orders(&mut orders);
     }
+    drop(orders);
     eprintln!("replayed in {:.1} s", t0.elapsed().as_secs_f32());
     let (eng, has) = tape::engine_ms(id);
     if has {

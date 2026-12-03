@@ -192,7 +192,7 @@ impl World {
             .collect();
         for o in self.own.values_mut() {
             let d = defs.get(o.def);
-            if d.map_or(true, |d| d.mobile) {
+            if d.is_none_or(|d| d.mobile) {
                 o.pos = g.unit_pos(o.id);
             }
             // a finished unit at its full health that nothing hit since the last read is as it was
@@ -321,7 +321,7 @@ impl World {
                     self.known.insert(id, d);
                 }
                 // a finished unit is never under construction again
-                if held.map_or(true, |k| k.building) {
+                if held.is_none_or(|k| k.building) {
                     e.building = g.unit_being_built(id);
                 }
             }

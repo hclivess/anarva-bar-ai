@@ -264,6 +264,12 @@ impl Game {
         )
     }
 
+    /// An order to the engine, its content named (`what`) for the replay's order trail (`tape::note_order`)
+    fn order<T>(&self, topic: c_int, data: &mut T, what: impl FnOnce() -> String) -> c_int {
+        crate::tape::note_order(self.id, || format!("{topic} {}", what()));
+        self.command(COMMAND_TO_ID_ENGINE, topic, data)
+    }
+
     fn list(&mut self, mut f: impl FnMut(&Game, *mut c_int, c_int) -> c_int) -> Vec<c_int> {
         let mut ids = std::mem::take(&mut self.ids);
         let n = f(self, ids.as_mut_ptr(), ids.len() as c_int).max(0) as usize;
@@ -297,7 +303,7 @@ impl Game {
             for cz in c(p.z - r)..=c(p.z + r) {
                 if let Some(v) = cells.get_mut(&(cx, cz)) {
                     v.retain(|f| {
-                        let keep = here.contains(f) || seen.get(f).map_or(false, |x| x.pos.d2(&p) > r);
+                        let keep = here.contains(f) || seen.get(f).is_some_and(|x| x.pos.d2(&p) > r);
                         if !keep {
                             seen.remove(f);
                         }
@@ -976,7 +982,7 @@ impl Game {
             buildPos_posF3: a.as_mut_ptr(),
             facing,
         };
-        self.command(COMMAND_TO_ID_ENGINE, COMMAND_UNIT_BUILD, &mut c)
+        self.order(COMMAND_UNIT_BUILD, &mut c, || format!("{u} {def} {p:?} {facing} {opt}"))
     }
     /// A factory's order to make one unit: at the factory's own position and with no facing, as the engine's factory
     /// AI takes it (a made-up position made the order a no-op: rs010/rs011 labs ordered every 4 s built nothing).
@@ -991,7 +997,7 @@ impl Game {
             buildPos_posF3: a.as_mut_ptr(),
             facing: crate::ffi::commands::UNIT_COMMAND_BUILD_NO_FACING,
         };
-        self.command(COMMAND_TO_ID_ENGINE, COMMAND_UNIT_BUILD, &mut c)
+        self.order(COMMAND_UNIT_BUILD, &mut c, || format!("{lab} {def} {opt}"))
     }
     pub fn stop(&self, u: c_int) -> c_int {
         let mut c = SStopUnitCommand {
@@ -1000,7 +1006,7 @@ impl Game {
             options: 0,
             timeOut: NO_TIMEOUT,
         };
-        self.command(COMMAND_TO_ID_ENGINE, COMMAND_UNIT_STOP, &mut c)
+        self.order(COMMAND_UNIT_STOP, &mut c, || format!("{u}"))
     }
     pub fn move_to(&self, u: c_int, p: Vec3, opt: i16) -> c_int {
         let mut a = p.arr();
@@ -1011,7 +1017,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             toPos_posF3: a.as_mut_ptr(),
         };
-        self.command(COMMAND_TO_ID_ENGINE, COMMAND_UNIT_MOVE, &mut c)
+        self.order(COMMAND_UNIT_MOVE, &mut c, || format!("{u} {p:?} {opt}"))
     }
     pub fn fight_to(&self, u: c_int, p: Vec3, opt: i16) -> c_int {
         let mut a = p.arr();
@@ -1022,7 +1028,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             toPos_posF3: a.as_mut_ptr(),
         };
-        self.command(COMMAND_TO_ID_ENGINE, COMMAND_UNIT_FIGHT, &mut c)
+        self.order(COMMAND_UNIT_FIGHT, &mut c, || format!("{u} {p:?} {opt}"))
     }
     pub fn patrol_to(&self, u: c_int, p: Vec3, opt: i16) -> c_int {
         let mut a = p.arr();
@@ -1033,7 +1039,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             toPos_posF3: a.as_mut_ptr(),
         };
-        self.command(COMMAND_TO_ID_ENGINE, COMMAND_UNIT_PATROL, &mut c)
+        self.order(COMMAND_UNIT_PATROL, &mut c, || format!("{u} {p:?} {opt}"))
     }
     pub fn attack(&self, u: c_int, target: c_int, opt: i16) -> c_int {
         let mut c = SAttackUnitCommand {
@@ -1043,7 +1049,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             toAttackUnitId: target,
         };
-        self.command(COMMAND_TO_ID_ENGINE, COMMAND_UNIT_ATTACK, &mut c)
+        self.order(COMMAND_UNIT_ATTACK, &mut c, || format!("{u} {target} {opt}"))
     }
     pub fn attack_area(&self, u: c_int, p: Vec3, r: f32, opt: i16) -> c_int {
         let mut a = p.arr();
@@ -1055,7 +1061,7 @@ impl Game {
             toAttackPos_posF3: a.as_mut_ptr(),
             radius: r,
         };
-        self.command(COMMAND_TO_ID_ENGINE, COMMAND_UNIT_ATTACK_AREA, &mut c)
+        self.order(COMMAND_UNIT_ATTACK_AREA, &mut c, || format!("{u} {p:?} {r} {opt}"))
     }
     pub fn guard(&self, u: c_int, target: c_int, opt: i16) -> c_int {
         let mut c = SGuardUnitCommand {
@@ -1065,7 +1071,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             toGuardUnitId: target,
         };
-        self.command(COMMAND_TO_ID_ENGINE, COMMAND_UNIT_GUARD, &mut c)
+        self.order(COMMAND_UNIT_GUARD, &mut c, || format!("{u} {target} {opt}"))
     }
     pub fn repair(&self, u: c_int, target: c_int, opt: i16) -> c_int {
         let mut c = SRepairUnitCommand {
@@ -1075,7 +1081,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             toRepairUnitId: target,
         };
-        self.command(COMMAND_TO_ID_ENGINE, COMMAND_UNIT_REPAIR, &mut c)
+        self.order(COMMAND_UNIT_REPAIR, &mut c, || format!("{u} {target} {opt}"))
     }
     pub fn reclaim_unit(&self, u: c_int, target: c_int, opt: i16) -> c_int {
         let mut c = SReclaimUnitUnitCommand {
@@ -1085,7 +1091,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             toReclaimUnitId: target,
         };
-        self.command(COMMAND_TO_ID_ENGINE, COMMAND_UNIT_RECLAIM_UNIT, &mut c)
+        self.order(COMMAND_UNIT_RECLAIM_UNIT, &mut c, || format!("{u} {target} {opt}"))
     }
     pub fn reclaim_feature(&self, u: c_int, f: c_int, opt: i16) -> c_int {
         let mut c = SReclaimFeatureUnitCommand {
@@ -1095,7 +1101,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             toReclaimFeatureId: f,
         };
-        self.command(COMMAND_TO_ID_ENGINE, COMMAND_UNIT_RECLAIM_FEATURE, &mut c)
+        self.order(COMMAND_UNIT_RECLAIM_FEATURE, &mut c, || format!("{u} {f} {opt}"))
     }
     pub fn reclaim_area(&self, u: c_int, p: Vec3, r: f32, opt: i16) -> c_int {
         let mut a = p.arr();
@@ -1107,7 +1113,7 @@ impl Game {
             pos_posF3: a.as_mut_ptr(),
             radius: r,
         };
-        self.command(COMMAND_TO_ID_ENGINE, COMMAND_UNIT_RECLAIM_AREA, &mut c)
+        self.order(COMMAND_UNIT_RECLAIM_AREA, &mut c, || format!("{u} {p:?} {r} {opt}"))
     }
     pub fn resurrect_area(&self, u: c_int, p: Vec3, r: f32, opt: i16) -> c_int {
         let mut a = p.arr();
@@ -1119,7 +1125,7 @@ impl Game {
             pos_posF3: a.as_mut_ptr(),
             radius: r,
         };
-        self.command(COMMAND_TO_ID_ENGINE, COMMAND_UNIT_RESURRECT_AREA, &mut c)
+        self.order(COMMAND_UNIT_RESURRECT_AREA, &mut c, || format!("{u} {p:?} {r} {opt}"))
     }
     pub fn dgun(&self, u: c_int, target: c_int) -> c_int {
         let mut c = SDGunUnitCommand {
@@ -1129,7 +1135,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             toAttackUnitId: target,
         };
-        self.command(COMMAND_TO_ID_ENGINE, COMMAND_UNIT_D_GUN, &mut c)
+        self.order(COMMAND_UNIT_D_GUN, &mut c, || format!("{u} {target}"))
     }
     pub fn dgun_pos(&self, u: c_int, p: Vec3) -> c_int {
         let mut a = p.arr();
@@ -1140,7 +1146,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             pos_posF3: a.as_mut_ptr(),
         };
-        self.command(COMMAND_TO_ID_ENGINE, COMMAND_UNIT_D_GUN_POS, &mut c)
+        self.order(COMMAND_UNIT_D_GUN_POS, &mut c, || format!("{u} {p:?}"))
     }
     pub fn fire_state(&self, u: c_int, s: i32) -> c_int {
         let mut c = SSetFireStateUnitCommand {
@@ -1150,7 +1156,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             fireState: s,
         };
-        self.command(COMMAND_TO_ID_ENGINE, COMMAND_UNIT_SET_FIRE_STATE, &mut c)
+        self.order(COMMAND_UNIT_SET_FIRE_STATE, &mut c, || format!("{u} {s}"))
     }
     pub fn move_state(&self, u: c_int, s: i32) -> c_int {
         let mut c = SSetMoveStateUnitCommand {
@@ -1160,7 +1166,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             moveState: s,
         };
-        self.command(COMMAND_TO_ID_ENGINE, COMMAND_UNIT_SET_MOVE_STATE, &mut c)
+        self.order(COMMAND_UNIT_SET_MOVE_STATE, &mut c, || format!("{u} {s}"))
     }
     /// Fire the manual weapon (the commander's D-gun) at a unit: the engine's CMD_MANUALFIRE.
     pub fn manual_fire(&self, u: c_int, target: c_int) -> c_int {
@@ -1190,7 +1196,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             on,
         };
-        self.command(COMMAND_TO_ID_ENGINE, COMMAND_UNIT_SET_ON_OFF, &mut c)
+        self.order(COMMAND_UNIT_SET_ON_OFF, &mut c, || format!("{u} {on}"))
     }
     /// A game command by id with parameters (stockpile, trajectory, ... the commands without a struct of their own).
     pub fn custom(&self, u: c_int, cmd: i32, params: &[f32], opt: i16) -> c_int {
@@ -1204,7 +1210,7 @@ impl Game {
             params: p.as_mut_ptr(),
             params_size: p.len() as c_int,
         };
-        self.command(COMMAND_TO_ID_ENGINE, COMMAND_UNIT_CUSTOM, &mut c)
+        self.order(COMMAND_UNIT_CUSTOM, &mut c, || format!("{u} {cmd} {params:?} {opt}"))
     }
     pub fn send_start(&self, p: Vec3) -> c_int {
         let mut a = p.arr();
@@ -1212,6 +1218,6 @@ impl Game {
             ready: true,
             pos_posF3: a.as_mut_ptr(),
         };
-        self.command(COMMAND_TO_ID_ENGINE, COMMAND_SEND_START_POS, &mut c)
+        self.order(COMMAND_SEND_START_POS, &mut c, || format!("{p:?}"))
     }
 }

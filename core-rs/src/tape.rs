@@ -169,6 +169,9 @@ thread_local! {
     static PATHS: RefCell<HashMap<c_int, (String, u32)>> = RefCell::new(HashMap::default());
     /// offline: the AI's log lines, as the engine would have written them
     static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// offline: the orders the AI gave, each with its content (`decide --orders`). The tape keeps an order by its kind
+    /// alone (`cmd 42`): this is what a change of structure must leave as it was, order for order
+    static ORDERS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static TAPES: RefCell<HashMap<c_int, Tape>> = RefCell::new(HashMap::default());
 }
 
@@ -455,7 +458,7 @@ pub fn enter(id: c_int, i: usize) -> (i32, Vec<Vec<f64>>) {
         if i > 0 && i - 1 < t.blocks.len() {
             let mut last: HashMap<u32, (u32, String)> = HashMap::default();
             for (&(k, o), a) in &t.blocks[i - 1].ans {
-                if last.get(&k).map_or(true, |l| o > l.0) {
+                if last.get(&k).is_none_or(|l| o > l.0) {
                     last.insert(k, (o, a.clone()));
                 }
             }
@@ -488,6 +491,17 @@ pub fn enter(id: c_int, i: usize) -> (i32, Vec<Vec<f64>>) {
 }
 
 /// Offline: the AI's log lines since the last call
+/// An order given, written to the order trail when replaying (nothing live: the line is made only offline)
+pub fn note_order(id: c_int, line: impl FnOnce() -> String) {
+    if let Some(f) = TAPES.with(|t| t.borrow().get(&id).filter(|t| t.offline).map(|t| t.frame)) {
+        ORDERS.with(|o| o.borrow_mut().push(format!("[f={f:07}] {}", line())));
+    }
+}
+
+pub fn take_orders() -> Vec<String> {
+    ORDERS.with(|o| std::mem::take(&mut *o.borrow_mut()))
+}
+
 pub fn take_log() -> Vec<String> {
     LOG.with(|l| std::mem::take(&mut *l.borrow_mut()))
 }
@@ -539,7 +553,7 @@ pub fn answer(id: c_int, key: &str, name: &'static str) -> (Ans, usize) {
             while s.elapsed() < d {}
             t.charged += ns / n;
         }
-        let each = if n > 0 { ns / n } else { 0 };
+        let each = ns.checked_div(n).unwrap_or(0);
         engine_add(each);
         let scope = SCOPE.with(|c| c.get());
         BY.with(|m| {
