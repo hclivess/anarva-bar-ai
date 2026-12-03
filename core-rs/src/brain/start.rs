@@ -857,7 +857,6 @@ fn pieces_ahead(b: &Brain, g: &Game) {
 }
 
 /// The pieces of move type `pt` and the field over them to `to`: read once and kept (`walk_len`)
-#[allow(clippy::type_complexity)]
 fn walk_field(
     b: &Brain,
     g: &Game,

@@ -6090,8 +6090,8 @@ impl Brain {
                     moved.iter().take(6).map(|(n, k)| format!("{k}={n}")).collect::<Vec<_>>().join(" ")
                 );
             }
-            for k in 0..KINDS {
-                self.budget.miss_left[k].set(i64::MAX);
+            for left in &self.budget.miss_left {
+                left.set(i64::MAX);
             }
             if self.budget.miss_over.replace(false) {
                 self.pick_queue.push_front((bid, queued));
@@ -6481,7 +6481,6 @@ impl Brain {
                 // the open extractor spots (where, metal) for the lab's constructors, by the extractor they build: the
                 // frame's own, the same for every plan. Asked again in each plan, each spot walked every unit and asked
                 // the engine whether it can be built (rs266 1:00 replayed: `plans.expand=439/275` of a 462 ms frame)
-                #[allow(clippy::type_complexity)]
                 let open_spots: std::cell::RefCell<Option<(i32, Vec<(Vec3, f32)>)>,
                 > =
                     std::cell::RefCell::new(None);

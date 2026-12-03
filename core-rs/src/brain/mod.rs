@@ -180,7 +180,6 @@ pub struct Brain {
     pub walk_routes: memo::Memo<PathKey, Vec<Vec3>>,
     /// `raid_first` at a tower site for this frame, by site, `ready` and `raider` (their bits): every builder's tower job
     /// asked it for the same sites (rs265 decide 20:00: `tower.raid=4617/585933`)
-    #[allow(clippy::type_complexity)]
     pub raid_first_cache: memo::Memo<(u32, u32, u32, u32), (Vec<(i32, f32)>, f32, f32)>,
     /// `spot_held` this frame by its inputs (`spot_held_memo`): the same spot, raid and extractor for every builder
     pub held_cache: memo::Memo<HeldKey, f32>,
@@ -199,14 +198,12 @@ pub struct Brain {
     pub pick_cut: Option<(i32, i32)>,
     pub pick_jobs: Option<(i32, crate::brain::econ::Eco, Vec<crate::brain::econ::Pick>)>,
     /// the plans a builder's search played in its pick so far (builder, order by job kind and site -> its worth)
-    #[allow(clippy::type_complexity)]
     pub plan_seen: std::cell::RefCell<(
         i32,
         crate::det::HashMap<Vec<(i32, u32, u32)>, Option<(f32, String)>>,
     )>,
     /// the tower sites a pick cut short already walked, by tower kind: its best site and the frames standing (cleared when
     /// the pick ends or another begins)
-    #[allow(clippy::type_complexity)]
     pub tower_seen: std::cell::RefCell<
         crate::det::HashMap<i32, (Option<(f32, Vec3, String, f32, f32)>, Vec<(Vec3, f32)>)>,
     >,
@@ -254,20 +251,16 @@ pub struct Brain {
     /// changes only when a building goes up or comes down (`on_created`, `on_destroyed`, `on_enemy_destroyed` clear it):
     /// kept for one frame, about 100 engine paths were found again for every tower job, 100-260 us each in the engine
     /// (rs265 20:00: `path=7907/76084` ms/calls a game minute, `tower=51907`)
-    #[allow(clippy::type_complexity)]
     pub raid_path_cache: std::cell::RefCell<((i32, i32, i32), HashMap<(i32, i32), Vec<Vec3>>)>,
     /// half the diagonal of the raider the raid paths are found for (`raid_paths`): how near a building must stand to
     /// a path to have turned it (`forget_ground`)
     pub raid_half: std::cell::Cell<f32>,
     /// the army's routes by move type and end, each with its walker's half-diagonal (`army_route`); kept like the raid
     /// paths, until a building comes or goes near one (`forget_ground`)
-    #[allow(clippy::type_complexity)]
-    #[allow(clippy::type_complexity)]
     pub route_cache: std::cell::RefCell<HashMap<(i32, i32, i32), Vec<(f32, Vec<Vec3>, i32)>>>,
     /// The frames the last army tick and this one began: a kept route no pass of either walked on is let go
     pub army_ticks: std::cell::Cell<(i32, i32)>,
     /// `metal_flow` this frame, by the frame and our units' count and finished count
-    #[allow(clippy::type_complexity)]
     pub flow_seen: std::cell::Cell<Option<((i32, usize, usize), f32)>>,
     /// what a fixed maker (an extractor, a unit with its own make) made when last read; see `metal_flow_read`
     pub make_seen: std::cell::RefCell<crate::det::HashMap<i32, f32>>,
@@ -277,7 +270,6 @@ pub struct Brain {
     /// raid paths are, and cleared with them (`forget_ground`) and when a building finishes (its path joins the set).
     /// Asked afresh by every builder for every site, it took 25 s of the tower job's 38 s per game minute at 20:00 on
     /// rs265 (decide: `tower.behind=25270/585933`), with 310 units and 75 Sentries standing
-    #[allow(clippy::type_complexity)]
     pub behind_cache: memo::Memo<(u32, u32, u32, u32), std::rc::Rc<Vec<(i32, f32)>>>,
     /// the first raid that can stand at home (raid_first), set each update before the builders and the labs weigh
     /// fighters: what a fighter is worth against before any raider of theirs is seen on our side (Brain::raid_value)
