@@ -1,4 +1,6 @@
-- **Pre-alpha, for testing.** Anarvā now runs on its own Rust core: no BARb/CircuitAI code, every decision computed from the live game. It still loses most of its 1v1s against BARb hard (the last batch, rs269-rs274, were losses between 10:06 and 30:46). Please report games (map, opponents, replay) as GitHub issues.
-- Windows only for now. Download `anarva-<version>-windows-x64.zip`, extract it and double-click `install.cmd`. It finds the BAR data folder (or takes it as an argument), refuses while BAR holds the library open, and `install.cmd -Uninstall` removes it again. Needs Beyond All Reason installed and started at least once; tested on engine recoil 2026.09.03.
+- **Pre-alpha, for testing.** Anarvā runs on its own Rust core: no BARb/CircuitAI code, every decision computed from the live game. It still loses most of its 1v1s against BARb hard (the last batch, rs269-rs274, were losses between 10:06 and 30:46). Please report games (map, opponents, replay) as GitHub issues.
+- **Windows:** download `anarva-<version>-windows-x64.zip`, extract it and double-click `install.cmd` (`install.cmd -Uninstall` removes it).
+- **Linux:** download `anarva-<version>-linux-x64.tar.gz`, extract it and run `./install.sh` (`./install.sh --uninstall` removes it; `--dry-run` shows what it would do).
+- Both installers find the BAR data folder (or take it as an argument). Beyond All Reason must be installed and started once. Tested on engine recoil 2026.09.03.
 - To see Anarvā in the lobby: create `devmode.txt` in the BAR data folder (the installer offers to), restart the lobby, Settings > Developer > untick "simple AI list". It appears as "Anarva stable". Only the player hosting the AI slot needs it.
-- The archive has a `.sha256` beside it.
+- Each archive has a `.sha256` beside it.

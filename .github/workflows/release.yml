@@ -1,18 +1,33 @@
 name: Release
 
-# A tag v<VERSION> builds the Rust core on Windows, packs it with the AI's info and the installer, and publishes a
-# pre-release with the archive and its checksum. The notes come from installer/NOTES.md.
+# A tag v<VERSION> builds the Rust core on Windows and Linux, packs each with the AI's info and its installer, and
+# publishes a release with the archives and their checksums (notes: installer/NOTES.md). Run by hand with a tag, it
+# builds the branch it is run on and replaces that release's archives.
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "release tag to (re)build, e.g. v0.2.0"
+        required: true
 
 permissions:
   contents: write
 
 jobs:
-  release:
-    runs-on: windows-latest
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            plat: windows-x64
+            lib: SkirmishAI.dll
+          - os: ubuntu-latest
+            plat: linux-x64
+            lib: libSkirmishAI.so
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -23,8 +38,9 @@ jobs:
       - name: Tag matches VERSION
         shell: bash
         run: |
+          T="${{ inputs.tag || github.ref_name }}"
           V="$(tr -d '[:space:]' < VERSION)"
-          [ "${GITHUB_REF_NAME}" = "v$V" ] || { echo "tag ${GITHUB_REF_NAME} does not match VERSION ($V)" >&2; exit 1; }
+          [ "$T" = "v$V" ] || { echo "tag $T does not match VERSION ($V)" >&2; exit 1; }
           echo "V=$V" >> "$GITHUB_ENV"
 
       - name: Build and test the core
@@ -37,16 +53,26 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          D="anarva-$V-windows-x64"
+          D="anarva-$V-${{ matrix.plat }}"
           mkdir -p "$D/Anarva/stable"
           cp Anarva/stable/AIInfo.lua Anarva/stable/AIOptions.lua "$D/Anarva/stable/"
-          cp core-rs/target/release/SkirmishAI.dll "$D/Anarva/stable/"
-          cp installer/windows/install.cmd installer/windows/install.ps1 LICENSE "$D/"
-          7z a -tzip "$D.zip" "$D" > /dev/null
-          sha256sum "$D.zip" > "$D.zip.sha256"
+          cp "core-rs/target/release/${{ matrix.lib }}" "$D/Anarva/stable/"
+          cp LICENSE "$D/"
+          if [ "${{ runner.os }}" = Windows ]; then
+            cp installer/windows/install.cmd installer/windows/install.ps1 "$D/"
+            7z a -tzip "$D.zip" "$D" > /dev/null
+            A="$D.zip"
+          else
+            cp installer/linux/install.sh "$D/" && chmod +x "$D/install.sh"
+            tar czf "$D.tar.gz" "$D"
+            A="$D.tar.gz"
+          fi
+          sha256sum "$A" > "$A.sha256"
+          echo "A=$A" >> "$GITHUB_ENV"
           ls -la "$D" "$D/Anarva/stable"
 
-      - name: Installer dry run against a fake BAR data folder
+      - name: Installer run against a fake BAR data folder (Windows)
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $d = "anarva-$env:V-windows-x64"
@@ -55,16 +81,50 @@ jobs:
           New-Item -ItemType File -Force (Join-Path $data "devmode.txt") | Out-Null
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$d\install.ps1" $data
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          $dll = Join-Path $data "AI\Skirmish\Anarva\stable\SkirmishAI.dll"
-          if (-not (Test-Path $dll)) { throw "installer did not place $dll" }
+          if (-not (Test-Path (Join-Path $data "AI\Skirmish\Anarva\stable\SkirmishAI.dll"))) { throw "installer did not place the library" }
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$d\install.ps1" $data -Uninstall
           if (Test-Path (Join-Path $data "AI\Skirmish\Anarva")) { throw "uninstall left the AI folder" }
 
-      - name: Publish the pre-release
+      - name: Installer run against a fake BAR data folder (Linux)
+        if: runner.os == 'Linux'
         shell: bash
+        run: |
+          set -euo pipefail
+          d="anarva-$V-linux-x64"; data="$RUNNER_TEMP/bar-data"
+          mkdir -p "$data/engine/recoil_2026.9.3"; touch "$data/devmode.txt"
+          "$d/install.sh" "$data" < /dev/null
+          [ -f "$data/AI/Skirmish/Anarva/stable/libSkirmishAI.so" ] || { echo "installer did not place the library" >&2; exit 1; }
+          # the library exports the engine's entry points
+          nm -D --defined-only "$data/AI/Skirmish/Anarva/stable/libSkirmishAI.so" | grep -q " init$" || { echo "no init export" >&2; exit 1; }
+          "$d/install.sh" "$data" --uninstall < /dev/null
+          [ ! -e "$data/AI/Skirmish/Anarva" ] || { echo "uninstall left the AI folder" >&2; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.plat }}
+          path: |
+            ${{ env.A }}
+            ${{ env.A }}.sha256
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --prerelease --title "Anarva v$V (pre-alpha)" \
-            --notes-file installer/NOTES.md \
-            "anarva-$V-windows-x64.zip" "anarva-$V-windows-x64.zip.sha256"
+          set -euo pipefail
+          T="${{ inputs.tag || github.ref_name }}"
+          ls -la dist
+          if gh release view "$T" > /dev/null 2>&1; then
+            gh release upload "$T" dist/* --clobber
+            gh release edit "$T" --prerelease=false --latest --notes-file installer/NOTES.md
+          else
+            gh release create "$T" --latest --title "Anarva $T (pre-alpha)" --notes-file installer/NOTES.md dist/*
+          fi

@@ -802,12 +802,13 @@ release installers were removed from the repository; they remain in its git hist
 
 You need Beyond All Reason installed and started at least once (so it has downloaded an engine).
 
-### From a release (Windows)
+### From a release
 
-Pre-releases for testing are on the [releases page](https://github.com/hclivess/anarva-bar-ai/releases): extract
-`anarva-<version>-windows-x64.zip` and double-click `install.cmd` (`install.cmd -Uninstall` removes it). A tag
-`v<VERSION>` builds and publishes one (`.github/workflows/release.yml`, notes in `installer/NOTES.md`). The 1v1 release
-gate (CLAUDE.md §3) still holds for a release that is not marked pre-release.
+Releases for testing are on the [releases page](https://github.com/hclivess/anarva-bar-ai/releases). Windows: extract
+`anarva-<version>-windows-x64.zip` and double-click `install.cmd` (`install.cmd -Uninstall` removes it). Linux: extract
+`anarva-<version>-linux-x64.tar.gz` and run `./install.sh` (`--uninstall`, `--dry-run`). A tag `v<VERSION>` builds both
+and publishes them (`.github/workflows/release.yml`, notes in `installer/NOTES.md`); run by hand with a tag, the workflow
+rebuilds that release's archives.
 
 ### From source (developers)
 
