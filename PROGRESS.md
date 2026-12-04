@@ -32,6 +32,11 @@ so a new gate tape is due before `perf_check`.
   (defend points swapped every 1-2 s, retreat/defend every 1-7 s), the base lost to one Leveler/Brute push, metal full
   with no energy from 15:00, and the commander re-picking ~120 times a minute 3,500 from home. gate05 records with the
   right build.
+- **gate06: the new gate tape** (lost 33:53, commander killed at home; `docs/spectator/gate06.md`). Trades 21.6k
+  killed / 47.9k lost (gate04 4.7k/24.3k); the army is above the 1v1 winners' median 13:00-32:00, the base held the
+  12-15 min push. Below the winners on both from 3:00. perf_check FAILs: 461 frames over 33 ms, all in the builders'
+  job search (`lab.site` asks `Map_findClosestBuildSite` 2,012 times a minute; `cv.hold` 171 ms; `plans.sim` 270
+  orders). The army still flips targets (47 changes at 12-16 min, over seven points); their start never scouted.
 - **gate05 crashed at load** (`docs/spectator/gate05.md`). `getFeatureDefs` counted 999 slots and wrote 998 ids, and
   the read of wreck names asked `FeatureDef_getName(0)`. Ids of 0 are now skipped. This is the second load crash from a
   0 left in an engine list (gate01).
