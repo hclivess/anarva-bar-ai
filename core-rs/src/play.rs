@@ -1013,8 +1013,8 @@ impl Play {
                     None => {}
                 }
                 t.orders[3] += u32::from(build_cut);
-                if same == Some(false) && std::env::var_os("ANV_ORDERS").is_some() {
-                    eprintln!("[ORD] t={} u={u} from={:?} to={:?} at={:?}", x.team, x.queue.front().map(|f| f.id_params()), o.id_params(), x.pos);
+                if same.is_some() && std::env::var_os("ANV_ORDERS").is_some() {
+                    eprintln!("[ORD] t={} u={u} same={same:?} from={:?} to={:?} at={:?}", x.team, x.queue.front().map(|f| f.id_params()), o.id_params(), x.pos);
                 }
             }
             x.queue.clear();

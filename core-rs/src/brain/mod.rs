@@ -356,7 +356,9 @@ pub struct Brain {
     pub epoch: i32,
     /// armed builders gone to a building of ours under fire (econ::rescue_target): builder -> the value a second of its
     /// time made at the job it left, the price of every further second there, and the raiders on that building
-    pub rescue: BTreeMap<i32, (f32, Vec<i32>)>,
+    /// the rescuer's rate, the foes it saves the building from, and the order it was last given (the raider it attacks, or
+    /// the place it walks to): an order already under way is not given again
+    pub rescue: BTreeMap<i32, (f32, Vec<i32>, Option<(Option<i32>, Vec3)>)>,
     /// builder -> the job its plan put after the one it was given (def, site): taken next unless gone (econ, the order)
     pub plan_next: BTreeMap<i32, (i32, Vec3)>,
     /// A plan let go: why, and the job it would have issued next (def, site). The full pick that follows says whether it

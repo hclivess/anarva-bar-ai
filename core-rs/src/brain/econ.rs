@@ -2178,21 +2178,32 @@ impl Brain {
                                                 .is_some_and(|ed| ed.speed <= my_speed)
                                     })
                                 });
+                                // the same raider or the same place as the order under way is not ordered again: re-sent
+                                // at every check the commander was told 'go there' every 15 frames while it walked there
+                                // (self16 t1 3:00, #1008 to the lab 10 times, `same=Some(true)`)
+                                let sent = self.rescue.get(&id).and_then(|r| r.2);
+                                let key = (first, if first.is_some() { Vec3::default() } else { to });
+                                let again = fighting && sent == Some(key);
                                 let how = match first {
                                     Some(f) => {
-                                        g.attack(id, f, 0);
+                                        if !again {
+                                            g.attack(id, f, 0);
+                                        }
                                         format!("attack #{f}")
                                     }
                                     None => {
-                                        g.move_to(id, to, 0);
+                                        if !again {
+                                            g.move_to(id, to, 0);
+                                        }
                                         "move".to_string()
                                     }
                                 };
+                                let how = if again { format!("{how} (under way)") } else { how };
                                 g.log(&format!(
                                     "[ANV-RESCUE] f={} {} #{id} at ({:.0},{:.0}) to ({:.0},{:.0}) {how} rate={rate:.1} {note}",
                                     g.frame, name, pos.x, pos.z, to.x, to.z
                                 ));
-                                self.rescue.insert(id, (rate, foes));
+                                self.rescue.insert(id, (rate, foes, Some(key)));
                                 if !fighting {
                                     self.claims.retain(|c| c.2 != id);
                                 }
