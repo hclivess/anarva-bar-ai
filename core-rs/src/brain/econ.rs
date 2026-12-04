@@ -4199,7 +4199,7 @@ impl Brain {
                 let resume: std::cell::RefCell<Option<(std::rc::Rc<crate::brain::sim::Rec>, usize)>> = std::cell::RefCell::new(None);
                 let rec_out: std::cell::RefCell<Option<std::rc::Rc<crate::brain::sim::Rec>>> = std::cell::RefCell::new(None);
                 // `free`: the run with energy free (the bound on what energy copies can buy, below)
-                let eval_now = |order: &[usize], free: bool| -> Option<(f32, String, bool)> {
+                let eval_now = |order: &[usize], free: bool| -> Option<(f32, String, Option<usize>)> {
                     let _te = TimeOnDrop::new(self, "plans.eval");
                     let mut st = base.clone();
                     let k0 = base.flows.len();
@@ -4464,7 +4464,12 @@ impl Brain {
                     // whether more energy could have bought anything in this run (sim::Out::e_short, conv_room): the
                     // energy pace short of full, or metal short while converters stood idle for want of energy. Neither, and a copy of an energy job adds
                     // only its own build time before the jobs after it: no copy can gain (the climb below)
-                    let starved = out.e_short || out.conv_room;
+                    // and where it would first have bought it: the first step of the order done after energy first fell
+                    // short, the first job the shortage slowed (the order's end when every job was done before it)
+                    let starved = (out.e_short || out.conv_room).then(|| {
+                        let at = out.short_at.unwrap_or(0.0);
+                        (0..order.len()).find(|&s| out.done[k0 + s] > at).unwrap_or(order.len())
+                    });
                     let lab_at = order
                         .iter()
                         .position(|&m| Some(m) == lab_m)
@@ -4491,7 +4496,7 @@ impl Brain {
                 // the same order is the same plan: the rounds and the energy copies below meet the same orders again,
                 // and a pick cut short (`may_miss`) meets on the next frame those it already played. Kept for the
                 // builder until its pick ends, by the jobs' kind and site (the job list is drawn again each frame)
-                let eval = |order: &[usize]| -> Option<(f32, String, bool)> {
+                let eval = |order: &[usize]| -> Option<(f32, String, Option<usize>)> {
                     let key: Vec<(i32, u32, u32)> = order
                         .iter()
                         .map(|&m| {
@@ -4546,7 +4551,7 @@ impl Brain {
                     .map(|(_, &m)| m)
                     .collect();
                 let mut lab_at: Option<usize> = None;
-                let mut won: Option<(f32, Vec<usize>, (f32, String, bool))> = None;
+                let mut won: Option<(f32, Vec<usize>, (f32, String, Option<usize>))> = None;
                 // the best plan whose first job is not the lab: when the lab leads, the lab after the best other first
                 // is what it is weighed against. Searched only after a first other than the lab, the lab first was set
                 // against each extractor first with the lab where the ratio left it, 27th (e2e003 f=108: `lab@1408,2512:
@@ -4554,7 +4559,7 @@ impl Brain {
                 // 1:00, the 110 1v1 winners' lab at 63 s after 3)
                 let mut other: Option<(f32, usize)> = None;
                 loop {
-                    let mut round: Option<(f32, Vec<usize>, (f32, String, bool))> = None;
+                    let mut round: Option<(f32, Vec<usize>, (f32, String, Option<usize>))> = None;
                     let mut firsts: Vec<Vec<usize>> = heads.iter().map(|&f0| plan(f0, lab_at)).collect();
                     let lead_first = won
                         .as_ref()
@@ -4657,32 +4662,45 @@ impl Brain {
                     // time; checked on gate06 to 25:00: 4,124 of 4,125 climbs ended at or under it, the other 0.02% over,
                     // a copy's extra waiting job bringing the plan's lab one more constructor). One run in place of a climb through every energy job (gate06 replayed, 24:00-25:00: single
                     // searches of 300-524 runs, 130-160 ms)
-                    if cur.2 {
+                    if cur.2.is_some() {
                         if let Some(b) = full.as_ref().map(|b| b.0) {
                             *resume.borrow_mut() = None;
                             let bound = eval_now(&order, true).map_or(f32::INFINITY, |r| r.0);
                             if bound >= b {
-                                cur.2 = false;
+                                cur.2 = None;
                             }
                         }
                     }
-                    while cur.2 {
-                        let mut better: Option<(Vec<usize>, (f32, String, bool), Option<std::rc::Rc<crate::brain::sim::Rec>>)> =
+                    while let Some(short) = cur.2 {
+                        let mut better: Option<(Vec<usize>, (f32, String, Option<usize>), Option<std::rc::Rc<crate::brain::sim::Rec>>)> =
                             None;
                         // a copy put anywhere in a run of the same job is the same order: tried once a run, the
                         // first of it, as before. Tried after every copy, the copies ran the economy the square of their
                         // number of times (rs266 25:00 replayed: `e+38`, one 463 ms frame of `plans`)
-                        for (p, &m) in order
+                        // and once where energy first fell short, before the first job the shortage slowed: an energy job
+                        // the order put after every extractor had its copies after it there too, where they bought
+                        // nothing (gate13 f=1: the extractor first and the lab first held their one Solar 25th, each copy
+                        // at 26 scored the same, `e+0`; the Solar first won with 5, the lab at 2:21 on 2.0 metal income
+                        // and no extractor until 8:22, the 3 same-map winners' lab at 77 s after 3)
+                        let runs: Vec<(usize, usize)> = order
                             .iter()
                             .enumerate()
                             .filter(|(_, &m)| jobs[live[m]].what == "energy")
                             .filter(|&(p, &m)| p == 0 || order[p - 1] != m)
-                        {
+                            .map(|(p, &m)| (p + 1, m))
+                            .collect();
+                        let mut at: Vec<(usize, usize)> = runs.clone();
+                        for &(_, m) in runs.iter().filter(|r| !order[..short.min(order.len())].contains(&r.1)) {
+                            if !at.contains(&(short, m)) {
+                                at.push((short, m));
+                            }
+                        }
+                        for (p, m) in at {
                             let mut o = order.clone();
-                            o.insert(p + 1, m);
+                            o.insert(p, m);
                             *resume.borrow_mut() = Some((
                                 rec.clone().unwrap_or_else(|| std::rc::Rc::new(Default::default())),
-                                p + 1,
+                                p,
                             ));
                             rec_out.borrow_mut().take();
                             if let Some(r) = eval(&o) {

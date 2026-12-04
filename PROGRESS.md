@@ -5,6 +5,36 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: gate13; an energy copy where the energy runs out
+
+- **gate13** (real, spectator `docs/spectator/gate13.md`): loss at 26:18, below the same-map winners on both from 3:00.
+  The replay matches the game at all 12,849 lines; gate13 is the gate tape for the code it ran.
+  - The plan was carried out as weighed: 5 Solars (0:12-0:54), then the Bot Lab, standing at 2:21.
+  - The weighed plan was the fault. 775 of the 1,000 start metal went on Solars, metal income was 2.0 to 3:00 and no
+    extractor stood until 8:22 (the winners: 3 extractors and 2 energy buildings, the lab at 77 s).
+- **The cause:** the search only weighs a copy beside its energy job. The extractor-first and lab-first orders held
+  their one Solar 25th, so each copy went 26th, bought nothing, and both scored `e+0`.
+- **The fix:** the economy run returns the second energy first fell short (`sim::Out::short_at`). The climb also tries
+  a copy before the first job done after it.
+  - The search now leads with an extractor, the lab, 4 Solars, then extractors (`e+14 got=252140`, against 169,785 for
+    the Solar first).
+- **In memory** (gate13's tape, `--teams 1`, solo13) against the 3 same-map winners' medians:
+
+  | min | metal income | winners | army | winners |
+  |---|---|---|---|---|
+  | 1:00 | 4.3 | 8.9 | 63 | 0 |
+  | 2:00 | 8.9 | 8.9 | 117 | 155 |
+  | 3:00 | 18.1 | 13.5 | 333 | 341 |
+  | 4:00 | 20.4 | 15.8 | 603 | 547 |
+  | 5:00 | 27.2 | 22.7 | 765 | 772 |
+
+- **Cost:** the opening search ran 152 economy runs, a 101 ms first frame in memory (72 ms before). These are new runs,
+  not repeats. The next gate tape measures them in the engine.
+- **Still open:**
+  - A second lab on 2.0 metal income: the Hovercraft Platform at 3:12 (`made=75084`); in gate12, the Vehicle Plant at 2:03.
+  - The world model's Solar build time (8-9 s against the engine's 10.5 s).
+  - The world model's stale replans at f=271 and f=541 that the engine did not have.
+
 ## 2026-12-04: the plan carried out is the plan weighed (energy copies)
 
 - **The bug:** the plan search weighs an energy building again as a copy (`e+N`), under the same job index. Building

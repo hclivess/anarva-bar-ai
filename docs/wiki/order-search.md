@@ -81,6 +81,11 @@ waits on; rs145). So candidate plans are played forward from `sim_state` (every 
   26 ms; the opening in memory unchanged, 2:00-5:00 metal income 8.9/13.5/18.1/18.1).
 - **Energy copies:** on each first job's plan, climbed only while its economy run lacked what energy buys (energy, or metal with converters standing: `starved`; with neither a copy only delays the jobs after it). Bounded by the same plan with energy free (every job done no later, the converters full: no copies beat it; 4,124 of 4,125 climbs on gate06): when that run doesn't beat the best plan so far, the first isn't climbed. The firsts are climbed best first, each starting from the copies the best plan so far took when they beat none (gate06 24:00: 489 runs a search came down to 131-175). A copy of an energy job is inserted after it while the plan gains, the best
   copy kept, tried once per run of the same job (rs151: the winner's second Tidal at 1:12, five by 5:00; rs264, rs266).
+  A copy is also tried where the run first fell short of energy (`sim::Out::short_at`): before the first job done after
+  that second, the first the shortage slowed. Inserted only after the job, an extractor-first order that held its one
+  Solar 25th had every copy at 26, where none bought anything (gate13 f=1: extractor first and lab first `e+0`, the Solar
+  first won with five, the lab at 2:21 and no extractor until 8:22; with the copy at the shortage the extractor first
+  won with fourteen, `got=252140` against 169785).
 - **Builders:** `sim::Crew` (`run_crew`, econ.rs:4031). The builder weighed takes the plan's jobs; the plan's lab makes
   constructors for the jobs still waiting: the lab option that can build an extractor with the most build power per value
   (rs172); `power` = its build power over the builder's, `slow` = the builder's speed over the constructor's. A frame of
@@ -108,7 +113,8 @@ spent, the search stops (econ.rs:4336) and the builder resumes on the next frame
 
 ## Step 4: a plan is carried out (econ.rs:4418-4467)
 
-The economy run's best order is the plan, in full with its energy copies (self08 f=815: Solar first with five copies
+The economy run's best order is the plan, in full with its energy copies; only the lead leaves it when the rest is
+kept (gate12 f=1: every index equal to the lead's was dropped, the 5 Solars weighed became 1) (self08 f=815: Solar first with five copies
 scored three times the best extractor first, but the plan kept was the value-over-wait order, 18 extractors, and the
 energy store sat empty 1:00-5:00). The plan keeps the stores that run foresaw each second (`Plan::path`), and
 `follow_plan` lets it go on the economy only where the class is found nowhere on the forecast within the seconds the

@@ -210,7 +210,7 @@ pub struct Brain {
     /// the plans a builder's search played in its pick so far (builder, order by job kind and site -> its worth)
     pub plan_seen: std::cell::RefCell<(
         i32,
-        crate::det::HashMap<Vec<(i32, u32, u32)>, Option<(f32, String, bool)>>,
+        crate::det::HashMap<Vec<(i32, u32, u32)>, Option<(f32, String, Option<usize>)>>,
     )>,
     /// the stores (metal, energy, each whole second) each plan played in this pick foresaw, by the same key as
     /// `plan_seen`: the winner's are kept with its plan (econ::Plan::path). Cleared with `plan_seen`
