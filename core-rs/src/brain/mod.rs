@@ -423,8 +423,9 @@ pub struct Brain {
     /// every building of theirs ever seen (unit id -> where, metal), kept after it dies: where they built tells where
     /// their start is when nothing of theirs is known to stand (gate08: their extractor at (6626,1522) seen at f=9487
     /// and killed; with it forgotten the start fallback sent the army to (7496,5872), 5200 from BARb at (6899,684), for
-    /// six minutes). Bounded by what they built
-    pub their_built: BTreeMap<i32, (Vec3, f32)>,
+    /// six minutes). Bounded by what they built. With whether it is a lab: a start looked at with no lab of theirs
+    /// near it is not their base
+    pub their_built: BTreeMap<i32, (Vec3, f32, bool)>,
     /// the start the fallback chose, by (their buildings seen, looks taken, the labs at the last clear of the looks): weighed
     /// again only when one of them changed
     pub their_pick: Option<((usize, usize, f32), Vec3)>,
@@ -2081,12 +2082,24 @@ impl Brain {
             })
             .collect();
         let in_box: Vec<(Vec3, f32)> = st_all.iter().copied().filter(|(p, _)| boxed(p)).collect();
-        let open_start = self
-            .their_starts
-            .iter()
-            .any(|(_, p)| !self.army.looked.iter().any(|(l, r)| l.d2(p) < r + reach));
-        // outside their box, their buildings stand for their base only once every start in it was looked at empty
-        let st = if in_box.is_empty() && !open_start {
+        // a start is ruled out by a look over it that found no lab of theirs near it: their first lab stands within
+        // their commander's reach of their start (BARb's and a player's), so a start with none is not their base,
+        // whatever else stands there (gate10 f=11917: a look at (6626,1812) saw towers, extractors and a radar and no
+        // lab; read open for those, it became their base, 1,130 from (6899,684)). One that saw a lab there keeps it open
+        // (rs226: their real base (32,1952) found by a look at f=8850, then ruled out by that same look)
+        let open = |p: &Vec3| {
+            !self.army.looked.iter().any(|(l, r)| {
+                l.d2(p) < r + reach && !self.their_built.values().any(|&(b, _, lab)| lab && b.d2(p) < r + reach)
+            })
+        };
+        let open_start = self.their_starts.iter().any(|(_, p)| open(p));
+        // their buildings stand for their base only once every start was ruled out: while one is open, their buildings
+        // say which start it is (below), as their builders walk out from it. Taken first, the costliest building known
+        // in their box was read as their base: gate10 f=12600, (6832,2576), 1,893 from their start (6899,684), the
+        // army's every estimate following it to the end. Outside their box only once nothing in it is known
+        let st = if open_start {
+            Vec::new()
+        } else if in_box.is_empty() {
             st_all
         } else {
             in_box
@@ -2113,8 +2126,7 @@ impl Brain {
             self.enemy_home = p;
             return;
         }
-        let open = |p: &Vec3| !self.army.looked.iter().any(|(l, r)| l.d2(p) < r + reach);
-        let built: Vec<(Vec3, f32)> = self.their_built.values().copied().collect();
+        let built: Vec<(Vec3, f32)> = self.their_built.values().map(|&(b, c, _)| (b, c)).collect();
         let w: f32 = built.iter().map(|b| b.1).sum();
         let pick = if w > 0.0 {
             let far = |p: &Vec3| built.iter().map(|(b, c)| c * b.d2(p)).sum::<f32>();

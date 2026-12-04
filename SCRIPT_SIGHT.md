@@ -234,6 +234,12 @@ seen, killed ~14 Pawns in two attacks on the same place (9:34, 12:00).
   (7372,3072), 2420 from their start (6899,684); the mean of all buildings is pulled toward us by the extractors our
   raiders see out front. Logged each minute in [ANV-CHECK] ("from base"). Still blind: where in their box they start
   before anything is seen (a player assumes where they would stand, then scouts).
+- **Revised 2026-12-04 (gate10)** (`Brain::refine_enemy_home`): with no lab of theirs standing, a start that is still
+  open comes before their buildings. Their builders walk out from it, so the open start nearest their buildings (by
+  metal) is their base. A start is ruled out only by a look over it that saw no lab of theirs near it; towers and
+  extractors there don't keep it open. Before this, the costliest building known in their box stood for their base: a
+  tower line at (6832,2576), 1,893 from their start (6899,684), from 7:00 to the end. Replayed on gate10: 220 off from
+  5:00 to 11:00, then 750 off (`decide`, `[ANV-RAID] their_home`).
 
 ### Inferred 2026-11-30 (where they start, rs095)
 - **Their start before anything is seen** (`[ANV-THEIRSTART]`): our own start evaluator run on their box with the

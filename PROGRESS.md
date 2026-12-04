@@ -20,8 +20,13 @@ and [TACTICS.md](TACTICS.md).
   (`[ANV-INIT] blocked by the game: armwin,corwin`). The in-memory world answers the param and refuses the order the
   same way. Before this, it let a blocked turbine be built, so the sims were wrong about the engine here.
   In memory, wb01 (gate10 tape, 12:00): 0 orders never held. SCRIPT_SIGHT.md and the engine-questions wiki are updated.
+- **Found: their base read off outposts.** With no lab of theirs seen, the costliest building known in their box was
+  taken for their base, even while their start was still open. A look was also counted as empty whatever it saw. So a
+  tower line at (6832,2576) became their base from f=12600 to the end, 1,893 from their start (6899,684).
+- **Fix:** an open start comes first, chosen by their buildings, and only a look that saw no lab rules a start out.
+  Replayed on gate10: 220 off to 11:00, then 750 off. A whole-reach look geometry was also tried in the replay and
+  reverted: fewer starts were ruled out, the outposts pulled the pick south, and it ended 1,300 off.
 - **Still open from gate10:**
-  - `their_home` moved 1,893 off at f=12600.
   - 55 extractors built, 15 standing.
   - The lab made one constructor and then Pawns.
   - No advanced lab.

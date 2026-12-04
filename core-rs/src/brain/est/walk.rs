@@ -151,7 +151,7 @@ impl Brain {
     pub fn ground_seen(&mut self, g: &Game) {
         for (id, def, at) in std::mem::take(&mut self.world.first_seen) {
             if let Some(d) = self.def(def).filter(|d| !d.mobile).cloned() {
-                self.their_built.insert(id, (at, d.cost_m));
+                self.their_built.insert(id, (at, d.cost_m, d.factory));
                 g.forget_sites(at, footprint_half(&d) + self.site_half());
                 self.forget_ground(at, &d, None, false);
             }
