@@ -36,7 +36,14 @@ pub struct Flow {
     /// minute, each replan a Solar before the lab)
     pub sto_m: f32,
     pub sto_e: f32,
+    /// when its builder was made (frame; `NEW` for one made after now): the engine takes the builders' steps oldest first,
+    /// each a whole step or none (Recoil `CUnitHandler::AddUnit` `activeUnits.push_back`, `UpdateUnits` in that order;
+    /// `CUnit::AddBuildPower`: `HaveResources` or only `resPull`), so a shortage stops the youngest, not every job a share
+    pub rank: f32,
 }
+
+/// The rank of a builder made after the state was taken: younger than every unit there
+pub const NEW: f32 = f32::MAX;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
@@ -87,6 +94,8 @@ pub struct Crew {
     pub unit_m: f32,
     pub power: f32,
     pub slow: f32,
+    /// the planned builder's `Flow::rank` (its pool jobs take it; a constructor the lab makes takes `NEW`)
+    pub rank: f32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -301,6 +310,7 @@ impl State {
         // the step's running flows and labs' spend, kept for the run (allocated each step, they were a share of every run)
         let mut live: Vec<usize> = Vec::with_capacity(s.flows.len());
         let mut lab_spent: Vec<(usize, f32)> = Vec::new();
+        let mut paces: Vec<f32> = Vec::with_capacity(s.flows.len());
         // the running set changes only when a flow starts (its start passed, or set by a builder or `after`) or finishes:
         // found again then, not by every flow at every step
         let mut rebuild = true;
@@ -349,6 +359,7 @@ impl State {
                             .unwrap_or(0.0),
                     };
                     let f = &mut s.flows[i];
+                    f.rank = if h.con { NEW } else { c.rank };
                     if h.con {
                         f.m *= c.power;
                         f.e *= c.power;
@@ -396,7 +407,21 @@ impl State {
             } else {
                 1.0
             };
-            let pace = pace_m.min(pace_e);
+            // each running job a whole step or none, oldest builder first, while what is held covers both of its inputs
+            // (`CUnit::AddBuildPower`); the one where it runs out takes the share left, as it would on some frames of the
+            // second. Totals are one shared pace's where every job draws both inputs alike; which job finishes is not
+            live.sort_by(|&a, &b| s.flows[a].rank.total_cmp(&s.flows[b].rank).then(a.cmp(&b)));
+            paces.clear();
+            paces.resize(s.flows.len(), 0.0);
+            let (mut m_left, mut e_left) = (m_avail.max(0.0), e_avail.max(0.0));
+            for &i in &live {
+                let f = &s.flows[i];
+                let (nm, ne) = (f.m * dt, f.e * dt);
+                let p = (if nm > 0.0 { m_left / nm } else { 1.0 }).min(if ne > 0.0 { e_left / ne } else { 1.0 }).clamp(0.0, 1.0);
+                m_left -= nm * p;
+                e_left -= ne * p;
+                paces[i] = p;
+            }
             // which input holds the jobs back: energy only where its pace is below what metal alone would allow (the
             // upkeep paid, so the extractors make their metal). Energy short with metal shorter buys nothing: read as
             // short at any pace below 1, the plans copied energy jobs while metal sat at 0 and energy full (sim ord1
@@ -424,13 +449,13 @@ impl State {
             // what was missing is what the binding input lacked: the other one waits on it and is not missing
             out.m_missing += m_gap * dt / secs.max(f32::EPSILON);
             out.e_missing += e_gap * dt / secs.max(f32::EPSILON);
-            let mut m = m_avail - wm * pace;
-            let mut e = e_avail - we * pace;
-            out.m_spent += wm * pace;
+            let mut m = m_left;
+            let mut e = e_left;
+            out.m_spent += m_avail.max(0.0) - m_left;
             for &i in &live {
                 let f = &mut s.flows[i];
                 if f.left.is_infinite() {
-                    let spent = f.m * dt * pace;
+                    let spent = f.m * dt * paces[i];
                     lab_spent.push((i, spent));
                     // what the lab makes stands from the middle of the step on, a constructor as a fighter: both are its
                     // metal kept as a unit. Counted for fighters alone, every constructor the crew made was metal lost, and
@@ -461,11 +486,11 @@ impl State {
                     }
                 }
                 let before = f.left;
-                f.left -= dt * pace;
+                f.left -= dt * paces[i];
                 if f.left <= 0.0 && before > 0.0 {
                     moved = true;
                     // done inside the step: at the part of it the remaining work took
-                    out.done[i] = t + dt * (before / (dt * pace).max(f32::EPSILON)).min(1.0);
+                    out.done[i] = t + dt * (before / (dt * paces[i]).max(f32::EPSILON)).min(1.0);
                     s.m_make += f.gives_m;
                     s.e_make += f.gives_e;
                     s.m_sto += f.sto_m;
@@ -480,6 +505,8 @@ impl State {
                             gives_e: 0.0,
                             then_m: 0.0,
                             then_e: 0.0,
+                            // a lab that stands now was made now
+                            rank: NEW,
                             ..Default::default()
                         };
                     }
@@ -537,7 +564,7 @@ impl State {
                 && toward == toward0
                 && s.m == m0
                 && s.e == e0
-                && (pace <= 0.0 || crew.is_none_or(|c| taken >= c.pool.len()) && s.flows.iter().enumerate().all(|(i, f)| {
+                && (live.iter().all(|&i| paces[i] <= 0.0) || crew.is_none_or(|c| taken >= c.pool.len()) && s.flows.iter().enumerate().all(|(i, f)| {
                     // done, a lab running, or a job never to start: none in the crew's pool is left, and one that follows
                     // another (`after`) waits on a job that has not started (not done, so not running, as checked here)
                     f.left <= 0.0
@@ -586,8 +613,8 @@ impl State {
                 let lab_c = crew.and_then(|c| c.lab.and_then(|l| c.pool.get(l)).copied().filter(|_| taken < c.pool.len() && c.unit_m > 0.0).map(|i| (i, c.unit_m)));
                 for &i in &live {
                     let f = &s.flows[i];
-                    if f.left.is_finite() && pace > 0.0 {
-                        k = k.min((f.left / (STEP * pace)).floor() - 1.0);
+                    if f.left.is_finite() && paces[i] > 0.0 {
+                        k = k.min((f.left / (STEP * paces[i])).floor() - 1.0);
                     }
                 }
                 let lab_step = lab_c.and_then(|(i, _)| lab_spent.iter().find(|x| x.0 == i)).map_or(0.0, |x| x.1);
@@ -612,7 +639,7 @@ impl State {
                     for &i in &live {
                         let f = &mut s.flows[i];
                         if f.left.is_finite() {
-                            f.left -= STEP * pace * k;
+                            f.left -= STEP * paces[i] * k;
                         }
                     }
                     out.m_path.extend(std::iter::repeat_n(s.m, k as usize));
@@ -638,8 +665,9 @@ impl State {
             .iter()
             .map(|f| {
                 format!(
-                    "{:.1}:{:.2}:{:.2}:{:.1}:{:.2}:{:.2}:{:.2}:{:.2}:{:.0}:{:.0}",
-                    f.start, f.m, f.e, f.left, f.gives_m, f.gives_e, f.then_m, f.then_e, f.sto_m, f.sto_e
+                    "{:.1}:{:.2}:{:.2}:{:.1}:{:.2}:{:.2}:{:.2}:{:.2}:{:.0}:{:.0}:{}",
+                    f.start, f.m, f.e, f.left, f.gives_m, f.gives_e, f.then_m, f.then_e, f.sto_m, f.sto_e,
+                    if f.rank == NEW { "new".to_string() } else { format!("{:.0}", f.rank) }
                 )
             })
             .collect();
@@ -679,8 +707,9 @@ impl State {
                         .split(':')
                         .map(|x| x.parse().unwrap_or(f32::INFINITY))
                         .collect();
-                    // six fields before labs-to-be were followed (rs122), eight before storage (gate08)
-                    (v.len() == 6 || v.len() == 8 || v.len() == 10).then(|| Flow {
+                    // six fields before labs-to-be were followed (rs122), eight before storage (gate08), ten before the
+                    // builder's age (2026-12-04: those read as one age, the jobs in the order logged)
+                    (v.len() == 6 || v.len() == 8 || v.len() == 10 || v.len() == 11).then(|| Flow {
                         start: v[0],
                         m: v[1],
                         e: v[2],
@@ -691,6 +720,7 @@ impl State {
                         then_e: *v.get(7).unwrap_or(&0.0),
                         sto_m: *v.get(8).unwrap_or(&0.0),
                         sto_e: *v.get(9).unwrap_or(&0.0),
+                        rank: f.rsplit(':').next().filter(|_| v.len() == 11).map_or(0.0, |r| if r == "new" { NEW } else { r.parse().unwrap_or(0.0) }),
                     })
                 })
                 .collect::<Option<Vec<_>>>()?
@@ -719,6 +749,7 @@ mod tests {
 
     fn base() -> State {
         State {
+            gaps: true,
             m: 100.0,
             e: 100.0,
             m_sto: 1000.0,
@@ -757,6 +788,7 @@ mod tests {
             }
             let n = order.len();
             let crew = Crew {
+                rank: 0.0,
                 pool: (k0..k0 + n).collect(),
                 first_walk: order.iter().map(|&m| 3.0 + m as f32).collect(),
                 walk: order.iter().map(|&a| order.iter().map(|&b| if a == b { 0.0 } else { 2.0 + (a + b) as f32 }).collect()).collect(),
@@ -979,6 +1011,7 @@ mod tests {
             });
         }
         let c = Crew {
+            rank: 0.0,
             pool: vec![0, 1, 2],
             first_walk: vec![0.0; 3],
             walk: vec![vec![0.0; 3]; 3],
@@ -1011,5 +1044,23 @@ mod tests {
         let p = State::parse(&s.line()).unwrap();
         assert_eq!(p.flows.len(), 1);
         assert!(p.flows[0].left.is_infinite());
+    }
+
+    /// The engine's build step (`CUnit::AddBuildPower`): a builder takes a whole step or none, oldest first. With metal
+    /// for one job's draw, the older builder's job runs at full and the younger one's waits, not both at half
+    #[test]
+    fn a_shortage_stops_the_youngest_builder_not_every_job() {
+        let mut s = base();
+        s.m = 0.0;
+        s.m_make = 5.0;
+        s.e = 1000.0;
+        s.e_sto = 1000.0;
+        let job = |rank: f32| Flow { m: 5.0, e: 0.0, left: 10.0, rank, ..Default::default() };
+        s.flows = vec![job(900.0), job(30.0)];
+        let o = s.run(30.0);
+        assert!((o.done[1] - 10.0).abs() < 1.0, "the older builder's job at full: {:?}", o.done);
+        assert!((o.done[0] - 20.0).abs() < 1.0, "the younger one's after it: {:?}", o.done);
+        let p = State::parse(&s.line()).unwrap();
+        assert_eq!(p.flows[0].rank, 900.0);
     }
 }

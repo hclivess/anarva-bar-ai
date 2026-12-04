@@ -233,7 +233,7 @@ is a decision nobody made.
   more efficient?"). Our economy's future is computed, not played: `core-rs/src/brain/sim.rs` (`sim::State::run`), filled
   from the live game by `Brain::sim_state`.
   - Jobs start when their builder reaches the site and draw build power x cost / build time.
-  - A shortage slows every job and the upkeep by the same share; an extractor's unpaid upkeep costs its metal (Recoil `CUnit::SlowUpdate`).
+  - A shortage stops the youngest builders' jobs, not every job a share: the engine steps builders oldest first, each a whole step or none (Recoil `CUnit::AddBuildPower`, `activeUnits` in creation order); the upkeep is cut by its share, and an extractor's unpaid upkeep costs its metal (`CUnit::SlowUpdate`).
   - A finished producer adds its income, and a finished lab starts producing.
   - Converters run above the team's `mmLevel`. Stores cap.
 

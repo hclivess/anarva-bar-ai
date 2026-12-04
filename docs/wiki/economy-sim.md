@@ -41,8 +41,11 @@ flowchart TD
   - what it draws itself from then on (`then_m`, `then_e`: a lab we build starts producing; rs122).
 - **Rules** (engine, Spring/Recoil):
   - a job draws build power x cost / build time;
-  - short of a resource, every consumer gets the same share that income and stock cover (a stall slows all, stops
-    none);
+  - short of a resource, the builders take their steps oldest first, each a whole step or none, while what is held
+    covers both of its inputs (Recoil `CUnit::AddBuildPower`: `HaveResources` or only `resPull`; `CUnitHandler`
+    walks `activeUnits` in creation order): a stall stops the youngest builders' jobs. Each flow carries its builder's
+    age (`Flow::rank`, the unit's `born` frame; `new` for a builder made after the state, the 11th field of
+    `[ANV-SIM] flows=`);
   - upkeep asks beside the builders, not first (Recoil `CUnit::SlowUpdate`): a shortage cuts it by the same share, and
     an extractor's metal with its unpaid upkeep (`[ANV-SIM] upkept=`);
   - a store keeps at most its capacity, and the rest is lost;

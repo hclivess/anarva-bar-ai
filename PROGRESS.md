@@ -5,6 +5,21 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-05: the forecast steps builders oldest first, as the engine does
+
+Read against the engine: `CUnit::AddBuildPower` (Unit.cpp:1991-2030) takes a builder's whole step or none, and
+`CUnitHandler::UpdateUnits` walks `activeUnits` in creation order (UnitHandler.cpp:207, 308, 442). sim.rs shared a
+shortage out as one pace for every job; now each flow carries its builder's `born` frame (`Flow::rank`, logged as the
+11th field of `[ANV-SIM] flows=`, read back by `sim_check`) and the oldest builder's job runs first. The world model
+(play.rs) already did this. Test `a_shortage_stops_the_youngest_builder_not_every_job`; the lib tests compile again
+(the `gaps` field had broken them, 4c64f5b): 23 pass.
+
+- sim_check gate14 (375 states, 30 s ahead): metal |err| 84 -> 89, energy 120 -> 124. The totals barely move, as
+  expected (the same draw, given to different jobs); the error is elsewhere (energy bias +55..62).
+- sim age1 (12 min, gate14 tape, the same states with and without the age): metal 124 -> 125, energy 244 -> 262.
+- What it changes is which job finishes first in a stall, which the plan search reads. The forecast's remaining error
+  is next: the energy bias.
+
 ## 2026-12-04: one count for every price (the engine's build step); plans that hold
 
 **What was wrong, read from the code** (owner: "you have a complete access to the entire codebase and keep guessing").

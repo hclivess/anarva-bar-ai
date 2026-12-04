@@ -570,6 +570,7 @@ impl Brain {
             match key {
                 None => flows.push(super::sim::Flow {
                     start,
+                    rank: o.born as f32,
                     m: d.build_speed * b.cost_m / bt,
                     e: d.build_speed * b.cost_e / bt,
                     left: f32::INFINITY,
@@ -601,6 +602,7 @@ impl Brain {
                     f.then_e = 0.0;
                     f.sto_m = 0.0;
                     f.sto_e = 0.0;
+                    f.rank = o.born as f32;
                     flows.push(f);
                 }
             }
@@ -616,6 +618,7 @@ impl Brain {
                 {
                     flows.push(super::sim::Flow {
                         start: 0.0,
+                        rank: o.born as f32,
                         m: d.build_speed * u.cost_m / u.build_time,
                         e: d.build_speed * u.cost_e / u.build_time,
                         left: f32::INFINITY,
@@ -654,7 +657,7 @@ impl Brain {
                 .copied()
                 .unwrap_or(d.build_speed)
                 .max(f32::EPSILON);
-            flows.push(self.job_flow(g, d.build_speed, bp, b, pos, start, done_part));
+            flows.push(super::sim::Flow { rank: o.born as f32, ..self.job_flow(g, d.build_speed, bp, b, pos, start, done_part) });
         }
         let conv_e: f32 = self
             .world
@@ -753,6 +756,8 @@ impl Brain {
             then_e,
             sto_m: b.storage_m,
             sto_e: b.storage_e,
+            // its builder's age: set by the caller, or by the plan's crew when a builder takes it
+            rank: 0.0,
         }
     }
 
@@ -1623,7 +1628,7 @@ impl Brain {
             // the lab drawing beside our spending, run once for every energy pick: it draws energy only at the pace
             // metal lets it build (a shortage slows each job by one share, the engine's rule the forecast plays)
             let lab_gap = eco.gap_e_with(
-                super::sim::Flow { start: 0.0, m: planned_e.0, e: planned_e.1, left: f32::INFINITY, ..Default::default() },
+                super::sim::Flow { start: 0.0, m: planned_e.0, e: planned_e.1, left: f32::INFINITY, rank: super::sim::NEW, ..Default::default() },
                 h,
             );
             for p in out.iter_mut().filter(|p| p.what == "energy") {
@@ -4398,6 +4403,7 @@ impl Brain {
                         power: con
                             .map_or(0.0, |d| d.build_speed / bd.build_speed.max(f32::EPSILON)),
                         slow: con.map_or(1.0, |d| bd.speed / d.speed.max(f32::EPSILON)),
+                        rank: self.world.own.get(&bid).map_or(0.0, |o| o.born as f32),
                     };
                     if free {
                         free_e(&mut st, crew.power);
