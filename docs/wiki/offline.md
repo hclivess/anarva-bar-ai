@@ -33,7 +33,7 @@ rules:
 - A job starts when its builder reaches the site, and draws build power × cost / build time.
 - A shortage slows every job and the upkeep by the same share; an extractor's unpaid upkeep costs its metal (Recoil `CUnit::SlowUpdate`).
 - A finished producer adds its income, and a finished lab starts producing.
-- Converters run above the team's converter level (`mmLevel`). The stores cap.
+- Converters run above the team's converter level (`mmLevel`). The stores cap; a finished building adds its storage.
 
 Every 5 game seconds the live AI logs the state it modelled from as an `[ANV-SIM]` line. Offline,
 `examples/sim_check.rs` reads those lines from the game's `infolog.txt`. It runs each state forward through

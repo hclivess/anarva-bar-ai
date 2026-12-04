@@ -559,6 +559,7 @@ impl Brain {
                     gives_e: 0.0,
                     then_m: 0.0,
                     then_e: 0.0,
+                    ..Default::default()
                 }),
                 Some(k) => {
                     let foot = (b.xsize.max(b.zsize) * 8) as f32;
@@ -580,6 +581,8 @@ impl Brain {
                     f.gives_e = 0.0;
                     f.then_m = 0.0;
                     f.then_e = 0.0;
+                    f.sto_m = 0.0;
+                    f.sto_e = 0.0;
                     flows.push(f);
                 }
             }
@@ -602,6 +605,7 @@ impl Brain {
                         gives_e: 0.0,
                         then_m: 0.0,
                         then_e: 0.0,
+                        ..Default::default()
                     });
                 }
                 continue;
@@ -728,6 +732,8 @@ impl Brain {
             gives_e,
             then_m,
             then_e,
+            sto_m: b.storage_m,
+            sto_e: b.storage_e,
         }
     }
 

@@ -15,7 +15,7 @@
 //! Every number comes from the State, which `Brain::sim_state` fills from the unit defs and the live game.
 
 /// One consumer: a builder's job, or a lab making units.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Flow {
     /// seconds until it begins to draw (a builder walking to its site)
     pub start: f32,
@@ -31,6 +31,11 @@ pub struct Flow {
     /// store forecast full at 1100 while the Bot Lab finished and drained it to 0 in the 30 s)
     pub then_m: f32,
     pub then_e: f32,
+    /// metal and energy storage it adds once it stands (a Solar +50 energy: gate08 f=450 `e=1050.0/1050`; the forecast kept
+    /// the store at 1000, read the full store as news and threw the commander's plan away four times in the first
+    /// minute, each replan a Solar before the lab)
+    pub sto_m: f32,
+    pub sto_e: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -398,6 +403,8 @@ impl State {
                     out.done[i] = t + dt * (before / (dt * pace).max(f32::EPSILON)).min(1.0);
                     s.m_make += f.gives_m;
                     s.e_make += f.gives_e;
+                    s.m_sto += f.sto_m;
+                    s.e_sto += f.sto_e;
                     if f.then_m > 0.0 || f.then_e > 0.0 {
                         *f = Flow {
                             start: 0.0,
@@ -408,6 +415,7 @@ impl State {
                             gives_e: 0.0,
                             then_m: 0.0,
                             then_e: 0.0,
+                            ..Default::default()
                         };
                     }
                 }
@@ -452,8 +460,8 @@ impl State {
             .iter()
             .map(|f| {
                 format!(
-                    "{:.1}:{:.2}:{:.2}:{:.1}:{:.2}:{:.2}:{:.2}:{:.2}",
-                    f.start, f.m, f.e, f.left, f.gives_m, f.gives_e, f.then_m, f.then_e
+                    "{:.1}:{:.2}:{:.2}:{:.1}:{:.2}:{:.2}:{:.2}:{:.2}:{:.0}:{:.0}",
+                    f.start, f.m, f.e, f.left, f.gives_m, f.gives_e, f.then_m, f.then_e, f.sto_m, f.sto_e
                 )
             })
             .collect();
@@ -493,8 +501,8 @@ impl State {
                         .split(':')
                         .map(|x| x.parse().unwrap_or(f32::INFINITY))
                         .collect();
-                    // six fields before labs-to-be were followed (rs122)
-                    (v.len() == 6 || v.len() == 8).then(|| Flow {
+                    // six fields before labs-to-be were followed (rs122), eight before storage (gate08)
+                    (v.len() == 6 || v.len() == 8 || v.len() == 10).then(|| Flow {
                         start: v[0],
                         m: v[1],
                         e: v[2],
@@ -503,6 +511,8 @@ impl State {
                         gives_e: v[5],
                         then_m: *v.get(6).unwrap_or(&0.0),
                         then_e: *v.get(7).unwrap_or(&0.0),
+                        sto_m: *v.get(8).unwrap_or(&0.0),
+                        sto_e: *v.get(9).unwrap_or(&0.0),
                     })
                 })
                 .collect::<Option<Vec<_>>>()?
@@ -549,7 +559,7 @@ mod tests {
     fn a_run_resumed_from_a_shared_prefix_is_the_run_from_the_start() {
         // order A = jobs 0..5; order B = A with a copy of job 1 after it: the same first two positions
         let job = |m: f32, e: f32, left: f32, gm: f32, ge: f32| Flow {
-            start: 0.0, m, e, left, gives_m: gm, gives_e: ge, then_m: 0.0, then_e: 0.0,
+            start: 0.0, m, e, left, gives_m: gm, gives_e: ge, then_m: 0.0, then_e: 0.0, ..Default::default()
         };
         let jobs = [
             job(2.0, 20.0, 15.0, 2.0, 0.0),
@@ -608,6 +618,7 @@ mod tests {
             gives_e: 0.0,
             then_m: 0.0,
             then_e: 0.0,
+            ..Default::default()
         });
         let o = s.run(30.0);
         assert!(
@@ -637,6 +648,7 @@ mod tests {
             gives_e: 80.0,
             then_m: 0.0,
             then_e: 0.0,
+            ..Default::default()
         });
         let o = s.run(20.0);
         assert!((o.done[0] - 7.0).abs() < 0.01, "{:?}", o.done);
@@ -661,6 +673,7 @@ mod tests {
             gives_e: 0.0,
             then_m: 2.0,
             then_e: 40.0,
+            ..Default::default()
         });
         let o = s.run(25.0);
         assert!(
@@ -683,6 +696,7 @@ mod tests {
             gives_e: 0.0,
             then_m: 2.0,
             then_e: 0.0,
+            ..Default::default()
         };
         let mut s = State {
             e: 1000.0,
@@ -729,6 +743,7 @@ mod tests {
             gives_e: 0.0,
             then_m: 0.0,
             then_e: 0.0,
+            ..Default::default()
         });
         s.flows.push(Flow {
             start: 0.0,
@@ -739,6 +754,7 @@ mod tests {
             gives_e: 0.0,
             then_m: 0.0,
             then_e: 0.0,
+            ..Default::default()
         });
         let o = s.run_after(20.0, &[None, Some((0, 4.0))]);
         assert!(
@@ -768,6 +784,7 @@ mod tests {
             gives_e: 0.0,
             then_m: 2.0,
             then_e: 0.0,
+            ..Default::default()
         });
         for _ in 0..2 {
             s.flows.push(Flow {
@@ -779,6 +796,7 @@ mod tests {
                 gives_e: 0.0,
                 then_m: 0.0,
                 then_e: 0.0,
+                ..Default::default()
             });
         }
         let c = Crew {
@@ -809,6 +827,7 @@ mod tests {
             gives_e: 0.0,
             then_m: 0.0,
             then_e: 0.0,
+            ..Default::default()
         });
         let p = State::parse(&s.line()).unwrap();
         assert_eq!(p.flows.len(), 1);

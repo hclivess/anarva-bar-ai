@@ -15,6 +15,11 @@ gate tape (`perf_check runs/gate08/g00:0`): FAIL, 152 ms at 1:00 in `plans`, que
   nearest answer at any radius). Every site given is now kept as its own answer: gate07 replayed to 25:00, searches
   910 -> 696, asked again 192 -> 148. Still open: a building lost sends its nearest builder through a full job search
   from where it stands, every option's site asked afresh (gate07 19:00: 52 searches, 189 ms in one frame).
+- **Miscalculation: the forecast left out the storage a finished building adds.** gate08 f=406, 736, 1066, 1636: the
+  commander's plan went stale on "economy (0, 1) ... where it foresaw (0, 0)": the store full at 1050/1100/1150, the
+  forecast capped at the old 1000. Each replan put a Solar before the lab (lab 0:53, metal 2.0 at 1:00; winners 8.9).
+  The simulator now adds each finished job's storage (`Flow::sto_m/sto_e`, from its def). gate08 replayed: no
+  economy-stale plan before 1:52 (was 4).
 - **Spectator (docs/spectator/gate08.md):** the army attacked an empty guessed start (7496,5872) from 9:47 to 16:15 while
   BARb's start (6899,684) had been passed by the scout at 3:14 and its units seen in the north-east; three Solars before
   the lab (0:53), metal income 2.0 at 1:00 (winners 8.9); the lab made 12 fighters and no constructor to 5:47; energy

@@ -93,6 +93,12 @@ Every 5 game seconds, `on_frame` (mod.rs:1791, logged at mod.rs:1803) runs the l
 [ANV-SIM] f= <state line> | in30 m= e= wasteM= missE= | now flows=M/E use=M/E pull=M/E
 ```
 
+Each flow in the state line is `start:m:e:left:gives_m:gives_e:then_m:then_e:sto_m:sto_e`; the last two (the storage
+it adds once it stands) since gate08, older logs read them as 0.
+
+```
+```
+
 `flows` is the summed draw of the running flows in the model. `use` and `pull` are the engine's measure. A flow that
 draws nothing in truth shows as model > use (rs122 4:30). The model drawing less than the pull is a builder or a draw it
 does not see (the assist flows above).
