@@ -2478,9 +2478,27 @@ impl Brain {
     }
 
     /// One of ours hit one of theirs: measured as a shot of ours
+    /// A hit gives its shooter experience (`CUnit::DoDamage` -> `AddExperience`), and BAR grows some units' range
+    /// with it (`rangexpscale`, `unit_xp_range_bonus.lua`: armmav up to x1.6): its reach is asked again then, of ours
+    /// and of theirs in sight (a player reads a seen unit's range ring), and of no other unit
+    fn range_grew(&mut self, g: &Game, attacker: i32) {
+        let def = match (self.world.own.get(&attacker), self.world.enemies.get(&attacker)) {
+            (Some(o), _) => o.def,
+            (None, Some(e)) if e.los => e.def,
+            _ => return,
+        };
+        let Some(d) = self.def(def).filter(|d| d.range_grows) else { return };
+        let r = d.ground_mounts.iter().map(|&m| g.unit_weapon_range(attacker, m)).fold(0.0, f32::max);
+        let line = format!("[ANV-REACH] f={} #{} {} reach={:.0} def={:.0}", g.frame, attacker, d.name, r, d.range_ground);
+        if r > 0.0 && self.world.range_now.insert(attacker, r) != Some(r) {
+            g.log(&line);
+        }
+    }
+
     pub fn on_enemy_damaged(&mut self, g: &mut Game, e: i32, attacker: i32, dmg: f32, weapon: i32) {
         let vd = self.world.enemies.get(&e).map_or(-1, |x| x.def);
         self.landed_hit(g, e, vd, attacker, dmg, weapon);
+        self.range_grew(g, attacker);
     }
 
     pub fn on_damaged(&mut self, g: &mut Game, u: i32, attacker: i32, dmg: f32, weapon: i32) {
@@ -2489,6 +2507,7 @@ impl Brain {
         // site (`follow_plan`). Let go at every hit on a building, every builder's plan went at once, wherever the hit
         // (rs275 replayed to 25:00: 298 of 330 plans let go for a loss or a hit, 17 jobs followed)
         self.landed_hit(g, u, vd, attacker, dmg, weapon);
+        self.range_grew(g, attacker);
         // the damage as metal: the victim's cost per hp of it
         let per_hp = self
             .world

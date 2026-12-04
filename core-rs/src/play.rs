@@ -1198,6 +1198,9 @@ impl Play {
                 format!("{}\t{}", a(&p), n(p.len() as f64))
             }
             "Unit_getWeapons" => n(df.weapons.len() as f64),
+            // experience is not played here (its rate, modrules' experienceMult, is no callback): a weapon keeps its def's
+            // range, as an unblooded unit's
+            "Unit_Weapon_getRange" => n(df.weapons.get(*args.get(1)? as usize).map_or(0.0, |w| w.range) as f64),
             "Unit_Weapon_getReloadTime" => n(df.weapons.get(*args.get(1)? as usize).map_or(0, |w| w.reload) as f64),
             "Unit_Weapon_getReloadFrame" => n(x.reload.get(*args.get(1)? as usize).copied().unwrap_or(0) as f64),
             "Unit_getResourceMake" => n(x.made.get(*args.get(1)? as usize).copied().unwrap_or(0.0) as f64),

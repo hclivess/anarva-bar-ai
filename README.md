@@ -300,7 +300,7 @@ engine's own functions. A tape recorded before 2026-12-04 holds none of these fa
 Make and upkeep come in each unit's slow update (every 15 frames, half a second's worth, the upkeep all or nothing
 beside the builders' steps: Recoil `CUnit::SlowUpdate`), so a stall cuts extraction as in the engine.
 Not modelled (don't judge these here): features and reclaim, pathing (a cliff is no detour), acceleration and turning,
-accuracy and projectile flight (every shot hits at once), build slope, water beyond the depth test, air, cloak,
+accuracy and projectile flight (every shot hits at once), experience (health, fire rate, BAR's range growth), build slope, water beyond the depth test, air, cloak,
 stockpiles, the D-gun. Found against the engine's source (2026-12-04 audit, Recoil and BAR master), still to model:
 - sight and radar: circles, where the engine traces rays over the ground from `losHeight`/`radarHeight`; radar off
   when deactivated, stunned or jammed;

@@ -1195,7 +1195,7 @@ impl Brain {
                     .map(|d| (e, d))
             })
             .map(|(e, d)| {
-                (e.pos.d2(&p) - d.range_ground - e.uncertainty(&self.defs, g.frame, fastest))
+                (e.pos.d2(&p) - self.world.reach(e.id, d) - e.uncertainty(&self.defs, g.frame, fastest))
                     .max(0.0)
                     / d.speed.max(f32::EPSILON)
             })
@@ -1929,7 +1929,7 @@ impl Brain {
                 && self.world.own.values().any(|b| {
                     b.done
                         && b.id != me
-                        && b.pos.d2(&e.pos) <= ed.range_ground + ed.speed * between
+                        && b.pos.d2(&e.pos) <= self.world.reach(e.id, ed) + ed.speed * between
                         && self.def(b.def).is_some_and(|bd| {
                             let hp = if b.hp > 0.0 { b.hp } else { bd.health };
                             (!bd.mobile || bd.builder)
@@ -1970,7 +1970,7 @@ impl Brain {
             .world
             .own
             .values()
-            .filter(|b| b.done && b.id != me && b.pos.d2(&e.pos) <= ed.range_ground)
+            .filter(|b| b.done && b.id != me && b.pos.d2(&e.pos) <= self.world.reach(e.id, ed))
             .count();
         1.0 / (n + 1) as f32
     }
@@ -2307,12 +2307,12 @@ impl Brain {
                     };
                     let hit = self.defs.dps(ed, d) * self.fire_share(e, ed, id, o.pos, d);
                     let joins = if ed.mobile {
-                        (e.pos.d2(&o.pos) - ed.range_ground).max(0.0) / ed.speed.max(f32::EPSILON)
+                        (e.pos.d2(&o.pos) - self.world.reach(e.id, ed)).max(0.0) / ed.speed.max(f32::EPSILON)
                             <= t_kill
                     } else {
-                        e.pos.d2(&o.pos) <= ed.range_ground
+                        e.pos.d2(&o.pos) <= self.world.reach(e.id, ed)
                             || nearest
-                                .is_some_and(|p| e.pos.d2(&p) <= ed.range_ground + d.range_ground)
+                                .is_some_and(|p| e.pos.d2(&p) <= self.world.reach(e.id, ed) + d.range_ground)
                     };
                     if hit > 0.0 && joins {
                         dps_in += hit;
@@ -2641,7 +2641,7 @@ impl Brain {
                                 .filter(|ed| ed.is_armed() && !ed.flies)
                                 .map(|ed| (e, ed))
                         })
-                        .any(|(e, ed)| e.pos.d2(p) <= ed.range_ground)
+                        .any(|(e, ed)| e.pos.d2(p) <= self.world.reach(e.id, ed))
                 };
                 // home is cover too, and the nearer of the two wins (rs079: `armck #14928 leave at (1228,3196) to
                 // (5978,4141)` - a Pawn 4800 out by BARb's base preferred to home 300 away)

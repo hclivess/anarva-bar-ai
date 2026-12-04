@@ -2430,7 +2430,7 @@ impl Brain {
                     // (the engine names an attacker we cannot see as none, and the unit it hit last is often the one that
                     // died: so a hit by no one we see, inside the disc the raider can have crossed since last seen plus its
                     // reach, is its hit - the latest such)
-                    let reach = e.uncertainty(&self.defs, f, unknown) + rd.range_ground;
+                    let reach = e.uncertainty(&self.defs, f, unknown) + self.world.reach(e.id, rd);
                     let shot_at = self
                         .world
                         .unseen_hits

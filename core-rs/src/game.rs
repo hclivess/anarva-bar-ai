@@ -470,6 +470,11 @@ impl Game {
     pub fn unit_capture_progress(&self, u: c_int) -> f32 {
         cb!(self, Unit_getCaptureProgress, u)
     }
+    /// A weapon's range now (`CWeapon::range`): its def's until Lua changes it in play (BAR: experience). Asked only
+    /// of a unit whose def's range grows, after it lands a hit (`Brain::range_grew`)
+    pub fn unit_weapon_range(&self, u: c_int, w: c_int) -> f32 {
+        cb!(self, Unit_Weapon_getRange, u, w)
+    }
     pub fn unit_max_health(&self, u: c_int) -> f32 {
         cb!(self, Unit_getMaxHealth, u)
     }

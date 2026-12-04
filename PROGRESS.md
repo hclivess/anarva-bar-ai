@@ -5,6 +5,17 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: a weapon's range now; experience found unmodelled
+
+- `CWeapon::range` changes in play only through Lua. In BAR: `unit_xp_range_bonus.lua` grows the `rangexpscale` units'
+  range with experience (armmav, up to x1.6; built in 2 of the 111 replays in `runs/replays.db`). Such a unit's range is
+  now asked after each hit it lands (ours, theirs in sight), kept while it lives (`World::range_now`), logged
+  `[ANV-REACH]`, and read by the threat checks through `World::reach`. `hit_reach` is now dropped at the shooter's death
+  (it grew all game).
+- Found on the way: BAR's modrules give *every* unit experience (`experienceMult` 0.3) worth up to x3.5 max health and
+  x2.25 fire rate. The fights count def health and reload; `play.rs` gives no experience. In SCRIPT_SIGHT (still blind)
+  and the README's not-modelled list; next after flanking.
+
 ## 2026-12-04: parity with the engine's own code; hover and ship speed; the wind blended as vectors
 
 - New `tools/parity.py` (+ `core-rs/examples/parity.rs`): the engine functions each model copies are cut verbatim from

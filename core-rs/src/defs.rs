@@ -132,6 +132,11 @@ pub struct Def {
     pub weapons: Vec<Weapon>,
     /// the longest range at ground targets and at air targets
     pub range_ground: f32,
+    /// the weapon mounts `range_ground` is the longest of (the engine's weapon index: `Unit_Weapon_getRange`)
+    pub ground_mounts: Vec<i32>,
+    /// its range grows in play (BAR's `rangexpscale`: with experience, `unit_xp_range_bonus.lua`), so a unit's reach
+    /// is asked of the engine (`World::range_now`) instead of read off the def
+    pub range_grows: bool,
     pub range_air: f32,
     pub death_aoe: f32,
     pub death_damage: f32,
@@ -450,6 +455,7 @@ impl Defs {
                 ..Default::default()
             };
             d.params = params(g, |k, v| cb!(g, UnitDef_getCustomParams, id, k, v));
+            d.range_grows = d.param("rangexpscale").is_some();
             d.commander = d.params.contains_key("iscommander");
             d.min_water = cb!(g, UnitDef_getMinWaterDepth, id);
             d.in_water = cb!(g, UnitDef_isFloater, id)
@@ -507,6 +513,7 @@ impl Defs {
                     }
                     if w.only_target & (cat_surface | cat_under | cats_ground) != 0 {
                         d.range_ground = d.range_ground.max(w.range);
+                        d.ground_mounts.push(m);
                     }
                 }
                 d.weapons.push(w);

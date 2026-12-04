@@ -128,6 +128,10 @@ pub struct World {
     /// the farthest each enemy has hit one of ours from: its reach as the game measured it (height adds to a weapon's
     /// reach, which its def's range leaves out)
     pub hit_reach: std::collections::BTreeMap<i32, f32>,
+    /// the ground reach the engine gives a unit whose def's range grows in play (BAR: with experience, the
+    /// `rangexpscale` units, `unit_xp_range_bonus.lua`), asked after each hit it lands (`Brain::range_grew`); only
+    /// such units, only alive: bounded by the units in play
+    pub range_now: std::collections::BTreeMap<i32, f32>,
     /// weapons of unseen shooters already logged once
     pub heard: std::collections::BTreeSet<i32>,
     /// own deaths: (def, where, frame, killer def or -1, frame it was begun)
@@ -342,8 +346,15 @@ impl World {
         }
     }
 
+    /// A unit's ground reach now: the engine's where its range grows in play (`range_now`), else its def's
+    pub fn reach(&self, id: i32, d: &crate::defs::Def) -> f32 {
+        self.range_now.get(&id).copied().unwrap_or(d.range_ground)
+    }
+
     pub fn enemy_destroyed(&mut self, defs: &Defs, id: i32) {
         self.died.insert(id);
+        self.range_now.remove(&id);
+        self.hit_reach.remove(&id);
         if let Some(e) = self.enemies.remove(&id) {
             if let Some(d) = defs.get(e.def) {
                 self.killed_m += d.value(defs.e_per_m);
@@ -359,6 +370,7 @@ impl World {
     }
 
     pub fn own_destroyed(&mut self, g: &Game, defs: &Defs, id: i32, attacker: i32) {
+        self.range_now.remove(&id);
         self.own_gen += 1;
         if let Some(o) = self.own.remove(&id) {
             if let Some(d) = defs.get(o.def) {

@@ -132,10 +132,22 @@ fields (`Ground::make`, `Coarse`) cost each step by it, so `travel_secs` is the 
 Hovercraft and ships follow `HoverSpeedMod`/`ShipSpeedMod` (water damage read by `Map_getWaterDamage`); `tools/parity.py`
 sets all three against the engine's functions. Still blind here: `Map_getHardness` (craters, not movement).
 
+## A weapon's range now (exposed 2026-12-04)
+
+`CWeapon::range` is its def's until Lua changes it. BAR does so with experience for the `rangexpscale` units
+(`unit_xp_range_bonus.lua`: armmav, up to x1.6; 2 of the 111 replays in `runs/replays.db` build it). Such a unit's range is
+asked (`Unit_Weapon_getRange`, the def's ground mounts) after each hit it lands, ours and theirs in sight
+(`Brain::range_grew`), kept in `World::range_now` while it lives and logged `[ANV-REACH]` when it changes. The threat
+reads (`World::reach`: a builder's or a site's danger, a tower in reach, a raider's reach) use it. The height bonus is
+not in `CWeapon::range`: `WeaponFacts::reach_at` adds it.
+
 ## Still blind (open)
 
-- **A weapon's range now** (2026-12-04): `Unit_Weapon_getRange` gives it with the height bonus; the brain uses the def's
-  range (`brain/mod.rs` commander fight, towers).
+- **Experience** (2026-12-04): every hit gives its shooter experience (`CUnit::DoDamage`: 0.1 x experienceMult 0.3 x
+  victim power / shooter power x damage / victim max health), and BAR's modrules turn it into up to x3.5 max health
+  (`healthScale` 2.5) and x2.25 fire rate (`reloadScale` 1.25) on every unit. The fights count def health and reload.
+  A seen unit's health is read live (`World::enemy_hp`), so its health is partly in; max health, reload speed and
+  `Unit_getExperience` are not read, and `play.rs` gives no experience.
 - **The flanking bonus** (2026-12-04): `UnitDef_FlankingBonus_getDir`; BAR's modrules give 1.0 head-on to 2.0 from
   behind. No fight value counts it.
 - **The unit limit** (2026-12-04): `Unit_getLimit`/`Unit_getMax` are not read.

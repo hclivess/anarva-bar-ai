@@ -2324,6 +2324,22 @@ unsafe extern "C" fn w_Unit_Weapon_getReloadTime(id: c_int, unitId: c_int, weapo
     }
 }
 
+unsafe extern "C" fn w_Unit_Weapon_getRange(id: c_int, unitId: c_int, weaponId: c_int) -> c_float {
+    let mut k = String::from("Unit_Weapon_getRange");
+    tape::kn(&mut k, unitId as f64);
+    tape::kn(&mut k, weaponId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().Unit_Weapon_getRange.expect("Unit_Weapon_getRange"))(id, unitId, weaponId));
+        let mut a = Ans::default();
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "Unit_Weapon_getRange");
+        a.get_n(&mut j) as c_float
+    }
+}
+
 /// Puts every wrapper into the table.
 pub fn install(c: &mut SSkirmishAICallback) {
     c.Game_getMyTeam = Some(w_Game_getMyTeam);
@@ -2475,4 +2491,5 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.WeaponDef_getCustomParams = Some(w_WeaponDef_getCustomParams);
     c.Unit_Weapon_getReloadFrame = Some(w_Unit_Weapon_getReloadFrame);
     c.Unit_Weapon_getReloadTime = Some(w_Unit_Weapon_getReloadTime);
+    c.Unit_Weapon_getRange = Some(w_Unit_Weapon_getRange);
 }
