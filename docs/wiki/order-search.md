@@ -88,7 +88,10 @@ waits on; rs145). So candidate plans are played forward from `sim_state` (every 
   out of theirs when metal is short, rs207).
 - **Expansion** (`x=`, econ.rs:4094-4170): the lab's constructors, one after another from when it is done, take the open
   extractor spots nearest the lab; each adds metal x pM x `spot_hold` for the time it gets there before the plan's own
-  extractor does (rs172, rs174). The open spots are found once per pick, not once per plan (rs266).
+  extractor does (rs172, rs174), less what it costs: the constructor and its extractor (`value`), and the fighters the
+  lab doesn't make while it builds the constructor (the lab's metal draw x its build time x `use_m`, over what is left of
+  H). A constructor is counted only when that is above 0 (sim op_site4: free, the plan bought one per open spot,
+  `b10 x=69667`, while the lab weighed the same constructor at 0.245 against a Pawn's 44.2). The open spots are found once per pick, not once per plan (rs266).
 - The plan with the most `got` wins; its first job leads.
 
 **Cut short:** each plan played is a look of kind `PLAN` (`may_take(PLAN, n)`, one look a job of the order, econ.rs:4218). A plan already played for this

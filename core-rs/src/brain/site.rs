@@ -25,6 +25,17 @@ impl Rect2 {
     }
 }
 
+/// A centre on the engine's build grid for a footprint `size` squares across (Recoil `CGameHelper::Pos2BuildPos`): on a
+/// square's middle when `size & 2`, else on a square's corner, two squares apart
+fn snap(v: f32, size: i32) -> f32 {
+    let sq = 8.0;
+    if size & 2 != 0 {
+        (v / (sq * 2.0)).floor() * sq * 2.0 + sq
+    } else {
+        ((v + sq) / (sq * 2.0)).floor() * sq * 2.0
+    }
+}
+
 /// The engine's facings: 0 south (+z), 1 east (+x), 2 north, 3 west.
 fn dir(facing: i32) -> (f32, f32) {
     match facing.rem_euclid(4) {
@@ -124,8 +135,8 @@ impl Brain {
             .collect()
     }
 
-    /// A site for a building that is not a lab: the engine's nearest, kept off every lab's door lane. One that falls in a
-    /// lane is searched again from just outside each side of that lane, and the nearest to `at` that is clear is taken.
+    /// A site for a building that is not a lab: the engine's nearest, kept off every lab's door lane, every builder's
+    /// own ground and every lab site's ground. One that falls in a lane is searched again from just outside each side of that lane, and the nearest to `at` that is clear is taken.
     /// The engine's closest build site, asked once a frame per query (see `site_cache`) and timed (`[ANV-TIME] jobs:
     /// site=`)
     pub fn build_site(
@@ -223,7 +234,30 @@ impl Brain {
     fn site_in(&self, g: &Game, def: i32, at: Vec3, radius: f32) -> Option<Vec3> {
         let d = self.def(def)?;
         let gap = self.spacing() as f32 * 8.0;
-        let lanes = self.lanes(g);
+        let mut lanes = self.lanes(g);
+        // and off our builders' own ground: the engine's search passes a square a mobile unit stands on (Recoil
+        // `CGameHelper::ClosestBuildPos` tests the ground and the buildings), so a site searched from a builder lands under
+        // it, and the engine has to move the builder off before the frame can go up (gate07: the commander's first Solar
+        // at (1384,3688), the commander at (1377,3694), sent at f=1, its frame at f=226; gate06's Lab, clear of it, was
+        // spending by f=150; the 1v1 winners' first extractor stands at f=270 after a walk). A player puts it beside them
+        lanes.extend(self.world.own.values().filter_map(|o| {
+            self.def(o.def).filter(|u| u.mobile && u.builder).map(|u| body(u, o.pos, 0))
+        }));
+        // and off the ground a lab's site holds for it (`lab_sites`): one site holds one building, so of a Solar placed on
+        // the lab's ground and the lab the order kept only the one worth more (`live`), and the commander's plan went
+        // without a lab (sim op_site f=1: the Solar moved off the commander to (1448,3704) on the lab's (1488,3664), every
+        // plan `lab-`, 6.6 metal/s from 1:00 to 6:00)
+        lanes.extend(self.lab_sites.borrow().iter().filter_map(|e| {
+            self.def(e.0).map(|ld| [body(ld, e.2, e.3), lane(ld, e.2, e.3)])
+        }).flatten());
+        // and off the metal spots, unless it is the extractor: the engine's search passes a spot's ground to any building,
+        // and a Solar or a lab put there holds the spot from every extractor (sim op_x f=271: the Bot Lab at (1296,3776)
+        // on the spot at (1256,3704)). The ground is the largest extractor's footprint about the spot, the upgrade's too
+        if !d.is_mex() {
+            if let Some(mx) = self.defs.all.iter().filter(|x| x.is_mex()).max_by_key(|x| x.xsize.max(x.zsize)) {
+                lanes.extend(self.spots.iter().map(|s| body(mx, s.pos, 0)));
+            }
+        }
         let clear = |p: Vec3| !lanes.iter().any(|l| l.overlaps(&body(d, p, 0)));
         let first = self.build_site(g, def, at, radius, 0)?;
         if clear(first) {
@@ -231,9 +265,13 @@ impl Brain {
         }
         let b = body(d, Vec3::default(), 0);
         let (hw, hh) = (b.x1 + gap, b.z1 + gap);
-        lanes
+        // searched again from just outside each side of each ground the first site overlaps (one taken as their union
+        // put the sides past all of it, and the Solars and the lab lost the near ground: sim op_z, 8.9 metal/s from 1:00
+        // to 4:00 against 18.1 at 4:00 with each its own sides, op_old)
+        let on = body(d, first, 0);
+        let mut sides: Vec<Vec3> = lanes
             .iter()
-            .filter(|l| l.overlaps(&body(d, first, 0)))
+            .filter(|l| l.overlaps(&on))
             .flat_map(|l| {
                 let (cx, cz) = ((l.x0 + l.x1) / 2.0, (l.z0 + l.z1) / 2.0);
                 [
@@ -243,6 +281,18 @@ impl Brain {
                     Vec3::new(cx, at.y, l.z1 + hh),
                 ]
             })
+            .map(|p| Vec3::new(snap(p.x, d.xsize), p.y, snap(p.z, d.zsize)))
+            .filter(|p| p.d2(&at) <= radius)
+            .collect();
+        sides.sort_by(|a, b| a.d2(&at).total_cmp(&b.d2(&at)));
+        // each side's own square asked first (one test, `Map_isPossibleToBuildAt`): the nearest that the ground takes is
+        // the site. The engine's search from each side cost ~1.8 ms (gate07 replayed 19:00, `site=93/52`, 190 ms in
+        // one frame once builders and spots were ground too) and is left for when none passes
+        if let Some(p) = sides.iter().copied().find(|&p| clear(p) && g.can_build_at(def, p, 0)) {
+            return Some(p);
+        }
+        sides
+            .into_iter()
             .filter_map(|p| self.build_site(g, def, p, radius, 0))
             .filter(|&p| clear(p))
             .min_by(|a, b| a.d2(&at).total_cmp(&b.d2(&at)))

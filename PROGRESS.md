@@ -5,6 +5,27 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: sites off the builders, the lab's ground and the metal spots; constructors paid for in a plan
+
+Judged in memory (`play` on gate07's tape, 6 and 15 minutes) and against the 1v1 winners on Comet Catcher.
+- **The commander's first Solar went under it.** The engine's site search passes the ground a mobile unit stands on,
+  and a metal spot's (`ClosestBuildPos`): gate07 f=1, a Solar at (1384,3688) with the commander at (1377,3694), the frame
+  up only at f=226. Sites now stay off our builders, off a lab's chosen ground, and off every metal spot for anything but
+  an extractor. A site on such ground is tried beside each piece it overlaps, each side's square first (one test).
+- **That dropped the lab from every plan** (a Solar on the lab's ground; the order keeps only the one worth more): the
+  labs are now weighed first, so their ground is known when the rest is sited. A lab is never re-sited from where its
+  builder stands (it went onto a metal spot, op_x f=271).
+- **Constructors in a plan were free**: the plan's lab bought one per open spot (`b10`). Each now costs itself, its
+  extractor and the fighters the lab doesn't make meanwhile.
+- In memory (op_lc, 6 minutes): metal income 2.0 / 4.3 / 11.2 / 18.1 / 15.8 / 29.5 at 1-6:00. The 1v1 winners' median on
+  this map: 8.9 / 8.9 / 13.5 / 15.8 / 22.7 at 1-5:00. Still behind them at 1-3:00 (the lab goes up second, at 25 s; theirs
+  at 77 s after 3 extractors and 2 energy), above them at 4:00. op_lc's 2:00 store is 95 metal.
+- Merging the pieces into one rectangle (to cut the searches) put the sides past all of them: 8.9 metal/s flat from
+  1:00 to 4:00 (op_z). Kept apart.
+- perf_check on gate07 FAILs as it did when recorded (19:00, 187 ms; it was 159 ms in the live game). The replay leaves
+  the game at f=1 now: the new code asks build tests the tape never recorded, and the tape answers each with "no", so
+  the cheap side test can't be judged there. A new gate tape is due (one real game).
+
 ## 2026-12-04: gate07 (new gate tape), lost at 35:20; scout death points held until seen
 
 **gate07** (Comet Catcher Remake 1.8, Armada vs BARb hard Cortex, code 41258df): lost at 35:20 (f=63562). Under the

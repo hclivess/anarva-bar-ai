@@ -118,6 +118,14 @@ the model cuts upkeep by the shortage's share and the extractors' metal with it 
 make and upkeep in each unit's slow update. The model's start is the metal the facts make (`m_full`), no longer the
 measured income, which already held a stall's cut and BAR's converter metal that the model adds again.
 
+### Known 2026-12-04 (what the engine's site search ignores)
+
+`Map_findClosestBuildSite` (Recoil `CGameHelper::ClosestBuildPos`) tests the ground and the buildings only: it passes a
+square a mobile unit stands on and a metal spot's ground. A player sees both. `site_in` now keeps every site off our
+mobile builders, off a lab's chosen ground and (for all but an extractor) off every metal spot (gate07 f=1: a Solar under
+the commander, up only at f=226; sim op_x f=271: the Bot Lab on a spot). Still blind: their units and our fighters
+standing on a site (the engine moves ours off; theirs stop the build).
+
 ### Unmodelled in the in-memory world (2026-12-03, `core-rs/src/play.rs`)
 
 The world the brain plays in memory answers every question the brain asks (solo01, self01: no unanswered callback),

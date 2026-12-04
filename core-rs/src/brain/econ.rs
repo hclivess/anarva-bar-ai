@@ -1040,7 +1040,10 @@ impl Brain {
         // placed it (`next`): the site it found from the job before is beside that job, and that job's building stands
         // there now (vfy280 replayed: 2 of 7 plans read "can't be built" at the next job)
         let stand = self.world.own.get(&bid).and_then(|o| self.def(o.def).map(|d| (o.pos, d.build_distance)));
-        if let Some((at, r)) = stand.filter(|_| self.def(next.0).is_some_and(|d| !d.is_mex())) {
+        // (a lab keeps the site `lab_site` chose, its facing and door lane with it: searched again from the stand as a Solar
+        // is, the Bot Lab went from (1488,3664) to (1296,3776), on the metal spot at (1256,3704) the plan's next job was,
+        // sim op_x f=271 -> f=781 `its next site can't be built`)
+        if let Some((at, r)) = stand.filter(|_| self.def(next.0).is_some_and(|d| !d.is_mex() && !d.factory)) {
             // and a planned site taken since (a lab and a Solar, vfy280 replayed f=1471, f=2521) goes up there too
             let open = g.can_build_at(next.0, next.1, self.facing_for(next.0, next.1));
             if let Some(p) = self.site(g, next.0, at, r).filter(|p| !open || p.d2(&at) < next.1.d2(&at)) {
@@ -1488,7 +1491,17 @@ impl Brain {
             lab_rate: 1.0,
         };
         self.job_time("setup", &mut tj);
-        for &opt in &b.options {
+        // the labs before every option that searches a site: a lab's site, chosen first, is ground the others stay off
+        // (`site_in`). Weighed in the def's order, a Solar searched beside the commander took the lab's ground and the
+        // order kept only the one worth more (sim op_site f=1: every plan `lab-`, 6.6 metal/s from 1:00 to 6:00)
+        let opts: Vec<i32> = b
+            .options
+            .iter()
+            .copied()
+            .filter(|&o| self.def(o).is_some_and(|d| d.factory))
+            .chain(b.options.iter().copied().filter(|&o| self.def(o).is_none_or(|d| !d.factory)))
+            .collect();
+        for &opt in &opts {
             // the pick is cut for this frame (`may_miss`): its finds are kept, the rest is looked at next frame
             if self.budget.cut() {
                 return vec![];
@@ -3870,7 +3883,7 @@ impl Brain {
             // Solar went first again at 0:07)
             let next = |x: &Pick, from: Vec3| {
                 self.def(x.def)
-                    .filter(|xd| !xd.is_mex())
+                    .filter(|xd| !xd.is_mex() && !xd.factory)
                     .and_then(|_| self.site(g, x.def, from, bd.build_distance))
                     .map_or(x.pos, |p| {
                         if p.d2(&from) < x.pos.d2(&from) {
@@ -3972,7 +3985,7 @@ impl Brain {
                 let from = jobs[live[k]].pos;
                 for m in (0..n).filter(|&m| m != k) {
                     let b = &jobs[live[m]];
-                    if self.def(b.def).is_some_and(|d| !d.is_mex()) {
+                    if self.def(b.def).is_some_and(|d| !d.is_mex() && !d.factory) {
                         to_at[k][m] = Vec3::new(f32::NAN, 0.0, f32::NAN);
                         walk[k][m] = 0.0;
                     } else {
@@ -4418,13 +4431,23 @@ impl Brain {
                             drop(cache);
                             spots.sort_by(|a, b| a.0.total_cmp(&b.0));
                             let mut sum = 0.0;
+                            // a constructor is paid for: its own cost and its extractor's, and the lab's time it takes is
+                            // fighters the lab does not make then, which `stood` already counts the lab making to the
+                            // horizon. Free, the plan bought one constructor per open spot (sim op_site4 f=1: the lab
+                            // second, `b10 x=69667`) while the lab, weighing the same constructor against its fighters,
+                            // made one and then Fleas and Pawns (`armck=0.245` against `armpw=44.2`, f=1530)
+                            let ev = self.defs.e_per_m;
+                            let lab_m = self.lab_draw(ld).0;
+                            let paid = cd.value(ev) + mx.value(ev);
                             for (walk_s, gm, by_order) in spots {
                                 // one constructor per spot, made one after another, sent where it gains
                                 let done = free + each + walk_s + tb;
                                 let gain = (by_order - done).max(0.0);
-                                if gain > 0.0 {
+                                let lost = lab_m * each * eco.use_m * (1.0 - (free + each).min(h) / h);
+                                let net = gm * eco.p_m * spot_held * gain - paid - lost;
+                                if net > 0.0 {
                                     free += each;
-                                    sum += gm * eco.p_m * spot_held * gain;
+                                    sum += net;
                                 }
                             }
                             Some(sum)

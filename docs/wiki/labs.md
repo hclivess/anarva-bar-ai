@@ -20,8 +20,18 @@ A lab is a builder job in `jobs()` (jobs/lab.rs:16-294), ranked with every other
   (`body` site.rs:39, `lane` site.rs:56); a square is blocked when steeper than the least `max_slope` among the lab's
   ground units (`steep`, site.rs:94, SQ=16 elmos; the slope map from [init.md](init.md)). The lexicographic minimum wins
   (fewest blocked squares, then the shortest path to them). rs098. **Note:** `face=F f0:b/path f1:... `.
-- **`site`/`site_in`** (site.rs:216, 191) keep every other building out of lab door lanes: a site in a lane is searched
-  again from the lane's four sides and the nearest clear one taken. A miss is counted in `nosite=`.
+- **`site`/`site_in`** (site.rs) keep every other building off the ground that is spoken for: lab door lanes, the
+  ground a lab's chosen site holds (`lab_sites`, body and lane), our mobile builders' bodies, and (for all but an
+  extractor) the largest extractor's footprint at every metal spot. The engine's search (`ClosestBuildPos`) tests only the
+  ground and the buildings, so it puts a Solar under the commander (gate07 f=1, the frame up at f=226) or a lab on a
+  metal spot (sim op_x f=271). A site on such ground is tried again beside each piece it overlaps: each side's own square
+  first (`Map_isPossibleToBuildAt`, one test), the engine's search from the sides only when none passes. The pieces
+  stay apart: one rectangle round all of them put the sides past it, and the Solars and the lab lost the near ground
+  (sim op_z: 8.9 metal/s from 1:00 to 4:00, 18.1 at 4:00 with the pieces apart). A miss is counted in `nosite=`.
+- The labs are weighed before every other option in `jobs()`, so a lab's site is chosen first and the rest stay off it
+  (sim op_site: a Solar on the lab's ground, and the order kept only the one worth more; every plan without a lab).
+  A lab's site is never searched again from where its builder stands (the stand re-site and the order's `next`): that
+  moved the Bot Lab onto a metal spot (sim op_x f=271 -> 781).
 - **`build_site`** (site.rs:131) is cached per frame and timed in `[ANV-TIME] jobs: site=`
   ([frame-budget.md](frame-budget.md)); it spaces buildings by `spacing` (econ.rs:808).
 
