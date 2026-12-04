@@ -16,8 +16,8 @@
 //!   - labs: one unit at a time at the lab, out in front when done;
 //!   - movement: straight at the def's speed;
 //!   - sight: an enemy is seen within the line of sight of a finished unit of ours, on radar within its radar range;
-//!   - combat: each finished armed unit fires each weapon at the nearest enemy in range when reloaded, the weapon's
-//!     damage to the target's armour class times its salvo.
+//!   - combat: each finished armed unit fires each weapon when reloaded at the enemy in range the engine would pick
+//!     (`pick_value`: nearness, hp, damage and worth), the weapon's damage to the target's armour class times its salvo.
 //!
 //! Not modelled, so not to be judged here (README, *play*): features and reclaim (no wrecks, no trees), pathing
 //! (straight lines; a cliff is no detour), acceleration and turning, accuracy and projectile flight (every shot hits at
@@ -163,6 +163,8 @@ pub struct Wpn {
     pub reload: i32,
     pub salvo: f32,
     pub dmg: Vec<f64>,
+    /// `proximityPriority`, the weight of nearness in the engine's pick (a tape without it: the engine's default, 1)
+    pub proximity: f32,
 }
 
 #[derive(Clone, Default, Debug)]
@@ -185,6 +187,12 @@ pub struct Def {
     pub extracts: f32,
     pub storage: [f32; 2],
     pub health: f32,
+    /// health regained at each slow update, and on top once `idle_time` frames passed unhit and unbuilt (the engine's
+    /// `autoHeal`, `idleAutoHeal`: per slow update as the callback gives them)
+    pub heal: [f32; 2],
+    pub idle_time: i32,
+    /// the engine's worth of it as a target (`UnitDef_getPower`; a tape without it: the engine's default, metal + energy / 60)
+    pub power: f32,
     /// footprint in squares
     pub xs: i32,
     pub zs: i32,
@@ -233,12 +241,20 @@ fn load_def(f: &Facts, d: i32) -> Def {
                 reload: ((f.n(&format!("WeaponDef_getReload {w}")) as f32) * FPS).round().max(1.0) as i32,
                 salvo: (f.n(&format!("WeaponDef_getSalvoSize {w}")) as f32).max(1.0),
                 dmg: f.arr_prefix(&format!("WeaponDef_Damage_getTypes {w} 1 ")),
+                proximity: {
+                    let k = format!("WeaponDef_getProximityPriority {w}");
+                    f.get(&k).map(|_| f.n(&k) as f32).unwrap_or(1.0)
+                },
             })
         })
         .collect();
     Def {
         name: f.get(&format!("UnitDef_getName {d}")).and_then(|a| fields(a).first().map(|s| s[1..].to_string())).unwrap_or_default(),
         cost: [r("getCost", 0), r("getCost", 1)],
+        power: {
+            let k = format!("UnitDef_getPower {d}");
+            f.get(&k).map(|_| f.n(&k) as f32).filter(|p| *p > 0.0).unwrap_or(r("getCost", 0) + r("getCost", 1) / 60.0)
+        },
         build_time: g("getBuildTime").max(1.0),
         build_speed: g("getBuildSpeed"),
         speed: g("getSpeed"),
@@ -254,6 +270,8 @@ fn load_def(f: &Facts, d: i32) -> Def {
         extracts: r("getExtractsResource", 0),
         storage: [r("getStorage", 0), r("getStorage", 1)],
         health: g("getHealth").max(1.0),
+        heal: [g("getAutoHeal"), g("getIdleAutoHeal")],
+        idle_time: g("getIdleTime") as i32,
         xs: (g("getXSize") as i32).max(1),
         zs: (g("getZSize") as i32).max(1),
         build_dist: g("getBuildDistance"),
@@ -337,6 +355,11 @@ pub struct Unit {
     spot: f32,
     /// metal this unit made in the last frame (`Unit_getResourceMake`)
     made: [f32; 2],
+    /// a converter's energy use a second, set by BAR's converter gadget at its team pass (`"uue"`); its make is this
+    /// times its efficiency (`"umm"`), paid at the unit's slow update
+    conv_use: f32,
+    /// the frame it was last hit or built (the engine's `restTime` counts from it)
+    rest_from: i32,
 }
 
 #[derive(Default, Clone, Debug)]
@@ -351,9 +374,11 @@ pub struct Team {
     pub start: Option<[f32; 3]>,
     pub waste: [f32; 2],
     /// the orders given (not queued behind others), those the unit was already carrying out (the same order again) and
-    /// those that cut short a different one under way (and of those, a build): qtardation shows as the second, a plan
+    /// those that cut short a different one under way (and of those, a build): querytardation shows as the second, a plan
     /// thrown away as the third and fourth
     pub orders: [u32; 4],
+    /// what the converter gadget published as the team's conversion a second (`mmUse`), unset until its first pass
+    pub mm_use: Option<f32>,
 }
 
 pub struct Play {
@@ -718,6 +743,8 @@ impl Play {
                 aim: None,
                 spot,
                 made: [0.0; 2],
+                conv_use: 0.0,
+                rest_from: self.frame,
             },
         );
         self.place(id);
@@ -765,7 +792,6 @@ impl Play {
     }
 
     fn economy(&mut self) {
-        let dt = 1.0 / FPS;
         // a unit's make and upkeep come in its slow update (Recoil `CUnit::SlowUpdate`, every UNIT_SLOWUPDATE_RATE = 15
         // frames, the units spread over them): half a second's worth at once, the upkeep all or nothing beside the
         // builders' steps of every frame. Paid every frame before the builders, upkeep came first and a stall never cut
@@ -782,8 +808,15 @@ impl Play {
                 continue;
             }
             let df = self.def(d).clone();
+            let frame = self.frame;
             if let Some(x) = self.units.get_mut(&u) {
                 x.flank.slow(&df.flank);
+                // healing (Recoil `CUnit::SlowUpdate`): below its most, `idleAutoHeal` once rested past `idleTime`,
+                // and `autoHeal` always
+                if x.hp < df.health {
+                    let idle = if frame - x.rest_from > df.idle_time { df.heal[1] } else { 0.0 };
+                    x.hp = (x.hp + idle + df.heal[0]).min(df.health);
+                }
             }
             let mut made = [df.make[0], df.make[1]];
             // a negative upkeep is a production (BAR's solars: energyUpkeep -20)
@@ -794,6 +827,7 @@ impl Play {
                 made[1] += self.wind_now.min(df.wind);
             }
             let up = df.upkeep[1].max(0.0) * du;
+            let cu = self.units[&u].conv_use;
             let tm = &mut self.teams[t];
             // an upkeep the team can't pay stops the unit's own work (an extractor without energy extracts nothing:
             // `if (UseResources(positiveUpkeep * 0.5f)) ... AddResources({metalExtract * 0.5f, 0})`)
@@ -806,30 +840,82 @@ impl Play {
             if on && df.extracts > 0.0 {
                 made[0] += df.extracts * spot;
             }
+            // a converter: made unconditionally, its use taken when the store holds it (Recoil `CUnit::SlowUpdate`:
+            // `AddResources(resourcesUncondMake); UseResources(resourcesUncondUse);`)
+            if let Some((_, eff)) = df.conv {
+                made[0] += cu * eff;
+                let take = cu * du;
+                if take > 0.0 && tm.cur[1] >= take {
+                    tm.cur[1] -= take;
+                    tm.acc[1][1] += take;
+                }
+                tm.acc[2][1] += take;
+            }
             tm.cur[0] += made[0] * du;
             tm.cur[1] += made[1] * du;
             tm.acc[0][0] += made[0] * du;
             tm.acc[0][1] += made[1] * du;
             self.units.get_mut(&u).expect("live").made = made;
         }
-        // converters (BAR gadget): above the level they take their energy and give metal
+        // converters: BAR's gadget (`game_energy_conversion.lua` GameFrame) takes one team a frame, each once in 15
+        // (`resourceRefreshRate`): the energy above the level, `eCur - eStor * mmLevel`, is spread over the converters by
+        // efficiency, the best first, half a second's capacity at most (`resourceFraction`); each converter in turn gets
+        // its own capacity until the use runs out (`UpdateMetalMakers`), and the team's use a second is published as `mmUse`
+        let refresh = 15;
         for t in 0..self.teams.len() as i32 {
-            let sto = self.storage(t);
-            let mut cap = 0.0f32;
-            let mut eff = 0.0f32;
-            let defs: Vec<i32> = self.units.values().filter(|u| u.team == t && u.built).map(|u| u.def).collect();
-            for d in defs {
-                if let Some((c, e)) = self.def(d).conv {
-                    cap += c;
-                    eff = e;
+            if self.frame.rem_euclid(refresh) != t % refresh {
+                continue;
+            }
+            let mut steps: Vec<(f32, Vec<(i32, f32)>)> = Vec::new();
+            let ids: Vec<i32> = self.units.keys().copied().collect();
+            for id in ids {
+                let x = &self.units[&id];
+                if x.team != t || !x.built {
+                    continue;
+                }
+                if let Some((c, e)) = self.def(x.def).conv {
+                    match steps.iter_mut().find(|s| s.0 == e) {
+                        Some(s) => s.1.push((id, c)),
+                        None => steps.push((e, vec![(id, c)])),
+                    }
                 }
             }
+            if steps.is_empty() && self.teams[t as usize].mm_use.is_none() {
+                continue;
+            }
+            steps.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let sto = self.storage(t);
+            let tm = &self.teams[t as usize];
+            let mut amount = tm.cur[1] - sto[1] * self.mm_level;
+            let mut e_conv = 0.0f32;
+            for (_, us) in &steps {
+                let cap: f32 = us.iter().map(|u| u.1).sum();
+                if cap > 1.0 {
+                    if amount > 1.0 {
+                        let step = (cap * refresh as f32 / FPS).min(amount);
+                        e_conv += step;
+                        amount -= step;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            let use_s = FPS / refresh as f32 * e_conv;
+            let mut left = use_s;
+            for (_, us) in &steps {
+                for &(id, c) in us {
+                    let a = if left > 0.0 { left.min(c).max(0.0) } else { 0.0 };
+                    left -= c;
+                    if let Some(x) = self.units.get_mut(&id) {
+                        x.conv_use = a;
+                    }
+                }
+            }
+            self.teams[t as usize].mm_use = Some(use_s);
+        }
+        for t in 0..self.teams.len() as i32 {
+            let sto = self.storage(t);
             let tm = &mut self.teams[t as usize];
-            let conv = (cap * dt).min((tm.cur[1] - self.mm_level * sto[1]).max(0.0));
-            tm.cur[1] -= conv;
-            tm.cur[0] += conv * eff;
-            tm.acc[1][1] += conv;
-            tm.acc[0][0] += conv * eff;
             for r in 0..2 {
                 if tm.cur[r] > sto[r] {
                     tm.waste[r] += tm.cur[r] - sto[r];
@@ -860,6 +946,7 @@ impl Play {
         tm.acc[1][1] += need[1];
         let x = self.units.get_mut(&f).expect("frame");
         x.progress = (x.progress + share).min(1.0);
+        x.rest_from = self.frame;
         x.hp = (x.hp + df.health * share).min(df.health);
         if x.progress >= 1.0 {
             x.built = true;
@@ -1079,6 +1166,18 @@ impl Play {
         (los, los || radar)
     }
 
+    /// The engine's value of a target for a weapon at `from`, least taken first (CGameHelper::GenerateWeaponTargets):
+    /// `(dist * proximityPriority + range * 0.4 + 100) * (its damage a second + target hp) / (damage on target * power)`.
+    /// Read as the nearest, two Banishers razing our base were never on the commander (gate03 f=44940). Not here: the
+    /// engine keeps a target up to 65 frames between picks, a bad-target category, Lua target weights, the angle faced
+    fn pick_value(&self, w: &Wpn, from: &[f32; 3], e: &Unit) -> f32 {
+        // every unit's def is loaded when it is made
+        let Some(ed) = self.defs.get(&e.def) else { return f32::INFINITY };
+        let sec = w.dmg.first().copied().unwrap_or(0.0) as f32 * w.salvo * FPS / w.reload.max(1) as f32;
+        let dmg = (w.dmg.get(ed.armor).or(w.dmg.first()).copied().unwrap_or(0.0) as f32).max(0.0001);
+        (d2(&e.pos, from) * w.proximity + w.range * 0.4 + 100.0) * (sec + e.hp) / (dmg * ed.power.max(f32::EPSILON))
+    }
+
     fn target_in_range(&self, u: i32) -> Option<i32> {
         let x = &self.units[&u];
         let df = self.defs.get(&x.def)?;
@@ -1112,7 +1211,8 @@ impl Play {
                 if x.reload.get(i).copied().unwrap_or(0) > self.frame {
                     continue;
                 }
-                // its set target when in range (the gadget's `setTargetActive`), else the nearest (the engine's own pick)
+                // its set target when in range (the gadget's `setTargetActive`), else the engine's own pick
+                // (`pick_value`)
                 let set = x
                     .aim
                     .and_then(|t| self.units.get(&t))
@@ -1122,8 +1222,9 @@ impl Play {
                     self.units
                         .values()
                         .filter(|e| e.team != x.team && d2(&e.pos, &x.pos) <= w.range)
-                        .min_by(|a, b| d2(&a.pos, &x.pos).total_cmp(&d2(&b.pos, &x.pos)).then(a.id.cmp(&b.id)))
-                        .map(|e| (e.id, e.def))
+                        .map(|e| (self.pick_value(w, &x.pos, e), e))
+                        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.id.cmp(&b.1.id)))
+                        .map(|(_, e)| (e.id, e.def))
                 });
                 let Some((e, ed)) = tgt else { continue };
                 let armor = self.def(ed).armor;
@@ -1154,6 +1255,7 @@ impl Play {
                     x.flank.hit(&fd, adir, [[-front[2], 0.0, front[0]], [0.0, 1.0, 0.0], front])
                 });
                 x.hp -= dmg * k;
+                x.rest_from = self.frame;
                 (x.hp, dmg * k)
             };
             self.ev(t, vec![9.0, e as f64, by as f64, dmg as f64, wd as f64]);
@@ -1313,6 +1415,11 @@ impl Play {
             "Feature_getPosition" => a(&[0.0, 0.0, 0.0]),
             _ => {
                 // a fixed fact: the tape's answer (the team's own rules read as team 0's)
+                if name == "Team_getRulesParamFloat" && key.split(' ').nth(2) == Some("mmUse") {
+                    let t: usize = key.split(' ').nth(1).and_then(|w| w.parse().ok()).unwrap_or(0);
+                    let d: f64 = key.split(' ').nth(3).and_then(|w| w.parse().ok()).unwrap_or(0.0);
+                    return Some(n(self.teams.get(t).and_then(|x| x.mm_use).map_or(d, |v| v as f64)));
+                }
                 let k = if name == "Team_getRulesParamFloat" {
                     let mut w: Vec<&str> = key.split(' ').collect();
                     if w.len() > 1 {

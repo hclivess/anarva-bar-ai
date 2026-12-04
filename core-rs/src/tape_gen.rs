@@ -419,6 +419,21 @@ unsafe extern "C" fn w_UnitDef_getIdleTime(id: c_int, unitDefId: c_int) -> c_int
     }
 }
 
+unsafe extern "C" fn w_UnitDef_getPower(id: c_int, unitDefId: c_int) -> c_float {
+    let mut k = String::from("UnitDef_getPower");
+    tape::kn(&mut k, unitDefId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().UnitDef_getPower.expect("UnitDef_getPower"))(id, unitDefId));
+        let mut a = Ans::default();
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "UnitDef_getPower");
+        a.get_n(&mut j) as c_float
+    }
+}
+
 unsafe extern "C" fn w_UnitDef_getHealth(id: c_int, unitDefId: c_int) -> c_float {
     let mut k = String::from("UnitDef_getHealth");
     tape::kn(&mut k, unitDefId as f64);
@@ -701,6 +716,21 @@ unsafe extern "C" fn w_UnitDef_FlankingBonus_getMobilityAdd(id: c_int, unitDefId
     } else {
         let (a, mut j) = tape::answer(id, &k, "UnitDef_FlankingBonus_getMobilityAdd");
         a.get_n(&mut j) as c_float
+    }
+}
+
+unsafe extern "C" fn w_UnitDef_getWreckName(id: c_int, unitDefId: c_int) -> *const c_char {
+    let mut k = String::from("UnitDef_getWreckName");
+    tape::kn(&mut k, unitDefId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().UnitDef_getWreckName.expect("UnitDef_getWreckName"))(id, unitDefId));
+        let mut a = Ans::default();
+        a.s(r);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "UnitDef_getWreckName");
+        a.get_s(&mut j)
     }
 }
 
@@ -1897,6 +1927,40 @@ unsafe extern "C" fn w_Map_findClosestBuildSite(id: c_int, unitDefId: c_int, pos
     }
 }
 
+unsafe extern "C" fn w_getFeatureDefs(id: c_int, featureDefIds: *mut c_int, featureDefIds_sizeMax: c_int) -> c_int {
+    let mut k = String::from("getFeatureDefs");
+    tape::kn(&mut k, if featureDefIds.is_null() { 0.0 } else { 1.0 });
+    tape::kn(&mut k, featureDefIds_sizeMax as f64);
+    if tape::recording(id) {
+        tape::fill_i32(featureDefIds, featureDefIds_sizeMax);
+        let r = tape::timed(|| (tape::real().getFeatureDefs.expect("getFeatureDefs"))(id, featureDefIds, featureDefIds_sizeMax));
+        let mut a = Ans::default();
+        a.filled_i32(featureDefIds, featureDefIds_sizeMax);
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "getFeatureDefs");
+        a.put_i32(&mut j, featureDefIds, featureDefIds_sizeMax as usize);
+        a.get_n(&mut j) as c_int
+    }
+}
+
+unsafe extern "C" fn w_FeatureDef_getName(id: c_int, featureDefId: c_int) -> *const c_char {
+    let mut k = String::from("FeatureDef_getName");
+    tape::kn(&mut k, featureDefId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().FeatureDef_getName.expect("FeatureDef_getName"))(id, featureDefId));
+        let mut a = Ans::default();
+        a.s(r);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "FeatureDef_getName");
+        a.get_s(&mut j)
+    }
+}
+
 unsafe extern "C" fn w_FeatureDef_getContainedResource(id: c_int, featureDefId: c_int, resourceId: c_int) -> c_float {
     let mut k = String::from("FeatureDef_getContainedResource");
     tape::kn(&mut k, featureDefId as f64);
@@ -2346,6 +2410,21 @@ unsafe extern "C" fn w_WeaponDef_getHeightBoostFactor(id: c_int, weaponDefId: c_
     }
 }
 
+unsafe extern "C" fn w_WeaponDef_getProximityPriority(id: c_int, weaponDefId: c_int) -> c_float {
+    let mut k = String::from("WeaponDef_getProximityPriority");
+    tape::kn(&mut k, weaponDefId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().WeaponDef_getProximityPriority.expect("WeaponDef_getProximityPriority"))(id, weaponDefId));
+        let mut a = Ans::default();
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "WeaponDef_getProximityPriority");
+        a.get_n(&mut j) as c_float
+    }
+}
+
 unsafe extern "C" fn w_WeaponDef_getCustomParams(id: c_int, weaponDefId: c_int, keys: *mut *const c_char, values: *mut *const c_char) -> c_int {
     let mut k = String::from("WeaponDef_getCustomParams");
     tape::kn(&mut k, weaponDefId as f64);
@@ -2444,6 +2523,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.UnitDef_getAutoHeal = Some(w_UnitDef_getAutoHeal);
     c.UnitDef_getIdleAutoHeal = Some(w_UnitDef_getIdleAutoHeal);
     c.UnitDef_getIdleTime = Some(w_UnitDef_getIdleTime);
+    c.UnitDef_getPower = Some(w_UnitDef_getPower);
     c.UnitDef_getHealth = Some(w_UnitDef_getHealth);
     c.UnitDef_getCategory = Some(w_UnitDef_getCategory);
     c.UnitDef_getSpeed = Some(w_UnitDef_getSpeed);
@@ -2463,6 +2543,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.UnitDef_FlankingBonus_getMax = Some(w_UnitDef_FlankingBonus_getMax);
     c.UnitDef_FlankingBonus_getMin = Some(w_UnitDef_FlankingBonus_getMin);
     c.UnitDef_FlankingBonus_getMobilityAdd = Some(w_UnitDef_FlankingBonus_getMobilityAdd);
+    c.UnitDef_getWreckName = Some(w_UnitDef_getWreckName);
     c.UnitDef_getDeathExplosion = Some(w_UnitDef_getDeathExplosion);
     c.UnitDef_isAbleToFly = Some(w_UnitDef_isAbleToFly);
     c.UnitDef_isAbleToMove = Some(w_UnitDef_isAbleToMove);
@@ -2539,6 +2620,8 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.Map_getSpeedModMap = Some(w_Map_getSpeedModMap);
     c.Map_isPossibleToBuildAt = Some(w_Map_isPossibleToBuildAt);
     c.Map_findClosestBuildSite = Some(w_Map_findClosestBuildSite);
+    c.getFeatureDefs = Some(w_getFeatureDefs);
+    c.FeatureDef_getName = Some(w_FeatureDef_getName);
     c.FeatureDef_getContainedResource = Some(w_FeatureDef_getContainedResource);
     c.FeatureDef_getReclaimTime = Some(w_FeatureDef_getReclaimTime);
     c.FeatureDef_isBlocking = Some(w_FeatureDef_isBlocking);
@@ -2568,6 +2651,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.WeaponDef_getProjectileSpeed = Some(w_WeaponDef_getProjectileSpeed);
     c.WeaponDef_isShield = Some(w_WeaponDef_isShield);
     c.WeaponDef_getHeightBoostFactor = Some(w_WeaponDef_getHeightBoostFactor);
+    c.WeaponDef_getProximityPriority = Some(w_WeaponDef_getProximityPriority);
     c.WeaponDef_getCustomParams = Some(w_WeaponDef_getCustomParams);
     c.Unit_Weapon_getReloadFrame = Some(w_Unit_Weapon_getReloadFrame);
     c.Unit_Weapon_getReloadTime = Some(w_Unit_Weapon_getReloadTime);

@@ -140,6 +140,8 @@ pub struct Game {
     /// dies or changes hands (`forget_unit`). Asked at every look, the facing was 76k callbacks a game minute and the
     /// weapons 7k (rs266 replayed, 30:00 and 20:00: `Unit_getBuildingFacing@lab.site` 40836 of 40836 the same answer)
     unit_seen: std::cell::RefCell<crate::det::HashMap<c_int, UnitFacts>>,
+    /// can a def move (`UnitDef_isAbleToMove`): a def fact, read once
+    def_moves: std::cell::RefCell<crate::det::HashMap<c_int, bool>>,
     /// Our units' order queues, read once an event: a queue moves only as the sim steps or as we order, and an order
     /// lets them all go (`command`). Read again by every look at a builder, 24k-40k a game minute, 99.9% the same
     /// (rs266 replayed, 30:00: `Unit_getCurrentCommands@cv.head` 39912 of 39914)
@@ -203,6 +205,14 @@ struct UnitFacts {
     /// last shot holds until then. Read at every micro look, 13,570 of 13,600 a game minute were the answer had (rs275
     /// replayed, 23:00, `Unit_Weapon_getReloadFrame`)
     shot: Option<(i32, i32)>,
+    /// a changing fact settled until the engine tells it changed (`settled`), by `moving`'s kind: 0 velocity, 1 build
+    /// progress, 2 being built, 3 place, 4 health
+    settled: [Option<Vec3>; 5],
+    /// its most health (`Unit_getMaxHealth`): grows only with the experience its hits earn, so let go at each hit it
+    /// lands or takes (`forget_hp`)
+    max_hp: Option<f32>,
+    /// ordered reclaimed by us: its health falls with no hit event, so it is never settled again (till it dies)
+    reclaimed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -238,6 +248,7 @@ impl Game {
             storage_seen: Default::default(),
             moving_seen: Default::default(),
             unit_seen: Default::default(),
+            def_moves: Default::default(),
             orders_seen: Default::default(),
             count_seen: Default::default(),
             orders_told: Default::default(),
@@ -298,8 +309,13 @@ impl Game {
             ));
         if !state && ((COMMAND_UNIT_BUILD..=COMMAND_UNIT_CUSTOM).contains(&topic) || topic == COMMAND_UNIT_RECLAIM_FEATURE) {
             let u = unsafe { *(data as *mut T as *const c_int) };
-            let before = self.orders_seen.borrow_mut().remove(&u);
-            self.count_seen.borrow_mut().remove(&u);
+            let mut before = self.orders_seen.borrow_mut().remove(&u);
+            // a queue known only by its length stands as that many unknown orders: a move sent on a count read (the army's
+            // rejoin) kept no queue before, so nothing ever ended its wait and its count was read again at every update of
+            // the walk (gate03 replayed, 18:00: `Unit_getCurrentCommands@army.rejoin` 2,350 of 2,657 the answer it had)
+            if let Some(n) = self.count_seen.borrow_mut().remove(&u) {
+                before = before.or_else(|| Some(vec![(i32::MIN, Vec::new()); n.max(0) as usize]));
+            }
             // a build is told by its own order in the queue (`-def`, the engine's id of a build order)
             let want = (topic == COMMAND_UNIT_BUILD)
                 .then(|| -unsafe { (*(data as *mut T as *const SBuildUnitCommand)).toBuildUnitDefId });
@@ -407,14 +423,51 @@ impl Game {
         cb!(self, Unit_getTeam, u)
     }
     pub fn unit_pos(&self, u: c_int) -> Vec3 {
-        self.moving(3, u, || {
+        let v = self.moving(3, u, || {
             let mut a = [0f32; 3];
             cb!(self, Unit_getPos, u, a.as_mut_ptr());
             Vec3::of(a)
-        })
+        });
+        if self.stands(u) {
+            self.settle(3, u, v);
+        }
+        v
     }
-    /// A unit's moving state, kept for the frame (`moving_seen`)
+    /// One of ours that can't move: its place and velocity never change (an enemy's read place on radar carries the
+    /// radar's drifting error, so only ours). Its def's mobility is a def fact, read once
+    fn stands(&self, u: c_int) -> bool {
+        if self.unit_team(u) != self.team {
+            return false;
+        }
+        let d = self.unit_def(u);
+        if d < 0 {
+            return false;
+        }
+        if let Some(&m) = self.def_moves.borrow().get(&d) {
+            return !m;
+        }
+        let m = cb!(self, UnitDef_isAbleToMove, d);
+        self.def_moves.borrow_mut().insert(d, m);
+        !m
+    }
+    /// Keep a fact of a unit until the engine tells it changed: every reader of it then gets this answer with no
+    /// question, whoever asks and however often. The one place a changing fact's reason to be asked again is kept
+    /// (`moving`'s kinds; the reasons: `forget_unit`, `forget_hp`)
+    fn settle(&self, kind: u8, u: c_int, v: Vec3) {
+        self.unit_seen.borrow_mut().entry(u).or_default().settled[kind as usize] = Some(v);
+    }
+    /// A hit taken or landed: its health, and its most health (experience), may have changed
+    pub fn forget_hp(&self, u: c_int) {
+        if let Some(f) = self.unit_seen.borrow_mut().get_mut(&u) {
+            f.settled[4] = None;
+            f.max_hp = None;
+        }
+    }
+    /// A unit's moving state, kept for the frame (`moving_seen`), or until the engine tells it changed (`settle`)
     fn moving(&self, kind: u8, u: c_int, read: impl FnOnce() -> Vec3) -> Vec3 {
+        if let Some(v) = self.unit_seen.borrow().get(&u).and_then(|f| f.settled[kind as usize]) {
+            return v;
+        }
         if let Some(v) = {
             let mut c = self.moving_seen.borrow_mut();
             if c.0 != self.frame {
@@ -430,14 +483,27 @@ impl Game {
         v
     }
     pub fn unit_vel(&self, u: c_int) -> Vec3 {
+        if self.stands(u) {
+            self.settle(0, u, Vec3::default());
+        }
         self.moving(0, u, || {
             let mut a = [0f32; 3];
             cb!(self, Unit_getVel, u, a.as_mut_ptr());
             Vec3::of(a)
         })
     }
+    /// A unit at its most health keeps it until it is hit (`forget_hp`): healing stops at the most, and only a hit takes
+    /// it down; the engine tells each one ours takes (`EVENT_UNIT_DAMAGED`) and each one we land (`EVENT_ENEMY_DAMAGED`;
+    /// in a 1v1 nothing else hits theirs). Below its most it heals or is built or repaired with no event, so it is asked
+    /// once a frame. Asked at every read, enemies' health was 447 of 1,713 the answer it had a game minute (sim q07, team
+    /// 0, 18:00, `Unit_getHealth@w.refresh`)
     pub fn unit_health(&self, u: c_int) -> f32 {
-        self.moving(4, u, || Vec3 { x: cb!(self, Unit_getHealth, u), y: 0.0, z: 0.0 }).x
+        let h = self.moving(4, u, || Vec3 { x: cb!(self, Unit_getHealth, u), y: 0.0, z: 0.0 }).x;
+        let reclaimed = self.unit_seen.borrow().get(&u).is_some_and(|f| f.reclaimed);
+        if !reclaimed && h > 0.0 && h >= self.unit_max_health(u) {
+            self.settle(4, u, Vec3 { x: h, y: 0.0, z: 0.0 });
+        }
+        h
     }
     /// The frame each weapon of a unit last fired: the frame it is reloaded again less its reload time (the engine's
     /// `reloadStatus`); only our own units' weapons are readable. Exposed for the micro check (EVENT_WEAPON_FIRED
@@ -496,13 +562,29 @@ impl Game {
         cb!(self, Unit_Weapon_getRange, u, w)
     }
     pub fn unit_max_health(&self, u: c_int) -> f32 {
-        cb!(self, Unit_getMaxHealth, u)
+        if let Some(m) = self.unit_seen.borrow().get(&u).and_then(|f| f.max_hp) {
+            return m;
+        }
+        let m = cb!(self, Unit_getMaxHealth, u);
+        if m > 0.0 {
+            self.unit_seen.borrow_mut().entry(u).or_default().max_hp = Some(m);
+        }
+        m
     }
+    /// A finished unit stays finished: its progress (1) and its "being built" (no) are kept until it dies
     pub fn unit_progress(&self, u: c_int) -> f32 {
-        self.moving(1, u, || Vec3 { x: cb!(self, Unit_getBuildProgress, u), y: 0.0, z: 0.0 }).x
+        let p = self.moving(1, u, || Vec3 { x: cb!(self, Unit_getBuildProgress, u), y: 0.0, z: 0.0 }).x;
+        if p >= 1.0 {
+            self.settle(1, u, Vec3 { x: p, y: 0.0, z: 0.0 });
+        }
+        p
     }
     pub fn unit_being_built(&self, u: c_int) -> bool {
-        cb!(self, Unit_isBeingBuilt, u)
+        let b = self.moving(2, u, || Vec3 { x: cb!(self, Unit_isBeingBuilt, u) as i32 as f32, y: 0.0, z: 0.0 }).x > 0.0;
+        if !b && self.unit_team(u) == self.team {
+            self.settle(2, u, Vec3::default());
+        }
+        b
     }
     pub fn unit_paralyzed(&self, u: c_int) -> bool {
         cb!(self, Unit_isParalyzed, u)
@@ -529,7 +611,10 @@ impl Game {
             }
             // read in the frame it was sent, or not read before: what is read now is the queue the order has to change
             Some((b @ None, None)) => *b = Some(v.clone()),
-            Some((Some(b), None)) if *b != v => {
+            // a queue before known only by its length (`i32::MIN` orders) is told changed by its length alone
+            Some((Some(b), None))
+                if if b.first().is_some_and(|o| o.0 == i32::MIN) { b.len() != v.len() } else { *b != v } =>
+            {
                 sent.remove(&u);
             }
             _ => {}
@@ -1180,7 +1265,21 @@ impl Game {
             timeOut: NO_TIMEOUT,
             toPos_posF3: a.as_mut_ptr(),
         };
-        self.order(COMMAND_UNIT_MOVE, &mut c, || format!("{u} {p:?} {opt}"))
+        let r = self.order(COMMAND_UNIT_MOVE, &mut c, || format!("{u} {p:?} {opt}"));
+        // a move without shift leaves the queue that one move (the engine clears it first): known when sent, it is kept
+        // as the unit's queue until an event of the unit says otherwise. Waited for like any order, a move that replaced a
+        // move left the queue's length the same, so nothing ended the wait and the queue was read again at every update
+        // of the walk (gate03 replayed, 18:00: `Unit_getCurrentCommands@army.rejoin` 1,159 of 1,466 the answer it had,
+        // after 946 moves of `army.tick`). A build waited for stays waited for
+        if opt & OPT_SHIFT == 0 {
+            let mut sent = self.orders_sent.borrow_mut();
+            if sent.get(&u).is_some_and(|(_, want)| want.is_none()) {
+                sent.remove(&u);
+                self.count_seen.borrow_mut().remove(&u);
+                self.orders_seen.borrow_mut().insert(u, vec![(CMD_MOVE, p.arr().to_vec())]);
+            }
+        }
+        r
     }
     pub fn fight_to(&self, u: c_int, p: Vec3, opt: i16) -> c_int {
         let mut a = p.arr();
@@ -1247,6 +1346,9 @@ impl Game {
         self.order(COMMAND_UNIT_REPAIR, &mut c, || format!("{u} {target} {opt}"))
     }
     pub fn reclaim_unit(&self, u: c_int, target: c_int, opt: i16) -> c_int {
+        // reclaim takes health with no hit event: its kept health goes now, and is asked once a frame till it is gone
+        self.forget_hp(target);
+        self.unit_seen.borrow_mut().entry(target).or_default().reclaimed = true;
         let mut c = SReclaimUnitUnitCommand {
             unitId: u,
             groupId: -1,

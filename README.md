@@ -162,8 +162,9 @@ In short:
 - A walk ends where the walker can stand (a lab's door within its fighters' range, an army at the target's footprint).
 - A builder keeps the rest of its best order as a plan (`[ANV-PLAN]`) and weighs every job again only when the game is
   not where the plan said it would be.
-- Until every decision is bounded by what changed, a frame budget spreads long picks over frames by count (never by
-  the clock); it is a guard, to be removed.
+- No frame cap (removed 2026-12-04): a long pick is not spread over frames; it shows in `perf_check` and
+  `[ANV-TIME]` and is fixed by bounding it by what changed. `[ANV-SEARCH]` counts each builder's job searches a minute
+  and how each ended (a job, help, reclaim, nothing while helping).
 - It is checked offline on the decision tape: `decide <game> --check` (`[ANV-ASK]`, `[ANV-ASK-AGAIN]`,
   `[ANV-ASK-ALL]`) and `perf_check.py` (no frame over 33.3 ms, no fixed fact asked twice, no growth a unit).
 

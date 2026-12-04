@@ -1,5 +1,9 @@
 # Frame budget: the work spread over frames by count
 
+**Removed 2026-12-04** (owner: "remove the frame cap", "it hides issues"): `Budget::take` no longer cuts a pick and the
+army share has no ceiling. A pick cut at its share began again: 1,558 searches begun in minute 18, 18 finished (sim q18);
+none cut, 38 (sim q19). The page is kept as the record of how it worked.
+
 The engine runs 30 frames a game second, so one frame has 1000/30 = 33.3 ms in all, the engine's own work included.
 An AI frame longer than that stalls the game by itself. This page describes how Anarvā keeps every frame under that:
 the work of one decision cycle is spread over the frames between slow updates, and the share each frame takes is

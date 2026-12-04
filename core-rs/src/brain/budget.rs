@@ -114,12 +114,10 @@ impl Budget {
         if self.miss_over.get() {
             return false;
         }
+        // no cap (owner, 2026-12-04: "remove the frame cap"): every look is taken and counted. Cut at the frame's share,
+        // a constructor's job draw ran out on every attempt and began again: 1,558 searches begun in game minute 18, 18
+        // finished, 1,446 of them cut in the draw (sim q18, `[ANV-SEARCH]` cut.jobs)
         let (l, room, cost) = (self.miss_left[k].get(), self.frame_left.get(), LOOK_MS[k] * n as f64);
-        if self.pick_spent.get() > self.pick_floor.get() && (l < n || room < cost) {
-            self.pick_cut_ms.set(cost);
-            self.miss_over.set(true);
-            return false;
-        }
         self.miss_left[k].set(l.saturating_sub(n));
         self.frame_left.set(room - cost);
         self.pick_spent.set(self.pick_spent.get() + cost);

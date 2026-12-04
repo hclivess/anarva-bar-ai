@@ -87,7 +87,7 @@ Killed/lost by minute: 4: 139/287, 9: 1,612/1,930, 14: 2,168/3,179, 16: 2,698/6,
   tower@1472,2816(v=1826) > mex@1256,3704 > radar...`).
 - **3:22-3:36: the commander re-picked every 15 frames with every option negative** (`[ANV-PICK] f=6063 ... f=6478
   u=28351 pE=0.017`: `lab:armvp v=-927`, `energy:armsolar v=-663`, `convert v=-1340`, ... the same list 28 times). Energy
-  store empty (pE=0.017). This is the gate02 late-game qtardation, here in the opening.
+  store empty (pE=0.017). This is the gate02 late-game querytardation, here in the opening.
 
 ### Swing: below the players on both from 3:00
 

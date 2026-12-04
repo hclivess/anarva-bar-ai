@@ -69,6 +69,8 @@ pub struct Enemy {
     /// whose it is (-1 not yet seen): read with its def when it comes into sight, as a player sees its colour. In a team
     /// game each enemy player has a base, and a base found is one player's (rs278 8v8: every scout went to the first)
     pub team: i32,
+    /// the frame its place was last asked: one standing in sight is kept unasked while it can't have reached us (`refresh`)
+    pub read: i32,
 }
 
 impl Enemy {
@@ -280,7 +282,25 @@ impl World {
             // every enemy at every read, `Unit_getVel@w.refresh` grew from 2 to 21 questions a unit in use from 10:00 to
             // 14:00 as their army came into sight and radar (rs275 replayed)
             let before = self.enemies.get(&id).filter(|e| e.seen == since);
-            let (pos, vel) = match (still, before) {
+            // one that stood still in sight between the last two reads can't have gone further since than its speed x the
+            // time: while that is short of the gap between it and our nearest unit's reach (and ours of it), whatever it
+            // did there touches nothing of ours, as a player leaves an idle army across the map unwatched until it could
+            // matter. Asked at every read, standing enemies' places were 1,323 of 3,343 the answer they had a game minute
+            // (sim q13, team 0, 18:00, `Unit_getPos@w.refresh`)
+            let parked = kept.as_ref().filter(|k| k.vel == Vec3::default() && still.is_none()).and_then(|k| {
+                let d = defs.get(k.def)?;
+                let far = d.speed * (f - k.read) as f32 / 30.0;
+                let gap = self
+                    .own
+                    .values()
+                    .map(|o| {
+                        let ours = defs.get(o.def).map_or(0.0, |od| self.reach(o.id, od));
+                        o.pos.d2(&k.pos) - self.reach(k.id, d).max(ours)
+                    })
+                    .fold(f32::INFINITY, f32::min);
+                (far < gap).then_some(k)
+            });
+            let (pos, vel) = match (still.or(parked), before) {
                 (Some(e), _) => (e.pos, e.vel),
                 (None, Some(k)) if f > since => {
                     let p = g.unit_pos(id);
@@ -303,7 +323,11 @@ impl World {
                 top: 0.0,
                 by_speed: false,
                 team: -1,
+                read: f,
             });
+            if still.or(parked).is_none() {
+                e.read = f;
+            }
             e.pos = pos;
             e.vel = vel;
             // per frame -> per second (30 frames a second, engine fact)

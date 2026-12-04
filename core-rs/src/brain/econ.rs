@@ -1964,21 +1964,51 @@ impl Brain {
         (dps, who)
     }
 
-    /// The share of an enemy's fire that falls on our unit `me` at `from`: all of it, unless it is busy at a building or
-    /// constructor of ours (`at_ours`); then its shots are spread over what of ours stands in its reach, `me` among them. Read
-    /// as all on the commander, three Thuds razing our lab read `dps_in=656` against the 30 a second it lost, and it left the
-    /// lab to them (rs217 f=13935-14850: hp 3700 -> 3029 in 22 s)
-    fn fire_share(&self, e: &crate::world::Enemy, ed: &Def, me: i32, from: Vec3, md: &Def) -> f32 {
+    /// Seconds before an enemy's fire turns to our unit `me` at `from`: none unless it is busy at a building or constructor
+    /// of ours (`at_ours`). Then it fires as the engine picks for it: every 65 frames an auto-targeting weapon takes the
+    /// target of least priority in its reach (CWeapon::AllowWeaponAutoTarget, CGameHelper::GenerateWeaponTargets:
+    /// `(dist * proximityPriority + range * 0.4 + 100) * (its damage a second + target hp) / (damage on target * power)`),
+    /// so ours it ranks before `me` are killed first, each in its hp over its dps on it, and then it is on `me`. Read as
+    /// its fire spread evenly over all of ours in its reach, two Banishers razing our base read 2 dps each on the commander;
+    /// it fought, they turned to it at 133 each the next look and it died (gate03 f=44940-45135, `#16192:2/1.0` then
+    /// `#16192:133/1.1`). Its own worth in the pick (power, health, armour) makes a commander a target taken early.
+    /// Unread: a weapon's bad-target category, a Lua target weight, the angle it faces (SCRIPT_SIGHT.md)
+    fn turn_to(&self, e: &crate::world::Enemy, ed: &Def, me: i32, from: Vec3, md: &Def) -> f32 {
         if !self.at_ours(e, me, from, md) {
-            return 1.0;
+            return 0.0;
         }
-        let n = self
-            .world
+        let Some(w) = ed
+            .weapons
+            .iter()
+            .filter(|w| !w.shield && !w.manual && w.reload > 0.0)
+            .max_by(|a, b| {
+                (a.damages.first().copied().unwrap_or(0.0) * a.salvo / a.reload)
+                    .total_cmp(&(b.damages.first().copied().unwrap_or(0.0) * b.salvo / b.reload))
+            })
+        else {
+            return 0.0;
+        };
+        let reach = self.world.reach(e.id, ed);
+        let sec = w.damages.first().copied().unwrap_or(0.0) * w.salvo / w.reload;
+        // the engine's pick value of one of ours (lower is taken first); its floor on the damage is the engine's own
+        let pick = |at: Vec3, bd: &Def, hp: f32| -> f32 {
+            let dist = at.d2(&e.pos);
+            let dmg = w.damages.get(bd.armor).copied().unwrap_or(0.0).max(0.0001);
+            (dist * w.proximity + w.range * 0.4 + 100.0) * (sec + hp) / (dmg * bd.power.max(f32::EPSILON))
+        };
+        let my_hp = self.world.own.get(&me).map(|o| o.hp).filter(|h| *h > 0.0).unwrap_or(md.health);
+        let mine = pick(from, md, my_hp);
+        self.world
             .own
             .values()
-            .filter(|b| b.done && b.id != me && b.pos.d2(&e.pos) <= self.world.reach(e.id, ed))
-            .count();
-        1.0 / (n + 1) as f32
+            .filter(|b| b.done && b.id != me && b.pos.d2(&e.pos) <= reach)
+            .filter_map(|b| {
+                let bd = self.def(b.def)?;
+                let hp = if b.hp > 0.0 { b.hp } else { bd.health };
+                let dps = self.dps_vs(ed, &[(b.def, 1.0)]);
+                (dps > 0.0 && pick(b.pos, bd, hp) < mine).then(|| hp / dps)
+            })
+            .sum()
     }
 
     pub fn under_fire(&self, g: &Game, o: &crate::world::Own) -> bool {
@@ -2295,7 +2325,8 @@ impl Brain {
             // 30 frames later 5 were on it, t_die=0.8, and it died at 17:21)
             let (mut their_hp, mut n) = (their_hp, foes.len() as f32);
             let mut my_sum = my_dps * n;
-            let mut joined: Vec<i32> = Vec::new();
+            // each with the seconds before its fire is on us (`turn_to`)
+            let mut joined: Vec<(i32, f32)> = Vec::new();
             if t_kill.is_finite() {
                 // - a tower too, when its reach covers where we stand or where we would fight from, within our reach of
                 // the nearest attacker (rs119: the commander fought toward a Grunt at (1307,929) with BARb's LLT
@@ -2313,9 +2344,11 @@ impl Brain {
                     let Some(ed) = self.def(e.def).filter(|ed| ed.is_armed() && !ed.flies) else {
                         continue;
                     };
-                    let hit = self.defs.dps(ed, d) * self.fire_share(e, ed, id, o.pos, d);
+                    let hit = self.defs.dps(ed, d);
+                    let turn = self.turn_to(e, ed, id, o.pos, d);
                     let joins = if ed.mobile {
-                        (e.pos.d2(&o.pos) - self.world.reach(e.id, ed)).max(0.0) / ed.speed.max(f32::EPSILON)
+                        ((e.pos.d2(&o.pos) - self.world.reach(e.id, ed)).max(0.0) / ed.speed.max(f32::EPSILON))
+                            .max(turn)
                             <= t_kill
                     } else {
                         e.pos.d2(&o.pos) <= self.world.reach(e.id, ed)
@@ -2323,7 +2356,10 @@ impl Brain {
                                 .is_some_and(|p| e.pos.d2(&p) <= self.world.reach(e.id, ed) + d.range_ground)
                     };
                     if hit > 0.0 && joins {
-                        dps_in += hit;
+                        // its fire counts toward how long we last once it is on us; till then, in the line below
+                        if turn <= 0.0 {
+                            dps_in += hit;
+                        }
                         their_hp += self.world.enemy_hp(g, e, ed);
                         my_sum += if self.at_ours(e, id, o.pos, d) {
                             self.defs.dps_reach(
@@ -2338,7 +2374,7 @@ impl Brain {
                             land(e, ed)
                         };
                         n += 1.0;
-                        joined.push(e.id);
+                        joined.push((e.id, turn));
                     }
                 }
             }
@@ -2358,11 +2394,12 @@ impl Brain {
             // got the store's shots and died in 1.3-2.0 s; the commander fought at `t_die=5.1 taken=2672` against hp 2859
             // with `e_free=64`, the D-gun silent, and died 9 s later (rs243 f=8475)
             let n_all = (who.len() + joined.len()).max(1) as f32;
-            let parts: Vec<(i32, f32, f32)> = who
+            let parts: Vec<(i32, f32, f32, f32)> = who
                 .iter()
-                .chain(joined.iter())
-                .filter_map(|a| self.world.enemies.get(a))
-                .filter_map(|e| {
+                .map(|&a| (a, 0.0))
+                .chain(joined.iter().copied())
+                .filter_map(|(a, turn)| self.world.enemies.get(&a).map(|e| (e, turn)))
+                .filter_map(|(e, turn)| {
                     self.def(e.def).map(|ed| {
                         // closed on at a building of ours as in the first sum: read by `dps_ours` alone a Thud razing our
                         // lab outranged and outpaced the commander, `taken=inf`, and it left 25 times while the lab fell
@@ -2380,20 +2417,22 @@ impl Brain {
                             self.defs.dps_ours_n(d, ed, n_all)
                         };
                         let ehp = self.world.enemy_hp(g, e, ed);
+                        // one joining is walked to first, under fire, unless it comes into our reach itself: priced at
+                        // our closed-on dps where it stood, two Banishers 500 off read 1.0 s each (gate03 f=44940)
+                        let walk = if who.contains(&e.id) {
+                            0.0
+                        } else {
+                            (e.pos.d2(&o.pos) - self.defs.range_vs(d, ed)).max(0.0) / d.speed.max(f32::EPSILON)
+                        };
                         (
                             e.id,
-                            // one hitting us now fires on us; one joining fires its share (`fire_share`)
-                            self.defs.dps(ed, d)
-                                * if who.contains(&e.id) {
-                                    1.0
-                                } else {
-                                    self.fire_share(e, ed, id, o.pos, d)
-                                },
+                            self.defs.dps(ed, d),
                             if mine > 0.0 {
-                                ehp / mine
+                                walk + ehp / mine
                             } else {
                                 f32::INFINITY
                             },
+                            turn,
                         )
                     })
                 })
@@ -2401,25 +2440,32 @@ impl Brain {
             // each one's fire on us and our seconds to kill it, logged: one we cannot hurt reads `taken=inf`
             let line_why: String = parts
                 .iter()
-                .map(|(i, h, k)| format!(" #{i}:{h:.0}/{k:.1}"))
+                .map(|(i, h, k, s)| {
+                    if *s > 0.0 {
+                        format!(" #{i}:{h:.0}/{k:.1}@{s:.1}")
+                    } else {
+                        format!(" #{i}:{h:.0}/{k:.1}")
+                    }
+                })
                 .collect();
-            let mut line: Vec<(f32, f32)> = parts.iter().map(|&(_, h, k)| (h, k)).collect();
+            // each one's fire on us from the second it turns to us (`turn_to`) to the second it is dead
+            let mut line: Vec<(f32, f32, f32)> = parts.iter().map(|&(_, h, k, s)| (h, k, s)).collect();
             // one it cannot hurt (it outranges and outpaces us) fires on us while the fight lasts, until the last one it
             // can kill is dead and it walks off; read as forever, a Leveler 700 off (`#2450:106/inf`) made `taken=inf` and the
             // commander left its lab 25 times to three Thuds (rs217 f=13935-14850). With none it can kill, it cannot win
             let taken = if !line.iter().any(|x| x.1.is_finite()) {
                 f32::INFINITY
             } else {
-                let never: f32 = line.iter().filter(|x| !x.1.is_finite()).map(|x| x.0).sum();
+                let never: Vec<(f32, f32)> = line.iter().filter(|x| !x.1.is_finite()).map(|x| (x.0, x.2)).collect();
                 line.retain(|x| x.1.is_finite());
                 line.sort_by(|a, b| (b.0 * a.1).total_cmp(&(a.0 * b.1)));
                 let mut t = run;
                 let mut sum: f32 = 0.0;
-                for &(h, k) in &line {
+                for &(h, k, s) in &line {
                     t += k;
-                    sum += h * t;
+                    sum += h * (t - s).max(0.0);
                 }
-                sum + never * t
+                sum + never.iter().map(|&(h, s)| h * (t - s).max(0.0)).sum::<f32>()
             };
             let wins = taken < hp;
             let near = foes
@@ -3389,12 +3435,15 @@ impl Brain {
             let rest = if e.1 <= reach { 0.0 } else { e.1 };
             // and still walking: one at work, or waiting on its order, stands (rs189 f=2100-2190: the commander built a
             // Solar from 185 off its centre, the reach counted to the footprint's corner, at speed 0)
-            let v = g.unit_vel(id);
-            let walking = v.x.hypot(v.z) > 0.0;
-            if walking
-                && rest > 0.0
-                && g.frame - e.2 > (rest / speed * FPS) as i32 + self.order_delay
-            {
+            // asked last, of one that has way left and is past the time it takes: asked first, of every standing
+            // builder at every look (one at work stands at its site), the velocity was 1,552 of 1,976 the answer it had a
+            // game minute (sim q04, team 0, 18:00, `Unit_getVel@walkers`)
+            let late = rest > 0.0 && g.frame - e.2 > (rest / speed * FPS) as i32 + self.order_delay;
+            if late && {
+                let _scope = crate::tape::Scope::new("walkers");
+                let v = g.unit_vel(id);
+                v.x.hypot(v.z) > 0.0
+            } {
                 stuck.push((id, pt, pos, e.1, (g.frame - e.2) as f32 / FPS));
             }
         }
@@ -3734,6 +3783,7 @@ impl Brain {
             None => {
                 // timed as parts: untimed, a 55 ms frame showed ~20 ms in its named jobs and nothing for the rest (vfy280
                 // replayed, f=69)
+                *self.searches.borrow_mut().entry(bid).or_insert(0) += 1;
                 let t = TimeOnDrop::new(self, "eco");
                 let eco = self.eco(g);
                 drop(t);
@@ -3741,6 +3791,7 @@ impl Brain {
                 let jobs = self.jobs(g, &eco, bid);
                 drop(t);
                 if self.budget.cut() {
+                    self.search_end(bid, "cut.jobs");
                     return;
                 }
                 (eco, jobs)
@@ -3897,6 +3948,7 @@ impl Brain {
                 // searched on walks it has not found would be thrown away
                 if self.budget.cut() {
                     keep(&walk, &to_at, &known, &order, k + 1, None);
+                    self.search_end(bid, "cut.walks");
                     return;
                 }
             }
@@ -4014,6 +4066,7 @@ impl Brain {
             // the pick ran out of its share: it goes on next frame from this order and these walks
             if self.budget.cut() {
                 keep(&walk, &to_at, &known, &order, n, None);
+                self.search_end(bid, "cut.order");
                 return;
             }
             }
@@ -4510,6 +4563,7 @@ impl Brain {
                 }
                 // cut short: the plans played so far are kept, the search goes on next frame
                 if self.budget.cut() {
+                    self.search_end(bid, "cut.plans");
                     return;
                 }
                 if let Some(&(f0, _, _)) = tried.iter().min_by(|a, b| a.1.total_cmp(&b.1)) {
@@ -4719,6 +4773,7 @@ impl Brain {
                     o.job_frame = g.frame;
                     o.spend = 0.0;
                 }
+                self.search_end(bid, "reclaim");
                 return;
             }
         }
@@ -4731,6 +4786,7 @@ impl Brain {
                     self.found_nothing.insert(bid, g.frame);
                 }
             }
+            self.search_end(bid, "helping");
             return;
         }
         // the top three, then the best of each other kind (why a kind lost is in its line)
@@ -4762,6 +4818,7 @@ impl Brain {
         ));
         let Some(j) = jobs.into_iter().find(|j| j.value > 0.0) else {
             self.help(g, bid, &eco);
+            self.search_end(bid, "help");
             return;
         };
         if let Some((why, pd, pp)) = self.plan_was.remove(&bid) {
@@ -4801,7 +4858,13 @@ impl Brain {
                 },
             );
         }
+        self.search_end(bid, "job");
         self.issue_job(g, bid, j);
+    }
+
+    /// how a job search ended, counted by builder for `[ANV-SEARCH]`
+    fn search_end(&self, bid: i32, how: &'static str) {
+        *self.search_ends.borrow_mut().entry((bid, how)).or_insert(0) += 1;
     }
 
     /// The job given to the builder: the order, its watch, the claim on the site and the builder's spend
@@ -5818,7 +5881,12 @@ pub fn seg_d(p: Vec3, a: Vec3, b: Vec3) -> f32 {
     path_near(&[a, b], p).0
 }
 
-/// The least distance from `p` to the path through `pts` (on the ground plane), and the path's longest step
+/// The least distance from `p` to the path through `pts` (on the ground plane), and the length of the step that passes
+/// nearest. A building farther from that step than the raid's reach and the step leaves the path's cost as it was: walked
+/// again, 166 of 262 kept paths came back from the engine with another course (114 elmos off at the median, 640 at most)
+/// but the same length within 2% (median 0.4%), a route of the same cost the search's tie-break picked (gate03 replayed
+/// to 25:00). Dropped by the path's longest step instead, every building in our base, where all the paths end, sent every
+/// path to the engine again: 159 walks, 13,681 waypoint questions a game minute, 8,653 the answer they had (gate03, 18:00)
 pub fn path_near(pts: &[Vec3], p: Vec3) -> (f32, f32) {
     let mut best = pts.first().map_or(f32::MAX, |a| a.d2(&p));
     let mut step = 0.0f32;
@@ -5826,14 +5894,17 @@ pub fn path_near(pts: &[Vec3], p: Vec3) -> (f32, f32) {
         let (a, b) = (w[0], w[1]);
         let (dx, dz) = (b.x - a.x, b.z - a.z);
         let len2 = dx * dx + dz * dz;
-        step = step.max(len2.sqrt());
         let t = if len2 > 0.0 {
             (((p.x - a.x) * dx + (p.z - a.z) * dz) / len2).clamp(0.0, 1.0)
         } else {
             0.0
         };
         let (cx, cz) = (a.x + t * dx - p.x, a.z + t * dz - p.z);
-        best = best.min((cx * cx + cz * cz).sqrt());
+        let d = (cx * cx + cz * cz).sqrt();
+        if d < best {
+            best = d;
+            step = len2.sqrt();
+        }
     }
     (best, step)
 }

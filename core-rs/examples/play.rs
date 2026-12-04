@@ -83,9 +83,17 @@ fn main() {
     let _ = writeln!(summary, "tape: {tape_path}");
     let _ = writeln!(summary, "teams: {teams} seed: {seed} minutes: {minutes}");
     let last = (minutes * 60.0 * 30.0) as i32;
+    // each team's units in use each game minute (its own and the enemy's it knows), the mean over its frames: what its
+    // questions are set against (`[ANV-ASK]` units=), as `decide --check` counts them on a replay
+    let mut units: Vec<std::collections::BTreeMap<i32, (f64, f64)>> = vec![Default::default(); teams];
     for f in 0..=last {
         w.borrow_mut().step();
         deliver(&mut ais, &mut logs, &mut emit, Some(f));
+        for (t, (_, b)) in ais.iter().enumerate() {
+            let u = units[t].entry(f / (30 * 60)).or_insert((0.0, 0.0));
+            u.0 += (b.world.own.len() + b.world.enemies.len()) as f64;
+            u.1 += 1.0;
+        }
         if trace.is_some_and(|k| f % k == 0) {
             eprintln!("f={f}
 {}", w.borrow().describe());
@@ -146,6 +154,15 @@ fn main() {
         *built.entry((t, nm)).or_insert(0) += 1;
     }
     let p = w.borrow();
+    // every team's engine questions per game minute, into its infolog as a replay's (`perf_check` reads them there)
+    for t in 0..teams {
+        for l in tape::ask_lines(t as i32, &units[t]) {
+            let _ = writeln!(logs[t], "[t=00:00:00.000000][f=-000001] Skirmish AI <Anarva>: {l}");
+            if t == 0 && l.starts_with("[ANV-ASK] ") {
+                eprintln!("{}", l.split(" top(").next().unwrap_or(&l));
+            }
+        }
+    }
     let _ = writeln!(summary, "units at the end: {built:?}");
     let _ = writeln!(summary, "unanswered questions: {:?}", p.misses);
     for t in 0..teams {

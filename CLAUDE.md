@@ -298,12 +298,12 @@ is a decision nobody made.
   `python -I tools/perf_check.py runs/gate03/g00:0 --to 25:00` must PASS before every install (until the re-recorded gate tapes replace it). Work is spread over frames
   by count (a share of the last update's), never by the clock: the same game decides the same on any machine (owner:
   "i think the catch up actually ruins your entire decision tree").
-- **Qtardation and qtardation creep** (owner, 2026-12-04: "remove qtardation such as that ours re-searches the full
-  order on every look", "note the term qtardation ... and the term \"qtardation creep\""). *Qtardation*: asking,
+- **Querytardation and querytardation creep** (owner, 2026-12-04: "remove querytardation such as that ours re-searches the full
+  order on every look", "note the term querytardation ... and the term \"querytardation creep\""). *Querytardation*: asking,
   searching or deciding again what nothing has changed: a requery with no reason to have moved, a plan thrown away
   and searched afresh when the game did what that plan forecast (self06: an energy store crossing empty made a
   constructor search again four times, 2-15 s each, changing job each time). A decision tree keeps its branch until
-  something happens that it did not expect. *Qtardation creep*: new code or a new trigger bringing it back, one
+  something happens that it did not expect. *Querytardation creep*: new code or a new trigger bringing it back, one
   harmless-looking "weigh it again, to be safe" at a time. Both are bugs: every repeat names what changed, and
   `perf_check` / `decide --check` / the `[ANV-PLAN] stale` reasons are where it is caught.
 - **Design for the budget and a real player's pace** (owner, 2026-12-02: "you thought we are developing in vacuum or a
@@ -338,11 +338,11 @@ is a decision nobody made.
   leaves the recorded game, it is lost, or it lacks what the change asks), install the current code and play one real
   game with a spectator to record it, without asking; it counts toward the 1-per-50 real games. Note each new gate tape
   in PROGRESS.md and point the perf_check command above at it.
-- **The frame budget is a guard, to be removed** (owner, 2026-12-02: "maybe remove the artificial cap after it is all
-  fixed"). `FRAME_MS`/`LOOK_MS`/`may_take` spread a long pick over frames. It counts only engine calls (cached work goes
-  free) and decides on a state some frames old. Order of work: bound every decision by change (#125, #121), then remove
-  the budget once `perf_check` passes without it. Removing it first brings back rs266 (680 s of AI time in one game
-  minute).
+- **No frame cap** (owner, 2026-12-04: "remove the frame cap" / "it hides issues"). The cap (`FRAME_MS`/`LOOK_MS`
+  in `Budget::take`, the army's share) was removed: a pick cut at its share began again and hid the waste it caused
+  (sim q18, 18:00: 1,558 job searches begun, 18 finished; without the cap, 38). Work that runs long now shows in
+  `perf_check` and `[ANV-TIME]` as what it is, and is fixed by bounding the decision by what changed, never by
+  spreading it over frames. `LOOK_MS` stays as the measured cost per look, for counting only.
 - **Every analysis tool is in the README** (*Tools*), one section each: what it answers and its command. A new tool gets
   its section in the same step, and a per-game tool also goes into `overview.py`.
 - The 1v1 release gate: a release is tagged only when Anarvā wins its 1v1s against BARb hard.

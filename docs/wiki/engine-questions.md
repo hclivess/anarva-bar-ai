@@ -115,7 +115,11 @@ The energy-copy climb replays only what changed: a candidate is the current orde
 
 A pick cut by the frame budget goes on where it stopped (`Brain::pick_order`, `econ::PickOrder`): the walk rows found, the order reached and, once the search ended, its answer, keyed by the builder and its jobs. Before, each attempt searched the order afresh (self11: the commander's first pick ran it 95 times; order time a minute 59/0/0/36/230/1/15/83 ms, self13 36/0/0/0/1/45/6/2; perf_check rs275 to 25:00: heaviest minute 16.3 -> 6.2 s, replay 167 -> 106 s, PASS at 28 ms).
 
-## The frame budget, and why it is temporary
+## The frame budget (removed 2026-12-04)
+
+Removed (owner: "remove the frame cap", "it hides issues"). Cut at its share, a constructor's job draw ran out on every
+attempt and began again: 1,558 searches begun in game minute 18 and 18 finished (sim q18, `[ANV-SEARCH]` `cut.jobs`);
+with no cap, 38 (sim q19), the worst frame 19 ms. What follows is the history of the cap.
 
 While a decision's work is not yet bounded by what changed, one long pick could hold a frame far past 33 ms (rs266, 59
 minutes: 680 s of AI time in the game minute at 58:00). The frame budget spreads that work: a frame takes looks (cache

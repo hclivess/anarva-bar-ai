@@ -148,7 +148,7 @@ Ours / the players' median (swing.py, vs_winners `--map`). Builders include the 
   - `convert v=-2409`;
   - `energy:armwin v=-2433`.
 - That is 120 picks a minute, `jobs=2154 ms/1495 calls` a minute, and builders=2,222 ms of AI time a game minute **for one
-  unit** (`[ANV-TIME] f=59400`). This is *qtardation*: the same question, the same answer, nothing changed.
+  unit** (`[ANV-TIME] f=59400`). This is *querytardation*: the same question, the same answer, nothing changed.
 - A player with 1000 metal and a commander builds the lab (or Guards) and fights on. Ours waited for the end.
 
 ## 3. Fights and targeting
@@ -229,4 +229,4 @@ unseen estimate) in `[ANV-ARMY]`.
   3. Lab type never weighed at the start (only `armlab`). The winners here open a Vehicle Plant.
   4. Metal banked to 2,000 while energy stalled at 10-14 (energy 338 vs 640-705).
   5. The commander idle for 7 minutes with full stores: every option negative, re-searched 120 times a minute
-     (qtardation; 2.2 s AI time a game minute for one unit). One frame over 33 ms (45 ms at 18:32).
+     (querytardation; 2.2 s AI time a game minute for one unit). One frame over 33 ms (45 ms at 18:32).

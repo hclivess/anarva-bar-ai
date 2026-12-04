@@ -181,6 +181,13 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
     if matches!(topic, EVENT_UNIT_DESTROYED | EVENT_ENEMY_DESTROYED | EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED) {
         g.forget_unit(i(0));
     }
+    // a hit: the unit hit has less health, the one that hit may have more most health (experience)
+    if matches!(topic, EVENT_UNIT_DAMAGED | EVENT_ENEMY_DAMAGED) {
+        g.forget_hp(i(0));
+        if i(1) >= 0 {
+            g.forget_hp(i(1));
+        }
+    }
     // a unit's queue changes when we order it (`Game::command`), when an order of it is done or it falls idle: the engine
     // tells both, and only that unit's kept queue goes
     if matches!(topic, EVENT_COMMAND_FINISHED | EVENT_UNIT_IDLE | EVENT_UNIT_DESTROYED | EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED) {

@@ -5,7 +5,31 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
-## 2026-12-04: no attack-move, our own targets; qtardation from gate02; gate03
+## 2026-12-04: the frame cap removed; querytardation in makes, searches and parked enemies
+
+All judged in memory on gate03's tape (sims q10-q20, team 0, Comet Catcher). Gate03 parts from the current code at f=5865,
+so a new gate tape is due before `perf_check`.
+- **Frame cap removed** (owner: "remove the frame cap", "it hides issues"). `[ANV-SEARCH]` (new, per builder a minute,
+  with how each search ended) showed the cap at work. At 18:00, 1,558 job searches were begun and 18 finished; the rest
+  were cut in the job draw and begun again (q18 `cut.jobs`). With no cap there were 38 searches (q19). The worst frame
+  was 19 ms and the builders took 1,109 ms of AI time that minute.
+- **Converters' metal** is computed from the gadget's `mmUse` (filled by efficiency, the best first) instead of asking
+  each converter. `mmUse` is read only while a converter stands.
+- **Stalled extractors:**
+  - They are asked again only when the metal income moved.
+  - They are asked only if one can be denied: its half second of upkeep above the least energy in store this team
+    update or the last (`e_low`).
+  - Result: 1,431 of 1,476 makes the same, gone from the top repeats (q19 to q20).
+- **A parked enemy** (still, and no unit of ours can reach it before it could reach us) is not read again (q13:
+  `Unit_getPos@w.refresh` 1,323 of 3,343 repeats).
+- **play.rs heals.** It applies auto and idle healing (`idleTime` since the last damage or build step). The defs' heal
+  rates are now per second: the engine stores them per slow update.
+- **Remaining repeats at 19:00 (q20):**
+  - `w.refresh` health and progress;
+  - `lab.site` build-site searches;
+  - `Economy_getUsage@safety`.
+
+## 2026-12-04: no attack-move, our own targets; querytardation from gate02; gate03
 
 - Owner: "army should not use attack move, thats very noob" and "targeting should absolutely not be automatic". Every
   army, hunt and commander order is now a MOVE plus `CMD_UNIT_SET_TARGET` (`[ANV-AIM]`): the foe that dies soonest and
@@ -15,7 +39,7 @@ and [TACTICS.md](TACTICS.md).
   spot reads as reached now. Before, only mobile foes counted, and a wreck under a tower's guns read as safe. A builder
   queues the next wrecks from where the last one lies (`[ANV-RECLAIM] more queued`), with the time spent taken off each
   foe's reach. The commander's walk to a wreck is priced by `com_risk`, as its other jobs are.
-- Qtardation in gate02 replayed (perf_check FAIL: questions a unit at 253 in minute 18 against 178 at most in the
+- Querytardation in gate02 replayed (perf_check FAIL: questions a unit at 253 in minute 18 against 178 at most in the
   first half). Each of these was the answer it had:
   - `Economy_getUsage@eco` 2,280 of 2,330: now kept for the team update. The engine writes `resPrevExpense` there only.
   - `Unit_getCurrentCommands@cv.head` 1,424 of 1,426: a lab's count while a build was waited for. A count now reads the
@@ -35,7 +59,7 @@ and [TACTICS.md](TACTICS.md).
     was weighed at the start, while the winners open a Vehicle Plant. We never reached tier 2.
   - The attack at 16:50 went 1,560 from their real base: their start was never seen, and 16 of 21 scouts died in one
     lane. The commander chose to fight 6 Brutes and a Reaper with t_die 6-17 s against t_kill 37-42 s (f=44895).
-  - The commander re-picked every 15 frames at 3:22-3:36 with every option negative, which is qtardation. 13% of leave
+  - The commander re-picked every 15 frames at 3:22-3:36 with every option negative, which is querytardation. 13% of leave
     steps flipped between near-equal covers.
 
 ## 2026-12-04: a weapon's range now; experience found unmodelled
@@ -3863,17 +3887,17 @@ fixed facts, the engine's rules for the rest, the same infolog as a real game ([
   first minute, and the winners spend none of it walking; the start choice (`[ANV-START] best=(1378,2392)`) should set
   the spots in build reach against the walk. Model that, check it in self-play, then compare again with the winners.
 
-## 2026-12-04: qtardation out of the plan; the economy run's order carried out (self06-09)
+## 2026-12-04: querytardation out of the plan; the economy run's order carried out (self06-09)
 
 - The rescue re-sent the commander its own move to a raided lab every 15 frames (self16 team 1, 3:00: 10 of 10 repeats in the game, `[ORD] same=Some(true)`); it now keeps the order under way. The last repeat, a member leaving an army post sent the fight it already carried (self20 f=5168), is gone too: self21 to 8:00 gives no order twice on either team (`[ORD]` now carries the frame); perf_check PASS. Searching the order's build sites only for pairs an order puts side by side cut the commander's first pick from 100 to 83 frames (198 -> 151 site searches, self14b against self15), but was reverted: the gate's growth check failed (cheaper first half) and one rs275 pick moved past 5:00 (FROZE minute 4). The first picks' real weight is the plan search (57,685-83,212 plan jobs in one rs275 pick at 5:00 and 5:36), searched, not repeated.
 
 - The commander's first pick (84-127 frames) repeats nothing; the frame guard paces it (one team, first pick: 199 site searches charged 1040 ms, ~25,000 plan jobs 920 ms). The guard can't go yet: off, perf_check rs275 to 25:00 ran frames to 396 ms (one pick played 1,084 plans; one order search asked 386 sites). Next: bound the work by change: the order search's n x n placements and the plan count per pick (#125, #121). A warm start of the energy copies (666 -> 429 plans in minute 1, first pick 99 -> 84 frames) was reverted: it lowered the first half's questions so perf_check's growth check failed in minutes 14, 15, 20, 24.
 
-- Each minute line of an in-memory game counts the orders `given/same/cut/build-cut` per team (`play::Team::orders`): orders not queued, those the unit was already carrying out (qtardation), those that cut a different order short, and of those a build under way. `ANV_ORDERS=1` lists each cut order (`[ORD]`). self14 to 8:00: 340/0/178/0 for us; the cuts are army moves to new targets (median 1035 elmos away, 4 of 151 within 128, 6 back to an earlier target), no builder given its own order again and no build cut short. Every army re-send has a named cause (`[ANV-FORM] why=`, sent only where the place moved more than the unit walks in a tick): self14, both teams, 359 passes, 302 sent nothing; of 240 sent, target moved 134, formation 45, released from a hold 43, new 18.
+- Each minute line of an in-memory game counts the orders `given/same/cut/build-cut` per team (`play::Team::orders`): orders not queued, those the unit was already carrying out (querytardation), those that cut a different order short, and of those a build under way. `ANV_ORDERS=1` lists each cut order (`[ORD]`). self14 to 8:00: 340/0/178/0 for us; the cuts are army moves to new targets (median 1035 elmos away, 4 of 151 within 128, 6 back to an earlier target), no builder given its own order again and no build cut short. Every army re-send has a named cause (`[ANV-FORM] why=`, sent only where the place moved more than the unit walks in a tick): self14, both teams, 359 passes, 302 sent nothing; of 240 sent, target moved 134, formation 45, released from a hold 43, new 18.
 
 - A pick cut by the frame budget goes on where it stopped (`Brain::pick_order`, `econ::PickOrder`): the walk rows found, the order reached and, once the search ended, its answer, keyed by the builder and its jobs. Before, each attempt searched the order afresh (self11: the commander's first pick ran it 95 times; order time a minute 59/0/0/36/230/1/15/83 ms, self13 36/0/0/0/1/45/6/2; perf_check rs275 to 25:00: heaviest minute 16.3 -> 6.2 s, replay 167 -> 106 s, PASS at 28 ms). What a cut pick still spends is new work each attempt (~550 distinct plans, ~250 site searches, the constructor value at each lab site), paced by the budget guard.
 
-- **Qtardation named** (CLAUDE.md): asking, searching or deciding again what nothing has changed. self06: an energy
+- **Querytardation named** (CLAUDE.md): asking, searching or deciding again what nothing has changed. self06: an energy
   store crossing empty made the commander search again four times (2-15 s each, a different job each time).
 - **The plan keeps its forecast** (`Plan::path`, the stores the chosen order's economy run passed through each second).
   `follow_plan` lets it go on the economy only when the class differs from the one foreseen for that second
@@ -3886,7 +3910,7 @@ fixed facts, the engine's rules for the rest, the same infolog as a real game ([
   810 (817). Still the top gap: the lab at 0:20 on 30 e/s (winners: 3 extractors, 3 energy, lab at 1:03).
 - **A lab's draw lost from the model** (mod.rs `on_idle`): a stale idle erased `fac_order` after the same frame's update
   had queued the next unit; now cleared only on an empty queue. self06 sim_check energy |err| 282 -> 242.
-- **The world's own qtardation** (play.rs `closest_site`): 3 Floating Converter sites on a map without water took 19 s
+- **The world's own querytardation** (play.rs `closest_site`): 3 Floating Converter sites on a map without water took 19 s
   in self06's first minute. Answered at once from the deepest point (read once); offset rings kept per radius. 8 minutes
   of self-play: 160 s -> 20 s; worst frame 9.4 s -> 70 ms.
 - **Pre-game fields** (start.rs `pieces_ahead`): only the move types in the two commanders' build trees (26 -> 25, builder
@@ -3899,7 +3923,7 @@ fixed facts, the engine's rules for the rest, the same infolog as a real game ([
   self10/11: plans let go 20 -> 18 -> 14, kept plans 14 -> 26 -> 21 against 27 -> 24 -> 21 full searches.
   Against the 110 winners self11 at 4:00 energy 197 (median 220; self09 126), metal 11.2 (19.1), army 400 (602); at
   5:00 army 454 (817; self09 810). One game each: the decisions part early, so this judges the mechanism, not the score.
-- **Not qtardation: the start search** (2.9 s once, before frame 0; its 282k walks are field lookups, 68 ms). A cost to
+- **Not querytardation: the start search** (2.9 s once, before frame 0; its 282k walks are field lookups, 68 ms). A cost to
   trim (a tighter bound: 180 of 207 candidates searched), not a repeat.
 - **Resumable plan runs (2026-12-04):** the energy-copy climb's candidates differ from the order they grow from only after the inserted copy; the economy run now goes on from the snapshot at that job (`sim::Rec`, `resume_crew`) instead of from 0. Same plans on rs275 to 8:00 (`[ANV-ORDER]` identical, picks 1-23 frames sooner since the guard charges only the jobs played again); perf_check rs275 to 25:00 PASS in 100 s against 167, slowest frame 22 ms against 29, heaviest minute 6.0 s against 16.3. The self-play first pick still ends at f=95: its weight is the plans' first runs and the order search, not the climb. self22 showed a constructor's `[ANV-SAFE]` leave re-sent each tick (`armck #1091`, f=7305); an order the unit carries is no longer given again (self23: none twice).
 - **Opener against the players, Supreme Isthmus v2.1 (2026-12-04, in memory from rs279's tape, op02):** the three 1v1 winners there (b317da6a Bluedice, 9bf2046b and 14f9046b Extreme_Randy) open on 0-2 extractors and 2-5 wind turbines, lab done 0:32-1:04, then winds between units. Ours: one solar, four extractors, the lab done at 98 s; energy 50/s to 2:00 (winners 87-201) with 880-955 metal banked. Two causes found: (1) one def per site, by per-job value: the wind turbine lost its site to the solar (`armwin v=1533` against `armsolar v=2992`, f=76) and never entered a plan; (2) the plan's value puts the lab 10th-12th whatever comes first (op03, f=73: every first job's best plan `lab10`-`lab12`, `got` within 7%). Letting other energy kinds share a site (op03) put winds in the order but late, the lab later still: reverted. The binding cause is (2): what an early lab is worth in the plan (`made=` 3161-4529 of `got` ~140k). Next: the lab's worth from what the winners' early labs bought (constructors to the far spots, the first fighters at the first raid), set from the live game. (Earlier this session vs_winners was run on rs275 against Hooked's winners: rs275 is All That Glitters, which has no 1v1 replays; that comparison was void.)

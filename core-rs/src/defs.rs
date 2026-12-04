@@ -39,6 +39,9 @@ pub struct Weapon {
     pub height_mod: f32,
     pub gravity: f32,
     pub height_boost: f32,
+    /// how much nearness weighs in the engine's own pick of a target (`proximityPriority`, CGameHelper::GenerateWeaponTargets:
+    /// `dist * proximityPriority + range * 0.4 + 100`); BAR sets it per weapon from -1 (far first) to 10
+    pub proximity: f32,
     /// instant-hit or tracking: can't be dodged by moving
     pub always_hits: bool,
 }
@@ -51,6 +54,9 @@ pub struct Def {
     pub cost_m: f32,
     pub cost_e: f32,
     pub health: f32,
+    /// the engine's worth of the unit as a target (`power`, UnitDef.cpp: metal + energy / 60 unless the def sets it): a
+    /// weapon's pick divides by it, so the dearer of two equal targets is shot first
+    pub power: f32,
     /// elmos per second
     pub speed: f32,
     /// degrees per second
@@ -84,6 +90,10 @@ pub struct Def {
     pub category: i32,
     pub armor: usize,
     pub mobile: bool,
+    /// the metal its wreck holds (`UnitDef_getWreckName` -> the feature def of that name ->
+    /// `FeatureDef_getContainedResource`), 0 when it leaves none: a def fact, read once at load. Watched for at each death
+    /// before, until its wreck showed, at every slow pass (sim q06: `getFeaturesIn@update` 714 of 720 the same a minute)
+    pub wreck_m: f32,
     pub flies: bool,
     pub builder: bool,
     /// a builder that makes units in place (a lab): builds without moving and has a yard
@@ -268,6 +278,7 @@ fn weapon(g: &Game, wd: i32) -> Weapon {
         // elmos per second squared, negative down (the engine gives elmos per frame squared)
         gravity: -(if my_g != 0.0 { my_g } else { g.gravity() }).abs() * 900.0,
         height_boost: cb!(g, WeaponDef_getHeightBoostFactor, wd),
+        proximity: cb!(g, WeaponDef_getProximityPriority, wd),
         always_hits: matches!(kind.as_str(), "BeamLaser" | "LightningCannon" | "Rifle")
             || (tracks
                 && matches!(
@@ -409,6 +420,7 @@ impl Defs {
                 cost_m: cb!(g, UnitDef_getCost, id, rm),
                 cost_e: cb!(g, UnitDef_getCost, id, re),
                 health: cb!(g, UnitDef_getHealth, id),
+                power: cb!(g, UnitDef_getPower, id),
                 speed: cb!(g, UnitDef_getSpeed, id),
                 turn_rate: cb!(g, UnitDef_getTurnRate, id) * 30.0 * 360.0 / 65536.0,
                 accel: cb!(g, UnitDef_getMaxAcceleration, id) * 900.0,
@@ -432,8 +444,11 @@ impl Defs {
                 tidal_gen: cb!(g, UnitDef_getTidalResourceGenerator, id, re),
                 xsize: cb!(g, UnitDef_getXSize, id),
                 zsize: cb!(g, UnitDef_getZSize, id),
-                auto_heal: cb!(g, UnitDef_getAutoHeal, id),
-                idle_heal: cb!(g, UnitDef_getIdleAutoHeal, id),
+                // the engine keeps both per slow update (`UnitDef.cpp`: `autoHeal * (UNIT_SLOWUPDATE_RATE *
+                // INV_GAME_SPEED)`), and the callback hands that on: a second's is twice it (15 frames of 30). Read as a
+                // second's, the healing worked out between reads was half the engine's
+                auto_heal: cb!(g, UnitDef_getAutoHeal, id) * 30.0 / 15.0,
+                idle_heal: cb!(g, UnitDef_getIdleAutoHeal, id) * 30.0 / 15.0,
                 idle_time: cb!(g, UnitDef_getIdleTime, id),
                 category: cat_of[&id].0,
                 armor: cb!(g, UnitDef_getArmorType, id).max(0) as usize,
@@ -456,6 +471,10 @@ impl Defs {
                 kamikaze: cb!(g, UnitDef_isAbleToKamikaze, id),
                 ..Default::default()
             };
+            // a tape recorded before `power` was asked answers 0: the engine's own default for a def that sets none
+            if d.power <= 0.0 {
+                d.power = d.cost_m + d.cost_e / 60.0;
+            }
             d.params = params(g, |k, v| cb!(g, UnitDef_getCustomParams, id, k, v));
             d.range_grows = d.param("rangexpscale").is_some();
             let mut fdir = [0.0f32; 3];
@@ -536,6 +555,18 @@ impl Defs {
                 d.death_damage = w.damages.first().copied().unwrap_or(0.0);
             }
             all.push(d);
+        }
+        // the feature defs by name, read once, for the wrecks the unit defs name
+        let fn_ = cb!(g, getFeatureDefs, std::ptr::null_mut(), 0).max(0);
+        let mut fids = vec![0 as c_int; fn_ as usize];
+        let fn_ = cb!(g, getFeatureDefs, fids.as_mut_ptr(), fn_).max(0) as usize;
+        let by_fname: HashMap<String, c_int> =
+            fids[..fn_.min(fids.len())].iter().map(|&f| (cstr(cb!(g, FeatureDef_getName, f)), f)).collect();
+        for d in all.iter_mut() {
+            let w = cstr(cb!(g, UnitDef_getWreckName, d.id));
+            if let Some(&f) = by_fname.get(&w) {
+                d.wreck_m = cb!(g, FeatureDef_getContainedResource, f, rm);
+            }
         }
         // the defs come in id order with gaps possible: index by id
         let maxid = all.iter().map(|d| d.id).max().unwrap_or(0).max(0) as usize;

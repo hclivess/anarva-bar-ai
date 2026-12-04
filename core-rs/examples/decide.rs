@@ -116,23 +116,9 @@ fn main() {
         eprintln!("ENGINE TIME NOT ON TAPE: answers were free, every frame reads without the engine's part");
     }
     // the engine questions each game minute, and how many were asked again for the answer they already had (waste)
-    for (m, by) in tape::asks(id) {
-        let (n, again) = by.values().fold((0, 0), |a, v| (a.0 + v.0, a.1 + v.1));
-        let mut top: Vec<_> = by.into_iter().collect();
-        top.sort_by(|a, b| b.1 .1.cmp(&a.1 .1).then(b.1 .0.cmp(&a.1 .0)));
-        let show = |e: &((&str, &str), (u64, u64))| format!("{}@{}={}/{}", e.0 .1, e.0 .0, e.1 .1, e.1 .0);
-        let first: Vec<String> = top.iter().take(8).map(show).collect();
-        let u = units.get(&(m as i32)).map_or(0.0, |u| u.0 / u.1.max(1.0));
-        eprintln!("[ANV-ASK] m={m} asked={n} again={again} units={u:.0} top(again/asked): {}", first.join(" "));
-        // every question asked again for its answer, for the gate (tools/perf_check.py)
-        let all: Vec<String> = top.iter().filter(|e| e.1 .1 > 0).map(show).collect();
-        eprintln!("[ANV-ASK-AGAIN] m={m} {}", all.join(" "));
-        // every question by how often it was asked, new answers included: what grows with the units when nothing is
-        // asked again (perf_check's line per unit in use)
-        let mut most = top.clone();
-        most.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
-        let all: Vec<String> = most.iter().map(show).collect();
-        eprintln!("[ANV-ASK-ALL] m={m} {}", all.join(" "));
+    let units: std::collections::BTreeMap<i32, (f64, f64)> = units;
+    for l in tape::ask_lines(id, &units) {
+        eprintln!("{l}");
     }
     let modelled = tape::modelled(id);
     if !modelled.is_empty() {

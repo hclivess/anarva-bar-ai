@@ -848,7 +848,7 @@ fn pieces_ahead(b: &Brain, g: &Game) {
     // only what can walk in this game: the units our commander's tree and theirs can make. Every def's move type was
     // read, 26 of them, and a field from each of 15 builder move types to each of 152 spots, 1520 fields before frame 0
     // (self06 `[ANV-START] fields to 152 spots for 15 builder move types: 1520 in 1811 ms`): the other faction's,
-    // ships' and hovers' ground on a map where nobody makes them, read as a player never would (qtardation, CLAUDE.md)
+    // ships' and hovers' ground on a map where nobody makes them, read as a player never would (querytardation, CLAUDE.md)
     let ours = tree(b, b.our_com);
     let theirs = tree(b, b.their_com);
     let mut pts: Vec<i32> = ours.iter().chain(&theirs).filter_map(|&i| b.def(i)).map(|d| d.path_type).filter(|&p| p >= 0).collect();

@@ -72,6 +72,9 @@ struct Tape {
     /// asked again with the answer it got last time). A question asked again for the answer it already had is waste: the
     /// brain could have kept it (owner, 2026-12-02: "fix your fucking query spam")
     given: HashMap<u32, String>,
+    /// offline, in a world (`examples/play.rs`): the last answer given to each question by its key, so the sims count what
+    /// is asked again as the replays do
+    given_w: HashMap<String, String>,
     /// offline: each build-site search without its radius, and the radius and question of every one the game asked
     /// (`site_model`), built at the first miss
     site_sib: Option<HashMap<String, Vec<(f32, u32)>>>,
@@ -518,6 +521,32 @@ pub fn modelled(id: c_int) -> BTreeMap<String, u32> {
 
 /// Offline: the engine time the replay spent as the game measured it (ms), and whether the tape held any (a tape
 /// recorded before `T` lines answers free: its frames read without the engine's part)
+/// The `[ANV-ASK]`, `[ANV-ASK-AGAIN]` and `[ANV-ASK-ALL]` lines of each game minute (`decide --check`, `play`, read by
+/// `tools/perf_check.py`): the questions, those asked again for the answer they had, and the units in use (`units`, the
+/// minute's mean of ours and the enemy's we know)
+pub fn ask_lines(id: c_int, units: &BTreeMap<i32, (f64, f64)>) -> Vec<String> {
+    let mut out = Vec::new();
+    for (m, by) in asks(id) {
+        let (n, again) = by.values().fold((0, 0), |a, v| (a.0 + v.0, a.1 + v.1));
+        let mut top: Vec<_> = by.into_iter().collect();
+        top.sort_by(|a, b| b.1 .1.cmp(&a.1 .1).then(b.1 .0.cmp(&a.1 .0)));
+        let show = |e: &((&str, &str), (u64, u64))| format!("{}@{}={}/{}", e.0 .1, e.0 .0, e.1 .1, e.1 .0);
+        let first: Vec<String> = top.iter().take(8).map(show).collect();
+        let u = units.get(&m).map_or(0.0, |u| u.0 / u.1.max(1.0));
+        out.push(format!("[ANV-ASK] m={m} asked={n} again={again} units={u:.0} top(again/asked): {}", first.join(" ")));
+        // every question asked again for its answer, for the gate (tools/perf_check.py)
+        let all: Vec<String> = top.iter().filter(|e| e.1 .1 > 0).map(show).collect();
+        out.push(format!("[ANV-ASK-AGAIN] m={m} {}", all.join(" ")));
+        // every question by how often it was asked, new answers included: what grows with the units when nothing is
+        // asked again (perf_check's line per unit in use)
+        let mut most = top.clone();
+        most.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
+        let all: Vec<String> = most.iter().map(show).collect();
+        out.push(format!("[ANV-ASK-ALL] m={m} {}", all.join(" ")));
+    }
+    out
+}
+
 /// offline: per game minute, each (part, callback)'s questions and those asked again for the answer they had
 pub fn asks(id: c_int) -> BTreeMap<i32, HashMap<(&'static str, &'static str), (u64, u64)>> {
     with(id, |t| std::mem::take(&mut t.asks))
@@ -593,7 +622,15 @@ pub fn answer(id: c_int, key: &str, name: &'static str) -> (Ans, usize) {
             let e = t.asks.entry(minute).or_default().entry((scope, name)).or_insert((0, 0));
             e.0 += 1;
             match a {
-                Some(a) => (Ans::decode(&a), 0),
+                Some(a) => {
+                    let again = !name.starts_with("command") && t.given_w.get(key) == Some(&a);
+                    e.1 += u64::from(again);
+                    let ans = Ans::decode(&a);
+                    if !again {
+                        t.given_w.insert(key.to_string(), a);
+                    }
+                    (ans, 0)
+                }
                 None => {
                     *t.misses.entry(name.to_string()).or_insert(0) += 1;
                     if t.miss_keys.len() < 20 {

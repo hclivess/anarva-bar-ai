@@ -3,7 +3,7 @@
 //! one more unit is worth, and where the army goes.
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Brain, ARMY_MS, FPS, FRAME_MS, SLOW};
+use super::{Brain, FPS, SLOW};
 use crate::defs::Def;
 use crate::game::{Game, Vec3};
 
@@ -1942,9 +1942,9 @@ impl Brain {
         // past the whole last tick's count, the last says nothing of what is left: the frame's ceiling alone bounds it,
         // what the frame's measured time holds at the most one army look costs (`ARMY_MS`; owner, 2026-12-02: "anything
         // that grows without limit is unacceptable"). One pass always goes, or the army never moves
-        let share = if now > last { i64::MAX } else { (last + left) / (left + 1) };
-        let room = (self.budget.frame_left.get().min(FRAME_MS) / ARMY_MS) as i64;
-        share.min(room).max(1)
+        // no cap (owner, 2026-12-04: "remove the frame cap"): a tick's passes all run on its frame
+        let _ = (left, now, last);
+        i64::MAX
     }
 
     pub fn army_tick(&mut self, g: &mut Game) {

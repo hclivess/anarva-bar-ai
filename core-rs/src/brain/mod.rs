@@ -212,6 +212,11 @@ pub struct Brain {
     /// `plan_seen`: the winner's are kept with its plan (econ::Plan::path). Cleared with `plan_seen`
     /// a cut pick's order search, gone on with at its next attempt (`econ::PickOrder`)
     pub pick_order: std::cell::RefCell<Option<econ::PickOrder>>,
+    /// the job searches begun this minute by builder (a search drawn afresh: its economy and jobs), logged each minute
+    /// as `[ANV-SEARCH]`: a builder searching at every update is a decision thrown away as soon as made
+    pub searches: std::cell::RefCell<BTreeMap<i32, u32>>,
+    /// how they ended (`search_end`): a job given, help, reclaim, nothing while helping, or cut by the frame's share
+    pub search_ends: std::cell::RefCell<BTreeMap<(i32, &'static str), u32>>,
     pub plan_paths: std::cell::RefCell<crate::det::HashMap<Vec<(i32, u32, u32)>, std::rc::Rc<(Vec<f32>, Vec<f32>)>>>,
     /// the tower sites a pick cut short already walked, by tower kind: its best site and the frames standing (cleared when
     /// the pick ends or another begins)
@@ -270,8 +275,15 @@ pub struct Brain {
     pub army_ticks: std::cell::Cell<(i32, i32)>,
     /// `metal_flow` this frame, by the frame and our units' count and finished count
     pub flow_seen: std::cell::Cell<Option<((i32, usize, usize), f32)>>,
-    /// what a fixed maker (an extractor, a unit with its own make) made when last read; see `metal_flow_read`
-    pub make_seen: std::cell::RefCell<crate::det::HashMap<i32, f32>>,
+    /// what a maker made when last read, and the frame it was read; see `metal_flow_read`
+    pub make_seen: std::cell::RefCell<crate::det::HashMap<i32, (f32, i32)>>,
+    /// the converter gadget's `mmUse` when last read, and the frame: read once a team update, the converters' metal is
+    /// worked out from it (`metal_flow_read`)
+    pub mm_use_seen: std::cell::Cell<(f32, i32)>,
+    /// the team's metal income when the extractors' makes were last asked in a stall (`metal_flow_read`)
+    pub stall_inc_seen: std::cell::Cell<(u32, i32)>,
+    /// the least energy in store over a team update: (the update, its least so far, the last update's least)
+    pub e_low: std::cell::Cell<(i32, f32, f32)>,
     /// The tower job's buildings behind a site (its `behind`), by site, the tower's reach and the raid's reach (their bits):
     /// the buildings whose raid path or raider stand comes into the tower's reach, each with its spot's metal (an
     /// extractor's; 0 for the rest). Geometry only, so kept as long as the
@@ -321,15 +333,9 @@ pub struct Brain {
     /// their metal income as read from their extractors seen (at least ours), and its sum over the game
     pub their_m_inc: f32,
     pub their_income_total: f32,
-    /// A wreck's metal over its unit's cost, the most measured on any wreck seen at a death of ours (engine fact, read
-    /// from the game: a wreck partly reclaimed reads less, so the most). 0 until a wreck is seen.
+    /// A wreck's metal over its unit's cost, the most of the armed units that move (def facts, `Def::wreck_m`, read at
+    /// load; measured from wrecks seen at our deaths before: 0.59-0.60, gate03). 0 when the defs name no wrecks
     pub wreck_share: f32,
-    /// The longest a wreck of ours took to appear after its death, in this game (-1 until one is seen)
-    wreck_after: i32,
-    /// Our deaths whose wreck is still to be read: (where, def, frame, unit).
-    wreck_watch: Vec<(Vec3, i32, i32, i32)>,
-    /// The defs whose wreck share has been read.
-    wreck_read: BTreeSet<i32>,
     /// the most our extractors and commander have yielded at once
     pub our_peak_inc: f32,
     /// metal income now (/s)
@@ -502,6 +508,13 @@ impl Brain {
 
     pub fn new(g: &mut Game) -> Brain {
         let defs = Defs::load(g);
+        let wreck_share = defs
+            .all
+            .iter()
+            .filter(|d| d.mobile && d.is_armed() && !d.builder && d.cost_m > 0.0)
+            .map(|d| d.wreck_m / d.cost_m)
+            .fold(0.0, f32::max);
+        g.log(&format!("[ANV-WRECK] share={wreck_share:.2} (the most of the armed movers' wrecks, def facts)"));
         // the facts of every armed mobile unit, once: a fight's outcome is read against them afterwards (rs091: 4 Levelers
         // killed 27 of ours and lost none, and nothing in the log said what a Leveler is); the towers too (rs177: 700
         // metal of `armdl` at the corner extractor against Grunts, and nothing in the log said what it hits); and every
@@ -746,6 +759,9 @@ impl Brain {
             army_ticks: std::cell::Cell::new((0, 0)),
             flow_seen: std::cell::Cell::new(None),
             make_seen: Default::default(),
+            mm_use_seen: std::cell::Cell::new((f32::NAN, i32::MIN / 2)),
+            stall_inc_seen: std::cell::Cell::new((u32::MAX, i32::MIN / 2)),
+            e_low: std::cell::Cell::new((-1, 0.0, 0.0)),
             raid_first_cache: memo::Memo::new("raid_first_cache", memo::Forget::Update),
             held_cache: memo::Memo::new("held_cache", memo::Forget::Update),
             budget: Default::default(),
@@ -762,6 +778,8 @@ impl Brain {
             plan_seen: std::cell::RefCell::new((-1, Default::default())),
             plan_paths: Default::default(),
             pick_order: Default::default(),
+            searches: Default::default(),
+            search_ends: Default::default(),
             tower_seen: Default::default(),
             own_lists_cache: std::cell::RefCell::new((u64::MAX, Default::default())),
             en_cache: memo::Memo::new("en_cache", memo::Forget::Frame),
@@ -793,10 +811,7 @@ impl Brain {
             coarse_fields: memo::Memo::new("coarse_fields", memo::Forget::Unused),
             their_m_inc: 0.0,
             their_income_total: 0.0,
-            wreck_share: 0.0,
-            wreck_watch: Vec::new(),
-            wreck_after: -1,
-            wreck_read: BTreeSet::new(),
+            wreck_share,
             our_peak_inc: 0.0,
             m_inc: 0.0,
             start_m: -1.0,
@@ -1012,7 +1027,71 @@ impl Brain {
         // standing, adds only its own make, a def fact, and is not asked at all: what it reclaims is stock, not income
         // (see `metal_flow`). A standing builder's reclaim was still read as income, and every lab (which makes nothing)
         // asked at every read: `Unit_getResourceMake@update` 2,850 of 2,904 the same at 15:00 (rs275 replayed).
-        let stalled = g.current(g.res_e) < g.pull(g.res_e) * crate::game::TEAM_UPDATE as f32 / 30.0;
+        // in a stall an extractor makes its whole metal or none at each slow update (it pays its upkeep or not), and
+        // every flip moves the team's metal income (`Economy_getIncome`, the last team update's sum of every make): an
+        // income the same to the bit means none flipped. Asked at each team update of a stall instead, the stalled
+        // extractors' makes were 3,675 of 3,714 the answer they had a game minute (sim q11, team 0, 18:00, energy store
+        // empty, `Unit_getResourceMake@update`). `flipped`: the frame the income last moved in a stall; a make kept from
+        // before it is asked again. Only an extractor that can be denied is: one whose half second of upkeep is above the
+        // least energy the store held this team update or the last (`e_low`, read each frame): above it, the engine's
+        // `UseResources` paid it at every slow update. Tested on the whole team's pull instead, every extractor was asked
+        // again at each move of the income: 1,431 of 1,476 makes the answer they had (sim q19, team 0, 19:00)
+        let low = { let (_, a, b) = self.e_low.get(); a.min(b) };
+        let flipped = if g.current(g.res_e) < g.pull(g.res_e) * crate::game::TEAM_UPDATE as f32 / 30.0 {
+            let now = g.income(g.res_m).to_bits();
+            let (was, at) = self.stall_inc_seen.get();
+            let at = if now != was { g.frame } else { at };
+            self.stall_inc_seen.set((now, at));
+            at
+        } else {
+            i32::MIN
+        };
+        // the converters' metal, worked out from the team's use the gadget publishes (`mmUse`, read once a team update):
+        // the gadget spreads that use over the converters by efficiency, the best first, each to its capacity
+        // (`UpdateMetalMakers`), so the metal is the use filling each efficiency's capacity in turn, times that
+        // efficiency. Asked of each converter instead, their makes were 4,261 of 4,371 the answer they had a game minute
+        // (sim q10, team 0, 18:00, `Unit_getResourceMake@update`): only the one converter filled in part changes
+        // read only while a converter of ours stands: without one there is no use to spread (sim q20, 18:00: `mmUse` read
+        // at each of the minute's 120 team updates, the same answer every time)
+        let any_conv = self.world.own.values().any(|o| o.done && self.def(o.def).is_some_and(|d| d.param("energyconv_capacity").is_some()));
+        let mm_use = if !any_conv {
+            -1.0
+        } else {
+            let (was, at) = self.mm_use_seen.get();
+            if g.frame - at >= crate::game::TEAM_UPDATE {
+                let now = g.team_param("mmUse", -1.0);
+                self.mm_use_seen.set((now, g.frame));
+                now
+            } else {
+                was
+            }
+        };
+        let conv_m = (mm_use >= 0.0).then(|| {
+            let mut steps: Vec<(f32, f32)> = Vec::new();
+            for o in self.world.own.values().filter(|o| o.done) {
+                let Some(d) = self.def(o.def) else { continue };
+                let (Some(c), Some(e)) = (
+                    d.param("energyconv_capacity").and_then(|v| v.parse::<f32>().ok()),
+                    d.param("energyconv_efficiency").and_then(|v| v.parse::<f32>().ok()),
+                ) else {
+                    continue;
+                };
+                match steps.iter_mut().find(|s| s.0 == e) {
+                    Some(s) => s.1 += c,
+                    None => steps.push((e, c)),
+                }
+            }
+            steps.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let mut left = mm_use;
+            steps
+                .iter()
+                .map(|&(e, c)| {
+                    let u = left.min(c).max(0.0);
+                    left -= c;
+                    u * e
+                })
+                .sum::<f32>()
+        });
         let mut kept = self.make_seen.borrow_mut();
         let flow: f32 = self
             .world
@@ -1032,18 +1111,27 @@ impl Brain {
                     return d.make_m.max(0.0);
                 }
                 let fixed = !d.builder && d.param("energyconv_capacity").is_none();
-                if fixed && !stalled {
-                    if let Some(&v) = kept.get(&u) {
+                if !fixed && conv_m.is_some() {
+                    return 0.0;
+                }
+                // a converter's make is set by BAR's converter gadget once a team in 15 frames
+                // (`game_energy_conversion.lua` GameFrame, `resourceRefreshRate`), and a stalled extractor's by the
+                // engine at its slow update, once in the same 15 frames: read twice in them by the world's reads (two a
+                // slow pass), the second was the first's answer by construction. Asked at every read, the converters and
+                // stalled extractors were 6,415 of 6,458 makes the answer they had a game minute (sim q02, team 0, 18:00,
+                // `Unit_getResourceMake@update` and `@eco`)
+                if let Some(&(v, at)) = kept.get(&u) {
+                    let paid = d.upkeep_e * crate::game::TEAM_UPDATE as f32 / 30.0 <= low;
+                    if (fixed && (paid || at >= flipped)) || g.frame - at < crate::game::TEAM_UPDATE {
                         return v;
                     }
                 }
                 let made = g.unit_resource_make(u, g.res_m);
-                if fixed {
-                    kept.insert(u, made);
-                }
+                kept.insert(u, (made, g.frame));
                 made
             })
-            .sum();
+            .sum::<f32>()
+            + conv_m.unwrap_or(0.0);
         if any {
             flow
         } else {
@@ -1265,48 +1353,6 @@ impl Brain {
         let c0 = crate::clock::Instant::now();
         let f = g.frame;
         // the starting store is handed out after the AI's init: read it at the first update, before anything is spent
-        // the wrecks of our dead: a wreck appears where the unit died, its resurrect def the unit's, some frames after the
-        // death (rs209 capture: 39 of 57 at +2 frames, 14 at +35-50, the Maces'). A death is watched until its wreck is
-        // read; once a def's share is read, its other deaths need no watching (a heap's def never matches, and a def
-        // seen leaving a wreck once tells its share)
-        if !self.wreck_watch.is_empty() && f % SLOW == 0 {
-            let mut read: Vec<i32> = Vec::new();
-            // a death is looked at until its wreck can no longer come: the longest a wreck of ours took to appear in this
-            // game, and one pass more to look after it (the death script's length, measured here: rs209 2-50 frames).
-            // Looked at every pass until a wreck of its def showed, a death that left none (a heap, one already
-            // reclaimed) was asked of for the rest of the game, and the questions grew with the deaths (rs275 replayed,
-            // 24:00: `getFeaturesIn` 1,934 of 1,942 the answer had)
-            let mut looked: Vec<i32> = Vec::new();
-            for &(p, def, f0, u) in &self.wreck_watch {
-                if f0 >= f || read.contains(&def) {
-                    continue;
-                }
-                if self.wreck_after >= 0 && f - f0 >= self.wreck_after + SLOW {
-                    looked.push(u);
-                }
-                let Some((cost, r)) = self.defs.get(def).map(|d| (d.cost_m, d.radius)) else {
-                    read.push(def);
-                    continue;
-                };
-                for fe in g.features_in(p, r) {
-                    if g.feature_rez_def(fe) == def && cost > 0.0 {
-                        self.wreck_after = self.wreck_after.max(f - f0);
-                        let share = g.feature_value(fe).0 / cost;
-                        read.push(def);
-                        self.wreck_read.insert(def);
-                        if share > self.wreck_share {
-                            self.wreck_share = share;
-                            g.log(&format!(
-                                "[ANV-WRECK] f={f} def={def} share={share:.2} after={}",
-                                f - f0
-                            ));
-                        }
-                    }
-                }
-            }
-            let known = &self.wreck_read;
-            self.wreck_watch.retain(|w| !known.contains(&w.1) && !looked.contains(&w.3));
-        }
         if self.start_m < 0.0 {
             self.start_m = g.current(g.res_m);
             g.log(&format!(
@@ -1789,6 +1835,12 @@ impl Brain {
         // ours: the part of the income the other draws leave, and the store (spent over one reload in dps_paid)
         self.defs.e_ours = (g.income(g.res_e) - g.usage(g.res_e)).max(0.0);
         self.defs.e_sto_ours = g.current(g.res_e);
+        {
+            let (w, a, b) = self.e_low.get();
+            let now = g.frame / crate::game::TEAM_UPDATE;
+            let e = self.defs.e_sto_ours;
+            self.e_low.set(if now == w { (w, a.min(e), b) } else { (now, e, if now == w + 1 { a } else { e }) });
+        }
         // theirs: the storage of what we have seen of them, read as full
         self.defs.e_sto_theirs = self
             .world
@@ -1811,6 +1863,22 @@ impl Brain {
         lap(3, &mut t, &mut acc);
         // the economy forecast, logged at the harness's own sampling of the truth (live_series: every 5 game seconds)
         // so `examples/sim_check.rs` can replay the model against what happened
+        if f % (60 * FPS as i32) == 0 && f > 0 {
+            let s = std::mem::take(&mut *self.searches.borrow_mut());
+            let ends = std::mem::take(&mut *self.search_ends.borrow_mut());
+            let mut v: Vec<(i32, u32)> = s.into_iter().collect();
+            v.sort_by(|a, b| b.1.cmp(&a.1));
+            let names: Vec<String> = v
+                .iter()
+                .map(|&(b, n)| {
+                    let d = self.world.own.get(&b).and_then(|o| self.def(o.def)).map_or("?", |d| d.name.as_str());
+                    let ends: Vec<String> =
+                        ends.iter().filter(|((u, _), _)| *u == b).map(|((_, h), k)| format!("{h}:{k}")).collect();
+                    format!("{d}#{b}={n}({})", ends.join(","))
+                })
+                .collect();
+            g.log(&format!("[ANV-SEARCH] m={} total={} {}", f / (60 * FPS as i32) - 1, v.iter().map(|x| x.1).sum::<u32>(), names.join(" ")));
+        }
         if f % (5 * FPS as i32) == 0 {
             let eco = self.eco(g);
             let st = self.sim_state(g, &eco);
@@ -2044,8 +2112,9 @@ impl Brain {
             let sum = (at.x - a.0).hypot(at.z - a.1) + (at.x - b.0).hypot(at.z - b.1);
             sum > l + k.5 as f32 + 2.0 * (bh + halves.get(&k.0).copied().unwrap_or(0.0))
         });
-        // only a path that comes within the building's ground and the raider's own, give or take one of its steps (a
-        // detour hugs what it goes round at the path's resolution), can have been turned by it. Emptied whole at every
+        // only a path that comes within the building's ground and the raider's own, give or take the step that passes
+        // nearest (a detour hugs what it goes round at the path's resolution), can have its cost changed by it; one
+        // farther keeps its course (`econ::path_near`: the engine's walk again is a route of the same cost). Emptied whole at every
         // building of either side, every tower job asked the engine again for a path to each of ours: 270-1300 a minute,
         // the job 76-202 ms a call live (rs274 21:00-24:00, `q:path_init@raid_paths.miss`), the slowest frame of most
         // minutes from 12:00
@@ -2213,9 +2282,6 @@ impl Brain {
             if let Some(d) = self.def(o.def).filter(|d| !d.mobile) {
                 self.forget_ground(o.pos, d, Some(u), true);
             }
-            if o.done && !self.wreck_read.contains(&o.def) {
-                self.wreck_watch.push((o.pos, o.def, g.frame, u));
-            }
         }
         self.engaged.remove(&u);
         self.leave_claim.remove(&u);
@@ -2308,7 +2374,13 @@ impl Brain {
                 let walk = self.def(q.def).map_or(0.0, |d| d.speed * flight);
                 q.pos.d2(&com.pos) <= w.range + r + body(q.def) + muzzle + walk
             })
-            .map(|q| (q.pos, g.unit_vel(q.id), q.def, q.hp))
+            // a building's velocity is none, told by its def; asked of the buildings in reach too, the velocity at update
+            // was 597 of 804 questions a game minute the answer it had (gate03 replayed, 18:00, `Unit_getVel@update`)
+            .map(|q| {
+                let moves = self.def(q.def).is_some_and(|d| d.mobile);
+                let _scope = crate::tape::Scope::new("com.shot");
+                (q.pos, if moves { g.unit_vel(q.id) } else { Vec3::default() }, q.def, q.hp)
+            })
             .collect();
         let along = |q: Vec3, to: Vec3| -> f32 {
             let (dx, dz) = (to.x - com.pos.x, to.z - com.pos.z);
@@ -2861,6 +2933,7 @@ impl Brain {
                 // asked only of one hit that did not reply, the one case it counts: asked of every army unit at every
                 // look, it was 11.8k of the 14.2k velocity questions a game minute and grew with the army (rs275 replayed,
                 // 19:00, `Unit_getVel@-`)
+                let _scope = crate::tape::Scope::new("ctr.hit");
                 if g.unit_vel(u).len2() <= 0.0 {
                     c.still_hit += dt;
                 }
@@ -3072,6 +3145,7 @@ impl Brain {
                 top: 0.0,
                 by_speed: false,
                 team: -1,
+                read: f,
             },
         );
         if !known {
