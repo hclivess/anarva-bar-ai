@@ -5,6 +5,28 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: energy priced only where it binds; the world model's frame order; towers count the lab's coming fighters
+
+- **The principle (owner: "deriving generic principles from basic math").** A resource is worth what one more of it
+  buys, and nothing while the other input is what limits the jobs (a job draws metal and energy together, one share
+  slows both). pE was positive whenever energy demand at full pace beat income, even with metal the scarcer input.
+  Sim ord1: metal 0, energy full (1342-1650) 2:30-6:30; at 1:35 pE=2.14 put the second constructor on a Geothermal
+  (475 s alone) beside three extractors, 3 extractors held 2:00-7:00. Now `dem_e_run` = upkeep + build draw x
+  `m_cover`, the mirror of pM's `e_cover` (econ.rs).
+- **The world model's frame order** now matches the engine (tape `F f` / `E 3 f` / events): the update, then the sim,
+  then its events; orders applied at the sim after the update that gave them (examples/play.rs, play.rs). ord1: no
+  unanswered questions, no misses.
+- **Towers count the fighters our lab makes before the raid has killed** (`lab=` in the tower note, tower.rs): sim
+  cvseq21 f=2266, `tower:armllt v=6745 have=0` against an extractor's 2291. Without it, pe2: 22 towers, extractors
+  4/5/6 at 3-5 min; with it, pe1: 13 towers.
+- **Result in memory, against the Comet Catcher 1v1 winners** (pe1, 10 min): extractors 2/4/6/7/10/12/14/15/18/22
+  (winners 2.6/3.2/5.8/8.6/11.4/14.4/17.1/20.0/22.3/24.3); army 183/637/1156/1642 at 3-6 min (winners 338/602/850/1123).
+- **Still open: the plan is a forecast nobody keeps.** The order search scored the Geothermal plan on 12 constructors
+  from the lab (`b12`); the lab, deciding alone, made Pawns. Next: the lab's choice weighed through the committed
+  plan's own run, and a replan only when the plan's forecast breaks.
+- gate14 can no longer judge the code: the replay leaves it at 0:30 (an unanswered site question), and the frame it
+  then times (44 ms at 1:00) is a guess. A new gate tape is recorded (gate15).
+
 ## 2026-12-04: a corpse answers as it stood (the model's 12-minute freeze); constructors valued as a schedule
 
 - **The freeze (world-model parity).** Played 20 minutes in memory (sim cvseq20), our side stopped building at 8:00:

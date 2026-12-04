@@ -308,7 +308,9 @@ engine's own functions. A tape recorded before 2026-12-04 holds none of these fa
 Make and upkeep come in each unit's slow update (every 15 frames, half a second's worth, the upkeep all or nothing
 beside the builders' steps: Recoil `CUnit::SlowUpdate`), so a stall cuts extraction as in the engine.
 A builder's order on a finished building ends at its slow update, as Recoil's `CBuilderCAI` ends it, and only then is it
-idle. The brain's orders are applied at the next frame: an AI's command goes out as a net message. That is the floor of
+idle. Each frame runs in the engine's order (the tape's `F f`, `E 3 f`, then the frame's events): the brain's update reads
+the world as the last sim left it, then the sim runs and its events are told. The brain's orders are applied at the
+start of the sim after the update that gave them: an AI's command goes out as a net message. That is the floor of
 the delay; the engine's own delay is not measured yet. So the late idle meets the next order there too (gate14).
 Not modelled (don't judge these here): features and reclaim, pathing (a cliff is no detour), acceleration and turning,
 accuracy and projectile flight (every shot hits at once), experience (health, fire rate, BAR's range growth), build slope, water beyond the depth test, a death script's length (a corpse stays listed one frame and answers questions as it stood), air, cloak,

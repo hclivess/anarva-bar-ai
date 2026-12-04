@@ -214,6 +214,9 @@ engine site search (rs259, rs261). With none buildable: `[ANV-TIDE] f= u= <name>
 joins `nosite=`. Any other energy building within `max(build distance, speed x (H - build))` of home.
 **Value:** `short = e_short(travel + build, left)`, `useful = min(rate, short)`,
 `v = (useful x pE + (rate - useful) x e_floor) x left - cost`.
+pE is above the converter floor only where energy binds: short of the upkeep plus the build draw at the share metal
+covers (`m_cover`, the mirror of pM's `e_cover`). With metal the scarcer input, more energy buys nothing (sim ord1:
+metal 0 and energy full 2:30-6:30, a Geothermal at 1:35 under pE=2.14; pe1: extractors 6/10/14/22 at 3/5/7/10 min).
 Then: when a lab is planned, its energy draw at the share metal can feed it joins the shortage (`e_short_with`); the
 extra useful energy adds `more x (per_e x price - e_floor) x left` (rs120, rs132; Hooked winners 1415ee6a Tidal 46 s, lab
 54 s; f2b2c46a Tidal 27 s, lab 38 s).

@@ -63,21 +63,28 @@ fn main() {
     let deliver = |ais: &mut Vec<(SkirmishAI::game::Game, SkirmishAI::brain::Brain)>,
                    logs: &mut Logs,
                    emit: &mut dyn FnMut(usize, Vec<String>, &mut Logs),
-                   frame: Option<i32>| {
+                   frame: Option<i32>,
+                   update: bool| {
+        // the engine's order in a frame (the tape: `F f`, `E 3 f`, then the frame's events): the AI's update reads the
+        // world as the last sim left it, then the sim runs and tells what happened. Run the other way round, the update
+        // read the frame's sim before its events: a unit killed in it answered as gone, at (0,0) (sim cvseq20)
         for (t, (g, b)) in ais.iter_mut().enumerate() {
             let id = t as i32;
-            let evs = std::mem::take(&mut w.borrow_mut().events[t]);
             tape::world_frame(id, frame.unwrap_or(-1));
-            if let Some(f) = frame {
-                engine::dispatch(g, b, 3, &[f as f64]);
-            }
-            for e in evs {
-                engine::dispatch(g, b, e[0] as i32, &e[1..]);
+            if update {
+                if let Some(f) = frame {
+                    engine::dispatch(g, b, 3, &[f as f64]);
+                }
+            } else {
+                let evs = std::mem::take(&mut w.borrow_mut().events[t]);
+                for e in evs {
+                    engine::dispatch(g, b, e[0] as i32, &e[1..]);
+                }
             }
             emit(t, tape::take_log(), logs);
         }
     };
-    deliver(&mut ais, &mut logs, &mut emit, None);
+    deliver(&mut ais, &mut logs, &mut emit, None, false);
 
     let mut summary = std::io::BufWriter::new(std::fs::File::create(format!("{g00}/play.txt")).expect("summary"));
     let _ = writeln!(summary, "tape: {tape_path}");
@@ -87,8 +94,9 @@ fn main() {
     // questions are set against (`[ANV-ASK]` units=), as `decide --check` counts them on a replay
     let mut units: Vec<std::collections::BTreeMap<i32, (f64, f64)>> = vec![Default::default(); teams];
     for f in 0..=last {
+        deliver(&mut ais, &mut logs, &mut emit, Some(f), true);
         w.borrow_mut().step();
-        deliver(&mut ais, &mut logs, &mut emit, Some(f));
+        deliver(&mut ais, &mut logs, &mut emit, Some(f), false);
         for (t, (_, b)) in ais.iter().enumerate() {
             let u = units[t].entry(f / (30 * 60)).or_insert((0.0, 0.0));
             u.0 += (b.world.own.len() + b.world.enemies.len()) as f64;

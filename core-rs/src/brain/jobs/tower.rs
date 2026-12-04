@@ -325,6 +325,25 @@ impl Brain {
                         hp: have.hp + f.hp,
                     };
                 }
+                // and the fighters our lab makes until then: out at its build power or our metal income, whichever is less,
+                // then the walk. A player builds a tower only where the army it will have can't be in time; counting the
+                // fighters standing alone, a raid too weak to kill quickly (`by=795`: all of the horizon) read every site
+                // held by nothing, and the first constructor's first job was a Light Laser Tower 430 from home ahead of 20
+                // open extractors (sim cvseq21 f=2266: `tower:armllt@1184,3280 v=6745 [worth=4496 have=0 ... alt=0/n0.00]`
+                // against `mex v=2291`; 3 extractors at 3:00, the Comet Catcher winners 5.8)
+                let mut lab_n = 0.0f32;
+                if let Some((lp, lbp, fd)) = alt_lab {
+                    let rate = (lbp / fd.build_time.max(f32::EPSILON))
+                        .min(eco.m_inc / fd.cost_m.max(f32::EPSILON));
+                    lab_n = ((raid_at + t_kill - reach(&(lp, fd), at)).max(0.0) * rate).max(0.0);
+                    if lab_n > 0.0 {
+                        let f = self.force_of(&[(fd.id, lab_n)], &vs_raid);
+                        have = Force {
+                            dps: have.dps + f.dps,
+                            hp: have.hp + f.hp,
+                        };
+                    }
+                }
                 let f = tower(d);
                 // the frames in its reach go up as the job at their own site; here they stand as towers
                 let own_frame = frames.get(ci).map(|fr| fr.1);
@@ -362,6 +381,9 @@ impl Brain {
                         .map(|(_, fd)| (fd.1.id, 1.0)),
                 );
                 vs.extend(guard);
+                if let Some((_, _, fd)) = alt_lab.filter(|_| lab_n > 0.0) {
+                    vs.push((fd.id, lab_n));
+                }
                 let vs = merge_kinds(&vs);
                 let en_bare = if vs.is_empty() {
                     en
@@ -406,7 +428,7 @@ impl Brain {
                 });
                 let v = worth * gain - cost - alt;
                 if best.as_ref().is_none_or(|x| v > x.0) {
-                    best = Some((v, at, format!("[worth={worth:.0} have={:.0} with={:.0} en={en:.0} bare={en_bare:.0} guard={:.0} covers={covered} frame={:.2} enw={en_with:.0} alt={alt:.0}/n{:.2}/out{:.0}/by{:.0} at={:.0},{:.0}", have.strength(), with.strength(), guard.map_or(-1.0, |x| x.1), own_frame.unwrap_or(-1.0), alt_in.0, alt_in.1, (raid_at + t_kill).max(tt + tb), at.x, at.z), worth * gain, held));
+                    best = Some((v, at, format!("[worth={worth:.0} have={:.0} with={:.0} en={en:.0} bare={en_bare:.0} guard={:.0} lab={lab_n:.1} covers={covered} frame={:.2} enw={en_with:.0} alt={alt:.0}/n{:.2}/out{:.0}/by{:.0} at={:.0},{:.0}", have.strength(), with.strength(), guard.map_or(-1.0, |x| x.1), own_frame.unwrap_or(-1.0), alt_in.0, alt_in.1, (raid_at + t_kill).max(tt + tb), at.x, at.z), worth * gain, held));
                 }
             }
             drop(_tl);

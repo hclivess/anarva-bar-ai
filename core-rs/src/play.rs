@@ -434,8 +434,10 @@ pub struct Play {
     ending: std::collections::BTreeSet<i32>,
     /// the brain's orders of this frame: an AI's command goes out as a net message and the engine applies it at a later
     /// sim frame, after the frame's slow updates (gate14 f=301: the Bot Lab ordered in the update, the builder's idle for
-    /// the Solar done at 286 told the same frame); applied at the next frame's start, the floor of that delay
-    pending: Vec<(i32, Order, i16)>,
+    /// the Solar done at 286 told the same frame); applied at the start of the sim frame after the update's own (the
+    /// update of frame f comes before frame f's sim, the tape's `F f` / `E 3 f` / events), the floor of that delay. With
+    /// it, the frame of the update that gave it
+    pending: Vec<(i32, Order, i16, i32)>,
 }
 
 fn d2(a: &[f32; 3], b: &[f32; 3]) -> f32 {
@@ -790,7 +792,9 @@ impl Play {
         self.frame += 1;
         let f = self.frame;
         self.corpses.retain(|c| c.1 >= f);
-        for (u, o, opt) in std::mem::take(&mut self.pending) {
+        let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending).into_iter().partition(|p| p.3 < f);
+        self.pending = later;
+        for (u, o, opt, _) in now {
             self.apply(u, o, opt);
         }
         self.update_wind();
@@ -1305,7 +1309,9 @@ impl Play {
     }
 
     fn give(&mut self, u: i32, o: Order, opt: i16) {
-        self.pending.push((u, o, opt));
+        // asked in the update of the frame after the last sim (`step` comes after the update)
+        let at = self.frame + 1;
+        self.pending.push((u, o, opt, at));
     }
 
     fn apply(&mut self, u: i32, o: Order, opt: i16) {

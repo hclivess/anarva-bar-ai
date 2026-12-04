@@ -433,7 +433,18 @@ impl Brain {
         // and the metal our extractors fail to make for want of their upkeep is held back by energy too (rs052: m_inc 6.6
         // against 11.2 with the extractors standing, while energy was valued only for the building it let run)
         let lost_m = (m_full - m_inc).max(0.0);
-        let p_e = if dem_e > 0.0 && e_inc < dem_e {
+        // - and only where energy is what holds the jobs back. A job draws metal and energy together (the engine slows
+        // it by one share, sim.rs): when metal covers less of its draw than energy does, more energy buys nothing but
+        // the upkeep, the price of the input that does not bind being zero (sim ord1: metal 0 and energy 1342-1650
+        // full 2:30-6:30, while pE=2.14 at 1:35 put the second constructor on a Geothermal for six minutes beside
+        // three extractors; the same rule `e_cover` gives metal above)
+        let m_cover = if dem_m > 0.0 {
+            ((m_inc + m_cur / run.max(1.0 / FPS)) / dem_m).min(1.0)
+        } else {
+            1.0
+        };
+        let dem_e_run = e_upkeep + (dem_e - e_upkeep).max(0.0) * m_cover;
+        let p_e = if dem_e > 0.0 && e_inc < dem_e_run {
             ((dem_m * use_m + lost_m) / dem_e).max(floor)
         } else {
             floor
