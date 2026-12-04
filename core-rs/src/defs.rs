@@ -116,6 +116,10 @@ pub struct Def {
     pub idle_heal: f32,
     pub idle_time: i32,
     pub max_slope: f32,
+    /// the engine's slowing on a slope (`MoveDef::slopeMod`: speed x 1/(1 + uphill slope x slopeMod)) - move fact
+    pub slope_mod: f32,
+    /// which terrain-type speed applies (`MoveDef::speedModClass`: 0 tank, 1 bot, 2 hover, 3 ship; -1 none)
+    pub speed_class: i32,
     /// stands or moves in water (a ship, a hovercraft, a floating or underwater building): what a torpedo can hit
     pub in_water: bool,
     /// the least water depth it moves in (a ship or a submarine: above 0, it can't stand on land) - unit fact
@@ -464,8 +468,11 @@ impl Defs {
                 d.max_slope = cb!(g, UnitDef_MoveData_getMaxSlope, id);
                 d.move_xsize = cb!(g, UnitDef_MoveData_getXSize, id);
                 d.max_depth = if d.in_water { f32::INFINITY } else { cb!(g, UnitDef_MoveData_getDepth, id) };
+                d.slope_mod = cb!(g, UnitDef_MoveData_getSlopeMod, id);
+                d.speed_class = cb!(g, UnitDef_MoveData_getSpeedModClass, id);
             } else {
                 d.path_type = -1;
+                d.speed_class = -1;
             }
             // mobile as the engine decides it (UnitDef::IsImmobileUnit): a move type or flight. canMove alone is not:
             // BAR's labs carry it, for their rally orders (rs008: no lab was a factory, none was ever built)

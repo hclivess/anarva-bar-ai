@@ -132,6 +132,8 @@ What self-play found in the world itself (self01, 2026-12-03), each fixed in `pl
 - Shipyards, Decades and Tidals went up on a map with no water: a site now needs the water its def asks for
   (`getMinWaterDepth`), and the rest stands on land unless it floats.
 
+Units walk at the engine's ground speed (uphill slope, water depth, terrain type: `ground::speed_mod`, the same the
+brain's walk fields cost by; hovercraft and ships at their def speed).
 Still unmodelled (features and reclaim, pathing round the ground, terrain under fire, the commander's death blast):
 [SCRIPT_SIGHT.md](../../SCRIPT_SIGHT.md).
 

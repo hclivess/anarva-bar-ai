@@ -1060,6 +1060,37 @@ unsafe extern "C" fn w_UnitDef_MoveData_getMaxSlope(id: c_int, unitDefId: c_int)
     }
 }
 
+unsafe extern "C" fn w_UnitDef_MoveData_getSlopeMod(id: c_int, unitDefId: c_int) -> c_float {
+    let mut k = String::from("UnitDef_MoveData_getSlopeMod");
+    tape::kn(&mut k, unitDefId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().UnitDef_MoveData_getSlopeMod.expect("UnitDef_MoveData_getSlopeMod"))(id, unitDefId));
+        let mut a = Ans::default();
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "UnitDef_MoveData_getSlopeMod");
+        a.get_n(&mut j) as c_float
+    }
+}
+
+unsafe extern "C" fn w_UnitDef_MoveData_getDepthMod(id: c_int, unitDefId: c_int, height: c_float) -> c_float {
+    let mut k = String::from("UnitDef_MoveData_getDepthMod");
+    tape::kn(&mut k, unitDefId as f64);
+    tape::kn(&mut k, height as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().UnitDef_MoveData_getDepthMod.expect("UnitDef_MoveData_getDepthMod"))(id, unitDefId, height));
+        let mut a = Ans::default();
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "UnitDef_MoveData_getDepthMod");
+        a.get_n(&mut j) as c_float
+    }
+}
+
 unsafe extern "C" fn w_UnitDef_MoveData_getPathType(id: c_int, unitDefId: c_int) -> c_int {
     let mut k = String::from("UnitDef_MoveData_getPathType");
     tape::kn(&mut k, unitDefId as f64);
@@ -1071,6 +1102,21 @@ unsafe extern "C" fn w_UnitDef_MoveData_getPathType(id: c_int, unitDefId: c_int)
         r
     } else {
         let (a, mut j) = tape::answer(id, &k, "UnitDef_MoveData_getPathType");
+        a.get_n(&mut j) as c_int
+    }
+}
+
+unsafe extern "C" fn w_UnitDef_MoveData_getSpeedModClass(id: c_int, unitDefId: c_int) -> c_int {
+    let mut k = String::from("UnitDef_MoveData_getSpeedModClass");
+    tape::kn(&mut k, unitDefId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().UnitDef_MoveData_getSpeedModClass.expect("UnitDef_MoveData_getSpeedModClass"))(id, unitDefId));
+        let mut a = Ans::default();
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "UnitDef_MoveData_getSpeedModClass");
         a.get_n(&mut j) as c_int
     }
 }
@@ -1705,6 +1751,40 @@ unsafe extern "C" fn w_Map_getGravity(id: c_int) -> c_float {
     }
 }
 
+unsafe extern "C" fn w_Map_getWaterDamage(id: c_int) -> c_float {
+    let mut k = String::from("Map_getWaterDamage");
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().Map_getWaterDamage.expect("Map_getWaterDamage"))(id));
+        let mut a = Ans::default();
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "Map_getWaterDamage");
+        a.get_n(&mut j) as c_float
+    }
+}
+
+unsafe extern "C" fn w_Map_getSpeedModMap(id: c_int, speedModClass: c_int, speedMods: *mut c_float, speedMods_sizeMax: c_int) -> c_int {
+    let mut k = String::from("Map_getSpeedModMap");
+    tape::kn(&mut k, speedModClass as f64);
+    tape::kn(&mut k, if speedMods.is_null() { 0.0 } else { 1.0 });
+    tape::kn(&mut k, speedMods_sizeMax as f64);
+    if tape::recording(id) {
+        tape::fill_f32(speedMods, speedMods_sizeMax);
+        let r = tape::timed(|| (tape::real().Map_getSpeedModMap.expect("Map_getSpeedModMap"))(id, speedModClass, speedMods, speedMods_sizeMax));
+        let mut a = Ans::default();
+        a.filled_f32(speedMods, speedMods_sizeMax);
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "Map_getSpeedModMap");
+        a.put_f32(&mut j, speedMods, speedMods_sizeMax as usize);
+        a.get_n(&mut j) as c_int
+    }
+}
+
 unsafe extern "C" fn w_Map_isPossibleToBuildAt(id: c_int, unitDefId: c_int, pos_posF3: *mut c_float, facing: c_int) -> bool {
     let mut k = String::from("Map_isPossibleToBuildAt");
     tape::kn(&mut k, unitDefId as f64);
@@ -2315,7 +2395,10 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.UnitDef_MoveData_getXSize = Some(w_UnitDef_MoveData_getXSize);
     c.UnitDef_MoveData_getDepth = Some(w_UnitDef_MoveData_getDepth);
     c.UnitDef_MoveData_getMaxSlope = Some(w_UnitDef_MoveData_getMaxSlope);
+    c.UnitDef_MoveData_getSlopeMod = Some(w_UnitDef_MoveData_getSlopeMod);
+    c.UnitDef_MoveData_getDepthMod = Some(w_UnitDef_MoveData_getDepthMod);
     c.UnitDef_MoveData_getPathType = Some(w_UnitDef_MoveData_getPathType);
+    c.UnitDef_MoveData_getSpeedModClass = Some(w_UnitDef_MoveData_getSpeedModClass);
     c.UnitDef_getWeaponMounts = Some(w_UnitDef_getWeaponMounts);
     c.UnitDef_WeaponMount_getWeaponDef = Some(w_UnitDef_WeaponMount_getWeaponDef);
     c.UnitDef_WeaponMount_getOnlyTargetCategory = Some(w_UnitDef_WeaponMount_getOnlyTargetCategory);
@@ -2356,6 +2439,8 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.Map_getCurWind = Some(w_Map_getCurWind);
     c.Map_getTidalStrength = Some(w_Map_getTidalStrength);
     c.Map_getGravity = Some(w_Map_getGravity);
+    c.Map_getWaterDamage = Some(w_Map_getWaterDamage);
+    c.Map_getSpeedModMap = Some(w_Map_getSpeedModMap);
     c.Map_isPossibleToBuildAt = Some(w_Map_isPossibleToBuildAt);
     c.Map_findClosestBuildSite = Some(w_Map_findClosestBuildSite);
     c.FeatureDef_getContainedResource = Some(w_FeatureDef_getContainedResource);

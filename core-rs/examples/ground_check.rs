@@ -21,7 +21,7 @@ fn main() {
     }
     let mut movers = SkirmishAI::det::HashMap::default();
     for d in b.defs.all.iter().filter(|d| d.path_type >= 0) {
-        movers.entry(d.path_type).or_insert(Mover { max_slope: d.max_slope, max_depth: f32::INFINITY, min_water: d.min_water });
+        movers.entry(d.path_type).or_insert(Mover { slope_mod: 0.0, class: -1, depth_mod: Vec::new(), max_slope: d.max_slope, max_depth: f32::INFINITY, min_water: d.min_water });
     }
     let t = std::time::Instant::now();
     let ground = Ground::new(b.slope.clone(), b.slope_w, &[], movers);

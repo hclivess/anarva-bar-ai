@@ -250,7 +250,7 @@ from BARb.
 | A unit's order queue | the first time | we order that unit (`Game::command`: only its queue goes), an order of it is done or it falls idle, dies or changes hands (`EVENT_COMMAND_FINISHED`, `EVENT_UNIT_IDLE`...: `forget_orders`); and each update while an order we sent has not reached it (`orders_sent`: some 30-50 frames, no event tells it; a build until its own order is in the queue, another order until the queue changes). Until the game has told one finished order (a tape recorded before the event was read), at every event as before | `game.rs`, `engine.rs` |
 | A build check at a site | the first time | a building lands near it (`ground_seen`) | `brain/econ.rs` |
 | A build-site search (`Map_findClosestBuildSite`) | the first time for (def, place, radius, spacing, facing) | a building lands near it; a search not kept is a counted look of its own (`BUILD`: up to 137 in one frame uncounted, 35.7 ms, rs275 f=41180) | `brain/site.rs` `build_site` |
-| A walk's length (a builder's, a lab's constructor, a scout's road, a lab site's door) | never: read off the ground model as the start's walks are (`path_len` -> `walk_len`), a field per walk end kept while in use and trimmed as below; the engine is asked only for a move type the model has no ground for, kept until a building lands inside the walk's ellipse (`forget_ground`) and trimmed once the cache holds twice what it held after its last trim | - | `brain/econ.rs` `path_len`, `brain/start.rs` `walk_len` |
+| A walk's length (a builder's, a lab's constructor, a scout's road, a lab site's door) | never: read off the ground model as the start's walks are (`path_len` -> `walk_len`), as time at full speed (each step x the engine's ground factor, `ground::speed_mod`: uphill slope, water depth, terrain type; read once with the ground), a field per walk end kept while in use and trimmed as below; the engine is asked only for a move type the model has no ground for, kept until a building lands inside the walk's ellipse (`forget_ground`) and trimmed once the cache holds twice what it held after its last trim | - | `brain/econ.rs` `path_len`, `brain/start.rs` `walk_len` |
 | The start's walks (the commander's and their box's, before frame 0) | never: read off the ground model (`Coarse` pieces of the slope map, a field per walk end, kept while in use; `walk_len`); the engine is asked only when the model has no ground for the mover | - (the start is chosen once) | `brain/start.rs`, `brain/ground.rs` |
 | A def's deepest water (`UnitDef_MoveData_getDepth`) | once per def | never (a def fact) | `defs.rs` |
 | A def's move footprint (`UnitDef_MoveData_getXSize`: the squares the engine tests under a start) | once per def | never (a def fact) | `defs.rs`, `brain/start.rs` `refused` |
@@ -706,9 +706,14 @@ the AI's time goes: a site search for 3 Floating Converters took 19 s on land (s
 map has no water deep enough (`closest_site`, the deepest point read once), and the rings of offsets it searches are
 kept per radius.
 Water is modelled only as far as depth: a site needing water fails at once on a map without it.
+A unit walks at its def speed times the engine's ground factor (`ground::speed_mod`, Recoil `CMoveMath::GetPosSpeedMod`
+with the move direction, tanks and bots): uphill slope x `slopeMod` (downhill free), the water's cost and
+`GetDepthMod` under water, the terrain type's speed (`Map_getSpeedModMap`); the brain's walk fields cost each step the
+same way. A tape recorded before 2026-12-04 holds none of these facts: the factor is 1 there.
 Make and upkeep come in each unit's slow update (every 15 frames, half a second's worth, the upkeep all or nothing
 beside the builders' steps: Recoil `CUnit::SlowUpdate`), so a stall cuts extraction as in the engine.
 Not modelled (don't judge these here): features and reclaim, pathing (a cliff is no detour), acceleration and turning,
+hovercraft and ship speed rules (`HoverSpeedMod`, `ShipSpeedMod`),
 accuracy and projectile flight (every shot hits at once), build slope, water beyond the depth test, air, cloak,
 stockpiles, the D-gun. Found against the engine's source (2026-12-04 audit, Recoil and BAR master), still to model:
 - sight and radar: circles, where the engine traces rays over the ground from `losHeight`/`radarHeight`; radar off

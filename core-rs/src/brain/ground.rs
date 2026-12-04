@@ -20,14 +20,44 @@ use std::collections::BinaryHeap;
 /// heightmap square)
 pub const SQ: f32 = 16.0;
 
-/// What a move type can stand on: its max slope (the slope map's own scale) and the water depths it moves in
-#[derive(Clone, Copy, Debug)]
+/// What a move type can stand on: its max slope (the slope map's own scale) and the water depths it moves in; and how
+/// the ground slows it (`speed_mod`)
+#[derive(Clone, Debug, Default)]
 pub struct Mover {
     pub max_slope: f32,
     /// the deepest water it walks (land units; ships and hovercraft: infinite)
     pub max_depth: f32,
     /// the least water it needs (ships: above 0)
     pub min_water: f32,
+    /// `Def::slope_mod`, `Def::speed_class`, `Def::depth_mod`
+    pub slope_mod: f32,
+    pub class: i32,
+    pub depth_mod: Vec<f32>,
+}
+
+/// The engine's speed factor for a ground mover on one square, walking along `dir` (a unit xz vector): Recoil
+/// `CMoveMath::GetPosSpeedMod` with the move direction (what `GroundMoveType` moves by), for tanks and bots:
+/// 1/(1 + max(0, slope x dirSlopeMod) x slopeMod), dirSlopeMod = -dir . the ground's 2D normal (downhill costs nothing),
+/// x the water's cost and the depth modifier under water, x the terrain type's speed. Hovercraft and ships have their
+/// own rules (`HoverSpeedMod`, `ShipSpeedMod`), not modelled: 1. A fact the engine didn't give (an old tape: no depth
+/// modifiers, no typemap) leaves its factor out
+pub fn speed_mod(m: &Mover, slope: f32, grad: (f32, f32), depth: f32, dir: (f32, f32), terrain: f32, water_cost: f32) -> f32 {
+    if m.class != 0 && m.class != 1 {
+        return 1.0;
+    }
+    let dsm = (grad.0 * dir.0 + grad.1 * dir.1) / (1.0 + grad.0 * grad.0 + grad.1 * grad.1).sqrt();
+    let mut s = 1.0 / (1.0 + (slope * dsm).max(0.0) * m.slope_mod);
+    if depth > 0.0 {
+        s *= water_cost;
+        // (a depth modifier of 0 in shallow water is a fact not given, not a wall: the engine's is 1/c there, c >= 0)
+        if m.depth_mod.first().is_some_and(|f| *f > 0.0) {
+            let k = (depth.floor() as usize).min(m.depth_mod.len() - 1);
+            let k1 = (k + 1).min(m.depth_mod.len() - 1);
+            let t = (depth - k as f32).clamp(0.0, 1.0);
+            s *= m.depth_mod[k] * (1.0 - t) + m.depth_mod[k1] * t;
+        }
+    }
+    s * terrain
 }
 
 pub struct Ground {
@@ -36,6 +66,12 @@ pub struct Ground {
     slope: Vec<f32>,
     /// water depth per square (0 on land), from the heightmap (the mean of its four heightmap squares)
     depth: Vec<f32>,
+    /// the ground's rise per elmo (x, z) per square, from the heightmap (`speed_mod`'s normal)
+    grad: Vec<(f32, f32)>,
+    /// the terrain types' speed per square, by move class (`Game::speed_mod_map`; none: 1)
+    terrain: HashMap<i32, Vec<f32>>,
+    /// `Game::water_cost`
+    water_cost: f32,
     /// squares a standing building covers (either side)
     blocked: RefCell<Vec<bool>>,
     movers: HashMap<i32, Mover>,
@@ -59,16 +95,46 @@ impl Ground {
                 (-mean).max(0.0)
             })
             .collect();
+        // the rise across each square, from the heightmap 16 elmos apart (8-elmo heightmap squares)
+        let grad = (0..w * h)
+            .map(|i| {
+                let (x, z) = (i % w, i / w);
+                let hh = heights.len() / hw.max(1);
+                if hh < 2 || hw < 2 {
+                    return (0.0, 0.0);
+                }
+                // (the far edge of the last square reads its own row: the map's edge)
+                let at = |dx: usize, dz: usize| heights[(2 * z + dz).min(hh - 1) * hw + (2 * x + dx).min(hw - 1)];
+                let (a, b, c, d) = (at(0, 0), at(2, 0), at(0, 2), at(2, 2));
+                (((b + d) - (a + c)) / 32.0, ((c + d) - (a + b)) / 32.0)
+            })
+            .collect();
         Ground {
             w,
             h,
             slope,
             depth,
+            grad,
+            terrain: Default::default(),
+            water_cost: 1.0,
             blocked: RefCell::new(vec![false; w * h]),
             movers,
             fields: Default::default(),
             made: Default::default(),
         }
+    }
+
+    /// The ground's speeds, read once with it: the terrain types' per move class and the water's cost
+    pub fn set_terrain(&mut self, terrain: HashMap<i32, Vec<f32>>, water_cost: f32) {
+        self.terrain = terrain;
+        self.water_cost = water_cost;
+    }
+
+    /// The time a step on square `i` along `dir` costs, as elmos at full speed: 1/`speed_mod` (infinite: it can't move)
+    fn pace(&self, m: &Mover, i: usize, dir: (f32, f32)) -> f32 {
+        let t = self.terrain.get(&m.class).and_then(|v| v.get(i)).copied().unwrap_or(1.0);
+        let s = speed_mod(m, self.slope[i], self.grad[i], self.depth[i], dir, t, self.water_cost);
+        if s > 0.0 { 1.0 / s } else { f32::INFINITY }
     }
 
     pub fn knows(&self, pt: i32) -> bool {
@@ -150,7 +216,7 @@ impl Ground {
 
     /// The field to `to` for move type `pt`: kept, or made now (counted in `made`)
     pub fn field(&self, pt: i32, to: Vec3, now: i32) -> Option<std::rc::Rc<Vec<f32>>> {
-        let m = *self.movers.get(&pt)?;
+        let m = self.movers.get(&pt)?.clone();
         let key = (pt, self.sq(to) as u32);
         if let Some(v) = self.fields.borrow_mut().get_mut(&key) {
             v.1 = now;
@@ -166,7 +232,8 @@ impl Ground {
         Some(f)
     }
 
-    /// Dijkstra from the place's square over the move type's ground. A place on ground the mover can't stand on (an
+    /// Dijkstra from the place's square over the move type's ground, each step costed by the time the engine's mover
+    /// takes on it (`pace`, as elmos at full speed: a walk's value over the def speed is its time). A place on ground the mover can't stand on (an
     /// extractor on a ledge, a site inside a building's footprint) is reached from its neighbours: the search starts at
     /// it whatever it is
     fn make(&self, m: &Mover, start: usize) -> Vec<f32> {
@@ -200,7 +267,9 @@ impl Ground {
                         continue;
                     }
                 }
-                let nd = di + if dx != 0 && dz != 0 { diag } else { SQ };
+                // the walker steps from n to i: the engine slows it by n's ground in that direction
+                let len = if dx != 0 && dz != 0 { diag } else { SQ };
+                let nd = di + len * self.pace(m, n, (-dx as f32 * SQ / len, -dz as f32 * SQ / len));
                 if nd < d[n] {
                     d[n] = nd;
                     // non-negative floats order as their bits
@@ -262,8 +331,8 @@ pub struct Coarse {
     piece: Vec<u32>,
     /// each piece's middle: its square nearest the mean of its squares (x, z in elmos)
     mid: Vec<(f32, f32)>,
-    /// each piece's neighbours and the step's length (elmos)
-    next: Vec<Vec<(u32, f32)>>,
+    /// each piece's neighbours and the step's time each way (elmos at full speed: out to it, back from it; `pace`)
+    next: Vec<Vec<(u32, f32, f32)>>,
     /// the part of the ground each piece is in: pieces joined by steps, the same part both ways (a field reaches every
     /// piece of its seeds' parts and no other)
     part: Vec<u32>,
@@ -279,7 +348,7 @@ pub struct Coarse {
 impl Ground {
     /// The move type's pieces (made from the fine ground as it stands now: buildings' footprints included)
     pub fn coarse(&self, pt: i32, bs: usize) -> Option<Coarse> {
-        let m = *self.movers.get(&pt)?;
+        let m = self.movers.get(&pt)?.clone();
         let (w, h) = (self.w, self.h);
         let blocked = self.blocked.borrow();
         let ok: Vec<bool> = (0..w * h).map(|i| self.stands(&m, i, &blocked)).collect();
@@ -336,7 +405,29 @@ impl Ground {
                 .unwrap();
             mid.push(best);
         }
-        let mut next: Vec<Vec<(u32, f32)>> = vec![Vec::new(); mid.len()];
+        // a step's time each way between two middles: its length x the mean pace of the standing squares under the line
+        // (sampled at half squares, as `clear` reads it), each way's direction its own (uphill one way is downhill back)
+        let cost = |a: (f32, f32), b: (f32, f32)| -> (f32, f32) {
+            let len = ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
+            if len <= 0.0 {
+                return (0.0, 0.0);
+            }
+            let dir = ((b.0 - a.0) / len, (b.1 - a.1) / len);
+            let n = ((b.0 - a.0).abs().max((b.1 - a.1).abs()) / SQ * 2.0).ceil().max(1.0) as usize;
+            let (mut fw, mut bw, mut k) = (0.0, 0.0, 0.0);
+            for j in 0..=n {
+                let t = j as f32 / n as f32;
+                let (x, z) = (((a.0 + (b.0 - a.0) * t) / SQ) as usize, ((a.1 + (b.1 - a.1) * t) / SQ) as usize);
+                let i = z.min(h - 1) * w + x.min(w - 1);
+                if ok[i] {
+                    fw += self.pace(&m, i, dir);
+                    bw += self.pace(&m, i, (-dir.0, -dir.1));
+                    k += 1.0;
+                }
+            }
+            if k > 0.0 { (len * fw / k, len * bw / k) } else { (len, len) }
+        };
+        let mut next: Vec<Vec<(u32, f32, f32)>> = vec![Vec::new(); mid.len()];
         for i in 0..w * h {
             let p = piece[i];
             if p == u32::MAX {
@@ -348,7 +439,8 @@ impl Ground {
                     let q = piece[n];
                     if q != p && !next[p as usize].iter().any(|e| e.0 == q) {
                         let (a, b) = (mid[p as usize], mid[q as usize]);
-                        next[p as usize].push((q, ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()));
+                        let (fw, bw) = cost(a, b);
+                        next[p as usize].push((q, fw, bw));
                     }
                 }
             }
@@ -380,7 +472,8 @@ impl Ground {
                     for &q in in_block.get(&(xx, zz)).map_or(&[][..], |v| &v[..]) {
                         let b = mid[q as usize];
                         if !next[p].iter().any(|e| e.0 == q) && clear(a, b) {
-                            next[p].push((q, ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()));
+                            let (fw, bw) = cost(a, b);
+                            next[p].push((q, fw, bw));
                         }
                     }
                 }
@@ -396,7 +489,7 @@ impl Ground {
             i
         }
         for (p, nx) in next.iter().enumerate() {
-            for &(q, _) in nx {
+            for &(q, _, _) in nx {
                 let (a, b) = (root(&mut up, p as u32), root(&mut up, q));
                 if a != b {
                     up[a.max(b) as usize] = a.min(b);
@@ -527,7 +620,8 @@ impl Coarse {
             if di > d[i as usize] {
                 continue;
             }
-            for &(n, c) in &self.next[i as usize] {
+            // the walker comes from n to i: the step's time back from n
+            for &(n, _, c) in &self.next[i as usize] {
                 let nd = di + c;
                 if nd < d[n as usize] {
                     d[n as usize] = nd;
@@ -567,10 +661,10 @@ impl Coarse {
             }
             let m = self.mid[p as usize];
             out.push(Vec3::new(m.0, from.y, m.1));
-            let Some(&(n, _)) = self.next[p as usize]
+            let Some(&(n, _, _)) = self.next[p as usize]
                 .iter()
                 // (the least of them is the field's own step here; a lower field makes every step progress)
-                .filter(|&&(n, _)| d[n as usize] < d[p as usize])
+                .filter(|&&(n, _, _)| d[n as usize] < d[p as usize])
                 .min_by(|a, b| (d[a.0 as usize] + a.1).total_cmp(&(d[b.0 as usize] + b.1)))
             else {
                 break;
@@ -609,5 +703,26 @@ impl Coarse {
             _ => self.snap(w, h, from, &|q| d[q as usize].is_finite())?,
         };
         Some((p, s))
+    }
+}
+
+#[cfg(test)]
+mod speed_tests {
+    use super::*;
+
+    // Recoil CMoveMath::GetPosSpeedMod by hand: a bot (class 1, slopeMod 4) on a 0.1 slope rising along +x
+    #[test]
+    fn uphill_slows_downhill_not() {
+        let m = Mover { slope_mod: 4.0, class: 1, ..Default::default() };
+        let g = (0.5f32, 0.0f32);
+        let slope = 1.0 - 1.0 / (1.0 + g.0 * g.0).sqrt();
+        let up = speed_mod(&m, slope, g, 0.0, (1.0, 0.0), 1.0, 1.0);
+        let dsm = g.0 / (1.0 + g.0 * g.0).sqrt();
+        assert!((up - 1.0 / (1.0 + slope * dsm * 4.0)).abs() < 1e-6);
+        assert!(up < 1.0);
+        assert_eq!(speed_mod(&m, slope, g, 0.0, (-1.0, 0.0), 1.0, 1.0), 1.0);
+        // the terrain type and the water multiply in; a hovercraft is left to its own rules
+        assert!((speed_mod(&m, 0.0, (0.0, 0.0), 2.0, (1.0, 0.0), 0.5, 0.8) - 0.4).abs() < 1e-6);
+        assert_eq!(speed_mod(&Mover { class: 2, ..m.clone() }, slope, g, 0.0, (1.0, 0.0), 0.5, 1.0), 1.0);
     }
 }

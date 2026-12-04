@@ -123,10 +123,16 @@ over the ground (ours are circles), the flanking bonus (1.0-2.0), splash, vetera
 construction decay, build stance and yard delays. Each is listed in the README (*play*) and closes when the world models it, checked with
 `play_check.py` against a recorded game.
 
+## Terrain speed (exposed 2026-12-04)
+
+`Map_getSpeedModMap` (per move class), `Map_getWaterDamage`, `UnitDef_MoveData_getSlopeMod`/`getSpeedModClass` and
+`UnitDef_MoveData_getDepthMod` (per move type, each whole elmo down to the map's deepest) are read once with the ground
+(`start::ground_of`). `ground::speed_mod` is Recoil's `CMoveMath::GetPosSpeedMod` with the move direction; the walk
+fields (`Ground::make`, `Coarse`) cost each step by it, so `travel_secs` is the engine's time, and play.rs moves by it.
+Still blind here: hovercraft and ship speed rules, `Map_getHardness` (craters, not movement).
+
 ## Still blind (open)
 
-- **Terrain speed** (2026-12-04): the engine offers `Map_getSpeedModMap`, `Map_getHardness` and
-  `UnitDef_MoveData_getDepthMod`; `est/walk.rs` walks every unit at its def speed on any ground.
 - **A weapon's range now** (2026-12-04): `Unit_Weapon_getRange` gives it with the height bonus; the brain uses the def's
   range (`brain/mod.rs` commander fight, towers).
 - **The flanking bonus** (2026-12-04): `UnitDef_FlankingBonus_getDir`; BAR's modrules give 1.0 head-on to 2.0 from
@@ -141,7 +147,7 @@ construction decay, build stance and yard delays. Each is listed in the README (
 | Fact | Where it would come from | Decision it would improve |
 |---|---|---|
 | a human enemy's start marker | BAR's `luaui/widgets/map_startbox.lua` draws every human's marker for every player (an enemy AI's only with the mod option `allow_enemy_ai_spawn_placement`); the AI interface gives only our own start (`Map_getStartPos`) and `game_initial_spawn.lua` sets no rules param with the starts | the start guess and the first scout: against humans a player knows their starts before frame 0 (owner, 2026-12-03: "youre not aware of the starting box configurations?"); until exposed, we guess them (above) |
-| the map's terrain types (speed per type) | the engine's footing test (`MoveDef::TestMoveSquareRange`, `CMoveMath::GetPosSpeedMod`) reads the type map with the slope and the depth; the AI interface has no type map callback | the start check: rs279's third AI sent (3988,7490), flat (slope 0.001 in ±32), 410 from its nearest ally, in the box, and the game placed it at (4828,8588). A type with no speed there would refuse it; not shown yet (the other suspect is the feature rectangle) |
+| the map's terrain types (speed per type) | the engine's footing test (`MoveDef::TestMoveSquareRange`, `CMoveMath::GetPosSpeedMod`) reads the type map with the slope and the depth; read since 2026-12-04 (`Map_getSpeedModMap`, *Terrain speed* above) for walking; the footing test itself is not | the start check: rs279's third AI sent (3988,7490), flat (slope 0.001 in ±32), 410 from its nearest ally, in the box, and the game placed it at (4828,8588). A type with no speed there would refuse it; not shown yet (the other suspect is the feature rectangle) |
 | armour classes and damage per armour type | unit files (`weapondefs.damage`), via gen_facts | matchups (light vs heavy vs air) |
 | weapon accuracy, spread, reload vs burst | unit files, via gen_facts | effective dps against small and fast units |
 | splash falloff (edge effectiveness) | unit files | splash damage away from the centre |

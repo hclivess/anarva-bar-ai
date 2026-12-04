@@ -5,6 +5,18 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: terrain speed in the walk models and the world (ts02)
+
+- Every walk the brain values (`walk_len`, `travel_secs`, the start's walks) was length / def speed on any ground. The
+  engine moves a tank or bot at def speed x `CMoveMath::GetPosSpeedMod`: 1/(1 + uphill slope x `slopeMod`), x the
+  water's cost and `GetDepthMod` under water, x the terrain type's speed. Now read once with the ground and costed per
+  step (`ground::speed_mod`; the coarse pieces keep each way's time, uphill one way is downhill back); play.rs moves by
+  the same factor. Hovercraft and ships keep their def speed (their own engine rules, listed in the README).
+- The first run asked `getDepthMod` 724,278 times: move types report the engine's default depth (1e6), one ask per
+  elmo. Now once per move type down to the map's deepest water: 1,808 a game (ts02).
+- The rs279 tape predates these facts (factor 1): ts02 equals ts01 to 8:00, perf_check rs275 PASS (slowest frame 23
+  ms). The factor's effect needs a tape recorded with them: the next real game (1 per 50 sims).
+
 ## 2026-12-04: the wind forecast by the engine's walk (wf01)
 
 - `Game::wind_ahead`: the engine's wind walk as a chain over its length (Recoil `EnvResourceHandler::Update`: a uniform
@@ -50,8 +62,8 @@ and [TACTICS.md](TACTICS.md).
   2-5 energy before a lab at 33-64 s). The engine's wind starts at (min+max)/2, so the first plan still sees 10:
   the forecast over a producer's life should follow the engine's walk from the reading, next.
 - Callbacks: 211 offered, 52 called. Checked one by one: sight comes through `getEnemyUnitsInRadarAndLos`, converters
-  from BAR's `energyconv_*` params, the extractor radius from the map (all covered); terrain speed, a weapon's range
-  now, the flanking bonus and the unit limit are not read (SCRIPT_SIGHT *Still blind*).
+  from BAR's `energyconv_*` params, the extractor radius from the map (all covered); a weapon's range now, the flanking
+  bonus and the unit limit are not read (terrain speed: read since ts02) (SCRIPT_SIGHT *Still blind*).
 - Audit of every modelled engine rule against Recoil and BAR source: upkeep is not paid first (asked all or nothing
   every 15 frames; an unpaid extractor makes nothing, rs052 11.2 -> 6.6/s) and a stall does not slow every job alike
   (a builder's step is all or nothing) - both wrong in `sim.rs`/`econ.rs` and the world; the world also lacks ground-

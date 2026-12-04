@@ -133,6 +133,11 @@ pub struct Def {
     pub build_speed: f32,
     /// elmos a second
     pub speed: f32,
+    /// the engine's move facts that slow it on the ground (`ground::speed_mod`): slope modifier, speed class, the depth
+    /// modifier per whole elmo of water (a tape without them: 0, -1/0, empty, and the ground slows nothing)
+    pub slope_mod: f32,
+    pub speed_class: i32,
+    pub depth_mod: Vec<f32>,
     pub make: [f32; 2],
     pub upkeep: [f32; 2],
     pub extracts: f32,
@@ -195,6 +200,13 @@ fn load_def(f: &Facts, d: i32) -> Def {
         build_time: g("getBuildTime").max(1.0),
         build_speed: g("getBuildSpeed"),
         speed: g("getSpeed"),
+        slope_mod: g("MoveData_getSlopeMod"),
+        speed_class: g("MoveData_getSpeedModClass") as i32,
+        depth_mod: {
+            let key = |k: i32| format!("UnitDef_MoveData_getDepthMod {d} {}", fmt(0.0 - k as f64));
+            // as the brain asked them (down to the map's deepest): the whole elmos the tape holds
+            (0..).map_while(|k| f.get(&key(k)).map(|_| f.n(&key(k)) as f32)).collect()
+        },
         make: [r("getResourceMake", 0), r("getResourceMake", 1)],
         upkeep: [r("getUpkeep", 0), r("getUpkeep", 1)],
         extracts: r("getExtractsResource", 0),
@@ -301,6 +313,9 @@ pub struct Play {
     heights: Vec<f32>,
     /// the deepest ground on the map, read once with the heights
     deepest: f32,
+    /// the terrain types' speed per slope-map square by move class, and the water's cost (`ground::speed_mod`)
+    terrain: HashMap<i32, Vec<f32>>,
+    water_cost: f32,
     hw: usize,
     spots: Vec<[f32; 3]>,
     ext_r: f32,
@@ -342,6 +357,13 @@ impl Play {
         let spots = sp.chunks(3).filter(|c| c.len() == 3).map(|c| [c[0] as f32, c[1] as f32, c[2] as f32]).collect();
         let ext_r = facts.n("Map_getExtractorRadius 0") as f32;
         let wind = (facts.n("Map_getMinWind") as f32, facts.n("Map_getMaxWind") as f32);
+        let terrain: HashMap<i32, Vec<f32>> = (0..4)
+            .map(|c| (c, facts.arr_prefix(&format!("Map_getSpeedModMap {c} ")).iter().map(|x| *x as f32).collect()))
+            .collect();
+        let water_cost = {
+            let dmg = facts.n("Map_getWaterDamage") as f32;
+            if dmg >= 1e3 { 0.0 } else { 1.0 / (1.0 + dmg * 0.1) }
+        };
         let mm_level = facts.n("Team_getRulesParamFloat 0 mmLevel 0") as f32;
         let com_def = facts.n("Unit_getDef 7972") as i32;
         let mut p = Play {
@@ -355,6 +377,8 @@ impl Play {
             map_w,
             map_h,
             deepest: heights.iter().copied().fold(f32::INFINITY, f32::min),
+            terrain,
+            water_cost,
             heights,
             hw,
             spots,
@@ -477,6 +501,34 @@ impl Play {
         let a = h(x0, z0) * (1.0 - tx) + h(x1, z0) * tx;
         let b = h(x0, z1) * (1.0 - tx) + h(x1, z1) * tx;
         a * (1.0 - tz) + b * tz
+    }
+
+    /// The engine's speed factor on the ground under `pos` walking toward `to` (`ground::speed_mod`, as the brain's walk
+    /// model costs it): the uphill slope and its normal from the heightmap, the water's depth, the terrain type
+    fn ground_speed(&mut self, d: i32, pos: [f32; 3], to: [f32; 3]) -> f32 {
+        let df = self.def(d);
+        let m = crate::brain::ground::Mover {
+            slope_mod: df.slope_mod,
+            class: df.speed_class,
+            depth_mod: df.depth_mod.clone(),
+            ..Default::default()
+        };
+        let (dx, dz) = (to[0] - pos[0], to[2] - pos[2]);
+        let l = (dx * dx + dz * dz).sqrt();
+        if l <= 0.0 {
+            return 1.0;
+        }
+        // the slope map's square (16 elmos): its rise across, and the engine's slope = 1 - the normal's y
+        let (x0, z0) = ((pos[0] / 16.0).floor() * 16.0, (pos[2] / 16.0).floor() * 16.0);
+        let (a, b) = (self.elevation(x0, z0), self.elevation(x0 + 16.0, z0));
+        let (c, e) = (self.elevation(x0, z0 + 16.0), self.elevation(x0 + 16.0, z0 + 16.0));
+        let grad = (((b + e) - (a + c)) / 32.0, ((c + e) - (a + b)) / 32.0);
+        let slope = 1.0 - 1.0 / (1.0 + grad.0 * grad.0 + grad.1 * grad.1).sqrt();
+        let depth = (-self.elevation(pos[0], pos[2])).max(0.0);
+        let sw = (self.map_w / 16.0) as usize;
+        let i = (z0 / 16.0) as usize * sw + (x0 / 16.0) as usize;
+        let t = self.terrain.get(&m.class).and_then(|v| v.get(i)).copied().unwrap_or(1.0);
+        crate::brain::ground::speed_mod(&m, slope, grad, depth, (dx / l, dz / l), t, self.water_cost)
     }
 
     /// the footprint in squares, turned by the facing (1 and 3 lie east-west)
@@ -794,7 +846,7 @@ impl Play {
             let x = &self.units[&u];
             (x.pos, x.def)
         };
-        let sp = self.def(d).speed / FPS;
+        let sp = self.def(d).speed / FPS * self.ground_speed(d, pos, p);
         let dist = d2(&pos, &p);
         // within one step of reach is there: the step left would be lost to rounding (self01: 178.0006 from a site
         // reached at 178, a step of 0.0006 a frame that never landed, the commander stood still for 9 minutes)

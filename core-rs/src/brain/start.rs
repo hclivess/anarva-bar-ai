@@ -728,11 +728,37 @@ pub(super) fn ground_of<'a>(b: &'a Brain, g: &Game) -> &'a super::ground::Ground
         );
         let heights: Vec<f32> =
             (0..w * h).map(|i| g.elevation((i % w) as f32 * 8.0 + 4.0, (i / w) as f32 * 8.0 + 4.0)).collect();
+        // the deepest water on the map: no mover meets a depth past it
+        let deepest = heights.iter().fold(0.0f32, |a, h| a.max(-h));
         let mut movers: crate::det::HashMap<i32, Mover> = Default::default();
         for d in b.defs.all.iter().filter(|d| d.path_type >= 0) {
-            movers.entry(d.path_type).or_insert(Mover { max_slope: d.max_slope, max_depth: d.max_depth, min_water: d.min_water });
+            movers.entry(d.path_type).or_insert_with(|| Mover {
+                max_slope: d.max_slope,
+                max_depth: d.max_depth,
+                min_water: d.min_water,
+                slope_mod: d.slope_mod,
+                class: d.speed_class,
+                // the engine's depth modifier (`MoveDef::GetDepthMod`, a height: water k deep is -k) at each whole elmo
+                // down to the shallower of its depth and the map's deepest, once per move type (a floater: none)
+                depth_mod: if d.max_depth.is_finite() {
+                    (0..=d.max_depth.min(deepest).max(0.0).ceil() as i32)
+                        .map(|k| g.depth_mod(d.id, 0.0 - k as f32))
+                        .collect()
+                } else {
+                    Vec::new()
+                },
+            });
         }
-        Ground::new(b.slope.clone(), b.slope_w, &heights, movers)
+        // the terrain types' speed for each move class in use, and the water's cost: read once, with the ground
+        let mut terrain: crate::det::HashMap<i32, Vec<f32>> = Default::default();
+        for m in movers.values() {
+            if m.class >= 0 && !terrain.contains_key(&m.class) {
+                terrain.insert(m.class, g.speed_mod_map(m.class));
+            }
+        }
+        let mut gr = Ground::new(b.slope.clone(), b.slope_w, &heights, movers);
+        gr.set_terrain(terrain, g.water_cost());
+        gr
     })
 }
 

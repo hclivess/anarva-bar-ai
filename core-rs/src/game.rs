@@ -554,6 +554,25 @@ impl Game {
         self.orders_sent.borrow_mut().remove(&u);
     }
     /// The engine's slope map: squares of 16 elmos (half the heightmap's), row by row, and the row's width.
+    /// The terrain types' speed for move class `class` per slope-map square (`Map_getSpeedModMap`: the typemap's
+    /// tankSpeed/kbotSpeed/hoverSpeed/shipSpeed), read once with the ground; empty when the engine gives none
+    pub fn speed_mod_map(&self, class: i32) -> Vec<f32> {
+        let (mw, mh) = self.map_size();
+        let mut v = vec![0f32; (mw / 16.0) as usize * (mh / 16.0) as usize];
+        let n = cb!(self, Map_getSpeedModMap, class, v.as_mut_ptr(), v.len() as c_int).max(0) as usize;
+        v.truncate(n);
+        v
+    }
+    /// The water's slowing of ground movers (Recoil `MoveDefHandler`: `waterDamageCost` = 1/(1 + damage x 0.1), none
+    /// past `MAX_ALLOWED_WATER_DAMAGE_GMM` = 1000), from the map's water damage, read once with the ground
+    pub fn water_cost(&self) -> f32 {
+        let dmg = cb!(self, Map_getWaterDamage);
+        if dmg >= 1e3 { 0.0 } else { 1.0 / (1.0 + dmg * 0.1) }
+    }
+    /// The engine's speed factor for def `def`'s move type at `height` (`MoveDef::GetDepthMod`), a fixed fact
+    pub fn depth_mod(&self, def: i32, height: f32) -> f32 {
+        cb!(self, UnitDef_MoveData_getDepthMod, def, height)
+    }
     pub fn slope_map(&self) -> (Vec<f32>, usize) {
         // the slope map's squares are 2 heightmap squares of 8 elmos (engine fact)
         let (mw, mh) = self.map_size();
