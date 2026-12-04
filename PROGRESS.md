@@ -5,6 +5,20 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: the wind forecast by the engine's walk (wf01)
+
+- `Game::wind_ahead`: the engine's wind walk as a chain over its length (Recoil `EnvResourceHandler::Update`: a uniform
+  step of up to max/2 on each axis every 15 s, the length clamped to [min, max]). It is built once from the map's min and
+  max on a lattice, with the clamped ends exact. From the reading now it gives E[min(strength, cap)] over the brain's
+  horizon, which `energy_rate` uses for a turbine; it replaces the readings' mean, which starts at the engine's first
+  value of 10. The chain's mean on 1..19 is 14.20 (the unit test holds it within 0.05 at twice the resolution).
+- wf01 (rs279 tape, 8 min): the forecast reads 14.3 at the start (now 10.0) and 14.7 in a gale (now 19.0).
+- Against the Supreme Isthmus winners (team 0): metal at 2:00 13.5 (winners 8.9), but the lab at 136 s (winners 33-64;
+  up01 had it at 18 s on the same tape, so the opener swings that much between games). The top gap is unchanged:
+  energy income 83-102 at 4:00-8:00 against the winners' 483-663, and stalls now cut extraction as in the engine
+  (3:00: metal 4.3 with the energy store at 1). It is the next to work.
+- perf_check rs275: PASS, slowest frame 23 ms.
+
 ## 2026-12-04: upkeep asks beside the builders, as in the engine (up01)
 
 - **The rule** (Recoil `CUnit::SlowUpdate`, Unit.cpp:1134-1141): each unit pays half a second of upkeep every 15 frames,

@@ -96,6 +96,13 @@ AngelScript brain. A blind spot is fixed when first met, not worked around.
 it: `energy_rate` took (min+max)/2 of the map's range, 10 on Supreme Isthmus (1..19), where the engine's walk blows
 ~14.2. The in-memory world now walks the wind as the engine does and answers the same question.
 
+The forecast (`Game::wind_ahead`, 2026-12-04): the engine's walk (`EnvResourceHandler::Update`) is a chain over the
+wind's length, built once from min and max on a lattice (no dice). From the reading now it gives E[min(strength, cap)]
+over the brain's horizon (`Brain::horizon` records it), which is what a turbine is worth (`energy_rate`). Its mean on
+1..19 is 14.20, as the sampled walk gives. A calm reading forecasts below the mean and a gale above, and both return
+to it within a few 15 s steps (wf01: now 10.0 gives 14.3, now 19.0 gives 14.7). Logged on `[ANV-SIM]`
+(`wind now= ahead= h=`).
+
 ### Modelled 2026-12-04 (upkeep in a stall)
 
 The economy model (`sim.rs`) and the world (`play.rs`) paid upkeep first; the engine asks it beside the builders

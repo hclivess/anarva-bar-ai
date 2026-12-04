@@ -104,6 +104,14 @@ pub struct Game {
     /// the wind as the engine reports it (`Map_getCurWind`, what a player reads on screen): (frame read, strength now,
     /// sum of the readings, readings). Moving state, read once an update (the first `wind_now` of a frame); bounded
     wind_seen: std::cell::Cell<(i32, f32, f64, u32)>,
+    /// the horizon the brain plans over (`Brain::horizon`, seconds), recorded when it is computed: how far `wind_ahead`
+    /// looks. 0 until the first plan
+    pub wind_h: std::cell::Cell<f32>,
+    /// the engine's wind walk as a chain over the wind's length (`wind_chain`), built once from the map's min and max
+    wind_walk: std::sync::OnceLock<Vec<Vec<f32>>>,
+    /// `wind_ahead`'s last answer: (length bin now, steps ahead, generator cap bits, answer); asked again only when one
+    /// of them moved (the wind crosses a bin every few seconds, the horizon moves with what we own)
+    wind_fc: std::cell::Cell<(usize, usize, u32, f32)>,
     /// `find_build_site`'s answers, kept the same way: a site search was asked again for the site it had found 442 times
     /// in 632 (vfy279 replayed, `Map_findClosestBuildSite@order`)
     site_seen: std::cell::RefCell<crate::det::HashMap<(c_int, u32, u32, u32, i32, i32), Option<Vec3>>>,
@@ -219,6 +227,9 @@ impl Game {
             ids: vec![0; 32768],
             build_seen: Default::default(),
             wind_seen: std::cell::Cell::new((-1, 0.0, 0.0, 0)),
+            wind_h: std::cell::Cell::new(0.0),
+            wind_walk: std::sync::OnceLock::new(),
+            wind_fc: std::cell::Cell::new((usize::MAX, 0, 0, 0.0)),
             facts: Default::default(),
             corners: Default::default(),
             site_seen: Default::default(),
@@ -743,6 +754,35 @@ impl Game {
         let now = self.wind_now();
         let (_, _, sum, n) = self.wind_seen.get();
         if n > 0 { (sum / n as f64) as f32 } else { now }
+    }
+    /// The engine's wind walk (Recoil `EnvResourceHandler::Update`) as a chain over the wind's length: every
+    /// `WIND_UPDATE_RATE` (15 s) the vector moves by (rand-0.5)*max on x and on z, and its length is clamped to
+    /// [min, max]. Row i is where a length in bin i lands one step later. The step's uniform square is taken on a midpoint
+    /// lattice and the vector's direction over the square's eighth (its symmetry), so the chain is computed, not drawn.
+    /// Bins are half a wind unit wide (a resolution: doubling it moves the 1..19 mean by under 0.05, the unit test)
+    fn wind_chain(&self) -> &Vec<Vec<f32>> {
+        self.wind_walk.get_or_init(|| wind_chain(self.wind(), 2.0))
+    }
+    /// The wind a generator capped at `cap` makes, on average over the brain's horizon (`wind_h`), forecast from the
+    /// reading now by the engine's own walk (`wind_chain`): E[min(r, cap)] stepped every 15 s, the steps between
+    /// averaged as the engine blends them. Before the first plan, the readings' mean (`wind_mean`)
+    pub fn wind_ahead(&self, cap: f32) -> f32 {
+        let (lo, hi) = self.wind();
+        let h = self.wind_h.get();
+        if hi <= 0.0 || h <= 0.0 {
+            return self.wind_mean().min(cap);
+        }
+        let chain = self.wind_chain();
+        let bin = wind_bin((lo, hi), chain.len(), self.wind_now());
+        // the engine's step: WIND_UPDATE_RATE = 15 game seconds
+        let steps = (h / 15.0).ceil().max(1.0) as usize;
+        let (b0, s0, c0, v0) = self.wind_fc.get();
+        if (b0, s0, c0) == (bin, steps, cap.to_bits()) {
+            return v0;
+        }
+        let v = wind_forecast(chain, (lo, hi), bin, steps, cap);
+        self.wind_fc.set((bin, steps, cap.to_bits(), v));
+        v
     }
     /// A rules param of our team (`default` when the game sets none): BAR's converter gadget publishes the energy share
     /// above which our converters run (`mmLevel`) and what they convert now (`mmUse`)
@@ -1291,5 +1331,109 @@ impl Game {
             pos_posF3: a.as_mut_ptr(),
         };
         self.order(COMMAND_SEND_START_POS, &mut c, || format!("{p:?}"))
+    }
+}
+
+/// The engine's wind walk as a chain over the length (see `Game::wind_chain`), `per` bins a wind unit between min and
+/// max, and two more for min and max themselves (the clamp lands a share there exactly)
+pub fn wind_chain((lo, hi): (f32, f32), per: f32) -> Vec<Vec<f32>> {
+    let n = (((hi - lo) * per).ceil() as usize).max(1);
+    let val = wind_vals((lo, hi), n + 2);
+    let w = (hi - lo) / n as f32;
+    let at = |l: f32| {
+        if l <= lo {
+            n
+        } else if l >= hi {
+            n + 1
+        } else {
+            (((l - lo) / w.max(f32::EPSILON)) as usize).min(n - 1)
+        }
+    };
+    // the lattices: the step's square and the direction's eighth, fine enough that the answer holds (unit test)
+    let (m, k) = (24usize, 12usize);
+    val.iter()
+        .map(|&r| {
+            let mut row = vec![0.0f32; n + 2];
+            let mut tot = 0.0f32;
+            for t in 0..k {
+                let th = (t as f32 + 0.5) / k as f32 * std::f32::consts::FRAC_PI_4;
+                let (x, z) = (r * th.cos(), r * th.sin());
+                for a in 0..m {
+                    for b in 0..m {
+                        let dx = ((a as f32 + 0.5) / m as f32 - 0.5) * hi;
+                        let dz = ((b as f32 + 0.5) / m as f32 - 0.5) * hi;
+                        let l = (x - dx).hypot(z - dz);
+                        if l == 0.0 {
+                            continue;
+                        }
+                        row[at(l)] += 1.0;
+                        tot += 1.0;
+                    }
+                }
+            }
+            row.iter_mut().for_each(|p| *p /= tot.max(f32::EPSILON));
+            row
+        })
+        .collect()
+}
+
+/// each bin's length: the interior bins' centres, then min and max
+fn wind_vals((lo, hi): (f32, f32), len: usize) -> Vec<f32> {
+    let n = len - 2;
+    let w = (hi - lo) / n as f32;
+    (0..n).map(|i| lo + (i as f32 + 0.5) * w).chain([lo, hi]).collect()
+}
+
+/// the bin a length now falls in (`wind_chain`'s layout)
+pub fn wind_bin((lo, hi): (f32, f32), len: usize, l: f32) -> usize {
+    let n = len - 2;
+    if l <= lo {
+        n
+    } else if l >= hi {
+        n + 1
+    } else {
+        (((l - lo) / ((hi - lo) / n as f32).max(f32::EPSILON)) as usize).min(n - 1)
+    }
+}
+
+/// E[min(r, cap)] over `steps` of the chain from bin `bin`, the steps averaged pairwise (the engine blends between them)
+pub fn wind_forecast(chain: &[Vec<f32>], (lo, hi): (f32, f32), bin: usize, steps: usize, cap: f32) -> f32 {
+    let val = wind_vals((lo, hi), chain.len());
+    let at = |p: &[f32]| p.iter().zip(&val).map(|(q, v)| q * v.min(cap)).sum::<f32>();
+    let mut p = vec![0.0f32; chain.len()];
+    p[bin] = 1.0;
+    let mut prev = at(&p);
+    let mut sum = 0.0;
+    for _ in 0..steps {
+        let mut q = vec![0.0f32; chain.len()];
+        for (i, pi) in p.iter().enumerate().filter(|(_, pi)| **pi > 0.0) {
+            for (j, t) in chain[i].iter().enumerate() {
+                q[j] += pi * t;
+            }
+        }
+        p = q;
+        let e = at(&p);
+        sum += (prev + e) / 2.0;
+        prev = e;
+    }
+    sum / steps as f32
+}
+
+#[cfg(test)]
+mod wind_tests {
+    use super::*;
+    #[test]
+    fn chain_resolution_and_mean() {
+        // the stationary mean on 1..19 (the walk run long) holds at twice the resolution, and sits near the ~14.2 the
+        // engine's walk gives when sampled (2026-12-04)
+        let a = wind_chain((1.0, 19.0), 2.0);
+        let b = wind_chain((1.0, 19.0), 4.0);
+        let ma = wind_forecast(&a, (1.0, 19.0), wind_bin((1.0, 19.0), a.len(), 10.0), 400, f32::INFINITY);
+        let mb = wind_forecast(&b, (1.0, 19.0), wind_bin((1.0, 19.0), b.len(), 10.0), 400, f32::INFINITY);
+        assert!((ma - mb).abs() < 0.05, "{ma} {mb}");
+        assert!((ma - 14.2).abs() < 0.6, "{ma}");
+        // from a calm reading the next minute is below the mean, from a gale above
+        assert!(wind_forecast(&a, (1.0, 19.0), wind_bin((1.0, 19.0), a.len(), 1.0), 4, f32::INFINITY) < ma);
+        assert!(wind_forecast(&a, (1.0, 19.0), wind_bin((1.0, 19.0), a.len(), 19.0), 4, f32::INFINITY) > ma);
     }
 }

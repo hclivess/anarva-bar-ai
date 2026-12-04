@@ -59,10 +59,10 @@ pub(crate) fn span_union(mut s: Vec<(f32, f32)>) -> f32 {
 pub fn energy_rate(d: &Def, g: &Game) -> f32 {
     let mut e = d.make_e - d.upkeep_e;
     if d.wind_gen > 0.0 {
-        // what the engine's wind has blown this game (its readings, `Game::wind_mean`), capped by the generator
-        // (Recoil `CUnit::UpdateWind`: min(strength, windGenerator)). Was a uniform draw over the map's range: (min+max)/2
+        // the engine's wind forecast from its reading now over the plans' horizon (`Game::wind_ahead`: its walk as a
+        // chain), E[min(strength, windGenerator)] (Recoil `CUnit::UpdateWind`). Was a uniform draw over the map's range: (min+max)/2
         // = 10 on Supreme Isthmus (1..19), where the engine's walk blows ~14.2 (2026-12-04)
-        e += g.wind_mean().min(d.wind_gen);
+        e += g.wind_ahead(d.wind_gen);
     }
     if d.tidal_gen > 0.0 {
         // the engine multiplies: a tidal generator makes the map's tide times its tidalgenerator (1 for every tidal

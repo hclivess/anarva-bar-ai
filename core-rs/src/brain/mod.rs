@@ -1063,7 +1063,10 @@ impl Brain {
             .fold(0.0, f32::max)
             .max(com.map(|d| d.speed).unwrap_or(0.0))
             .max(f32::EPSILON);
-        owned / inc + (self.map.0.hypot(self.map.1)) / raid
+        let h = owned / inc + (self.map.0.hypot(self.map.1)) / raid;
+        // the wind forecast looks as far as the plans do (`Game::wind_ahead`)
+        g.wind_h.set(h);
+        h
     }
 
     /// Whether one more look of kind `k` may be taken now (`miss_left`); once not, `miss_over` holds until the pick
@@ -1808,8 +1811,9 @@ impl Brain {
                 .filter(|x| x.start <= 0.0 && x.left > 0.0)
                 .fold((0.0, 0.0), |a, x| (a.0 + x.m, a.1 + x.e));
             g.log(&format!(
-                "[ANV-SIM] f={f} {} | in30 m={:.0} e={:.0} wasteM={:.0} missE={:.1} | now flows={fm:.1}/{fe:.1} use={:.1}/{:.1} pull={:.1}/{:.1}",
-                st.line(), o.m, o.e, o.m_waste, o.e_missing, g.usage(g.res_m), g.usage(g.res_e), g.pull(g.res_m), g.pull(g.res_e)
+                "[ANV-SIM] f={f} {} | in30 m={:.0} e={:.0} wasteM={:.0} missE={:.1} | now flows={fm:.1}/{fe:.1} use={:.1}/{:.1} pull={:.1}/{:.1} | wind now={:.1} ahead={:.1} h={:.0}",
+                st.line(), o.m, o.e, o.m_waste, o.e_missing, g.usage(g.res_m), g.usage(g.res_e), g.pull(g.res_m), g.pull(g.res_e),
+                g.wind_now(), g.wind_ahead(f32::INFINITY), g.wind_h.get()
             ));
         }
         // the raid forecast, logged every 30 game seconds: what can stand at the middle of the map (the edge of our
