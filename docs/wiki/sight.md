@@ -62,6 +62,12 @@ flowchart TD
   tier-1 options (`their_t1`) are read from it.
 - **Killed** (`on_enemy_destroyed`, mod.rs:2972; `enemy_destroyed`, world.rs:345):
   - The unit leaves the memory and goes into `died`, and its value is added to what we killed.
+  - It also goes into `dying` until a list from the engine leaves it out. A killed unit stays in the engine's lists
+    until its death script ends (Recoil `CUnitHandler::DeleteUnits`), so `refresh` skips it while it is still listed.
+    One id is one unit at a time, so the first list without it frees the id. Before this, a corpse listed a frame later
+    was taken back as a new enemy and remembered where it died for good. gate14: 61 re-adds, among them the extractor
+    #28556 their Rezzer raised on our spot (2432,3744), killed at f=12134. It stayed the army's attack target until
+    22:40 and flipped with their commander 44 times.
   - Their army's metal is added to `killed_army_m`, by kind in `killed_kinds` (the raid model counts these kinds as what
     they make; rs171). A builder's metal goes to `killed_builder_m`.
   - A building of theirs that dies clears the raid paths (`forget_ground`).

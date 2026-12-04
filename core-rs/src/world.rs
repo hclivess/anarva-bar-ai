@@ -116,6 +116,8 @@ pub struct World {
     /// enemies we saw die: an enemy gone from memory is dead only if it is here (one proven out of our sight is
     /// dropped too; rs089 logged `end #18573 on #24554 raider dead` for a Crasher that lived)
     pub died: std::collections::BTreeSet<i32>,
+    /// enemies told dead that the engine still lists (their death scripts): left out until a list leaves them out
+    pub dying: std::collections::BTreeSet<i32>,
     /// what each unit of theirs was when last in sight (unit id -> def): a unit seen once is known on radar for what it is,
     /// as the engine shows it to a player. A memory dropped and found again on radar came back as a dot, and was read by
     /// its speed: their commander as a Pounder, and the guard and the army mix weighed it as one (rs260 f=7995 #9835,
@@ -294,6 +296,13 @@ impl World {
         self.own_gen += 1;
         let los: std::collections::BTreeSet<i32> = g.enemies_los().into_iter().collect();
         let seen = g.enemies_seen();
+        // a killed unit stays in the engine's lists until it is deleted, after its death script (Recoil `CUnit::KillUnit`,
+        // `CUnitHandler::DeleteUnits`): listed after its `EVENT_ENEMY_DESTROYED`, it was taken back as a new enemy and,
+        // never listed again, remembered where it died for good (gate14: the extractor #28556 their Rezzer raised on our
+        // spot at (2432,3744), killed at f=12134, listed at 12135; the army's target 44 times to 22:40, flipping with their
+        // commander, 61 such corpses in the game). An id is one unit at a time: while it is listed without a gap it is the
+        // same dying one; the first list without it is its deletion, and the id is free again
+        self.dying.retain(|id| seen.contains(id));
         // in sight at the last read: the same unit while it stays in sight (one that died in sight was told by
         // `EVENT_ENEMY_DESTROYED`)
         let was_los: std::collections::BTreeSet<i32> =
@@ -304,6 +313,9 @@ impl World {
         }
         for id in seen {
             let in_los = los.contains(&id);
+            if self.dying.contains(&id) {
+                continue;
+            }
             let kept = if in_los && was_los.contains(&id) { self.enemies.get(&id).cloned() } else { None };
             // a building seen in sight stays where it stood
             let still = kept.as_ref().filter(|e| defs.get(e.def).is_some_and(|d| !d.mobile));
@@ -443,6 +455,7 @@ impl World {
 
     pub fn enemy_destroyed(&mut self, defs: &Defs, id: i32) {
         self.died.insert(id);
+        self.dying.insert(id);
         self.range_now.remove(&id);
         self.flank.remove(&id);
         self.hit_reach.remove(&id);

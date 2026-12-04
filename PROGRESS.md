@@ -5,6 +5,26 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: a killed enemy is no longer taken back from the engine's list (gate14's army flip)
+
+- **The cause of the army's flip.** gate14 6:30-12:36 had 44 target switches in 50 attack orders. The army alternated
+  between their commander and (2432,3744): the extractor #28556 their Rezzer raised from our own wreck, killed by our
+  Pawns at f=12134. The deep capture shows nothing at that spot from f=12134 to 28976.
+  - The engine still listed it at f=12135. A killed unit stays in the engine's lists until its death script ends.
+  - `World::refresh` took it back as a new enemy and, never listed again, remembered it there for good. It was
+    "taken in 2 s" at every look and never died.
+  - Over the game: 61 such re-adds of 13 ids, 1 to 37+ frames after their destroyed events.
+- **Fix** (`World::dying`): an id told dead is skipped while the engine keeps listing it. The first list without it
+  frees the id. One id is one unit at a time, so this asks the engine nothing new.
+- **The world model** (`play.rs`) now lists a corpse to the next frame, the least the tape shows. The length of each
+  unit's death script stays unmodelled (README, SCRIPT_SIGHT.md).
+- **Feedback.**
+  - Replayed on gate14: the attack goes to their commander or defends, never to the corpse.
+  - perf_check PASS, slowest frame 29 ms (was 33 ms: the corpse had been weighed at every look).
+  - In memory on gate14's tape, 20 minutes, both teams: no unanswered question. The attack's targets stay within 300 of
+    each other at their base.
+- The attack line now names its target by def and id (`[armmex#28556 com=0 ...]`).
+
 ## 2026-12-04: frames under 33 ms on gate14 to 31:00 (perf_check PASS)
 
 - **The gate is now gate14** (`perf_check runs/gate14/g00:0 --to 31:00`). It was FAIL: frames of 40 ms at 1:00, 17:00

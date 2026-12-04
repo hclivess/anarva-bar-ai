@@ -132,6 +132,13 @@ the model cuts upkeep by the shortage's share and the extractors' metal with it 
 make and upkeep in each unit's slow update. The model's start is the metal the facts make (`m_full`), no longer the
 measured income, which already held a stall's cut and BAR's converter metal that the model adds again.
 
+### Known 2026-12-04 (a killed unit is still listed, gate14)
+
+`getEnemyUnits*` still lists a killed unit after its `EVENT_ENEMY_DESTROYED`, until its death script ends and the
+engine deletes it. On gate14 that was 1 to 37+ frames, 61 re-adds over the game. The world now keeps such ids out
+(`World::dying`) until a list leaves them out. The world model (`play.rs`) lists a corpse to the next frame, the least
+the tape shows. Still unmodelled: each unit's death-script length, which no def gives.
+
 ### Known 2026-12-04 (what the engine's site search ignores)
 
 `Map_findClosestBuildSite` (Recoil `CGameHelper::ClosestBuildPos`) tests the ground and the buildings only: it passes a
@@ -146,7 +153,8 @@ The world the brain plays in memory answers every question the brain asks (solo0
 but some of the game is not modelled, so a decision that rests on these can't be judged there: features (wrecks and
 trees: `getFeaturesIn` is always empty, reclaim ends at once), pathing (`PATH_INIT` gives the straight line), terrain
 and slope at build sites, acceleration and turning, weapon accuracy and projectile flight, water beyond depth (a site
-that needs water fails at once where the map has none, 2026-12-04), air, cloak,
+that needs water fails at once where the map has none, 2026-12-04), a death script's length (a corpse is listed one
+frame, 2026-12-04), air, cloak,
 stockpiles and the D-gun. The 2026-12-04 audit against Recoil and BAR source adds: sight and radar traced
 over the ground (ours are circles), splash, veterancy, firing only at what is seen,
 construction decay, build stance and yard delays. The orders' net delay is modelled at its floor of one frame

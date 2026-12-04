@@ -423,6 +423,11 @@ pub struct Play {
     com_def: i32,
     pub misses: BTreeMap<String, u32>,
     pub kills: Vec<(i32, i32, i32, i32)>,
+    /// the killed, still in the engine's lists until deleted at the frame kept with them (Recoil `CUnit::KillUnit`, then
+    /// `CUnitHandler::DeleteUnits` once the death script is done): their enemies read them as listed after the destroyed
+    /// event (gate14: 13 ids listed 1-37+ frames after theirs). The death script's length is no def fact: the next frame,
+    /// the least the tape shows (#28556, killed f=12134, listed at 12135 only)
+    corpses: Vec<(Unit, i32)>,
     /// builders whose building stands, their build order still queued until their slow update ends it (Recoil
     /// `CBuilderCAI`: the order is finished at the builder's next command update, and only then idle; gate13 f=381 done,
     /// idle at 391; gate14 f=286 done, idle at 301): the brain's next order meets that late idle, as in the engine
@@ -485,6 +490,7 @@ impl Play {
             com_def,
             misses: BTreeMap::new(),
             kills: Vec::new(),
+            corpses: Vec::new(),
             ending: Default::default(),
             pending: Vec::new(),
         };
@@ -782,6 +788,8 @@ impl Play {
     /// one sim frame
     pub fn step(&mut self) {
         self.frame += 1;
+        let f = self.frame;
+        self.corpses.retain(|c| c.1 >= f);
         for (u, o, opt) in std::mem::take(&mut self.pending) {
             self.apply(u, o, opt);
         }
@@ -1284,7 +1292,9 @@ impl Play {
             if hp <= 0.0 {
                 let ed = self.units[&e].def;
                 self.kills.push((self.frame, e, ed, by));
-                self.units.remove(&e);
+                if let Some(x) = self.units.remove(&e) {
+                    self.corpses.push((x, self.frame + 1));
+                }
                 self.unplace(e);
                 self.ev(t, vec![10.0, e as f64, by as f64]);
                 if bt >= 0 {
@@ -1427,7 +1437,13 @@ impl Play {
             }
             "getEnemyUnits" | "getEnemyUnitsInRadarAndLos" => {
                 let radar = name.ends_with("RadarAndLos");
-                let es: Vec<Unit> = self.units.values().filter(|x| x.team != team).cloned().collect();
+                let es: Vec<Unit> = self
+                    .units
+                    .values()
+                    .chain(self.corpses.iter().map(|c| &c.0))
+                    .filter(|x| x.team != team)
+                    .cloned()
+                    .collect();
                 let ids = es
                     .iter()
                     .filter(|e| {

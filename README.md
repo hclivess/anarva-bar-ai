@@ -311,7 +311,7 @@ A builder's order on a finished building ends at its slow update, as Recoil's `C
 idle. The brain's orders are applied at the next frame: an AI's command goes out as a net message. That is the floor of
 the delay; the engine's own delay is not measured yet. So the late idle meets the next order there too (gate14).
 Not modelled (don't judge these here): features and reclaim, pathing (a cliff is no detour), acceleration and turning,
-accuracy and projectile flight (every shot hits at once), experience (health, fire rate, BAR's range growth), build slope, water beyond the depth test, air, cloak,
+accuracy and projectile flight (every shot hits at once), experience (health, fire rate, BAR's range growth), build slope, water beyond the depth test, a death script's length (a corpse stays listed one frame), air, cloak,
 stockpiles, the D-gun. Found against the engine's source (2026-12-04 audit, Recoil and BAR master), still to model:
 - sight and radar: circles, where the engine traces rays over the ground from `losHeight`/`radarHeight`; radar off
   when deactivated, stunned or jammed;

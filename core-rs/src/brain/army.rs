@@ -2726,19 +2726,20 @@ impl Brain {
                 .values()
                 .find(|e| e.def == self.their_com)
                 .map(|e| e.pos);
-            let mut cands: Vec<(Vec3, i32, bool)> = self
+            let mut cands: Vec<(Vec3, i32, bool, i32)> = self
                 .world
                 .enemies
                 .values()
                 .filter(|_| !same)
                 .filter(|e| self.def(e.def).is_some_and(|d| !(d.is_armed() && d.mobile)))
-                .map(|e| (e.pos, e.def, false))
+                .map(|e| (e.pos, e.def, false, e.id))
                 .collect();
             if ends && self.def(self.their_com).is_some() {
                 cands.push((
                     com_seen.unwrap_or(self.enemy_home),
                     self.their_com,
                     com_seen.is_none(),
+                    -1,
                 ));
             }
             let all_theirs: f32 = self
@@ -2773,7 +2774,7 @@ impl Brain {
                     (k, p, r, dps)
                 })
                 .collect();
-            for &(at, def, unseen_com) in if same { &[][..] } else { &cands[..] } {
+            for &(at, def, unseen_com, eid) in if same { &[][..] } else { &cands[..] } {
                 let Some(d) = self.def(def) else { continue };
                 let is_com = def == self.their_com;
                 att.1 += 1;
@@ -3045,8 +3046,8 @@ impl Brain {
                 };
                 if v > att.0 {
                     att_why = format!(
-                        " best_att=[({:.0},{:.0}) com={} search={search:.0} case={case} {w}]",
-                        at.x, at.z, is_com as u8
+                        " best_att=[({:.0},{:.0}) {}#{eid} com={} search={search:.0} case={case} {w}]",
+                        at.x, at.z, d.name, is_com as u8
                     );
                 }
                 att.0 = att.0.max(v);
@@ -3056,7 +3057,8 @@ impl Brain {
                 if best.is_none_or(|b| v > b.0) {
                     best = Some((v, at, "attack"));
                     why = format!(
-                        "[com={} search={search:.0} case={case} {w} ws={:.2} other={:.1}]",
+                        "[{}#{eid} com={} search={search:.0} case={case} {w} ws={:.2} other={:.1}]",
+                        d.name,
                         is_com as u8,
                         self.wreck_share,
                         if case == "out" { vh } else { vo }
