@@ -105,6 +105,44 @@ pub struct Out {
     pub e_path: Vec<f32>,
 }
 
+/// A builder of a crew run: the pool job it is busy with, the pool job it last stood at, whether a constructor
+#[derive(Clone, Debug, PartialEq)]
+struct Hand {
+    job: Option<usize>,
+    at: Option<usize>,
+    con: bool,
+}
+
+/// A crew run as it stood at the top of the step in which a builder took a pool position: everything the run carries
+/// from one step to the next (its paths apart, kept once in the `Rec`)
+#[derive(Clone, Debug)]
+pub struct Snap {
+    s: State,
+    hands: Vec<Hand>,
+    taken: usize,
+    toward: f32,
+    out: Out,
+    t: f32,
+}
+
+/// A crew run's record: for each pool position, the run at the top of the step that took it (none for a position not
+/// taken within the time), and the stores at each second. An order that keeps the first `j` positions runs the same
+/// until position `j` is taken, so it goes on from `snaps[j]` instead of from the start (`State::resume_crew`): the
+/// plan search's energy copies differ from the order they grow from only after the copy (econ.rs)
+#[derive(Clone, Debug, Default)]
+pub struct Rec {
+    snaps: Vec<Option<std::rc::Rc<Snap>>>,
+    m_path: Vec<f32>,
+    e_path: Vec<f32>,
+}
+
+impl Rec {
+    /// whether a run that keeps the first `j` positions of this one can go on from it
+    pub fn has(&self, j: usize) -> bool {
+        self.snaps.get(j).is_some_and(|x| x.is_some())
+    }
+}
+
 /// One engine second is 30 frames; a second's step keeps the error under a frame's draw for anything we build (the
 /// shortest job, a Solar by the commander, takes ~10 s).
 const STEP: f32 = 1.0;
@@ -127,21 +165,75 @@ impl State {
         self.go(secs, &[], Some(crew))
     }
 
-    fn go(&self, secs: f32, after: &[Option<(usize, f32)>], crew: Option<&Crew>) -> Out {
-        let mut s = self.clone();
-        // builders: (busy with this pool job, the pool job it last stood at, a constructor)
-        struct Hand {
-            job: Option<usize>,
-            at: Option<usize>,
-            con: bool,
+    /// `run_crew`, its record kept (`Rec`)
+    pub fn run_crew_rec(&self, secs: f32, crew: &Crew) -> (Out, Rec) {
+        let (s, hands, out) = self.init(&[], Some(crew));
+        let mut rec = Rec { snaps: vec![None; crew.pool.len()], ..Default::default() };
+        let out = Self::turn(s, hands, 0, 0.0, out, 0.0, secs, &[], Some(crew), Some(&mut rec));
+        rec.m_path = out.m_path.clone();
+        rec.e_path = out.e_path.clone();
+        (out, rec)
+    }
+
+    /// `run_crew` of this state (its flows the new order's) going on from `rec`, a run of an order whose first `j` pool
+    /// positions are this one's, from the step that took position `j`: the same `Out` a run from the start gives, the
+    /// steps before it not played again. `k0` is the first pool flow. Kept as a record too when `keep`.
+    pub fn resume_crew(&self, rec: &Rec, k0: usize, j: usize, secs: f32, crew: &Crew, keep: bool) -> (Out, Option<Rec>) {
+        let Some(snap) = rec.snaps.get(j).and_then(|x| x.clone()) else {
+            return if keep {
+                let (o, r) = self.run_crew_rec(secs, crew);
+                (o, Some(r))
+            } else {
+                (self.run_crew(secs, crew), None)
+            };
+        };
+        let mut s = snap.s.clone();
+        let cut = (k0 + j).min(s.flows.len());
+        s.flows.truncate(cut);
+        s.flows.extend(self.flows[cut.min(self.flows.len())..].iter().cloned().map(|mut f| {
+            f.start = f32::INFINITY;
+            f
+        }));
+        let n = s.flows.len();
+        let mut out = snap.out.clone();
+        out.done.truncate(cut);
+        out.done.resize(n, f32::INFINITY);
+        out.made.truncate(cut);
+        out.made.resize(n, 0.0);
+        out.stood.truncate(cut);
+        out.stood.resize(n, 0.0);
+        let steps = ((snap.t / STEP).round() as usize).min(rec.m_path.len());
+        out.m_path = rec.m_path[..steps].to_vec();
+        out.e_path = rec.e_path[..steps].to_vec();
+        let mut new = keep.then(|| {
+            let mut snaps = vec![None; crew.pool.len()];
+            for (x, v) in rec.snaps.iter().take(j).enumerate() {
+                if x < snaps.len() {
+                    snaps[x] = v.clone();
+                }
+            }
+            Rec { snaps, ..Default::default() }
+        });
+        let out = Self::turn(s, snap.hands.clone(), snap.taken, snap.toward, out, snap.t, secs, &[], Some(crew), new.as_mut());
+        if let Some(r) = new.as_mut() {
+            r.m_path = out.m_path.clone();
+            r.e_path = out.e_path.clone();
         }
-        let mut hands = vec![Hand {
+        (out, new)
+    }
+
+    fn go(&self, secs: f32, after: &[Option<(usize, f32)>], crew: Option<&Crew>) -> Out {
+        let (s, hands, out) = self.init(after, crew);
+        Self::turn(s, hands, 0, 0.0, out, 0.0, secs, after, crew, None)
+    }
+
+    fn init(&self, after: &[Option<(usize, f32)>], crew: Option<&Crew>) -> (State, Vec<Hand>, Out) {
+        let mut s = self.clone();
+        let hands = vec![Hand {
             job: None,
             at: None,
             con: false,
         }];
-        let mut taken = 0usize;
-        let mut toward = 0.0f32;
         if let Some(c) = crew {
             for &i in &c.pool {
                 if i < s.flows.len() {
@@ -154,16 +246,55 @@ impl State {
                 s.flows[i].start = f32::INFINITY;
             }
         }
-        let mut out = Out {
+        let out = Out {
             done: vec![f32::INFINITY; s.flows.len()],
             made: vec![0.0; s.flows.len()],
             stood: vec![0.0; s.flows.len()],
             ..Default::default()
         };
-        let mut t = 0.0;
+        (s, hands, out)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn turn(
+        mut s: State,
+        mut hands: Vec<Hand>,
+        mut taken: usize,
+        mut toward: f32,
+        mut out: Out,
+        mut t: f32,
+        secs: f32,
+        after: &[Option<(usize, f32)>],
+        crew: Option<&Crew>,
+        mut rec: Option<&mut Rec>,
+    ) -> Out {
         while t < secs {
             let dt = STEP.min(secs - t);
             if let Some(c) = crew {
+                // the run as it stands before a builder takes the next position: what an order sharing the positions
+                // before it goes on from
+                if let Some(r) = rec.as_deref_mut().filter(|_| {
+                    taken < c.pool.len() && hands.iter().any(|h| h.job.is_none())
+                }) {
+                    let m_path = std::mem::take(&mut out.m_path);
+                    let e_path = std::mem::take(&mut out.e_path);
+                    let snap = std::rc::Rc::new(Snap {
+                        s: s.clone(),
+                        hands: hands.clone(),
+                        taken,
+                        toward,
+                        out: out.clone(),
+                        t,
+                    });
+                    out.m_path = m_path;
+                    out.e_path = e_path;
+                    let free = hands.iter().filter(|h| h.job.is_none()).count();
+                    for x in taken..(taken + free).min(c.pool.len()) {
+                        if x < r.snaps.len() {
+                            r.snaps[x] = Some(snap.clone());
+                        }
+                    }
+                }
                 for h in hands.iter_mut().filter(|h| h.job.is_none()) {
                     let Some(&i) = c.pool.get(taken) else { break };
                     let w = match h.at {
@@ -394,6 +525,52 @@ mod tests {
             conv_m_per_e: 0.0,
             conv_level: 0.0,
             flows: vec![],
+        }
+    }
+
+    #[test]
+    fn a_run_resumed_from_a_shared_prefix_is_the_run_from_the_start() {
+        // order A = jobs 0..5; order B = A with a copy of job 1 after it: the same first two positions
+        let job = |m: f32, e: f32, left: f32, gm: f32, ge: f32| Flow {
+            start: 0.0, m, e, left, gives_m: gm, gives_e: ge, then_m: 0.0, then_e: 0.0,
+        };
+        let jobs = [
+            job(2.0, 20.0, 15.0, 2.0, 0.0),
+            job(1.0, 0.0, 10.0, 0.0, 20.0),
+            job(5.0, 30.0, 40.0, 0.0, 0.0),
+            job(2.0, 20.0, 15.0, 1.5, 0.0),
+            job(1.0, 0.0, 10.0, 0.0, 20.0),
+        ];
+        let lab = Flow { then_m: 3.0, then_e: 20.0, ..job(6.0, 40.0, 30.0, 0.0, 0.0) };
+        let mk = |order: &[usize]| {
+            let mut st = base();
+            st.flows.push(job(1.0, 5.0, 8.0, 0.0, 0.0));
+            let k0 = st.flows.len();
+            for &m in order {
+                st.flows.push(if m == 5 { lab.clone() } else { jobs[m].clone() });
+            }
+            let n = order.len();
+            let crew = Crew {
+                pool: (k0..k0 + n).collect(),
+                first_walk: order.iter().map(|&m| 3.0 + m as f32).collect(),
+                walk: order.iter().map(|&a| order.iter().map(|&b| if a == b { 0.0 } else { 2.0 + (a + b) as f32 }).collect()).collect(),
+                lab: order.iter().position(|&m| m == 5),
+                unit_m: 50.0,
+                power: 0.8,
+                slow: 1.1,
+            };
+            (st, crew, k0)
+        };
+        let a = [0, 5, 1, 2, 3, 4];
+        let (sa, ca, k0) = mk(&a);
+        let (_, rec) = sa.run_crew_rec(400.0, &ca);
+        for p in 0..a.len() {
+            let mut b = a.to_vec();
+            b.insert(p + 1, a[p]);
+            let (sb, cb, _) = mk(&b);
+            let full = sb.run_crew(400.0, &cb);
+            let (res, _) = sb.resume_crew(&rec, k0, p + 1, 400.0, &cb, true);
+            assert_eq!(full, res, "copy after position {p}");
         }
     }
 

@@ -69,6 +69,7 @@ pub const OPT_SHIFT: i16 = UNIT_COMMAND_OPTION_SHIFT_KEY as i16;
 pub const OPT_ALT: i16 = UNIT_COMMAND_OPTION_ALT_KEY as i16;
 pub const OPT_CTRL: i16 = UNIT_COMMAND_OPTION_CONTROL_KEY as i16;
 /// Game command ids (engine Sim/Units/CommandAI/Command.h and BAR's gadgets).
+pub const CMD_MOVE: i32 = 10;
 pub const CMD_FIGHT: i32 = 16;
 pub const CMD_ATTACK: i32 = 20;
 /// engine command ids (Sim/Units/CommandAI/Command.h)

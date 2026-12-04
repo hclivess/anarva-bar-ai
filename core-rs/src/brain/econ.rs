@@ -2851,7 +2851,14 @@ impl Brain {
             if g.frame - o.job_frame < SLOW && matches!(o.job, Job::None | Job::Fight(_)) {
                 continue;
             }
-            if what == "fight" {
+            // an order it already carries is not given again: the engine keeps it until it is done (self22 f=7305-7320,
+            // 14295-14355: `armck #1091 leave ... to (1378,2392)`, the same move re-sent each tick of fire)
+            let cmd = if what == "fight" { crate::game::CMD_FIGHT } else { crate::game::CMD_MOVE };
+            let on = g.unit_orders(id).first().is_some_and(|q| {
+                q.0 == cmd && q.1.len() >= 3 && Vec3 { x: q.1[0], y: q.1[1], z: q.1[2] }.d2(&to) == 0.0
+            });
+            if on {
+            } else if what == "fight" {
                 g.fight_to(id, to, 0);
             } else {
                 g.move_to(id, to, 0);
@@ -4034,6 +4041,12 @@ impl Brain {
                 let open_spots: std::cell::RefCell<Option<(i32, Vec<(Vec3, f32)>)>,
                 > =
                     std::cell::RefCell::new(None);
+                // the energy-copy climb below asks for an order that keeps the first `j` jobs of one already run: the
+                // run goes on from that one's record (sim::Rec) at job `j` instead of from the start, and keeps its own
+                // record for the next round (`resume` in, `rec_out` out). The same economy, the steps before `j` not
+                // played again: about half the climb's plan work (the self-play first pick: 21-36k plan jobs)
+                let resume: std::cell::RefCell<Option<(std::rc::Rc<crate::brain::sim::Rec>, usize)>> = std::cell::RefCell::new(None);
+                let rec_out: std::cell::RefCell<Option<std::rc::Rc<crate::brain::sim::Rec>>> = std::cell::RefCell::new(None);
                 let eval_now = |order: &[usize]| -> Option<(f32, String)> {
                     let _te = TimeOnDrop::new(self, "plans.eval");
                     let mut st = base.clone();
@@ -4126,7 +4139,14 @@ impl Brain {
                     };
                     let out = {
                         let _ts = TimeOnDrop::new(self, "plans.sim");
-                        st.run_crew(h, &crew)
+                        match resume.borrow_mut().take() {
+                            Some((r, j)) => {
+                                let (o, n) = st.resume_crew(&r, k0, j, h, &crew, true);
+                                *rec_out.borrow_mut() = n.map(std::rc::Rc::new);
+                                o
+                            }
+                            None => st.run_crew(h, &crew),
+                        }
                     };
                     {
                         let key: Vec<(i32, u32, u32)> = order
@@ -4313,10 +4333,14 @@ impl Brain {
                     // a plan plays its order's jobs in the economy: its cost is by the jobs it holds, charged as one, a
                     // late plan of many jobs ran over the frame (rs273 replayed 24:00: 68 plans 47 ms on one frame,
                     // 0.69 ms each against 0.41 for one)
-                    if !self.may_take(PLAN, order.len().max(1) as i64) {
+                    // the jobs a resumed run plays again (the climb's, from its job `j`)
+                    let from = resume.borrow().as_ref().filter(|(r, j)| r.has(*j)).map_or(0, |x| x.1);
+                    if !self.may_take(PLAN, order.len().saturating_sub(from).max(1) as i64) {
+                        resume.borrow_mut().take();
                         return None;
                     }
                     let r = eval_now(order);
+                    resume.borrow_mut().take();
                     if !self.budget.cut() {
                         self.plan_seen.borrow_mut().1.insert(key, r.clone());
                     }
@@ -4389,11 +4413,17 @@ impl Brain {
                 });
                 for f0 in 0..n {
                     let mut order = plan(f0, lab_at);
+                    // the order's record: kept from a run with one asked (a run from the start keeps none, played
+                    // again with its record when a copy is first tried on it)
+                    rec_out.borrow_mut().take();
+                    *resume.borrow_mut() = Some((std::rc::Rc::new(Default::default()), 0));
                     let Some(mut cur) = eval(&order) else {
                         continue;
                     };
+                    let mut rec = rec_out.borrow_mut().take();
                     loop {
-                        let mut better: Option<(Vec<usize>, (f32, String))> = None;
+                        let mut better: Option<(Vec<usize>, (f32, String), Option<std::rc::Rc<crate::brain::sim::Rec>>)> =
+                            None;
                         // a copy put anywhere in a run of the same job is the same order: tried once a run, the
                         // first of it, as before. Tried after every copy, the copies ran the economy the square of their
                         // number of times (rs266 25:00 replayed: `e+38`, one 463 ms frame of `plans`)
@@ -4405,16 +4435,22 @@ impl Brain {
                         {
                             let mut o = order.clone();
                             o.insert(p + 1, m);
+                            *resume.borrow_mut() = Some((
+                                rec.clone().unwrap_or_else(|| std::rc::Rc::new(Default::default())),
+                                p + 1,
+                            ));
+                            rec_out.borrow_mut().take();
                             if let Some(r) = eval(&o) {
                                 if r.0 < better.as_ref().map_or(cur.0, |b| b.1 .0) {
-                                    better = Some((o, r));
+                                    better = Some((o, r, rec_out.borrow_mut().take()));
                                 }
                             }
                         }
                         match better {
-                            Some((o, r)) => {
+                            Some((o, r, nr)) => {
                                 order = o;
                                 cur = r;
+                                rec = nr;
                             }
                             None => break,
                         }
