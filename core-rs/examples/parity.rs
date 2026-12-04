@@ -3,8 +3,10 @@
 //!   speed    class slope_mod slope gx gz depth dx dz terrain water_dmg | depth_mod...   -> `ground::speed_mod`
 //!   wind     lo hi frames | rand...                                                     -> `play::wind_step` per frame
 //!   forecast lo hi r0 steps cap                                                         -> `game::wind_forecast`
+//!   flank    mode dx dy dz min max add | (slows ax ay az right.. up.. front..)...         -> `flank::Flank::hit` per hit
 //! The script compiles the engine's functions beside a shim, runs both and sets them side by side.
 use SkirmishAI::brain::ground::{speed_mod, Mover};
+use SkirmishAI::flank::{normalize, Flank, FlankDef};
 use SkirmishAI::game::{wind_bin, wind_chain, wind_forecast};
 use SkirmishAI::play::{wind_step, WindWalk};
 use std::io::BufRead;
@@ -53,6 +55,22 @@ fn main() {
                 let chain = wind_chain((lo, hi), 2.0);
                 let bin = wind_bin((lo, hi), chain.step.len(), r0);
                 out.push_str(&format!("{}\n", wind_forecast(&chain, (lo, hi), bin, steps, cap)));
+            }
+            "flank" => {
+                let fd = FlankDef { mode: a[0] as i32, dir: [a[1], a[2], a[3]], min: a[4], max: a[5], add: a[6] };
+                let mut fl = Flank::new(&fd);
+                let v: Vec<String> = rest
+                    .chunks(13)
+                    .map(|h| {
+                        for _ in 0..h[0] as usize {
+                            fl.slow(&fd);
+                        }
+                        let adir = normalize([h[1], h[2], h[3]]);
+                        format!("{}", fl.hit(&fd, adir, [[h[4], h[5], h[6]], [h[7], h[8], h[9]], [h[10], h[11], h[12]]]))
+                    })
+                    .collect();
+                out.push_str(&v.join(" "));
+                out.push('\n');
             }
             _ => panic!("model {model}"),
         }

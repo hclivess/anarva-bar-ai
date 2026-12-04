@@ -83,6 +83,21 @@ struct float3 {
     float LengthNormalize() { float l = Length(); if (l > 1e-12f) (*this) *= (1.0f / l); return l; }
     float LengthNormalize2D() { y = 0.0f; return LengthNormalize(); }
     float3& Normalize2D() { y = 0.0f; LengthNormalize(); return *this; }
+    float3& operator+=(const float3& o) { x += o.x; y += o.y; z += o.z; return *this; }
+    float SqLength() const { return x * x + y * y + z * z; }
+    // float3.h: Normalize is SafeNormalize (no __SUPPORT_SNAN__), by math::isqrt below
+    float3& SafeNormalize();
+    float3& Normalize() { return SafeNormalize(); }
+};
+FASTMATH
+namespace math { inline float isqrt(float x) { return fastmath::isqrt2_nosse(x); } }
+inline float3& float3::SafeNormalize() { const float sql = SqLength(); if (sql > 1e-12f) (*this) *= math::isqrt(sql); return *this; }
+// the fields CUnit::GetFlankingDamageBonus reads (Unit.h)
+struct CUnit {
+    int flankingBonusMode = 0; float3 flankingBonusDir; float flankingBonusMobility = 0, flankingBonusMobilityAdd = 0;
+    float flankingBonusAvgDamage = 0, flankingBonusDifDamage = 0; float3 rightdir, updir, frontdir;
+    float GetFlankingDamageBonus(const float3& attackDir);
+    void UpdateWind(float, float, float) {}  // the wind's per-unit hook (Wind.cpp), unused here
 };
 static const float3 RgtVector(1, 0, 0), ZeroVector(0, 0, 0);
 // SpringMath.h: template mix
@@ -99,7 +114,6 @@ struct Rng {
 } gsRNG;
 struct { int windChangeReportPeriod = 0; } modInfo;
 struct { int frameNum = 0; } gsv, *gs = &gsv;
-struct CUnit { void UpdateWind(float, float, float) {} };
 struct { CUnit* GetUnit(int) { return nullptr; } } unitHandler;
 
 struct MapWater { float damage = 0; };
@@ -148,6 +162,7 @@ def build():
         cut(mm + "ShipMoveMath.cpp", "float CMoveMath::ShipSpeedMod(const MoveDef& moveDef, float height, float slope, float dirSlopeMod)"),
         cut("Sim/Misc/Wind.cpp", "void EnvResourceHandler::LoadWind(float minStrength, float maxStrength)"),
         cut("Sim/Misc/Wind.cpp", "void EnvResourceHandler::Update()"),
+        cut("Sim/Units/Unit.cpp", "float CUnit::GetFlankingDamageBonus(const float3& attackDir)"),
     ]
     consts = "\n".join(
         line_of("Sim/MoveTypes/MoveDefHandler.cpp", rf"static constexpr float {n}") for n in
@@ -198,6 +213,23 @@ int main() {
             gsRNG.list.clear(); gsRNG.at = 0; float r; while (in >> r) gsRNG.list.push_back(r);
             EnvResourceHandler e; e.LoadWind(lo, hi);
             for (int f = 0; f < frames; f++) { e.Update(); std::cout << e.curWindStrength << (f + 1 < frames ? " " : "\n"); }
+        } else if (model == "flank") {
+            // mode dx dy dz min max add | per hit: slows ax ay az rx ry rz ux uy uz fx fy fz (the shooter's offset, the axes)
+            CUnit u; float mn, mx; std::string bar;
+            in >> u.flankingBonusMode >> u.flankingBonusDir.x >> u.flankingBonusDir.y >> u.flankingBonusDir.z >> mn >> mx
+               >> u.flankingBonusMobilityAdd >> bar;
+            // Unit.cpp PreInit
+            u.flankingBonusMobility = u.flankingBonusMobilityAdd * 1000;
+            u.flankingBonusAvgDamage = (mx + mn) * 0.5f; u.flankingBonusDifDamage = (mx - mn) * 0.5f;
+            int slows; bool first = true;
+            while (in >> slows) {
+                float3 a; in >> a.x >> a.y >> a.z >> u.rightdir.x >> u.rightdir.y >> u.rightdir.z >> u.updir.x >> u.updir.y
+                    >> u.updir.z >> u.frontdir.x >> u.frontdir.y >> u.frontdir.z;
+                for (int k = 0; k < slows; k++) u.flankingBonusMobility += u.flankingBonusMobilityAdd;  // SlowUpdate
+                std::cout << (first ? "" : " ") << u.GetFlankingDamageBonus(a.SafeNormalize());  // DoDamage
+                first = false;
+            }
+            std::cout << "\n";
         } else if (model == "mc") {
             // lo hi r0 steps cap runs seed: the mean over the horizon of min(strength, cap), and its standard error
             float lo, hi, r0, cap; int steps, runs; uint64_t seed; std::string caps;
@@ -218,7 +250,10 @@ int main() {
     }
 }
 """.replace("WATER", water)
-    src = SHIM + consts + "\n" + "\n\n".join(fns) + main
+    fm = open(os.path.join(ENGINE, "System/FastMath.h"), encoding="utf-8").read()
+    i = fm.index("inline float isqrt2_nosse(float x)")
+    fastmath = "namespace fastmath {\n" + fm[i:fm.index("\n\t}", i) + 3] + "\n}"
+    src = SHIM.replace("FASTMATH", fastmath) + consts + "\n" + "\n\n".join(fns) + main
     cpp = os.path.join(OUT, "engine.cpp")
     open(cpp, "w", encoding="utf-8").write(src)
     exe = os.path.join(OUT, "engine.exe")
@@ -324,13 +359,44 @@ def forecast(exe):
     return report("forecast", rows, "tol 3 s.e. + half a bin (0.25)")
 
 
+def flank(exe):
+    import math
+    rows = []
+    st = [0x2545F4914F6CDD1D]
+
+    def rnd():
+        x = st[0]
+        x ^= (x << 13) & (2 ** 64 - 1)
+        x ^= x >> 7
+        x ^= (x << 17) & (2 ** 64 - 1)
+        st[0] = x
+        return (x >> 40) / float(1 << 24)
+    # BAR's (modrules: mode 1, 1x-2x, the def default mobility 0.01), every mode, a fixed side, a zero shooter offset
+    cases = [(1, (0, 0, 1), 1, 2, 0.01), (2, (0, 0, 1), 1, 2, 0.01), (3, (0, 0, 1), 1, 2, 0.01),
+             (1, (1, 0, 0), 0.5, 3, 0.05), (2, (0, 1, 0), 1, 2, 0), (0, (0, 0, 1), 1, 2, 0.01)]
+    for mode, d, mn, mx, add in cases:
+        hits = []
+        for k in range(200):
+            a = [rnd() * 2 - 1, rnd() * 0.4 - 0.2, rnd() * 2 - 1] if k % 50 else [0.0, 0.0, 0.0]
+            h = rnd() * 2 * math.pi
+            f = [math.sin(h), 0.0, math.cos(h)]
+            hits.append([int(rnd() * 40)] + a + [-f[2], 0.0, f[0]] + [0.0, 1.0, 0.0] + f)
+        line = f"flank {mode} {d[0]} {d[1]} {d[2]} {mn} {mx} {add} | " + " ".join(str(h[0]) + " " + " ".join(repr(float(v)) for v in h[1:]) for h in hits)
+        e = run(exe, [line])[0].split()
+        o = ours([line])[0].split()
+        n = min(len(e), len(o))
+        dd = max((abs(float(x) - float(y)) for x, y in zip(e, o)), default=0.0)
+        rows.append((f"mode {mode} dir {d} {mn}-{mx}x add {add}, {n} hits", (e[-1], o[-1]), dd, dd <= 1e-5 and n == len(hits)))
+    return report("flank", rows, "tol 1e-5 per hit")
+
+
 def main():
     tag = subprocess.run(["git", "-C", os.path.join(ROOT, "ref", "recoil"), "describe", "--tags", "--always"],
                          capture_output=True, text=True).stdout.strip()
     print(f"engine source: ref/recoil {tag}")
     exe = build()
-    want = sys.argv[1:] or ["speed", "wind", "forecast"]
-    ok = all([{"speed": speed, "wind": wind, "forecast": forecast}[w](exe) for w in want])
+    want = sys.argv[1:] or ["speed", "wind", "forecast", "flank"]
+    ok = all([{"speed": speed, "wind": wind, "forecast": forecast, "flank": flank}[w](exe) for w in want])
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

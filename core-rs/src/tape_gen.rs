@@ -629,6 +629,81 @@ unsafe extern "C" fn w_UnitDef_getArmorType(id: c_int, unitDefId: c_int) -> c_in
     }
 }
 
+unsafe extern "C" fn w_UnitDef_FlankingBonus_getMode(id: c_int, unitDefId: c_int) -> c_int {
+    let mut k = String::from("UnitDef_FlankingBonus_getMode");
+    tape::kn(&mut k, unitDefId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().UnitDef_FlankingBonus_getMode.expect("UnitDef_FlankingBonus_getMode"))(id, unitDefId));
+        let mut a = Ans::default();
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "UnitDef_FlankingBonus_getMode");
+        a.get_n(&mut j) as c_int
+    }
+}
+
+unsafe extern "C" fn w_UnitDef_FlankingBonus_getDir(id: c_int, unitDefId: c_int, return_posF3_out: *mut c_float) {
+    let mut k = String::from("UnitDef_FlankingBonus_getDir");
+    tape::kn(&mut k, unitDefId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().UnitDef_FlankingBonus_getDir.expect("UnitDef_FlankingBonus_getDir"))(id, unitDefId, return_posF3_out));
+        let mut a = Ans::default();
+        a.arr_f32(return_posF3_out, 3);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "UnitDef_FlankingBonus_getDir");
+        a.put_f32(&mut j, return_posF3_out, 3);
+    }
+}
+
+unsafe extern "C" fn w_UnitDef_FlankingBonus_getMax(id: c_int, unitDefId: c_int) -> c_float {
+    let mut k = String::from("UnitDef_FlankingBonus_getMax");
+    tape::kn(&mut k, unitDefId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().UnitDef_FlankingBonus_getMax.expect("UnitDef_FlankingBonus_getMax"))(id, unitDefId));
+        let mut a = Ans::default();
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "UnitDef_FlankingBonus_getMax");
+        a.get_n(&mut j) as c_float
+    }
+}
+
+unsafe extern "C" fn w_UnitDef_FlankingBonus_getMin(id: c_int, unitDefId: c_int) -> c_float {
+    let mut k = String::from("UnitDef_FlankingBonus_getMin");
+    tape::kn(&mut k, unitDefId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().UnitDef_FlankingBonus_getMin.expect("UnitDef_FlankingBonus_getMin"))(id, unitDefId));
+        let mut a = Ans::default();
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "UnitDef_FlankingBonus_getMin");
+        a.get_n(&mut j) as c_float
+    }
+}
+
+unsafe extern "C" fn w_UnitDef_FlankingBonus_getMobilityAdd(id: c_int, unitDefId: c_int) -> c_float {
+    let mut k = String::from("UnitDef_FlankingBonus_getMobilityAdd");
+    tape::kn(&mut k, unitDefId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().UnitDef_FlankingBonus_getMobilityAdd.expect("UnitDef_FlankingBonus_getMobilityAdd"))(id, unitDefId));
+        let mut a = Ans::default();
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "UnitDef_FlankingBonus_getMobilityAdd");
+        a.get_n(&mut j) as c_float
+    }
+}
+
 unsafe extern "C" fn w_UnitDef_getDeathExplosion(id: c_int, unitDefId: c_int) -> c_int {
     let mut k = String::from("UnitDef_getDeathExplosion");
     tape::kn(&mut k, unitDefId as f64);
@@ -2383,6 +2458,11 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.UnitDef_getReclaimSpeed = Some(w_UnitDef_getReclaimSpeed);
     c.UnitDef_getMinWaterDepth = Some(w_UnitDef_getMinWaterDepth);
     c.UnitDef_getArmorType = Some(w_UnitDef_getArmorType);
+    c.UnitDef_FlankingBonus_getMode = Some(w_UnitDef_FlankingBonus_getMode);
+    c.UnitDef_FlankingBonus_getDir = Some(w_UnitDef_FlankingBonus_getDir);
+    c.UnitDef_FlankingBonus_getMax = Some(w_UnitDef_FlankingBonus_getMax);
+    c.UnitDef_FlankingBonus_getMin = Some(w_UnitDef_FlankingBonus_getMin);
+    c.UnitDef_FlankingBonus_getMobilityAdd = Some(w_UnitDef_FlankingBonus_getMobilityAdd);
     c.UnitDef_getDeathExplosion = Some(w_UnitDef_getDeathExplosion);
     c.UnitDef_isAbleToFly = Some(w_UnitDef_isAbleToFly);
     c.UnitDef_isAbleToMove = Some(w_UnitDef_isAbleToMove);

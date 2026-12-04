@@ -250,6 +250,7 @@ against the game's own record (what happened), and against the engine's own sour
 | World | `core-rs/src/play.rs` | whole games with no engine: economy, building, labs, movement, sight, combat | `play_check.py` (the opening against the recorded game); one real game per 50 |
 | Ground | `core-rs/src/brain/ground.rs` | walk times by slope, water and terrain | `ground_check` against the engine's walks; `parity.py speed` against its code |
 | Wind | `core-rs/src/game.rs` (`wind_forecast`), `play.rs` (`wind_step`) | the wind over the planning horizon; the wind each frame | `parity.py wind`, `parity.py forecast` against the engine's code |
+| Flanking | `core-rs/src/flank.rs` | a hit's damage by the side it lands on (1x the side a unit faces to 2x behind it in BAR) | `parity.py flank` against `CUnit::GetFlankingDamageBonus` |
 | Decisions | `core-rs/src/tape.rs`, `examples/decide.rs` | what the current code would decide in a recorded game | `decide --check` (the replay gives the game's log back); `same.py` |
 
 ### The economy simulator
@@ -304,7 +305,7 @@ accuracy and projectile flight (every shot hits at once), experience (health, fi
 stockpiles, the D-gun. Found against the engine's source (2026-12-04 audit, Recoil and BAR master), still to model:
 - sight and radar: circles, where the engine traces rays over the ground from `losHeight`/`radarHeight`; radar off
   when deactivated, stunned or jammed;
-- combat: no flanking bonus (BAR modrules: 1.0 head-on to 2.0 from behind, Unit.cpp), no splash, no veterancy
+- combat: no splash, no veterancy (the flanking bonus is played: `core-rs/src/flank.rs`, below)
   (health and reload grow with experience); weapons fire at enemies in range whether seen or not;
 - construction decay (modrules: a frame left 9 s decays);
 - build start: no build stance, ground levelling or yard opening before a job or a lab's unit.
@@ -314,8 +315,8 @@ stockpiles, the D-gun. Found against the engine's source (2026-12-04 audit, Reco
 Each model of an engine rule is compiled against the engine function it copies: `tools/parity.py` cuts the function
 out of the engine source the games run (`ref/recoil`, tag 2026.09.03), verbatim, compiles it with g++ and sends both
 the same cases. It covers the ground speed of every move class (`CMoveMath::{Ground,Hover,Ship}SpeedMod`,
-`MoveDef::GetDepthMod`), the wind frame by frame (`EnvResourceHandler::Update`) and the wind forecast (the engine's walk
-run 4,000 times). Its first run found the forecast 0.4-0.5 high: the engine blends the wind's vectors between
+`MoveDef::GetDepthMod`), the wind frame by frame (`EnvResourceHandler::Update`), the wind forecast (the engine's walk
+run 4,000 times) and the flanking bonus hit by hit (`CUnit::GetFlankingDamageBonus`, with the engine's `isqrt`). Its first run found the forecast 0.4-0.5 high: the engine blends the wind's vectors between
 readings, not its strengths. Details under [`parity.py`](#paritypy-core-rsexamplesparityrs-our-models-against-the-engines-own-c).
 
 ### The decision replay

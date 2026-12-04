@@ -16,6 +16,19 @@ and [TACTICS.md](TACTICS.md).
   x2.25 fire rate. The fights count def health and reload; `play.rs` gives no experience. In SCRIPT_SIGHT (still blind)
   and the README's not-modelled list; next after flanking.
 
+## 2026-12-04: the flanking bonus, read and played
+
+- Recoil `CUnit::GetFlankingDamageBonus`: each hit's damage is `avg - attackDir . flankDir x dif`. The unit's flanking
+  side swings toward each shooter by a mobility that a hit spends and every slow update refills (`flankingBonusMobilityAdd`,
+  x1000 at birth). BAR (modrules): mode 1 on every unit, 1x on the side it faces up to 2x from behind.
+- `core-rs/src/flank.rs` copies it, with the engine's `isqrt` (`fastmath::isqrt2_nosse`). The brain reads the def facts
+  (`Def::flank`, five callbacks, once per def) onto the tape. `play.rs` keeps each unit's side, refills it in the slow
+  update and multiplies every hit. An older tape has no flanking facts, and its hits stay at 1x.
+- `tools/parity.py flank`: 1,200 hits over modes 0-3 against the engine's function, worst difference 1.1e-7. PASS, with
+  speed, wind and forecast.
+- Still open (SCRIPT_SIGHT): no decision uses it. Our units fire through `fight_to`, so the engine picks their targets.
+  Owner, 2026-12-04: "targeting should absolutely not be automatic". That is next.
+
 ## 2026-12-04: parity with the engine's own code; hover and ship speed; the wind blended as vectors
 
 - New `tools/parity.py` (+ `core-rs/examples/parity.rs`): the engine functions each model copies are cut verbatim from

@@ -168,6 +168,8 @@ pub struct Wpn {
 #[derive(Clone, Default, Debug)]
 pub struct Def {
     pub name: String,
+    /// flanking (`UnitDef_FlankingBonus_*`): a tape from before 2026-12-04 has none, and a hit there is 1x
+    pub flank: crate::flank::FlankDef,
     pub cost: [f32; 2],
     pub build_time: f32,
     pub build_speed: f32,
@@ -260,6 +262,17 @@ fn load_def(f: &Facts, d: i32) -> Def {
         builder: g("isBuilder") != 0.0,
         mobile: g("isAbleToMove") != 0.0 && g("getSpeed") > 0.0,
         los: g("getLosRadius"),
+        flank: crate::flank::FlankDef {
+            mode: g("FlankingBonus_getMode") as i32,
+            dir: {
+                let v = f.get(&format!("UnitDef_FlankingBonus_getDir {d}")).and_then(|a| fields(a).first().map(|s| arr_of(s)));
+                let v = v.unwrap_or_default();
+                [0, 1, 2].map(|i| v.get(i).copied().unwrap_or(0.0) as f32)
+            },
+            min: g("FlankingBonus_getMin"),
+            max: g("FlankingBonus_getMax"),
+            add: g("FlankingBonus_getMobilityAdd"),
+        },
         min_water: g("getMinWaterDepth"),
         floater: g("isFloater") != 0.0,
         radar: g("getRadarRadius"),
@@ -316,6 +329,8 @@ pub struct Unit {
     /// a lab's unit in the making
     making: Option<i32>,
     reload: Vec<i32>,
+    /// the side it takes hits on (`crate::flank`)
+    flank: crate::flank::Flank,
     /// an extractor's metal spot value
     spot: f32,
     /// metal this unit made in the last frame (`Unit_getResourceMake`)
@@ -697,6 +712,7 @@ impl Play {
                 facing,
                 making: None,
                 reload: vec![0; df.weapons.len()],
+                flank: crate::flank::Flank::new(&df.flank),
                 spot,
                 made: [0.0; 2],
             },
@@ -763,6 +779,9 @@ impl Play {
                 continue;
             }
             let df = self.def(d).clone();
+            if let Some(x) = self.units.get_mut(&u) {
+                x.flank.slow(&df.flank);
+            }
             let mut made = [df.make[0], df.make[1]];
             // a negative upkeep is a production (BAR's solars: energyUpkeep -20)
             if df.upkeep[1] < 0.0 {
@@ -1108,10 +1127,24 @@ impl Play {
         for (e, by, dmg, wd) in hits {
             let Some(t) = self.units.get(&e).map(|x| x.team) else { continue };
             let bt = self.units.get(&by).map_or(-1, |x| x.team);
-            let hp = {
+            // the flanking bonus, swinging the target's side to face this shooter (`crate::flank`, `CUnit::DoDamage`)
+            let from = self.units.get(&by).map(|b| b.pos);
+            let (hp, dmg) = {
+                let fd = self.def(self.units[&e].def).flank;
                 let x = self.units.get_mut(&e).expect("hit");
-                x.hp -= dmg;
-                x.hp
+                let k = from.map_or(1.0, |b| {
+                    let adir = crate::flank::normalize([b[0] - x.pos[0], b[1] - x.pos[1], b[2] - x.pos[2]]);
+                    // the unit's axes, for modes 2 and 3 (none in BAR): front along its motion, else its facing
+                    let v = crate::flank::normalize([x.vel[0], 0.0, x.vel[2]]);
+                    let front = if v == [0.0; 3] {
+                        [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [-1.0, 0.0, 0.0]][x.facing.rem_euclid(4) as usize]
+                    } else {
+                        v
+                    };
+                    x.flank.hit(&fd, adir, [[-front[2], 0.0, front[0]], [0.0, 1.0, 0.0], front])
+                });
+                x.hp -= dmg * k;
+                (x.hp, dmg * k)
             };
             self.ev(t, vec![9.0, e as f64, by as f64, dmg as f64, wd as f64]);
             if bt >= 0 {

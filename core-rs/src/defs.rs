@@ -137,6 +137,8 @@ pub struct Def {
     /// its range grows in play (BAR's `rangexpscale`: with experience, `unit_xp_range_bonus.lua`), so a unit's reach
     /// is asked of the engine (`World::range_now`) instead of read off the def
     pub range_grows: bool,
+    /// the flanking bonus (`crate::flank`): BAR's every unit 1x from the side it faces to 2x from behind
+    pub flank: crate::flank::FlankDef,
     pub range_air: f32,
     pub death_aoe: f32,
     pub death_damage: f32,
@@ -456,6 +458,15 @@ impl Defs {
             };
             d.params = params(g, |k, v| cb!(g, UnitDef_getCustomParams, id, k, v));
             d.range_grows = d.param("rangexpscale").is_some();
+            let mut fdir = [0.0f32; 3];
+            cb!(g, UnitDef_FlankingBonus_getDir, id, fdir.as_mut_ptr());
+            d.flank = crate::flank::FlankDef {
+                mode: cb!(g, UnitDef_FlankingBonus_getMode, id),
+                dir: fdir,
+                min: cb!(g, UnitDef_FlankingBonus_getMin, id),
+                max: cb!(g, UnitDef_FlankingBonus_getMax, id),
+                add: cb!(g, UnitDef_FlankingBonus_getMobilityAdd, id),
+            };
             d.commander = d.params.contains_key("iscommander");
             d.min_water = cb!(g, UnitDef_getMinWaterDepth, id);
             d.in_water = cb!(g, UnitDef_isFloater, id)

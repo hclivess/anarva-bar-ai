@@ -119,7 +119,7 @@ trees: `getFeaturesIn` is always empty, reclaim ends at once), pathing (`PATH_IN
 and slope at build sites, acceleration and turning, weapon accuracy and projectile flight, water beyond depth (a site
 that needs water fails at once where the map has none, 2026-12-04), air, cloak,
 stockpiles and the D-gun. The 2026-12-04 audit against Recoil and BAR source adds: sight and radar traced
-over the ground (ours are circles), the flanking bonus (1.0-2.0), splash, veterancy, firing only at what is seen,
+over the ground (ours are circles), splash, veterancy, firing only at what is seen,
 construction decay, build stance and yard delays. Each is listed in the README (*play*) and closes when the world models it, checked with
 `play_check.py` against a recorded game.
 
@@ -148,8 +148,9 @@ not in `CWeapon::range`: `WeaponFacts::reach_at` adds it.
   (`healthScale` 2.5) and x2.25 fire rate (`reloadScale` 1.25) on every unit. The fights count def health and reload.
   A seen unit's health is read live (`World::enemy_hp`), so its health is partly in; max health, reload speed and
   `Unit_getExperience` are not read, and `play.rs` gives no experience.
-- **The flanking bonus** (2026-12-04): `UnitDef_FlankingBonus_getDir`; BAR's modrules give 1.0 head-on to 2.0 from
-  behind. No fight value counts it.
+- **The flanking bonus in decisions** (2026-12-04): the facts are read (`UnitDef_FlankingBonus_*`, `Def::flank`) and
+  `play.rs` plays them, but no fight value counts the side a hit lands on, and the engine picks our units' targets
+  (`fight_to`), so nothing chooses a flank.
 - **The unit limit** (2026-12-04): `Unit_getLimit`/`Unit_getMax` are not read.
 - **Resurrection** (rs250): a player sees the Graverobbers raise our dead. The AI logs nothing about it and only counts
   the raised units as enemies. The tools reuse the raised unit's id as the killer (blind.txt: our lab killed by
