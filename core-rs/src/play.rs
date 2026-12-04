@@ -280,6 +280,10 @@ pub struct Team {
     acc: [[f32; 2]; 3],
     pub start: Option<[f32; 3]>,
     pub waste: [f32; 2],
+    /// the orders given (not queued behind others), those the unit was already carrying out (the same order again) and
+    /// those that cut short a different one under way (and of those, a build): qtardation shows as the second, a plan
+    /// thrown away as the third and fourth
+    pub orders: [u32; 4],
 }
 
 pub struct Play {
@@ -999,6 +1003,20 @@ impl Play {
     fn give(&mut self, u: i32, o: Order, opt: i16) {
         let Some(x) = self.units.get_mut(&u) else { return };
         if (opt as c_int) & UNIT_COMMAND_OPTION_SHIFT_KEY == 0 {
+            let same = x.queue.front().map(|f| f.id_params() == o.id_params());
+            let build_cut = matches!(x.queue.front(), Some(Order::Build { .. })) && same == Some(false);
+            if let Some(t) = self.teams.get_mut(x.team as usize) {
+                t.orders[0] += 1;
+                match same {
+                    Some(true) => t.orders[1] += 1,
+                    Some(false) => t.orders[2] += 1,
+                    None => {}
+                }
+                t.orders[3] += u32::from(build_cut);
+                if same == Some(false) && std::env::var_os("ANV_ORDERS").is_some() {
+                    eprintln!("[ORD] t={} u={u} from={:?} to={:?} at={:?}", x.team, x.queue.front().map(|f| f.id_params()), o.id_params(), x.pos);
+                }
+            }
             x.queue.clear();
             x.vel = [0.0; 3];
         }

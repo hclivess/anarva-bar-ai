@@ -142,3 +142,5 @@ Still unmodelled (features and reclaim, pathing round the ground, terrain under 
   ourselves, not BARb).
 - `tools/firing_range.py` and the replay analyzer (`tools/run_replay.py`, `tools/replay_deep.py`). These do launch
   `spring-headless`, because they measure the engine itself or play back a human's replay.
+
+Each minute line of an in-memory game counts the orders `given/same/cut/build-cut` per team (`play::Team::orders`): orders not queued, those the unit was already carrying out (qtardation), those that cut a different order short, and of those a build under way. `ANV_ORDERS=1` lists each cut order (`[ORD]`). self14 to 8:00: 340/0/178/0 for us; the cuts are army moves to new targets (median 1035 elmos away, 4 of 151 within 128, 6 back to an earlier target), no builder given its own order again and no build cut short.

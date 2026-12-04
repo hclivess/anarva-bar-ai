@@ -124,8 +124,9 @@ fn main() {
                 let tm = &p.teams[t];
                 let n = p.units.values().filter(|u| u.team == t as i32 && u.built).count();
                 line += &format!(
-                    " | t{t} m {:.1}/s e {:.0}/s store {:.0}/{:.0} units {n} waste {:.0}/{:.0}",
-                    tm.income[0], tm.income[1], tm.cur[0], tm.cur[1], tm.waste[0], tm.waste[1]
+                    " | t{t} m {:.1}/s e {:.0}/s store {:.0}/{:.0} units {n} waste {:.0}/{:.0} orders {}/{}/{}/{}",
+                    tm.income[0], tm.income[1], tm.cur[0], tm.cur[1], tm.waste[0], tm.waste[1],
+                    tm.orders[0], tm.orders[1], tm.orders[2], tm.orders[3]
                 );
             }
             line += &format!(" | kills {} | {:.1}s", p.kills.len(), wall.elapsed().as_secs_f64());

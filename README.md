@@ -689,6 +689,8 @@ accuracy and projectile flight (every shot hits at once), build slope, water bey
 stockpiles, the D-gun.
 `cargo run --release --target-dir target/tools3 --example play -- ../runs/e2e003/g00/tape_0.txt ../runs/sim/self01 --teams 2 --minutes 10 [--seed 1] [--trace 150]`
 
+Each minute line of an in-memory game counts the orders `given/same/cut/build-cut` per team (`play::Team::orders`): orders not queued, those the unit was already carrying out (qtardation), those that cut a different order short, and of those a build under way. `ANV_ORDERS=1` lists each cut order (`[ORD]`). self14 to 8:00: 340/0/178/0 for us; the cuts are army moves to new targets (median 1035 elmos away, 4 of 151 within 128, 6 back to an earlier target), no builder given its own order again and no build cut short.
+
 #### `play_check.py`: the world against the engine
 Pairs each unit and building a game finished with the same one (same kind, same order) in another game, by time:
 an in-memory game against the recorded game its tape came from (the default), or any two games. The opening is
