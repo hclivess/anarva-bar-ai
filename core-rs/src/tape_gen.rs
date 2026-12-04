@@ -1019,6 +1019,21 @@ unsafe extern "C" fn w_UnitDef_canManualFire(id: c_int, unitDefId: c_int) -> boo
     }
 }
 
+unsafe extern "C" fn w_UnitDef_isNeedGeo(id: c_int, unitDefId: c_int) -> bool {
+    let mut k = String::from("UnitDef_isNeedGeo");
+    tape::kn(&mut k, unitDefId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().UnitDef_isNeedGeo.expect("UnitDef_isNeedGeo"))(id, unitDefId));
+        let mut a = Ans::default();
+        a.n(r as u8 as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "UnitDef_isNeedGeo");
+        a.get_n(&mut j) != 0.0
+    }
+}
+
 unsafe extern "C" fn w_UnitDef_isAbleToResurrect(id: c_int, unitDefId: c_int) -> bool {
     let mut k = String::from("UnitDef_isAbleToResurrect");
     tape::kn(&mut k, unitDefId as f64);
@@ -2563,6 +2578,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.UnitDef_getDecloakDistance = Some(w_UnitDef_getDecloakDistance);
     c.UnitDef_isAbleToKamikaze = Some(w_UnitDef_isAbleToKamikaze);
     c.UnitDef_canManualFire = Some(w_UnitDef_canManualFire);
+    c.UnitDef_isNeedGeo = Some(w_UnitDef_isNeedGeo);
     c.UnitDef_isAbleToResurrect = Some(w_UnitDef_isAbleToResurrect);
     c.UnitDef_isAbleToCapture = Some(w_UnitDef_isAbleToCapture);
     c.UnitDef_getMaxThisUnit = Some(w_UnitDef_getMaxThisUnit);

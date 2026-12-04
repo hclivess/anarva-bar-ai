@@ -704,6 +704,13 @@ pub fn answer(id: c_int, key: &str, name: &'static str) -> (Ans, usize) {
         if t.miss_keys.len() < 20 {
             t.miss_keys.push(format!("f={} {key}", t.frame));
         }
+        // a site search unanswered is the place asked, as a path unanswered is the straight line: the empty answer read
+        // as a site at (0, 0, 0), the map's corner, and builders planned there (gate06 replayed: 5,285 such to 25:00).
+        // None instead sent each builder searching elsewhere (8,980 searches against 5,683)
+        if let Some((_, _, at)) = site_split(key) {
+            let y = key.split(' ').nth(3).and_then(parse).unwrap_or(0.0);
+            return (Ans(vec![F::A(vec![at[0] as f64, y, at[1] as f64])]), 0);
+        }
         (Ans::default(), 0)
     })
 }

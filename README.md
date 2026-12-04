@@ -346,7 +346,7 @@ cargo run --release --example decide -- ../runs/rs167/g00 --to 3:00 --grep ANV-O
   - It decides from the game as it really was up to the first changed order. After that the real game went on without
     the new orders, so later decisions are read against what actually happened, not what would have.
   - When the changed code asks the engine something the game never asked (a path to a new site), the tape has no
-    answer. A neutral one is given (a path's straight line), and the replay lists every such miss at the end.
+    answer. A neutral one is given (a path's straight line, a build site's place asked), and the replay lists every such miss at the end.
 - The tape's format (`core-rs/src/tape.rs`), one record a line:
   - `F <frame>`: a new update (`F -1` is the init);
   - `E <topic> <n>...`: an event, as the engine gave it;
@@ -356,7 +356,7 @@ cargo run --release --example decide -- ../runs/rs167/g00 --to 3:00 --grep ANV-O
   - `T <callback> <calls> <ns>`: the engine's time answering that callback in the update just ended; replayed, each
     answer spends that mean, so a replayed frame costs what the live one did;
   - `END`: the recording stopped.
-- A question the game never asked gets the last answer written for it, else a neutral one (a path: the straight line),
+- A question the game never asked gets the last answer written for it, else a neutral one (a path: the straight line; a build site: the place asked),
   counted as a miss and listed at the end.
 - `shared <key>` answers carry what one AI hands another in the same process: the starts the allies loaded before it
   sent (`Anv_allyStarts <ally>`, as a player sees the allies' markers; `tape::shared`). `decide --shared

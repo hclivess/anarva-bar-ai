@@ -90,6 +90,13 @@ AngelScript brain. A blind spot is fixed when first met, not worked around.
   without an event only by its own healing and a builder's repair, so `World::refresh` works the healing out and asks
   only after a hit, within a builder's reach, or once it would be whole. A tape recorded before has 0 for them.
 
+### Exposed 2026-12-04 (a Geothermal's vent, gate06 replayed)
+
+`UnitDef_isNeedGeo` (`Def::need_geo`). A kept "no site" was let go at every loss within its search's reach, and the
+Geothermal's kept answer reached across the map, so one search from the base ran 283 times to 25:00. A vent is freed
+only where another Geothermal stood, so now only that loss lets it go. Tapes recorded before this have no answer for
+it: their replays read false and change nothing.
+
 ### Exposed 2026-12-04 (the wind now, Supreme Isthmus rs279)
 
 `Map_getCurWind` (`Game::wind_now`, once a frame; `wind_mean`, the readings' mean, two numbers). The AI had never asked

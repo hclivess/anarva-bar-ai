@@ -1276,7 +1276,7 @@ impl Brain {
     }
 
     /// After a world read: the pass memos start again, and an immobile unit gone since the last read is noted
-    fn new_epoch(&mut self, f: i32) {
+    fn new_epoch(&mut self, g: &Game, f: i32) {
         self.epoch = f;
         let now: BTreeMap<i32, (i32, Vec3)> = self
             .world
@@ -1300,14 +1300,35 @@ impl Brain {
             // removal beyond that frees no square nearer than the kept site. Every kept site let go at any removal on
             // the map, a raid's losses had every builder search all its sites again (gate06 replayed, 22:45: f=40935,
             // 121 searches on one frame)
-            let gap = self.spacing() as f32 * 8.0;
+            // Within reach, the removal frees only its own ground. A kind that needs water (its least water depth, a
+            // unit fact) gets nothing from ground shallower than that (the ground read once), one that needs a vent
+            // (a Geothermal) nothing but where another Geothermal stood; otherwise one search on that
+            // ground for the kind (def, facing) says whether any square was freed for it. None, and the kept answer stands
+            // as it was; a map-wide "no site" was searched again at every loss on the map (gate06 replayed: one Geothermal
+            // search from the base, 283 times to 25:00, each over a radius of 3,300-13,800)
+            let sp = self.spacing();
+            let gap = sp as f32 * 8.0;
             let half = |d: i32| self.def(d).map_or(0.0, econ::footprint_half);
-            let gone: Vec<(Vec3, f32)> = gone.iter().map(|&(d, p)| (p, half(d))).collect();
+            let gone: Vec<(Vec3, f32, i32)> = gone.iter().map(|&(d, p)| (p, half(d), d)).collect();
+            let ground = self.ground.get();
+            let fits = |d: i32, p: Vec3, gd: i32| {
+                let Some(k) = self.def(d) else { return true };
+                (k.min_water <= 0.0 || ground.is_none_or(|gr| gr.depth_at(p) >= k.min_water))
+                    && (!k.need_geo || self.def(gd).is_some_and(|g| g.need_geo))
+            };
+            let mut freed: HashMap<(i32, i32, usize), bool> = HashMap::default();
             let mut keep = self.site_keep.borrow_mut();
             keep.retain(|k, v| {
                 let at = Vec3::new(k.1 as f32, 0.0, k.2 as f32);
-                let reach = v.2.map_or(v.1, |q| q.d2(&at)) + half(k.0) + gap;
-                !gone.iter().any(|(p, h)| p.d2(&at) <= reach + h)
+                let hb = half(k.0);
+                let reach = v.2.map_or(v.1, |q| q.d2(&at)) + hb + gap;
+                !gone.iter().enumerate().any(|(i, (p, h, gd))| {
+                    p.d2(&at) <= reach + h
+                        && fits(k.0, *p, *gd)
+                        && *freed
+                            .entry((k.0, k.3, i))
+                            .or_insert_with(|| g.find_build_site(k.0, *p, h + hb + gap, sp, k.3).is_some())
+                })
             });
         }
         self.statics = now;
@@ -1587,7 +1608,7 @@ impl Brain {
         self.world.refresh(g, &self.defs);
         crate::tape::scope_leave(prev);
         self.ground_seen(g);
-        self.new_epoch(f);
+        self.new_epoch(g, f);
         self.job_done("w.refresh", tw);
         let tw = std::time::Instant::now();
         let prev = crate::tape::scope_enter("w.captures");

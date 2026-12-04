@@ -170,6 +170,11 @@ impl Ground {
         self.slope[self.sq(p)]
     }
 
+    /// The water depth of the square holding `p` (0 on land)
+    pub fn depth_at(&self, p: Vec3) -> f32 {
+        self.depth[self.sq(p)]
+    }
+
     /// Can move type `pt` stand at `p` (its square's slope and water); None when the type is not known
     pub fn stands_at(&self, pt: i32, p: Vec3) -> Option<bool> {
         let m = self.movers.get(&pt)?;

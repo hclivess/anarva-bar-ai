@@ -134,6 +134,8 @@ pub struct Def {
     pub in_water: bool,
     /// the least water depth it moves in (a ship or a submarine: above 0, it can't stand on land) - unit fact
     pub min_water: f32,
+    /// stands only on a geothermal vent (unit fact, `UnitDef_isNeedGeo`)
+    pub need_geo: bool,
     /// the deepest water it moves in: its move type's depth for a walker (unit fact, `MoveData_getDepth`); a ship's, a
     /// hovercraft's and anything that floats: no bound
     pub max_depth: f32,
@@ -493,6 +495,7 @@ impl Defs {
             };
             d.commander = d.params.contains_key("iscommander");
             d.min_water = cb!(g, UnitDef_getMinWaterDepth, id);
+            d.need_geo = cb!(g, UnitDef_isNeedGeo, id);
             d.in_water = cb!(g, UnitDef_isFloater, id)
                 || cb!(g, UnitDef_isAbleToHover, id)
                 || d.min_water > 0.0;

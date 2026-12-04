@@ -32,6 +32,15 @@ so a new gate tape is due before `perf_check`.
   (defend points swapped every 1-2 s, retreat/defend every 1-7 s), the base lost to one Leveler/Brute push, metal full
   with no energy from 15:00, and the commander re-picking ~120 times a minute 3,500 from home. gate05 records with the
   right build.
+- **Kept build sites, freed ground (gate06 replayed):**
+  - A kept "no site" (Geothermal, def 121, from the base) was let go at every loss within its search's reach, and it
+    was searched again 283 times. It is now let go only when the freed ground can take the kind: water as deep as it
+    needs, a vent only where a Geothermal stood (`UnitDef_isNeedGeo`, exposed), then one small search on that ground.
+  - The replay answered a site search missing from the tape as a site at (0, 0, 0), so builders planned at the map's
+    corner. It now answers with the place asked, as a missing path is the straight line.
+  - Measured: the site searches' engine cost is about 0.5-0.8 ms each and spread over every kind (3.0 s to 23:10). The
+    number of searches is the lever, not one kind. perf_check still FAILs: 162 ms at 23:00 (`site`/`order`), `jobs`/
+    `options` about 14 ms a pick.
 - **Plan searches bounded, gate06 replayed to 25:00:**
   - **Reclaim.** A builder that turned to a wreck threw its searched plan away and searched it all again after each
     wreck. Now the plan is kept and begins when the wrecks are in.
