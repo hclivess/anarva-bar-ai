@@ -141,6 +141,8 @@ pub struct Game {
     /// weapons 7k (rs266 replayed, 30:00 and 20:00: `Unit_getBuildingFacing@lab.site` 40836 of 40836 the same answer)
     unit_seen: std::cell::RefCell<crate::det::HashMap<c_int, UnitFacts>>,
     /// can a def move (`UnitDef_isAbleToMove`): a def fact, read once
+    /// (`Defs::load` reads it through here: read there and kept here apart, each unit def was asked twice, the second time
+    /// at its first unit's creation; gate06 replayed: `UnitDef_isAbleToMove@ev.created` 23 of 23)
     def_moves: std::cell::RefCell<crate::det::HashMap<c_int, bool>>,
     /// Our units' order queues, read once an event: a queue moves only as the sim steps or as we order, and an order
     /// lets them all go (`command`). Read again by every look at a builder, 24k-40k a game minute, 99.9% the same
@@ -159,6 +161,13 @@ pub struct Game {
     /// slowest order rose 2 frames with each (e2e001: 21 resends in 6 minutes, `the slowest order took` 30 to 63; rs275,
     /// read again at every update: 2 in 34)
     orders_sent: std::cell::RefCell<crate::det::HashMap<c_int, (Option<Vec<(i32, Vec<f32>)>>, Option<i32>)>>,
+    /// The frame each wait in `orders_sent` began, and the slowest an order has taken to arrive (the Brain's
+    /// `order_delay`, measured): an order other than a build whose queue has not changed once it is older than that
+    /// arrived as the queue it replaced (a move resent to the place it had) or was lost, and reading the queue again
+    /// tells neither. Waited for until an event, it was read at every update (gate06 replayed, 16:00:
+    /// `Unit_getCurrentCommands@update` 3,325 of 3,397 the answer it had)
+    sent_at: std::cell::RefCell<crate::det::HashMap<c_int, i32>>,
+    pub order_delay: std::cell::Cell<i32>,
     /// A queue's length alone, for a unit whose orders were not read (`unit_order_count`), let go with them. Asked anew at
     /// each look at a builder's head, 11,340 of 11,344 a game minute were the answer already had (rs275 replayed with the
     /// finished orders told, 23:00: `Unit_getCurrentCommands@cv.head`)
@@ -166,6 +175,10 @@ pub struct Game {
     /// A feature def's facts, fixed for the game: (metal, energy, reclaim time). Asked at every look at a wreck
     /// (vfy279 replayed, 2:00: `FeatureDef_getContainedResource` 320 of 324 the same)
     fdef_seen: std::cell::RefCell<crate::det::HashMap<c_int, (f32, f32, f32)>>,
+    /// A feature def's contained resource, by (def, resource): `Defs::load` reads a wreck's metal through here, and a
+    /// wreck looked at later takes it from here (gate06 replayed: `FeatureDef_getContainedResource` 23 of 64 asked again,
+    /// once at load and once at the first look)
+    fres_seen: std::cell::RefCell<crate::det::HashMap<(c_int, c_int), f32>>,
     /// Each feature's facts while it lasts (`FeatFacts`): its def and place never change, its reclaim share only falls.
     /// Cleared at every update before, so every builder's pick asked every rock in reach again: 40,000-100,000 a minute of
     /// `Feature_getReclaimLeft`, `getDef`, `getPosition`, a third to three quarters of all questions, while over the game
@@ -253,7 +266,10 @@ impl Game {
             count_seen: Default::default(),
             orders_told: Default::default(),
             orders_sent: Default::default(),
+            sent_at: Default::default(),
+            order_delay: Default::default(),
             fdef_seen: Default::default(),
+            fres_seen: Default::default(),
             feature_seen: Default::default(),
             feature_cells: Default::default(),
             feature_blocking: Default::default(),
@@ -324,6 +340,7 @@ impl Game {
             // sent while a build was on its way, the queue's change by it read as the build arrived)
             let mut sent = self.orders_sent.borrow_mut();
             let e = sent.entry(u).or_insert((before, None));
+            self.sent_at.borrow_mut().insert(u, self.frame);
             if want.is_some() {
                 e.1 = want;
             }
@@ -364,9 +381,13 @@ impl Game {
     pub fn enemies_los(&mut self) -> Vec<c_int> {
         self.list(|g, p, n| cb!(g, getEnemyUnits, p, n))
     }
-    /// The features in a circle (the engine's cylinder: every feature whose middle lies within r is in it). Those kept
-    /// whose middle lies within r and that the answer no longer holds are gone (reclaimed, crushed, burned) and let go
-    pub fn features_in(&mut self, p: Vec3, r: f32) -> Vec<c_int> {
+    /// The features in a circle (the engine's cylinder: every feature whose middle lies within r is in it), of those in
+    /// our sight only (`CAICallback::GetFeatures`: `IsInLosForAllyTeam`). Those kept whose middle lies within r, that the
+    /// answer no longer holds and whose place we see (`sees`) are gone (reclaimed, crushed, burned) and let go. One out of
+    /// sight is remembered, as a player remembers a wreck: let go for its absence alone, every wreck a builder had walked
+    /// away from was read anew when it came back into sight (gate06 replayed, 16:00: 1,017 let go and 1,081 read again,
+    /// `Feature_getDef@reclaim_best` 1,002 of 1,081 the answer it had, one wreck 12 times)
+    pub fn features_in(&mut self, p: Vec3, r: f32, sees: impl Fn(Vec3) -> bool) -> Vec<c_int> {
         let mut a = p.arr();
         let out = self.list(move |g, ids, n| cb!(g, getFeaturesIn, a.as_mut_ptr(), r, false, ids, n));
         let here: crate::det::HashSet<c_int> = out.iter().copied().collect();
@@ -377,7 +398,7 @@ impl Game {
             for cz in c(p.z - r)..=c(p.z + r) {
                 if let Some(v) = cells.get_mut(&(cx, cz)) {
                     v.retain(|f| {
-                        let keep = here.contains(f) || seen.get(f).is_some_and(|x| x.pos.d2(&p) > r);
+                        let keep = here.contains(f) || seen.get(f).is_some_and(|x| x.pos.d2(&p) > r || !sees(x.pos));
                         if !keep {
                             seen.remove(f);
                         }
@@ -443,12 +464,27 @@ impl Game {
         if d < 0 {
             return false;
         }
+        !self.def_can_move(d)
+    }
+    /// can a def move (`UnitDef_isAbleToMove`), read once for the game (`def_moves`)
+    pub fn def_can_move(&self, d: c_int) -> bool {
         if let Some(&m) = self.def_moves.borrow().get(&d) {
-            return !m;
+            return m;
         }
         let m = cb!(self, UnitDef_isAbleToMove, d);
         self.def_moves.borrow_mut().insert(d, m);
-        !m
+        m
+    }
+    /// a feature def's contained resource, read once for the game (`fres_seen`)
+    pub fn fdef_res(&self, fd: c_int, res: c_int) -> f32 {
+        if let Some(&v) = self.fres_seen.borrow().get(&(fd, res)) {
+            return v;
+        }
+        let v = cb!(self, FeatureDef_getContainedResource, fd, res);
+        if fd >= 0 {
+            self.fres_seen.borrow_mut().insert((fd, res), v);
+        }
+        v
     }
     /// Keep a fact of a unit until the engine tells it changed: every reader of it then gets this answer with no
     /// question, whoever asks and however often. The one place a changing fact's reason to be asked again is kept
@@ -656,7 +692,25 @@ impl Game {
         }
         self.orders_seen.borrow_mut().remove(&u);
         self.count_seen.borrow_mut().remove(&u);
-        self.orders_sent.borrow_mut().remove(&u);
+        // a build sent and not yet in the queue stays waited for: an event of the unit tells its queue changed (the order
+        // before it done), not that the build arrived. Let go here, the queue read at the event stood until the unit's
+        // next event, the build was seen held only when its resend read the queue again, and the slowest order grew by
+        // the 2 frames between with each (gate06: `[ANV-DELAY]` 53, 55, 57 ... 113 frames over the game, its first 30-32;
+        // replayed to 12:00, 71 build waits ended by an event against 133 by the build seen). It ends when the build is
+        // seen, or when the brain gives the order up (`order_given_up`)
+        let mut sent = self.orders_sent.borrow_mut();
+        if sent.get(&u).is_none_or(|x| x.1.is_none()) {
+            sent.remove(&u);
+        }
+    }
+    /// The brain gave a sent build up (read as lost, or the builder given another job): its queue is no longer read at
+    /// every update for it. Waited for until an event, one never taken was read at every update for as long as the
+    /// builder's job lasted (gate06 replayed: 1,000-5,000 queue reads a minute past 300 frames of waiting, of
+    /// orders that take 30-60). A change of the queue since the order before is still waited for
+    pub fn order_given_up(&self, u: c_int, def: c_int) {
+        if let Some(e) = self.orders_sent.borrow_mut().get_mut(&u).filter(|e| e.1 == Some(-def)) {
+            e.1 = None;
+        }
     }
     /// A unit died or changed hands: its id may come back as another unit
     pub fn forget_unit(&self, u: c_int) {
@@ -735,6 +789,19 @@ impl Game {
             self.orders_seen.borrow_mut().clear();
             self.count_seen.borrow_mut().clear();
         } else {
+            // a wait past the slowest arrival measured ends (`sent_at`), a build's past twice it, when the Brain reads it as
+            // lost (resent at the slowest delay, and that resend given the slowest delay to arrive); none measured yet, it
+            // waits on. A build the Brain stopped watching otherwise (its building found standing, gate06 replayed: u=21270's
+            // Extractor waited 900 frames) ends here too
+            let delay = self.order_delay.get();
+            if delay > 0 {
+                let at = self.sent_at.borrow();
+                self.orders_sent.borrow_mut().retain(|u, e| {
+                    let wait = if e.1.is_some() { 2 * delay } else { delay };
+                    at.get(u).is_none_or(|&f0| self.frame - f0 <= wait)
+                });
+            }
+            self.sent_at.borrow_mut().retain(|u, _| self.orders_sent.borrow().contains_key(u));
             let (mut seen, mut count) = (self.orders_seen.borrow_mut(), self.count_seen.borrow_mut());
             for u in self.orders_sent.borrow().keys() {
                 seen.remove(u);
@@ -1190,8 +1257,8 @@ impl Game {
             return v;
         }
         let v = (
-            cb!(self, FeatureDef_getContainedResource, fd, self.res_m),
-            cb!(self, FeatureDef_getContainedResource, fd, self.res_e),
+            self.fdef_res(fd, self.res_m),
+            self.fdef_res(fd, self.res_e),
             cb!(self, FeatureDef_getReclaimTime, fd),
         );
         // an unknown def (the feature gone) answers nothing worth keeping

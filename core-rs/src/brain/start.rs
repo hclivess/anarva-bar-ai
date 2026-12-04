@@ -796,7 +796,7 @@ fn refused(b: &Brain, g: &mut Game, rect: Rect, com: &Def, allies: &[Vec3], clos
             }
         }
     }
-    for f in g.features_in(c, half * std::f32::consts::SQRT_2) {
+    for f in g.features_in(c, half * std::f32::consts::SQRT_2, |_| true) {
         let Some(x) = g.feature_facts(f) else { continue };
         if (x.pos.x - c.x).abs() <= half && (x.pos.z - c.z).abs() <= half && g.feature_def_blocking(x.def) {
             return Some(format!("feature#{f}"));

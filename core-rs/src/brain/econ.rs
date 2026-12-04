@@ -5085,7 +5085,10 @@ impl Brain {
             return None;
         }
         // as far as it can walk within the horizon: a wreck past that is not reclaimed in it
-        let feats = g.features_in(at, b.speed * h);
+        // a wreck kept and missing from the answer is gone only where one of ours sees its place (`Game::features_in`)
+        let feats = g.features_in(at, b.speed * h, |x| {
+            self.world.own.values().any(|q| self.def(q.def).is_some_and(|d| q.pos.d2(&x) <= d.los))
+        });
         // taken by another builder of ours already (its job is that wreck)
         // (and the ones queued after it, ours this pick included)
         let taken: Vec<Vec3> = self

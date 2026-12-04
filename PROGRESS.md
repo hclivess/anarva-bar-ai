@@ -5,6 +5,26 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: order waits, unseen wrecks and def facts asked once
+
+Judged on gate06's tape replayed (team 0). The replay now parts from the game where the queue is read at other frames,
+so gate06 can't judge the questions any more: a new gate tape is due (one real game).
+- **A build's wait outlived nothing it waited for.** An event of the unit (the order before it done) ended the wait
+  for a build not yet in its queue. After that the queue was read again only at the resend, so each order was seen
+  held only then. The slowest order grew by 2 frames with each: gate06 `[ANV-DELAY]` 53, 55, 57 ... 113 frames over
+  the game, against 30-32 at first. Now an event keeps a build's wait. The wait ends when the build is in the queue,
+  when the Brain gives it up (`Game::order_given_up`: read as lost, or the builder given another job), or at twice the
+  slowest arrival measured (`order_delay`, when the Brain reads it lost).
+- **Moves resent to the place they had** left the queue unchanged and were waited for until an event. Now such a wait
+  ends at the slowest arrival measured. `Unit_getCurrentCommands@update` at 16:00 went from 3,397 to 2,128 (the rest
+  are builds in their first 30 frames: no event tells an arrival).
+- **Wrecks out of sight are remembered.** The engine answers `getFeaturesIn` only with features in our sight
+  (`CAICallback::GetFeatures`, `IsInLosForAllyTeam`). A kept wreck missing from the answer was let go, then read
+  anew back in sight, one wreck 12 times a minute. It is now let go only where one of ours sees its place.
+- **Def facts asked once.** `UnitDef_isAbleToMove` was read at load and again at each def's first unit (23 of 23), and
+  `FeatureDef_getContainedResource` was read at load and again at the first wreck looked at (23 of 64). Both are now
+  kept (`def_moves`, `fres_seen`), and perf_check's fixed-facts line is clear.
+
 ## 2026-12-04: the frame cap removed; querytardation in makes, searches and parked enemies
 
 All judged in memory on gate03's tape (sims q10-q20, team 0, Comet Catcher). Gate03 parts from the current code at f=5865,

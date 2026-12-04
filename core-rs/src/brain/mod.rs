@@ -1449,6 +1449,7 @@ impl Brain {
                     if (!stand || has(g, w.0, w.2)) && f - w.1 > self.order_delay {
                         g.log(&format!("[ANV-DELAY] f={f} u={} {} sent f={} held after {} frames (stands={stand})", w.0, self.def(w.2).map_or("?", |d| d.name.as_str()), w.1, f - w.1));
                         self.order_delay = f - w.1;
+                        g.order_delay.set(self.order_delay);
                     }
                     // one unit's orders arrive in the order sent: one held ends the wait for those sent to it before
                     self.order_late.retain(|l| l.0 != w.0 || l.1 > w.1);
@@ -1468,6 +1469,7 @@ impl Brain {
                         if f - at > self.order_delay {
                             g.log(&format!("[ANV-DELAY] f={f} u={u} late order sent f={at} held after {} frames", f - at));
                             self.order_delay = f - at;
+                            g.order_delay.set(self.order_delay);
                         }
                         // late, not refused: offered again (rs176 f=525-540: the commander's Bot Lab at home read as lost
                         // at 15 frames, held at 30, and never offered again - the lab came at 4:27, 900 forward)
@@ -1538,13 +1540,19 @@ impl Brain {
                     // a player whose order is refused builds elsewhere (rs134: the commander's Wind Turbine at
                     // (2536,1368) never held 15 times from 0:37 to 2:40, `can_build=true` each time, picked again each time)
                     self.refused.push((u, def, pos));
+                    // and its queue is no longer read at every update for it (`Game::order_given_up`)
+                    g.order_given_up(u, def);
                     return false;
                 }
                 if held && !has(g, u, def) {
                     return false;
                 }
-                // a unit gone, or given a job since, drops its watch
-                self.world.own.get(&u).is_some_and(|o| o.job == Job::Build { def, pos })
+                // a unit gone, or given a job since, drops its watch, and the queue's wait for the build with it
+                let keep = self.world.own.get(&u).is_some_and(|o| o.job == Job::Build { def, pos });
+                if !keep && !held {
+                    g.order_given_up(u, def);
+                }
+                keep
             });
             self.order_watch = watch;
             self.order_late.extend(lost);

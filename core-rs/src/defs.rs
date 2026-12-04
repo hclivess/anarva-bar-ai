@@ -459,7 +459,7 @@ impl Defs {
                 idle_time: cb!(g, UnitDef_getIdleTime, id),
                 category: cat_of[&id].0,
                 armor: cb!(g, UnitDef_getArmorType, id).max(0) as usize,
-                mobile: cb!(g, UnitDef_isAbleToMove, id),
+                mobile: g.def_can_move(id),
                 flies: cat_of[&id].1,
                 builder: cb!(g, UnitDef_isBuilder, id),
                 can_attack: cb!(g, UnitDef_isAbleToAttack, id),
@@ -575,7 +575,7 @@ impl Defs {
         for d in all.iter_mut() {
             let w = cstr(cb!(g, UnitDef_getWreckName, d.id));
             if let Some(&f) = by_fname.get(&w) {
-                d.wreck_m = cb!(g, FeatureDef_getContainedResource, f, rm);
+                d.wreck_m = g.fdef_res(f, rm);
             }
         }
         // the defs come in id order with gaps possible: index by id
