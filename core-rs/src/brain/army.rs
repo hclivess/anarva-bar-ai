@@ -3920,13 +3920,22 @@ impl Brain {
                 kept.insert(u, p);
             }
         }
-        // a member that leaves a post rejoins the body's order
+        // a member that leaves a post rejoins the body's order, unless that order is the one it carries: a post left
+        // before its order was given still held the body's fight, sent again (self20 t1 f=5168, Grunt #1190 to
+        // 4970,7752, `[ORD] same=Some(true)`). Its orders are asked once, on leaving
         let target = self.army.target;
         for &u in self.army.post.keys().filter(|u| !posts.contains_key(u)) {
             if let Some(t) =
                 target.filter(|_| self.world.own.contains_key(&u) && !self.army.away(&u))
             {
-                g.fight_to(u, t, 0);
+                let on = g.unit_orders(u).first().is_some_and(|o| {
+                    o.0 == crate::game::CMD_FIGHT
+                        && o.1.len() >= 3
+                        && Vec3 { x: o.1[0], y: o.1[1], z: o.1[2] }.d2(&t) == 0.0
+                });
+                if !on {
+                    g.fight_to(u, t, 0);
+                }
             }
         }
         post_rid.retain(|u, _| posts.contains_key(u));

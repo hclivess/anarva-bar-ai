@@ -1001,6 +1001,7 @@ impl Play {
     }
 
     fn give(&mut self, u: i32, o: Order, opt: i16) {
+        let frame = self.frame;
         let Some(x) = self.units.get_mut(&u) else { return };
         if (opt as c_int) & UNIT_COMMAND_OPTION_SHIFT_KEY == 0 {
             let same = x.queue.front().map(|f| f.id_params() == o.id_params());
@@ -1014,7 +1015,7 @@ impl Play {
                 }
                 t.orders[3] += u32::from(build_cut);
                 if same.is_some() && std::env::var_os("ANV_ORDERS").is_some() {
-                    eprintln!("[ORD] t={} u={u} same={same:?} from={:?} to={:?} at={:?}", x.team, x.queue.front().map(|f| f.id_params()), o.id_params(), x.pos);
+                    eprintln!("[ORD] f={frame} t={} u={u} same={same:?} from={:?} to={:?} at={:?}", x.team, x.queue.front().map(|f| f.id_params()), o.id_params(), x.pos);
                 }
             }
             x.queue.clear();
