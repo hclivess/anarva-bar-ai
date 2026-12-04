@@ -188,13 +188,19 @@ impl Brain {
                 // the raid it fights: the first to stand at its site, or the one standing there once it is up, if
                 // that is later (raid_first, the extractors' raid; it was the units seen on our side, the same at
                 // every site and none from the unseen)
+                // when their first raider can stand here (`raid_first`'s clock: their lab and raider from the start, or
+                // the nearest seen); the raid is asked once, at the later of that and the tower's standing. Asked first
+                // at the raid's own time and thrown away when the tower stood later, it was worked out for nothing at
+                // every site (gate06 replayed, 15:00: the later time at all 38,556 sites, 16,302 first raids worked out
+                // and dropped, `tower.raid=226` ms)
+                let raid_at = (ready + at.d2(&self.enemy_home) / raider.max(f32::EPSILON))
+                    .min(self.foe_reach(g, at));
                 let raid = {
                     let _t = TimeOnDrop::new(self, "tower.raid");
-                    let (raid, _, first_at) = self.raid_first_memo(g, at, ready, raider);
-                    if tt + tb > first_at {
+                    if tt + tb > raid_at {
                         self.raid_then(g, at, tt + tb).0
                     } else {
-                        raid
+                        self.raid_first_memo(g, at, ready, raider).0
                     }
                 };
                 // one entry per kind: force_of weighs each pair of kinds, so a raid of 40 Grunts listed one by one
@@ -307,8 +313,6 @@ impl Brain {
                 // before the raid has killed what stands there, as for the fighters above: a weak early raider still
                 // needs `t_kill` (rs161 0:49: `from=22 en=0 guard=-1`, a Light Laser Tower at v=7000 over the lab's 3171,
                 // four towers before the lab, the lab done at 3:06)
-                let raid_at = (ready + at.d2(&self.enemy_home) / raider.max(f32::EPSILON))
-                    .min(self.foe_reach(g, at));
                 let guard = if fighters.iter().any(|f| !f.1.commander) {
                     None
                 } else {

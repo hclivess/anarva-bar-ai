@@ -32,6 +32,17 @@ so a new gate tape is due before `perf_check`.
   (defend points swapped every 1-2 s, retreat/defend every 1-7 s), the base lost to one Leveler/Brute push, metal full
   with no energy from 15:00, and the commander re-picking ~120 times a minute 3,500 from home. gate05 records with the
   right build.
+- **The tower job's raid, asked once (gate06 replayed, 15:00):**
+  - At every site the first raid was worked out, then thrown away, because the tower would stand later. That happened
+    at all 38,556 sites, with 16,302 first raids worked out for nothing. Now the raid is asked once, at the later of the
+    two times. Tower time 620 -> 601 ms in the heaviest minute (within noise).
+  - Raid paths asked again after a building came near their course (probe, 0:00-18:00): 695 re-asks.
+    - Lengths barely changed: median 0.2%, 90th percentile 1.1%. Only 21 changed by more than 2%.
+    - Courses moved a median 91 elmos: a route of the same cost, drawn differently.
+    - The building's distance from the course doesn't tell the 21 apart, inside the corridor or in the step's allowance.
+    - So the rule stays. These re-asks cost about 80 ms a minute.
+  - The failing frames are not the tower's (35-40 ms). They are `site`/`order`/`plans` at 14:00 and 23:00-25:00
+    (108-148 ms).
 - **Kept build sites, freed ground (gate06 replayed):**
   - A kept "no site" (Geothermal, def 121, from the base) was let go at every loss within its search's reach, and it
     was searched again 283 times. It is now let go only when the freed ground can take the kind: water as deep as it
