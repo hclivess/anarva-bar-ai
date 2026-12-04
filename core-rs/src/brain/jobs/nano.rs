@@ -9,7 +9,7 @@ use crate::game::{Game, Vec3};
 impl Brain {
     /// A builder building (nano turret): its build power where the work is
     pub(crate) fn job_nano(&self, g: &Game, eco: &Eco, cx: &mut JobCtx, opt: i32, d: &Def) -> Then {
-        let JobCtx { o, b, h, ev, .. } = *cx;
+        let JobCtx { o, b, h, .. } = *cx;
         let out = &mut cx.out;
         if d.builder && !d.factory && d.build_speed > 0.0 {
             // a construction turret is build power for a lab of ours in its reach: the lab makes more of the same
@@ -106,7 +106,7 @@ impl Brain {
                 } else {
                     0.0
                 };
-                let v = made - kept - d.value(ev);
+                let v = made - kept - eco.cost(d);
                 if best.as_ref().is_none_or(|x| v > x.0) {
                     best = Some((v, tt + tb, pos, format!("[lab={} bp={:.0}/{:.0} dm={dm:.1} free={free:.1} disp={disp:.1} made={made:.0} kept={kept:.0} left={left:.0}]", ldef.name, d.build_speed, ldef.build_speed), tt));
                 }

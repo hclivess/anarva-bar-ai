@@ -134,7 +134,7 @@ Examples of what that means in practice:
 | Decision | How it is computed |
 |---|---|
 | Planning horizon | how long what we own keeps paying before the enemy can take it: the time they need to build a force worth all we own, plus the time to cross the map |
-| Which job a constructor takes | seconds until the job pays back at *shadow prices*: metal is worth nothing while it overflows, energy is priced at our own spending ratio while it is the bottleneck, and a job without a yield (lab, turret) is paid from stock and then income |
+| Which job a constructor takes | seconds until the job pays back at *shadow prices*: read from one count, the economy model's forecast of what the binding input lacks each second (the engine takes a build step only with both resources held, `CUnit::AddBuildPower`): metal is worth nothing while it overflows, energy is above the converter floor only while it binds, and a job without a yield (lab, turret) is paid from stock and then income |
 | How much energy | the energy needed to spend the metal we earn, at the energy/metal ratio of what our factories build. Converters' draw counts as surplus, not need |
 | How many constructors | enough to claim the unclaimed extractor spots within the horizon (walk + build per spot), and only while we are not weaker than the enemy army we know of |
 | Strength | each known enemy unit counted once, on the same Lanchester measure as ours: sqrt(dps × health). A commander's D-gun counts at most the target's health per shot, no faster than its reload or than the energy income pays for the shot (rs124: BARb's commander D-gunned our attack while it read as one tenth of its force) |
@@ -161,7 +161,8 @@ In short:
   only for a named reason: an engine event, a building landing near it, or moving state read each update.
 - A walk ends where the walker can stand (a lab's door within its fighters' range, an army at the target's footprint).
 - A builder keeps the rest of its best order as a plan (`[ANV-PLAN]`) and weighs every job again only when the game is
-  not where the plan said it would be.
+  not where the plan said it would be. A waiting builder is weighed again only when its inputs changed, and each
+  re-weighing logs what moved (`[ANV-PLAN] ... weighed again: wrecks+base+enemies+claims+economy`).
 - No frame cap (removed 2026-12-04): a long pick is not spread over frames; it shows in `perf_check` and
   `[ANV-TIME]` and is fixed by bounding it by what changed. `[ANV-SEARCH]` counts each builder's job searches a minute
   and how each ended (a job, help, reclaim, nothing while helping).

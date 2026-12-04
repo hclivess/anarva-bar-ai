@@ -93,8 +93,15 @@ pub struct Eco {
     pub spend_m: f32,
     /// what surplus energy is worth (metal per energy): a converter's rate if we own one, else nothing
     pub e_floor: f32,
-    /// producers being built (started, not finished): (energy/s, seconds until done at the build power on it)
-    pub e_coming: Vec<(f32, f32)>,
+    /// the baseline forecast, the economy as it stands run to the horizon (`sim::State::run`), and at each second of
+    /// it the energy/s and metal/s that would have let the jobs run faster where that input binds (`sim::Out::e_gap`,
+    /// `m_gap`): the one count of shortage every price and every producer reads
+    pub base: std::rc::Rc<super::sim::State>,
+    pub gap_e: std::rc::Rc<Vec<f32>>,
+    pub gap_m: std::rc::Rc<Vec<f32>>,
+    /// metal the baseline forecast throws away while our jobs under way run (the store full): metal spent from it costs
+    /// nothing
+    pub spill_m: f32,
     /// energy/s our standing units draw whatever is built (extractors 3 each, radar...): paid before anything else
     pub e_upkeep: f32,
     /// energy/s our builders and labs draw fully supplied (dem_e less the upkeep)
@@ -107,39 +114,47 @@ pub struct Eco {
 
 impl Eco {
     /// Energy/s still missing over the `left` seconds that begin `after` seconds from now (a producer's life once it is
-    /// up): the energy our spending draws at the pace metal lets it run, less the income, the producers being built
-    /// over the part of that time they stand, and the stock still in store by then, spread over it (rs038: solars won
-    /// every pick with the store at 1394 of 1450, against a demand metal could not pay for)
-    pub fn e_short(&self, after: f32, left: f32) -> f32 {
-        self.e_short_with(after, left, 0.0)
+    /// up), read off the baseline forecast: its mean energy gap there. The forecast plays the stores, the upkeep, the
+    /// producers being built and the pace metal lets the jobs run, so one count holds every case the hand formulas it
+    /// replaces each patched (rs038 stock, rs052 upkeep, rs118 producers coming, rs119 stock spent first, rs132 the
+    /// pace metal sets; sim ord1 energy read short with metal at 0; gate15 9:14 read not short with energy at 0)
+    /// What a thing costs us now, in metal: its metal and its energy each at the price the forecast gives it. The engine
+    /// trades neither for the other (a build step takes both or nothing, Recoil `CUnit::AddBuildPower`, Unit.cpp:2012);
+    /// only a converter we own does. At a fixed exchange (`Def::value`, energy at the converter's rate) a Pawn's 900
+    /// energy was 13 metal while energy bound at pE=0.34, the labs drew 250 energy/s for 20 metal/s, and a Solar's 155
+    /// metal was paid in full from a store throwing 1000 metal away each 30 s (sim bind1 8:00)
+    pub fn cost(&self, d: &Def) -> f32 {
+        (d.cost_m - self.spill_m).max(0.0) * self.p_m + d.cost_e * self.p_e
     }
 
-    /// The same, with `extra` energy/s more drawn over that time: a spender we are about to build.
-    pub fn e_short_with(&self, after: f32, left: f32, extra: f32) -> f32 {
-        // the upkeep is drawn whatever metal does, and the engine pays it before it adds an extractor's metal: short of
-        // it the extractors stop and metal falls with energy, so the pace metal sets is the pace with them paid (rs052:
-        // energy stalled 3:00-6:00, metal 11.2 -> 6.6 with 7 extractors standing, short=0.0 on every wind and solar)
-        let left = left.max(f32::EPSILON);
-        let after = after.max(0.0);
-        // a store is spent until the producer is up: what is left of it then is what covers its life (rs119: at 0:49 the
-        // store's 583 against a net draw of ~35/s ran dry in ~17 s, but was spread over a Tidal's life starting 70 s on -
-        // `short=0.0` on the Tidal and the Solar, energy at 0 at 2:00 with 750 metal banked)
-        let m_net = self.dem_m - self.m_full.max(self.m_inc);
-        let m_then = (self.m_cur - m_net.max(0.0) * after).max(0.0);
-        let run =
-            ((self.m_full.max(self.m_inc) + m_then / left) / self.dem_m.max(f32::EPSILON)).min(1.0);
-        let draw = self.e_build * run + self.e_upkeep - self.e_inc + extra;
-        let e_then = (self.e_cur - draw.max(0.0) * after).max(0.0);
-        // a producer being built gives from when it is done, for the part of the time it stands (rs118: a Tidal
-        // Generator frame in the pond counted +80 from f=2500 while it was built on an empty store until f=3750;
-        // `short=0.0` on every solar, energy at 0 from 1:40 to 2:05 with 750 metal banked)
-        let coming: f32 = self
-            .e_coming
-            .iter()
-            .map(|&(e, t)| e * ((after + left - t) / left).clamp(0.0, 1.0))
-            .sum();
-        (draw - coming - e_then / left).max(0.0)
+    pub fn e_short(&self, after: f32, left: f32) -> f32 {
+        mean(&self.gap_e, after, left)
     }
+
+    /// The baseline's energy gaps with `extra` drawing beside our spending: a lab we are about to build, at its metal
+    /// and energy draw. The forecast is run again with it, so it draws only at the pace metal lets it (rs132: at full
+    /// draw three Tidals went up before the first extractor, metal stalled)
+    pub fn gap_e_with(&self, extra: super::sim::Flow, h: f32) -> Vec<f32> {
+        let mut st = (*self.base).clone();
+        st.flows.push(extra);
+        st.run(h).e_gap
+    }
+}
+
+/// The mean of a per-second path over `left` seconds from `after`; past its end, its last second goes on
+pub fn mean(path: &[f32], after: f32, left: f32) -> f32 {
+    let Some(&last) = path.last() else { return 0.0 };
+    let (a, n) = (after.max(0.0), left.max(0.0));
+    if n <= 0.0 {
+        return path.get(a as usize).copied().unwrap_or(last);
+    }
+    let (i0, i1) = (a.floor() as usize, (a + n).ceil() as usize);
+    let sum: f32 = (i0..i1).map(|i| {
+        let s = i as f32;
+        let w = (s + 1.0).min(a + n) - s.max(a);
+        path.get(i).copied().unwrap_or(last) * w.max(0.0)
+    }).sum();
+    sum / n
 }
 
 /// What a builder's last full pick chose after the job it took: the rest of the best order, followed job by job while
@@ -221,6 +236,16 @@ impl Brain {
     }
 
     pub fn eco(&self, g: &Game) -> Eco {
+        if let Some((f, e)) = self.eco_at.borrow().as_ref().filter(|x| x.0 == g.frame) {
+            let _ = f;
+            return e.clone();
+        }
+        let e = self.eco_read(g);
+        *self.eco_at.borrow_mut() = Some((g.frame, e.clone()));
+        e
+    }
+
+    fn eco_read(&self, g: &Game) -> Eco {
         let mut dem_m = 0.0;
         let mut dem_e = 0.0;
         // what our metal goes to: the engine's measured draw (below), and the builders still walking to their sites at
@@ -412,56 +437,38 @@ impl Brain {
         } else {
             1.0
         };
-        // metal is worth that while our spending is held back by it - the store runs dry before the jobs under way are
-        // paid: they draw `owed` over owed/dem_m seconds, income covering m_inc of each dem_m. Metal that would only
-        // pile up is stock, worth itself (rs043: a 20 s job's draw taken over the 450 s horizon read pM=4.10 with the
-        // store at 1146/1150)
-        // and metal is spent no faster than energy lets the jobs run: short of energy, the engine runs every job at the
-        // share income and stock cover, metal draw with them (rs047: pM=4.84 against pE=0.51 with energy stalled 9:00-15:00
-        // and metal banked 3120/3300 - 94 constructors and extractors bought against 11 energy buildings)
-        let e_cover = if dem_e > 0.0 {
-            ((e_inc + g.current(g.res_e) / run.max(1.0 / FPS)) / dem_e).min(1.0)
-        } else {
-            1.0
-        };
-        let dem_run = dem_m * e_cover;
-        let bound = dem_run > m_inc && m_cur < owed * (1.0 - m_inc / dem_run);
-        let p_m = if bound { use_m } else { 1.0 };
-        // energy short of what our spending needs: each energy lets dem_m/dem_e metal be spent, and that metal turns
-        // into what the jobs are worth (the energy holds them back, not the metal); otherwise energy is worth what the
-        // game's converter makes of it
-        // and the metal our extractors fail to make for want of their upkeep is held back by energy too (rs052: m_inc 6.6
-        // against 11.2 with the extractors standing, while energy was valued only for the building it let run)
+        // the energy our extractors fail to make metal for want of their upkeep
         let lost_m = (m_full - m_inc).max(0.0);
-        // - and only where energy is what holds the jobs back. A job draws metal and energy together (the engine slows
-        // it by one share, sim.rs): when metal covers less of its draw than energy does, more energy buys nothing but
-        // the upkeep, the price of the input that does not bind being zero (sim ord1: metal 0 and energy 1342-1650
-        // full 2:30-6:30, while pE=2.14 at 1:35 put the second constructor on a Geothermal for six minutes beside
-        // three extractors; the same rule `e_cover` gives metal above)
-        let m_cover = if dem_m > 0.0 {
-            ((m_inc + m_cur / run.max(1.0 / FPS)) / dem_m).min(1.0)
-        } else {
-            1.0
-        };
-        let dem_e_run = e_upkeep + (dem_e - e_upkeep).max(0.0) * m_cover;
-        let p_e = if dem_e > 0.0 && e_inc < dem_e_run {
-            ((dem_m * use_m + lost_m) / dem_e).max(floor)
-        } else {
-            floor
-        };
-        Eco {
+        let mut eco = Eco {
             m_inc, e_inc, m_cur, e_cur: g.current(g.res_e),
-            m_sto: g.storage(g.res_m), e_sto: g.storage(g.res_e), dem_m, dem_e, p_e, p_m, use_m, spend_m, e_floor: floor,
-            e_coming: self.world.own.values().filter(|o| !o.done).filter_map(|o| self.def(o.def).map(|d| (o, d))).filter(|(_, d)| energy_rate(d, g) > 0.0).map(|(o, d)| {
-                // the build power on it: our builders at work on this frame, each at the pace energy lets it run
-                let bp: f32 = self.world.own.values().filter(|b| matches!(b.job, Job::Build { def, pos } if def == o.def && pos.d2(&o.pos) <= (d.xsize.max(d.zsize) * 8) as f32))
-                    .filter_map(|b| self.def(b.def).filter(|bd| b.pos.d2(&o.pos) <= bd.build_distance + (d.xsize.max(d.zsize) * 8) as f32))
-                    .map(|bd| bd.build_speed).sum::<f32>() * e_cover;
-                let left = (1.0 - o.progress).max(0.0) * d.build_time;
-                (energy_rate(d, g), if bp > 0.0 { left / bp } else { f32::INFINITY })
-            }).collect(),
-            e_upkeep, e_build: (dem_e - e_upkeep).max(e_build), m_full, m_upkept,
+            m_sto: g.storage(g.res_m), e_sto: g.storage(g.res_e), dem_m, dem_e, p_e: floor, p_m: 1.0, use_m, spend_m,
+            e_floor: floor, e_upkeep, e_build: (dem_e - e_upkeep).max(e_build), m_full, m_upkept,
+            ..Default::default()
+        };
+        // which input holds our spending back, and by how much, is one count: the economy as it stands played forward
+        // by the engine's rules (sim.rs), each second's gap recorded for the input that binds. Every price and every
+        // shortage below and in the picks reads it. Seven hand formulas each guessed it from today's flows (e_cover,
+        // m_cover, `fed`, e_short's run and coming terms) and each got a case wrong: pE=2.14 with metal at 0 and energy
+        // full (sim ord1 1:35), pE=0.017 with both stores empty (gate15 9:14)
+        let mut base = self.sim_state(g, &eco);
+        base.gaps = true;
+        let out = base.run(self.horizon(g));
+        // the jobs under way run for `run` seconds: an input is worth its use while it binds over that time. Metal
+        // binding: worth what our spending makes of it (rs043: metal that only piles up is stock, worth itself); energy
+        // binding: each energy lets dem_m/dem_e metal be spent, and lets the extractors make theirs (rs052); otherwise
+        // energy is worth what a converter makes of it (the price of an input that does not bind is its floor)
+        let now = run.max(1.0);
+        if mean(&out.m_gap, 0.0, now) > 0.0 {
+            eco.p_m = use_m;
         }
+        if dem_e > 0.0 && mean(&out.e_gap, 0.0, now) > 0.0 {
+            eco.p_e = ((dem_m * use_m + lost_m) / dem_e).max(floor);
+        }
+        eco.spill_m = mean(&out.m_spill, 0.0, now) * now;
+        eco.base = std::rc::Rc::new(base);
+        eco.gap_e = std::rc::Rc::new(out.e_gap);
+        eco.gap_m = std::rc::Rc::new(out.m_gap);
+        eco
     }
 
     /// Our economy as it stands, for `sim::State::run`: the stores, what stands makes and draws, and every job under way
@@ -680,6 +687,7 @@ impl Brain {
         let m_make = eco.m_full;
         let e_make = if g.income(g.res_e) > 0.0 { g.income(g.res_e) } else { e_full };
         super::sim::State {
+            gaps: false,
             m: eco.m_cur,
             e: eco.e_cur,
             m_sto: eco.m_sto,
@@ -1117,6 +1125,7 @@ impl Brain {
             Some(_) => None,
             None => Some(plan.eco),
         };
+        let mut moved: Option<Vec3> = None;
         let lab_new = self.labs_done.iter().find(|(l, f)| *f > plan.frame && !plan.labs_due.contains(l));
         let why = if self.plan_lost.contains(&bid) {
             Some("a building lost on its ground or nearest it".to_string())
@@ -1144,7 +1153,21 @@ impl Brain {
                     "a fighter of theirs reaches the next site in {foe:.0} s, before the job is done in {:.0} s",
                     j.busy
                 ))
-            } else if !g.can_build_at(j.def, j.pos, self.facing_for(j.def, j.pos)) {
+            } else if !g.can_build_at(j.def, j.pos, self.facing_for(j.def, j.pos))
+                && {
+                    // a site taken since the plan was made (a copy's, by the one before it, now standing) is found
+                    // again from where it was, within the builder's reach of it: the job is the same, only its place
+                    // moves. Refused there too, the plan is let go
+                    let reach = self.def(self.world.own.get(&bid).map_or(-1, |o| o.def)).map_or(0.0, |b| b.build_distance);
+                    match self.site(g, j.def, j.pos, reach).filter(|p| p.d2(&j.pos) <= (reach + foot) * (reach + foot)) {
+                        Some(p) => {
+                            moved = Some(p);
+                            false
+                        }
+                        None => true,
+                    }
+                }
+            {
                 Some(format!(
                     "its next site can't be built ({}:{} at {:.0},{:.0})",
                     j.what,
@@ -1161,6 +1184,9 @@ impl Brain {
         if let Some(w) = why {
             self.drop_plan(g, bid, &w);
             return false;
+        }
+        if let Some((p, j)) = moved.zip(self.plans.get_mut(&bid).and_then(|x| x.jobs.front_mut())) {
+            j.0.pos = p;
         }
         // a wreck can have fallen since the wrecks were weighed: weighed again then, and one that pays more a second than
         // the next job sends the builder to the full pick, which reclaims it
@@ -1594,31 +1620,24 @@ impl Brain {
         // 38 s, Tidal 70 s - both by the pond)
         if planned_e.1 > 0.0 {
             let per_e = planned_e.0 / planned_e.1;
+            // the lab drawing beside our spending, run once for every energy pick: it draws energy only at the pace
+            // metal lets it build (a shortage slows each job by one share, the engine's rule the forecast plays)
+            let lab_gap = eco.gap_e_with(
+                super::sim::Flow { start: 0.0, m: planned_e.0, e: planned_e.1, left: f32::INFINITY, ..Default::default() },
+                h,
+            );
             for p in out.iter_mut().filter(|p| p.what == "energy") {
                 let Some(pd) = self.def(p.def) else { continue };
                 let er = energy_rate(pd, g);
                 let left = (h - p.busy).max(0.0);
-                // - but a lab draws energy only at the pace metal lets it build (a shortage slows each job by one share,
-                // engine rule, sim.rs): its energy is the full draw at the share of its metal draw that the income beyond
-                // what is spent, and the stock over the time, cover. At full draw, 2 metal/s made the Bot Lab's 129 e/s
-                // all wanted, and three Tidals went up before the first extractor (rs132 f=0: Tidal `v=12399
-                // [lab_e=129.4 short_lab=129.4]` against the extractor 11 s away at 4600; energy wasted at 140-213/s in
-                // minutes 1-5 with metal stalled)
-                let fed = (((eco.m_inc - eco.dem_m).max(0.0) + eco.m_cur / left.max(f32::EPSILON))
-                    / planned_e.0.max(f32::EPSILON))
-                .min(1.0);
-                let lab_e = planned_e.1 * fed;
-                let (now, with) = (
-                    eco.e_short(p.busy, left),
-                    eco.e_short_with(p.busy, left, lab_e),
-                );
+                let (now, with) = (eco.e_short(p.busy, left), mean(&lab_gap, p.busy, left));
                 let more = er.min(with) - er.min(now);
                 if more > 0.0 {
                     let add = more * (per_e * price - eco.e_floor).max(0.0) * left;
                     p.value += add;
                     p.face += more * (per_e - eco.e_floor).max(0.0) * left;
                     p.note.push_str(&format!(
-                        "[lab_e={lab_e:.1} of {:.1} fed={fed:.2} short_lab={with:.1}]",
+                        "[lab_e={:.1} short={now:.1} short_lab={with:.1}]",
                         planned_e.1
                     ));
                 }
@@ -3862,7 +3881,15 @@ impl Brain {
         if fresh && waits {
             let eco = self.eco(g);
             let key = self.pick_key(g, &eco);
-            if self.weighed_on.get(&bid) == Some(&key) {
+            // a claim taken since only takes a site from a waiting builder: it is weighed again when one it saw was let
+            // go. A helper too: weighed with no job worth taking, it keeps helping whom it helps (the "helping" end of the
+            // pick), so a new job of another's can't move it (gate14 replayed: 107 of 438 weighings again were a claim
+            // alone, one of 300 more)
+            let same = self.weighed_on.get(&bid).is_some_and(|(was, saw)| {
+                (was.0, was.1, was.2, was.4) == (key.0, key.1, key.2, key.4)
+                    && (was.3 == key.3 || saw.iter().all(|c| self.claims.contains(c)))
+            });
+            if same {
                 if let Some(o) = self.world.own.get_mut(&bid) {
                     if matches!(o.job, Job::Assist(_)) {
                         o.job_frame = g.frame;
@@ -3874,7 +3901,19 @@ impl Brain {
                 self.search_end(bid, "unchanged");
                 return;
             }
-            self.weighed_on.insert(bid, key);
+            // what moved since the last weighing, logged: the count of re-weighings by reason is the feedback on the key
+            if let Some((was, _)) = self.weighed_on.get(&bid) {
+                let parts = [
+                    (was.0 != key.0, "wrecks"),
+                    (was.1 != key.1, "base"),
+                    (was.2 != key.2, "enemies"),
+                    (was.3 != key.3, "claims"),
+                    (was.4 != key.4, "economy"),
+                ];
+                let why: Vec<&str> = parts.iter().filter(|x| x.0).map(|x| x.1).collect();
+                g.log(&format!("[ANV-PLAN] f={} u={bid} weighed again: {}", g.frame, why.join("+")));
+            }
+            self.weighed_on.insert(bid, (key, self.claims.clone()));
             pre_eco = Some(eco);
         } else {
             self.weighed_on.remove(&bid);
@@ -4991,14 +5030,26 @@ impl Brain {
                 let at_lead = order.iter().position(|&m| m == lk);
                 for (_, &m) in order.iter().enumerate().filter(|&(k, _)| Some(k) != at_lead) {
                     let mut j = jobs[live[m]].clone();
-                    j.pos = place!(to_at, prev, m);
-                    // a step the search's order didn't take (the lead taken out of it) is asked here: the plan follows
-                    // engine walks, never a straight line
-                    if !known[prev][m] {
-                        walk[prev][m] = self.travel_secs(g, bd, jobs[live[prev]].pos, to_at[prev][m]);
-                        known[prev][m] = true;
-                    }
-                    j.busy = walk[prev][m] + build[m];
+                    // a copy (the same job again, `e+N`) goes up beside the one before, from the same stand, with no walk,
+                    // as the search priced it (`a == b` is 0 there). The table's own diagonal is never filled: read
+                    // through it, every copy was planned at (0,0) with a walk asked to the map's corner, and the plan
+                    // was thrown away as "its next site can't be built" when it came up (gate15 replayed, 19:00-21:00:
+                    // 22 of 52 plans let go, `armsolar at 0,0`). Its site is the engine's when it is issued, the one
+                    // before it standing by then (`follow_plan`)
+                    let w = if prev == m {
+                        j.pos = seq.back().map_or(jobs[live[prev]].pos, |x: &(Pick, bool)| x.0.pos);
+                        0.0
+                    } else {
+                        j.pos = place!(to_at, prev, m);
+                        // a step the search's order didn't take (the lead taken out of it) is asked here: the plan
+                        // follows engine walks, never a straight line
+                        if !known[prev][m] {
+                            walk[prev][m] = self.travel_secs(g, bd, jobs[live[prev]].pos, to_at[prev][m]);
+                            known[prev][m] = true;
+                        }
+                        walk[prev][m]
+                    };
+                    j.busy = w + build[m];
                     t += j.busy;
                     let safe = self.foe_reach(g, j.pos) >= t;
                     seq.push_back((j, safe));
@@ -6103,7 +6154,7 @@ impl Brain {
                 if !d.mobile {
                     continue;
                 }
-                let cost = d.value(self.defs.e_per_m).max(f32::EPSILON);
+                let cost = eco.cost(d).max(f32::EPSILON);
                 if d.builder && !d.is_armed() {
                     // at face, metal at 1: the metal its extractors bring is worth what it is turned into, and so is the
                     // metal it costs - scarce metal raises both alike, so the price cancels from its return on its

@@ -65,7 +65,10 @@ whether a better job came up (rs228: 40 helpers weighed every update took 170 s 
 short in the last update goes first (`pick_cut`). A waiting builder is weighed again only when its inputs changed: the
 weighing keeps its key (`PickKey`: the wrecks, our base (a building or a non-fighter made, finished or lost), the
 enemies known, the claims and the economy's class), and the same key ends the search as `unchanged` (gate14 replayed,
-minute 22: 120 weighings, 118 of them on unchanged inputs). Claims of builders no longer building that def are released
+minute 22: 120 weighings, 118 of them on unchanged inputs). A claim taken by another builder since counts as unchanged:
+it only takes a site away, and a helper with no job worth taking keeps helping. Only a claim it saw let go is news (gate14
+replayed: 107 claim-only re-weighings, 64 after). Each re-weighing logs what moved: `[ANV-PLAN] f= u= weighed again:
+wrecks+base+enemies+claims+economy`. Claims of builders no longer building that def are released
 (econ.rs:3420).
 
 One builder is weighed a frame, by frame number, never by the clock: weighed all on the slow update's frame, ~7 builders
@@ -213,11 +216,17 @@ stand of the map's tide sites the engine says can be built now (`can_build_at`);
 engine site search (rs259, rs261). With none buildable: `[ANV-TIDE] f= u= <name> no stand of N buildable now` and it
 joins `nosite=`. Any other energy building within `max(build distance, speed x (H - build))` of home.
 **Value:** `short = e_short(travel + build, left)`, `useful = min(rate, short)`,
-`v = (useful x pE + (rate - useful) x e_floor) x left - cost`.
-pE is above the converter floor only where energy binds: short of the upkeep plus the build draw at the share metal
-covers (`m_cover`, the mirror of pM's `e_cover`). With metal the scarcer input, more energy buys nothing (sim ord1:
-metal 0 and energy full 2:30-6:30, a Geothermal at 1:35 under pE=2.14; pe1: extractors 6/10/14/22 at 3/5/7/10 min).
-Then: when a lab is planned, its energy draw at the share metal can feed it joins the shortage (`e_short_with`); the
+`v = (useful x pE + (rate - useful) x e_floor) x left - cost`, with `cost = Eco::cost(d)`: the metal at pM (less the
+metal the store would throw away anyway, `spill_m`) plus the energy at pE.
+The shortage and both prices are read from one count, the economy model's own forecast (`sim::Out::e_gap`, `m_gap`,
+`m_spill`; recorded only on a state with `gaps`). Per second it records what the binding input lacked. In the engine a
+job takes a build step only when the team holds both resources for it (Recoil `CUnit::AddBuildPower`, Unit.cpp ~2008-2030;
+`CTeam::UseResources`, Team.cpp:148), so the pace is `min(metal held / metal wanted, energy held / energy wanted)`, and
+an input is short only while it binds. pE is above the converter floor only while energy binds over the jobs under way,
+and pM is above 1 only while metal does. With metal the scarcer input, more energy buys nothing (sim ord1: metal 0 and
+energy full 2:30-6:30, a Geothermal at 1:35 under pE=2.14). The forecast is made once a frame (`Brain::eco`, cached by
+frame).
+Then: when a lab is planned, its draw joins the forecast as a flow and the shortage with it is read again (`gap_e_with`); the
 extra useful energy adds `more x (per_e x price - e_floor) x left` (rs120, rs132; Hooked winners 1415ee6a Tidal 46 s, lab
 54 s; f2b2c46a Tidal 27 s, lab 38 s).
 **Note:** `[er= short=]`, `[lab_e= of fed= short_lab=]`.

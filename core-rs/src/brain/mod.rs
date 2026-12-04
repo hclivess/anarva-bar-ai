@@ -178,6 +178,9 @@ pub struct Brain {
     /// (2 x radius / 16)^2). rs266 live: `site=33843/23627` ms a game minute, the lab sites searched again each pass
     /// Kept with the radius searched (`build_site`); those found before the last removal are let go with it.
     pub site_keep: std::cell::RefCell<HashMap<SiteKey, (i32, f32, Option<Vec3>)>>,
+    /// the economy read this frame, its baseline forecast run once (`eco`): every decision of the frame reads the same
+    /// count, none runs it again
+    pub eco_at: std::cell::RefCell<Option<(i32, econ::Eco)>>,
     /// the immobile units we knew of at the last world read (ours, and the enemy's buildings), each with its def and place,
     /// and the frame one of them was last found gone: a removal can free a nearer square within its reach, so the sites
     /// kept whose search could reach its ground are searched again
@@ -379,7 +382,8 @@ pub struct Brain {
     /// what a helper's (or a builder that found nothing's) last weighing read (`pick_key`): it is weighed again when that
     /// changed, not at every slow update (gate14 replayed, minute 22: the commander assisting, weighed every 15 frames,
     /// each weighing every wreck again: `Feature_getReclaimLeft@reclaim.weigh` 10,231 of 10,231 asked again)
-    pub weighed_on: BTreeMap<i32, PickKey>,
+    /// the key each waiting builder was weighed on, and the claims it saw then (`follow_plan`'s caller)
+    pub weighed_on: BTreeMap<i32, (PickKey, Vec<(i32, Vec3, i32)>)>,
     /// the frame the world was last read (`world.refresh`): the memos of a pass (`memo::Forget::Frame`) hold while the world they
     /// read stands, so the builders weighed one a frame after a slow update share them as they did weighed together
     pub epoch: i32,
@@ -764,6 +768,7 @@ impl Brain {
             slope,
             slope_w,
             lab_facing: Default::default(),
+            eco_at: Default::default(),
             lab_sites: Default::default(),
             lab_none: Default::default(),
             ctr: Counters::default(),
@@ -2429,11 +2434,11 @@ impl Brain {
         // player sends one; and a plan with a job on its ground is weighed again. The rest stand: a builder fewer
         // shows in the economy against each plan's forecast, and a raider at a site in `foe_reach`. Every plan thrown
         // away at any loss was 501 of 650 plans let go (gate06 replayed to 25:00), each a full search of every job
-        if let Some((at, half)) = self
+        if let Some((at, half, lost)) = self
             .world
             .own
             .get(&u)
-            .and_then(|o| self.def(o.def).filter(|d| !d.mobile).map(|d| (o.pos, econ::footprint_half(d))))
+            .and_then(|o| self.def(o.def).filter(|d| !d.mobile).map(|d| (o.pos, econ::footprint_half(d), d.id)))
         {
             let on: Vec<i32> = self
                 .plans
@@ -2450,7 +2455,18 @@ impl Brain {
                 .keys()
                 .filter_map(|b| self.world.own.get(b).map(|o| (*b, o.pos.d2(&at))))
                 .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|x| x.0);
+                .map(|x| x.0)
+                // only when it can take the ground back before a fighter of theirs is on it: a straight walk and the
+                // build at full power are the least it takes, and a site a fighter reaches sooner is no job (the plan's
+                // `safe`). Its killer still there, each loss in a raid sent the same builder to a full search that came
+                // back without it (gate15 replayed, 19:00-21:00: 27 of 52 plans let go, `a building lost`, the slowest
+                // frames of the game)
+                .filter(|b| {
+                    let (Some(o), Some(ld)) = (self.world.own.get(b), self.def(lost)) else { return false };
+                    let Some(bd) = self.def(o.def) else { return false };
+                    let least = self.travel_line_secs(bd, o.pos, at) + ld.build_time / bd.build_speed.max(f32::EPSILON);
+                    self.foe_reach(g, at) >= least
+                });
             self.plan_lost.extend(on.into_iter().chain(near));
         }
         self.wreck_gen += 1;

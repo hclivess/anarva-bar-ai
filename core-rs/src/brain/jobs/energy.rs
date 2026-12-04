@@ -73,7 +73,7 @@ impl Brain {
             let short = eco.e_short(tt + tb, left);
             let useful = er.min(short);
             // (the frame's risk where it stands and the commander's are priced below, for every job alike)
-            let v = (useful * eco.p_e + (er - useful) * eco.e_floor) * left - d.value(ev);
+            let v = (useful * eco.p_e + (er - useful) * eco.e_floor) * left - eco.cost(d);
             // at face: the metal it lets be spent, one for one
             let ratio = if eco.dem_e > 0.0 {
                 eco.dem_m / eco.dem_e

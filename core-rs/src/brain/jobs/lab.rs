@@ -78,7 +78,7 @@ impl Brain {
                 }
             };
             for (pos, done_part, lab_note) in sites {
-                let cost_left = d.value(ev) * (1.0 - done_part);
+                let cost_left = eco.cost(d) * (1.0 - done_part);
                 let tt = self.travel_secs(g, b, o.pos, pos);
                 // built with the help of every builder that has no job of its own: those help the nearest unfinished
                 // building (help), as a player puts every spare constructor on the advanced lab (rs078:

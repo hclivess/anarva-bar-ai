@@ -38,8 +38,12 @@ pub struct Flow {
     pub sto_e: f32,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
+    /// record the gap paths (`Out::e_gap`, `m_gap`, `m_spill`): the economy's own forecast and the lab's read them,
+    /// the plan search's hundreds of runs a pick don't (gate15 replayed, 20:00: 265 runs in one search, 0.13 -> 0.16 ms
+    /// a run with them recorded)
+    pub gaps: bool,
     pub m: f32,
     pub e: f32,
     pub m_sto: f32,
@@ -119,6 +123,16 @@ pub struct Out {
     /// stores at each whole second
     pub m_path: Vec<f32>,
     pub e_path: Vec<f32>,
+    /// at each whole second, what one more of each would have bought: energy/s the jobs and the upkeep wanted beyond
+    /// what came, only while energy held them back more than metal did (`e_gap`); metal/s likewise (`m_gap`). Recorded
+    /// only for a state that asks (`State::gaps`): the plan search's runs read none of them. The one count every price and
+    /// shortage reads (econ.rs `Eco`): seven hand formulas each guessed it from today's flows and each got a case wrong
+    /// (rs052, rs118, rs119, rs132; sim ord1: energy read short with metal at 0 and energy full; gate15 9:14: read not
+    /// short with the energy store empty)
+    pub e_gap: Vec<f32>,
+    pub m_gap: Vec<f32>,
+    /// metal/s the store threw away at each second (made with the store full)
+    pub m_spill: Vec<f32>,
 }
 
 /// A builder of a crew run: the pool job it is busy with, the pool job it last stood at, whether a constructor
@@ -383,12 +397,33 @@ impl State {
                 1.0
             };
             let pace = pace_m.min(pace_e);
-            out.e_short |= pace_e < 1.0;
-            if pace_e < 1.0 && out.short_at.is_none() {
+            // which input holds the jobs back: energy only where its pace is below what metal alone would allow (the
+            // upkeep paid, so the extractors make their metal). Energy short with metal shorter buys nothing: read as
+            // short at any pace below 1, the plans copied energy jobs while metal sat at 0 and energy full (sim ord1
+            // 2:30-6:30)
+            let pace_m_full = if wm > 0.0 {
+                ((s.m + s.m_make * dt) / wm).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            let e_binds = pace_e < pace_m_full;
+            let e_gap = if e_binds {
+                (pace_m_full * we + up_want - e_avail0).max(0.0) / dt.max(f32::EPSILON)
+            } else {
+                0.0
+            };
+            let m_gap = if pace_m < pace_e {
+                (pace_e * wm - m_avail).max(0.0) / dt.max(f32::EPSILON)
+            } else {
+                0.0
+            };
+            out.e_short |= e_binds;
+            if e_binds && out.short_at.is_none() {
                 out.short_at = Some(t);
             }
-            out.m_missing += wm * (1.0 - pace) / secs.max(f32::EPSILON);
-            out.e_missing += we * (1.0 - pace) / secs.max(f32::EPSILON);
+            // what was missing is what the binding input lacked: the other one waits on it and is not missing
+            out.m_missing += m_gap * dt / secs.max(f32::EPSILON);
+            out.e_missing += e_gap * dt / secs.max(f32::EPSILON);
             let mut m = m_avail - wm * pace;
             let mut e = e_avail - we * pace;
             out.m_spent += wm * pace;
@@ -478,12 +513,18 @@ impl State {
             m += conv * s.conv_m_per_e;
             out.m_waste += (m - s.m_sto).max(0.0);
             out.e_waste += (e - s.e_sto).max(0.0);
+            let spill = (m - s.m_sto).max(0.0) / dt.max(f32::EPSILON);
             s.m = m.clamp(0.0, s.m_sto);
             s.e = e.clamp(0.0, s.e_sto);
             rebuild |= moved;
             t += dt;
             out.m_path.push(s.m);
             out.e_path.push(s.e);
+            if s.gaps {
+                out.e_gap.push(e_gap);
+                out.m_gap.push(m_gap);
+                out.m_spill.push(spill);
+            }
             // a steady step: the stores where they were, no builder taken on or made, and either nothing moving at all (a
             // stall with nothing coming in: pace 0, every job stands as it is) or no job left to start, run or finish.
             // Every step after it is the same one, so the whole steps to the horizon are added at once; stepped one by
@@ -523,6 +564,11 @@ impl State {
                 }
                 out.m_path.extend(std::iter::repeat_n(s.m, n as usize));
                 out.e_path.extend(std::iter::repeat_n(s.e, n as usize));
+                if s.gaps {
+                    out.e_gap.extend(std::iter::repeat_n(e_gap, n as usize));
+                    out.m_gap.extend(std::iter::repeat_n(m_gap, n as usize));
+                    out.m_spill.extend(std::iter::repeat_n(spill, n as usize));
+                }
                 t += STEP * n;
             } else if dt == STEP
                 && !moved
@@ -571,6 +617,11 @@ impl State {
                     }
                     out.m_path.extend(std::iter::repeat_n(s.m, k as usize));
                     out.e_path.extend(std::iter::repeat_n(s.e, k as usize));
+                    if s.gaps {
+                        out.e_gap.extend(std::iter::repeat_n(e_gap, k as usize));
+                        out.m_gap.extend(std::iter::repeat_n(m_gap, k as usize));
+                        out.m_spill.extend(std::iter::repeat_n(spill, k as usize));
+                    }
                     t += STEP * k;
                 }
             }
@@ -645,6 +696,7 @@ impl State {
                 .collect::<Option<Vec<_>>>()?
         };
         Some(State {
+            gaps: false,
             m,
             e,
             m_sto,

@@ -5,6 +5,41 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: one count for every price (the engine's build step); plans that hold
+
+**What was wrong, read from the code** (owner: "you have a complete access to the entire codebase and keep guessing").
+Seven hand formulas each guessed energy's shortage from today's flows. The engine has one rule: a build step is taken only
+when the team holds both resources for it (Recoil `CUnit::AddBuildPower`, Unit.cpp ~2008-2030; `CTeam::UseResources`,
+Team.cpp:148), so the pace is `min(metal held / wanted, energy held / wanted)`. The economy model (`sim.rs`) already ran
+that rule; now it also records, each second, what the binding input lacked (`e_gap`, `m_gap`) and the metal the store
+threw away (`m_spill`). Every price and shortage reads that one forecast (`Eco::e_short`, `Eco::cost`, the lab's
+`gap_e_with`), made once a frame (`Brain::eco`). Job costs (energy, converter, nano, radar, lab) are the metal at pM less
+what would spill, plus the energy at pE, in place of a fixed metal-equivalent rate.
+
+**Plans that hold** (gate15 replayed to 22:00, `decide`):
+- An energy copy (`e+N`, the same job again) was read through the walk table's diagonal, which is never filled. Every
+  copy was planned at (0,0) with a path asked to the map's corner, and the plan was let go as "can't be built". Now it
+  stands where the one before it stood, with no walk, as the search priced it, and when issued it takes the site the
+  engine gives near there.
+- A building lost sends its nearest builder to weigh it again only when it can get the ground back before a fighter of
+  theirs reaches it.
+- Plans let go: 197 -> 107. Jobs followed as planned: 181 -> 277.
+- A waiting builder is no longer weighed again for another builder's new claim (gate14: claim-only re-weighings
+  107 -> 64). `[ANV-PLAN] ... weighed again: <what moved>` logs the reason for each.
+
+**Against the same-map winners** (Comet Catcher, in memory, our Brain both sides, gate14 tape, 12 minutes):
+- extractors 2/4/7/7/10/14/18/23/33/35/36/36 (winners 2.6/3.2/5.8/8.6/11.4/14.4/17.1/20.0/22.3/24.3/26.9/28.1);
+- army 21/183/291/636/852/1371/1620 to 7:00 (winners 8/107/338/602/850/1123/1583);
+- bind2 (cost only) and bind3 (with the plan fixes) are the same to 7:00. In bind3 the army attacked at 8:00 and traded
+  about even (killed 3,650, lost 3,794 by 12:00), army 3,217 at 12:00 against the winners' 5,464;
+- energy is behind the winners every minute (835 against 1,245 at 12:00), and metal was wasted at 9-10 min.
+
+**Frames:** perf_check FAILS.
+- gate14: 35-40 ms at 19:00, one full pick, under 43% CPU load from elsewhere.
+- gate15: 57-61 ms in the raid minutes 19:00-22:00. The committed code fails it too (57 ms).
+- Next: a constructor's spot values are kept for one slow update (`Forget::Update`) and valued again every 16 frames
+  when nothing they read changed; they should follow the events that change them.
+
 ## 2026-12-04: energy priced only where it binds; the world model's frame order; towers count the lab's coming fighters
 
 - **The principle (owner: "deriving generic principles from basic math").** A resource is worth what one more of it
