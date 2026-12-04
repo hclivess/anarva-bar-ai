@@ -5,7 +5,8 @@ model's rules with what the model was never given (the jobs begun later, the los
 state, each part the model starts from is set against the engine's own measure at that frame (the deep capture's
 `d_res`, every second):
 
-- income: the model's `make=` against the engine's income;
+- income: the model's `make=`, the extractors' metal (`upkept=`) at the share of their upkeep energy covers, against
+  the engine's income;
 - draw: what the model's flows want (`now flows=`, plus upkeep, plus the converters) against the engine's pull, the
   resources asked for before any stall; and without the converters, against the pull less the gadget's own `mmUse`;
 - converters: the model's rate against the gadget's `mmUse` (team rules, logged on change).
@@ -26,7 +27,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 FPS = 30  # engine fact
 NUM = r"(-?[\d.]+|inf|NaN)"
 SIM = re.compile(r"\[ANV-SIM\] f=(\d+) m=" + NUM + "/" + NUM + " e=" + NUM + "/" + NUM + " make=" + NUM + "/" + NUM +
-                 " upkeep=" + NUM + " conv=" + NUM + "/" + NUM + r" level=" + NUM + r".*?\| now flows=" + NUM + "/" + NUM)
+                 " upkeep=" + NUM + r"(?: upkept=" + NUM + ")? conv=" + NUM + "/" + NUM + r" level=" + NUM + r".*?\| now flows=" + NUM + "/" + NUM)
 
 
 def clock(f):
@@ -61,11 +62,17 @@ def main():
         if not m:
             continue
         f = int(m.group(1))
-        v = [float(x) for x in m.groups()[1:]]
+        v = [float(x) if x is not None else float("nan") for x in m.groups()[1:]]
         r = res.get(f)
         if r is None:
             continue
-        _m, _ms, e, es, mk_m, mk_e, up, conv_e, conv_mpe, level, fm, fe = v
+        _m, _ms, e, es, mk_m, mk_e, up, upkept, conv_e, conv_mpe, level, fm, fe = v
+        upkept = 0.0 if upkept != upkept else upkept
+        # the extractors' metal is paid only at the share of their upkeep energy covers, as sim.rs's step does
+        # (`m_make - m_upkept * (1 - pace_e)`; Recoil CUnit::SlowUpdate: no upkeep, no extraction)
+        need = fe + up
+        pace_e = min(1.0, (e + mk_e) / need) if need > 0 else 1.0
+        mk_m -= upkept * (1.0 - pace_e)
         # the converters: the gadget's own measure of what they take (team rules `mmUse`) against the model's
         # the team rules are logged on change: the value in force is the last one at or before the frame
         use = next((mm[k] for k in reversed(mm_f) if k <= f), None) if mm_f else None

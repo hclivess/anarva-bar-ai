@@ -737,8 +737,10 @@ footprint covers).
 
 #### `sim_parts.py`: the economy model part by part
 Sets each part `sim_check` starts from (income, draw, converters) against the engine's own measure at the same frame
-(the deep capture's `d_res`), so a wrong forecast is traced to the part that is wrong from its first second.
-`python -I tools/sim_parts.py rs124`
+(the deep capture's `d_res`), so a wrong forecast is traced to the part that is wrong from its first second. The
+income is the extractors' metal at the share of their upkeep energy covers, as the step plays it (Recoil
+`CUnit::SlowUpdate`: no upkeep, no extraction); the engine's one-second spikes above it are reclaim, which the model
+lacks. `python -I tools/sim_parts.py rs124`
 
 #### `hold_check.py`: a site's survival as priced, against what happened
 Every pick prices a site with the share of a raid on it we win (`held=`, `won=`). This sets each price against the

@@ -17,8 +17,13 @@ shortage out as one pace for every job; now each flow carries its builder's `bor
 - sim_check gate14 (375 states, 30 s ahead): metal |err| 84 -> 89, energy 120 -> 124. The totals barely move, as
   expected (the same draw, given to different jobs); the error is elsewhere (energy bias +55..62).
 - sim age1 (12 min, gate14 tape, the same states with and without the age): metal 124 -> 125, energy 244 -> 262.
-- What it changes is which job finishes first in a stall, which the plan search reads. The forecast's remaining error
-  is next: the energy bias.
+- What it changes is which job finishes first in a stall, which the plan search reads.
+- `sim_parts.py` was stale twice: its pattern predated `upkept=` ("no [ANV-SIM] state at a captured frame" on every
+  game since), and it set `make=` (the extractors' metal in full) against the engine's income after a stall. With the
+  step's own cut (`upkept` x (1 - pace_e)), gate14's 381 states: metal income median error 0.00/s, energy income
+  +0.08/s, energy draw against the engine's pull bias +3.1/s of 191. The misses are one-second reclaim spikes (11:15:
+  66 between 29.5s), not modelled. The forecast's parts match the engine at its first second; sim_check's 30 s energy
+  bias (+55..62) is what the state does not hold (jobs begun after it, losses), not a rule.
 
 ## 2026-12-04: one count for every price (the engine's build step); plans that hold
 
