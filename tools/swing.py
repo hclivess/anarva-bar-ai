@@ -300,6 +300,12 @@ def postgame(out, log, capture=True):
     if not any(os.path.getsize(f) > 0 for f in demos):
         print("--- no demo with data: no deep capture")
         return
+    # a game that died at load leaves a demo of its header alone: played back, the engine hung on it for 20 minutes at
+    # 3.7 GB (gate05, a 1,106-byte demo). Played past load, the AI has logged a line
+    logs = [os.path.join(d, f) for d, _, fs in os.walk(game) for f in fs if f == "infolog.txt"]
+    if not any("[ANV-" in open(f, encoding="utf-8", errors="replace").read() for f in logs):
+        print("--- the game never got past load: no deep capture")
+        return
     print(f"--- deep capture (tools/game_view.py capture {run}), then the blind view of our losses:")
     r = subprocess.run(py + [os.path.join(tools, "game_view.py"), "capture", run], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0:
