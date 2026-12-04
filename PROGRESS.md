@@ -34,9 +34,10 @@ what would spill, plus the energy at pE, in place of a fixed metal-equivalent ra
   about even (killed 3,650, lost 3,794 by 12:00), army 3,217 at 12:00 against the winners' 5,464;
 - energy is behind the winners every minute (835 against 1,245 at 12:00), and metal was wasted at 9-10 min.
 
-**Frames:** perf_check FAILS.
-- gate14: 35-40 ms at 19:00, one full pick, under 43% CPU load from elsewhere.
-- gate15: 57-61 ms in the raid minutes 19:00-22:00. The committed code fails it too (57 ms).
+**Frames:** perf_check on gate14 PASSES: slowest frame 30 ms at 1:00 with the machine 16% busy. The earlier 35-40 ms at
+19:00 was measured with 43% CPU load from elsewhere; the same frame reads 26-31 ms in `decide`.
+- gate15 FAILS:
+  57-61 ms in the raid minutes 19:00-22:00, and the code before this change fails it too (57 ms).
 - Next: a constructor's spot values are kept for one slow update (`Forget::Update`) and valued again every 16 frames
   when nothing they read changed; they should follow the events that change them.
 
