@@ -206,8 +206,16 @@ impl World {
                 o.pos = g.unit_pos(o.id);
             }
             // a finished unit at its full health that nothing hit since the last read is as it was
+            // a nanoframe's health moves with its progress, `maxHealth` times each build or decay step (Recoil Unit.cpp
+            // `AddBuildPower` 2023, 2051; decay 1043): unhit and not reclaimed (progress not down), worked out, not asked.
+            // Asked at each read, nanoframes were most of `Unit_getHealth@w.refresh` repeats (sim q20, 19:00: 460 of 755)
+            let mut framed = None;
             if !o.done {
+                let was = o.progress;
                 o.progress = g.unit_progress(o.id);
+                if let Some(d) = d.filter(|_| o.hp > 0.0 && o.hit < since && o.progress >= was) {
+                    framed = Some((o.hp + (o.progress - was) * d.health).min(d.health));
+                }
             }
             let full = o.done && d.is_some_and(|d| o.hp >= d.health) && o.hit < since;
             // a finished one hurt before, unhit since and out of every builder's reach regains only its own healing
@@ -222,7 +230,7 @@ impl World {
                 let mended = menders.iter().any(|(p, r)| p.d2(&o.pos) <= *r);
                 (hp < d.health && !mended).then_some(hp)
             });
-            if let Some(hp) = healed {
+            if let Some(hp) = framed.or(healed) {
                 o.hp = hp;
             } else if !full {
                 o.hp = g.unit_health(o.id);

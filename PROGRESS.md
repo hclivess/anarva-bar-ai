@@ -24,6 +24,14 @@ so a new gate tape is due before `perf_check`.
   `Unit_getPos@w.refresh` 1,323 of 3,343 repeats).
 - **play.rs heals.** It applies auto and idle healing (`idleTime` since the last damage or build step). The defs' heal
   rates are now per second: the engine stores them per slow update.
+- **Nanoframe health** follows from its progress (Recoil `AddBuildPower`: `maxHealth` × each step) while it is unhit:
+  `Unit_getHealth@w.refresh` at 18:00, 738 asked to 311 (sim q20 to q21).
+- **gate04 played the old build** (lost 29:52; `docs/spectator/gate04.md`). `install.ps1` builds nothing and copied
+  `target/release`, while the commit had been built into `target/tools3` only. `install.ps1` now refuses a DLL older
+  than the newest source file. gate04 counts as a second game of gate03's code: the same army split at 12-16 min
+  (defend points swapped every 1-2 s, retreat/defend every 1-7 s), the base lost to one Leveler/Brute push, metal full
+  with no energy from 15:00, and the commander re-picking ~120 times a minute 3,500 from home. gate05 records with the
+  right build.
 - **Remaining repeats at 19:00 (q20):**
   - `w.refresh` health and progress;
   - `lab.site` build-site searches;

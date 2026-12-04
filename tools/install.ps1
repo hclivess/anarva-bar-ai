@@ -12,6 +12,10 @@ $src = Join-Path $root "Anarva\stable"
 $dst = Join-Path $BarData "AI\Skirmish\Anarva\stable"
 if (-not $Dll) { $Dll = Join-Path $root "core-rs\target\release\SkirmishAI.dll" }
 if (-not (Test-Path $Dll)) { throw "$Dll not found (cargo build --release in core-rs first)" }
+# a DLL older than the code it is built from installs old code: gate04 (2026-12-04) played gate03's build because the
+# commit had been built into target/tools3 only. Refused, nothing changed
+$newest = Get-ChildItem (Join-Path $root "core-rs\src") -Recurse -Filter *.rs | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if ((Get-Item $Dll).LastWriteTime -lt $newest.LastWriteTime) { throw "$Dll is older than $($newest.FullName): build it first (cargo build --release in core-rs); nothing was changed" }
 
 # A running game (or the lobby) holds the installed library open: removing the folder then deletes everything except
 # the locked DLL and leaves a broken install (2026-11-25). Check the lock first and change nothing if it is held.
