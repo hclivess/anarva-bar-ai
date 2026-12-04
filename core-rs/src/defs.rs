@@ -930,6 +930,10 @@ pub fn splash(w: &Weapon, t: &Def, n: f32, spacing: f32) -> f32 {
     // Pounder's shell (aoe 72) read as hitting 63 Pawns and one Pounder as dps=1037 against an Incisor's 93 (rs097:
     // `f=16200 [ANV-ARMY] defend kept ... enemy=18416 ... corlevlrx10.0(dps=1037 ...)` while their army was 2310 -
     // 572 defends, 1 raid, with the larger army from 2:00 to 8:00)
+    // the next one's body a blast or more away: no other is hit (Recoil's explosion reaches a unit by its body's edge)
+    if spacing.sqrt() - t.radius >= w.aoe {
+        return 1.0;
+    }
     let cell = ((t.xsize.max(1) * t.zsize.max(1)) as f32 * SQUARE * SQUARE).max(spacing);
     let inside = (std::f32::consts::PI * w.aoe * w.aoe / cell).min(n);
     if inside <= 1.0 {

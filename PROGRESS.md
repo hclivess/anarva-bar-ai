@@ -5,6 +5,36 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: querytardation on gate11: wrecks, teams, most health, idle menders, the order watch
+
+`decide --check` and `perf_check` on gate11 to 25:00. Each fix names what changed, from the `[ANV-ASK-AGAIN]` lines:
+- **Wrecks:** a kept feature missing from a `getFeaturesIn` answer is no longer let go. The engine's sight is a grid
+  shaded by the ground, so wrecks went in and out of the answer and were read anew on each return: at 23:00,
+  `Feature_getDef@reclaim_best` 527 of 574 the answer it had, one wreck 16 times; now 13 of 60. A reused id is told
+  by more share or another place. The 512-elmo filing (`FEAT_CELL`) went with it.
+- **Teams:** `unit_team` keeps -1 too, and a unit's creation lets it go. At 23:00, `Unit_getTeam@w.refresh` was 853
+  of 858.
+- **Most health:** let go only for the attacker, which alone gains experience (Recoil `CUnit::DoDamage`): 222 of 302
+  -> out of the list.
+- **Idle builders mend nothing** (Recoil `CBuilderCAI::SlowUpdate` -> `MobileAutoGenerateTarget`, attack orders only).
+  The old claim that they repair in build range kept every hurt unit near one asked at each update: 957 of 1,397 at
+  17:00 -> out of the list. A builder's queue is read only for a hurt unit within its reach.
+- **The order watch** (`Brain::order_watch`):
+  - Reads a build's queue once past the slowest arrival, then at every update only after a resend: 2,226 of 2,355 at 18:00.
+  - My first cut of this measured the delay at the read's age, which ratcheted the slowest order from 55 to 261 frames
+    by 23:00. Now an order is timed only when its arrival is known to the update.
+  - A lost order's late watch ends once a later order to the same unit arrives: up to 7 had been read at every update,
+    the oldest for 3,358 frames.
+- **Fight spacing:** a group's spacing is `max(2r, blast+r)` for our armed defs, and splash reads it (gate11
+  13:00-15:00).
+- **Result:**
+  - Frames over 33 ms at 25:00: 9 -> 7, worst 47 -> 42 ms.
+  - Questions a unit: 163 -> 101 against a cap of 94.
+  - Repeats a unit: 92 -> 30 against 27.
+  - The gate still FAILS. gate11's replay parts from the game at f=0 (the `[ANV-RAID] ready=` change of 456786e),
+    so its tape answers queues for orders the replay never sent: `never held` at 61 frames against a slowest of 55 in
+    the game. It can't judge this code, so the next step is a new gate tape (gate12), one real game with a spectator.
+
 ## 2026-12-04: the gate on gate11: plan firsts, the replay's engine charge, menders
 
 `perf_check runs/gate11/g00:0 --to 25:00` failed at first: 31 frames over 33 ms, the worst 157 ms at 1:00 and

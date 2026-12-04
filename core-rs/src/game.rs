@@ -167,6 +167,8 @@ pub struct Game {
     /// tells neither. Waited for until an event, it was read at every update (gate06 replayed, 16:00:
     /// `Unit_getCurrentCommands@update` 3,325 of 3,397 the answer it had)
     sent_at: std::cell::RefCell<crate::det::HashMap<c_int, i32>>,
+    /// The frame of the last order sent to each unit of ours, kept while it lives (`order_came_after`)
+    last_sent: std::cell::RefCell<crate::det::HashMap<c_int, i32>>,
     pub order_delay: std::cell::Cell<i32>,
     /// A queue's length alone, for a unit whose orders were not read (`unit_order_count`), let go with them. Asked anew at
     /// each look at a builder's head, 11,340 of 11,344 a game minute were the answer already had (rs275 replayed with the
@@ -184,9 +186,6 @@ pub struct Game {
     /// `Feature_getReclaimLeft`, `getDef`, `getPosition`, a third to three quarters of all questions, while over the game
     /// 0 of 2,925 defs changed, positions only in height (craters), 806 shares (rs278 tape_0, all 16 minutes)
     feature_seen: std::cell::RefCell<crate::det::HashMap<c_int, FeatFacts>>,
-    /// The features kept, by square of the map (`FEAT_CELL`): an area asked again lets go those it no longer holds, at
-    /// the cost of the area, not of every feature kept
-    feature_cells: std::cell::RefCell<crate::det::HashMap<(i32, i32), Vec<c_int>>>,
     /// per feature def: does it block the ground (`feature_def_blocking`)
     feature_blocking: std::cell::RefCell<crate::det::HashMap<c_int, bool>>,
 }
@@ -201,9 +200,6 @@ pub struct FeatFacts {
     pub rez: Option<c_int>,
 }
 
-/// The square the kept features are filed by (elmos): a lookup layout, no decision rests on it (CLAUDE.md: a system
-/// constant that sets how work is spread). 512 = a 64-square block of the heightmap
-const FEAT_CELL: f32 = 512.0;
 
 #[derive(Default, Clone)]
 struct UnitFacts {
@@ -222,7 +218,7 @@ struct UnitFacts {
     /// progress, 2 being built, 3 place, 4 health
     settled: [Option<Vec3>; 5],
     /// its most health (`Unit_getMaxHealth`): grows only with the experience its hits earn, so let go at each hit it
-    /// lands or takes (`forget_hp`)
+    /// lands (`forget_hp`)
     max_hp: Option<f32>,
     /// ordered reclaimed by us: its health falls with no hit event, so it is never settled again (till it dies)
     reclaimed: bool,
@@ -267,11 +263,11 @@ impl Game {
             orders_told: Default::default(),
             orders_sent: Default::default(),
             sent_at: Default::default(),
+            last_sent: Default::default(),
             order_delay: Default::default(),
             fdef_seen: Default::default(),
             fres_seen: Default::default(),
             feature_seen: Default::default(),
-            feature_cells: Default::default(),
             feature_blocking: Default::default(),
         };
         g.team = cb!(g, Game_getMyTeam);
@@ -341,6 +337,7 @@ impl Game {
             let mut sent = self.orders_sent.borrow_mut();
             let e = sent.entry(u).or_insert((before, None));
             self.sent_at.borrow_mut().insert(u, self.frame);
+            self.last_sent.borrow_mut().insert(u, self.frame);
             if want.is_some() {
                 e.1 = want;
             }
@@ -382,35 +379,16 @@ impl Game {
         self.list(|g, p, n| cb!(g, getEnemyUnits, p, n))
     }
     /// The features in a circle (the engine's cylinder: every feature whose middle lies within r is in it), of those in
-    /// our sight only (`CAICallback::GetFeatures`: `IsInLosForAllyTeam`). Those kept whose middle lies within r, that the
-    /// answer no longer holds and whose place we see (`sees`) are gone (reclaimed, crushed, burned) and let go. One out of
-    /// sight is remembered, as a player remembers a wreck: let go for its absence alone, every wreck a builder had walked
-    /// away from was read anew when it came back into sight (gate06 replayed, 16:00: 1,017 let go and 1,081 read again,
-    /// `Feature_getDef@reclaim_best` 1,002 of 1,081 the answer it had, one wreck 12 times)
-    pub fn features_in(&mut self, p: Vec3, r: f32, sees: impl Fn(Vec3) -> bool) -> Vec<c_int> {
+    /// our sight only (`CAICallback::GetFeatures`: `IsInLosForAllyTeam`). A kept one the answer leaves out stays kept, as a
+    /// player remembers a wreck: the engine's sight is a grid shaded by the ground, and one let go when missing where a
+    /// unit's sight radius reached it (`sees`) went in and out of the answer and was read anew each time it came back
+    /// (gate11 replayed, 23:00: 551 let go and 574 read again, `Feature_getDef@reclaim_best` 527 of 574 the answer it had,
+    /// one wreck 16 times; gate06, read anew for its absence alone out of sight: 1,002 of 1,081). Only the ids in an answer
+    /// are weighed, so a gone one kept is never offered; its id given to another feature is told when it is weighed
+    /// (`feature_left`: more share, or another place). Bounded by the engine's feature ids, which it gives out again
+    pub fn features_in(&mut self, p: Vec3, r: f32, _sees: impl Fn(Vec3) -> bool) -> Vec<c_int> {
         let mut a = p.arr();
-        let out = self.list(move |g, ids, n| cb!(g, getFeaturesIn, a.as_mut_ptr(), r, false, ids, n));
-        let here: crate::det::HashSet<c_int> = out.iter().copied().collect();
-        let mut seen = self.feature_seen.borrow_mut();
-        let mut cells = self.feature_cells.borrow_mut();
-        let c = |v: f32| (v / FEAT_CELL).floor() as i32;
-        for cx in c(p.x - r)..=c(p.x + r) {
-            for cz in c(p.z - r)..=c(p.z + r) {
-                if let Some(v) = cells.get_mut(&(cx, cz)) {
-                    v.retain(|f| {
-                        let keep = here.contains(f) || seen.get(f).is_some_and(|x| x.pos.d2(&p) > r || !sees(x.pos));
-                        if !keep {
-                            seen.remove(f);
-                        }
-                        keep
-                    });
-                    if v.is_empty() {
-                        cells.remove(&(cx, cz));
-                    }
-                }
-            }
-        }
-        out
+        self.list(move |g, ids, n| cb!(g, getFeaturesIn, a.as_mut_ptr(), r, false, ids, n))
     }
     /// What a unit is: read once while it lives (`UnitFacts`). Asked at every event that named it, 1,768 of 1,799 a game
     /// minute were the answer already had (rs275 replayed, 23:00, `Unit_getDef`); a unit not yet known (-1) is asked again
@@ -428,15 +406,17 @@ impl Game {
     pub fn unit_def_now(&self, u: c_int) -> c_int {
         cb!(self, Unit_getDef, u)
     }
-    /// Whose a unit is: read once while it lives, as its def (1,482 of 1,493 asked again, rs275 23:00 `Unit_getTeam`)
+    /// Whose a unit is: read once while it lives, as its def (1,482 of 1,493 asked again, rs275 23:00 `Unit_getTeam`).
+    /// None readable (-1: an enemy out of sight, or an id that died unseen) is kept too: it is not ours, and an id becoming
+    /// ours is told (`forget_unit` at its creation, gift or capture). Asked again while -1, an id held after its unit died
+    /// was asked at every update for good (gate11 replayed, 23:00: `Unit_getTeam@w.refresh` 853 of 858 the answer it had,
+    /// each id 119 times a minute, from `stands`). Readers of an enemy's team ask it now (`unit_team_now`)
     pub fn unit_team(&self, u: c_int) -> c_int {
         if let Some(t) = self.unit_seen.borrow().get(&u).and_then(|f| f.team) {
             return t;
         }
         let t = self.unit_team_now(u);
-        if t >= 0 {
-            self.unit_seen.borrow_mut().entry(u).or_default().team = Some(t);
-        }
+        self.unit_seen.borrow_mut().entry(u).or_default().team = Some(t);
         t
     }
     /// The engine asked now: a capture under way, which may change hands with no event (`World::refresh`)
@@ -492,11 +472,16 @@ impl Game {
     fn settle(&self, kind: u8, u: c_int, v: Vec3) {
         self.unit_seen.borrow_mut().entry(u).or_default().settled[kind as usize] = Some(v);
     }
-    /// A hit taken or landed: its health, and its most health (experience), may have changed
-    pub fn forget_hp(&self, u: c_int) {
+    /// A hit taken or landed: its health may have changed, and the most health of the one that landed it. Experience,
+    /// which scales the most health and the health with it, goes to the attacker alone (Recoil `CUnit::DoDamage`:
+    /// `attacker->AddExperience`), so the unit hit keeps its most health. Let go on both sides of every hit, it was
+    /// asked again 222 of 302 times the answer it had (gate11 replayed, 23:00, `Unit_getMaxHealth@w.refresh`)
+    pub fn forget_hp(&self, u: c_int, landed: bool) {
         if let Some(f) = self.unit_seen.borrow_mut().get_mut(&u) {
             f.settled[4] = None;
-            f.max_hp = None;
+            if landed {
+                f.max_hp = None;
+            }
         }
     }
     /// A unit's moving state, kept for the frame (`moving_seen`), or until the engine tells it changed (`settle`)
@@ -716,6 +701,12 @@ impl Game {
     pub fn forget_unit(&self, u: c_int) {
         self.unit_seen.borrow_mut().remove(&u);
         self.orders_sent.borrow_mut().remove(&u);
+        self.last_sent.borrow_mut().remove(&u);
+    }
+    /// An order sent to the unit after frame `f0` is no longer waited for (arrived, or past the slowest arrival): one
+    /// unit's orders arrive in the order sent, so any sent to it at or before `f0` has arrived or never will
+    pub fn order_came_after(&self, u: c_int, f0: i32) -> bool {
+        self.last_sent.borrow().get(&u).is_some_and(|&f| f > f0) && !self.orders_sent.borrow().contains_key(&u)
     }
     /// The engine's slope map: squares of 16 elmos (half the heightmap's), row by row, and the row's width.
     /// The terrain types' speed for move class `class` per slope-map square (`Map_getSpeedModMap`: the typemap's
@@ -1206,8 +1197,6 @@ impl Game {
         cb!(self, Feature_getPosition, f, a.as_mut_ptr());
         let x = FeatFacts { def, pos: Vec3::of(a), left: cb!(self, Feature_getReclaimLeft, f), left_frame: self.frame, rez: None };
         self.feature_seen.borrow_mut().insert(f, x);
-        let k = ((x.pos.x / FEAT_CELL).floor() as i32, (x.pos.z / FEAT_CELL).floor() as i32);
-        self.feature_cells.borrow_mut().entry(k).or_default().push(f);
         Some(x)
     }
     pub fn feature_pos(&self, f: c_int) -> Vec3 {
@@ -1216,19 +1205,20 @@ impl Game {
     /// The share left to reclaim and the place, asked now (once an update) for a feature weighed: the share falls while
     /// something reclaims it, and an explosion shoves a wreck, with no event for either (rs278: 144 places changed in 16
     /// minutes, f=14429 feature 1757 x 7556 kept against 7557). A share above the one kept is another feature under the
-    /// same id (ids are let go when a feature goes, no event tells): read anew
+    /// same id (ids are let go when a feature goes, no event tells), and so is one in another place: read anew
     fn feature_left(&self, f: c_int) -> f32 {
         let Some(x) = self.feature_facts(f) else { return 0.0 };
         if x.left_frame == self.frame {
             return x.left;
         }
         let left = cb!(self, Feature_getReclaimLeft, f);
-        if left > x.left + f32::EPSILON {
+        let mut a = [0f32; 3];
+        cb!(self, Feature_getPosition, f, a.as_mut_ptr());
+        // more share, or another place: another feature under the id (or a wreck shoved), read anew with its def
+        if left > x.left + f32::EPSILON || Vec3::of(a).d2(&x.pos) > f32::EPSILON {
             self.feature_seen.borrow_mut().remove(&f);
             return self.feature_facts(f).map_or(0.0, |y| y.left);
         }
-        let mut a = [0f32; 3];
-        cb!(self, Feature_getPosition, f, a.as_mut_ptr());
         if let Some(y) = self.feature_seen.borrow_mut().get_mut(&f) {
             y.left = left;
             y.left_frame = self.frame;
@@ -1414,7 +1404,7 @@ impl Game {
     }
     pub fn reclaim_unit(&self, u: c_int, target: c_int, opt: i16) -> c_int {
         // reclaim takes health with no hit event: its kept health goes now, and is asked once a frame till it is gone
-        self.forget_hp(target);
+        self.forget_hp(target, false);
         self.unit_seen.borrow_mut().entry(target).or_default().reclaimed = true;
         let mut c = SReclaimUnitUnitCommand {
             unitId: u,

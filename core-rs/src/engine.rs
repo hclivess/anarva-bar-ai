@@ -178,14 +178,15 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
             b.make_seen.borrow_mut().remove(&u);
         }
     }
-    if matches!(topic, EVENT_UNIT_DESTROYED | EVENT_ENEMY_DESTROYED | EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED) {
+    // created: an id read before as no one's (`unit_team`'s -1) is ours now
+    if matches!(topic, EVENT_UNIT_CREATED | EVENT_UNIT_DESTROYED | EVENT_ENEMY_DESTROYED | EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED) {
         g.forget_unit(i(0));
     }
     // a hit: the unit hit has less health, the one that hit may have more most health (experience)
     if matches!(topic, EVENT_UNIT_DAMAGED | EVENT_ENEMY_DAMAGED) {
-        g.forget_hp(i(0));
+        g.forget_hp(i(0), false);
         if i(1) >= 0 {
-            g.forget_hp(i(1));
+            g.forget_hp(i(1), true);
         }
     }
     // a unit's queue changes when we order it (`Game::command`), when an order of it is done or it falls idle: the engine

@@ -5079,7 +5079,7 @@ impl Brain {
         // for the rest of the game)
         self.order_late.retain(|l| l.0 != bid);
         self.order_watch
-            .push((bid, g.frame, j.def, j.pos, false, false));
+            .push((bid, g.frame, j.def, j.pos, false, 0));
         self.claims.push((j.def, j.pos, bid));
         self.leave_claim.remove(&bid);
         let cost = self.def(j.def).map(|d| d.cost_m).unwrap_or(0.0);

@@ -192,26 +192,33 @@ impl World {
         self.read_at = f;
         let mut gone: Vec<i32> = Vec::new();
         let mut taken: Vec<i32> = Vec::new();
-        // where a builder of ours can mend by now: a builder mends what it is ordered to repair, what the unit it guards
-        // is (its reach from where it stood at the last read, plus the way it can have come since: unit facts), or, idle,
-        // a hurt unit in its reach (Recoil `CBuilderCAI` idle: repair in build range). Any builder in reach taken as one,
-        // busy or not, every hurt unit in the base was asked at every read and nothing mended it (gate11 replayed,
-        // 18:00: `Unit_getHealth@w.refresh` 2,931 of 4,008 the answer it had, every one `mended` by a builder in reach).
-        // A lab mends nothing (`CFactory`: no repair order). The queues are kept and read again only when they change
-        let menders: Vec<(Vec3, f32, Option<i32>)> = self
+        // where a builder of ours can mend by now: a builder mends what it is ordered to repair, or what the unit it guards
+        // is (its reach from where it stood at the last read, plus the way it can have come since: unit facts). Idle, it
+        // mends nothing: an empty queue goes to `CMobileCAI::MobileAutoGenerateTarget`, which makes attack orders only
+        // (Recoil `CBuilderCAI::SlowUpdate`). Read as mending in its reach, every hurt unit an idle builder passed was
+        // asked at each update and came back the same (gate11 replayed, 17:00: `Unit_getHealth@w.refresh` 957 of 1,397
+        // the answer it had; Warrior #569 at 649 health 30 s, idle builders 8193 and 24174 within 28-67). Any builder in
+        // reach taken as one, busy or not, it was 2,931 of 4,008 (18:00).
+        // A lab mends nothing (`CFactory`: no repair order). The queues are kept and read again only when they change,
+        // and a builder's only for a hurt unit within the most it can reach (its walk): every builder's read at each
+        // update, those waiting on an order were asked again for nothing (gate11 replayed, 23:00:
+        // `Unit_CurrentCommand_getId@w.refresh` 534 of 618 the answer it had)
+        let menders: Vec<(i32, Vec3, f32)> = self
             .own
             .values()
             .filter_map(|o| defs.get(o.def).filter(|d| d.builder && !d.factory && o.done).map(|d| (o, d)))
-            .filter_map(|(o, d)| {
-                let walk = d.build_distance + d.speed * (f - since).max(0) as f32 / 30.0;
-                match g.unit_orders(o.id).first() {
-                    None => Some((o.pos, d.build_distance, None)),
-                    Some((c, p)) if *c == crate::game::CMD_REPAIR && p.len() == 1 => Some((o.pos, walk, Some(p[0] as i32))),
-                    Some((c, _)) if *c == crate::game::CMD_REPAIR || *c == crate::game::CMD_GUARD => Some((o.pos, walk, None)),
-                    _ => None,
-                }
-            })
+            .map(|(o, d)| (o.id, o.pos, d.build_distance + d.speed * (f - since).max(0) as f32 / 30.0))
             .collect();
+        let mends = |g: &Game, u: i32, at: Vec3| {
+            menders.iter().any(|&(b, p, walk)| {
+                p.d2(&at) <= walk
+                    && match g.unit_orders(b).first() {
+                        Some((c, q)) if *c == crate::game::CMD_REPAIR && q.len() == 1 => q[0] as i32 == u,
+                        Some((c, _)) => *c == crate::game::CMD_REPAIR || *c == crate::game::CMD_GUARD,
+                        None => false,
+                    }
+            })
+        };
         for o in self.own.values_mut() {
             let d = defs.get(o.def);
             if d.is_none_or(|d| d.mobile) {
@@ -239,8 +246,8 @@ impl World {
                 let secs = (f - since).max(0) as f32 / 30.0;
                 let idle = (f - since.max(o.hit + d.idle_time)).max(0) as f32 / 30.0;
                 let hp = o.hp + d.auto_heal * secs + d.idle_heal * idle;
-                let mended = menders.iter().any(|(p, r, t)| t.is_none_or(|t| t == o.id) && p.d2(&o.pos) <= *r);
-                (hp < d.health && !mended).then_some(hp)
+                // a builder's queue read only for one still short of whole by its own healing
+                (hp < d.health && !mends(g, o.id, o.pos)).then_some(hp)
             });
             if let Some(hp) = framed.or(healed) {
                 o.hp = hp;

@@ -406,8 +406,8 @@ pub struct Brain {
     /// builder -> the foes its safety fight took on, each with its distance when the fight began (econ::safety)
     pub engaged: BTreeMap<i32, Vec<(i32, f32)>>,
     /// build orders watched frame by frame until they are held or let go: (builder, frame, def, place, held yet)
-    /// (unit, frame sent, def, where, held, resent)
-    pub order_watch: Vec<(i32, i32, i32, Vec3, bool, bool)>,
+    /// (unit, frame sent, def, where, held, frame resent or 0)
+    pub order_watch: Vec<(i32, i32, i32, Vec3, bool, i32)>,
     /// orders read as lost, still watched for arriving late: (unit, frame sent, def, where)
     pub order_late: Vec<(i32, i32, i32, Vec3)>,
     /// (builder, def, site) the engine never took even when resent: not offered to that builder again
@@ -1446,7 +1446,17 @@ impl Brain {
                     .any(|q| q.def == def && q.pos.d2(&pos) < r)
             };
             let stands: Vec<bool> = watch.iter().map(|w| standing(w.2, w.3)).collect();
+            // the queue is read once past the slowest arrival yet (held, or resent), and at every update after a resend
+            // (held, timed to the update, or lost); none measured yet, at every update. An order held before the slowest
+            // yet changes no measure: read at every update until then, the watch was most of the game's queue reads
+            // (gate11 replayed, 18:00: `Unit_CurrentCommand_getId@update` 2,226 of 2,355 the answer it had). Late
+            // arrivals past twice it are measured by `order_late`
+            let delay = self.order_delay;
+            let due = |w: &(i32, i32, i32, Vec3, bool, i32)| delay == 0 || w.5 > 0 || f - w.1 > delay;
             for (w, stand) in watch.iter_mut().zip(stands) {
+                if !stand && !due(w) {
+                    continue;
+                }
                 // measured from the first send, resent or not: measured only on orders held before their resend, the
                 // slowest could never pass the resend's age (rs096: `the slowest order took 11` all game, 40 orders read
                 // as lost and 19 jobs dropped - the commander's Vehicle Plant became a Bot Lab - while most were built)
@@ -1457,7 +1467,18 @@ impl Brain {
                     // time before, and its age is the walk and the build too. Read as the delay, it set `order_delay` to
                     // 1177 frames for the rest of rs213 (late orders logged at 56 at most): a scout that walked 819 of a
                     // Hammer's 1813 read as wedged (f=32400), and every wait on an order's arrival stretched to 39 s
-                    if (!stand || has(g, w.0, w.2)) && f - w.1 > self.order_delay {
+                    // and an order resent and held within the slowest yet of its resend is the resend arriving, the first
+                    // lost: read from the first send, the resend's wait was added to it (gate11 replayed: an Extractor sent
+                    // f=19906, resent at 19962, held at 19986 read as 80 frames against 55, and every wait on an order
+                    // from 11:06 on was half as long again)
+                    // and it is timed only where its arrival is known to the update: none measured yet (read at every
+                    // update), or seen not held at the update before (resent, and read at every update since). Held at
+                    // its one read past the slowest yet, it came at some time before: read as the delay, each read's age
+                    // became the slowest and the next read came later still (gate11 replayed: 55 frames grew to 261 by
+                    // 23:00, and every wait on an order with it)
+                    let timed = self.order_delay == 0 || w.5 > 0;
+                    let resend_came = w.5 > 0 && f - w.5 <= self.order_delay;
+                    if timed && (!stand || has(g, w.0, w.2)) && f - w.1 > self.order_delay && !resend_came {
                         g.log(&format!("[ANV-DELAY] f={f} u={} {} sent f={} held after {} frames (stands={stand})", w.0, self.def(w.2).map_or("?", |d| d.name.as_str()), w.1, f - w.1));
                         self.order_delay = f - w.1;
                         g.order_delay.set(self.order_delay);
@@ -1475,6 +1496,12 @@ impl Brain {
             self.order_late = late
                 .into_iter()
                 .filter(|&(u, at, def, pos)| {
+                    // an order sent to the unit after it and arrived (or past waiting for) ends the watch: one unit's
+                    // orders arrive in the order sent. Watched until its unit died, a lost order's queue was read at every
+                    // update for minutes (gate11 replayed: up to 7 at once, the oldest 3,358 frames)
+                    if g.order_came_after(u, at) {
+                        return false;
+                    }
                     if has_at(g, u, def, pos) {
                         back.push((u, def, pos));
                         if f - at > self.order_delay {
@@ -1520,7 +1547,7 @@ impl Brain {
                     o.job = Job::Build { def, pos };
                     o.job_frame = f;
                 }
-                watch.push((u, f, def, pos, false, false));
+                watch.push((u, f, def, pos, false, 0));
             }
             // and orders to different units are not held in the order given (rs082: `f=7842 never held`, held at 7846
             // after a later one to another unit): lost only once it is older than any order has taken to arrive
@@ -1532,15 +1559,16 @@ impl Brain {
             // not held once the resend, sent at the slowest delay, has had the slowest delay to arrive: twice it.
             for w in watch
                 .iter_mut()
-                .filter(|w| !w.4 && !w.5 && (w.1 < heard || delay > 0) && f - w.1 > delay)
+                .filter(|w| !w.4 && w.5 == 0 && (w.1 < heard || delay > 0) && f - w.1 > delay)
             {
                 let facing = self.facing_for(w.2, w.3);
                 g.build(w.0, w.2, w.3, facing, 0);
                 g.log(&format!("[ANV-ORDER] f={f} u={} build {} resent: {} frames, the slowest order took {delay}", w.0, self.def(w.2).map_or("?", |d| d.name.as_str()), f - w.1));
-                w.5 = true;
+                w.5 = f;
             }
             let mut lost = Vec::new();
             watch.retain(|&(u, at, def, pos, held, resent)| {
+                let resent = resent > 0;
                 let name = self.def(def).map_or("?", |d| d.name.as_str());
                 // ...or once it is older than the slowest order yet: with no order after it, a lost one was waited on for
                 // good (rs093: the commander's wind turbine at f=2775, its queue empty 1:33-2:55, while it was the only
@@ -1555,7 +1583,8 @@ impl Brain {
                     g.order_given_up(u, def);
                     return false;
                 }
-                if held && !has(g, u, def) {
+                // held: its wait is over, and the queue is not read for it again
+                if held {
                     return false;
                 }
                 // a unit gone, or given a job since, drops its watch, and the queue's wait for the build with it

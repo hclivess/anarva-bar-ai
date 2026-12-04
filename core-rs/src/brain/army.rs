@@ -392,7 +392,32 @@ impl Brain {
         if near.is_empty() {
             return (0.0, Default::default());
         }
-        (median(&mut near), by.into_iter().map(|(d, mut v)| (d, median(&mut v))).collect())
+        // our fighters fight where `form_up` puts them: a blast and a body apart from the next (`gap` there), however
+        // they stand while gathered. Read from the gathered army, 20 Pawns 20 apart at home took a Leveler's shell (aoe
+        // 72) as 12 hits, dps=1385 against 117 for one, and the army read even with half its metal of theirs and stayed
+        // on defend from 13:00 to the end (gate11 replayed, 13:00-15:00: `t=armpw n=20 sp=20 splash=11.83`); the clump
+        // was the defend's own, so the reading held itself
+        let blast = self
+            .enemy_mix()
+            .iter()
+            .filter_map(|&(k, _)| self.def(k))
+            .flat_map(|d| d.weapons.iter().map(|w| w.aoe))
+            .fold(0.0f32, f32::max);
+        let theirs_def: std::collections::BTreeSet<i32> = theirs.iter().map(|x| x.0).collect();
+        let fights = |k: i32| {
+            self.def(k)
+                .filter(|d| d.is_armed() && !d.builder && !theirs_def.contains(&k))
+                .map(|d| (2.0 * d.radius).max(blast + d.radius))
+        };
+        (
+            median(&mut near),
+            by.into_iter()
+                .map(|(d, mut v)| {
+                    let m = median(&mut v);
+                    (d, fights(d).map_or(m, |g| m.max(g * g)))
+                })
+                .collect(),
+        )
     }
 
     pub fn force_of(&self, units: &[(i32, f32)], against: &[(i32, f32)]) -> Force {
