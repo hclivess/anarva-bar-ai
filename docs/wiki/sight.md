@@ -165,9 +165,15 @@ Called each slow pass (mod.rs:1758). The first rule that applies sets `enemy_hom
    - Only buildings inside **their start box** (`their_box`, from the game setup) count. A Guard and extractors in the
      middle are their front, not their base (rs238: the base read 670 from ours while BARb stood in its corner).
    - Buildings outside the box count only once every start in it has been looked at empty.
-3. **Their starts.** With nothing of theirs known to stand, it is the likeliest of `their_starts`
+3. **Their starts.** With nothing of theirs known to stand, it is one of `their_starts`
    ([start.md](start.md#their-start)) that no look has ruled out. A look rules out its sight radius plus their
    commander's build distance around where it stood.
+   - Once any building of theirs has been seen (`their_built`: every one, kept after it dies, in or out of their box),
+     it is the start left whose metal-weighted distance to those buildings is least. Their builders walk out from
+     their start (gate08: four extractors seen at x 4224-6175 and killed; the fallback without them sent the army to
+     (7496,5872) for six minutes, with them it reads (6771,1378), 710 from BARb at (6899,684)).
+   - With none seen, the likeliest start by the start reasoning.
+   - Weighed again only when a building is seen or a look is taken (`their_pick`).
 4. With none of these, it stays where it was. At first that is the centre of their start box, or without boxes the map
    centre.
 

@@ -224,7 +224,8 @@ seen, killed ~14 Pawns in two attacks on the same place (9:34, 12:00).
 ### Inferred 2026-11-30 (where they start, rs095)
 - **Their start before anything is seen** (`[ANV-THEIRSTART]`): our own start evaluator run on their box with the
   boxes swapped - where a player assumes they stand, as they would. rs095's scout looked from the box centre (7373,3072)
-  while BARb stood at (6899,684). Their buildings seen replace it (refine_enemy_home). Scouting (`[ANV-SCOUT]`) then looks
+  while BARb stood at (6899,684). Their buildings seen replace it (refine_enemy_home); those seen and killed are
+  remembered and pick among the starts left, as a player remembers where their extractors were (`their_built`, gate08). Scouting (`[ANV-SCOUT]`) then looks
   there; `tools/check_game.py` prints the budget and the seen economy against the truth each minute.
 - **Every enemy player's start, not one** (2026-12-03, rs278): with n players against us the evaluator places n starts
   one after another, each seeing those placed before it as allies and refused where the game would refuse it

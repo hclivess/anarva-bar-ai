@@ -149,8 +149,9 @@ impl Brain {
     /// The enemy buildings seen for the first time since the last read change the ground under them: the build answers
     /// and the walks about them are let go
     pub fn ground_seen(&mut self, g: &Game) {
-        for (_, def, at) in std::mem::take(&mut self.world.first_seen) {
+        for (id, def, at) in std::mem::take(&mut self.world.first_seen) {
             if let Some(d) = self.def(def).filter(|d| !d.mobile).cloned() {
+                self.their_built.insert(id, (at, d.cost_m));
                 g.forget_sites(at, footprint_half(&d) + self.site_half());
                 self.forget_ground(at, &d, None, false);
             }

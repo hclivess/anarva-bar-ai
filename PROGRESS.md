@@ -20,6 +20,10 @@ gate tape (`perf_check runs/gate08/g00:0`): FAIL, 152 ms at 1:00 in `plans`, que
   forecast capped at the old 1000. Each replan put a Solar before the lab (lab 0:53, metal 2.0 at 1:00; winners 8.9).
   The simulator now adds each finished job's storage (`Flow::sto_m/sto_e`, from its def). gate08 replayed: no
   economy-stale plan before 1:52 (was 4).
+- **Their base forgotten with their buildings.** From 9:47 to 16:15 the army attacked (7496,5872), the start
+  reasoning's second guess, because the four buildings of theirs seen (x 4224-6175) were dead and their memory with
+  them. Every building of theirs seen is now kept (`their_built`) and the start fallback takes the start left nearest
+  them: gate08 replayed, the attack at f=17647 goes to (6771,1378), 710 from BARb's start.
 - **Spectator (docs/spectator/gate08.md):** the army attacked an empty guessed start (7496,5872) from 9:47 to 16:15 while
   BARb's start (6899,684) had been passed by the scout at 3:14 and its units seen in the north-east; three Solars before
   the lab (0:53), metal income 2.0 at 1:00 (winners 8.9); the lab made 12 fighters and no constructor to 5:47; energy

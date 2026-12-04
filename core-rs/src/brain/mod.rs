@@ -420,6 +420,14 @@ pub struct Brain {
     pub last_check: i32,
     /// their candidate starts with the value each has for them, best first (start.rs `start_values`)
     pub their_starts: Vec<(f32, Vec3)>,
+    /// every building of theirs ever seen (unit id -> where, metal), kept after it dies: where they built tells where
+    /// their start is when nothing of theirs is known to stand (gate08: their extractor at (6626,1522) seen at f=9487
+    /// and killed; with it forgotten the start fallback sent the army to (7496,5872), 5200 from BARb at (6899,684), for
+    /// six minutes). Bounded by what they built
+    pub their_built: BTreeMap<i32, (Vec3, f32)>,
+    /// the start the fallback chose, by (their buildings seen, looks taken, the labs at the last clear of the looks): weighed
+    /// again only when one of them changed
+    pub their_pick: Option<((usize, usize, f32), Vec3)>,
     /// their start box: where their base is, as a player reads the lobby's boxes
     pub their_box: Option<crate::setup::Rect>,
     /// milliseconds spent this minute: world, safety, builders, factories, army (`[ANV-TIME]`)
@@ -852,6 +860,8 @@ impl Brain {
             army: army::Army::default(),
             last_check: 0,
             their_starts: Vec::new(),
+            their_built: BTreeMap::new(),
+            their_pick: None,
             their_box,
             time_ms: [0.0; 5],
             frame_worst: (0.0, 0),
@@ -2094,13 +2104,27 @@ impl Brain {
         }
         // nothing of theirs known to stand: the best of their starts that no look has ruled out (a look clears their
         // commander's build reach around where the scout stood: their first buildings would be there), so the army's
-        // every estimate and the scout's next look follow what was found empty (army.rs `scout`)
-        if let Some(&(_, p)) = self
-            .their_starts
-            .iter()
-            .find(|(_, p)| !self.army.looked.iter().any(|(l, r)| l.d2(p) < r + reach))
-        {
+        // every estimate and the scout's next look follow what was found empty (army.rs `scout`). Where they built
+        // before says which: their builders walk out from their start, so of the starts left the one nearest their
+        // buildings ever seen (by metal) is theirs, as a player reads it, those out of their box too (gate08: all four seen
+        // stood west of it, at x 4224-6175); none seen, the start reasoning's order
+        let key = (self.their_built.len(), self.army.looked.len(), self.army.looked_eco);
+        if let Some((_, p)) = self.their_pick.filter(|x| x.0 == key) {
             self.enemy_home = p;
+            return;
+        }
+        let open = |p: &Vec3| !self.army.looked.iter().any(|(l, r)| l.d2(p) < r + reach);
+        let built: Vec<(Vec3, f32)> = self.their_built.values().copied().collect();
+        let w: f32 = built.iter().map(|b| b.1).sum();
+        let pick = if w > 0.0 {
+            let far = |p: &Vec3| built.iter().map(|(b, c)| c * b.d2(p)).sum::<f32>();
+            self.their_starts.iter().filter(|(_, p)| open(p)).min_by(|a, b| far(&a.1).total_cmp(&far(&b.1)))
+        } else {
+            self.their_starts.iter().find(|(_, p)| open(p))
+        };
+        if let Some(&(_, p)) = pick {
+            self.enemy_home = p;
+            self.their_pick = Some((key, p));
         }
     }
 
