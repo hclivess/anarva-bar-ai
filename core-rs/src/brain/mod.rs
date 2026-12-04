@@ -2290,6 +2290,22 @@ impl Brain {
             d.name,
             g.frame / FPS as i32
         ));
+        // the builder whose building this is goes on to its next job now, as a player's queued next building does: the
+        // engine ends its build order at the builder's next command update and only then calls it idle, which our slow
+        // update met one look later (gate13: each Solar done at f=381/696/1011/1326/1641, the commander idle at +10, the
+        // next ordered at +25 each time, 2 s of the commander's first minute stood still)
+        if !d.mobile {
+            let at = g.unit_pos(u);
+            let r = (d.xsize.max(d.zsize) * 8) as f32;
+            for o in self.world.own.values_mut() {
+                if matches!(o.job, Job::Build { def: b, pos } if b == def && pos.d2(&at) < r) {
+                    o.job = Job::None;
+                    o.spend = 0.0;
+                    o.vpm = 1.0;
+                    o.job_frame = g.frame;
+                }
+            }
+        }
         let d = &d;
         let (builder, factory, armed) = (d.builder, d.factory, d.is_armed());
         let (mobile, commander) = (d.mobile, d.commander);

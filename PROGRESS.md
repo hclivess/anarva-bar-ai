@@ -30,6 +30,13 @@ and [TACTICS.md](TACTICS.md).
 
 - **Cost:** the opening search ran 152 economy runs, a 101 ms first frame in memory (72 ms before). These are new runs,
   not repeats. The next gate tape measures them in the engine.
+- **The builder goes on when its building stands.** The engine ends a build order at the builder's next command
+  update and only then calls it idle, which our slow update met one look later.
+  - gate13: each Solar stood at f=381, 696, 1011, 1326 and 1641; the commander was idle at +10 frames and given its
+    next job at +25, every time.
+  - Now `on_finished` frees the builder whose building it was, and the next update picks it (at most 15 frames).
+  - The world model already freed it at the finish. In memory it fires finishes on update frames only, a granularity
+    the engine doesn't have.
 - **Still open:**
   - A second lab on 2.0 metal income: the Hovercraft Platform at 3:12 (`made=75084`); in gate12, the Vehicle Plant at 2:03.
   - The world model's Solar build time (8-9 s against the engine's 10.5 s).
