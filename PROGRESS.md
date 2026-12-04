@@ -5,6 +5,27 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-05: perf_check PASSES again; plans kept on a forecast the economy follows; a waited order read by its length
+
+- **The forecast jumps moving stores.** The 19:00 frame (46 ms, gate14 replayed f=33662) was one plan search of 236
+  forecasts and 201,923 one-second steps, 0.11 us each: the count, not the step. The jump covered only stores that
+  stood still; a store moving by the same amount repeats the step too while its input covers every job and the upkeep,
+  so it now jumps to its next event (no longer covering them, its cap, the converters' level). 25,186 steps, 29 ms;
+  sim_check gate14 unchanged (metal 89, energy 124), 23 lib tests pass.
+- **Querytardation: a waited order read whole at every frame.** gate14 replayed 30:00: the commander's 31-order queue
+  was read whole (62 questions) at every frame for 330 frames, waiting on a build (`Unit_CurrentCommand_getId@update`
+  9,024 of 9,024 the same). The arrival is the one queue change no event tells, and it moves the length, so the length
+  is asked and the queue read only when it moved (`Game::orders_last`). Minute 30: questions a unit 212.8 -> under
+  129.6, asked again 208 -> under 48.9.
+- **Plans held on the economy** (econ.rs `follow_plan`): the forecast's stores are held within storage before they are
+  classed, the seconds a store stands off use the engine's usage, and a store is wasting only when the step's net flow
+  no longer fits its room (`<`, was `<=`: a full store spending its income read as wasting). gate14 replayed: economy
+  re-plans 18 -> 7; the 4 left (18:00-18:30) are a true miss, the forecast spending metal the energy stall withholds.
+- `perf_check runs/gate14/g00:0 --to 31:00`: **PASS** (slowest frame 31 ms at 5:00).
+- The gate14 replay leaves the recorded game at f=1 (it opened extractor first; the Brain now opens lab first), so its
+  order waits never end and the queue reads at minutes 0-18 (342-1,857 a minute) are the replay's, not a game's. A new
+  gate tape (gate16) is recorded by the next real game.
+
 ## 2026-12-05: the forecast steps builders oldest first, as the engine does
 
 Read against the engine: `CUnit::AddBuildPower` (Unit.cpp:1991-2030) takes a builder's whole step or none, and

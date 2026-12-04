@@ -174,6 +174,13 @@ pub struct Game {
     /// each look at a builder's head, 11,340 of 11,344 a game minute were the answer already had (rs275 replayed with the
     /// finished orders told, 23:00: `Unit_getCurrentCommands@cv.head`)
     count_seen: std::cell::RefCell<crate::det::HashMap<c_int, i32>>,
+    /// The last full read of a queue waited for (`orders_sent`), let go at the update: the engine tells every change of a
+    /// queue but our order's arrival (`orders_told`), and that changes its length (appended: one more; replacing: one), so
+    /// the next update asks the length alone and reads it whole only when the length moved, or the queue held one order
+    /// (replaced by one, its length stays). Read whole at every update of the wait, the commander's 31 orders were asked
+    /// 62 questions a frame for 330 frames (gate14 replayed, 30:00: `Unit_CurrentCommand_getId@update` 9,024 of 9,024 the
+    /// answer it had, over 330 queue reads)
+    orders_last: std::cell::RefCell<crate::det::HashMap<c_int, Vec<(i32, Vec<f32>)>>>,
     /// A feature def's facts, fixed for the game: (metal, energy, reclaim time). Asked at every look at a wreck
     /// (vfy279 replayed, 2:00: `FeatureDef_getContainedResource` 320 of 324 the same)
     fdef_seen: std::cell::RefCell<crate::det::HashMap<c_int, (f32, f32, f32)>>,
@@ -260,6 +267,7 @@ impl Game {
             def_moves: Default::default(),
             orders_seen: Default::default(),
             count_seen: Default::default(),
+            orders_last: Default::default(),
             orders_told: Default::default(),
             orders_sent: Default::default(),
             sent_at: Default::default(),
@@ -321,6 +329,7 @@ impl Game {
             ));
         if !state && ((COMMAND_UNIT_BUILD..=COMMAND_UNIT_CUSTOM).contains(&topic) || topic == COMMAND_UNIT_RECLAIM_FEATURE) {
             let u = unsafe { *(data as *mut T as *const c_int) };
+            self.orders_last.borrow_mut().remove(&u);
             let mut before = self.orders_seen.borrow_mut().remove(&u);
             // a queue known only by its length stands as that many unknown orders: a move sent on a count read (the army's
             // rejoin) kept no queue before, so nothing ever ended its wait and its count was read again at every update of
@@ -621,6 +630,11 @@ impl Game {
         if let Some(v) = self.orders_seen.borrow().get(&u) {
             return v.clone();
         }
+        let last = self.orders_last.borrow_mut().remove(&u).filter(|l| l.len() != 1);
+        if let Some(l) = last.filter(|l| cb!(self, Unit_getCurrentCommands, u).max(0) as usize == l.len()) {
+            self.orders_seen.borrow_mut().insert(u, l.clone());
+            return l;
+        }
         let v = self.unit_orders_read(u);
         self.orders_seen.borrow_mut().insert(u, v.clone());
         let mut sent = self.orders_sent.borrow_mut();
@@ -677,6 +691,7 @@ impl Game {
         }
         self.orders_seen.borrow_mut().remove(&u);
         self.count_seen.borrow_mut().remove(&u);
+        self.orders_last.borrow_mut().remove(&u);
         // a build sent and not yet in the queue stays waited for: an event of the unit tells its queue changed (the order
         // before it done), not that the build arrived. Let go here, the queue read at the event stood until the unit's
         // next event, the build was seen held only when its resend read the queue again, and the slowest order grew by
@@ -702,6 +717,7 @@ impl Game {
         self.unit_seen.borrow_mut().remove(&u);
         self.orders_sent.borrow_mut().remove(&u);
         self.last_sent.borrow_mut().remove(&u);
+        self.orders_last.borrow_mut().remove(&u);
     }
     /// A build sent to the unit is still on its way: an idle told now is the engine's for the order before it
     pub fn build_on_way(&self, u: c_int) -> bool {
@@ -797,9 +813,13 @@ impl Game {
                 });
             }
             self.sent_at.borrow_mut().retain(|u, _| self.orders_sent.borrow().contains_key(u));
-            let (mut seen, mut count) = (self.orders_seen.borrow_mut(), self.count_seen.borrow_mut());
+            let (mut seen, mut count, mut last) =
+                (self.orders_seen.borrow_mut(), self.count_seen.borrow_mut(), self.orders_last.borrow_mut());
+            last.retain(|u, _| self.orders_sent.borrow().contains_key(u));
             for u in self.orders_sent.borrow().keys() {
-                seen.remove(u);
+                if let Some(v) = seen.remove(u) {
+                    last.insert(*u, v);
+                }
                 count.remove(u);
             }
         }

@@ -276,7 +276,10 @@ engine's own rules, from the state `Brain::sim_state` reads off the live game.
 - A step that only repeats the one before is not played again. When the stores did not move and nothing started,
   finished or was made, every step up to the next event (a flow's start, a job done, the lab's next constructor) is the
   same one, and those steps are added at once; with no job left, they run to the horizon. gate14 replayed, f=30166: 211k
-  steps in 143 plan runs fell to 116k, every pick the same.
+  steps in 143 plan runs fell to 116k, every pick the same. A store moving by the same amount each step repeats it too,
+  while its input covers every job and the upkeep: jumped to the first of its next event, the store no longer covering
+  them (falling), its cap (rising) or the converters' level (gate14 replayed, f=33662: 201,923 steps in 236 runs fell to
+  25,186, the frame 47 -> 29 ms; sim_check unchanged, 89 / 124).
 
 Every 5 game seconds the game logs `[ANV-SIM]`: the state, its 30 s forecast, and the engine's measured draw next to
 the model's. `sim_check` replays every logged state through the same code the AI runs and sets it against the harness

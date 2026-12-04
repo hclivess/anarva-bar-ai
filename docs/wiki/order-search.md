@@ -121,7 +121,8 @@ kept (gate12 f=1: every index equal to the lead's was dropped, the 5 Solars weig
 scored three times the best extractor first, but the plan kept was the value-over-wait order, 18 extractors, and the
 energy store sat empty 1:00-5:00). The plan keeps the stores that run foresaw each second (`Plan::path`), and
 `follow_plan` lets it go on the economy only where the class is found nowhere on the forecast within the seconds the
-stores stand off it (their difference over the net flow: self10 threw eight plans away on "metal 0 where it foresaw
+stores stand off it (their difference over the net flow, income less the engine's usage, the forecast held within
+storage; gate14 replayed: economy re-plans 18 -> 7; self10 threw eight plans away on "metal 0 where it foresaw
 31-118", an empty store spending all it earns either way), or past the forecast's end; on a lab done only when the lab
 was neither under way when the plan was made nor started by its own job (`Plan::labs_due`). Without an economy run this pick, the job the last plan put next (`plan_next`) goes next while the
 fresh search still has it in its best order: weighed

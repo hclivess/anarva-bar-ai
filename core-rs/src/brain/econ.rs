@@ -1023,7 +1023,10 @@ impl Brain {
     pub fn eco_class(&self, g: &Game, eco: &Eco) -> (u8, u8) {
         let dt = SLOW as f32 / FPS;
         let one = |sto: f32, cur: f32, inc: f32, used: f32, dem: f32| {
-            if sto > 0.0 && sto - cur <= (inc - used).max(0.0) * dt {
+            // strictly: a full store spending all it earns loses nothing (room 0, nothing unspent) and is not wasting;
+            // `<=` read it as wasting, so one a hair below full and the same one full were two states (gate14 replayed
+            // f=33136: `economy (0, 2) m=2000 ... foresaw (1, 2) m=2050`, a 16-job plan thrown away for the same job)
+            if sto > 0.0 && sto - cur < (inc - used).max(0.0) * dt {
                 1
             } else if cur < (dem - inc) * dt {
                 2
@@ -1107,22 +1110,30 @@ impl Brain {
                 // trajectory d/n seconds off: the state anywhere in that span is the one it foresaw, not news (self10:
                 // eight plans thrown away on "metal 0 where it foresaw 31-118", an empty store spending all it earns
                 // either way, a few seconds early)
+                // a store full in the forecast is full now, whatever its size: the forecast's grows with each building it
+                // foresaw done (an extractor's 50 metal), and 2050 set against today's 2000 read as wasting while ours, full
+                // and spending what it earns, read ok (gate14 replayed f=33136: a 6 s old plan of 16 jobs thrown away,
+                // `economy (0, 2) m=2000 ... foresaw (1, 2) m=2050`, for the same job)
                 let at = |k: usize| {
                     let mut e = eco.clone();
-                    e.m_cur = p.0[k];
-                    e.e_cur = p.1[k];
+                    e.m_cur = p.0[k].min(eco.m_sto);
+                    e.e_cur = p.1[k].min(eco.e_sto);
                     self.eco_class(g, &e)
                 };
-                let span = |cur: f32, fore: f32, inc: f32, dem: f32| {
-                    ((fore - cur).abs() / (inc - dem).abs().max(f32::EPSILON)).min(p.0.len() as f32) as usize
+                let span = |cur: f32, fore: f32, inc: f32, used: f32| {
+                    ((fore - cur).abs() / (inc - used).abs().max(f32::EPSILON)).min(p.0.len() as f32) as usize
                 };
                 let n = p.0.len().min(p.1.len());
                 let near = |w: usize, pick: fn((u8, u8)) -> u8, want: u8| {
                     (sec.saturating_sub(w)..=(sec + w).min(n - 1)).find(|&k| pick(at(k)) == want)
                 };
                 let here = at(sec);
-                let wm = span(eco.m_cur, p.0[sec], eco.m_inc, eco.dem_m);
-                let we = span(eco.e_cur, p.1[sec], eco.e_inc, eco.dem_e);
+                // the store moves at what is earned less what is spent (the engine's usage), not less what is wanted: in an
+                // energy stall the builders want 39.5 metal a second and spend what energy lets them, the store full and
+                // rising (gate14 replayed f=32911: `m=2150 ... foresaw m=2129 at 8 s`, a 1 s span at inc - dem, 26 jobs
+                // thrown away)
+                let wm = span(eco.m_cur, p.0[sec], eco.m_inc, g.usage(g.res_m));
+                let we = span(eco.e_cur, p.1[sec], eco.e_inc, g.usage(g.res_e));
                 let m = if near(wm, |c| c.0, class.0).is_some() { class.0 } else { here.0 };
                 let e = if near(we, |c| c.1, class.1).is_some() { class.1 } else { here.1 };
                 Some((m, e))

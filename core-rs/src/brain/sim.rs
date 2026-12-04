@@ -597,19 +597,55 @@ impl State {
                     out.m_spill.extend(std::iter::repeat_n(spill, n as usize));
                 }
                 t += STEP * n;
-            } else if dt == STEP
+            } else if let Some(ks) = (dt == STEP
                 && !moved
                 && taken == taken0
                 && hands.len() == hands0
-                && s.m == m0
-                && s.e == e0
-                && crew.is_none_or(|c| taken >= c.pool.len() || hands.iter().all(|h| h.job.is_some()))
+                && crew.is_none_or(|c| taken >= c.pool.len() || hands.iter().all(|h| h.job.is_some())))
+            .then(|| {
+                // a store moving by the same amount each step repeats the step too, while nothing it decides on changes:
+                // a store that moves is one whose input covered every job and the upkeep (its slack, so every pace stays
+                // 1), until falling it no longer covers them or crosses the converters' level, or rising it reaches its
+                // cap or that level. Stepped one by one while the stores moved, one late plan search was 201,923 steps in
+                // 236 runs (gate14 replayed, f=33662: 47 ms, `plans.sim=23`)
+                let (dm, de) = (s.m - m0, s.e - e0);
+                let mut b = f32::INFINITY;
+                if dm != 0.0 {
+                    let slack = m_avail - wm;
+                    if slack < 0.0 || m > s.m_sto {
+                        return None;
+                    }
+                    b = b.min(if dm < 0.0 { slack / -dm } else { (s.m_sto - s.m) / dm });
+                }
+                if de != 0.0 {
+                    let slack = e_avail0 - (we + up_want);
+                    let (c, lvl) = (s.conv_e * dt, s.conv_level * s.e_sto);
+                    let full = c > 0.0 && conv >= c;
+                    if slack < 0.0 || e > s.e_sto || (c > 0.0 && conv > 0.0 && !full) {
+                        return None;
+                    }
+                    if de < 0.0 {
+                        b = b.min(slack / -de);
+                        if full {
+                            b = b.min((e_left - lvl - c) / -de);
+                        }
+                    } else {
+                        b = b.min((s.e_sto - s.e) / de);
+                        if c > 0.0 && !full {
+                            b = b.min((lvl - e_left) / de);
+                        }
+                    }
+                }
+                Some((b, dm, de))
+            })
+            .flatten()
             {
+                let (ks, dm, de) = ks;
                 // the stores where they were while jobs still run: every step to the next event (a flow starting, a job
                 // done, a constructor made) is this one again, so those steps are added at once, the event's step played
                 // as before. Stepped one by one, half a late plan's steps repeated the one before (gate14 replayed,
                 // f=30166: 103,407 of 210,917 steps in 143 runs, `plans.sim=12` of a 34 ms frame)
-                let mut k = n.min(((next_start - t) / STEP).floor() - 1.0);
+                let mut k = n.min(((next_start - t) / STEP).floor() - 1.0).min(ks.floor() - 1.0);
                 let lab_c = crew.and_then(|c| c.lab.and_then(|l| c.pool.get(l)).copied().filter(|_| taken < c.pool.len() && c.unit_m > 0.0).map(|i| (i, c.unit_m)));
                 for &i in &live {
                     let f = &s.flows[i];
@@ -642,8 +678,11 @@ impl State {
                             f.left -= STEP * paces[i] * k;
                         }
                     }
-                    out.m_path.extend(std::iter::repeat_n(s.m, k as usize));
-                    out.e_path.extend(std::iter::repeat_n(s.e, k as usize));
+                    let (m1, e1) = (s.m, s.e);
+                    out.m_path.extend((1..=k as usize).map(|j| m1 + dm * j as f32));
+                    out.e_path.extend((1..=k as usize).map(|j| e1 + de * j as f32));
+                    s.m = (m1 + dm * k).clamp(0.0, s.m_sto);
+                    s.e = (e1 + de * k).clamp(0.0, s.e_sto);
                     if s.gaps {
                         out.e_gap.extend(std::iter::repeat_n(e_gap, k as usize));
                         out.m_gap.extend(std::iter::repeat_n(m_gap, k as usize));
