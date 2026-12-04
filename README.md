@@ -250,7 +250,7 @@ against the game's own record (what happened), and against the engine's own sour
 | Economy | `core-rs/src/brain/sim.rs` | metal and energy, second by second, 30 s ahead | `sim_check` on every logged state; `sim_parts.py` part by part |
 | World | `core-rs/src/play.rs` | whole games with no engine: economy, building, labs, movement, sight, combat | `play_check.py` (the opening against the recorded game); one real game per 50 |
 | Ground | `core-rs/src/brain/ground.rs` | walk times by slope, water and terrain | `ground_check` against the engine's walks; `parity.py speed` against its code |
-| Wind | `core-rs/src/game.rs` (`wind_forecast`), `play.rs` (`wind_step`) | the wind over the planning horizon; the wind each frame | `parity.py wind`, `parity.py forecast` against the engine's code |
+| Wind | `core-rs/src/game.rs` (`wind_forecast`), `play.rs` (`wind_step`) | the wind over the planning horizon; the wind each frame; BAR's block of wind defs on a calm map (avg < 5) | `parity.py wind`, `parity.py forecast` against the engine's code |
 | Flanking | `core-rs/src/flank.rs` | a hit's damage by the side it lands on (1x the side a unit faces to 2x behind it in BAR) | `parity.py flank` against `CUnit::GetFlankingDamageBonus` |
 | Decisions | `core-rs/src/tape.rs`, `examples/decide.rs` | what the current code would decide in a recorded game | `decide --check` (the replay gives the game's log back); `same.py` |
 

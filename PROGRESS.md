@@ -5,6 +5,28 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: gate10 (new gate tape), lost at 19:38; the Wind Turbine was blocked by the game
+
+- **Result:** loss at 19:38 (4163e48). We were below the 1v1 winners on this map on both economy and army from 5:00
+  (swing.py). Killed 4,019, lost 20,633. Spectator note: [docs/spectator/gate10.md](docs/spectator/gate10.md).
+- **Gate tape:** gate10 replaces gate08 (`perf_check runs/gate10/g00:0 --to 25:00`). gate08's replay left the game at
+  f=406, so it could no longer judge current code.
+- **Found: the Wind Turbine was blocked by the game.** BAR's Build Blocking gadget blocks every wind def when the map's
+  (windMin+windMax)/2 is under 5. Comet Catcher's is (1+4)/2 = 2.5. The gadget refuses the order without a word and
+  publishes the block as the team rules param `unitdef_blocked_<def>`. We never read it, so in gate06-10 we gave 19
+  turbine orders and none was held. Each was a builder's pick lost for ~100 frames, then a different pick. The 3
+  winners on this map built 178 Solars and no turbine (`runs/replays.db`).
+- **Fix:** `Defs::load` reads the param once for each buildable def and takes blocked defs off every option list
+  (`[ANV-INIT] blocked by the game: armwin,corwin`). The in-memory world answers the param and refuses the order the
+  same way. Before this, it let a blocked turbine be built, so the sims were wrong about the engine here.
+  In memory, wb01 (gate10 tape, 12:00): 0 orders never held. SCRIPT_SIGHT.md and the engine-questions wiki are updated.
+- **Still open from gate10:**
+  - `their_home` moved 1,893 off at f=12600.
+  - 55 extractors built, 15 standing.
+  - The lab made one constructor and then Pawns.
+  - No advanced lab.
+  - Site cost reached 237 ms at 14:00.
+
 ## 2026-12-04: gate09, lost at 20:54; buildings left without a site
 
 - **Result:** loss at 20:54 (611c7b7). We were below the 1v1 winners on this map on both economy and army from 4:00

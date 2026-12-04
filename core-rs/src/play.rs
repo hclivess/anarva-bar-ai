@@ -1373,6 +1373,13 @@ impl Play {
             "Game_getMyTeam" | "Game_getMyAllyTeam" => n(team as f64),
             "Game_getCurrentFrame" => n(self.frame as f64),
             "Map_getCurWind" => n(self.wind_now as f64),
+            // BAR's Build Blocking gadget (the game's rule, `unit_restrictions.isWindDisabled`): every wind def is
+            // blocked when the map's (windMin+windMax)/2 is under 5, and an order for it refused
+            "Team_getRulesParamString" if key.split(' ').nth(2).is_some_and(|w| w.starts_with("unitdef_blocked_")) => {
+                let d: i32 = key.split(' ').nth(2).and_then(|w| w["unitdef_blocked_".len()..].parse().ok()).unwrap_or(-1);
+                let calm = (self.wind.0 + self.wind.1) / 2.0 < 5.0;
+                if calm && self.def(d).wind > 0.0 { "sterrain_wind".to_string() } else { "s".to_string() }
+            }
             "Economy_getCurrent" => n(self.teams[t].cur[res().min(1)] as f64),
             "Economy_getIncome" => n(self.teams[t].income[res().min(1)] as f64),
             "Economy_getUsage" => n(self.teams[t].usage[res().min(1)] as f64),
@@ -1483,7 +1490,9 @@ impl Play {
             }
             COMMAND_UNIT_BUILD => {
                 let c = &*(data as *const SBuildUnitCommand);
-                if self.units.get(&c.unitId).is_some_and(|x| x.team == team) {
+                // the gadget's block: the order refused, no word back (`AllowCommand` false)
+                let blocked = (self.wind.0 + self.wind.1) / 2.0 < 5.0 && self.def(c.toBuildUnitDefId).wind > 0.0;
+                if !blocked && self.units.get(&c.unitId).is_some_and(|x| x.team == team) {
                     let lab = self.units.get(&c.unitId).map(|x| x.def).map(|d| !self.def(d).mobile).unwrap_or(false);
                     let pos = if lab { [0.0; 3] } else { self.snap(c.toBuildUnitDefId, p3(c.buildPos_posF3), c.facing) };
                     // a lab's order is queued behind its others whatever the option (the engine's factory queue)

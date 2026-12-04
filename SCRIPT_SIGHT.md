@@ -110,6 +110,20 @@ over the brain's horizon (`Brain::horizon` records it), which is what a turbine 
 to it within a few 15 s steps (wf01: now 10.0 gives 14.3, now 19.0 gives 14.7). Logged on `[ANV-SIM]`
 (`wind now= ahead= h=`).
 
+### Exposed 2026-12-04 (a build the game blocks, gate10)
+
+`Team_getRulesParamString(team, "unitdef_blocked_<def>")` (`Defs::load`, read once for each def some builder can
+build). BAR's Build Blocking gadget refuses every order for a blocked def (`AllowCommand` false, no word back) and
+publishes the block as that team rules param, with its reasons: `terrain_wind` when the map's (windMin+windMax)/2 is
+under 5, `terrain_water`, modoptions, unit limits. Comet Catcher's wind is 1-4, so the Wind Turbine was blocked there.
+The AI could not see it: it picked the turbine, ordered it, the order was never held and was dropped (gate06-10: 19
+orders, none held; rs134: the commander's turbine 15 times from 0:37 to 2:40). The player sees it too: the build menu
+greys the turbine out and the top bar reads "no wind", and the 3 winners on this map built 178 Solars and no turbine.
+A blocked def is now taken off every builder's options and logged (`[ANV-INIT] blocked by the game: armwin,corwin`).
+A block set after the start (a unit limit, the vents counted at the first frame) still shows only as a refused order.
+The in-memory world applies the same rule (`play.rs`: the param answered, the order refused; wb01: blocked
+`armwin,corwin`, 0 orders never held).
+
 ### Modelled 2026-12-04 (upkeep in a stall)
 
 The economy model (`sim.rs`) and the world (`play.rs`) paid upkeep first; the engine asks it beside the builders

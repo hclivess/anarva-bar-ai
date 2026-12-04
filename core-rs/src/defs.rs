@@ -594,6 +594,30 @@ impl Defs {
             let i = d.id as usize;
             by_id[i] = d;
         }
+        // a build the game refuses is no option: BAR's Build Blocking gadget refuses every order for a def it blocks
+        // (`AllowCommand` false, no word back) and publishes the block as our team's rules param `unitdef_blocked_<id>`
+        // (its reasons: `terrain_wind` when the map's (windMin+windMax)/2 is under 5, `terrain_water`, modoptions).
+        // Unread, Comet Catcher's wind 1-4 left the Wind Turbine an option: picked, ordered, never held and dropped
+        // (gate06-10: 19 orders, none held; rs134: the commander's 15 times from 0:37 to 2:40). Read once, for each def
+        // some builder can build: the map's blocks are set before the game starts. A block set later (a unit limit, the
+        // geothermal vents counted at the first frame) still shows as a refused order (`refused`)
+        let buildable: std::collections::BTreeSet<i32> = by_id.iter().flat_map(|d| d.options.iter().copied()).collect();
+        let blocked: std::collections::BTreeSet<i32> = buildable
+            .into_iter()
+            .filter(|&o| {
+                let (k, none) = (CString::new(format!("unitdef_blocked_{o}")).unwrap_or_default(), CString::default());
+                !cstr(cb!(g, Team_getRulesParamString, g.team, k.as_ptr(), none.as_ptr())).is_empty()
+            })
+            .collect();
+        for d in by_id.iter_mut() {
+            d.options.retain(|o| !blocked.contains(o));
+        }
+        if !blocked.is_empty() {
+            g.log(&format!(
+                "[ANV-INIT] blocked by the game: {}",
+                blocked.iter().map(|&o| by_id[o as usize].name.as_str()).collect::<Vec<_>>().join(",")
+            ));
+        }
         // a factory, as the engine makes one: an immobile builder whose builds are units that leave it (mobile); an
         // immobile builder with nothing or only buildings to build (a nano turret) places nothing of its own
         let mobile: Vec<bool> = by_id.iter().map(|d| d.mobile).collect();

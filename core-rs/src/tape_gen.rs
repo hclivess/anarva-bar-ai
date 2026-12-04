@@ -1656,6 +1656,23 @@ unsafe extern "C" fn w_Team_getRulesParamFloat(id: c_int, teamId: c_int, teamRul
     }
 }
 
+unsafe extern "C" fn w_Team_getRulesParamString(id: c_int, teamId: c_int, teamRulesParamName: *const c_char, defaultValue: *const c_char) -> *const c_char {
+    let mut k = String::from("Team_getRulesParamString");
+    tape::kn(&mut k, teamId as f64);
+    tape::ks(&mut k, teamRulesParamName);
+    tape::ks(&mut k, defaultValue);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().Team_getRulesParamString.expect("Team_getRulesParamString"))(id, teamId, teamRulesParamName, defaultValue));
+        let mut a = Ans::default();
+        a.s(r);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "Team_getRulesParamString");
+        a.get_s(&mut j)
+    }
+}
+
 unsafe extern "C" fn w_Map_getStartPos(id: c_int, return_posF3_out: *mut c_float) {
     let mut k = String::from("Map_getStartPos");
     if tape::recording(id) {
@@ -2618,6 +2635,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.Unit_getBuildingFacing = Some(w_Unit_getBuildingFacing);
     c.Unit_getWeapons = Some(w_Unit_getWeapons);
     c.Team_getRulesParamFloat = Some(w_Team_getRulesParamFloat);
+    c.Team_getRulesParamString = Some(w_Team_getRulesParamString);
     c.Map_getStartPos = Some(w_Map_getStartPos);
     c.Map_getWidth = Some(w_Map_getWidth);
     c.Map_getHeight = Some(w_Map_getHeight);
