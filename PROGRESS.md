@@ -5,6 +5,28 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: the plan carried out is the plan weighed (energy copies)
+
+- **The bug:** the plan search weighs an energy building again as a copy (`e+N`), under the same job index. Building
+  the plan, the rest of the order dropped every index equal to the lead's, so all the copies went with the lead.
+  - gate12 f=1: the search weighed 5 Solars then the Bot Lab; the game built 1 Solar then the lab.
+  - The lab stood at 0:31 on one Solar's energy, with metal income 3.1 at 1:00 against the winners' 8.9.
+- **The fix:** only the lead leaves the order. A copy whose kept site its original took goes up beside it
+  (`follow_plan`'s `stand`), as the search priced it.
+- **In memory** (gate12's tape, `--teams 1`, solo12 -> solo12b), against the 3 same-map winners' medians:
+
+  | min | metal income | winners | army | winners |
+  |---|---|---|---|---|
+  | 2:00 | 7.7 -> 11.2 | 8.9 | 54 -> 162 | 155 |
+  | 3:00 | 11.2 -> 13.5 | 13.5 | 216 -> 345 | 341 |
+  | 4:00 | 13.5 -> 18.1 | 15.8 | 432 -> 615 | 547 |
+  | 5:00 | 22.7 -> 27.2 | 22.7 | 594 -> 831 | 772 |
+
+  At 1:00 it is still 4.5 against 8.9.
+- **The world model against the engine:** the first Solar's site is (1384,3768) in memory and (1384,3624) in the
+  game. The model's site rule differs from the engine's at f=1.
+- **Next:** the replay of gate12 parts at f=1 now, so gate13 (one real game with a spectator) records the next gate tape.
+
 ## 2026-12-04: gate12, the new gate tape; site searches past the map
 
 gate12 (Armada against BARb hard Cortex, Comet Catcher Remake 1.8; spectator note `docs/spectator/gate12.md`):

@@ -4846,7 +4846,12 @@ impl Brain {
                 let mut prev = lk;
                 let mut t = jobs[lead].busy;
                 let mut seq = std::collections::VecDeque::new();
-                for &m in order.iter().filter(|&&m| m != lk) {
+                // the lead alone leaves the order: its copies (an energy building again, `e+N`) stay, as the search
+                // priced them. Taken out with every index equal to the lead's, the copies went too, and the plan carried
+                // out was not the plan weighed (gate12 f=1: 5 Solars then the lab weighed, 1 Solar then the lab built,
+                // the lab at 0:31 on 1 Solar's energy, metal income 3.1 at 1:00 against the winners' 8.9)
+                let at_lead = order.iter().position(|&m| m == lk);
+                for (_, &m) in order.iter().enumerate().filter(|&(k, _)| Some(k) != at_lead) {
                     let mut j = jobs[live[m]].clone();
                     j.pos = place!(to_at, prev, m);
                     // a step the search's order didn't take (the lead taken out of it) is asked here: the plan follows
