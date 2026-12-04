@@ -52,14 +52,14 @@ and a Twin Guard at the middle by 3:02); rs135, rs136 (Incisors and their comman
 raid    = the first raid that can stand there (raid_first_memo), or, when the tower is up only after it, the raid
           standing there then (raid_then); before any raider is known, their mix (rs060)
 behind  = our finished buildings whose raid way passes the site within the tower's reach (raid_ways, behind,
-          econ.rs:5619; cached per site in behind_cache)
+          econ.rs:5697; cached per site in behind_cache)
 worth   = sum over those buildings of (value + (metal + energy / ev) x left)      (rs214)
 hp      = their health;   t_kill = min(hp / raid dps, H)     (how long what stands there lasts; rs186)
 have    = our towers behind it in reach, other frames of this tower in reach, other armed buildings framed or ordered in
           reach by other builders (armed_up, rs156), and the fighters that hold this site and arrive within t_kill
           (each fighter holds only the candidate it reaches first, rs137)
 guard   = with no fighter of ours but the commander: our lab's first fighters, if they arrive by raid arrival + t_kill
-          (guards_by, econ.rs:1318; rs158, rs161, rs170)
+          (guards_by, econ.rs:1337; rs158, rs161, rs170)
 held    = share(have, raid against what stands there)         (rs138)
 gain    = max(share(have + this tower, raid against that plus the tower) - held, 0)   (rs185)
 cost    = tower value x (1 - progress of an own frame here)
@@ -72,7 +72,7 @@ at the best point's site:
 exp     = exposure(foe_reach, travel + build)
 lost    = tower value x (1 - held) x exp
 v       = v - guards x exp - lost       (rs092)
-v, face = x price (the extractor's metal price, econ.rs:1440-1443)
+v, face = x price (the extractor's metal price, econ.rs:1459-1462)
 from    = raid arrival there: the tower holds nothing before a raid can come (rs151, rs153)
 ```
 
@@ -96,6 +96,6 @@ and 4:28; rs262, rs268).
 - Safety counts our towers covering a builder or the nearest foe (rs073, rs119; [safety-retreat.md](safety-retreat.md)).
 - The army's attack counts their towers on the way and around a target ([army.md](army.md)).
 - Their towers: a site under one is lost at once (rs133, rs144); a builder's walk through one is priced (`route_fire`,
-  econ.rs:1698, rs111).
+  econ.rs:1717, rs111).
 - An unseen tower that shoots us is placed as a ghost ([sight.md](sight.md)).
-- A building going up or coming down clears the raid paths and `behind` caches (`forget_ground`, mod.rs:1960-2059).
+- A building going up or coming down clears the raid paths and `behind` caches (`forget_ground`, mod.rs:1964-2063).

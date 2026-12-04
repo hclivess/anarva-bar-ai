@@ -32,7 +32,7 @@ flowchart TD
     click FB "#economy-sim"
 ```
 
-## Horizon H (`horizon`, mod.rs:1030)
+## Horizon H (`horizon`, mod.rs:1034)
 
 H is recomputed on each slow update (`self.h`).
 
@@ -47,14 +47,14 @@ the map. A job that is not done within H earns nothing. The income here is the e
 Before the game (the start choice), H is our commander's value over its make plus the map diagonal over their
 commander's speed (start.rs:200).
 
-## Metal income (`metal_flow`, mod.rs:963)
+## Metal income (`metal_flow`, mod.rs:967)
 
 `eco.m_inc` is the metal income summed per unit from the engine's `unit_resource_make`. A mobile builder adds only its
 own make, capped at its def's `make_m`, so reclaim does not count as income: a field of wrecks is a stock picked up
 once (rs209 17:07-19:13: read as income, `mInc=38.9-52.7` against 11-15 from the extractors planned 13 labs and plants
 in 2 minutes, all of them lost unfinished). With no unit of ours done, it is the engine's income.
 
-## Prices (`eco`, econ.rs:207; the `Eco` struct, econ.rs:84)
+## Prices (`eco`, econ.rs:212; the `Eco` struct, econ.rs:84)
 
 | Field | Meaning |
 |---|---|
@@ -81,9 +81,9 @@ Hooked).
 
 **Value of a unit** (`Def::value(e_per_m)`, defs.rs:146): metal cost + energy cost / `e_per_m`.
 
-**Priced value** (`priced`, econ.rs:822): `cost_m x pM + cost_e x pE`, a unit at today's prices.
+**Priced value** (`priced`, econ.rs:827): `cost_m x pM + cost_e x pE`, a unit at today's prices.
 
-**What a builder risks** (`at_stake`, econ.rs:829): its priced value. For the commander under `deathmode=com`, it is
+**What a builder risks** (`at_stake`, econ.rs:834): its priced value. For the commander under `deathmode=com`, it is
 the larger of that and everything we own, priced, plus our income at today's prices over H: losing it is the game
 (rs244 f=3090).
 
@@ -105,11 +105,11 @@ The energy job ([builders.md](builders.md)) reads it.
 
 ## Build and travel time
 
-- `build_secs(eco, bp, d)` (econ.rs:715): `d.build_time / bp`, slowed by the share of the draw the economy covers.
+- `build_secs(eco, bp, d)` (econ.rs:720): `d.build_time / bp`, slowed by the share of the draw the economy covers.
 - `travel_secs(g, b, from, to)` (est/walk.rs:10): the engine path length (`path_len`, est/walk.rs:59, cached) minus the
   builder's reach, over its speed. A straight line for units without a path type.
-- `job_flow` (econ.rs:665): one job as a simulator flow ([economy-sim.md](economy-sim.md)).
-- `lab_draw(lab)` (econ.rs:191): the mean metal and energy per second over what the lab can make.
+- `job_flow` (econ.rs:670): one job as a simulator flow ([economy-sim.md](economy-sim.md)).
+- `lab_draw(lab)` (econ.rs:196): the mean metal and energy per second over what the lab can make.
 
 ## Exposure (`exposure`, econ.rs:11)
 
@@ -130,7 +130,7 @@ The fight model used by every decision that weighs a fight:
 
 See [army.md](army.md) for how forces are built from what we see and what we infer.
 
-## Manual-fire energy (defs.rs:171-183, set at mod.rs:1761-1772)
+## Manual-fire energy (defs.rs:171-183, set at mod.rs:1765-1776)
 
 A D-gun shot costs energy, so a commander's dps depends on what pays for it. These terms are set on each slow update:
 
@@ -146,7 +146,7 @@ distance, so our weapons shorter than its reach never fire. Against `n` foes, a 
 the whole fight. `dps_paid` (defs.rs:664) pays the shots from a given income and store. A kamikaze unit (the
 Tumbleweed) fires once a life (rs233).
 
-## Wrecks (`wreck_share`, mod.rs:1270)
+## Wrecks (`wreck_share`, mod.rs:1274)
 
 The metal a wreck holds as a share of its unit's cost. It is measured from the first wreck seen of each kind and kept
 at the largest seen (`[ANV-WRECK]`). In an attack's value (army.rs:2923-2932), the fight's dead on both sides leave

@@ -116,8 +116,11 @@ labs, straight-line walking, guard and repair, sight and radar, and combat from 
 It writes the record a real game writes (`runs/sim/<name>/g00/infolog.txt`, team 1 in `infolog_t1.txt`, a per-minute
 summary in `play.txt`), so `check_game`, `vs_winners`, `swing` and `overview` read it unchanged. Once a minute it writes
 the harness's truth line for both teams (`[HARNESS] stats f=.. team=.. army_m= static_m= m_inc= e_inc= m=cur/store
-e=cur/store`), as the engine's widget does, so `sim_check` sets the economy forecast against the world's truth too. 12 game minutes of
-self-play take about 3.5 minutes.
+e=cur/store`), as the engine's widget does, so `sim_check` sets the economy forecast against the world's truth too. 8 game minutes of
+self-play take ~20 s (self09). With no engine in the loop every millisecond in `[ANV-TIME]` is the AI's or the
+world's: self06's first minute spent 19 s in the world's site search for 3 Floating Converters on a map with no water
+(fixed: the deepest point read once, the offset rings kept per radius), and 1.4 s before frame 0 on fields for move
+types no unit of either commander's build tree has (`pieces_ahead` now walks only the two trees).
 
 `tools/play_check.py <sim g00>` sets the world against the engine: each build paired with the same one in the game
 the tape came from. solo01 against e2e003: the lab at 20 s against 22 s, the first extractor 70 against 68, the first

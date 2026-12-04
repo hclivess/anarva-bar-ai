@@ -31,7 +31,9 @@ PLAY AGAINST YOURSELF" / "WITHOUT EVER STARTING THE GAME" / "I DONT WANT YOU TO 
 SIMULATIONS AGAINST YOURSELF IN MEMORY NOW" / "YEAH YOU ALSO HAVE THE TAPES" / "PROJECT EVERYTHING YOU LEARN DURING
 THOSE SIMULATIONS BACK INTO OUR ENTIRE ECOSYSTEM AND ALL ITS PARTS WHERE APPLICABLE" / "WRITE IT IN CLAUDE.MD".
 
-- **No real games** until the owner says otherwise. Changes are judged by in-memory games: the real Brain plays
+- **No real games** until the owner says otherwise. Owner, 2026-12-04: "you are allowed 1 real game run per 50 out of the
+  game simulations": one real game (with its spectator) for every 50 in-memory games, to check the world model and
+  the Brain against the engine. Changes are judged by in-memory games: the real Brain plays
   behind a world model (`core-rs/src/play.rs`, `examples/play.rs`), alone or against itself, with no engine.
 - The static facts (unit and weapon defs, the map, the spots, the ground) come from a recorded tape. The world plays
   out the rest by the engine's rules: economy, building, labs, movement, sight and combat.
@@ -296,6 +298,14 @@ is a decision nobody made.
   `python -I tools/perf_check.py runs/rs275/g00:0 --to 25:00` must PASS before every install (until the re-recorded gate tapes replace it). Work is spread over frames
   by count (a share of the last update's), never by the clock: the same game decides the same on any machine (owner:
   "i think the catch up actually ruins your entire decision tree").
+- **Qtardation and qtardation creep** (owner, 2026-12-04: "remove qtardation such as that ours re-searches the full
+  order on every look", "note the term qtardation ... and the term \"qtardation creep\""). *Qtardation*: asking,
+  searching or deciding again what nothing has changed: a requery with no reason to have moved, a plan thrown away
+  and searched afresh when the game did what that plan forecast (self06: an energy store crossing empty made a
+  constructor search again four times, 2-15 s each, changing job each time). A decision tree keeps its branch until
+  something happens that it did not expect. *Qtardation creep*: new code or a new trigger bringing it back, one
+  harmless-looking "weigh it again, to be safe" at a time. Both are bugs: every repeat names what changed, and
+  `perf_check` / `decide --check` / the `[ANV-PLAN] stale` reasons are where it is caught.
 - **Design for the budget and a real player's pace** (owner, 2026-12-02: "you thought we are developing in vacuum or a
   supercomputer?", "idk why you have to requery ANYTHING more than once", "anything that grows without limit is
   unacceptable"). The AI runs beside the game on an ordinary PC, and a player reads the map once.

@@ -819,7 +819,13 @@ pub(super) fn walk_way(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, goal:
 /// 3:00, 4:00 and 10:00, `perf_check`)
 fn pieces_ahead(b: &Brain, g: &Game) {
     let t = std::time::Instant::now();
-    let mut pts: Vec<i32> = b.defs.all.iter().map(|d| d.path_type).filter(|&p| p >= 0).collect();
+    // only what can walk in this game: the units our commander's tree and theirs can make. Every def's move type was
+    // read, 26 of them, and a field from each of 15 builder move types to each of 152 spots, 1520 fields before frame 0
+    // (self06 `[ANV-START] fields to 152 spots for 15 builder move types: 1520 in 1811 ms`): the other faction's,
+    // ships' and hovers' ground on a map where nobody makes them, read as a player never would (qtardation, CLAUDE.md)
+    let ours = tree(b, b.our_com);
+    let theirs = tree(b, b.their_com);
+    let mut pts: Vec<i32> = ours.iter().chain(&theirs).filter_map(|&i| b.def(i)).map(|d| d.path_type).filter(|&p| p >= 0).collect();
     pts.sort_unstable();
     pts.dedup();
     let mut made = 0;
@@ -836,7 +842,8 @@ fn pieces_ahead(b: &Brain, g: &Game) {
     // to each of them; made at its first look, 8 fields came on one frame of 30 ms (rs275 replayed 21:48, f=39251:
     // `walk_field=30/8` within `cv.full`, 3.75 ms a field against 0.25 at the mean)
     let t = std::time::Instant::now();
-    let mut pts: Vec<i32> = b.defs.all.iter().filter(|d| d.builder && d.speed > 0.0).map(|d| d.path_type).filter(|&p| p >= 0).collect();
+    // our builders only: the fields are a lab of ours weighing a constructor of its own to each spot
+    let mut pts: Vec<i32> = ours.iter().filter_map(|&i| b.def(i)).filter(|d| d.builder && d.speed > 0.0).map(|d| d.path_type).filter(|&p| p >= 0).collect();
     pts.sort_unstable();
     pts.dedup();
     let spots: Vec<Vec3> = b.spots.iter().map(|s| s.pos).collect();
@@ -854,6 +861,23 @@ fn pieces_ahead(b: &Brain, g: &Game) {
         pts.len(),
         t.elapsed().as_secs_f64() * 1e3
     ));
+}
+
+/// Every def `root` can make, itself and through what it makes (unit facts: each def's build options), once each
+fn tree(b: &Brain, root: i32) -> Vec<i32> {
+    let mut seen = vec![root];
+    let mut i = 0;
+    while i < seen.len() {
+        if let Some(d) = b.def(seen[i]) {
+            for &o in &d.options {
+                if !seen.contains(&o) {
+                    seen.push(o);
+                }
+            }
+        }
+        i += 1;
+    }
+    seen
 }
 
 /// The pieces of move type `pt` and the field over them to `to`: read once and kept (`walk_len`)

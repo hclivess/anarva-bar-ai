@@ -2,12 +2,12 @@
 
 [Back to the tree](index.md)
 
-`safety(g)` (econ.rs:2003) runs every slow update (0.5 s, see [frame-budget.md](frame-budget.md)), before the D-gun and
+`safety(g)` (econ.rs:2022) runs every slow update (0.5 s, see [frame-budget.md](frame-budget.md)), before the D-gun and
 the builders. For every finished mobile builder that is not an army member (the commander and every constructor), it
 decides: **nothing**, **hold**, **fight**, or **leave**, and on a leave whether to **cloak**. An armed builder with no
 threat on itself may instead go to **rescue** a building of ours under fire. A builder with a threat on it is left out
 of the job search (`builders()` keeps only builders whose `threat` is 0 and that are not `engaged` in a fight,
-econ.rs:3326).
+econ.rs:3345).
 
 Why: rs065 (the commander stood 18 s on a lab while one Grunt took it from 3724 hp to 0); rs061 (a Leveler killed it at
 base on a build, and nothing read that it was hit).
@@ -40,20 +40,20 @@ flowchart TD
 
 ## Inputs
 
-- **Fire on it** (`fire_on`, econ.rs:1877): the damage of the hits recorded by `on_damaged` within the last `2 x SLOW`
+- **Fire on it** (`fire_on`, econ.rs:1896): the damage of the hits recorded by `on_damaged` within the last `2 x SLOW`
   frames (1 s), divided by that window, gives `dps_in`; the attackers are the known enemies among the hits.
-- **Coming fire** (`threat`, econ.rs:1949), when nothing hit it yet (rs077): every armed mobile ground enemy in sight or
+- **Coming fire** (`threat`, econ.rs:1968), when nothing hit it yet (rs077): every armed mobile ground enemy in sight or
   on radar whose line of travel passes within its reach of the builder ahead of it, and whose arrival there
   (`t_arrive`, from where its reach first touches the builder on that line) comes before the builder can reach cover
   (`t_safe` = distance to the nearest army member or home / the builder's speed), adds its dps. A builder standing at a
-  frame that finishes before the raider arrives (`frame_left`, econ.rs:1918: the build time left at its own build power)
+  frame that finishes before the raider arrives (`frame_left`, econ.rs:1937: the build time left at its own build power)
   does not count that raider (rs183: three Construction Bots left frames 82-91% built for one Gator). rs173: any heading
   with a part toward the builder read as coming, and two Construction Bots left a Grunt 1400-2300 off 31 times.
 - **hp**: its health now (its def health if unknown).
-- **At ours** (`at_ours`, econ.rs:1852): an armed mobile enemy with a finished building or a constructor of ours in its
+- **At ours** (`at_ours`, econ.rs:1871): an armed mobile enemy with a finished building or a constructor of ours in its
   reach (its range plus what it moves between two shots), one the builder reaches before that building is down. It stands
   at what it fires on, so the fight comes to us at any speed and every weapon lands (rs203, rs204, rs205, rs214, rs215).
-- **Fire share** (`fire_share`, econ.rs:1899): a joiner busy at our buildings spreads its shots over what of ours stands
+- **Fire share** (`fire_share`, econ.rs:1918): a joiner busy at our buildings spreads its shots over what of ours stands
   in its reach (rs217: three Thuds razing our lab read `dps_in=656` against the 30 a second the commander lost).
 
 ## The fight read
@@ -115,7 +115,7 @@ its claim (`leave_claim`, rs187).
 **A fight that ends.** With no threat on it, an `engaged` builder keeps its fight while one of its foes is still in sight
 or radar no farther off than when the fight began; once none is, the fight is over: it is stopped and picks again (rs180).
 
-## Rescue: a building of ours under fire (econ.rs:2909)
+## Rescue: a building of ours under fire (econ.rs:2928)
 
 An armed builder with no threat on itself (in practice the commander) weighs every building of ours, frames included,
 under fire (`rescue_target`), as a player sends the commander at the raider on the lab (rs174):
@@ -133,7 +133,7 @@ The best positive net is taken: `attack #id` on the first foe in kill order when
 (rs176: a Rover at 146 is not chased), else a move to the building. A threat on the rescuer ends the rescue with a stop
 (rs176).
 
-## Cloak on a leave (econ.rs:2737)
+## Cloak on a leave (econ.rs:2756)
 
 Only for a unit that can cloak (the commander), when leaving (owner, 2026-11-30: "also use the fucking cloak"; rs144:
 the commander left at hp=424 with three Grunts on it, faster than it, and died 2 s later).
@@ -152,15 +152,15 @@ Every unit cloaked last tick and not chosen this tick is decloaked.
 ## Logs
 
 - `[ANV-SAFE] f= <name> #id hold at (x,z) hp= dps_in= t_die= t_kill= taken= range= foes= near= reach= fleeing=
-  coming= outpaces= on_ours=` (econ.rs:2491), at most once per slow update per unit.
+  coming= outpaces= on_ours=` (econ.rs:2510), at most once per slow update per unit.
 - `[ANV-SAFE] f= <name> #id fight|leave at (x,z) to (x,z) hp= dps_in= t_die= t_kill= taken= fin= e_free= dps= foes=
-  [name#id:dps@dist ...] line=[ #id:fire/secs ...] chose=kill/give cover=[home:shot (x,z):price ...]` (econ.rs:2792);
+  [name#id:dps@dist ...] line=[ #id:fire/secs ...] chose=kill/give cover=[home:shot (x,z):price ...]` (econ.rs:2811);
   `fin` is the frame's seconds left (`-`: none).
-- `[ANV-SAFE] f= <name> #id fight over at (x,z)` (econ.rs:2068).
+- `[ANV-SAFE] f= <name> #id fight over at (x,z)` (econ.rs:2087).
 - `[ANV-RESCUE] ... to (x,z) attack #id|move rate= [save=...]`, `... done`, `... none: <building> <why>; ...`
-  (econ.rs:2125, 4316, 5375).
-- `[ANV-CLOAK] f= <name> #id on at (x,z) to (x,z) t_go= need_e= e= worth= cost=` (econ.rs:2752);
-  `[ANV-CLOAK] f= #id off at (x,z)` (econ.rs:2830).
+  (econ.rs:2144, 4316, 5375).
+- `[ANV-CLOAK] f= <name> #id on at (x,z) to (x,z) t_go= need_e= e= worth= cost=` (econ.rs:2771);
+  `[ANV-CLOAK] f= #id off at (x,z)` (econ.rs:2849).
 
 ## Fixed numbers here
 

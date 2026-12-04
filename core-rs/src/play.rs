@@ -294,6 +294,8 @@ pub struct Play {
     map_w: f32,
     map_h: f32,
     heights: Vec<f32>,
+    /// the deepest ground on the map, read once with the heights
+    deepest: f32,
     hw: usize,
     spots: Vec<[f32; 3]>,
     ext_r: f32,
@@ -304,6 +306,9 @@ pub struct Play {
     rng: u64,
     /// occupied squares: structure (and nanoframe) per square
     occ: HashMap<(i32, i32), i32>,
+    /// the offsets of `closest_site`'s search out to k double squares, nearest first: a fact of the ring, made once a
+    /// size (bounded by the map's size in double squares)
+    rings: HashMap<i32, std::rc::Rc<Vec<(i32, i32)>>>,
     paths: HashMap<c_int, ([f32; 3], u32)>,
     next_path: c_int,
     /// the commander def of each team (from the tape's first unit)
@@ -338,6 +343,7 @@ impl Play {
             events: vec![Vec::new(); teams],
             map_w,
             map_h,
+            deepest: heights.iter().copied().fold(f32::INFINITY, f32::min),
             heights,
             hw,
             spots,
@@ -347,6 +353,7 @@ impl Play {
             mm_level,
             rng: seed.max(1),
             occ: HashMap::default(),
+            rings: HashMap::default(),
             paths: HashMap::default(),
             next_path: 1,
             com_def,
@@ -470,18 +477,32 @@ impl Play {
     /// Recoil `CGameHelper::ClosestBuildPos`: the nearest place within the radius, out from the asked place by
     /// distance, where the footprint (with minDist squares round it) is free; (-1, 0, 0) when there is none
     fn closest_site(&mut self, d: i32, p: [f32; 3], radius: f32, min_dist: i32, facing: i32) -> [f32; 3] {
-        let step = SQ * 2.0;
-        let k = (radius / step).ceil() as i32;
-        let mut offs: Vec<(i32, i32)> = Vec::new();
-        for i in -k..=k {
-            for j in -k..=k {
-                if ((i * i + j * j) as f32).sqrt() * step <= radius {
-                    offs.push((i, j));
-                }
-            }
+        // what needs water deeper than the map's deepest ground stands nowhere on it: the whole radius was tried and
+        // built as offsets each call, 19.5 s for 3 Floating Converter sites on All That Glitters (self06 0:21,
+        // `site@convert=19450/3`; the engine's 12 ms for the same 3, e2e003)
+        let need = self.def(d).min_water;
+        if need > 0.0 && self.deepest > -need {
+            return [-1.0, 0.0, 0.0];
         }
-        offs.sort_by_key(|&(i, j)| (i * i + j * j, j, i));
-        for (i, j) in offs {
+        let step = SQ * 2.0;
+        let k = (radius / step).ceil().min((self.map_w.max(self.map_h) / step).ceil()) as i32;
+        let ring = self
+            .rings
+            .entry(k)
+            .or_insert_with(|| {
+                let mut offs: Vec<(i32, i32)> = Vec::new();
+                for i in -k..=k {
+                    for j in -k..=k {
+                        if i * i + j * j <= k * k {
+                            offs.push((i, j));
+                        }
+                    }
+                }
+                offs.sort_by_key(|&(i, j)| (i * i + j * j, j, i));
+                std::rc::Rc::new(offs)
+            })
+            .clone();
+        for &(i, j) in ring.iter().filter(|&&(i, j)| ((i * i + j * j) as f32).sqrt() * step <= radius) {
             let q = self.snap(d, [p[0] + i as f32 * step, p[1], p[2] + j as f32 * step], facing);
             if self.free(d, q, facing, min_dist / 2, None) {
                 return q;

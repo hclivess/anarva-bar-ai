@@ -41,6 +41,12 @@ commander alive in two, but lost on points: BARb's buildings stood at ~30k again
 put BARb's army at ~21,000 metal against 4,660 real. Each change and its games are in [PROGRESS.md](PROGRESS.md); what
 helped and what didn't is in [CLAUDE.md](CLAUDE.md).
 
+**Now: developed in memory** (owner, 2026-12-03/04: no real games, one real game per 50 in memory). The real brain
+plays itself behind a world model (*play* under Tools), 8 game minutes in ~20 s. Latest (self09, All That Glitters,
+Armada mirror, 2026-12-04) against the 110 1v1 winners at 4:00: metal income 11.1/s against their median 19.1, energy
+126 against 220, army 390 against 602; at 5:00 the army is level (810 against 817). The top gap is the opening: the
+lab at 0:20 on 30 energy/s, where the winners make 3 extractors and 3 energy first and the lab at 1:03.
+
 **Goal:** first 100% of 1v1 games against BARb hard, then one Anarvā against six BARbs on every map type.
 
 ## Watching a game live
@@ -66,7 +72,10 @@ The page shows, for both sides:
 
 ## How Anarvā is developed
 
-Owner's design, 2026-11-26. Phase 1 runs now; phase 2 starts once Anarvā beats BARb hard in 1v1.
+Owner's design, 2026-11-26. Since 2026-12-03 every change is judged first in memory: the real brain against itself
+behind the world model (`play`, no engine), its record read by the same tools as a real game's, against the same
+winners. One real game (with its spectator) is allowed per 50 in-memory games, to check the world model and the brain
+against the engine. Phase 1's real-game lanes below run at that rate; phase 2 starts once Anarvā beats BARb hard in 1v1.
 
 ```mermaid
 flowchart TB
@@ -95,7 +104,8 @@ flowchart TB
 
 | Part | State | Where |
 |---|---|---|
-| 1v1 lane (swing-stop, spectator, logs) | running | `tools/swing.py`, spectator agent notes in `docs/spectator/` |
+| In-memory games (self-play, world model) | running: every change | `core-rs/examples/play.rs`, `runs/sim/<name>/` |
+| 1v1 lane (swing-stop, spectator, logs) | one real game per 50 in memory | `tools/swing.py`, spectator agent notes in `docs/spectator/` |
 | 1vN lane | available, not yet run | `swing.py --n1 N` |
 | Owner's games | running | `docs/owner_feedback/`, GitHub issues |
 | Self-play (phase 2) | available, waits for a 1v1 win | `swing.py --opp Anarva:anarva` |
@@ -107,7 +117,9 @@ flowchart TB
 
 Anarvā is one Rust library (`core-rs/`) that the engine loads as `SkirmishAI.dll` / `libSkirmishAI.so`. The engine
 interface (`ffi`, `game`, `engine`) reads unit and weapon facts from the game's own definitions at start (`defs.rs`)
-and the world each frame (`world.rs`); the decisions are in `brain/` (start, economy, construction sites, army). The
+and the world each frame (`world.rs`); the decisions are in `brain/` (start, economy, construction sites, army). Every map the decisions walk
+is a fixed-seed hash map (`det.rs`), so the same game decides the same on every run and every machine: the standard
+map's random seed had made one tape give 318 different log lines in two runs (rs267). The
 rules (from [CLAUDE.md](CLAUDE.md)):
 
 - **No random numbers, no hand-picked constants.** A decision is a live comparison of value
@@ -235,7 +247,7 @@ from BARb.
 | Our storage (`Economy_getStorage`) | the first time | a unit of ours made, done, lost, given or taken (`forget_storage`: only a store changes it; 2,702 of 2,710 asked again at 24:00) | `game.rs`, `engine.rs` |
 | A dead unit's wreck (`getFeaturesIn` at its place) | each slow pass until found | found, its def's wreck known, or the longest delay seen this game for a wreck to appear (`wreck_after`, measured on the first found: rs209, 2-50 frames) passed by a slow update. Watched for ever, 1,934 of 1,942 looks were asked again (24:00) | `brain/mod.rs` |
 | A feature's def, place, share left (`Game::feature_facts`, `feature_left`) | def and resurrect def: once while the feature lasts; place and share: once an update, only for a wreck a pick weighs (`reclaim_best` ranks on what was kept: the share only falls, so the kept share bounds it from above) | a `getFeaturesIn` answer that no longer holds it lets it go (kept by 512-elmo square, bounded by what is in reach); a share above the one kept is another feature under the reused id, read anew. Before: cleared every update, 40,000-100,000 a minute (rs278 tape_0; over the game 0 of 2,925 defs changed, 144 places, 806 shares) | `game.rs`, `brain/econ.rs` |
-| A builder's plan: the rest of its best job order | at a full pick | a building or builder of ours lost or hit, a lab done (`plan_gen`), the economy's state flips (`eco_class`), the next job refused, its site taken, unsafe or unbuildable, a wreck worth more, the order dropped | `brain/econ.rs` `follow_plan` |
+| A builder's plan: the rest of its best job order | at a full pick | a building or builder of ours lost or hit (`plan_gen`), a lab done that the plan's economy run did not play to its finish (not under way when made, nor started by its own job: `Plan::labs_due`, `Brain::labs_done`), the economy's state (`eco_class`) found nowhere on the plan's own forecast within the seconds the stores stand off it (`Plan::path`, the stores the economy run of the chosen order passed through; the span is the store's difference over its net flow), or the time past that forecast, the next job refused, its site taken, unsafe or unbuildable, a wreck worth more, the order dropped | `brain/econ.rs` `follow_plan` |
 | An army body's route to a target, or that it has none | the first time that body walks to it | the body stands off it, a building lands on it (a target with no walk: any building), or no pass of this tick or the last walked it (trimmed once a tick, for all bodies) | `brain/econ.rs` `army_route`, `brain/army.rs` |
 | The game's start rules (`tooCloseToSpawn`, a feature def's blocking, the features under a start) | before frame 0, only for the best starts down to the first the game allows | never (game and def facts; the start is chosen once) | `brain/start.rs` `refused` |
 | A unit's capture progress (`Unit_getCaptureProgress`, the capture watch) | each update, only for a unit an enemy capturer can reach: one in our sight or radar now, or one unseen (walked on by its speed since) when the unit sees less than the capturer's build reach | each update while one can reach it (a capturer seen now outside the unit's reach, or unseen while the unit would see it, captures nothing; rs278 tape_0 15:00 was 9,903 of 9,912 asked again, now out of the top) | `brain/mod.rs` |
@@ -299,10 +311,22 @@ wreck memo landed.
 waiting least) and takes the first. The rest of that order is kept as the builder's plan: each job at the site the
 order walks to from the job before, busy for that walk and its build, and whether no fighter seen could reach it before
 it is done. At its next free moment the builder takes the plan's next job without weighing every job again, as a player
-keeps a build order until something happens. Each such job logs `[ANV-PLAN] f u next as planned: what:name@x,z v= t=,
+keeps a build order until something happens. The plan is the order the economy run scored best, in full with its
+energy copies, not the value-over-wait order the run started from, and a job the last plan put next (`plan_next`)
+goes before it only when no economy run was made this pick (self08 f=815: Solar first with five copies scored three
+times the best extractor first, yet the plan was 18 extractors on 30 energy/s and the store sat empty from 1:00 to
+5:00; self09 built three Solars by 2:18). The plan keeps the stores its run foresaw for each second: a stall the plan
+foresaw is the plan, not news, and the builder weighs every job again only when the economy is not where the plan
+said it would be, give or take the seconds its stores stand off the forecast at the net flow (`stale: economy <class>
+m= e= where it foresaw <class> m= e= at <s> s (inc dem)`: the stores against the forecast's, the feedback on it). A lab
+done breaks only the plans that did not foresee it (self09: the second Bot Lab, half built when five plans were made,
+threw all five away; self11: 14 plans let go against 20, and as many kept plans as full searches; before, an energy store crossing empty threw the
+plan away four times in self06, each search 2-15 s spread over frames). Each such job logs `[ANV-PLAN] f u next as planned: what:name@x,z v= t=,
 N left`; a plan let go logs `[ANV-PLAN] f u stale: <why>, N jobs left, made at f=`, and the count of the two is the
 feedback on how long a plan holds. A changed decision can't be judged on an old tape past its first divergence
 (questions the game never asked get neutral answers): plans are judged in games.
+
+A pick cut by the frame budget goes on where it stopped (`Brain::pick_order`, `econ::PickOrder`): the walk rows found, the order reached and, once the search ended, its answer, keyed by the builder and its jobs. Before, each attempt searched the order afresh (self11: the commander's first pick ran it 95 times; order time a minute 59/0/0/36/230/1/15/83 ms, self13 36/0/0/0/1/45/6/2; perf_check rs275 to 25:00: heaviest minute 16.3 -> 6.2 s, replay 167 -> 106 s, PASS at 28 ms).
 
 ### The frame budget, and why it is temporary
 
@@ -654,10 +678,15 @@ engine's rules: economy (make, upkeep, extraction = the def's share x the spot's
 stores), building (build power x 1/buildTime a second, paid in all-or-nothing steps), labs, straight-line movement at
 the def's speed, sight and radar, and combat (each weapon's damage to the target's armour class x salvo, per reload).
 It leaves the same record as a real game: team 0's log in `<out>/g00/infolog.txt` (team 1's in `infolog_t1.txt`) and a
-summary per minute in `play.txt`. About 8x real time over 6 minutes, 23x after the opening (solo01: 6:00 in 47 s;
-the brain's own work is nearly all of it).
+summary per minute in `play.txt`. 8 game minutes of self-play in ~20 s (self09: 25x real time; the brain's own work
+is nearly all of it). With no engine in the loop every millisecond in `[ANV-TIME]` is ours, so the world shows where
+the AI's time goes: a site search for 3 Floating Converters took 19 s on land (self06), now answered at once when the
+map has no water deep enough (`closest_site`, the deepest point read once), and the rings of offsets it searches are
+kept per radius.
+Water is modelled only as far as depth: a site needing water fails at once on a map without it.
 Not modelled (don't judge these here): features and reclaim, pathing (a cliff is no detour), acceleration and turning,
-accuracy and projectile flight (every shot hits at once), build slope, water, air, cloak, stockpiles, the D-gun.
+accuracy and projectile flight (every shot hits at once), build slope, water beyond the depth test, air, cloak,
+stockpiles, the D-gun.
 `cargo run --release --target-dir target/tools3 --example play -- ../runs/e2e003/g00/tape_0.txt ../runs/sim/self01 --teams 2 --minutes 10 [--seed 1] [--trace 150]`
 
 #### `play_check.py`: the world against the engine

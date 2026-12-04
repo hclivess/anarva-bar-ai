@@ -67,7 +67,7 @@ flowchart TD
 Each plan played in a pick counts as one `PLAN` look. A pick takes no more than its share of looks a frame, and a pick
 cut short goes on in the next frame ([frame-budget.md](frame-budget.md)).
 
-## Filling it from the game (`sim_state`, econ.rs:438)
+## Filling it from the game (`sim_state`, econ.rs:443)
 
 - **The builder's job comes from the engine's queue.** Each builder's job is read from its first queued order: a build
   becomes a build job, and a repair or guard becomes an assist. Only when the queue is empty is the recorded job used.
@@ -86,7 +86,7 @@ cut short goes on in the next frame ([frame-budget.md](frame-budget.md)).
 
 ## Feedback
 
-Every 5 game seconds, `on_frame` (mod.rs:1787, logged at mod.rs:1799) runs the live state 30 s ahead and logs:
+Every 5 game seconds, `on_frame` (mod.rs:1791, logged at mod.rs:1803) runs the live state 30 s ahead and logs:
 
 ```
 [ANV-SIM] f= <state line> | in30 m= e= wasteM= missE= | now flows=M/E use=M/E pull=M/E

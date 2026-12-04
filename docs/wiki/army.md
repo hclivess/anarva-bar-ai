@@ -2,11 +2,11 @@
 
 [Back to the tree](index.md)
 
-Every armed mobile non-builder that finishes joins the army (`on_finished`, mod.rs:2116 -> `Army::join`, army.rs:82). The
-army is commanded by `army_tick` (army.rs:1944), once a second, on its own frame (`f % 30 == 7`, mod.rs:1444), with its
+Every armed mobile non-builder that finishes joins the army (`on_finished`, mod.rs:2120 -> `Army::join`, army.rs:82). The
+army is commanded by `army_tick` (army.rs:1944), once a second, on its own frame (`f % 30 == 7`, mod.rs:1448), with its
 work spread over the frames to the next tick (`ArmyRun`, below and [frame-budget.md](frame-budget.md)). The force model it
 reads also values every fighter a lab makes ([labs.md](labs.md#fighter-batch-rs081-rs082-rs087-rs092-rs093-rs202)) and the stakes
-of every extractor and tower. How each member fires once it is at its place is the micro (below, mod.rs:2546).
+of every extractor and tower. How each member fires once it is at its place is the micro (below, mod.rs:2556).
 
 ```mermaid
 flowchart TD
@@ -124,7 +124,7 @@ cap= made= budget= unplaced= bound= fs= fe= mix=name xN(dps= hp= c=),...]`.
 
 ### Spread over frames (`army_share`, army.rs:1925; `ArmyRun`, army.rs:15)
 
-A tick's passes run on the tick's frame and, if cut, on the frames after it up to the next tick (mod.rs:1462), never on a
+A tick's passes run on the tick's frame and, if cut, on the frames after it up to the next tick (mod.rs:1466), never on a
 slow update's frame. Each frame takes `army_share`: its share of the last tick's passes over the frames left, or, once
 this tick has taken more than the whole last one, as many as it has taken so far; at least 1. Counted, never timed: the
 same game decides the same on any machine (rs266: 76 passes on one frame took 40 ms). When the share is spent the loop
@@ -324,9 +324,9 @@ Owner: "army moves one by one", "your formations are shit" (rs228: more members 
   ours= ws= other=] second=`, intercept `[raider= seen= v= save= t= t_kill= w= keep= second=]`, raid `[v= worth= share= since=
   t_c= loss= t=] second=`, defend `[front ...] [held ...] best_att=[...]`.
 
-## The micro: each member to a clear shot (`micro`, mod.rs:2546)
+## The micro: each member to a clear shot (`micro`, mod.rs:2556)
 
-Every slow update (mod.rs:1509), for each member:
+Every slow update (mod.rs:1513), for each member:
 
 - **In reach**: any enemy in sight or on radar it can hurt, within its flat range, with a clear line over the ground
   (`path_clear`, defs.rs:318) and within the reach at the target's height (`reach_at`, defs.rs:277; rs248: Hammers 100-190
@@ -334,11 +334,11 @@ Every slow update (mod.rs:1509), for each member:
 - **Fired**: a shot within its slowest reload (or one slow update) (rs208).
 - **Step**: one neither in reach nor firing walks toward the nearest target, from its distance in, 8 elmos at a time, to
   the first place with a clear shot, and is sent there (`move_to`): `[ANV-STEP] f= u= <name> at (x,z) #target dist= dy=
-  reach= -> (x,z)` (mod.rs:2706). Not while the army retreats or the member is away, and not while a step is under way:
+  reach= -> (x,z)` (mod.rs:2716). Not while the army retreats or the member is away, and not while a step is under way:
   ordered again toward a moving target the step never ended (rs253), nor at another target (rs257).
 - **Out of aim**: a step is due by its walk plus one reload, and on reaching the place one reload more (rs255). It ends on a
   shot or the target gone. No shot by then: `[ANV-NOREACH] f= u= <name> at (x,z) #target: no shot from its step`
-  (mod.rs:2605), and (our kind, their unit) goes into `out_of_aim` (mod.rs:144): a unit's script limits how high its gun
+  (mod.rs:2615), and (our kind, their unit) goes into `out_of_aim` (mod.rs:144): a unit's script limits how high its gun
   aims, which the AI interface does not show (rs251: 53 of 55 steps at Thugs on a plateau ended without a shot).
   ([SCRIPT_SIGHT.md](../../SCRIPT_SIGHT.md)).
 - **Counters**, per minute in `[ANV-CHECK]` (army.rs:4038): `microContact microFired microNoReply microOutranged

@@ -204,6 +204,11 @@ pub struct Brain {
         i32,
         crate::det::HashMap<Vec<(i32, u32, u32)>, Option<(f32, String)>>,
     )>,
+    /// the stores (metal, energy, each whole second) each plan played in this pick foresaw, by the same key as
+    /// `plan_seen`: the winner's are kept with its plan (econ::Plan::path). Cleared with `plan_seen`
+    /// a cut pick's order search, gone on with at its next attempt (`econ::PickOrder`)
+    pub pick_order: std::cell::RefCell<Option<econ::PickOrder>>,
+    pub plan_paths: std::cell::RefCell<crate::det::HashMap<Vec<(i32, u32, u32)>, std::rc::Rc<(Vec<f32>, Vec<f32>)>>>,
     /// the tower sites a pick cut short already walked, by tower kind: its best site and the frames standing (cleared when
     /// the pick ends or another begins)
     pub tower_seen: std::cell::RefCell<
@@ -363,6 +368,8 @@ pub struct Brain {
     pub plans: BTreeMap<i32, crate::brain::econ::Plan>,
     /// bumped by what makes every builder's plan stale: a building or builder of ours lost or hit, a lab done
     pub plan_gen: u64,
+    /// labs done (unit, frame), kept while a plan made before them stands (`Plan::labs_due`)
+    pub labs_done: Vec<(i32, i32)>,
     /// bumped when a wreck can have appeared (a unit of ours or theirs died): a plan followed then looks at wrecks again
     pub wreck_gen: u64,
     /// builder -> the extractor site it was building when safety walked it out (econ::safety): still the spot it is
@@ -741,6 +748,8 @@ impl Brain {
             army_looks: std::cell::Cell::new(0),
             pick_jobs: None,
             plan_seen: std::cell::RefCell::new((-1, Default::default())),
+            plan_paths: Default::default(),
+            pick_order: Default::default(),
             tower_seen: Default::default(),
             own_lists_cache: std::cell::RefCell::new((u64::MAX, Default::default())),
             en_cache: memo::Memo::new("en_cache", memo::Forget::Frame),
@@ -791,6 +800,7 @@ impl Brain {
             plan_was: BTreeMap::new(),
             plans: BTreeMap::new(),
             plan_gen: 0,
+            labs_done: Vec::new(),
             wreck_gen: 0,
             leave_claim: BTreeMap::new(),
             walk_best: BTreeMap::new(),
@@ -1959,6 +1969,12 @@ impl Brain {
 
     pub fn on_created(&mut self, g: &mut Game, u: i32, builder: i32) {
         self.world.add_own(g, u, false);
+        // the lab a plan's own job starts is one its economy run played to the finish
+        if self.def(g.unit_def(u)).is_some_and(|d| d.factory && !d.mobile) {
+            if let Some(p) = self.plans.get_mut(&builder) {
+                p.labs_due.push(u);
+            }
+        }
         if let Some(d) = self.def(g.unit_def(u)).filter(|d| !d.mobile) {
             let at = self.world.own.get(&u).map_or_else(|| g.unit_pos(u), |o| o.pos);
             g.forget_sites(at, econ::footprint_half(d) + self.site_half());
@@ -2070,9 +2086,11 @@ impl Brain {
         let d = &d;
         let (builder, factory, armed) = (d.builder, d.factory, d.is_armed());
         let (mobile, commander) = (d.mobile, d.commander);
-        // a lab done: constructors and fighters to come, which every plan was made without
+        // a lab done: constructors and fighters to come, which a plan made without it did not foresee (econ::follow_plan)
         if factory && !mobile {
-            self.plan_gen += 1;
+            let oldest = self.plans.values().map(|p| p.frame).min().unwrap_or(g.frame);
+            self.labs_done.retain(|&(_, f)| f > oldest);
+            self.labs_done.push((u, g.frame));
         }
         if commander {
             self.learn_commander(def, true);
@@ -2151,7 +2169,13 @@ impl Brain {
                 o.job_frame = g.frame;
             }
         }
-        self.fac_order.remove(&u);
+        // a lab's idle is its queue gone empty, read when the event is handled: the update of the same frame may already
+        // have given it the next unit, and the idle that came before it then erased that order, so its draw left the
+        // economy state until the unit was done (self05 f=5550: the Construction Bot ordered, the idle with 1 order
+        // queued, the lab missing from `[ANV-SIM] flows` 5700-6750 while the engine pulled 85 e/s more than the model)
+        if self.fac_order.contains_key(&u) && g.unit_order_count(u) == 0 {
+            self.fac_order.remove(&u);
+        }
     }
 
     pub fn on_destroyed(&mut self, g: &mut Game, u: i32, attacker: i32) {

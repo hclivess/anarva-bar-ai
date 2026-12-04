@@ -21,7 +21,7 @@ before frame 0).
 **Horizon** (start.rs:200): before the game the commander is all we own, so
 `H = commander value / commander metal make + map diagonal / their commander's speed`.
 
-### Places (`places`, start.rs:935)
+### Places (`places`, start.rs:959)
 
 What a commander builds on the way, each an item `(position, metal-equivalent a second, build time, value)`:
 
@@ -47,11 +47,11 @@ net(i,t) = yield_i x worth(t) - cost_i x e^(-rate t)      (an item built at t, i
 When their side holds each place, reckoned once for all our candidates (rs264 decide: `start_their=14175/1905` of
 27090 ms when reckoned per candidate):
 
-- **their start reasoned:** their commander's own route from it (`com_route`, start.rs:1028: greedy, next the place with
-  the most `net / (walk + build)` while it pays), or their first constructor (`first_con_of`, start.rs:1155: the fastest
+- **their start reasoned:** their commander's own route from it (`com_route`, start.rs:1052: greedy, next the place with
+  the most `net / (walk + build)` while it pays), or their first constructor (`first_con_of`, start.rs:1179: the fastest
   lab and constructor pair, plus walk and build), whichever is first. rs222: timed straight from their start to each
   place on its own, their commander stood at every place at once and our corner start won;
-- **not reasoned yet** (while reasoning it): the fastest point of their box (grid of their build distance, start.rs:1138)
+- **not reasoned yet** (while reasoning it): the fastest point of their box (grid of their build distance, start.rs:1162)
   for each place, walk + build. rs130, rs131: the nearest box point can be behind a cliff on Hooked.
 
 Walks are along the engine's path (`walk_s`, start.rs:711), to build reach.
@@ -83,7 +83,7 @@ built by 0:16); owner 2026-11-30 ("walking ... doesnt really produce anything").
 
 ## Their start
 
-**Where:** `Brain::new` (mod.rs:852-901).
+**Where:** `Brain::new` (mod.rs:856-905).
 **Chooses:** the point in their box where we assume their commander stands before anything is seen.
 **How:** a chain of best replies, each against one start of the other side (a start valued against every point of the
 other box at once put each commander on every spot first, rs131):
@@ -96,7 +96,7 @@ other box at once put each commander on every spot first, rs131):
 `start_values` ranks every candidate in their box by the same value; that list is `their_starts`, the places the
 scout looks while no lab of theirs is seen ([scouting.md](scouting.md)).
 
-**In the game:** their commander, never seen, walks the route `their_com_route` (start.rs:1108) reads from `enemy_home`,
+**In the game:** their commander, never seen, walks the route `their_com_route` (start.rs:1132) reads from `enemy_home`,
 place to place, as the start reasoning reads it; the raid forecast puts it there (`their_route`, est/raid.rs:296-330;
 rs224: from home straight at every site, it stood at the pond by 0:30 and every Tidal there read as lost)
 ([raid-model.md](raid-model.md)).
@@ -107,7 +107,7 @@ rs224: from home straight at every site, it stood at the pond by 0:30 and every 
 **Citations:** rs095 (scout looked out from the box centre while BARb stood elsewhere; 12 looks saw nothing), rs128,
 rs131, rs224.
 
-How `enemy_home` changes during the game (`refine_enemy_home`, mod.rs:1889): [sight.md](sight.md).
+How `enemy_home` changes during the game (`refine_enemy_home`, mod.rs:1893): [sight.md](sight.md).
 
 ```mermaid
 flowchart TD

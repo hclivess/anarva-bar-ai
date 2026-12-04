@@ -3702,3 +3702,36 @@ fixed facts, the engine's rules for the rest, the same infolog as a real game ([
   first minute, and the winners spend none of it walking; the start choice (`[ANV-START] best=(1378,2392)`) should set
   the spots in build reach against the walk. Model that, check it in self-play, then compare again with the winners.
 
+## 2026-12-04: qtardation out of the plan; the economy run's order carried out (self06-09)
+
+- A pick cut by the frame budget goes on where it stopped (`Brain::pick_order`, `econ::PickOrder`): the walk rows found, the order reached and, once the search ended, its answer, keyed by the builder and its jobs. Before, each attempt searched the order afresh (self11: the commander's first pick ran it 95 times; order time a minute 59/0/0/36/230/1/15/83 ms, self13 36/0/0/0/1/45/6/2; perf_check rs275 to 25:00: heaviest minute 16.3 -> 6.2 s, replay 167 -> 106 s, PASS at 28 ms). What a cut pick still spends is new work each attempt (~550 distinct plans, ~250 site searches, the constructor value at each lab site), paced by the budget guard.
+
+- **Qtardation named** (CLAUDE.md): asking, searching or deciding again what nothing has changed. self06: an energy
+  store crossing empty made the commander search again four times (2-15 s each, a different job each time).
+- **The plan keeps its forecast** (`Plan::path`, the stores the chosen order's economy run passed through each second).
+  `follow_plan` lets it go on the economy only when the class differs from the one foreseen for that second
+  (`stale: economy (a) where it foresaw (b)`). self08: replans 16 -> 12; sim_check metal |err| 24, energy 31.
+- **The economy run's best order is the plan** (econ.rs pick). self08 f=815 scored Solar first with five copies at
+  311858 against 100518 for the best extractor first, yet the plan kept was the value-over-wait order (18 extractors) and
+  `plan_next` put the old plan before the search: the energy store sat empty 1:00-5:00. Now the run's full order is
+  the plan, and `plan_next` leads only when no run was made. self09 team 0: three Solars by 2:18 (none before 5:00 in
+  self08); against the 110 1v1 winners at 4:00 metal 11.1 (median 19.1), energy 126 (220), army 390 (602); at 5:00 army
+  810 (817). Still the top gap: the lab at 0:20 on 30 e/s (winners: 3 extractors, 3 energy, lab at 1:03).
+- **A lab's draw lost from the model** (mod.rs `on_idle`): a stale idle erased `fac_order` after the same frame's update
+  had queued the next unit; now cleared only on an empty queue. self06 sim_check energy |err| 282 -> 242.
+- **The world's own qtardation** (play.rs `closest_site`): 3 Floating Converter sites on a map without water took 19 s
+  in self06's first minute. Answered at once from the deepest point (read once); offset rings kept per radius. 8 minutes
+  of self-play: 160 s -> 20 s; worst frame 9.4 s -> 70 ms.
+- **Pre-game fields** (start.rs `pieces_ahead`): only the move types in the two commanders' build trees (26 -> 25, builder
+  fields 15 -> 11 types; ~1.4 s). Small: Armada's tree holds ships and hovers too. Next: fields only for builders a lab
+  we have can make, and the start route search (791 calls, 400k walks before 1:00).
+- **A lab done breaks only plans that did not foresee it** (`Plan::labs_due`: labs under way when made, and the one its
+  own job starts): self09's second Bot Lab, half built when five plans were made, threw all five away (12196-13141).
+- **The economy test reads the forecast's trajectory**: the state is "foreseen" if the forecast has it within the
+  seconds the stores stand off it (difference / net flow); the stale line now gives the stores against the forecast.
+  self10/11: plans let go 20 -> 18 -> 14, kept plans 14 -> 26 -> 21 against 27 -> 24 -> 21 full searches.
+  Against the 110 winners self11 at 4:00 energy 197 (median 220; self09 126), metal 11.2 (19.1), army 400 (602); at
+  5:00 army 454 (817; self09 810). One game each: the decisions part early, so this judges the mechanism, not the score.
+- **Not qtardation: the start search** (2.9 s once, before frame 0; its 282k walks are field lookups, 68 ms). A cost to
+  trim (a tighter bound: 180 of 207 candidates searched), not a repeat.
+

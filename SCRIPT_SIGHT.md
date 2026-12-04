@@ -95,7 +95,8 @@ AngelScript brain. A blind spot is fixed when first met, not worked around.
 The world the brain plays in memory answers every question the brain asks (solo01, self01: no unanswered callback),
 but some of the game is not modelled, so a decision that rests on these can't be judged there: features (wrecks and
 trees: `getFeaturesIn` is always empty, reclaim ends at once), pathing (`PATH_INIT` gives the straight line), terrain
-and slope at build sites, acceleration and turning, weapon accuracy and projectile flight, water, air, cloak,
+and slope at build sites, acceleration and turning, weapon accuracy and projectile flight, water beyond depth (a site
+that needs water fails at once where the map has none, 2026-12-04), air, cloak,
 stockpiles and the D-gun. Each is listed in the README (*play*) and closes when the world models it, checked with
 `play_check.py` against a recorded game.
 

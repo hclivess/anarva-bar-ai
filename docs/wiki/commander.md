@@ -10,9 +10,9 @@ is on this page.
 
 Chosen before the game by `choose_start` ([start.md](start.md)).
 
-## The D-gun (`dgun`, mod.rs:2191)
+## The D-gun (`dgun`, mod.rs:2201)
 
-**When:** every slow update, after safety and before the builders (mod.rs:1773). Only when our commander is finished,
+**When:** every slow update, after safety and before the builders (mod.rs:1777). Only when our commander is finished,
 its D-gun has reloaded since the last shot (`dgun_at`), and the energy store holds the shot's cost.
 **Chooses:** which enemy in sight to fire at, or none.
 **Options:** every enemy in sight within the weapon's range.
@@ -33,12 +33,12 @@ v    = gain - ours - cost
 **Tie-break:** the best `v > 0`, first strictly better in the order enemies are iterated (a deterministic map, see
 [init.md](init.md)).
 **Action:** `manual_fire` at the target; `dgun_at` = now.
-**Log:** `[ANV-DGUN] f= at <name>#id v= gain= ours= cost=` (mod.rs:2314).
+**Log:** `[ANV-DGUN] f= at <name>#id v= gain= ours= cost=` (mod.rs:2324).
 **Not seen by it:** enemies on radar only, and enemies out of sight on the line (see [open-gaps.md](open-gaps.md)).
 
-## What its life is worth (`at_stake`, econ.rs:829)
+## What its life is worth (`at_stake`, econ.rs:834)
 
-Every unit is priced at the jobs' prices (`priced`, econ.rs:822: `cost_m x pM + cost_e x pE`; rs247: at its bare metal
+Every unit is priced at the jobs' prices (`priced`, econ.rs:827: `cost_m x pM + cost_e x pE`; rs247: at its bare metal
 a Construction Bot's rest read 90 against a stake of 1406126 at pM=86.8). Under deathmode `com` (the default) the
 commander's death ends the game, so its stake is
 
@@ -50,13 +50,13 @@ stake = max(priced(commander), priced(everything we own) + (m_inc x pM + e_inc x
 17:21; rs244: with its energy left out the stake read 7800 while the middle's Tidal read 32465). Under any other
 deathmode it is its own priced value.
 
-### Its hold (`com_hold`, econ.rs:860)
+### Its hold (`com_hold`, econ.rs:865)
 
 `hold = share(our home mix against their mix, the bound of their army we can't rule out)`: cover saves the commander only
 as far as it holds (rs243: the army beside a site in the middle, 216 against 691, made the walk there read
 `com_risk=101`; it died there at 4:51 to six Grunts and two Thuds).
 
-### Its jobs (`com_risk`, econ.rs:871; applied in `jobs()` at econ.rs:1601-1621)
+### Its jobs (`com_risk`, econ.rs:876; applied in `jobs()` at econ.rs:1620-1640)
 
 For every non-extractor job of the commander:
 
@@ -81,7 +81,7 @@ with no enemy within 2570, before reach used the raid's approach).
 
 An extractor job carries its own terms ([builders.md](builders.md)); for the commander:
 
-- **The commander's lead.** `other = other_builder_at(spot)` (econ.rs:1296): when another builder can first be there,
+- **The commander's lead.** `other = other_builder_at(spot)` (econ.rs:1315): when another builder can first be there,
   a constructor we have or the first one our lab makes. The commander's extractor is worth only the income it brings
   forward of that: `lead = clamp(other - travel - build, 0, left)`,
   `kept = min(kept x lead / left + con_build_secs x rest x share, kept)`, where `rest` is the open spots' metal after
@@ -107,10 +107,10 @@ An extractor job carries its own terms ([builders.md](builders.md)); for the com
 
 ### Elsewhere
 
-- **`foe_reach(p)`** (econ.rs:1110): seconds before an armed mobile enemy in sight or on radar now (their commander
+- **`foe_reach(p)`** (econ.rs:1129): seconds before an armed mobile enemy in sight or on radar now (their commander
   included) can have `p` in reach, less its position uncertainty. Only those seen now: one remembered long ago may be
   anywhere and soon covers the base itself (rs076: every commander job read `com_risk=23379` from 10:55).
-- **Fire on the way** (`route_fire`, econ.rs:1698; applied at econ.rs:1626-1651): a job whose walk crosses an enemy
+- **Fire on the way** (`route_fire`, econ.rs:1717; applied at econ.rs:1645-1670): a job whose walk crosses an enemy
   tower's reach loses the stake when the damage on the way reaches its health, else its priced value x damage / health
   (rs111: sent to a Tidal Generator past a Guard, it died at 5:01).
 - **Holding a spot** (`holds_spot`, est/hold.rs:124): in `fighters_in_time` and the retake the commander counts only
@@ -124,18 +124,18 @@ An extractor job carries its own terms ([builders.md](builders.md)); for the com
 
 Safety ([safety-retreat.md](safety-retreat.md)) has two terms for the commander alone:
 
-- **A fight nothing needs must pay its hp** (econ.rs:2514-2527). With nothing of ours under fire, the fight is the
+- **A fight nothing needs must pay its hp** (econ.rs:2533-2546). With nothing of ours under fire, the fight is the
   commander's own choice: taken only if what it kills, at pM, is worth more than `min(taken / hp, 1) x stake` (rs246
   f=21060-22399: `taken=1630` of 2931 for one tower in their half read as won, and it walked on at 1410 hp to die).
-- **It leaves home-ward** (econ.rs:2670-2727). Every cover (each army member, home, the point straight off the foes, and
+- **It leaves home-ward** (econ.rs:2689-2746). Every cover (each army member, home, the point straight off the foes, and
   home under fire as no cover) is priced `min(fire on the walk / hp, 1) x stake + com_risk along the path`, and the
   cheapest is taken (rs246 f=20430: with raiders at our base the only leave left was straight off them, into their half;
   it fought a tower for 55% of its hp and died). **Log:** `[ANV-SAFE] ... cover=[home:shot (x,z):price ...]`.
 
 ## Their commander
 
-- Learned from the lobby's faction (`their_com`, `commander_of` mod.rs:416), or when seen (`learn_commander`,
-  mod.rs:473).
+- Learned from the lobby's faction (`their_com`, `commander_of` mod.rs:419), or when seen (`learn_commander`,
+  mod.rs:476).
 - Its start: from the best-reply chain over their box ([start.md](start.md)); its memory is reset when the spot is seen
   empty ([sight.md](sight.md)).
 - In `raid_by`, never seen, it walks its start route (`their_com_route`, place to place) and is free to walk from its
