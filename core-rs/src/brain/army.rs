@@ -1485,9 +1485,17 @@ impl Brain {
             self.army.looked_eco = labs_seen;
             self.army.scout_dead.clear();
         }
-        // a death point stops holding the road once we know more of them than when it fell: what killed it may be what
-        // we see now, and the road is weighed on that
-        self.army.scout_dead.retain(|&(_, was)| seen <= was);
+        // a death point stops holding the road once one of ours sees it and lives: what killed the scout is then in our
+        // sight, or gone from there. Let go once we knew more of them anywhere (`seen` above what it was at the death),
+        // it held for one send at most: gate06, ten scouts dead one after another at (3511-4029, 2001-2120) from f=39307
+        // to f=43207, 33 sent to (8076,72) over the game and none got there alive
+        let sights: Vec<(Vec3, f32)> = self
+            .world
+            .own
+            .values()
+            .filter_map(|o| self.def(o.def).filter(|d| d.los > 0.0).map(|d| (o.pos, d.los)))
+            .collect();
+        self.army.scout_dead.retain(|&(p, _)| !sights.iter().any(|(q, r)| q.d2(&p) <= *r));
         if self.army.scout_roads.0 != self.army.scout_dead {
             self.army.scout_roads = (self.army.scout_dead.clone(), BTreeMap::new());
         }

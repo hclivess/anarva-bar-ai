@@ -5,6 +5,18 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: gate07 (new gate tape), lost at 35:20; scout death points held until seen
+
+**gate07** (Comet Catcher Remake 1.8, Armada vs BARb hard Cortex, code 41258df): lost at 35:20 (f=63562). Under the
+1v1 winners on this map on metal income, energy income and extractors from 1:00, and on army from 2:00: 3 extractors at
+4:00 against their 7, 7 at 10:00 against 24, two labs by 4:00. Killed 5,422 metal, lost 16,180. It is the new gate tape:
+`python -I tools/perf_check.py runs/gate07/g00:0 --to 25:00` (CLAUDE.md points at it). It FAILs: frames over 33 ms
+(159 ms at 19:00 in `jobs/lab.site`, 106 ms at 1:00 in `plans`) and questions per unit at 16:00 (123.1 against 104.9).
+- **Scouts sent down the same deadly road.** A scout's death point was dropped as soon as we knew more of them anywhere,
+  so it held one send at most: gate06 sent 33 scouts to (8076,72), none got there, ten died one after another at
+  (3511-4029, 2001-2120) from f=39307 to f=43207, and BARb's start (6899,684) was never seen (`bases=0/1` all game). A
+  death point now holds until one of our units sees it and lives. Replayed on gate06 to 31:00: 9 sent, 3 dead.
+
 ## 2026-12-04: order waits, unseen wrecks and def facts asked once
 
 Judged on gate06's tape replayed (team 0). The replay now parts from the game where the queue is read at other frames,

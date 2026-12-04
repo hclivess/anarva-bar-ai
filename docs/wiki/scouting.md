@@ -54,7 +54,9 @@ base (its value x distance / speed; none: no cost can be met). A lab scout is ma
 
 A lab of theirs seen with more lab metal than at the last reset (`looked_eco`) means their base is found or moved: the
 looked-at points and the death points are cleared (rs099: an outlying extractor cleared the looks and seven scouts died in
-turn at the same spot). Death points are otherwise kept while we know no more of their economy than when the scout fell.
+turn at the same spot). A death point is otherwise kept until one of our units sees it and lives (what killed the scout is
+then in sight, or gone). It used to be dropped once we knew more of them anywhere: that held one send at most (gate06: ten
+scouts dead in turn at (3511-4029, 2001-2120), 33 sent to (8076,72), none got there; replayed with the fix to 31:00, 9 sent, 3 dead).
 
 ## While it goes (army.rs:1477-1560)
 
