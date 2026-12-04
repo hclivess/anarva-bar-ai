@@ -7,8 +7,9 @@
 //! setup) are read from a recorded tape: the engine's own answers. The rest is played by the engine's rules, each
 //! written next to its code with where it comes from:
 //!   - economy: a unit's make and upkeep, extraction as the def's share times the spot's metal (e2e003: three
-//!     extractors' `Unit_getResourceMake` within 0.7% of it), wind drawn between the map's least and most every
-//!     15 s and capped by the generator (Recoil `CWind`), BAR's converters above the team's `mmLevel`, stores capped;
+//!     extractors' `Unit_getResourceMake` within 0.7% of it), the wind as the engine walks it (every 15 s the last
+//!     vector pushed by (rand-0.5)*most and clamped to [least, most], smoothstep between: Recoil `EnvResourceHandler`),
+//!     answered to `Map_getCurWind` and capped by the generator, BAR's converters above the team's `mmLevel`, stores capped;
 //!   - building: a builder in reach (its build distance and the target's radius) adds build power x 1/buildTime a
 //!     second and takes cost x the same share, a step taken only when the team holds both (Recoil `CBuilder`: no
 //!     resources, no progress);
@@ -305,6 +306,12 @@ pub struct Play {
     ext_r: f32,
     wind: (f32, f32),
     wind_now: f32,
+    /// the engine's wind vectors (x, z): now, the last target and the next, and the frame in the blend (Recoil
+    /// `EnvResourceHandler`)
+    wind_vec: [f32; 2],
+    wind_old: [f32; 2],
+    wind_new: [f32; 2],
+    wind_timer: i32,
     mm_level: f32,
     /// the engine's dice for the wind (the world's, not a decision): xorshift, seeded per game
     rng: u64,
@@ -354,6 +361,10 @@ impl Play {
             ext_r,
             wind,
             wind_now: 0.0,
+            wind_vec: [0.0; 2],
+            wind_old: [0.0; 2],
+            wind_new: [0.0; 2],
+            wind_timer: 0,
             mm_level,
             rng: seed.max(1),
             occ: HashMap::default(),
@@ -371,7 +382,7 @@ impl Play {
             t.cur = [1000.0, 1000.0];
             t.base_sto = [1000.0 - cd[0], 1000.0 - cd[1]];
         }
-        p.draw_wind();
+        p.load_wind();
         p
     }
 
@@ -406,9 +417,50 @@ impl Play {
         self.rng = x;
         (x >> 40) as f32 / (1u64 << 24) as f32
     }
-    fn draw_wind(&mut self) {
-        let r = self.rand();
-        self.wind_now = self.wind.0 + (self.wind.1 - self.wind.0) * r;
+    /// Recoil `EnvResourceHandler::LoadWind`: a random direction at the mean of the map's least and most
+    fn load_wind(&mut self) {
+        let (mut x, mut z, mut l) = (0.0f32, 0.0f32, 0.0f32);
+        while l == 0.0 {
+            x = self.rand();
+            z = self.rand();
+            l = (x * x + z * z).sqrt();
+        }
+        let s = (self.wind.0 + self.wind.1) / 2.0;
+        self.wind_vec = [x / l * s, z / l * s];
+        self.wind_old = self.wind_vec;
+        self.wind_now = s;
+    }
+    /// Recoil `EnvResourceHandler::Update`, once a frame: every WIND_UPDATE_RATE (15 s) a new target, the last one
+    /// pushed by (rand-0.5)*most on x and z and its length clamped to [least, most]; between, a smoothstep blend
+    fn update_wind(&mut self) {
+        let (lo, hi) = self.wind;
+        if hi <= 0.0 {
+            return;
+        }
+        let rate = 15 * FPS as i32;
+        if self.wind_timer == 0 {
+            self.wind_old = self.wind_vec;
+            let mut v = self.wind_old;
+            let mut l = 0.0f32;
+            while l == 0.0 {
+                v[0] -= (self.rand() - 0.5) * hi;
+                v[1] -= (self.rand() - 0.5) * hi;
+                l = (v[0] * v[0] + v[1] * v[1]).sqrt();
+            }
+            let c = l.clamp(lo, hi);
+            self.wind_new = [v[0] / l * c, v[1] / l * c];
+        }
+        let t = self.wind_timer as f32 / rate as f32;
+        let m = t * t * (3.0 - 2.0 * t);
+        let v = [
+            self.wind_old[0] + (self.wind_new[0] - self.wind_old[0]) * m,
+            self.wind_old[1] + (self.wind_new[1] - self.wind_old[1]) * m,
+        ];
+        let l = (v[0] * v[0] + v[1] * v[1]).sqrt();
+        let c = l.clamp(lo, hi);
+        self.wind_vec = if l > 0.0 { [v[0] / l * c, v[1] / l * c] } else { v };
+        self.wind_now = c;
+        self.wind_timer = (self.wind_timer + 1) % (rate + 1);
     }
 
     pub fn elevation(&self, x: f32, z: f32) -> f32 {
@@ -601,9 +653,7 @@ impl Play {
     /// one sim frame
     pub fn step(&mut self) {
         self.frame += 1;
-        if self.frame % (15 * FPS as i32) == 0 {
-            self.draw_wind();
-        }
+        self.update_wind();
         self.economy();
         let ids: Vec<i32> = self.units.keys().copied().collect();
         for u in ids {
@@ -1094,6 +1144,7 @@ impl Play {
         let r = match name {
             "Game_getMyTeam" | "Game_getMyAllyTeam" => n(team as f64),
             "Game_getCurrentFrame" => n(self.frame as f64),
+            "Map_getCurWind" => n(self.wind_now as f64),
             "Economy_getCurrent" => n(self.teams[t].cur[res().min(1)] as f64),
             "Economy_getIncome" => n(self.teams[t].income[res().min(1)] as f64),
             "Economy_getUsage" => n(self.teams[t].usage[res().min(1)] as f64),

@@ -75,26 +75,42 @@ The page shows, for both sides:
 Owner's design, 2026-11-26. Since 2026-12-03 every change is judged first in memory: the real brain against itself
 behind the world model (`play`, no engine), its record read by the same tools as a real game's, against the same
 winners. One real game (with its spectator) is allowed per 50 in-memory games, to check the world model and the brain
-against the engine. Phase 1's real-game lanes below run at that rate; phase 2 starts once Anarvā beats BARb hard in 1v1.
+against the engine. Phase 1's real-game lanes below run at that rate.
+
+**Judging a change, in memory (the loop):**
+1. **A tape of a map the winners played.** The comparison is with the players who won 1v1 on the same map
+   (`runs/replays.db`), so the tape must be recorded there. A run's map is the `Current map:` line of its infolog.
+   Supreme Isthmus v2.1 has 3 1v1 winner games: tapes `runs/rs276`..`rs279`, `hv001` (rs279 has the `T` lines).
+   All That Glitters (rs275, e2e003) has none: use it for speed (`perf_check`), not for a comparison.
+2. **Play it:** `cd core-rs && cargo build --release --target-dir target/tools3 --examples`, then
+   `./target/tools3/release/examples/play.exe ../runs/rs279/g00/tape_0.txt ../runs/sim/<name> --teams 2 --minutes 8`
+   (8 game minutes in about a minute). `ANV_ORDERS=1` lists every order given over another.
+3. **Against the players:** `python -I tools/vs_winners.py --map "Supreme Isthmus v2.1" --minutes 8 runs/sim/<name>`.
+   The opener (what stood before the lab, lab time, first fighter) and each minute's income, army and bank, ours
+   against the winners' quartiles; the largest gap is the next thing to work on. For a winner's game building by
+   building, read `built` in `runs/replays.db` (`replay_view.py` covers only the deep-captured replays).
+4. **Is the world right?** `python -I tools/play_check.py runs/sim/<name>/g00 runs/rs279/g00` (the opening against
+   the recorded game) and `sim_check` for the economy model. What the world does not model is listed under
+   [`play`](#play-core-rsexamplesplayrs-core-rssrcplayrs-games-played-in-memory-no-engine): don't judge those parts there.
+5. **Speed:** `python -I tools/perf_check.py runs/rs275/g00:0 --to 25:00` must PASS before an install.
+6. **Every 50 in-memory games, one real game** (`tools/swing.py`, with its spectator) to check the world and the brain
+   against the engine.
 
 ```mermaid
 flowchart TB
     subgraph P1["Phase 1 - now"]
         direction TB
-        L1["1v1 + swing-stop + spectator + log<br/>Anarvā vs BARb hard<br/><code>tools/swing.py</code>"]
+        L0["In memory: the brain against itself<br/>behind the world model, from a tape<br/><code>examples/play.rs</code>"]
+        L1["1 real game per 50 in memory<br/>Anarvā vs BARb hard + spectator<br/><code>tools/swing.py</code>"]
         L2["1vN + swing-stop + spectator + log<br/>Anarvā vs N x BARb hard<br/><code>swing.py --n1 N</code>"]
         L3["Owner's games<br/>chat remarks -> GitHub issues<br/><code>docs/owner_feedback/</code>"]
     end
-    subgraph P2["Phase 2 - after BARb is beaten"]
-        L4["Self-play + spectator + log<br/>Anarvā vs Anarvā<br/><code>swing.py --opp Anarva:anarva</code>"]
-    end
-    Y["Yardstick: the 1v1 winners' median curves<br/>metal, energy, army by minute<br/><code>runs/replays.db</code>, <code>swing.py --yardstick winners</code>"]
+    Y["Yardstick: the players who won 1v1 on the same map<br/>opener, metal, energy, army by minute<br/><code>runs/replays.db</code>, <code>vs_winners.py --map</code>"]
     A["Awareness: what the AI knows, every 30 s<br/>army position, spread, forward share; squads, pickets;<br/>commander; map spots; sight; radars; known enemy<br/><code>[ANV-AWARE]</code>"]
     G["Offline analyst (gradient boosting)<br/>game-minute states -> next-minute swing<br/>ranks where to work; never inside the AI<br/><code>tools/analyst.py</code>"]
     S["Rust brain <code>core-rs/src/brain</code><br/>live values from unit facts and the game;<br/>no constants, dice or fitted weights"]
     C["Engine interface <code>core-rs</code><br/>unit facts, world state, orders"]
     P1 --> Y
-    P2 --> Y
     A --> Y
     Y -->|"swing: below the winners at minute t"| G
     G -->|"where to work"| S
@@ -108,8 +124,8 @@ flowchart TB
 | 1v1 lane (swing-stop, spectator, logs) | one real game per 50 in memory | `tools/swing.py`, spectator agent notes in `docs/spectator/` |
 | 1vN lane | available, not yet run | `swing.py --n1 N` |
 | Owner's games | running | `docs/owner_feedback/`, GitHub issues |
-| Self-play (phase 2) | available, waits for a 1v1 win | `swing.py --opp Anarva:anarva` |
-| Yardstick: winners' curves | running | `swing.py --yardstick winners` (24 Armada bot-lab 1v1 wins) |
+| Real self-play (engine) | available | `swing.py --opp Anarva:anarva` |
+| Yardstick: the same map's 1v1 winners | running | `vs_winners.py --map "<map>"`, `swing.py` |
 | Awareness | running | `[ANV-AWARE]` every 30 s |
 | Offline analyst | first fit: R2 0.85 on held-out games (6787 game-minutes, 539 games, mostly older builds) | `tools/analyst.py` |
 
@@ -242,6 +258,7 @@ from BARb.
 | A lab's site and facing (`lab_site`) | the first time for (lab, search radius) | the place asked about is beyond the search radius from it, or a building of ours lands on its body or door lane (`forget_ground`) | `brain/site.rs` |
 | A builder's job order (the walks between its jobs) | each pair at the straight line first; the engine's walk only for the pairs the best order uses, searched again until every pair it uses is the engine's | as the walk's length | `brain/econ.rs` (the order search) |
 | Moving state (velocity, order queue, economy flows) | each update it is needed | each update: it changes without an event | `world.rs` |
+| The wind now (`Map_getCurWind`) | the first time in a frame | the next frame (`wind_seen`); `wind_mean` keeps the readings' sum and count | `game.rs` |
 | A unit's place and health, an unfinished building's progress | once a slow pass (`World::refresh`, scope `w.refresh`), kept in `Own` (`progress`); a whole unit's health not at all until hit, a hurt one's worked out from its def's healing (`auto_heal`, `idle_heal` after `idle_time`) | the next slow pass for a place; health after a hit, within a builder's reach (repair), or once it would be whole. The army tick decides on that read (an order given on any frame of the engine's slow update acts at its end): read again there, every place was asked three times a second (rs275: `Unit_getPos` 13.1k a minute at 12:00, 24.4k at 19:00). The economy reads `Own.progress` (`Unit_getBuildProgress@eco` 4,786 of 7,129 asked again, 14:00) | `world.rs`, `brain/mod.rs` |
 | A member's velocity in micro | only when it was hit and didn't fire (to tell standing still under fire) | each look that needs it (11.8k of 14.2k velocity questions a minute were for members never hit, 19:00) | `brain/mod.rs` `micro` |
 | Our storage (`Economy_getStorage`) | the first time | a unit of ours made, done, lost, given or taken (`forget_storage`: only a store changes it; 2,702 of 2,710 asked again at 24:00) | `game.rs`, `engine.rs` |
@@ -635,7 +652,9 @@ ranked by the win chance they cost (`winprob.py`). `python tools/check_game.py r
 #### `vs_winners.py`: our games against the 1v1 winners
 Minute by minute (income, army, extractors, builders, bank) and the opener (what stood before the lab, lab time, first
 fighter), our median against the winners' median, ranked by the winners' own spread. The first line is the next gap
-to work on. `python tools/vs_winners.py runs/rs163 runs/rs164 ...`
+to work on. `--map "<map>"` compares with the players who won 1v1 on that map (its name as in `replays.map`), the
+rule; without it, all 1v1 winners. Reads real runs and in-memory ones (`runs/sim/<name>`) alike.
+`python -I tools/vs_winners.py --map "Supreme Isthmus v2.1" --minutes 8 runs/sim/wind01`
 
 #### `game_view.py`: the truth against what we believed
 Joins one of our games' deep capture (what happened) with Anarvā's log (what it knew and decided). `blind` lists each
@@ -676,8 +695,9 @@ code. See [The decision replay](#the-decision-replay).
 The real brain, one per team, plays against a world model instead of the engine: alone (`--teams 1`) or against
 itself (`--teams 2`). The fixed facts (unit and weapon defs, the map, its ground and metal spots, the wind range, the
 converter level, the setup) are the engine's own answers on a recorded tape. The world plays out the rest by the
-engine's rules: economy (make, upkeep, extraction = the def's share x the spot's metal, wind, BAR's converters,
-stores), building (build power x 1/buildTime a second, paid in all-or-nothing steps), labs, straight-line movement at
+engine's rules: economy (make, upkeep, extraction = the def's share x the spot's metal, the wind as the engine walks
+it (every 15 s the last vector pushed by (rand-0.5)*most and clamped to [least, most], smoothstep between: Recoil
+`EnvResourceHandler`), answered to `Map_getCurWind`, BAR's converters, stores), building (build power x 1/buildTime a second, paid in all-or-nothing steps), labs, straight-line movement at
 the def's speed, sight and radar, and combat (each weapon's damage to the target's armour class x salvo, per reload).
 It leaves the same record as a real game: team 0's log in `<out>/g00/infolog.txt` (team 1's in `infolog_t1.txt`) and a
 summary per minute in `play.txt`. 8 game minutes of self-play in ~20 s (self09: 25x real time; the brain's own work
@@ -688,7 +708,16 @@ kept per radius.
 Water is modelled only as far as depth: a site needing water fails at once on a map without it.
 Not modelled (don't judge these here): features and reclaim, pathing (a cliff is no detour), acceleration and turning,
 accuracy and projectile flight (every shot hits at once), build slope, water beyond the depth test, air, cloak,
-stockpiles, the D-gun.
+stockpiles, the D-gun. Found against the engine's source (2026-12-04 audit, Recoil and BAR master), still to model:
+- upkeep: an extractor's is asked every 15 frames, all or nothing, beside the builders (`CUnit::SlowUpdate`); unpaid,
+  it makes no metal. The world pays upkeep first, so a stall never cuts extraction (rs052: 7 extractors, metal
+  11.2 -> 6.6/s);
+- sight and radar: circles, where the engine traces rays over the ground from `losHeight`/`radarHeight`; radar off
+  when deactivated, stunned or jammed;
+- combat: no flanking bonus (BAR modrules: 1.0 head-on to 2.0 from behind, Unit.cpp), no splash, no veterancy
+  (health and reload grow with experience); weapons fire at enemies in range whether seen or not;
+- construction decay (modrules: a frame left 9 s decays);
+- build start: no build stance, ground levelling or yard opening before a job or a lab's unit.
 `cargo run --release --target-dir target/tools3 --example play -- ../runs/e2e003/g00/tape_0.txt ../runs/sim/self01 --teams 2 --minutes 10 [--seed 1] [--trace 150]`
 
 Each minute line of an in-memory game counts the orders `given/same/cut/build-cut` per team (`play::Team::orders`): orders not queued, those the unit was already carrying out (qtardation), those that cut a different order short, and of those a build under way. `ANV_ORDERS=1` lists each order given over another (`[ORD] same=Some(true)` the same again, `Some(false)` a cut). self14 to 8:00: 340/0/178/0 for us; the cuts are army moves to new targets (median 1035 elmos away, 4 of 151 within 128, 6 back to an earlier target), no builder given its own order again and no build cut short. The rescue gave the commander its own move again every 15 frames while it walked to a raided lab (self16 team 1, 10 in minute 3); it now keeps an order under way (`[ANV-RESCUE] ... (under way)`). A member leaving an army post was sent the army's fight it already carried (self20 team 1, Grunt #1190); it is now asked its order once on leaving. self21 to 8:00: no order given again on either team; the one build cut is the commander turning on a Flea that shot it (`[ANV-SAFE]`). self22 showed one more: a constructor leaving a raid by `[ANV-SAFE]` was given the same move each tick of fire (`armck #1091 leave ... to (1378,2392)`, f=7305-7320); an order the unit already carries is no longer given again (self23 to 8:00: none twice).

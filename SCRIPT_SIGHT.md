@@ -90,6 +90,12 @@ AngelScript brain. A blind spot is fixed when first met, not worked around.
   without an event only by its own healing and a builder's repair, so `World::refresh` works the healing out and asks
   only after a hit, within a builder's reach, or once it would be whole. A tape recorded before has 0 for them.
 
+### Exposed 2026-12-04 (the wind now, Supreme Isthmus rs279)
+
+`Map_getCurWind` (`Game::wind_now`, once a frame; `wind_mean`, the readings' mean, two numbers). The AI had never asked
+it: `energy_rate` took (min+max)/2 of the map's range, 10 on Supreme Isthmus (1..19), where the engine's walk blows
+~14.2. The in-memory world now walks the wind as the engine does and answers the same question.
+
 ### Unmodelled in the in-memory world (2026-12-03, `core-rs/src/play.rs`)
 
 The world the brain plays in memory answers every question the brain asks (solo01, self01: no unanswered callback),
@@ -97,10 +103,24 @@ but some of the game is not modelled, so a decision that rests on these can't be
 trees: `getFeaturesIn` is always empty, reclaim ends at once), pathing (`PATH_INIT` gives the straight line), terrain
 and slope at build sites, acceleration and turning, weapon accuracy and projectile flight, water beyond depth (a site
 that needs water fails at once where the map has none, 2026-12-04), air, cloak,
-stockpiles and the D-gun. Each is listed in the README (*play*) and closes when the world models it, checked with
+stockpiles and the D-gun. The 2026-12-04 audit against Recoil and BAR source adds: upkeep asked all or nothing every 15
+frames beside the builders (unpaid, an extractor makes nothing; the world pays upkeep first), sight and radar traced
+over the ground (ours are circles), the flanking bonus (1.0-2.0), splash, veterancy, firing only at what is seen,
+construction decay, build stance and yard delays. Each is listed in the README (*play*) and closes when the world models it, checked with
 `play_check.py` against a recorded game.
 
 ## Still blind (open)
+
+- **Terrain speed** (2026-12-04): the engine offers `Map_getSpeedModMap`, `Map_getHardness` and
+  `UnitDef_MoveData_getDepthMod`; `est/walk.rs` walks every unit at its def speed on any ground.
+- **A weapon's range now** (2026-12-04): `Unit_Weapon_getRange` gives it with the height bonus; the brain uses the def's
+  range (`brain/mod.rs` commander fight, towers).
+- **The flanking bonus** (2026-12-04): `UnitDef_FlankingBonus_getDir`; BAR's modrules give 1.0 head-on to 2.0 from
+  behind. No fight value counts it.
+- **The unit limit** (2026-12-04): `Unit_getLimit`/`Unit_getMax` are not read.
+- **Upkeep in a stall** (2026-12-04, `sim.rs` and `econ.rs`): the economy model pays upkeep first and every job at the
+  same share; the engine asks upkeep all or nothing every 15 frames beside the builders, an unpaid extractor makes no
+  metal (rs052: 7 extractors, 11.2 -> 6.6/s), and a builder's step is all or nothing (the first served gets it).
 
 - **Resurrection** (rs250): a player sees the Graverobbers raise our dead. The AI logs nothing about it and only counts
   the raised units as enemies. The tools reuse the raised unit's id as the killer (blind.txt: our lab killed by

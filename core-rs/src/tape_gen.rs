@@ -1663,6 +1663,20 @@ unsafe extern "C" fn w_Map_getMaxWind(id: c_int) -> c_float {
     }
 }
 
+unsafe extern "C" fn w_Map_getCurWind(id: c_int) -> c_float {
+    let mut k = String::from("Map_getCurWind");
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().Map_getCurWind.expect("Map_getCurWind"))(id));
+        let mut a = Ans::default();
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "Map_getCurWind");
+        a.get_n(&mut j) as c_float
+    }
+}
+
 unsafe extern "C" fn w_Map_getTidalStrength(id: c_int) -> c_float {
     let mut k = String::from("Map_getTidalStrength");
     if tape::recording(id) {
@@ -2339,6 +2353,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.Map_getExtractorRadius = Some(w_Map_getExtractorRadius);
     c.Map_getMinWind = Some(w_Map_getMinWind);
     c.Map_getMaxWind = Some(w_Map_getMaxWind);
+    c.Map_getCurWind = Some(w_Map_getCurWind);
     c.Map_getTidalStrength = Some(w_Map_getTidalStrength);
     c.Map_getGravity = Some(w_Map_getGravity);
     c.Map_isPossibleToBuildAt = Some(w_Map_isPossibleToBuildAt);

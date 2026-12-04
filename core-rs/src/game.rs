@@ -101,6 +101,9 @@ pub struct Game {
     /// the map has. Asked again for every metal spot of every lab site and builder, 619k callbacks a game minute (rs264
     /// decide 12:00: 623 ms in the replay alone)
     build_seen: std::cell::RefCell<crate::det::HashMap<(c_int, u32, u32, i32), bool>>,
+    /// the wind as the engine reports it (`Map_getCurWind`, what a player reads on screen): (frame read, strength now,
+    /// sum of the readings, readings). Moving state, read once an update (the first `wind_now` of a frame); bounded
+    wind_seen: std::cell::Cell<(i32, f32, f64, u32)>,
     /// `find_build_site`'s answers, kept the same way: a site search was asked again for the site it had found 442 times
     /// in 632 (vfy279 replayed, `Map_findClosestBuildSite@order`)
     site_seen: std::cell::RefCell<crate::det::HashMap<(c_int, u32, u32, u32, i32, i32), Option<Vec3>>>,
@@ -215,6 +218,7 @@ impl Game {
             frame: 0,
             ids: vec![0; 32768],
             build_seen: Default::default(),
+            wind_seen: std::cell::Cell::new((-1, 0.0, 0.0, 0)),
             facts: Default::default(),
             corners: Default::default(),
             site_seen: Default::default(),
@@ -721,6 +725,24 @@ impl Game {
     }
     pub fn wind(&self) -> (f32, f32) {
         self.facts().wind
+    }
+    /// the wind's strength now, read from the engine once a frame
+    pub fn wind_now(&self) -> f32 {
+        let (f, w, sum, n) = self.wind_seen.get();
+        if f == self.frame {
+            return w;
+        }
+        let w = cb!(self, Map_getCurWind);
+        self.wind_seen.set((self.frame, w, sum + w as f64, n + 1));
+        w
+    }
+    /// the wind this game has blown so far: the mean of the engine's readings (`wind_now`), now included. The engine's
+    /// wind is a walk (Recoil `EnvResourceHandler::Update`: each 15 s it adds (rand-0.5)*max to the last wind's x and z
+    /// and clamps the length to [min, max]), so what it blew is the measure of what it will blow, not the map's range
+    pub fn wind_mean(&self) -> f32 {
+        let now = self.wind_now();
+        let (_, _, sum, n) = self.wind_seen.get();
+        if n > 0 { (sum / n as f64) as f32 } else { now }
     }
     /// A rules param of our team (`default` when the game sets none): BAR's converter gadget publishes the energy share
     /// above which our converters run (`mmLevel`) and what they convert now (`mmUse`)

@@ -5,6 +5,27 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: the wind read from the game; the engine's rules audited
+
+- **The wind was never read.** `energy_rate` took (min+max)/2 of the map's wind range (10 on Supreme Isthmus, 1..19);
+  the engine's wind is a walk (Recoil `EnvResourceHandler::Update`: each 15 s the last vector pushed by
+  (rand-0.5)*max and clamped to [min, max]) that blows ~14.2 there: every wind turbine priced ~30% low, and the
+  in-memory world drew the same wrong wind, so it could not show it. Now `Game::wind_now` reads `Map_getCurWind` once a
+  frame, `energy_rate` uses the readings' mean capped by the generator, and `play.rs` walks the wind as the engine does.
+- wind01 (rs279 tape, 8 min self-play) against the 3 Supreme Isthmus winners: the turbine's rate rose 10 -> 12 -> 13.9
+  as the readings came in; the opener is unchanged (4 extractors before the lab at 98 s; winners 0-2 extractors and
+  2-5 energy before a lab at 33-64 s). The engine's wind starts at (min+max)/2, so the first plan still sees 10:
+  the forecast over a producer's life should follow the engine's walk from the reading, next.
+- Callbacks: 211 offered, 52 called. Checked one by one: sight comes through `getEnemyUnitsInRadarAndLos`, converters
+  from BAR's `energyconv_*` params, the extractor radius from the map (all covered); terrain speed, a weapon's range
+  now, the flanking bonus and the unit limit are not read (SCRIPT_SIGHT *Still blind*).
+- Audit of every modelled engine rule against Recoil and BAR source: upkeep is not paid first (asked all or nothing
+  every 15 frames; an unpaid extractor makes nothing, rs052 11.2 -> 6.6/s) and a stall does not slow every job alike
+  (a builder's step is all or nothing) - both wrong in `sim.rs`/`econ.rs` and the world; the world also lacks ground-
+  traced sight, flanking, splash, veterancy, construction decay and build stance (README *play*).
+- README: the in-memory loop written out (a tape of a map with winners, play, `vs_winners --map`, `play_check`,
+  `perf_check`, 1 real game per 50); the flowchart's lanes and yardstick brought up to it. perf_check rs275 PASS.
+
 ## Milestones
 
 | # | Target | Status |
