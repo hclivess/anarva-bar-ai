@@ -5,6 +5,29 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: gate12, the new gate tape; site searches past the map
+
+gate12 (Armada against BARb hard Cortex, Comet Catcher Remake 1.8; spectator note `docs/spectator/gate12.md`):
+- **Result:** LOSS at 26:53, below the 3 players who won 1v1 here on both metal income and army from 3:00
+  (11.2 vs 13.5 metal income).
+- **It is the gate tape now.** `decide --check` matches the game at all 32,240 lines, and the gate is
+  `perf_check runs/gate12/g00:0 --to 26:00`.
+- **The gate on gate12:**
+  - Both growth checks pass: questions a unit peak at 116.5 against a cap of 180.3, and repeats at 30.8 against 82.6.
+  - The worst frames still fail: 20 frames over 33 ms, the worst 51 ms.
+- **Site searches past the map:** a site search whose radius reaches the map's farthest corner is now kept as the
+  answer at any radius. Each pick's growing walk had made a new radius, and a map-wide search again for the none it
+  had (Geothermal at r=47,835 then 49,784, 14.5 ms each).
+  - Frames over 33 ms: 20 -> 14, the worst 51 -> 48 ms. The replay still matches the game; the engine is asked as before.
+  - What remains are the side searches of `site_in` (8 a def where the first site lands on our own ground, each new).
+- **Gaps against the winners (spectator, check_game, vs_winners):**
+  - The opening: the Bot Lab at 0:31 against the winners' first lab at about 77 s, after 3 extractors and 2 energy
+    buildings. Then a second lab at 2:03 with metal income at 6.6; that pick valued the nearest extractor
+    `v=-29753 risk=36900`. The metal store sat at 0 from 2:00 to 5:00.
+  - The army never committed. Two 40-unit attacks were called off within 2-11 s (12:43, 15:20), and 393 mode changes
+    followed. It was on `defend` at every check from minutes 8-14 and 16-26. It never uses attack-move.
+  - Extractors fell from 21 to 6 at 19:00-23:00 with no rescues.
+
 ## 2026-12-04: querytardation on gate11: wrecks, teams, most health, idle menders, the order watch
 
 `decide --check` and `perf_check` on gate11 to 25:00. Each fix names what changed, from the `[ANV-ASK-AGAIN]` lines:

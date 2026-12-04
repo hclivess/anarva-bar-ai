@@ -153,6 +153,13 @@ impl Brain {
         // Keyed by the radius too, the energy picks searched again at each pick (their radius is the builder's walk in the
         // time the job leaves, which moves with the economy): rs275 replayed, 19:00: `Map_findClosestBuildSite@other`
         // 2,066 searches a game minute, 5 of them for an answer already had
+        // no site lies past the map's farthest corner from here: a search that reached it answers every larger radius, and
+        // its reach is kept as unbounded. Kept at its own radius, each pick's growing walk was a new radius and a map-wide
+        // search again for the none it had (gate12 replayed: Geothermal from (1377,3694) at r=47,835, then 49,784, 14.5 ms
+        // each). The engine is still asked at the radius given, as the game asks
+        let (mw, mh) = g.map_size();
+        let far = (at.x.max(mw - at.x).powi(2) + at.z.max(mh - at.z).powi(2)).sqrt();
+        let reach = |r: f32| if r >= far { f32::INFINITY } else { r };
         let key = (def, at.x as i32, at.z as i32, facing);
         let within = |rr: f32, p: Option<Vec3>| -> Option<Option<Vec3>> {
             match p {
@@ -205,9 +212,9 @@ impl Brain {
                     }
                     (rr, Some(r), "site.keep")
                 }
-                None => (radius, search(), "site"),
+                None => (reach(radius), search(), "site"),
             },
-            None => (radius, search(), "site"),
+            None => (reach(radius), search(), "site"),
         };
         let ms = t.elapsed().as_secs_f64() * 1000.0;
         let mut m = self.job_ms.borrow_mut();
