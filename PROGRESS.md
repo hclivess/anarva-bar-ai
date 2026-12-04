@@ -32,6 +32,14 @@ so a new gate tape is due before `perf_check`.
   (defend points swapped every 1-2 s, retreat/defend every 1-7 s), the base lost to one Leveler/Brute push, metal full
   with no energy from 15:00, and the commander re-picking ~120 times a minute 3,500 from home. gate05 records with the
   right build.
+- **The order's build sites, asked only where the order goes (gate06 replayed to 25:00):**
+  - The order search's walk table asked for a build site for every non-extractor kind from every job's stand before
+    searching: 105 engine searches in one frame at 23:00. It now asks one only for the pairs the order takes, as with
+    the walks: a site placed from a stand is within the builder's reach, so the walk starts at none.
+  - The 716 picks are identical to before. Engine time 4,188 -> 3,722 ms; site searches 1,933 -> 1,611. Worst frames:
+    23:00 148 -> 110 ms, 25:00 131 -> 113 ms, 7:00 78 -> under 33 ms.
+  - Still FAIL. The slow frames left are `plans`: one economy-sim run per job tried first, 128-297 runs in one pick (1:00,
+    14:00, 23:00-25:00).
 - **The tower job's raid, asked once (gate06 replayed, 15:00):**
   - At every site the first raid was worked out, then thrown away, because the tower would stand later. That happened
     at all 38,556 sites, with 16,302 first raids worked out for nothing. Now the raid is asked once, at the later of the

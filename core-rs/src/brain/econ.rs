@@ -3948,32 +3948,37 @@ impl Brain {
             };
             // the walk from one job to the next, the next placed where the builder then stands when the ground takes it
             // where a building of a kind goes up from where the builder stands depends on the kind and the stand, not
-            // on which job of that kind it is: found once per kind and stand, not once per pair. Asked per pair, each
-            // ask laid out every lab's door lane again from all we own, n^2 x our units a pick (vfy280 replayed,
-            // 0:00-1:00: 128 orders of ~130 jobs, `order=598` ms)
-            let mut placed: Vec<(i32, Option<Vec3>)> = Vec::new();
-            // where each job goes up after each other: the plan keeps the site its order walks to
+            // on which job of that kind it is (the engine's search there, kept by kind and place in `site_keep`). Asked
+            // per pair, each ask laid out every lab's door lane again from all we own, n^2 x our units a pick (vfy280
+            // replayed, 0:00-1:00: 128 orders of ~130 jobs, `order=598` ms)
+            //
+            // and asked only where an order goes, as the walks are (below): a building placed from a stand is sought
+            // within the builder's reach of it, so the walk there is none (`travel_line_secs`), the bound every such pair
+            // starts at. Asked for every pair before the search, the table took one engine search per kind and stand: 105
+            // in one frame (gate06 replayed, 23:00: `site=79/105 order=74/1`, a 148 ms frame). A NaN place is one not yet
+            // asked (`place!`)
+            macro_rules! place {
+                ($to_at:expr, $k:expr, $m:expr) => {{
+                    if $to_at[$k][$m].x.is_nan() {
+                        let from = jobs[live[$k]].pos;
+                        let b = &jobs[live[$m]];
+                        let p = self.site(g, b.def, from, bd_own.build_distance);
+                        $to_at[$k][$m] = p.filter(|p| p.d2(&from) < b.pos.d2(&from)).unwrap_or(b.pos);
+                    }
+                    $to_at[$k][$m]
+                }};
+            }
             for k in rows..n {
-                placed.clear();
                 let from = jobs[live[k]].pos;
                 for m in (0..n).filter(|&m| m != k) {
                     let b = &jobs[live[m]];
-                    let to = if self.def(b.def).is_some_and(|d| !d.is_mex()) {
-                        let p = match placed.iter().find(|e| e.0 == b.def) {
-                            Some(e) => e.1,
-                            None => {
-                                let p = self.site(g, b.def, from, bd.build_distance);
-                                placed.push((b.def, p));
-                                p
-                            }
-                        };
-                        p.filter(|p| p.d2(&from) < b.pos.d2(&from)).unwrap_or(b.pos)
+                    if self.def(b.def).is_some_and(|d| !d.is_mex()) {
+                        to_at[k][m] = Vec3::new(f32::NAN, 0.0, f32::NAN);
+                        walk[k][m] = 0.0;
                     } else {
-                        b.pos
-                    };
-                    debug_assert_eq!(to, next(b, from));
-                    to_at[k][m] = to;
-                    walk[k][m] = self.travel_line_secs(bd, from, to);
+                        to_at[k][m] = b.pos;
+                        walk[k][m] = self.travel_line_secs(bd, from, b.pos);
+                    }
                 }
                 // the pick ran out of its share (`path_len`): it goes on next frame from the next row, and an order
                 // searched on walks it has not found would be thrown away
@@ -4091,7 +4096,8 @@ impl Brain {
                 break;
             }
             for &(a, b) in &need {
-                walk[a][b] = self.travel_secs(g, bd, jobs[live[a]].pos, to_at[a][b]);
+                let to = place!(to_at, a, b);
+                walk[a][b] = self.travel_secs(g, bd, jobs[live[a]].pos, to);
                 known[a][b] = true;
             }
             // the pick ran out of its share: it goes on next frame from this order and these walks
@@ -4799,7 +4805,7 @@ impl Brain {
                 let mut seq = std::collections::VecDeque::new();
                 for &m in order.iter().filter(|&&m| m != lk) {
                     let mut j = jobs[live[m]].clone();
-                    j.pos = to_at[prev][m];
+                    j.pos = place!(to_at, prev, m);
                     // a step the search's order didn't take (the lead taken out of it) is asked here: the plan follows
                     // engine walks, never a straight line
                     if !known[prev][m] {

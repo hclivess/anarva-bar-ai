@@ -41,7 +41,10 @@ flowchart TD
   and two energy buildings on one site in one order).
 - `own[k]`: the builder's walk to job k (`travel_secs`). `walk[k][m]`: from job k to job m; a non-extractor job m is placed
   again where the builder then stands when that is closer and the ground takes it (`next()`, the engine's site search);
-  an extractor's worth is its spot, so it is never moved (rs137, rs138).
+  an extractor's worth is its spot, so it is never moved (rs137, rs138). That placement is asked only for the pairs the
+  order puts one after the other (`place!`), as the walks are: placed within the builder's reach of where it stands, the
+  walk there starts at none. Asked for every pair first, it was 105 engine searches in one frame (gate06 replayed,
+  23:00: 148 -> 110 ms, the 716 picks to 25:00 unchanged).
 - `build[k] = max(busy[k] - own[k], 0)`.
 
 ## Step 2: the order (econ.rs:3715-3781)

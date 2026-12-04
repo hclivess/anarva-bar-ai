@@ -50,7 +50,7 @@ and a Twin Guard at the middle by 3:02); rs135, rs136 (Incisors and their comman
 
 ```
 raid    = the first raid that can stand there (raid_first_memo), or, when the tower is up only after it, the raid
-          standing there then (raid_then); before any raider is known, their mix (rs060)
+          standing there then (raid_then), asked once at the later time; before any raider is known, their mix (rs060)
 behind  = our finished buildings whose raid way passes the site within the tower's reach (raid_ways, behind,
           econ.rs:5697; cached per site in behind_cache)
 worth   = sum over those buildings of (value + (metal + energy / ev) x left)      (rs214)
