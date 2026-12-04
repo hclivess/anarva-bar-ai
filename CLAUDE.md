@@ -295,7 +295,7 @@ is a decision nobody made.
 - Results and findings go into [PROGRESS.md](PROGRESS.md) and the issues. [FEATURES.md](FEATURES.md) is
   written by hand.
 - **No frame over 33 ms** (owner, 2026-12-02: "after you resolve it we need a performance test so it never crawls back"):
-  `python -I tools/perf_check.py runs/gate07/g00:0 --to 25:00` must PASS before every install (until the re-recorded gate tapes replace it). Work is spread over frames
+  `python -I tools/perf_check.py runs/gate08/g00:0 --to 25:00` must PASS before every install (until the re-recorded gate tapes replace it). Work is spread over frames
   by count (a share of the last update's), never by the clock: the same game decides the same on any machine (owner:
   "i think the catch up actually ruins your entire decision tree").
 - **Querytardation and querytardation creep** (owner, 2026-12-04: "remove querytardation such as that ours re-searches the full

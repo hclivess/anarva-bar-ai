@@ -5,6 +5,21 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: gate08 (new gate tape), lost at 34:01; site searches asked again
+
+**gate08** (Comet Catcher Remake 1.8, Armada vs BARb hard Cortex, code 10acbd1): lost at 34:01, under the 1v1 winners on
+this map on both economy and army from 3:00 (11:00: metal income 20.4 against 54.8, 9 extractors against 25). It is the new
+gate tape (`perf_check runs/gate08/g00:0`): FAIL, 152 ms at 1:00 in `plans`, questions per unit over at 13-16:00.
+- **Querytardation in the site search.** Of gate07's 3,969 engine site searches, 825 asked again a question already asked
+  from the same point, 636 for the same answer. 304 were a search from a site the engine had just passed (its own
+  nearest answer at any radius). Every site given is now kept as its own answer: gate07 replayed to 25:00, searches
+  910 -> 696, asked again 192 -> 148. Still open: a building lost sends its nearest builder through a full job search
+  from where it stands, every option's site asked afresh (gate07 19:00: 52 searches, 189 ms in one frame).
+- **Spectator (docs/spectator/gate08.md):** the army attacked an empty guessed start (7496,5872) from 9:47 to 16:15 while
+  BARb's start (6899,684) had been passed by the scout at 3:14 and its units seen in the north-east; three Solars before
+  the lab (0:53), metal income 2.0 at 1:00 (winners 8.9); the lab made 12 fighters and no constructor to 5:47; energy
+  90-206 all game (winners 150-660). No attack-move.
+
 ## 2026-12-04: sites off the builders, the lab's ground and the metal spots; constructors paid for in a plan
 
 Judged in memory (`play` on gate07's tape, 6 and 15 minutes) and against the 1v1 winners on Comet Catcher.

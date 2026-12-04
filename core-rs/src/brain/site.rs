@@ -219,6 +219,13 @@ impl Brain {
         if what == "site" {
             self.site_keep.borrow_mut().insert(key, (self.epoch, rr, p));
         }
+        // a site the engine gives is its own answer from there at any radius (the nearest square that passes, at distance
+        // 0): kept so, the next job's search from the site of the one before asks the engine at the site only. Searched
+        // there in full, 304 of gate07's 3,969 searches gave the site just checked (a radius-0 check that passed, then a
+        // search from the same point, `prevSITE_rGrew_same`)
+        if let Some(q) = p {
+            self.site_keep.borrow_mut().entry((def, q.x as i32, q.z as i32, facing)).or_insert((self.epoch, 0.0, Some(q)));
+        }
         self.site_cache.put(key, (rr, p));
         within(rr, p).flatten()
     }
