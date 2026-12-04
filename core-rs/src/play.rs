@@ -1338,7 +1338,13 @@ impl Play {
 
     fn unit_answer(&mut self, team: i32, name: &str, args: &[f64]) -> Option<String> {
         let u = *args.first()? as i32;
-        let Some(x) = self.units.get(&u).cloned() else {
+        // a killed unit is the engine's until its death script ends (`corpses`): asked in the AI's update before its
+        // destroyed event, it answers where it stood. Answered as gone, our Flea #1238 killed by their Guard at their base
+        // read at (0,0), and the Guard's reach from that hit (`hit_reach`, 7428) covered the whole map: every frame of
+        // ours read under a tower (`tw=1`), none was worth building, and metal overflowed from 8:00 to the end (sim
+        // cvseq20 f=10125)
+        let x = self.units.get(&u).or_else(|| self.corpses.iter().map(|c| &c.0).find(|c| c.id == u)).cloned();
+        let Some(x) = x else {
             // gone: what the engine gives for a dead id
             return Some(match name {
                 "Unit_getDef" | "Unit_getTeam" => n(-1.0),

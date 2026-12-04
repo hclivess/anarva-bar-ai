@@ -5,6 +5,30 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: a corpse answers as it stood (the model's 12-minute freeze); constructors valued as a schedule
+
+- **The freeze (world-model parity).** Played 20 minutes in memory (sim cvseq20), our side stopped building at 8:00:
+  metal full at 1600, waste climbing to 11,950, metal income 17.8/s to the end. Every job read `tw=1 won=0.00`, as if
+  under an enemy tower: our base, (536,4536), (6312,520). The cause was our Flea #1238, killed scouting their base
+  (f=10125). The model answered the AI's question about it as about a deleted unit, position (0,0). The engine still
+  holds a killed unit until its death script ends, and the AI's update comes before the frame's events (the tape:
+  `F f`, `E 3 f`, then `E 9`/`E 10`). So their Guard's `hit_reach` became 7428 and covered the map. Now the model
+  answers a corpse as it stood (`play.rs` `unit_answer`), and `[ANV-HEARD] tower` logs any hit from past a tower's range.
+  Sim cvseq21 on gate14's tape: extractors 7 at 8:00, 14 at 10:00, 46 at 20:00 (the Comet Catcher 1v1 winners: 20.0,
+  24.3, 31.6); metal income 107.6/s at 20:00.
+- **A constructor is valued as a schedule.** Valued by its first job only, the lab made one Construction Bot at 0:42
+  and Peewees after (sim dying1: `armck=8.2` against `armpw=31`, metal 9/s at 3-6 min). Now each job carries its value,
+  the value lost per second of wait and how long it holds its builder. The jobs go to whichever builder is free first.
+  The constructor's worth is the schedule with it less the one without. Its inputs are logged on the lab line
+  (`[best= jobs= frees= ...]`).
+- **A second lab's expansion credit counts our own crew.** In sim cvseq the commander put up a Hovercraft Platform at
+  1:50 for `x=187589` of `got=286574`: every open spot credited from the lab's constructors, as if no constructor of
+  ours would ever take it. Now each spot counts only from when our constructors, and those our labs make, would get
+  there (`crew_done`): `x=7371`, one lab to 5:00.
+- **Still behind the winners early:** extractors 3/5/6/6 at 3-6 min (winners 5.8/8.6/11.4/14.4), army 237-819 at 3-6
+  min (winners 338-1123). The next thing to work on.
+- perf_check on gate14 to 31:00: PASS, slowest frame 27 ms. Tests 22/22.
+
 ## 2026-12-04: a killed enemy is no longer taken back from the engine's list (gate14's army flip)
 
 - **The cause of the army's flip.** gate14 6:30-12:36 had 44 target switches in 50 attack orders. The army alternated

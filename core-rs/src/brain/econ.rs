@@ -4236,7 +4236,8 @@ impl Brain {
                 // the open extractor spots (where, metal) for the lab's constructors, by the extractor they build: the
                 // frame's own, the same for every plan. Asked again in each plan, each spot walked every unit and asked
                 // the engine whether it can be built (rs266 1:00 replayed: `plans.expand=439/275` of a 462 ms frame)
-                let open_spots: std::cell::RefCell<Option<(i32, Vec<(Vec3, f32)>)>,
+                // (with when our constructors standing would have each: the crew's time, `crew_done`)
+                let open_spots: std::cell::RefCell<Option<(i32, Vec<(Vec3, f32, f32)>)>,
                 > =
                     std::cell::RefCell::new(None);
                 // the energy-copy climb below asks for an order that keeps the first `j` jobs of one already run: the
@@ -4451,14 +4452,69 @@ impl Brain {
                             let mut cache = open_spots.borrow_mut();
                             if cache.as_ref().is_none_or(|c| c.0 != mx.id) {
                                 let x = self.extractors();
-                                *cache = Some((
-                                    mx.id,
-                                    self.spots
-                                        .iter()
-                                        .filter(|sp| self.spot_open_in(g, sp, mx.id, &x))
-                                        .map(|sp| (sp.pos, sp.metal))
-                                        .collect(),
-                                ));
+                                let mut open: Vec<(Vec3, f32, f32)> = self
+                                    .spots
+                                    .iter()
+                                    .filter(|sp| self.spot_open_in(g, sp, mx.id, &x))
+                                    .map(|sp| (sp.pos, sp.metal, h))
+                                    .collect();
+                                // the constructors we have take these spots anyway, one after another, nearest home
+                                // first, each when its job in hand is done: a lab's constructors bring a spot forward
+                                // only from then. Counted from nothing, a second lab read the crew's whole expansion
+                                // as its own (sim cvseq f=3301, 1:50: Hovercraft Platform `x=187589` of
+                                // `got=286574`, on 8.9 metal income with a Bot Lab and 3 Construction Bots; metal
+                                // stalled 3:00-8:00; the winners on this map: a second lab at 6.7-10.2 min on 31-55)
+                                let mut crew: Vec<(f32, f32, f32)> = self
+                                    .world
+                                    .own
+                                    .values()
+                                    .filter(|o| o.done && o.id != bid && !self.army.has(o.id))
+                                    .filter_map(|o| {
+                                        let d = self.def(o.def)?;
+                                        (d.mobile && !d.commander && d.options.contains(&mx.id)).then_some(())?;
+                                        let busy = match o.job {
+                                            Job::Build { def, .. } if o.spend > 0.0 => self.def(def).map_or(0.0, |b| {
+                                                (b.cost_m / o.spend - seconds(g.frame - o.job_frame)).max(0.0)
+                                            }),
+                                            _ => 0.0,
+                                        };
+                                        Some((busy, d.speed.max(f32::EPSILON), mx.build_time / d.build_speed.max(f32::EPSILON)))
+                                    })
+                                    .collect();
+                                // and the labs standing make constructors for them too, one after another: a new lab's
+                                // constructors add only what comes before theirs would (each lab: when its next is out,
+                                // the seconds between, that constructor's speed and build time of the extractor)
+                                let mut labs_cv: Vec<(f32, f32, f32, f32)> = self
+                                    .world
+                                    .own
+                                    .values()
+                                    .filter(|o| o.done)
+                                    .filter_map(|o| {
+                                        let ld = self.def(o.def).filter(|d| d.factory)?;
+                                        let c = ld
+                                            .options
+                                            .iter()
+                                            .filter_map(|&u| self.def(u))
+                                            .filter(|u| u.mobile && u.options.contains(&mx.id))
+                                            .min_by(|a, b| a.build_time.total_cmp(&b.build_time))?;
+                                        let each = c.build_time / ld.build_speed.max(f32::EPSILON);
+                                        Some((each, each, c.speed.max(f32::EPSILON), mx.build_time / c.build_speed.max(f32::EPSILON)))
+                                    })
+                                    .collect();
+                                open.sort_by(|a, b| a.0.d2(&self.home).total_cmp(&b.0.d2(&self.home)));
+                                for sp in open.iter_mut() {
+                                    let have = crew.iter().map(|c| c.0).fold(f32::INFINITY, f32::min);
+                                    if let Some(l) = labs_cv.iter_mut().min_by(|a, b| a.0.total_cmp(&b.0)) {
+                                        if l.0 < have {
+                                            crew.push((l.0, l.2, l.3));
+                                            l.0 += l.1;
+                                        }
+                                    }
+                                    let Some(c) = crew.iter_mut().min_by(|a, b| a.0.total_cmp(&b.0)) else { break };
+                                    c.0 += sp.0.d2(&self.home) / c.1 + c.2;
+                                    sp.2 = c.0.min(h);
+                                }
+                                *cache = Some((mx.id, open));
                             }
                             // the order's extractors (where, when done), walked at each spot
                             let r = g.extractor_radius().max(1.0);
@@ -4474,12 +4530,12 @@ impl Brain {
                                 .as_ref()
                                 .map_or(&[][..], |c| &c.1[..])
                                 .iter()
-                                .map(|&(pos, metal)| {
+                                .map(|&(pos, metal, crew_done)| {
                                     let by_order = mexes
                                         .iter()
                                         .filter(|(p, _)| p.d2(&pos) < r)
                                         .map(|&(_, d)| d)
-                                        .fold(h, f32::min);
+                                        .fold(crew_done, f32::min);
                                     (
                                         pos.d2(&at) / cd.speed.max(f32::EPSILON),
                                         metal * mx.extracts,
@@ -5625,20 +5681,40 @@ impl Brain {
                 .iter()
                 .any(|&sd| self.def(sd).is_some_and(|x| x.options.contains(&job)))
         };
-        let mut own_best = f32::MIN;
-        // the spare + 1 best jobs found so far, best first; `best` is the one the new constructor would get
-        let mut top: Vec<f32> = Vec::with_capacity(spare + 2);
-        let mut best = f32::MIN;
-        let add = |v: f32, top: &mut Vec<f32>| -> f32 {
-            let i = top.partition_point(|&x| x >= v);
-            top.insert(i, v);
-            top.truncate(spare + 1);
-            if top.len() > spare {
-                top[spare]
-            } else {
-                f32::MIN
-            }
-        };
+        // every job it could take: (value begun on arrival, value lost a second it waits, seconds it holds a builder,
+        // shared with our builders). A constructor builds one job after another for its whole life; valued by its first
+        // job alone, the second Construction Bot read `best=1266` (one extractor, 8x its cost) against a Peewee's 31x,
+        // and the lab made one constructor in six minutes while 15 spots stood open (dying1 1:06; the winners on this map
+        // made their second at 2:12-2:48 and 4-7 by 5:00, 18a204/ea2503/57d1df, extractors 14-18 by 6:00)
+        let mut jobs: Vec<(f32, f32, f32, bool)> = Vec::new();
+        // when each builder of ours is free for the next of them: now for one standing spare or helping, at its job's
+        // end for one building, at the lab's build time for one being made (the shared jobs go to the first free)
+        let frees: Vec<f32> = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done && !self.army.has(o.id))
+            .filter(|o| self.def(o.def).is_some_and(|d| d.builder && d.mobile))
+            .map(|o| match o.job {
+                Job::Build { def, .. } => self.def(def).map_or(0.0, |b| {
+                    if o.spend > 0.0 {
+                        (b.cost_m / o.spend - seconds(g.frame - o.job_frame)).max(0.0)
+                    } else {
+                        0.0
+                    }
+                }),
+                _ => 0.0,
+            })
+            .chain(
+                self.fac_order
+                    .iter()
+                    .filter(|&(&lab, &(_, u, _))| {
+                        g.unit_order_count(lab) > 0
+                            && self.def(u).is_some_and(|d| d.builder && d.mobile)
+                    })
+                    .map(|_| build),
+            )
+            .collect();
         let straight =
             |p: Vec3| (lab.d2(&p) - cv.build_distance).max(0.0) / cv.speed.max(f32::EPSILON);
         drop(t_head);
@@ -5695,12 +5771,12 @@ impl Brain {
             let v = lives(tt + tb) * (useful * pe + (er - useful) * eco.e_floor) * left
                 - d.value(ev)
                 - cv.value(ev) * (1.0 - lives(tt + tb));
-            if shared(opt) {
-                best = add(v, &mut top);
-            } else {
-                own_best = own_best.max(v);
-            }
+            // (each second it waits is a second of its energy lost; it holds the builder for its walk and its build)
+            let rate = (v + d.value(ev)).max(0.0) / left.max(f32::EPSILON);
+            jobs.push((v, rate, tt - build + tb, shared(opt)));
         }
+        // the best spot worked out in this call, for the note: (value, spot, its hold, [travel, kept, left, metal, worth, lost])
+        let mut seen: Option<(f32, usize, f32, [f32; 6])> = None;
         let t_mexl = TimeOnDrop::new(self, "cv.mexloop");
         let ext = self.extractors();
         let shared_jobs: usize = cv
@@ -5735,7 +5811,7 @@ impl Brain {
             // job there is (those valued so far and every open spot of each extractor they share), none of these is left to it and its value can't change
             // - the walk is skipped, not cut short (rs266 38:00 replayed: `cv.line=18686/1377914` ms/spots a game
             // minute with ~40 builders spare)
-            if shared(opt) && top.len() + shared_jobs <= spare {
+            if shared(opt) && jobs.iter().filter(|j| j.3).count() + shared_jobs <= spare {
                 continue;
             }
             // the spots not yet weighed are charged as one walk (`may_take`): charged spot by spot, a walk cut halfway
@@ -5752,12 +5828,8 @@ impl Brain {
                 // (None: passed over on its bound)
                 let kept = self.cv_spot_cache.peek(&kept_key(opt, si));
                 if let Some(k) = kept {
-                    if let Some(v) = k {
-                        if shared(opt) {
-                            best = add(v, &mut top);
-                        } else {
-                            own_best = own_best.max(v);
-                        }
+                    if let Some((v, rate, dur)) = k {
+                        jobs.push((v, rate, dur, shared(opt)));
                     }
                     continue;
                 }
@@ -5790,7 +5862,7 @@ impl Brain {
                 // the spot's value at a travel time `tt` (seconds to the spot plus the lab's build); `bound`: without the
                 // rebuild, the one term that can fall as the travel grows (a spot reached too late to be raided and built
                 // again owes no rebuild) - every other term falls with the travel: less time kept, more exposed
-                let value = |tt: f32, bound: bool| -> f32 {
+                let value = |tt: f32, bound: bool| -> (f32, [f32; 6]) {
                     // kept as a builder's extractor job is: safe until a raider can be there, our share after, and only the
                     // metal something spends (our spenders' draw beyond the income, a second lab like this one included)
                     let left = (h - tt - tb).max(0.0);
@@ -5827,44 +5899,73 @@ impl Brain {
                                 tt + tb,
                             ))
                         .max(spot_met);
-                    lives(tt + tb) * (worth(m, tt + tb, left) + energy_rate(d, g) * pe * kept)
-                        - d.value(ev)
-                        - if bound { 0.0 } else { rebuild }
-                        - risk.max(cv.value(ev) * (1.0 - lives(tt + tb)))
+                    let lost = risk.max(cv.value(ev) * (1.0 - lives(tt + tb)));
+                    let w = worth(m, tt + tb, left);
+                    (
+                        lives(tt + tb) * (w + energy_rate(d, g) * pe * kept)
+                            - d.value(ev)
+                            - if bound { 0.0 } else { rebuild }
+                            - lost,
+                        [tt, kept, left, m, w, lost],
+                    )
                 };
                 // the path is no shorter than the straight line, so the value at the line's travel time bounds the spot's: a
-                // spot that can't make the jobs that count (the spare builders' and the new one's, `top`, or the best of its
-                // own) even then is passed over without the engine's path (rs267 live 18:00: `path@cv.mexloop=4987/66204`
-                // ms/queries a game minute, `options=14663/191`, the spot loop walked ~25 times per lab decision)
-                let at_least = if shared(opt) {
-                    if top.len() > spare {
-                        top[spare]
-                    } else {
-                        f32::MIN
-                    }
-                } else {
-                    own_best
-                };
+                // spot worth nothing even then is no job for anyone and is passed over without the engine's path (rs267
+                // live 18:00: `path@cv.mexloop=4987/66204` ms/queries a game minute, `options=14663/191`)
                 let t_line = TimeOnDrop::new(self, "cv.line");
-                let passed = value(self.travel_line_secs(cv, lab, s.pos) + build, true) <= at_least;
+                let passed = value(self.travel_line_secs(cv, lab, s.pos) + build, true).0 <= 0.0;
                 drop(t_line);
                 if passed {
                     self.keep(&self.cv_spot_cache, kept_key(opt, si), None);
                     continue;
                 }
                 let t_full = TimeOnDrop::new(self, "cv.full");
-                let v = value(self.travel_secs(g, cv, lab, s.pos) + build, false);
+                let (v, parts) = value(self.travel_secs(g, cv, lab, s.pos) + build, false);
                 drop(t_full);
-                self.keep(&self.cv_spot_cache, kept_key(opt, si), Some(v));
-                if shared(opt) {
-                    best = add(v, &mut top);
-                } else {
-                    own_best = own_best.max(v);
+                if seen.as_ref().is_none_or(|b: &(f32, usize, f32, [f32; 6])| v > b.0) {
+                    seen = Some((v, si, held, parts));
                 }
+                // (a second's wait loses a second of its metal at the share it is kept; it holds the builder for the walk
+                // from the last job - the lab's walk stands in for it - and its build)
+                let rate = parts[4] / parts[2].max(f32::EPSILON);
+                let job = (v, rate, parts[0] - build + tb);
+                self.keep(&self.cv_spot_cache, kept_key(opt, si), Some(job));
+                jobs.push((job.0, job.1, job.2, shared(opt)));
             }
         }
         drop(t_mexl);
-        let best = best.max(own_best);
+        // our builders take the jobs best first, each the next free builder's, begun later by its wait; the constructor
+        // is worth what the jobs come to with it against without it (the jobs only it can build are its own). The
+        // horizon bounds the wait: a job begun past it is worth nothing
+        jobs.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let sched = |with: bool| -> f32 {
+            let mut free = frees.clone();
+            if with {
+                free.push(0.0);
+            }
+            let mut sum = 0.0;
+            for &(v, rate, dur, sh) in &jobs {
+                let i = if sh {
+                    match free.iter().enumerate().min_by(|a, b| a.1.total_cmp(b.1)) {
+                        Some((i, _)) => i,
+                        None => continue,
+                    }
+                } else if with {
+                    free.len() - 1
+                } else {
+                    continue;
+                };
+                let got = v - rate * free[i];
+                if got <= 0.0 || free[i] >= h {
+                    continue;
+                }
+                sum += got;
+                free[i] += dur.max(1.0 / FPS);
+            }
+            sum
+        };
+        let best = sched(true) - sched(false);
+        let top = jobs.len();
         // and the build power it adds: income our builders and labs can't spend, fully supplied (dem_m), fills the
         // storage and is lost; a constructor spends up to its build power's draw of it - the fastest metal per
         // second among what it builds - and that metal becomes buildings at face. Builders standing spare spend it
@@ -5889,7 +5990,21 @@ impl Brain {
         let power = lives(build) * unspent.min(spend) * (h - build).max(0.0);
         // no job left for it (the builders out before it take them all, or it builds nothing: a Rector) is a job worth
         // nothing, not f32::MIN: rs168's lab line read `armrectr=-2.2e36`
-        let best = if best == f32::MIN { 0.0 } else { best };
+        let spot = seen.map_or("-".to_string(), |(v, si, held, p)| {
+            let s = &self.spots[si];
+            format!(
+                "{:.0},{:.0}:v={v:.0} tt={:.0} kept={:.0}/{:.0} held={held:.2} m={:.0} worth={:.0} lost={:.0}",
+                s.pos.x, s.pos.z, p[0], p[1], p[2], p[3], p[4], p[5]
+            )
+        });
+        self.cv_note.borrow_mut().insert(
+            (cv.id, eco.p_m == 1.0),
+            format!(
+                "[best={best:.0} jobs={top} frees={} spare={spare} power={power:.0} unspent={unspent:.0} want={want:.1} room={room:.0} life={life:.0} cost={:.0} spot={spot}]",
+                frees.iter().map(|v| format!("{v:.0}")).collect::<Vec<_>>().join("/"),
+                cv.value(ev)
+            ),
+        );
         best + power - cv.value(ev)
     }
 
@@ -6064,6 +6179,10 @@ impl Brain {
                     let Some(d) = self.def(p.1) else {
                         return format!("?={:.3}", p.0);
                     };
+                    if p.2 == "constructor" {
+                        let note = self.cv_note.borrow().get(&(d.id, true)).cloned().unwrap_or_default();
+                        return format!("{}={:.3}{note}", d.name, p.0);
+                    }
                     if p.2 != "fighter" || them.is_empty() {
                         return format!("{}={:.3}", d.name, p.0);
                     }

@@ -139,6 +139,12 @@ engine deletes it. On gate14 that was 1 to 37+ frames, 61 re-adds over the game.
 (`World::dying`) until a list leaves them out. The world model (`play.rs`) lists a corpse to the next frame, the least
 the tape shows. Still unmodelled: each unit's death-script length, which no def gives.
 
+Asked about in that frame (the AI's update comes before the frame's events, `F f` / `E 3 f` / `E 9 ...` on the tape),
+such a corpse answers in the engine as it stood. The world model answered it as gone, position (0,0,0): our Flea
+killed at their base read at (0,0), their Guard's reach from that hit (`hit_reach`) became 7428 and covered the map,
+every frame of ours read `tw=1` and nothing was built from 8:00 to 20:00 (sim cvseq20). The model now answers a corpse
+as it stood; `[ANV-HEARD] tower #id ... away (range R)` logs each hit from past a tower's range.
+
 ### Known 2026-12-04 (what the engine's site search ignores)
 
 `Map_findClosestBuildSite` (Recoil `CGameHelper::ClosestBuildPos`) tests the ground and the buildings only: it passes a

@@ -98,7 +98,10 @@ waits on; rs145). So candidate plans are played forward from `sim_state` (every 
   extractor spots nearest the lab; each adds metal x pM x `spot_hold` for the time it gets there before the plan's own
   extractor does (rs172, rs174), less what it costs: the constructor and its extractor (`value`), and the fighters the
   lab doesn't make while it builds the constructor (the lab's metal draw x its build time x `use_m`, over what is left of
-  H). A constructor is counted only when that is above 0 (sim op_site4: free, the plan bought one per open spot,
+  H). A spot counts only from when the constructors we have, and those our standing labs make one after another, would
+  take it (`crew_done`, nearest home first, each from when it is free plus its walk and build): what a new lab's
+  constructors add is how much sooner they are (sim cvseq f=3301: the Hovercraft Platform `x=187589` of `got=286574`,
+  the second lab at 1:50 with 3 extractors at 2-4 min; with the crew, `x=7371` and one lab to 5:00). A constructor is counted only when that is above 0 (sim op_site4: free, the plan bought one per open spot,
   `b10 x=69667`, while the lab weighed the same constructor at 0.245 against a Pawn's 44.2). The open spots are found once per pick, not once per plan (rs266).
 - The plan with the most `got` wins; its first job leads.
 

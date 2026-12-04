@@ -89,6 +89,7 @@ flowchart LR
 | `[ANV-HEARD] unseen weapon` | mod.rs:2856 | `unseen weapon W on #ours: carriers ...` (`none: a death blast` when no unit fires it) | [sight.md](sight.md) |
 | `[ANV-HEARD]` ghost | mod.rs:2941 | `<name> at (x,z) cells= from a hit at (x,z) reach=` | [sight.md](sight.md) |
 | `[ANV-HEARD] gone` | mod.rs:2968 | a ghost removed | [sight.md](sight.md) |
+| `[ANV-HEARD] tower` | mod.rs:2811 | `tower #id <name> at (x,z) hit #ours at (x,z), D away (range R) los= radar=`: a tower's reach grown past its range (`hit_reach`) | [sight.md](sight.md) |
 | `[ANV-GONE]` | world.rs:249 | `#id def= at (x,z) no event`: an enemy that vanished from sight with no destroy event | [sight.md](sight.md) |
 | `[ANV-CAPTURED]` | engine.rs:220, world.rs:237 | `#id to team`; `#id def= at now team`: a unit that changed team | [sight.md](sight.md) |
 | `[ANV-CAPTURE]` | mod.rs:2401 | `#id at (x,z) taken=p (+d) by #by`: capture progress on one of ours, counted as damage | [sight.md](sight.md) |

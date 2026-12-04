@@ -305,6 +305,9 @@ pub struct Brain {
     pub raid_home: Vec<(i32, f32)>,
     /// constructor_value per update: (lab def, site x, z, constructor def, at face)
     pub cv_cache: memo::Memo<(i32, i32, i32, i32, u64), f32>,
+    /// the inputs of the last constructor value worked out, per (constructor def, at face): the lab line prints them (a
+    /// constructor read `armck=8.199` with nothing behind it, dying1 1:06, while the lab made Peewees on one Construction Bot)
+    pub cv_note: std::cell::RefCell<std::collections::BTreeMap<(i32, bool), String>>,
     /// the spots an extractor def can take this frame, with what ours there extracts now (0 for a free spot): the same
     /// for every constructor and lab site, found once instead of on every walk
     pub cv_open: memo::Memo<i32, std::rc::Rc<Vec<(usize, f32)>>>,
@@ -316,7 +319,7 @@ pub struct Brain {
     pub spot_hold_cache: memo::Memo<(i32, i32, i32), SpotHold>,
     /// each spot's outcome in a constructor's value (`constructor_value_now`), kept for the pick's update so a cut walk
     /// goes on where it stopped: (lab def, lab x, z, constructor, at face, extractor, spot) -> value, None if passed over
-    pub cv_spot_cache: memo::Memo<(i32, i32, i32, i32, u64, i32, usize), Option<f32>>,
+    pub cv_spot_cache: memo::Memo<(i32, i32, i32, i32, u64, i32, usize), Option<(f32, f32, f32)>>,
     /// the enemy force's frame-invariant part and the time it was taken at (army.rs `enemy_ctx`)
     pub met_cache: std::cell::Cell<Option<(f32, army::Force)>>,
     /// When our own best order puts our first lab up, in seconds of the game: the mirror of when theirs can be (econ.rs
@@ -825,6 +828,7 @@ impl Brain {
             behind_cache: memo::Memo::new("behind_cache", memo::Forget::Never),
             raid_home: Vec::new(),
             cv_cache: memo::Memo::new("cv_cache", memo::Forget::Update),
+            cv_note: Default::default(),
             cv_open: memo::Memo::new("cv_open", memo::Forget::Frame),
             fighter_vals: memo::Memo::new("fighter_vals", memo::Forget::Frame),
             spot_hold_cache: memo::Memo::new("spot_hold_cache", memo::Forget::Update),
@@ -2803,6 +2807,14 @@ impl Brain {
         // (1232,1344) killed 13 Tidal frames at (1560,1032), 452 away, while every pick read `tw=0`)
         if let (Some(e), Some(o)) = (self.world.enemies.get(&attacker), self.world.own.get(&u)) {
             let d = e.pos.d2(&o.pos);
+            let was = self.world.hit_reach.get(&attacker).copied().unwrap_or(0.0);
+            if d > was && self.def(e.def).is_some_and(|t| !t.mobile && d > t.range_ground) {
+                g.log(&format!(
+                    "[ANV-HEARD] f={} tower #{attacker} {} at ({:.0},{:.0}) hit #{u} at ({:.0},{:.0}), {d:.0} away (range {:.0}) los={} radar={}",
+                    g.frame, self.def(e.def).map_or("-", |t| t.name.as_str()), e.pos.x, e.pos.z, o.pos.x, o.pos.z,
+                    self.def(e.def).map_or(0.0, |t| t.range_ground), e.los as u8, e.radar as u8
+                ));
+            }
             let r = self.world.hit_reach.entry(attacker).or_insert(0.0);
             *r = r.max(d);
         }

@@ -130,6 +130,15 @@ Cached per frame by a hash of the economy (rs108). What one more constructor add
 - **Metal worth** `worth(m, from, span)`: metal before the armies meet is put in the lab's best fighter (by
   (fighter value - cost) / cost) and priced by `force_value`; the rest is metal at `pM`; never under `m x pM`
   (rs046, rs054).
+- **The jobs as a schedule** (2026-12-04, sim cvseq): each job (an energy job, each open spot) carries its value, the
+  value it loses each second it waits (`rate`) and how long it holds its builder (`dur`). Our mobile builders outside the
+  army come free at their own times (`frees`: a builder's remaining build, a lab's builder under way at its build
+  time). The jobs, best first, go each to the builder free first, worth `v - rate x wait` while that is above 0 and the
+  wait is inside H; a shared job (an energy job) to any builder, an extractor only to its own taker. The new
+  constructor's worth is the schedule with it less the schedule without it. Valued by its first job only, the lab
+  made one Construction Bot at 0:42 and Peewees after (`armck=8.2` against `armpw=31`; sim dying1, metal 9/s at 3-6
+  min). The inputs go on the lab line after the constructor (`[best= jobs= frees= spare= power= unspent= want= room=
+  life= cost= spot=x,z:v= tt= kept=/ held= m= worth= lost=]`).
 - **Spare builders:** builders that come free within the constructor's build time, plus constructors being made; the
   new one gets the (spare + 1)-th best job (rs037, rs047).
 - **Life:** `(ages of the living + lifetimes of the dead) / deaths`; `lives(t) = exp(-t / life)` (rs047).
@@ -140,7 +149,7 @@ Cached per frame by a hash of the economy (rs108). What one more constructor add
   the metal capped by `want x left + room`, the risk `constructor value x (1 - held) x exposure` (rs057, rs107, rs159).
 - **Build power:** `over = max(m_inc - dem_m, m_inc + store / work - use)`, `unspent = over - spare x spend`,
   `power = lives(build) x min(unspent, spend) x (H - build)` (rs067, rs072).
-- **Result:** best job (0 if none, rs168) + power - the constructor's cost.
+- **Result:** the schedule's gain (0 if none, rs168) + power - the constructor's cost.
 
 ### Fighter batch (rs081, rs082, rs087, rs092, rs093, rs202)
 
