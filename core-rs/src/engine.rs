@@ -178,6 +178,11 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
             b.make_seen.borrow_mut().remove(&u);
         }
     }
+    // what a builder's pick reads of our base (`Brain::base_gen`): a building or builder begun, finished or lost, any loss.
+    // A created unit is read by `on_created` (below), lost ones before the handler lets them go
+    if matches!(topic, EVENT_UNIT_FINISHED | EVENT_UNIT_DESTROYED | EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED) {
+        base_changed(b, i(0), topic == EVENT_UNIT_DESTROYED);
+    }
     // created: an id read before as no one's (`unit_team`'s -1) is ours now
     if matches!(topic, EVENT_UNIT_CREATED | EVENT_UNIT_DESTROYED | EVENT_ENEMY_DESTROYED | EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED) {
         g.forget_unit(i(0));
@@ -211,7 +216,10 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
             }
             b.on_frame(g);
         }
-        EVENT_UNIT_CREATED => b.on_created(g, i(0), i(1)),
+        EVENT_UNIT_CREATED => {
+            b.on_created(g, i(0), i(1));
+            base_changed(b, i(0), false);
+        }
         EVENT_UNIT_FINISHED => b.on_finished(g, i(0)),
         EVENT_UNIT_IDLE => b.on_idle(g, i(0)),
         EVENT_UNIT_DAMAGED => {
@@ -239,5 +247,13 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
         }
         // sent for manual-fire weapons only (AISEvents.h); a unit's fire is read from its reload (Brain::micro)
         _ => {}
+    }
+}
+
+/// A unit of ours begun, finished, given or lost: the base a builder's pick reads changed, unless it is a fighter come in
+fn base_changed(b: &mut Brain, u: c_int, lost: bool) {
+    let fighter = b.world.own.get(&u).and_then(|o| b.def(o.def)).is_some_and(|d| d.mobile && !d.builder);
+    if lost || !fighter {
+        b.base_gen += 1;
     }
 }

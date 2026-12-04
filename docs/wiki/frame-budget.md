@@ -51,7 +51,9 @@ the free builders, and queues them instead of weighing them all at once (`econ.r
   found nothing, `found_nothing`), the longest unweighed first;
 - only one waiting builder a slow update: it is building or helping already, and weighing it again only asks whether a
   better job came up (40 helpers weighed every slow update took 170 s of compute per game minute, rs228 f=48600);
-- a pick cut short in the last update goes first (`pick_cut`, `econ.rs:3407`).
+- a pick cut short in the last update goes first (`pick_cut`, `econ.rs:3407`);
+- a waiting builder whose inputs have not changed since its last weighing (`PickKey`: wrecks, base, enemies known,
+  claims, the economy's class) is passed (`[ANV-SEARCH] ... unchanged:n`), not weighed again.
 
 `builders()` then calls `pick_next` once; each later frame of the update calls it again (`mod.rs:1480`).
 `pick_next` (`econ.rs:3440`) pops the next builder, passes over one that is gone, now in the army or a fight, or was
@@ -147,7 +149,9 @@ No decision reads them.
 `python -I tools/perf_check.py [run/gNN:team ...] [--to m:ss]` builds the `decide` example into `target/tools2` (never
 the release target a game may hold), replays each game's tape through the current code with `--grep ANV-TIME`, and fails
 on any minute whose `over` is above 0, that is on any frame over 33.3 ms. For each game it prints the slowest frame, the
-heaviest minute and that minute's parts, and for each failing minute its worst frame's jobs. The default set is rs266,
+heaviest minute and that minute's parts, and for each failing minute its worst frame's ten heaviest jobs. It also fails a
+replay that froze: a minute in which the live game picked and the replay neither picked, took a planned job, nor ended a
+search (`[ANV-SEARCH] total=`: a helper that weighed and kept helping decided too). The default set is rs266,
 both teams (the game that froze). It is run before every install that touches the brain.
 
 Result on 800fce3 (PROGRESS.md, 2026-12-02): PASS, slowest frame 31 ms at 1:00, heaviest minute 7.1 s of AI at 36:00

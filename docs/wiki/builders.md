@@ -62,7 +62,10 @@ then the ones that wait, the longest unweighed first. A builder waits when it is
 weighing found nothing it could take or help (`found_nothing`; rs266: two such builders headed all 120 queues of a
 minute). Only one waiting builder is queued per update: a helper is building already, so weighing it again only asks
 whether a better job came up (rs228: 40 helpers weighed every update took 170 s of compute per game minute). A pick cut
-short in the last update goes first (`pick_cut`). Claims of builders no longer building that def are released
+short in the last update goes first (`pick_cut`). A waiting builder is weighed again only when its inputs changed: the
+weighing keeps its key (`PickKey`: the wrecks, our base (a building or a non-fighter made, finished or lost), the
+enemies known, the claims and the economy's class), and the same key ends the search as `unchanged` (gate14 replayed,
+minute 22: 120 weighings, 118 of them on unchanged inputs). Claims of builders no longer building that def are released
 (econ.rs:3420).
 
 One builder is weighed a frame, by frame number, never by the clock: weighed all on the slow update's frame, ~7 builders

@@ -54,7 +54,7 @@ def build():
 
 def run(exe, game, to):
     path, _, team = game.partition(":")
-    args = [exe, os.path.join(ROOT, path), "--team", team or "0", "--grep", "ANV-TIME,ANV-PICK,ANV-PLAN"]
+    args = [exe, os.path.join(ROOT, path), "--team", team or "0", "--grep", "ANV-TIME,ANV-PICK,ANV-PLAN,ANV-SEARCH"]
     if to:
         args += ["--to", to]
     t0 = time.time()
@@ -82,6 +82,11 @@ def run(exe, game, to):
     for m in re.finditer(r"\[ANV-PICK\] f=(\d+)|\[ANV-PLAN\] f=(\d+) u=\d+ next as planned", out):
         m = re.match(r".*?(\d+)", m.group(1) or m.group(2))
         picks[int(m.group(1)) // (FPS * 60)] = picks.get(int(m.group(1)) // (FPS * 60), 0) + 1
+    # and a weighing that ended without a job (helping, reclaim): the minute's ended searches (`[ANV-SEARCH] m= total=`,
+    # the passes over a waiting builder whose inputs had not changed not among them). Counted by picks alone, a commander
+    # that weighed twice in minute 26 and kept helping read as frozen (gate14 replayed after the waiting builder's key)
+    for m in re.finditer(r"\[ANV-SEARCH\] m=(\d+) total=(\d+)", out):
+        picks[int(m.group(1))] = picks.get(int(m.group(1)), 0) + int(m.group(2))
     # the engine questions each game minute (`[ANV-ASK]`) and every one asked again for the answer it had
     asked = {int(m.group(1)): int(m.group(2)) for m in re.finditer(r"\[ANV-ASK\] m=(\d+) asked=(\d+)", done.stderr)}
     # the questions asked again for the answer they had, and the units in use, each minute (`units=`: ours and the enemy's
@@ -282,7 +287,7 @@ def main():
         for f, total, own, en, w, over in bad:
             print(f"  {f / FPS / 60:5.0f}:00  total={total / 1000:6.1f} s  worst={w:4d} ms  over={over:4d} frames "
                   f"(> {FRAME_MS:.1f} ms)  own={own} enemies={en}")
-            jobs = worst_jobs.get(f, "").split(",")[:5]
+            jobs = worst_jobs.get(f, "").split(",")[:10]
             if jobs and jobs[0]:
                 print(f"         worst frame: {' '.join(jobs)}")
         top = parts.get(heavy[0], [])[:12]

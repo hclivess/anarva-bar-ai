@@ -55,6 +55,9 @@ use crate::world::{Job, World};
 
 /// The engine's unit slow-update period (UNIT_SLOWUPDATE_RATE, frames): orders given faster than this act no sooner.
 pub const SLOW: i32 = 15;
+/// What a builder's pick reads that can change while it waits: the wrecks (`wreck_gen`), our base (`base_gen`), the foes
+/// known (`World::enemy_gen`), the sites other builders claim, and the economy's class (a store full or running empty)
+pub type PickKey = (u64, u64, u64, u64, (u8, u8));
 pub const FPS: f32 = 30.0;
 pub use budget::{ARMY_MS, BUILD, FIELD, FRAME_MS, KINDS, LOOK, LOOK_MS, PLAN, REDONE, SITE, SPOT, WALK};
 
@@ -367,6 +370,13 @@ pub struct Brain {
     pub pick_queue: std::collections::VecDeque<(i32, i32)>,
     /// builders whose last weighing found nothing to take or help, and the frame of it: they wait their turn as helpers do
     pub found_nothing: BTreeMap<i32, i32>,
+    /// bumped when a building or a builder of ours is begun, finished or lost, or any unit of ours is lost: what a
+    /// builder's pick can take, help or claim (a fighter finished changes none of it)
+    pub base_gen: u64,
+    /// what a helper's (or a builder that found nothing's) last weighing read (`pick_key`): it is weighed again when that
+    /// changed, not at every slow update (gate14 replayed, minute 22: the commander assisting, weighed every 15 frames,
+    /// each weighing every wreck again: `Feature_getReclaimLeft@reclaim.weigh` 10,231 of 10,231 asked again)
+    pub weighed_on: BTreeMap<i32, PickKey>,
     /// the frame the world was last read (`world.refresh`): the memos of a pass (`memo::Forget::Frame`) hold while the world they
     /// read stands, so the builders weighed one a frame after a slow update share them as they did weighed together
     pub epoch: i32,
@@ -805,6 +815,8 @@ impl Brain {
             spacing_gen: 0,
             pick_queue: Default::default(),
             found_nothing: Default::default(),
+            base_gen: 0,
+            weighed_on: Default::default(),
             epoch: -1,
             back_cache: memo::Memo::new("back_cache", memo::Forget::Update),
             mex_facts: memo::Memo::new("mex_facts", memo::Forget::Update),
@@ -3295,6 +3307,9 @@ impl Brain {
         let (id, n) = (h.id, h.cells.len());
         let pos = Vec3::new(pos.x, g.elevation(pos.x, pos.z), pos.z);
         let known = self.world.enemies.contains_key(&id);
+        if !known {
+            self.world.enemy_gen += 1;
+        }
         self.world.enemies.insert(
             id,
             crate::world::Enemy {
@@ -3340,6 +3355,7 @@ impl Brain {
         }
         for id in gone {
             self.world.enemies.remove(&id);
+            self.world.enemy_gen += 1;
             self.world.ghosts.retain(|h| h.id != id);
             g.log(&format!("[ANV-HEARD] f={} #{id} gone", g.frame));
         }

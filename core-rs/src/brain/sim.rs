@@ -284,8 +284,20 @@ impl State {
         crew: Option<&Crew>,
         mut rec: Option<&mut Rec>,
     ) -> Out {
+        // the step's running flows and labs' spend, kept for the run (allocated each step, they were a share of every run)
+        let mut live: Vec<usize> = Vec::with_capacity(s.flows.len());
+        let mut lab_spent: Vec<(usize, f32)> = Vec::new();
+        // the running set changes only when a flow starts (its start passed, or set by a builder or `after`) or finishes:
+        // found again then, not by every flow at every step
+        let mut rebuild = true;
+        let mut next_start = f32::INFINITY;
         while t < secs {
             let dt = STEP.min(secs - t);
+            lab_spent.clear();
+            // what this step changes, to tell a step that will repeat itself to the horizon (`steady` below)
+            let (m0, e0, taken0, hands0, toward0) = (s.m, s.e, taken, hands.len(), toward);
+            let (mm0, em0, ms0, mw0, ew0) = (out.m_missing, out.e_missing, out.m_spent, out.m_waste, out.e_waste);
+            let mut moved = false;
             if let Some(c) = crew {
                 // the run as it stands before a builder takes the next position: what an order sharing the positions
                 // before it goes on from
@@ -336,9 +348,17 @@ impl State {
                 }
             }
             // what the flows running now want
-            let live: Vec<usize> = (0..s.flows.len())
-                .filter(|&i| s.flows[i].start <= t && s.flows[i].left > 0.0)
-                .collect();
+            if rebuild || taken != taken0 || t >= next_start {
+                live.clear();
+                live.extend((0..s.flows.len()).filter(|&i| s.flows[i].start <= t && s.flows[i].left > 0.0));
+                next_start = s
+                    .flows
+                    .iter()
+                    .filter(|f| f.left > 0.0 && f.start > t)
+                    .map(|f| f.start)
+                    .fold(f32::INFINITY, f32::min);
+                rebuild = false;
+            }
             let (wm, we) = live.iter().fold((0.0, 0.0), |a, &i| {
                 (a.0 + s.flows[i].m * dt, a.1 + s.flows[i].e * dt)
             });
@@ -347,7 +367,10 @@ impl State {
             let e_avail0 = s.e + s.e_make * dt;
             let up_want = s.e_upkeep * dt;
             let pace_e = if we + up_want > 0.0 {
-                (e_avail0 / (we + up_want)).min(1.0)
+                // energy income below nothing (a plan's buildings drawing more than the team makes, the store empty)
+                // stops every job and the upkeep, never runs them backward: read as a share, it was below 0 and the jobs
+                // gave their metal back (gate14 f=1: `make=-1`, pace -0.012, a job at 6 s left grew each second)
+                (e_avail0 / (we + up_want)).clamp(0.0, 1.0)
             } else {
                 1.0
             };
@@ -355,7 +378,7 @@ impl State {
             let e_avail = e_avail0 - up;
             let m_avail = s.m + (s.m_make - s.m_upkept * (1.0 - pace_e)) * dt;
             let pace_m = if wm > 0.0 {
-                (m_avail / wm).min(1.0)
+                (m_avail / wm).clamp(0.0, 1.0)
             } else {
                 1.0
             };
@@ -373,6 +396,7 @@ impl State {
                 let f = &mut s.flows[i];
                 if f.left.is_infinite() {
                     let spent = f.m * dt * pace;
+                    lab_spent.push((i, spent));
                     // what the lab makes stands from the middle of the step on, a constructor as a fighter: both are its
                     // metal kept as a unit. Counted for fighters alone, every constructor the crew made was metal lost, and
                     // the plans that put the lab first (whose jobs wait for its constructors) read lowest (rs172 f=510-1920:
@@ -404,6 +428,7 @@ impl State {
                 let before = f.left;
                 f.left -= dt * pace;
                 if f.left <= 0.0 && before > 0.0 {
+                    moved = true;
                     // done inside the step: at the part of it the remaining work took
                     out.done[i] = t + dt * (before / (dt * pace).max(f32::EPSILON)).min(1.0);
                     s.m_make += f.gives_m;
@@ -433,9 +458,12 @@ impl State {
                     }
                 }
             }
-            for (f, a) in s.flows.iter_mut().zip(after) {
+            // a flow following another starts when that one is done: only a step that finished one can start it
+            let finished = moved;
+            for (f, a) in s.flows.iter_mut().zip(after).filter(|_| finished) {
                 if let Some((j, walk)) = *a {
                     if f.start.is_infinite() && out.done.get(j).is_some_and(|d| d.is_finite()) {
+                        moved = true;
                         f.start = out.done[j] + walk;
                     }
                 }
@@ -452,9 +480,100 @@ impl State {
             out.e_waste += (e - s.e_sto).max(0.0);
             s.m = m.clamp(0.0, s.m_sto);
             s.e = e.clamp(0.0, s.e_sto);
+            rebuild |= moved;
             t += dt;
             out.m_path.push(s.m);
             out.e_path.push(s.e);
+            // a steady step: the stores where they were, no builder taken on or made, and either nothing moving at all (a
+            // stall with nothing coming in: pace 0, every job stands as it is) or no job left to start, run or finish.
+            // Every step after it is the same one, so the whole steps to the horizon are added at once; stepped one by
+            // one, most of a plan's 1,641 seconds repeated the step before (gate14 f=1: 152 runs, 44 of the frame's 66 ms;
+            // of them 92 stood still with their energy income at 0 or below, 11 of 81 jobs taken)
+            let steady = dt == STEP
+                && !moved
+                && taken == taken0
+                && hands.len() == hands0
+                && toward == toward0
+                && s.m == m0
+                && s.e == e0
+                && (pace <= 0.0 || crew.is_none_or(|c| taken >= c.pool.len()) && s.flows.iter().enumerate().all(|(i, f)| {
+                    // done, a lab running, or a job never to start: none in the crew's pool is left, and one that follows
+                    // another (`after`) waits on a job that has not started (not done, so not running, as checked here)
+                    f.left <= 0.0
+                        || (f.left.is_infinite() && f.start <= t)
+                        || (f.start.is_infinite()
+                            && after.get(i).copied().flatten().is_none_or(|(j, _)| {
+                                !out.done.get(j).is_some_and(|d| d.is_finite())
+                                    && s.flows.get(j).is_none_or(|g| g.start.is_infinite())
+                            }))
+                }));
+            let n = ((secs - t) / STEP).floor();
+            if steady && n >= 1.0 {
+                out.m_missing += (out.m_missing - mm0) * n;
+                out.e_missing += (out.e_missing - em0) * n;
+                out.m_spent += (out.m_spent - ms0) * n;
+                out.m_waste += (out.m_waste - mw0) * n;
+                out.e_waste += (out.e_waste - ew0) * n;
+                // what stands of a lab's metal falls with the time left: the sum over the steps at t, t+1, ... t+n-1
+                // of (1 - (t_k + 1/2) / secs)
+                let share = n - (n * (t + STEP / 2.0) + n * (n - 1.0) / 2.0 * STEP) / secs.max(f32::EPSILON);
+                for &(i, spent) in &lab_spent {
+                    out.stood[i] += spent * share;
+                    out.made[i] += if crew.is_some_and(|c| c.lab.and_then(|l| c.pool.get(l)) == Some(&i) && taken < c.pool.len() && c.unit_m > 0.0) { 0.0 } else { spent * n };
+                }
+                out.m_path.extend(std::iter::repeat_n(s.m, n as usize));
+                out.e_path.extend(std::iter::repeat_n(s.e, n as usize));
+                t += STEP * n;
+            } else if dt == STEP
+                && !moved
+                && taken == taken0
+                && hands.len() == hands0
+                && s.m == m0
+                && s.e == e0
+                && crew.is_none_or(|c| taken >= c.pool.len() || hands.iter().all(|h| h.job.is_some()))
+            {
+                // the stores where they were while jobs still run: every step to the next event (a flow starting, a job
+                // done, a constructor made) is this one again, so those steps are added at once, the event's step played
+                // as before. Stepped one by one, half a late plan's steps repeated the one before (gate14 replayed,
+                // f=30166: 103,407 of 210,917 steps in 143 runs, `plans.sim=12` of a 34 ms frame)
+                let mut k = n.min(((next_start - t) / STEP).floor() - 1.0);
+                let lab_c = crew.and_then(|c| c.lab.and_then(|l| c.pool.get(l)).copied().filter(|_| taken < c.pool.len() && c.unit_m > 0.0).map(|i| (i, c.unit_m)));
+                for &i in &live {
+                    let f = &s.flows[i];
+                    if f.left.is_finite() && pace > 0.0 {
+                        k = k.min((f.left / (STEP * pace)).floor() - 1.0);
+                    }
+                }
+                let lab_step = lab_c.and_then(|(i, _)| lab_spent.iter().find(|x| x.0 == i)).map_or(0.0, |x| x.1);
+                if let Some((_, unit)) = lab_c.filter(|_| lab_step > 0.0) {
+                    k = k.min(((unit - toward) / lab_step).floor() - 1.0);
+                }
+                if k >= 1.0 {
+                    out.m_missing += (out.m_missing - mm0) * k;
+                    out.e_missing += (out.e_missing - em0) * k;
+                    out.m_spent += (out.m_spent - ms0) * k;
+                    out.m_waste += (out.m_waste - mw0) * k;
+                    out.e_waste += (out.e_waste - ew0) * k;
+                    let share = k - (k * (t + STEP / 2.0) + k * (k - 1.0) / 2.0 * STEP) / secs.max(f32::EPSILON);
+                    for &(i, spent) in &lab_spent {
+                        out.stood[i] += spent * share;
+                        if lab_c.is_some_and(|c| c.0 == i) {
+                            toward += spent * k;
+                        } else {
+                            out.made[i] += spent * k;
+                        }
+                    }
+                    for &i in &live {
+                        let f = &mut s.flows[i];
+                        if f.left.is_finite() {
+                            f.left -= STEP * pace * k;
+                        }
+                    }
+                    out.m_path.extend(std::iter::repeat_n(s.m, k as usize));
+                    out.e_path.extend(std::iter::repeat_n(s.e, k as usize));
+                    t += STEP * k;
+                }
+            }
         }
         out.m = s.m;
         out.e = s.e;

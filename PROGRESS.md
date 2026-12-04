@@ -5,6 +5,27 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: frames under 33 ms on gate14 to 31:00 (perf_check PASS)
+
+- **The gate is now gate14** (`perf_check runs/gate14/g00:0 --to 31:00`). It was FAIL: frames of 40 ms at 1:00, 17:00
+  and 19:00, and the reclaim frame at 21:00 was 29 ms replayed and 68 ms live. Now PASS, slowest 33 ms. The replay
+  parts at the same line as before (875, the f=316 idle fix).
+- **Querytardation, the waiting builders:** a helper, or a builder whose last weighing found nothing, was weighed again
+  every slow update. At minute 22, 120 weighings ran and 118 of them had unchanged inputs. Now each weighing keeps its
+  key, `PickKey`: the wrecks, the base (a building or a non-fighter made, finished or lost, `base_gen`), the enemies
+  known (`enemy_gen`), the claims and the economy's class. The same key ends the search as `unchanged`.
+- **Reclaim:** a wreck that can't beat the best without its walk risk is out before the risk is priced. One frame at
+  21:00 had made 525 `com_risk` calls (18 of its 29 ms); now 12 ms.
+- **The economy model:**
+  - Pace is clamped to [0, 1]. At gate14 f=1, a negative energy income ran jobs backward.
+  - The running set is rebuilt only when a flow starts or finishes.
+  - A step that repeats the one before (stores unmoved, no event) is jumped to the next event. At f=30166, 211k steps
+    fell to 116k. Over 31:00 every pick is the same; 24 plan lines differ only in energy copies at an identical score.
+- **The plan search:** a job's flow is made once a search per (job, job before), not again in each of 152 plans.
+  Its paths are moved, not copied.
+- **perf_check:** a freeze is read from the ended searches too. A commander that weighed twice in minute 26 and kept
+  helping no longer reads as frozen. A failing frame now shows its ten heaviest parts.
+
 ## 2026-12-04: gate13; an energy copy where the energy runs out
 
 - **gate13** (real, spectator `docs/spectator/gate13.md`): loss at 26:18, below the same-map winners on both from 3:00.

@@ -1013,6 +1013,18 @@ impl Brain {
         )
     }
 
+    /// What a waiting builder's pick reads that can change (`PickKey`)
+    pub fn pick_key(&self, g: &Game, eco: &Eco) -> crate::brain::PickKey {
+        let claims = self.claims.iter().fold(0u64, |h, c| {
+            h.wrapping_mul(1_000_003)
+                ^ (c.0 as u32 as u64) << 32
+                ^ c.1.x.to_bits() as u64
+                ^ (c.1.z.to_bits() as u64).rotate_left(16)
+                ^ (c.2 as u32 as u64).rotate_left(48)
+        });
+        (self.wreck_gen, self.base_gen, self.world.enemy_gen, claims, self.eco_class(g, eco))
+    }
+
     /// The builder's kept plan, followed when nothing it rests on changed: its next job is issued as a full pick would
     /// issue it, without weighing every job again. Returns false when there is no plan or it is stale (logged with the
     /// reason, `[ANV-PLAN] ... stale`), and the full pick runs
@@ -3565,6 +3577,10 @@ impl Brain {
         // last, at the head of all 120 queues of the minute; every pick logged that minute was a lab worth less than
         // nothing)
         self.found_nothing.retain(|id, _| idle.contains(id));
+        // kept while the builder lives and waits (a helper just weighed is out of `idle` for a slow update)
+        let own = &self.world.own;
+        self.weighed_on
+            .retain(|id, _| own.get(id).is_some_and(|o| matches!(o.job, Job::Assist(_) | Job::None)));
         let waits = |o: &crate::world::Own| {
             matches!(o.job, Job::Assist(_))
                 || o.job == Job::None && self.found_nothing.contains_key(&o.id)
@@ -3766,7 +3782,7 @@ impl Brain {
 
     fn weigh_builder(&mut self, g: &mut Game, bid: i32) {
         // weighed now: found nothing again only if `help` finds nothing either
-        self.found_nothing.remove(&bid);
+        let found_none = self.found_nothing.remove(&bid).is_some();
         // a dropped build order is no job: its spend must not price the builder's next pick (rs043: an order given
         // as a building finished was dropped by the engine every time, and its 8.4 metal/s still counted raised pM
         // from 1.00 to 7.48 at the re-pick 15 frames later, which turned every Solar and lab pick into an extractor)
@@ -3818,8 +3834,39 @@ impl Brain {
             .is_some_and(|o| matches!(o.job, Job::Assist(_)))
             || g.unit_order_count(bid) > 0;
         // the kept plan first, while nothing it rests on changed; a pick cut short is a full pick under way
-        if self.pick_jobs.as_ref().is_none_or(|p| p.0 != bid) && self.follow_plan(g, bid) {
+        let fresh = self.pick_jobs.as_ref().is_none_or(|p| p.0 != bid);
+        if fresh && self.follow_plan(g, bid) {
             return;
+        }
+        // a builder waiting (helping, or whose last weighing found nothing) is weighed again when something its pick reads
+        // changed since (`PickKey`), as a player looks at a helper again when the game gives a reason: weighed at every
+        // slow update, the commander assisting at 22:00 weighed every wreck in reach 120 times a minute, each answer the
+        // one it had (gate14 replayed, `Feature_getReclaimLeft@reclaim.weigh` 10,231 of 10,231 asked again)
+        let mut pre_eco = None;
+        let waits = self
+            .world
+            .own
+            .get(&bid)
+            .is_some_and(|o| matches!(o.job, Job::Assist(_)) || o.job == Job::None && found_none);
+        if fresh && waits {
+            let eco = self.eco(g);
+            let key = self.pick_key(g, &eco);
+            if self.weighed_on.get(&bid) == Some(&key) {
+                if let Some(o) = self.world.own.get_mut(&bid) {
+                    if matches!(o.job, Job::Assist(_)) {
+                        o.job_frame = g.frame;
+                    }
+                }
+                if found_none {
+                    self.found_nothing.insert(bid, g.frame);
+                }
+                self.search_end(bid, "unchanged");
+                return;
+            }
+            self.weighed_on.insert(bid, key);
+            pre_eco = Some(eco);
+        } else {
+            self.weighed_on.remove(&bid);
         }
         self.plans.remove(&bid);
         self.reclaim_queue.remove(&bid);
@@ -3835,7 +3882,7 @@ impl Brain {
                 // replayed, f=69)
                 *self.searches.borrow_mut().entry(bid).or_insert(0) += 1;
                 let t = TimeOnDrop::new(self, "eco");
-                let eco = self.eco(g);
+                let eco = pre_eco.take().unwrap_or_else(|| self.eco(g));
                 drop(t);
                 let t = TimeOnDrop::new(self, "jobs");
                 let jobs = self.jobs(g, &eco, bid);
@@ -4198,13 +4245,23 @@ impl Brain {
                 // played again: about half the climb's plan work (the self-play first pick: 21-36k plan jobs)
                 let resume: std::cell::RefCell<Option<(std::rc::Rc<crate::brain::sim::Rec>, usize)>> = std::cell::RefCell::new(None);
                 let rec_out: std::cell::RefCell<Option<std::rc::Rc<crate::brain::sim::Rec>>> = std::cell::RefCell::new(None);
+                // a job's flow rests on the job and the one before it (where its builder comes from, `next`): made once a
+                // search, not again in every plan that holds the pair (gate14 replayed, f=1: 12,825 `job_flow` in 152 plans)
+                let flows_kept: std::cell::RefCell<crate::det::HashMap<(usize, Option<usize>), crate::brain::sim::Flow>> =
+                    Default::default();
                 // `free`: the run with energy free (the bound on what energy copies can buy, below)
                 let eval_now = |order: &[usize], free: bool| -> Option<(f32, String, Option<usize>)> {
                     let _te = TimeOnDrop::new(self, "plans.eval");
+                    let _tp = TimeOnDrop::new(self, "plans.prep");
                     let mut st = base.clone();
                     let k0 = base.flows.len();
                     let mut ok = true;
                     for (step, &m) in order.iter().enumerate() {
+                        let prev = step.checked_sub(1).map(|p| order[p]);
+                        if let Some(f) = flows_kept.borrow().get(&(m, prev)) {
+                            st.flows.push(f.clone());
+                            continue;
+                        }
                         let Some(b) = self.def(jobs[live[m]].def) else {
                             ok = false;
                             break;
@@ -4226,15 +4283,9 @@ impl Brain {
                             .map(|q| (q.hp / b.health.max(f32::EPSILON)).clamp(0.0, 1.0))
                             .fold(0.0, f32::max);
                         let _tj = TimeOnDrop::new(self, "plans.flow");
-                        st.flows.push(self.job_flow(
-                            g,
-                            bd.build_speed,
-                            bd.build_speed,
-                            b,
-                            at,
-                            0.0,
-                            part,
-                        ));
+                        let f = self.job_flow(g, bd.build_speed, bd.build_speed, b, at, 0.0, part);
+                        flows_kept.borrow_mut().insert((m, prev), f.clone());
+                        st.flows.push(f);
                     }
                     if !ok {
                         return None;
@@ -4300,7 +4351,8 @@ impl Brain {
                     if free {
                         free_e(&mut st, crew.power);
                     }
-                    let out = {
+                    drop(_tp);
+                    let mut out = {
                         let _ts = TimeOnDrop::new(self, "plans.sim");
                         match resume.borrow_mut().take() {
                             Some((r, j)) => {
@@ -4311,6 +4363,7 @@ impl Brain {
                             None => st.run_crew(h, &crew),
                         }
                     };
+                    let _tq = TimeOnDrop::new(self, "plans.post");
                     if !free {
                         let key: Vec<(i32, u32, u32)> = order
                             .iter()
@@ -4321,7 +4374,7 @@ impl Brain {
                             .collect();
                         self.plan_paths
                             .borrow_mut()
-                            .insert(key, std::rc::Rc::new((out.m_path.clone(), out.e_path.clone())));
+                            .insert(key, std::rc::Rc::new((std::mem::take(&mut out.m_path), std::mem::take(&mut out.e_path))));
                     }
                     // what the plan has realized by the horizon: each job its value for the share of the horizon it
                     // stands (the search's measure, value x seconds waited, turned around); a lab, what it makes. Its
@@ -5140,6 +5193,7 @@ impl Brain {
         queued: &[Vec3],
     ) -> Option<(i32, Vec3, f32, f32, String)> {
         let _scope = crate::tape::Scope::new("reclaim_best");
+        let _t = TimeOnDrop::new(self, "reclaim.best");
         let o = self.world.own.get(&bid)?;
         let b = self.def(o.def)?;
         if !b.can_reclaim || b.reclaim_speed <= 0.0 || b.speed <= 0.0 {
@@ -5152,9 +5206,11 @@ impl Brain {
         }
         // as far as it can walk within the horizon: a wreck past that is not reclaimed in it
         // a wreck kept and missing from the answer is gone only where one of ours sees its place (`Game::features_in`)
+        let _tf = TimeOnDrop::new(self, "reclaim.feats");
         let feats = g.features_in(at, b.speed * h, |x| {
             self.world.own.values().any(|q| self.def(q.def).is_some_and(|d| q.pos.d2(&x) <= d.los))
         });
+        drop(_tf);
         // taken by another builder of ours already (its job is that wreck)
         // (and the ones queued after it, ours this pick included)
         let taken: Vec<Vec3> = self
@@ -5225,16 +5281,19 @@ impl Brain {
             })
             .collect();
         cand.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let _tw = TimeOnDrop::new(self, "reclaim.weigh");
         let mut best: Option<(i32, Vec3, f32, f32, String)> = None;
         let mut best_rate = 0.0f32;
         let n = worth;
         // the commander's walk to a wreck risks the game as its walk to a site does: reclaim was the one job priced
         // without it, and the commander walked alone to wrecks on their side, `over nothing pays foe=inf`, 900 from our
         // army, and died there to their commander (rs244 f=24060-24565, (644,648) to (109,970))
+        let _tc = TimeOnDrop::new(self, "reclaim.com");
         let com = b.commander.then(|| {
             let (_, raider, ready) = self.spot_hold(g);
             (self.at_stake(g, eco, b), self.com_hold(), raider, ready)
         });
+        drop(_tc);
         for (bound, f, p0, _, _) in cand {
             if bound <= best_rate {
                 break;
@@ -5287,6 +5346,13 @@ impl Brain {
             } else {
                 0.0
             };
+            // the risk is never below none: a wreck that can't beat the best without it is out before its walk is risk-priced
+            // (gate14 21:00 replayed: 525 `com_risk` in one frame, 18 of its 29 ms, the queue's 11 picks each pricing every
+            // wreck again)
+            let v0 = (keep_m + deny_m) * eco.p_m + keep_e * eco.p_e;
+            if v0 / busy.max(f32::EPSILON) <= best_rate {
+                continue;
+            }
             let (risk, army_d) = com.map_or((0.0, f32::NAN), |(stake, hold, raider, ready)| {
                 let army_d = self
                     .army
@@ -5301,7 +5367,7 @@ impl Brain {
                     army_d,
                 )
             });
-            let v = (keep_m + deny_m) * eco.p_m + keep_e * eco.p_e - risk;
+            let v = v0 - risk;
             let rate = v / busy.max(f32::EPSILON);
             if rate > best_rate {
                 best_rate = rate;

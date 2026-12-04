@@ -102,6 +102,9 @@ pub struct World {
     /// while it stands (`Brain::own_lists`)
     pub own_gen: u64,
     pub enemies: BTreeMap<i32, Enemy>,
+    /// bumped when an enemy is first known or is gone (killed, or a ghost let go): a builder's pick weighs the foes it
+    /// knows, and one weighed before is weighed again only when this or another of its inputs changed (`Brain::pick_key`)
+    pub enemy_gen: u64,
     /// metal value of enemy units we killed / of ours lost
     pub killed_m: f32,
     /// the part of `killed_m` that was their army (armed, mobile, not a builder)
@@ -337,6 +340,9 @@ impl World {
                 _ => (g.unit_pos(id), g.unit_vel(id)),
             };
             let was = self.known.get(&id).copied().unwrap_or(-1);
+            if !self.enemies.contains_key(&id) {
+                self.enemy_gen += 1;
+            }
             let e = self.enemies.entry(id).or_insert(Enemy {
                 id,
                 def: was,
@@ -441,6 +447,7 @@ impl World {
         self.flank.remove(&id);
         self.hit_reach.remove(&id);
         if let Some(e) = self.enemies.remove(&id) {
+            self.enemy_gen += 1;
             if let Some(d) = defs.get(e.def) {
                 self.killed_m += d.value(defs.e_per_m);
                 if d.mobile && d.is_armed() && !d.builder {
