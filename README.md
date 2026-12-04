@@ -175,7 +175,7 @@ A player reads the bars and works out the next half-minute in their head ("start
 engine's own rules, from the state `Brain::sim_state` reads off the live game.
 
 - A job starts when its builder reaches the site, and draws build power × cost / build time of each resource.
-- Short of a resource, every job slows by the same share (a stall slows all, it stops none). Upkeep is paid first.
+- A shortage slows every job and the upkeep by the same share; an extractor's unpaid upkeep costs its metal (Recoil `CUnit::SlowUpdate`).
 - A finished producer adds its income; a finished lab starts drawing for what it makes.
 - Converters run only on energy above the team's converter level (`mmLevel`, read live); stores cap, the rest is lost.
 
@@ -706,12 +706,11 @@ the AI's time goes: a site search for 3 Floating Converters took 19 s on land (s
 map has no water deep enough (`closest_site`, the deepest point read once), and the rings of offsets it searches are
 kept per radius.
 Water is modelled only as far as depth: a site needing water fails at once on a map without it.
+Make and upkeep come in each unit's slow update (every 15 frames, half a second's worth, the upkeep all or nothing
+beside the builders' steps: Recoil `CUnit::SlowUpdate`), so a stall cuts extraction as in the engine.
 Not modelled (don't judge these here): features and reclaim, pathing (a cliff is no detour), acceleration and turning,
 accuracy and projectile flight (every shot hits at once), build slope, water beyond the depth test, air, cloak,
 stockpiles, the D-gun. Found against the engine's source (2026-12-04 audit, Recoil and BAR master), still to model:
-- upkeep: an extractor's is asked every 15 frames, all or nothing, beside the builders (`CUnit::SlowUpdate`); unpaid,
-  it makes no metal. The world pays upkeep first, so a stall never cuts extraction (rs052: 7 extractors, metal
-  11.2 -> 6.6/s);
 - sight and radar: circles, where the engine traces rays over the ground from `losHeight`/`radarHeight`; radar off
   when deactivated, stunned or jammed;
 - combat: no flanking bonus (BAR modrules: 1.0 head-on to 2.0 from behind, Unit.cpp), no splash, no veterancy

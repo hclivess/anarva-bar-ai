@@ -11,7 +11,7 @@ the minute's slowest frame (`worst`) and the frames over that time (`over`); the
 
 A fast frame that decides nothing passes that test too: a pick cut every frame at the same place left the commander idle
 2 minutes and the frames light (vfy274, 2026-12-02). So the check also fails on a minute the live game picked in
-(`[ANV-PICK]` in its infolog) where the replay picked nothing.
+(`[ANV-PICK]` in its infolog) where the replay neither picked nor took a planned job (`[ANV-PLAN] next as planned`).
 
     python tools/perf_check.py                      # the default set: rs266, both teams, to the end
     python tools/perf_check.py runs/rs266/g00:1 --to 40:00
@@ -54,7 +54,7 @@ def build():
 
 def run(exe, game, to):
     path, _, team = game.partition(":")
-    args = [exe, os.path.join(ROOT, path), "--team", team or "0", "--grep", "ANV-TIME,ANV-PICK"]
+    args = [exe, os.path.join(ROOT, path), "--team", team or "0", "--grep", "ANV-TIME,ANV-PICK,ANV-PLAN"]
     if to:
         args += ["--to", to]
     t0 = time.time()
@@ -77,7 +77,10 @@ def run(exe, game, to):
         if m:
             parts[int(m.group(1))] = sorted(((int(ms), int(n), k) for k, ms, n in re.findall(r"(\S+)=(\d+)/(\d+)", m.group(2))), reverse=True)
     picks = {}
-    for m in re.finditer(r"\[ANV-PICK\] f=(\d+)", out):
+    # a decision is a fresh search or the planned next job taken (`[ANV-PLAN] next as planned`): a builder walking its
+    # plan is deciding, not frozen (rs275 minute 4 after the upkeep fix: three builders, all on their plans)
+    for m in re.finditer(r"\[ANV-PICK\] f=(\d+)|\[ANV-PLAN\] f=(\d+) u=\d+ next as planned", out):
+        m = re.match(r".*?(\d+)", m.group(1) or m.group(2))
         picks[int(m.group(1)) // (FPS * 60)] = picks.get(int(m.group(1)) // (FPS * 60), 0) + 1
     # the engine questions each game minute (`[ANV-ASK]`) and every one asked again for the answer it had
     asked = {int(m.group(1)): int(m.group(2)) for m in re.finditer(r"\[ANV-ASK\] m=(\d+) asked=(\d+)", done.stderr)}

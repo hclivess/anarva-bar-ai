@@ -674,7 +674,13 @@ impl Play {
 
     fn economy(&mut self) {
         let dt = 1.0 / FPS;
-        let ids: Vec<i32> = self.units.keys().copied().collect();
+        // a unit's make and upkeep come in its slow update (Recoil `CUnit::SlowUpdate`, every UNIT_SLOWUPDATE_RATE = 15
+        // frames, the units spread over them): half a second's worth at once, the upkeep all or nothing beside the
+        // builders' steps of every frame. Paid every frame before the builders, upkeep came first and a stall never cut
+        // extraction; the engine cuts it (rs052: 7 extractors, metal 11.2 -> 6.6/s)
+        let slow = 15;
+        let du = slow as f32 / FPS;
+        let ids: Vec<i32> = self.units.keys().copied().filter(|u| (self.frame + u).rem_euclid(slow) == 0).collect();
         for u in ids {
             let (t, d, built, spot) = {
                 let x = &self.units[&u];
@@ -692,9 +698,10 @@ impl Play {
             if df.wind > 0.0 {
                 made[1] += self.wind_now.min(df.wind);
             }
-            let up = df.upkeep[1].max(0.0) * dt;
+            let up = df.upkeep[1].max(0.0) * du;
             let tm = &mut self.teams[t];
-            // an upkeep the team can't pay stops the unit's own work (an extractor without energy extracts nothing)
+            // an upkeep the team can't pay stops the unit's own work (an extractor without energy extracts nothing:
+            // `if (UseResources(positiveUpkeep * 0.5f)) ... AddResources({metalExtract * 0.5f, 0})`)
             let on = up <= 0.0 || tm.cur[1] >= up;
             if on && up > 0.0 {
                 tm.cur[1] -= up;
@@ -704,10 +711,10 @@ impl Play {
             if on && df.extracts > 0.0 {
                 made[0] += df.extracts * spot;
             }
-            tm.cur[0] += made[0] * dt;
-            tm.cur[1] += made[1] * dt;
-            tm.acc[0][0] += made[0] * dt;
-            tm.acc[0][1] += made[1] * dt;
+            tm.cur[0] += made[0] * du;
+            tm.cur[1] += made[1] * du;
+            tm.acc[0][0] += made[0] * du;
+            tm.acc[0][1] += made[1] * du;
             self.units.get_mut(&u).expect("live").made = made;
         }
         // converters (BAR gadget): above the level they take their energy and give metal

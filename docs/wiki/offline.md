@@ -31,7 +31,7 @@ There are two simulators, at two depths.
 rules:
 
 - A job starts when its builder reaches the site, and draws build power × cost / build time.
-- A shortage slows every job by the same share. Upkeep is paid first.
+- A shortage slows every job and the upkeep by the same share; an extractor's unpaid upkeep costs its metal (Recoil `CUnit::SlowUpdate`).
 - A finished producer adds its income, and a finished lab starts producing.
 - Converters run above the team's converter level (`mmLevel`). The stores cap.
 

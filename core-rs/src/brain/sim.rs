@@ -10,7 +10,8 @@
 //!
 //! The engine's rules used (Spring/Recoil): a job draws build power x cost / build time of each resource per second;
 //! short of a resource, every consumer gets the share that income and stock cover (a stall slows all, it stops none);
-//! upkeep is paid first; a store holds at most its capacity and the rest is lost. Converters run on energy stock only.
+//! upkeep is not paid first: it asks beside the builders (Recoil `CUnit::SlowUpdate`, all or nothing every 15 frames),
+//! so a shortage cuts it by the same share, and the extractors' metal with it (rs052: metal 11.2 -> 6.6/s); a store holds at most its capacity and the rest is lost. Converters run on energy stock only.
 //! Every number comes from the State, which `Brain::sim_state` fills from the unit defs and the live game.
 
 /// One consumer: a builder's job, or a lab making units.
@@ -43,6 +44,9 @@ pub struct State {
     pub e_make: f32,
     /// energy/s standing units draw whatever is built (extractors, radar)
     pub e_upkeep: f32,
+    /// of `m_make`, the metal/s made only while its upkeep is paid: the extractors' (Recoil `CUnit::SlowUpdate`:
+    /// `if (UseResources(positiveUpkeep * 0.5f)) ... AddResources({metalExtract * 0.5f, 0})`)
+    pub m_upkept: f32,
     /// energy/s our converters can take, and the metal each energy turns into
     pub conv_e: f32,
     pub conv_m_per_e: f32,
@@ -319,11 +323,6 @@ impl State {
                     taken += 1;
                 }
             }
-            // upkeep first
-            let e_avail0 = s.e + s.e_make * dt;
-            let up = (s.e_upkeep * dt).min(e_avail0);
-            let e_avail = e_avail0 - up;
-            let m_avail = s.m + s.m_make * dt;
             // what the flows running now want
             let live: Vec<usize> = (0..s.flows.len())
                 .filter(|&i| s.flows[i].start <= t && s.flows[i].left > 0.0)
@@ -331,13 +330,20 @@ impl State {
             let (wm, we) = live.iter().fold((0.0, 0.0), |a, &i| {
                 (a.0 + s.flows[i].m * dt, a.1 + s.flows[i].e * dt)
             });
-            let pace_m = if wm > 0.0 {
-                (m_avail / wm).min(1.0)
+            // the upkeep asks beside the builders, not before them: a shortage cuts both by the share stock and income
+            // cover, and an extractor whose upkeep goes unpaid makes no metal
+            let e_avail0 = s.e + s.e_make * dt;
+            let up_want = s.e_upkeep * dt;
+            let pace_e = if we + up_want > 0.0 {
+                (e_avail0 / (we + up_want)).min(1.0)
             } else {
                 1.0
             };
-            let pace_e = if we > 0.0 {
-                (e_avail / we).min(1.0)
+            let up = up_want * pace_e;
+            let e_avail = e_avail0 - up;
+            let m_avail = s.m + (s.m_make - s.m_upkept * (1.0 - pace_e)) * dt;
+            let pace_m = if wm > 0.0 {
+                (m_avail / wm).min(1.0)
             } else {
                 1.0
             };
@@ -445,8 +451,8 @@ impl State {
             })
             .collect();
         format!(
-            "m={:.1}/{:.0} e={:.1}/{:.0} make={:.2}/{:.2} upkeep={:.2} conv={:.1}/{:.4} level={:.3} flows={}",
-            self.m, self.m_sto, self.e, self.e_sto, self.m_make, self.e_make, self.e_upkeep, self.conv_e, self.conv_m_per_e, self.conv_level,
+            "m={:.1}/{:.0} e={:.1}/{:.0} make={:.2}/{:.2} upkeep={:.2} upkept={:.2} conv={:.1}/{:.4} level={:.3} flows={}",
+            self.m, self.m_sto, self.e, self.e_sto, self.m_make, self.e_make, self.e_upkeep, self.m_upkept, self.conv_e, self.conv_m_per_e, self.conv_level,
             if flows.is_empty() { "-".to_string() } else { flows.join(";") }
         )
     }
@@ -465,6 +471,8 @@ impl State {
         let (e, e_sto) = pair("e=")?;
         let (m_make, e_make) = pair("make=")?;
         let e_upkeep = get("upkeep=")?.parse().ok()?;
+        // states logged before the extractors' metal was tied to their upkeep (2026-12-04) cut none
+        let m_upkept = get("upkept=").and_then(|v| v.parse().ok()).unwrap_or(0.0);
         let (conv_e, conv_m_per_e) = pair("conv=")?;
         // states logged before the level was (rs122) read as converting on any stock
         let conv_level = get("level=").and_then(|v| v.parse().ok()).unwrap_or(0.0);
@@ -500,6 +508,7 @@ impl State {
             m_make,
             e_make,
             e_upkeep,
+            m_upkept,
             conv_e,
             conv_m_per_e,
             conv_level,
@@ -521,6 +530,7 @@ mod tests {
             m_make: 2.0,
             e_make: 25.0,
             e_upkeep: 0.0,
+            m_upkept: 0.0,
             conv_e: 0.0,
             conv_m_per_e: 0.0,
             conv_level: 0.0,

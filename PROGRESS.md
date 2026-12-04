@@ -5,6 +5,25 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: upkeep asks beside the builders, as in the engine (up01)
+
+- **The rule** (Recoil `CUnit::SlowUpdate`, Unit.cpp:1134-1141): each unit pays half a second of upkeep every 15 frames,
+  all or nothing, with no priority over the builders; an extractor whose upkeep isn't paid makes no metal. `sim.rs` paid
+  upkeep first and `play.rs` paid it every frame; both now follow the engine. The model cuts upkeep by the shortage's
+  share and the extractors' metal with it (`[ANV-SIM] upkept=`). The world pays make and upkeep in each unit's slow
+  update, staggered by id.
+- **A double count removed** (`econ.rs` `sim_state`): the model started from the measured metal income. That income
+  already held a stall's cut and BAR's converter metal (the gadget pays through `SetUnitResourcing`), and the model then
+  cut and added them again. It now starts from the metal the facts make (`m_full`).
+- **sim_check, 30 s ahead.** up01 (this code, rs279 tape, 8 min): metal |err| 39, energy 107. wind01 (before):
+  metal 113, energy 305.
+- **Against the Supreme Isthmus winners** (`vs_winners --map`, up01, team 0): lab at 18 s (winners 33/45/64). The largest
+  gaps are the 8:00 bank (1 vs 842) and the 5:00-7:00 energy income (110-137 vs 358-605). Metal income sits at 4.3 from
+  5:00 to 7:00 (4 extractors with 3 upkept); the next gap to work is the energy.
+- **perf_check** (rs275, to 25:00): PASS, slowest frame 24 ms. Its freeze check counted only fresh searches, so a minute
+  in which every builder took its planned next job (`[ANV-PLAN] next as planned`, rs275 minute 4) read as frozen. It
+  now counts planned jobs as decisions.
+
 ## 2026-12-04: the wind read from the game; the engine's rules audited
 
 - **The wind was never read.** `energy_rate` took (min+max)/2 of the map's wind range (10 on Supreme Isthmus, 1..19);

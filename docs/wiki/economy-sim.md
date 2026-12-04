@@ -43,7 +43,8 @@ flowchart TD
   - a job draws build power x cost / build time;
   - short of a resource, every consumer gets the same share that income and stock cover (a stall slows all, stops
     none);
-  - upkeep is paid first;
+  - upkeep asks beside the builders, not first (Recoil `CUnit::SlowUpdate`): a shortage cuts it by the same share, and
+    an extractor's metal with its unpaid upkeep (`[ANV-SIM] upkept=`);
   - a store keeps at most its capacity, and the rest is lost;
   - converters run on the energy stock above the level.
 - **Step:** `STEP = 1.0` s (sim.rs:110).

@@ -101,6 +101,8 @@ pub struct Eco {
     pub e_build: f32,
     /// metal/s we make with every upkeep paid: what stands makes, extractors at their spots' yield
     pub m_full: f32,
+    /// of `m_full`, what is made only while its upkeep is paid (the extractors')
+    pub m_upkept: f32,
 }
 
 impl Eco {
@@ -324,7 +326,7 @@ impl Brain {
         };
         // what stands draws (upkeep, read from the defs: extractors 3/s each) and makes with that upkeep paid; a converter's
         // draw is its own choice (it switches off short), so it is not upkeep
-        let (mut e_upkeep, mut m_full) = (0.0, 0.0);
+        let (mut e_upkeep, mut m_full, mut m_upkept) = (0.0, 0.0, 0.0);
         for o in self.world.own.values().filter(|o| o.done) {
             let Some(d) = self.def(o.def) else { continue };
             // the engine gives a producer's output as negative upkeep (a solar -20): that is income, not draw (rs053:
@@ -334,13 +336,17 @@ impl Brain {
             }
             m_full += d.make_m;
             if d.extracts > 0.0 {
-                m_full += self
+                let x = self
                     .spots
                     .iter()
                     .map(|s| (s.pos.d2(&o.pos), s.metal))
                     .min_by(|x, y| x.0.total_cmp(&y.0))
                     .map_or(0.0, |x| x.1)
                     * d.extracts;
+                m_full += x;
+                if d.upkeep_e > 0.0 {
+                    m_upkept += x;
+                }
             }
         }
         // what our building draws in energy: our own sum, or what the engine measures drawn less the upkeep and our
@@ -445,7 +451,7 @@ impl Brain {
                 let left = (1.0 - o.progress).max(0.0) * d.build_time;
                 (energy_rate(d, g), if bp > 0.0 { left / bp } else { f32::INFINITY })
             }).collect(),
-            e_upkeep, e_build: (dem_e - e_upkeep).max(e_build), m_full,
+            e_upkeep, e_build: (dem_e - e_upkeep).max(e_build), m_full, m_upkept,
         }
     }
 
@@ -653,12 +659,13 @@ impl Brain {
             .filter_map(|o| self.def(o.def))
             .map(|d| energy_rate(d, g) + d.upkeep_e.max(0.0))
             .sum();
-        let measured = g.income(g.res_m) > 0.0 || g.income(g.res_e) > 0.0;
-        let (m_make, e_make) = if measured {
-            (g.income(g.res_m), g.income(g.res_e))
-        } else {
-            (eco.m_full, e_full)
-        };
+        // metal: what stands makes with its upkeep paid, from the facts (`m_full`); the model applies a shortage's cut
+        // itself (`m_upkept`). The engine's measured income already holds that cut and the converters' metal (BAR's gadget
+        // pays it as the converter's own make, `SetUnitResourcing("umm")`), which the model adds again: read as the
+        // start, a stall was cut twice and converting counted twice (2026-12-04). Energy: the engine's measure (wind and
+        // tidal as they blow), the facts before it has measured anything
+        let m_make = eco.m_full;
+        let e_make = if g.income(g.res_e) > 0.0 { g.income(g.res_e) } else { e_full };
         super::sim::State {
             m: eco.m_cur,
             e: eco.e_cur,
@@ -667,6 +674,7 @@ impl Brain {
             m_make,
             e_make,
             e_upkeep: eco.e_upkeep,
+            m_upkept: eco.m_upkept,
             conv_e,
             conv_m_per_e: 1.0 / self.defs.e_per_m,
             // the gadget's level; a game without it has no gadget running them on a level (any stock then)
