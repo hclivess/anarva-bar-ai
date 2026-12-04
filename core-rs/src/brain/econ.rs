@@ -4770,16 +4770,18 @@ impl Brain {
                         .values()
                         .any(|o| self.def(o.def).is_some_and(|d| d.factory && !d.mobile));
                     if no_lab {
+                        // (an order with no lab in it puts theirs no sooner than its end: the clock must exist once a
+                        // plan does, or `their_first` would read no raid for good)
                         let mut at = seconds(g.frame);
                         let mut prev: Option<usize> = None;
                         for &m in &order {
                             at += prev.map_or(own[m], |k| walk[k][m]) + build[m];
                             prev = Some(m);
                             if self.def(jobs[live[m]].def).is_some_and(|d| d.factory) {
-                                self.plan_lab.set(Some(at));
                                 break;
                             }
                         }
+                        self.plan_lab.set(Some(at));
                     }
                 }
             }

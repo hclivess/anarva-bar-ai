@@ -47,6 +47,14 @@ flowchart TD
     lab, and kept once ours stands. They face the same choice, so their lab stands no sooner than our best order puts
     ours.
     - rs170: `ready=25`, every spot raided from 0:25, four Sentries before the lab at 4:05; BARb's lab stood at 1:14.
+  - **Before our first plan** there is no mirror, and no raid is counted (`ready=inf`). The first plan is drawn with
+    nothing of theirs able to come, and the lab it puts up is the clock from then on. A plan with no lab in it puts
+    their lab no sooner than the plan's end.
+    - gate11: the physical floor stood in at 0:00 (`ready=25`). Every spot read as raided, and the first plan put the
+      lab first at 0:31. That lab became their clock, so their first fighter was forecast at the middle by 0:50,
+      against 1:30 in truth (`raid_check gate11`). We stayed on 3 extractors from 2:00 to 4:00.
+    - In memory from gate11's tape (op00 the old clock, op01 this one), metal income at 2:00/3:00/4:00 went from
+      4.3/11.2/13.5 to 8.9/13.5/18.1. The same-map winners had 8.9/13.5/15.8.
 - **`spot_hold`** (est/hold.rs:347) returns three values:
   - `held`: our share of the fight. It sets our army members plus our commander (`home_mix`), against `enemy_mix`,
     against the enemy force.

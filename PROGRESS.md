@@ -5,6 +5,35 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: gate11 (new gate tape), lost at 25:20; the raid clock before the first plan
+
+- **Result:** a loss at 25:20, the first game of bccca9f (Wind Turbine blocked) and 63a8659 (their base).
+  - Below the 1v1 winners on Comet Catcher on both economy and army from 3:00 (gate10: 5:00).
+  - The spectator note is [docs/spectator/gate11.md](docs/spectator/gate11.md).
+- **Checks of the two fixes:**
+  - No Wind Turbine was ever an option or an order: 0 never-held orders (gate10: 5).
+  - `their_home` was 612 from their start from 5:30 to the end. Before that it was 2,592 off, and 5,222 off at
+    2:30-5:30, after a look ruled out the box centre.
+- **Found: the opening's raid clock was its own echo.**
+  - With no plan yet, the physical floor (0:25) stood for their first fighter. The first plan then read every
+    extractor as raided and put the lab first (0:31). That lab became their clock.
+  - `raid_check gate11`: their first fighter was forecast at the middle by 0:50; in truth it came at 1:30.
+  - We held 3 extractors from 2:00 to 4:00 against the winners' 3/5/7. The builders made a tower, Solars and a radar
+    instead.
+- **Fix:** no raid is counted before our first plan. The lab that plan puts up is the clock (see
+  [raid-model](docs/wiki/raid-model.md#the-clock-of-their-first-fighter)).
+  - In memory from gate11's tape (op00 the old clock, op01 this one), metal income at 2:00/3:00/4:00 went from
+    4.3/11.2/13.5 to 8.9/13.5/18.1, against the winners' 8.9/13.5/15.8. Army at 3:00 went from 183 to 237 (winners
+    341).
+  - The lab still comes first (0:25): the plan's economy run gains build power from the lab's constructors. Left
+    as it is, since the curves meet the winners'.
+- **gate11 is the gate tape** (it carries the `unitdef_blocked_*` answers gate10 lacked): `perf_check runs/gate11/g00:0`.
+- **Still open from gate11:**
+  - The army sat at `attack=0` with 1.6-3.1x the enemy's strength from 13:00, and judged itself even
+    (`ours=13236 enemy=12976`).
+  - No advanced lab in 25 minutes.
+  - 17 frames over 33 ms, the worst 95 ms (a 45-job plan search after `a building lost on its ground`).
+
 ## 2026-12-04: gate10 (new gate tape), lost at 19:38; the Wind Turbine was blocked by the game
 
 - **Result:** loss at 19:38 (4163e48). We were below the 1v1 winners on this map on both economy and army from 5:00

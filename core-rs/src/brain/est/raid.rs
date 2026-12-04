@@ -171,11 +171,16 @@ impl Brain {
     /// every spot raided from 0:25, four Sentries before the lab at 4:05; BARb's lab at 1:14). A player reads the
     /// opponent's opening by their own: they face the same choice, so their lab stands no sooner than our best order puts
     /// ours (`plan_lab`, the order search), and their first fighter one build after it.
+    /// Before our first plan there is no such clock, and the physical floor stood in: `ready=25` at 0:00 made every spot
+    /// read raided, the first plan put the lab first (0:31, no extractor before it) and that lab became their clock, a
+    /// fixed point of its own making (gate11 raid_check: their first fighter forecast at the middle by 0:50, in truth
+    /// 1:30; the winners on Comet Catcher put three extractors and two energy before the lab at 1:17). A player's first
+    /// plan is drawn with nothing of theirs able to come yet, and the lab it puts is the clock from then on.
     pub fn their_first(&self) -> f32 {
         self.their_first_physical().max(
             self.plan_lab
                 .get()
-                .map_or(0.0, |lab| lab + self.their_unit_secs()),
+                .map_or(f32::INFINITY, |lab| lab + self.their_unit_secs()),
         )
     }
 
