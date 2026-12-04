@@ -5,6 +5,27 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-05: gate16 (real game, 8893fa0): LOSS at 30:29; the new gate tape
+
+Comet Catcher Remake 1.8, Armada vs BARb hard Cortex, spectator note docs/spectator/gate16.md. Below the 3 same-map 1v1
+winners on both economy and army from 4:00 (gate15: 6:00): metal income 13.5 vs 15.8, energy income 78 vs 150, army 366 vs
+547. Base gone at 18:00. Streak toward 10 wins: 0.
+
+- **Opening**: Vehicle Plant at 0:33 before any extractor; energy bank at 0 from 0:40 to 4:00 with 405-978 metal unspent
+  (vs_winners' top gap: unspent metal at 2:00, 405 vs 190). The commander's plan foresaw energy empty at 168 s yet priced
+  it `pE=0.017`; the Constructor Vehicle priced the same shortage ~2: two counts of one fact.
+- **Army**: 5:00-9:00 attacked (6626,2828), 2,150 from their real start (6899,684), into towers; `their_home` read as our
+  own base 18:00-29:00 (as gate15). 14:40-17:00 split into ~12 groups, 23-25 mode switches a minute, half moving.
+- **No attack-move**: no FIGHT order sent (`fight_to` has no caller); army orders are attack, defend, intercept, retreat,
+  raid moves.
+- **Querytardation**: frames all under 33 ms (worst 31 at 3:00; gate15: 20 over). `decide --check` matches the game
+  (16,435 lines), so **gate16 is the gate tape** (CLAUDE.md's perf_check command points at it). perf_check gate16 fails one
+  test: questions a unit at 17:00 97.3 against the first half's 96.6 (a fight minute, 135 units; asked again passes, 29.9
+  of 33.5). Repeats left: economy at each pick, a rejoin resent every look at 22-24, a negative-value radar re-taken ~40
+  times at 17-18.
+- **Parity** (sim_check gate16, 360 states, 30 s): metal |err| 68 (bias +18), energy 142 (bias -11); 12-15 the model's
+  flows hold 60-70% of the engine's draw.
+
 ## 2026-12-05: perf_check PASSES again; plans kept on a forecast the economy follows; a waited order read by its length
 
 - **The forecast jumps moving stores.** The 19:00 frame (46 ms, gate14 replayed f=33662) was one plan search of 236
