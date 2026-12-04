@@ -32,6 +32,13 @@ so a new gate tape is due before `perf_check`.
   (defend points swapped every 1-2 s, retreat/defend every 1-7 s), the base lost to one Leveler/Brute push, metal full
   with no energy from 15:00, and the commander re-picking ~120 times a minute 3,500 from home. gate05 records with the
   right build.
+- **gate05 crashed at load** (`docs/spectator/gate05.md`). `getFeatureDefs` counted 999 slots and wrote 998 ids, and
+  the read of wreck names asked `FeatureDef_getName(0)`. Ids of 0 are now skipped. This is the second load crash from a
+  0 left in an engine list (gate01).
+- **Splash weighed by the target side's spacing** (`Defs::spacing_of`, by target def). One median over both armies
+  made a Leveler's dps on us swing 268-529 between reads a second apart. The enemy value swung 9.6k-12.4k and the
+  defend point flipped between posts 1,700 apart (gate04 f=22207-22447). In memory the army's target changes went from
+  181 to 129 over 20 minutes (q21 to q22).
 - **Remaining repeats at 19:00 (q20):**
   - `w.refresh` health and progress;
   - `lab.site` build-site searches;

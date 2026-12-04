@@ -187,6 +187,11 @@ pub struct Defs {
     /// the ground one unit of a moving group takes, measured live (the median nearest-neighbour distance among the
     /// mobile units of each side, squared); 0 until measured, when a group is read as packed footprint to footprint
     pub spacing: f32,
+    /// the same by target def: the ground each unit of that def takes among its own side's mobile units. A blast lands
+    /// on the side it is fired at, so it is weighed by how that side stands: one median over both sides swung with the
+    /// enemy column in sight, a Leveler's dps on our army reading 268, 428, 529, 423, 269, 509 on six reads a second
+    /// apart and the defend point flipping between two posts 1,700 apart (gate04 f=22207-22447, enemy=9644-12407)
+    pub spacing_of: std::collections::BTreeMap<i32, f32>,
     /// energy income a manual-fire shot is paid from, measured live (ours; they earn as we do, as the enemy force
     /// assumes): 0 until measured
     pub e_inc: f32,
@@ -561,7 +566,9 @@ impl Defs {
         let mut fids = vec![0 as c_int; fn_ as usize];
         let fn_ = cb!(g, getFeatureDefs, fids.as_mut_ptr(), fn_).max(0) as usize;
         let by_fname: HashMap<String, c_int> =
-            fids[..fn_.min(fids.len())].iter().map(|&f| (cstr(cb!(g, FeatureDef_getName, f)), f)).collect();
+            // a slot the engine left unfilled stays 0, no def: `getFeatureDefs` counted 999 and wrote 998 ids, and
+            // `FeatureDef_getName(0)` crashed the engine at load (gate05, tape_0 lines 114408-114411)
+            fids[..fn_.min(fids.len())].iter().filter(|&&f| f > 0).map(|&f| (cstr(cb!(g, FeatureDef_getName, f)), f)).collect();
         for d in all.iter_mut() {
             let w = cstr(cb!(g, UnitDef_getWreckName, d.id));
             if let Some(&f) = by_fname.get(&w) {
@@ -636,6 +643,7 @@ impl Defs {
             cat_under,
             e_per_m,
             spacing: 0.0,
+            spacing_of: Default::default(),
             e_inc: 0.0,
             e_ours: 0.0,
             e_sto_theirs: 0.0,
@@ -686,6 +694,11 @@ impl Defs {
 
     /// Sustained damage per second unit `a` deals to unit `t`, from a's weapons against t's armour type, counting only
     /// the weapons whose target categories include t (no averages over armour classes, no manual fire).
+    /// the ground a unit of `t` takes among its side (`spacing_of`), or the overall median while none of it is seen
+    pub fn spacing_for(&self, t: &Def) -> f32 {
+        self.spacing_of.get(&t.id).copied().unwrap_or(self.spacing)
+    }
+
     pub fn dps(&self, a: &Def, t: &Def) -> f32 {
         self.dps_n(a, t, 1.0)
     }
@@ -767,7 +780,7 @@ impl Defs {
                         .sum::<f32>();
                     let fight =
                         (a.health / incoming.max(f32::EPSILON)).max(w.reload.max(1.0 / 30.0));
-                    hit * w.salvo / fight * splash(w, t, n, self.spacing)
+                    hit * w.salvo / fight * splash(w, t, n, self.spacing_for(t))
                 } else if w.manual {
                     // paid from the income, and from the store spread over the fight: the store holds store/cost shots
                     // once, and the fight lasts while the shooter lives under the fire of the n it fights (their plain
@@ -797,9 +810,9 @@ impl Defs {
                     } else {
                         f32::MAX
                     });
-                    hit.min(t.health) * w.salvo * rate * splash(w, t, n, self.spacing)
+                    hit.min(t.health) * w.salvo * rate * splash(w, t, n, self.spacing_for(t))
                 } else {
-                    hit * w.salvo / w.reload.max(1.0 / 30.0) * splash(w, t, n, self.spacing)
+                    hit * w.salvo / w.reload.max(1.0 / 30.0) * splash(w, t, n, self.spacing_for(t))
                 }
             })
             .sum()
@@ -969,6 +982,7 @@ mod tests {
             cat_under: 0,
             e_per_m: 1.0,
             spacing: 0.0,
+            spacing_of: Default::default(),
             e_inc: 0.0,
             e_ours: 0.0,
             e_sto_theirs: 0.0,
@@ -1017,6 +1031,7 @@ mod tests {
             cat_under: 0,
             e_per_m: 1.0,
             spacing: 0.0,
+            spacing_of: Default::default(),
             e_inc: 150.0,
             e_ours: 0.0,
             e_sto_theirs: 500.0,
@@ -1078,6 +1093,7 @@ mod tests {
             cat_under: 0,
             e_per_m: 1.0,
             spacing: 0.0,
+            spacing_of: Default::default(),
             e_inc: 0.0,
             e_ours: 0.0,
             e_sto_theirs: 0.0,

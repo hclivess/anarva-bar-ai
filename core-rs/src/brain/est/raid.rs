@@ -598,7 +598,7 @@ impl Brain {
             bits(&mix),
             self.defs.e_inc.to_bits(),
             self.defs.e_sto_theirs.to_bits(),
-            self.defs.spacing.to_bits(),
+            self.spacing_gen,
         );
         if let Some(v) = self.en_cache.get(self.stamp_of(crate::brain::memo::Forget::Frame), &key) {
             return v;

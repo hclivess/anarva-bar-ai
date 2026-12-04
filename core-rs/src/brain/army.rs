@@ -296,7 +296,7 @@ impl Brain {
         let stamp = (
             self.defs.e_inc.to_bits(),
             self.defs.e_sto_theirs.to_bits(),
-            self.defs.spacing.to_bits(),
+            self.spacing_gen,
             self.defs.landed_n,
         );
         let key = (
@@ -351,43 +351,48 @@ impl Brain {
     /// The ground one unit of a moving group takes: the median distance from each mobile unit to its nearest mobile
     /// neighbour of its own side, over ours and the enemies in sight, squared. The median, as a unit alone across the
     /// map is not in any group a blast would hit. 0 (packed, footprint to footprint) until two units stand together.
-    fn group_spacing(&self) -> f32 {
+    fn group_spacing(&self) -> (f32, std::collections::BTreeMap<i32, f32>) {
         let mobile = |d: i32| self.def(d).is_some_and(|d| d.mobile);
-        let ours: Vec<Vec3> = self
+        let ours: Vec<(i32, Vec3)> = self
             .world
             .own
             .values()
             .filter(|o| o.done && mobile(o.def))
-            .map(|o| o.pos)
+            .map(|o| (o.def, o.pos))
             .collect();
-        let theirs: Vec<Vec3> = self
+        let theirs: Vec<(i32, Vec3)> = self
             .world
             .enemies
             .values()
             .filter(|e| e.los && !e.building && mobile(e.def))
-            .map(|e| e.pos)
+            .map(|e| (e.def, e.pos))
             .collect();
         let mut near: Vec<f32> = Vec::new();
+        let mut by: std::collections::BTreeMap<i32, Vec<f32>> = Default::default();
         for side in [&ours, &theirs] {
-            for (i, p) in side.iter().enumerate() {
+            for (i, (def, p)) in side.iter().enumerate() {
                 let d = side
                     .iter()
                     .enumerate()
                     .filter(|&(j, _)| j != i)
-                    .map(|(_, q)| p.d2(q))
+                    .map(|(_, (_, q))| p.d2(q))
                     .fold(f32::MAX, f32::min);
                 if d < f32::MAX {
                     near.push(d);
+                    by.entry(*def).or_default().push(d);
                 }
             }
         }
-        if near.is_empty() {
-            return 0.0;
-        }
-        near.sort_by(|a, b| a.total_cmp(b));
         // squared: `splash` sets it against a footprint's area (elmos^2). The distance itself went there until rs180, so
         // Pawns 144 apart read as packed (`spacing=12` in the log, its root) and every blast as hitting the whole group
-        near[near.len() / 2].powi(2)
+        let median = |v: &mut Vec<f32>| {
+            v.sort_by(|a, b| a.total_cmp(b));
+            v[v.len() / 2].powi(2)
+        };
+        if near.is_empty() {
+            return (0.0, Default::default());
+        }
+        (median(&mut near), by.into_iter().map(|(d, mut v)| (d, median(&mut v))).collect())
     }
 
     pub fn force_of(&self, units: &[(i32, f32)], against: &[(i32, f32)]) -> Force {
@@ -2013,8 +2018,10 @@ impl Brain {
             g.log(&format!("[ANV-WEDGED] f={} #{u} free", g.frame));
         }
         self.army.stuck = stuck;
-        let spacing = self.group_spacing();
-        if spacing != self.defs.spacing {
+        let (spacing, spacing_of) = self.group_spacing();
+        if spacing != self.defs.spacing || spacing_of != self.defs.spacing_of {
+            self.defs.spacing_of = spacing_of;
+            self.spacing_gen = self.spacing_gen.wrapping_add(1);
             // splash reads it: every dps changes, and the forces taken this frame with it (`force_ctx`, `our_force_met`).
             // Kept, the force values after it differed from the same values taken fresh (rs264 decide f=10950: a post's
             // `held=39` cached against 32 fresh)

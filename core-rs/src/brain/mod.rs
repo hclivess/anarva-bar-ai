@@ -254,6 +254,8 @@ pub struct Brain {
     pub dps_cache: memo::Memo<(i32, Vec<(i32, u32)>), f32>,
     /// the stamp `dps_cache` turns by: their energy income and store, the group spacing (bits), the shots measured
     pub dps_gen: memo::Gen<(u32, u32, u32, u64)>,
+    /// bumped when any side's spacing moves (`group_spacing`): the dps cache's stamp
+    pub spacing_gen: u32,
     /// How a raid comes to each of our buildings, by the raid's reach (`raid_ways`), kept as the behind cache is
     pub raid_way_cache: memo::Memo<u32, std::rc::Rc<Vec<econ::RaidWay>>>,
     /// `raid_paths` by (path type, building id), for their base it was found from (the key, with the path type last asked
@@ -785,6 +787,7 @@ impl Brain {
             en_cache: memo::Memo::new("en_cache", memo::Forget::Frame),
             dps_cache: memo::Memo::new("dps_cache", memo::Forget::Stamp),
             dps_gen: Default::default(),
+            spacing_gen: 0,
             pick_queue: Default::default(),
             found_nothing: Default::default(),
             epoch: -1,
