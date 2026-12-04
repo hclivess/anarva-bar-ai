@@ -135,6 +135,9 @@ pub struct Brain {
     /// lies within the search's radius of where it is asked about and no building of ours lands on its body or door lane
     /// (`forget_ground`)
     pub lab_sites: std::cell::RefCell<Vec<(i32, f32, Vec3, i32, String, i32)>>,
+    /// Where a lab search found no site (def, centre, radius, the update it was last used): no site within that disk
+    /// until a building goes (`forget_ground`); bounded by the searches in use
+    pub lab_none: std::cell::RefCell<Vec<(i32, Vec3, f32, i32)>>,
     pub ctr: Counters,
     /// each unit's step to a firing place (`[ANV-STEP]`): the target, the place and the frame by which it must have fired
     /// (the walk there at its speed and one reload), and whether it has reached the place (from then, one reload more)
@@ -206,7 +209,7 @@ pub struct Brain {
     /// the plans a builder's search played in its pick so far (builder, order by job kind and site -> its worth)
     pub plan_seen: std::cell::RefCell<(
         i32,
-        crate::det::HashMap<Vec<(i32, u32, u32)>, Option<(f32, String)>>,
+        crate::det::HashMap<Vec<(i32, u32, u32)>, Option<(f32, String, bool)>>,
     )>,
     /// the stores (metal, energy, each whole second) each plan played in this pick foresaw, by the same key as
     /// `plan_seen`: the winner's are kept with its plan (econ::Plan::path). Cleared with `plan_seen`
@@ -386,7 +389,8 @@ pub struct Brain {
     /// where a threatened unit was sent out of reach (`[ANV-SAFE] leave`): kept while it is still out of every foe's reach
     pub leave_to: BTreeMap<i32, Vec3>,
     /// bumped by what makes every builder's plan stale: a building or builder of ours lost or hit, a lab done
-    pub plan_gen: u64,
+    /// builders whose plan a building lost made stale (`on_destroyed`): one with a job on its ground, and the nearest
+    pub plan_lost: std::collections::BTreeSet<i32>,
     /// labs done (unit, frame), kept while a plan made before them stands (`Plan::labs_due`)
     pub labs_done: Vec<(i32, i32)>,
     /// bumped when a wreck can have appeared (a unit of ours or theirs died): a plan followed then looks at wrecks again
@@ -738,6 +742,7 @@ impl Brain {
             slope_w,
             lab_facing: Default::default(),
             lab_sites: Default::default(),
+            lab_none: Default::default(),
             ctr: Counters::default(),
             step_at: Default::default(),
             out_of_aim: Default::default(),
@@ -831,7 +836,7 @@ impl Brain {
             plans: BTreeMap::new(),
             reclaim_queue: BTreeMap::new(),
             leave_to: BTreeMap::new(),
-            plan_gen: 0,
+            plan_lost: Default::default(),
             labs_done: Vec::new(),
             wreck_gen: 0,
             leave_claim: BTreeMap::new(),
@@ -2085,6 +2090,10 @@ impl Brain {
         // a kept lab site stays while the building is off its body and its door lane: the only ground its choice read
         // besides the walk from each door, which a building off the lab moves alike for every facing
         let on = site::body(d, at, 0);
+        if freed {
+            // a building gone can open a site where none was; one put up only closes ground
+            self.lab_none.borrow_mut().retain(|e| e.1.d2(&at) > e.2 + econ::footprint_half(d));
+        }
         self.lab_sites.borrow_mut().retain(|e| {
             self.def(e.0).is_none_or(|ld| {
                 !site::body(ld, e.2, e.3).overlaps(&on) && !site::lane(ld, e.2, e.3).overlaps(&on)
@@ -2270,10 +2279,34 @@ impl Brain {
 
     pub fn on_destroyed(&mut self, g: &mut Game, u: i32, attacker: i32) {
         self.plan_was.remove(&u);
-        // a building or a builder of ours lost changes what every plan rests on (a spot to take again, a builder fewer) (econ::follow_plan); a fighter lost in the
-        // field does not, but it can leave a wreck
-        if self.world.own.get(&u).and_then(|o| self.def(o.def)).is_some_and(|d| !d.mobile || d.builder) {
-            self.plan_gen += 1;
+        self.plan_lost.remove(&u);
+        // a building of ours lost is a job more (its ground to take again), weighed by the builder nearest it, as a
+        // player sends one; and a plan with a job on its ground is weighed again. The rest stand: a builder fewer
+        // shows in the economy against each plan's forecast, and a raider at a site in `foe_reach`. Every plan thrown
+        // away at any loss was 501 of 650 plans let go (gate06 replayed to 25:00), each a full search of every job
+        if let Some((at, half)) = self
+            .world
+            .own
+            .get(&u)
+            .and_then(|o| self.def(o.def).filter(|d| !d.mobile).map(|d| (o.pos, econ::footprint_half(d))))
+        {
+            let on: Vec<i32> = self
+                .plans
+                .iter()
+                .filter(|(_, p)| {
+                    p.jobs.iter().any(|(j, _)| {
+                        j.pos.d2(&at) <= half + self.def(j.def).map_or(0.0, econ::footprint_half)
+                    })
+                })
+                .map(|(b, _)| *b)
+                .collect();
+            let near = self
+                .plans
+                .keys()
+                .filter_map(|b| self.world.own.get(b).map(|o| (*b, o.pos.d2(&at))))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|x| x.0);
+            self.plan_lost.extend(on.into_iter().chain(near));
         }
         self.wreck_gen += 1;
         self.plans.remove(&u);

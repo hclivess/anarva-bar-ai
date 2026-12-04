@@ -32,6 +32,17 @@ so a new gate tape is due before `perf_check`.
   (defend points swapped every 1-2 s, retreat/defend every 1-7 s), the base lost to one Leveler/Brute push, metal full
   with no energy from 15:00, and the commander re-picking ~120 times a minute 3,500 from home. gate05 records with the
   right build.
+- **Querytardation in the builders' search, from gate06 replayed to 25:00:**
+  - **Lab sites.** 11,759 searches came down to 1,341. A search that found no site is now kept: 8,112 had found none and
+    were searched again at every pick. The kept site answers any radius, and the search centre is on a grid of the lab's
+    width. Kept sites now stay while a builder can still ask, not one update. `Map_findClosestBuildSite@lab.site` has
+    left the heaviest list.
+  - **Plans.** A building lost now stales only the plans with a job on its ground, plus the nearest builder's. Before,
+    any building or builder lost threw away every plan. Those drops went from 501 to 143.
+  - **Energy copies.** Climbed only when the run lacked what energy buys. They still win at 23-24:00, so the climb stays
+    there.
+  - **Result.** The AI's time at 25:00 went from 4.6 s to 3.7 s a minute. perf_check still FAILs, on 10-18 frames a
+    minute at 23-25:00: 128-142 ms plan searches of up to 431 economy runs, and `site`/`order` at 74 ms.
 - **gate06: the new gate tape** (lost 33:53, commander killed at home; `docs/spectator/gate06.md`). Trades 21.6k
   killed / 47.9k lost (gate04 4.7k/24.3k); the army is above the 1v1 winners' median 13:00-32:00, the base held the
   12-15 min push. Below the winners on both from 3:00. perf_check FAILs: 461 frames over 33 ms, all in the builders'

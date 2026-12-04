@@ -165,8 +165,6 @@ pub struct Plan {
     /// the jobs still to do, in order: each at the site the search placed it from the job before, busy for the walk from
     /// there and its build, and whether no seen fighter could reach it before it was done when planned
     pub jobs: std::collections::VecDeque<(Pick, bool)>,
-    /// `Brain::plan_gen` when made: a building or builder lost since, and every plan is weighed again
-    pub gen: u64,
     /// the labs its economy run played to their finish: those under way when made, and the one its own job starts
     /// (`on_created`). A lab done that is not one of them brings constructors and fighters the plan was made without; one
     /// of them is the plan (self09: the second Bot Lab done at 6:46 threw five builders' plans away, 12196-13141, though
@@ -1069,8 +1067,8 @@ impl Brain {
             None => Some(plan.eco),
         };
         let lab_new = self.labs_done.iter().find(|(l, f)| *f > plan.frame && !plan.labs_due.contains(l));
-        let why = if plan.gen != self.plan_gen {
-            Some("a building or builder lost".to_string())
+        let why = if self.plan_lost.contains(&bid) {
+            Some("a building lost on its ground or nearest it".to_string())
         } else if let Some((l, _)) = lab_new {
             Some(format!("a lab done it did not foresee (#{l})"))
         } else if foreseen.is_none() {
@@ -1157,6 +1155,7 @@ impl Brain {
     /// A plan let go, and why (`[ANV-PLAN] ... stale`): the count of these against the jobs followed is the feedback on
     /// how long a plan holds
     fn drop_plan(&mut self, g: &Game, bid: i32, why: &str) {
+        self.plan_lost.remove(&bid);
         if let Some(p) = self.plans.remove(&bid) {
             if let Some((j, _)) = p.jobs.front() {
                 let kind = why.split([',', '(']).next().unwrap_or(why).trim().to_string();
@@ -4142,7 +4141,7 @@ impl Brain {
                 // played again: about half the climb's plan work (the self-play first pick: 21-36k plan jobs)
                 let resume: std::cell::RefCell<Option<(std::rc::Rc<crate::brain::sim::Rec>, usize)>> = std::cell::RefCell::new(None);
                 let rec_out: std::cell::RefCell<Option<std::rc::Rc<crate::brain::sim::Rec>>> = std::cell::RefCell::new(None);
-                let eval_now = |order: &[usize]| -> Option<(f32, String)> {
+                let eval_now = |order: &[usize]| -> Option<(f32, String, bool)> {
                     let _te = TimeOnDrop::new(self, "plans.eval");
                     let mut st = base.clone();
                     let k0 = base.flows.len();
@@ -4383,6 +4382,10 @@ impl Brain {
                         .unwrap_or(0.0);
                     let got = got + expand;
                     let held = -got;
+                    // whether more energy could have bought anything in this run: energy the flows wanted and lacked, or
+                    // metal lacked while converters stand to turn energy into it. Neither, and a copy of an energy job adds
+                    // only its own build time before the jobs after it: no copy can gain (the climb below)
+                    let starved = out.e_missing > 0.0 || out.m_missing > 0.0 && base.conv_e > 0.0;
                     let lab_at = order
                         .iter()
                         .position(|&m| Some(m) == lab_m)
@@ -4403,12 +4406,13 @@ impl Brain {
                             })
                             .collect::<Vec<_>>()
                             .join(","),
+                        starved,
                     ))
                 };
                 // the same order is the same plan: the rounds and the energy copies below meet the same orders again,
                 // and a pick cut short (`may_miss`) meets on the next frame those it already played. Kept for the
                 // builder until its pick ends, by the jobs' kind and site (the job list is drawn again each frame)
-                let eval = |order: &[usize]| -> Option<(f32, String)> {
+                let eval = |order: &[usize]| -> Option<(f32, String, bool)> {
                     let key: Vec<(i32, u32, u32)> = order
                         .iter()
                         .map(|&m| {
@@ -4452,7 +4456,7 @@ impl Brain {
                 // where the plan has it, then the lab at every step after the best first, again while the best plan
                 // still gains (each round must hold back less than the last, so it ends)
                 let mut lab_at: Option<usize> = None;
-                let mut won: Option<(f32, Vec<usize>, (f32, String))> = None;
+                let mut won: Option<(f32, Vec<usize>, (f32, String, bool))> = None;
                 // the best plan whose first job is not the lab: when the lab leads, the lab after the best other first
                 // is what it is weighed against. Searched only after a first other than the lab, the lab first was set
                 // against each extractor first with the lab where the ratio left it, 27th (e2e003 f=108: `lab@1408,2512:
@@ -4460,7 +4464,7 @@ impl Brain {
                 // 1:00, the 110 1v1 winners' lab at 63 s after 3)
                 let mut other: Option<(f32, usize)> = None;
                 loop {
-                    let mut round: Option<(f32, Vec<usize>, (f32, String))> = None;
+                    let mut round: Option<(f32, Vec<usize>, (f32, String, bool))> = None;
                     let mut firsts: Vec<Vec<usize>> = (0..n).map(|f0| plan(f0, lab_at)).collect();
                     let lead_first = won
                         .as_ref()
@@ -4516,8 +4520,11 @@ impl Brain {
                         continue;
                     };
                     let mut rec = rec_out.borrow_mut().take();
-                    loop {
-                        let mut better: Option<(Vec<usize>, (f32, String), Option<std::rc::Rc<crate::brain::sim::Rec>>)> =
+                    // climbed only while the run lacked what energy buys: with nothing short, every copy was played and
+                    // none gained (gate06 replayed, 24:00: 138 searches a minute of up to 25 firsts, each first climbed
+                    // through every energy job, all `e+0`; frames of 120-141 ms of `plans.sim`)
+                    while cur.2 {
+                        let mut better: Option<(Vec<usize>, (f32, String, bool), Option<std::rc::Rc<crate::brain::sim::Rec>>)> =
                             None;
                         // a copy put anywhere in a run of the same job is the same order: tried once a run, the
                         // first of it, as before. Tried after every copy, the copies ran the economy the square of their
@@ -4838,11 +4845,11 @@ impl Brain {
         }
         if let Some(seq) = new_plan {
             let class = self.eco_class(g, &eco);
+            self.plan_lost.remove(&bid);
             self.plans.insert(
                 bid,
                 Plan {
                     jobs: seq,
-                    gen: self.plan_gen,
                     labs_due: self
                         .world
                         .own

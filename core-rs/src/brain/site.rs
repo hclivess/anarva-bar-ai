@@ -265,21 +265,56 @@ impl Brain {
         // before, `cv.full`; frames of 111-304 ms from 21:00). Kept while within the search's own radius of the place
         // asked about, until a building lands on it or its door lane (`forget_ground`); bounded by the sites in use
         let now = self.period();
+        // asked about on a grid of the lab's own width: a builder that moved less than a lab's width asked again about
+        // the same ground, and a disk with no site was searched afresh for each step of 2-13 (gate06 replayed, 24:00:
+        // `none=13/520`, `3/580` beside each new search of def 29, 107, 225). The site is found about the builder;
+        // where within a lab's width of it the search begins is no decision
+        let at = match self.def(def).map(|d| 2.0 * crate::brain::econ::footprint_half(d)).filter(|w| *w > 0.0) {
+            Some(w) => Vec3::new((at.x / w).round() * w, at.y, (at.z / w).round() * w),
+            None => at,
+        };
         {
             let mut k = self.lab_sites.borrow_mut();
             if let Some(e) = k
                 .iter_mut()
-                .find(|e| e.0 == def && e.1 == radius && e.2.d2(&at) <= radius)
+                // any radius that reaches it: each builder type asks with its own (4 x its build distance), and keyed
+                // by the radius too, the same site was searched again for each (gate06 replayed to 25:00: 3,126 of 11,759
+                // searches with a site of that lab already kept)
+                .find(|e| e.0 == def && e.2.d2(&at) <= radius)
             {
                 e.5 = now;
                 return Some((e.2, e.3, e.4.clone()));
             }
+            // none found within R of c is none within r of a whenever |a - c| + r <= R: the engine walks every square
+            // up to its radius. Not kept, the search found nothing again at every pick (gate06 replayed: 8,112 of
+            // 11,759 searches found none, `Map_findClosestBuildSite@lab.site` 2,012 a minute at 24:00). Ground opens
+            // only where a building goes (`forget_ground`, freed)
+            let mut z = self.lab_none.borrow_mut();
+            if let Some(e) = z.iter_mut().find(|e| e.0 == def && e.1.d2(&at) + radius <= e.2) {
+                e.3 = now;
+                return None;
+            }
         }
         let found = self.lab_site_search(g, def, at, radius);
+        // kept while a builder of ours can still ask about it: one within the search's radius and its own build distance.
+        // Dropped after one unasked update (half a second), a site was searched again at the next pick of a builder
+        // standing beside it (gate06 replayed to 25:00: 3,540 sites found again)
+        let builders: Vec<(Vec3, f32)> = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter_map(|o| self.def(o.def).filter(|d| d.builder && d.mobile).map(|d| (o.pos, d.build_distance)))
+            .collect();
+        let asked = |c: &Vec3, r: f32| builders.iter().any(|(p, bd)| p.d2(c) <= r + bd);
         if let Some((p, f, note)) = &found {
             let mut k = self.lab_sites.borrow_mut();
-            k.retain(|e| e.5 >= now - 1);
+            k.retain(|e| asked(&e.2, e.1));
             k.push((def, radius, *p, *f, note.clone(), now));
+        } else {
+            let mut z = self.lab_none.borrow_mut();
+            z.retain(|e| asked(&e.1, e.2));
+            z.push((def, at, radius, now));
         }
         found
     }
