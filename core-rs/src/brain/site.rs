@@ -298,11 +298,49 @@ impl Brain {
         if let Some(p) = sides.iter().copied().find(|&p| clear(p) && g.can_build_at(def, p, 0)) {
             return Some(p);
         }
-        sides
-            .into_iter()
-            .filter_map(|p| self.build_site(g, def, p, radius, 0))
+        if let Some(p) = sides
+            .iter()
+            .filter_map(|&p| self.build_site(g, def, p, radius, 0))
             .filter(|&p| clear(p))
             .min_by(|a, b| a.d2(&at).total_cmp(&b.d2(&at)))
+        {
+            return Some(p);
+        }
+        // none of the sides: in a base the sides of one ground land on the next (every metal spot, builder and lab site is
+        // ground), and the building went without a site. gate09: no site for the Wind Turbine and the Energy Converter in
+        // 296 of 354 builder picks, the Solar in 228 (gate07, before builders and spots were ground: none), energy short
+        // from 11:00 to 20:00 with the metal store full. A player looks further out: the squares about `at` on the
+        // building's own grid (its width and the spacing apart), nearest first, each tested against our grounds in memory
+        // and the clear ones against the engine's ground (`can_build_at`, one test each), out to the search's radius.
+        // The grid is the map's, not one about `at`: about each builder's step it was new squares every time, and the
+        // engine's answers kept per square never came back (gate08 replayed to 25:00: 1,685,717
+        // `Map_isPossibleToBuildAt` in one minute)
+        // Walked ring by ring outward from `at` (the squares `k` steps away on either axis), the nearest passing square
+        // of the first ring that has one taken: a site is found next to the crowded ground, and only a building the ground
+        // takes nowhere walks out to the search's radius, never past the map (callers that ask "anywhere it can walk to"
+        // pass 64,000: gate08 replayed, 1.69M squares in one search)
+        let (sx, sz) = (2.0 * hw, 2.0 * hh);
+        let (mw, mh) = g.map_size();
+        let (ci, cj) = ((at.x / sx).round() as i32, (at.z / sz).round() as i32);
+        let (imax, jmax) = ((mw / sx) as i32, (mh / sz) as i32);
+        let far = ((radius.min(mw.hypot(mh)) / sx.min(sz)).ceil() as i32).max(1);
+        for k in 0..=far {
+            let mut ring: Vec<Vec3> = (ci - k..=ci + k)
+                .flat_map(|i| (cj - k..=cj + k).map(move |j| (i, j)))
+                .filter(|&(i, j)| (i - ci).abs() == k || (j - cj).abs() == k)
+                .filter(|&(i, j)| i > 0 && j > 0 && i < imax && j < jmax)
+                .map(|(i, j)| Vec3::new(snap(i as f32 * sx, d.xsize), at.y, snap(j as f32 * sz, d.zsize)))
+                .filter(|p| p.d2(&at) <= radius)
+                .collect();
+            if ring.is_empty() && (ci - k <= 0 && cj - k <= 0 && ci + k >= imax && cj + k >= jmax) {
+                break;
+            }
+            ring.sort_by(|a, b| a.d2(&at).total_cmp(&b.d2(&at)));
+            if let Some(p) = ring.into_iter().find(|&p| clear(p) && g.can_build_at(def, p, 0)) {
+                return Some(p);
+            }
+        }
+        None
     }
 
     /// A lab's site and facing: of the four facings, those whose door lane its units can climb and that none of our

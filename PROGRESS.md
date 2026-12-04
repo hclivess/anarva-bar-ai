@@ -5,6 +5,46 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: gate09, lost at 20:54; buildings left without a site
+
+- **Result:** loss at 20:54 (611c7b7). We were below the 1v1 winners on this map on both economy and army from 4:00
+  (gate08: from 3:00). We lost 19,119 metal and killed 935. Spectator: [docs/spectator/gate09.md](docs/spectator/gate09.md).
+- **What acted:**
+  - Their start: after the scout died, it read (7568,1536), 1,080 from BARb (gate08's guess was 5,200 off).
+  - The opening: lab at 0:31 after one Solar (gate08: three Solars, lab at 0:53).
+  - Attack-move was never used (`fight_to` has no caller).
+- **Gaps against the 3 winners:**
+  - Extractors: 6 against 10 at 5:00; 14-15 against 22-25 from 8:00 to 19:00.
+  - Energy income under theirs every minute from 2:00 (212 against 510 at 9:00), stalled in minutes 11-20 with the
+    metal store full from 8:00.
+  - One constructor, then 11 Pawns: a second constructor read 1.2 against a Pawn's 91, which was almost all the
+    forecast raid (`raid=6314` at f=1980).
+- **The cause of the energy stall: no site.** `[ANV-PICK] nosite=` named the Wind Turbine and the Energy Converter in
+  296 of 354 builder picks and the Solar in 228. In gate07, only sea buildings and geothermals went without a site.
+  - Since 10acbd1, every metal spot, builder and lab site counts as ground, and a site that falls on one was searched
+    again only from the four sides of each ground it overlaps.
+  - In a base, those sides land on the next ground, so the search came back empty.
+- **The fix:** the last stage walks the map's grid at the building's width plus spacing, ring by ring outward from
+  the place asked about. The first ring with a square clear of our grounds that the engine's ground takes gives the
+  site.
+  - The grid is the map's, not one about the builder. About the builder, every step made new squares and none of the
+    engine's kept answers were reused: 1.69M `Map_isPossibleToBuildAt` in one minute of gate08 replayed, with callers
+    asking out to radius 64,000.
+- **Checked in memory** (gate09 tape, 14 minutes; misses in the builder picks):
+
+  | building | old code | ring stage |
+  |---|---|---|
+  | Wind Turbine | 44 of 142 | 0 of 167 |
+  | Energy Converter | 37 | 0 |
+  | Solar | 57 | 0 |
+
+  - Only the sea buildings still miss.
+  - This world model refused far fewer sites than the engine did, so its energy curve barely moved (562 at 14:00,
+    against 621 on the old code). The real game is the test.
+- **perf_check on gate08:** its worst frame is 243 ms at 1:00, where the replay answers "no" to every square the
+  tape never asked. Every later minute matches HEAD's. gate08 can't judge this change, so gate10 records the new
+  gate tape.
+
 ## 2026-12-04: gate08 (new gate tape), lost at 34:01; site searches asked again
 
 **gate08** (Comet Catcher Remake 1.8, Armada vs BARb hard Cortex, code 10acbd1): lost at 34:01, under the 1v1 winners on
