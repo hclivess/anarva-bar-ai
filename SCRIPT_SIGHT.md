@@ -149,8 +149,9 @@ not in `CWeapon::range`: `WeaponFacts::reach_at` adds it.
   A seen unit's health is read live (`World::enemy_hp`), so its health is partly in; max health, reload speed and
   `Unit_getExperience` are not read, and `play.rs` gives no experience.
 - **The flanking bonus in decisions** (2026-12-04): the facts are read (`UnitDef_FlankingBonus_*`, `Def::flank`) and
-  `play.rs` plays them, but no fight value counts the side a hit lands on, and the engine picks our units' targets
-  (`fight_to`), so nothing chooses a flank.
+  `play.rs` plays them. Since 2026-12-04 each army unit's target is ours (`[ANV-AIM]`, by worth with the flank side in its
+  rate); the fight values (`Force::strength`, the army's go/hold) still don't count the side a hit lands on, and where a
+  unit stands to hit a flank is not chosen.
 - **The unit limit** (2026-12-04): `Unit_getLimit`/`Unit_getMax` are not read.
 - **Resurrection** (rs250): a player sees the Graverobbers raise our dead. The AI logs nothing about it and only counts
   the raised units as enemies. The tools reuse the raised unit's id as the killer (blind.txt: our lab killed by

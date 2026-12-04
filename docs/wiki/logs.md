@@ -55,6 +55,7 @@ flowchart LR
 | `[ANV-DROP]` | econ.rs:3597 | `u= <name> at (x,z) after N frames, builder at (x,z) can_build=` | [orders.md](orders.md) |
 | `[ANV-STUCK]` | econ.rs:3299 | `#u site (x,z) best= for N s: out of reach` | [builders.md](builders.md) |
 | `[ANV-RECLAIM]` | econ.rs:4513 | `u= feature f at (x,z) v= t= rate= over ...`: a reclaim job taken | [builders.md](builders.md) |
+| `[ANV-RECLAIM] more queued` | econ.rs | `u= N more queued, S s busy`: the wrecks queued after the first | [builders.md](builders.md) |
 | `[ANV-HELP]` | econ.rs:4883 | `u= at (x,z) assist #t refused: <name#id@x,z rest= com_risk= way= stake= hold= reach= busy= caught=> ...`: the commander's assists priced above what they add | [builders.md](builders.md) |
 | `[ANV-RESCUE]` | econ.rs:2145, 4317, 5376 | `to (x,z) <how> rate= <note>`; `done`; `none: <why>` | [builders.md](builders.md) |
 | `[ANV-NANO]` | mod.rs:2112 | `#turret guards lab #lab d=` | [builders.md](builders.md) |
@@ -99,6 +100,7 @@ flowchart LR
 | Tag | Writer | Fields | Page |
 |---|---|---|---|
 | `[ANV-STEP]` | mod.rs:2716 | `u= <name> at (x,z) #eid dist= dy= reach= -> (x,z)`: a unit walked into reach of a foe it can't hit from where it holds | [army.md](army.md) |
+| `[ANV-AIM]` | mod.rs (`micro`) | `u= <name> #eid <name> threat= rate= left= worth= value= of= was=`: a unit's target, chosen by worth, sent when it changes | [army.md](army.md) |
 | `[ANV-NOREACH]` | mod.rs:2615 | `u= <name> at (x,z) #eid: no shot from its step` | [army.md](army.md) |
 
 ## Army and scouting
@@ -124,7 +126,7 @@ The army's `[ANV-FORM]`, `[ANV-POST]` and `[ANV-SKIP]` lines are collected durin
 
 | Tag | Writer | Fields |
 |---|---|---|
-| `[ANV-CHECK]` | army.rs:4039 | every 60 s, read by `tools/check_game.py` and `tools/swing.py`: `t=Nm metal= energy= banked= army= enemyArmyKnown= ratio= moving= attack= raid= defend= none= killed= lost= idleBuilders= idleFactories= mInc= eInc= mex= ops= created= pulledBack= microContact= microFired= microNoReply= microOutranged= microIdleInRange= microStillHit= microShort= microStepped=`. The `micro*` fields are unit-seconds this minute, counted in the micro pass (mod.rs:2725-2743); `microStepped` is the steps ordered |
+| `[ANV-CHECK]` | army.rs:4039 | every 60 s, read by `tools/check_game.py` and `tools/swing.py`: `t=Nm metal= energy= banked= army= enemyArmyKnown= ratio= moving= attack= raid= defend= none= killed= lost= idleBuilders= idleFactories= mInc= eInc= mex= ops= created= pulledBack= microContact= microFired= microNoReply= microOutranged= microIdleInRange= microStillHit= microShort= microStepped= microAimed=`. The `micro*` fields are unit-seconds this minute, counted in the micro pass (mod.rs:2725-2743); `microStepped` is the steps ordered, `microAimed` the targets given (`[ANV-AIM]`) |
 | `[ANV-WALK]` | army.rs:4075 | after each check: `sum= n= id:job@dist s= age= ...`, each builder's claim on our metal (rs105) |
 | `[ANV-TIME]` | mod.rs:1851, 1573 | each minute: `world= safety= builders= factories= army= total= own= enemies= worst= over= worst_at= worst_parts=a/b/c/d/e worst_jobs=`; then `jobs ms/calls: <part>=ms/n ... <kind>@<who>=ms/n`. `worst` is the slowest frame, `over` the frames over 1000/30 ms; see [frame-budget.md](frame-budget.md) |
 | `[ANV-PANIC]` | lib.rs:58 | a Rust panic with its backtrace |

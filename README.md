@@ -284,7 +284,8 @@ converter level, the setup) are the engine's own answers on a recorded tape. The
 engine's rules: economy (make, upkeep, extraction = the def's share x the spot's metal, the wind as the engine walks
 it (every 15 s the last vector pushed by (rand-0.5)*most and clamped to [least, most], smoothstep between: Recoil
 `EnvResourceHandler`), answered to `Map_getCurWind`, BAR's converters, stores), building (build power x 1/buildTime a second, paid in all-or-nothing steps), labs, straight-line movement at
-the def's speed, sight and radar, and combat (each weapon's damage to the target's armour class x salvo, per reload).
+the def's speed, sight and radar, and combat (each weapon's damage to the target's armour class x salvo, per reload, at
+the unit's set target when in range (BAR's set-target, as the brain gives it), else at the nearest).
 It leaves the same record as a real game: team 0's log in `<out>/g00/infolog.txt` (team 1's in `infolog_t1.txt`) and a
 summary per minute in `play.txt`. 8 game minutes of self-play in ~20 s (self09: 25x real time; the brain's own work
 is nearly all of it). With no engine in the loop every millisecond in `[ANV-TIME]` is ours, so the world shows where

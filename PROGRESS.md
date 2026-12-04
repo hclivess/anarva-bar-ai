@@ -5,6 +5,29 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: no attack-move, our own targets; qtardation from gate02; gate03
+
+- Owner: "army should not use attack move, thats very noob" and "targeting should absolutely not be automatic". Every
+  army, hunt and commander order is now a MOVE plus `CMD_UNIT_SET_TARGET` (`[ANV-AIM]`): the foe that dies soonest and
+  hurts most (the square law), picked by the micro. No FIGHT order is left. `play.rs` plays set-target.
+- Owner: "players think about the range of the enemy units when doing wreck reclaim and the danger levels to the
+  commander". `foe_reach` (reclaim, sites, the commander's risk) now counts towers: inside an armed building's range a
+  spot reads as reached now. Before, only mobile foes counted, and a wreck under a tower's guns read as safe. A builder
+  queues the next wrecks from where the last one lies (`[ANV-RECLAIM] more queued`), with the time spent taken off each
+  foe's reach. The commander's walk to a wreck is priced by `com_risk`, as its other jobs are.
+- Qtardation in gate02 replayed (perf_check FAIL: questions a unit at 253 in minute 18 against 178 at most in the
+  first half). Each of these was the answer it had:
+  - `Economy_getUsage@eco` 2,280 of 2,330: now kept for the team update. The engine writes `resPrevExpense` there only.
+  - `Unit_getCurrentCommands@cv.head` 1,424 of 1,426: a lab's count while a build was waited for. A count now reads the
+    queue whole while a build is waited for.
+  - `[ANV-SAFE] leave`: a fleeing constructor got a new cover point every 15 frames as the army slid (81 queue reads in
+    300 frames). It now keeps its end while that end is out of every foe's reach (`leave_to`).
+  - State orders (set-target, fire state, cloak, priority) don't enter the queue and are not waited for.
+  - After these, minute 18 is at 224. The rest of the gap is the replay leaving the recorded game: the new orders reach
+    labs the real game never ordered, and the tape has no queue for them. gate02 can't judge this code, so gate03 is
+    recorded with it.
+- Parity (`tools/parity.py`): speed, wind, forecast and flank PASS. `cargo test`: 22 passed.
+
 ## 2026-12-04: a weapon's range now; experience found unmodelled
 
 - `CWeapon::range` changes in play only through Lua. In BAR: `unit_xp_range_bonus.lua` grows the `rangexpscale` units'

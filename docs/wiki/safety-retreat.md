@@ -110,7 +110,9 @@ reach alone, and the commander took its fire from 1887 hp to death without a sho
 
 The order is given at most once per slow update while the builder has no job (or fights); a fight keeps the job
 `Fight(to)`, a leave clears the job, so it picks again once the threat passes. A constructor leaving an extractor keeps
-its claim (`leave_claim`, rs187).
+its claim (`leave_claim`, rs187). A leave keeps its end (`leave_to`) while that end is still out of every foe's reach:
+an army cover slides with the army, and re-picked each tick it was a new move every 15 frames, each one a queue read
+again (gate02 replayed, 18:00-18:10: `armck #3333` from one Bandit, its queue asked 81 times in 300 frames).
 
 **A fight that ends.** With no threat on it, an `engaged` builder keeps its fight while one of its foes is still in sight
 or radar no farther off than when the fight began; once none is, the fight is over: it is stopped and picks again (rs180).

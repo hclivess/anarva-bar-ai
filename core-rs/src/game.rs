@@ -127,7 +127,7 @@ pub struct Game {
     econ_seen: std::cell::RefCell<(i32, crate::det::HashMap<(u8, c_int), f32>)>,
     /// The team's income and pull, kept for the engine's team update: they move only when it runs, every
     /// `TEAM_UPDATE` frames (rs275 to the end: Economy_getPull's 2,548 changes all at the frame after a 15th, Economy_
-    /// getIncome's 2,818 all but 7; the usage, 247 of 2,905 between, and the stores are read each update)
+    /// getIncome's 2,818 all but 7; the usage is the same engine field's kin, `resPrevExpense`; the stores are read each update)
     team_seen: std::cell::RefCell<(i32, crate::det::HashMap<(u8, c_int), f32>)>,
     /// The team's stores by resource, until our units change (`storage`)
     storage_seen: std::cell::RefCell<crate::det::HashMap<c_int, f32>>,
@@ -276,7 +276,27 @@ impl Game {
         // unit's id (src/ffi/commands.rs, `S*UnitCommand`); the unit topics are 35..=78 and 82 (79-81: cheats, trace,
         // pause). Cleared for all on every order, the queues of every builder were asked again after each order given
         // (rs275 replayed, 23:00: `Unit_getCurrentCommands` 27,470 of 28,228 asked again for the answer they had)
-        if (COMMAND_UNIT_BUILD..=COMMAND_UNIT_CUSTOM).contains(&topic) || topic == COMMAND_UNIT_RECLAIM_FEATURE {
+        // A state (fire, move, on/off, repeat, trajectory, repair level, idle mode, speed, base) and BAR's queue-less
+        // customs (set-target, cloak, build priority, stockpile) leave the queue as it was: waited for as a change, the
+        // queue of every unit aimed was read again at every update for good (gate02 replayed, minute 17:
+        // `Unit_getCurrentCommands@update` 9,872 of 9,906 the answer it had)
+        let state = matches!(
+            topic,
+            COMMAND_UNIT_SET_FIRE_STATE
+                | COMMAND_UNIT_SET_MOVE_STATE
+                | COMMAND_UNIT_SET_BASE
+                | COMMAND_UNIT_SET_WANTED_MAX_SPEED
+                | COMMAND_UNIT_SET_ON_OFF
+                | COMMAND_UNIT_SET_REPEAT
+                | COMMAND_UNIT_SET_TRAJECTORY
+                | COMMAND_UNIT_SET_AUTO_REPAIR_LEVEL
+                | COMMAND_UNIT_SET_IDLE_MODE
+        ) || (topic == COMMAND_UNIT_CUSTOM
+            && matches!(
+                unsafe { (*(data as *mut T as *const SCustomUnitCommand)).cmdId },
+                CMD_UNIT_SET_TARGET | CMD_WANT_CLOAK | CMD_BAR_PRIORITY | CMD_STOCKPILE | CMD_TRAJECTORY
+            ));
+        if !state && ((COMMAND_UNIT_BUILD..=COMMAND_UNIT_CUSTOM).contains(&topic) || topic == COMMAND_UNIT_RECLAIM_FEATURE) {
             let u = unsafe { *(data as *mut T as *const c_int) };
             let before = self.orders_seen.borrow_mut().remove(&u);
             self.count_seen.borrow_mut().remove(&u);
@@ -592,6 +612,12 @@ impl Game {
         if let Some(&n) = self.count_seen.borrow().get(&u) {
             return n;
         }
+        // a build waited for is told only by the queue's content: counted alone, the wait never ended and the count was
+        // let go and read again at every update for good, a lab's for its whole life (gate02 replayed, 18:00:
+        // `Unit_getCurrentCommands@cv.head` 1,424 of 1,426 the answer it had)
+        if self.orders_sent.borrow().get(&u).is_some_and(|(_, want)| want.is_some()) {
+            return self.unit_orders(u).len() as i32;
+        }
         let n = cb!(self, Unit_getCurrentCommands, u);
         self.count_seen.borrow_mut().insert(u, n);
         // a queue of another length than before the order has it (one of the same length is told by a full read or an event)
@@ -655,8 +681,11 @@ impl Game {
     pub fn income(&self, res: c_int) -> f32 {
         self.team_flow(1, res, || cb!(self, Economy_getIncome, res))
     }
+    /// kept for the team update as the income and pull are: the engine answers `resPrevExpense`, written only by
+    /// `CTeam::ResetResourceState` beside them (ref/recoil Team.cpp:262, TeamHandler.cpp:147). Read each frame, 2,280 of
+    /// 2,330 a game minute were the answer it had (gate02 replayed, 18:00, `Economy_getUsage@eco`)
     pub fn usage(&self, res: c_int) -> f32 {
-        self.econ(2, res, || cb!(self, Economy_getUsage, res))
+        self.team_flow(2, res, || cb!(self, Economy_getUsage, res))
     }
     /// kept until a unit of ours is finished, lost or changes hands (`forget_storage`): the stores are the units' that hold
     /// them. Read at every update it was asked, 2,702 of 2,710 a game minute were the answer had (rs275 replayed, 24:00,

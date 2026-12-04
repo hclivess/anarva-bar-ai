@@ -26,7 +26,7 @@ flowchart TD
   Det -->|"post or skip"| Cut
   Det -->|"all, or attack or raid"| Form["form_up: ring or line, the wave"]
   Front --> Form
-  Form --> Orders["move_to places, fight_to posts"]
+  Form --> Orders["move_to places and posts, set_target aims"]
   Retreat --> Orders
   Orders --> Log["ANV-FORM, ANV-ARMY, ANV-POST lines"]
   Orders --> Micro["micro: steps to a clear shot"]
@@ -315,8 +315,10 @@ Owner: "army moves one by one", "your formations are shit" (rs228: more members 
 - A member is sent (`move_to`, a MOVE order, so it fires at whatever it passes: players moved Hammers and Maces with MOVE
   in 2825 of 2884 orders and fired in 258 of 330 contacts; ours under fight orders fired in 52 of 555, rs248) when
   `changed` or its place moved more than it walks in a tick.
-- While unchanged, a member with an empty queue gets `fight_to` the target. Posted members get `fight_to` their post; a
-  member leaving a post rejoins the body's target.
+- While unchanged, a member with an empty queue gets `move_to` the target. Posted members get `move_to` their post; a
+  member leaving a post rejoins the body's target. No member ever gets a FIGHT (attack-move) order: what it shoots is
+  picked by the micro (`[ANV-AIM]`, `CMD_UNIT_SET_TARGET`), never left to the engine (owner, 2026-12-04: "army should
+  not use attack move, thats very noob").
 - Logs: `[ANV-FORM] f= <mode> n= sent= why=new/tgt/form/go waiting= slowest=<s>s <name>#id@x,z d= was= wave=a/b` (army.rs:3869), then every tick,
   kept or changed (rs091): `[ANV-ARMY] f= <mode>[ kept] (x,z) n= spacing= ours= enemy= unseen= unknown_m= here= hit=
   <prior_note> meet= att= n_att= gs_min=<s>@x,z <why>` (army.rs:3876). `why`: attack `[com= search= case= taken= killed=
@@ -331,6 +333,18 @@ Every slow update (mod.rs:1513), for each member:
 - **In reach**: any enemy in sight or on radar it can hurt, within its flat range, with a clear line over the ground
   (`path_clear`, defs.rs:318) and within the reach at the target's height (`reach_at`, defs.rs:277; rs248: Hammers 100-190
   below Thugs counted in reach and stood idle). One is enough (rs266).
+- **Target** (owner, 2026-12-04: "targeting should absolutely not be automatic"): the candidates are ranked before any
+  trace, and the first with a clear shot is the unit's target. Worth = threat x rate / left (the square law: the fire an
+  enemy takes off our army for each second of ours spent on it):
+  - threat: the damage a second its guns deal the members within their reach, once a look;
+  - rate: this unit's damage a second on it, times the flanking bonus of the side it would hit (`World::flank_k`, its side
+    followed from our hits, `World::flank_hit`);
+  - left: its health (`World::enemy_hp`, asked once a look) less the fire already given to it this look over one of this
+    unit's reloads. One that dies before this unit's next shot lands is ranked last.
+  Ties (what deals us nothing) go by value x rate / left, then the nearest. The pick goes to BAR's set-target
+  (`Game::set_target`, `CMD_UNIT_SET_TARGET`), which holds through move and fight orders and which the game drops when the
+  target dies or leaves sight and radar (`unit_target_on_the_move.lua`). It is sent only when the pick changes:
+  `[ANV-AIM] f= u= <name> #eid <name> threat= rate= left= worth= value= of=<candidates> was=<#old|->`.
 - **Fired**: a shot within its slowest reload (or one slow update) (rs208).
 - **Step**: one neither in reach nor firing walks toward the nearest target, from its distance in, 8 elmos at a time, to
   the first place with a clear shot, and is sent there (`move_to`): `[ANV-STEP] f= u= <name> at (x,z) #target dist= dy=
@@ -342,7 +356,7 @@ Every slow update (mod.rs:1513), for each member:
   aims, which the AI interface does not show (rs251: 53 of 55 steps at Thugs on a plateau ended without a shot).
   ([SCRIPT_SIGHT.md](../../SCRIPT_SIGHT.md)).
 - **Counters**, per minute in `[ANV-CHECK]` (army.rs:4038): `microContact microFired microNoReply microOutranged
-  microIdleInRange microStillHit microShort microStepped`.
+  microIdleInRange microStillHit microShort microStepped microAimed`.
 
 ## Hunt: detachments (army.rs:1096)
 
@@ -365,7 +379,7 @@ Raiders the body cannot catch are run down by members faster than them (rs046: o
   hunt when saved > loss
   ```
   `[ANV-HUNT] f= <name> #raider at (x,z) n= saved= loss= t= us= them= stayed=` (army.rs:1375). Each hunter gets a
-  `fight` at the raider's current place every tick (army.rs:1391).
+  `move` to the raider's current place every tick, with the raider set as its target (army.rs:1391).
 
 ## Their commander and ours in the army
 

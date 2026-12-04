@@ -145,7 +145,7 @@ on_frame
   world.refresh                                 -> sight.md
   captures (a capture under way read as fire)                     [ANV-CAPTURE]
   read_blips (a radar dot read by its top speed)                  [ANV-HEARD] read as
-  micro (a member steps to where its shot clears)  -> army.md     [ANV-STEP] [ANV-NOREACH]
+  micro (each member's target; a step to where its shot clears) -> army.md  [ANV-AIM] [ANV-STEP] [ANV-NOREACH]
   forget mobile enemies whose whole possible disc is in our sight
   forget their commander's position when the spot is seen empty   [ANV-HEARD] ... until seen
   update ghosts (unseen shooters)                                 [ANV-HEARD] #id gone

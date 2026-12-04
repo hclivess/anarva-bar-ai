@@ -1394,7 +1394,13 @@ impl Brain {
             let at = match hunt_at.get(&u) {
                 Some(p) if p.d2(&e.pos) <= pace * tick && g.unit_order_count(u) > 0 => *p,
                 _ => {
-                    g.fight_to(u, e.pos, 0);
+                    // walked, and the raider given as its target: an attack-move lets the engine pick on the way (owner,
+                    // 2026-12-04: "army should not use attack move, thats very noob")
+                    g.move_to(u, e.pos, 0);
+                    if self.aim.get(&u) != Some(&e.id) {
+                        g.set_target(u, e.id);
+                        self.aim.insert(u, e.id);
+                    }
                     e.pos
                 }
             };
@@ -1545,7 +1551,7 @@ impl Brain {
             ));
             self.army.scout = None;
             if let Some(t) = self.army.target {
-                g.fight_to(u, t, 0);
+                g.move_to(u, t, 0);
             }
             return;
         }
@@ -3889,7 +3895,7 @@ impl Brain {
                     let Some(o) = self.world.own.get(&u) else { continue };
                     let step = self.def(o.def).map_or(0.0, |d| d.speed) * tick;
                     if o.pos.d2(&target) > step && g.unit_order_count(u) == 0 {
-                        g.fight_to(u, target, 0);
+                        g.move_to(u, target, 0);
                     }
                 }
             }
@@ -3914,7 +3920,7 @@ impl Brain {
             let off = sent.is_none_or(|p| p.d2(&at) > step);
             let short = sent.is_some_and(|p| o.pos.d2(&p) > step) && g.unit_order_count(u) == 0;
             if off || short {
-                g.fight_to(u, at, 0);
+                g.move_to(u, at, 0);
                 kept.insert(u, at);
             } else if let Some(p) = sent {
                 kept.insert(u, p);
@@ -3929,12 +3935,12 @@ impl Brain {
                 target.filter(|_| self.world.own.contains_key(&u) && !self.army.away(&u))
             {
                 let on = g.unit_orders(u).first().is_some_and(|o| {
-                    o.0 == crate::game::CMD_FIGHT
+                    o.0 == crate::game::CMD_MOVE
                         && o.1.len() >= 3
                         && Vec3 { x: o.1[0], y: o.1[1], z: o.1[2] }.d2(&t) == 0.0
                 });
                 if !on {
-                    g.fight_to(u, t, 0);
+                    g.move_to(u, t, 0);
                 }
             }
         }
@@ -4045,11 +4051,11 @@ impl Brain {
             _ => (0, 0, 0),
         };
         g.log(&format!(
-            "[ANV-CHECK] t={}m metal={} energy={} banked={:.0}/{:.0} army={:.0} enemyArmyKnown={:.0} ratio={:.2} moving={}/{} attack={} raid={} defend={} none={} killed={:.0} lost={:.0} idleBuilders={}/{} idleFactories={}/{} mInc={:.1} eInc={:.1} mex={} ops={} created={} pulledBack={} microContact={:.0} microFired={:.0} microNoReply={:.0} microOutranged={:.0} microIdleInRange={:.0} microStillHit={:.0} microShort={:.0} microStepped={}",
+            "[ANV-CHECK] t={}m metal={} energy={} banked={:.0}/{:.0} army={:.0} enemyArmyKnown={:.0} ratio={:.2} moving={}/{} attack={} raid={} defend={} none={} killed={:.0} lost={:.0} idleBuilders={}/{} idleFactories={}/{} mInc={:.1} eInc={:.1} mex={} ops={} created={} pulledBack={} microContact={:.0} microFired={:.0} microNoReply={:.0} microOutranged={:.0} microIdleInRange={:.0} microStillHit={:.0} microShort={:.0} microStepped={} microAimed={}",
             g.frame / (60 * FPS as i32), m_state, e_state, eco.m_cur, eco.m_sto, army_v, enemy_known, ratio, moving, n, att, raid, def,
             if self.army.mode.is_empty() { n } else { 0 }, self.world.killed_m, self.world.lost_m, idle_b, builders.len(), idle_f, labs.len(),
             eco.m_inc, eco.e_inc, mex, self.fac_order.len(), self.ctr.created, self.ctr.pulled_back, self.ctr.contact, self.ctr.fired, self.ctr.no_reply, self.ctr.outranged,
-            self.ctr.idle_in_range, self.ctr.still_hit, self.ctr.short, self.ctr.stepped
+            self.ctr.idle_in_range, self.ctr.still_hit, self.ctr.short, self.ctr.stepped, self.ctr.aimed
         ));
         // the micro counts are per minute
         let (created, pulled_back) = (self.ctr.created, self.ctr.pulled_back);

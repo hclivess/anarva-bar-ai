@@ -89,9 +89,13 @@ its job list (`pick_jobs`) and the plans already played (`plan_seen`) kept; othe
 4. More than one positive job: the [order search](order-search.md) picks the first (econ.rs:3659-4329).
 5. **A wreck first** (econ.rs:4501-4527): `reclaim_best` (econ.rs:4658) gives the wreck or rock most worth the builder's
    time (metal at pM, energy at pE, over the walk and the reclaim; only where no seen fighter of theirs reaches it before
-   the builder is done; rs192, Hooked winner 1415ee6a reclaimed Solar wrecks 2:52-3:55). When its value per second beats
+   the builder is done, and never under a tower's guns: `foe_reach` reads an armed building as reach 0 inside its
+   range and none outside; rs192, Hooked winner 1415ee6a reclaimed Solar wrecks 2:52-3:55). When its value per second beats
    the leading job's: `[ANV-RECLAIM] f= u= feature F at (x,z) v= t= rate= over <kind> rate=` (econ.rs:4513), a reclaim
-   order, job `Reclaim`.
+   order, job `Reclaim`. Then, like a player clearing a field, it queues (shift) the next wreck from where that one lies,
+   with the time already spent taken off the horizon and off every foe's time to reach it, while each beats the leading
+   job's rate: `[ANV-RECLAIM] f= u= N more queued, S s busy`. The queued wrecks (`reclaim_queue`) are taken for the other
+   builders and let go at the builder's next pick (gate02: 110 picks for reclaim, one wreck each).
 6. A builder already on an order (helping, or a guard or walk of no job of ours) with no positive job keeps it; a helper's
    `job_frame` is reset (it waits its turn again), any other is marked `found_nothing` (econ.rs:4530-4540).
 7. **Log:** `[ANV-PICK] f= u= H= pM= pE= dem=m/e upkeep= mInc= mFull= spend= room= nosite= | what:name@x,z v= t= note`

@@ -331,6 +331,8 @@ pub struct Unit {
     reload: Vec<i32>,
     /// the side it takes hits on (`crate::flank`)
     flank: crate::flank::Flank,
+    /// its set target (BAR's `CMD_UNIT_SET_TARGET`): fired at whenever in range, whatever its orders
+    aim: Option<i32>,
     /// an extractor's metal spot value
     spot: f32,
     /// metal this unit made in the last frame (`Unit_getResourceMake`)
@@ -713,6 +715,7 @@ impl Play {
                 making: None,
                 reload: vec![0; df.weapons.len()],
                 flank: crate::flank::Flank::new(&df.flank),
+                aim: None,
                 spot,
                 made: [0.0; 2],
             },
@@ -1109,12 +1112,19 @@ impl Play {
                 if x.reload.get(i).copied().unwrap_or(0) > self.frame {
                     continue;
                 }
-                let tgt = self
-                    .units
-                    .values()
+                // its set target when in range (the gadget's `setTargetActive`), else the nearest (the engine's own pick)
+                let set = x
+                    .aim
+                    .and_then(|t| self.units.get(&t))
                     .filter(|e| e.team != x.team && d2(&e.pos, &x.pos) <= w.range)
-                    .min_by(|a, b| d2(&a.pos, &x.pos).total_cmp(&d2(&b.pos, &x.pos)).then(a.id.cmp(&b.id)))
                     .map(|e| (e.id, e.def));
+                let tgt = set.or_else(|| {
+                    self.units
+                        .values()
+                        .filter(|e| e.team != x.team && d2(&e.pos, &x.pos) <= w.range)
+                        .min_by(|a, b| d2(&a.pos, &x.pos).total_cmp(&d2(&b.pos, &x.pos)).then(a.id.cmp(&b.id)))
+                        .map(|e| (e.id, e.def))
+                });
                 let Some((e, ed)) = tgt else { continue };
                 let armor = self.def(ed).armor;
                 let dmg = w.dmg.get(armor).or(w.dmg.first()).copied().unwrap_or(0.0) as f32 * w.salvo;
@@ -1403,6 +1413,16 @@ impl Play {
                 };
                 if self.units.get(&c.unitId).is_some_and(|x| x.team == team) {
                     self.give(c.unitId, o, c.options);
+                }
+            }
+            COMMAND_UNIT_CUSTOM => {
+                let c = &*(data as *const SCustomUnitCommand);
+                // BAR's set-target on one unit: replaces the unit's target, leaves its orders (others: nothing modelled)
+                if c.cmdId == crate::game::CMD_UNIT_SET_TARGET && c.params_size == 1 {
+                    let t = *c.params as i32;
+                    if let Some(x) = self.units.get_mut(&c.unitId).filter(|x| x.team == team) {
+                        x.aim = Some(t);
+                    }
                 }
             }
             COMMAND_UNIT_RECLAIM_UNIT | COMMAND_UNIT_RECLAIM_FEATURE | COMMAND_UNIT_RECLAIM_AREA => {

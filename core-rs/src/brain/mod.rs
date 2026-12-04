@@ -84,6 +84,8 @@ pub struct Counters {
     /// steps into reach ordered for them
     pub short: f32,
     pub stepped: i32,
+    /// targets given (`[ANV-AIM]`, one per change of a unit's pick)
+    pub aimed: i32,
 }
 
 /// What a spot's hold reads of ours: the ground fighters (and the commander) and the armed buildings, (place, def)
@@ -370,6 +372,11 @@ pub struct Brain {
     /// builder -> the rest of the order its last full pick chose (econ::follow_plan): followed while nothing it rests on
     /// changed, as a player keeps a build order until something happens. Bounded by our builders
     pub plans: BTreeMap<i32, crate::brain::econ::Plan>,
+    /// the wrecks a builder was sent to reclaim, in its queue's order (the first is its `Job::Reclaim`): taken, for the
+    /// others; let go at its next pick
+    pub reclaim_queue: BTreeMap<i32, Vec<Vec3>>,
+    /// where a threatened unit was sent out of reach (`[ANV-SAFE] leave`): kept while it is still out of every foe's reach
+    pub leave_to: BTreeMap<i32, Vec3>,
     /// bumped by what makes every builder's plan stale: a building or builder of ours lost or hit, a lab done
     pub plan_gen: u64,
     /// labs done (unit, frame), kept while a plan made before them stands (`Plan::labs_due`)
@@ -804,6 +811,8 @@ impl Brain {
             plan_next: BTreeMap::new(),
             plan_was: BTreeMap::new(),
             plans: BTreeMap::new(),
+            reclaim_queue: BTreeMap::new(),
+            leave_to: BTreeMap::new(),
             plan_gen: 0,
             labs_done: Vec::new(),
             wreck_gen: 0,
@@ -2608,6 +2617,34 @@ impl Brain {
         let (mut ended, mut began, mut out, mut arrived) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut quiet = BTreeSet::new();
+        // the target each unit fires at is ours to choose, as a player's is (owner, 2026-12-04: "targeting should
+        // absolutely not be automatic"). Square law: an enemy's worth killing first is the damage it deals our army each
+        // second over the seconds it takes to kill (Lanchester: the fire it takes off us per second of ours spent). Its
+        // threat: what its guns deal the members within their reach, once a look
+        let threat: BTreeMap<i32, f32> = self
+            .world
+            .enemies
+            .values()
+            .filter(|e| e.los || e.radar)
+            .filter_map(|e| {
+                let ed = self.def(e.def)?;
+                let t: f32 = self
+                    .army
+                    .members
+                    .iter()
+                    .filter_map(|m| self.world.own.get(m))
+                    .filter_map(|m| self.def(m.def).map(|md| (m, md)))
+                    .filter(|(m, md)| e.pos.d2(&m.pos) <= self.defs.range_vs(ed, md))
+                    .map(|(_, md)| self.defs.dps(ed, md))
+                    .sum();
+                Some((e.id, t))
+            })
+            .collect();
+        // the fire already given to each enemy this look (damage a second), and its health, asked once a look of an enemy
+        // some unit could hit (a player reads the bar of one in sight; out of sight, its def's)
+        let mut given: BTreeMap<i32, f32> = BTreeMap::new();
+        let mut hp_of: BTreeMap<i32, f32> = BTreeMap::new();
+        let mut aims: Vec<(i32, i32, String)> = Vec::new();
         for &u in &self.army.members {
             let Some(o) = self.world.own.get(&u) else {
                 continue;
@@ -2702,11 +2739,51 @@ impl Brain {
                 })
                 .collect();
             near.sort_by(|a, b| a.0.total_cmp(&b.0));
-            // in reach from where it stands: one is enough (rs266 39:00, f=68760: 74 ms of a 107 ms frame here, every
-            // target traced from every unit, and each out of reach walked in 8 at a time though one was in reach)
-            let in_reach = near
+            // the candidates ranked by worth before any is traced, and the first clear one taken: one trace in the usual
+            // case, as when one in reach was enough (rs266 39:00, f=68760: 74 ms of a 107 ms frame here, every target traced
+            // from every unit). Worth: threat x this unit's damage a second on it (flank side included, `World::flank_k`)
+            // over the health left after the fire already given to it lands for one of this unit's reloads; one that dies
+            // before this unit's next shot would land is ranked last (the shot is spent). Among equals (what deals us
+            // nothing: buildings, builders), its value killed a second; then the nearest
+            let reload_s = reload as f32 / FPS;
+            let mut ranked: Vec<(f32, f32, f32, f32, &crate::world::Enemy, &crate::defs::Def)> = near
                 .iter()
-                .any(|&(_, e, ed)| clear_from(e, ed, o.pos.x, o.pos.z, y0));
+                .map(|&(_, e, ed)| {
+                    let hp = *hp_of.entry(e.id).or_insert_with(|| self.world.enemy_hp(g, e, ed));
+                    let rate = self.defs.dps(d, ed) * self.world.flank_k(e.id, &ed.flank, e.pos, o.pos, g.frame);
+                    let left = hp - given.get(&e.id).copied().unwrap_or(0.0) * reload_s;
+                    let (w, v) = if left > 0.0 {
+                        let k = rate / left;
+                        (threat.get(&e.id).copied().unwrap_or(0.0) * k, ed.value(self.defs.e_per_m) * k)
+                    } else {
+                        (0.0, 0.0)
+                    };
+                    (w, v, rate, left, e, ed)
+                })
+                .collect();
+            // a stable sort: equals keep the nearest-first order of `near`
+            ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.total_cmp(&a.1)));
+            let best = ranked.iter().find(|r| clear_from(r.4, r.5, o.pos.x, o.pos.z, y0));
+            let in_reach = best.is_some();
+            if let Some(&(w, v, rate, left, e, ed)) = best {
+                *given.entry(e.id).or_insert(0.0) += rate;
+                if self.aim.get(&u) != Some(&e.id) {
+                    aims.push((
+                        u,
+                        e.id,
+                        format!(
+                            "[ANV-AIM] f={} u={u} {} #{} {} threat={:.0} rate={rate:.1} left={left:.0} worth={w:.2} value={v:.2} of={} was={}",
+                            g.frame,
+                            d.name,
+                            e.id,
+                            ed.name,
+                            threat.get(&e.id).copied().unwrap_or(0.0),
+                            ranked.len(),
+                            self.aim.get(&u).map_or("-".to_string(), |x| format!("#{x}"))
+                        ),
+                    ));
+                }
+            }
             // the nearest place on the way to the nearest target it can fire from: from its own distance in, a map square
             // at a time, to the target's body. Wanted only by a unit that neither fired nor has one in reach
             if !in_reach && !fired {
@@ -2802,6 +2879,17 @@ impl Brain {
         self.step_at.extend(began);
         self.out_of_aim.extend(out);
         self.quiet = quiet;
+        // each unit's target, sent only when its pick changed: BAR's set-target holds through move and fight orders and
+        // is dropped by the game only when the target dies or leaves sight and radar (`unit_target_on_the_move.lua`)
+        for (u, e, note) in aims {
+            g.set_target(u, e);
+            self.aim.insert(u, e);
+            self.ctr.aimed += 1;
+            g.log(&note);
+        }
+        // kept while ours lives and its target is in sight or radar (the commander's, given by `econ`, too)
+        let (own, enemies) = (&self.world.own, &self.world.enemies);
+        self.aim.retain(|u, e| own.contains_key(u) && enemies.get(e).is_some_and(|x| x.los || x.radar));
         for (u, to, note) in steps {
             // walked, as the army's places are (a fight order keeps a moving unit from firing: army.rs form-up)
             g.move_to(u, to, 0);

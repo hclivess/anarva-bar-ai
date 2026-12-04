@@ -1121,7 +1121,8 @@ impl Brain {
         let rate = j.value / j.busy.max(f32::EPSILON);
         let wg = self.wreck_gen;
         if self.plans.get(&bid).is_some_and(|p| p.wreck_gen != wg) {
-            let r = self.reclaim_best(g, &eco, bid).map(|x| x.2 / x.3.max(f32::EPSILON));
+            let at = self.world.own.get(&bid).map_or(Vec3::default(), |o| o.pos);
+            let r = self.reclaim_best(g, &eco, bid, at, 0.0, &[]).map(|x| x.2 / x.3.max(f32::EPSILON));
             if let Some(p) = self.plans.get_mut(&bid) {
                 p.wreck_gen = wg;
                 p.wreck_rate = r;
@@ -1191,10 +1192,15 @@ impl Brain {
             .filter(|e| e.los || e.radar)
             .filter_map(|e| {
                 self.def(e.def)
-                    .filter(|d| d.mobile && d.is_armed() && (!d.builder || d.commander))
+                    .filter(|d| d.is_armed() && (!d.mobile || !d.builder || d.commander))
                     .map(|d| (e, d))
             })
             .map(|(e, d)| {
+                // a tower never comes, but where it reaches it is there already: a wreck under its guns read as safe
+                // while only the mobile were counted
+                if !d.mobile {
+                    return if e.pos.d2(&p) <= self.world.reach(e.id, d) { 0.0 } else { f32::INFINITY };
+                }
                 (e.pos.d2(&p) - self.world.reach(e.id, d) - e.uncertainty(&self.defs, g.frame, fastest))
                     .max(0.0)
                     / d.speed.max(f32::EPSILON)
@@ -2094,8 +2100,10 @@ impl Brain {
         }
         // cloak: who leaves under it this tick; the rest that wear it stop paying for it
         let mut hide: Vec<i32> = Vec::new();
+        let mut left: Vec<(i32, Option<Vec3>)> = Vec::new();
         // under threat itself: no longer on a rescue (it fights or leaves as below)
         let mut threatened: Vec<i32> = Vec::new();
+        let mut aimed: Vec<(i32, i32)> = Vec::new();
         let eco = self.eco(g);
         let ends = self.setup.modoption("deathmode").is_none_or(|m| m == "com");
         let everything: f32 = self
@@ -2803,7 +2811,17 @@ impl Brain {
                             .then(a.0.d2(&o.pos).total_cmp(&b.0.d2(&o.pos)))
                     })
                     .map_or(off_at, |x| x.0);
-                ("leave", to)
+                // the walk it is on keeps its end while that end is still out of every foe's reach: the cover it chose
+                // is still cover, and an army cover slides with the army, so re-picked each tick it was a new order every
+                // 15 frames, each a queue read again (gate02 replayed, 18:00-18:10: `armck #3333 leave ... to
+                // (2203,740)`, `(2190,751)`, `(2174,758)`... from one Bandit, its queue asked 81 times in 300 frames)
+                let kept = self.leave_to.get(&id).copied().filter(|k| {
+                    !shot(k)
+                        && g.unit_orders(id).first().is_some_and(|q| {
+                            q.0 == crate::game::CMD_MOVE && q.1.len() >= 3 && Vec3 { x: q.1[0], y: q.1[1], z: q.1[2] }.d2(k) == 0.0
+                        })
+                });
+                ("leave", kept.unwrap_or(to))
             };
             // a player cloaks the commander to walk out of a fight it can't win (owner, 2026-11-30: "also use the fucking
             // cloak"; rs144: the commander left at hp=424 with three Grunts on it, faster than it, and died 2 s later at
@@ -2853,15 +2871,28 @@ impl Brain {
             }
             // an order it already carries is not given again: the engine keeps it until it is done (self22 f=7305-7320,
             // 14295-14355: `armck #1091 leave ... to (1378,2392)`, the same move re-sent each tick of fire)
-            let cmd = if what == "fight" { crate::game::CMD_FIGHT } else { crate::game::CMD_MOVE };
+            // walked either way: to fight, with the foe it ends soonest that hurts it most as its target (the square law, as
+            // the army's micro picks: its dps on this builder over its health), never an attack-move that leaves the pick to
+            // the engine (owner, 2026-12-04: "army should not use attack move, thats very noob")
             let on = g.unit_orders(id).first().is_some_and(|q| {
-                q.0 == cmd && q.1.len() >= 3 && Vec3 { x: q.1[0], y: q.1[1], z: q.1[2] }.d2(&to) == 0.0
+                q.0 == crate::game::CMD_MOVE && q.1.len() >= 3 && Vec3 { x: q.1[0], y: q.1[1], z: q.1[2] }.d2(&to) == 0.0
             });
-            if on {
-            } else if what == "fight" {
-                g.fight_to(id, to, 0);
-            } else {
+            if !on {
                 g.move_to(id, to, 0);
+            }
+            left.push((id, (what == "leave").then_some(to)));
+            if what == "fight" {
+                let best = foes
+                    .iter()
+                    .filter_map(|e| self.def(e.def).map(|ed| (e, ed)))
+                    .filter(|(_, ed)| self.defs.dps(d, ed) > 0.0)
+                    .map(|(e, ed)| (e.id, self.defs.dps(ed, d) * self.defs.dps(d, ed) / ed.health.max(f32::EPSILON)))
+                    .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
+                    .map(|x| x.0);
+                if let Some(t) = best.filter(|t| self.aim.get(&id) != Some(t)) {
+                    g.set_target(id, t);
+                    aimed.push((id, t));
+                }
             }
             let took: Vec<(i32, f32)> = foes.iter().map(|e| (e.id, e.pos.d2(&pos))).collect();
             // the frame it stands at, seconds left at its build power: a coming foe that gets there later is not counted
@@ -2897,6 +2928,13 @@ impl Brain {
                 };
                 o.spend = 0.0;
                 o.job_frame = g.frame;
+            }
+        }
+        self.aim.extend(aimed);
+        for (id, to) in left {
+            match to {
+                Some(p) => { self.leave_to.insert(id, p); }
+                None => { self.leave_to.remove(&id); }
             }
         }
         // a rescue that turns into a threat to the rescuer ends with its order: the engine kept the commander's ATTACK on
@@ -3685,6 +3723,10 @@ impl Brain {
             return;
         }
         self.plans.remove(&bid);
+        self.reclaim_queue.remove(&bid);
+        let own = &self.world.own;
+        self.reclaim_queue.retain(|u, _| own.contains_key(u));
+        self.leave_to.retain(|u, _| own.contains_key(u));
         // a pick cut short goes on with the jobs it drew (`pick_jobs`): drawn again, their sites moved and none of the
         // plans it had played was met again (rs266 replayed: the first search done only at f=59, 364 plans on that frame)
         let (eco, mut jobs) = match self.pick_jobs.take().filter(|p| p.0 == bid) {
@@ -4638,7 +4680,8 @@ impl Brain {
             .iter()
             .find(|j| j.value > 0.0)
             .map(|j| (j.value / j.busy.max(f32::EPSILON), j.what));
-        let wreck = self.reclaim_best(g, &eco, bid);
+        let start = self.world.own.get(&bid).map(|o| o.pos);
+        let wreck = start.and_then(|at| self.reclaim_best(g, &eco, bid, at, 0.0, &[]));
         let wreck_rate = wreck.as_ref().map(|x| x.2 / x.3.max(f32::EPSILON));
         if let Some((f, p, v, busy, note)) = wreck {
             let rate = v / busy.max(f32::EPSILON);
@@ -4651,6 +4694,24 @@ impl Brain {
                     lead_rate.map_or("nothing pays".to_string(), |(lr, w)| format!("{w} rate={lr:.1}"))
                 ));
                 g.reclaim_feature(bid, f, 0);
+                // and the wrecks after it, each the best from where the last leaves the builder and still worth more a
+                // second than the job that leads, queued as a player drags an area reclaim over a field: one wreck a pick,
+                // the commander picked anew every 6 s, 110 picks in two minutes, each spread over ~20 frames and each
+                // asking the economy again (gate02 replayed, 17:00-19:00, `[ANV-RECLAIM] ... over nothing pays`,
+                // `Economy_getUsage@eco` 2,280 of 2,330 asked again at 18:00). Bound by the horizon: busy adds up.
+                let (mut from, mut spent, mut queued) = (p, busy, vec![p]);
+                while let Some((f2, p2, v2, busy2, _)) = self.reclaim_best(g, &eco, bid, from, spent, &queued) {
+                    if lead_rate.is_some_and(|(lr, _)| v2 / busy2.max(f32::EPSILON) <= lr) {
+                        break;
+                    }
+                    g.reclaim_feature(bid, f2, crate::game::OPT_SHIFT);
+                    (from, spent) = (p2, spent + busy2);
+                    queued.push(p2);
+                }
+                if queued.len() > 1 {
+                    g.log(&format!("[ANV-RECLAIM] f={} u={bid} {} more queued, {spent:.0} s busy", g.frame, queued.len() - 1));
+                }
+                self.reclaim_queue.insert(bid, queued);
                 self.claims.retain(|c| c.2 != bid);
                 self.plan_next.remove(&bid);
                 if let Some(o) = self.world.own.get_mut(&bid) {
@@ -4801,6 +4862,9 @@ impl Brain {
         g: &mut Game,
         eco: &Eco,
         bid: i32,
+        at: Vec3,
+        spent: f32,
+        queued: &[Vec3],
     ) -> Option<(i32, Vec3, f32, f32, String)> {
         let _scope = crate::tape::Scope::new("reclaim_best");
         let o = self.world.own.get(&bid)?;
@@ -4808,20 +4872,25 @@ impl Brain {
         if !b.can_reclaim || b.reclaim_speed <= 0.0 || b.speed <= 0.0 {
             return None;
         }
-        let h = self.horizon(g);
-        let at = o.pos;
+        // what is left of the horizon after the wrecks queued before this one (`spent` seconds busy, from `at`)
+        let h = self.horizon(g) - spent;
+        if h <= 0.0 {
+            return None;
+        }
         // as far as it can walk within the horizon: a wreck past that is not reclaimed in it
         let feats = g.features_in(at, b.speed * h);
         // taken by another builder of ours already (its job is that wreck)
+        // (and the ones queued after it, ours this pick included)
         let taken: Vec<Vec3> = self
             .world
             .own
             .values()
-            .filter(|q| q.id != bid)
-            .filter_map(|q| match q.job {
-                Job::Reclaim(p) => Some(p),
-                _ => None,
+            .filter(|q| q.id != bid && matches!(q.job, Job::Reclaim(_)))
+            .flat_map(|q| {
+                let first = match q.job { Job::Reclaim(p) => Some(p), _ => None };
+                first.into_iter().chain(self.reclaim_queue.get(&q.id).cloned().unwrap_or_default())
             })
+            .chain(queued.iter().copied())
             .collect();
         // the most a wreck's value can be below, taken by the horizon: what is kept grows with the time busy, so it is at
         // most what is kept over the whole horizon; denied is at most all its metal; the risk is never below none. Bound
@@ -4902,7 +4971,8 @@ impl Brain {
             if !tt0.is_finite() || tt0 > h {
                 continue;
             }
-            let reach0 = self.foe_reach(g, p0);
+            // set against when we are there: after the wrecks queued before this one too
+            let reach0 = self.foe_reach(g, p0) - spent;
             if reach0 <= tt0 {
                 continue;
             }
@@ -4915,7 +4985,7 @@ impl Brain {
             if !busy.is_finite() || busy > h {
                 continue;
             }
-            let reach = if moved { self.foe_reach(g, p) } else { reach0 };
+            let reach = if moved { self.foe_reach(g, p) - spent } else { reach0 };
             if reach <= busy {
                 continue;
             }
