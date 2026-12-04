@@ -16,6 +16,18 @@ and [TACTICS.md](TACTICS.md).
   x2.25 fire rate. The fights count def health and reload; `play.rs` gives no experience. In SCRIPT_SIGHT (still blind)
   and the README's not-modelled list; next after flanking.
 
+## 2026-12-04: a crash at load, and a new gate tape
+
+- Owner: "so play a ffresh real game if need be ffs" / "record a new tape whenever necessary, note it down" (now in
+  CLAUDE.md §3). The current code was installed, and one real game was played to record the gate tape.
+- gate01 (Comet Catcher, Armada vs Cortex) crashed while loading the AI, before frame 0. The ground's setup
+  (`start.rs` `ground_of`, 74e2221) asked `UnitDef_MoveData_getDepthMod` of def 0. `Defs::by_id` fills the id gaps
+  (id 0 always, since the engine's ids start at 1) with `Def::default()`, whose path type 0 let it through the
+  `path_type >= 0` filter, and the engine read a null def. The fix: a gap has path type and speed class -1. No sim could
+  show it, because a tape answers every callback. Spectator: docs/spectator/gate01.md. The run was copied from
+  `runs/rs276`, a name an earlier 8v8 run already held.
+- gate02: the same setup, recording the new gate tape.
+
 ## 2026-12-04: the flanking bonus, read and played
 
 - Recoil `CUnit::GetFlankingDamageBonus`: each hit's damage is `avg - attackDir . flankDir x dif`. The unit's flanking

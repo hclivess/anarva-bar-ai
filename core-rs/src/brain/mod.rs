@@ -145,6 +145,8 @@ pub struct Brain {
     /// Army units with no enemy its guns could reach within one update at its last micro look: a weapon fires only at a
     /// target in reach, so until one comes the last shot read holds (`Game::unit_shot_kept`). Bounded by the army
     pub quiet: BTreeSet<i32>,
+    /// the enemy each army unit was ordered to fire at (`micro`): ordered again only when its best target changes
+    pub aim: BTreeMap<i32, i32>,
     /// the terms of the last prior on the enemy army, for the log
     pub prior_note: std::cell::RefCell<String>,
     /// milliseconds this minute inside the builders' job search, per part (`[ANV-TIME] jobs:`): the builders' total
@@ -718,6 +720,7 @@ impl Brain {
             step_at: Default::default(),
             out_of_aim: Default::default(),
             quiet: Default::default(),
+            aim: Default::default(),
             prior_note: Default::default(),
             job_ms: Default::default(),
             scope: Default::default(),
@@ -2499,6 +2502,13 @@ impl Brain {
         let vd = self.world.enemies.get(&e).map_or(-1, |x| x.def);
         self.landed_hit(g, e, vd, attacker, dmg, weapon);
         self.range_grew(g, attacker);
+        // its side swings toward our shooter, as the engine swings it (`World::flank_hit`)
+        let fd = self.def(vd).map(|d| d.flank);
+        let at = self.world.enemies.get(&e).map(|x| x.pos);
+        let from = self.world.own.get(&attacker).map(|o| o.pos);
+        if let (Some(fd), Some(at), Some(from)) = (fd, at, from) {
+            self.world.flank_hit(e, &fd, at, from, g.frame);
+        }
     }
 
     pub fn on_damaged(&mut self, g: &mut Game, u: i32, attacker: i32, dmg: f32, weapon: i32) {

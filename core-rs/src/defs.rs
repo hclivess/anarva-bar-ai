@@ -540,8 +540,12 @@ impl Defs {
         // the defs come in id order with gaps possible: index by id
         let maxid = all.iter().map(|d| d.id).max().unwrap_or(0).max(0) as usize;
         let mut by_id: Vec<Def> = (0..=maxid)
+            // a gap (id 0 always: the engine's ids start at 1) has no move type: read as path type 0, the ground's
+            // setup asked the engine the depth modifier of def 0, a null def, and the game crashed at load (rs276)
             .map(|i| Def {
                 id: i as i32,
+                path_type: -1,
+                speed_class: -1,
                 ..Default::default()
             })
             .collect();

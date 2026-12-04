@@ -132,6 +132,10 @@ pub struct World {
     /// `rangexpscale` units, `unit_xp_range_bonus.lua`), asked after each hit it lands (`Brain::range_grew`); only
     /// such units, only alive: bounded by the units in play
     pub range_now: std::collections::BTreeMap<i32, f32>,
+    /// each enemy's flanking side as the engine swings it at our hits (`crate::flank`), and the frame of its last
+    /// refill: the engine tells us only of hits our units land (`CEngineOutHandler::UnitDamaged`), so in 1v1 every hit.
+    /// Dropped at its death
+    pub flank: std::collections::BTreeMap<i32, (crate::flank::Flank, i32)>,
     /// weapons of unseen shooters already logged once
     pub heard: std::collections::BTreeSet<i32>,
     /// own deaths: (def, where, frame, killer def or -1, frame it was begun)
@@ -351,9 +355,39 @@ impl World {
         self.range_now.get(&id).copied().unwrap_or(d.range_ground)
     }
 
+    /// The side `id` turns to us, refilled to `frame` by its slow updates (one each 15 frames, `CUnit::SlowUpdate`)
+    fn flank_at(&self, id: i32, fd: &crate::flank::FlankDef, frame: i32) -> crate::flank::Flank {
+        match self.flank.get(&id) {
+            Some(&(mut f, at)) => {
+                for _ in 0..(frame - at).max(0) / 15 {
+                    f.slow(fd);
+                }
+                f
+            }
+            None => crate::flank::Flank::new(fd),
+        }
+    }
+
+    /// The damage multiplier of a shot at enemy `id` from `from`, its side left as it is
+    pub fn flank_k(&self, id: i32, fd: &crate::flank::FlankDef, at: Vec3, from: Vec3, frame: i32) -> f32 {
+        let mut f = self.flank_at(id, fd, frame);
+        let a = crate::flank::normalize([from.x - at.x, from.y - at.y, from.z - at.z]);
+        f.hit(fd, a, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+    }
+
+    /// Our hit on enemy `id` from `from`: its side swings as the engine swings it
+    pub fn flank_hit(&mut self, id: i32, fd: &crate::flank::FlankDef, at: Vec3, from: Vec3, frame: i32) {
+        let mut f = self.flank_at(id, fd, frame);
+        let a = crate::flank::normalize([from.x - at.x, from.y - at.y, from.z - at.z]);
+        f.hit(fd, a, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+        let at_frame = frame - (frame - self.flank.get(&id).map_or(frame, |x| x.1)).max(0) % 15;
+        self.flank.insert(id, (f, at_frame));
+    }
+
     pub fn enemy_destroyed(&mut self, defs: &Defs, id: i32) {
         self.died.insert(id);
         self.range_now.remove(&id);
+        self.flank.remove(&id);
         self.hit_reach.remove(&id);
         if let Some(e) = self.enemies.remove(&id) {
             if let Some(d) = defs.get(e.def) {

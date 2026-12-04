@@ -333,6 +333,11 @@ is a decision nobody made.
     `[ANV-ASK-AGAIN]` every callback answered the same again) and `perf_check` (frames, fixed facts, growth, `--cost`).
     A tape without `T` lines or without the read-once heightmap (rs266, rs273) can't judge current code: the gate tapes
     are re-recorded (rs275 onward, 5 games with spectators) and the gate command above points at them.
+- **Record a new gate tape whenever necessary** (owner, 2026-12-04: "so play a ffresh real game if need be ffs" /
+  "record a new tape whenever necessary, note it down"). When the gate tape can't judge the current code (its replay
+  leaves the recorded game, it is lost, or it lacks what the change asks), install the current code and play one real
+  game with a spectator to record it, without asking; it counts toward the 1-per-50 real games. Note each new gate tape
+  in PROGRESS.md and point the perf_check command above at it.
 - **The frame budget is a guard, to be removed** (owner, 2026-12-02: "maybe remove the artificial cap after it is all
   fixed"). `FRAME_MS`/`LOOK_MS`/`may_take` spread a long pick over frames. It counts only engine calls (cached work goes
   free) and decides on a state some frames old. Order of work: bound every decision by change (#125, #121), then remove
