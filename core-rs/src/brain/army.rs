@@ -2399,6 +2399,30 @@ impl Brain {
             let guard_react = |p: Vec3, t_arrive: f32, react: f32, from: Option<Vec3>| {
                 guard_in(p, t_arrive, react, from, false, &|_| true, true)
             };
+            // the raiders a post at p fights: those its guard counted there in full over its window (every place each may be
+            // is within its reach of p by then). The post was sized against them, so none of them gets a post of its own:
+            // one post per raider split the army at one spot into posts of one unit each, every post sized against the
+            // whole group again (gate07 f=30007: 15 posts at (1050,2182), each `n=1`, 9 dropped on `a=154 gs=655-912`;
+            // 15,922 of 25,208 posts `n=1`; BARb's push of 25-30 at 17:00 met 1-6 of ours at a time, both labs gone by 18:00)
+            let fought_at = |p: Vec3, t_arrive: f32, react: f32| -> Vec<i32> {
+                self.world
+                    .enemies
+                    .values()
+                    .filter(|e| {
+                        self.def(e.def).is_some_and(|d| {
+                            d.is_armed()
+                                && d.mobile
+                                && !d.builder
+                                && disc_within(
+                                    e.pos.d2(&p),
+                                    e.uncertainty(&self.defs, f, unknown),
+                                    d.range_ground + d.speed * (t_arrive - react).max(0.0),
+                                ) >= 1.0
+                        })
+                    })
+                    .map(|e| e.id)
+                    .collect()
+            };
             // the posts already out are kept first, on the body as it stood when they were sent: re-picked each tick from
             // the body's own centre, speed and size, a post came and went every tick and took the front with it (rs191
             // f=14460-14760, `[ANV-POST] #8903 ... n=5`, none, `n=6`). One is dropped when its raider is gone from sight
@@ -2427,7 +2451,21 @@ impl Brain {
                         .scale(1.0 / body.len() as f32)
                 };
                 let mut kept_any = false;
+                // a raider a kept post fights (`fought_at`): its own post joins that one, as one force at one place
+                let mut joins: BTreeMap<i32, (Vec3, (i32, Option<i32>))> = BTreeMap::new();
                 for ((rid, guarded), group) in groups {
+                    if let Some(&(at, key)) = joins.get(&rid) {
+                        notes.push(format!(
+                            "[ANV-POST] f={f} #{rid} joined #{} at ({:.0},{:.0}) n={}",
+                            key.0, at.x, at.z, group.len()
+                        ));
+                        for &u in &group {
+                            posts.insert(u, at);
+                            post_rid.insert(u, key);
+                        }
+                        kept_any = true;
+                        continue;
+                    }
                     // every post that ends says why (rs192: posts whose raider died ended with no line)
                     let Some(e) = self.world.enemies.get(&rid) else {
                         notes.push(format!(
@@ -2535,8 +2573,6 @@ impl Brain {
                             .force_of(&picked, &[(rd.id, 1.0)])
                             .dps
                             .max(f32::EPSILON);
-                    let a = self.force_of(&picked, &mix).strength();
-                    let gs = guard_from(at, t_u + t_fight, Some(c)).strength();
                     // held while the raider can reach the post within the horizon the save was valued over (the disc it
                     // may have crossed unseen counted as covered). Timed on the members' own walk, the window closed as they
                     // arrived (#8903 at the Solar given up at `off=600 reach=595`); timed on the walk back from the body,
@@ -2549,6 +2585,12 @@ impl Brain {
                     };
                     let t_raider =
                         (e_pos.d2(&at) - rd.range_ground - u).max(0.0) / rd.speed.max(f32::EPSILON);
+                    let a = self.force_of(&picked, &mix).strength();
+                    // the fight is when both are there: the later of our members' arrival and the raider's, then the fight.
+                    // Counted to our arrival alone, a raider 46 s off read as met by one Pawn while its group came with it
+                    // (gate07 f=30007: `kept ... n=1 gs=35-40 t_fight=9 t_raider=39-46`)
+                    let t_meet = t_u.max(t_raider) + t_fight;
+                    let gs = guard_from(at, t_meet, Some(c)).strength();
                     let t_back = c_body.d2(&at) / slowest.max(f32::EPSILON);
                     if a <= gs || t_raider > self.h {
                         notes.push(format!(
@@ -2566,6 +2608,11 @@ impl Brain {
                         post_rid.insert(u, (rid, guarded));
                     }
                     covered.insert(rid);
+                    for id in fought_at(at, t_meet, 0.0) {
+                        if covered.insert(id) {
+                            joins.insert(id, (at, (rid, guarded)));
+                        }
+                    }
                     kept_any = true;
                 }
                 if kept_any {
@@ -3667,6 +3714,15 @@ impl Brain {
                 let mut picked: Vec<(i32, f32)> = stand.iter().map(|s| (s.0, s.1)).collect();
                 let stand_m: f32 = stand.iter().map(|s| s.2).sum();
                 let (mut m, mut loss) = (stand_m, f32::INFINITY);
+                // the window the last guard was counted over, and from when they react: the raiders it counted fight this post
+                let (mut win, mut win_react) = (0.0f32, 0.0f32);
+                // when the raider can be there: its walk into reach of the post from the nearest place it may be. The fight
+                // starts at the later of that and our arrival, and what meets us is counted to then (gate07 f=24667: three
+                // raiders 220 s from killing (1808,4240) each given one Pawn on `gs=28`, the guard counted to our arrival)
+                let t_raider = self.world.enemies.get(&rid).zip(raider).map_or(0.0, |(e, rd)| {
+                    let u = if e.los || e.radar { 0.0 } else { e.uncertainty(&self.defs, f, unknown) };
+                    (e.pos.d2(&at) - rd.range_ground - u).max(0.0) / rd.speed.max(f32::EPSILON)
+                });
                 // the post's force kept as a running sum while units join it (`force_of` is a sum over them, taken in the same
                 // order): summed again from the start for every unit added, with their mix built again each time, the post
                 // grew with the square of the army (rs266 57:00 replayed: `army.icpt=5681/1919` ms a game minute)
@@ -3677,7 +3733,8 @@ impl Brain {
                 if !picked.is_empty() {
                     let a = f_mix.strength();
                     let t_fight = raider.map_or(0.0, |rd| rd.health / f_rd.dps.max(f32::EPSILON));
-                    gs = guard_from(at, t_fight.min(t_kill), Some(c)).strength();
+                    win = (t_raider + t_fight).min(t_kill);
+                    gs = guard_from(at, win, Some(c)).strength();
                     if a > gs {
                         loss = m * (1.0 - (1.0 - (gs / a).powi(2)).sqrt());
                     }
@@ -3713,9 +3770,10 @@ impl Brain {
                     let a = with_mix.strength();
                     let t_fight =
                         raider.map_or(0.0, |rd| rd.health / with_rd.dps.max(f32::EPSILON));
-                    gs = guard_react(at, (t_u + t_fight).min(t_kill), react, Some(c)).strength();
-                    let l = if a > gs {
-                        (m + um) * (1.0 - (1.0 - (gs / a).powi(2)).sqrt())
+                    let t_meet = (t_u.max(t_raider) + t_fight).min(t_kill);
+                    let gs_new = guard_react(at, t_meet, react, Some(c)).strength();
+                    let l = if a > gs_new {
+                        (m + um) * (1.0 - (1.0 - (gs_new / a).powi(2)).sqrt())
                     } else {
                         f32::INFINITY
                     };
@@ -3723,6 +3781,8 @@ impl Brain {
                         picked.pop();
                         break;
                     }
+                    gs = gs_new;
+                    (win, win_react) = (t_meet, react);
                     loss = l;
                     (f_mix, f_rd) = (with_mix, with_rd);
                     m += um;
@@ -3734,6 +3794,7 @@ impl Brain {
                 if loss.is_finite() && save > loss + held && n < alive.len() {
                     notes.push(format!("[ANV-POST] f={f} #{rid} at ({:.0},{:.0}) n={n} of {} save={save:.0} loss={loss:.0} held={held:.0} gs={gs:.0} t_kill={t_kill:.0} stand={stand_names}", at.x, at.z, alive.len()));
                     covered.insert(rid);
+                    covered.extend(fought_at(at, win, win_react));
                     alive.retain(|u| !posts.contains_key(u));
                     continue;
                 }

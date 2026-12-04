@@ -16,6 +16,12 @@ and [TACTICS.md](TACTICS.md).
   so it held one send at most: gate06 sent 33 scouts to (8076,72), none got there, ten died one after another at
   (3511-4029, 2001-2120) from f=39307 to f=43207, and BARb's start (6899,684) was never seen (`bases=0/1` all game). A
   death point now holds until one of our units sees it and lives. Replayed on gate06 to 31:00: 9 sent, 3 dead.
+- **One post per raider split the army.** 15,922 of 25,208 posts were `n=1`: each raider got its own post, sized on a
+  guard counted to our arrival only (gate07 f=24667: three raiders 220 s from (1808,4240), one Pawn each on `gs=28`). The
+  fight now starts at the later of our arrival and the raider's, and the raiders a post's guard counts in full there are
+  covered by it (`fought_at`; a kept post's become `joined`). Replayed to 18:00: posts `n=1` 8,083 -> 804, posts of 3-5
+  115 -> 450; heaviest AI minute 2.1 -> 1.5 s. The body at 17:00 was still 244-1,048 against 12,000 of theirs known: the
+  loss starts in the economy (under the winners from 1:00).
 
 ## 2026-12-04: order waits, unseen wrecks and def facts asked once
 

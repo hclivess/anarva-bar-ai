@@ -184,10 +184,13 @@ each tick, a post came and went every tick). Each post ends, and says why:
   within 2 slow updates inside its disc plus reach is where it hit, rs218), `raider home` (army.rs:2476; rs203: a post held
   8 units 4.5 min on a Brute parked at their base), `guarded #o gone` (army.rs:2486).
 - Otherwise judged with the stand there (`stand_at`, rs218): `a` = members + stand against their mix, `gs` =
-  `guard_from(at, t_u + t_fight, c)`, `t_raider` = the raider's time into reach of the post. Dropped when `a <= gs` or
+  `guard_from(at, max(t_u, t_raider) + t_fight, c)` (the fight starts when both are there, gate07), `t_raider` = the
+  raider's time into reach of the post. Dropped when `a <= gs` or
   `t_raider > H`: `[ANV-POST] f= #raider dropped at (x,z) n= a= gs= t_raider= t_back=` (army.rs:2534); else kept, the
   members stay posted and the raider is covered: `[ANV-POST] f= #raider kept at (x,z) n= a= gs= t_fight= t_raider= t_back=`
-  (army.rs:2540; rs089, rs191).
+  (army.rs:2540; rs089, rs191). The raiders that guard counted in full there (`fought_at`) are covered too, and their
+  own posts join this one: `[ANV-POST] f= #raider joined #raider at (x,z) n=` (gate07: one post per raider split the army
+  at one spot into posts of one unit, 15,922 of 25,208 `n=1`).
 
 ### Base loss (army.rs:2565-2608)
 
@@ -279,12 +282,14 @@ All are compared on one scale: metal per second of the trip. The first strictly 
 
 On an intercept, the members that arrive before `t_kill` are added nearest first; the stand at the building
 (`stand_at`) counts first. `react` = the time until the raider's sight meets our first unit, 0 when a stand is there
-(rs258). Each added unit lowers the loss `l = metal x (1 - sqrt(1 - (gs/a)^2))`, `gs = guard_react(at, min(t_u + t_fight,
-t_kill), react, c)` (rs094, rs174); adding stops when one more cuts the loss by less than it is worth in the body over the
+(rs258). Each added unit lowers the loss `l = metal x (1 - sqrt(1 - (gs/a)^2))`, `gs = guard_react(at, min(max(t_u, t_raider) +
+t_fight, t_kill), react, c)` (rs094, rs174; `t_raider` the raider's walk into reach of the building, gate07: counted to our
+arrival alone, three raiders 220 s off each got one Pawn on `gs=28`); adding stops when one more cuts the loss by less than it is worth in the body over the
 hold (`fighter_value / H x t_kill`, summed as `held`).
 
 - **Post** when the loss is finite, `save > loss + held`, and not all members are needed: the picked go to the post, the
-  raider is covered, the rest decide again. `[ANV-POST] f= #raider at (x,z) n= of N save= loss= held= gs= t_kill= stand=`
+  raider is covered, and so is every raider the post's guard counted in full there (one post for a group, not one each),
+  the rest decide again. `[ANV-POST] f= #raider at (x,z) n= of N save= loss= held= gs= t_kill= stand=`
   (army.rs:3714).
 - **Skip** when no member reaches in time or the save does not pay: the raider is covered (left to the base) and the body
   decides again (rs061, rs067). `[ANV-SKIP] f= #raider at (x,z) n= of N save= loss= held= gs= t_kill= react= stand=`
