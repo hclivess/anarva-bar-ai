@@ -5,6 +5,29 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: the gate on gate11: plan firsts, the replay's engine charge, menders
+
+`perf_check runs/gate11/g00:0 --to 25:00` failed at first: 31 frames over 33 ms, the worst 157 ms at 1:00 and
+248 ms at 17:00, and the questions a unit rose from 16:00. Three fixes, all checked in memory:
+- **Plan firsts:** the plan pass played every job first. Now it plays the best job of each building first.
+  - At 1:00, 484 economy runs (19 of 38 jobs extractors, a 157 ms frame) fell to 94 runs and 26 ms.
+  - The opening in memory is unchanged (op02 against op01): metal income 8.9/13.5/18.1/18.1 at 2:00-5:00.
+- **The replay's charge:** each replayed call was charged the live update's mean, so one slow live call made
+  every replayed call slow.
+  - At f=30587 the live update had one 13.4 ms map-wide Geothermal search. Charged to 16 replayed searches of
+    radius 130, it made a 248 ms frame the game never had (live worst that minute: 49 ms).
+  - Calls past the live update's count are now charged the game's mean for their callback.
+- **Menders:** a hurt unit's health was asked at every read whenever any builder stood in reach, busy or not.
+  - Now only a builder that repairs it, guards, or is idle counts as a mender (Recoil `CBuilderCAI`); a lab
+    mends nothing.
+  - At 18:00, `Unit_getHealth@w.refresh` was 2,931 of 4,008 asked again for the answer it had; it is now out of
+    the top 8.
+- **Result:** 7 frames over 33 ms (the worst 42 ms) and 31,055 questions at 18:00 (was 34,636). The gate still
+  FAILS on questions a unit from 16:00.
+  - Most of them are the queue reads of build orders in flight: 3,195 at 18:00 with 40 constructors.
+  - No event tells when an order arrives, and arrivals measured 1-55 frames, so no read can be skipped. Tried:
+    skipping reads before the fastest arrival. The fastest is 1 frame, so it saved nothing; reverted.
+
 ## 2026-12-04: gate11 (new gate tape), lost at 25:20; the raid clock before the first plan
 
 - **Result:** a loss at 25:20, the first game of bccca9f (Wind Turbine blocked) and 63a8659 (their base).

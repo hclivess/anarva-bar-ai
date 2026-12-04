@@ -192,13 +192,25 @@ impl World {
         self.read_at = f;
         let mut gone: Vec<i32> = Vec::new();
         let mut taken: Vec<i32> = Vec::new();
-        // where a builder of ours can mend by now: its reach from where it stood at the last read, plus the way it can
-        // have come since (unit facts)
-        let menders: Vec<(Vec3, f32)> = self
+        // where a builder of ours can mend by now: a builder mends what it is ordered to repair, what the unit it guards
+        // is (its reach from where it stood at the last read, plus the way it can have come since: unit facts), or, idle,
+        // a hurt unit in its reach (Recoil `CBuilderCAI` idle: repair in build range). Any builder in reach taken as one,
+        // busy or not, every hurt unit in the base was asked at every read and nothing mended it (gate11 replayed,
+        // 18:00: `Unit_getHealth@w.refresh` 2,931 of 4,008 the answer it had, every one `mended` by a builder in reach).
+        // A lab mends nothing (`CFactory`: no repair order). The queues are kept and read again only when they change
+        let menders: Vec<(Vec3, f32, Option<i32>)> = self
             .own
             .values()
-            .filter_map(|o| defs.get(o.def).filter(|d| d.builder && o.done).map(|d| (o.pos, d)))
-            .map(|(p, d)| (p, d.build_distance + d.speed * (f - since).max(0) as f32 / 30.0))
+            .filter_map(|o| defs.get(o.def).filter(|d| d.builder && !d.factory && o.done).map(|d| (o, d)))
+            .filter_map(|(o, d)| {
+                let walk = d.build_distance + d.speed * (f - since).max(0) as f32 / 30.0;
+                match g.unit_orders(o.id).first() {
+                    None => Some((o.pos, d.build_distance, None)),
+                    Some((c, p)) if *c == crate::game::CMD_REPAIR && p.len() == 1 => Some((o.pos, walk, Some(p[0] as i32))),
+                    Some((c, _)) if *c == crate::game::CMD_REPAIR || *c == crate::game::CMD_GUARD => Some((o.pos, walk, None)),
+                    _ => None,
+                }
+            })
             .collect();
         for o in self.own.values_mut() {
             let d = defs.get(o.def);
@@ -227,7 +239,7 @@ impl World {
                 let secs = (f - since).max(0) as f32 / 30.0;
                 let idle = (f - since.max(o.hit + d.idle_time)).max(0) as f32 / 30.0;
                 let hp = o.hp + d.auto_heal * secs + d.idle_heal * idle;
-                let mended = menders.iter().any(|(p, r)| p.d2(&o.pos) <= *r);
+                let mended = menders.iter().any(|(p, r, t)| t.is_none_or(|t| t == o.id) && p.d2(&o.pos) <= *r);
                 (hp < d.health && !mended).then_some(hp)
             });
             if let Some(hp) = framed.or(healed) {

@@ -4534,6 +4534,17 @@ impl Brain {
                 // and the opening froze. The two choices are searched in turn instead: each job first with the lab
                 // where the plan has it, then the lab at every step after the best first, again while the best plan
                 // still gains (each round must hold back less than the last, so it ends)
+                // the firsts worth a run: the best of each building in the search's order. Two jobs of one building differ
+                // by place, value and walk, which the order search above has weighed already; what a run adds (the
+                // building's draw, its make, the lab it feeds) is the building's, the same for both. Every job first was
+                // 484 runs in one pick at 1:00 (gate11 replayed: `plans.eval=143/484`, a 157 ms frame), 19 of its 38
+                // jobs extractors
+                let heads: Vec<usize> = best
+                    .iter()
+                    .enumerate()
+                    .filter(|&(k, &m)| !best[..k].iter().any(|&x| jobs[live[x]].def == jobs[live[m]].def))
+                    .map(|(_, &m)| m)
+                    .collect();
                 let mut lab_at: Option<usize> = None;
                 let mut won: Option<(f32, Vec<usize>, (f32, String, bool))> = None;
                 // the best plan whose first job is not the lab: when the lab leads, the lab after the best other first
@@ -4544,7 +4555,7 @@ impl Brain {
                 let mut other: Option<(f32, usize)> = None;
                 loop {
                     let mut round: Option<(f32, Vec<usize>, (f32, String, bool))> = None;
-                    let mut firsts: Vec<Vec<usize>> = (0..n).map(|f0| plan(f0, lab_at)).collect();
+                    let mut firsts: Vec<Vec<usize>> = heads.iter().map(|&f0| plan(f0, lab_at)).collect();
                     let lead_first = won
                         .as_ref()
                         .map(|w| w.1[0])
@@ -4591,8 +4602,9 @@ impl Brain {
                 });
                 // the firsts best first without copies, so the best plan so far is high early and the bound below
                 // spares the most climbs
-                let mut firsts: Vec<(usize, f32)> = (0..n)
-                    .filter_map(|f0| {
+                let mut firsts: Vec<(usize, f32)> = heads
+                    .iter()
+                    .filter_map(|&f0| {
                         let o = plan(f0, lab_at);
                         let key: Vec<(i32, u32, u32)> = o
                             .iter()

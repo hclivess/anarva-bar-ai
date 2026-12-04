@@ -15,7 +15,7 @@ flowchart TD
     jobs["Positive jobs from the job list"] --> live["One job per site"]
     live --> walks["Walk to each job and between jobs"]
     walks --> order["Order: least value held back, local moves"]
-    order --> firsts["Each job first, lab where the order has it"]
+    order --> firsts["The best job of each building first, lab where the order has it"]
     firsts --> labat["Lab at every step after the best first"]
     labat --> copies["Energy copies while they gain"]
     copies --> sim["Economy simulator with crew"]
@@ -75,7 +75,10 @@ waits on; rs145). So candidate plans are played forward from `sim_state` (every 
 - **Plans:** `plan(f0, lab_at)`: job `f0` first, the lab `lab_at` steps after it, the rest in the order's sequence.
   Searched in turn (rs264: every first x every lab step was 530 ms a pick at 1:00 and the opening froze): each job first
   with the lab where the plan has it, then the lab at every step after the best first; again while the best plan still
-  gains (rs146, rs150).
+  gains (rs146, rs150). Only the best job of each building is tried first (its first in the order): two jobs of one
+  building differ by place, value and walk, which the order search has weighed, and what a run adds (the draw, the make,
+  the lab it feeds) is the building's (gate11 1:00: 484 runs and a 157 ms frame, 19 of 38 jobs extractors -> 94 runs,
+  26 ms; the opening in memory unchanged, 2:00-5:00 metal income 8.9/13.5/18.1/18.1).
 - **Energy copies:** on each first job's plan, climbed only while its economy run lacked what energy buys (energy, or metal with converters standing: `starved`; with neither a copy only delays the jobs after it). Bounded by the same plan with energy free (every job done no later, the converters full: no copies beat it; 4,124 of 4,125 climbs on gate06): when that run doesn't beat the best plan so far, the first isn't climbed. The firsts are climbed best first, each starting from the copies the best plan so far took when they beat none (gate06 24:00: 489 runs a search came down to 131-175). A copy of an energy job is inserted after it while the plan gains, the best
   copy kept, tried once per run of the same job (rs151: the winner's second Tidal at 1:12, five by 5:00; rs264, rs266).
 - **Builders:** `sim::Crew` (`run_crew`, econ.rs:4031). The builder weighed takes the plan's jobs; the plan's lab makes

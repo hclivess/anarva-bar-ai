@@ -46,6 +46,8 @@ struct Block {
     ans: HashMap<(u32, u32), String>,
     /// what the engine took live to answer, by callback: (calls, ns) in this update (`T` lines)
     cost: HashMap<String, (u64, u64)>,
+    /// offline: the calls charged so far in this update, by callback
+    charged_n: HashMap<String, u64>,
 }
 
 #[derive(Default)]
@@ -644,14 +646,20 @@ pub fn answer(id: c_int, key: &str, name: &'static str) -> (Ans, usize) {
     with(id, |t| {
         // the engine's time for this answer, as the game measured it: the update's mean for its callback, else the
         // game's; spent here, so every timer the brain reads offline holds the engine's part as it did live
+        // and only for as many calls as the update had live: a call past them is one the game never made there, charged the
+        // game's mean for its callback. Charged the update's mean, every call of a replay that asked more than the game did
+        // took the cost of the game's few, and one slow call made all of them slow (gate11 f=30587: the update's one
+        // `Map_findClosestBuildSite`, a 13.4 ms map-wide Geothermal search, charged to 16 searches of radius 130, a 248 ms
+        // frame the game never had: its worst that minute 49 ms)
         let cn = cost_name(key);
-        let (n, ns) = t
-            .blocks
-            .get(t.cur)
-            .and_then(|b| b.cost.get(cn))
-            .or_else(|| t.game_cost.get(cn))
-            .copied()
-            .unwrap_or((0, 0));
+        let cur = t.cur;
+        let live = t.blocks.get_mut(cur).and_then(|b| {
+            let c = b.cost.get(cn).copied()?;
+            let k = b.charged_n.entry(cn.to_string()).or_insert(0);
+            *k += 1;
+            (*k <= c.0).then_some(c)
+        });
+        let (n, ns) = live.or_else(|| t.game_cost.get(cn).copied()).unwrap_or((0, 0));
         if n > 0 && ns > 0 {
             let d = std::time::Duration::from_nanos(ns / n);
             // spent on the clock the frame is timed by (`clock`): spun on the wall clock, a spin the system took the

@@ -77,8 +77,17 @@ offline:
   on the first half (overhead + a share a unit) was dropped: carried from 167 units to 270 it fell under that spread and
   failed minutes with no rise a unit.
 - The tape's `T` lines hold the engine's own time per callback, so a replayed frame costs what the game's did. Each
-  call is charged the update's mean for its callback: a change to *which* walks are asked (a new goal, fewer long walks)
-  is still charged the old mean on an old tape, so a change to a question's cost is judged on a tape recorded with it.
+  call is charged the update's mean for its callback, for as many calls as the update had live; a call past them is
+  charged the game's mean for its callback (gate11 f=30587: the update's one 13.4 ms map-wide Geothermal search, charged
+  to 16 replayed searches of radius 130, made a 248 ms frame the game never had; charged so, the worst frame of that
+  minute is 40 ms). A change to *which* walks are asked (a new goal, fewer long walks) is still charged the old mean on an
+  old tape, so a change to a question's cost is judged on a tape recorded with it.
+- A hurt unit's health is asked only while something can mend it: a builder ordered to repair it, guarding, or idle with
+  it in reach (Recoil `CBuilderCAI`); a lab mends nothing. Any builder in reach counted, busy or not, the hurt units in
+  the base were asked at every read (gate11 replayed, 18:00: `Unit_getHealth@w.refresh` 2,931 of 4,008 the answer it had).
+- A build order's queue is read at every update until the order is in it: no event tells its arrival, and arrivals
+  measured 1 to 55 frames (gate11), so no read can be skipped. These reads grow with the constructors (gate11 18:00:
+  3,195 queue reads, 40 constructors) and are most of the questions a unit `perf_check` fails on after 16:00 there.
 - An order is an action, not a question: the tape keys it by its kind alone and its answer is always 0, so it is never
   counted as asked again. `decide` counts orders by kind (`command move`, `command fight`, `command build`...), so a
   part that orders too often shows by what it orders.
