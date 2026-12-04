@@ -115,6 +115,46 @@ impl Facts {
     }
 }
 
+/// The engine's wind state (`EnvResourceHandler`: curWindVec, oldWindVec, newWindVec, windDirTimer), xz
+#[derive(Clone, Copy, Default, Debug)]
+pub struct WindWalk {
+    pub vec: [f32; 2],
+    pub old: [f32; 2],
+    pub new: [f32; 2],
+    pub timer: i32,
+}
+
+/// Recoil `EnvResourceHandler::Update`, one frame: every WIND_UPDATE_RATE (15 s) a new target, the last one pushed by
+/// (rand-0.5)*most on x and z and its length clamped to [least, most]; between, a smoothstep blend. `rand` is the
+/// engine's `gsRNG.NextFloat` in [0, 1). The strength now, None when the map has no wind. Checked against the engine's
+/// own code by `tools/parity.py`
+pub fn wind_step((lo, hi): (f32, f32), w: &mut WindWalk, rand: &mut impl FnMut() -> f32) -> Option<f32> {
+    if hi <= 0.0 {
+        return None;
+    }
+    let rate = 15 * FPS as i32;
+    if w.timer == 0 {
+        w.old = w.vec;
+        let mut v = w.old;
+        let mut l = 0.0f32;
+        while l == 0.0 {
+            v[0] -= (rand() - 0.5) * hi;
+            v[1] -= (rand() - 0.5) * hi;
+            l = (v[0] * v[0] + v[1] * v[1]).sqrt();
+        }
+        let c = l.clamp(lo, hi);
+        w.new = [v[0] / l * c, v[1] / l * c];
+    }
+    let t = (w.timer as f32 / rate as f32).clamp(0.0, 1.0);
+    let m = t * t * (3.0 - 2.0 * t);
+    let v = [w.old[0] + (w.new[0] - w.old[0]) * m, w.old[1] + (w.new[1] - w.old[1]) * m];
+    let l = (v[0] * v[0] + v[1] * v[1]).sqrt();
+    let c = l.clamp(lo, hi);
+    w.vec = if l > 0.0 { [v[0] / l * c, v[1] / l * c] } else { v };
+    w.timer = (w.timer + 1) % (rate + 1);
+    Some(c)
+}
+
 #[derive(Clone, Default, Debug)]
 pub struct Wpn {
     pub def: i32,
@@ -313,9 +353,9 @@ pub struct Play {
     heights: Vec<f32>,
     /// the deepest ground on the map, read once with the heights
     deepest: f32,
-    /// the terrain types' speed per slope-map square by move class, and the water's cost (`ground::speed_mod`)
+    /// the terrain types' speed per slope-map square by move class, and the water's damage (`ground::speed_mod`)
     terrain: HashMap<i32, Vec<f32>>,
-    water_cost: f32,
+    water_dmg: f32,
     hw: usize,
     spots: Vec<[f32; 3]>,
     ext_r: f32,
@@ -360,10 +400,7 @@ impl Play {
         let terrain: HashMap<i32, Vec<f32>> = (0..4)
             .map(|c| (c, facts.arr_prefix(&format!("Map_getSpeedModMap {c} ")).iter().map(|x| *x as f32).collect()))
             .collect();
-        let water_cost = {
-            let dmg = facts.n("Map_getWaterDamage") as f32;
-            if dmg >= 1e3 { 0.0 } else { 1.0 / (1.0 + dmg * 0.1) }
-        };
+        let water_dmg = facts.n("Map_getWaterDamage") as f32;
         let mm_level = facts.n("Team_getRulesParamFloat 0 mmLevel 0") as f32;
         let com_def = facts.n("Unit_getDef 7972") as i32;
         let mut p = Play {
@@ -378,7 +415,7 @@ impl Play {
             map_h,
             deepest: heights.iter().copied().fold(f32::INFINITY, f32::min),
             terrain,
-            water_cost,
+            water_dmg,
             heights,
             hw,
             spots,
@@ -454,37 +491,21 @@ impl Play {
         self.wind_old = self.wind_vec;
         self.wind_now = s;
     }
-    /// Recoil `EnvResourceHandler::Update`, once a frame: every WIND_UPDATE_RATE (15 s) a new target, the last one
-    /// pushed by (rand-0.5)*most on x and z and its length clamped to [least, most]; between, a smoothstep blend
+    /// Recoil `EnvResourceHandler::Update`, once a frame (`wind_step`)
     fn update_wind(&mut self) {
-        let (lo, hi) = self.wind;
-        if hi <= 0.0 {
-            return;
+        let mut w = WindWalk { vec: self.wind_vec, old: self.wind_old, new: self.wind_new, timer: self.wind_timer };
+        let mut rng = self.rng;
+        let mut rand = || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            (rng >> 40) as f32 / (1u64 << 24) as f32
+        };
+        if let Some(now) = wind_step(self.wind, &mut w, &mut rand) {
+            self.wind_now = now;
         }
-        let rate = 15 * FPS as i32;
-        if self.wind_timer == 0 {
-            self.wind_old = self.wind_vec;
-            let mut v = self.wind_old;
-            let mut l = 0.0f32;
-            while l == 0.0 {
-                v[0] -= (self.rand() - 0.5) * hi;
-                v[1] -= (self.rand() - 0.5) * hi;
-                l = (v[0] * v[0] + v[1] * v[1]).sqrt();
-            }
-            let c = l.clamp(lo, hi);
-            self.wind_new = [v[0] / l * c, v[1] / l * c];
-        }
-        let t = self.wind_timer as f32 / rate as f32;
-        let m = t * t * (3.0 - 2.0 * t);
-        let v = [
-            self.wind_old[0] + (self.wind_new[0] - self.wind_old[0]) * m,
-            self.wind_old[1] + (self.wind_new[1] - self.wind_old[1]) * m,
-        ];
-        let l = (v[0] * v[0] + v[1] * v[1]).sqrt();
-        let c = l.clamp(lo, hi);
-        self.wind_vec = if l > 0.0 { [v[0] / l * c, v[1] / l * c] } else { v };
-        self.wind_now = c;
-        self.wind_timer = (self.wind_timer + 1) % (rate + 1);
+        self.rng = rng;
+        (self.wind_vec, self.wind_old, self.wind_new, self.wind_timer) = (w.vec, w.old, w.new, w.timer);
     }
 
     pub fn elevation(&self, x: f32, z: f32) -> f32 {
@@ -528,7 +549,7 @@ impl Play {
         let sw = (self.map_w / 16.0) as usize;
         let i = (z0 / 16.0) as usize * sw + (x0 / 16.0) as usize;
         let t = self.terrain.get(&m.class).and_then(|v| v.get(i)).copied().unwrap_or(1.0);
-        crate::brain::ground::speed_mod(&m, slope, grad, depth, (dx / l, dz / l), t, self.water_cost)
+        crate::brain::ground::speed_mod(&m, slope, grad, depth, (dx / l, dz / l), t, self.water_dmg)
     }
 
     /// the footprint in squares, turned by the facing (1 and 3 lie east-west)

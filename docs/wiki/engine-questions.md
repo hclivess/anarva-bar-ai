@@ -1,0 +1,139 @@
+# Engine questions: the rule, the checks, the plan
+
+Moved from the README (2026-12-04): the detail of how Anarvā asks the engine, how it is counted offline, and why a
+builder keeps its plan. The README keeps the summary ([Engine questions](../../README.md#engine-questions-what-the-ai-asks-and-when)).
+
+**The rule** ([CLAUDE.md](../../CLAUDE.md) §3, "Design for the budget and a real player's pace"):
+
+| What | Read | Asked again when | Where |
+|---|---|---|---|
+| Unit and weapon defs | once at start | never | `defs.rs` |
+| The ground (heightmap: 985,089 vertices on All That Glitters) | once at start | never | `world.rs`, `game.rs` |
+| A wreck's def and its metal, energy, reclaim time | the first time the wreck is seen | never | `game.rs` `fdef` |
+| What one of our units is and whose (`Unit_getDef`, `Unit_getTeam`) | the first time | its death or change of hands (`forget_unit`), or a loss no event told (`World::refresh` asks the engine itself: `unit_def_now`, `unit_team_now`). An enemy's def is asked when it comes into sight: one that died out of sight tells no event | `game.rs` |
+| A unit's facts, a wreck's def id, this update | the first time in an update | the next update (`forget_econ` at `EVENT_UPDATE` only: of 126,474 events on rs275, no answer changed within one update), or the unit's death or change of hands (`forget_unit`) | `game.rs`, `engine.rs` |
+| Our team's income and pull | the first time after a team update | the next team update (`TEAM_UPDATE`, 15 frames: Recoil's `TEAM_SLOWUPDATE_RATE`; rs275: 0 of 2,548 pull changes and 7 of 2,818 income changes fell outside one). Usage and storage are not bound to it (247 of 2,905 usage changes off it) and stay per update | `game.rs` `team_flow` |
+| A unit's moving state (velocity, build progress, position, health) | the first time in a frame | the next frame (`moving_seen`) | `game.rs` |
+| A unit's last shot | the first time | its first weapon is reloaded (no shot can be newer before it), or, for a member with no enemy in reach at its last two micro looks, not before its next look that has one (`Brain::quiet`, `unit_shot_kept`) | `game.rs`, `brain/mod.rs` `micro` |
+| A unit's order queue | the first time | we order that unit (`Game::command`: only its queue goes), an order of it is done or it falls idle, dies or changes hands (`EVENT_COMMAND_FINISHED`, `EVENT_UNIT_IDLE`...: `forget_orders`); and each update while an order we sent has not reached it (`orders_sent`: some 30-50 frames, no event tells it; a build until its own order is in the queue, another order until the queue changes). Until the game has told one finished order (a tape recorded before the event was read), at every event as before | `game.rs`, `engine.rs` |
+| A build check at a site | the first time | a building lands near it (`ground_seen`) | `brain/econ.rs` |
+| A build-site search (`Map_findClosestBuildSite`) | the first time for (def, place, radius, spacing, facing) | a building lands near it; a search not kept is a counted look of its own (`BUILD`: up to 137 in one frame uncounted, 35.7 ms, rs275 f=41180) | `brain/site.rs` `build_site` |
+| A walk's length (a builder's, a lab's constructor, a scout's road, a lab site's door) | never: read off the ground model as the start's walks are (`path_len` -> `walk_len`), as time at full speed (each step x the engine's ground factor, `ground::speed_mod`: uphill slope, water depth, terrain type; read once with the ground), a field per walk end kept while in use and trimmed as below; the engine is asked only for a move type the model has no ground for, kept until a building lands inside the walk's ellipse (`forget_ground`) and trimmed once the cache holds twice what it held after its last trim | - | `brain/econ.rs` `path_len`, `brain/start.rs` `walk_len` |
+| The start's walks (the commander's and their box's, before frame 0) | never: read off the ground model (`Coarse` pieces of the slope map, a field per walk end, kept while in use; `walk_len`); the engine is asked only when the model has no ground for the mover | - (the start is chosen once) | `brain/start.rs`, `brain/ground.rs` |
+| A def's deepest water (`UnitDef_MoveData_getDepth`) | once per def | never (a def fact) | `defs.rs` |
+| A def's move footprint (`UnitDef_MoveData_getXSize`: the squares the engine tests under a start) | once per def | never (a def fact) | `defs.rs`, `brain/start.rs` `refused` |
+| A walk's course (waypoints: a builder's risk on the way, `com_risk`, `route_fire`) | never: followed down the same field as its length (`start::walk_way`, `Coarse::route`, cut at the goal); the engine is asked only for a move type the model has no ground for. The engine's own answer was the start of the walk only (~4 waypoints, ~40 elmos: its long search unfinished in the call, rs275 tape), and 2-5 of them a frame cut each late pick for 15-20 frames (rs275 replayed, 27:47) | as its length | `brain/econ.rs` `walk_route`, `brain/start.rs` `walk_way` |
+| A lab's site and facing (`lab_site`) | the first time for (lab, search radius) | the place asked about is beyond the search radius from it, or a building of ours lands on its body or door lane (`forget_ground`) | `brain/site.rs` |
+| A builder's job order (the walks between its jobs) | each pair at the straight line first; the engine's walk only for the pairs the best order uses, searched again until every pair it uses is the engine's | as the walk's length | `brain/econ.rs` (the order search) |
+| Moving state (velocity, order queue, economy flows) | each update it is needed | each update: it changes without an event | `world.rs` |
+| The wind now (`Map_getCurWind`) | the first time in a frame | the next frame (`wind_seen`); `wind_mean` keeps the readings' sum and count; `wind_ahead` forecasts from it over the plans' horizon by the engine's walk as a chain (built once from the map's min and max), asked again only when the reading crosses a half-unit bin or the horizon a 15 s step | `game.rs` |
+| A unit's place and health, an unfinished building's progress | once a slow pass (`World::refresh`, scope `w.refresh`), kept in `Own` (`progress`); a whole unit's health not at all until hit, a hurt one's worked out from its def's healing (`auto_heal`, `idle_heal` after `idle_time`) | the next slow pass for a place; health after a hit, within a builder's reach (repair), or once it would be whole. The army tick decides on that read (an order given on any frame of the engine's slow update acts at its end): read again there, every place was asked three times a second (rs275: `Unit_getPos` 13.1k a minute at 12:00, 24.4k at 19:00). The economy reads `Own.progress` (`Unit_getBuildProgress@eco` 4,786 of 7,129 asked again, 14:00) | `world.rs`, `brain/mod.rs` |
+| A member's velocity in micro | only when it was hit and didn't fire (to tell standing still under fire) | each look that needs it (11.8k of 14.2k velocity questions a minute were for members never hit, 19:00) | `brain/mod.rs` `micro` |
+| Our storage (`Economy_getStorage`) | the first time | a unit of ours made, done, lost, given or taken (`forget_storage`: only a store changes it; 2,702 of 2,710 asked again at 24:00) | `game.rs`, `engine.rs` |
+| A dead unit's wreck (`getFeaturesIn` at its place) | each slow pass until found | found, its def's wreck known, or the longest delay seen this game for a wreck to appear (`wreck_after`, measured on the first found: rs209, 2-50 frames) passed by a slow update. Watched for ever, 1,934 of 1,942 looks were asked again (24:00) | `brain/mod.rs` |
+| A feature's def, place, share left (`Game::feature_facts`, `feature_left`) | def and resurrect def: once while the feature lasts; place and share: once an update, only for a wreck a pick weighs (`reclaim_best` ranks on what was kept: the share only falls, so the kept share bounds it from above) | a `getFeaturesIn` answer that no longer holds it lets it go (kept by 512-elmo square, bounded by what is in reach); a share above the one kept is another feature under the reused id, read anew. Before: cleared every update, 40,000-100,000 a minute (rs278 tape_0; over the game 0 of 2,925 defs changed, 144 places, 806 shares) | `game.rs`, `brain/econ.rs` |
+| A builder's plan: the rest of its best job order | at a full pick | a building or builder of ours lost or hit (`plan_gen`), a lab done that the plan's economy run did not play to its finish (not under way when made, nor started by its own job: `Plan::labs_due`, `Brain::labs_done`), the economy's state (`eco_class`) found nowhere on the plan's own forecast within the seconds the stores stand off it (`Plan::path`, the stores the economy run of the chosen order passed through; the span is the store's difference over its net flow), or the time past that forecast, the next job refused, its site taken, unsafe or unbuildable, a wreck worth more, the order dropped | `brain/econ.rs` `follow_plan` |
+| An army body's route to a target, or that it has none | the first time that body walks to it | the body stands off it, a building lands on it (a target with no walk: any building), or no pass of this tick or the last walked it (trimmed once a tick, for all bodies) | `brain/econ.rs` `army_route`, `brain/army.rs` |
+| The game's start rules (`tooCloseToSpawn`, a feature def's blocking, the features under a start) | before frame 0, only for the best starts down to the first the game allows | never (game and def facts; the start is chosen once) | `brain/start.rs` `refused` |
+| A unit's capture progress (`Unit_getCaptureProgress`, the capture watch) | each update, only for a unit an enemy capturer can reach: one in our sight or radar now, or one unseen (walked on by its speed since) when the unit sees less than the capturer's build reach | each update while one can reach it (a capturer seen now outside the unit's reach, or unseen while the unit would see it, captures nothing; rs278 tape_0 15:00 was 9,903 of 9,912 asked again, now out of the top) | `brain/mod.rs` |
+| A member's scout road against where scouts died | the first time | the death points change, its spot moves, or it walks half its sight off | `brain/army.rs` `scout_roads` |
+| Each enemy player's likeliest start (`[ANV-THEIRSTART] likeliest`) | once, before frame 0: the first as our own start is valued, each after it on a grid of one look with those placed as its allies | never (seen buildings refine the enemy base) | `brain/start.rs` `their_players_starts` |
+| What an extractor or a unit with its own make makes (`Unit_getResourceMake`, the metal flow) | the first time | an extractor near it comes or goes (they share the spot's metal: `make_seen` let go), or the energy store can't pay the pull to the next team update (the engine scales an unpaid upkeep down). A converter is read at every flow read; a builder, mobile or standing, adds only its def's make (its reclaim is stock, not income). At every read before: 3,581 of 3,641 the same at 19:00, then 2,850 of 2,904 for the standing builders at 15:00 (rs275) | `brain/mod.rs` `metal_flow_read`, `engine.rs` |
+| An enemy's health | when a decision weighs it, and only while it is in sight (a player reads the bar of a unit they see); out of sight, its def's | each decision that weighs it (the engine tells an ally no hit, so it can't be kept until one) | `world.rs` `enemy_hp` |
+| An enemy's velocity | when it is first seen | never while it stays seen (in sight or on radar): its change of place between two reads, as a player sees a unit or a blip move. 2 to 21 questions a unit in use from 10:00 to 14:00 before, 4,446 to 79 a minute (rs275) | `world.rs` `refresh` |
+| An order to a unit that has one (a hunter's chase, a post, a member rejoining the army) | when its place is new | its place moved farther than the unit walks in an army tick, or its order ran out short of it; a member that arrived stands. At every tick before: 4,136 fight orders a minute at 19:00 (rs275: `command fight@army.post` 3,652) | `brain/army.rs` |
+| An army's cover for the commander (`safety`) | one walk per army group (members within one weapon reach of a group's first) | as the walk's course | `brain/econ.rs` `safety` |
+| Their raider's path to each of our buildings (`raid_paths`) | the first time for (raider path type, building), a walk charged to the frame budget (`WALK`) | a building lands near the path, the building goes, or their base moves; each raider kind keeps its own set (their raids change kind: 6 path types and 10 changes in rs275, each change walked every path again, up to 52 in one frame) | `brain/econ.rs`, `brain/mod.rs` |
+
+**A walk ends where the walker can stand.** Asked to a point it can never reach (the square under a building, the middle
+of their base), the engine's search covers all the ground around it before it gives up: on rs275, the lab-door walks to
+their base (goal 0) cost 5-6 ms each, against about 1 ms for a builder's walk just as long with a 130-elmo goal, and they
+made 6 of the 8 frames over 33 ms. So a lab's door walk ends within the shortest ground range of the lab's fighters (they
+stop once their guns reach), and an army's route to a target ends at the target's footprint half plus the walker's
+(`site.rs` `lab_site`, `econ.rs` `army_route`).
+
+The walk rule is measured, not assumed: of 4,426 walks asked again after a building landed in their ellipse, 1,104
+came back with a different length (vfy280, 0:00-3:00: -1.7% to +1.3% at 5-95%, at most -30%), so they are not
+unchanged questions. A tighter bound saved 3% and kept answers the engine had already changed (vfy280 f=1034: a far
+Extractor job valued 23,259 against the live 19,789).
+
+**How it is checked.** The decision tape (below) holds every question and every answer, so the counting is exact and
+offline:
+
+- `decide <game> --check` prints `[ANV-ASK] m=<minute> asked=<n> again=<n>` for each game minute with the callbacks
+  asked most, and `[ANV-ASK-AGAIN]` lists every callback asked again for the answer it already had. "Again" counts
+  the same answer to the same question at any time: waste for a fixed fact, an ordinary poll for moving state (a unit
+  at rest answers the same velocity).
+- `decide` also prints `units=` on each `[ANV-ASK]` line: the units in use that minute (ours and the enemy's we know,
+  the mean over its updates), what the questions are set against.
+- `tools/perf_check.py` fails when a fixed fact (a def, the ground, a wreck's def) is asked twice, when a minute of
+  the game's second half asks more a unit in use than the first half's busiest minutes did (the third of its minutes
+  with the most units, its highest rate; the same for the questions asked again), or when a frame takes longer than the
+  engine's frame (33.3 ms). A unit's moving state read once an update scales with the units, which the unit limit
+  bounds; a pairwise pass, a watch that never empties or a fact asked again with no reason raises the rate a unit.
+  rs275 replayed: 124-160 questions a unit at 9:00-12:00 (110-167 units), 110-152 after (171-277 units). A line fitted
+  on the first half (overhead + a share a unit) was dropped: carried from 167 units to 270 it fell under that spread and
+  failed minutes with no rise a unit.
+- The tape's `T` lines hold the engine's own time per callback, so a replayed frame costs what the game's did. Each
+  call is charged the update's mean for its callback: a change to *which* walks are asked (a new goal, fewer long walks)
+  is still charged the old mean on an old tape, so a change to a question's cost is judged on a tape recorded with it.
+- An order is an action, not a question: the tape keys it by its kind alone and its answer is always 0, so it is never
+  counted as asked again. `decide` counts orders by kind (`command move`, `command fight`, `command build`...), so a
+  part that orders too often shows by what it orders.
+- `[ANV-ASK-ALL] m=<minute> name@scope=again/asked ...` lists every question of the minute by the part that asked it,
+  most asked first. The scope is the part's own tag (`tape::Scope`, `TimeOnDrop`): the event or update being handled
+  (`update`, `ev.idle`, `ev.damaged`...) and the part inside it (`w.refresh`, `army.tick`, `army.post`, `safety`,
+  `pick`...). Two minutes set side by side, each divided by its units in use, show which part grows faster than the
+  units.
+- `[ANV-PLAN] ... replanned (why): same job | other job X (planned Y)` says, at each full pick after a plan was let go,
+  whether the new pick chose what the plan had next: the feedback on whether a reason to let a plan go is a real change.
+
+Example (vfy280, 3 minutes, this rule in place): 709 of 709 log lines replayed the same, every question was answered
+from the tape, no fixed fact was asked twice, no growth. Wreck facts asked again went from 320 of 324 to 0 when the
+wreck memo landed.
+
+**The builder's plan (`[ANV-PLAN]`).** A full pick orders every job (walk and build, the order that keeps the others
+waiting least) and takes the first. The rest of that order is kept as the builder's plan: each job at the site the
+order walks to from the job before, busy for that walk and its build, and whether no fighter seen could reach it before
+it is done. At its next free moment the builder takes the plan's next job without weighing every job again, as a player
+keeps a build order until something happens. The plan is the order the economy run scored best, in full with its
+energy copies, not the value-over-wait order the run started from, and a job the last plan put next (`plan_next`)
+goes before it only when no economy run was made this pick (self08 f=815: Solar first with five copies scored three
+times the best extractor first, yet the plan was 18 extractors on 30 energy/s and the store sat empty from 1:00 to
+5:00; self09 built three Solars by 2:18). The plan keeps the stores its run foresaw for each second: a stall the plan
+foresaw is the plan, not news, and the builder weighs every job again only when the economy is not where the plan
+said it would be, give or take the seconds its stores stand off the forecast at the net flow (`stale: economy <class>
+m= e= where it foresaw <class> m= e= at <s> s (inc dem)`: the stores against the forecast's, the feedback on it). A lab
+done breaks only the plans that did not foresee it (self09: the second Bot Lab, half built when five plans were made,
+threw all five away; self11: 14 plans let go against 20, and as many kept plans as full searches; before, an energy store crossing empty threw the
+plan away four times in self06, each search 2-15 s spread over frames). Each such job logs `[ANV-PLAN] f u next as planned: what:name@x,z v= t=,
+N left`; a plan let go logs `[ANV-PLAN] f u stale: <why>, N jobs left, made at f=`, and the count of the two is the
+feedback on how long a plan holds. A changed decision can't be judged on an old tape past its first divergence
+(questions the game never asked get neutral answers): plans are judged in games.
+
+The energy-copy climb replays only what changed: a candidate is the current order with one copy inserted at job `p+1`, so its economy runs the same until a builder takes job `p+1`. `sim::State::run_crew_rec` keeps the run at the top of each step a builder takes a job (`sim::Rec`), and `resume_crew` goes on from there with the new order's flows, giving the same `Out` as a run from the start (test `a_run_resumed_from_a_shared_prefix_is_the_run_from_the_start`). The frame guard charges a resumed plan only for the jobs it plays again. rs275 replayed to 8:00 gives the same plans (`[ANV-ORDER]` got= identical) with picks done 1-23 frames sooner; perf_check to 25:00 ran in 100 s against 167, slowest frame 22 ms against 29, heaviest minute 6.0 s of AI against 16.3.
+
+A pick cut by the frame budget goes on where it stopped (`Brain::pick_order`, `econ::PickOrder`): the walk rows found, the order reached and, once the search ended, its answer, keyed by the builder and its jobs. Before, each attempt searched the order afresh (self11: the commander's first pick ran it 95 times; order time a minute 59/0/0/36/230/1/15/83 ms, self13 36/0/0/0/1/45/6/2; perf_check rs275 to 25:00: heaviest minute 16.3 -> 6.2 s, replay 167 -> 106 s, PASS at 28 ms).
+
+## The frame budget, and why it is temporary
+
+While a decision's work is not yet bounded by what changed, one long pick could hold a frame far past 33 ms (rs266, 59
+minutes: 680 s of AI time in the game minute at 58:00). The frame budget spreads that work: a frame takes looks (cache
+misses) while their measured cost fits in `FRAME_MS` (`brain/budget.rs` `Budget::take`, `LOOK_MS` measured by
+`perf_check --cost`), counted rather than timed, so the same game decides the same on any machine. Each kind of look has its own cost: a walk
+field of our ground model (`FIELD`, ~0.25 ms) is not charged as an engine walk (`WALK`, 6.1 ms): charged so, a late pick
+took 2-5 fields a frame and was cut every frame (rs275 replayed 32:00-33:00: 1,599 attempts by 8 builders).
+
+It is a guard, not a design. Games of 128 players run on ordinary machines because each player's work scales with
+what changed, not with what exists. The budget has two known faults:
+
+- it charges only engine calls, so cached work goes uncounted (vfy280 1:00: the commander's order sequencing compared
+  ~130 jobs pairwise, 16,799 cached walks, 16 ms on one frame);
+- it cuts a pick into pieces across frames, so a decision can be made on a state some frames old. A cut pick holds
+  what it weighs to the frame it began on (`pick_clock`, `memo_period`, and the raid share `spot_hold`, read once for that
+  frame): read anew at each attempt, the share moved, every spot's held value missed again and picks never ended (rs275
+  replayed to 18:00: 90 picks, a builder dropped after 686 attempts; with it, 164).
+
+The plan: bound every decision's work by change (re-plan when a building is done, a raid is seen, a spot is lost:
+#125, #121), then remove the budget once `perf_check` passes without it.
+

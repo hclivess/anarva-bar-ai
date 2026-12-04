@@ -129,7 +129,8 @@ construction decay, build stance and yard delays. Each is listed in the README (
 `UnitDef_MoveData_getDepthMod` (per move type, each whole elmo down to the map's deepest) are read once with the ground
 (`start::ground_of`). `ground::speed_mod` is Recoil's `CMoveMath::GetPosSpeedMod` with the move direction; the walk
 fields (`Ground::make`, `Coarse`) cost each step by it, so `travel_secs` is the engine's time, and play.rs moves by it.
-Still blind here: hovercraft and ship speed rules, `Map_getHardness` (craters, not movement).
+Hovercraft and ships follow `HoverSpeedMod`/`ShipSpeedMod` (water damage read by `Map_getWaterDamage`); `tools/parity.py`
+sets all three against the engine's functions. Still blind here: `Map_getHardness` (craters, not movement).
 
 ## Still blind (open)
 

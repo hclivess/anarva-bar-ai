@@ -323,7 +323,7 @@ is a decision nobody made.
     cached walks cost 16 ms on one frame (vfy280 1:00, the order sequencing's pairwise walks).
 - **The question layer and the decision tape are ours** (written with the Rust core, 71aa2a5, 2026-12-01; nothing from
   BARb), and so is every query fault in them: own them, don't blame inherited code. Both are documented in the
-  [README](README.md) (*Engine questions*, *The decision replay*: the rule table, the tape format, the checks); a change
+  [README](README.md) (*Engine questions*, *The decision replay*) and [docs/wiki/engine-questions.md](docs/wiki/engine-questions.md) (the rule table, the checks); a change
   to either updates that section in the same step.
   - Every fact has a named reason to be asked again: never (defs, the ground, a wreck's def), an engine event
     (`forget_econ`, `forget_unit`), a building landing near it (`ground_seen`, `forget_ground`), or moving state read

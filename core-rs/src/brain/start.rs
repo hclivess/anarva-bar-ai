@@ -749,7 +749,7 @@ pub(super) fn ground_of<'a>(b: &'a Brain, g: &Game) -> &'a super::ground::Ground
                 },
             });
         }
-        // the terrain types' speed for each move class in use, and the water's cost: read once, with the ground
+        // the terrain types' speed for each move class in use, and the water's damage: read once, with the ground
         let mut terrain: crate::det::HashMap<i32, Vec<f32>> = Default::default();
         for m in movers.values() {
             if m.class >= 0 && !terrain.contains_key(&m.class) {
@@ -757,7 +757,7 @@ pub(super) fn ground_of<'a>(b: &'a Brain, g: &Game) -> &'a super::ground::Ground
             }
         }
         let mut gr = Ground::new(b.slope.clone(), b.slope_w, &heights, movers);
-        gr.set_terrain(terrain, g.water_cost());
+        gr.set_terrain(terrain, g.water_damage());
         gr
     })
 }

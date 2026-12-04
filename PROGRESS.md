@@ -5,6 +5,32 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-04: parity with the engine's own code; hover and ship speed; the wind blended as vectors
+
+- New `tools/parity.py` (+ `core-rs/examples/parity.rs`): the engine functions each model copies are cut verbatim from
+  `ref/recoil` (2026.09.03, the engine the games run), compiled with g++ beside a shim, and given the same cases as our
+  Rust. `speed` 6,480 cases (every move class; slope, direction, depth, terrain, water damage): worst 4.7e-4, between
+  whole elmos only (the depth table's interpolation). `wind` frame by frame on the same draws: 4.5e-6. PASS.
+- `ground::speed_mod` now models hovercraft (slope on land; on water full speed unless `noHoverWaterMove`, water damage
+  >= 1e4) and ships (only where the water is deep enough), and the water's cost from `Map_getWaterDamage` as
+  `MoveDefHandler.cpp` derives it. The slope term's direction is a cosine (`centerNormals2D` is normalised in 2D).
+- `forecast` failed on its first run: from the mean strength ours read 0.38-0.48 high (13.82 against 13.37 +- 0.05 on
+  0-25 over 15 s). The engine blends the *vectors* (`mix(oldWindVec, newWindVec, smoothstep)`) and takes the length,
+  shorter than the blend of the lengths when the wind turns. `wind_chain` now carries each step's frames
+  (`WindChain::blend`): worst 0.18, inside 3 s.e. + half a bin; PASS on 36 cases.
+- perf_check rs275 to 25:00: FAIL on questions a unit (minute 15: 228.6 against the first half's 214.7; 24: 230.1),
+  slowest frame 31 ms. HEAD passes (its first half 313.9, most later 253.4): every minute now asks fewer a unit than
+  HEAD; the first half fell more. The replay parts from the game at line 386 (the enemy start's likeliest, walked on
+  the corrected slope term), so rs275 no longer plays the game it recorded: the gate tapes need re-recording. No
+  install until it passes.
+- **rs275's record is lost** (tape, infolog, demo): to run HEAD's perf_check I linked `runs/rs275` into a temporary git
+  worktree by a junction, and `git worktree remove --force` deleted through the junction. `runs/` is not in git and no
+  other copy exists; only `runs/same/base*` (its decided log and orders) remain. The perf gate needs a new 1v1 gate
+  tape. Never link a run into a worktree; pass the run's absolute path instead.
+- README restructured: contents; install before internals; one section of models with how each is checked; the rule
+  table, walk rule, checks, the builder's plan and frame budget moved to `docs/wiki/engine-questions.md`; the order
+  counts of in-memory games to `docs/wiki/offline.md`; a documentation map linking every document and wiki page.
+
 ## 2026-12-04: terrain speed in the walk models and the world (ts02)
 
 - Every walk the brain values (`walk_len`, `travel_secs`, the start's walks) was length / def speed on any ground. The

@@ -35,28 +35,41 @@ pub struct Mover {
     pub depth_mod: Vec<f32>,
 }
 
-/// The engine's speed factor for a ground mover on one square, walking along `dir` (a unit xz vector): Recoil
-/// `CMoveMath::GetPosSpeedMod` with the move direction (what `GroundMoveType` moves by), for tanks and bots:
-/// 1/(1 + max(0, slope x dirSlopeMod) x slopeMod), dirSlopeMod = -dir . the ground's 2D normal (downhill costs nothing),
-/// x the water's cost and the depth modifier under water, x the terrain type's speed. Hovercraft and ships have their
-/// own rules (`HoverSpeedMod`, `ShipSpeedMod`), not modelled: 1. A fact the engine didn't give (an old tape: no depth
-/// modifiers, no typemap) leaves its factor out
-pub fn speed_mod(m: &Mover, slope: f32, grad: (f32, f32), depth: f32, dir: (f32, f32), terrain: f32, water_cost: f32) -> f32 {
-    if m.class != 0 && m.class != 1 {
-        return 1.0;
-    }
-    let dsm = (grad.0 * dir.0 + grad.1 * dir.1) / (1.0 + grad.0 * grad.0 + grad.1 * grad.1).sqrt();
-    let mut s = 1.0 / (1.0 + (slope * dsm).max(0.0) * m.slope_mod);
-    if depth > 0.0 {
-        s *= water_cost;
-        // (a depth modifier of 0 in shallow water is a fact not given, not a wall: the engine's is 1/c there, c >= 0)
-        if m.depth_mod.first().is_some_and(|f| *f > 0.0) {
-            let k = (depth.floor() as usize).min(m.depth_mod.len() - 1);
-            let k1 = (k + 1).min(m.depth_mod.len() - 1);
-            let t = (depth - k as f32).clamp(0.0, 1.0);
-            s *= m.depth_mod[k] * (1.0 - t) + m.depth_mod[k1] * t;
+/// The engine's speed factor for a mover on one square, walking along `dir` (a unit xz vector): Recoil
+/// `CMoveMath::GetPosSpeedMod` with the move direction (what `GroundMoveType` moves by). dirSlopeMod = -dir . the
+/// square's normal in xz normalised (`centerNormals2D`, `Normalize2D`): the cosine to the uphill, the steepness is `slope`.
+/// - tank, bot (`GroundSpeedMod`): 1/(1 + max(0, slope x dirSlopeMod) x slopeMod), under water x the water's cost x
+///   `GetDepthMod`;
+/// - hover (`HoverSpeedMod`): on water 1, or 0 when the water's damage reaches `MAX_ALLOWED_WATER_DAMAGE_HMM` (1e4,
+///   `noHoverWaterMove`), on land the same slope term;
+/// - ship (`ShipSpeedMod`): 1 where it stands (too shallow is `stands`' wall);
+/// each x the terrain type's speed for its class. `water_dmg` is the map's (`Map_getWaterDamage`): the water's cost is
+/// Recoil `MoveDefHandler`'s `waterDamageCost` = 1/(1 + damage x 0.1), 0 from `MAX_ALLOWED_WATER_DAMAGE_GMM` (1e3). A fact the engine didn't give (an old tape: no depth modifiers, no
+/// typemap) leaves its factor out
+pub fn speed_mod(m: &Mover, slope: f32, grad: (f32, f32), depth: f32, dir: (f32, f32), terrain: f32, water_dmg: f32) -> f32 {
+    let water_cost = if water_dmg >= 1e3 { 0.0 } else { 1.0 / (1.0 + water_dmg * 0.1) };
+    let gl = (grad.0 * grad.0 + grad.1 * grad.1).sqrt();
+    let dsm = if gl > 0.0 { (grad.0 * dir.0 + grad.1 * dir.1) / gl } else { 0.0 };
+    let climb = 1.0 / (1.0 + (slope * dsm).max(0.0) * m.slope_mod);
+    let s = match m.class {
+        0 | 1 => {
+            let mut s = climb;
+            if depth > 0.0 {
+                s *= water_cost;
+                // (a depth modifier of 0 in shallow water is a fact not given, not a wall: the engine's is 1/c, c >= 0)
+                if m.depth_mod.first().is_some_and(|f| *f > 0.0) {
+                    let k = (depth.floor() as usize).min(m.depth_mod.len() - 1);
+                    let k1 = (k + 1).min(m.depth_mod.len() - 1);
+                    let t = (depth - k as f32).clamp(0.0, 1.0);
+                    s *= m.depth_mod[k] * (1.0 - t) + m.depth_mod[k1] * t;
+                }
+            }
+            s
         }
-    }
+        2 => if depth > 0.0 { if water_dmg >= 1e4 { 0.0 } else { 1.0 } } else { climb },
+        3 => 1.0,
+        _ => return 1.0,
+    };
     s * terrain
 }
 
@@ -70,8 +83,8 @@ pub struct Ground {
     grad: Vec<(f32, f32)>,
     /// the terrain types' speed per square, by move class (`Game::speed_mod_map`; none: 1)
     terrain: HashMap<i32, Vec<f32>>,
-    /// `Game::water_cost`
-    water_cost: f32,
+    /// `Game::water_damage`
+    water_dmg: f32,
     /// squares a standing building covers (either side)
     blocked: RefCell<Vec<bool>>,
     movers: HashMap<i32, Mover>,
@@ -116,7 +129,7 @@ impl Ground {
             depth,
             grad,
             terrain: Default::default(),
-            water_cost: 1.0,
+            water_dmg: 0.0,
             blocked: RefCell::new(vec![false; w * h]),
             movers,
             fields: Default::default(),
@@ -124,16 +137,16 @@ impl Ground {
         }
     }
 
-    /// The ground's speeds, read once with it: the terrain types' per move class and the water's cost
-    pub fn set_terrain(&mut self, terrain: HashMap<i32, Vec<f32>>, water_cost: f32) {
+    /// The ground's speeds, read once with it: the terrain types' per move class and the water's damage
+    pub fn set_terrain(&mut self, terrain: HashMap<i32, Vec<f32>>, water_dmg: f32) {
         self.terrain = terrain;
-        self.water_cost = water_cost;
+        self.water_dmg = water_dmg;
     }
 
     /// The time a step on square `i` along `dir` costs, as elmos at full speed: 1/`speed_mod` (infinite: it can't move)
     fn pace(&self, m: &Mover, i: usize, dir: (f32, f32)) -> f32 {
         let t = self.terrain.get(&m.class).and_then(|v| v.get(i)).copied().unwrap_or(1.0);
-        let s = speed_mod(m, self.slope[i], self.grad[i], self.depth[i], dir, t, self.water_cost);
+        let s = speed_mod(m, self.slope[i], self.grad[i], self.depth[i], dir, t, self.water_dmg);
         if s > 0.0 { 1.0 / s } else { f32::INFINITY }
     }
 
@@ -714,15 +727,19 @@ mod speed_tests {
     #[test]
     fn uphill_slows_downhill_not() {
         let m = Mover { slope_mod: 4.0, class: 1, ..Default::default() };
-        let g = (0.5f32, 0.0f32);
-        let slope = 1.0 - 1.0 / (1.0 + g.0 * g.0).sqrt();
+        let (g, slope) = ((0.5f32, 0.0f32), 0.1f32);
         let up = speed_mod(&m, slope, g, 0.0, (1.0, 0.0), 1.0, 1.0);
-        let dsm = g.0 / (1.0 + g.0 * g.0).sqrt();
-        assert!((up - 1.0 / (1.0 + slope * dsm * 4.0)).abs() < 1e-6);
-        assert!(up < 1.0);
+        assert!((up - 1.0 / (1.0 + slope * 4.0)).abs() < 1e-6);
+        // across the slope: the cosine is 0, no slowing; downhill none
+        assert_eq!(speed_mod(&m, slope, g, 0.0, (0.0, 1.0), 1.0, 1.0), 1.0);
         assert_eq!(speed_mod(&m, slope, g, 0.0, (-1.0, 0.0), 1.0, 1.0), 1.0);
-        // the terrain type and the water multiply in; a hovercraft is left to its own rules
-        assert!((speed_mod(&m, 0.0, (0.0, 0.0), 2.0, (1.0, 0.0), 0.5, 0.8) - 0.4).abs() < 1e-6);
-        assert_eq!(speed_mod(&Mover { class: 2, ..m.clone() }, slope, g, 0.0, (1.0, 0.0), 0.5, 1.0), 1.0);
+        // the terrain type and the water multiply in
+        assert!((speed_mod(&m, 0.0, (0.0, 0.0), 2.0, (1.0, 0.0), 0.5, 2.5) - 0.4).abs() < 1e-6);
+        // a hovercraft: free on water, the slope on land; a ship: only its terrain speed
+        let hv = Mover { class: 2, ..m.clone() };
+        assert_eq!(speed_mod(&hv, slope, g, 3.0, (1.0, 0.0), 1.0, 2.5), 1.0);
+        assert_eq!(speed_mod(&hv, slope, g, 3.0, (1.0, 0.0), 1.0, 1e4), 0.0);
+        assert!((speed_mod(&hv, slope, g, 0.0, (1.0, 0.0), 1.0, 1.0) - up).abs() < 1e-6);
+        assert_eq!(speed_mod(&Mover { class: 3, ..m.clone() }, slope, g, 9.0, (1.0, 0.0), 0.7, 2.5), 0.7);
     }
 }
