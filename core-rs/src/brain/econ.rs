@@ -1011,6 +1011,25 @@ impl Brain {
     /// issue it, without weighing every job again. Returns false when there is no plan or it is stale (logged with the
     /// reason, `[ANV-PLAN] ... stale`), and the full pick runs
     fn follow_plan(&mut self, g: &mut Game, bid: i32) -> bool {
+        // a planned job another builder of ours has taken is still built, and its building is in the economy the plan
+        // foresaw: the plan goes on with the job after it. Thrown away, it was searched again from nothing (gate06
+        // replayed, 23:00-25:00: "its next site taken by another builder", 76 of 180 plans let go)
+        while let Some((d, at)) = self.plans.get(&bid).and_then(|p| p.jobs.front()).map(|x| (x.0.def, x.0.pos)) {
+            let foot = self.def(d).map_or(0.0, |x| (x.xsize.max(x.zsize) * 8) as f32);
+            if !self.claims.iter().any(|c| c.2 != bid && c.0 == d && c.1.d2(&at) <= foot) {
+                break;
+            }
+            if let Some(p) = self.plans.get_mut(&bid) {
+                p.jobs.pop_front();
+            }
+            g.log(&format!(
+                "[ANV-PLAN] f={} u={bid} skips {}@{:.0},{:.0}: another builder took it",
+                g.frame,
+                self.def(d).map_or("?", |x| x.name.as_str()),
+                at.x,
+                at.z
+            ));
+        }
         let Some(next) = self.plans.get(&bid).and_then(|p| p.jobs.front()).map(|x| (x.0.def, x.0.pos)) else {
             if self.plans.contains_key(&bid) {
                 self.drop_plan(g, bid, "done");
@@ -1127,8 +1146,21 @@ impl Brain {
             }
         }
         if self.plans.get(&bid).and_then(|p| p.wreck_rate).is_some_and(|r| r > rate) {
-            self.drop_plan(g, bid, "a wreck pays more a second than the next job");
-            return false;
+            // the wrecks go first and the plan waits for them: it was weighed without them, and they only add metal
+            let at = self.world.own.get(&bid).map_or(Vec3::default(), |o| o.pos);
+            if let Some(w) = self.reclaim_best(g, &eco, bid, at, 0.0, &[]) {
+                let (spent, left) = self.reclaim_run(g, &eco, bid, w, Some((rate, j.what)));
+                if let Some(p) = self.plans.get_mut(&bid) {
+                    // its forecast's clock stands still while the wrecks come in
+                    p.frame += (spent * FPS) as i32;
+                    p.wreck_rate = left;
+                }
+                self.search_end(bid, "reclaim");
+                return true;
+            }
+            if let Some(p) = self.plans.get_mut(&bid) {
+                p.wreck_rate = None;
+            }
         }
         let left = self.plans.get_mut(&bid).map_or(0, |p| {
             p.jobs.pop_front();
@@ -4141,7 +4173,8 @@ impl Brain {
                 // played again: about half the climb's plan work (the self-play first pick: 21-36k plan jobs)
                 let resume: std::cell::RefCell<Option<(std::rc::Rc<crate::brain::sim::Rec>, usize)>> = std::cell::RefCell::new(None);
                 let rec_out: std::cell::RefCell<Option<std::rc::Rc<crate::brain::sim::Rec>>> = std::cell::RefCell::new(None);
-                let eval_now = |order: &[usize]| -> Option<(f32, String, bool)> {
+                // `free`: the run with energy free (the bound on what energy copies can buy, below)
+                let eval_now = |order: &[usize], free: bool| -> Option<(f32, String, bool)> {
                     let _te = TimeOnDrop::new(self, "plans.eval");
                     let mut st = base.clone();
                     let k0 = base.flows.len();
@@ -4181,6 +4214,14 @@ impl Brain {
                     if !ok {
                         return None;
                     }
+                    // energy free: income enough for every flow at the most build power any builder puts on it, the upkeep
+                    // and the converters at full, from a full store; no energy pace falls short and the converters run
+                    // flat out at every step
+                    let free_e = |st: &mut crate::brain::sim::State, power: f32| {
+                        let want: f32 = st.flows.iter().map(|f| f.e.max(0.0) + f.then_e.max(0.0)).sum();
+                        st.e_make = want * power.max(1.0) + st.e_upkeep + st.conv_e;
+                        st.e = st.e_sto;
+                    };
                     // the builders: the commander, and the constructors the plan's lab makes for the jobs still
                     // waiting (sim::Crew). The lab makes the constructor that puts most build power up per metal
                     // (unit facts); it walks from the lab at its own speed
@@ -4231,6 +4272,9 @@ impl Brain {
                             .map_or(0.0, |d| d.build_speed / bd.build_speed.max(f32::EPSILON)),
                         slow: con.map_or(1.0, |d| bd.speed / d.speed.max(f32::EPSILON)),
                     };
+                    if free {
+                        free_e(&mut st, crew.power);
+                    }
                     let out = {
                         let _ts = TimeOnDrop::new(self, "plans.sim");
                         match resume.borrow_mut().take() {
@@ -4242,7 +4286,7 @@ impl Brain {
                             None => st.run_crew(h, &crew),
                         }
                     };
-                    {
+                    if !free {
                         let key: Vec<(i32, u32, u32)> = order
                             .iter()
                             .map(|&m| {
@@ -4382,10 +4426,10 @@ impl Brain {
                         .unwrap_or(0.0);
                     let got = got + expand;
                     let held = -got;
-                    // whether more energy could have bought anything in this run: energy the flows wanted and lacked, or
-                    // metal lacked while converters stand to turn energy into it. Neither, and a copy of an energy job adds
+                    // whether more energy could have bought anything in this run (sim::Out::e_short, conv_room): the
+                    // energy pace short of full, or metal short while converters stood idle for want of energy. Neither, and a copy of an energy job adds
                     // only its own build time before the jobs after it: no copy can gain (the climb below)
-                    let starved = out.e_missing > 0.0 || out.m_missing > 0.0 && base.conv_e > 0.0;
+                    let starved = out.e_short || out.conv_room;
                     let lab_at = order
                         .iter()
                         .position(|&m| Some(m) == lab_m)
@@ -4438,7 +4482,7 @@ impl Brain {
                         resume.borrow_mut().take();
                         return None;
                     }
-                    let r = eval_now(order);
+                    let r = eval_now(order, false);
                     resume.borrow_mut().take();
                     if !self.budget.cut() {
                         self.plan_seen.borrow_mut().1.insert(key, r.clone());
@@ -4510,7 +4554,24 @@ impl Brain {
                         .filter(|&l| l != o[0])
                         .and_then(|l| o.iter().skip(1).position(|&m| m == l))
                 });
-                for f0 in 0..n {
+                // the firsts best first without copies, so the best plan so far is high early and the bound below
+                // spares the most climbs
+                let mut firsts: Vec<(usize, f32)> = (0..n)
+                    .filter_map(|f0| {
+                        let o = plan(f0, lab_at);
+                        let key: Vec<(i32, u32, u32)> = o
+                            .iter()
+                            .map(|&m| {
+                                let j = &jobs[live[m]];
+                                (j.def, j.pos.x.to_bits(), j.pos.z.to_bits())
+                            })
+                            .collect();
+                        let seen = self.plan_seen.borrow();
+                        Some((f0, seen.1.get(&key).and_then(|r| r.as_ref().map(|r| r.0)).unwrap_or(f32::NEG_INFINITY)))
+                    })
+                    .collect();
+                firsts.sort_by(|a, b| a.1.total_cmp(&b.1));
+                for (f0, _) in firsts {
                     let mut order = plan(f0, lab_at);
                     // the order's record: kept from a run with one asked (a run from the start keeps none, played
                     // again with its record when a copy is first tried on it)
@@ -4520,9 +4581,44 @@ impl Brain {
                         continue;
                     };
                     let mut rec = rec_out.borrow_mut().take();
+                    // the copies the best plan so far took, put on this first's order (each after the first of its job)
+                    // and kept when they beat none: the energy a plan lacks is the team's more than its first job's, and
+                    // each first climbed from no copy, a step at a time, through every energy job (gate06 replayed,
+                    // 24:00: u=5175, 65 runs for the firsts and 424 for their copies in one search, 150 ms)
+                    if let Some((_, bo)) = full.as_ref() {
+                        let mut o = order.clone();
+                        for (_, &m) in bo.iter().enumerate().filter(|(k, m)| bo[..*k].contains(m)) {
+                            if let Some(p) = o.iter().position(|&x| x == m) {
+                                o.insert(p + 1, m);
+                            }
+                        }
+                        if o.len() > order.len() {
+                            rec_out.borrow_mut().take();
+                            *resume.borrow_mut() = Some((std::rc::Rc::new(Default::default()), 0));
+                            if let Some(r) = eval(&o).filter(|r| r.0 < cur.0) {
+                                order = o;
+                                cur = r;
+                                rec = rec_out.borrow_mut().take();
+                            }
+                        }
+                    }
                     // climbed only while the run lacked what energy buys: with nothing short, every copy was played and
                     // none gained (gate06 replayed, 24:00: 138 searches a minute of up to 25 firsts, each first climbed
                     // through every energy job, all `e+0`; frames of 120-141 ms of `plans.sim`)
+                    // and only while the run with energy free beats the best plan so far: every job done no later and
+                    // the converters full, no number of copies does better than it (each costs metal and the builder's
+                    // time; checked on gate06 to 25:00: 4,124 of 4,125 climbs ended at or under it, the other 0.02% over,
+                    // a copy's extra waiting job bringing the plan's lab one more constructor). One run in place of a climb through every energy job (gate06 replayed, 24:00-25:00: single
+                    // searches of 300-524 runs, 130-160 ms)
+                    if cur.2 {
+                        if let Some(b) = full.as_ref().map(|b| b.0) {
+                            *resume.borrow_mut() = None;
+                            let bound = eval_now(&order, true).map_or(f32::INFINITY, |r| r.0);
+                            if bound >= b {
+                                cur.2 = false;
+                            }
+                        }
+                    }
                     while cur.2 {
                         let mut better: Option<(Vec<usize>, (f32, String, bool), Option<std::rc::Rc<crate::brain::sim::Rec>>)> =
                             None;
@@ -4747,38 +4843,15 @@ impl Brain {
         if let Some((f, p, v, busy, note)) = wreck {
             let rate = v / busy.max(f32::EPSILON);
             if lead_rate.is_none_or(|(lr, _)| rate > lr) {
-                g.log(&format!(
-                    "[ANV-RECLAIM] f={} u={bid} feature {f} at ({:.0},{:.0}) v={v:.0} t={busy:.0} rate={rate:.1} over {} {note}",
-                    g.frame,
-                    p.x,
-                    p.z,
-                    lead_rate.map_or("nothing pays".to_string(), |(lr, w)| format!("{w} rate={lr:.1}"))
-                ));
-                g.reclaim_feature(bid, f, 0);
-                // and the wrecks after it, each the best from where the last leaves the builder and still worth more a
-                // second than the job that leads, queued as a player drags an area reclaim over a field: one wreck a pick,
-                // the commander picked anew every 6 s, 110 picks in two minutes, each spread over ~20 frames and each
-                // asking the economy again (gate02 replayed, 17:00-19:00, `[ANV-RECLAIM] ... over nothing pays`,
-                // `Economy_getUsage@eco` 2,280 of 2,330 asked again at 18:00). Bound by the horizon: busy adds up.
-                let (mut from, mut spent, mut queued) = (p, busy, vec![p]);
-                while let Some((f2, p2, v2, busy2, _)) = self.reclaim_best(g, &eco, bid, from, spent, &queued) {
-                    if lead_rate.is_some_and(|(lr, _)| v2 / busy2.max(f32::EPSILON) <= lr) {
-                        break;
-                    }
-                    g.reclaim_feature(bid, f2, crate::game::OPT_SHIFT);
-                    (from, spent) = (p2, spent + busy2);
-                    queued.push(p2);
-                }
-                if queued.len() > 1 {
-                    g.log(&format!("[ANV-RECLAIM] f={} u={bid} {} more queued, {spent:.0} s busy", g.frame, queued.len() - 1));
-                }
-                self.reclaim_queue.insert(bid, queued);
-                self.claims.retain(|c| c.2 != bid);
-                self.plan_next.remove(&bid);
-                if let Some(o) = self.world.own.get_mut(&bid) {
-                    o.job = Job::Reclaim(p);
-                    o.job_frame = g.frame;
-                    o.spend = 0.0;
+                let (spent, left) = self.reclaim_run(g, &eco, bid, (f, p, v, busy, note), lead_rate);
+                // the order searched is kept, to begin when the wrecks are in: it was searched for the economy as it
+                // stands, and the wrecks only add metal to it. Thrown away, the same builder searched it all again after
+                // each wreck (gate06 replayed, 24:00-25:00: u=5175 four searches of 237-431 economy runs in 120 frames,
+                // each ended "reclaim", the slowest frames of the game)
+                if let (Some(mut seq), Some(lead)) = (new_plan, jobs.iter().find(|j| j.value > 0.0)) {
+                    let safe = self.foe_reach(g, lead.pos) >= spent + lead.busy;
+                    seq.push_front((lead.clone(), safe));
+                    self.keep_plan(g, &eco, bid, seq, new_path, left, g.frame + (spent * FPS) as i32);
                 }
                 self.search_end(bid, "reclaim");
                 return;
@@ -4844,29 +4917,87 @@ impl Brain {
             ));
         }
         if let Some(seq) = new_plan {
-            let class = self.eco_class(g, &eco);
-            self.plan_lost.remove(&bid);
-            self.plans.insert(
-                bid,
-                Plan {
-                    jobs: seq,
-                    labs_due: self
-                        .world
-                        .own
-                        .values()
-                        .filter(|o| !o.done && self.def(o.def).is_some_and(|d| d.factory && !d.mobile))
-                        .map(|o| o.id)
-                        .collect(),
-                    wreck_gen: self.wreck_gen,
-                    wreck_rate,
-                    eco: class,
-                    frame: g.frame,
-                    path: new_path,
-                },
-            );
+            self.keep_plan(g, &eco, bid, seq, new_path, wreck_rate, g.frame);
         }
         self.search_end(bid, "job");
         self.issue_job(g, bid, j);
+    }
+
+    /// The order searched, kept as the builder's plan from `frame` on (now, or when the wrecks it reclaims first are in)
+    #[allow(clippy::too_many_arguments)]
+    fn keep_plan(
+        &mut self,
+        g: &Game,
+        eco: &Eco,
+        bid: i32,
+        seq: std::collections::VecDeque<(Pick, bool)>,
+        path: Option<std::rc::Rc<(Vec<f32>, Vec<f32>)>>,
+        wreck_rate: Option<f32>,
+        frame: i32,
+    ) {
+        let class = self.eco_class(g, eco);
+        self.plan_lost.remove(&bid);
+        let labs_due = self
+            .world
+            .own
+            .values()
+            .filter(|o| !o.done && self.def(o.def).is_some_and(|d| d.factory && !d.mobile))
+            .map(|o| o.id)
+            .collect();
+        self.plans.insert(
+            bid,
+            Plan { jobs: seq, labs_due, wreck_gen: self.wreck_gen, wreck_rate, eco: class, frame, path },
+        );
+    }
+
+    /// The builder sent to reclaim `first` and the wrecks after it, each the best from where the last leaves the builder
+    /// and still worth more a second than the job that leads (`lead_rate`), queued as a player drags an area reclaim over
+    /// a field: one wreck a pick, the commander picked anew every 6 s, 110 picks in two minutes, each spread over ~20
+    /// frames and each asking the economy again (gate02 replayed, 17:00-19:00, `[ANV-RECLAIM] ... over nothing pays`,
+    /// `Economy_getUsage@eco` 2,280 of 2,330 asked again at 18:00). Bound by the horizon: busy adds up. Returns the seconds
+    /// the queue keeps it busy and the value a second of the best wreck left after it (none: none pays)
+    fn reclaim_run(
+        &mut self,
+        g: &mut Game,
+        eco: &Eco,
+        bid: i32,
+        first: (i32, Vec3, f32, f32, String),
+        lead_rate: Option<(f32, &'static str)>,
+    ) -> (f32, Option<f32>) {
+        let (f, p, v, busy, note) = first;
+        let rate = v / busy.max(f32::EPSILON);
+        g.log(&format!(
+            "[ANV-RECLAIM] f={} u={bid} feature {f} at ({:.0},{:.0}) v={v:.0} t={busy:.0} rate={rate:.1} over {} {note}",
+            g.frame,
+            p.x,
+            p.z,
+            lead_rate.map_or("nothing pays".to_string(), |(lr, w)| format!("{w} rate={lr:.1}"))
+        ));
+        g.reclaim_feature(bid, f, 0);
+        let (mut from, mut spent, mut queued) = (p, busy, vec![p]);
+        let mut left = None;
+        while let Some((f2, p2, v2, busy2, _)) = self.reclaim_best(g, eco, bid, from, spent, &queued) {
+            let r2 = v2 / busy2.max(f32::EPSILON);
+            if lead_rate.is_some_and(|(lr, _)| r2 <= lr) {
+                left = Some(r2);
+                break;
+            }
+            g.reclaim_feature(bid, f2, crate::game::OPT_SHIFT);
+            (from, spent) = (p2, spent + busy2);
+            queued.push(p2);
+        }
+        if queued.len() > 1 {
+            g.log(&format!("[ANV-RECLAIM] f={} u={bid} {} more queued, {spent:.0} s busy", g.frame, queued.len() - 1));
+        }
+        self.reclaim_queue.insert(bid, queued);
+        self.claims.retain(|c| c.2 != bid);
+        self.plan_next.remove(&bid);
+        if let Some(o) = self.world.own.get_mut(&bid) {
+            o.job = Job::Reclaim(p);
+            o.job_frame = g.frame;
+            o.spend = 0.0;
+        }
+        (spent, left)
     }
 
     /// how a job search ended, counted by builder for `[ANV-SEARCH]`

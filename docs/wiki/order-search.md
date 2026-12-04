@@ -73,7 +73,7 @@ waits on; rs145). So candidate plans are played forward from `sim_state` (every 
   Searched in turn (rs264: every first x every lab step was 530 ms a pick at 1:00 and the opening froze): each job first
   with the lab where the plan has it, then the lab at every step after the best first; again while the best plan still
   gains (rs146, rs150).
-- **Energy copies:** on each first job's plan, climbed only while its economy run lacked what energy buys (energy, or metal with converters standing: `starved`; with neither a copy only delays the jobs after it). A copy of an energy job is inserted after it while the plan gains, the best
+- **Energy copies:** on each first job's plan, climbed only while its economy run lacked what energy buys (energy, or metal with converters standing: `starved`; with neither a copy only delays the jobs after it). Bounded by the same plan with energy free (every job done no later, the converters full: no copies beat it; 4,124 of 4,125 climbs on gate06): when that run doesn't beat the best plan so far, the first isn't climbed. The firsts are climbed best first, each starting from the copies the best plan so far took when they beat none (gate06 24:00: 489 runs a search came down to 131-175). A copy of an energy job is inserted after it while the plan gains, the best
   copy kept, tried once per run of the same job (rs151: the winner's second Tidal at 1:12, five by 5:00; rs264, rs266).
 - **Builders:** `sim::Crew` (`run_crew`, econ.rs:4031). The builder weighed takes the plan's jobs; the plan's lab makes
   constructors for the jobs still waiting: the lab option that can build an extractor with the most build power per value

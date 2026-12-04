@@ -32,6 +32,18 @@ so a new gate tape is due before `perf_check`.
   (defend points swapped every 1-2 s, retreat/defend every 1-7 s), the base lost to one Leveler/Brute push, metal full
   with no energy from 15:00, and the commander re-picking ~120 times a minute 3,500 from home. gate05 records with the
   right build.
+- **Plan searches bounded, gate06 replayed to 25:00:**
+  - **Reclaim.** A builder that turned to a wreck threw its searched plan away and searched it all again after each
+    wreck. Now the plan is kept and begins when the wrecks are in.
+  - **Taken jobs.** A planned job another builder took is skipped, not the whole plan. That cause had been 76 of 180
+    plans let go at 23-25:00.
+  - **Energy copies.** Each first job gets one run with energy free, which bounds what copies can buy. It held on 4,124
+    of 4,125 climbs, and climbs it can't win are skipped. The firsts climb best first, starting from the best plan's
+    copies. The largest search went from 505 runs to 175.
+  - **Kept build sites.** They are let go only when a removal is within their search's reach, no longer at any loss on
+    the map (f=40935: 121 searches on one frame).
+  - **Result.** AI time at 25:00 went from 3.7 s to 3.0 s a minute, and the plan searches' worst frame from 186 ms to
+    64 ms. perf_check still FAILs: `site`/`order` 155 ms at 23:00, and `jobs`/`tower` 40-70 ms once a pick.
 - **Querytardation in the builders' search, from gate06 replayed to 25:00:**
   - **Lab sites.** 11,759 searches came down to 1,341. A search that found no site is now kept: 8,112 had found none and
     were searched again at every pick. The kept site answers any radius, and the search centre is on a grid of the lab's

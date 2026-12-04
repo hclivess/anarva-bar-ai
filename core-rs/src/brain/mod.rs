@@ -175,9 +175,10 @@ pub struct Brain {
     /// (2 x radius / 16)^2). rs266 live: `site=33843/23627` ms a game minute, the lab sites searched again each pass
     /// Kept with the radius searched (`build_site`); those found before the last removal are let go with it.
     pub site_keep: std::cell::RefCell<HashMap<SiteKey, (i32, f32, Option<Vec3>)>>,
-    /// the immobile units we knew of at the last world read (ours, and the enemy's buildings), and the frame one of them
-    /// was last found gone: a removal can free a nearer square, so every site kept from before it is searched again
-    pub statics: BTreeSet<i32>,
+    /// the immobile units we knew of at the last world read (ours, and the enemy's buildings), each with its def and place,
+    /// and the frame one of them was last found gone: a removal can free a nearer square within its reach, so the sites
+    /// kept whose search could reach its ground are searched again
+    pub statics: BTreeMap<i32, (i32, Vec3)>,
     pub static_gone: i32,
     /// each walk's length (`path_len`), by (move type, from, to, goal): a fact of the ground, kept while in use and let
     /// go where a building can have turned it (`forget_ground`)
@@ -1277,24 +1278,37 @@ impl Brain {
     /// After a world read: the pass memos start again, and an immobile unit gone since the last read is noted
     fn new_epoch(&mut self, f: i32) {
         self.epoch = f;
-        let now: BTreeSet<i32> = self
+        let now: BTreeMap<i32, (i32, Vec3)> = self
             .world
             .own
             .values()
             .filter(|o| self.def(o.def).is_some_and(|d| !d.mobile))
-            .map(|o| o.id)
+            .map(|o| (o.id, (o.def, o.pos)))
             .chain(
                 self.world
                     .enemies
                     .values()
                     .filter(|e| e.building)
-                    .map(|e| e.id),
+                    .map(|e| (e.id, (e.def, e.pos))),
             )
             .collect();
-        if self.statics.difference(&now).next().is_some() {
+        let gone: Vec<(i32, Vec3)> = self.statics.iter().filter(|(k, _)| !now.contains_key(k)).map(|(_, v)| *v).collect();
+        if !gone.is_empty() {
             self.static_gone = f;
-            // every site kept from before is searched again if asked: kept, the list only grew
-            self.site_keep.borrow_mut().retain(|_, k| k.0 >= f);
+            // a site kept is searched again if asked when a removal is within its reach: the squares its search passed
+            // over (to the site found, or the whole radius when none) and the two bodies with the spacing between. A
+            // removal beyond that frees no square nearer than the kept site. Every kept site let go at any removal on
+            // the map, a raid's losses had every builder search all its sites again (gate06 replayed, 22:45: f=40935,
+            // 121 searches on one frame)
+            let gap = self.spacing() as f32 * 8.0;
+            let half = |d: i32| self.def(d).map_or(0.0, econ::footprint_half);
+            let gone: Vec<(Vec3, f32)> = gone.iter().map(|&(d, p)| (p, half(d))).collect();
+            let mut keep = self.site_keep.borrow_mut();
+            keep.retain(|k, v| {
+                let at = Vec3::new(k.1 as f32, 0.0, k.2 as f32);
+                let reach = v.2.map_or(v.1, |q| q.d2(&at)) + half(k.0) + gap;
+                !gone.iter().any(|(p, h)| p.d2(&at) <= reach + h)
+            });
         }
         self.statics = now;
     }

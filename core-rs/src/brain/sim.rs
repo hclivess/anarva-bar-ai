@@ -92,6 +92,11 @@ pub struct Out {
     /// energy/s missing: the energy the flows wanted and did not get, over the time
     pub e_missing: f32,
     pub m_missing: f32,
+    /// whether more energy could have bought anything: the energy pace below full at some step (`e_short`), or metal
+    /// short at a step where the converters ran below their capacity for want of energy (`conv_room`). `e_missing` counts
+    /// the energy unspent at a metal shortage too
+    pub e_short: bool,
+    pub conv_room: bool,
     /// when each flow was done (seconds from now), infinite if not within the time
     pub done: Vec<f32>,
     /// metal each flow spent producing (a lab making units, once it stands): what a lab is worth is what the energy and
@@ -348,6 +353,7 @@ impl State {
                 1.0
             };
             let pace = pace_m.min(pace_e);
+            out.e_short |= pace_e < 1.0;
             out.m_missing += wm * (1.0 - pace) / secs.max(f32::EPSILON);
             out.e_missing += we * (1.0 - pace) / secs.max(f32::EPSILON);
             let mut m = m_avail - wm * pace;
@@ -423,6 +429,7 @@ impl State {
             }
             // converters on what is left in stock
             let conv = (s.conv_e * dt).min((e - s.conv_level * s.e_sto).max(0.0));
+            out.conv_room |= pace_m < 1.0 && conv < s.conv_e * dt;
             e -= conv;
             m += conv * s.conv_m_per_e;
             out.m_waste += (m - s.m_sto).max(0.0);

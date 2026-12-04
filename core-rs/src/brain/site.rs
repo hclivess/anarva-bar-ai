@@ -161,7 +161,6 @@ impl Brain {
             .site_keep
             .borrow()
             .get(&key)
-            .filter(|k| k.0 >= self.static_gone)
             .and_then(|&(_, rr, p)| within(rr, p).map(|v| (rr, p, v)));
         // an engine search, counted as the pick's (`may_miss`): refused, the pick goes on next frame and nothing is kept
         // the engine call it takes: none for a site kept as none or beyond the radius, the check at a kept site, else the
