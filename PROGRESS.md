@@ -27,6 +27,16 @@ and [TACTICS.md](TACTICS.md).
     labs the real game never ordered, and the tape has no queue for them. gate02 can't judge this code, so gate03 is
     recorded with it.
 - Parity (`tools/parity.py`): speed, wind, forecast and flank PASS. `cargo test`: 22 passed.
+- gate03 (Comet Catcher, Armada vs Cortex, a5c3718): lost at 25:05, when the commander died at home. It is the new gate
+  tape (CLAUDE.md). perf_check: slowest frame 26 ms; one minute over (18:00, 258.3 questions a unit against 250.8);
+  FAIL. Spectator: docs/spectator/gate03.md.
+  - Below the same-map winners on both from 3:00. Builders were 2-3 against 3-10 from 3:00 to 10:00. Extractors were 5
+    against 15 at 6:00. Energy was under every winner to 18:00, while metal banked full at 11-12 min. Only the Bot Lab
+    was weighed at the start, while the winners open a Vehicle Plant. We never reached tier 2.
+  - The attack at 16:50 went 1,560 from their real base: their start was never seen, and 16 of 21 scouts died in one
+    lane. The commander chose to fight 6 Brutes and a Reaper with t_die 6-17 s against t_kill 37-42 s (f=44895).
+  - The commander re-picked every 15 frames at 3:22-3:36 with every option negative, which is qtardation. 13% of leave
+    steps flipped between near-equal covers.
 
 ## 2026-12-04: a weapon's range now; experience found unmodelled
 
