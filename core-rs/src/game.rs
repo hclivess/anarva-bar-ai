@@ -703,6 +703,10 @@ impl Game {
         self.orders_sent.borrow_mut().remove(&u);
         self.last_sent.borrow_mut().remove(&u);
     }
+    /// A build sent to the unit is still on its way: an idle told now is the engine's for the order before it
+    pub fn build_on_way(&self, u: c_int) -> bool {
+        self.orders_sent.borrow().get(&u).is_some_and(|e| e.1.is_some())
+    }
     /// An order sent to the unit after frame `f0` is no longer waited for (arrived, or past the slowest arrival): one
     /// unit's orders arrive in the order sent, so any sent to it at or before `f0` has arrived or never will
     pub fn order_came_after(&self, u: c_int, f0: i32) -> bool {

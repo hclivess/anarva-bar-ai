@@ -423,6 +423,14 @@ pub struct Play {
     com_def: i32,
     pub misses: BTreeMap<String, u32>,
     pub kills: Vec<(i32, i32, i32, i32)>,
+    /// builders whose building stands, their build order still queued until their slow update ends it (Recoil
+    /// `CBuilderCAI`: the order is finished at the builder's next command update, and only then idle; gate13 f=381 done,
+    /// idle at 391; gate14 f=286 done, idle at 301): the brain's next order meets that late idle, as in the engine
+    ending: std::collections::BTreeSet<i32>,
+    /// the brain's orders of this frame: an AI's command goes out as a net message and the engine applies it at a later
+    /// sim frame, after the frame's slow updates (gate14 f=301: the Bot Lab ordered in the update, the builder's idle for
+    /// the Solar done at 286 told the same frame); applied at the next frame's start, the floor of that delay
+    pending: Vec<(i32, Order, i16)>,
 }
 
 fn d2(a: &[f32; 3], b: &[f32; 3]) -> f32 {
@@ -477,6 +485,8 @@ impl Play {
             com_def,
             misses: BTreeMap::new(),
             kills: Vec::new(),
+            ending: Default::default(),
+            pending: Vec::new(),
         };
         p.com_def = p.first_commander();
         // the team's own store: what the first answer had, less the commander's (it is counted with the units)
@@ -772,6 +782,9 @@ impl Play {
     /// one sim frame
     pub fn step(&mut self) {
         self.frame += 1;
+        for (u, o, opt) in std::mem::take(&mut self.pending) {
+            self.apply(u, o, opt);
+        }
         self.update_wind();
         self.economy();
         let ids: Vec<i32> = self.units.keys().copied().collect();
@@ -1005,6 +1018,14 @@ impl Play {
         if !built {
             return;
         }
+        if self.ending.contains(&u) {
+            // its order ends at its slow update (the phase `economy` pays at); it stands till then
+            if (self.frame + u).rem_euclid(15) == 0 {
+                self.ending.remove(&u);
+                self.pop(u);
+            }
+            return;
+        }
         let df = self.def(d).clone();
         let Some(o) = head else { return };
         match o {
@@ -1144,9 +1165,7 @@ impl Play {
             })
             .map(|x| x.id)
             .collect();
-        for b in on {
-            self.pop(b);
-        }
+        self.ending.extend(on);
     }
 
     fn visible(&self, team: i32, e: &Unit) -> (bool, bool) {
@@ -1276,9 +1295,15 @@ impl Play {
     }
 
     fn give(&mut self, u: i32, o: Order, opt: i16) {
+        self.pending.push((u, o, opt));
+    }
+
+    fn apply(&mut self, u: i32, o: Order, opt: i16) {
         let frame = self.frame;
         let Some(x) = self.units.get_mut(&u) else { return };
         if (opt as c_int) & UNIT_COMMAND_OPTION_SHIFT_KEY == 0 {
+            // a new order in place of the queue: a build order waiting to end (`ending`) goes with it
+            self.ending.remove(&u);
             let same = x.queue.front().map(|f| f.id_params() == o.id_params());
             let build_cut = matches!(x.queue.front(), Some(Order::Build { .. })) && same == Some(false);
             if let Some(t) = self.teams.get_mut(x.team as usize) {

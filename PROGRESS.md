@@ -30,6 +30,19 @@ and [TACTICS.md](TACTICS.md).
 
 - **Cost:** the opening search ran 152 economy runs, a 101 ms first frame in memory (72 ms before). These are new runs,
   not repeats. The next gate tape measures them in the engine.
+- **gate14 (loss at 31:44): the late idle erased the next job.** The builder now goes on as its building stands. The
+  engine's idle for the finished order comes a command update later, while the next build is still on its way.
+  - `on_idle` took that idle as the end of the new job and cleared it. The Bot Lab was ordered at f=301 and f=901 and
+    erased both times, a Solar at 1606 and an extractor at 2236. The lab stood at 3:04 against the winners' 77 s.
+  - Now an idle while a build is on its way (`Game::build_on_way`) leaves the job.
+  - The world model had neither: a finished build order ended at once, and orders landed in the frame given. Now the
+    order ends at the builder's slow update and the brain's orders land a frame later.
+  - In memory on gate14's tape: the lab stands at 23 s. Metal income at 1:00/2:00 is 4.3/8.9 against the winners'
+    8.9/8.9; army 63/171 against 0/155.
+  - gate14 on the code it ran: metal income 6.6/11.2/13.5/14.6/15.8 at 1-5 min against the winners'
+    8.9/8.9/13.5/15.8/22.7, against gate13's 2/2/2/3/3. Replay parity held at all 17,408 lines. perf_check FAILs:
+    66 ms at f=1 (the plan search with its energy copies), and 66 ms at 21:00 (the commander's reclaim search over 59
+    wrecks).
 - **The builder goes on when its building stands.** The engine ends a build order at the builder's next command
   update and only then calls it idle, which our slow update met one look later.
   - gate13: each Solar stood at f=381, 696, 1011, 1326 and 1641; the commander was idle at +10 frames and given its

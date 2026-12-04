@@ -2381,7 +2381,12 @@ impl Brain {
             }
         }
         if let Some(o) = self.world.own.get_mut(&u) {
-            if self.rescue.contains_key(&u) {
+            if matches!(o.job, Job::Build { .. }) && g.build_on_way(u) {
+                // the idle of the order before: a builder goes on to its next job as its building stands (`on_finished`),
+                // and the engine's idle for the finished order comes a command update later, while the next build is on
+                // its way; it erased that job (gate14: the Bot Lab ordered at f=301 and f=901, each erased at the same
+                // frame, the lab stood at 3:04 where the winners' stood at 77 s)
+            } else if self.rescue.contains_key(&u) {
                 // on a rescue, idle means it got there or lost the raider from sight: still the rescue's, sent again at
                 // the next look (rs174 f=6180: the commander idle, the rescue let go while the Grunt still shot the lab)
                 o.job_frame = g.frame - SLOW;

@@ -303,6 +303,9 @@ with the move direction): tanks and bots by uphill slope x `slopeMod` (downhill 
 engine's own functions. A tape recorded before 2026-12-04 holds none of these facts: the factor is 1 there.
 Make and upkeep come in each unit's slow update (every 15 frames, half a second's worth, the upkeep all or nothing
 beside the builders' steps: Recoil `CUnit::SlowUpdate`), so a stall cuts extraction as in the engine.
+A builder's order on a finished building ends at its slow update, as Recoil's `CBuilderCAI` ends it, and only then is it
+idle. The brain's orders are applied at the next frame: an AI's command goes out as a net message. That is the floor of
+the delay; the engine's own delay is not measured yet. So the late idle meets the next order there too (gate14).
 Not modelled (don't judge these here): features and reclaim, pathing (a cliff is no detour), acceleration and turning,
 accuracy and projectile flight (every shot hits at once), experience (health, fire rate, BAR's range growth), build slope, water beyond the depth test, air, cloak,
 stockpiles, the D-gun. Found against the engine's source (2026-12-04 audit, Recoil and BAR master), still to model:

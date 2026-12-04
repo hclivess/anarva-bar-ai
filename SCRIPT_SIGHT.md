@@ -149,7 +149,8 @@ and slope at build sites, acceleration and turning, weapon accuracy and projecti
 that needs water fails at once where the map has none, 2026-12-04), air, cloak,
 stockpiles and the D-gun. The 2026-12-04 audit against Recoil and BAR source adds: sight and radar traced
 over the ground (ours are circles), splash, veterancy, firing only at what is seen,
-construction decay, build stance and yard delays. Each is listed in the README (*play*) and closes when the world models it, checked with
+construction decay, build stance and yard delays. The orders' net delay is modelled at its floor of one frame
+(gate14); the engine's measured delay is still to come. Each is listed in the README (*play*) and closes when the world models it, checked with
 `play_check.py` against a recorded game.
 
 ## Terrain speed (exposed 2026-12-04)
