@@ -48,6 +48,12 @@ pub struct Army {
     /// (1096,1272) and (1984,1280) six times in 12 s and every flip re-ordered all 20: 30 of 45 units idle in range had
     /// just been re-ordered)
     pub post_rid: BTreeMap<i32, (i32, Option<i32>)>,
+    /// each post's moments as it was sent (frames): when their army learns of it, and the end of the window it was
+    /// judged over (the raider's kill, or the fight's end). Kept judged from now with neither, a post sent on what met it
+    /// once they saw ours coming was dropped the next tick on everything that could reach it at once: Mace #30066 got a
+    /// move a second for minutes, the post at (2472,1909) sent on `gs=284` and dropped on `gs=3561` (gate18 decide
+    /// f=25207-25447; 937 moves at 14:00, the queue read again 793 of 810)
+    pub post_when: std::cell::RefCell<BTreeMap<(i32, Option<i32>), (i32, i32)>>,
     /// the member out to look at their base (rs094: `seen=-0` all game; the budget guessed their economy at 3513 against
     /// a real 5025 and read their army 2.3x its size, and the army stood on defend while 1.6x theirs)
     pub scout: Option<(i32, Vec3, i32)>,
@@ -2623,8 +2629,14 @@ impl Brain {
                     // the fight is when both are there: the later of our members' arrival and the raider's, then the fight.
                     // Counted to our arrival alone, a raider 46 s off read as met by one Pawn while its group came with it
                     // (gate07 f=30007: `kept ... n=1 gs=35-40 t_fight=9 t_raider=39-46`)
-                    let t_meet = t_u.max(t_raider) + t_fight;
-                    let gs = guard_from(at, t_meet, Some(c)).strength();
+                    let (react, t_meet) = match self.army.post_when.borrow().get(&(rid, guarded)) {
+                        Some(&(react_at, end_at)) => (
+                            (react_at - f) as f32 / FPS,
+                            (t_u.max(t_raider) + t_fight).min((end_at - f) as f32 / FPS),
+                        ),
+                        None => (0.0, t_u.max(t_raider) + t_fight),
+                    };
+                    let gs = guard_react(at, t_meet, react.max(0.0), Some(c)).strength();
                     let t_back = c_body.d2(&at) / slowest.max(f32::EPSILON);
                     if a <= gs || t_raider > self.h {
                         notes.push(format!(
@@ -3828,7 +3840,11 @@ impl Brain {
                 }
                 let n = picked.len() - stand.len();
                 if loss.is_finite() && save > loss + held && n < alive.len() {
-                    notes.push(format!("[ANV-POST] f={f} #{rid} at ({:.0},{:.0}) n={n} of {} save={save:.0} loss={loss:.0} held={held:.0} gs={gs:.0} t_kill={t_kill:.0} stand={stand_names}", at.x, at.z, alive.len()));
+                    notes.push(format!("[ANV-POST] f={f} #{rid} at ({:.0},{:.0}) n={n} of {} save={save:.0} loss={loss:.0} held={held:.0} gs={gs:.0} t_kill={t_kill:.0} react={win_react:.0} stand={stand_names}", at.x, at.z, alive.len()));
+                    self.army.post_when.borrow_mut().insert(
+                        (rid, guarded),
+                        (f + (win_react * FPS) as i32, f + (win * FPS).ceil() as i32),
+                    );
                     covered.insert(rid);
                     covered.extend(fought_at(at, win, win_react));
                     alive.retain(|u| !posts.contains_key(u));
@@ -4057,6 +4073,7 @@ impl Brain {
             }
         }
         post_rid.retain(|u, _| posts.contains_key(u));
+        self.army.post_when.borrow_mut().retain(|k, _| post_rid.values().any(|v| v == k));
         self.army.post_rid = post_rid;
         self.army.post = kept;
     }

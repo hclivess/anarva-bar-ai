@@ -5,6 +5,22 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-05: a post kept by the rule it was sent with (querytardation, dithering)
+
+- **The fault:** gate18 at 14:00 (decide) sent 937 moves in one minute, about 30 per unit; Mace #30066 got one every
+  second. The order-queue reads followed: `Unit_CurrentCommand_getParams@update` was asked again 793 of 810 times.
+  - The posting rule sent a post on what meets it once their army sees ours coming (`guard_react`, window capped at the
+    raider's kill).
+  - The keep rule, a tick later, judged it on everything that could reach it from now. #21802 at (2472,1909) was sent on
+    `gs=284` and dropped on `gs=3561`, then sent again, every second.
+- **The fix** (`army.rs`, `post_when`): each post keeps its moments as frames (when they learn of it, the end of its
+  window). The keep rule judges with the time left of both.
+- **Checks:**
+  - self33 against self32 (gate18 tape, 15 min, team 0): 1 post dropped against 125, posts kept 280 against 114, new
+    posts 296 against 584.
+  - perf_check gate16: PASS. Tests: 23/23.
+  - Self-play diverges after the change, so its other checklist lines are not this change's.
+
 ## 2026-12-05: raid paths walked from where a raider stands (querytardation)
 
 - **The fault:** their base point (their labs' centroid) can be ground a raider kind can't stand on. From there the engine

@@ -184,8 +184,11 @@ each tick, a post came and went every tick). Each post ends, and says why:
   within 2 slow updates inside its disc plus reach is where it hit, rs218), `raider home` (army.rs:2476; rs203: a post held
   8 units 4.5 min on a Brute parked at their base), `guarded #o gone` (army.rs:2486).
 - Otherwise judged with the stand there (`stand_at`, rs218): `a` = members + stand against their mix, `gs` =
-  `guard_from(at, max(t_u, t_raider) + t_fight, c)` (the fight starts when both are there, gate07), `t_raider` = the
-  raider's time into reach of the post. Dropped when `a <= gs` or
+  `guard_react(at, min(max(t_u, t_raider) + t_fight, end - now), react - now, c)` (the fight starts when both are
+  there, gate07), judged by the rule it was sent with: `react` and `end` are the moments kept as it was sent
+  (`post_when`: when their army learns of it, the end of the window it was valued over). Judged from now with neither, a
+  post sent on `gs=284` was dropped the next tick on `gs=3561`, a move a second to its members (gate18 f=25207; self33
+  against self32: 1 drop against 125). `t_raider` = the raider's time into reach of the post. Dropped when `a <= gs` or
   `t_raider > H`: `[ANV-POST] f= #raider dropped at (x,z) n= a= gs= t_raider= t_back=` (army.rs:2534); else kept, the
   members stay posted and the raider is covered: `[ANV-POST] f= #raider kept at (x,z) n= a= gs= t_fight= t_raider= t_back=`
   (army.rs:2540; rs089, rs191). The raiders that guard counted in full there (`fought_at`) are covered too, and their
@@ -289,7 +292,7 @@ hold (`fighter_value / H x t_kill`, summed as `held`).
 
 - **Post** when the loss is finite, `save > loss + held`, and not all members are needed: the picked go to the post, the
   raider is covered, and so is every raider the post's guard counted in full there (one post for a group, not one each),
-  the rest decide again. `[ANV-POST] f= #raider at (x,z) n= of N save= loss= held= gs= t_kill= stand=`
+  the rest decide again. `[ANV-POST] f= #raider at (x,z) n= of N save= loss= held= gs= t_kill= react= stand=`
   (army.rs:3714).
 - **Skip** when no member reaches in time or the save does not pay: the raider is covered (left to the base) and the body
   decides again (rs061, rs067). `[ANV-SKIP] f= #raider at (x,z) n= of N save= loss= held= gs= t_kill= react= stand=`
