@@ -701,7 +701,7 @@ jobs`) stay on the wall clock, since a cycle read at every part's entry and exit
 
 #### `same.py`: a change of structure decides as before
 Replays the gate tapes (rs275 team 0, the 1v1; rs278 team 8, an 8v8 of Anarvas) through the current code and keeps what
-the AI decided: every order with its content (`decide --orders`, from `tape::note_order`) and the log without the lines
+the AI decided: every order with its content and the scope that gave it (`decide --orders`, from `tape::note_order`, `@army.post`; baselines recorded before 2026-12-05 lack the scope and are recorded again) and the log without the lines
 that hold time. `record` keeps that as a baseline in `runs/same/<set>/`; `check` replays again and fails at the first
 order or line that differs, with its frame. A replay is deterministic (two replays of rs275 on one code differ only in
 `[ANV-TIME]` and the start's load timings), so a difference was made by the change. Every step of a restructure passes

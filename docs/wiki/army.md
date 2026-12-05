@@ -181,8 +181,13 @@ The posts already out are judged first, each on the members at it and what stand
 each tick, a post came and went every tick). Each post ends, and says why:
 
 - `[ANV-POST] f= #raider ended n= raider gone` (army.rs:2413), `raider unseen` (army.rs:2459; one unseen that hit ours
-  within 2 slow updates inside its disc plus reach is where it hit, rs218), `raider home` (army.rs:2476; rs203: a post held
+  within 2 slow updates inside its disc plus reach is where it hit, rs218; a post at a unit of ours is not ended
+  unseen but judged on the raider's disc about that unit, as the posting rule sends it: ended, it was sent again the
+  same tick, 340 such pairs in gate19, self34: 0), `raider home` (army.rs:2476; rs203: a post held
   8 units 4.5 min on a Brute parked at their base), `guarded #o gone` (army.rs:2486).
+- A member's move to its post is sent again only when the post moved farther than its weapon's range or a tick's walk,
+  whichever is more, or when its order ran out beyond that from the post (a member at p fires on all within its range
+  of p; gate19 21:00-23:00: `command move@army.post` 1,884 by the tick's walk alone).
 - Otherwise judged with the stand there (`stand_at`, rs218): `a` = members + stand against their mix, `gs` =
   `guard_react(at, min(max(t_u, t_raider) + t_fight, end - now), react - now, c)` (the fight starts when both are
   there, gate07), judged by the rule it was sent with: `react` and `end` are the moments kept as it was sent

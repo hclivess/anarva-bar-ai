@@ -5,6 +5,30 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-05: gate19 LOSS at 28:56 (streak 0 of 10); posts no longer turned every second
+
+- **Result:** below the 1v1 winners on this map on both economy and army from 4:00 (metal income 11.2 against 15.8, army
+  270 against 547). The base was erased at 22-24 and the army (about 9k) was wiped at 24:00-24:40.
+  - Opening: lab at 49 s with no extractor first, extractors 4 against 7 at 4:00.
+  - Extractors were lost to raids: 12 at 9:00 down to 2 at 15:00.
+  - Their buildings were never scouted after 9:00. Spectator note: docs/spectator/gate19.md.
+- **Attack-move:** none (`fight_to` has no callers).
+- **Raid paths:** found from `raid_from`; `path init@raid_paths.miss` asked again 0 a minute (gate18: 98%).
+- **Posts:** dropped 9 (gate18: 1,421). But moves still flooded: 2,267 at 22:00.
+  - `decide --orders` now names each order's scope, a tool gap closed. It showed `@army.post` 1,884 and `@army.tick`
+    1,566 in 21:00-23:00.
+  - Cause 1: a post at a unit of ours ended "raider unseen" and was sent again the same tick (494 pairs), so 22-27
+    members turned between it and the body every second (f=38107-38197).
+  - Cause 2: a post's move was sent again whenever its point moved a tick's walk.
+- **Fixes:**
+  - An unseen raider's post at a unit of ours is judged on its disc, as the posting rule sends it.
+  - A member's move is sent again only past its weapon's range.
+- **Checks:**
+  - self34 (gate19 tape, 23 min): 0 unseen-ends against 169-207 in self32/self33.
+  - perf_check gate16: PASS. Tests: 23/23.
+- **Next:** the opening (extractors before the lab, bank), metal waste in self34 (13 minutes), and keeping extractors
+  against raids.
+
 ## 2026-12-05: a post kept by the rule it was sent with (querytardation, dithering)
 
 - **The fault:** gate18 at 14:00 (decide) sent 937 moves in one minute, about 30 per unit; Mace #30066 got one every

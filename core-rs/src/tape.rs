@@ -499,7 +499,10 @@ pub fn enter(id: c_int, i: usize) -> (i32, Vec<Vec<f64>>) {
 /// An order given, written to the order trail when replaying (nothing live: the line is made only offline)
 pub fn note_order(id: c_int, line: impl FnOnce() -> String) {
     if let Some(f) = TAPES.with(|t| t.borrow().get(&id).filter(|t| t.offline).map(|t| t.frame)) {
-        ORDERS.with(|o| o.borrow_mut().push(format!("[f={f:07}] {}", line())));
+        // with the scope that gave it (`Scope`): which decision sends an order is what a flood of them needs (gate19: 2,267
+        // moves at 22:00, none naming its sender)
+        let scope = SCOPE.with(|c| c.get());
+        ORDERS.with(|o| o.borrow_mut().push(format!("[f={f:07}] {} @{scope}", line())));
     }
 }
 

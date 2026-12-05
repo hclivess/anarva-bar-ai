@@ -2553,7 +2553,13 @@ impl Brain {
                                 .map(|x| x.1)
                         });
                     let seen = e.los || e.radar;
-                    if !seen && shot_at.is_none() {
+                    // - but a post at a unit of ours is judged as the posting rule sends it: on the raider's disc (where it
+                    // may be since last seen) about the unit it guards. Ended there, the posting rule sent it again the same
+                    // tick, and its members turned between it and the body every second: 340 such pairs in gate19, 22-27
+                    // members on #13963/#27424/#23561 at (1019,3929) against the body at (550,4000), f=38107-38197,
+                    // `command move@army.tick` 1,566 and `@army.post` 1,884 in 21:00-23:00
+                    let disc = !seen && shot_at.is_none() && guarded.is_some();
+                    if !seen && shot_at.is_none() && !disc {
                         notes.push(format!(
                             "[ANV-POST] f={f} #{rid} ended n={} raider unseen",
                             group.len()
@@ -2618,7 +2624,7 @@ impl Brain {
                     // arrived (#8903 at the Solar given up at `off=600 reach=595`); timed on the walk back from the body,
                     // posts the posting rule sent again the same tick were given up (#17289 `t_raider=24 t_back=14`, rs191
                     // f=14520-14760)
-                    let u = if seen {
+                    let u = if seen || disc {
                         e.uncertainty(&self.defs, f, unknown)
                     } else {
                         0.0
@@ -4038,15 +4044,19 @@ impl Brain {
         // A post on a raider moves with it: sent again only where it moved farther than the member walks in an army tick,
         // or where the member's order ran out short of it. Sent on any change, and to every member standing at its post
         // with no order left, `command fight@army.post` was 3,652 orders a game minute at 19:00 (rs275 replayed)
+        // - and only past its reach: a member sent to p fires on all within its weapon's range of p, so a post that moved
+        // less than that is still served by the order it has. Past a tick's walk alone, a post following a raider or a
+        // unit of ours moved past it every tick and every member was sent again: `command move@army.post` 1,884 in two
+        // minutes (gate19 decide 21:00-23:00, `decide --orders`), the post on #11512 sent again 120 times
         let tick = (2 * super::SLOW) as f32 / FPS;
         let mut kept: BTreeMap<i32, Vec3> = BTreeMap::new();
         for (&u, &at) in &posts {
             let Some(o) = self.world.own.get(&u) else { continue };
-            let pace = self.def(o.def).map_or(0.0, |d| d.speed);
-            let step = pace * tick;
+            let (pace, range) = self.def(o.def).map_or((0.0, 0.0), |d| (d.speed, d.range_ground));
+            let step = (pace * tick).max(range);
             let sent = self.army.post.get(&u).copied();
             let off = sent.is_none_or(|p| p.d2(&at) > step);
-            let short = sent.is_some_and(|p| o.pos.d2(&p) > step) && g.unit_order_count(u) == 0;
+            let short = sent.is_some() && o.pos.d2(&at) > step && g.unit_order_count(u) == 0;
             if off || short {
                 g.move_to(u, at, 0);
                 kept.insert(u, at);
