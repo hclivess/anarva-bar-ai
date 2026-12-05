@@ -563,8 +563,34 @@ impl Brain {
             // its end. One walk asked instead of one per building: cleared whole, every path was walked again from
             // their base, 65-89 in one frame, 189 ms (gate17 replayed 19:00, `raid_paths.miss`). A path the trunk never
             // meets, or of another raider kind, is walked again
-            if (c.0 .1, c.0 .2) != (key.1, key.2) {
-                let trunk = g.path_points(pt, self.enemy_home, self.home, 0.0);
+            // a raider leaves its base from where it can stand: their base read as their labs' centroid can be ground the
+            // kind can't stand on, and the engine finds no path from there. Walked from it, 3,255 of 3,497 raid paths came
+            // back empty and were asked again at every building gone (gate18 replayed to 23:00: from (6626,1667) path type
+            // 16 found its paths and type 30 none, `trunk=0`; `path init@raid_paths.miss` 98% asked again). The way from
+            // our base toward theirs, stopped within their biggest lab's footprint and the raider's own, ends where a raider
+            // of the kind stands (QTPFS `badGoal`: a goal it can't reach is searched toward the nearest it can), taken
+            // while that end is on their side: one walk per base and kind
+            let lab_half = self
+                .world
+                .enemies
+                .values()
+                .filter_map(|e| self.def(e.def))
+                .filter(|d| !d.mobile && d.factory)
+                .map(footprint_half)
+                .fold(0.0f32, f32::max);
+            let out = g.path_points(pt, self.home, self.enemy_home, lab_half + half);
+            let from = out
+                .last()
+                .copied()
+                .filter(|p| out.len() >= 2 && p.d2(&self.enemy_home) < p.d2(&self.home))
+                .unwrap_or(self.enemy_home);
+            self.raid_from.set(from);
+            let trunk = g.path_points(pt, from, self.home, 0.0);
+            // no way from there to our base: none to any building of ours either, as each stands on ground our builders
+            // reached from it. Each asked anyway came back empty (the 3,255 above)
+            self.raid_open.set(trunk.len() >= 2);
+            // (a key let go by a building gone, `forget_ground`, is no move: the paths found stay)
+            if (c.0 .1, c.0 .2) != (key.1, key.2) && c.0 != Default::default() {
                 let reach = self.pt_half(pt);
                 let old: Vec<((i32, i32), (Vec<Vec3>, bool))> = c.1.drain().collect();
                 for (k, (p, whole)) in old {
@@ -601,6 +627,10 @@ impl Brain {
             let p = match c.1.get(&(pt, o.id)) {
                 Some((p, true)) => p.clone(),
                 kept => {
+                    if !self.raid_open.get() {
+                        c.1.insert((pt, o.id), (Vec::new(), true));
+                        continue;
+                    }
                     if !self.may_miss(crate::brain::WALK) {
                         continue;
                     }
@@ -609,7 +639,7 @@ impl Brain {
                     let p = match kept.map(|x| x.0.clone()).filter(|x| !x.is_empty()) {
                         Some(mut head) => {
                             let _t = TimeOnDrop::new(self, "raid_paths.tail");
-                            let from = *head.last().unwrap_or(&self.enemy_home);
+                            let from = *head.last().unwrap_or(&self.raid_from.get());
                             let tail = g.path_points(pt, from, o.pos, 0.0);
                             if tail.is_empty() {
                                 Vec::new()
@@ -618,7 +648,7 @@ impl Brain {
                                 head
                             }
                         }
-                        None => g.path_points(pt, self.enemy_home, o.pos, 0.0),
+                        None => g.path_points(pt, self.raid_from.get(), o.pos, 0.0),
                     };
                     c.1.insert((pt, o.id), (p.clone(), true));
                     p

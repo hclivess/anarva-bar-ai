@@ -157,7 +157,7 @@ standing on a site (the engine moves ours off; theirs stop the build).
 
 The world the brain plays in memory answers every question the brain asks (solo01, self01: no unanswered callback),
 but some of the game is not modelled, so a decision that rests on these can't be judged there: features (wrecks and
-trees: `getFeaturesIn` is always empty, reclaim ends at once), pathing (`PATH_INIT` gives the straight line), terrain
+trees: `getFeaturesIn` is always empty, reclaim ends at once), pathing (`PATH_INIT` gives the straight line, from any start: a walk from ground a unit can't stand on, which the engine leaves empty, is answered, so the raid origin `raid_from` of 2026-12-05 can't be judged there), terrain
 and slope at build sites, acceleration and turning, weapon accuracy and projectile flight, water beyond depth (a site
 that needs water fails at once where the map has none, 2026-12-04), a death script's length (a corpse is listed one
 frame, 2026-12-04), air, cloak,

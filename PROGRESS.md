@@ -5,6 +5,27 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-05: raid paths walked from where a raider stands (querytardation)
+
+- **The fault:** their base point (their labs' centroid) can be ground a raider kind can't stand on. From there the engine
+  finds no path. In gate18, replayed to 23:00, 3,255 of 3,497 raid-path walks came back empty, for path type 30 at
+  (6626,1667) with `trunk=0`. Each empty walk was asked again whenever a building of ours was gone, which made
+  `path init@raid_paths.miss` 98% asked again, about 300 a minute.
+- **The fix** (`est/raid.rs`, `raid_from`/`raid_open`):
+  - Once per base and kind, one walk goes from our base toward their labs. The walk stops within their biggest lab's
+    footprint plus the raider's (QTPFS `badGoal`: a goal it can't reach is searched toward the nearest point it can reach).
+  - Its end is the origin of every raid path.
+  - When that origin has no way to our base, no building's walk is asked. A building gone asks the one origin walk again.
+- **Checks:**
+  - gate18 replayed: `path init@raid_paths.miss` asked again 0 a minute. The 181 origin walks have no answer on the tape;
+    a tape can't answer a question never asked live.
+  - perf_check gate16: PASS. Tests: 23/23. self32 (gate18 tape, 15 min) ran.
+  - The world model (`play.rs` COMMAND_PATH_INIT) returns the end point with no blocking, so self-play can't show a
+    blocked origin. This is listed as unmodelled in SCRIPT_SIGHT.
+- **Still open:** perf_check on gate18 fails on question growth in minutes 12-19. The order-queue reads in `update`
+  (`Unit_getCurrentCommands`/`getId`/`getParams` about 800 a minute at 14:00, about 98% asked again) and
+  `Unit_Weapon_getReloadFrame@w.micro` (606/788) are next.
+
 ## 2026-12-05: gate18 LOSS at 23:08 (streak 0 of 10); the commander's risk counted against standing still
 
 **gate18 (889dd64, real game, spectator `docs/spectator/gate18.md`): LOSS at 23:08**: our commander was killed at home

@@ -282,6 +282,10 @@ pub struct Brain {
     /// half the diagonal of the raider the raid paths are found for (`raid_paths`): how near a building must stand to
     /// a path to have turned it (`forget_ground`)
     pub raid_half: std::cell::Cell<f32>,
+    /// where their raider of the kind the raid paths are walked for steps out of their base (`raid_paths`)
+    pub raid_from: std::cell::Cell<Vec3>,
+    /// whether their raider of that kind has a way from there to our base (`raid_paths`)
+    pub raid_open: std::cell::Cell<bool>,
     /// the army's routes by move type and end, each with its walker's half-diagonal (`army_route`); kept like the raid
     /// paths, until a building comes or goes near one (`forget_ground`)
     pub route_cache: std::cell::RefCell<HashMap<(i32, i32, i32), Vec<(f32, Vec<Vec3>, i32)>>>,
@@ -792,6 +796,8 @@ impl Brain {
             walk_routes: memo::Memo::new("walk_routes", memo::Forget::Unused),
             raid_path_cache: Default::default(),
             raid_half: std::cell::Cell::new(0.0),
+            raid_from: Default::default(),
+            raid_open: std::cell::Cell::new(true),
             route_cache: Default::default(),
             army_ticks: std::cell::Cell::new((0, 0)),
             flow_seen: std::cell::Cell::new(None),
@@ -2270,6 +2276,10 @@ impl Brain {
         // from their base: gate17 replayed 12:00-20:00, up to 87 paths in one frame, 189 ms (`raid_paths.miss`)
         // (no path: a building put up can't open one, as for the walks above)
         c.1.retain(|k, (p, _)| Some(k.1) != gone && (!p.is_empty() || !freed));
+        // a building gone can open the way from their base: its one walk asked again, not every building's empty one
+        if freed && !self.raid_open.get() {
+            c.0 = Default::default();
+        }
         for (k, (p, whole)) in c.1.iter_mut() {
             let r = reach.get(&k.0).copied().unwrap_or(0.0);
             if let Some(i) = econ::path_first_near(p, at, r) {
