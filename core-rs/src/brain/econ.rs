@@ -3991,6 +3991,8 @@ impl Brain {
         let (eco, mut jobs) = match self.pick_jobs.take().filter(|p| p.0 == bid) {
             Some((_, eco, jobs)) => (eco, jobs),
             None => {
+                // what the tape holds so far written out first: a search that never returns leaves the questions it began from
+                crate::tape::flush(g.id);
                 // timed as parts: untimed, a 55 ms frame showed ~20 ms in its named jobs and nothing for the rest (vfy280
                 // replayed, f=69)
                 *self.searches.borrow_mut().entry(bid).or_insert(0) += 1;

@@ -418,6 +418,10 @@ def report(game_dir, db_path, maps_json):
             sides = (coms.get(me), coms.get(other[0]))
     curve, basis = winners_curve(db_path, mapname, maps_json, pair, sides)
     print(f"\n=== {game_dir}  (Anarva team {me})")
+    # a game stuck in the AI's update and killed (tools/run_match.py writes HUNG): the first failure, before any curve
+    hung = os.path.join(game_dir, "HUNG")
+    if os.path.exists(hung):
+        print("  FAIL " + open(hung, encoding="utf-8").read().strip())
     opening_vs_winners(game_dir, db_path, mapname)
     try:
         win_chance_report(game_dir, me)

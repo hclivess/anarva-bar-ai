@@ -242,6 +242,10 @@ def main():
             end = max(samples) if samples else 0
             fell = (f"below the players on both from {swing[0] // 1800}:{swing[0] // 30 % 60:02d}" if swing is not None
                       else "never below the players on both metal income and army two minutes running")
+            # a game stuck in the AI's update, killed by run_match.py (its HUNG note): no result, a bug to replay
+            hung = os.path.join(a.out, "g00", "HUNG")
+            if os.path.exists(hung):
+                print(open(hung, encoding="utf-8").read().strip())
             if res is None:
                 print(f"RESULT: none, the game ran to {end // 1800}:{end // 30 % 60:02d}; {fell}")
             else:

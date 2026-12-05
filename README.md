@@ -360,6 +360,9 @@ cargo run --release --example decide -- ../runs/rs167/g00 --to 3:00 --grep ANV-O
   is not a decision: the `[ANV-TIME]` lines and the start's `ms` line are left out, and a time inside a line
   (`ground pieces ... in 547 ms`) reads as `# ms` on both sides.
 - Changed code shows what it would have decided in the same situation, in seconds, before any game is played.
+- A hang replays too. The tape is written out at every update and at the start of every job search, so a game stuck
+  inside the AI's update leaves every question up to the search it stuck in, and the replay stops at the same place.
+  Written every 30 frames, gate20's hang at 18:10 (f=32702) lost its last two updates, and no replay could reach it.
   - It decides from the game as it really was up to the first changed order. After that the real game went on without
     the new orders, so later decisions are read against what actually happened, not what would have.
   - When the changed code asks the engine something the game never asked (a path to a new site), the tape has no
@@ -591,6 +594,9 @@ team sizes: the most frequent pair over every replay in `ref/lib/*` (any format)
 `runs/boxes.json` (Supreme Isthmus 8v8: (0-0.565, 0.365-1) against (0.435-1, 0-0.635), 59 of its 73 sixteen-player games).
 `--boxes 'l,r,t,b;l,r,t,b'` gives them by hand, only for a map and sizes no player game has. And `--tape-teams 0,8` so only those teams record a decision tape (`ANV_TAPE_TEAMS`;
 sixteen tapes would hold the disk and the frame). `batch.py` and `swing.py` take the same three.
+A hang is caught here: a tape that stops growing for 120 s (`HANG_S`) while the game runs is a game stuck in the AI's
+update. The engine waits on the AI, so the harness can't read STOP; run_match kills the game and writes `HUNG` beside it
+with the last update on the tape. swing.py prints it with the result and check_game.py prints it as the first FAIL.
 
 #### `batch.py`: a batch of games with a scoreboard
 Runs games through `run_match.py` (Anarvā alternates teams), prints a scoreboard and writes `results.json`. Under the

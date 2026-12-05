@@ -309,11 +309,11 @@ pub fn frame(id: c_int, f: i32) -> bool {
             return true;
         }
         t.line(&format!("F {f}"));
-        // a game second (30 frames) at most is lost if the process dies without a release
-        if f % 30 == 0 {
-            if let Some(o) = t.out.as_mut() {
-                let _ = o.flush();
-            }
+        // written out at every update (and at every job search's start, `flush`): a game hung in the AI keeps every
+        // question before it, so the replay hangs where the game did. Written every 30 frames, gate20's hang at f=32702
+        // (18:10) lost frames 32701-32702 and the update and events of 32700 with them, and no replay could reach it
+        if let Some(o) = t.out.as_mut() {
+            let _ = o.flush();
         }
         false
     })
@@ -332,6 +332,15 @@ pub fn event(id: c_int, topic: c_int, nums: &[f64]) {
             s.push_str(&num(*n));
         }
         t.line(&s);
+    })
+}
+
+/// Live: what is recorded so far written out, before a long piece of work (a job search) a hang could stop in
+pub fn flush(id: c_int) {
+    TAPES.with(|m| {
+        if let Some(o) = m.borrow_mut().get_mut(&id).and_then(|t| t.out.as_mut()) {
+            let _ = o.flush();
+        }
     })
 }
 

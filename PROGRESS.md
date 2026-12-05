@@ -5,6 +5,23 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-05: gate20 hung in the AI at 18:10 (no result); hangs are now caught and replayable
+
+- **What happened:** gate20 stopped inside the AI's update at f=32702 (18:10), in the commander's job search right after
+  `weighed again: claims`. The engine waits on the AI, so the harness couldn't read STOP. The game was killed and the demo
+  was lost. It has no result and does not count toward the streak.
+- **Why it couldn't be replayed:** the tape was written out every 30 frames and ends at f=32700, so it stops before the
+  hang. Replays with frames added by hand left the recorded game before reaching 18:10.
+- **Fix (tooling, not gameplay):**
+  - `tape.rs`: the tape is written out at every update and at the start of every job search (`tape::flush`, econ.rs).
+  - `run_match.py`: a tape that stops growing for 120 s while the game runs means a hang. run_match kills the game
+    and writes `g00/HUNG` with the last update on the tape.
+  - `swing.py` prints `HUNG` with the result, and `check_game.py` prints it as the first FAIL.
+  - `runs/gate20/g00/HUNG` was written by hand.
+- **Suspect, not yet confirmed:** the commander's copy climb has no count bound beyond the gain test. gate20's copies
+  per minute rose from e+14 to e+18. The next hang's tape will settle it.
+- **Gate tape:** gate21 is played to record the new one (gate16 leaves its tape at f=1 since 26efae2).
+
 ## 2026-12-05: the opening order search weighs each first job with its energy beside it
 
 - **Gap:** the lab came at 49 s with no extractor first. The 3 winners on Comet Catcher build two extractors, Solar at

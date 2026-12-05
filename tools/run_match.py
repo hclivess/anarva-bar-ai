@@ -205,14 +205,43 @@ def main():
     t0 = time.time()
     p = subprocess.Popen([ENGINE, "--write-dir", os.path.abspath(args.out), script],
                          env=env, stdout=log, stderr=subprocess.STDOUT, cwd=args.out)
-    try:
-        p.wait(timeout=args.minutes * 60 if args.minutes > 0 else None)
-    except subprocess.TimeoutExpired:
-        # through the harness, never a kill: the widget quits on LuaUI/STOP and the engine writes the demo, the infolog and
-        # the tape whole (a kill left 0-byte demos that could never be replayed: smk368/369, swe432/435)
-        open(os.path.join(args.out, "LuaUI", "STOP"), "w").close()
-        print("wall-clock limit: STOP written, waiting for the game to quit", flush=True)
-        p.wait()
+    # a hang: the AI writes its tape out at every update (core-rs/src/tape.rs `frame`), so a tape that stops growing while
+    # the game runs is a game stopped inside the AI's update; the engine waits on the AI, the harness widget can't read
+    # STOP, and only a kill ends it. Told apart from a slow frame by HANG_S, a tool setting (the slowest update of a
+    # whole game: 248 ms, gate11 replayed f=30587); gate20 hung at f=32702 (18:10) and waited on a wall-clock STOP it
+    # could never read
+    HANG_S = 120
+    tape = os.path.join(args.out, "tape_0.txt")
+    stop_at = t0 + args.minutes * 60 if args.minutes > 0 else None
+    size, since, stopped = -1, time.time(), False
+    while p.poll() is None:
+        time.sleep(5)
+        now = time.time()
+        if stop_at is not None and now >= stop_at and not stopped:
+            # through the harness, never a kill: the widget quits on LuaUI/STOP and the engine writes the demo, the
+            # infolog and the tape whole (a kill left 0-byte demos that could never be replayed: smk368/369, swe432/435)
+            open(os.path.join(args.out, "LuaUI", "STOP"), "w").close()
+            print("wall-clock limit: STOP written, waiting for the game to quit", flush=True)
+            stopped = True
+        n = os.path.getsize(tape) if os.path.exists(tape) else -1
+        if n != size:
+            size, since = n, now
+        elif n > 0 and now - since >= HANG_S:
+            last = "?"
+            with open(tape, "rb") as f:
+                f.seek(max(0, n - 4096))
+                for line in f.read().decode("utf-8", "replace").splitlines():
+                    if line.startswith("F "):
+                        last = line[2:]
+            msg = (f"HUNG: the tape stopped at update {last} for {HANG_S} s, the game stuck in the AI's update; killed "
+                   f"(the demo is lost; the tape holds every question up to the hung job search: replay it with decide)")
+            print(msg, flush=True)
+            # kept beside the game for swing.py and overview.py, which don't see this output
+            with open(os.path.join(args.out, "HUNG"), "w") as f:
+                f.write(msg + "\n")
+            p.kill()
+            p.wait()
+            break
     print(f"exit={p.returncode} wall={time.time() - t0:.0f}s")
 
 
