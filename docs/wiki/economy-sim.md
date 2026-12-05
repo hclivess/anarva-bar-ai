@@ -47,7 +47,9 @@ flowchart TD
     age (`Flow::rank`, the unit's `born` frame; `new` for a builder made after the state, the 11th field of
     `[ANV-SIM] flows=`);
   - upkeep asks beside the builders, not first (Recoil `CUnit::SlowUpdate`): a shortage cuts it by the same share, and
-    an extractor's metal with its unpaid upkeep (`[ANV-SIM] upkept=`);
+    an extractor's metal with its unpaid upkeep (`[ANV-SIM] upkept=`); a planned job's negative yield is upkeep too
+    when it is done (`e_upkeep`, `m_upkept`), never income;
+  - a step that repeats the one before jumps ahead, never past the next job's start;
   - a store keeps at most its capacity, and the rest is lost;
   - converters run on the energy stock above the level.
 - **Step:** `STEP = 1.0` s (sim.rs:110).

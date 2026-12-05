@@ -4635,7 +4635,13 @@ impl Brain {
                             Some(sum)
                         })
                         .unwrap_or(0.0);
-                    let got = got + expand;
+                    // what the plan makes and throws away: each job above is counted for what it makes to the horizon,
+                    // its metal worth pM whether or not the store had room for it. Uncharged, an extractor 41 s out
+                    // scored full while the store spilt for want of energy to spend it, and no energy job could show its
+                    // worth (sim self26: the lab fifth and one Solar after it, the store full 0:40-12:00 with energy
+                    // empty, `wasteM=251..556` a 30 s)
+                    let spill = out.m_waste * eco.p_m + out.e_waste * eco.e_floor;
+                    let got = got + expand - spill;
                     let held = -got;
                     // whether more energy could have bought anything in this run (sim::Out::e_short, conv_room): the
                     // energy pace short of full, or metal short while converters stood idle for want of energy. Neither, and a copy of an energy job adds
@@ -4653,7 +4659,7 @@ impl Brain {
                     Some((
                         held,
                         format!(
-                            "lab{lab_at} b{} made={made:.0} x={expand:.0} ",
+                            "lab{lab_at} b{} made={made:.0} x={expand:.0} spill={spill:.0} ",
                             out.builders
                         ) + &out.done[k0..]
                             .iter()

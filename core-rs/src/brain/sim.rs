@@ -492,7 +492,17 @@ impl State {
                     // done inside the step: at the part of it the remaining work took
                     out.done[i] = t + dt * (before / (dt * paces[i]).max(f32::EPSILON)).min(1.0);
                     s.m_make += f.gives_m;
-                    s.e_make += f.gives_e;
+                    // a negative yield is upkeep (`energy_rate`: make less upkeep), asked beside the builders and cut with
+                    // them, and the metal of a building that pays it is made only while it is paid (`CUnit::SlowUpdate`), as
+                    // for what stands (`eco_read`: e_upkeep, m_upkept). Added to the income, a planned extractor made its
+                    // metal with the store at 0: gate16 f=391, the lab-first plan's energy empty from 30 s to its end
+                    // (`[PROBE-EPATH] 978,503,185,0,0...`) and every Solar first scored lower (`got=435890` against 473448)
+                    if f.gives_e < 0.0 {
+                        s.e_upkeep -= f.gives_e;
+                        s.m_upkept += f.gives_m;
+                    } else {
+                        s.e_make += f.gives_e;
+                    }
                     s.m_sto += f.sto_m;
                     s.e_sto += f.sto_e;
                     if f.then_m > 0.0 || f.then_e > 0.0 {
@@ -575,7 +585,11 @@ impl State {
                                     && s.flows.get(j).is_none_or(|g| g.start.is_infinite())
                             }))
                 }));
-            let n = ((secs - t) / STEP).floor();
+            // and only to the next job's start: a step with nothing running moves nothing, but a job a builder walks to
+            // starts later. Jumped to the horizon, every plan whose first job lay a walk away stood still with both stores
+            // full and finished nothing (gate16 f=1: `mex@1256,3704:got=0[e+0 lab1 b0 made=0 x=0 -,-,-...]`, 2.7 s
+            // away; the extractor first never weighed, the lab first won)
+            let n = ((secs - t) / STEP).floor().min(((next_start - t) / STEP).floor() - 1.0);
             if steady && n >= 1.0 {
                 out.m_missing += (out.m_missing - mm0) * n;
                 out.e_missing += (out.e_missing - em0) * n;

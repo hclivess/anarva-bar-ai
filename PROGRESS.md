@@ -5,6 +5,34 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-05: two faults in the plans' economy: planned upkeep paid from nothing, a walk skipped to the horizon
+
+Querytardation: unchanged (no new question; the plans ran fewer dead runs). Parity: sim_check gate16 metal |err| 68 ->
+69, energy 142 -> 142 (the logged states rarely hold a planned extractor finishing). No attack-move: `fight_to` has no
+callers.
+
+- **Planned upkeep** (sim.rs). A finished job's yield went into the income whole, an extractor's -3 included, and its
+  metal came whatever the energy. The live state keeps upkeep apart (`eco_read`: `e_upkeep`, `m_upkept`, Recoil
+  `CUnit::SlowUpdate`). In the plans, extractors made metal with the store at 0: gate16 f=391, the lab-first plan's
+  energy was empty from 30 s on (`978,503,185,0,...`) and every Solar first scored lower. Now a negative yield is
+  upkeep and its metal is paid only with it.
+- **The steady jump** (sim.rs). With nothing running, `live.iter().all(paces <= 0)` held for an empty set, and with
+  both stores full the run jumped to the horizon past the first job's start. Every plan whose first job lay a walk away
+  finished nothing (gate16 f=1: `mex@1256,3704:got=0[... -,-,-...]`): the extractor first never competed, and the lab
+  first won by default (gate16: the Vehicle Plant at 0:33 with no extractor). The jump now stops before the next start,
+  as its sibling did.
+- **Spill charged** (econ.rs). A plan pays for the metal and energy its run throws away (`spill=` in `[ANV-ORDER] sim`).
+- **Self-play, 12 min, against the 3 same-map winners** (lab 77 s after 3 extractors, 3:00 e_inc 150, 5:00 m_inc
+  22.7, army 772):
+  - self24 (before): lab 153 s, 5 extractors first, 3:00 e_inc 90, 5:00 m_inc 22.7, army 361.
+  - self25 (upkeep only): lab 16 s, 3:00 e_inc 144, 5:00 m_inc 31.8, army 777.
+  - self27 (all three): lab 123 s after 5 extractors, 3:00 e_inc 50, 5:00 m_inc 13.5, army 279, the metal store full
+    0:40-12:00.
+- **The next fault, exposed by the jump fix:** the plan's crew assumes the lab makes a constructor for every job left
+  waiting (`b44`, x=54k). The lab itself made 4 Fleas, then a Construction Bot at v=0.26 against fighters at 11-240
+  (f=3705: `armck=7.141` < `armflea 15.6`, raid=7402). The two disagree on a constructor's worth. The winners make 2-3
+  constructors, then Ticks. One of the two models is wrong; that is the next change.
+
 ## 2026-12-05: engine events read from the source: a salvo tells the shot; the converter level read once
 
 - **The fire event**: Recoil raises `EVENT_WEAPON_FIRED` for every salvo of a unit running an attack order

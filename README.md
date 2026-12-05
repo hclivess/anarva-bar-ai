@@ -270,12 +270,15 @@ engine's own rules, from the state `Brain::sim_state` reads off the live game.
 
 - A job starts when its builder reaches the site, and draws build power × cost / build time of each resource.
 - A shortage stops the youngest builders' jobs, not every job a share: the engine steps builders oldest first, each a whole step or none (Recoil `CUnit::AddBuildPower`, `activeUnits` in creation order); the upkeep is cut by its share, and an extractor's unpaid upkeep costs its metal (`CUnit::SlowUpdate`).
-- A finished producer adds its income; a finished lab starts drawing for what it makes.
+- A finished producer adds its income; a finished lab starts drawing for what it makes. A planned building's upkeep (an
+  extractor's 3 energy/s) joins the upkeep, and its metal is made only while that upkeep is paid, as for what stands.
 - Converters run only on energy above the team's converter level (`mmLevel`, read once: an AI team's never changes, `game_energy_conversion.lua`:432-443); stores cap, the rest is lost. A
   finished building adds its storage to the stores (a Solar +50 energy).
 - A step that only repeats the one before is not played again. When the stores did not move and nothing started,
   finished or was made, every step up to the next event (a flow's start, a job done, the lab's next constructor) is the
-  same one, and those steps are added at once; with no job left, they run to the horizon. gate14 replayed, f=30166: 211k
+  same one, and those steps are added at once; with no job left, they run to the horizon. A step with nothing running
+  jumps only to the next job's start (a builder still walking): to the horizon, every plan whose first job lay a walk
+  away finished nothing (gate16 f=1, the extractor first `got=0`). gate14 replayed, f=30166: 211k
   steps in 143 plan runs fell to 116k, every pick the same. A store moving by the same amount each step repeats it too,
   while its input covers every job and the upkeep: jumped to the first of its next event, the store no longer covering
   them (falling), its cap (rising) or the converters' level (gate14 replayed, f=33662: 201,923 steps in 236 runs fell to
