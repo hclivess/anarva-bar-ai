@@ -1016,6 +1016,31 @@ impl Brain {
         (risk, on_way, pts, reach, caught)
     }
 
+    /// `com_risk` less what the commander risks standing where it is for the same time: idle is a choice too, and where
+    /// the commander stands it is caught whether it builds or not. Counted as 0, a commander out in the middle read every
+    /// job home as the walk's risk alone and stayed there idle: gate18 f=13846 (7:41), u=8547 by (2968,1880), a Solar at
+    /// home `com_risk=199949 way=0.56`, every job below zero, metal full 6:00-16:00 with builders idle. A job that takes it
+    /// home is then worth the safety it buys, as a player walks a stray commander back
+    #[allow(clippy::too_many_arguments)]
+    fn com_risk_rel(
+        &self,
+        g: &Game,
+        b: &Def,
+        def: i32,
+        from: Vec3,
+        pos: Vec3,
+        busy: f32,
+        stake: f32,
+        hold: f32,
+        rr: (f32, f32),
+    ) -> (f32, f32, usize, f32, f32, f32) {
+        let (risk, way, pts, reach, caught) = self.com_risk(g, b, def, from, pos, busy, stake, hold, rr);
+        // the same seconds at `from`: the walk there and the job's
+        let t = pos.d2(&from) / b.speed.max(f32::EPSILON) + busy;
+        let stay = self.com_risk(g, b, def, from, from, t, stake, hold, rr).0;
+        (risk - stay, way, pts, reach, caught, stay)
+    }
+
     /// The economy's state, metal and energy: 0 ok, 1 wasting (the room left fills within one slow update at the
     /// income not used), 2 stalling (the store can't cover one slow update of the demand beyond income). Read by the
     /// per-minute check (`[ANV-CHECK]`) and by a builder's plan: a plan made in one state is weighed again in another,
@@ -1804,7 +1829,7 @@ impl Brain {
             let stake = self.at_stake(g, eco, b);
             let hold = self.com_hold();
             for p in out.iter_mut().filter(|p| p.what != "mex") {
-                let (risk, on_way, pts, _, _) = self.com_risk(
+                let (risk, on_way, pts, _, _, stay) = self.com_risk_rel(
                     g,
                     b,
                     o.def,
@@ -1818,7 +1843,7 @@ impl Brain {
                 p.value -= risk;
                 p.face -= risk;
                 p.note
-                    .push_str(&format!("[com_risk={risk:.0} way={on_way:.2} pts={pts}]"));
+                    .push_str(&format!("[com_risk={risk:.0} stay={stay:.0} way={on_way:.2} pts={pts}]"));
             }
         }
         // the way there: a builder walking through a tower's reach is shot for the time it is in it, and stands in it
@@ -5549,7 +5574,7 @@ impl Brain {
                     .map(|q| q.pos.d2(&p))
                     .fold(f32::INFINITY, f32::min);
                 (
-                    self.com_risk(g, b, o.def, at, p, busy, stake, hold, (ready, raider))
+                    self.com_risk_rel(g, b, o.def, at, p, busy, stake, hold, (ready, raider))
                         .0,
                     army_d,
                 )
@@ -5602,8 +5627,8 @@ impl Brain {
                 let left = (1.0 - o.progress).clamp(0.0, 1.0);
                 let rest = self.priced(od, eco) * left;
                 let busy = left * od.build_time / b.build_speed.max(f32::EPSILON);
-                let (risk, way, _, reach, caught) =
-                    self.com_risk(g, b, bdef, p, o.pos, busy, stake, hold, (ready, raider));
+                let (risk, way, _, reach, caught, _) =
+                    self.com_risk_rel(g, b, bdef, p, o.pos, busy, stake, hold, (ready, raider));
                 let ok = risk < rest;
                 if !ok {
                     why.push(format!(

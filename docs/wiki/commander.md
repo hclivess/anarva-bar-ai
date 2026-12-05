@@ -73,7 +73,13 @@ at site  = (1 - max(hold, alone)) x exposure(reach, busy) x caught(site), alone 
 risk     = stake x max(at site, on_way)
 ```
 
-`exposure` is the share of the job's time spent after the enemy can be there. Note `[com_risk= way= pts=]`.
+`exposure` is the share of the job's time spent after the enemy can be there.
+
+What a job is charged is that risk less `stay`: the same risk for standing where the commander is for the same seconds
+(the walk there plus the job), since idling is a choice too (`com_risk_rel`; the picks, the reclaim walk and the
+assists all read it). A job that takes the commander home is then worth the safety it buys. Charged in full, a commander
+out in the middle read every home job as the walk's risk alone and stayed there idle (gate18 f=13846, 7:41: a Solar at
+home `com_risk=199949 way=0.56`, every job below zero, metal full 6:00-16:00). Note `[com_risk= stay= way= pts=]`.
 rs075 (it died picking a radar and a lab 2200-2700 out, neither carrying any risk), rs077 (`com_risk=4821` 460 from home
 with no enemy within 2570, before reach used the raid's approach).
 

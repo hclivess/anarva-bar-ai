@@ -5,6 +5,45 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-05: gate18 LOSS at 23:08 (streak 0 of 10); the commander's risk counted against standing still
+
+**gate18 (889dd64, real game, spectator `docs/spectator/gate18.md`): LOSS at 23:08**: our commander was killed at home
+under Cortex HLLT fire. We fell below the same-map 1v1 winners on both from 11:00, killed 6,750 and lost 25,826, and our
+extractors fell from 20 to 5 between 11:00 and 22:00.
+Against the winners:
+- The opening spends the bank: 62 metal banked at 1:00 against their 764. Our lab came at 0:51 against their 77 s, with
+  no extractor before it.
+- Metal piled up unspent from 5:00 (1,171 against their 217), with the store full from 6:00 to 16:00 and no energy
+  building from 4:02 to 7:59.
+- Our army was below every winner at 5-9 (432 against 772 at 5:00).
+- From 10:00 the army stood in defend on an enemy estimate 1.3-1.5x the truth.
+
+Checks:
+- No attack-move (`fight_to` has no callers).
+- `decide --check` matches.
+- No frame over 33 ms. `perf_check` on gate18 fails on question growth (150.5 per unit against 109.4). The repeats are
+  `path init@raid_paths.miss` 98% asked again, `Map_findClosestBuildSite` 520/1840, `Map_isPossibleToBuildAt` 516/897,
+  `getReloadFrame@w.micro` 606/788 and `reclaim.weigh` 323/326.
+- 108 stale plans.
+- gate18 is not the gate tape until perf_check passes on it.
+
+- **Fix: the commander's job risk is set against what standing still risks** (`com_risk_rel`, econ.rs). At 7:41 the
+  commander stood by (2968,1880). A Solar at home read `com_risk=199949 way=0.56`, so every job came out below zero and
+  it stayed there idle while metal sat full. A job is now charged its risk less `stay`, the same risk for the same seconds
+  where the commander is, so a job that takes it home is worth the safety it buys. Self-play self31 (gate18 tape,
+  15 min) shows the mechanism acting: home jobs at `com_risk=-14719 stay=14719`, and far jobs still charged
+  (`com_risk=300253 stay=85504`). perf_check gate16 PASS, tests 23/23.
+- **Parity experiments, reverted:**
+  - Chaining each builder's queued orders and plan jobs into the economy forecast made sim_check worse: gate18 went
+    from metal 119 / energy 309 to 130 / 410, and gate17 from 234 / 412 to 246 / 439. Plans are dropped (108 stale), and
+    two builders' plans named the same extractors.
+- **Found, not yet fixed: the energy price flips between the floor and ~3-4 within half a second** (gate18 f=14791
+  `pE=3.439`, f=14806 `pE=0.017`).
+  - The price reads a forecast of the orders already given. Once those jobs end nothing draws, so energy never binds
+    later.
+  - At f=12600 that forecast gave `in30 e=1129 missE=0.0`; the store was at 0.1 by f=13050.
+  - Every builder picked at the floor and started together.
+
 ## 2026-12-05: gate17 WIN at 23:20 (1 of 10); raid paths and the scout's look bounded by what changed
 
 **gate17 (02c3587, real game, spectator `docs/spectator/gate17.md`): WIN at 23:20**, their commander killed in their base
