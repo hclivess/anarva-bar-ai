@@ -557,8 +557,31 @@ impl Brain {
             let _t = TimeOnDrop::new(self, "raid_paths.reset");
             // their base moved: every path is from elsewhere. Another raider kind: its own set is kept, and what was
             // drawn from the last kind's paths goes
+            // their base moved (their labs' centroid, 1-3 times a game minute in gate17): a raider from there walks the
+            // engine's way toward our base until it meets the way it walked before, and from that point on the rest of
+            // that way: a shortest walk's every tail is the shortest from its start, and its every head the shortest to
+            // its end. One walk asked instead of one per building: cleared whole, every path was walked again from
+            // their base, 65-89 in one frame, 189 ms (gate17 replayed 19:00, `raid_paths.miss`). A path the trunk never
+            // meets, or of another raider kind, is walked again
             if (c.0 .1, c.0 .2) != (key.1, key.2) {
-                c.1.clear();
+                let trunk = g.path_points(pt, self.enemy_home, self.home, 0.0);
+                let reach = self.pt_half(pt);
+                let old: Vec<((i32, i32), (Vec<Vec3>, bool))> = c.1.drain().collect();
+                for (k, (p, whole)) in old {
+                    if k.0 != pt || p.len() < 2 || trunk.len() < 2 {
+                        continue;
+                    }
+                    let meet = trunk.iter().enumerate().find_map(|(j, t)| {
+                        let i = crate::brain::econ::path_first_near(&p, *t, reach)?;
+                        // the step that passes nearest: within that step's length of the trunk's point
+                        Some((j, i))
+                    });
+                    if let Some((j, i)) = meet {
+                        let mut q: Vec<Vec3> = trunk[..=j].to_vec();
+                        q.extend_from_slice(&p[i + 1..]);
+                        c.1.insert(k, (q, whole));
+                    }
+                }
             }
             c.0 = key;
             self.behind_cache.clear();
@@ -576,14 +599,28 @@ impl Brain {
             // frame's ceiling the pick goes on next frame (`miss_over`: the sites below are not weighed), the walks
             // found so far kept
             let p = match c.1.get(&(pt, o.id)) {
-                Some(p) => p.clone(),
-                None => {
+                Some((p, true)) => p.clone(),
+                kept => {
                     if !self.may_miss(crate::brain::WALK) {
                         continue;
                     }
                     let _t = TimeOnDrop::new(self, "raid_paths.miss");
-                    let p = g.path_points(pt, self.enemy_home, o.pos, 0.0);
-                    c.1.insert((pt, o.id), p.clone());
+                    // a course cut short by a building goes on from where it was cut (`forget_ground`)
+                    let p = match kept.map(|x| x.0.clone()).filter(|x| !x.is_empty()) {
+                        Some(mut head) => {
+                            let _t = TimeOnDrop::new(self, "raid_paths.tail");
+                            let from = *head.last().unwrap_or(&self.enemy_home);
+                            let tail = g.path_points(pt, from, o.pos, 0.0);
+                            if tail.is_empty() {
+                                Vec::new()
+                            } else {
+                                head.extend(tail.into_iter().skip(1));
+                                head
+                            }
+                        }
+                        None => g.path_points(pt, self.enemy_home, o.pos, 0.0),
+                    };
+                    c.1.insert((pt, o.id), (p.clone(), true));
                     p
                 }
             };

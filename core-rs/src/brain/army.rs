@@ -1672,6 +1672,10 @@ impl Brain {
         // every member's road, without asking the engine for the roads of those it would not have picked (rs275: 56-98
         // ms frames at 6:00-9:00 in `scout.road`, every member's road and each dead scout's asked again as they moved)
         let mut order: Vec<(f32, i32, Vec3, f32, f32)> = Vec::new();
+        // with their base found, where to look depends on the sight alone (their box's grid at that sight, nearest their
+        // base): worked out once per sight, not once per member - every member searched the whole grid against every
+        // look, 44-48 ms a frame (gate17 replayed 21:00-23:00, `army.scout`, 269-308 units)
+        let mut by_los: crate::det::HashMap<u32, Option<Vec3>> = Default::default();
         for &u in self.army.members.iter().filter(|u| {
             !self.army.away(u)
                 && !self.army.post.contains_key(u)
@@ -1683,7 +1687,12 @@ impl Brain {
             let Some(d) = self.def(o.def).filter(|d| d.speed > 0.0 && d.los > 0.0) else {
                 continue;
             };
-            let Some(at) = spot(d.los, o.pos, d.speed) else {
+            let at = if lab_seen {
+                *by_los.entry(d.los.to_bits()).or_insert_with(|| spot(d.los, o.pos, d.speed))
+            } else {
+                spot(d.los, o.pos, d.speed)
+            };
+            let Some(at) = at else {
                 continue;
             };
             let (cost, t) = (d.value(ev), o.pos.d2(&at) / d.speed);

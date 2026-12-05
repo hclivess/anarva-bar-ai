@@ -5,6 +5,28 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-05: gate17 WIN at 23:20 (1 of 10); raid paths and the scout's look bounded by what changed
+
+**gate17 (02c3587, real game, spectator `docs/spectator/gate17.md`): WIN at 23:20**, their commander killed in their base
+(6324,1316). Below the same-map 1v1 winners on both from 6:00 (metal income 27.7 vs 34.1, army 648 vs 942), at their
+median at 9-10, above it on metal, energy, extractors and army from 11:00. Lab at 0:50 (winners 70-82 s), first armed
+unit ordered at 74 s. Killed 21,256 / lost 36,935: the win was the commander kill, not the trades. Largest gaps to the
+winners: metal bank empty at 1:00-2:00 (60/13 vs 764/190), no extractor before the lab (0 vs 3), army at 4-5 (237/378
+vs 547/772). No attack-move (`fight_to` no callers; `fight` in `[ANV-ARMY]` is `t_fight=`).
+
+Querytardation: `decide --check gate17` matches (13,042 lines). **perf_check gate17 FAILS: 56 frames over 33 ms, worst
+195 ms at 19:00**:
+- `raid_paths.miss`: every move of their base (their labs' centroid, 1-3 a minute) cleared the raid paths and every
+  tower job walked 65-89 again from their base. Now one trunk walk from the new base, each kept path continued from
+  where the trunk meets it (a shortest walk's tail is the shortest from its start); a building near a path cuts it
+  only from the first step near it, and the rest is walked from there.
+- `army.scout` (44-48 ms at 21-23): every member searched their box's grid against every look; with their base found
+  the look depends only on the sight, now worked out once per sight.
+The gate17 tape can't time the new walks (asked from new points, they replay empty): the next real game records
+gate18 and the perf gate moves to it. In self-play the paths are the world model's straight lines (pathing
+unmodelled), so it can't judge them either. Parity: sim_check gate17 metal |err| 234, energy 412 (the opening's first
+30 s spent too slowly in the model; from 9:00 under the truth by 330-760, growing with the economy): next.
+
 ## 2026-12-05: the plan's lab makes the army when the real one does; a plan 0.7 s off its forecast is kept
 
 Querytardation: fewer re-plans (self30: the commander's f=1 plan ran to 3:39, where self29 threw it away at 18 s);

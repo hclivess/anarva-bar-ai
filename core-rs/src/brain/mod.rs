@@ -276,7 +276,9 @@ pub struct Brain {
     /// changes only when a building goes up or comes down (`on_created`, `on_destroyed`, `on_enemy_destroyed` clear it):
     /// kept for one frame, about 100 engine paths were found again for every tower job, 100-260 us each in the engine
     /// (rs265 20:00: `path=7907/76084` ms/calls a game minute, `tower=51907`)
-    pub raid_path_cache: std::cell::RefCell<((i32, i32, i32), HashMap<(i32, i32), Vec<Vec3>>)>,
+    /// A path cut by a building near it keeps its course up to the first step that passes near (the flag false): the raider
+    /// walks the same ground to there, and only the rest is asked of the engine (`raid_paths`)
+    pub raid_path_cache: std::cell::RefCell<((i32, i32, i32), HashMap<(i32, i32), (Vec<Vec3>, bool)>)>,
     /// half the diagonal of the raider the raid paths are found for (`raid_paths`): how near a building must stand to
     /// a path to have turned it (`forget_ground`)
     pub raid_half: std::cell::Cell<f32>,
@@ -2262,13 +2264,20 @@ impl Brain {
         let pts: std::collections::BTreeSet<i32> = self.raid_path_cache.borrow().1.keys().map(|k| k.0).collect();
         let reach: HashMap<i32, f32> = pts.into_iter().map(|pt| (pt, bh + self.pt_half(pt))).collect();
         let mut c = self.raid_path_cache.borrow_mut();
-        c.1.retain(|k, p| {
-            if Some(k.1) == gone {
-                return false;
+        // and of a path the building can have turned, only the course from the first step that passes near it: the walk
+        // up to there is the shortest to its end and crosses none of the building's ground. Dropped whole, every
+        // building in our base turned every path's last steps and the tower job asked the engine again for all of them,
+        // from their base: gate17 replayed 12:00-20:00, up to 87 paths in one frame, 189 ms (`raid_paths.miss`)
+        // (no path: a building put up can't open one, as for the walks above)
+        c.1.retain(|k, (p, _)| Some(k.1) != gone && (!p.is_empty() || !freed));
+        for (k, (p, whole)) in c.1.iter_mut() {
+            let r = reach.get(&k.0).copied().unwrap_or(0.0);
+            if let Some(i) = econ::path_first_near(p, at, r) {
+                p.truncate(i + 1);
+                *whole = false;
             }
-            let (near, step) = econ::path_near(p, at);
-            near > reach.get(&k.0).copied().unwrap_or(0.0) + step
-        });
+        }
+        c.1.retain(|_, (p, whole)| *whole || p.len() > 1);
         drop(c);
         // a walk's course comes from the same estimator as its length and is let go by the same ellipse (its length the
         // course's own); a walk with no course found goes when a building goes

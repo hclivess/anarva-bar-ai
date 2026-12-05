@@ -6438,6 +6438,21 @@ pub fn seg_d(p: Vec3, a: Vec3, b: Vec3) -> f32 {
 /// but the same length within 2% (median 0.4%), a route of the same cost the search's tie-break picked (gate03 replayed
 /// to 25:00). Dropped by the path's longest step instead, every building in our base, where all the paths end, sent every
 /// path to the engine again: 159 walks, 13,681 waypoint questions a game minute, 8,653 the answer they had (gate03, 18:00)
+/// The first point of `pts` whose step on passes within `r` of `p`, give or take that step (as `path_near` tests a
+/// path whole): the course up to it is the walk's own, untouched by what stands at `p`; None when no step does
+pub fn path_first_near(pts: &[Vec3], p: Vec3, r: f32) -> Option<usize> {
+    if pts.first().is_some_and(|a| a.d2(&p) <= r) {
+        return Some(0);
+    }
+    pts.windows(2).position(|w| {
+        let (a, b) = (w[0], w[1]);
+        let (dx, dz) = (b.x - a.x, b.z - a.z);
+        let len2 = dx * dx + dz * dz;
+        let t = if len2 > 0.0 { (((p.x - a.x) * dx + (p.z - a.z) * dz) / len2).clamp(0.0, 1.0) } else { 0.0 };
+        (a.x + t * dx - p.x).hypot(a.z + t * dz - p.z) <= r + len2.sqrt()
+    })
+}
+
 pub fn path_near(pts: &[Vec3], p: Vec3) -> (f32, f32) {
     let mut best = pts.first().map_or(f32::MAX, |a| a.d2(&p));
     let mut step = 0.0f32;
