@@ -72,7 +72,11 @@ A pick cut by the frame budget goes on where it stopped (`Brain::pick_order`, `e
 Each job's time depends on the others (a Tidal first feeds the lab after it; a lab first drains the energy every later job
 waits on; rs145). So candidate plans are played forward from `sim_state` (every job under way included) over H:
 
-- **Plans:** `plan(f0, lab_at)`: job `f0` first, the lab `lab_at` steps after it, the rest in the order's sequence.
+- **Plans:** `plan(f0, lab_at, near)`: job `f0` first, the lab `lab_at` steps after it, the rest in the order's sequence,
+  and with `near` the first energy job right after `f0`. Each first is played both ways and keeps the better one for the lab's
+  steps and the copies. Without it, an extractor first carried its Solar behind every near extractor and lost by 26%
+  (gate19 f=1: `mex:got=420633[lab1` against `energy:got=530284`). The same run plays extractor, extractor, Solar x4, lab
+  at 561235, the 3 same-map winners' opening (57d1df6a, 18a2046b, ea25036b: plant at 69-81 s).
   Searched in turn (rs264: every first x every lab step was 530 ms a pick at 1:00 and the opening froze): each job first
   with the lab where the plan has it, then the lab at every step after the best first; again while the best plan still
   gains (rs146, rs150). Only the best job of each building is tried first (its first in the order): two jobs of one
@@ -86,6 +90,9 @@ waits on; rs145). So candidate plans are played forward from `sim_state` (every 
   Solar 25th had every copy at 26, where none bought anything (gate13 f=1: extractor first and lab first `e+0`, the Solar
   first won with five, the lab at 2:21 and no extractor until 8:22; with the copy at the shortage the extractor first
   won with fourteen, `got=252140` against 169785).
+- **The lab's step again:** after the copies, the lab is moved one step at a time through the best order, while each step
+  gains. Its step was searched against one Solar, where the lab second wins, and the copies went after it. gate19 f=1:
+  extractor, lab, Solar x3 `got=532935` became extractor, Solar x3, lab `547803`.
 - **Builders:** `sim::Crew` (`run_crew`, econ.rs:4031). The builder weighed takes the plan's jobs; the plan's lab makes
   constructors for the jobs still waiting: the lab option that can build an extractor with the most build power per value
   (rs172); `power` = its build power over the builder's, `slow` = the builder's speed over the constructor's. A frame of

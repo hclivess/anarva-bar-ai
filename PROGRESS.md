@@ -5,6 +5,25 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-05: the opening order search weighs each first job with its energy beside it
+
+- **Gap:** the lab came at 49 s with no extractor first. The 3 winners on Comet Catcher build two extractors, Solar at
+  25-41 s, and the plant at 69-81 s; metal bank 640-840 at 1:00. Ours: 59 (gate19).
+- **Cause:** a search gap, not a value. The extractor first was only played with its Solar where the value-per-second
+  order put it, behind every near extractor.
+  - Our own economy run scores the winners' order higher: extractor, extractor, Solar x4, lab `got=561235`, against
+    530284 for the Solar first that won (gate19 tape, f=1, measured with a temporary probe).
+- **Fix (econ.rs):**
+  - Each first is played with its first energy job right after it as well (`plan(.., near)`).
+  - After the energy copies, the lab moves one step at a time through the best order while that gains.
+- **Feedback:**
+  - gate19 f=1 now plays extractor, Solar x3, lab (`mex:got=547803`).
+  - In self35 (self-play) the extractor first rose from 376k to 480k but still lost narrowly to the Solar first (484k).
+  - Runs per game are unchanged: `plans.eval` 1,864 against 1,876 in self34.
+  - Tests: 23/23.
+- **perf_check gate16:** the replay leaves the recorded game at f=1 (it now picks the extractor where gate16 built a
+  Solar), so it can't judge this code. A new gate tape is recorded (gate20).
+
 ## 2026-12-05: gate19 LOSS at 28:56 (streak 0 of 10); posts no longer turned every second
 
 - **Result:** below the 1v1 winners on this map on both economy and army from 4:00 (metal income 11.2 against 15.8, army

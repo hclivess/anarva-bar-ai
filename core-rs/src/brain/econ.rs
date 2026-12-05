@@ -4317,14 +4317,26 @@ impl Brain {
                     .iter()
                     .copied()
                     .find(|&m| self.def(jobs[live[m]].def).is_some_and(|d| d.factory));
+                // the energy job the search's order takes first
+                let e0 = best.iter().copied().find(|&m| jobs[live[m]].what == "energy");
                 // a plan: `f0` first, the lab `lab_at` steps after it (where the search's order has it when unset), the
-                // rest in the search's order
-                let plan = |f0: usize, lab_at: Option<usize>| -> Vec<usize> {
-                    let rest: Vec<usize> = best
+                // rest in the search's order, the first energy job right after `f0` when `near`. Without it, an
+                // extractor first carried its energy where the order by value per second put it, behind every near
+                // extractor, and was weighed only so: each extractor built on the store alone, the lab second or
+                // starved, and the Solar first won by 26% (gate19 f=1: `energy:got=530284` against `mex:got=420633
+                // [lab1`; the lab at 0:32, the metal bank 0 at 2:00, players 190). The same run plays extractor,
+                // extractor, Solar x4, lab at `got=561235`, the three same-map winners' opening (57d1df6a team 0,
+                // 18a2046b team 1, ea25036b team 0: two extractors, Solar at 25-41 s, the plant at 69-81 s)
+                let plan = |f0: usize, lab_at: Option<usize>, near: bool| -> Vec<usize> {
+                    let mut rest: Vec<usize> = best
                         .iter()
                         .copied()
                         .filter(|&m| m != f0 && Some(m) != lab_m)
                         .collect();
+                    if let Some(e) = e0.filter(|&e| near && e != f0) {
+                        rest.retain(|&m| m != e);
+                        rest.insert(0, e);
+                    }
                     match lab_m.filter(|&l| l != f0) {
                         Some(l) => {
                             let at = lab_at
@@ -4811,9 +4823,21 @@ impl Brain {
                 // got=134705[lab0` against `mex@1160,2136:got=126391[lab27`, the Bot Lab at 0:03 and no extractor until
                 // 1:00, the 110 1v1 winners' lab at 63 s after 3)
                 let mut other: Option<(f32, usize)> = None;
+                // each first with its energy where the order has it and right after it (`plan`'s `near`): the best of
+                // each, kept to carry the better one into the lab's steps and the energy copies below
+                let mut by_near: BTreeMap<(usize, bool), f32> = BTreeMap::new();
+                let near_of = |by: &BTreeMap<(usize, bool), f32>, f0: usize| {
+                    by.get(&(f0, true)).is_some_and(|&t| by.get(&(f0, false)).is_none_or(|&p| t < p))
+                };
                 loop {
                     let mut round: Option<(f32, Vec<usize>, (f32, String, Option<usize>))> = None;
-                    let mut firsts: Vec<Vec<usize>> = heads.iter().map(|&f0| plan(f0, lab_at)).collect();
+                    let mut firsts: Vec<(Vec<usize>, usize, bool)> = heads
+                        .iter()
+                        .flat_map(|&f0| {
+                            let both = e0.is_some_and(|e| e != f0);
+                            [(plan(f0, lab_at, false), f0, false)].into_iter().chain(both.then(|| (plan(f0, lab_at, true), f0, true)))
+                        })
+                        .collect();
                     let lead_first = won
                         .as_ref()
                         .map(|w| w.1[0])
@@ -4823,11 +4847,14 @@ impl Brain {
                         // the lab at every step after the best first so far
                         if let Some(l) = lab_m.filter(|&l| l != f0) {
                             let len = best.iter().filter(|&&m| m != f0 && m != l).count();
-                            firsts.extend((0..=len).map(|at| plan(f0, Some(at))));
+                            let near = near_of(&by_near, f0);
+                            firsts.extend((0..=len).map(|at| (plan(f0, Some(at), near), f0, near)));
                         }
                     }
-                    for o in firsts {
+                    for (o, f0, near) in firsts {
                         let Some(r) = eval(&o) else { continue };
+                        let b = by_near.entry((f0, near)).or_insert(f32::INFINITY);
+                        *b = b.min(r.0);
                         tried.push((o[0], r.0, "e+0 ".to_string() + &r.1));
                         if Some(o[0]) != lab_m && other.is_none_or(|b| r.0 < b.0) {
                             other = Some((r.0, o[0]));
@@ -4863,7 +4890,7 @@ impl Brain {
                 let mut firsts: Vec<(usize, f32)> = heads
                     .iter()
                     .filter_map(|&f0| {
-                        let o = plan(f0, lab_at);
+                        let o = plan(f0, lab_at, near_of(&by_near, f0));
                         let key: Vec<(i32, u32, u32)> = o
                             .iter()
                             .map(|&m| {
@@ -4877,7 +4904,7 @@ impl Brain {
                     .collect();
                 firsts.sort_by(|a, b| a.1.total_cmp(&b.1));
                 for (f0, _) in firsts {
-                    let mut order = plan(f0, lab_at);
+                    let mut order = plan(f0, lab_at, near_of(&by_near, f0));
                     // the order's record: kept from a run with one asked (a run from the start keeps none, played
                     // again with its record when a copy is first tried on it)
                     rec_out.borrow_mut().take();
@@ -4981,6 +5008,40 @@ impl Brain {
                         full = Some((cur.0, order.clone()));
                     }
                     tried.push((order[0], cur.0, format!("e+{extra} ") + &cur.1));
+                }
+                // the lab a step at a time through the best order with its energy copies, while each step gains: its
+                // step was searched before the copies, against one Solar, where the lab second wins; the copies then
+                // went after it (gate19 f=1, extractor first with its energy beside it: extractor, lab, Solar x3 at
+                // `got=532935`, against `561235` for extractor, extractor, Solar x4, lab in the same run). Each step is
+                // one run, and the climb ends at the first that loses
+                if let (Some(l), Some((mut bv, mut bo))) = (lab_m, full.clone()) {
+                    if bo[0] != l {
+                        let start = bv;
+                        for dir in [1isize, -1] {
+                            while let Some(p) = bo.iter().position(|&m| m == l) {
+                                let q = p as isize + dir;
+                                if q < 1 || q as usize >= bo.len() {
+                                    break;
+                                }
+                                let mut o = bo.clone();
+                                o.swap(p, q as usize);
+                                *resume.borrow_mut() = None;
+                                rec_out.borrow_mut().take();
+                                match eval(&o) {
+                                    Some(r) if r.0 < bv => {
+                                        bv = r.0;
+                                        bo = o;
+                                        let extra = bo.len() - bo.iter().enumerate().filter(|(k, m)| !bo[..*k].contains(m)).count();
+                                        tried.push((bo[0], bv, format!("e+{extra} ") + &r.1));
+                                    }
+                                    _ => break,
+                                }
+                            }
+                        }
+                        if bv < start {
+                            full = Some((bv, bo));
+                        }
+                    }
                 }
                 // cut short: the plans played so far are kept, the search goes on next frame
                 if self.budget.cut() {
