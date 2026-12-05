@@ -108,7 +108,18 @@ unsafe fn numbers(topic: c_int, data: *const c_void) -> Option<Vec<f64>> {
                 e.weaponDefId as f64,
             ]
         }
-        EVENT_WEAPON_FIRED => vec![],
+        // the unit that fired (a salvo under an attack order: `Game::weapon_fired`); taped before 2026-12-05 with no
+        // number, a line the replay passes over
+        // the enemy that came into or left our sight or radar, or was made where we see: the engine's enemy lists change
+        // only at these, a death and a deletion; taped from 2026-12-05 so a replay can judge keeping the lists between them
+        // (gate16 17:00: `getEnemyUnits@w.refresh` 59 of 120, `getEnemyUnitsInRadarAndLos` 60 of 120 the answer they had)
+        EVENT_ENEMY_ENTER_LOS => vec![(*(data as *const SEnemyEnterLOSEvent)).enemy as f64],
+        EVENT_ENEMY_LEAVE_LOS => vec![(*(data as *const SEnemyLeaveLOSEvent)).enemy as f64],
+        EVENT_ENEMY_ENTER_RADAR => vec![(*(data as *const SEnemyEnterRadarEvent)).enemy as f64],
+        EVENT_ENEMY_LEAVE_RADAR => vec![(*(data as *const SEnemyLeaveRadarEvent)).enemy as f64],
+        EVENT_ENEMY_CREATED => vec![(*(data as *const SEnemyCreatedEvent)).enemy as f64],
+        EVENT_ENEMY_FINISHED => vec![(*(data as *const SEnemyFinishedEvent)).enemy as f64],
+        EVENT_WEAPON_FIRED => vec![(*(data as *const SWeaponFiredEvent)).unitId as f64],
         // a unit's order done: its queue changed (`Game::forget_orders`)
         EVENT_COMMAND_FINISHED => vec![(*(data as *const SCommandFinishedEvent)).unitId as f64],
         _ => return None,
@@ -200,6 +211,7 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
         g.forget_orders(i(0), topic == EVENT_COMMAND_FINISHED);
     }
     match topic {
+        EVENT_WEAPON_FIRED if !n.is_empty() => g.weapon_fired(i(0)),
         EVENT_UPDATE => {
             g.frame = i(0);
             // where the game put us against where we asked (asked once, at the first update)

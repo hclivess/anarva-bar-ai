@@ -316,8 +316,12 @@ getter away. What the first games needed:
 - **When each of our units last fired** (2026-12-01, owner: "address those constant zeros"). `Game::unit_last_shot`:
   `Unit_Weapon_getReloadFrame - Unit_Weapon_getReloadTime` per weapon, which is exact: the engine sets
   `reloadStatus = frame + reloadTime / reloadSpeed` (Weapon.cpp:503), and the callback returns that divisor's result.
-  `EVENT_WEAPON_FIRED` comes only for manual-fire weapons, so `microFired` used to count D-Gun shots, and the other four micro
-  fields were written as fixed zeros. `Brain::micro` now measures each slow update, as unit-seconds per minute:
+  `microFired` used to count only `EVENT_WEAPON_FIRED`, read then as manual fire alone (D-Gun shots), and the other four micro
+  fields were written as fixed zeros. Corrected 2026-12-05 from the source: the event comes for every salvo of a unit running
+  an attack order (Recoil `CCommandAI::WeaponFired`, CommandAI.cpp:1765-1808, `inCommand == CMD_ATTACK`), so such a unit's
+  last shot is told (`Game::weapon_fired`, `fire_told`) and its reload is no longer asked (gate16 17:00:
+  `ReloadFrame@w.micro` 794 of 1,266 the answer it had); taped with the unit's id from then, and raised by the world model
+  (`play.rs` `combat`) by the same rule. `Brain::micro` now measures each slow update, as unit-seconds per minute:
   contact, fired, idle in reach, hit without replying, outranged, and hit while standing still.
   On rs173, contact was 2-23 unit-seconds a minute.
 - **A unit's body radius** (`UnitDef_getRadius`, `Def::radius`). The engine hits a unit when a blast reaches its surface

@@ -1264,6 +1264,11 @@ impl Play {
                 if let Some(r) = self.units.get_mut(&u).and_then(|x| x.reload.get_mut(i)) {
                     *r = self.frame + w.reload;
                 }
+                // the engine tells a salvo only to a unit running an attack order (Recoil `CCommandAI::WeaponFired`,
+                // CommandAI.cpp:1765-1808: `inCommand == CMD_ATTACK`, queue not empty), as `EVENT_WEAPON_FIRED`
+                if matches!(x.queue.front(), Some(Order::Attack(_))) {
+                    self.ev(x.team, vec![19.0, u as f64]);
+                }
             }
         }
         for (e, by, dmg, wd) in hits {

@@ -84,8 +84,10 @@ pub const CMD_BAR_PRIORITY: i32 = 34571;
 /// "No time-out" as the engine reads it (AISCommands.h: timeOut = INT_MAX).
 const NO_TIMEOUT: c_int = c_int::MAX;
 
-/// The engine's team update runs every 15 frames (Recoil's `TEAM_SLOWUPDATE_RATE`, half a game second): a team's
-/// income and pull move only then (rs275, `team_seen`)
+/// The team's income and pull move every 15 frames, as measured: gate16's tape, 450 changes of `Economy_getIncome`, 167
+/// at frame%30 == 1 and 283 at 15. Recoil's source reads 30 (GlobalConstants.h `TEAM_SLOWUPDATE_RATE`, TeamHandler.cpp
+/// `GameFrame`), but kept for 30 the replay left the game at 1:00 (`mInc` 4.3 against 3.1): the engine BAR runs is not
+/// ref/recoil's here, so the tape decides (rs275, `team_seen`)
 pub const TEAM_UPDATE: i32 = 15;
 
 pub struct Game {
@@ -119,6 +121,8 @@ pub struct Game {
     /// radius alone was 3.3M callbacks a game minute in the extractor pick and the winds and tides 0.6M (rs274 21:00,
     /// `q:Map_getExtractorRadius@mex`)
     facts: std::cell::OnceCell<MapFacts>,
+    /// the converter level (`mm_level`), read once
+    mm_level: std::cell::OnceCell<f32>,
     /// the heightmap's vertices, read once (`corners`)
     corners: std::cell::RefCell<Option<Vec<f32>>>,
     /// The team's economy readings this frame, by reading and resource: the engine moves them only as the sim steps.
@@ -221,9 +225,14 @@ struct UnitFacts {
     /// last shot holds until then. Read at every micro look, 13,570 of 13,600 a game minute were the answer had (rs275
     /// replayed, 23:00, `Unit_Weapon_getReloadFrame`)
     shot: Option<(i32, i32)>,
+    /// the engine tells each shot of it (EVENT_WEAPON_FIRED) under the order it holds: the engine raises the event for
+    /// every salvo while the unit runs an attack order (Recoil `CCommandAI::WeaponFired`: `inCommand == CMD_ATTACK`,
+    /// called from `CWeapon::Update` at each salvo), and one told proves it runs one. Its last shot is then the last told,
+    /// with no reload question, until the order changes (`Game::command`, `forget_orders`)
+    fire_told: bool,
     /// a changing fact settled until the engine tells it changed (`settled`), by `moving`'s kind: 0 velocity, 1 build
-    /// progress, 2 being built, 3 place, 4 health
-    settled: [Option<Vec3>; 5],
+    /// progress, 2 being built, 3 place, 4 health, 5 last shot (read once an update, never settled)
+    settled: [Option<Vec3>; 6],
     /// its most health (`Unit_getMaxHealth`): grows only with the experience its hits earn, so let go at each hit it
     /// lands (`forget_hp`)
     max_hp: Option<f32>,
@@ -268,6 +277,7 @@ impl Game {
             orders_seen: Default::default(),
             count_seen: Default::default(),
             orders_last: Default::default(),
+            mm_level: Default::default(),
             orders_told: Default::default(),
             orders_sent: Default::default(),
             sent_at: Default::default(),
@@ -330,6 +340,9 @@ impl Game {
         if !state && ((COMMAND_UNIT_BUILD..=COMMAND_UNIT_CUSTOM).contains(&topic) || topic == COMMAND_UNIT_RECLAIM_FEATURE) {
             let u = unsafe { *(data as *mut T as *const c_int) };
             self.orders_last.borrow_mut().remove(&u);
+            if let Some(f) = self.unit_seen.borrow_mut().get_mut(&u) {
+                f.fire_told = false;
+            }
             let mut before = self.orders_seen.borrow_mut().remove(&u);
             // a queue known only by its length stands as that many unknown orders: a move sent on a count read (the army's
             // rejoin) kept no queue before, so nothing ever ended its wait and its count was read again at every update of
@@ -536,8 +549,17 @@ impl Game {
         h
     }
     /// The frame each weapon of a unit last fired: the frame it is reloaded again less its reload time (the engine's
-    /// `reloadStatus`); only our own units' weapons are readable. Exposed for the micro check (EVENT_WEAPON_FIRED
-    /// comes only for manual-fire weapons, the D-Gun: `microFired` counted D-Gun shots)
+    /// `reloadStatus`); only our own units' weapons are readable. Asked only of a unit the engine does not tell
+    /// its shots: EVENT_WEAPON_FIRED comes for every salvo, but only under an attack order (`fire_told`)
+    /// A shot the engine told (EVENT_WEAPON_FIRED): the unit fired now, and no weapon of it fires again before the
+    /// soonest reload of its guns. Told only under an attack order (`fire_told`)
+    pub fn weapon_fired(&self, u: c_int) {
+        let mut seen = self.unit_seen.borrow_mut();
+        let f = seen.entry(u).or_default();
+        let soonest = f.reload.as_ref().and_then(|t| t.iter().copied().filter(|&t| t > 0).min()).unwrap_or(1);
+        f.shot = Some((self.frame, self.frame + soonest));
+        f.fire_told = true;
+    }
     /// The last shot read of a unit, with no question: for a unit nothing could have come in reach of since
     pub fn unit_shot_kept(&self, u: c_int) -> Option<i32> {
         self.unit_seen.borrow().get(&u).and_then(|f| f.shot).map(|s| s.0)
@@ -557,7 +579,10 @@ impl Game {
         }
         // a weapon ready can fire at any update: read once an update (`moving_seen`), the frame kept as a float (exact
         // below 2^24, every frame a game reaches)
-        let v = self.moving(2, u, || {
+        if let Some((last, _)) = self.unit_seen.borrow().get(&u).filter(|f| f.fire_told).and_then(|f| f.shot) {
+            return last;
+        }
+        let v = self.moving(5, u, || {
             let mut ready = i32::MAX;
             let last = times
                 .iter()
@@ -692,6 +717,9 @@ impl Game {
         self.orders_seen.borrow_mut().remove(&u);
         self.count_seen.borrow_mut().remove(&u);
         self.orders_last.borrow_mut().remove(&u);
+        if let Some(f) = self.unit_seen.borrow_mut().get_mut(&u) {
+            f.fire_told = false;
+        }
         // a build sent and not yet in the queue stays waited for: an event of the unit tells its queue changed (the order
         // before it done), not that the build arrived. Let go here, the queue read at the event stood until the unit's
         // next event, the build was seen held only when its resend read the queue again, and the slowest order grew by
@@ -1001,6 +1029,14 @@ impl Game {
         let v = wind_forecast(chain, (lo, hi), bin, steps, cap);
         self.wind_fc.set((bin, steps, cap.to_bits(), v));
         v
+    }
+    /// The share of the energy store above which BAR's converter gadget runs our converters (team rules param `mmLevel`;
+    /// 0 with no gadget: none run on a level). A fixed fact for an AI team: the gadget sets it at its start (0.75,
+    /// `game_energy_conversion.lua` Initialize) and changes it only on a human player's message (`RecvLuaMsg`), which an AI
+    /// team never sends. Asked at every forecast, 225 of 225 a game minute were the answer it had (gate16 replayed, 17:00,
+    /// `Team_getRulesParamFloat@safety`, `@pick`)
+    pub fn mm_level(&self) -> f32 {
+        *self.mm_level.get_or_init(|| self.team_param("mmLevel", 0.0).clamp(0.0, 1.0))
     }
     /// A rules param of our team (`default` when the game sets none): BAR's converter gadget publishes the energy share
     /// above which our converters run (`mmLevel`) and what they convert now (`mmUse`)

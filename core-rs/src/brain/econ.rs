@@ -702,7 +702,7 @@ impl Brain {
             conv_e,
             conv_m_per_e: 1.0 / self.defs.e_per_m,
             // the gadget's level; a game without it has no gadget running them on a level (any stock then)
-            conv_level: g.team_param("mmLevel", 0.0).clamp(0.0, 1.0),
+            conv_level: g.mm_level(),
             flows,
         }
     }

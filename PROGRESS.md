@@ -5,6 +5,26 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-05: engine events read from the source: a salvo tells the shot; the converter level read once
+
+- **The fire event**: Recoil raises `EVENT_WEAPON_FIRED` for every salvo of a unit running an attack order
+  (CommandAI.cpp:1765-1808), not only for manual fire as SCRIPT_SIGHT said. The tape now keeps the unit's id (gate16's 1,967
+  `E 19` lines had none), `Game::weapon_fired` keeps the shot, and `unit_last_shot` asks no reload of a unit told
+  (`fire_told`, let go at our next order of it). The world model raises it by the same rule. Self-play self24 (12 min, gate16's
+  facts): `ReloadFrame@w.micro` 7 of 26 asked again.
+- **The converter level** (`mmLevel`) is read once: for an AI team only a human's message changes it
+  (`game_energy_conversion.lua`:432-443); it was 225 of 225 again a minute (gate16 17:00).
+- **The enemy's sight events** are taped with the unit's id, so a replay can judge keeping the enemy lists between them
+  (59-60 of 120 again a minute at 17:00).
+- **Income between team updates**: gate16 17:00's metal income changed 5 times, each by one extractor (1.1475). The 205 of
+  210 repeats are a fact read at its cadence; reclaim, conversion and wind tell no event, so it stays read each update.
+  `TEAM_UPDATE` stays 15, as measured (Recoil's source reads 30; kept for 30 the replay left the game at 1:00).
+- **Kept place of seen enemy buildings** (`Enemy.exact`, per `CUnit::GetErrorVector`): tried, 0 change in
+  `Unit_getPos@w.refresh` at 17:00, reverted. The 1,089 repeats are our own mobile units standing (pushable, no event).
+- Querytardation: `decide --check` gate16 matches (16,491 lines). perf_check gate16 still FAILs at minute 17 (95.5 vs 94.5
+  questions a unit, 135 units): the battle's reload reads, which the fire event removes only on a tape that carries it.
+  Parity (sim_check gate16): unchanged. Attack-move: none (`fight_to` has no callers).
+
 ## 2026-12-05: gate16 (real game, 8893fa0): LOSS at 30:29; the new gate tape
 
 Comet Catcher Remake 1.8, Armada vs BARb hard Cortex, spectator note docs/spectator/gate16.md. Below the 3 same-map 1v1

@@ -271,7 +271,7 @@ engine's own rules, from the state `Brain::sim_state` reads off the live game.
 - A job starts when its builder reaches the site, and draws build power × cost / build time of each resource.
 - A shortage stops the youngest builders' jobs, not every job a share: the engine steps builders oldest first, each a whole step or none (Recoil `CUnit::AddBuildPower`, `activeUnits` in creation order); the upkeep is cut by its share, and an extractor's unpaid upkeep costs its metal (`CUnit::SlowUpdate`).
 - A finished producer adds its income; a finished lab starts drawing for what it makes.
-- Converters run only on energy above the team's converter level (`mmLevel`, read live); stores cap, the rest is lost. A
+- Converters run only on energy above the team's converter level (`mmLevel`, read once: an AI team's never changes, `game_energy_conversion.lua`:432-443); stores cap, the rest is lost. A
   finished building adds its storage to the stores (a Solar +50 energy).
 - A step that only repeats the one before is not played again. When the stores did not move and nothing started,
   finished or was made, every step up to the next event (a flow's start, a job done, the lab's next constructor) is the
