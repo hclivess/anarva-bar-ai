@@ -96,6 +96,31 @@ pub struct Crew {
     pub slow: f32,
     /// the planned builder's `Flow::rank` (its pool jobs take it; a constructor the lab makes takes `NEW`)
     pub rank: f32,
+    /// seconds from the state when the lab turns to the army whatever job waits: when the first raid of theirs can stand
+    /// at our home (`raid_first`), as a player makes the fighters that meet it before it comes. `None`: it never turns.
+    /// Without it the crew made a constructor for every waiting job all the horizon (self27 f=1: `b44`, the extractor
+    /// first on them) while the lab, once the plan's extractors stood to be raided, made Fleas (f=3705 `raid=7402`,
+    /// `armck=7.141` < `armflea=15.603`); the same-map winners' plants made 1 constructor, then a Rover every ~5 s
+    /// (Comet Catcher Remake 1.8, 18a2046b/ea25036b/57d1df6a: plant 69-81 s, constructor 91-106 s, Rovers from 84-110 s)
+    pub army_from: Option<f32>,
+    /// before any raid of theirs is forecast (none before our first plan: `their_first`), their lab is read from this
+    /// plan's: their first fighter one build after our lab starts making, and its walk to our home - seconds after the
+    /// lab's start
+    pub army_after: Option<f32>,
+}
+
+impl Crew {
+    /// when the lab turns to the army, seconds from the state, the lab done at `lab_start` (`Out::done`: a finished lab's
+    /// flow starts again at 0)
+    pub fn turn(&self, lab_start: f32) -> f32 {
+        self.army_from
+            .unwrap_or(f32::INFINITY)
+            .min(self.army_after.map_or(f32::INFINITY, |a| lab_start + a))
+    }
+    /// whether the lab makes a constructor at `t` with `taken` pool jobs taken
+    fn makes_cv(&self, t: f32, taken: usize, lab_start: f32) -> bool {
+        taken < self.pool.len() && self.unit_m > 0.0 && t < self.turn(lab_start)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -184,7 +209,7 @@ impl Rec {
 
 /// One engine second is 30 frames; a second's step keeps the error under a frame's draw for anything we build (the
 /// shortest job, a Solar by the commander, takes ~10 s).
-const STEP: f32 = 1.0;
+pub const STEP: f32 = 1.0;
 
 impl State {
     pub fn run(&self, secs: f32) -> Out {
@@ -464,9 +489,7 @@ impl State {
                     out.stood[i] +=
                         spent * (1.0 - (t + dt / 2.0) / secs.max(f32::EPSILON)).max(0.0);
                     match crew.filter(|c| {
-                        c.lab.and_then(|l| c.pool.get(l)) == Some(&i)
-                            && taken < c.pool.len()
-                            && c.unit_m > 0.0
+                        c.lab.and_then(|l| c.pool.get(l)) == Some(&i) && c.makes_cv(t, taken, out.done[i])
                     }) {
                         Some(c) => {
                             toward += spent;
@@ -601,7 +624,7 @@ impl State {
                 let share = n - (n * (t + STEP / 2.0) + n * (n - 1.0) / 2.0 * STEP) / secs.max(f32::EPSILON);
                 for &(i, spent) in &lab_spent {
                     out.stood[i] += spent * share;
-                    out.made[i] += if crew.is_some_and(|c| c.lab.and_then(|l| c.pool.get(l)) == Some(&i) && taken < c.pool.len() && c.unit_m > 0.0) { 0.0 } else { spent * n };
+                    out.made[i] += if crew.is_some_and(|c| c.lab.and_then(|l| c.pool.get(l)) == Some(&i) && c.makes_cv(t, taken, out.done[i])) { 0.0 } else { spent * n };
                 }
                 out.m_path.extend(std::iter::repeat_n(s.m, n as usize));
                 out.e_path.extend(std::iter::repeat_n(s.e, n as usize));
@@ -660,7 +683,14 @@ impl State {
                 // as before. Stepped one by one, half a late plan's steps repeated the one before (gate14 replayed,
                 // f=30166: 103,407 of 210,917 steps in 143 runs, `plans.sim=12` of a 34 ms frame)
                 let mut k = n.min(((next_start - t) / STEP).floor() - 1.0).min(ks.floor() - 1.0);
-                let lab_c = crew.and_then(|c| c.lab.and_then(|l| c.pool.get(l)).copied().filter(|_| taken < c.pool.len() && c.unit_m > 0.0).map(|i| (i, c.unit_m)));
+                let lab_c = crew.and_then(|c| c.lab.and_then(|l| c.pool.get(l)).copied().filter(|&i| c.makes_cv(t, taken, out.done[i])).map(|i| (i, c.unit_m)));
+                // and not past the lab's turn to the army
+                if let Some(a) = crew
+                    .and_then(|c| c.lab.and_then(|l| c.pool.get(l)).map(|&i| c.turn(out.done[i])))
+                    .filter(|&a| a > t && a.is_finite())
+                {
+                    k = k.min(((a - t) / STEP).floor() - 1.0);
+                }
                 for &i in &live {
                     let f = &s.flows[i];
                     if f.left.is_finite() && paces[i] > 0.0 {
@@ -849,6 +879,7 @@ mod tests {
                 unit_m: 50.0,
                 power: 0.8,
                 slow: 1.1,
+                ..Default::default()
             };
             (st, crew, k0)
         };
@@ -1072,6 +1103,7 @@ mod tests {
             unit_m: 10.0,
             power: 1.0,
             slow: 1.0,
+            ..Default::default()
         };
         let o = s.run_crew(60.0, &c);
         assert_eq!(o.builders, 1);

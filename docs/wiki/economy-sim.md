@@ -67,7 +67,11 @@ flowchart TD
   job; rs145).
 - `run_crew(secs, crew)` (sim.rs:126): the plan's builders take the pool's jobs as they come free. The commander takes
   the first. The plan's lab makes a constructor while a job waits untaken, else the army (rs149, winner 1415ee6a team 0:
-  a Construction Bot built the corner extractor at 2:31). Used by the
+  a Construction Bot built the corner extractor at 2:31) only while the lab's own pick (`lab_picks`) is a constructor
+and until the army's turn (`Crew::turn`): the forecast raid's arrival (`army_from`) or the lab's start plus the
+enemy's first unit and its walk here (`army_after`), whichever comes first (self27: the plan's lab made constructors
+all game while the real lab made Fleas from 2:03; same-map winners 18a2046b, ea25036b, 57d1df6a: one constructor,
+then a Rover every ~5 s). Used by the
   [order search](order-search.md) (step 3).
 
 Each plan played in a pick counts as one `PLAN` look. A pick takes no more than its share of looks a frame, and a pick

@@ -123,7 +123,9 @@ energy store sat empty 1:00-5:00). The plan keeps the stores that run foresaw ea
 `follow_plan` lets it go on the economy only where the class is found nowhere on the forecast within the seconds the
 stores stand off it (their difference over the net flow, income less the engine's usage, the forecast held within
 storage; gate14 replayed: economy re-plans 18 -> 7; self10 threw eight plans away on "metal 0 where it foresaw
-31-118", an empty store spending all it earns either way), or past the forecast's end; on a lab done only when the lab
+31-118", an empty store spending all it earns either way; the seconds rounded up to whole forecast steps, and a store
+moving toward the forecast's and there within one step read as on it: self29 f=541 threw away the winners' opener,
+the lab at 53 s, on `e=1060 where it foresaw e=1100` 0.7 s behind, and built it at 3:29), or past the forecast's end; on a lab done only when the lab
 was neither under way when the plan was made nor started by its own job (`Plan::labs_due`). Without an economy run this pick, the job the last plan put next (`plan_next`) goes next while the
 fresh search still has it in its best order: weighed
 again each pick, one more cheap job went before the lab, and the lab that led every order from 0:17 came at 4:27 (rs176);

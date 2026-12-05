@@ -5,6 +5,25 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-05: the plan's lab makes the army when the real one does; a plan 0.7 s off its forecast is kept
+
+Querytardation: fewer re-plans (self30: the commander's f=1 plan ran to 3:39, where self29 threw it away at 18 s);
+perf_check gate16 PASS (slowest frame 33 ms, no growth). Parity: sim_check gate16 metal |err| 69, energy 142
+(unchanged). No attack-move: `fight_to` has no callers.
+
+- **The plan's lab** (`sim::Crew`) made a constructor while any job waited, all game; the real lab picks Fleas once a
+  raid is forecast (self27 2:03, raid=7402). Now the plan asks the lab's own pick (`Brain::lab_picks`, split out of
+  `factories`) and turns to the army at `Crew::turn`: the forecast raid's arrival or the lab's start plus the
+  enemy's first unit and walk (`[ANV-ORDER] ... sim h= army_from=<raid>/<after>`).
+- **Plans thrown away 0.7 s off their forecast.** `follow_plan`'s span (store difference / net flow) was cut to whole
+  seconds, so a store under one step off read as news: self29 f=541 `e=1060 where it foresaw (0, 1) e=1100 at 18 s`
+  threw away `energy x3 > extractor > lab (53 s)`, and the re-plan walked the commander to six far extractors, lab at
+  3:29. The span now rounds up to forecast steps, and a store moving toward the forecast's within one step is on it.
+- Self-play (runs/sim/self30, gate16 tape, 12 min) against the same-map 1v1 winners (Comet Catcher Remake 1.8):
+  lab 50 s (winners 70/77/82; self29 202), first armed 74 s (85/96/110), 4:00 metal income 22.7 (13.5/15.8/18.1),
+  5:00 army 615 (468/772/815). Largest gaps now: 2:00 metal bank 0 (winners 190, spending ahead of income) and 4:00
+  energy income 291 (winners 150, too many Solars).
+
 ## 2026-12-05: two faults in the plans' economy: planned upkeep paid from nothing, a walk skipped to the horizon
 
 Querytardation: unchanged (no new question; the plans ran fewer dead runs). Parity: sim_check gate16 metal |err| 68 ->

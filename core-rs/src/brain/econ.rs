@@ -1120,8 +1120,15 @@ impl Brain {
                     e.e_cur = p.1[k].min(eco.e_sto);
                     self.eco_class(g, &e)
                 };
+                // in whole steps of the forecast, rounded up: it moves a second at a time (sim::STEP), and a span under a
+                // step cut to none asked the store to the frame (self29 f=541: `e=1060 where it foresaw (0, 1) e=1100 at
+                // 18 s` at 60 energy a second, 0.7 s off; the plan that matched the winners' opener - three Solars, an
+                // extractor, the lab at 53 s - was thrown away for the commander's walk to six far extractors, the lab at
+                // 3:29)
                 let span = |cur: f32, fore: f32, inc: f32, used: f32| {
-                    ((fore - cur).abs() / (inc - used).abs().max(f32::EPSILON)).min(p.0.len() as f32) as usize
+                    ((fore - cur).abs() / (inc - used).abs().max(f32::EPSILON) / crate::brain::sim::STEP)
+                        .ceil()
+                        .min(p.0.len() as f32) as usize
                 };
                 let n = p.0.len().min(p.1.len());
                 let near = |w: usize, pick: fn((u8, u8)) -> u8, want: u8| {
@@ -1134,8 +1141,23 @@ impl Brain {
                 // thrown away)
                 let wm = span(eco.m_cur, p.0[sec], eco.m_inc, g.usage(g.res_m));
                 let we = span(eco.e_cur, p.1[sec], eco.e_inc, g.usage(g.res_e));
-                let m = if near(wm, |c| c.0, class.0).is_some() { class.0 } else { here.0 };
-                let e = if near(we, |c| c.1, class.1).is_some() { class.1 } else { here.1 };
+                // and from our side: a store moving toward the forecast's and there within one step is on its trajectory,
+                // whatever the forecast held a step before (self30 f=541: `e=1060` rising 60 a second to the `e=1100`
+                // foreseen full since before 17 s - 0.7 s behind, read as news)
+                let reach = |cur: f32, fore: f32, inc: f32, used: f32| {
+                    let net = inc - used;
+                    (fore - cur) * net > 0.0 && (fore - cur).abs() <= net.abs() * crate::brain::sim::STEP
+                };
+                let m = if near(wm, |c| c.0, class.0).is_some() || reach(eco.m_cur, p.0[sec], eco.m_inc, g.usage(g.res_m)) {
+                    class.0
+                } else {
+                    here.0
+                };
+                let e = if near(we, |c| c.1, class.1).is_some() || reach(eco.e_cur, p.1[sec], eco.e_inc, g.usage(g.res_e)) {
+                    class.1
+                } else {
+                    here.1
+                };
                 Some((m, e))
             }
             Some(_) => None,
@@ -4316,6 +4338,18 @@ impl Brain {
                 // search, not again in every plan that holds the pair (gate14 replayed, f=1: 12,825 `job_flow` in 152 plans)
                 let flows_kept: std::cell::RefCell<crate::det::HashMap<(usize, Option<usize>), crate::brain::sim::Flow>> =
                     Default::default();
+                // whether the plan's lab would make a constructor first, by the lab's own valuation (`lab_picks`), once
+                // a search for each lab job: the crew made one for every waiting job while the lab made Fleas (self27)
+                let lab_cv: std::cell::RefCell<crate::det::HashMap<usize, bool>> = Default::default();
+                // when the plan's lab turns to the army: their first raid at our home (Crew::army_from), one picture for
+                // the frame
+                let (army_from, army_after) = {
+                    let (_, raider, ready) = self.spot_hold(g);
+                    (
+                        self.raid_first_memo(g, self.home, ready, raider).2,
+                        self.their_unit_secs() + self.home.d2(&self.enemy_home) / raider.max(f32::EPSILON),
+                    )
+                };
                 // `free`: the run with energy free (the bound on what energy copies can buy, below)
                 let eval_now = |order: &[usize], free: bool| -> Option<(f32, String, Option<usize>)> {
                     let _te = TimeOnDrop::new(self, "plans.eval");
@@ -4409,12 +4443,24 @@ impl Brain {
                                     .collect()
                             })
                             .collect(),
-                        lab: con.and(lab),
+                        lab: con.and(lab).filter(|&l| {
+                            let m = live[order[l]];
+                            *lab_cv.borrow_mut().entry(m).or_insert_with(|| {
+                                self.def(jobs[m].def).is_some_and(|ld| {
+                                    self.lab_picks(g, &eco, ld, jobs[m].pos, None)
+                                        .0
+                                        .first()
+                                        .is_some_and(|p| p.2 == "constructor")
+                                })
+                            })
+                        }),
                         unit_m: con.map_or(0.0, |d| d.cost_m),
                         power: con
                             .map_or(0.0, |d| d.build_speed / bd.build_speed.max(f32::EPSILON)),
                         slow: con.map_or(1.0, |d| bd.speed / d.speed.max(f32::EPSILON)),
                         rank: self.world.own.get(&bid).map_or(0.0, |o| o.born as f32),
+                        army_from: Some(army_from),
+                        army_after: Some(army_after),
                     };
                     if free {
                         free_e(&mut st, crew.power);
@@ -4939,7 +4985,7 @@ impl Brain {
                         })
                         .collect();
                     g.log(&format!(
-                        "[ANV-ORDER] f={} u={bid} sim h={h:.0} {} -> {} | from {}",
+                        "[ANV-ORDER] f={} u={bid} sim h={h:.0} army_from={army_from:.0}/{army_after:.0} {} -> {} | from {}",
                         g.frame,
                         shown.join(" "),
                         jobs[live[f0]].what,
@@ -6093,6 +6139,164 @@ impl Brain {
         best + power - cv.value(ev)
     }
 
+    /// What a lab would make now, best first, with each constructor's value at face and each fighter's batch: the one
+    /// valuation both the lab (`factories`) and the plans' crew (a plan's lab makes a constructor only while this ranks
+    /// one first) read. The crew made a constructor for every job left waiting while the lab, weighing the same metal in
+    /// fighters, made Fleas: self27 f=1 chose the extractor first on b44 constructors (`got=388211 ... b44`), and the
+    /// lab's first Construction Bot came at 2:43 after four Fleas (`armck=7.141` < `armflea=15.603` at f=3705). `lid` is
+    /// the lab when it stands (its last order is its own draw), `None` for a planned one
+    pub(crate) fn lab_picks(
+        &self,
+        g: &Game,
+        eco: &Eco,
+        lab: &Def,
+        lpos: Vec3,
+        lid: Option<i32>,
+    ) -> (
+        Vec<(f32, i32, &'static str)>,
+        std::collections::BTreeMap<i32, f32>,
+        std::collections::BTreeMap<i32, f32>,
+        String,
+    ) {
+        let mut picks: Vec<(f32, i32, &'static str)> = Vec::new();
+        let mut faces: std::collections::BTreeMap<i32, f32> = std::collections::BTreeMap::new();
+        let mut batches: std::collections::BTreeMap<i32, f32> =
+            std::collections::BTreeMap::new();
+        // the metal the lab turns into fighters by the time a raid of theirs can cross, and over the horizon: as fast
+        // as its quickest kind turns metal into units, as far as the metal held and coming in pays. Every kind is
+        // weighed at the same metal: on the square law's flattening curve a smaller batch always shows the better
+        // return per metal, so the cheap kind won whatever it was worth metal for metal (rs092: Rover n=5 for 185
+        // metal 19.97 against Blitz n=3 for 378 16.38, with one Incisor seen - force per metal 1.41 against 1.97 -
+        // and the Rovers lost an extractor, a Rover and most of a Construction Vehicle to it)
+        let meet = self.meet_secs();
+        let rate = lab
+            .options
+            .iter()
+            .filter_map(|&o| self.def(o))
+            .filter(|d| d.mobile && self.is_fighter(d) && d.build_time > 0.0)
+            .map(|d| d.cost_m / d.build_time)
+            .fold(0.0, f32::max);
+        let metal = |t: f32| (lab.build_speed * t * rate).min(eco.m_cur + eco.m_inc * t);
+        let (m_first, m_last) = (metal(meet), metal(self.h.max(meet)));
+        // a scout, as a player makes one: a look at their base is due and this lab makes a unit that gets there for
+        // less metal tied up (its value x its build and travel time) than any member - the cheapest look, not the
+        // cheapest unit. Worth the look's value beyond its cost (#133: 1v1 winners make a Rover or a Tick by ~2.8 min,
+        // 312 Rovers and 180 Ticks before 6:00 in 107 games, runs/replays.db `built`; rs100 sent Pawns, the one that
+        // reached their base dead at (6983,1287) having seen 50 metal)
+        let look = if self.army.scout.is_none() {
+            self.look_value()
+        } else {
+            0.0
+        };
+        let member_look = self.member_look_cost();
+        let mut scout_note = String::new();
+        if let Some((sv, so, sc)) = lab
+            .options
+            .iter()
+            .filter_map(|&o| self.def(o))
+            .filter(|d| d.mobile && !d.builder && d.speed > 0.0 && d.los > 0.0)
+            .map(|d| {
+                let c = d.value(self.defs.e_per_m).max(f32::EPSILON);
+                (
+                    c * (d.build_time / lab.build_speed.max(f32::EPSILON)
+                        + lpos.d2(&self.enemy_home) / d.speed),
+                    d.id,
+                    c,
+                )
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+        {
+            scout_note = format!(
+                " scout={}:{sv:.0}/{member_look:.0} look={look:.0}",
+                self.def(so).map_or("?", |d| d.name.as_str())
+            );
+            if look > sc && sv < member_look {
+                picks.push(((look - sc) / sc, so, "scout"));
+            }
+        }
+        for &o in &lab.options {
+            let Some(d) = self.def(o) else { continue };
+            if !d.mobile {
+                continue;
+            }
+            let cost = eco.cost(d).max(f32::EPSILON);
+            if d.builder && !d.is_armed() {
+                // at face, metal at 1: the metal its extractors bring is worth what it is turned into, and so is the
+                // metal it costs - scarce metal raises both alike, so the price cancels from its return on its
+                // cost (a fighter's share is no price at all). Priced at pM it won while metal was short, which is
+                // exactly when a raid is on (rs050: armck v=144 face=15.7 pM=13.3 against armpw=9.7, army 0 vs 606
+                // at 5:00); recorded at pM it fed pM (rs048/rs049: pM 1 -> 18 -> 86, armck=569 against armpw=33)
+                let face = Eco {
+                    p_m: 1.0,
+                    ..eco.clone()
+                };
+                let v = self.constructor_value(g, &face, lab, lpos, d) / cost;
+                faces.insert(o, v);
+                picks.push((v, o, "constructor"));
+            } else if self.is_fighter(d) {
+                // the enemy puts the same metal into its own mix meanwhile: the fighter is worth what it moves
+                // beyond that (a constructor's income is weighed against the enemy's the same way)
+                // and a lab that turns to fighters makes a batch by the time a raid of theirs can cross: what its
+                // build power makes of them in that time, as far as the metal held and coming in pays. One unit at a
+                // time against their whole force is worth next to nothing (the square law: the share grows with the
+                // square of a small army), so the lab made constructors until the enemy was in our base (rs081,
+                // rs082: three Construction Bots 1:52-2:22, Pawn 0.27-0.64 against 1.9-4.7, army 0 at 3:00 against
+                // BARb's 266, 54 at 4:00 against 506)
+                // ...and not only the batch of one crossing: the square law is convex while our army is small, so
+                // the first batch moves the share by next to nothing however many follow it. With BARb's army 9x ours
+                // (4200 against 450 at 10:00) every fighter read -17 against a constructor's 1.9 and the lab made 36
+                // constructors to 9 fighters while our income was twice theirs (rs087, 44.7 against 20.4) until we
+                // lost at 14:45. A player weighs the army the lab can make: the batch is the one with the best return
+                // per unit, from one crossing's batch up to what the lab makes over the horizon, doubling
+                // ...and as far as the energy free for building pays for them: a kind that costs more energy than
+                // comes in by then is made in a smaller batch (rs093: four Blitz, 900 energy each, on ~25 energy a
+                // second; the plant made two by 2:09 and stalled the base on energy from 1:31 to the stop at 4:00 -
+                // the commander's wind turbine stood unfinished 81 s, no extractor 1:08-4:07)
+                // - and only the energy the other spenders leave: the other labs and our builders draw the same income
+                // (rs202 5:00-9:59: two labs each read the whole 84/s as free and drew 110/s apiece, `[ANV-SIM] f=9000
+                // flows=0.0:9.64:110.71:inf;...;0.0:9.64:110.71:inf missE=146`; energy at 0 for five minutes, a Mace
+                // took 78 s and the Advanced Solar 4.5 min). This lab's own draw, if its last order is still counted
+                // in the building draw, is not another's
+                let own_e = lid
+                    .and_then(|l| self.fac_order.get(&l))
+                    .and_then(|&(_, u, _)| self.def(u))
+                    .filter(|u| u.build_time > 0.0)
+                    .map_or(0.0, |u| lab.build_speed * u.cost_e / u.build_time);
+                let others_e = (eco.e_build - own_e).max(0.0);
+                let e_free =
+                    |t: f32| eco.e_cur + (eco.e_inc - eco.e_upkeep - others_e).max(0.0) * t;
+                let by_e = |t: f32| {
+                    if d.cost_e > 0.0 {
+                        e_free(t) / d.cost_e
+                    } else {
+                        f32::MAX
+                    }
+                };
+                let batch =
+                    |m: f32, t: f32| (m / d.cost_m.max(f32::EPSILON)).min(by_e(t)).max(1.0);
+                let (first, last) = (batch(m_first, meet), batch(m_last, self.h.max(meet)));
+                let mut n = first;
+                let mut best = f32::MIN;
+                let mut best_n = n;
+                loop {
+                    let r = (self.force_value(d, n, n * cost) - n * cost) / (n * cost);
+                    if r > best {
+                        best = r;
+                        best_n = n;
+                    }
+                    if n >= last {
+                        break;
+                    }
+                    n = (n * 2.0).min(last);
+                }
+                batches.insert(o, best_n);
+                picks.push((best, o, "fighter"));
+            }
+        }
+        picks.sort_by(|a, b| b.0.total_cmp(&a.0));
+        (picks, faces, batches, scout_note)
+    }
+
     pub fn factories(&mut self, g: &mut Game) {
         let labs: Vec<(i32, i32, Vec3)> = self
             .world
@@ -6116,143 +6320,7 @@ impl Brain {
             }
             let eco = self.eco(g);
             let Some(lab) = self.def(ldef) else { continue };
-            let mut picks: Vec<(f32, i32, &'static str)> = Vec::new();
-            let mut faces: std::collections::BTreeMap<i32, f32> = std::collections::BTreeMap::new();
-            let mut batches: std::collections::BTreeMap<i32, f32> =
-                std::collections::BTreeMap::new();
-            // the metal the lab turns into fighters by the time a raid of theirs can cross, and over the horizon: as fast
-            // as its quickest kind turns metal into units, as far as the metal held and coming in pays. Every kind is
-            // weighed at the same metal: on the square law's flattening curve a smaller batch always shows the better
-            // return per metal, so the cheap kind won whatever it was worth metal for metal (rs092: Rover n=5 for 185
-            // metal 19.97 against Blitz n=3 for 378 16.38, with one Incisor seen - force per metal 1.41 against 1.97 -
-            // and the Rovers lost an extractor, a Rover and most of a Construction Vehicle to it)
-            let meet = self.meet_secs();
-            let rate = lab
-                .options
-                .iter()
-                .filter_map(|&o| self.def(o))
-                .filter(|d| d.mobile && self.is_fighter(d) && d.build_time > 0.0)
-                .map(|d| d.cost_m / d.build_time)
-                .fold(0.0, f32::max);
-            let metal = |t: f32| (lab.build_speed * t * rate).min(eco.m_cur + eco.m_inc * t);
-            let (m_first, m_last) = (metal(meet), metal(self.h.max(meet)));
-            // a scout, as a player makes one: a look at their base is due and this lab makes a unit that gets there for
-            // less metal tied up (its value x its build and travel time) than any member - the cheapest look, not the
-            // cheapest unit. Worth the look's value beyond its cost (#133: 1v1 winners make a Rover or a Tick by ~2.8 min,
-            // 312 Rovers and 180 Ticks before 6:00 in 107 games, runs/replays.db `built`; rs100 sent Pawns, the one that
-            // reached their base dead at (6983,1287) having seen 50 metal)
-            let look = if self.army.scout.is_none() {
-                self.look_value()
-            } else {
-                0.0
-            };
-            let member_look = self.member_look_cost();
-            let mut scout_note = String::new();
-            if let Some((sv, so, sc)) = lab
-                .options
-                .iter()
-                .filter_map(|&o| self.def(o))
-                .filter(|d| d.mobile && !d.builder && d.speed > 0.0 && d.los > 0.0)
-                .map(|d| {
-                    let c = d.value(self.defs.e_per_m).max(f32::EPSILON);
-                    (
-                        c * (d.build_time / lab.build_speed.max(f32::EPSILON)
-                            + lpos.d2(&self.enemy_home) / d.speed),
-                        d.id,
-                        c,
-                    )
-                })
-                .min_by(|a, b| a.0.total_cmp(&b.0))
-            {
-                scout_note = format!(
-                    " scout={}:{sv:.0}/{member_look:.0} look={look:.0}",
-                    self.def(so).map_or("?", |d| d.name.as_str())
-                );
-                if look > sc && sv < member_look {
-                    picks.push(((look - sc) / sc, so, "scout"));
-                }
-            }
-            for &o in &lab.options {
-                let Some(d) = self.def(o) else { continue };
-                if !d.mobile {
-                    continue;
-                }
-                let cost = eco.cost(d).max(f32::EPSILON);
-                if d.builder && !d.is_armed() {
-                    // at face, metal at 1: the metal its extractors bring is worth what it is turned into, and so is the
-                    // metal it costs - scarce metal raises both alike, so the price cancels from its return on its
-                    // cost (a fighter's share is no price at all). Priced at pM it won while metal was short, which is
-                    // exactly when a raid is on (rs050: armck v=144 face=15.7 pM=13.3 against armpw=9.7, army 0 vs 606
-                    // at 5:00); recorded at pM it fed pM (rs048/rs049: pM 1 -> 18 -> 86, armck=569 against armpw=33)
-                    let face = Eco {
-                        p_m: 1.0,
-                        ..eco.clone()
-                    };
-                    let v = self.constructor_value(g, &face, lab, lpos, d) / cost;
-                    faces.insert(o, v);
-                    picks.push((v, o, "constructor"));
-                } else if self.is_fighter(d) {
-                    // the enemy puts the same metal into its own mix meanwhile: the fighter is worth what it moves
-                    // beyond that (a constructor's income is weighed against the enemy's the same way)
-                    // and a lab that turns to fighters makes a batch by the time a raid of theirs can cross: what its
-                    // build power makes of them in that time, as far as the metal held and coming in pays. One unit at a
-                    // time against their whole force is worth next to nothing (the square law: the share grows with the
-                    // square of a small army), so the lab made constructors until the enemy was in our base (rs081,
-                    // rs082: three Construction Bots 1:52-2:22, Pawn 0.27-0.64 against 1.9-4.7, army 0 at 3:00 against
-                    // BARb's 266, 54 at 4:00 against 506)
-                    // ...and not only the batch of one crossing: the square law is convex while our army is small, so
-                    // the first batch moves the share by next to nothing however many follow it. With BARb's army 9x ours
-                    // (4200 against 450 at 10:00) every fighter read -17 against a constructor's 1.9 and the lab made 36
-                    // constructors to 9 fighters while our income was twice theirs (rs087, 44.7 against 20.4) until we
-                    // lost at 14:45. A player weighs the army the lab can make: the batch is the one with the best return
-                    // per unit, from one crossing's batch up to what the lab makes over the horizon, doubling
-                    // ...and as far as the energy free for building pays for them: a kind that costs more energy than
-                    // comes in by then is made in a smaller batch (rs093: four Blitz, 900 energy each, on ~25 energy a
-                    // second; the plant made two by 2:09 and stalled the base on energy from 1:31 to the stop at 4:00 -
-                    // the commander's wind turbine stood unfinished 81 s, no extractor 1:08-4:07)
-                    // - and only the energy the other spenders leave: the other labs and our builders draw the same income
-                    // (rs202 5:00-9:59: two labs each read the whole 84/s as free and drew 110/s apiece, `[ANV-SIM] f=9000
-                    // flows=0.0:9.64:110.71:inf;...;0.0:9.64:110.71:inf missE=146`; energy at 0 for five minutes, a Mace
-                    // took 78 s and the Advanced Solar 4.5 min). This lab's own draw, if its last order is still counted
-                    // in the building draw, is not another's
-                    let own_e = self
-                        .fac_order
-                        .get(&lid)
-                        .and_then(|&(_, u, _)| self.def(u))
-                        .filter(|u| u.build_time > 0.0)
-                        .map_or(0.0, |u| lab.build_speed * u.cost_e / u.build_time);
-                    let others_e = (eco.e_build - own_e).max(0.0);
-                    let e_free =
-                        |t: f32| eco.e_cur + (eco.e_inc - eco.e_upkeep - others_e).max(0.0) * t;
-                    let by_e = |t: f32| {
-                        if d.cost_e > 0.0 {
-                            e_free(t) / d.cost_e
-                        } else {
-                            f32::MAX
-                        }
-                    };
-                    let batch =
-                        |m: f32, t: f32| (m / d.cost_m.max(f32::EPSILON)).min(by_e(t)).max(1.0);
-                    let (first, last) = (batch(m_first, meet), batch(m_last, self.h.max(meet)));
-                    let mut n = first;
-                    let mut best = f32::MIN;
-                    let mut best_n = n;
-                    loop {
-                        let r = (self.force_value(d, n, n * cost) - n * cost) / (n * cost);
-                        if r > best {
-                            best = r;
-                            best_n = n;
-                        }
-                        if n >= last {
-                            break;
-                        }
-                        n = (n * 2.0).min(last);
-                    }
-                    batches.insert(o, best_n);
-                    picks.push((best, o, "fighter"));
-                }
-            }
-            picks.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let (picks, faces, batches, scout_note) = self.lab_picks(g, &eco, lab, lpos, Some(lid));
             // each pick with its inputs: a fighter's share of its life it can fire on the mix seen (r), its dps on that
             // mix, hp and cost (rs066: Pawns first all game and the line could not show whether the reach acted)
             let them = self.enemy_mix();

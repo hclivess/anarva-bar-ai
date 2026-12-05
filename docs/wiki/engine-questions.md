@@ -124,7 +124,8 @@ times the best extractor first, yet the plan was 18 extractors on 30 energy/s an
 foresaw is the plan, not news, and the builder weighs every job again only when the economy is not where the plan
 said it would be, give or take the seconds its stores stand off the forecast at the net flow (income less the engine's
 usage; the forecast's stores held within their storage, and a store wasting only when the step's net flow no longer fits
-its room: gate14 replayed, economy re-plans 18 -> 7) (`stale: economy <class>
+its room: gate14 replayed, economy re-plans 18 -> 7; the span in whole forecast steps, a store within one step of the
+forecast's and moving toward it on it: self29 f=541, 0.7 s behind, re-planned the lab from 53 s to 3:29) (`stale: economy <class>
 m= e= where it foresaw <class> m= e= at <s> s (inc dem)`: the stores against the forecast's, the feedback on it). A lab
 done breaks only the plans that did not foresee it (self09: the second Bot Lab, half built when five plans were made,
 threw all five away; self11: 14 plans let go against 20, and as many kept plans as full searches; before, an energy store crossing empty threw the
