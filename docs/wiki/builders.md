@@ -236,7 +236,13 @@ extra useful energy adds `more x (per_e x price - e_floor) x left` (rs120, rs132
 **Options:** each immobile builder, at a site in its build distance of one of our labs (rs106).
 **Value:** what the lab makes more with this build power (`lab_output_value` on the free or moved metal over `left`),
 minus what the moved metal would make in our best lab now, minus cost (rs206), minus the energy it buys
-(`fed_output`, below). **Note** gains `eBought=`.
+(`fed_output`, below). **Note** gains `eBought=`. Its free metal is never less than what the forecast throws away
+while the builders' planned jobs run (`Eco::spill_m_plan`), spread over its life: no plan of ours spends that (sim
+self88 f=7681: `free=0.0` with 1153 banked and 13400 thrown away). A lab does not take this floor: on it a Vehicle Plant
+and a second Bot Lab went up at 2:31-3:55 and the extractors fell from 13 to 8 (self89).
+**In the forecast** a planned turret, once up, draws the nearest lab in its reach at its own build power
+(`job_flow`'s `then_m/then_e` = lab draw x turret bp / lab bp, as the world model's `Order::Guard`). Left out, every
+next turret saw the same free metal: 274 turrets in 30 min (self90), about 45 with it (self91).
 
 **Fed output** (`Brain::fed_output`, jobs/lab.rs, used by the lab and the turret): a lab short of the energy its
 units draw (`lab_draw`: flow x energy/metal) makes less than its metal can. Fed, it makes the output at the full

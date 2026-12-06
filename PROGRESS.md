@@ -113,6 +113,26 @@ unlike a build turret", "most openers are with 2-3 lab-boosting constructors", "
   metal makes 28% more force as Halberds than through the Bot Lab, energy at pE=0.017. Find what the force model misses
   about hovers on land. The `[ANV-FAC]` fighter line now ends with `cost=` (the unit at `Eco::cost`).
 
+## 2026-12-06: sims self89-91: turrets on the metal no plan spends, and drawn in the forecast once up
+
+| sim | change | 3:00 m_inc | 5:00 m_bank | 5:00 army | 5:00 e_inc | turrets 30 min |
+|---|---|---|---|---|---|---|
+| self88 | before | 18.1 | 1749 | 723 | 151 | 8 |
+| self89 | lab and turret free >= `spill_m_plan` | 9.9 | 0 | 408 | 151 | - |
+| self90 | turret only | 18.1 | 1820 | 432 | 198 | 274 |
+| self91 | + a planned turret draws its lab in the forecast | 13.5 | 717 | 1027 | 204 | ~45 |
+| winners | | 13.5 | 217 | 772 | 220 | median 7 by 20:00 |
+
+- **`Eco::spill_m_plan`**: the metal the forecast throws away while the builders' planned jobs run (to the last
+  `Out::done`), the turret's free-metal floor spread over its life. At f=7681 (self88) the turret read `free=0.0 v=-531`
+  with 1153 banked and 13400 thrown away with 45 jobs planned. On the lab too it put up a Vehicle Plant and a second Bot
+  Lab (`v=190058`, 2:31) and cost 5 extractors (self89), so the lab doesn't take it.
+- **A planned turret draws in the forecast** (`job_flow`: `then_m/then_e` = the nearest lab's draw x turret bp / lab
+  bp, the world model's `Order::Guard`). Without it every next turret saw the same free metal (self90: 274).
+- Team 0 lost self91 (1574 to 548): Cortex runs the same code. Open: the turrets still outnumber the winners' (~28 by
+  20:00); `pM` (worth/drawn) runs to 20-36 in self91's midgame and to 787242 in self90's (a turret `made=2894097` on
+  2300 metal); perf_check gate23 FAIL, 66 ms at 6:00 (unchanged). Tests 23/23. Sims since gate23: 48.
+
 ## 2026-12-06: sims self78-88: a lab fed with the energy it buys; the converter read off the jobs under way
 
 In-memory self-play on the gate23 tape (Comet Catcher, Armada vs Cortex, 30 min), team 0 against the same-map winners:

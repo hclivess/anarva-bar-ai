@@ -111,6 +111,10 @@ pub struct Eco {
     /// metal the baseline forecast throws away while our jobs under way run (the store full): metal spent from it costs
     /// nothing
     pub spill_m: f32,
+    /// metal the baseline forecast throws away while the builders' planned jobs run, to the last of them done
+    /// (`sim::Out::done`; the jobs under way at least): metal no planned job of ours spends. Past them the forecast holds
+    /// no job and throws away everything (the tail `Eco::m_spare` read as spare: a converter at 1:14, sim self80-85)
+    pub spill_m_plan: f32,
     /// energy the baseline forecast keeps nothing of while our jobs under way run (`sim::Out::e_spill` over the run, a
     /// total like `spill_m`): thrown away, or turned into metal the store throws away - free to whatever would draw it.
     /// A total, not a rate: past the run the forecast holds no job, so its spill there says nothing (gate23 f=1, the rate
@@ -515,6 +519,8 @@ impl Brain {
             eco.p_e = ((dem_m * use_m + lost_m) / dem_e * binds).max(floor);
         }
         eco.spill_m = mean(&out.m_spill, 0.0, now) * now;
+        let planned = out.done.iter().copied().filter(|t| t.is_finite()).fold(now, f32::max);
+        eco.spill_m_plan = mean(&out.m_spill, 0.0, planned) * planned;
         eco.spill_e = mean(&out.e_spill, 0.0, now) * now;
         eco.base = std::rc::Rc::new(base);
         eco.gap_e = std::rc::Rc::new(out.e_gap);
@@ -844,8 +850,28 @@ impl Brain {
         } else {
             energy_rate(b, g)
         };
+        // - and a construction turret, once up, guards the nearest lab of ours in its reach (`on_finished`) and draws
+        // that lab's units at its own build power (Recoil: a guarding builder assists the factory's build; play.rs
+        // `Order::Guard`). Left out, a planned turret drew nothing in the forecast, the metal it would take still read
+        // as thrown away, and every next turret was priced on the same free metal: 274 turrets in 30 min (sim self90;
+        // the 1v1 winners have a median 7 by 20:00, runs/replays.db)
         let (then_m, then_e) = if b.factory {
             self.lab_draw(b)
+        } else if b.builder && !b.mobile && b.build_speed > 0.0 {
+            self.world
+                .own
+                .values()
+                .filter(|q| q.done)
+                .filter_map(|q| self.def(q.def).filter(|qd| qd.factory && qd.build_speed > 0.0).map(|qd| (qd, q.pos.d2(&pos))))
+                // in reach: its build range to the lab's footprint edge (as jobs/nano.rs)
+                .filter(|(qd, d)| *d <= b.build_distance + (qd.xsize.max(qd.zsize) * 8) as f32 / 2.0)
+                .min_by(|x, y| x.1.total_cmp(&y.1))
+                .map(|(ld, _)| {
+                    let (m, e) = self.lab_draw(ld);
+                    let k = b.build_speed / ld.build_speed;
+                    (m * k, e * k)
+                })
+                .unwrap_or((0.0, 0.0))
         } else {
             (0.0, 0.0)
         };

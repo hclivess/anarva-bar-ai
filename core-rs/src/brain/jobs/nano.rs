@@ -74,7 +74,14 @@ impl Brain {
                     // builders walk to their jobs): counted from the jobs given alone, `spend=43.6` against the
                     // engine's measured 21.6, the metal store sat full at 10, 20 and 25 minutes (self41 f=18316,
                     // `room=0`) while every lab and turret read `free=0`
-                    .max(eco.spill_m / h.max(f32::EPSILON));
+                    .max(eco.spill_m / h.max(f32::EPSILON))
+                    // - or what it throws away while the builders' planned jobs run (`Eco::spill_m_plan`), spread over the
+                    // turret's life: no plan of ours spends it. The turret read `free=0.0 v=-531` at 4:16 with 1153 metal
+                    // banked and 13400 thrown away in the forecast, the builders' 45 planned jobs counted (sim self88
+                    // f=7681), and came at 5:16 with 1749 banked (same-map winners 217 at 5:00). A turret only: a new lab
+                    // on it, a Vehicle Plant at 3:55 and a second Bot Lab at `v=190058` (2:31) took the builders off the
+                    // extractors (8 by 5:00 against 13; sim self89)
+                    .max(eco.spill_m_plan / left.max(f32::EPSILON));
                 let disp = (dm - free).max(0.0).min(eco.spend_m);
                 let flow = dm.min(free + disp);
                 let e_ratio = if eco.dem_m > 0.0 {
