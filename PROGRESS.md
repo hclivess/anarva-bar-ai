@@ -5,6 +5,28 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-06: every site priced against their whole army (hold_check, sims self72-76)
+
+- **`hold_check` judged only the buildings a raid reached**, which hid the price's error. Now a building no raid came near
+  within its horizon counts as kept (`(no raid came)` in `--list`), and the summary line counts them.
+- **The price is pessimistic wherever no raid comes.** Buildings priced under 0.25 survived as follows:
+
+  | game | survived |
+  |------|----------|
+  | self74 | 45 of 46 |
+  | self75 | 61 of 62 (extractors: 40 of 41 kept at an average price of 0.09) |
+  | self72 | 23 of 38 |
+  | self73 | 26 of 37 |
+  | self76 | 37 of 55 |
+
+  In the lost games it also errs the other way: self72 kept 3 of 23 Advanced Bot Labs priced at 0.99, and self76 kept 1
+  of 11 Advanced Vehicle Plants priced at 0.91. Brier 0.28-0.43, worse than one constant.
+- **Cause:** each site is priced against the raid that *can* stand there (`raid_first` -> `raid_then`): every enemy that
+  can reach it in time, seen or unseen. At self75 5:40 the corner extractor (600,872) read `raid=17.4 held=0.00`.
+  Cortex had 15 units in all (11 Grunts, 3 Levelers, 1 Rover), every one 5,000+ from it. Every other site read the
+  same army at the same moment. One army stands in one place. A player asks which of our sites it would reach first, and
+  Vritrasura's point is the same: a site out past our front is the one the front can't back.
+
 ## 2026-12-06: the unspent metal at 5:00 (sims self75-76)
 
 33 sims since gate23 (self44-76). The army issues no attack-move: `fight_to` and `patrol_to` (game.rs) have no caller.

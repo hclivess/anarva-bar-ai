@@ -777,7 +777,8 @@ Every pick prices a site with the share of a raid on it we win (`held=`, `won=`)
 building put there and whether the enemy killed it within the pick's horizon. `python -I tools/hold_check.py rs263`
 reads a real game's deep capture. `python -I tools/hold_check.py runs/sim/self72 [--team 1]` judges an in-memory game
 against the world model's own truth (`g00/truth.txt`: every unit born, finished and killed, and the armed units'
-places each second, written by `play`).
+places each second, written by `play`). A building no raid came near within its horizon counts as kept: it stood, so a
+low price on it was wrong (`(no raid came)` in `--list`, counted on the summary line).
 
 #### `shots.py`: how weapons really land
 Damage landed per shot fired against the def's damage, split by the target's speed and by the distance as a share of

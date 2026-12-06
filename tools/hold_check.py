@@ -116,14 +116,21 @@ def judge(run, log, team, truth=None):
         last = died if died is not None else end
         start = next((fr for fr in frames if born <= fr <= last and near(fr)), None)
         if start is None:
-            continue  # no raid came while it stood: nothing to judge the price by
+            # no raid came within its horizon: it stood, so the price is judged as kept. Skipped, a site priced 0.03 that
+            # nothing ever reached was invisible here (sim self75 4:26: the Construction Turret beside our lab at
+            # `won=0.03`, Grunts 1,100 out, never in reach; 5 of the game's buildings judged)
+            if died is not None and died < f + h * FPS:
+                continue  # gone within the horizon to something not a raid in reach: no verdict either way
+            price = price[0] if done is None else price[1]
+            rows.append((run, d, x, z, f, h, price, True, False))
+            continue
         stop = next((fr for fr in frames if fr > start and not near(fr)), end)
         # killed in the visit (a sample's slack: the capture samples each second)
         # the price for what it was when the raid came: a frame (`won`) or standing (`up`); judged at the frame's price,
         # every Tidal read 1.00 and was lost (rs261-rs263), raided once it stood
         price = price[0] if done is None or start < done else price[1]
         lost = died is not None and died <= stop + FPS and kteam is not None and kteam != team
-        rows.append((run, d, x, z, f, h, price, not lost))
+        rows.append((run, d, x, z, f, h, price, not lost, True))
     return rows
 
 
@@ -145,9 +152,14 @@ def main():
         print("nothing judged")
         return
     if a.list:
-        for run, d, x, z, f, h, price, kept in sorted(rows, key=lambda r: (r[0], r[4])):
+        for run, d, x, z, f, h, price, kept, raided in sorted(rows, key=lambda r: (r[0], r[4])):
             print(f"{run} {f // FPS // 60}:{f // FPS % 60:02d} {d:10s} ({x},{z}) H={h:4d} price={price:.2f} "
-                  f"{'kept' if kept else 'LOST'}")
+                  f"{'kept' if kept else 'LOST'}{'' if raided else ' (no raid came)'}")
+    calm = [r for r in rows if not r[-1]]
+    if calm:
+        print(f"no raid came in reach of {len(calm)} buildings, priced on average {sum(r[6] for r in calm) / len(calm):.2f} "
+              f"({sum(r[6] < 0.25 for r in calm)} under 0.25): judged as kept below")
+    rows = [r[:-1] for r in rows]
     # buckets of the price by quarter: a share runs 0..1, so quarters split it evenly (not a tuned cut)
     print(f"{' '.join(a.runs)}: the spot's price against what happened to the building, {len(rows)} buildings")
     print(f"{'price':>10} {'n':>4} {'kept':>5} {'share kept':>10}")
