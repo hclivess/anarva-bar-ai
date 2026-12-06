@@ -1496,8 +1496,11 @@ impl Brain {
             // only those in sight or on radar now: one remembered long ago may be anywhere in a disc that grows with
             // the time since, and soon covers the base itself (rs076: every commander job, a converter at home as a
             // radar 1700 out, read `com_risk=23379` from 10:55, and it built nothing of its own after); the unseen are
-            // the raid from their base above
-            .filter(|e| e.los || e.radar)
+            // the raid from their base above. A building stays where it was seen, as a player keeps its ghost on the
+            // map: dropped once out of sight, a Cortex Exploiter our scout saw at 4:47 stopped counting and a Sentry was
+            // sited 384 from it, inside its 435 reach; the frame died every 14 frames, 2,272 times 12:20-30:00, its
+            // Construction Bot rebuilding it to the end (sim self92 f=22201, `[ANV-HEARD] corexp at (4160,2832)`)
+            .filter(|e| e.los || e.radar || self.def(e.def).is_some_and(|d| !d.mobile))
             .filter_map(|e| {
                 self.def(e.def)
                     .filter(|d| d.is_armed() && (!d.mobile || !d.builder || d.commander))
@@ -2227,6 +2230,24 @@ impl Brain {
             .fold(f32::INFINITY, f32::min)
     }
 
+    /// Where a job goes up after one at `from`: beside the builder's stand when the ground there takes its kind,
+    /// read off the ground we hold (its water depth, a unit fact's least depth, a vent for a Geothermal), else at
+    /// its own site. The order and the plan want only the walk, none to a site within reach; the site itself is
+    /// the engine's when the job is issued, searched from the stand (`next as planned`), and no other part reads
+    /// a plan's later sites. Asked of the engine for each pair the order takes, 10 of a 45 ms frame's 16 searches
+    /// (gate23 replayed f=10561, a new Construction Bot's first pick: Solars and Radars after extractors as far as
+    /// (6200,4264)); a full base shows at the issue, where a plan with no site is let go
+    fn beside(&self, def: i32, own: Vec3, from: Vec3) -> Vec3 {
+        let fits = self.def(def).is_some_and(|d| {
+            let depth = self.ground.get().map_or(0.0, |gr| gr.depth_at(from));
+            !d.is_mex()
+                && !d.factory
+                && !d.need_geo
+                && if d.min_water > 0.0 { depth >= d.min_water } else { depth <= 0.0 || d.in_water }
+        });
+        if fits { from } else { own }
+    }
+
     pub(crate) fn lab_output_value(
         &self,
         g: &Game,
@@ -2277,6 +2298,19 @@ impl Brain {
                     force + (used - ne * d.cost_m) * eco.p_m - kept
                 })
                 .fold(f32::MIN, f32::max)
+        };
+        // kept for the frame: the fighters of a metal and energy hang on the lab's kinds and the frame's force and store
+        // alone, not on where the lab stands, and a lab kind was valued with the same metal at each site and for each lab
+        // of its kind, every stream step again: 22 valuations of 36 steps of every fighter in one 53 ms frame, `lab.out`
+        // 12 ms (gate23 replayed f=10561, a Construction Bot weighing the labs and a turret at our two Bot Labs)
+        let fight_of = |metal: f32, energy: f32| -> f32 {
+            let key = (lab.id, metal.to_bits(), energy.to_bits(), eco.p_m.to_bits(), (eco.m_sto - eco.m_cur).to_bits());
+            if let Some(v) = self.kept(&self.fight_of_cache, &key) {
+                return v;
+            }
+            let v = fight_of(metal, energy);
+            self.fight_of_cache.put(key, v);
+            v
         };
         let fight0 = fight_of(metal, energy);
         // a lab makes constructors and fighters of the rest of the metal, not one or the other: as many constructors as
@@ -3119,7 +3153,8 @@ impl Brain {
                     self.world
                         .enemies
                         .values()
-                        .filter(|e| e.los || e.radar)
+                        // a tower seen stays where it was (`foe_reach`)
+                        .filter(|e| e.los || e.radar || self.def(e.def).is_some_and(|d| !d.mobile))
                         .filter_map(|e| {
                             self.def(e.def)
                                 .filter(|ed| ed.is_armed() && !ed.flies)
@@ -4352,18 +4387,7 @@ impl Brain {
             // the winner's at 0:14 - 1415ee6a team 0); an extractor's worth is its spot: the engine places one
             // anywhere, it extracts only there (rs138: the extractor moved beside the Solar read as no walk, and the
             // Solar went first again at 0:07)
-            let next = |x: &Pick, from: Vec3| {
-                self.def(x.def)
-                    .filter(|xd| !xd.is_mex() && !xd.factory)
-                    .and_then(|_| self.site(g, x.def, from, bd.build_distance))
-                    .map_or(x.pos, |p| {
-                        if p.d2(&from) < x.pos.d2(&from) {
-                            p
-                        } else {
-                            x.pos
-                        }
-                    })
-            };
+            let next = |x: &Pick, from: Vec3| self.beside(x.def, x.pos, from);
             // one site holds one building (engine fact): of the jobs placed on the same ground only the one worth most
             // is in the order. Taken all, every order put up three labs on one site and two energy buildings on one
             // spot, and the labs' draw buried what energy first does (rs148 f=0: `lab@2384,1408` x3, `energy@2536,1368`
@@ -4446,8 +4470,7 @@ impl Brain {
                     if $to_at[$k][$m].x.is_nan() {
                         let from = jobs[live[$k]].pos;
                         let b = &jobs[live[$m]];
-                        let p = self.site(g, b.def, from, bd_own.build_distance);
-                        $to_at[$k][$m] = p.filter(|p| p.d2(&from) < b.pos.d2(&from)).unwrap_or(b.pos);
+                        $to_at[$k][$m] = self.beside(b.def, b.pos, from);
                     }
                     $to_at[$k][$m]
                 }};

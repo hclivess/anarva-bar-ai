@@ -17,10 +17,6 @@ impl Brain {
             // a lab is worth what it makes: the net value per metal of its best product, times the metal it turns
             // into products while it works - its draw, up to the income nobody else spends plus the stock it drains
             let (dm, de) = self.lab_draw(d);
-            let place = o.pos.lerp(
-                &self.enemy_home,
-                b.build_distance / o.pos.d2(&self.enemy_home).max(1.0),
-            );
             // a frame of this lab we already started is the job: the builder resumes it (a build order on the frame
             // builds it on) and only what is left of it is still to pay. Every new site priced the whole lab afresh
             // and the frames already up counted for nothing, so 53 Bot Lab, 8 Vehicle Plant and 17 Hovercraft
@@ -66,7 +62,11 @@ impl Brain {
                         b.build_distance / self.home.d2(&self.enemy_home).max(1.0),
                     );
                     let mut v: Vec<(Vec3, f32, String)> = Vec::new();
-                    for c in [place, at_home] {
+                    // - about home alone: every builder shares that place, so one search serves them all (kept,
+                    // `lab_site`). About each builder too, a new Construction Bot 900 from home searched five lab kinds
+                    // beside itself, 2-4 ms each, in a 66 ms frame (gate23 replayed, f=10561: `lab.site=22/10`); a lab
+                    // there is the corner lab of rs163, dead to the first raid
+                    for c in [at_home] {
                         let t_site = TimeOnDrop::new(self, "lab.site");
                         let found = self.lab_site(g, opt, c, b.build_distance * 4.0);
                         drop(t_site);

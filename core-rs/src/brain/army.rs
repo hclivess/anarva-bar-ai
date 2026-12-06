@@ -357,6 +357,22 @@ impl Brain {
     /// The ground one unit of a moving group takes: the median distance from each mobile unit to its nearest mobile
     /// neighbour of its own side, over ours and the enemies in sight, squared. The median, as a unit alone across the
     /// map is not in any group a blast would hit. 0 (packed, footprint to footprint) until two units stand together.
+    /// The widest blast of what they have: the enemies known, their army and their towers, as a player spaces against
+    /// the shells they see. `enemy_mix` stands in for an army not yet seen with every fighter their labs can make, and
+    /// spacing by it set the gap by weapons never built: with their army dead, 106 members stood ~40 rows deep in
+    /// `form_up`, each row two blasts behind the last, and the back rows reached our corner - `attack kept
+    /// (6626,3408)` 12:00-30:00 while the army walked from their base home to (851,5308), a Warrior 287 from its
+    /// place at (0,5652) (sim self92 f=52987). `form_up` places by it and `group_spacing` reads the splash by it
+    fn their_blast(&self) -> f32 {
+        self.world
+            .enemies
+            .values()
+            .filter_map(|e| self.def(e.def))
+            .filter(|d| d.is_armed())
+            .flat_map(|d| d.weapons.iter().map(|w| w.aoe))
+            .fold(0.0f32, f32::max)
+    }
+
     fn group_spacing(&self) -> (f32, std::collections::BTreeMap<i32, f32>) {
         let mobile = |d: i32| self.def(d).is_some_and(|d| d.mobile);
         let ours: Vec<(i32, Vec3)> = self
@@ -403,12 +419,7 @@ impl Brain {
         // 72) as 12 hits, dps=1385 against 117 for one, and the army read even with half its metal of theirs and stayed
         // on defend from 13:00 to the end (gate11 replayed, 13:00-15:00: `t=armpw n=20 sp=20 splash=11.83`); the clump
         // was the defend's own, so the reading held itself
-        let blast = self
-            .enemy_mix()
-            .iter()
-            .filter_map(|&(k, _)| self.def(k))
-            .flat_map(|d| d.weapons.iter().map(|w| w.aoe))
-            .fold(0.0f32, f32::max);
+        let blast = self.their_blast();
         let theirs_def: std::collections::BTreeSet<i32> = theirs.iter().map(|x| x.0).collect();
         let fights = |k: i32| {
             self.def(k)
@@ -1814,12 +1825,7 @@ impl Brain {
             (1.0, 0.0)
         };
         let (px, pz) = (-uz, ux);
-        let blast = self
-            .enemy_mix()
-            .iter()
-            .filter_map(|&(k, _)| self.def(k))
-            .flat_map(|d| d.weapons.iter().map(|w| w.aoe))
-            .fold(0.0f32, f32::max);
+        let blast = self.their_blast();
         // each member's side along the line: where it was placed when it has a place for this target (it is walking
         // there), else where it stands. Sorted by where they stand, two walking past each other swapped places and both
         // were sent again (rs279 replayed: 283 defend orders were places moved after the line kept its offset)

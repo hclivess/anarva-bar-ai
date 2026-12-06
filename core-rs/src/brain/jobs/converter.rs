@@ -21,6 +21,16 @@ impl Brain {
             d.param("energyconv_efficiency")
                 .and_then(|s| s.parse::<f32>().ok()),
         ) {
+            // what it makes, read before any site (it does not hang on where it stands): worth nothing even with no
+            // walk, it is no job (only `value > 0` is taken; after the loop only the risks come off it) and is not sought a site:
+            // an Energy Converter at `over=0.0` was searched from home and priced `v=-21` (gate23 replayed f=10561)
+            let over = super::super::econ::mean(&eco.e_thrown, 0.0, eco.run_now);
+            let spill = eco.spill_m / h.max(f32::EPSILON);
+            let m = (over.min(cap) * eff - spill).max(0.0);
+            let tb = self.build_secs(eco, b.build_speed, d);
+            if m * eco.p_m * (h - tb).max(0.0) - eco.cost(d) <= 0.0 {
+                return Then::NextOption;
+            }
             // searched as far as the builder can walk and still finish it within the horizon: the value prices the
             // walk, so a far site is weighed, not hidden (rs116: from 7:46 `nosite=armfmkr,armmakr,armsolar,armtide,
             // armwin` with room=1470 energy and pM=7.15 - the old reach, the walk a build takes, held no free spot)
@@ -34,7 +44,6 @@ impl Brain {
                 return Then::NextOption;
             };
             let tt = self.travel_secs(g, b, o.pos, pos);
-            let tb = self.build_secs(eco, b.build_speed, d);
             let left = (h - tt - tb).max(0.0);
             let have: f32 = self
                 .world
@@ -56,12 +65,9 @@ impl Brain {
             // planned jobs, then none, and throws away all it makes. Averaged to the horizon the converter read
             // `over=30.0` at 1:14, and to the planned jobs' end `over=18.5`, with the forecast's store at 0 in 30 s
             // (sim self81/84 f=2221-2250: `in30 e=0 missE=31.5`); over the jobs under way, `over=0.0` (self82)
-            let over = super::super::econ::mean(&eco.e_thrown, 0.0, eco.run_now);
             // and only the metal the store keeps is worth anything: what the forecast already throws away (`Eco::spill_m`,
             // the store full) a new converter only adds to. Valued at its whole make, 62 Energy Converters were built
             // 15:00-30:00 with the metal store full (self47 f=40000s `room=4 convert:armmakr v=59 have=980`)
-            let spill = eco.spill_m / h.max(f32::EPSILON);
-            let m = (over.min(cap) * eff - spill).max(0.0);
             let v = m * eco.p_m * left - eco.cost(d);
             let face = m * left - d.value(ev);
             out.push(Pick { def: opt, pos, value: v, face, busy: tt + tb, what: "convert", note: format!("[over={over:.1} spill={spill:.1} have={have:.0} cap={cap:.0} m={m:.2}]"), from: 0.0 });

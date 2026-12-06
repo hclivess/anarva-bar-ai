@@ -170,6 +170,15 @@ Read per reload, 13 Tumbleweeds counted `dps=2173` each and their front 40,524 a
 `kamikaze` branch: one blast per life, scaled by the share of its approach it lives through). Still blind: the
 self-destruct blast's own def (`UnitDef_getSelfDExplosion`) is not asked, as the recorded tapes hold no answer to it.
 
+### Known 2026-12-06 (a building seen stays where it was, sim self92)
+
+- An enemy building leaves `e.los`/`e.radar` when out of sight but stays in `world.enemies` until it is seen gone or
+  destroyed. The gun-reach checks (`foe_reach`, the commander's cover test in econ.rs) dropped it with the mobile units:
+  a Sentry was sited 384 from a remembered Exploiter (reach 435) and rebuilt 2,272 times 12:20-30:00. A building now
+  stays in them as its ghost does on a player's map; a mobile unit out of sight still does not.
+- A frame of ours killed by the enemy is an engine event (`on_destroyed` with an enemy attacker): its builders stop and
+  pick again (`[ANV-ORDER] ... frame killed by #id: picks again`). The engine alone keeps the build order and rebuilds.
+
 ### Unmodelled in the in-memory world (2026-12-03, `core-rs/src/play.rs`)
 
 The world the brain plays in memory answers every question the brain asks (solo01, self01: no unanswered callback),

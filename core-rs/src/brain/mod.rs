@@ -327,6 +327,8 @@ pub struct Brain {
     pub cv_open: memo::Memo<i32, std::rc::Rc<Vec<(usize, f32)>>>,
     /// per frame: one more of a fighter def, at its own cost, against the army as seen this frame (`fighter_value`)
     pub fighter_vals: memo::Memo<i32, f32>,
+    /// `lab_output_value`'s fighters of a metal and energy in a lab's kinds (lab def, metal, energy, metal price, store room)
+    pub fight_of_cache: memo::Memo<(i32, u32, u32, u32, u32), f32>,
     /// an extractor spot's hold this frame, the same from every lab site and lab: (spot x, z, extractor def) -> (held,
     /// towered, back, won, its life). Worked out again for every site, the lab pick took 40 ms a call on Comet Catcher
     /// Remake (rs264 4:24 `lab=32349/750`), the game at a third of real time
@@ -850,6 +852,7 @@ impl Brain {
             cv_note: Default::default(),
             cv_open: memo::Memo::new("cv_open", memo::Forget::Frame),
             fighter_vals: memo::Memo::new("fighter_vals", memo::Forget::Frame),
+            fight_of_cache: memo::Memo::new("fight_of_cache", memo::Forget::Frame),
             spot_hold_cache: memo::Memo::new("spot_hold_cache", memo::Forget::Update),
             cv_spot_cache: memo::Memo::new("cv_spot_cache", memo::Forget::Update),
             enemy_cache: Default::default(),
@@ -2498,6 +2501,38 @@ impl Brain {
                     self.foe_reach(g, at) >= least
                 });
             self.plan_lost.extend(on.into_iter().chain(near));
+        }
+        // a frame of ours the enemy killed: the engine keeps its builder's order and puts the frame up again where the
+        // killer still reaches, so the builder never goes idle and its job is never weighed again (sim self92: a
+        // Construction Bot's Sentry at (3776,2832) died to an Exploiter 2,272 times, 12:20-30:00). The loss is the news:
+        // the builders ordered to build it stop and pick again, the killer now heard where it shot from
+        if attacker >= 0 && !self.world.own.contains_key(&attacker) {
+            if let Some((at, def)) = self.world.own.get(&u).filter(|o| !o.done).map(|o| (o.pos, o.def)) {
+                let half = self.def(def).map_or(0.0, econ::footprint_half);
+                let ordered: Vec<i32> = self
+                    .world
+                    .own
+                    .iter()
+                    .filter(|(_, b)| matches!(b.job, Job::Build { def: d, pos } if d == def && pos.d2(&at) <= half))
+                    .map(|(b, _)| *b)
+                    .collect();
+                for b in ordered {
+                    g.log(&format!(
+                        "[ANV-ORDER] f={} u={b} build {} at ({:.0},{:.0}) frame killed by #{attacker}: picks again",
+                        g.frame,
+                        self.def(def).map_or("?", |d| d.name.as_str()),
+                        at.x,
+                        at.z
+                    ));
+                    g.stop(b);
+                    self.plan_lost.insert(b);
+                    if let Some(o) = self.world.own.get_mut(&b) {
+                        o.job = Job::None;
+                        o.spend = 0.0;
+                        o.job_frame = g.frame;
+                    }
+                }
+            }
         }
         self.wreck_gen += 1;
         self.plans.remove(&u);

@@ -311,7 +311,9 @@ Owner: "army moves one by one", "your formations are shit" (rs228: more members 
 - **Places:** each member stands at its own range from the target, so all fire at once, in a half ring facing the body;
   for `defend` on a line through the front, across the way from their base. Members are ordered across the approach so
   no paths cross. Neighbours stand `max(radius sum, widest enemy blast + radius)` apart; `rows = ceil(width / (pi x
-  shortest reach))`, each row a blast further back.
+  shortest reach))`, each row a blast further back. The blast is `their_blast`: the widest of the enemies known (army and
+  towers), never of the stand-in mix of every unit their labs could make (sim self92: with their army dead that set ~40
+  rows, the back rows in our corner, and the army walked home under `attack kept`; `group_spacing` reads the same).
 - **Waited for:** only members getting nearer their place and not wedged (rs229: a Pawn parked in their base held three
   others 31 s).
 - **The wave:** the first to arrive, until together they beat `need(t) = guard(target, t)`; then every member arriving

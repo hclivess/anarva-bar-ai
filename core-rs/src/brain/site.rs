@@ -277,6 +277,12 @@ impl Brain {
         if clear(first) {
             return Some(first);
         }
+        // a building that stands only on a vent (`need_geo`) has the engine's answer or none: from any side the nearest site
+        // is a vent again, never a square beside our grounds. Its side searches were 4 of a 47 ms frame's 48 (gate23
+        // replayed f=10561, the Geothermal from home)
+        if d.need_geo {
+            return None;
+        }
         let b = body(d, Vec3::default(), 0);
         let (hw, hh) = (b.x1 + gap, b.z1 + gap);
         // searched again from just outside each side of each ground the first site overlaps (one taken as their union
@@ -305,8 +311,12 @@ impl Brain {
         if let Some(p) = sides.iter().copied().find(|&p| clear(p) && g.can_build_at(def, p, 0)) {
             return Some(p);
         }
+        // searched only from a side clear of our grounds: from one on another of them the engine's nearest square is that
+        // side again (it passes the engine, which knows none of our grounds), refused again at a search's cost - the
+        // Advanced Solar from home searched from 4 sides, all refused (gate23 replayed f=10561)
         if let Some(p) = sides
             .iter()
+            .filter(|&&p| clear(p))
             .filter_map(|&p| self.build_site(g, def, p, radius, 0))
             .filter(|&p| clear(p))
             .min_by(|a, b| a.d2(&at).total_cmp(&b.d2(&at)))
@@ -453,8 +463,19 @@ impl Brain {
             .unwrap_or(0.0);
         let mut note = String::new();
         let mut best: Option<((usize, f32), Vec3, i32)> = None;
+        // a facing turns the footprint a quarter (its x and z sizes trade places); a square one covers the same squares
+        // in every facing, so the engine's nearest site is the same one: searched once. Searched per facing, every lab
+        // search of gate23 gave the same site four times (replayed: f=1 armlab and armvp (1488,3664), f=10561 armalab
+        // (1256,3592), f=14206 (1616,3680), ...), 4 of the 45 ms frame's searches. Only the door lane differs
+        let square = d.xsize == d.zsize;
+        let mut first: Option<Option<Vec3>> = None;
         for facing in 0..4 {
-            let Some(p) = self.build_site(g, def, at, radius, facing) else {
+            let p = match first {
+                Some(p) if square => p,
+                _ => self.build_site(g, def, at, radius, facing),
+            };
+            first.get_or_insert(p);
+            let Some(p) = p else {
                 continue;
             };
             let l = lane(d, p, facing);

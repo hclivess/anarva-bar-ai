@@ -5,6 +5,40 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-06: perf gate passes; a frame rebuilt 2,272 times; the army that walked home (sims self92-94)
+
+- **perf_check gate23 PASS, slowest frame 29 ms** (was 66 ms at 6:00). The changes:
+  - lab sites searched about home only;
+  - a per-frame memo of a lab's fight value (`fight_of`);
+  - converters and towers bound by their value before any site search;
+  - a square lab searched once for all four facings;
+  - side searches only on clear ground;
+  - a plan's later sites forecast beside the job before (`Eco::beside`, from the ground's depth) instead of searched:
+    10 of a 45 ms frame's 16 searches.
+
+  Tests pass 23/23.
+- **A Sentry rebuilt 2,272 times** (self92, 12:20-30:00, (3776,2832)):
+  - **Cause:** `foe_reach` counted only enemies in sight now, so the Exploiter our scout saw at 4:47 stopped counting.
+  - **Fix:** an enemy building now stays in it where it was seen, and in the commander's cover test.
+  - **Fix:** a frame the enemy kills now stops its builders, who pick again; the engine had kept the order forever.
+  - **Result:** self93 had 1 Sentry at the end and 20 losses all game.
+- **The army walked home under `attack kept`** (self92):
+  - **What happened:** the army was in Cortex's base at 10:00-12:00 and at (851,5308) by 30:00.
+  - **Cause:** `form_up` spaced members by the widest blast of every unit Cortex's labs could make (`enemy_mix`'s stand-in
+    for an unseen army), so 106 members stood ~40 rows deep.
+  - **Side effect:** every join reshuffled the rows, giving self93 222k orders that replaced a different order by 30:00.
+  - **Fix:** `their_blast`, the widest blast of the enemies known, used by both `form_up` and `group_spacing`.
+  - **Result:** self94 had 48k such orders.
+- **Against the same-map winners (Comet Catcher, 3 games), at 5:00:**
+
+  | measure | self94 | winners |
+  |---------|--------|---------|
+  | metal income | 24.9 | 22.7 |
+  | army | 864 (self92) | 772 |
+  | bank | 917 | 217 (still the top gap) |
+
+  Self-play at 30:00 is not decided: income 275 against 52, both armies standing.
+
 ## 2026-12-06: every site priced against their whole army (hold_check, sims self72-76)
 
 - **`hold_check` judged only the buildings a raid reached**, which hid the price's error. Now a building no raid came near

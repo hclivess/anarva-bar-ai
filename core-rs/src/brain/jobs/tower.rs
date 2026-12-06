@@ -444,6 +444,13 @@ impl Brain {
             let Some((v, at, note, guards, held)) = best else {
                 return Then::NextOption;
             };
+            // worth nothing before its site, it is worth less after: the site only takes off what it guards while it goes
+            // up and what of it is lost (below), the price it is scaled by after the loop keeps its sign, and only a job
+            // worth more than nothing is taken. Sought a site anyway, the Heavy Laser Tower at `v=-26082` and four other
+            // towers were 5 engine searches of a 47 ms frame (gate23 replayed f=10561)
+            if v <= 0.0 {
+                return Then::NextOption;
+            }
             // on a frame, the order builds the frame on
             let Some(pos) = (if frames.iter().any(|f| f.0.d2(&at) < f32::EPSILON) {
                 Some(at)
