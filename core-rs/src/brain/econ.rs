@@ -466,7 +466,7 @@ impl Brain {
         // m_cover, `fed`, e_short's run and coming terms) and each got a case wrong: pE=2.14 with metal at 0 and energy
         // full (sim ord1 1:35), pE=0.017 with both stores empty (gate15 9:14)
         eco.e_make = self.energy_make_price(g, self.horizon(g)).max(floor);
-        let mut base = self.sim_state(g, &eco);
+        let mut base = self.sim_state_planned(g, &eco);
         base.gaps = true;
         let out = base.run(self.horizon(g));
         // the jobs under way run for `run` seconds: an input is worth its use while it binds over that time. Metal
@@ -519,6 +519,47 @@ impl Brain {
     /// Our economy as it stands, for `sim::State::run`: the stores, what stands makes and draws, and every job under way
     /// as a flow - a builder's from the moment it reaches its site, until its frame is paid; a producing lab's all along.
     pub fn sim_state(&self, g: &Game, eco: &Eco) -> super::sim::State {
+        self.sim_state_ix(g, eco).0
+    }
+
+    /// `sim_state` with the jobs our builders' plans hold after the one they are on (`Plan::jobs`), each queued behind
+    /// its builder's (`State::after`): the economy's own forecast and its prices. A player counts on the builders taking
+    /// their next jobs; stopped at their current ones, the forecast read the energy store 75-230 above the world's at
+    /// 3:00-9:00 and a Solar `short=0.0` with the store at 0 (sim self68 f=7351: income 111 e/s against a pull of 205). The
+    /// order search's own base leaves them out: it is choosing them
+    pub fn sim_state_planned(&self, g: &Game, eco: &Eco) -> super::sim::State {
+        let (mut st, ix) = self.sim_state_ix(g, eco);
+        let mut after: Vec<Option<(usize, f32)>> = vec![None; st.flows.len()];
+        for (bid, plan) in &self.plans {
+            let Some(o) = self.world.own.get(bid).filter(|o| o.done) else { continue };
+            let Some(d) = self.def(o.def).filter(|d| d.build_speed > 0.0 && d.speed > 0.0) else { continue };
+            // from its current job's site (or where it stands), the plan's jobs one after another
+            let mut prev: Option<usize> = ix.get(bid).copied();
+            let mut at = prev.and_then(|_| match &o.job {
+                Job::Build { pos, .. } => Some(*pos),
+                _ => None,
+            }).unwrap_or(o.pos);
+            for (j, _) in &plan.jobs {
+                let Some(b) = self.def(j.def).filter(|b| b.build_time > 0.0) else { continue };
+                let foot = (b.xsize.max(b.zsize) * 8) as f32;
+                let walk = (at.d2(&j.pos) - d.build_distance - foot / 2.0).max(0.0) / d.speed;
+                let mut f = self.job_flow(g, d.build_speed, d.build_speed, b, j.pos, walk, 0.0);
+                f.rank = o.born as f32;
+                st.flows.push(f);
+                after.push(prev.map(|p| (p, walk)));
+                prev = Some(st.flows.len() - 1);
+                at = j.pos;
+            }
+        }
+        if after.iter().any(|a| a.is_some()) {
+            st.after = after;
+        }
+        st
+    }
+
+    fn sim_state_ix(&self, g: &Game, eco: &Eco) -> (super::sim::State, BTreeMap<i32, usize>) {
+        // each builder's own flow (its build or its assist), for its plan's jobs to follow
+        let mut ix: BTreeMap<i32, usize> = BTreeMap::new();
         let mut flows = vec![];
         // what each builder works on, from the engine's own order queue (its first order: a build, a repair, a guard),
         // else the job we recorded. The record drifts from the queue: at rs262 19:05 a Construction Bot recorded on a
@@ -617,6 +658,7 @@ impl Brain {
                 continue;
             };
             let bt = b.build_time;
+            ix.insert(o.id, flows.len());
             match key {
                 None => flows.push(super::sim::Flow {
                     start,
@@ -710,6 +752,7 @@ impl Brain {
                 .copied()
                 .unwrap_or(d.build_speed)
                 .max(f32::EPSILON);
+            ix.insert(o.id, flows.len());
             flows.push(super::sim::Flow { rank: o.born as f32, ..self.job_flow(g, d.build_speed, bp, b, pos, start, done_part) });
         }
         let conv_e: f32 = self
@@ -742,7 +785,7 @@ impl Brain {
         // tidal as they blow), the facts before it has measured anything
         let m_make = eco.m_full;
         let e_make = if g.income(g.res_e) > 0.0 { g.income(g.res_e) } else { e_full };
-        super::sim::State {
+        (super::sim::State {
             gaps: false,
             m: eco.m_cur,
             e: eco.e_cur,
@@ -757,7 +800,8 @@ impl Brain {
             // the gadget's level; a game without it has no gadget running them on a level (any stock then)
             conv_level: g.mm_level(),
             flows,
-        }
+            after: vec![],
+        }, ix)
     }
 
     /// One builder's job as a flow: it draws at the builder's own power `own_bp` per its def, and takes `bp` (every

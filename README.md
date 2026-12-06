@@ -759,6 +759,12 @@ why the game refused a start (rs279: the fifth AI's start at (1667.5,9519.5) sto
 footprint covers).
 `cargo run --release --example ground_check -- ../runs/rs279/g00 --at 1668,9520`
 
+#### `sim_bias.py`: the live forecast against what came
+Each `[ANV-SIM]` line's 30 s forecast (`in30 m= e=`) against the stores logged 30 game seconds later, by minute: the
+mean signed error (bias) and the mean error. A forecast biased high on energy prices it too low and reads a Solar as
+worthless with the store at 0 (sim self68: +103..+1278 at 4:00-8:00; self69, with the builders' planned jobs in the
+forecast: +301 at 4:00, +5/-4 at 5:00-6:00, +66 at 7:00 and +331 at 8:00). `python -I tools/sim_bias.py runs/sim/self69/g00 [infolog_t1.txt]`
+
 #### `sim_parts.py`: the economy model part by part
 Sets each part `sim_check` starts from (income, draw, converters) against the engine's own measure at the same frame
 (the deep capture's `d_res`), so a wrong forecast is traced to the part that is wrong from its first second. The

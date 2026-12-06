@@ -69,7 +69,7 @@ flowchart TD
 
 ## Ways to run it
 
-- `run(secs)` (sim.rs:113): every flow at its own start.
+- `run(secs)`: every flow at its own start, the planned jobs (`State::after`) behind their builders' current ones.
 - `run_after(secs, after)` (sim.rs:121): flow i starts `walk` seconds after flow j is done (one builder going job to
   job; rs145).
 - `run_crew(secs, crew)` (sim.rs:126): the plan's builders take the pool's jobs as they come free. The commander takes
@@ -98,6 +98,11 @@ cut short goes on in the next frame ([frame-budget.md](frame-budget.md)).
   is done (the builder that put it up gives the income). Left out, the model drew 8.9 metal/s against an engine pull of
   47.9 (rs262 10:25), and 43% of the metal pull over the game (rs262).
 - **Labs:** a lab producing is a flow with `left` infinite, at the draw of what it is making (`fac_order`).
+- **The builders' planned jobs** (`sim_state_planned`, econ.rs): the jobs each builder's plan holds after the one it
+  is on (`Plan::jobs`) follow it, one after another, each `walk` seconds after the last is done (`State::after`, played
+  by `run`). The economy's prices and the 30 s forecast use it; the order search's own base leaves them out, as it is
+  choosing them. Stopped at their current jobs, the forecast read the energy store 75-230 above the world's at 3:00-9:00
+  and a Solar `short=0.0` with the store at 0 (sim self68 f=7351).
 - **What stands makes:** the engine's measure, or the sum from unit facts at frame 0 (rs147).
 - **The converter level:** the team's `mmLevel`.
 
@@ -109,8 +114,10 @@ Every 5 game seconds, `on_frame` (mod.rs:1791, logged at mod.rs:1803) runs the l
 [ANV-SIM] f= <state line> | in30 m= e= wasteM= missE= | now flows=M/E use=M/E pull=M/E
 ```
 
-Each flow in the state line is `start:m:e:left:gives_m:gives_e:then_m:then_e:sto_m:sto_e`; the last two (the storage
-it adds once it stands) since gate08, older logs read them as 0.
+Each flow in the state line is `start:m:e:left:gives_m:gives_e:then_m:then_e:sto_m:sto_e:rank`; `sto_m:sto_e` (the
+storage it adds once it stands) since gate08, older logs read them as 0. A planned job ends in `:>j` (since
+2026-12-06): it starts after flow j is done, and its first field is the walk. `now flows=` sums only the flows running
+now, not the planned ones.
 
 ```
 ```

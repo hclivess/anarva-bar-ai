@@ -5,6 +5,26 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-06: the economy forecast keeps the builders' planned jobs (sim self69)
+
+26 sims since gate23 (self44-69).
+- **The forecast that prices energy (`Eco::p_e`) and the 30 s `[ANV-SIM]` forecast now play each builder's planned
+  next jobs (`Plan::jobs`)**, queued behind its current job (`sim_state_planned`, `State::after`, `:>j` in the flows).
+  Until now every builder stopped after its current job, so the forecast saw energy recover that never did:
+  - the energy forecast read 75-1278 above the store 30 s later at 3:00-8:00 (self68, `tools/sim_bias.py`, new);
+  - a Solar read `short=0.0` with the store at 0 (f=7351);
+  - `pE` flapped between 0.017 and 2.4 from one pick to the next.
+  The order search's own base leaves the planned jobs out: it is choosing them.
+- **The Halberd** (owner: "Halberd really that good?"): no. By unit facts (`corhal.lua`: 640 metal, **13000 energy**,
+  12900 build time, 4350 hp, range 300, speed 45) its hp x dps per cost^2 is about 2.0: the Brute and Leveler's level,
+  below the Thug's (2.6). It read strong only with energy priced as free (self68 2:43, `pE=0.017`, the store at 0).
+  0 of the 18 Cortex 1v1 winners in `runs/replays.db` built a Hovercraft Platform or a Halberd.
+- **self69 against the 3 same-map winners** (Comet Catcher, `vs_winners --map`), self68 in brackets:
+  - energy income at 4:00: 184 (111), winners 150;
+  - army at 4:00: 453 (378), winners 547; at 5:00: 648 (606), winners 772;
+  - unspent metal at 5:00: 1190 (1849), winners 217. Still the top gap;
+  - Cortex's first Halberd at 11:01, 13 made (self68: 58 ordered).
+
 ## 2026-12-06: idle labs priced out, the world model's held lab queue, constructors on the lab (sims self64-68)
 
 In-memory self-play on gate23's tape (Comet Catcher, Armada vs Cortex, both our Brain). 25 sims since gate23

@@ -2001,14 +2001,16 @@ impl Brain {
         }
         if f % (5 * FPS as i32) == 0 {
             let eco = self.eco(g);
-            let st = self.sim_state(g, &eco);
+            let st = self.sim_state_planned(g, &eco);
             let o = st.run(30.0);
             // and what the engine measures drawn now against the flows' own sum: a flow that draws nothing in truth (a lab
             // between orders, a builder blocked) shows as model > use (rs122 4:30: 366 energy/s of flows, the store full)
             let (fm, fe) = st
                 .flows
                 .iter()
-                .filter(|x| x.start <= 0.0 && x.left > 0.0)
+                .enumerate()
+                .filter(|(i, x)| x.start <= 0.0 && x.left > 0.0 && st.after.get(*i).is_none_or(|a| a.is_none()))
+                .map(|(_, x)| x)
                 .fold((0.0, 0.0), |a, x| (a.0 + x.m, a.1 + x.e));
             g.log(&format!(
                 "[ANV-SIM] f={f} {} | in30 m={:.0} e={:.0} wasteM={:.0} missE={:.1} | now flows={fm:.1}/{fe:.1} use={:.1}/{:.1} pull={:.1}/{:.1} | wind now={:.1} ahead={:.1} h={:.0}",

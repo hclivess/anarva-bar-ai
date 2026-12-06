@@ -71,6 +71,11 @@ pub struct State {
     /// the store empty against 1200-1700 true (rs122 7:00-9:00, energy bias -774 over 108 states)
     pub conv_level: f32,
     pub flows: Vec<Flow>,
+    /// the jobs our builders' plans hold after the one they are on (`Brain::plan_after`): `after[i] = Some((j, walk))`
+    /// starts flow i `walk` seconds after flow j is done, as `run_after`. A builder's next job is ours to give, and the
+    /// forecast that stopped every builder at its current job read the energy store 75-230 above the world's at 3:00-9:00
+    /// (sim self68, the 30 s forecast against the store 30 s later), a Solar `short=0.0` with the store at 0 (f=7351)
+    pub after: Vec<Option<(usize, f32)>>,
 }
 
 /// The builders of a plan and the jobs they take: the commander takes the first job in the order, and every builder that
@@ -217,7 +222,7 @@ pub const STEP: f32 = 1.0;
 
 impl State {
     pub fn run(&self, secs: f32) -> Out {
-        self.run_after(secs, &[])
+        self.go(secs, &self.after, None)
     }
 
     /// `run`, with jobs queued behind one another: `after[i] = Some((j, walk))` starts flow i `walk` seconds after flow j
@@ -756,11 +761,15 @@ impl State {
         let flows: Vec<String> = self
             .flows
             .iter()
-            .map(|f| {
+            .enumerate()
+            .map(|(i, f)| {
+                let a = self.after.get(i).copied().flatten();
                 format!(
-                    "{:.1}:{:.2}:{:.2}:{:.1}:{:.2}:{:.2}:{:.2}:{:.2}:{:.0}:{:.0}:{}",
-                    f.start, f.m, f.e, f.left, f.gives_m, f.gives_e, f.then_m, f.then_e, f.sto_m, f.sto_e,
-                    if f.rank == NEW { "new".to_string() } else { format!("{:.0}", f.rank) }
+                    "{:.1}:{:.2}:{:.2}:{:.1}:{:.2}:{:.2}:{:.2}:{:.2}:{:.0}:{:.0}:{}{}",
+                    a.map_or(f.start, |x| x.1), f.m, f.e, f.left, f.gives_m, f.gives_e, f.then_m, f.then_e, f.sto_m, f.sto_e,
+                    if f.rank == NEW { "new".to_string() } else { format!("{:.0}", f.rank) },
+                    // a planned job: `>j`, after flow j, its first field the walk
+                    a.map_or(String::new(), |x| format!(":>{}", x.0))
                 )
             })
             .collect();
@@ -791,17 +800,24 @@ impl State {
         // states logged before the level was (rs122) read as converting on any stock
         let conv_level = get("level=").and_then(|v| v.parse().ok()).unwrap_or(0.0);
         let fl = get("flows=")?;
+        let mut after = vec![];
         let flows = if fl == "-" {
             vec![]
         } else {
             fl.split(';')
                 .map(|f| {
+                    // a planned job (2026-12-06): `>j` last, after flow j
+                    let (f, a) = match f.rsplit_once(":>") {
+                        Some((h, j)) => (h, j.parse::<usize>().ok()),
+                        None => (f, None),
+                    };
                     let v: Vec<f32> = f
                         .split(':')
                         .map(|x| x.parse().unwrap_or(f32::INFINITY))
                         .collect();
                     // six fields before labs-to-be were followed (rs122), eight before storage (gate08), ten before the
                     // builder's age (2026-12-04: those read as one age, the jobs in the order logged)
+                    after.push(a.map(|j| (j, v.first().copied().unwrap_or(0.0))));
                     (v.len() == 6 || v.len() == 8 || v.len() == 10 || v.len() == 11).then(|| Flow {
                         start: v[0],
                         m: v[1],
@@ -832,6 +848,7 @@ impl State {
             conv_m_per_e,
             conv_level,
             flows,
+            after: if after.iter().any(|a| a.is_some()) { after } else { vec![] },
         })
     }
 }
@@ -855,6 +872,7 @@ mod tests {
             conv_m_per_e: 0.0,
             conv_level: 0.0,
             flows: vec![],
+            after: vec![],
         }
     }
 

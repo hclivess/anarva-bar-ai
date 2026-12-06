@@ -55,6 +55,8 @@ def steps(run):
          PY + [t("hold_check.py"), run], ROOT, None),
         ("sim_check", "the economy model replayed on every logged state against the harness truth",
          cargo + ["sim_check", "--", os.path.join("..", g)], os.path.join(ROOT, "core-rs"), CARGO_ENV),
+        ("sim_bias", "the 30 s economy forecast against the stores 30 s later, by minute (bias and error)",
+         PY + [t("sim_bias.py"), g], ROOT, None),
         ("sim_parts", "each part the economy model starts from (income, draw, converters) against the engine at the same frame "
          "(needs the deep capture)", PY + [t("sim_parts.py"), run], ROOT, None),
         ("decide", "every decision log replayed from the game's tape with today's code (compare with the subsystems above)",
