@@ -144,7 +144,9 @@ A D-gun shot costs energy, so a commander's dps depends on what pays for it. The
 `dps_ours_n` (defs.rs:642-660) counts only our weapons that can land. A mobile foe at least as fast as us chooses the
 distance, so our weapons shorter than its reach never fire. Against `n` foes, a manual weapon's store is spread over
 the whole fight. `dps_paid` (defs.rs:664) pays the shots from a given income and store. A kamikaze unit (the
-Tumbleweed) fires once a life (rs233).
+Tumbleweed) fires once a life (rs233). The Tumbleweed has no `kamikaze` tag: its weapons are BAR stand-ins
+(`customParams.bogus`, armvader.lua), so a unit armed only with stand-ins is read as one (self49 f=45007: per reload, 13
+of them read 40,524 against 6,697). Its blast is spread over the time it lives through its approach to our guns.
 
 ## Wrecks (`wreck_share`, mod.rs:1274)
 

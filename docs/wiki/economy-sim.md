@@ -52,9 +52,14 @@ flowchart TD
   - a step that repeats the one before jumps ahead, never past the next job's start;
   - a store keeps at most its capacity, and the rest is lost;
   - converters run on the energy stock above the level.
+  - a lab draws only while its queue holds an order (Recoil `CFactory`), and a builder guarding an empty lab draws
+    nothing (self48 f=42000: 185 m/s forecast against 37 spent);
 - **Step:** `STEP = 1.0` s (sim.rs:110).
 - **Out:**
   - final stores, spent and wasted metal and energy, missing energy and metal per second;
+  - `m_spill`, `e_spill`: metal over a full store, and energy over a full store or turned into metal a full metal store
+    throws away (the gadget converts with no look at the metal store, `game_energy_conversion.lua`:295-317): free to
+    whatever would draw it (`Eco::spill_m`, `Eco::spill_e`, read by the lab, turret and converter jobs);
   - when each flow was done;
   - the metal each lab flow spent producing (`made`);
   - `stood`: each made metal weighted by the share of the run it stands after it is made (rs167);

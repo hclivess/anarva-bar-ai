@@ -26,6 +26,10 @@ pub struct Weapon {
     pub damages: Vec<f32>,
     pub only_target: i32,
     pub manual: bool,
+    /// the game marks a stand-in weapon `customParams.bogus` (a crawling bomb's detonator, whose firing the unit's script
+    /// answers by destroying the unit; BAR's own gadgets skip it as a damage dealer: game_zombies.lua:423,
+    /// unit_aa_targeting_priority.lua:63)
+    pub bogus: bool,
     /// energy a shot takes from the store (the commander's D-gun)
     pub cost_e: f32,
     pub shield: bool,
@@ -274,6 +278,7 @@ fn weapon(g: &Game, wd: i32) -> Weapon {
         damages,
         only_target: 0,
         manual: cb!(g, WeaponDef_isManualFire, wd),
+        bogus: wp.contains_key("bogus"),
         cost_e: cb!(g, WeaponDef_getCost, wd, g.res_e),
         shield: cb!(g, WeaponDef_isShield, wd),
         water: cb!(g, WeaponDef_isWaterWeapon, wd),
@@ -556,6 +561,13 @@ impl Defs {
                 }
                 d.weapons.push(w);
             }
+            // a unit armed only with stand-ins fires once a life: the crawling bomb's detonator is its blast, and the unit
+            // is gone with it (armvader.lua: no `kamikaze` tag, so the engine's flag reads false; its weapons, a 0-damage
+            // melee dummy and a 1000-damage detonator at range 1, are both `bogus`). Per reload, 13 Tumbleweeds read
+            // `dps=2173` each and their front 40524 against our 6697 (self49 f=45007)
+            if d.weapons.iter().any(|w| w.damages.iter().any(|&x| x > 0.0)) && d.weapons.iter().all(|w| w.bogus) {
+                d.kamikaze = true;
+            }
             let de = cb!(g, UnitDef_getDeathExplosion, id);
             if de >= 0 {
                 let w = read(de);
@@ -805,9 +817,23 @@ impl Defs {
                                 / v.reload.max(1.0 / 30.0)
                         })
                         .sum::<f32>();
-                    let fight =
-                        (a.health / incoming.max(f32::EPSILON)).max(w.reload.max(1.0 / 30.0));
-                    hit * w.salvo / fight * splash(w, t, n, self.spacing_for(t))
+                    // and it must reach them first: across the range of their guns that hit it, at its own speed. A
+                    // bomb killed sooner dies short of them and hits nothing; spread over its life alone, the more of
+                    // them fired on it the shorter its life and the larger its damage a second - 13 Tumbleweeds read
+                    // `dps=2173` each and the enemy front 40524 against our 6697, and an army 1.4-3.5x theirs stood at
+                    // home 14:00-29:00 (self49 f=45007). The blast is the game's `selfdestructas` once a life
+                    // (armvader.lua: both its weapons `bogus`, the detonator 1000 at range 1)
+                    let life = a.health / incoming.max(f32::EPSILON);
+                    let gun = t
+                        .weapons
+                        .iter()
+                        .filter(|v| !v.shield && !v.manual && (v.only_target & a.category) != 0 && hits_where(v, a))
+                        .map(|v| v.range)
+                        .fold(0.0f32, f32::max);
+                    let approach = (gun - w.range).max(0.0) / a.speed.max(f32::EPSILON);
+                    let reached = if approach > 0.0 { (life / approach).min(1.0) } else { 1.0 };
+                    let fight = life.max(approach).max(w.reload.max(1.0 / 30.0));
+                    hit * w.salvo * reached / fight * splash(w, t, n, self.spacing_for(t))
                 } else if w.manual {
                     // paid from the income, and from the store spread over the fight: the store holds store/cost shots
                     // once, and the fight lasts while the shooter lives under the fire of the n it fights (their plain

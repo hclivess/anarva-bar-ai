@@ -153,6 +153,23 @@ mobile builders, off a lab's chosen ground and (for all but an extractor) off ev
 the commander, up only at f=226; sim op_x f=271: the Bot Lab on a spot). Still blind: their units and our fighters
 standing on a site (the engine moves ours off; theirs stop the build).
 
+### Exposed 2026-12-06 (where unseen fire comes from, #145)
+
+Fire from a shooter we don't see carries no attacker, so the commander's safety rule saw no foe and froze under fire
+(owner games, #145). A player hears the shots and sees where they come from. The engine's hit direction (`attackeeDir`,
+Recoil `EngineOutHandler.cpp`:378-407) is now packed into the damage event (`engine.rs`). `on_damaged` places a heard
+shooter along it, within our sight and that weapon's range (`Own::heard`), and safety counts it. The world model
+(`play.rs`) sends attacker -1 with the direction when the shooter is not seen.
+
+### Read 2026-12-06 (stand-in weapons: a crawling bomb fires once a life)
+
+BAR marks a stand-in weapon `customParams.bogus` (armvader.lua: a 0-damage melee dummy and a 1000-damage detonator at
+range 1; BAR's own gadgets skip them as damage dealers, `game_zombies.lua`:423, `unit_aa_targeting_priority.lua`:63).
+Read per reload, 13 Tumbleweeds counted `dps=2173` each and their front 40,524 against our 6,697 (self49 f=45007).
+`defs.rs` now reads `bogus` on each weapon, and a unit whose weapons are all stand-ins is a once-a-life bomb (the
+`kamikaze` branch: one blast per life, scaled by the share of its approach it lives through). Still blind: the
+self-destruct blast's own def (`UnitDef_getSelfDExplosion`) is not asked, as the recorded tapes hold no answer to it.
+
 ### Unmodelled in the in-memory world (2026-12-03, `core-rs/src/play.rs`)
 
 The world the brain plays in memory answers every question the brain asks (solo01, self01: no unanswered callback),

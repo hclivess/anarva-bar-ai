@@ -73,10 +73,14 @@ impl Brain {
             };
             let pulled = eco.e_upkeep + (g.pull(g.res_e) - eco.e_upkeep).max(0.0) * m_share;
             let over = (eco.e_inc - g.usage(g.res_e).max(pulled).max(asked) - room).max(0.0);
-            let m = over.min(cap) * eff;
+            // and only the metal the store keeps is worth anything: what the forecast already throws away (`Eco::spill_m`,
+            // the store full) a new converter only adds to. Valued at its whole make, 62 Energy Converters were built
+            // 15:00-30:00 with the metal store full (self47 f=40000s `room=4 convert:armmakr v=59 have=980`)
+            let spill = eco.spill_m / h.max(f32::EPSILON);
+            let m = (over.min(cap) * eff - spill).max(0.0);
             let v = m * eco.p_m * left - eco.cost(d);
             let face = m * left - d.value(ev);
-            out.push(Pick { def: opt, pos, value: v, face, busy: tt + tb, what: "convert", note: format!("[over={over:.1} asked={asked:.1} pulled={pulled:.1} m_share={m_share:.2} m_run={m_run:.2} have={have:.0} cap={cap:.0} m={m:.2}]"), from: 0.0 });
+            out.push(Pick { def: opt, pos, value: v, face, busy: tt + tb, what: "convert", note: format!("[over={over:.1} spill={spill:.1} asked={asked:.1} pulled={pulled:.1} m_share={m_share:.2} m_run={m_run:.2} have={have:.0} cap={cap:.0} m={m:.2}]"), from: 0.0 });
             return Then::NextOption;
         }
         Then::NextKind

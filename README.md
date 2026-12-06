@@ -272,6 +272,14 @@ engine's own rules, from the state `Brain::sim_state` reads off the live game.
 - A shortage stops the youngest builders' jobs, not every job a share: the engine steps builders oldest first, each a whole step or none (Recoil `CUnit::AddBuildPower`, `activeUnits` in creation order); the upkeep is cut by its share, and an extractor's unpaid upkeep costs its metal (`CUnit::SlowUpdate`).
 - A finished producer adds its income; a finished lab starts drawing for what it makes. A planned building's upkeep (an
   extractor's 3 energy/s) joins the upkeep, and its metal is made only while that upkeep is paid, as for what stands.
+- What it throws away is counted (`Out::m_spill`, `Out::e_spill`): metal over a full store, and energy over a full store
+  or turned into metal a full metal store throws away (the gadget converts with no look at the metal store,
+  `game_energy_conversion.lua`:295-317). Both are free to any job that draws them: a lab or a turret never reads its
+  free energy below `spill_e` (self44: `eFree=0` with 27.8 e/s thrown away), energy is priced only while the forecast's
+  gap exceeds what it throws away (self46: 14 Bot Labs on `pE=0.99` with 1654 e/s spilled), and a converter is worth
+  only the metal the store keeps (self47: 62 converters into a full store).
+- A lab draws only while its queue holds an order (Recoil `CFactory`): an empty lab, and a builder guarding it, draw
+  nothing in the forecast (self48 f=42000: 185 m/s forecast against 37 spent; self49: 141 against 153).
 - Converters run only on energy above the team's converter level (`mmLevel`, read once: an AI team's never changes, `game_energy_conversion.lua`:432-443); stores cap, the rest is lost. A
   finished building adds its storage to the stores (a Solar +50 energy).
 - A step that only repeats the one before is not played again. When the stores did not move and nothing started,

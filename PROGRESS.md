@@ -5,6 +5,46 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-06: gate22 LOSS at 44:13; the economy's waste counted from the game's rules (self44-51)
+
+Streak 0/10. gate22 (fde9538, Armada against BARb's Cortex, Comet Catcher): **LOSS at 44:13**, below the same-map
+winners on both from 5:00; army 0 from 30:00 (`docs/spectator/gate22.md`). No attack-move was given (`Game::fight_to`, the
+engine's `CMD_FIGHT`, has no caller: every army order is a move or an attack on a named unit). Rules taken from the game's files, not from our logs (owner: "AGAIN GOING AFTER
+THE LOG INSTEAD OF THE ACTUAL GAME FILES"):
+
+- **Energy thrown away is free.** BAR's converter gadget converts every unit above `mmLevel` with no look at the metal
+  store (`game_energy_conversion.lua`:295-317). The forecast now counts it (`sim::Out::e_spill`, `Eco::spill_e`). A lab
+  and a turret read their free energy never below it, and energy is priced only while the forecast's gap exceeds it.
+  self44 (Armada) read `eFree=0` with 27.8 e/s thrown away; self46 (Cortex) built 14 Bot Labs on `pE=0.99` with
+  1654 e/s spilled; after: 4-8 labs.
+- **A converter is worth the metal the store keeps** (`converter.rs`: the forecast's `spill_m` comes off its make).
+  self47: 62 converters into a full metal store; self48: 31.
+- **A lab draws only from its queue** (Recoil `CFactory`; `play.rs` pops a lab's order when the unit is done). The
+  forecast counted an empty lab, and every builder guarding it, as drawing: self48 f=42000, 185 m/s forecast against
+  37 spent; self49: 141 against 153.
+- **A crawling bomb fires once a life.** armvader's two weapons are BAR stand-ins (`customParams.bogus`, armvader.lua;
+  skipped by `game_zombies.lua`:423). Per reload, 13 Tumbleweeds read `dps=2173` each and Cortex's front 40,524
+  against its own 6,697 (self49 f=45007): Cortex defended with a lead of 1.4-3.5 from 14:00 to 30:00. `defs.rs` reads
+  `bogus`; a unit armed only with stand-ins is a kamikaze (one blast a life). self51: the inflation is gone.
+- **The plan's staleness check** (`econ.rs` `reach`) allows the drift of one step plus the part step (gate22 f=886: the
+  lab dropped out of the opening on `m=739 e=1050` against a forecast of `m=677 e=1100`).
+
+| run | Armada adv. vehicle plant / adv. lab / moho | Cortex | note |
+|---|---|---|---|
+| self45 | no advanced lab | - | 6 Bot Labs, 17 turrets, 68 Light Lasers, 34 converters |
+| self46 | 19:16 / 21:38 / 22:05 | 14 Bot Labs | 100 Light Lasers |
+| self47 | 19:21 / 21:45 / - | adv. lab 14:13, moho 17:53 | 62 converters |
+| self48 | 18:46 / 27:20 / - | - | 31 converters |
+| self51 | 22:29 / 17:59 / 21:08 | adv. extractor 15:55 | 77 / 50 Light Lasers |
+
+Same-map winners at 20:00 (3 Comet Catcher Armada games): 13-52 armed statics, 12-27 Light Lasers, 2-3 labs, 0-6
+advanced extractors. Still open: Light Laser spam (50-100 against 12-27), metal full at 12:00 and 28:00 (self51), and
+Cortex's army split over posts: 16 of 22 units on four posts against two Maces 22 s off (`kept ... gs=0`), its body of
+1-7 never strong enough to attack (`att=-`, `gs_min=8347` against `ours=2279`).
+
+perf_check on gate22: **FAIL**, and gate22's tape can no longer judge the code (its replay makes 1,091 picks against the
+game's 299): a new gate tape is recorded next, with one real game (6 in-memory games since gate22).
+
 ## 2026-12-06: gate21 LOSS at 30:56; owner's games (#145): frozen commander, lab spam, no turrets, no T2
 
 Streak 0/10. The owner played 4 games against Anarvā and won them all easily (#145).

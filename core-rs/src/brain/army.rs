@@ -1895,6 +1895,28 @@ impl Brain {
                 };
             }
         }
+        // a place on ground the member's move type can't stand on (its slope, its water: the ground read once) is
+        // walked back toward the member, a square at a time, to the first it stands on. Placed by geometry alone, the arc
+        // at weapon reach fell on the mountains of the owner's mountain map, and every idle member short of its place was
+        // sent there again each tick ("you kept trying to climb impassable terrain", #145)
+        let mut off_ground = 0;
+        if let Some(gr) = self.ground.get() {
+            for (i, x) in us.iter().enumerate() {
+                if gr.stands_at(x.2.path_type, place[i]) != Some(false) {
+                    continue;
+                }
+                off_ground += 1;
+                let (from, to) = (place[i], x.1);
+                let steps = (from.d2(&to) / super::ground::SQ).ceil().max(1.0) as usize;
+                place[i] = (1..=steps)
+                    .map(|k| {
+                        let a = k as f32 / steps as f32;
+                        Vec3 { x: from.x + (to.x - from.x) * a, y: from.y, z: from.z + (to.z - from.z) * a }
+                    })
+                    .find(|q| gr.stands_at(x.2.path_type, *q) == Some(true))
+                    .unwrap_or(to);
+            }
+        }
         let t: Vec<f32> = us
             .iter()
             .zip(&place)
@@ -1954,7 +1976,7 @@ impl Brain {
             )
         });
         let slowest = slowest.0;
-        let who = format!("{who} wave={}/{}", wave.len(), coming.len());
+        let who = format!("{who} wave={}/{} off_ground={off_ground}", wave.len(), coming.len());
         let places = us
             .iter()
             .zip(place)

@@ -102,6 +102,9 @@ pub struct Eco {
     /// metal the baseline forecast throws away while our jobs under way run (the store full): metal spent from it costs
     /// nothing
     pub spill_m: f32,
+    /// energy/s the baseline forecast keeps nothing of over the jobs' run (`sim::Out::e_spill`): thrown away, or turned
+    /// into metal the store throws away - free to whatever would draw it
+    pub spill_e: f32,
     /// energy/s our standing units draw whatever is built (extractors 3 each, radar...): paid before anything else
     pub e_upkeep: f32,
     /// energy/s our builders and labs draw fully supplied (dem_e less the upkeep)
@@ -461,10 +464,16 @@ impl Brain {
         if mean(&out.m_gap, 0.0, now) > 0.0 {
             eco.p_m = use_m;
         }
-        if dem_e > 0.0 && mean(&out.e_gap, 0.0, now) > 0.0 {
+        // energy binds only by what it lacks beyond what the run keeps nothing of: what the converters burn above their
+        // level stays in the store for a new draw, and so does what the store throws away, to cover a later gap.
+        // Priced by any gap at all, energy read pE=0.99 with 1654 e/s burned into a full metal store; a Construction
+        // Turret's energy then cost more than a lab, and 14 Bot Labs stood at 29:00 (self46 f=45541 `pE=0.992
+        // eFree=1654.6 lab:corlab v=38 alt=2553`)
+        if dem_e > 0.0 && mean(&out.e_gap, 0.0, now) > mean(&out.e_spill, 0.0, now) {
             eco.p_e = ((dem_m * use_m + lost_m) / dem_e).max(floor);
         }
         eco.spill_m = mean(&out.m_spill, 0.0, now) * now;
+        eco.spill_e = mean(&out.e_spill, 0.0, now);
         eco.base = std::rc::Rc::new(base);
         eco.gap_e = std::rc::Rc::new(out.e_gap);
         eco.gap_m = std::rc::Rc::new(out.m_gap);
@@ -516,6 +525,11 @@ impl Brain {
             let h = self.world.own.get(&t)?;
             let hd = self.def(h.def)?;
             if hd.factory && h.done {
+                // a lab makes only from its queue (Recoil CFactory, play.rs `Order::Build` on a lab): one left empty
+                // draws nothing, and nor does a builder guarding it
+                if g.unit_order_count(t) == 0 {
+                    return None;
+                }
                 let u = self.fac_order.get(&t).and_then(|&(_, u, _)| self.def(u))?;
                 Some((u, None, h.pos, hd))
             } else if let Some(Job::Build { def, pos }) = jobs.get(&t).cloned() {
@@ -610,9 +624,12 @@ impl Brain {
         for o in self.world.own.values().filter(|o| o.done) {
             let Some(d) = self.def(o.def) else { continue };
             if d.factory {
-                if let Some(u) = self
-                    .fac_order
-                    .get(&o.id)
+                // only while its queue holds an order: `fac_order` keeps the last unit ordered after the queue ran
+                // out, and every lab and every Construction Turret guarding it drew on in the forecast - 185 m/s
+                // against the 37 the world spent, the metal store full from 20:00 with `spill=0` (self48 f=42000)
+                if let Some(u) = (g.unit_order_count(o.id) > 0)
+                    .then(|| self.fac_order.get(&o.id))
+                    .flatten()
                     .and_then(|&(_, u, _)| self.def(u))
                     .filter(|u| u.build_time > 0.0)
                 {
@@ -1189,9 +1206,14 @@ impl Brain {
                 // and from our side: a store moving toward the forecast's and there within one step is on its trajectory,
                 // whatever the forecast held a step before (self30 f=541: `e=1060` rising 60 a second to the `e=1100`
                 // foreseen full since before 17 s - 0.7 s behind, read as news)
+                // - within a step and the part of a second `sec` was floored by: the forecast is read at whole seconds of
+                // the plan's age, so a plan 29.5 s old is set against its 29 s store, half a second of flow behind it
+                // already (gate22 f=886: `e=1050 where it foresaw e=1100 at 29 s`, +47/s, 50 off against a one-step 47;
+                // the winners' opener - extractor, Solar x3, lab at base - thrown away for a walk north, the lab at 3:30)
+                let frac = (g.frame - plan.frame) as f32 / FPS - sec as f32;
                 let reach = |cur: f32, fore: f32, inc: f32, used: f32| {
                     let net = inc - used;
-                    (fore - cur) * net > 0.0 && (fore - cur).abs() <= net.abs() * crate::brain::sim::STEP
+                    (fore - cur) * net > 0.0 && (fore - cur).abs() <= net.abs() * (crate::brain::sim::STEP + frac)
                 };
                 let m = if near(wm, |c| c.0, class.0).is_some() || reach(eco.m_cur, p.0[sec], eco.m_inc, g.usage(g.res_m)) {
                     class.0
