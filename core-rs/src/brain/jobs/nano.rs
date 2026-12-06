@@ -68,7 +68,13 @@ impl Brain {
                 let inc = eco
                     .m_inc
                     .max(self.def(self.our_com).map(|c| c.make_m).unwrap_or(0.0));
-                let free = (inc + (eco.m_cur - owed) / left - eco.spend_m).max(0.0);
+                let free = (inc + (eco.m_cur - owed) / left - eco.spend_m)
+                    .max(0.0)
+                    // - and never less than what the forecast throws away (`Eco::spill_m`, the store full while the
+                    // builders walk to their jobs): counted from the jobs given alone, `spend=43.6` against the
+                    // engine's measured 21.6, the metal store sat full at 10, 20 and 25 minutes (self41 f=18316,
+                    // `room=0`) while every lab and turret read `free=0`
+                    .max(eco.spill_m / h.max(f32::EPSILON));
                 let disp = (dm - free).max(0.0).min(eco.spend_m);
                 let flow = dm.min(free + disp);
                 let e_ratio = if eco.dem_m > 0.0 {

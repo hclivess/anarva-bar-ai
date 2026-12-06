@@ -313,7 +313,7 @@ pub struct Brain {
     /// fighters: what a fighter is worth against before any raider of theirs is seen on our side (Brain::raid_value)
     pub raid_home: Vec<(i32, f32)>,
     /// constructor_value per update: (lab def, site x, z, constructor def, at face)
-    pub cv_cache: memo::Memo<(i32, i32, i32, i32, u64), f32>,
+    pub cv_cache: memo::Memo<(i32, i32, i32, i32, u64), std::rc::Rc<Vec<f32>>>,
     /// the inputs of the last constructor value worked out, per (constructor def, at face): the lab line prints them (a
     /// constructor read `armck=8.199` with nothing behind it, dying1 1:06, while the lab made Peewees on one Construction Bot)
     pub cv_note: std::cell::RefCell<std::collections::BTreeMap<(i32, bool), String>>,
@@ -2808,7 +2808,7 @@ impl Brain {
         }
     }
 
-    pub fn on_damaged(&mut self, g: &mut Game, u: i32, attacker: i32, dmg: f32, weapon: i32) {
+    pub fn on_damaged(&mut self, g: &mut Game, u: i32, attacker: i32, dmg: f32, weapon: i32, dir: Option<Vec3>) {
         let vd = self.world.own.get(&u).map_or(-1, |o| o.def);
         // a hit leaves the plans standing: each planned job is weighed at its turn against the fighters that can reach its
         // site (`follow_plan`). Let go at every hit on a building, every builder's plan went at once, wherever the hit
@@ -2837,6 +2837,25 @@ impl Brain {
                     .is_some_and(|e| e.los || e.radar));
         if unseen && weapon >= 0 {
             self.hear_shot(g, u, weapon);
+            // where it came from: along the shot's direction, as near as it can stand unseen (our unit's sight) and no
+            // farther than its weapon reaches (World::Own::heard)
+            let reach = self
+                .defs
+                .all
+                .iter()
+                .flat_map(|d| d.weapons.iter())
+                .filter(|w| w.id == weapon)
+                .map(|w| w.range)
+                .fold(0.0, f32::max);
+            let n = dir.map_or(0.0, |v| (v.x * v.x + v.z * v.z).sqrt());
+            if let (Some(v), Some(o)) = (dir.filter(|_| reach > 0.0 && n > 0.0), self.world.own.get(&u)) {
+                let at = self.def(o.def).map_or(reach, |d| d.los.min(reach));
+                let src = Vec3::new(o.pos.x + v.x / n * at, o.pos.y, o.pos.z + v.z / n * at);
+                let f = g.frame;
+                if let Some(o) = self.world.own.get_mut(&u) {
+                    o.heard.push((f, src, reach, dmg));
+                }
+            }
         }
         // a tower that hits us from farther than its def's range reaches that far (rs136: a Guard on the heights at
         // (1232,1344) killed 13 Tidal frames at (1560,1032), 452 away, while every pick read `tw=0`)

@@ -1294,7 +1294,21 @@ impl Play {
                 x.rest_from = self.frame;
                 (x.hp, dmg * k)
             };
-            self.ev(t, vec![9.0, e as f64, by as f64, dmg as f64, wd as f64]);
+            // the engine names the attacker to the team hit only when it is in that team's sight or radar, and sends the
+            // direction it fired from whether seen or not (`CEngineOutHandler::UnitDamaged`: `visibleAttackerUnitId`,
+            // `attackeeDir = (attacker->GetErrorPos(allyteam) - damaged.pos).ANormalize()`). Named always, the brain heard
+            // every shooter in the dark and the model never showed a commander shot from out of sight (owner's games,
+            // 2026-12-06: three commanders stood still under `foes=0` fire until dead). The radar error of the position
+            // is not modelled (README, SCRIPT_SIGHT.md)
+            let seen = self.units.get(&by).is_some_and(|b| self.visible(t, b).1);
+            let dir = match (from, self.units.get(&e)) {
+                (Some(b), Some(x)) => crate::flank::normalize([b[0] - x.pos[0], b[1] - x.pos[1], b[2] - x.pos[2]]),
+                _ => [0.0; 3],
+            };
+            self.ev(
+                t,
+                vec![9.0, e as f64, if seen { by as f64 } else { -1.0 }, dmg as f64, wd as f64, dir[0] as f64, dir[1] as f64, dir[2] as f64],
+            );
             if bt >= 0 {
                 self.ev(bt, vec![17.0, e as f64, by as f64, dmg as f64, wd as f64]);
             }

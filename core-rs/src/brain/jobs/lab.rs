@@ -96,7 +96,22 @@ impl Brain {
                     })
                     .filter_map(|q| self.def(q.def).filter(|qd| qd.builder && qd.mobile))
                     .map(|qd| qd.build_speed)
-                    .sum();
+                    .sum::<f32>()
+                    // - and every construction turret whose reach covers the site: it helps any build in reach, as a
+                    // player puts the advanced lab beside the turrets. Left out, the Advanced Bot Lab was weighed at one
+                    // Construction Bot's 80 (`bp=80 t=421 left=143`) beside 22 turrets and never built (self40)
+                    + self
+                        .world
+                        .own
+                        .values()
+                        .filter(|q| q.done && q.id != bid)
+                        .filter_map(|q| {
+                            self.def(q.def)
+                                .filter(|qd| qd.builder && !qd.mobile && !qd.factory)
+                                .filter(|qd| q.pos.d2(&pos) <= qd.build_distance + (d.xsize.max(d.zsize) * 8) as f32 / 2.0)
+                        })
+                        .map(|qd| qd.build_speed)
+                        .sum::<f32>();
                 let tb = self.build_secs(eco, b.build_speed + spare, d) * (1.0 - done_part);
                 let left = (h - tt - tb).max(0.0);
                 let inc = eco
@@ -126,7 +141,13 @@ impl Brain {
                         })
                     })
                     .sum();
-                let free = (inc + (eco.m_cur - owed) / left - eco.spend_m).max(0.0);
+                let free = (inc + (eco.m_cur - owed) / left - eco.spend_m)
+                    .max(0.0)
+                    // - and never less than what the forecast throws away (`Eco::spill_m`, the store full while the
+                    // builders walk to their jobs): counted from the jobs given alone, `spend=43.6` against the
+                    // engine's measured 21.6, the metal store sat full at 10, 20 and 25 minutes (self41 f=18316,
+                    // `room=0`) while every lab and turret read `free=0`
+                    .max(eco.spill_m / h.max(f32::EPSILON));
                 // beyond the free metal it can take what our spending uses now, as a player moves the metal from the
                 // tier-1 lab to the advanced one: that metal then no longer makes what it makes now (pM a metal); it
                 // pays where the lab makes more of it (rs080: armalab `free=0.0 made=-0` in every pick 10-15 min with
@@ -214,6 +235,31 @@ impl Brain {
                 // (rs206 f=3660: a second Bot Lab at pM=14.04, `free=0.0 disp=7.3 made=70854 kept=62389`, while the
                 // first one's metal at 4/s already went to Construction Bots; the winners add build power there)
                 let v = made - kept - cost_left;
+                // - and a lab like one we have is one way to put that metal into the same units: build power at the one we
+                // have is the other, a construction turret any builder of ours can put beside it (the same draw a unit of
+                // build power, `lab_draw` scaled as `job_nano`). Of two ways to the same output the cheaper is the one
+                // taken, so a twin lab is worth only what it saves over the turrets that draw the same flow. Weighed
+                // alone, the commander, which can't build a turret (armcom's options on Comet Catcher, `decide --def`),
+                // put up a second Bot Lab at 7:57 on `free=3.0 made=2428 kept=0` (self39 f=14041); the 1v1 winners
+                // have 3 Construction Turrets by 10:00 on Comet Catcher and a median 4 by 10:00, 7 by 20:00 on every
+                // map, with 3 labs by 15:00 (runs/replays.db, 110 games), while we built 5-17 labs and 0-1 turret
+                let turret = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|q| q.done)
+                    .filter_map(|q| self.def(q.def).filter(|qd| qd.builder && qd.mobile))
+                    .flat_map(|qd| qd.options.iter())
+                    .filter_map(|&t| self.def(t))
+                    .filter(|t| t.builder && !t.mobile && !t.factory && t.build_speed > 0.0)
+                    .map(|t| eco.cost(t) / t.build_speed)
+                    .fold(f32::INFINITY, f32::min);
+                let alt = if twin && turret.is_finite() && dm > 0.0 {
+                    flow / dm * d.build_speed * turret
+                } else {
+                    f32::INFINITY
+                };
+                let v = v.min(alt - cost_left);
                 // at face, metal at 1: the job's record prices pM (`worth / drawn` of the jobs under way), so a lab valued
                 // at pM fed pM itself (rs085: `pM=10.56` at 23:00 with metal stalled and 183 energy/s wasted, extractors
                 // at v=36404 and a converter at 154)
@@ -255,7 +301,7 @@ impl Brain {
                     } else {
                         0.0
                     };
-                    made_f - kept_f - cost_left
+                    (made_f - kept_f - cost_left).min(alt - cost_left)
                 } else {
                     v
                 };
@@ -279,7 +325,7 @@ impl Brain {
                         planned_e = (dm, de);
                     }
                 }
-                let note = format!("[{lab_note} frame={done_part:.2} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} made={made:.0} stakes={:.0} us={:.0} en={:.0}]", b.build_speed + spare, crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
+                let note = format!("[{lab_note} frame={done_part:.2} alt={alt:.0} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} made={made:.0} stakes={:.0} us={:.0} en={:.0}]", b.build_speed + spare, crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
                 out.push(Pick {
                     def: opt,
                     pos,

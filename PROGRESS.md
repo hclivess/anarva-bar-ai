@@ -5,6 +5,47 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-06: gate21 LOSS at 30:56; owner's games (#145): frozen commander, lab spam, no turrets, no T2
+
+Streak 0/10. The owner played 4 games against Anarvā and won them all easily (#145).
+
+**What the owner saw, and the cause found in the code:**
+- **Commander frozen under fire.** Fire from an unseen shooter carries no attacker, and the safety rule (econ.rs) built
+  its foes only from named attackers. Every cover priced at 0, and the tie-break picked the commander's own spot (owner
+  games: armcom #22185, legcom #30774, corcom #26370, `foes=0 dps_in=300-573`).
+  - Fix: the engine's hit direction (`attackeeDir`, EngineOutHandler.cpp:378-407) is now packed into the damage event
+    (engine.rs). `on_damaged` places a heard shooter along it, within our sight and that weapon's range (`Own::heard`).
+  - Safety's threat, `shot()`, off-reach and walk cost now count those shooters. It logs `heard=[(x,z):reach/dps]`.
+  - The world model (play.rs) now sends attacker -1 when the shooter is not seen, with the direction.
+  - self39: a Construction Bot (#4899) walked out of `heard=[(1948,3519):380/104]`.
+- **Commander risk paid as credit.** `com_risk_rel` returned a negative risk as value, so a worthless job read positive
+  (self38 f=38341: armhp `made=0 kept=0 com_risk=-91598 v=52100`). It is now clamped at 0.
+- **Lab spam, no Construction Turrets.**
+  - Winners on Comet Catcher (3 games): 3 turrets by 10:00. All 110 1v1 winners: median 4 at 10:00, 7 at 20:00.
+  - Ours: gate21 0/1/1/1 at 10/15/20/25 minutes; self37 had 8 Bot Labs, 5 Vehicle Plants and 4 Hovercraft Plants.
+  - Fix (lab.rs): a second lab of a kind we already have is priced against the cheapest turret our constructors can
+    build for the same draw (`alt=`).
+  - Fix: turrets in reach now count toward the advanced lab's build time. self40 weighed it at one Construction Bot's
+    80 build power beside 22 turrets and never built it.
+  - Fix (lab.rs, nano.rs): free metal is never less than what the forecast throws away (`spill_m`). The jobs given
+    said spend 43.6/s against the engine's measured 21.6, so labs and turrets read `free=0` with the store full.
+- **Self-play on gate21's tape, 30 minutes:**
+
+  | Run | Labs | Turrets (10/15/20 min) | T2 lab | Moho |
+  |---|---|---|---|---|
+  | self37 | 17 tier 1 | - | 22:33 | 1 |
+  | self40 | 5 tier 1 | 22 | none | none |
+  | self42 | 4 tier 1 + armalab + armavp | 1/3/8 | 23:25 | 28:42 |
+
+- **Still open:**
+  - The advanced lab comes 11 minutes after the winners' 12:42, and the metal store is full at 10:00 and 20:00. At
+    10:00 energy binds (lab `eFree=0`, pE=2.5).
+  - The army defends at home 63% of its ticks (owner games: `defend` 5,253 of 8,270; f=19447: ours=2500, enemy=1180,
+    defend kept).
+  - Moves into impassable ground on the mountain map.
+  - Commander deaths walking into tower range.
+  - Log volume: ANV-SAFE 16,958 lines.
+
 ## 2026-12-05: gate20 hung in the AI at 18:10 (no result); hangs are now caught and replayable
 
 - **What happened:** gate20 stopped inside the AI's update at f=32702 (18:10), in the commander's job search right after

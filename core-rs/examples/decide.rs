@@ -90,6 +90,23 @@ fn main() {
     }
     emit(tape::take_log(), &mut out);
     put_orders(&mut orders);
+    // `--def a,b`: the unit facts as the AI read them from this tape (the game's defs, not a table), and the converter
+    // rate everything's metal-equivalent rests on
+    if let Some(names) = opt("--def") {
+        println!("e_per_m={:.2}", b.defs.e_per_m);
+        for n in names.split(',') {
+            match b.defs.all.iter().find(|d| d.name == n) {
+                Some(d) => println!(
+                    "{} m={} e={} value={:.0} bt={} bp={} extracts={} make_m={} make_e={} upkeep_e={} upkeep_m={} hp={} speed={} options={}",
+                    d.name, d.cost_m, d.cost_e, d.value(b.defs.e_per_m), d.build_time, d.build_speed, d.extracts,
+                    d.make_m, d.make_e, d.upkeep_e, d.upkeep_m, d.health, d.speed,
+                    d.options.iter().filter_map(|&o| b.defs.all.iter().find(|x| x.id == o)).map(|x| x.name.as_str()).collect::<Vec<_>>().join(",")
+                ),
+                None => println!("{n}: no such def"),
+            }
+        }
+        return;
+    }
     // the units in use each game minute (ours and the enemy's we know), the mean over its updates: what the questions are
     // set against (`[ANV-ASK]` units=, the gate's questions per unit)
     let mut units: std::collections::BTreeMap<i32, (f64, f64)> = Default::default();

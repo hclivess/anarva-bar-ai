@@ -82,12 +82,18 @@ unsafe fn numbers(topic: c_int, data: *const c_void) -> Option<Vec<f64>> {
         EVENT_UNIT_IDLE => vec![(*(data as *const SUnitIdleEvent)).unit as f64],
         EVENT_UNIT_DAMAGED => {
             let e = &*(data as *const SUnitDamagedEvent);
-            vec![
+            let mut v = vec![
                 e.unit as f64,
                 e.attacker as f64,
                 e.damage as f64,
                 e.weaponDefId as f64,
-            ]
+            ];
+            // the direction it was fired from, sent seen or not (`CEngineOutHandler::UnitDamaged`, `attackeeDir`): a player
+            // sees the shot's trail. Dropped, a commander shot from out of sight read no foe and stood until dead
+            if !e.dir_posF3.is_null() {
+                v.extend((0..3).map(|k| *e.dir_posF3.add(k) as f64));
+            }
+            v
         }
         EVENT_UNIT_DESTROYED => {
             let e = &*(data as *const SUnitDestroyedEvent);
@@ -235,7 +241,8 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
         EVENT_UNIT_FINISHED => b.on_finished(g, i(0)),
         EVENT_UNIT_IDLE => b.on_idle(g, i(0)),
         EVENT_UNIT_DAMAGED => {
-            b.on_damaged(g, i(0), i(1), n.get(2).copied().unwrap_or(0.0) as f32, i(3))
+            let dir = (n.len() >= 7).then(|| crate::game::Vec3::new(n[4] as f32, n[5] as f32, n[6] as f32));
+            b.on_damaged(g, i(0), i(1), n.get(2).copied().unwrap_or(0.0) as f32, i(3), dir)
         }
         EVENT_UNIT_DESTROYED => b.on_destroyed(g, i(0), i(1)),
         EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED => {

@@ -1020,7 +1020,7 @@ impl Brain {
     /// the commander stands it is caught whether it builds or not. Counted as 0, a commander out in the middle read every
     /// job home as the walk's risk alone and stayed there idle: gate18 f=13846 (7:41), u=8547 by (2968,1880), a Solar at
     /// home `com_risk=199949 way=0.56`, every job below zero, metal full 6:00-16:00 with builders idle. A job that takes it
-    /// home is then worth the safety it buys, as a player walks a stray commander back
+    /// home is charged nothing for the walk; it is not paid for the safety (below)
     #[allow(clippy::too_many_arguments)]
     fn com_risk_rel(
         &self,
@@ -1037,8 +1037,28 @@ impl Brain {
         let (risk, way, pts, reach, caught) = self.com_risk(g, b, def, from, pos, busy, stake, hold, rr);
         // the same seconds at `from`: the walk there and the job's
         let t = pos.d2(&from) / b.speed.max(f32::EPSILON) + busy;
-        let stay = self.com_risk(g, b, def, from, from, t, stake, hold, rr).0;
-        (risk - stay, way, pts, reach, caught, stay)
+        let here = self.com_risk(g, b, def, from, from, t, stake, hold, rr).0;
+        // - or walked home for them, which it can always do without any job: the safety home gives is the commander's
+        // whatever it builds there, not the job's. Set against standing still alone, every job at home was credited with
+        // home's safety, and a Hovercraft Platform on Comet Catcher that made nothing over our labs read `v=12989` on
+        // `made=3706 kept=3706 com_risk=-14870` (gate21 19:49); 2 hover plants, 5 Bot Labs, 4 Vehicle Plants by 24:00
+        // against the 1v1 winners' 3 labs by 15:00 (runs/replays.db 53 games)
+        let stay = if from.d2(&self.home) > b.build_distance {
+            let walk = from.d2(&self.home) / b.speed.max(f32::EPSILON);
+            here.min(
+                self.com_risk(g, b, def, from, self.home, (t - walk).max(0.0), stake, hold, rr)
+                    .0,
+            )
+        } else {
+            here
+        };
+        // - and never below zero: a job is charged what it adds to the commander's risk, never paid for a risk it leaves
+        // behind. The safety of another place is bought by walking there, which needs no building; paid to every job
+        // that stands somewhere safer, it lifted jobs worth nothing above every real one: a Hovercraft Platform with
+        // `made=0 kept=0` read `v=52100` on `com_risk=-91598 stay=91598` and was built (self38 f=38341-38851, 7 hover
+        // plants and 17 labs by 30:00 against the 1v1 winners' 3 labs by 15:00, runs/replays.db). Danger where it stands
+        // is the safety pass's (`safety`), which walks it out
+        ((risk - stay).max(0.0), way, pts, reach, caught, stay)
     }
 
     /// The economy's state, metal and energy: 0 ok, 1 wasting (the room left fills within one slow update at the
@@ -2005,66 +2025,87 @@ impl Brain {
         } else {
             0.0
         };
-        // a lab makes a constructor and fighters of the rest of the metal, not one or the other: read as the better of
-        // the two, the advanced lab's Advanced Construction Bot (Moho Mines) never counted beside its fighters, and its
-        // fighters past the meeting were metal at pM exactly as the Bot Lab's (rs228: `made=19043 kept=19043`)
-        let each = lab
+        // the fighters this metal and energy make in the lab's best kind for it
+        let fight_of = |metal: f32, energy: f32| -> f32 {
+            lab.options
+                .iter()
+                .filter_map(|&o| self.def(o))
+                .filter(|d| d.mobile && self.is_fighter(d))
+                .map(|d| {
+                    // the metal is what nobody else spends (the flow is capped there): it would sit in the store, worth
+                    // itself while there is room - the lab is worth the force it makes of it beyond that. A unit takes its
+                    // metal and its energy: as many are made as the scarcer of the two pays for
+                    let by_m = metal / d.cost_m.max(f32::EPSILON);
+                    let n = if d.cost_e > 0.0 {
+                        by_m.min(energy / d.cost_e)
+                    } else {
+                        by_m
+                    };
+                    let used = n * d.cost_m;
+                    // only as much as the store has room for would keep: the rest overflows, worth nothing unspent
+                    let kept = used.min((eco.m_sto - eco.m_cur).max(0.0));
+                    let ne = n * early;
+                    // none made before the meeting moves no share: the metal alone (as constructor_value's `worth`)
+                    let force = if ne > 0.0 {
+                        self.force_value(d, ne, ne * d.value(ev))
+                    } else {
+                        0.0
+                    };
+                    force + (used - ne * d.cost_m) * eco.p_m - kept
+                })
+                .fold(f32::MIN, f32::max)
+        };
+        let fight0 = fight_of(metal, energy);
+        // a lab makes constructors and fighters of the rest of the metal, not one or the other: as many constructors as
+        // add more by their jobs (`constructor_stream`, each later one's gain) than the fighters their metal would have
+        // made (rs228: the advanced lab's Advanced Construction Bot never counted beside its fighters; gate21: one counted,
+        // so the upgrades it could do in parallel read as one at a time). The metal pays for at most what it buys
+        let mut best = fight0;
+        for c in lab
             .options
             .iter()
             .filter_map(|&o| self.def(o))
-            .filter(|d| d.mobile)
-            .map(|d| {
-                (
-                    d.builder && !d.is_armed(),
-                    if d.builder && !d.is_armed() {
-                        // a constructor is paid from the same metal as a fighter: a lab whose free metal pays for none adds
-                        // none (rs035: 14 labs, the later ones at free=0 each valued at a whole constructor's jobs). One
-                        // constructor's jobs are the most it brings: a second would take the same best job
-                        let by_m = metal / d.cost_m.max(f32::EPSILON);
-                        let n = if d.cost_e > 0.0 {
-                            by_m.min(energy / d.cost_e)
-                        } else {
-                            by_m
-                        };
-                        self.constructor_value(g, eco, lab, pos, d) * n.min(1.0)
-                    } else if self.is_fighter(d) {
-                        // the metal is what nobody else spends (the flow is capped there): it would sit in the store, worth
-                        // itself while there is room - the lab is worth the force it makes of it beyond that. A unit takes its metal and its
-                        // energy: as many are made as the scarcer of the two pays for
-                        let by_m = metal / d.cost_m.max(f32::EPSILON);
-                        let n = if d.cost_e > 0.0 {
-                            by_m.min(energy / d.cost_e)
-                        } else {
-                            by_m
-                        };
-                        let used = n * d.cost_m;
-                        // only as much as the store has room for would keep: the rest overflows, worth nothing unspent
-                        let kept = used.min((eco.m_sto - eco.m_cur).max(0.0));
-                        let ne = n * early;
-                        // none made before the meeting moves no share: the metal alone (as constructor_value's `worth`)
-                        let force = if ne > 0.0 {
-                            self.force_value(d, ne, ne * d.value(ev))
-                        } else {
-                            0.0
-                        };
-                        force + (used - ne * d.cost_m) * eco.p_m - kept
-                    } else {
-                        f32::MIN
-                    },
-                )
-            });
-        let (mut cons, mut fight) = (f32::MIN, f32::MIN);
-        for (is_cons, v) in each {
-            if is_cons {
-                cons = cons.max(v);
+            .filter(|d| d.mobile && d.builder && !d.is_armed())
+        {
+            let stream = self.constructor_stream(g, eco, lab, pos, c);
+            let by_m = metal / c.cost_m.max(f32::EPSILON);
+            let afford = if c.cost_e > 0.0 {
+                by_m.min(energy / c.cost_e)
             } else {
-                fight = fight.max(v);
+                by_m
+            };
+            // its energy at the converter's rate (its metal is paid out of the fighters' metal)
+            let e_cost = c.cost_e / ev;
+            let mut jobs = 0.0;
+            for (i, &gain) in stream.iter().enumerate() {
+                let part = (afford - i as f32).min(1.0);
+                if part <= 0.0 {
+                    break;
+                }
+                jobs += (gain - e_cost) * part;
+                let k = i as f32 + part;
+                let rest = fight_of(
+                    (metal - k * c.cost_m).max(0.0),
+                    (energy - k * c.cost_e).max(0.0),
+                );
+                let total = jobs + if rest > f32::MIN { rest } else { 0.0 };
+                if total <= best {
+                    break;
+                }
+                best = total;
             }
         }
-        match (cons > f32::MIN, fight > f32::MIN) {
-            (true, true) => fight + cons.max(0.0),
-            (true, false) => cons,
-            (false, _) => fight,
+        // a lab with constructors and no job for them makes nothing worth its metal: nothing, not f32::MIN
+        if best == f32::MIN
+            && lab
+                .options
+                .iter()
+                .filter_map(|&o| self.def(o))
+                .any(|d| d.mobile && d.builder && !d.is_armed())
+        {
+            0.0
+        } else {
+            best
         }
     }
 
@@ -2827,9 +2868,20 @@ impl Brain {
                 // - where the fire comes from: the foes weighed by their fire on it. The nearest one alone pointed the walk into
                 // the others and turned it with each step (rs243 f=8550-8730: `to (1242,724)`, `(1358,751)`, `(1262,572)`,
                 // `(1271,451)` with home at (2530,1374); dead at (1422,723))
+                // - and the shooters it only hears, where their shots came from (World::Own::heard), each at the fire it
+                // took from it in the window: unweighed, a commander shot from the dark had no threat to walk off and
+                // stood (owner's games 2026-12-06, `foes=0`, three commanders)
+                let span = (2 * SLOW) as f32 / FPS;
+                let heard: Vec<(Vec3, f32, f32)> = o
+                    .heard
+                    .iter()
+                    .filter(|h| g.frame - h.0 <= 2 * SLOW)
+                    .map(|h| (h.1, h.2, h.3 / span))
+                    .collect();
                 let (fx, fz, fw) = foes
                     .iter()
                     .filter_map(|e| self.def(e.def).map(|ed| (e.pos, self.defs.dps(ed, d))))
+                    .chain(heard.iter().map(|h| (h.0, h.2)))
                     .fold((0.0f32, 0.0f32, 0.0f32), |(x, z, w), (p, h)| {
                         (x + p.x * h, z + p.z * h, w + h)
                     });
@@ -2851,6 +2903,7 @@ impl Brain {
                                 .map(|ed| (e, ed))
                         })
                         .any(|(e, ed)| e.pos.d2(p) <= self.world.reach(e.id, ed))
+                        || heard.iter().any(|h| h.0.d2(p) <= h.1)
                 };
                 // home is cover too, and the nearer of the two wins (rs079: `armck #14928 leave at (1228,3196) to
                 // (5978,4141)` - a Pawn 4800 out by BARb's base preferred to home 300 away)
@@ -2863,6 +2916,7 @@ impl Brain {
                         .iter()
                         .filter_map(|e| self.def(e.def))
                         .map(|ed| ed.range_ground)
+                        .chain(heard.iter().map(|h| h.1))
                         .fold(0.0, f32::max);
                     let (dx, dz) = (o.pos.x - threat.x, o.pos.z - threat.z);
                     let n = (dx * dx + dz * dz).sqrt().max(f32::EPSILON);
@@ -2885,6 +2939,7 @@ impl Brain {
                     .iter()
                     .filter_map(|e| self.def(e.def))
                     .map(|ed| ed.range_ground)
+                    .chain(heard.iter().map(|h| h.1))
                     .filter(|r| *r > 0.0)
                     .fold(f32::INFINITY, f32::min);
                 // a place ends a chase only once what stands there kills the chasers: our fighters whose reach covers it,
@@ -2925,7 +2980,21 @@ impl Brain {
                     } else {
                         1.0
                     };
-                    foes.iter()
+                    // the walk's points, from here to the end
+                    let at = |i: usize| {
+                        let k = i as f32 / n;
+                        Vec3::new(o.pos.x + (p.x - o.pos.x) * k, o.pos.y, o.pos.z + (p.z - o.pos.z) * k)
+                    };
+                    // a shooter heard stands where it fired from: it fires while the walk is in its reach, and on past the
+                    // walk when the end is still in it
+                    let unseen: f32 = heard
+                        .iter()
+                        .map(|&(s, r, h)| {
+                            let inside = (0..=n as usize).filter(|&i| s.d2(&at(i)) <= r).count() as f32;
+                            h * inside / (n + 1.0) * t_go + if s.d2(p) <= r { h * t_die } else { 0.0 }
+                        })
+                        .sum();
+                    unseen + foes.iter()
                         .filter_map(|e| self.def(e.def).map(|ed| (e, ed)))
                         .map(|(e, ed)| {
                             let h = self.defs.dps(ed, d);
@@ -2995,6 +3064,16 @@ impl Brain {
                     .chain(home_shot)
                     .collect();
                 cands.sort_by(|a, b| a.1.total_cmp(&b.1));
+                if !heard.is_empty() {
+                    cover_why += &format!(
+                        " heard=[{}]",
+                        heard
+                            .iter()
+                            .map(|(s, r, h)| format!("({:.0},{:.0}):{r:.0}/{h:.0}", s.x, s.z))
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    );
+                }
                 cover_why += &format!(
                     " cover=[{}{}]",
                     if shot(&self.home) { "home:shot " } else { "" },
@@ -3160,6 +3239,7 @@ impl Brain {
         let f = g.frame;
         for o in self.world.own.values_mut() {
             o.hits.retain(|h| f - h.0 <= 2 * SLOW);
+            o.heard.retain(|h| f - h.0 <= 2 * SLOW);
         }
     }
 
@@ -5776,6 +5856,14 @@ impl Brain {
     /// asks it for what it makes, for what each of our labs keeps, at face and for the plan - each a walk over every
     /// spot (rs108: `lab=72068/1848` ms/calls at 12:00, 86-96% of the builders' time, 84-91 s of real time a game minute)
     fn constructor_value(&self, g: &Game, eco: &Eco, lab_def: &Def, lab: Vec3, cv: &Def) -> f32 {
+        // one constructor: its first job's gain less its cost (the factory's pick of the next unit)
+        self.constructor_stream(g, eco, lab_def, lab, cv)
+            .first()
+            .map_or(0.0, |v| v - cv.value(self.defs.e_per_m))
+    }
+
+    /// Each further constructor's gain from this lab (gross of its cost), the 1st, 2nd, ... as the lab makes them
+    fn constructor_stream(&self, g: &Game, eco: &Eco, lab_def: &Def, lab: Vec3, cv: &Def) -> std::rc::Rc<Vec<f32>> {
         let _all = TimeOnDrop::new(self, "lab.cvall");
         // valued once an update, on the economy as the update found it, as a player assigns all their builders from one
         // look: keyed on every economy figure, each builder's pick changed them and the next builder valued every
@@ -5793,7 +5881,7 @@ impl Brain {
         // its end, so a value worked out on its first frame is the value of every pick within it. Per frame, nothing was
         // ever reused: the builders pick one at a time, about one pick every other frame (rs266 38:00 replayed: 966 picks,
             // 26620 constructor values computed a game minute - 27 a pick)
-        self.memo(&self.cv_cache, key, "lab.cv", 0.0, || self.constructor_value_now(g, eco, lab_def, lab, cv))
+        self.memo(&self.cv_cache, key, "lab.cv", std::rc::Rc::new(Vec::new()), || self.constructor_value_now(g, eco, lab_def, lab, cv))
     }
 
     /// The value of one constructor from this lab: the best job it would take on arrival, less its own cost.
@@ -5804,7 +5892,7 @@ impl Brain {
         lab_def: &Def,
         lab: Vec3,
         cv: &Def,
-    ) -> f32 {
+    ) -> std::rc::Rc<Vec<f32>> {
         let t_head = TimeOnDrop::new(self, "cv.head");
         let h = self.horizon(g);
         let ev = self.defs.e_per_m;
@@ -6157,21 +6245,25 @@ impl Brain {
         // is worth what the jobs come to with it against without it (the jobs only it can build are its own). The
         // horizon bounds the wait: a job begun past it is worth nothing
         jobs.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let sched = |with: bool| -> f32 {
+        // `k` new constructors from this lab, one a lab build time after another (as the lab makes them): the jobs only
+        // they can build go to the first of them free. Counted as one constructor, the advanced lab's Advanced
+        // Construction Bot did its upgrades one after another, each later one worth less by its wait, and the lab read
+        // as one Advanced Metal Extractor (gate21 14:25: `armack best=1270` = the one spot's `v=1270`, `lab:armalab
+        // v=-5760`; built at 23:50, no Advanced Metal Extractor all game; the 1v1 winners' advanced lab at 12:42
+        // median and 6 Advanced Metal Extractors by 20:00, runs/replays.db 110 winners)
+        let sched = |k: usize| -> f32 {
             let mut free = frees.clone();
-            if with {
-                free.push(0.0);
-            }
+            let ns = free.len();
+            free.extend((0..k).map(|i| i as f32 * build));
             let mut sum = 0.0;
             for &(v, rate, dur, sh) in &jobs {
-                let i = if sh {
-                    match free.iter().enumerate().min_by(|a, b| a.1.total_cmp(b.1)) {
-                        Some((i, _)) => i,
-                        None => continue,
-                    }
-                } else if with {
-                    free.len() - 1
-                } else {
+                let from = if sh { 0 } else { ns };
+                let Some((i, _)) = free
+                    .iter()
+                    .enumerate()
+                    .skip(from)
+                    .min_by(|a, b| a.1.total_cmp(b.1))
+                else {
                     continue;
                 };
                 let got = v - rate * free[i];
@@ -6183,7 +6275,19 @@ impl Brain {
             }
             sum
         };
-        let best = sched(true) - sched(false);
+        // each further constructor's gain, as long as one adds any and comes out within the horizon: bounded by the
+        // jobs there are, not by a count
+        let mut stream: Vec<f32> = Vec::new();
+        let mut last = sched(0);
+        while (stream.len() as f32) * build < h {
+            let next = sched(stream.len() + 1);
+            if next - last <= 0.0 {
+                break;
+            }
+            stream.push(next - last);
+            last = next;
+        }
+        let best = stream.first().copied().unwrap_or(0.0);
         let top = jobs.len();
         // and the build power it adds: income our builders and labs can't spend, fully supplied (dem_m), fills the
         // storage and is lost; a constructor spends up to its build power's draw of it - the fastest metal per
@@ -6224,7 +6328,13 @@ impl Brain {
                 cv.value(ev)
             ),
         );
-        best + power - cv.value(ev)
+        // gross: each constructor's metal is paid by the lab's metal (`lab_output_value`), the first's build power too
+        if let Some(f) = stream.first_mut() {
+            *f += power;
+        } else if power > 0.0 {
+            stream.push(power);
+        }
+        std::rc::Rc::new(stream)
     }
 
     /// What a lab would make now, best first, with each constructor's value at face and each fighter's batch: the one

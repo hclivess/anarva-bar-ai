@@ -43,6 +43,13 @@ pub struct Own {
     pub hit: i32,
     /// the hits it took lately: (frame, damage, attacker)
     pub hits: Vec<(i32, f32, i32)>,
+    /// the hits lately from a shooter out of our sight and radar, placed where the shot came from: (frame, the shooter's
+    /// place, its weapon's reach, damage). The engine sends the direction it was fired from, seen or not
+    /// (`CEngineOutHandler::UnitDamaged`, `attackeeDir`), as a player sees the shot's trail; unseen, it stands at least as
+    /// far as our unit's sight and at most its weapon's reach, so the nearest it can be is taken (the most ground under
+    /// its fire). Without it a commander shot from the dark read no foe, every cover priced 0 fire, and it 'left' to where
+    /// it stood until dead (owner's games 2026-12-06: armcom #22185, legcom #30774, corcom #26370, `foes=0 dps_in=300-573`)
+    pub heard: Vec<(i32, Vec3, f32, f32)>,
     /// cloaked by our order (BAR's personal cloak), paid in energy each second it stays on
     pub cloaked: bool,
     /// the share of it captured by the enemy when last read
@@ -173,6 +180,7 @@ impl World {
             progress: if done { 1.0 } else { g.unit_progress(id) },
             hit: -1,
             hits: Vec::new(),
+            heard: Vec::new(),
             cloaked: false,
             capture: 0.0,
         });
