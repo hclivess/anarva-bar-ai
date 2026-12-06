@@ -3937,7 +3937,7 @@ impl Brain {
         // pushing at the same spot. Its job goes, and the site is out of reach for its move type (rs189: the commander's
         // Beamer order at (2176,1488) from 6:23 to 12:20, the commander pressing north at (2205,1728), z unchanged for
         // ten minutes, a cliff of 100 between it and the site; nothing built from 5:01 to 12:27)
-        let walkers: Vec<(i32, Vec3, f32, f32, f32, i32, i32)> = self
+        let walkers: Vec<(i32, Vec3, f32, f32, f32, i32, i32, i32)> = self
             .world
             .own
             .values()
@@ -3964,16 +3964,21 @@ impl Brain {
                             d.speed,
                             d.path_type,
                             o.hit,
+                            o.job_frame,
                         )
                     }),
                 _ => None,
             })
             .collect();
         let mut stuck: Vec<(i32, i32, Vec3, f32, f32)> = Vec::new();
-        for (id, pos, dist, reach, speed, pt, hit) in walkers {
+        for (id, pos, dist, reach, speed, pt, hit, since) in walkers {
             let e = self.walk_best.entry(id).or_insert((pos, dist, g.frame));
-            // one fighting or hit since is held by the fight or the safety check, not by the ground
-            if e.0.d2(&pos) > 0.0 || dist < e.1 || hit > e.2 || self.engaged.contains_key(&id) {
+            // one fighting or hit since is held by the fight or the safety check, not by the ground; and a walk is timed
+            // from its order: one given the same site again after the safety check sent it off kept the best from before
+            // its leave, and was out of reach at the first look (sim self116 f=5715: Construction Bot #1224 back to its
+            // turret frame at (1576,3672) after 36 s away from a Grunt, `best=303 for 36 s`; the frame stood till 9:53
+            // and the site was barred to every bot)
+            if e.0.d2(&pos) > 0.0 || dist < e.1 || hit > e.2 || since > e.2 || self.engaged.contains_key(&id) {
                 *e = (pos, dist, g.frame);
                 continue;
             }

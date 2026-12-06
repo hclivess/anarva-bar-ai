@@ -5,6 +5,30 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-06: a builder back from a retreat is not stuck; the turret came 6 minutes sooner (sim self117)
+
+- **Cause.** The stuck check (`[ANV-STUCK]`) times a walk from the builder's best distance to its site. A retreat
+  (`[ANV-SAFE] leave`) clears the job but kept that clock, so a builder sent back to the same site was "late" at the
+  first look. sim self116 f=5715: Construction Bot #1224 went back to its Construction Turret frame at (1576,3672) after
+  36 s away from a Grunt, and `best=303 for 36 s` barred the site to every bot (`no_reach`). The frame stood 40% built
+  till 9:53, and the metal banked meanwhile: 1079 at 5:00 (same-map winners: 217).
+- **Fix** (econ.rs `builders`). A clock older than the builder's current job (`job_frame`) starts afresh.
+- **Result**, sim self117 against the 3 same-map winners (Comet Catcher Remake 1.8):
+
+  | at 5:00 | self116 | self117 | winners (median) |
+  |---|---|---|---|
+  | first turret done | 9:53 | 3:53 | — |
+  | bank | 1079 | 2 | 217 |
+  | metal income | 34.1 | 27.2 | 22.7 |
+  | army | 1101 | 1101 | 772 |
+
+  Three turrets were up by 7:00.
+- **Not ended.** self117 did not end in 30 minutes (self116 won at 14:45). One game can't judge a result. check_game
+  shows turrets idle 58-77% of the time from 6:00 on (the open idle-turret item).
+- **Model gap seen.** Team 1's one stuck line (f=16635, `best=619 for 10 s`) comes from the world's straight walk
+  against the Brain's ground path. Pathing is unmodelled (README), so the AI is not tuned to it.
+- Tests 23/23; perf_check gate23 PASS (33 ms at 6:00).
+
 ## 2026-12-06: the kill that ends the game is the game; in-memory games end (sims self114-116)
 
 - **The world model had no end.** Every real game is set up `deathmode=com` (`tools/run_match.py`), but a self-play
