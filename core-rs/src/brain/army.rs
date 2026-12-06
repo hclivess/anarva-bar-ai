@@ -2949,6 +2949,16 @@ impl Brain {
                     .max(d.health);
                 drop(_ta);
                 let _te = super::econ::TimeOnDrop::new(self, "att.eval");
+                // the metal/s our labs turn into army: every lab of ours at its draw, no more than we make
+                let our_lab_m: f32 = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|q| q.done)
+                    .filter_map(|q| self.def(q.def).filter(|ld| ld.factory && ld.build_speed > 0.0))
+                    .map(|ld| self.lab_draw(ld).0)
+                    .sum::<f32>()
+                    .min(self.m_inc);
                 let eval = |g: Force, rest: Force| -> (f32, Option<(f32, String)>) {
                     // their labs make units while we fight: over the fight (the guard's hp at our dps) their income adds its metal
                     // of their army's mix to the guard (rs208: 24 attacks begun at keep 0.00-0.24, every one into a base whose
@@ -2982,8 +2992,13 @@ impl Brain {
                     // their income times their army's size a metal. Read as strength over a strength rate, it held the field
                     // 165-265 s after a fight that kept 0.11-0.22 of ours (rs209: `hold=0.63-0.90 keep=0.11-0.22`)
                     // (`strength` is already an army's size, sqrt(dps * hp): survivors are `surv` of ours)
+                    // - less what our labs add to ours meanwhile, by the same rule: their draw (capped by our income) at
+                    // our army's strength a metal. Their side alone grew: 2447 against 460 after a fight that kept all
+                    // of ours read the field lost in 18 s (`t_hold=18 hold=0.03`, self42 f=24847), and the army
+                    // defended at home 63% of its ticks in the owner's games (#145; f=19447 ours=2500 enemy=1180)
                     let grow =
-                        fe_all.strength() / their_army_m.max(f32::EPSILON) * self.their_m_inc;
+                        fe_all.strength() / their_army_m.max(f32::EPSILON) * self.their_m_inc
+                            - ours.strength() / army_m.max(f32::EPSILON) * our_lab_m;
                     let lead = ours.strength() * surv - rest.strength();
                     let t_hold = if lead <= 0.0 {
                         0.0
@@ -3055,7 +3070,7 @@ impl Brain {
                     let v = (taken + killed - loss - home_lost + field) / t.max(1.0 / FPS);
                     let home_s = home_force.strength();
                     let rest_s = rest.strength();
-                    let why = format!("taken={taken:.0} killed={killed:.0} loss={loss:.0} home_lost={home_lost:.0} home={home_s:.0}/{rest_s:.0} raid_t={raid_t:.0} army_m={army_m:.0} keep={keep:.2} approach={approach:.0} t={t:.0} t_fight={t_fight:.0} reinf={:.0} razed={razed:.2} t_hold={t_hold:.0} field={field:.0} hold={hold:.2} gs={gs:.0} guard={:.0}/{:.0} way={:.0}/{:.0} route={} ours={:.0}/{:.0}", more.strength(), g.dps, g.hp, way.dps, way.hp, if near.is_empty() { 0 } else { route.len() }, ours.dps, ours.hp);
+                    let why = format!("taken={taken:.0} killed={killed:.0} loss={loss:.0} home_lost={home_lost:.0} home={home_s:.0}/{rest_s:.0} raid_t={raid_t:.0} army_m={army_m:.0} keep={keep:.2} approach={approach:.0} t={t:.0} t_fight={t_fight:.0} reinf={:.0} razed={razed:.2} t_hold={t_hold:.0} lab_m={our_lab_m:.1} field={field:.0} hold={hold:.2} gs={gs:.0} guard={:.0}/{:.0} way={:.0}/{:.0} route={} ours={:.0}/{:.0}", more.strength(), g.dps, g.hp, way.dps, way.hp, if near.is_empty() { 0 } else { route.len() }, ours.dps, ours.hp);
                     (gs, Some((v, why)))
                 };
                 let (gs, home) = eval(g, less(fe_all, g_army));
