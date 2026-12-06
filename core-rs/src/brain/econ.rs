@@ -85,6 +85,9 @@ pub struct Eco {
     pub dem_e: f32,
     /// metal per energy: what an energy unit is worth now
     pub p_e: f32,
+    /// metal per energy to make it: the cheapest producer our builders can put up over the horizon (`energy_make_price`); what
+    /// a draw pays for energy never exceeds it (`cost`)
+    pub e_make: f32,
     /// what a metal is worth now (1 = itself; more while our spending waits on metal)
     pub p_m: f32,
     /// what a metal of our current spending turns into, at face value
@@ -129,7 +132,7 @@ impl Eco {
     /// energy was 13 metal while energy bound at pE=0.34, the labs drew 250 energy/s for 20 metal/s, and a Solar's 155
     /// metal was paid in full from a store throwing 1000 metal away each 30 s (sim bind1 8:00)
     pub fn cost(&self, d: &Def) -> f32 {
-        (d.cost_m - self.spill_m).max(0.0) * self.p_m + d.cost_e * self.p_e
+        (d.cost_m - self.spill_m).max(0.0) * self.p_m + d.cost_e * self.p_e.min(self.e_make)
     }
 
     pub fn e_short(&self, after: f32, left: f32) -> f32 {
@@ -462,6 +465,7 @@ impl Brain {
         // shortage below and in the picks reads it. Seven hand formulas each guessed it from today's flows (e_cover,
         // m_cover, `fed`, e_short's run and coming terms) and each got a case wrong: pE=2.14 with metal at 0 and energy
         // full (sim ord1 1:35), pE=0.017 with both stores empty (gate15 9:14)
+        eco.e_make = self.energy_make_price(g, self.horizon(g)).max(floor);
         let mut base = self.sim_state(g, &eco);
         base.gaps = true;
         let out = base.run(self.horizon(g));
@@ -494,6 +498,14 @@ impl Brain {
             .count() as f32
             / secs.max(1) as f32;
         if dem_e > 0.0 && binds > 0.0 {
+            // What a draw pays for energy (`Eco::cost`) is never above what energy costs to make: a producer our builders
+            // can put up pays its metal back in energy over the horizon, so energy dearer than that is bought by building
+            // one, not by giving up what it draws. Read from the jobs' worth per metal alone (use_m 30-60, the stakes they move), energy cost up to
+            // 2.4 metal and a Rocketeer read 2554 for its 137, so every lab stood idle beside full stores (sim self65
+            // 6:00-30:00: 123 idle reads, 152 units in 30 min from 12 labs; dbg2 f=20250 `binds=0.67 use_m=32.61`
+            // with the energy store at 2371/2400)
+            // The producer itself is still worth energy's full price: building it is what brings the price down (capped
+            // for both, a Solar read worth exactly its cost and team 0 of sim self66 stopped at 111 e/s from 6:00)
             eco.p_e = ((dem_m * use_m + lost_m) / dem_e * binds).max(floor);
         }
         eco.spill_m = mean(&out.m_spill, 0.0, now) * now;
@@ -1711,9 +1723,50 @@ impl Brain {
             if d.mobile || (d.max_this > 0 && self.world.count(opt) as i32 >= d.max_this) {
                 continue;
             }
+            let start = cx.out.len();
             for (_, kind) in JOB_KINDS {
                 if let Then::NextOption = kind(self, g, eco, &mut cx, opt, d) {
                     break;
+                }
+            }
+            // a frame of this option that no builder works on is the same building with the metal already in it spent:
+            // finishing it costs only what is left, as a player finishes what they began. The energy, turret, converter
+            // and radar kinds searched a site afresh and charged the whole cost, so a frame whose builder left (a raid,
+            // a new plan) stood for good (self59 10:00-14:00: a Hovercraft Platform at 0.46, two Construction Turrets
+            // at 0.03 and 0.09, a Solar at 0.05 and a Light Laser at 0.01, no builder on any, the metal store full). The
+            // lab and tower kinds weigh their own frames already; an extractor's frame stands on its spot
+            if !d.factory && !d.is_mex() && !d.is_armed() {
+                if let Some(tpl) = cx.out[start..].iter().filter(|p| p.def == opt).max_by(|a, b| a.value.total_cmp(&b.value)).cloned() {
+                    let foot = (d.xsize.max(d.zsize) * 8) as f32;
+                    let worked = |q: &crate::world::Own| {
+                        self.world.own.values().any(|w| match w.job {
+                            crate::world::Job::Build { def, pos } => def == opt && pos.d2(&q.pos) <= foot,
+                            crate::world::Job::Assist(t) => t == q.id,
+                            _ => false,
+                        })
+                    };
+                    let frames: Vec<(Vec3, f32)> = self
+                        .world
+                        .own
+                        .values()
+                        .filter(|q| !q.done && q.def == opt && !worked(q))
+                        .map(|q| (q.pos, q.progress.clamp(0.0, 1.0)))
+                        .collect();
+                    for (pos, done) in frames {
+                        let tt = self.travel_secs(g, b, o.pos, pos);
+                        if !tt.is_finite() {
+                            continue;
+                        }
+                        let busy = tt + self.build_secs(eco, b.build_speed, d) * (1.0 - done);
+                        cx.out.push(Pick {
+                            pos,
+                            value: tpl.value + eco.cost(d) * done,
+                            face: tpl.face + d.value(ev) * done,
+                            busy,
+                            note: format!("{}[frame={done:.2}]", tpl.note),
+                            ..tpl.clone()
+                        });
+                    }
                 }
             }
         }
@@ -2053,6 +2106,30 @@ impl Brain {
     /// (the share they move); the rest is the metal they take, at its price (rs051: 8 Bot Labs, each valued as if all
     /// it would make over the horizon stood at the next meeting).
     #[allow(clippy::too_many_arguments)]
+    /// The metal one energy costs to make: the cheapest energy producer our builders can put up, its metal over the
+    /// energy it makes in `h` seconds (wind and tide as `energy_rate` reads them). Infinite with none.
+    pub(crate) fn energy_make_price(&self, g: &Game, h: f32) -> f32 {
+        let mut opts: Vec<i32> = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter_map(|o| self.def(o.def))
+            .filter(|d| d.builder)
+            .flat_map(|d| d.options.iter().copied())
+            .collect();
+        opts.sort_unstable();
+        opts.dedup();
+        opts.iter()
+            .filter_map(|&i| self.def(i))
+            .filter(|d| !d.mobile)
+            .filter_map(|d| {
+                let e = energy_rate(d, g) * h - d.cost_e;
+                (e > 0.0).then(|| d.cost_m / e)
+            })
+            .fold(f32::INFINITY, f32::min)
+    }
+
     pub(crate) fn lab_output_value(
         &self,
         g: &Game,
@@ -2066,11 +2143,14 @@ impl Brain {
     ) -> f32 {
         let _t = TimeOnDrop::new(self, "lab.out");
         let ev = self.defs.e_per_m;
-        let early = if span > 0.0 {
-            ((self.meet_secs() - from) / span).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        // every unit made joins the army and fights for the rest of the game, the enemy putting the same metal into its
+        // best answer (force_value's `their_metal`). Counted by force only up to the first raid's arrival (meet_secs,
+        // ~60 s on Comet Catcher) and as metal x price after, every lab started later read its units as metal alone: all
+        // kinds equal, so the lab that spends fastest won (gate23 sim f=16200: `armhp` 2557 metal -> 612 against
+        // `armlab` 2245 -> 73, a Hovercraft Platform on a land map where 0 of 3 same-map winners built one and 2 of 110
+        // 1v1 winners did, both on Supreme Isthmus) and units of spilled metal (p_m ~0) were worth nothing
+        let _ = (from, span);
+        let early = 1.0;
         // the fighters this metal and energy make in the lab's best kind for it
         let fight_of = |metal: f32, energy: f32| -> f32 {
             lab.options
@@ -5422,9 +5502,31 @@ impl Brain {
             g.frame, bid, self.horizon(g), eco.p_m, eco.p_e, eco.dem_m, eco.dem_e, eco.e_upkeep, eco.m_inc, eco.m_full, eco.spend_m, eco.m_sto - eco.m_cur,
             self.site_miss.borrow().iter().filter_map(|&i| self.def(i).map(|d| d.name.clone())).collect::<Vec<_>>().join(","), top.join(" | ")
         ));
+        // the builder's time at a producing lab against the job that leads, over the same seconds: what its build power
+        // adds there, from what nothing else spends (`assist_lab`); with no job paying, over the horizon
+        let lead = jobs.iter().find(|j| j.value > 0.0).map(|j| (j.value, j.busy));
+        {
+            let window = lead.map_or(self.horizon(g), |l| l.1);
+            if let Some((lab, v, note)) = self.assist_lab(g, &eco, bid, window) {
+                if lead.is_none_or(|l| v > l.0) {
+                    g.log(&format!(
+                        "[ANV-ASSIST] f={} u={bid} lab #{lab} v={v:.0} over the lead {} {note}",
+                        g.frame,
+                        lead.map_or("none".to_string(), |l| format!("v={:.0} t={:.0}", l.0, l.1))
+                    ));
+                    g.guard(bid, lab, 0);
+                    if let Some(o) = self.world.own.get_mut(&bid) {
+                        o.job = Job::Assist(lab);
+                        o.job_frame = g.frame;
+                    }
+                    self.search_end(bid, "assist");
+                    return;
+                }
+            }
+        }
         let Some(j) = jobs.into_iter().find(|j| j.value > 0.0) else {
-            self.help(g, bid, &eco);
-            self.search_end(bid, "help");
+            self.found_nothing.insert(bid, g.frame);
+            self.search_end(bid, "nothing");
             return;
         };
         if let Some((why, pd, pp)) = self.plan_was.remove(&bid) {
@@ -5782,79 +5884,6 @@ impl Brain {
             }
         }
         best
-    }
-
-    /// No job pays: add build power where it is spent - the nearest unfinished building of ours, else a lab.
-    fn help(&mut self, g: &mut Game, bid: i32, eco: &Eco) {
-        let _scope = crate::tape::Scope::new("help");
-        let Some((p, bdef)) = self.world.own.get(&bid).map(|o| (o.pos, o.def)) else {
-            return;
-        };
-        // the commander's help is a walk like its jobs, priced the same way (`com_risk`, along the engine's path): it
-        // adds at most what is left to build of the building, and a finished lab adds through the unit it is making,
-        // which is a candidate itself. Sent to the nearest by the straight line, the commander went to assist a Bulldog
-        // in our Vehicle Plant at (2329,1032) with every job at home priced below zero, and the path from (2061,1434)
-        // ran west through the middle: it was there at 23:05, fought there and died there at 24:25 (rs245 f=41171,
-        // the deep capture's `REPAIR 16412`, the only order it had)
-        let com = self.def(bdef).filter(|b| b.commander).map(|b| {
-            let (_, raider, ready) = self.spot_hold(g);
-            (b, self.at_stake(g, eco, b), self.com_hold(), raider, ready)
-        });
-        let mut why: Vec<String> = Vec::new();
-        let target = self
-            .world
-            .own
-            .values()
-            .filter(|o| o.id != bid && (!o.done || self.def(o.def).is_some_and(|d| d.factory)))
-            .filter(|o| {
-                let Some((b, stake, hold, raider, ready)) = com else {
-                    return true;
-                };
-                let Some(od) = self.def(o.def).filter(|_| !o.done) else {
-                    return false;
-                };
-                let left = (1.0 - o.progress).clamp(0.0, 1.0);
-                let rest = self.priced(od, eco) * left;
-                let busy = left * od.build_time / b.build_speed.max(f32::EPSILON);
-                let (risk, way, _, reach, caught, _) =
-                    self.com_risk_rel(g, b, bdef, p, o.pos, busy, stake, hold, (ready, raider));
-                let ok = risk < rest;
-                if !ok {
-                    why.push(format!(
-                        "{}#{}@{:.0},{:.0} rest={rest:.0} com_risk={risk:.0} way={way:.2} stake={stake:.0} hold={hold:.2} reach={reach:.1} busy={busy:.1} caught={caught:.2}",
-                        od.name, o.id, o.pos.x, o.pos.z
-                    ));
-                }
-                ok
-            })
-            .min_by(|a, b| {
-                (a.pos.d2(&p) + if a.done { self.map.0 } else { 0.0 })
-                    .total_cmp(&(b.pos.d2(&p) + if b.done { self.map.0 } else { 0.0 }))
-            })
-            .map(|o| (o.id, o.done));
-        if com.is_some() {
-            g.log(&format!(
-                "[ANV-HELP] f={} u={bid} at ({:.0},{:.0}) {} refused: {}",
-                g.frame,
-                p.x,
-                p.z,
-                target.map_or("none".to_string(), |(t, _)| format!("assist #{t}")),
-                why.join("; ")
-            ));
-        }
-        if let Some((t, done)) = target {
-            if done {
-                g.guard(bid, t, 0);
-            } else {
-                g.repair(bid, t, 0);
-            }
-            if let Some(o) = self.world.own.get_mut(&bid) {
-                o.job = Job::Assist(t);
-                o.job_frame = g.frame;
-            }
-        } else {
-            self.found_nothing.insert(bid, g.frame);
-        }
     }
 
     /// The spots extractor `opt` can take this frame, with what ours there extracts now (0 for a free spot): the same
@@ -6595,11 +6624,12 @@ impl Brain {
                     let rv = self.raid_value(d, k);
                     let fv = self.force_value(d, k, k * c) - rv;
                     format!(
-                        "{}={:.3}(n={k:.0} r={r:.2} dps={:.0} hp={:.0} c={c:.0} fight={fv:.0} raid={rv:.0})",
+                        "{}={:.3}(n={k:.0} r={r:.2} dps={:.0} hp={:.0} c={c:.0} cost={:.0} fight={fv:.0} raid={rv:.0})",
                         d.name,
                         p.0,
                         self.dps_vs(d, &them),
                         d.health,
+                        eco.cost(d),
                     )
                 })
                 .collect();

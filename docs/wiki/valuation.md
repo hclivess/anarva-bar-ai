@@ -64,6 +64,7 @@ in 2 minutes, all of them lost unfinished). With no unit of ours done, it is the
 | `use_m` | what one metal of our spending turns into: the jobs' own values over their costs (`worth / drawn`, at least 1) |
 | `p_m` | the price of one metal: `use_m` while metal holds our spending back, else 1 |
 | `p_e` | the price of one energy: `max((dem_m x use_m + lost_m) / dem_e, e_floor)` while energy income is under its demand, else `e_floor` |
+| `e_make` | metal per energy to make it: the cheapest energy producer our finished builders can build, `cost_m / (energy over H - cost_e)` (`energy_make_price`). What a draw pays for energy is `min(p_e, e_make)` (`Eco::cost`): a lab's unit priced at `p_e` read the Rocketeer at 2554 with the energy store full (self65: 123 idle lab reads, 152 units in 30 min from 12 labs). `p_e` itself stays the producers' price; capped there too, producers lost their worth and team 0 stopped at 111 e/s (self66) |
 | `e_floor` | `1 / e_per_m` when we own a converter, or a builder that can build one; else 0 |
 | `e_upkeep`, `e_build` | energy drawn by standing units (extractors, radar), and energy drawn by building |
 | `m_full` | the metal our extractors would make with full energy; `lost_m = m_full - m_inc` |

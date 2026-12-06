@@ -5,6 +5,37 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-06: idle labs priced out, the world model's held lab queue, constructors on the lab (sims self64-68)
+
+In-memory self-play on gate23's tape (Comet Catcher, Armada vs Cortex, both our Brain). 25 sims since gate23
+(self44-68), so the next real game comes after 25 more. Owner: "a lab where you produce nothing is completely worthless
+unlike a build turret", "most openers are with 2-3 lab-boosting constructors", "nobody builds hover platforms",
+"fallback? ... keep it simple".
+- **Every unit a lab makes counts by force** (`lab_output_value`). Until now only the share made before the armies meet
+  counted; the rest counted at metal x pM, so a unit of spilled metal was worth 0. Through that split a Hovercraft
+  Platform read 2557 against the Bot Lab's 2245 (gate23 sim f=16200; 0 of 3 same-map winners built one, 2 of 110 1v1
+  winners did, both on Supreme Isthmus).
+- **What a draw pays for energy is capped at what making the energy costs** (`Eco::e_make`, `energy_make_price`): the
+  cheapest energy producer our builders can build, cost_m / (energy over H - cost_e). At `p_e` a Rocketeer read 2554
+  with the energy store full: 123 idle lab reads, 152 units in 30 min from 12 labs (self65). `p_e` stays the
+  producers' price: with the cap there too, a Solar was worth nothing and team 0 stopped at 111 e/s (self66).
+- **Constructors on the lab, valued** (`assist_lab`, `[ANV-ASSIST]`): every pick prices the builder's time at each
+  producing lab over the lead job's seconds, from the metal nothing else spends. `help()` (the nearest unfinished
+  building, then a lab, unvalued, and only when no job paid) is gone, with `[ANV-HELP]`.
+- **A new lab is weighed against more turrets on a finished lab** (any lab, not just a twin): `alt` = what the lab
+  makes over that lab's output, plus the turrets the same flow would need.
+- **World model: a unit finished by an assisting builder left the lab's queue held for good** (`play.rs` lab step;
+  Recoil `CFactory::FinishBuild` lets it out whoever gave the last step). In self67, Bot Lab #1070 was `making` a
+  finished unit from 14:48 to 30:00: 34 lab decisions all game, both stores full, team 0 at 6.9 m/s at 30:00.
+- **self68** (all of the above): team 0 makes 200 m/s and 301 units at 30:00 from 1 Bot Lab, 2 Vehicle Plants and 1
+  Advanced Bot Lab, with 12 Construction Turrets, 100 lab assists and no Hovercraft Platform. Against the 3 same-map
+  winners (`vs_winners --map`): lab at 50 s (winners 77), metal income above theirs from 3:00 (22.7 vs 15.8 at 4:00),
+  army below theirs at 4:00-5:00 (378 vs 547, 606 vs 772). Top gap: the bank at 5:00, 1849 against 217. The metal is
+  there and the lab doesn't spend it: that's next.
+- Open: team 1 (Cortex) still put up one Hovercraft Platform at 2:43 (`lab:corhp v=862 made=7089 kept=5522`): the same
+  metal makes 28% more force as Halberds than through the Bot Lab, energy at pE=0.017. Find what the force model misses
+  about hovers on land. The `[ANV-FAC]` fighter line now ends with `cost=` (the unit at `Eco::cost`).
+
 ## 2026-12-06: gate23 LOSS at 21:45 (new gate tape); the opening's lab and extractors into an empty energy store
 
 **gate23** (214adb4, Comet Catcher, Armada vs Cortex, spectator note `docs/spectator/gate23.md`): LOSS at 21:45, below

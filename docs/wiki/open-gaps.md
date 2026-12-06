@@ -103,7 +103,7 @@ used ([frame-budget.md](frame-budget.md)).
 
 | Gap | Where |
 |---|---|
-| `help()`: a builder with no positive job **assists the nearest unfinished building, else a lab**; no value check except for the commander, whose walk is priced (`com_risk` against what is left to build, `[ANV-HELP]`) | econ.rs:4834 |
+| ~~`help()`~~ removed 2026-12-06: a builder assists a lab only when `assist_lab` values it over its lead job (`[ANV-ASSIST]`); with nothing worth doing it waits | jobs/nano.rs |
 | A nano turret **guards the nearest lab** in its reach when it finishes, for good | mod.rs:2097-2112 |
 | The D-gun counts **only enemies in sight**; units on radar on the line are ignored | mod.rs:2201 and on |
 | The army moves as **one body at its slowest member's speed**; only detachments (post, hunt, scout) split off | army.rs:1720 (`form_up`) |
@@ -124,4 +124,4 @@ exact 2^n order DP (now the local search in §6).
 4. **The priors** (§3): the uniform mix before sighting, stakes with their income taken as ours, their lab taking turns,
    and `share(0,0) = 0.5`. These shape every early fighter, tower and lab value.
 5. **Coarse searches and fixed windows** (§5-§7): batch doubling, the local order search, the 1 s hit window and the
-   1 s simulator step; `help()` for constructors and the nano guard are not valued at all.
+   1 s simulator step; the nano guard is not valued at all.

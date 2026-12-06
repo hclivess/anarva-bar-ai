@@ -1077,7 +1077,13 @@ impl Play {
                             f
                         }
                     };
-                    if self.build_step(t, f, df.build_speed, u) {
+                    // done either by its own step or by a builder guarding the lab (`Guard` helps what the lab makes, its
+                    // step can be the last): the lab lets it out either way, as the engine's factory does once the unit
+                    // is finished (Recoil `CFactory::FinishBuild`). Left to its own step, a unit finished by an assisting
+                    // builder held the queue for good (sim self67 14:48-30:00: Bot Lab #1070 `making` a finished unit,
+                    // 34 lab decisions all game, the store full)
+                    let done_by_other = self.units.get(&f).is_some_and(|x| x.built);
+                    if done_by_other || self.build_step(t, f, df.build_speed, u) {
                         // out in front of the lab (south: facing 0), done
                         let (_, zs) = self.foot(d, self.units[&u].facing);
                         let out = [pos[0], 0.0, (pos[2] + zs as f32 * SQ / 2.0 + SQ * 2.0).min(self.map_h)];

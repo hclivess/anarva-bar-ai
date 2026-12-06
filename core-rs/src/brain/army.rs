@@ -4269,6 +4269,27 @@ impl Brain {
             walk.len(),
             walk.join(" ")
         ));
+        // every unfinished building of ours, what it still owes and whether a builder works on it: the lab and turret jobs
+        // hold the owed metal against the store (`owed=`), and with no line saying which frames stood, self53's `owed=4199`
+        // against a full store (13:00, a lab read `free=13.7`) could not be traced
+        let frames: Vec<String> = self
+            .world
+            .own
+            .values()
+            .filter(|q| !q.done)
+            .filter_map(|q| {
+                let qd = self.def(q.def).filter(|qd| !qd.mobile)?;
+                let built = (q.hp / qd.health.max(f32::EPSILON)).clamp(0.0, 1.0);
+                let r = (qd.xsize.max(qd.zsize) * 8) as f32;
+                let on = builders.iter().filter(|o| match o.job {
+                    crate::world::Job::Build { pos, .. } => pos.d2(&q.pos) <= r,
+                    crate::world::Job::Assist(t) => t == q.id,
+                    _ => false,
+                }).count();
+                Some(format!("{}@{:.0},{:.0}:{:.2}:{:.0}:{on}", qd.name, q.pos.x, q.pos.z, built, qd.cost_m * (1.0 - built)))
+            })
+            .collect();
+        g.log(&format!("[ANV-FRAMES] f={} n={} {}", g.frame, frames.len(), frames.join(" ")));
     }
 }
 

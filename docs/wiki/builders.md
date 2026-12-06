@@ -107,7 +107,7 @@ its job list (`pick_jobs`) and the plans already played (`plan_seen`) kept; othe
 7. **Log:** `[ANV-PICK] f= u= H= pM= pE= dem=m/e upkeep= mInc= mFull= spend= room= nosite= | what:name@x,z v= t= note`
    (econ.rs:4564): the top three jobs, then the best of each other kind. `nosite=` names the options with no site found
    this pick (`site_miss`).
-8. No positive job: `help()` (below). Otherwise the first job is ordered (econ.rs:4607-4648): `g.build(builder, def,
+8. A producing lab worth more than the lead job takes the builder (`assist_lab`, [Lab assist](#lab-assist-assist_lab-jobsnanors)). No positive job: the builder waits (`found_nothing`). Otherwise the first job is ordered (econ.rs:4607-4648): `g.build(builder, def,
    pos, facing)` (facing from `facing_for`, [labs.md](labs.md)); a non-zero return is logged `[ANV-ORDER] f= u= build
    <name> at (x,y,z) ret=` (econ.rs:4615). The builder's older watch and late entries are dropped, the new order goes on
    the [order watch](orders.md), the site is claimed, and the builder records `spend = cost / busy` and
@@ -263,15 +263,17 @@ have already moves no metal (rs242); what a lab moves is capped by income and st
 8. **One site per lab** (econ.rs:1671-1705): the better of two sites of one lab is kept; the other goes in its note
    `[other_site@x,z ...]` (rs164, rs165).
 
-## Help (`help`, econ.rs:4834)
+## Lab assist (`assist_lab`, jobs/nano.rs)
 
-When no job is worth doing: repair the nearest unfinished building of ours; else guard the nearest lab (finished labs are
-counted as one map width farther, so an unfinished one is preferred). The job becomes `Assist`. A constructor's help has
-no value check ([open-gaps.md](open-gaps.md)). The commander's is priced like its jobs: it helps only an unfinished
-building whose metal left to build is worth more than its `com_risk` on the walk there (rs245: sent to assist a Bulldog
-across the middle, it died there at 24:25). **Log (commander):** `[ANV-HELP] f= u= at (x,z) assist #t|none refused:
-<name>#id@x,z rest= com_risk= way= stake= hold= reach= busy= caught=; ...` (econ.rs:4883). With nothing to help, the
-builder is marked `found_nothing` and waits its turn in the queue.
+After the jobs are weighed, the builder's time at each producing lab of ours (one with an order queued) is priced over
+the same seconds as the lead job: its build power adds `dm = lab draw x bp / lab bp` metal a second, from what nothing
+else spends (`free`: income, the store over the time left, less the spending; never less than the forecast's spill),
+valued as the lab's output (`lab_output_value`). Worth more than the lead job (or with no job paying, over the
+horizon), the builder guards the lab and its job becomes `Assist`. A player puts spare constructors on the lab when the
+store fills: winners' openers have 2-3 lab-boosting constructors (owner, 2026-12-06), and the old fallback (`help()`:
+nearest unfinished building, then a lab, unvalued) sent them only when nothing paid (self59-62: the metal store full
+from 6:00 to the end, the Bot Lab at its own 150 build power). `help()` is gone: no fallback, a builder with nothing
+worth doing waits. **Log:** `[ANV-ASSIST] f= u= lab #id v= over the lead v= t=|none [lab=name#id bp=/ dm= free= eFree= t=walk+left]`.
 
 ## Builder events
 

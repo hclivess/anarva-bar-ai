@@ -56,7 +56,8 @@ flowchart LR
 | `[ANV-STUCK]` | econ.rs:3299 | `#u site (x,z) best= for N s: out of reach` | [builders.md](builders.md) |
 | `[ANV-RECLAIM]` | econ.rs:4513 | `u= feature f at (x,z) v= t= rate= over ...`: a reclaim job taken | [builders.md](builders.md) |
 | `[ANV-RECLAIM] more queued` | econ.rs | `u= N more queued, S s busy`: the wrecks queued after the first | [builders.md](builders.md) |
-| `[ANV-HELP]` | econ.rs:4883 | `u= at (x,z) assist #t refused: <name#id@x,z rest= com_risk= way= stake= hold= reach= busy= caught=> ...`: the commander's assists priced above what they add | [builders.md](builders.md) |
+| `[ANV-ASSIST]` | econ.rs:5513 | `u= lab #id v= over the lead v= t=\|none [lab= bp= dm= free= eFree= t=]`: a builder put on a producing lab, worth more than its lead job | [builders.md](builders.md) |
+| `[ANV-FRAMES]` | army.rs:4292 | `n= name@x,z:built:owed:builders ...` once a minute: every unfinished building of ours, the metal it still owes and the builders on it | [builders.md](builders.md) |
 | `[ANV-RESCUE]` | econ.rs:2145, 4317, 5376 | `to (x,z) <how> rate= <note>`; `done`; `none: <why>` | [builders.md](builders.md) |
 | `[ANV-NANO]` | mod.rs:2112 | `#turret guards lab #lab d=` | [builders.md](builders.md) |
 | `[ANV-FAC] execute` | econ.rs:5583 | `<name> <kind> v= face= pM= useM= over= room= raid= meet= lives= dead= held= en= <prior_note> \| top 4 ... scout=` | [labs.md](labs.md) |

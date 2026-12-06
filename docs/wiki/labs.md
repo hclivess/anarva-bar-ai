@@ -87,10 +87,13 @@ faster with it, less what the metal it draws would make in our best lab now, les
 
 ### What a lab is worth (`lab_output_value`, econ.rs:1782-1861)
 
-Over the lab's options, with `early = clamp((meet - from) / span)` (the share of the time before the armies meet):
+Over the lab's options. Every unit made joins the army and fights for the rest of the game, so all `n` count by force
+(until 2026-12-06 only the share made before the armies meet did, the rest at metal x pM: a unit of spilled metal was
+worth nothing and a Hovercraft Platform read 2557 against a Bot Lab's 2245, gate23 sim f=16200; 0 of 3 same-map
+winners built one):
 
 - **constructor:** `constructor_value x min(n, 1)` (n = how many the metal and energy pay for);
-- **fighter:** `force_value(d, n x early, ...) + (used - n x cost) x pM - kept`, `kept = min(used, store room)`:
+- **fighter:** `force_value(d, n, ...) + (used - n x cost) x pM - kept`, `kept = min(used, store room)`:
   the fighters it makes at our metal and energy over the time, priced by the fight they change (below), plus the metal
   left over.
 

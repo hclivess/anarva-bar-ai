@@ -42,7 +42,17 @@ impl Brain {
                         .filter(|c| c.0 == opt && c.2 != bid)
                         .map(|c| (c.1, 0.0)),
                 )
-                .min_by(|x, y| x.0.d2(&o.pos).total_cmp(&y.0.d2(&o.pos)));
+                // the frame that stands soonest with this builder on it: its walk and what is left to build. The
+                // nearest, a claim at nothing done 220 from the builder was taken over our Hovercraft Platform at 0.46
+                // 160 further, and the frame stood unbuilt from 10:00 to the end with the metal store full (self60:
+                // `lab:armhp@1488,3552 ... frame=0.00` every pick, `[ANV-FRAMES] armhp@1664,3664:0.46:360:0`)
+                .min_by(|x, y| {
+                    let soon = |f: &(Vec3, f32)| {
+                        f.0.d2(&o.pos) / b.speed.max(f32::EPSILON)
+                            + (1.0 - f.1) * d.build_time / b.build_speed.max(f32::EPSILON)
+                    };
+                    soon(x).total_cmp(&soon(y))
+                });
             // the sites: about the builder, and about home - where the commander works and the first fighters stand.
             // Searched about the builder alone, the commander's walk chose the place: it built the corner extractor
             // first and the Bot Lab went up there, 1150 from home, and died to the first two Instigators at 2:32
@@ -158,8 +168,13 @@ impl Brain {
                 // (rs242 f=8955 `free=2.9 disp=4.4`) and a second Advanced Vehicle Plant (f=106905 `free=0.0 disp=19.7
                 // made=127938 kept=101688`) went up with income stuck at 41.9 and 4-5 of 6-7 labs idle; no Hooked
                 // winner built two of one lab before 8:49 (1415ee: Bot Lab, Aircraft Plant, Bot Lab)
+                // a finished one: a frame makes nothing and no turret helps it make anything. Counted, our only
+                // Hovercraft Platform, a frame at 0.46, was its own twin, priced as the turrets beside a platform we
+                // did not have (`alt=37`), and stood unbuilt from 8:00 to the end (self61 `lab:armhp@1664,3664
+                // v=-12808 frame=0.46 alt=37`)
                 let twin = self.world.own.values().any(|q| {
-                    self.def(q.def)
+                    q.done
+                        && self.def(q.def)
                         .is_some_and(|qd| qd.factory && qd.name == d.name)
                 });
                 // - and no more than our income and store can pay over that time: the spending of the moment is the
@@ -258,8 +273,27 @@ impl Brain {
                     .filter(|t| t.builder && !t.mobile && !t.factory && t.build_speed > 0.0)
                     .map(|t| eco.cost(t) / t.build_speed)
                     .fold(f32::INFINITY, f32::min);
-                let alt = if twin && turret.is_finite() && dm > 0.0 {
-                    flow / dm * d.build_speed * turret
+                // - and any new lab, not a twin alone: the same metal through a finished lab of ours with the turrets
+                // that draw it is the other way to spend it, worth what that lab makes of it less those turrets. A
+                // twin makes the same, so it is worth the turrets it saves (as before); a Hovercraft Platform beside our
+                // Bot Lab is worth only what its units add over the Bot Lab's. Weighed against nothing, a platform read
+                // `made=6511 v=5807` with the metal's other use left out (owner's game on Otago, 2026-12-06,
+                // `lab:armhp@8416,1216`), and Hovercraft Platforms went up on land maps (owner, 2026-12-06: "a lab where
+                // you produce nothing is completely worthless unlike a build turret"; sim self68: 1 Bot Lab, 12 turrets)
+                let alt = if turret.is_finite() && flow > 0.0 {
+                    self.world
+                        .own
+                        .values()
+                        .filter(|q| q.done)
+                        .filter_map(|q| self.def(q.def).filter(|qd| qd.factory && qd.build_speed > 0.0).map(|qd| (qd, q.pos)))
+                        .filter_map(|(ld, lp)| {
+                            let (ldm, _) = self.lab_draw(ld);
+                            (ldm > 0.0).then(|| {
+                                made - self.lab_output_value(g, eco, ld, lp, flow * left, e_free * left, tt + tb, left)
+                                    + flow / ldm * ld.build_speed * turret
+                            })
+                        })
+                        .fold(f32::INFINITY, f32::min)
                 } else {
                     f32::INFINITY
                 };

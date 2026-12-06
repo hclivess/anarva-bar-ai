@@ -137,4 +137,59 @@ impl Brain {
         }
         Then::NextKind
     }
+
+    /// A builder's build power at a lab of ours that is producing, over `window` seconds of its time: the units it adds,
+    /// from the metal and energy nothing else spends (as `job_nano`'s turret, which is the same build power at a cost).
+    /// The lab `(id, value, note)` worth most. A player puts spare constructors on the lab when the store fills; the
+    /// builder was sent to a lab only when no job paid, and then to the nearest unfinished building first (self59-62:
+    /// the metal store full from 6:00 to the end, the Bot Lab at its own 150 build power)
+    pub(crate) fn assist_lab(&self, g: &Game, eco: &Eco, bid: i32, window: f32) -> Option<(i32, f32, String)> {
+        let o = self.world.own.get(&bid)?;
+        let b = self.def(o.def).filter(|b| b.builder && b.mobile && b.build_speed > 0.0)?;
+        let owed: f32 = self
+            .world
+            .own
+            .values()
+            .filter(|q| !q.done)
+            .filter_map(|q| {
+                self.def(q.def)
+                    .filter(|qd| !qd.mobile)
+                    .map(|qd| qd.cost_m * (1.0 - q.hp / qd.health.max(f32::EPSILON)).clamp(0.0, 1.0))
+            })
+            .sum();
+        let mut best: Option<(i32, f32, String)> = None;
+        for q in self.world.own.values().filter(|q| q.done && q.id != bid) {
+            let Some(ldef) = self.def(q.def).filter(|qd| qd.factory && qd.build_speed > 0.0) else {
+                continue;
+            };
+            // a lab with nothing queued makes nothing faster
+            if g.unit_order_count(q.id) <= 0 {
+                continue;
+            }
+            let tt = self.travel_secs(g, b, o.pos, q.pos);
+            let left = window - tt;
+            if !tt.is_finite() || left <= 0.0 {
+                continue;
+            }
+            let (ldm, _) = self.lab_draw(ldef);
+            let dm = ldm * b.build_speed / ldef.build_speed;
+            let free = (eco.m_inc + (eco.m_cur - owed) / left - eco.spend_m)
+                .max(0.0)
+                .max(eco.spill_m / left);
+            let flow = dm.min(free);
+            let e_free = (eco.e_inc + eco.e_cur / left - eco.dem_e).max(0.0).max(eco.spill_e / left);
+            if flow <= 0.0 {
+                continue;
+            }
+            let v = self.lab_output_value(g, eco, ldef, q.pos, flow * left, e_free * left, tt, left);
+            if best.as_ref().is_none_or(|x| v > x.1) {
+                best = Some((
+                    q.id,
+                    v,
+                    format!("[lab={}#{} bp={:.0}/{:.0} dm={dm:.1} free={free:.1} eFree={e_free:.1} t={tt:.0}+{left:.0}]", ldef.name, q.id, b.build_speed, ldef.build_speed),
+                ));
+            }
+        }
+        best
+    }
 }
