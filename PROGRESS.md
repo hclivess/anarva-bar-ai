@@ -5,6 +5,25 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-06: the kill that ends the game is the game; in-memory games end (sims self114-116)
+
+- **The world model had no end.** Every real game is set up `deathmode=com` (`tools/run_match.py`), but a self-play
+  game ran to its minute limit: self114's copy lost its commander at 25:23 and its builders stood idle to 30:00
+  (`check_game`: FROZEN). The world now counts the teams with a commander alive once a second and, when one is out,
+  writes the harness's `decided` / `final` / `RESULT winners=` lines and stops. Self-play games now have a result
+  that `swing` and `batch` read. self115: team 0 wins at 25:24.
+- **Our army sat on a 3:1 lead for twelve minutes.** self115 13:00-19:00: ours 10.5k-27.7k against their 3.8k-17.0k,
+  yet `defend`. The commander attack read `com=1 case=out taken=15208 loss=345 home_lost=15315 keep=0.96`, `att` -4 to
+  -81. The kill was priced as material: all of theirs, against their army's raid on our base meanwhile. That raid
+  grows with our base, so the kill never paid. Under `deathmode=com` the kill ends the game, and nothing of ours can be
+  lost after it. A kill the fight finishes (`razed >= 1`, one survivor) now keeps all we hold too
+  (`standing_m + army_m`), less the raid and the fight's losses. self116: the attack goes in from 12:25 and their
+  commander dies at **14:45** (was 25:24). The same-map 1v1 winners ended theirs at 10.1, 14.5 and 18.0 minutes
+  (`runs/replays.db`, Comet Catcher Remake 1.8: Hellontoast twice, Artur91).
+- vs the same-map winners at 5:00 (self116): metal income 34.1 (22.7), army 1101 (772), bank 1079 (217); the bank is
+  the top gap.
+- perf_check gate23 PASS. Tests 23/23.
+
 ## 2026-12-06: no idle lab - eaten when idle, rebuilt if needed; reclaim in the forecast (vs95, sims self104-114)
 
 - **vs95 (real game, Comet Catcher, Armada vs Cortex): LOSS at 51:31**, below the same-map winners on both from 5:00;

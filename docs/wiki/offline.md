@@ -116,7 +116,13 @@ labs, straight-line walking, guard and repair, sight and radar, and combat from 
 It writes the record a real game writes (`runs/sim/<name>/g00/infolog.txt`, team 1 in `infolog_t1.txt`, a per-minute
 summary in `play.txt`), so `check_game`, `vs_winners`, `swing` and `overview` read it unchanged. Once a minute it writes
 the harness's truth line for both teams (`[HARNESS] stats f=.. team=.. army_m= static_m= m_inc= e_inc= m=cur/store
-e=cur/store`), as the engine's widget does, so `sim_check` sets the economy forecast against the world's truth too. 8 game minutes of
+e=cur/store`), as the engine's widget does, so `sim_check` sets the economy forecast against the world's truth too.
+The game ends as every real game is set up (`deathmode=com`, `tools/run_match.py`): once a second the world counts
+the teams with a commander alive (`customParams.iscommander`, `World::alive_teams`), and when one is out it writes
+the harness's `[HARNESS] decided ... dead=true`, `final` and `RESULT winners=` lines and stops (`game over at m:ss`
+in `play.txt`), so `swing` and `batch` read a self-play result as a real one. Before 2026-12-06 the world never
+ended: self114's copy lost its commander at 25:23 and its builders stood idle to 30:00, which `check_game` read as
+FROZEN. 8 game minutes of
 self-play take ~20 s (self09). With no engine in the loop every millisecond in `[ANV-TIME]` is the AI's or the
 world's: self06's first minute spent 19 s in the world's site search for 3 Floating Converters on a map with no water
 (fixed: the deepest point read once, the offset rings kept per radius), and 1.4 s before frame 0 on fields for move
@@ -134,7 +140,7 @@ What self-play found in the world itself (self01, 2026-12-03), each fixed in `pl
 
 Units walk at the engine's ground speed (uphill slope, water depth, terrain type: `ground::speed_mod`, the same the
 brain's walk fields cost by, for tanks, bots, hovercraft and ships; checked by `tools/parity.py`).
-Still unmodelled (features and reclaim, pathing round the ground, terrain under fire, the commander's death blast):
+Still unmodelled (features and their reclaim, pathing round the ground, terrain under fire, the commander's death blast):
 [SCRIPT_SIGHT.md](../../SCRIPT_SIGHT.md).
 
 ## What still needs a game

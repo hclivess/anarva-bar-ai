@@ -18,6 +18,8 @@
 //!     cost back at the end and no energy (BAR `modrules.lua` `unitMethod = 1`; Recoil `CUnit::AddBuildPower`);
 //!   - movement: straight at the def's speed;
 //!   - sight: an enemy is seen within the line of sight of a finished unit of ours, on radar within its radar range;
+//!   - the end: a team with no commander alive (`customParams.iscommander`) is out, as under the game's
+//!     `deathmode=com` (`World::alive_teams`; `examples/play.rs` writes the harness's result lines and stops);
 //!   - combat: each finished armed unit fires each weapon when reloaded at the enemy in range the engine would pick
 //!     (`pick_value`: nearness, hp, damage and worth), the weapon's damage to the target's armour class times its salvo.
 //!
@@ -218,6 +220,9 @@ pub struct Def {
     pub weapons: Vec<Wpn>,
     /// BAR converter: energy a second taken, metal per energy given
     pub conv: Option<(f32, f32)>,
+    /// `customParams.iscommander`: a team with none alive is out under the game's `deathmode=com`
+    /// (`tools/run_match.py`; BAR `game_end.lua`)
+    pub commander: bool,
 }
 
 fn load_def(f: &Facts, d: i32) -> Def {
@@ -307,6 +312,7 @@ fn load_def(f: &Facts, d: i32) -> Def {
         armor: g("getArmorType").max(0.0) as usize,
         weapons,
         conv: param("energyconv_capacity").zip(param("energyconv_efficiency")),
+        commander: params.iter().any(|p| p.0 == "iscommander"),
     }
 }
 
@@ -562,6 +568,20 @@ impl Play {
             }
         }
         self.com_def
+    }
+
+    /// the teams still in the game under `deathmode=com` (the setup every real game is played with,
+    /// `tools/run_match.py`): those with a commander alive, finished or not, as BAR's `game_end.lua` counts them
+    pub fn alive_teams(&mut self) -> Vec<i32> {
+        let ud: Vec<(i32, i32)> = self.units.values().map(|u| (u.team, u.def)).collect();
+        let mut alive: Vec<i32> = Vec::new();
+        for (t, d) in ud {
+            if !alive.contains(&t) && self.def(d).commander {
+                alive.push(t);
+            }
+        }
+        alive.sort();
+        alive
     }
 
     pub fn def(&mut self, d: i32) -> &Def {

@@ -107,6 +107,24 @@ fn main() {
             u.0 += (b.world.own.len() + b.world.enemies.len()) as f64;
             u.1 += 1.0;
         }
+        // the game's end under `deathmode=com` (every real game's setup, `tools/run_match.py`), checked once a second:
+        // the harness's lines as its widget writes them (`decided ... dead=true`, `RESULT winners=`), which `swing`
+        // and `batch` read for the result (self114: the copy's commander died at 25:23 and the game ran on to 30:00)
+        if teams > 1 && f % 30 == 0 {
+            let alive = w.borrow_mut().alive_teams();
+            if alive.len() < teams {
+                for t in (0..teams as i32).filter(|t| !alive.contains(t)) {
+                    let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] decided f={f} dead=true team={t}");
+                }
+                let ws: Vec<String> = alive.iter().map(|t| t.to_string()).collect();
+                let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] final f={f}");
+                let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] RESULT winners={}", ws.join(","));
+                let end = format!("game over at {}:{:02} (f={f}): winners={}", f / 1800, f / 30 % 60, ws.join(","));
+                println!("{end}");
+                let _ = writeln!(summary, "{end}");
+                break;
+            }
+        }
         if trace.is_some_and(|k| f % k == 0) {
             eprintln!("f={f}
 {}", w.borrow().describe());

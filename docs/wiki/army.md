@@ -233,6 +233,7 @@ All are compared on one scale: metal per second of the trip. The first strictly 
      razed    = min(our dps on the target x sqrt(keep) x min(t_hold, H) / hp of what the tower covers, 1)   (rs208)
      taken    = value under the target's covering tower x razed
                 their commander: all they own + it, only if razed >= 1                                     (rs255)
+                  + all we hold (standing_m + army_m) when its death ends the game: nothing is lost after it  (self115)
      approach = sum over towers on the line or at the target of dps x (their range - our range) / speed
      loss     = army_m x (1 - sqrt(keep)) + army_m x min(approach x (2 - razed) / our hp, 1)   (rs236: the way back)
      killed   = their_army_m x the guard's hp share of their army          (0 for their commander)

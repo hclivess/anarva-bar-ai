@@ -3069,9 +3069,17 @@ impl Brain {
                     // hp (and its guard's) down while they hold the field (`razed` reaches 1). A commander left wounded is
                     // repaired and takes nothing; the whole prize on a fight we can't finish sent the army out on keep 0.01
                     // (rs255 f=10350: `com=1 taken=4031 loss=838 keep=0.01 razed=0.02`, 15 lost for 3 Grunts)
+                    // - and when its death ends the game (`deathmode=com`) it is the game: nothing of ours can be lost after
+                    // the end, so the kill keeps all we hold for good, our base and our army, the raid and the fight's
+                    // losses taken from them below. Counted as material alone, the kill was worth all of theirs against
+                    // their army's raid on our base meanwhile, and the raid grew with our base: self115 13:00-19:00,
+                    // `com=1 case=out taken=15208 loss=345 home_lost=15315 keep=0.96`, att -4 to -81, 3x their army held
+                    // at home on `defend`; the game ended only at 25:24
                     let taken = if is_com {
                         if razed >= 1.0 {
-                            all_theirs + d.value(self.defs.e_per_m)
+                            all_theirs
+                                + d.value(self.defs.e_per_m)
+                                + if ends { standing_m + army_m } else { 0.0 }
                         } else {
                             0.0
                         }
