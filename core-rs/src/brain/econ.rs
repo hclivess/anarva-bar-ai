@@ -102,6 +102,12 @@ pub struct Eco {
     pub base: std::rc::Rc<super::sim::State>,
     pub gap_e: std::rc::Rc<Vec<f32>>,
     pub gap_m: std::rc::Rc<Vec<f32>>,
+    /// the baseline forecast's energy/s thrown away (or burned into a full metal store) at each whole second
+    /// (`sim::Out::e_spill`): what a new converter would turn into metal
+    pub e_thrown: std::rc::Rc<Vec<f32>>,
+    /// seconds the jobs under way run (the metal they still owe over what they draw, one at least): the energy the
+    /// forecast throws away while they run is energy nothing of ours was going to draw
+    pub run_now: f32,
     /// metal the baseline forecast throws away while our jobs under way run (the store full): metal spent from it costs
     /// nothing
     pub spill_m: f32,
@@ -512,6 +518,8 @@ impl Brain {
         eco.spill_e = mean(&out.e_spill, 0.0, now) * now;
         eco.base = std::rc::Rc::new(base);
         eco.gap_e = std::rc::Rc::new(out.e_gap);
+        eco.e_thrown = std::rc::Rc::new(out.e_spill.clone());
+        eco.run_now = now;
         eco.gap_m = std::rc::Rc::new(out.m_gap);
         eco
     }
@@ -1891,7 +1899,8 @@ impl Brain {
                     .min(self.foe_reach(g, p.pos))
             };
             // the raid standing there when it can first be there (raid_first, as every spot's risk reads it)
-            let (raid, en_raid, _) = self.raid_first(g, p.pos, ready, raider);
+            let (raid, en_raid, _) =
+                self.raid_aimed(g, p.pos, ready, raider, self.raid_first(g, p.pos, ready, raider));
             // the frame's health when the raid reaches it: the share of its build done by then (the build starts once the
             // builder is there, `busy` less the build time)
             let tb = self.build_secs(eco, b.build_speed, pd).max(f32::EPSILON);
@@ -6301,7 +6310,8 @@ impl Brain {
                     "cv.hold_miss",
                     (0.0, false, 0.0, 0.0, None),
                     || {
-                        let (raid, en_raid, _) = self.raid_first(g, s.pos, ready, raider);
+                        let (raid, en_raid, _) =
+                            self.raid_aimed(g, s.pos, ready, raider, self.raid_first(g, s.pos, ready, raider));
                     let held = self.spot_held_memo(s.pos, d, &raid, en_raid, whole, None);
                     let towered = self.tower_covers(s.pos, d);
                     let (back, won) = if towered {

@@ -202,16 +202,8 @@ impl Brain {
                     // with energy thrown away at 27.8/s and priced at pE=0.017 (self44 f=9781); spread as a rate over the
                     // lab's whole life it read `eFree=30.0` at f=1 with no job given and put the lab 20th (gate23)
                     .max(eco.spill_e / left);
-                let made = self.lab_output_value(
-                    g,
-                    eco,
-                    d,
-                    pos,
-                    flow * left,
-                    e_free * left,
-                    tt + tb,
-                    left,
-                );
+                // - or with the energy it needs, bought (Brain::fed_output)
+                let (made, e_free, e_bought) = self.fed_output(g, eco, d, pos, flow, e_free, tt + tb, left);
                 if free < dm && flow * left > 0.0 {
                     lab_rate = lab_rate.max((made + flow * left) / (flow * left));
                 }
@@ -253,7 +245,7 @@ impl Brain {
                 // meet was force while the new lab's later share was metal at pM, and the delay itself read as a gain
                 // (rs206 f=3660: a second Bot Lab at pM=14.04, `free=0.0 disp=7.3 made=70854 kept=62389`, while the
                 // first one's metal at 4/s already went to Construction Bots; the winners add build power there)
-                let v = made - kept - cost_left;
+                let v = made - kept - cost_left - e_bought;
                 // - and a lab like one we have is one way to put that metal into the same units: build power at the one we
                 // have is the other, a construction turret any builder of ours can put beside it (the same draw a unit of
                 // build power, `lab_draw` scaled as `job_nano`). Of two ways to the same output the cheaper is the one
@@ -297,7 +289,7 @@ impl Brain {
                 } else {
                     f32::INFINITY
                 };
-                let v = v.min(alt - cost_left);
+                let v = v.min(alt - cost_left - e_bought);
                 // at face, metal at 1: the job's record prices pM (`worth / drawn` of the jobs under way), so a lab valued
                 // at pM fed pM itself (rs085: `pM=10.56` at 23:00 with metal stalled and 183 energy/s wasted, extractors
                 // at v=36404 and a converter at 154)
@@ -363,7 +355,7 @@ impl Brain {
                         planned_e = (dm, de);
                     }
                 }
-                let note = format!("[{lab_note} frame={done_part:.2} alt={alt:.0} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} made={made:.0} stakes={:.0} us={:.0} en={:.0}]", b.build_speed + spare, crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
+                let note = format!("[{lab_note} frame={done_part:.2} alt={alt:.0} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} eBought={e_bought:.0} made={made:.0} stakes={:.0} us={:.0} en={:.0}]", b.build_speed + spare, crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
                 out.push(Pick {
                     def: opt,
                     pos,
@@ -378,5 +370,54 @@ impl Brain {
         }
         (cx.planned, cx.planned_e, cx.lab_rate) = (planned, planned_e, lab_rate);
         Then::NextKind
+    }
+}
+
+impl Brain {
+    /// What a lab `d` at `pos` makes of `flow` metal a second over `left` seconds from `start`, with the energy left free
+    /// (`e_free` a second) or with the energy it needs bought from the cheapest energy producer our builders can put up,
+    /// whichever leaves more: (made, the energy a second it runs on, the producers' price). Valued on the free energy
+    /// alone, nothing spending read as energy to spare (pE=0.017) and a new lab or turret as unfed: a second Bot Lab at
+    /// `free=32.0 eFree=14.1 made=3461 v=-257` with metal at 1643/1750 and 34 metal/s coming in (sim self77 f=8100-8926;
+    /// the same-map winners bank 217 at 5:00). A player builds the lab, or the turret, with its energy
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn fed_output(
+        &self,
+        g: &Game,
+        eco: &Eco,
+        d: &Def,
+        pos: Vec3,
+        flow: f32,
+        e_free: f32,
+        start: f32,
+        left: f32,
+    ) -> (f32, f32, f32) {
+        let made_free = self.lab_output_value(g, eco, d, pos, flow * left, e_free * left, start, left);
+        let (ldm, lde) = self.lab_draw(d);
+        let e_need = if ldm > 0.0 { flow * lde / ldm } else { 0.0 };
+        if e_need <= e_free {
+            return (made_free, e_free, 0.0);
+        }
+        let per_e = self
+            .world
+            .own
+            .values()
+            .filter(|q| q.done)
+            .filter_map(|q| self.def(q.def).filter(|qd| qd.builder && qd.mobile))
+            .flat_map(|qd| qd.options.iter())
+            .filter_map(|&t| self.def(t))
+            .filter(|t| !t.mobile && t.make_e > 0.0 && t.cost_m > 0.0)
+            .map(|t| eco.cost(t) / t.make_e)
+            .fold(f32::INFINITY, f32::min);
+        if !per_e.is_finite() {
+            return (made_free, e_free, 0.0);
+        }
+        let fed = self.lab_output_value(g, eco, d, pos, flow * left, e_need * left, start, left);
+        let paid = (e_need - e_free) * per_e;
+        if fed - paid > made_free {
+            (fed, e_need, paid)
+        } else {
+            (made_free, e_free, 0.0)
+        }
     }
 }

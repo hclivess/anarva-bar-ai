@@ -113,6 +113,35 @@ unlike a build turret", "most openers are with 2-3 lab-boosting constructors", "
   metal makes 28% more force as Halberds than through the Bot Lab, energy at pE=0.017. Find what the force model misses
   about hovers on land. The `[ANV-FAC]` fighter line now ends with `cost=` (the unit at `Eco::cost`).
 
+## 2026-12-06: sims self78-88: a lab fed with the energy it buys; the converter read off the jobs under way
+
+In-memory self-play on the gate23 tape (Comet Catcher, Armada vs Cortex, 30 min), team 0 against the same-map winners:
+
+| sim | change | 3:00 m_inc | 5:00 m_bank | 5:00 army |
+|---|---|---|---|---|
+| self77 | before | 18.1 | 1800 | 777 |
+| self79/88 | lab and turret priced fed (`fed_output`) | 18.1 | 1749 | 723 |
+| self80-85 | + spare metal in the lab's `free` (`Eco::m_spare`) | 4.3-9.9 | 1-67 | 408-615 |
+| winners | | 13.5 | 217 | 772 |
+
+- **A lab and a turret are priced with the energy they buy** (`Brain::fed_output`, jobs/lab.rs): valued on free energy
+  only, nothing spending read as no energy to spare and a second Bot Lab as unfed (self77 f=8100-8926 `free=32.0
+  eFree=14.1 made=3461`, metal 1643/1750). Notes gain `eBought=`.
+- **Tried and taken out: `Eco::m_spare`** (the forecast's unspent metal in the lab's `free`). The forecast holds no
+  jobs past the builders' planned ones, so it read the whole income as spare: the lab at 0:16 (self83) and an Energy
+  Converter at 1:14 that emptied the energy store (self80/81/84/85: the extractors lost upkeep, metal income 5.4 at
+  3:00). The tail is not spare metal.
+- **The converter's energy** is now the forecast's spill over the run of the jobs under way (`Eco::run_now`), not this
+  moment's flows: `over=18.5` to the planned jobs' end at f=2221, `over=0.0` over the jobs under way (self88). The old
+  room/asked/pulled/m_share formula is gone. A `lost` term (the converter's draw against the totals) read 0 (a shortage
+  only delays jobs) and was taken out.
+- **The aimed raid** (est/raid.rs `raid_aimed`, `front_lead`): posts and the hold judge raids where they land.
+- Gap now: the bank. Income runs above the winners (5:00 31.8 vs 22.7) and the army at theirs (723 vs 772), but 1749
+  metal sits unspent at 5:00: the turret is chosen at 4:30 (f=8086, `nano v=11082 t=140`), the twin Bot Lab rightly
+  priced below it (`alt=43`, `v=-417`). Spending lags the income by a build.
+- **perf_check gate23: FAIL** (committed 14fd826 too: 51 ms at 6:00; now 66 ms, `lab.out` 19 ms/38 calls from the fed
+  price's second valuation, `site=35/71`). The open 6:00 frame noted with gate23. Tests 23/23. Sims since gate23: 45.
+
 ## 2026-12-06: gate23 LOSS at 21:45 (new gate tape); the opening's lab and extractors into an empty energy store
 
 **gate23** (214adb4, Comet Catcher, Armada vs Cortex, spectator note `docs/spectator/gate23.md`): LOSS at 21:45, below

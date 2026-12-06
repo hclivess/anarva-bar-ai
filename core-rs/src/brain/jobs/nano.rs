@@ -88,16 +88,8 @@ impl Brain {
                     // with energy thrown away at 27.8/s and priced at pE=0.017 (self44 f=9781); spread as a rate over the
                     // lab's whole life it read `eFree=30.0` at f=1 with no job given and put the lab 20th (gate23)
                     .max(eco.spill_e / left);
-                let made = self.lab_output_value(
-                    g,
-                    eco,
-                    ldef,
-                    lp,
-                    flow * left,
-                    e_free * left,
-                    tt + tb,
-                    left,
-                );
+                // with the energy it needs bought where that leaves more (Brain::fed_output, as a lab's)
+                let (made, e_free, e_bought) = self.fed_output(g, eco, ldef, lp, flow, e_free, tt + tb, left);
                 // what it takes leaves our spending only once the turret works (tt + tb), with the same energy: valued
                 // from now, the kept units met the enemy early (force) while the turret's met it late, so the turret
                 // read as a loss whatever it added (rs206 f=1785: `nano:armnanotc v=-3686 made=7566 kept=10966`;
@@ -116,9 +108,9 @@ impl Brain {
                 } else {
                     0.0
                 };
-                let v = made - kept - eco.cost(d);
+                let v = made - kept - eco.cost(d) - e_bought;
                 if best.as_ref().is_none_or(|x| v > x.0) {
-                    best = Some((v, tt + tb, pos, format!("[lab={} bp={:.0}/{:.0} dm={dm:.1} free={free:.1} disp={disp:.1} made={made:.0} kept={kept:.0} left={left:.0}]", ldef.name, d.build_speed, ldef.build_speed), tt));
+                    best = Some((v, tt + tb, pos, format!("[lab={} bp={:.0}/{:.0} dm={dm:.1} free={free:.1} disp={disp:.1} eBought={e_bought:.0} made={made:.0} kept={kept:.0} left={left:.0}]", ldef.name, d.build_speed, ldef.build_speed), tt));
                 }
             }
             if let Some((v, busy, pos, note, _)) = best {

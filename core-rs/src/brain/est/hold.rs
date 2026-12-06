@@ -63,7 +63,8 @@ impl Brain {
         drop(_m1);
         let _m2 = TimeOnDrop::new(self, "mex.held");
         // the raid as it stands when it can first be there (raid_by)
-        let (raid, raid_hp, arrive) = self.raid_first_memo(g, at, ready, raider);
+        let (raid, raid_hp, arrive) =
+            self.raid_aimed(g, at, ready, raider, self.raid_first_memo(g, at, ready, raider));
         let held = if towered { 0.0 } else { self.spot_held_memo(at, d, &raid, raid_hp, whole, None) };
         // a spot the raid takes is not lost for good: our army comes back to it, wins it at its share against
         // the raid and the extractor goes up again - the income runs again from then, for a second extractor's

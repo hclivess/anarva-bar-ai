@@ -190,24 +190,24 @@ radars other builders are walking to build both count (owner, 2026-12-02, Comet 
 (`cover` = the new share of the line home-enemy_home under radar, the union of the radars' spans; rs055, rs056, rs259).
 **Note:** `[lost= secs= answered= unknown_m= covered=/way cover= info=]`.
 
-### Converter (jobs/converter.rs:18-80)
+### Converter (jobs/converter.rs:18-69)
 
 **Options:** each converter (`energyconv_capacity`, `energyconv_efficiency`), at a site within
 `max(build distance, speed x (H - build))` of home (rs116).
 **Value:**
 
 ```
-room    = energy store room / left
-m_run   = share of metal demand that income and store cover (1 with no demand)
-asked   = (dem_e - upkeep) x m_run + upkeep
-m_share = metal used / metal pulled (the share of the metal draw that runs)
-pulled  = upkeep + (energy pull - upkeep) x m_share      (rs193)
-over    = max(e_inc - max(energy use, pulled, asked) - room, 0)
-m       = min(over, capacity) x efficiency
-v       = m x pM x left - cost
+over  = mean energy the baseline forecast throws away (Out::e_spill), over the run of the jobs under way (Eco::run_now)
+spill = metal the forecast already throws away / H                 (self47: 62 converters with the metal store full)
+m     = max(min(over, capacity) x efficiency - spill, 0)
+v     = m x pM x left - cost
 ```
 
-**Note:** `[over= asked= pulled= m_share= m_run= have= cap= m=]`.
+`over` is read off the forecast, not this moment's flows: a Bot Lab between two orders left its 83 e/s out and a
+converter at 1:14 emptied the store (self80). It stops where the jobs under way end: past them the forecast holds only
+the builders' planned jobs, then none, and throws away all it makes (`over=30.0` averaged to H, `over=18.5` to the
+planned jobs' end, both with the store empty in 30 s, sim self81/84; `over=0.0` over the jobs under way, self82/88).
+**Note:** `[over= spill= have= cap= m=]`.
 
 ### Energy (jobs/energy.rs:14-96)
 
@@ -235,7 +235,13 @@ extra useful energy adds `more x (per_e x price - e_floor) x left` (rs120, rs132
 
 **Options:** each immobile builder, at a site in its build distance of one of our labs (rs106).
 **Value:** what the lab makes more with this build power (`lab_output_value` on the free or moved metal over `left`),
-minus what the moved metal would make in our best lab now, minus cost (rs206).
+minus what the moved metal would make in our best lab now, minus cost (rs206), minus the energy it buys
+(`fed_output`, below). **Note** gains `eBought=`.
+
+**Fed output** (`Brain::fed_output`, jobs/lab.rs, used by the lab and the turret): a lab short of the energy its
+units draw (`lab_draw`: flow x energy/metal) makes less than its metal can. Fed, it makes the output at the full
+energy, less the energy a second it lacks bought once, at the cheapest producer our builders can make (cost / energy
+a second). The fed value is taken only when it beats the unfed one (sim self79: Brier 0.160, opening unchanged).
 **Finished:** guards the nearest lab (`on_finished`, `[ANV-NANO] #u guards lab #l d=`, mod.rs:2112). This is fixed, not
 valued.
 

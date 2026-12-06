@@ -200,6 +200,8 @@ pub struct Brain {
     /// `raid_first` at a tower site for this frame, by site, `ready` and `raider` (their bits): every builder's tower job
     /// asked it for the same sites (rs265 decide 20:00: `tower.raid=4617/585933`)
     pub raid_first_cache: memo::Memo<(u32, u32, u32, u32), (Vec<(i32, f32)>, f32, f32)>,
+    /// `Brain::front_lead`: the frame it was worked out on and their largest lead over our fighters at any building of ours
+    pub front_cache: std::cell::Cell<(i32, f32)>,
     /// `spot_held` this frame by its inputs (`spot_held_memo`): the same spot, raid and extractor for every builder
     pub held_cache: memo::Memo<HeldKey, f32>,
     /// the frame's share of looks and the pick's charge (`budget::Budget`)
@@ -809,6 +811,7 @@ impl Brain {
             stall_inc_seen: std::cell::Cell::new((u32::MAX, i32::MIN / 2)),
             e_low: std::cell::Cell::new((-1, 0.0, 0.0)),
             raid_first_cache: memo::Memo::new("raid_first_cache", memo::Forget::Update),
+            front_cache: std::cell::Cell::new((-1, f32::NEG_INFINITY)),
             held_cache: memo::Memo::new("held_cache", memo::Forget::Update),
             budget: Default::default(),
             hold_seen: Default::default(),

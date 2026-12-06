@@ -453,6 +453,65 @@ impl Brain {
         self.raid_then(g, at, arrive)
     }
 
+    /// The seconds before our first fighter can fire at `at`: an armed ground unit of ours, the commander too, from where
+    /// it stands (its walk less its reach)
+    pub(crate) fn ours_in(&self, at: Vec3) -> f32 {
+        self.world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter_map(|o| self.def(o.def).map(|d| (o, d)))
+            .filter(|(_, d)| d.mobile && d.is_armed() && !d.flies && (!d.builder || d.commander))
+            .map(|(o, d)| (o.pos.d2(&at) - d.range_ground).max(0.0) / d.speed.max(f32::EPSILON))
+            .fold(f32::INFINITY, f32::min)
+    }
+
+    /// Their lead at `at`: the seconds their first raider has there before our first fighter can answer it
+    pub(crate) fn lead_at(&self, g: &Game, at: Vec3, ready: f32, raider: f32) -> f32 {
+        let arrive =
+            (ready + at.d2(&self.enemy_home) / raider.max(f32::EPSILON)).min(self.foe_reach(g, at));
+        self.ours_in(at) - arrive
+    }
+
+    /// Their largest lead at any building of ours, standing or a frame: where their army goes first. Once a frame
+    pub(crate) fn front_lead(&self, g: &Game, ready: f32, raider: f32) -> f32 {
+        let (f, v) = self.front_cache.get();
+        if f == g.frame {
+            return v;
+        }
+        let v = self
+            .world
+            .own
+            .values()
+            .filter(|o| self.def(o.def).is_some_and(|d| !d.mobile))
+            .map(|o| self.lead_at(g, o.pos, ready, raider))
+            .fold(f32::NEG_INFINITY, f32::max);
+        self.front_cache.set((g.frame, v));
+        v
+    }
+
+    /// The raid at a site we weigh (raid_first), aimed as a player aims one: their army is one force and goes first to
+    /// the building of ours where it has the most time before our fighters answer. A site with less lead than that is
+    /// behind our front: the raid meets the front first, and our fighters meet the raid there. Counted at every site at
+    /// once, their whole army stood at each: the corner extractor (600,872) read `raid=17.4 held=0.00` at 5:40 with all 15
+    /// Cortex units 5,000+ away, and 61 of 62 buildings priced under 0.25 stood through their horizon (sim self75,
+    /// hold_check); the same in self74 (45 of 46). Vritrasura (#145 thread): a site past the front is the one the front
+    /// can't back, whatever it is worth
+    pub(crate) fn raid_aimed(
+        &self,
+        g: &Game,
+        at: Vec3,
+        ready: f32,
+        raider: f32,
+        r: (Vec<(i32, f32)>, f32, f32),
+    ) -> (Vec<(i32, f32)>, f32, f32) {
+        if r.0.is_empty() || self.lead_at(g, at, ready, raider) >= self.front_lead(g, ready, raider) {
+            r
+        } else {
+            (Vec::new(), 0.0, r.2)
+        }
+    }
+
     pub fn raid_first_memo(
         &self,
         g: &Game,

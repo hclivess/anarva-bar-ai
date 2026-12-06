@@ -197,11 +197,13 @@ impl Brain {
                     .min(self.foe_reach(g, at));
                 let raid = {
                     let _t = TimeOnDrop::new(self, "tower.raid");
-                    if tt + tb > raid_at {
-                        self.raid_then(g, at, tt + tb).0
+                    // aimed: a tower behind our front meets the raid only once the front is past (Brain::raid_aimed)
+                    let r = if tt + tb > raid_at {
+                        self.raid_then(g, at, tt + tb)
                     } else {
-                        self.raid_first_memo(g, at, ready, raider).0
-                    }
+                        self.raid_first_memo(g, at, ready, raider)
+                    };
+                    self.raid_aimed(g, at, ready, raider, r).0
                 };
                 // one entry per kind: force_of weighs each pair of kinds, so a raid of 40 Grunts listed one by one
                 // against 100 buildings one by one was 4000 pairs for what 2 kinds against 10 tell (rs228 f=48600)
