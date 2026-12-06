@@ -681,6 +681,31 @@ impl Brain {
     }
 
     /// Our ground fighters (the commander among them) that reach `at` within `t` seconds, as a force against `them`.
+    /// The seconds between a raid on `at` coming into our sight or radar and its first shot: the radius around `at` that
+    /// we surely see (each eye's radius less its distance; `own` the building's own sight once it stands), less the
+    /// raid's reach, at its fastest raider's speed. A player answers a raid from the moment it shows; counted only from
+    /// its first shot, every place away from the army read as lost (sim self70 4:00: the Construction Turret by our lab
+    /// `place=0.00` with no raid within 950 of it until 8:00; self71: 13 extractors before 10:00 priced 0.04, 3
+    /// buildings lost all game)
+    pub fn warning(&self, at: Vec3, own: f32, them: &[(i32, f32)]) -> f32 {
+        let cover = self
+            .own_lists()
+            .eyes
+            .iter()
+            .map(|&(p, r)| r - p.d2(&at))
+            .fold(own, f32::max);
+        let fast = them
+            .iter()
+            .filter_map(|&(i, _)| self.def(i))
+            .filter(|d| d.range_ground > 0.0)
+            .map(|d| d.speed)
+            .fold(0.0, f32::max);
+        if fast <= 0.0 {
+            return 0.0;
+        }
+        (cover - self.raid_reach(them)).max(0.0) / fast
+    }
+
     pub fn fighters_in_time(&self, at: Vec3, t: f32, them: &[(i32, f32)]) -> Force {
         let mut have = Force::default();
         // each kind's force against them once, not once per unit

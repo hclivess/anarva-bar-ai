@@ -96,6 +96,9 @@ pub struct Counters {
 pub struct OwnLists {
     pub fighters: Vec<(Vec3, i32)>,
     pub towers: Vec<(Vec3, i32)>,
+    /// what of ours sees or hears: (where, its sight or radar radius, the larger), for the warning a raid gives as it comes
+    /// into view (`Brain::warning`)
+    pub eyes: Vec<(Vec3, f32)>,
 }
 
 /// A commander's route: each place it builds at, and when the build there is done (game seconds)
@@ -1031,6 +1034,9 @@ impl Brain {
             }
             if !d.mobile && d.is_armed() && d.range_ground > 0.0 {
                 l.towers.push((o.pos, o.def));
+            }
+            if d.los.max(d.radar) > 0.0 {
+                l.eyes.push((o.pos, d.los.max(d.radar)));
             }
         }
         let l = std::rc::Rc::new(l);

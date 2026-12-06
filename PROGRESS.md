@@ -5,6 +5,25 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-06: posts fight the raider where it hits; Geothermals only on vents in the world (sims self70-74)
+
+31 sims since gate23 (self44-74). Owner: "He will win who knows how to handle BOTH superior and inferior forces";
+Vritrasura: a Geothermal taken at any cost, ahead of a front that can't follow, costs the lab and then the front.
+- **The in-memory world now writes its truth** (`g00/truth.txt`: born, done, dead with the killer's team, and each armed
+  unit's place once a second), and `hold_check.py runs/sim/<name> [--team 1]` scores the hold price on it.
+- **self72: the superior force stood idle.** 20 of 23 Advanced Bot Lab frames died at (1768,3672) at 20:35-23:30 to a
+  Leveler and a Thug. Meanwhile 169 of our armed units stood 300-600 away, 102 of them "kept at (1480,4058)" by a post
+  that held at the unit it guarded (`won=0.99` was right: 57,286 against 25,968). **Fix (army.rs):** a post whose raider is
+  hitting ours goes to where it hits. `a <= gs` still drops a post that would lose there (`[ANV-POST] ... on=hit|guard|hunt`).
+- **The hold price counts the warning** (raid.rs `warning`, hold.rs): the time from the raid entering our sight or radar to its
+  first shot is added to the defence's time (docs/wiki/raid-model.md).
+- **The world let Geothermals stand anywhere.** On this map the engine found no vent in the whole map (gate23 f=60433,
+  radius 36,470: -1). The model let 92 Geothermals up (self73) and 72 for Cortex (self71). Every sim's energy since gate23
+  is off by that. Now a vent-only kind stands only where the tape's engine gave it a site (play.rs `vents`).
+- **self74** (the first sim with real vents): army 30:00 ours 36,178, Cortex 2,972; our units lost 1,170 against 1,868 of
+  theirs. vs same-map winners: unspent metal 5:00 **1116** (winners 217, the top gap), army 4:00 399 (547),
+  5:00 690 (772), metal income 5:00 27.8 (22.7). hold_check Cortex: Brier 0.460, Advanced Solars priced 0.99 with 4 of 22 kept.
+
 ## 2026-12-06: the economy forecast keeps the builders' planned jobs (sim self69)
 
 26 sims since gate23 (self44-69).

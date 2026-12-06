@@ -2605,7 +2605,12 @@ impl Brain {
                         ));
                         continue;
                     }
-                    let at = match guarded {
+                    // - but a raider hitting ours now is fought where it hits, whatever the post guards: kept by the
+                    // unit it was sent to, 102 of our units stood at (1480,4058) while a Leveler and a Thug 480 away killed
+                    // 10 Advanced Bot Lab frames in 13 s (sim self72 20:35-20:53, truth.txt: 169 armed units of ours within
+                    // 600, `kept at (1480,4058) n=102 ... t_fight=0`). Whether it is worth meeting there is the same test
+                    // below (`a <= gs` drops it): a superior force goes, an inferior one does not feed itself to it
+                    let at = match guarded.filter(|_| shot_at.is_none()) {
                         Some(o) => match self.world.own.get(&o) {
                             Some(q) => q.pos,
                             None => {
@@ -2674,8 +2679,8 @@ impl Brain {
                         continue;
                     }
                     notes.push(format!(
-                        "[ANV-POST] f={f} #{rid} kept at ({:.0},{:.0}) n={} a={a:.0} gs={gs:.0} t_fight={t_fight:.0} t_raider={t_raider:.0} t_back={t_back:.0}",
-                        at.x, at.z, group.len()
+                        "[ANV-POST] f={f} #{rid} kept at ({:.0},{:.0}) n={} a={a:.0} gs={gs:.0} t_fight={t_fight:.0} t_raider={t_raider:.0} t_back={t_back:.0} on={}",
+                        at.x, at.z, group.len(), if shot_at.is_some() { "hit" } else if guarded.is_some() { "guard" } else { "hunt" }
                     ));
                     for &u in &group {
                         posts.insert(u, at);

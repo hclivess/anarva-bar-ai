@@ -153,6 +153,12 @@ fn main() {
     for l in &mut logs {
         let _ = l.flush();
     }
+    {
+        let mut tr = std::io::BufWriter::new(std::fs::File::create(format!("{g00}/truth.txt")).expect("truth"));
+        for l in &w.borrow().truth {
+            let _ = writeln!(tr, "{l}");
+        }
+    }
     let p = w.borrow();
     let mut built: std::collections::BTreeMap<(i32, String), u32> = Default::default();
     let names: Vec<(i32, i32)> = p.units.values().map(|u| (u.team, u.def)).collect();

@@ -7,6 +7,7 @@ against the truth of the same game (the deep capture, `game_view.py capture <run
 up at that spot after the pick, and whether the enemy killed it within the pick's horizon (`H=`, seconds).
 
     python -I tools/hold_check.py rs263 [rs262 ...] [--log file]
+    python -I tools/hold_check.py runs/sim/self71 [--team 1]   (an in-memory game: its g00/truth.txt is the truth)
 
 `--log` reads the picks from another log, the decision replay of the same game with today's code:
     (cd core-rs && cargo run --release --example decide -- ../runs/rs263/g00 --grep ANV-PICK) > picks.txt
@@ -47,24 +48,51 @@ def picks(log):
     return out
 
 
-def judge(run, log, team):
+def from_truth(path, team, defs):
+    """an in-memory game's truth (`play`'s `g00/truth.txt`, src/play.rs `Play::truth`) as the deep capture's rows: our units
+    (u, def, x, z, born_f, died_f, killer_team, done_f), the last frame, and where their armed units stood each second"""
+    units, their, end = {}, {}, 0
+    for line in open(path, encoding="utf-8"):
+        w = line.split()
+        if len(w) < 7:
+            continue
+        kind, f, t, u, d, x, z = w[0], int(w[1]), int(w[2]), int(w[3]), w[4], float(w[5]), float(w[6])
+        end = max(end, f)
+        if kind == "pos":
+            k = defs.get(d)
+            if t != team and k and k[1] and not k[2] and not k[3]:
+                their.setdefault(f, []).append((x, z, k[0]))
+        elif t == team:
+            if kind == "born":
+                units[u] = [u, d, x, z, f, None, None, None]
+            elif kind == "done" and u in units:
+                units[u][7] = f
+            elif kind == "dead" and u in units:
+                units[u][5], units[u][6] = f, int(w[7]) if len(w) > 7 else None
+    return [tuple(v) for v in units.values()], end, their
+
+
+def judge(run, log, team, truth=None):
     rid = f"ours-{run}"
     db = sqlite3.connect(os.path.join(ROOT, "runs", "replays_deep.db"))
-    units = db.execute(
-        "select u,def,x,z,born_f,died_f,killer_team,done_f from d_unit where replay_id=? and team=?", (rid, team)).fetchall()
-    if not units:
-        print(f"{run}: no deep capture - run: python -I tools/game_view.py capture {run}")
-        return []
-    end = db.execute("select max(f) from d_pos where replay_id=?", (rid,)).fetchone()[0] or 0
     defs = {r[0]: r[1:] for r in db.execute("select name,range,armed,air,static from unitdefs")}
-    # where their armed ground units stood, each sampled second (the capture's step), with their reach
-    their = {}
-    for f, x, z, d in db.execute(
-            "select p.f,p.x,p.z,u.def from d_pos p join d_unit u on u.replay_id=p.replay_id and u.u=p.u "
-            "where p.replay_id=? and u.team!=?", (rid, team)):
-        k = defs.get(d)
-        if k and k[1] and not k[2] and not k[3]:
-            their.setdefault(f, []).append((x, z, k[0]))
+    if truth and os.path.exists(truth):
+        units, end, their = from_truth(truth, team, defs)
+    else:
+        units = db.execute(
+            "select u,def,x,z,born_f,died_f,killer_team,done_f from d_unit where replay_id=? and team=?", (rid, team)).fetchall()
+        if not units:
+            print(f"{run}: no deep capture - run: python -I tools/game_view.py capture {run}")
+            return []
+        end = db.execute("select max(f) from d_pos where replay_id=?", (rid,)).fetchone()[0] or 0
+        # where their armed ground units stood, each sampled second (the capture's step), with their reach
+        their = {}
+        for f, x, z, d in db.execute(
+                "select p.f,p.x,p.z,u.def from d_pos p join d_unit u on u.replay_id=p.replay_id and u.u=p.u "
+                "where p.replay_id=? and u.team!=?", (rid, team)):
+            k = defs.get(d)
+            if k and k[1] and not k[2] and not k[3]:
+                their.setdefault(f, []).append((x, z, k[0]))
     frames = sorted(their)
     ps = picks(log)
     rows = []
@@ -109,8 +137,10 @@ def main():
     rows = []
     for r in a.runs:
         run = r.rstrip("/").split("/")[-1]
-        log = a.log or os.path.join(ROOT, "runs", run, "g00", "infolog.txt")
-        rows += judge(run, log, a.team)
+        # a run name (runs/<run>) or a path (an in-memory game, runs/sim/<name>, judged on its own truth.txt)
+        g = os.path.join(r, "g00") if os.path.isdir(os.path.join(r, "g00")) else os.path.join(ROOT, "runs", run, "g00")
+        log = a.log or os.path.join(g, "infolog.txt" if a.team == 0 else f"infolog_t{a.team}.txt")
+        rows += judge(run, log, a.team, os.path.join(g, "truth.txt"))
     if not rows:
         print("nothing judged")
         return
@@ -138,4 +168,5 @@ def main():
     print("by kind: " + "  ".join(f"{d} {k[1]}/{k[0]} kept, priced {k[2] / k[0]:.2f}" for d, k in sorted(by.items())))
 
 
-main()
+if __name__ == "__main__":
+    main()

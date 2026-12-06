@@ -221,6 +221,9 @@ impl Brain {
             Some((h0, grow)) if dps > grow => h0 / (dps - grow),
             _ => mex.health / dps,
         };
+        // and from the moment the raid shows: our fighters move once it comes into our sight or radar (`warning`); a
+        // frame has no sight of its own until it stands
+        let t_kill = t_kill + self.warning(at, if frame.is_some() { 0.0 } else { mex.los }, &them);
         let _h2 = TimeOnDrop::new(self, "held.fit");
         let mut have = self.fighters_in_time(at, t_kill, &them);
         drop(_h2);
@@ -301,7 +304,8 @@ impl Brain {
             Vec::new()
         };
         them.extend(there);
-        let t_kill = lab.health / self.force_of(&them, &[(lab.id, 1.0)]).dps.max(f32::EPSILON);
+        let t_kill = lab.health / self.force_of(&them, &[(lab.id, 1.0)]).dps.max(f32::EPSILON)
+            + self.warning(at, lab.los, &them);
         let mut have = Force::default();
         let mut fighter = false;
         // each kind's force against them once, not once per unit

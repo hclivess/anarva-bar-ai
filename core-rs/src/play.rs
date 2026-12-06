@@ -205,6 +205,8 @@ pub struct Def {
     pub radar: f32,
     /// the water it needs under it (> 0: a ship or a tidal; the engine's "none" is -1e7)
     pub min_water: f32,
+    /// stands only on a geothermal vent (unit fact, `UnitDef_isNeedGeo`)
+    pub need_geo: bool,
     pub floater: bool,
     pub armor: usize,
     pub weapons: Vec<Wpn>,
@@ -292,6 +294,7 @@ fn load_def(f: &Facts, d: i32) -> Def {
             add: g("FlankingBonus_getMobilityAdd"),
         },
         min_water: g("getMinWaterDepth"),
+        need_geo: g("isNeedGeo") != 0.0,
         floater: g("isFloater") != 0.0,
         radar: g("getRadarRadius"),
         armor: g("getArmorType").max(0.0) as usize,
@@ -395,6 +398,10 @@ pub struct Play {
     heights: Vec<f32>,
     /// the deepest ground on the map, read once with the heights
     deepest: f32,
+    /// the geothermal vents: every site the engine gave a vent-only kind on the tape (a vent is a feature, and features
+    /// are unmodelled). With none, no Geothermal stands: on Comet Catcher Remake 1.8 the engine found no vent in the
+    /// whole map (gate23 f=60433, radius 36,470: -1) while the model let 92 Geothermals up on open ground (self73)
+    vents: Vec<[f32; 3]>,
     /// the terrain types' speed per slope-map square by move class, and the water's damage (`ground::speed_mod`)
     terrain: HashMap<i32, Vec<f32>>,
     water_dmg: f32,
@@ -423,6 +430,11 @@ pub struct Play {
     com_def: i32,
     pub misses: BTreeMap<String, u32>,
     pub kills: Vec<(i32, i32, i32, i32)>,
+    /// the world's truth, as the deep capture holds a real game's: `done f team id def x z` for each unit finished and
+    /// `dead f team id def x z by_team` for each killed (`<out>/g00/truth.txt`), so the tools that set a decision against
+    /// what happened (`hold_check`) judge an in-memory game as they judge a real one (owner, 2026-12-06: "validate each
+    /// decision against reality and simulation, not just numbers")
+    pub truth: Vec<String>,
     /// the killed, still in the engine's lists until deleted at the frame kept with them (Recoil `CUnit::KillUnit`, then
     /// `CUnitHandler::DeleteUnits` once the death script is done): their enemies read them as listed after the destroyed
     /// event (gate14: 13 ids listed 1-37+ frames after theirs). The death script's length is no def fact: the next frame,
@@ -460,6 +472,18 @@ impl Play {
         let water_dmg = facts.n("Map_getWaterDamage") as f32;
         let mm_level = facts.n("Team_getRulesParamFloat 0 mmLevel 0") as f32;
         let com_def = facts.n("Unit_getDef 7972") as i32;
+        let mut vents: Vec<[f32; 3]> = Vec::new();
+        for (k, ans) in facts.last.iter() {
+            let Some(d) = k.strip_prefix("Map_findClosestBuildSite ").and_then(|r| r.split(' ').next()) else { continue };
+            if facts.n(&format!("UnitDef_isNeedGeo {d}")) == 0.0 {
+                continue;
+            }
+            let v = fields(ans).first().map(|f| arr_of(f)).unwrap_or_default();
+            if v.len() == 3 && v[0] >= 0.0 && !vents.iter().any(|q| q[0] == v[0] as f32 && q[2] == v[2] as f32) {
+                vents.push([v[0] as f32, v[1] as f32, v[2] as f32]);
+            }
+        }
+        vents.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         let mut p = Play {
             facts,
             defs: HashMap::default(),
@@ -471,6 +495,7 @@ impl Play {
             map_w,
             map_h,
             deepest: heights.iter().copied().fold(f32::INFINITY, f32::min),
+            vents,
             terrain,
             water_dmg,
             heights,
@@ -492,6 +517,7 @@ impl Play {
             com_def,
             misses: BTreeMap::new(),
             kills: Vec::new(),
+            truth: Vec::new(),
             corpses: Vec::new(),
             ending: Default::default(),
             pending: Vec::new(),
@@ -650,10 +676,15 @@ impl Play {
     fn free(&mut self, d: i32, p: [f32; 3], facing: i32, pad: i32, except: Option<i32>) -> bool {
         // the water under it: what needs water stands in it as deep as it asks, the rest on land unless it floats
         // (self01 before this: a Shipyard, Decades and a Tidal built on All That Glitters, which has no water)
-        let (mw_need, floats) = {
+        let (mw_need, floats, geo, half) = {
             let df = self.def(d);
-            (df.min_water, df.floater)
+            (df.min_water, df.floater, df.need_geo, [df.xs as f32 * SQ / 2.0, df.zs as f32 * SQ / 2.0])
         };
+        // a vent-only kind stands where its footprint holds a vent (Recoil CGameHelper::TestUnitBuildSquare: the
+        // geothermal feature under it)
+        if geo && !self.vents.iter().any(|v| (v[0] - p[0]).abs() <= half[0] && (v[2] - p[2]).abs() <= half[1]) {
+            return false;
+        }
         let h = self.elevation(p[0], p[2]);
         if (mw_need > 0.0 && h > -mw_need) || (mw_need <= 0.0 && !floats && h < 0.0) {
             return false;
@@ -671,6 +702,18 @@ impl Play {
         // `site@convert=19450/3`; the engine's 12 ms for the same 3, e2e003)
         let need = self.def(d).min_water;
         if need > 0.0 && self.deepest > -need {
+            return [-1.0, 0.0, 0.0];
+        }
+        if self.def(d).need_geo {
+            // the nearest free vent within the radius
+            let mut vs: Vec<[f32; 3]> = self.vents.iter().copied().filter(|v| d2(v, &p) <= radius).collect();
+            vs.sort_by(|a, b| d2(a, &p).partial_cmp(&d2(b, &p)).unwrap_or(std::cmp::Ordering::Equal));
+            for v in vs {
+                let q = self.snap(d, v, facing);
+                if self.free(d, q, facing, min_dist / 2, None) {
+                    return q;
+                }
+            }
             return [-1.0, 0.0, 0.0];
         }
         let step = SQ * 2.0;
@@ -733,6 +776,7 @@ impl Play {
         let id = self.next_id + team;
         self.next_id += 7;
         let df = self.def(def).clone();
+        self.truth.push(format!("born {} {team} {id} {} {:.0} {:.0}", self.frame, df.name, pos[0], pos[2]));
         let spot = if df.extracts > 0.0 {
             self.spots
                 .iter()
@@ -807,6 +851,14 @@ impl Play {
         }
         self.combat();
         if self.frame % FPS as i32 == 0 {
+            // where the armed mobile units stand, each second, as the deep capture samples a real game (`d_pos`)
+            let at: Vec<String> = self
+                .units
+                .values()
+                .filter(|u| u.built && self.defs.get(&u.def).is_some_and(|d| !d.weapons.is_empty() && d.speed > 0.0 && d.build_speed <= 0.0))
+                .map(|u| format!("pos {} {} {} {} {:.0} {:.0}", self.frame, u.team, u.id, self.defs[&u.def].name, u.pos[0], u.pos[2]))
+                .collect();
+            self.truth.extend(at);
             for t in &mut self.teams {
                 t.income = t.acc[0];
                 t.usage = t.acc[1];
@@ -976,6 +1028,8 @@ impl Play {
         if x.progress >= 1.0 {
             x.built = true;
             x.hp = df.health;
+            let (xt, xp) = (x.team, x.pos);
+            self.truth.push(format!("done {} {xt} {f} {} {:.0} {:.0}", self.frame, df.name, xp[0], xp[2]));
             self.ev(t, vec![6.0, f as f64]);
             let _ = builder;
             return true;
@@ -1321,6 +1375,9 @@ impl Play {
             if hp <= 0.0 {
                 let ed = self.units[&e].def;
                 self.kills.push((self.frame, e, ed, by));
+                let xp = self.units[&e].pos;
+                let name = self.defs.get(&ed).map_or_else(|| ed.to_string(), |d| d.name.clone());
+                self.truth.push(format!("dead {} {t} {e} {name} {:.0} {:.0} {bt}", self.frame, xp[0], xp[2]));
                 if let Some(x) = self.units.remove(&e) {
                     self.corpses.push((x, self.frame + 1));
                 }

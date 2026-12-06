@@ -173,12 +173,12 @@ self-destruct blast's own def (`UnitDef_getSelfDExplosion`) is not asked, as the
 ### Unmodelled in the in-memory world (2026-12-03, `core-rs/src/play.rs`)
 
 The world the brain plays in memory answers every question the brain asks (solo01, self01: no unanswered callback),
-but some of the game is not modelled, so a decision that rests on these can't be judged there: features (wrecks and
+but some of the game is not modelled, so a decision that rests on these can't be judged there: features (geothermal vents (a feature): a vent-only kind stands only where the tape's engine gave it a site (`Map_findClosestBuildSite`), none on Comet Catcher Remake 1.8; before 2026-12-06 Geothermals stood anywhere (self73: 92 of them); wrecks and
 trees: `getFeaturesIn` is always empty, reclaim ends at once), pathing (`PATH_INIT` gives the straight line, from any start: a walk from ground a unit can't stand on, which the engine leaves empty, is answered, so the raid origin `raid_from` of 2026-12-05 can't be judged there), terrain
 and slope at build sites, acceleration and turning, weapon accuracy and projectile flight, water beyond depth (a site
 that needs water fails at once where the map has none, 2026-12-04), a death script's length (a corpse is listed one
 frame, 2026-12-04), air, cloak,
-stockpiles and the D-gun. The 2026-12-04 audit against Recoil and BAR source adds: sight and radar traced
+stockpiles and the D-gun, idle engagement by move state (an idle unit chases a target within its range plus `200 x moveState^2` and returns on its leash, Recoil `CMobileCAI::GenerateAttackCmd`, MobileCAI.cpp:1217; a mobile unit takes its lab's move state unless its def sets one, Unit.cpp:359-363, the Hammer holds position, armham.lua:22: the model's idle units fire only at what is in reach, 2026-12-06). The 2026-12-04 audit against Recoil and BAR source adds: sight and radar traced
 over the ground (ours are circles), splash, veterancy, firing only at what is seen,
 construction decay, build stance and yard delays. The orders' net delay is modelled at its floor of one frame
 (gate14); the engine's measured delay is still to come. Each is listed in the README (*play*) and closes when the world models it, checked with

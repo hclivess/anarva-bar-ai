@@ -108,6 +108,12 @@ there. `tools/raid_check.py` sets it against the fighters that really stood on o
    cover it, and their commander from their start).
 2. **How long the building lasts.** `t_kill` is the building's health divided by their dps on it. A frame's health
    rises with its build progress, so it dies only once their dps outruns that growth (rs139).
+   **The warning comes on top** (`warning`, est/raid.rs). Our fighters move once the raid shows, not at its first shot.
+   The warning is the radius around the site our sight or radar surely covers (each eye's radius less its distance, and
+   a standing building's own sight; a frame has none), less the raid's reach, at its fastest raider's speed. Counted
+   only from the first shot, every place away from the army read as lost (sim self70 4:00: a Construction Turret by our
+   lab `place=0.00` with no raid within 950 until 8:00; self71: 13 extractors before 10:00 priced 0.04, and 3 buildings
+   lost all game). `lab_held` adds it the same way, with the lab's own sight.
 3. **Our side.** These are added together:
    - our fighters that reach it within `t_kill` (`fighters_in_time`, est/raid.rs:612). The commander counts only against
      raiders that cannot open its reach while it walks there (`holds_spot`, rs263).

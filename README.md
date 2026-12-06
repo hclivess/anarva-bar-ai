@@ -331,9 +331,9 @@ idle. Each frame runs in the engine's order (the tape's `F f`, `E 3 f`, then the
 the world as the last sim left it, then the sim runs and its events are told. The brain's orders are applied at the
 start of the sim after the update that gave them: an AI's command goes out as a net message. That is the floor of
 the delay; the engine's own delay is not measured yet. So the late idle meets the next order there too (gate14).
-Not modelled (don't judge these here): features and reclaim, pathing (a cliff is no detour), acceleration and turning,
+Not modelled (don't judge these here): features and reclaim (geothermal vents (a feature): a vent-only kind stands only where the tape's engine gave it a site (`Map_findClosestBuildSite`), none on Comet Catcher Remake 1.8; before 2026-12-06 Geothermals stood anywhere (self73: 92 of them)), pathing (a cliff is no detour), acceleration and turning,
 accuracy and projectile flight (every shot hits at once), experience (health, fire rate, BAR's range growth), build slope, water beyond the depth test, a death script's length (a corpse stays listed one frame and answers questions as it stood), air, cloak,
-stockpiles, the D-gun. Found against the engine's source (2026-12-04 audit, Recoil and BAR master), still to model:
+stockpiles, the D-gun, idle engagement by move state (an idle unit chases a target within its range plus `200 x moveState^2` and returns on its leash, Recoil `CMobileCAI::GenerateAttackCmd`, MobileCAI.cpp:1217; a mobile unit takes its lab's move state unless its def sets one, Unit.cpp:359-363, the Hammer holds position, armham.lua:22: the model's idle units fire only at what is in reach, 2026-12-06). Found against the engine's source (2026-12-04 audit, Recoil and BAR master), still to model:
 - sight and radar: circles, where the engine traces rays over the ground from `losHeight`/`radarHeight`; radar off
   when deactivated, stunned or jammed;
 - combat: no splash, no veterancy (the flanking bonus is played: `core-rs/src/flank.rs`, below)
@@ -775,6 +775,9 @@ lacks. `python -I tools/sim_parts.py rs124`
 #### `hold_check.py`: a site's survival as priced, against what happened
 Every pick prices a site with the share of a raid on it we win (`held=`, `won=`). This sets each price against the
 building put there and whether the enemy killed it within the pick's horizon. `python -I tools/hold_check.py rs263`
+reads a real game's deep capture. `python -I tools/hold_check.py runs/sim/self72 [--team 1]` judges an in-memory game
+against the world model's own truth (`g00/truth.txt`: every unit born, finished and killed, and the armed units'
+places each second, written by `play`).
 
 #### `shots.py`: how weapons really land
 Damage landed per shot fired against the def's damage, split by the target's speed and by the distance as a share of

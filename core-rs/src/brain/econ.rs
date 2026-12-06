@@ -1934,13 +1934,31 @@ impl Brain {
             } else {
                 (1.0 - again) + again * ((back + p.busy) / h.max(f32::EPSILON)).min(1.0)
             };
-            let lost = (pd.value(self.defs.e_per_m) + p.value.max(0.0) * gone).max(0.0)
-                * (1.0 - won)
-                * if reach < p.busy { 1.0 } else { 0.0 };
+            // - what a raid in time takes is two things, each at its own fight. The frame: the metal and energy put into
+            // it by then, which the engine spends step by step as it is built (Recoil `CUnit::AddBuildPower`), at the
+            // share of the fight over the frame as it stands then (`won`). What it would make: lost only where the place
+            // is lost (at the share of the fight over a building there, `won_place`), and for the retake's time where
+            // the frame dies but the place is held. Priced as one, a frame the raid reaches before its build starts
+            // stood at health 0, nothing of ours reached it in 0 s, and the whole life's output went with it: a
+            // Construction Turret beside our own Bot Lab read `made=21847 [frame_risk=20459 won=0.00]` (sim self69
+            // f=7276), no turret while the metal store rose 556 -> 2124 from 4:00 to 7:00 and no raid came
+            let won_place = if reach >= p.busy || won >= 1.0 || towered {
+                won
+            } else {
+                self.spot_held(p.pos, pd, &raid, en_raid, whole, None, Some(bid), None).max(won)
+            };
+            let lost = if reach < p.busy {
+                let delay = ((back + p.busy) / h.max(f32::EPSILON)).min(1.0);
+                pd.value(self.defs.e_per_m) * done * (1.0 - won)
+                    + p.value.max(0.0) * (gone * (1.0 - won_place) + delay * (won_place - won).max(0.0))
+            } else {
+                0.0
+            }
+            .max(0.0);
             p.value -= lost;
             p.face -= lost;
             p.note.push_str(&format!(
-                "[frame_risk={lost:.0} won={won:.2} back={back:.0} again={again:.2} tw={}]",
+                "[frame_risk={lost:.0} won={won:.2} place={won_place:.2} done={done:.2} back={back:.0} again={again:.2} tw={}]",
                 towered as u8
             ));
             // a lab done before the raid comes still meets it, standing: it is kept at the share of that fight won by
