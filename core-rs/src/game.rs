@@ -75,6 +75,8 @@ pub const CMD_ATTACK: i32 = 20;
 /// engine command ids (Sim/Units/CommandAI/Command.h)
 pub const CMD_GUARD: i32 = 25;
 pub const CMD_REPAIR: i32 = 40;
+/// Recoil `CMD_RECLAIM`
+pub const CMD_RECLAIM: i32 = 90;
 pub const CMD_STOCKPILE: i32 = 100;
 pub const CMD_MANUALFIRE: i32 = 105;
 pub const CMD_TRAJECTORY: i32 = 120;

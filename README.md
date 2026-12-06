@@ -331,7 +331,7 @@ idle. Each frame runs in the engine's order (the tape's `F f`, `E 3 f`, then the
 the world as the last sim left it, then the sim runs and its events are told. The brain's orders are applied at the
 start of the sim after the update that gave them: an AI's command goes out as a net message. That is the floor of
 the delay; the engine's own delay is not measured yet. So the late idle meets the next order there too (gate14).
-Not modelled (don't judge these here): features and reclaim (geothermal vents (a feature): a vent-only kind stands only where the tape's engine gave it a site (`Map_findClosestBuildSite`), none on Comet Catcher Remake 1.8; before 2026-12-06 Geothermals stood anywhere (self73: 92 of them)), pathing (a cliff is no detour), acceleration and turning,
+Not modelled (don't judge these here): features and their reclaim (a unit's reclaim is modelled since 2026-12-06: its health going, its whole metal back at the end) (geothermal vents (a feature): a vent-only kind stands only where the tape's engine gave it a site (`Map_findClosestBuildSite`), none on Comet Catcher Remake 1.8; before 2026-12-06 Geothermals stood anywhere (self73: 92 of them)), pathing (a cliff is no detour), acceleration and turning,
 accuracy and projectile flight (every shot hits at once), experience (health, fire rate, BAR's range growth), build slope, water beyond the depth test, a death script's length (a corpse stays listed one frame and answers questions as it stood), air, cloak,
 stockpiles, the D-gun, idle engagement by move state (an idle unit chases a target within its range plus `200 x moveState^2` and returns on its leash, Recoil `CMobileCAI::GenerateAttackCmd`, MobileCAI.cpp:1217; a mobile unit takes its lab's move state unless its def sets one, Unit.cpp:359-363, the Hammer holds position, armham.lua:22: the model's idle units fire only at what is in reach, 2026-12-06). Found against the engine's source (2026-12-04 audit, Recoil and BAR master), still to model:
 - sight and radar: circles, where the engine traces rays over the ground from `losHeight`/`radarHeight`; radar off
@@ -686,8 +686,11 @@ None of these runs BAR: they replay what one harness game recorded. How, and wha
 
 #### `sim_check` (`core-rs/examples/sim_check.rs`): the economy model against the truth
 Plays every `[ANV-SIM]` state a game logged forward through the AI's economy model and sets it against the stores the
-harness measured. See [The economy simulator](#the-economy-simulator).
-`cargo run --release --example sim_check -- ../runs/rs124/g00 30`
+harness measured. See [The economy simulator](#the-economy-simulator). On an in-memory game it also sets the metal
+the forecast throws away against the world's (`wM_sim`/`wM_tru`, from the world's `LuaUI/Config/live_series.txt`
+`wasted=`), with a total at the end; `--now` drops the planned jobs (`:>j`) to show what the jobs under way alone
+forecast. A planned flow's metal handed back (a reclaim, the twelfth field) is played at its end.
+`cargo run --release --example sim_check -- ../runs/rs124/g00 30 [--now]`
 
 #### `decide` (`core-rs/examples/decide.rs`): the decisions played again
 Replays a game's decision tape through the brain: every pick, order, lab and retreat decided again by the current
@@ -695,7 +698,7 @@ code. See [The decision replay](#the-decision-replay).
 `cargo run --release --example decide -- ../runs/rs167/g00 --to 3:00 --grep ANV-ORDER`
 
 #### `play` (`core-rs/examples/play.rs`, `core-rs/src/play.rs`): games played in memory, no engine
-The real brain against itself (`--teams 2`) or alone (`--teams 1`) behind the world model, from a tape; what the world plays by and what it leaves out: [The world model](#the-world-model-games-in-memory). Each minute line counts the orders `given/same/cut/build-cut` per team; `ANV_ORDERS=1` lists each order given over another ([offline.md](docs/wiki/offline.md)).
+The real brain against itself (`--teams 2`) or alone (`--teams 1`) behind the world model, from a tape; what the world plays by and what it leaves out: [The world model](#the-world-model-games-in-memory). Each minute line counts the orders `given/same/cut/build-cut` per team; `ANV_ORDERS=1` lists each order given over another ([offline.md](docs/wiki/offline.md)); `ANV_DRAW=<frame>` prints, 30 s after that frame, every builder's draw over those 30 s (`DRAW f= #id builder on frame e/s= steps=ok/tried`, energy; metal with `ANV_DRAW_M=1`), to set the forecast's flows against what the world's builders spent (self113 27:00: 249.6 metal/s against the forecast's 268.5).
 `cargo run --release --target-dir target/tools3 --example play -- ../runs/e2e003/g00/tape_0.txt ../runs/sim/self01 --teams 2 --minutes 10 [--seed 1] [--trace 150]`
 
 #### `play_check.py`: the world against the engine

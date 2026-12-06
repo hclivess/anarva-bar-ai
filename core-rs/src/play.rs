@@ -14,12 +14,14 @@
 //!     second and takes cost x the same share, a step taken only when the team holds both (Recoil `CBuilder`: no
 //!     resources, no progress);
 //!   - labs: one unit at a time at the lab, out in front when done;
+//!   - reclaim of a unit: the reclaimer's `reclaim_speed` x 1/buildTime a second, the health going with it, the whole metal
+//!     cost back at the end and no energy (BAR `modrules.lua` `unitMethod = 1`; Recoil `CUnit::AddBuildPower`);
 //!   - movement: straight at the def's speed;
 //!   - sight: an enemy is seen within the line of sight of a finished unit of ours, on radar within its radar range;
 //!   - combat: each finished armed unit fires each weapon when reloaded at the enemy in range the engine would pick
 //!     (`pick_value`: nearness, hp, damage and worth), the weapon's damage to the target's armour class times its salvo.
 //!
-//! Not modelled, so not to be judged here (README, *play*): features and reclaim (no wrecks, no trees), pathing
+//! Not modelled, so not to be judged here (README, *play*): features and their reclaim (no wrecks, no trees), pathing
 //! (straight lines; a cliff is no detour), acceleration and turning, accuracy and projectile flight (every shot hits at
 //! once), terrain slope at build sites, water, air, cloak, stockpiles, the commander's D-gun, transports.
 use std::cell::RefCell;
@@ -38,6 +40,7 @@ const CMD_FIGHT: i32 = 16;
 const CMD_ATTACK: i32 = 20;
 const CMD_GUARD: i32 = 25;
 const CMD_REPAIR: i32 = 40;
+const CMD_RECLAIM: i32 = 90;
 /// 30 frames a game second (engine fact)
 const FPS: f32 = 30.0;
 /// the map's square (elmos): build positions and footprints are counted in them (engine fact, `SQUARE_SIZE`)
@@ -175,6 +178,9 @@ pub struct Def {
     pub cost: [f32; 2],
     pub build_time: f32,
     pub build_speed: f32,
+    /// `UnitDef_getReclaimSpeed`: the build power a reclaim spends (BAR `modrules.lua` reclaim: `unitMethod = 1`, the
+    /// whole unit taken at the end, `unitEfficiency = 1`, its metal cost back, `unitEnergyCostFactor = 0`)
+    pub reclaim_speed: f32,
     /// elmos a second
     pub speed: f32,
     /// the engine's move facts that slow it on the ground (`ground::speed_mod`): slope modifier, speed class, the depth
@@ -259,6 +265,7 @@ fn load_def(f: &Facts, d: i32) -> Def {
         },
         build_time: g("getBuildTime").max(1.0),
         build_speed: g("getBuildSpeed"),
+        reclaim_speed: g("getReclaimSpeed"),
         speed: g("getSpeed"),
         slope_mod: g("MoveData_getSlopeMod"),
         speed_class: g("MoveData_getSpeedModClass") as i32,
@@ -314,6 +321,9 @@ enum Order {
     Guard(i32),
     Repair(i32),
     Attack(i32),
+    /// reclaim a unit: the reclaimers' power over its build time takes it whole at the end, its metal cost to the
+    /// reclaimer's team (BAR `modrules.lua`: `unitMethod = 1`, `unitEfficiency = 1`)
+    Reclaim(i32),
     /// an order with nothing to model (reclaim with no features): done at once
     Done(i32),
 }
@@ -329,6 +339,7 @@ impl Order {
             Order::Guard(u) => (CMD_GUARD, vec![*u as f64]),
             Order::Repair(u) => (CMD_REPAIR, vec![*u as f64]),
             Order::Attack(u) => (CMD_ATTACK, vec![*u as f64]),
+            Order::Reclaim(u) => (CMD_RECLAIM, vec![*u as f64]),
             Order::Done(c) => (*c, vec![]),
         }
     }
@@ -363,6 +374,8 @@ pub struct Unit {
     conv_use: f32,
     /// the frame it was last hit or built (the engine's `restTime` counts from it)
     rest_from: i32,
+    /// the share of it reclaimed so far (0..1): taken whole at 1
+    reclaimed: f32,
 }
 
 #[derive(Default, Clone, Debug)]
@@ -435,6 +448,8 @@ pub struct Play {
     /// what happened (`hold_check`) judge an in-memory game as they judge a real one (owner, 2026-12-06: "validate each
     /// decision against reality and simulation, not just numbers")
     pub truth: Vec<String>,
+    /// debug (`ANV_DRAW=<frame>`): each builder's energy drawn over the 30 s from that frame - builder, frame def, e, steps
+    pub draw: BTreeMap<i32, (i32, i32, f32, u32, u32)>,
     /// the killed, still in the engine's lists until deleted at the frame kept with them (Recoil `CUnit::KillUnit`, then
     /// `CUnitHandler::DeleteUnits` once the death script is done): their enemies read them as listed after the destroyed
     /// event (gate14: 13 ids listed 1-37+ frames after theirs). The death script's length is no def fact: the next frame,
@@ -518,6 +533,7 @@ impl Play {
             misses: BTreeMap::new(),
             kills: Vec::new(),
             truth: Vec::new(),
+            draw: BTreeMap::new(),
             corpses: Vec::new(),
             ending: Default::default(),
             pending: Vec::new(),
@@ -807,6 +823,7 @@ impl Play {
                 made: [0.0; 2],
                 conv_use: 0.0,
                 rest_from: self.frame,
+                reclaimed: 0.0,
             },
         );
         self.place(id);
@@ -840,6 +857,12 @@ impl Play {
         self.pending = later;
         for (u, o, opt, _) in now {
             self.apply(u, o, opt);
+        }
+        if let Some(w) = std::env::var("ANV_DRAW").ok().and_then(|v| v.parse::<i32>().ok()).filter(|&w| f == w + 900) {
+            for (b, (bd, fd, e, ok, tried)) in std::mem::take(&mut self.draw) {
+                let (bn, fname) = (self.def(bd).name.clone(), self.def(fd).name.clone());
+                eprintln!("DRAW f={w} #{b} {bn} on {fname} e/s={:.1} steps={ok}/{tried}", e / 30.0);
+            }
         }
         self.update_wind();
         self.economy();
@@ -1011,7 +1034,18 @@ impl Play {
         let df = self.def(fr.def).clone();
         let share = bp / df.build_time / FPS;
         let need = [df.cost[0] * share, df.cost[1] * share];
+        let win = std::env::var("ANV_DRAW").ok().and_then(|v| v.parse::<i32>().ok()).filter(|&w| t == 0 && self.frame >= w && self.frame < w + 900);
+        let bdef = self.units.get(&builder).map_or(-1, |b| b.def);
+        let fdef = self.units[&f].def;
         let tm = &mut self.teams[t as usize];
+        if win.is_some() {
+            let x = self.draw.entry(builder).or_insert((bdef, fdef, 0.0, 0, 0));
+            x.4 += 1;
+            if tm.cur[0] >= need[0] && tm.cur[1] >= need[1] {
+                x.2 += if std::env::var_os("ANV_DRAW_M").is_some() { need[0] } else { need[1] };
+                x.3 += 1;
+            }
+        }
         tm.acc[2][0] += need[0];
         tm.acc[2][1] += need[1];
         if tm.cur[0] < need[0] || tm.cur[1] < need[1] {
@@ -1176,6 +1210,45 @@ impl Play {
                 if self.build_step(t, f, df.build_speed, u) {
                     self.done_building(f);
                 }
+            }
+            Order::Reclaim(e) => {
+                let Some((ep, ed, et)) = self.units.get(&e).map(|x| (x.pos, x.def, x.team)) else {
+                    self.pop(u);
+                    return;
+                };
+                let er = self.def(ed).radius;
+                if !self.walk(u, ep, df.build_dist + er) {
+                    return;
+                }
+                let (bt, cost, ehealth) = {
+                    let d = self.def(ed);
+                    (d.build_time, d.cost[0], d.health)
+                };
+                let x = self.units.get_mut(&e).expect("reclaimed");
+                x.reclaimed += df.reclaim_speed / bt / FPS;
+                // and its health with it, as the engine shows a reclaim (Recoil `CUnit::AddBuildPower`, reclaim of a unit
+                // standing: `health += maxHealth * step`, step negative); the Brain reads the share left from it
+                x.hp = (x.hp - ehealth * df.reclaim_speed / bt / FPS).max(0.0);
+                if x.reclaimed >= 1.0 {
+                    // taken: its metal to the reclaimer's team (capped by the store at the economy pass), no wreck, and
+                    // the engine's destroyed event with no attacker
+                    self.teams[t as usize].cur[0] += cost;
+                    let name = self.def(ed).name.clone();
+                    self.truth.push(format!("reclaimed {} {et} {e} {name} {:.0} {:.0} {t}", self.frame, ep[0], ep[2]));
+                    self.units.remove(&e);
+                    self.unplace(e);
+                    self.ev(et, vec![10.0, e as f64, -1.0]);
+                    let on: Vec<i32> = self
+                        .units
+                        .values()
+                        .filter(|y| matches!(y.queue.front(), Some(Order::Reclaim(r)) if *r == e))
+                        .map(|y| y.id)
+                        .collect();
+                    for b in on {
+                        self.pop(b);
+                    }
+                }
+                let _ = pos;
             }
             Order::Guard(g) | Order::Repair(g) => {
                 let Some(gx) = self.units.get(&g).cloned() else {
@@ -1676,7 +1749,13 @@ impl Play {
                     }
                 }
             }
-            COMMAND_UNIT_RECLAIM_UNIT | COMMAND_UNIT_RECLAIM_FEATURE | COMMAND_UNIT_RECLAIM_AREA => {
+            COMMAND_UNIT_RECLAIM_UNIT => {
+                let c = &*(data as *const crate::ffi::commands::SReclaimUnitUnitCommand);
+                if self.units.get(&c.unitId).is_some_and(|x| x.team == team) {
+                    self.give(c.unitId, Order::Reclaim(c.toReclaimUnitId), c.options);
+                }
+            }
+            COMMAND_UNIT_RECLAIM_FEATURE | COMMAND_UNIT_RECLAIM_AREA => {
                 let c = &*(data as *const SStopUnitCommand);
                 if self.units.get(&c.unitId).is_some_and(|x| x.team == team) {
                     self.give(c.unitId, Order::Done(90), c.options);

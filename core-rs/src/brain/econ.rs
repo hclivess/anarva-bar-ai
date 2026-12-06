@@ -214,6 +214,12 @@ pub struct Plan {
     /// bring about (self06: an energy store crossing empty, as the jobs planned drew it, threw the plan away four
     /// times, 2-15 s of search each and another job each time). None: no forecast kept, the state when made is the test
     pub path: Option<std::rc::Rc<(Vec<f32>, Vec<f32>)>>,
+    /// whether energy bound (`Eco::p_e` above its floor) when its jobs were priced: every job's value was weighed at
+    /// that price, so the plan is weighed again when it turns. Its forecast foreseeing the store empty is no test of
+    /// this: self102's commander kept a plan searched at frame 1 (`pE=0.017`, nothing drawing yet) of 3 Solars, the lab
+    /// and 76 extractors, its store forecast empty and met, and ordered extractors through an energy stall from 2:00 to
+    /// 4:50 (`banked=1098` at 5:00 where the same-map winners held 217, energy 124 where they made 220)
+    pub e_binds: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -518,7 +524,15 @@ impl Brain {
             // for both, a Solar read worth exactly its cost and team 0 of sim self66 stopped at 111 e/s from 6:00)
             eco.p_e = ((dem_m * use_m + lost_m) / dem_e * binds).max(floor);
         }
-        eco.spill_m = mean(&out.m_spill, 0.0, now) * now;
+        // - and while the store is full now, over the whole stretch it goes on throwing metal away unbroken: that metal
+        // is spent by nothing of ours, whatever job takes it. Counted over the jobs under way alone, a side with no job
+        // left counted one second of it free (`run` is one at least), so every job paid its metal in full from a full
+        // store, read below zero, and none was taken: team 1 of sim self93 from 14:00 to 30:00, `idleBuilders=23/23
+        // idleFactories=0/0 banked=2000/2000`, `pM=1.00 spend=0.0 room=0`, a Bot Lab at `v=-2513`, its order count
+        // flat at ~2,000 while it lost. Overflow that only begins later is a forecast that holds no job past its plan
+        // (the tail `Eco::m_spare` read as spare: a converter at 1:14, sim self80-85), so only a stretch from now counts
+        let full_now = out.m_spill.iter().take_while(|&&x| x > 0.0).count() as f32;
+        eco.spill_m = mean(&out.m_spill, 0.0, now.max(full_now)) * now.max(full_now);
         let planned = out.done.iter().copied().filter(|t| t.is_finite()).fold(now, f32::max);
         eco.spill_m_plan = mean(&out.m_spill, 0.0, planned) * planned;
         eco.spill_e = mean(&out.e_spill, 0.0, now) * now;
@@ -769,6 +783,37 @@ impl Brain {
             ix.insert(o.id, flows.len());
             flows.push(super::sim::Flow { rank: o.born as f32, ..self.job_flow(g, d.build_speed, bp, b, pos, start, done_part) });
         }
+        // a lab or turret being eaten (`factories`, `eat`) hands its whole metal back at the end: the reclaim power of
+        // every builder on it (the engine's reclaim order: `reclaim_speed` a second, the unit taken at
+        // `build_time`), the share left read from its health (the engine's reclaim takes health, `Game::reclaim_unit`);
+        // a walker counts once there. No draw (reclaim costs nothing in BAR)
+        for &lid in self.eating.keys() {
+            let Some(lo) = self.world.own.get(&lid) else { continue };
+            let Some(ld) = self.def(lo.def) else { continue };
+            let (lpos, part) = (lo.pos, (lo.hp / ld.health.max(f32::EPSILON)).clamp(0.0, 1.0));
+            let mut power = 0.0f32;
+            let mut walk = f32::INFINITY;
+            for o in self.world.own.values().filter(|o| o.done) {
+                let on = g.unit_orders(o.id).into_iter().next().is_some_and(|(c, p)| {
+                    c == crate::game::CMD_RECLAIM && p.len() == 1 && p[0] as i32 == lid
+                });
+                let Some(d) = self.def(o.def).filter(|d| on && d.reclaim_speed > 0.0) else { continue };
+                power += d.reclaim_speed;
+                let reach = d.build_distance + ld.radius;
+                let w = if d.speed > 0.0 { (o.pos.d2(&lpos) - reach).max(0.0) / d.speed } else { 0.0 };
+                walk = walk.min(w);
+            }
+            if power <= 0.0 || ld.build_time <= 0.0 {
+                continue;
+            }
+            flows.push(super::sim::Flow {
+                start: walk,
+                left: (ld.build_time * part / power).max(f32::EPSILON),
+                back_m: ld.cost_m,
+                rank: 0.0,
+                ..Default::default()
+            });
+        }
         let conv_e: f32 = self
             .world
             .own
@@ -889,6 +934,7 @@ impl Brain {
             sto_e: b.storage_e,
             // its builder's age: set by the caller, or by the plan's crew when a builder takes it
             rank: 0.0,
+            back_m: 0.0,
         }
     }
 
@@ -1350,6 +1396,11 @@ impl Brain {
             Some("a building lost on its ground or nearest it".to_string())
         } else if let Some((l, _)) = lab_new {
             Some(format!("a lab done it did not foresee (#{l})"))
+        } else if !plan.e_binds && eco.p_e > eco.e_floor {
+            // the other turn (priced binding, free now) only overvalued its energy jobs, which a stall's plan holds few of
+            // and soon builds: weighed again at it too, self103 threw 245 plans away on it, each stall's end a search for
+            // every builder
+            Some(format!("energy binds since it was priced (pE={:.3}, floor {:.3})", eco.p_e, eco.e_floor))
         } else if foreseen.is_none() {
             Some("past its forecast".to_string())
         } else if foreseen != Some(class) {
@@ -1987,7 +2038,9 @@ impl Brain {
             };
             let lost = if reach < p.busy {
                 let delay = ((back + p.busy) / h.max(f32::EPSILON)).min(1.0);
-                pd.value(self.defs.e_per_m) * done * (1.0 - won)
+                // the frame's metal and energy at their price now (`Eco::cost`): what a full store would throw away is no
+                // loss when the frame is (sim self93 team 1, every frame charged in full beside a full store)
+                eco.cost(pd) * done * (1.0 - won)
                     + p.value.max(0.0) * (gone * (1.0 - won_place) + delay * (won_place - won).max(0.0))
             } else {
                 0.0
@@ -5694,7 +5747,7 @@ impl Brain {
             .collect();
         self.plans.insert(
             bid,
-            Plan { jobs: seq, labs_due, wreck_gen: self.wreck_gen, wreck_rate, eco: class, frame, path },
+            Plan { jobs: seq, labs_due, wreck_gen: self.wreck_gen, wreck_rate, eco: class, frame, path, e_binds: eco.p_e > eco.e_floor },
         );
     }
 
@@ -6711,7 +6764,20 @@ impl Brain {
             .map(|o| (o.id, o.def, o.pos))
             .collect();
         let mut idle_now: Vec<(i32, Option<i32>)> = Vec::new();
+        let mut eat: Vec<(i32, Vec3, i32)> = Vec::new();
+        self.eating.retain(|l, _| self.world.own.contains_key(l));
+        // an eater is free again once what it ate is gone (nothing left being eaten keeps it)
+        if self.eating.is_empty() {
+            self.eaters.clear();
+        } else {
+            let own = &self.world.own;
+            self.eaters.retain(|b| own.contains_key(b) && g.unit_order_count(*b) > 0);
+        }
         for (lid, ldef, lpos) in labs {
+            // a lab being eaten makes nothing more: its metal is on its way back
+            if self.eating.contains_key(&lid) {
+                continue;
+            }
             // a lab with a queue is busy; one ordered within the last slow update may not show the order yet (orders
             // reach the engine through the command stream)
             if g.unit_order_count(lid) > 0
@@ -6796,6 +6862,7 @@ impl Brain {
                     ));
                 }
                 idle_now.push((lid, Some(best)));
+                eat.push((lid, lpos, ldef));
             } else {
                 idle_now.push((lid, None));
             }
@@ -6824,6 +6891,131 @@ impl Brain {
                 None => self.fac_idle.remove(&lid),
             };
         }
+        // a construction turret with no order left helps nothing: the lab it guarded is gone (eaten, killed), and no
+        // job of ours gives a turret another (`on_finished` sets its one guard). Idle metal as the lab was, eaten by the
+        // builders in its reach, the next turrets first (self105: 157 turrets idle 56-84% of 17-30 min once their labs
+        // were eaten)
+        let eco = self.eco(g);
+        let idle_nanos: Vec<(i32, Vec3, i32)> = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done && !self.eating.contains_key(&o.id))
+            .filter(|o| self.def(o.def).is_some_and(|d| d.builder && !d.mobile && !d.factory))
+            .filter(|o| g.unit_order_count(o.id) == 0)
+            .map(|o| (o.id, o.pos, o.def))
+            .collect();
+        // - eaten only for a use of its metal: metal back into a store the forecast already throws metal away from, or
+        // has no room for it, is thrown away too, and the lab or turret is lost for nothing (self106: 78 eaten 20-30
+        // min into a full store, metal thrown away 8.5k -> 24.8k against self105; `sim_check` on self107: the
+        // forecast's 30 s spill 91k against the world's 149k, the metal eaten back unforeseen). The room is the store's
+        // now, not the forecast's: the eating takes seconds, and a forecast that reads metal binding (pM above 1) by the
+        // planned jobs' claim beside a full store still let 99 through (self110 25:00-30:00, the store at 8-15k full)
+        let mut room = (eco.m_sto - eco.m_cur - eco.spill_m).max(0.0);
+        // - and only what we can build again when its units are worth their cost once more (owner, 2026-12-06: "if you
+        // want to eat labs you need to have enough build power to rebuild them when needed"): the mobile builders whose
+        // options hold it, at the economy's pace (`build_secs`), must put it back up within the planning horizon. One
+        // we could not rebuild in time is the option of its output given away for the whole plan; one no builder of
+        // ours can make (an advanced lab with no advanced constructor) is never eaten
+        let h = self.horizon(g);
+        for (lid, lpos, ldef) in eat.into_iter().chain(idle_nanos) {
+            let Some(d) = self.def(ldef).cloned() else { continue };
+            if d.cost_m > room {
+                continue;
+            }
+            let bp: f32 = self
+                .world
+                .own
+                .values()
+                .filter(|o| o.done)
+                .filter_map(|o| self.def(o.def).filter(|bd| bd.mobile && bd.builder && bd.options.contains(&ldef)))
+                .map(|bd| bd.build_speed)
+                .sum();
+            let again = if bp > 0.0 { self.build_secs(&eco, bp, &d) } else { f32::INFINITY };
+            if again > h {
+                continue;
+            }
+            room -= d.cost_m;
+            self.eat(g, lid, lpos, &d, eco.p_m, again, h);
+        }
+    }
+
+    /// Eat an idle lab: none of its units is worth its cost (`factories`), so the lab is metal standing idle; reclaimed,
+    /// its whole metal cost comes back (BAR `modrules.lua` reclaim: `unitMethod = 1`, `unitEfficiency = 1`, no energy) to
+    /// what is worth it now, priced at pM like any metal. Taken by every builder of ours already in reach of it (the
+    /// turrets that helped it, a builder standing there) and the mobile builder with the least walk to it, as a player
+    /// sends the nearest constructor (owner, 2026-12-06: "there should never be an idle lab. if it is idle, it should be
+    /// eaten and repurposed"; sim self104: two Bot Labs and a Vehicle Plant idle 35-56% of 20-26 min, every tier-1 unit
+    /// worth less than its cost, `armwar=-0.741 armpw=-0.798`)
+    fn eat(&mut self, g: &mut Game, lid: i32, lpos: Vec3, lab: &Def, p_m: f32, again: f32, h: f32) {
+        let near: Vec<i32> = self
+            .world
+            .own
+            .values()
+            // not one being eaten itself, nor one already eating (it has its order): one turret eats the next, not both
+            // each other
+            .filter(|o| o.done && o.id != lid && !self.eating.contains_key(&o.id) && !self.eaters.contains(&o.id))
+            .filter(|o| {
+                self.def(o.def).is_some_and(|d| {
+                    d.reclaim_speed > 0.0 && !d.factory && o.pos.d2(&lpos) <= d.build_distance + lab.radius
+                })
+            })
+            .map(|o| o.id)
+            .collect();
+        // the walker: a mobile builder not on a build under way (a frame left unbuilt is metal standing too), least walk
+        let walker = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done && !near.contains(&o.id) && !matches!(o.job, Job::Reclaim(_)))
+            .filter(|_| near.is_empty())
+            .filter(|o| {
+                !matches!(o.job, Job::Build { .. }) || g.unit_order_count(o.id) == 0
+            })
+            .filter_map(|o| {
+                let d = self.def(o.def)?;
+                (d.mobile && d.reclaim_speed > 0.0).then_some((o.id, o.pos, d))
+            })
+            .map(|(id, p, d)| (id, self.travel_secs(g, d, p, lpos)))
+            .filter(|(_, t)| t.is_finite())
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        let power: f32 = near
+            .iter()
+            .chain(walker.iter().map(|w| &w.0))
+            .filter_map(|id| self.world.own.get(id).and_then(|o| self.def(o.def)))
+            .map(|d| d.reclaim_speed)
+            .sum();
+        if power <= 0.0 {
+            return;
+        }
+        for &b in &near {
+            g.reclaim_unit(b, lid, 0);
+            self.eaters.insert(b);
+        }
+        if let Some((w, _)) = walker {
+            g.reclaim_unit(w, lid, 0);
+            self.claims.retain(|c| c.2 != w);
+            self.plan_next.remove(&w);
+            self.reclaim_queue.insert(w, vec![lpos]);
+            if let Some(o) = self.world.own.get_mut(&w) {
+                o.job = Job::Reclaim(lpos);
+                o.job_frame = g.frame;
+                o.spend = 0.0;
+            }
+        }
+        self.eating.insert(lid, g.frame);
+        g.log(&format!(
+            "[ANV-EAT] f={} {} #{lid} m={:.0} back in {:.0} s (pM={:.2}) by {} in reach{} rebuilt in {:.0} s of h={:.0}",
+            g.frame,
+            lab.name,
+            lab.cost_m,
+            lab.build_time / power,
+            p_m,
+            near.len(),
+            walker.map_or(String::new(), |(w, t)| format!(" + #{w} walking {t:.0} s")),
+            again,
+            h
+        ));
     }
 }
 

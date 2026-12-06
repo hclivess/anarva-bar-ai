@@ -2677,6 +2677,18 @@ impl Brain {
                     };
                     let gs = guard_react(at, t_meet, react.max(0.0), Some(c)).strength();
                     let t_back = c_body.d2(&at) / slowest.max(f32::EPSILON);
+                    // a guard post is let go once the body could walk back before the raider is even there, with room for the
+                    // posting rule to send it again in time: the body's step away and the raider's step in over the tick
+                    // before the next look, then that rule's two (4 ticks). Kept to the horizon, 8 posts held 37 fighters at
+                    // the commander for Thuds 42 s out (vs95 f=25207, `t_back=19`)
+                    let tick = (2 * super::SLOW) as f32 / FPS;
+                    if guarded.is_some() && shot_at.is_none() && t_back + 4.0 * tick < t_raider {
+                        notes.push(format!(
+                            "[ANV-POST] f={f} #{rid} let go at ({:.0},{:.0}) n={} t_raider={t_raider:.0} t_back={t_back:.0}: the body comes back in time",
+                            at.x, at.z, group.len()
+                        ));
+                        continue;
+                    }
                     if a <= gs || t_raider > self.h {
                         notes.push(format!(
                             "[ANV-POST] f={f} #{rid} dropped at ({:.0},{:.0}) n={} a={a:.0} gs={gs:.0} t_raider={t_raider:.0} t_back={t_back:.0}",
@@ -3236,6 +3248,18 @@ impl Brain {
                         if t >= t_kill {
                             continue;
                         }
+                        // a raider met at the building (not hunted where it is: unseen, or faster than us) is met there the tick
+                        // waiting longer would leave the body too late - its walk into reach from the nearest place it may be,
+                        // against ours, a decision tick for each side's step between looks. Sent at once, every raider 40 s out
+                        // held its own post and the army stood at our base 12:00-21:00 at a ratio of 1.6-2.8 while their Thuds
+                        // took our extractors from 32 to 6 (vs95 f=20677 `#108 kept at (1584,3536) n=25 t_raider=46 t_back=30`;
+                        // `[ANV-CHECK] t=14m ... attack=0 raid=0 defend=39`). The commander fights for itself meanwhile: its
+                        // time is the raiders' walk and their time on its hp (below)
+                        let tick = (2 * super::SLOW) as f32 / FPS;
+                        let hunted = d.speed < speed && (e.los || e.radar);
+                        if !hunted && !ours_com && t + 2.0 * tick < (o.pos.d2(&e.pos) - d.range_ground - u).max(0.0) / d.speed.max(f32::EPSILON) {
+                            continue;
+                        }
                         // the share of where it may be from which it reaches the building by the time we arrive
                         let reach = d.range_ground + d.speed * t;
                         let w = if u > reach { (reach / u).powi(2) } else { 1.0 };
@@ -3287,6 +3311,12 @@ impl Brain {
                             let walk = (o.pos.d2(&e.pos) - d.range_ground).max(0.0)
                                 / d.speed.max(f32::EPSILON);
                             let them = guard(o.pos, walk);
+                            // the commander's post, likewise, the tick waiting longer would leave the body too late: the raiders'
+                            // walk and their time on its hp (vs95 f=25207: 8 posts at (1154,4066) for Thuds `t_raider=42`,
+                            // `t_back=19`, the commander's time to die 117-124 s)
+                            if t + 2.0 * tick < walk + hp / them.dps.max(dps) {
+                                continue;
+                            }
                             let mine = self.force_of(&[(od.id, 1.0)], &[(d.id, 1.0)]).strength();
                             let ts = them.strength();
                             if mine > ts {
@@ -4238,11 +4268,12 @@ impl Brain {
             _ => (0, 0, 0),
         };
         g.log(&format!(
-            "[ANV-CHECK] t={}m metal={} energy={} banked={:.0}/{:.0} army={:.0} enemyArmyKnown={:.0} ratio={:.2} moving={}/{} attack={} raid={} defend={} none={} killed={:.0} lost={:.0} idleBuilders={}/{} idleFactories={}/{} mInc={:.1} eInc={:.1} mex={} ops={} created={} pulledBack={} microContact={:.0} microFired={:.0} microNoReply={:.0} microOutranged={:.0} microIdleInRange={:.0} microStillHit={:.0} microShort={:.0} microStepped={} microAimed={}",
+            "[ANV-CHECK] t={}m metal={} energy={} banked={:.0}/{:.0} army={:.0} enemyArmyKnown={:.0} ratio={:.2} moving={}/{} attack={} raid={} defend={} none={} killed={:.0} lost={:.0} idleBuilders={}/{} idleFactories={}/{} mInc={:.1} eInc={:.1} mex={} ops={} created={} pulledBack={} microContact={:.0} microFired={:.0} microNoReply={:.0} microOutranged={:.0} microIdleInRange={:.0} microStillHit={:.0} microShort={:.0} microStepped={} microAimed={} busyB={:.0}/{:.0}/{:.0}/{:.0}/{:.0}/{:.0} busyF={:.0}/{:.0} busyN={:.0}/{:.0}",
             g.frame / (60 * FPS as i32), m_state, e_state, eco.m_cur, eco.m_sto, army_v, enemy_known, ratio, moving, n, att, raid, def,
             if self.army.mode.is_empty() { n } else { 0 }, self.world.killed_m, self.world.lost_m, idle_b, builders.len(), idle_f, labs.len(),
             eco.m_inc, eco.e_inc, mex, self.fac_order.len(), self.ctr.created, self.ctr.pulled_back, self.ctr.contact, self.ctr.fired, self.ctr.no_reply, self.ctr.outranged,
-            self.ctr.idle_in_range, self.ctr.still_hit, self.ctr.short, self.ctr.stepped, self.ctr.aimed
+            self.ctr.idle_in_range, self.ctr.still_hit, self.ctr.short, self.ctr.stepped, self.ctr.aimed,
+            self.ctr.busy[0], self.ctr.busy[1], self.ctr.busy[2], self.ctr.busy[3], self.ctr.busy[4], self.ctr.busy[5], self.ctr.labs[0], self.ctr.labs[1], self.ctr.nanos[0], self.ctr.nanos[1]
         ));
         // the micro counts are per minute
         let (created, pulled_back) = (self.ctr.created, self.ctr.pulled_back);
@@ -4280,6 +4311,26 @@ impl Brain {
             walk.len(),
             walk.join(" ")
         ));
+        // the builders with orders but no job of ours (`busyB=` last part), each its first order, how long since its job
+        // was ours, and whether the next pick may take it: self99 had 24-62% of builder time so from 5:00 and the log could
+        // not say what they held
+        let foreign: Vec<String> = builders
+            .iter()
+            .filter(|o| o.job == crate::world::Job::None && g.unit_order_count(o.id) > 0 && self.def(o.def).is_some_and(|d| d.mobile))
+            .map(|o| {
+                let q = g.unit_orders(o.id);
+                let (c, p) = q.first().map_or((0, Vec::new()), |(c, p)| (*c, p.clone()));
+                format!(
+                    "{}:cmd{c}{}x{} age={:.0}{}",
+                    o.id,
+                    p.first().map_or(String::new(), |v| format!("({v:.0})")),
+                    q.len(),
+                    (g.frame - o.job_frame) as f32 / FPS,
+                    if self.found_nothing.contains_key(&o.id) { " found-nothing" } else { "" }
+                )
+            })
+            .collect();
+        g.log(&format!("[ANV-FOREIGN] f={} n={} {}", g.frame, foreign.len(), foreign.join(" ")));
         // every unfinished building of ours, what it still owes and whether a builder works on it: the lab and turret jobs
         // hold the owed metal against the store (`owed=`), and with no line saying which frames stood, self53's `owed=4199`
         // against a full store (13:00, a lab read `free=13.7`) could not be traced

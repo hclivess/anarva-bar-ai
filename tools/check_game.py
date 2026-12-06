@@ -497,6 +497,10 @@ def report(game_dir, db_path, maps_json):
             flags["below top players' army"].append(minute)
         if c.get("metal", "").startswith("WASTE") and int(ib[0] or 0) > 0:
             flags["builders idle while wasting"].append(minute)
+        # frozen: every builder idle with the metal store throwing metal away - nothing of ours is deciding anything
+        # (sim self93 team 1 14:00-30:00: `idleBuilders=23/23 metal=WASTE`, its orders flat at ~2,000 while it lost)
+        if c.get("metal", "").startswith("WASTE") and int(ib[1] or 0) > 0 and ib[0] == ib[1]:
+            flags["FROZEN: every builder idle while wasting"].append(minute)
         if int(ifac[0] or 0) > 0:
             flags["factory idle"].append(minute)
         mc = {k: int(c.get(k, 0) or 0) for k in ("microContact", "microFired", "microNoReply", "microOutranged", "microIdleInRange", "microStillHit")}
@@ -688,6 +692,50 @@ def main():
     a = ap.parse_args()
     for g in a.games:
         report(g, a.db, a.maps)
+        busy_time(g, "infolog.txt", "ours")
+        busy_time(g, "infolog_t1.txt", "the copy (team 1)")
+        copy_frozen(g)
+
+
+def busy_time(game_dir, name, who):
+    """Where the builders' and labs' time went, minute by minute (`[ANV-CHECK] busyB=build/walk/helping-nothing/away/none/foreign-orders
+    busyF=producing/idle busyN=turrets helping/idle`, summed every update by Brain::count_busy): the idling a snapshot of idle builders misses (owner,
+    2026-12-06: "the ai goes idle periodically since the very start")"""
+    log = os.path.join(game_dir, name)
+    if not os.path.exists(log):
+        return
+    rows = []
+    for m in CHECK.finditer(open(log, encoding="utf-8", errors="replace").read()):
+        kv = dict(KV.findall(m.group(2)))
+        if "busyB" not in kv:
+            return
+        b = [float(x) for x in kv["busyB"].split("/")]
+        f = [float(x) for x in kv.get("busyF", "0/0").split("/")]
+        n = [float(x) for x in kv.get("busyN", "0/0").split("/")]
+        rows.append((int(m.group(1)), b, f, n))
+    print(f"  builder time, {who} (share of mobile builder-seconds: build walk helping-nothing away none foreign-orders | labs idle | turrets idle):")
+    line = []
+    for minute, b, f, n in rows:
+        tb, tf, tn = sum(b) or 1.0, sum(f) or 1.0, sum(n) or 1.0
+        line.append(f"{minute}m {' '.join(f'{100 * x / tb:.0f}' for x in b)} |{100 * f[1] / tf:.0f} |{100 * n[1] / tn:.0f}")
+    for i in range(0, len(line), 6):
+        print("    " + "   ".join(line[i:i + 6]))
+
+
+def copy_frozen(game_dir):
+    """In-memory self-play: the copy we play (team 1, infolog_t1.txt) must keep playing when it falls behind, as BARb
+    does; a copy that stops deciding makes our side's result read better than it is (sim self93: team 1 frozen from
+    14:00, every builder idle beside a full metal store, its orders flat at ~2,000)"""
+    log = os.path.join(game_dir, "infolog_t1.txt")
+    if not os.path.exists(log):
+        return
+    frozen = []
+    for m in CHECK.finditer(open(log, encoding="utf-8", errors="replace").read()):
+        kv = dict(KV.findall(m.group(2)))
+        ib = kv.get("idleBuilders", "0/0").split("/")
+        if kv.get("metal", "").startswith("WASTE") and int(ib[1] or 0) > 0 and ib[0] == ib[1]:
+            frozen.append(int(m.group(1)))
+    print(f"  the copy (team 1): {'FROZEN: every builder idle while wasting at ' + ','.join(map(str, frozen)) + ' min' if frozen else 'kept playing'}")
 
 
 if __name__ == "__main__":

@@ -183,7 +183,7 @@ self-destruct blast's own def (`UnitDef_getSelfDExplosion`) is not asked, as the
 
 The world the brain plays in memory answers every question the brain asks (solo01, self01: no unanswered callback),
 but some of the game is not modelled, so a decision that rests on these can't be judged there: features (geothermal vents (a feature): a vent-only kind stands only where the tape's engine gave it a site (`Map_findClosestBuildSite`), none on Comet Catcher Remake 1.8; before 2026-12-06 Geothermals stood anywhere (self73: 92 of them); wrecks and
-trees: `getFeaturesIn` is always empty, reclaim ends at once), pathing (`PATH_INIT` gives the straight line, from any start: a walk from ground a unit can't stand on, which the engine leaves empty, is answered, so the raid origin `raid_from` of 2026-12-05 can't be judged there), terrain
+trees: `getFeaturesIn` is always empty, a feature's reclaim ends at once; a unit's reclaim is modelled since 2026-12-06, its health going and its metal back at the end), pathing (`PATH_INIT` gives the straight line, from any start: a walk from ground a unit can't stand on, which the engine leaves empty, is answered, so the raid origin `raid_from` of 2026-12-05 can't be judged there), terrain
 and slope at build sites, acceleration and turning, weapon accuracy and projectile flight, water beyond depth (a site
 that needs water fails at once where the map has none, 2026-12-04), a death script's length (a corpse is listed one
 frame, 2026-12-04), air, cloak,

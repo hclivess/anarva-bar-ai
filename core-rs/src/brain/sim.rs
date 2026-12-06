@@ -40,6 +40,11 @@ pub struct Flow {
     /// each a whole step or none (Recoil `CUnitHandler::AddUnit` `activeUnits.push_back`, `UpdateUnits` in that order;
     /// `CUnit::AddBuildPower`: `HaveResources` or only `resPull`), so a shortage stops the youngest, not every job a share
     pub rank: f32,
+    /// metal handed back in one lump when it ends: a reclaim (BAR `modrules.lua` reclaim: `unitMethod = 1`, the unit's
+    /// whole metal cost at the end, no energy). Left out, the lab or turret we eat came back unforeseen: the forecast's
+    /// store stayed below full while the world's filled (self113 27:00-27:30: 2 Bot Labs and 2 Construction Turrets
+    /// eaten, ~1,400 metal; the forecast ended 3,656 below the truth, 570 of it draw)
+    pub back_m: f32,
 }
 
 /// The rank of a builder made after the state was taken: younger than every unit there
@@ -524,6 +529,7 @@ impl State {
                     // done inside the step: at the part of it the remaining work took
                     out.done[i] = t + dt * (before / (dt * paces[i]).max(f32::EPSILON)).min(1.0);
                     s.m_make += f.gives_m;
+                    m += f.back_m;
                     // a negative yield is upkeep (`energy_rate`: make less upkeep), asked beside the builders and cut with
                     // them, and the metal of a building that pays it is made only while it is paid (`CUnit::SlowUpdate`), as
                     // for what stands (`eco_read`: e_upkeep, m_upkept). Added to the income, a planned extractor made its
@@ -765,9 +771,11 @@ impl State {
             .map(|(i, f)| {
                 let a = self.after.get(i).copied().flatten();
                 format!(
-                    "{:.1}:{:.2}:{:.2}:{:.1}:{:.2}:{:.2}:{:.2}:{:.2}:{:.0}:{:.0}:{}{}",
+                    "{:.1}:{:.2}:{:.2}:{:.1}:{:.2}:{:.2}:{:.2}:{:.2}:{:.0}:{:.0}:{}{}{}",
                     a.map_or(f.start, |x| x.1), f.m, f.e, f.left, f.gives_m, f.gives_e, f.then_m, f.then_e, f.sto_m, f.sto_e,
                     if f.rank == NEW { "new".to_string() } else { format!("{:.0}", f.rank) },
+                    // a reclaim's metal back: a twelfth field, only when there is one
+                    if f.back_m > 0.0 { format!(":{:.0}", f.back_m) } else { String::new() },
                     // a planned job: `>j`, after flow j, its first field the walk
                     a.map_or(String::new(), |x| format!(":>{}", x.0))
                 )
@@ -818,7 +826,8 @@ impl State {
                     // six fields before labs-to-be were followed (rs122), eight before storage (gate08), ten before the
                     // builder's age (2026-12-04: those read as one age, the jobs in the order logged)
                     after.push(a.map(|j| (j, v.first().copied().unwrap_or(0.0))));
-                    (v.len() == 6 || v.len() == 8 || v.len() == 10 || v.len() == 11).then(|| Flow {
+                    // twelve with a reclaim's metal back (2026-12-06)
+                    (v.len() == 6 || v.len() == 8 || v.len() == 10 || v.len() == 11 || v.len() == 12).then(|| Flow {
                         start: v[0],
                         m: v[1],
                         e: v[2],
@@ -829,7 +838,8 @@ impl State {
                         then_e: *v.get(7).unwrap_or(&0.0),
                         sto_m: *v.get(8).unwrap_or(&0.0),
                         sto_e: *v.get(9).unwrap_or(&0.0),
-                        rank: f.rsplit(':').next().filter(|_| v.len() == 11).map_or(0.0, |r| if r == "new" { NEW } else { r.parse().unwrap_or(0.0) }),
+                        rank: f.split(':').nth(10).filter(|_| v.len() >= 11).map_or(0.0, |r| if r == "new" { NEW } else { r.parse().unwrap_or(0.0) }),
+                        back_m: *v.get(11).unwrap_or(&0.0),
                     })
                 })
                 .collect::<Option<Vec<_>>>()?

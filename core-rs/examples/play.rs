@@ -87,6 +87,11 @@ fn main() {
     deliver(&mut ais, &mut logs, &mut emit, None, false);
 
     let mut summary = std::io::BufWriter::new(std::fs::File::create(format!("{g00}/play.txt")).expect("summary"));
+    // the truth every 5 game seconds, as the harness widget's `LuaUI/Config/live_series.txt`: stores and what the store
+    // threw away so far, for `sim_check` to set each `[ANV-SIM]` forecast (its stores and `wasteM`) against
+    std::fs::create_dir_all(format!("{g00}/LuaUI/Config")).expect("series dir");
+    let mut series =
+        std::io::BufWriter::new(std::fs::File::create(format!("{g00}/LuaUI/Config/live_series.txt")).expect("series"));
     let _ = writeln!(summary, "tape: {tape_path}");
     let _ = writeln!(summary, "teams: {teams} seed: {seed} minutes: {minutes}");
     let last = (minutes * 60.0 * 30.0) as i32;
@@ -105,6 +110,18 @@ fn main() {
         if trace.is_some_and(|k| f % k == 0) {
             eprintln!("f={f}
 {}", w.borrow().describe());
+        }
+        if f % 150 == 0 {
+            let mut p = w.borrow_mut();
+            for t in 0..teams {
+                let sto = p.storage(t as i32);
+                let tm = &p.teams[t];
+                let _ = writeln!(
+                    series,
+                    "{f} team={t} m={:.1}/{:.0} e={:.1}/{:.0} wasted={:.1}/{:.1}",
+                    tm.cur[0], sto[0], tm.cur[1], sto[1], tm.waste[0], tm.waste[1]
+                );
+            }
         }
         if f % 1800 == 0 {
             // the harness's truth line, as the engine's widget writes it into the infolog once a minute for both

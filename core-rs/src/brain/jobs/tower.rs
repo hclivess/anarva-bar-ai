@@ -401,7 +401,10 @@ impl Brain {
                 vs_with.push((opt, 1.0));
                 let en_with = self.force_of(&raid, &vs_with).strength();
                 let gain = (crate::brain::army::share(with.strength(), en_with) - held).max(0.0);
-                let cost = d.value(ev) * (1.0 - own_frame.unwrap_or(0.0));
+                // at the price the forecast gives its metal and energy (`Eco::cost`), as every other job's: at its fixed
+                // value a tower paid in full from a store throwing metal away, and a side whose army and lab were gone
+                // built nothing at all (sim self93 team 1 14:00-30:00, `banked=2000/2000`, no tower offered)
+                let cost = eco.cost(d) * (1.0 - own_frame.unwrap_or(0.0));
                 // the same metal as the lab's fighters: out after their build at the lab's power, then the walk; they
                 // hold the site when there before the raid has killed what stands there (as the fighters above). Their
                 // net worth here (worth they hold less their metal, never below none) is what the tower must beat

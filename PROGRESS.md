@@ -5,6 +5,38 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-06: no idle lab - eaten when idle, rebuilt if needed; reclaim in the forecast (vs95, sims self104-114)
+
+- **vs95 (real game, Comet Catcher, Armada vs Cortex): LOSS at 51:31**, below the same-map winners on both from 5:00;
+  killed 9,814, lost 40,466 (docs/spectator/vs95.md). The streak toward 10 wins is 0. The losing copy's freeze was
+  fixed earlier this session.
+- **Idle labs are eaten** (owner: "there should never be an idle lab. i it is idle, it should be eaten and
+  repurposed!"). `factories()` reclaims a lab none of whose units is worth its cost, and an idle construction turret,
+  with the builders in reach (or the nearest walker): `[ANV-EAT]`. BAR returns the whole metal cost (`modrules.lua`).
+  - Only into a store with room for it now. Eating into a full store raised the metal thrown away from 8.5k (self105)
+    to 43.8k (self110); with the gate, 30.4k (self111).
+  - Only what we can rebuild (owner: "if you want to eat labs you need to have enough build power to rebuild them when
+    needed"): the mobile builders whose options hold it must rebuild it within the horizon (`build_secs`). The log
+    gives `rebuilt in X s of h=Y`. Late game it never bound (1-2 s against 450-570 s, self113); it guards the early
+    game and advanced labs with no advanced constructor.
+  - A lab we eat is not a lost plan: `on_destroyed` skips `plan_lost` for eaten units (replans 286 -> 58, self108).
+  - Labs idle after 12:00: 2-11% of lab-time (self111) against 15-87% before (self104). Construction turrets now
+    sit idle 60-84%; 75 of 80 eats were turrets.
+- **Why labs read idle while metal spills**: the forecast threw away half the world's metal (self111: 90k against
+  177k). Measured part by part at 27:00 (self113, `ANV_DRAW`): job metal draw 268.5/s forecast against 249.6 in the
+  world, energy 4,293 against 4,028, income at the start equal. The gap was the eaten units' metal coming back,
+  unforeseen (2 Bot Labs and 2 turrets, ~1,400 metal in those 30 s). Now each eat under way is a flow handing back its
+  metal at its end (`Flow::back_m`, a twelfth log field), its time left read from the unit's health. The world takes
+  health as it reclaims, as the engine does (Recoil `CUnit::AddBuildPower`). self114: the forecast's spill 236k
+  against the world's 340k (69%; was 51%), metal |err| 744 -> 557.
+- **Still open**: self114's economy runs away, unspent (metal 600/s at 30:00, the store full at 29k, 13 Fusions
+  overflowing energy, 83 turrets, 91 Construction Bots of the fast kind). Late-game spending capacity is next, then the
+  0-10 min planned-job over-claim (1,803 metal per 30 s forecast against 830 used).
+- Tools: `sim_check` prints the forecast's thrown-away metal against the world's (`wM_sim`/`wM_tru`) and takes
+  `--now`; `play` writes `live_series.txt` with `wasted=` and takes `ANV_DRAW=<frame>` (`ANV_DRAW_M=1` for metal).
+  A test that reverted: a lab's flow ending with its queue (self109, energy stalled early, waste 62k).
+- perf_check gate23 PASS (32 ms at 6:00). Tests 23/23.
+
 ## 2026-12-06: perf gate passes; a frame rebuilt 2,272 times; the army that walked home (sims self92-94)
 
 - **perf_check gate23 PASS, slowest frame 29 ms** (was 66 ms at 6:00). The changes:

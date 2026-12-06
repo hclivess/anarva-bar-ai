@@ -89,6 +89,14 @@ pub struct Counters {
     pub stepped: i32,
     /// targets given (`[ANV-AIM]`, one per change of a unit's pick)
     pub aimed: i32,
+    /// builder-seconds this minute (`Brain::count_busy`): at its site or helping a build or a producing lab in reach,
+    /// walking to it, helping what builds nothing (a finished frame, a lab with an empty queue, one gone), moved away
+    /// (fleeing, fighting), with nothing to do, and with orders but no job of ours
+    pub busy: [f32; 6],
+    /// lab-seconds this minute: producing, and with an empty queue
+    pub labs: [f32; 2],
+    /// construction-turret-seconds this minute: helping a build or a producing lab, and with nothing to help
+    pub nanos: [f32; 2],
 }
 
 /// What a spot's hold reads of ours: the ground fighters (and the commander) and the armed buildings, (place, def)
@@ -383,6 +391,11 @@ pub struct Brain {
     pub fac_order: BTreeMap<i32, (i32, i32, f32)>,
     /// per lab left idle, the best pick it was logged with (none of its picks worth its cost)
     pub fac_idle: BTreeMap<i32, i32>,
+    /// labs being eaten (reclaimed) -> the frame it began: a lab none of whose units is worth its cost is metal standing
+    /// idle (owner, 2026-12-06: "there should never be an idle lab. if it is idle, it should be eaten and repurposed")
+    pub eating: BTreeMap<i32, i32>,
+    /// builders given a reclaim of something being eaten, until it is gone
+    pub eaters: std::collections::BTreeSet<i32>,
     /// planned buildings not yet placed (def, pos, builder) to keep two builders off one site
     pub claims: Vec<(i32, Vec3, i32)>,
     /// idle builders waiting to weigh their jobs, one a frame (`pick_next`), with the job frame they were queued at
@@ -877,6 +890,8 @@ impl Brain {
             now: 0.0,
             fac_order: BTreeMap::new(),
             fac_idle: BTreeMap::new(),
+            eating: BTreeMap::new(),
+            eaters: Default::default(),
             claims: Vec::new(),
             rescue: BTreeMap::new(),
             plan_next: BTreeMap::new(),
@@ -1712,6 +1727,7 @@ impl Brain {
         let tw = std::time::Instant::now();
         let prev = crate::tape::scope_enter("w.micro");
         self.micro(g);
+        self.count_busy(g);
         crate::tape::scope_leave(prev);
         self.job_done("w.micro", tw);
         let tw = std::time::Instant::now();
@@ -2467,10 +2483,15 @@ impl Brain {
         // player sends one; and a plan with a job on its ground is weighed again. The rest stand: a builder fewer
         // shows in the economy against each plan's forecast, and a raider at a site in `foe_reach`. Every plan thrown
         // away at any loss was 501 of 650 plans let go (gate06 replayed to 25:00), each a full search of every job
+        // - and one we ate ourselves is no loss: its ground is not to be taken back, and the plans near it hold (self107
+        // 23:30-24:00: each eaten turret threw away the plans of the builders nearest it, `stale: a building lost on
+        // its ground`, five replans in 30 s, each picking sites 70-105 s' walk away while 3,062 metal spilled)
+        let eaten = self.eating.remove(&u).is_some();
         if let Some((at, half, lost)) = self
             .world
             .own
             .get(&u)
+            .filter(|_| !eaten)
             .and_then(|o| self.def(o.def).filter(|d| !d.mobile).map(|d| (o.pos, econ::footprint_half(d), d.id)))
         {
             let on: Vec<i32> = self
@@ -2970,6 +2991,67 @@ impl Brain {
         e.0 += (now - *t).as_secs_f64() * 1000.0;
         e.1 += 1;
         *t = now;
+    }
+
+    /// Where our builders' and labs' time goes, update by update, summed for the minute (`[ANV-CHECK] busyB= busyF=`).
+    /// The minute's snapshot of idle builders read 0-2 while the owner watched them stand periodically from the start
+    /// (owner, 2026-12-06: "the ai goes idle periodically since the very start but it gets especially bad later on"),
+    /// and the copy of sim self93 sat with 23 of 23 idle for 16 minutes. Read from what we know (the job we gave, where
+    /// the builder stands, our frames, the order count the engine's events keep): no new engine question
+    fn count_busy(&mut self, g: &Game) {
+        let dt = SLOW as f32 / FPS;
+        let (mut busy, mut labs, mut nanos) = ([0f32; 6], [0f32; 2], [0f32; 2]);
+        for o in self.world.own.values().filter(|o| o.done) {
+            let Some(d) = self.def(o.def) else { continue };
+            if d.factory {
+                labs[usize::from(g.unit_order_count(o.id) == 0)] += dt;
+                continue;
+            }
+            if !d.builder || d.build_speed <= 0.0 {
+                continue;
+            }
+            // a construction turret holds the guard `on_finished` gave it, no job of ours: busy while what it guards builds
+            if !d.mobile {
+                let busy_lab = g.unit_orders(o.id).first().is_some_and(|(c, p)| {
+                    *c == crate::game::CMD_GUARD
+                        && p.first().is_some_and(|&t| g.unit_order_count(t as i32) > 0)
+                });
+                nanos[usize::from(!busy_lab)] += dt;
+                continue;
+            }
+            // in reach within one update's walk: a builder stops at the edge of its reach, where the engine and the sim world
+            // call it there within a step (play.rs `walk`), and the site we ordered is the frame's centre only to its
+            // snapping. Without the slack, self101's builders on their frames at 144-158 counted as walking for 60-128 s
+            let reach = |at: Vec3, r: f32| o.pos.d2(&at) <= d.build_distance + r + d.speed * dt;
+            let k = match o.job {
+                Job::None if g.unit_order_count(o.id) == 0 => 4,
+                Job::None => 5,
+                Job::Build { def, pos } => {
+                    if reach(pos, self.def(def).map_or(0.0, |q| q.radius)) { 0 } else { 1 }
+                }
+                Job::Assist(t) => match self.world.own.get(&t) {
+                    Some(q)
+                        if !q.done
+                            || self.def(q.def).is_some_and(|qd| qd.factory) && g.unit_order_count(t) > 0 =>
+                    {
+                        if reach(q.pos, self.def(q.def).map_or(0.0, |qd| qd.radius)) { 0 } else { 1 }
+                    }
+                    _ => 2,
+                },
+                Job::Reclaim(_) => 0,
+                _ => 3,
+            };
+            busy[k] += dt;
+        }
+        for (a, b) in self.ctr.busy.iter_mut().zip(busy) {
+            *a += b;
+        }
+        for (a, b) in self.ctr.labs.iter_mut().zip(labs) {
+            *a += b;
+        }
+        for (a, b) in self.ctr.nanos.iter_mut().zip(nanos) {
+            *a += b;
+        }
     }
 
     fn micro(&mut self, g: &Game) {
