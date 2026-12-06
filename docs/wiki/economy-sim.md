@@ -59,7 +59,9 @@ flowchart TD
   - final stores, spent and wasted metal and energy, missing energy and metal per second;
   - `m_spill`, `e_spill`: metal over a full store, and energy over a full store or turned into metal a full metal store
     throws away (the gadget converts with no look at the metal store, `game_energy_conversion.lua`:295-317): free to
-    whatever would draw it (`Eco::spill_m`, `Eco::spill_e`, read by the lab, turret and converter jobs);
+    whatever would draw it (`Eco::spill_m`, `Eco::spill_e`, both totals over the jobs' run, read by the lab, turret and
+    converter jobs); `e_gap` set second by second against `e_spill` gives the share of the run energy binds, which scales
+    its price (`Eco::p_e`; gate23 9:22);
   - when each flow was done;
   - the metal each lab flow spent producing (`made`);
   - `stood`: each made metal weighted by the share of the run it stands after it is made (rs167);

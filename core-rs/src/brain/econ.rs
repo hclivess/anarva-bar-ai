@@ -102,8 +102,10 @@ pub struct Eco {
     /// metal the baseline forecast throws away while our jobs under way run (the store full): metal spent from it costs
     /// nothing
     pub spill_m: f32,
-    /// energy/s the baseline forecast keeps nothing of over the jobs' run (`sim::Out::e_spill`): thrown away, or turned
-    /// into metal the store throws away - free to whatever would draw it
+    /// energy the baseline forecast keeps nothing of while our jobs under way run (`sim::Out::e_spill` over the run, a
+    /// total like `spill_m`): thrown away, or turned into metal the store throws away - free to whatever would draw it.
+    /// A total, not a rate: past the run the forecast holds no job, so its spill there says nothing (gate23 f=1, the rate
+    /// spread over a lab's life: `eFree=30.0` with no job given, every value x12, the lab 20th in the opening)
     pub spill_e: f32,
     /// energy/s our standing units draw whatever is built (extractors 3 each, radar...): paid before anything else
     pub e_upkeep: f32,
@@ -263,10 +265,13 @@ impl Brain {
         for o in self.world.own.values().filter(|o| o.done) {
             let Some(d) = self.def(o.def) else { continue };
             if d.factory {
-                // a producing lab draws its build power x the cost per build-second of the unit it makes now
-                if let Some((u, vpm)) = self
-                    .fac_order
-                    .get(&o.id)
+                // a producing lab draws its build power x the cost per build-second of the unit it makes now - only while its
+                // queue holds an order (Recoil CFactory, as `sim_state`): the last unit ordered is kept after the queue
+                // empties, and empty labs read as drawing put `spend=226.6` on an income of 197.9 with the metal store full
+                // (self51 f=50072: `free=0.6` for every turret, Light Lasers built instead on metal read free)
+                if let Some((u, vpm)) = (g.unit_order_count(o.id) > 0)
+                    .then(|| self.fac_order.get(&o.id))
+                    .flatten()
                     .and_then(|&(_, u, v)| self.def(u).map(|u| (u, v)))
                     .filter(|p| p.0.build_time > 0.0)
                 {
@@ -290,7 +295,11 @@ impl Brain {
                 };
                 let Some(hd) = self.def(h.def) else { continue };
                 let job = if hd.factory {
-                    self.fac_order.get(&t).and_then(|&(_, u, _)| self.def(u))
+                    // (a lab with an empty queue makes nothing, and its helpers draw nothing)
+                    (g.unit_order_count(t) > 0)
+                        .then(|| self.fac_order.get(&t))
+                        .flatten()
+                        .and_then(|&(_, u, _)| self.def(u))
                 } else if let Job::Build { def, .. } = h.job {
                     self.def(def)
                 } else if !h.done {
@@ -469,11 +478,26 @@ impl Brain {
         // Priced by any gap at all, energy read pE=0.99 with 1654 e/s burned into a full metal store; a Construction
         // Turret's energy then cost more than a lab, and 14 Bot Labs stood at 29:00 (self46 f=45541 `pE=0.992
         // eFree=1654.6 lab:corlab v=38 alt=2553`)
-        if dem_e > 0.0 && mean(&out.e_gap, 0.0, now) > mean(&out.e_spill, 0.0, now) {
-            eco.p_e = ((dem_m * use_m + lost_m) / dem_e).max(floor);
+        // A new draw takes from each second of the run: free in a second the store throws energy away, at the full price
+        // in a second energy binds. So the price is the full one over the share of the run's seconds that bind, each
+        // second set against its own spill - not the run's mean gap against its mean spill, where energy thrown away
+        // later cancelled a shortage now that the store cannot carry back (gate23 9:22: the store at 0/1800 read
+        // `pE=0.017`, a Solar `v=-57` against extractors at +400; 12 of its 20 extractor orders came with the store
+        // under 5%)
+        let secs = now.ceil() as usize;
+        let last = |p: &[f32]| p.last().copied().unwrap_or(0.0);
+        let binds = (0..secs)
+            .filter(|&i| {
+                out.e_gap.get(i).copied().unwrap_or(last(&out.e_gap))
+                    > out.e_spill.get(i).copied().unwrap_or(last(&out.e_spill))
+            })
+            .count() as f32
+            / secs.max(1) as f32;
+        if dem_e > 0.0 && binds > 0.0 {
+            eco.p_e = ((dem_m * use_m + lost_m) / dem_e * binds).max(floor);
         }
         eco.spill_m = mean(&out.m_spill, 0.0, now) * now;
-        eco.spill_e = mean(&out.e_spill, 0.0, now);
+        eco.spill_e = mean(&out.e_spill, 0.0, now) * now;
         eco.base = std::rc::Rc::new(base);
         eco.gap_e = std::rc::Rc::new(out.e_gap);
         eco.gap_m = std::rc::Rc::new(out.m_gap);

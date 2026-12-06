@@ -5,6 +5,39 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-06: gate23 LOSS at 21:45 (new gate tape); the opening's lab and extractors into an empty energy store
+
+**gate23** (214adb4, Comet Catcher, Armada vs Cortex, spectator note `docs/spectator/gate23.md`): LOSS at 21:45, below
+the same-map winners on both from 5:00 (metal income 3.1 vs 22.7, army 54 vs 772). Streak 0/10. Attack-move: none
+(`Game::fight_to` has no caller). The opening put Solar x6 and 14 extractors before the lab (lab 241 s, winners 77 s;
+first Pawn 4:13); every commander rescue read `worth=0` (209 lines, 3:17-5:00); 12 of its 20 extractor orders came
+with the energy store under 5% (owner: "you just build metal extractors despite stalling"; gate17 22/80, gate18 16/44,
+gate21 36/143, gate22 5/83). gate23 is the new gate tape: `perf_check runs/gate23/g00:0` FAILs on one frame, 43 ms at
+6:00 (a new constructor's first site questions, `site=33/44`, `lab.site=18/10`; the live game had it too, 41 ms at 5:52);
+no growth (asked-again a unit at most 74.5 against 136.0). Open: that frame.
+
+Read from the code, not the log:
+- **The spill floor spread over a lab's life.** `Eco::spill_e` was a rate forecast over the jobs' run and the lab and
+  turret floored their free energy at it for their whole `left` (~1600 s). At f=1, with no job given, the forecast
+  throws the commander's whole 30 e/s away: `eFree=30.0`, the lab's `made` 19831 -> 291701, every value x12, and the
+  order search put the lab 20th. Now a total over the run, spread over `left`: gate23 f=1 replays extractor, Solar x3,
+  lab (gate22's order).
+- **The energy price set the run's mean gap against its mean spill.** A spill late in the run cancelled an empty store
+  now, which no store can carry back: gate23 9:22, store 0/1800, `pE=0.017`, a Solar `v=-57` against extractors at +400.
+  A new draw costs nothing in a second energy is thrown away and the full price in a second it binds, so the price is
+  now the full one over the share of the run's seconds that bind, each against its own spill (the self46 case,
+  `pE=0.99` with 1654 e/s spilled, stays cheap: its gaps were few seconds).
+- **A lab draws only while its queue holds an order** in `eco_read` too (self51 f=50072: spend 226.6 against income
+  197.9 with the metal store full, `free=0.6`).
+
+In memory on gate23's tape (the world is deterministic; the seed changes nothing): self53 (all of it) and self54 (the
+old price) are the same game to 5:00 and part at 6:00, both with the metal store full from 6:00 (`owed=4199` of
+unfinished frames held against the store, the lab read `free=13.7`); at 28:00 93 vs 142 metal/s, one game each, the
+split grown from 6:00. Extractors ordered into an empty store: 0 in both; picks with the store empty at the floor price
+1/7 (new) against 4/21 (old). The sim rarely empties the store (7 such picks against gate23's 77): the world model's
+energy is short of the engine's there. Open: the metal store full from 6:00 (`owed`), Light Laser spam (self54: 104),
+the commander's rescue `worth=0`.
+
 ## 2026-12-06: gate22 LOSS at 44:13; the economy's waste counted from the game's rules (self44-51)
 
 Streak 0/10. gate22 (fde9538, Armada against BARb's Cortex, Comet Catcher): **LOSS at 44:13**, below the same-map

@@ -83,10 +83,11 @@ impl Brain {
                     0.0
                 };
                 let e_free = ((eco.e_inc + eco.e_cur / left - eco.dem_e).max(0.0) + disp * e_ratio)
-                    // - and never less than the energy the forecast throws away (`Eco::spill_e`): counted from what the jobs
-                    // want (`dem_e`), the lab read `eFree=0.0 made=0` with energy thrown away at 27.8/s and priced at
-                    // pE=0.017 (self44 f=9781): one lab for 18 metal/s, the store full from 5:00
-                    .max(eco.spill_e);
+                    // - and never less than the energy the forecast throws away while its jobs run (`Eco::spill_e`, a total,
+                    // over the lab's time left): counted from what the jobs want (`dem_e`), the lab read `eFree=0.0 made=0`
+                    // with energy thrown away at 27.8/s and priced at pE=0.017 (self44 f=9781); spread as a rate over the
+                    // lab's whole life it read `eFree=30.0` at f=1 with no job given and put the lab 20th (gate23)
+                    .max(eco.spill_e / left);
                 let made = self.lab_output_value(
                     g,
                     eco,

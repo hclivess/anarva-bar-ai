@@ -275,9 +275,13 @@ engine's own rules, from the state `Brain::sim_state` reads off the live game.
 - What it throws away is counted (`Out::m_spill`, `Out::e_spill`): metal over a full store, and energy over a full store
   or turned into metal a full metal store throws away (the gadget converts with no look at the metal store,
   `game_energy_conversion.lua`:295-317). Both are free to any job that draws them: a lab or a turret never reads its
-  free energy below `spill_e` (self44: `eFree=0` with 27.8 e/s thrown away), energy is priced only while the forecast's
-  gap exceeds what it throws away (self46: 14 Bot Labs on `pE=0.99` with 1654 e/s spilled), and a converter is worth
-  only the metal the store keeps (self47: 62 converters into a full store).
+  free energy below `spill_e`, the energy thrown away while the jobs under way run, spread over the lab's time left
+  (self44: `eFree=0` with 27.8 e/s thrown away; spread as a rate over the lab's whole life, gate23 f=1 read `eFree=30.0`
+  with no job given and put the lab 20th in the opening). Energy costs its full price in each second of the run it binds,
+  each second set against its own spill, so the price is the full one over the share of seconds that bind (self46: 14
+  Bot Labs on `pE=0.99` with 1654 e/s spilled; set run mean against run mean, a spill later cancelled an empty store now,
+  gate23 9:22 `pE=0.017` at 0/1800 and 12 of 20 extractors ordered into an empty store). A converter is worth only the
+  metal the store keeps (self47: 62 converters into a full store).
 - A lab draws only while its queue holds an order (Recoil `CFactory`): an empty lab, and a builder guarding it, draw
   nothing in the forecast (self48 f=42000: 185 m/s forecast against 37 spent; self49: 141 against 153).
 - Converters run only on energy above the team's converter level (`mmLevel`, read once: an AI team's never changes, `game_energy_conversion.lua`:432-443); stores cap, the rest is lost. A
