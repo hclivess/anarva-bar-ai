@@ -6078,8 +6078,18 @@ impl Brain {
         let build = cv.build_time / lab_bp.max(f32::EPSILON);
         let free_by = |o: &crate::world::Own| match o.job {
             Job::None | Job::Assist(_) => true,
-            Job::Build { def, .. } => self.def(def).is_some_and(|b| {
-                o.spend <= 0.0 || b.cost_m / o.spend - seconds(g.frame - o.job_frame) <= build
+            Job::Build { def, pos } => self.def(def).is_some_and(|b| {
+                if o.spend > 0.0 {
+                    return b.cost_m / o.spend - seconds(g.frame - o.job_frame) <= build;
+                }
+                // not drawing yet: on its way, it is free once there and its build done. Read as free, a builder
+                // walking to a far extractor stood in for the new one: armck `spare=3 unspent=0` against Pawns at
+                // 2:30 with the commander 55 s from its spot, two Construction Bots until 4:25 and the bank at 1116 by
+                // 5:00 (sim self74; the same-map winners 4-5 constructors and 217)
+                self.def(o.def).is_some_and(|od| {
+                    od.build_speed > 0.0
+                        && self.travel_line_secs(od, o.pos, pos) + b.build_time / od.build_speed <= build
+                })
             }),
             _ => false,
         };

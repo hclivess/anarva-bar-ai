@@ -5,6 +5,22 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-06: the unspent metal at 5:00 (sims self75-76)
+
+33 sims since gate23 (self44-76). The army issues no attack-move: `fight_to` and `patrol_to` (game.rs) have no caller.
+- **The top gap against the same-map winners is metal left unspent at 5:00: ours 1116, winners 217** (self74). The 3
+  Comet Catcher 1v1 winners (runs/replays.db) built by 5:00 one Vehicle Plant, 14-25 Rovers, 4-5 Construction Vehicles and
+  2-6 Sentries, on 13.5-22.7 metal/s. We had one Bot Lab, 2 Construction Bots until 4:25 and 9 Pawns, on 22.7-27.8 metal/s.
+  The lab never stood idle (Pawns 1:14-3:16, Construction Bots from 4:02), so it spends at most ~6 metal/s, and the
+  builders walk to far extractors.
+- **A builder walking to its site counted as spare** (econ.rs `free_by`: `spend <= 0` read as free). Now it is free only
+  once its walk and its build end within the lab's build time. Right, but it changed nothing in the opening: self75's first
+  5:00 is self74's (`spare=3` stands, all three builders do come free within 23 s).
+- **Tried and reverted:** a spare builder counted at its plan's metal per second instead of its fastest. The lab made a
+  5th Construction Bot by 5:00, but the bank still rose (4:00: 956 against self74's 163). The extra constructors went to far
+  extractors too, and the Pawns they replaced were missing at the first raid (metal 13.5/s at 5:00, game lost: army 30:00
+  956 against 28,019). The number of constructors is not what holds the spending; what spends metal near the base is.
+
 ## 2026-12-06: posts fight the raider where it hits; Geothermals only on vents in the world (sims self70-74)
 
 31 sims since gate23 (self44-74). Owner: "He will win who knows how to handle BOTH superior and inferior forces";
