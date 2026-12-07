@@ -1053,6 +1053,8 @@ impl Brain {
             && !x.theirs.iter().any(|p| p.d2(&s.pos) < r)
             && !self.claims.iter().any(|c| taken(&c.1, c.0))
             && !self.theirs_unseen(g, s.pos)
+            // an ally's side: nearer its start than ours (`World::ally_home`), its to take
+            && self.world.ally_home.values().all(|h| h.d2(&s.pos) >= self.home.d2(&s.pos))
             && g.can_build_at(mex, s.pos, 0)
     }
 
@@ -2005,7 +2007,7 @@ impl Brain {
     /// The player's opening buildings not yet ours, as far ahead as the plan looks (`opening_gen.rs`): each building
     /// of ours takes the player's first of its def. Empty once the opening is built, or with no opening for this map and
     /// side
-    pub fn opening_left(&self, g: &Game, side: Option<&str>, h: f32) -> Vec<(&'static str, f32, f32, f32, f32)> {
+    pub fn opening_left(&self, g: &Game, side: Option<&str>, h: f32) -> Vec<(&'static str, f32, f32, f32, f32, bool)> {
         let mapn = self.setup.game.get("mapname").unwrap_or("").trim().to_lowercase();
         let op = super::opening_gen::OPENINGS
             .iter()
@@ -2126,8 +2128,16 @@ impl Brain {
         // The place is the player's, forward toward the enemy start and to its side, on our job of that kind nearest it
         // (`jobs`): the distance alone put the third extractor across the base from the Solar it stood by, and the walks
         // there and back made the lab 22 s late (sim lab3: 99 s against the player's 77 s)
-        if let Some((k, d, at)) =
-            left.iter().enumerate().find_map(|(k, l)| opts.iter().find(|d| d.name == l.0).map(|d| (k, d, (l.3, l.4))))
+        // Their builder's, too: the commander takes the buildings their commander built, a constructor those their
+        // constructors built (`opening_gen.rs`, from `cbuild`). Any builder took the next building, so our commander
+        // walked out to the extractors their constructors took 1,650 away and stood 52 s on one and 35 s on a Solar
+        // it never reached, while their commander built 16 of the first 24 buildings within 1,180 of the start and
+        // finished 2-3 extractors a minute with its constructors to our one (sim stall3, 18a2046b, 2:00-5:00)
+        if let Some((k, d, at)) = left
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.5 == b.commander)
+            .find_map(|(k, l)| opts.iter().find(|d| d.name == l.0).map(|d| (k, d, (l.3, l.4))))
         {
             return Some((
                 format!("the player's opening, {} of {} left, at {:.0} forward {:.0} aside", k + 1, left.len(), at.0, at.1),

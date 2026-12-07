@@ -5,6 +5,37 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: v2a02; the commander builds what the player's commander built; allies split the spots
+
+- v2a02 (real, the same 2v1): LOSS at 37:10, below the same-map winners on both from 3:00. Spectator:
+  [docs/spectator/v2a02.md](docs/spectator/v2a02.md).
+  - No empty picks: the refused-site fix acted. Team 1's opening Solar was refused again (f=1142) and the next step was
+    taken in the same frame.
+  - The team tag did not ship (the edit to `Game::log` was not applied), so the log is mixed. The spectator split it by
+    unit ids.
+  - Both of ours queued their second extractor on one patch at f=1. The labs came at 215 s and 161 s, and the first
+    constructors at 260 s and 206 s (winners 77.5 s and 106 s).
+  - Team 1 reached the winners' level by 18:00 (metal 64.6, an army of 5-8k) and never attacked: `attack=0` all game.
+  - The enemy estimate read about 2x high until 24:00 (income 61.7 against 27.2 true at 10:00), then low once their
+    tier 2 went unscouted. Both are next.
+- Fixes:
+  - `Game::log` appends ` @t<team>`.
+  - `World::ally_home`, and `spot_open_in` leaves an ally's side to it.
+  - The opening marks who built each building (`tools/gen_opening.py`, from `cbuild`), and the commander takes only
+    its commander's. Before, any builder took the next building: in memory our commander stood 52 s on an extractor
+    1,160 out and 35 s on a Solar it never reached, while the player's commander built 16 of their first 24 buildings
+    within 1,180 of the start.
+- In memory (vs115 tape, 8 min, `runs/sim/stall4` against `stall3`):
+
+  | | stall3 (before) | stall4 (now) | winner 18a2046b |
+  |---|---|---|---|
+  | metal spent 2:00-5:00, by minute | 420 / 555 / 536 | 730 / 1,110 / 1,050 | 752 / 923 / 1,083 |
+  | store at 5:00 | 1,450 (full) | 588 | |
+  | metal income at 5:00 | 18.1 | 22.7 | 22.7 (winners' median) |
+  | metal income at 8:00 | 27.2 | 34.7 | |
+  | units at 8:00 | 38 | 52 | |
+  | metal thrown away by 8:00 | 995 | 3 | |
+
 ## 2026-12-07: the 2v1 lane; a refused opening site no longer freezes the builder; allies seen
 
 - Goal (owner, 2026-12-07): "0.78 s per minute is ok now improve the offline simulator and reach 10 wins in a row

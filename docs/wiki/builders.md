@@ -59,6 +59,12 @@ frames) and the next order's way (vs115: 28 frames at the harness's speed): in m
 the lab 78 s without, 72 s with (the winner 77.5 s; real vs115 86 s). Log: `[ANV-QUEUE] ... queued behind`, `taken as
 queued`, `no longer queued`.
 
+**Each builder its own buildings** (`decided`, `opening_gen.rs`). The opening marks each building with who built it:
+the player's commander (`cbuild`) or a constructor. Our commander takes only the commander's, and a constructor only
+the constructors'. 18a2046b's commander built 16 of its first 24 buildings, none over 1,180 from the start; its
+constructors took the extractors 1,500-2,900 out. In memory, metal spent 2:00-5:00 went from 420/555/536 a minute to
+730/1,110/1,050 (the winner's 752/923/1,083; sim stall3 -> stall4).
+
 **A refused site falls through** (`jobs`, econ.rs). The decision's one site (the job nearest the player's place) is
 checked against the engine-refused list (`refused`: builder, def, site, pushed when an order was "never held") inside
 `jobs`, so a refused site leaves the decision to its other sites, or to the next decision. Before, the pick dropped it
@@ -68,7 +74,8 @@ picks empty and one extractor all game.
 
 **Allies' extractors are taken** (`extractors`, econ.rs; `World::ally_bld`, world.rs). With an ally on our side, every
 friendly unit not ours is read (`getFriendlyUnits`, its def once, a building's place once) and pruned to those still
-listed; an ally's extractor joins `theirs`, so its patch is no open spot for us. Before, v2a01's team 0 ordered an
+listed; an ally's extractor joins `theirs`, so its patch is no open spot for us, and a spot nearer an ally commander's first place (its start,
+`World::ally_home`) than ours is left to it. Before, v2a01's team 0 ordered an
 extractor at (1952,1760) next to its ally's at (1872,1776), refused by BAR's `cmd_mex_denier` gadget, the start of its
 freeze.
 

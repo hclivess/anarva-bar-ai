@@ -194,6 +194,14 @@ self-destruct blast's own def (`UnitDef_getSelfDExplosion`) is not asked, as the
   when the setup has an ally (`Setup::team_ally`). An ally's extractor joins `Extractors::theirs`. In memory,
   `play.rs` answers it with the team's own list (no allies there yet). Still blind: what an ally builds next, and its
   army's place in our army's decisions.
+- Lost in the rewrite, not new: BARb's C++ core (CircuitAI, before 71aa2a5) read allied units (`UpdateFriendlyUnits`,
+  `GetFriendlyUnitsIn`, `core/circuitai.patch`), so the 8v8s of rs276's time knew an ally's buildings. The Rust core
+  (71aa2a5, 2026-12-01) kept only our units and the enemy's, and only 1v1s were played until v2a01. Any sight the old
+  core had is to be checked against `World` the same way.
+- Allies split a shared box: each allied commander's place when first seen is its start (`World::ally_home`), and a
+  spot nearer an ally's start than ours is left to it (`spot_open_in`). v2a02: both of ours queued their second
+  extractor on one patch at f=1 (team 0 at (1952,1760), team 1 at (1872,1776)); team 0's waited 33 s and came at 83 s
+  (winners 16 s).
 - The engine's log prefix names no team, so two of our AIs in one game logged as one (`Skirmish AI <Anarvā-stable>:`):
   each line now ends ` @t<team>` when the setup has an ally (`Game::log_team`), and swing.py splits the log after the
   game (`split_log`: `infolog.txt` team 0, `infolog_t<k>.txt`, `infolog_all.txt` whole).

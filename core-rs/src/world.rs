@@ -170,6 +170,10 @@ pub struct World {
     pub ally_bld: BTreeMap<i32, (i32, Vec3)>,
     /// our allies' mobile units, by id: known, so their kind is not asked again
     pub ally_mob: std::collections::BTreeSet<i32>,
+    /// each allied commander's place when first seen, its start: the spots nearer an ally's start than ours are its to
+    /// take, as allies split the patches of a shared box by side (v2a02: both of ours planned the same patch, team 1's
+    /// commander walked to (1872,1776) beside team 0's (1936,1760) site, 580 from its own start)
+    pub ally_home: BTreeMap<i32, Vec3>,
 }
 
 impl World {
@@ -508,6 +512,7 @@ impl World {
                 g.friendly_units().into_iter().filter(|id| !self.own.contains_key(id)).collect();
             self.ally_bld.retain(|id, _| fr.contains(id));
             self.ally_mob.retain(|id| fr.contains(id));
+            self.ally_home.retain(|id, _| fr.contains(id));
             for id in fr {
                 if self.ally_bld.contains_key(&id) || self.ally_mob.contains(&id) {
                     continue;
@@ -519,6 +524,9 @@ impl World {
                 if defs.get(d).is_some_and(|x| !x.mobile) {
                     self.ally_bld.insert(id, (d, g.unit_pos(id)));
                 } else {
+                    if defs.get(d).is_some_and(|x| x.commander) {
+                        self.ally_home.insert(id, g.unit_pos(id));
+                    }
                     self.ally_mob.insert(id);
                 }
             }

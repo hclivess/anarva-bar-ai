@@ -312,7 +312,8 @@ impl Game {
 
     pub fn log(&self, msg: &str) {
         // the tools read "[f=NNNNNN]" from the engine's own prefix; the message itself keeps the [ANV-*] tags
-        let s = CString::new(msg.replace('\0', " ")).unwrap_or_default();
+        let s = if self.log_team { format!("{msg} @t{}", self.team) } else { msg.to_string() };
+        let s = CString::new(s.replace('\0', " ")).unwrap_or_default();
         cb!(self, Log_log, s.as_ptr());
     }
 
