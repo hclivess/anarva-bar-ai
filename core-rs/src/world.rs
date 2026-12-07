@@ -164,6 +164,12 @@ pub struct World {
     pub read_at: i32,
     /// the frame of the `refresh` before that: a unit of ours that read the same at both stood a whole read after it
     pub read_prev: i32,
+    /// our allies' buildings (id -> def, where), read once each as it appears in the friendly list and dropped when it
+    /// leaves it: an ally's extractor on a patch was read as an open spot, and BAR's extractor gadget refused ours there
+    /// (v2a01, the 2v1: u=16853's extractor at (1952,1760) beside its ally's at (1872,1776), `never held`)
+    pub ally_bld: BTreeMap<i32, (i32, Vec3)>,
+    /// our allies' mobile units, by id: known, so their kind is not asked again
+    pub ally_mob: std::collections::BTreeSet<i32>,
 }
 
 impl World {
@@ -208,7 +214,7 @@ impl World {
     /// `Unit_getDef` 58339 of 58427, `Unit_getTeam` 27221 of 27235, `Unit_getHealth` 29037 of 31055 a minute), and
     /// the questions grew with the army; the def-and-team watch caught 2 losses the events missed in 1933 games
     /// (rs162 f=27585, rs184 f=5595, `[ANV-GONE]`) and no capture
-    pub fn refresh(&mut self, g: &mut Game, defs: &Defs) {
+    pub fn refresh(&mut self, g: &mut Game, defs: &Defs, allies: bool) {
         let f = g.frame;
         let since = self.read_at;
         let prev = self.read_prev;
@@ -492,6 +498,28 @@ impl World {
                 // a finished unit is never under construction again
                 if held.is_none_or(|k| k.building) {
                     e.building = g.unit_being_built(id);
+                }
+            }
+        }
+        // our allies' units, as a player sees an ally's base: the list each read (moving state), each new unit's kind and,
+        // for a building, its place asked once (a building stays where it stands)
+        if allies {
+            let fr: std::collections::BTreeSet<i32> =
+                g.friendly_units().into_iter().filter(|id| !self.own.contains_key(id)).collect();
+            self.ally_bld.retain(|id, _| fr.contains(id));
+            self.ally_mob.retain(|id| fr.contains(id));
+            for id in fr {
+                if self.ally_bld.contains_key(&id) || self.ally_mob.contains(&id) {
+                    continue;
+                }
+                let d = g.unit_def(id);
+                if d < 0 {
+                    continue;
+                }
+                if defs.get(d).is_some_and(|x| !x.mobile) {
+                    self.ally_bld.insert(id, (d, g.unit_pos(id)));
+                } else {
+                    self.ally_mob.insert(id);
                 }
             }
         }

@@ -1952,7 +1952,8 @@ impl Brain {
         let tw = std::time::Instant::now();
         // its questions counted under its name (`[ANV-ASK-AGAIN]`), not with the untimed rest
         let prev = crate::tape::scope_enter("w.refresh");
-        self.world.refresh(g, &self.defs);
+        let allies = self.setup.team_ally.iter().any(|(&t, &a)| t != g.team && Some(&a) == self.setup.team_ally.get(&g.team));
+        self.world.refresh(g, &self.defs, allies);
         crate::tape::scope_leave(prev);
         self.ground_seen(g);
         self.new_epoch(g, f);

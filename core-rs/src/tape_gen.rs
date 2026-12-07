@@ -1341,6 +1341,25 @@ unsafe extern "C" fn w_getEnemyUnitsInRadarAndLos(id: c_int, unitIds: *mut c_int
     }
 }
 
+unsafe extern "C" fn w_getFriendlyUnits(id: c_int, unitIds: *mut c_int, unitIds_sizeMax: c_int) -> c_int {
+    let mut k = String::from("getFriendlyUnits");
+    tape::kn(&mut k, if unitIds.is_null() { 0.0 } else { 1.0 });
+    tape::kn(&mut k, unitIds_sizeMax as f64);
+    if tape::recording(id) {
+        tape::fill_i32(unitIds, unitIds_sizeMax);
+        let r = tape::timed(|| (tape::real().getFriendlyUnits.expect("getFriendlyUnits"))(id, unitIds, unitIds_sizeMax));
+        let mut a = Ans::default();
+        a.filled_i32(unitIds, unitIds_sizeMax);
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "getFriendlyUnits");
+        a.put_i32(&mut j, unitIds, unitIds_sizeMax as usize);
+        a.get_n(&mut j) as c_int
+    }
+}
+
 unsafe extern "C" fn w_getTeamUnits(id: c_int, unitIds: *mut c_int, unitIds_sizeMax: c_int) -> c_int {
     let mut k = String::from("getTeamUnits");
     tape::kn(&mut k, if unitIds.is_null() { 0.0 } else { 1.0 });
@@ -2650,6 +2669,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.UnitDef_WeaponMount_getOnlyTargetCategory = Some(w_UnitDef_WeaponMount_getOnlyTargetCategory);
     c.getEnemyUnits = Some(w_getEnemyUnits);
     c.getEnemyUnitsInRadarAndLos = Some(w_getEnemyUnitsInRadarAndLos);
+    c.getFriendlyUnits = Some(w_getFriendlyUnits);
     c.getTeamUnits = Some(w_getTeamUnits);
     c.Unit_getDef = Some(w_Unit_getDef);
     c.Unit_getTeam = Some(w_Unit_getTeam);

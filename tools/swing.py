@@ -21,6 +21,7 @@ usage: python tools/swing.py runs/<out> [--map "Canis River v1.4"] [--side0 Arma
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -278,6 +279,39 @@ def main():
         postgame(a.out, log, capture=not a.no_capture)
 
 
+def split_log(game):
+    """A game with two or more of our AIs on one side logs them into one infolog, each line ending ` @t<team>` (the
+    engine's prefix names no team; v2a01: swing.py read team 0, check_game team 1, vs_winners both). Split as the
+    in-memory game writes it: `infolog.txt` team 0, `infolog_t<k>.txt` each other team of ours; a line with no tag (the
+    engine's, the harness's, an AI's before its setup was read) goes into each. The whole log is kept as
+    `infolog_all.txt`, untouched. Returns the teams found (none in a game with no allies of ours)."""
+    path = os.path.join(game, "infolog.txt")
+    whole = os.path.join(game, "infolog_all.txt")
+    if not os.path.exists(whole):
+        if not os.path.exists(path):
+            return []
+        txt = open(path, encoding="utf-8", errors="replace").read()
+        teams = sorted({int(t) for t in re.findall(r" @t(\d+)$", txt, re.M)})
+        if not teams:
+            return []
+        shutil.copyfile(path, whole)
+    lines = open(whole, encoding="utf-8", errors="replace").read().splitlines()
+    teams = sorted({int(m.group(1)) for l in lines for m in [re.search(r" @t(\d+)$", l)] if m})
+    base = min(teams)
+    for t in teams:
+        keep = []
+        for l in lines:
+            m = re.search(r" @t(\d+)$", l)
+            if m is None:
+                keep.append(l)
+            elif int(m.group(1)) == t:
+                keep.append(l[:m.start()])
+        name = "infolog.txt" if t == base else f"infolog_t{t}.txt"
+        with open(os.path.join(game, name), "w", encoding="utf-8") as fh:
+            fh.write("\n".join(keep) + "\n")
+    return teams
+
+
 def postgame(out, log, capture=True):
     """Every game leaves its full assessment (CLAUDE.md §1, §3; owner, 2026-11-30: "run check_game on every game"):
     the checklist against the winners, a crash's frames in our source, and the deep capture with the blind view of our
@@ -287,6 +321,9 @@ def postgame(out, log, capture=True):
     py = [sys.executable]  # our own tools import their siblings (winprob, replaylib): no -I
     tools = os.path.dirname(os.path.abspath(__file__))
     game = os.path.join(out, "g00")
+    teams = split_log(game)
+    if teams:
+        print(f"--- the log split by team (infolog_all.txt kept whole): {', '.join(f'team {t}' for t in teams)}")
     if os.path.exists(log) and re.search(r"SkirmishAI\.dll \[0x", open(log, encoding="utf-8", errors="replace").read()):
         print("--- crash frames in our source (tools/symbolize.py):")
         r = subprocess.run(py + [os.path.join(tools, "symbolize.py"), log], capture_output=True, text=True, encoding="utf-8", errors="replace")

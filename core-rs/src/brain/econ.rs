@@ -1034,6 +1034,8 @@ impl Brain {
                 .values()
                 .filter(|e| is_mex(e.def))
                 .map(|e| e.pos)
+                // and our allies': a spot under anyone else's extractor is not ours to build on
+                .chain(self.world.ally_bld.values().filter(|a| is_mex(a.0)).map(|a| a.1))
                 .collect(),
         }
     }
@@ -2179,6 +2181,11 @@ impl Brain {
             self.place_goal.set(at.zip(only.first().copied()).map(|((fw, aside), d)| (d, self.opening_place(side, fw, aside))));
             let mut out = self.jobs_of(g, eco, bid, Some(&only));
             self.place_goal.set(None);
+            // a site the engine refused this builder is no job of the decision: kept here and dropped only by the pick,
+            // the opening's one site refused left every pick empty and the decision never passed to the next (v2a01, the
+            // 2v1: u=19733's Solar at 1368,1256 dropped at f=1156 `can_build=true`, then 0 jobs at every pick for the
+            // rest of the game, 1 extractor and 4.3 metal at 16:00)
+            out.retain(|j| !self.refused.iter().any(|r| r.0 == bid && r.1 == j.def && r.2.d2(&j.pos) < f32::EPSILON));
             // the player's building at the player's place: our job of its kind nearest the point as far forward of our
             // start toward the enemy's, and as far aside, as theirs stood (an armed building added under a threat stays
             // beside it)

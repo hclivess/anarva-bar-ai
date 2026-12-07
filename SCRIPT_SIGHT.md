@@ -185,6 +185,19 @@ self-destruct blast's own def (`UnitDef_getSelfDExplosion`) is not asked, as the
 - A frame of ours killed by the enemy is an engine event (`on_destroyed` with an enemy attacker): its builders stop and
   pick again (`[ANV-ORDER] ... frame killed by #id: picks again`). The engine alone keeps the build order and rebuilds.
 
+### Exposed 2026-12-07 (our allies' units, v2a01)
+
+- `World` held only our units and the enemy's, so in a game with an ally (2v1 and team games) its extractors were open
+  spots to us and our order there was refused by BAR's `cmd_mex_denier` (v2a01, team 0 at (1952,1760) next to its ally's
+  at (1872,1776)). `Game::friendly_units` (`getFriendlyUnits`) now gives every friendly unit; those not ours go into
+  `World::ally_bld` (a building: def and place, read once) or `World::ally_mob`, pruned to what is still listed, and only
+  when the setup has an ally (`Setup::team_ally`). An ally's extractor joins `Extractors::theirs`. In memory,
+  `play.rs` answers it with the team's own list (no allies there yet). Still blind: what an ally builds next, and its
+  army's place in our army's decisions.
+- The engine's log prefix names no team, so two of our AIs in one game logged as one (`Skirmish AI <Anarvā-stable>:`):
+  each line now ends ` @t<team>` when the setup has an ally (`Game::log_team`), and swing.py splits the log after the
+  game (`split_log`: `infolog.txt` team 0, `infolog_t<k>.txt`, `infolog_all.txt` whole).
+
 ### Unmodelled in the in-memory world (2026-12-03, `core-rs/src/play.rs`)
 
 The world the brain plays in memory answers every question the brain asks (solo01, self01: no unanswered callback),

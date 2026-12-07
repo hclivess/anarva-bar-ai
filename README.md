@@ -198,9 +198,10 @@ against the engine. Phase 1's real-game lanes below run when needed.
 4. **Is the world right?** `python -I tools/play_check.py runs/sim/<name>/g00 runs/rs279/g00` (the opening against
    the recorded game) and `sim_check` for the economy model. What the world does not model is listed under
    [The world model](#the-world-model-games-in-memory): don't judge those parts there.
-5. **Speed:** `python -I tools/perf_check.py runs/rs275/g00:0 --to 25:00` must PASS before an install.
-6. **Every 50 in-memory games, one real game** (`tools/swing.py`, with its spectator) to check the world and the brain
-   against the engine.
+5. **Speed:** `python -I tools/perf_check.py runs/vs109/g00:0 --to 39:00` must PASS before an install; a 60-minute
+   game in memory (both teams) runs in 0.78 s a minute or less (owner, 2026-12-07).
+6. **A real game whenever one is needed** (`tools/swing.py`, with its spectator) to check the world and the brain
+   against the engine. The goal (owner, 2026-12-07): 10 wins in a row against BARb hard, the 2v1 first, then the 1v1.
 
 ```mermaid
 flowchart TB
@@ -228,6 +229,7 @@ flowchart TB
 |---|---|---|
 | In-memory games (self-play, world model) | running: every change | `core-rs/examples/play.rs`, `runs/sim/<name>/` |
 | 1v1 lane (swing-stop, spectator, logs) | a real game whenever needed | `tools/swing.py`, spectator agent notes in `docs/spectator/` |
+| 2v1 lane (two Anarvā against one BARb) | running since v2a01 (2026-12-07) | `swing.py --n0 2`; each AI's lines end ` @t<team>`, split after the game into `infolog.txt` / `infolog_t1.txt` (`split_log`, `infolog_all.txt` kept whole) |
 | 1vN lane | available, not yet run | `swing.py --n1 N` |
 | Owner's games | running | `docs/owner_feedback/`, GitHub issues |
 | Real self-play (engine) | available | `swing.py --opp Anarva:anarva` |

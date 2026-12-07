@@ -5,6 +5,27 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: the 2v1 lane; a refused opening site no longer freezes the builder; allies seen
+
+- Goal (owner, 2026-12-07): "0.78 s per minute is ok now improve the offline simulator and reach 10 wins in a row
+  against barb in real games. start with easier 2v1 and move to 1v1".
+- v2a01 (real, 2v1 on Comet Catcher Remake 1.8: two Anarvā Armada against BARb hard Cortex): LOSS. Team 0's commander
+  died at 16:00 and team 1 was dead at 21:35; kills 936 metal against 5,940 lost. Spectator note:
+  [docs/spectator/v2a01.md](docs/spectator/v2a01.md). Both of ours froze:
+  - team 1's opening Solar at (1368,1256) was "never held" (f=1156, `can_build=true`). The pick dropped the refused
+    site after `jobs`, and `jobs` never passed on to the next decision, so every pick was empty. Its commander stood
+    idle 0:38-3:04, its lab came at 323 s (the same map's winners 70-82 s) and its first constructor at 368 s (106 s);
+  - team 0 ordered an extractor at (1952,1760) beside its ally's at (1872,1776), and BAR's `cmd_mex_denier` refused it.
+    51 of its 56 picks were empty, and it had 1 extractor and 4.3 metal a second all game.
+- Fixes:
+  - `jobs` drops a refused site inside the decision, so the next site or decision is taken;
+  - allies' units are read (`getFriendlyUnits`, `World::ally_bld`/`ally_mob`), and an ally's extractor counts as taken;
+  - each AI line ends ` @t<team>` in a game with allies. swing.py splits the log after the game (`split_log`). The
+    tools had read different teams from one log: swing.py team 0, check_game team 1, vs_winners both.
+- In memory (1v1 on vs115's tape, 8 min, `runs/sim/stall3`): unchanged from before the fixes, metal 18.1/s at 5:00 with
+  the store full (1,450): the 2:00-6:00 stall stands and is the next work.
+- perf_check vs109 to 39:00: PASS (slowest frame 10 ms). v2a02 (the same 2v1) follows.
+
 ## 2026-12-07: the opening queued ahead, the order's way in memory
 
 - The commander's opening is shift-queued one building ahead, as players do (66 of 80 commanders held 2+ orders in

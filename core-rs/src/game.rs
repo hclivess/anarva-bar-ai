@@ -97,6 +97,10 @@ pub struct Game {
     pub cb: &'static SSkirmishAICallback,
     pub team: c_int,
     pub ally: c_int,
+    /// a game with allies: each line of ours ends with ` @t<team>`, as the engine's prefix names no team and two of us
+    /// log into one infolog (v2a01: swing.py read team 0, check_game team 1, vs_winners both); split after the game by
+    /// `tools/swing.py` (`split_log`) into `infolog.txt` (team 0) and `infolog_t<k>.txt`, as the in-memory game writes them
+    pub log_team: bool,
     pub res_m: c_int,
     pub res_e: c_int,
     pub frame: i32,
@@ -263,6 +267,7 @@ impl Game {
             cb,
             team: 0,
             ally: 0,
+            log_team: false,
             res_m: 0,
             res_e: 1,
             frame: 0,
@@ -399,6 +404,11 @@ impl Game {
     // ---- units -------------------------------------------------------------------------------------------------
     pub fn team_units(&mut self) -> Vec<c_int> {
         self.list(|g, p, n| cb!(g, getTeamUnits, p, n))
+    }
+    /// Our units and our allies' (`getFriendlyUnits`: every unit of our ally team, as a player sees an ally's base on
+    /// screen); asked only in a game with allies (`Setup::team_ally`)
+    pub fn friendly_units(&mut self) -> Vec<c_int> {
+        self.list(|g, p, n| cb!(g, getFriendlyUnits, p, n))
     }
     /// Every enemy unit in our LOS or radar (the engine's own answer: what a player sees on screen).
     pub fn enemies_seen(&mut self) -> Vec<c_int> {

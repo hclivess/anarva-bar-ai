@@ -38,6 +38,7 @@ pub fn start(id: c_int, cb: &'static SSkirmishAICallback) -> (Game, Brain) {
     let mut g = Game::new(id, cb);
     let t1 = std::time::Instant::now();
     let mut b = Brain::new(&mut g);
+    g.log_team = b.setup.team_ally.iter().any(|(&t, &a)| t != g.team && Some(&a) == b.setup.team_ally.get(&g.team));
     let t2 = std::time::Instant::now();
     // the starts our allies sent before us (x, z pairs), taped so the replay sees them as the game did
     let ally = g.ally;

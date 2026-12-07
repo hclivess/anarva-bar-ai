@@ -59,6 +59,19 @@ frames) and the next order's way (vs115: 28 frames at the harness's speed): in m
 the lab 78 s without, 72 s with (the winner 77.5 s; real vs115 86 s). Log: `[ANV-QUEUE] ... queued behind`, `taken as
 queued`, `no longer queued`.
 
+**A refused site falls through** (`jobs`, econ.rs). The decision's one site (the job nearest the player's place) is
+checked against the engine-refused list (`refused`: builder, def, site, pushed when an order was "never held") inside
+`jobs`, so a refused site leaves the decision to its other sites, or to the next decision. Before, the pick dropped it
+after `jobs` and was left with nothing, every pick of the game: v2a01 (2v1, Comet Catcher), team 1's commander lost its
+Solar at f=1156 (`can_build=true`) and stood idle 0:38-3:04 (its lab at 323 s, winners 70-82 s); team 0 had 51 of 56
+picks empty and one extractor all game.
+
+**Allies' extractors are taken** (`extractors`, econ.rs; `World::ally_bld`, world.rs). With an ally on our side, every
+friendly unit not ours is read (`getFriendlyUnits`, its def once, a building's place once) and pruned to those still
+listed; an ally's extractor joins `theirs`, so its patch is no open spot for us. Before, v2a01's team 0 ordered an
+extractor at (1952,1760) next to its ally's at (1872,1776), refused by BAR's `cmd_mex_denier` gadget, the start of its
+freeze.
+
 ## Who picks (`builders`, econ.rs:3239-3417)
 
 **Stuck walks first** (econ.rs:3245-3312). A builder walking to a build site whose path length to it has not shrunk for
