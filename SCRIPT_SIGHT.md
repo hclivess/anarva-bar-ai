@@ -270,6 +270,10 @@ seen, killed ~14 Pawns in two attacks on the same place (9:34, 12:00).
   synced gadget can't be called by an AI (BAR answers no RecvSkirmishAIMessage for it). Check: accepts 80 of 80 published
   spot centres (smk364); farthest accepted site 112-128 elmos per spot (smk365).
 - `AiMexSpotHeld(pos)`: the denier's other refusal (mexExists): an allied extractor within the radius of the closest spot.
+  It lets an order through only when it stands exactly on that extractor (`ux == cmdX and uz == cmdZ`): an upgrade is
+  ordered at the old extractor's position (2026-12-07, jobs/mex.rs; vs100: 58 of 58 Moho orders refused before). The
+  in-memory world models the denier, the stacking of a stronger extractor on a weaker one (yardmap `YARDMAP_STACKABLE`)
+  and BAR's `unit_mex_upgrade_reclaimer` (the old one destroyed and its metal refunded at finish).
 - `AiMexRadius()`, `AiMexYieldAt(pos)`: the map's extractor radius; metal under a circle at pos.
 - `AiBuildRefusal(def, pos)`: which test refuses a site (terrain / engine TestUnitBuildSquare / spot not open / blocking map).
 

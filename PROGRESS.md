@@ -5,6 +5,33 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: vs101 lost; every Moho order had been refused, the Advanced Lab was eaten at birth, posts stood on our sites
+
+- **vs101: lost at 41:33** (Armada against Cortex, Comet Catcher Remake 1.8). Spectator: [docs/spectator/vs101.md](docs/spectator/vs101.md).
+- **Every Moho order was refused by the game** (root cause, found bottom-up: does the engine carry out the order?). BAR's
+  `cmd_mex_denier` refuses an extractor order with an allied extractor within the spot's radius unless the order stands
+  exactly on it; we ordered the upgrade at the spot's centre. vs100: 58 of 58 Moho orders `[ANV-DROP]`; vs101: 6 Moho
+  frames in 41 minutes. Players order it on the old extractor (distance 0 in 1,108 of 1,351, `built`, `runs/replays.db`).
+  Fixed in jobs/mex.rs: the upgrade's site is the old extractor's position. Every other change before this one was
+  judged on a game where T2 economy could not happen.
+- **The in-memory world refused them too, so it could not show it**: play.rs now models the denier, the stacking of a
+  stronger extractor on a weaker one and BAR's `unit_mex_upgrade_reclaimer` (old one destroyed, its metal refunded at
+  finish). Sim self153: 9 Moho `[ANV-DROP]`, none built; self155: 0 dropped, Mohos done at 28:40 and 29:29, each old
+  extractor refunded.
+- **The Advanced Bot Lab was eaten at birth** (sim self152 f=37425 and f=45900, `[ANV-EAT] armalab`: no unit worth its cost
+  *now*, `armack` at -0.266). A lab is now kept while its output fed from the free economy over the horizon is worth more
+  than the lab, the test that planned it (econ.rs). self153-155: kept, three Advanced Constructors, a Fusion, two Mohos.
+- **Posts no longer stand on what they guard** (army.rs): a post on a unit of ours stands out toward the raider, past the
+  footprint, the builders' reach and the member's radius (vs100 f=31027-33315: 14 units on our lab site). Sim `[ANV-STUCK]`:
+  self152 1 per side, self153-155 0.
+- **Metal price from the builders the store stops** (econ.rs): `p_m` rises with the share of demand cut, youngest first, as
+  the engine steps builders. `decide` on vs101 parts at f=3796 from this, so vs102 records the new gate tape.
+- Checks: cargo test 25 passed; sims self152-155 (vs100's tape, 2 teams, 30 min).
+- Still open: T2 comes late (Advanced Lab begun 15:23, done 25:43 in self155; players' first T2 lab median 12.3 min over
+  72 1v1 player-games, the same-map winners built none in 10-18 min games); the horizon credits a long-lived Moho only
+  within `h`; vs101's spectator list (raided extractors undefended, 152 of our wrecks raised by Necros, the commander
+  frozen 28:00-41:33, 1 extractor at 1:00 against the winners' 3).
+
 ## 2026-12-07: vs100 lost; the army no longer holds in their towers' reach or for its last straggler, raid paths keep one kind
 
 - **vs100: lost.** From 16:27 to 21:30, 58 of 60 held for a Hammer walking out from our lab (`waiting=58 slowest=104s`),

@@ -133,7 +133,12 @@ reach (`travel_secs` infinite, see `[ANV-STUCK]`) is no job (econ.rs:1706).
 ### Extractor (jobs/mex.rs:15-303)
 
 **Options:** every open metal spot and every spot of ours whose extractor extracts less than this one, not claimed (an
-upgrade); found once a frame per extractor def (`cv_open_spots`, econ.rs:4908).
+upgrade); found once a frame per extractor def (`cv_open_spots`, econ.rs:4908). An upgrade is ordered at the old
+extractor's exact position: BAR's `cmd_mex_denier` refuses an extractor order with an allied extractor within the
+spot's radius unless the order stands exactly on it, and the old extractor is rarely at the spot's centre (vs100: 58 of
+58 Moho orders `[ANV-DROP]`; vs101: 6 Moho frames in 41 minutes). Players' Mohos stand at distance 0 from the
+extractor they replace in 1,108 of 1,351 cases (`built`, `runs/replays.db`). On finish BAR destroys the old one and
+refunds its metal (`unit_mex_upgrade_reclaimer`).
 **Inputs:** travel and build time, metal of the spot x (extracts - the old extractor's), the
 [raid model](raid-model.md) (`raid_first_memo` est/raid.rs:451, `spot_held_memo` est/hold.rs:17, `retake` est/hold.rs:137,
 `raid_by` est/raid.rs:243), the spot's own record (`spot_life` econ.rs:2891, `spot_odds` econ.rs:2908), whether a seen tower

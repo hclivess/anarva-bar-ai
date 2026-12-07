@@ -187,6 +187,9 @@ each tick, a post came and went every tick). Each post ends, and says why:
   unseen but judged on the raider's disc about that unit, as the posting rule sends it: ended, it was sent again the
   same tick, 340 such pairs in gate19, self34: 0), `raider home` (army.rs:2476; rs203: a post held
   8 units 4.5 min on a Brute parked at their base), `guarded #o gone` (army.rs:2486).
+- A post guarding a unit of ours stands out from it toward the raider, past its footprint, our builders' reach and the
+  member's radius (capped by the raider's distance): stood on the unit, the posted units blocked its builders (vs100
+  f=31027-33315: 14 units at (1760,3568) on our lab's site, builders at `best=332-363` unable to reach it).
 - A member's move to its post is sent again only when the post moved farther than its weapon's range or a tick's walk,
   whichever is more, or when its order ran out beyond that from the post (a member at p fires on all within its range
   of p; gate19 21:00-23:00: `command move@army.post` 1,884 by the tick's walk alone).

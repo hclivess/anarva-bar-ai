@@ -279,6 +279,14 @@ impl Brain {
         let mut walking = 0.0;
         // what the metal our consumers draw turns into, weighted by their draw
         let (mut worth, mut drawn) = (0.0, 0.0);
+        // the youngest consumer drawing (made at, its value per metal): the job a shortage stops first, as the engine steps
+        // its builders oldest first, each a whole step or none (sim.rs `Flow::rank`)
+        let mut youngest: Option<(i32, f32)> = None;
+        let mut young = |born: i32, vpm: f32| {
+            if youngest.is_none_or(|y| born >= y.0) {
+                youngest = Some((born, vpm));
+            }
+        };
         // the metal the jobs under way still owe: what our spending can draw from the store before it ends
         let mut owed = 0.0;
         for o in self.world.own.values().filter(|o| o.done) {
@@ -302,6 +310,7 @@ impl Brain {
                     dem_e += e;
                     worth += m * vpm;
                     drawn += m;
+                    young(o.born, vpm);
                     owed += u.cost_m;
                 }
             } else if let Job::Assist(t) = o.job {
@@ -335,6 +344,7 @@ impl Brain {
                         dem_e += d.build_speed * b.cost_e / b.build_time;
                         worth += m * o.vpm;
                         drawn += m;
+                        young(o.born, o.vpm);
                     }
                 }
             } else if let Job::Build { def, pos } = o.job {
@@ -356,6 +366,7 @@ impl Brain {
                     dem_e += d.build_speed * b.cost_e / b.build_time;
                     worth += m * o.vpm;
                     drawn += m;
+                    young(o.born, o.vpm);
                     // the job's cost less what it has drawn since it began (spend = cost / busy seconds)
                     owed += (b.cost_m - o.spend * (g.frame - o.job_frame) as f32 / FPS).max(0.0);
                 }
@@ -490,9 +501,18 @@ impl Brain {
         // binding: each energy lets dem_m/dem_e metal be spent, and lets the extractors make theirs (rs052); otherwise
         // energy is worth what a converter makes of it (the price of an input that does not bind is its floor)
         let now = run.max(1.0);
-        if mean(&out.m_gap, 0.0, now) > 0.0 {
-            eco.p_m = use_m;
-        }
+        // Metal short costs what the shortage stops: the youngest consumer's job (the engine's order, above), not the mean
+        // worth of every job under way, and only for the share of the run's seconds that are short (as energy below).
+        // Priced at the mean whenever any second was short, one cheap job read at 240x its metal priced every metal at it:
+        // pM 1.00 -> 89.18 in 13 frames, a Solar `v=-1737633`, the Advanced Bot Lab idle with 1,784 metal banked
+        // (`armack=0.000 power=0`) and labs eaten (vs100 f=41013-41565, `useM=135-241` at 22:00-23:05)
+        let cut_m = youngest.map_or(1.0, |y| y.1.max(1.0));
+        let m_secs = now.ceil() as usize;
+        let m_binds = (0..m_secs)
+            .filter(|&i| out.m_gap.get(i).or(out.m_gap.last()).copied().unwrap_or(0.0) > 0.0)
+            .count() as f32
+            / m_secs.max(1) as f32;
+        eco.p_m = 1.0 + (cut_m - 1.0) * m_binds;
         // energy binds only by what it lacks beyond what the run keeps nothing of: what the converters burn above their
         // level stays in the store for a new draw, and so does what the store throws away, to cover a later gap.
         // Priced by any gap at all, energy read pE=0.99 with 1654 e/s burned into a full metal store; a Construction
@@ -522,7 +542,8 @@ impl Brain {
             // with the energy store at 2371/2400)
             // The producer itself is still worth energy's full price: building it is what brings the price down (capped
             // for both, a Solar read worth exactly its cost and team 0 of sim self66 stopped at 111 e/s from 6:00)
-            eco.p_e = ((dem_m * use_m + lost_m) / dem_e * binds).max(floor);
+            // (each energy short stops the youngest job too: what it lets run is worth that job's metal, `cut_m`)
+            eco.p_e = ((dem_m * cut_m + lost_m) / dem_e * binds).max(floor);
         }
         // - and while the store is full now, over the whole stretch it goes on throwing metal away unbroken: that metal
         // is spent by nothing of ours, whatever job takes it. Counted over the jobs under way alone, a side with no job
@@ -7014,10 +7035,27 @@ impl Brain {
         if eco.p_m <= 1.0 {
             return;
         }
+        let ev = self.defs.e_per_m;
         for (lid, lpos, ldef) in eat.into_iter().chain(idle_nanos) {
             let Some(d) = self.def(ldef).cloned() else { continue };
             if d.cost_m > room {
                 continue;
+            }
+            // - and never a lab the build would put up now: a lab is planned once it pays fed in full, at its whole draw
+            // over the horizon with the energy it needs (`job_lab`, its extractors and the lab one decision), so idle
+            // because not fed yet it is to be fed, not eaten. Eaten on the units it makes of the metal free this moment,
+            // the Advanced Lab went 2 frames after it was done and again 26 s after its rebuild, 2,600 metal and its
+            // energy each time, no Moho all game (sim self152 f=37425 and f=45900, `[ANV-EAT] armalab`, its constructor
+            // read `armack=-0.266` at the moment it was born)
+            if d.factory {
+                let (dm, _) = self.lab_draw(&d);
+                let e_free = (eco.e_inc + eco.e_cur / h.max(f32::EPSILON) - eco.dem_e)
+                    .max(0.0)
+                    .max(eco.spill_e / h.max(f32::EPSILON));
+                let (fed, _, bought) = self.fed_output(g, &eco, &d, lpos, dm, e_free, 0.0, h);
+                if fed - bought > d.value(ev) {
+                    continue;
+                }
             }
             let bp: f32 = self
                 .world

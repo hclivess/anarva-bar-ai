@@ -32,6 +32,12 @@ impl Brain {
                 // (a player's advanced constructors go to their extractors first; rs077: BARb's advanced lab at 13:39,
                 // Mohos from 17:00, 12 by 26:00 and income 162.6 against our 57.1 - we had no such job, so an advanced
                 // constructor, and the lab that makes it, were worth nothing: `lab:armalab@1672,2776 v=-618`)
+                // the order goes where the old extractor stands, to the bit: BAR's `cmd_mex_denier` gadget refuses an
+                // extractor order near one of ours unless its x and z are that unit's own (`ux == cmdX and uz == cmdZ`,
+                // "exclude upgrading mexes"); sent to the spot's centre, every Moho order was refused (vs100: 58 of 58
+                // `[ANV-DROP] ... armmoho`, `never held`; vs101: 6 Moho frames all game). Players' Mohos stand on their
+                // extractor: 1,108 of 1,351 at distance 0 (`built`, runs/replays.db, armmex/cormex then armmoho/cormoho)
+                let mut site = s.pos;
                 let old = if is_open {
                     None
                 } else {
@@ -47,6 +53,7 @@ impl Brain {
                                 .iter()
                                 .any(|c| c.1.d2(&s.pos) < r.max(g.extractor_radius())) =>
                         {
+                            site = q.0;
                             self.def(q.1)
                         }
                         _ => continue,
@@ -221,7 +228,7 @@ impl Brain {
                 let note = format!("[up={} gm={gm:.1} kept={kept:.0}/{left:.0} safe={safe:.0} held={held:.2} back={back:.0} won={won:.2} met={spot_met:.2} tw={} risk={risk:.0} arr={arrive:.0} raid={:.1}{guard_note}]", old.is_some() as u8, towered as u8, raid_s.iter().map(|r| r.1).sum::<f32>());
                 out.push(Pick {
                     def: opt,
-                    pos: s.pos,
+                    pos: site,
                     value: v,
                     face,
                     busy: tt + tb + guard_s,

@@ -726,8 +726,26 @@ impl Play {
             return false;
         }
         let (mw, mh) = ((self.map_w / SQ) as i32, (self.map_h / SQ) as i32);
+        // an extractor stacks on a weaker one centred where it is: their yardmaps interlock (`yardmap` "h cbbbbbbc
+        // bsossbsb..." armmex under "h cbbbbbbc bssssssb..." armmoho, Recoil CGameHelper::TestBlock `YARDMAP_STACKABLE`
+        // and TestBlockSquareForBuildOnly); refused here, every Moho order the Brain gave read `can_build=false` (sim
+        // self153 f=49006-49831, `[ANV-DROP] ... armmoho`)
+        let ext = self.def(d).extracts;
+        let under: Option<i32> = (ext > 0.0)
+            .then(|| {
+                self.units
+                    .values()
+                    .find(|u| u.pos[0] == p[0] && u.pos[2] == p[2] && u.def != d)
+                    .map(|u| (u.id, u.def))
+            })
+            .flatten()
+            .filter(|&(_, ud)| {
+                let ue = self.def(ud).extracts;
+                ue > 0.0 && ue < ext
+            })
+            .map(|(id, _)| id);
         self.squares(d, p, facing, pad).iter().all(|&(x, z)| {
-            x >= 0 && z >= 0 && x < mw && z < mh && self.occ.get(&(x, z)).is_none_or(|u| Some(*u) == except)
+            x >= 0 && z >= 0 && x < mw && z < mh && self.occ.get(&(x, z)).is_none_or(|u| Some(*u) == except || Some(*u) == under)
         })
     }
     /// Recoil `CGameHelper::ClosestBuildPos`: the nearest place within the radius, out from the asked place by
@@ -792,6 +810,19 @@ impl Play {
     }
     fn unplace(&mut self, u: i32) {
         self.occ.retain(|_, v| *v != u);
+        // an extractor stacked over another one held its squares: the one beneath holds them again when it goes
+        let under: Vec<i32> = self
+            .units
+            .values()
+            .filter(|y| self.defs.get(&y.def).is_some_and(|d| !d.mobile && d.extracts > 0.0))
+            .map(|y| y.id)
+            .collect();
+        for e in under {
+            let (d, p, f) = (self.units[&e].def, self.units[&e].pos, self.units[&e].facing);
+            if self.squares(d, p, f, 0).iter().all(|s| !self.occ.contains_key(s)) {
+                self.place(e);
+            }
+        }
     }
 
     /// a team's store capacity: the start's and every finished building's
@@ -1085,6 +1116,30 @@ impl Play {
             let (xt, xp) = (x.team, x.pos);
             self.truth.push(format!("done {} {xt} {f} {} {:.0} {:.0}", self.frame, df.name, xp[0], xp[2]));
             self.ev(t, vec![6.0, f as f64]);
+            // BAR's `unit_mex_upgrade_reclaimer`: an extractor done over another (within 10 of its centre) destroys it and
+            // refunds its metal cost to the new one's team
+            if df.extracts > 0.0 {
+                let beneath: Vec<(i32, i32, i32, [f32; 3])> = self
+                    .units
+                    .values()
+                    .filter(|y| y.id != f && y.built && d2(&y.pos, &xp) <= 10.0)
+                    .map(|y| (y.id, y.team, y.def, y.pos))
+                    .collect();
+                for (e, et, ed, ep) in beneath {
+                    let (ext, cost, name) = {
+                        let d = self.def(ed);
+                        (d.extracts, d.cost[0], d.name.clone())
+                    };
+                    if ext <= 0.0 {
+                        continue;
+                    }
+                    self.teams[xt as usize].cur[0] += cost;
+                    self.truth.push(format!("reclaimed {} {et} {e} {name} {:.0} {:.0} {xt}", self.frame, ep[0], ep[2]));
+                    self.units.remove(&e);
+                    self.unplace(e);
+                    self.ev(et, vec![10.0, e as f64, -1.0]);
+                }
+            }
             let _ = builder;
             return true;
         }
@@ -1213,11 +1268,8 @@ impl Play {
                 let there = sq.first().and_then(|s| self.occ.get(s).copied());
                 let f = match there {
                     Some(f) if self.units.get(&f).is_some_and(|x| x.team == t && x.def == def && !x.built) => f,
-                    Some(_) => {
-                        self.pop(u);
-                        return;
-                    }
-                    None => {
+                    // taken: the order fails, unless what stands there is a weaker extractor this one stacks on (`free`)
+                    _ => {
                         if !self.free(def, site, facing, 0, None) {
                             self.pop(u);
                             return;
@@ -1720,6 +1772,17 @@ impl Play {
                 let c = &*(data as *const SBuildUnitCommand);
                 // the gadget's block: the order refused, no word back (`AllowCommand` false)
                 let blocked = (self.wind.0 + self.wind.1) / 2.0 < 5.0 && self.def(c.toBuildUnitDefId).wind > 0.0;
+                // BAR's `cmd_mex_denier`: an extractor order is refused where an extractor of the team stands within the
+                // extractor radius of the spot nearest the order, unless the order's x and z are that unit's own, to the
+                // bit (vs100: every Moho order sent to the spot's centre refused, `[ANV-DROP] ... armmoho`)
+                let raw = p3(c.buildPos_posF3);
+                let sp = self.spots.iter().copied().min_by(|a, b| d2(a, &raw).total_cmp(&d2(b, &raw)));
+                let near: Vec<(i32, [f32; 3])> = sp.map_or(Vec::new(), |sp| {
+                    self.units.values().filter(|x| x.team == team && d2(&sp, &x.pos) <= self.ext_r).map(|x| (x.def, x.pos)).collect()
+                });
+                let denied = self.def(c.toBuildUnitDefId).extracts > 0.0
+                    && near.into_iter().any(|(d, p)| self.def(d).extracts > 0.0 && !(p[0] == raw[0] && p[2] == raw[2]));
+                let blocked = blocked || denied;
                 if !blocked && self.units.get(&c.unitId).is_some_and(|x| x.team == team) {
                     let lab = self.units.get(&c.unitId).map(|x| x.def).map(|d| !self.def(d).mobile).unwrap_or(false);
                     let pos = if lab { [0.0; 3] } else { self.snap(c.toBuildUnitDefId, p3(c.buildPos_posF3), c.facing) };

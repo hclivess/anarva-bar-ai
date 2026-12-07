@@ -215,6 +215,11 @@ f=5550: the lab left the economy state 5700-6750 while the engine pulled 85 e/s 
 within the horizon, and metal binds (`pM > 1`): at pM 1 its metal buys no more than it is, and the trade only gives
 the building away (sim self120: Bot Labs eaten at `pM=1.00` from 12:09 and each rebuilt; 54 of 80 turrets eaten;
 self121 with the gate: 11 turrets, none eaten, won at 13:21). A turret that eats goes back to the lab it guarded.
+A lab is not eaten while what it makes, fed from the economy left after today's demand over the horizon (`fed_output`
+less what it buys), is worth more than the lab: the same test that planned it (`lab.rs`, "pays fed in full"). Before
+this, the Advanced Bot Lab was eaten the moment it stood with no unit worth its cost *now* (sim self152 f=37425 and
+f=45900, `[ANV-EAT] armalab`, `armack` at -0.266), so no advanced constructor and no Moho came all game; self153-155
+with the test: the lab stays, three Advanced Constructors, a Fusion and two Mohos by 30:00.
 
 ```mermaid
 flowchart TD

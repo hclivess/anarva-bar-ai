@@ -4213,9 +4213,38 @@ impl Brain {
         // unit of ours moved past it every tick and every member was sent again: `command move@army.post` 1,884 in two
         // minutes (gate19 decide 21:00-23:00, `decide --orders`), the post on #11512 sent again 120 times
         let tick = (2 * super::SLOW) as f32 / FPS;
+        // A post guarding a unit of ours stands between it and the raider, clear of the ring our builders work it from: sent
+        // onto the unit itself, 14 posted units ringed the Advanced Solar site at (1760,3568) and three Construction Bots
+        // could not come within 330-360 of it (vs100 f=31027-33315, `[ANV-POST] ... kept at (1760,3568)`, `[ANV-STUCK] ...
+        // best=332-363`; the nano site at (1704,3528) the same at f=15780-26985). Out by the unit's footprint, the widest
+        // build distance of our builders and the member's own radius, toward the raider (toward the member, the raider not seen)
+        let reach_b = self
+            .world
+            .own
+            .values()
+            .filter_map(|o| self.def(o.def))
+            .filter(|d| d.builder && d.mobile)
+            .map(|d| d.build_distance)
+            .fold(0.0f32, f32::max);
         let mut kept: BTreeMap<i32, Vec3> = BTreeMap::new();
         for (&u, &at) in &posts {
             let Some(o) = self.world.own.get(&u) else { continue };
+            let at = match post_rid.get(&u).and_then(|&(rid, g_id)| g_id.map(|g_id| (rid, g_id))) {
+                Some((rid, g_id)) => self.world.own.get(&g_id).filter(|q| q.pos.d2(&at) <= f32::EPSILON).map_or(at, |q| {
+                    let foot = self.def(q.def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32 / 2.0);
+                    let rad = self.def(o.def).map_or(0.0, |d| d.radius);
+                    let toward = self.world.enemies.get(&rid).map_or(o.pos, |e| e.pos);
+                    let (dx, dz) = (toward.x - at.x, toward.z - at.z);
+                    let len = dx.hypot(dz);
+                    if len <= f32::EPSILON {
+                        at
+                    } else {
+                        let r = (foot + reach_b + rad).min(len);
+                        Vec3::new(at.x + dx / len * r, at.y, at.z + dz / len * r)
+                    }
+                }),
+                None => at,
+            };
             let (pace, range) = self.def(o.def).map_or((0.0, 0.0), |d| (d.speed, d.range_ground));
             let step = (pace * tick).max(range);
             let sent = self.army.post.get(&u).copied();
