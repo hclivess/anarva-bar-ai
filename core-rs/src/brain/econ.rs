@@ -2755,7 +2755,11 @@ impl Brain {
         }
         // cloak: who leaves under it this tick; the rest that wear it stop paying for it
         let mut hide: Vec<i32> = Vec::new();
-        let mut left: Vec<(i32, Option<Vec3>)> = Vec::new();
+        let mut left: Vec<(i32, Option<(Vec3, i32)>)> = Vec::new();
+        // a leave sent at `at` is on its way while it is the last order sent to the unit and younger than the slowest
+        // arrival measured (none measured: not known to be on its way)
+        let (delay, frame) = (self.order_delay, g.frame);
+        let going_of = move |last: Option<i32>, at: i32| delay > 0 && frame - at <= delay && last == Some(at);
         // under threat itself: no longer on a rescue (it fights or leaves as below)
         let mut threatened: Vec<i32> = Vec::new();
         let mut aimed: Vec<(i32, i32)> = Vec::new();
@@ -3573,12 +3577,15 @@ impl Brain {
                 // (2203,740)`, `(2190,751)`, `(2174,758)`... from one Bandit, its queue asked 81 times in 300 frames)
                 // - and while no other is better: one under their reach now is still the walk out when every other is
                 // worse (the vs103 turns above)
-                let kept = self.leave_to.get(&id).copied().filter(|k| {
+                let last = g.last_sent_at(id);
+                let going = |at: i32| going_of(last, at);
+                let kept = self.leave_to.get(&id).copied().filter(|(k, at)| {
                     (!shot(k) || best.is_some_and(|b| rank(&price(k, false), &b.1).is_le()))
-                        && g.unit_orders(id).first().is_some_and(|q| {
-                            q.0 == crate::game::CMD_MOVE && q.1.len() >= 3 && Vec3 { x: q.1[0], y: q.1[1], z: q.1[2] }.d2(k) == 0.0
-                        })
-                });
+                        && (going(*at)
+                            || g.unit_orders(id).first().is_some_and(|q| {
+                                q.0 == crate::game::CMD_MOVE && q.1.len() >= 3 && Vec3 { x: q.1[0], y: q.1[1], z: q.1[2] }.d2(k) == 0.0
+                            }))
+                }).map(|x| x.0);
                 ("leave", kept.unwrap_or(to))
             };
             // a player cloaks the commander to walk out of a fight it can't win (owner, 2026-11-30: "also use the fucking
@@ -3632,13 +3639,23 @@ impl Brain {
             // walked either way: to fight, with the foe it ends soonest that hurts it most as its target (the square law, as
             // the army's micro picks: its dps on this builder over its health), never an attack-move that leaves the pick to
             // the engine (owner, 2026-12-04: "army should not use attack move, thats very noob")
-            let on = g.unit_orders(id).first().is_some_and(|q| {
-                q.0 == crate::game::CMD_MOVE && q.1.len() >= 3 && Vec3 { x: q.1[0], y: q.1[1], z: q.1[2] }.d2(&to) == 0.0
-            });
-            if !on {
+            // and one on its way to it is carrying it: a move sent less than the slowest arrival ago, and the last order
+            // sent to the unit, is in flight, not missing. Read as missing, the leave was sent again at every tick of fire
+            // (15 frames, orders taking 30), and its queue read at every update while each was on its way (vs105
+            // replayed, 18:00: armck #26673 `leave ... to (5064,4514)` f=32580, 32595, ..., its queue asked 116 times
+            // for the answer it had)
+            let last = g.last_sent_at(id);
+            let going = |at: i32| going_of(last, at);
+            let was = self.leave_to.get(&id).filter(|l| l.0.d2(&to) == 0.0).map(|l| l.1);
+            let on = was.is_some_and(going)
+                || g.unit_orders(id).first().is_some_and(|q| {
+                    q.0 == crate::game::CMD_MOVE && q.1.len() >= 3 && Vec3 { x: q.1[0], y: q.1[1], z: q.1[2] }.d2(&to) == 0.0
+                });
+            let at = if on { was.unwrap_or(g.frame) } else {
                 g.move_to(id, to, 0);
-            }
-            left.push((id, (what == "leave").then_some(to)));
+                g.frame
+            };
+            left.push((id, (what == "leave").then_some((to, at))));
             if what == "fight" {
                 let best = foes
                     .iter()

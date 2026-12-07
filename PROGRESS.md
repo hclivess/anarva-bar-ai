@@ -5,6 +5,28 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: army trades and frame time before vs106 (owner: "fix the frame time and the army trades, then play vs106"; "you cant just spend pawns to twin guards and expect to win")
+
+- **Towers were counted as their army killed** (`attack`, army.rs). `killed = their_army_m x g.hp / their army's hp`
+  took the whole guard's hp, Twin Guards included: two Guards at an extractor read as thousands of their army killed
+  (vs105: `killed=4000-8000` on 30 attacks at (4224,1952)-(4408,2680); all 64 attacks forecast 101,714 killed, 4,421
+  came). Now only their army's part of the guard (`mob=`) is killed; towers stay in `taken`, by what the survivors raze.
+- **Their unseen base guarded nothing.** At their unseen commander's start only the towers seen counted (vs105: 24
+  attacks from 18:58, `corcom#-1 taken=44148-65204 guard=831/9144`, with 10-13% of their static metal seen against
+  15,000-46,000 metal of towers there). The guard there now holds what they built that we have not seen, as towers:
+  `unplaced` less their unseen army, in the armed share of the static seen, at the seen towers' force a metal
+  (`base_t=`). vs105 replayed: no attack on their start; the extractor attacks' `killed` 2,354-7,723 now rests on their
+  army there (`mob=`) - the estimate of it (0.6-0.8x the truth from 20:00, vs105 sight gaps) is next.
+- **Frame time / querytardation**: the order watch reads a resent build at the resend's slowest arrival and where it is
+  lost, not every update (vs105 18:00: one order 1,250 of 1,260 queue reads); own units at rest and parked enemies,
+  radar blips of a known kind too, keep their place unread (1,535 of 1,745 enemy places asked again); a builder sent away
+  keeps that order in flight. Raid detours end on steps no building of ours other than the target covers (vs105
+  f=52066: one building on the trunk emptied 124 paths). A rule keeping empty paths "blocked in their gap" was dropped:
+  a path with no way has no length to bound where freed ground opens it (vs105 replayed f=9376: the game found one so).
+- **Gate**: `perf_check runs/vs105/g00:0 --to 7:10` PASS (22 ms worst). Past 7:11 the replay leaves vs105 (new raid
+  detours the game never walked); to 30:00 it guessed 713 walks, 2,525 site searches and 5,652 build checks, and its
+  FAIL sits in those parts. vs106 re-records the gate tape (CLAUDE.md: "record a new tape whenever necessary").
+
 ## 2026-12-07: the commander, raids and frame time fixed before vs105 (owner: "fix the commander, raids and frame time, then play vs105")
 
 - **The commander** (`safety`, econ.rs): a remembered foe fires from when it has walked into reach, a tower from when our

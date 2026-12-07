@@ -80,6 +80,10 @@ struct Tape {
     /// offline: each build-site search without its radius, and the radius and question of every one the game asked
     /// (`site_model`), built at the first miss
     site_sib: Option<HashMap<String, Vec<(f32, u32)>>>,
+    /// offline: a build-site search's engine time, `a + b x area` ns, with the map's area (`site_fit`): the engine walks
+    /// its squares nearest out and stops at the first that passes (Recoil `CGameHelper::ClosestBuildPos`), so a search
+    /// costs the area it walked, pi d^2 to the site found or the whole disk, cut to the map, for none
+    site_fit: Option<(f64, f64, f64)>,
     /// offline: misses answered by a model instead of a guess, by callback
     pub modelled: BTreeMap<String, u32>,
     /// offline: the tape holds the engine's finished orders (`EVENT_COMMAND_FINISHED`); one recorded before they were
@@ -101,6 +105,16 @@ thread_local! {
     /// the brain's innermost timed part (`scope_enter`), and offline the engine calls each part made by callback
     static SCOPE: std::cell::Cell<&'static str> = const { std::cell::Cell::new("-") };
     static BY: RefCell<HashMap<(&'static str, &'static str), (u64, u64)>> = RefCell::new(HashMap::default());
+    /// offline: the frame whose every question is printed (`decide --asked F`), `i32::MIN` for none (-1 is a frame the
+    /// tape has: the setup before the first update)
+    static ASKED_AT: std::cell::Cell<i32> = const { std::cell::Cell::new(i32::MIN) };
+}
+
+/// Offline: print every engine question asked at frame `f`, with the part that asked, its key and the engine time
+/// charged for it, the live game's (`live`, the update made that many such calls) or the game's mean (`mean`, a call
+/// the game never made there). Built for vs105 f=31682: 8 site searches in the replay, 4 live
+pub fn trace_frame(f: i32) {
+    ASKED_AT.with(|c| c.set(f));
 }
 
 /// The brain enters a timed part; returns the part it was in, given back to `scope_leave`
@@ -456,6 +470,7 @@ pub fn open_replay(
         }
     }
     t.site_sib = Some(sib);
+    t.site_fit = site_fit(&t);
     t.queue_unit = Some(qu);
     let n = t.blocks.len();
     TAPES.with(|m| m.borrow_mut().insert(id, t));
@@ -665,13 +680,18 @@ pub fn answer(id: c_int, key: &str, name: &'static str) -> (Ans, usize) {
         // frame the game never had: its worst that minute 49 ms)
         let cn = cost_name(key);
         let cur = t.cur;
-        let live = t.blocks.get_mut(cur).and_then(|b| {
+        // a build-site search: the time of the area it walks (`site_fit`), not the update's mean. Charged the mean, the
+        // cheap searches of an update with one map-wide none took its cost: vs105 f=29821, 8 searches live, 28.2 ms, two
+        // of them the vent kinds' map-wide nones (12.8-13.2 ms each where alone, vs104/vs105); without those 6 searches
+        // were charged 21 ms they had cost ~1
+        let modelled = (cn == "Map_findClosestBuildSite").then(|| site_cost(t, key)).flatten();
+        let live = if modelled.is_some() { None } else { t.blocks.get_mut(cur).and_then(|b| {
             let c = b.cost.get(cn).copied()?;
             let k = b.charged_n.entry(cn.to_string()).or_insert(0);
             *k += 1;
             (*k <= c.0).then_some(c)
-        });
-        let (n, ns) = live.or_else(|| t.game_cost.get(cn).copied()).unwrap_or((0, 0));
+        }) };
+        let (n, ns) = modelled.map(|c| (1, c)).or(live).or_else(|| t.game_cost.get(cn).copied()).unwrap_or((0, 0));
         if n > 0 && ns > 0 {
             let d = std::time::Duration::from_nanos(ns / n);
             // spent on the clock the frame is timed by (`clock`): spun on the wall clock, a spin the system took the
@@ -683,6 +703,9 @@ pub fn answer(id: c_int, key: &str, name: &'static str) -> (Ans, usize) {
         let each = ns.checked_div(n).unwrap_or(0);
         engine_add(each);
         let scope = SCOPE.with(|c| c.get());
+        if ASKED_AT.with(|c| c.get()) == t.frame {
+            println!("[ANV-ASKED] f={} {scope} {key} ns={each} {}", t.frame, if modelled.is_some() { "area" } else if live.is_some() { "live" } else { "mean" });
+        }
         BY.with(|m| {
             let mut m = m.borrow_mut();
             let e = m.entry((scope, name)).or_insert((0, 0));
@@ -745,6 +768,70 @@ fn site_split(k: &str) -> Option<(String, f32, [f32; 2])> {
     let r = parse(p[5])? as f32;
     let at = [parse(p[2])? as f32, parse(p[4])? as f32];
     Some((format!("{} {} {} {} {} {} {}", p[0], p[1], p[2], p[3], p[4], p[6], p[7]), r, at))
+}
+
+/// The site search's answer as the replay will give it (this update's, else the game's latest, else `site_model`), read
+/// without moving the cursor
+fn site_peek(t: &mut Tape, key: &str) -> Option<Ans> {
+    if let Some(&i) = t.keys.get(key) {
+        let o = t.occ.get(&i).copied().unwrap_or(0) + 1;
+        let a = t.blocks.get(t.cur).and_then(|b| b.ans.get(&(i, o))).or_else(|| t.carried.get(&i))?;
+        return Some(Ans::decode(a));
+    }
+    site_model(t, key)
+}
+
+/// The area a site search walks: to the site it found, else its whole radius, cut to the map's area
+fn site_area(key: &str, a: Option<&Ans>, map: f64) -> Option<f64> {
+    let (_, r, at) = site_split(key)?;
+    let d = match a.and_then(|a| a.0.first()) {
+        Some(F::A(v)) if v.len() == 3 && v[0] >= 0.0 => ((v[0] - at[0] as f64).powi(2) + (v[2] - at[1] as f64).powi(2)).sqrt(),
+        _ => r as f64,
+    };
+    Some((std::f64::consts::PI * d * d).min(map))
+}
+
+/// A site search's modelled engine time (ns), from `site_fit`
+fn site_cost(t: &mut Tape, key: &str) -> Option<u64> {
+    let (a, b, map) = t.site_fit?;
+    let ans = site_peek(t, key);
+    let area = site_area(key, ans.as_ref(), map)?;
+    Some((a + b * area).max(0.0) as u64)
+}
+
+/// `site_fit` from the tape: least squares of engine time on area walked over the updates that made one site search and
+/// wrote its answer (the time is that search's alone). vs105: 637 such, a 51 us + 0.255 ns per elmo^2 (a map-wide none
+/// 12.8 ms); vs104: 413, 67 us + 0.262 ns. None without the map's size or with fewer than two areas
+fn site_fit(t: &Tape) -> Option<(f64, f64, f64)> {
+    let by_id: HashMap<u32, &str> = t.keys.iter().map(|(k, &i)| (i, k.as_str())).collect();
+    let dim = |name: &str| -> Option<f64> {
+        let i = *t.keys.get(name)?;
+        let a = t.blocks.iter().find_map(|b| b.ans.iter().find(|((k, _), _)| *k == i).map(|(_, a)| a.clone()))?;
+        match Ans::decode(&a).0.first() {
+            Some(F::N(x)) => Some(*x * 8.0),
+            _ => None,
+        }
+    };
+    let map = dim("Map_getWidth")? * dim("Map_getHeight")?;
+    let mut pts: Vec<(f64, f64)> = Vec::new();
+    for b in &t.blocks {
+        let Some(&(1, ns)) = b.cost.get("Map_findClosestBuildSite") else { continue };
+        let mut one = b.ans.iter().filter_map(|((i, _), a)| {
+            by_id.get(i).filter(|k| k.starts_with("Map_findClosestBuildSite ")).map(|k| (*k, a))
+        });
+        let (Some((k, a)), None) = (one.next(), one.next()) else { continue };
+        if let Some(x) = site_area(k, Some(&Ans::decode(a)), map) {
+            pts.push((x, ns as f64));
+        }
+    }
+    let n = pts.len() as f64;
+    let (mx, my) = (pts.iter().map(|p| p.0).sum::<f64>() / n, pts.iter().map(|p| p.1).sum::<f64>() / n);
+    let sxx: f64 = pts.iter().map(|p| (p.0 - mx).powi(2)).sum();
+    if pts.len() < 2 || sxx <= 0.0 {
+        return None;
+    }
+    let b = pts.iter().map(|p| (p.0 - mx) * (p.1 - my)).sum::<f64>() / sxx;
+    Some((my - b * mx, b, map))
 }
 
 /// A build-site search the game never asked at this radius, answered from one it asked at the same place with another:

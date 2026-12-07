@@ -126,6 +126,8 @@ if __name__ == '__main__':
     # 110 1v1 winners (rs271 spectator, 2026-12-02)
     a, runs = sys.argv[1:], []
     while a:
+        if a[0] in ('--map', '--minutes') and (len(a) < 2 or a[1].startswith('--')):
+            sys.exit(a[0] + ' needs a value (e.g. --map "Comet Catcher Remake 1.8")')
         if a[0] == '--map':
             MAP = a[1]
             a = a[2:]

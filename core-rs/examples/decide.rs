@@ -4,7 +4,7 @@
 //! in the same situation, in seconds, without playing a game (rs164-166: three games spent on one lab-site choice made
 //! at 0:50).
 //!
-//!     cargo run --release --example decide -- ../runs/rs167/g00 [--team 0] [--to 3:00] [--grep ANV-ORDER,ANV-FAC] [--check] [--orders FILE]
+//!     cargo run --release --example decide -- ../runs/rs167/g00 [--team 0] [--to 3:00] [--grep ANV-ORDER,ANV-FAC] [--check] [--orders FILE] [--asked FRAME]
 //!
 //! `--shared "KEY=a,b;..."` reads a shared fact (`tape::shared`) as given instead of from the tape.
 //! `--to` stops at a game time (m:ss) or frame; `--grep` prints only lines holding one of the tags; `--check` sets the
@@ -39,6 +39,10 @@ fn main() {
         .map(|s| s.split(',').map(String::from).collect())
         .unwrap_or_default();
     let check = args.iter().any(|a| a == "--check");
+    // `--asked F`: every engine question the replay asks at frame F, with its part, key and charged time (`tape::trace_frame`)
+    if let Some(f) = opt("--asked").and_then(|s| s.parse().ok()) {
+        tape::trace_frame(f);
+    }
     // `--orders FILE`: every order given, with its content, frame by frame (`tape::note_order`): the replay's decisions
     // as the engine got them, for `tools/same.py` (a change of structure leaves them as they were)
     let mut orders = opt("--orders").map(|p| std::io::BufWriter::new(std::fs::File::create(&p).unwrap_or_else(|e| panic!("{p}: {e}"))));

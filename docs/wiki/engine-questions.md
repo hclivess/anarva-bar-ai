@@ -69,6 +69,10 @@ offline:
   asked most, and `[ANV-ASK-AGAIN]` lists every callback asked again for the answer it already had. "Again" counts
   the same answer to the same question at any time: waste for a fixed fact, an ordinary poll for moving state (a unit
   at rest answers the same velocity).
+- An own unit at rest (built, not hit since, its order queue empty or a build, no mover near) and an enemy parked (seen
+  standing, or a blip of a known kind on radar standing, too far to reach any unit of ours in the time since) keep their
+  place without a read (vs105 18:00: 1,535 of 1,745 enemy places asked again). A builder sent away from danger keeps that
+  order while it is in flight (`Game::last_sent_at` within the slowest arrival) instead of reading its queue for it each look.
 - `decide` also prints `units=` on each `[ANV-ASK]` line: the units in use that minute (ours and the enemy's we know,
   the mean over its updates), what the questions are set against.
 - `tools/perf_check.py` fails when a fixed fact (a def, the ground, a wreck's def) is asked twice, when a minute of
@@ -90,8 +94,9 @@ offline:
   `CMobileCAI::MobileAutoGenerateTarget`, attack orders only), nor does a lab. A builder's queue is read only for a hurt
   unit within its reach. Any builder in reach counted, busy or not, it was 2,931 of 4,008 (gate11 replayed, 18:00); idle
   ones counted, 957 of 1,397 (17:00: Warrior #569 read at 649 health for 30 s beside two idle builders).
-- The Brain's order watch reads a build's queue once past the slowest arrival yet (held, or resent) and at every update
-  after a resend (held, or lost at twice the slowest). The slowest is measured only on an order whose arrival is known to
+- The Brain's order watch reads a build's queue once past the slowest arrival yet (held, or resent); after a resend, once
+  the resend has had the slowest arrival, and at the latest where the order is read as lost (twice the slowest past the
+  first send). Read at every update after a resend, one watched order was 1,250 of 1,260 queue reads (vs105 18:00, u=4028). The slowest is measured only on an order whose arrival is known to
   the update: before any is measured, or after a resend. Measured at a read past it, each read's age became the
   slowest (gate11 replayed: 55 frames grew to 261 by 23:00, and every wait on an order with it). An order read as lost
   is watched for arriving late only until an order sent to the same unit after it has arrived (`order_came_after`: one

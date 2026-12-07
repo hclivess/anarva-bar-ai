@@ -241,7 +241,9 @@ All are compared on one scale: metal per second of the trip. The first strictly 
                   + all we hold (standing_m + army_m) when its death ends the game: nothing is lost after it  (self115)
      approach = sum over towers on the line or at the target of dps x (their range - our range) / speed
      loss     = army_m x (1 - sqrt(keep)) + army_m x min(approach x (2 - razed) / our hp, 1)   (rs236: the way back)
-     killed   = their_army_m x the guard's hp share of their army          (0 for their commander)
+     killed   = their_army_m x their army's hp share of the guard (`mob`; no towers, no commander)     (vs105)
+     guard at their unseen commander (their start) + base_t: what they built that we have not seen, as towers:
+                (unplaced - (budget - shown)) x armed share of the static metal seen x the seen towers' force a metal (vs105)
      away     = t + t_fight for their commander when its death ends the game, else 2t                      (rs213)
      raid_t   = max(away - meet, 0), at most rest hp / home_force dps when home_force is stronger          (rs227)
      home_lost = min(rest dps x raid_t x m_per_hp, standing_m)
@@ -350,7 +352,7 @@ Owner: "army moves one by one", "your formations are shit" (rs228: more members 
   kept or changed (rs091): `[ANV-ARMY] f= <mode>[ kept] (x,z) n= spacing= ours= enemy= unseen= unknown_m= here= hit=
   <prior_note> meet= att= n_att= gs_min=<s>@x,z(g= way= more= t_fight= t=) <why>` (army.rs:3876). `why`: attack `[com= search= case= taken= killed=
   loss= home_lost= home= raid_t= army_m= keep= approach= t= t_fight= reinf= razed= t_hold= field= hold= gs= guard= way= route=
-  ours= ws= other=] second=`, intercept `[raider= seen= v= save= t= t_kill= w= keep= second=]`, raid `[v= worth= share= since=
+  ours= mob= base_t=dps/hp ws= other=] second=`, intercept `[raider= seen= v= save= t= t_kill= w= keep= second=]`, raid `[v= worth= share= since=
   t_c= loss= t=] second=`, defend `[front ...] [held ...] best_att=[...]`.
 
 ## The micro: each member to a clear shot (`micro`, mod.rs:2556)

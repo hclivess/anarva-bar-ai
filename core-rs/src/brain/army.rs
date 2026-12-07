@@ -128,6 +128,9 @@ pub struct EnemyCtx {
     pub bound_m: f32,
     /// the estimate the `scaled` mix is spread over (`bound_m` scales it)
     pub budget_m: f32,
+    /// the metal we can't place that is not their army either: their army estimate less the fighters seen is the army
+    /// we have not seen, the rest of `unplaced_m` stands as buildings somewhere we have not looked (their store too)
+    pub static_unseen_m: f32,
 }
 
 /// `Brain::force_ctx`: the per-frame part of a unit's force value.
@@ -733,6 +736,7 @@ impl Brain {
             unknown_m,
             bound_m,
             budget_m: budget,
+            static_unseen_m: (unplaced - (budget - shown).max(0.0)).max(0.0),
         });
         *self.enemy_cache.borrow_mut() = Some((self.now, c.clone()));
         c
@@ -1926,7 +1930,7 @@ impl Brain {
             .sum();
         // ...once every one of their players' bases is found: before, a new lab is another player's base, and the spots
         // looked at are still empty (rs278 8v8: each lab seen cleared the looks and sent the next scout back to the front)
-        let (_, found, their_players) = self.bases_found(g);
+        let (_, found, their_players) = { let _t = super::econ::TimeOnDrop::new(self, "scout.bases"); self.bases_found(g) };
         if labs_seen > self.army.looked_eco && found >= their_players {
             self.army.looked.clear();
             self.army.looked_eco = labs_seen;
@@ -2016,7 +2020,7 @@ impl Brain {
             return;
         }
         // what a look would place: the metal they earned that nothing seen accounts for
-        let guessed = self.enemy_ctx().unplaced_m;
+        let guessed = { let _t = super::econ::TimeOnDrop::new(self, "scout.ctx"); self.enemy_ctx().unplaced_m };
         // where to look: their base's centre, else the spot of their box nearest it not looked at, on a grid of the
         // scout's sight (each look covers a sight's radius)
         let lookable =
@@ -2031,7 +2035,7 @@ impl Brain {
         // no lab of theirs seen: their base is at one of the starts they may have taken, and a player looks at the
         // likeliest not yet looked at - not at the box spot nearest a guess already found empty (rs100: the scouts
         // worked outward from (6626,2828) and died at z 2100-3100 while BARb stood at (6899,684))
-        let (labs, found, their_players) = self.bases_found(g);
+        let (labs, found, their_players) = { let _t = super::econ::TimeOnDrop::new(self, "scout.bases"); self.bases_found(g) };
         let lab_seen = found >= their_players;
         // ...and a look rules out every start within the scout's sight plus their commander's build reach: their first
         // buildings stand there, and none was seen. Of the starts left, the look that rules out the most of their value
@@ -2039,31 +2043,35 @@ impl Brain {
         // (6626,2682)=152879 ...`), so the likeliest one alone walked the scout from one empty spot to the next one
         // beside it around the box's centre while BARb stood at (6899,684)
         let reach = self.def(self.their_com).map_or(0.0, |c| c.build_distance);
+        // the starts not yet ruled out are the same for every member, and a start's gain the same for every member of
+        // one sight: worked out once each, not per member (vs105 replayed 24:00-27:00: `scout.spot` 12-15 ms a look, the
+        // starts filtered and their pairwise gains summed again for each of ~200 members)
+        let left: Vec<(f32, Vec3)> = if lab_seen {
+            Vec::new()
+        } else {
+            self.their_starts
+                .iter()
+                .filter(|(_, p)| !self.army.looked.iter().any(|(l, r)| l.d2(p) < r + reach))
+                // a start within their commander's build reach of a lab seen is that player's: found
+                .filter(|(_, p)| !labs.iter().any(|(_, l)| l.d2(p) < reach))
+                .copied()
+                .collect()
+        };
+        let gains: std::cell::RefCell<crate::det::HashMap<u32, Vec<(f32, Vec3)>>> = Default::default();
         let spot = |los: f32, from: Vec3, speed: f32| -> Option<Vec3> {
             if !lab_seen {
                 let out = los + reach;
-                let left: Vec<&(f32, Vec3)> = self
-                    .their_starts
-                    .iter()
-                    .filter(|(_, p)| !self.army.looked.iter().any(|(l, r)| l.d2(p) < r + reach))
-                    // a start within their commander's build reach of a lab seen is that player's: found
-                    .filter(|(_, p)| !labs.iter().any(|(_, l)| l.d2(p) < reach))
-                    .collect();
+                let mut gains = gains.borrow_mut();
+                let gain = gains.entry(los.to_bits()).or_insert_with(|| {
+                    left.iter()
+                        .map(|&(_, p)| (left.iter().filter(|(_, q)| q.d2(&p) < out).map(|(v, _)| v).sum(), p))
+                        .collect()
+                });
                 // every guessed start looked at and a player still unfound: the box is searched as below (a guess can be
                 // wrong; one per player runs out where the box's every candidate never did)
-                let best = left
+                let best = gain
                     .iter()
-                    .map(|&&(_, p)| {
-                        let gain: f32 = left
-                            .iter()
-                            .filter(|(_, q)| q.d2(&p) < out)
-                            .map(|(v, _)| v)
-                            .sum();
-                        (
-                            gain / (from.d2(&p) / speed.max(f32::EPSILON)).max(1.0 / FPS),
-                            p,
-                        )
-                    })
+                    .map(|&(gain, p)| (gain / (from.d2(&p) / speed.max(f32::EPSILON)).max(1.0 / FPS), p))
                     .max_by(|a, b| a.0.total_cmp(&b.0))
                     .map(|x| x.1);
                 if best.is_some() {
@@ -2098,6 +2106,7 @@ impl Brain {
         // base): worked out once per sight, not once per member - every member searched the whole grid against every
         // look, 44-48 ms a frame (gate17 replayed 21:00-23:00, `army.scout`, 269-308 units)
         let mut by_los: crate::det::HashMap<u32, Option<Vec3>> = Default::default();
+        let _ts = super::econ::TimeOnDrop::new(self, "scout.spot");
         for &u in self.army.members.iter().filter(|u| {
             !self.army.away(u)
                 && !self.army.post.contains_key(u)
@@ -2120,6 +2129,7 @@ impl Brain {
             let (cost, t) = (d.value(ev), o.pos.d2(&at) / d.speed);
             order.push((cost * t, u, at, cost, t));
         }
+        drop(_ts);
         order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let mut pick: Option<(f32, i32, Vec3, f32, f32)> = None;
         for &(key, u, at, cost, t) in &order {
@@ -3289,6 +3299,30 @@ impl Brain {
                     (k, p, r, dps)
                 })
                 .collect();
+            // their buildings we have not seen, as towers: the armed share of the static metal seen at the strength a metal
+            // of the towers seen (none seen: no tower of theirs to measure, and none counted)
+            let base_unseen: Force = {
+                let (mut all_m, mut armed_m) = (0.0f32, 0.0f32);
+                let mut kinds: Vec<(i32, f32)> = Vec::new();
+                for e in self.world.enemies.values() {
+                    let Some(sd) = self.def(e.def).filter(|sd| !sd.mobile) else { continue };
+                    all_m += sd.cost_m;
+                    if sd.is_armed() {
+                        armed_m += sd.cost_m;
+                        kinds.push((e.def, 1.0));
+                    }
+                }
+                if same || armed_m <= 0.0 {
+                    Force::default()
+                } else {
+                    let seen_t = force_us(&kinds);
+                    let k = self.enemy_ctx().static_unseen_m * (armed_m / all_m) / armed_m;
+                    Force {
+                        dps: seen_t.dps * k,
+                        hp: seen_t.hp * k,
+                    }
+                }
+            };
             for &(at, def, unseen_com, eid) in if same { &[][..] } else { &cands[..] } {
                 let Some(d) = self.def(def) else { continue };
                 let is_com = def == self.their_com;
@@ -3375,11 +3409,16 @@ impl Brain {
                 let way = force_us(&on_way);
                 let mut g = guard(at, t);
                 // the commander we have not seen is not in the guard by itself: it stands there and fights
+                // - and where we have not looked, their base, stands what they built that we have not seen: the metal we
+                // can't place less their unseen army, armed in the share their buildings seen are, as strong a metal as
+                // their towers seen. Only what we had seen guarded it: vs105 attacked their start 24 times from 18:58
+                // (`corcom#-1 taken=44148-65204 guard=831/9144`) with 10-13% of their static metal seen, against
+                // 15,000-46,000 metal of towers there, and killed nothing
                 if unseen_com {
                     let c = force_us(&[(def, 1.0)]);
                     g = Force {
-                        dps: g.dps + c.dps,
-                        hp: g.hp + c.hp,
+                        dps: g.dps + c.dps + base_unseen.dps,
+                        hp: g.hp + c.hp + base_unseen.hp,
                     };
                 }
                 // their army either comes home to guard the target or stays out raiding ours; it can't do both, and it does
@@ -3448,7 +3487,8 @@ impl Brain {
                     .map(|ld| self.lab_draw(ld).0)
                     .sum::<f32>()
                     .min(self.m_inc);
-                let eval = |g: Force, rest: Force| -> ((f32, [f32; 5]), Option<(f32, String)>) {
+                // `g_mob`: the part of the guard that is their army (no towers, no commander), the only part `killed` counts
+                let eval = |g: Force, g_mob: Force, rest: Force| -> ((f32, [f32; 5]), Option<(f32, String)>) {
                     // their labs make units while we fight: over the fight (the guard's hp at our dps) their income adds its metal
                     // of their army's mix to the guard (rs208: 24 attacks begun at keep 0.00-0.24, every one into a base whose
                     // lab kept making Levelers; 6527 metal lost for 4169 killed, `game_view.py fights rs208`)
@@ -3534,7 +3574,11 @@ impl Brain {
                     let killed = if is_com {
                         0.0
                     } else {
-                        their_army_m * (g.hp / fe_all.hp.max(f32::EPSILON)).min(1.0)
+                        // their army's share of the guard only: towers are buildings, counted in `taken` by what the
+                        // survivors raze, and their commander is not their army. Read as the whole guard's hp, two Twin
+                        // Guards at an extractor were their army killed (vs105: `killed=4000-8000` on 30 attacks at
+                        // (4224,1952)-(4408,2680), 4,421 killed in all 64 against 101,714 forecast)
+                        their_army_m * (g_mob.hp / fe_all.hp.max(f32::EPSILON)).min(1.0)
                     };
                     // and what of their army defends there is not raiding our base meanwhile: counted once, where it stands.
                     // Our base is open while the army is away: there and back, or - when their commander's death ends the game -
@@ -3568,14 +3612,14 @@ impl Brain {
                     let v = (taken + killed - loss - home_lost + field) / t.max(1.0 / FPS);
                     let home_s = home_force.strength();
                     let rest_s = rest.strength();
-                    let why = format!("taken={taken:.0} killed={killed:.0} loss={loss:.0} home_lost={home_lost:.0} home={home_s:.0}/{rest_s:.0} raid_t={raid_t:.0} army_m={army_m:.0} keep={keep:.2} approach={approach:.0} t={t:.0} t_fight={t_fight:.0} reinf={:.0} razed={razed:.2} t_hold={t_hold:.0} lab_m={our_lab_m:.1} field={field:.0} hold={hold:.2} gs={gs:.0} guard={:.0}/{:.0} way={:.0}/{:.0} route={} ours={:.0}/{:.0}", more.strength(), g.dps, g.hp, way.dps, way.hp, if near.is_empty() { 0 } else { route.len() }, ours.dps, ours.hp);
+                    let why = format!("taken={taken:.0} killed={killed:.0} loss={loss:.0} home_lost={home_lost:.0} home={home_s:.0}/{rest_s:.0} raid_t={raid_t:.0} army_m={army_m:.0} keep={keep:.2} approach={approach:.0} t={t:.0} t_fight={t_fight:.0} reinf={:.0} razed={razed:.2} t_hold={t_hold:.0} lab_m={our_lab_m:.1} field={field:.0} hold={hold:.2} gs={gs:.0} guard={:.0}/{:.0} way={:.0}/{:.0} route={} ours={:.0}/{:.0} mob={:.0} base_t={:.0}/{:.0}", more.strength(), g.dps, g.hp, way.dps, way.hp, if near.is_empty() { 0 } else { route.len() }, ours.dps, ours.hp, g_mob.hp, if unseen_com { base_unseen.dps } else { 0.0 }, if unseen_com { base_unseen.hp } else { 0.0 });
                     ((gs, parts), Some((v, why)))
                 };
-                let ((gs, parts), home) = eval(g, less(fe_all, g_army));
+                let ((gs, parts), home) = eval(g, g_army, less(fe_all, g_army));
                 if gs < att_gs.0 {
                     att_gs = (gs, at, parts);
                 }
-                let (_, out) = eval(less(g, back), less(fe_all, g_there));
+                let (_, out) = eval(less(g, back), g_there, less(fe_all, g_there));
                 let (Some((vh, wh)), Some((vo, wo))) = (home, out) else {
                     continue;
                 };
@@ -4487,7 +4531,55 @@ impl Brain {
                     (u, at, wait, d, fp)
                 })
                 .collect();
+            // into a tower's reach together: a member whose place stands in the reach of an armed building of theirs we
+            // know, and which that building outranges (it walks the gap under fire before it can shoot back), crosses into
+            // that reach only with the last member so bound: until that one is within a tick of the reach's edge, it holds
+            // out of reach (`hold_at`). A tower shoots one at a time, so the walk in is shared by those who make it at once,
+            // and taken whole by each one who makes it alone (owner, 2026-12-07: "you cant just spend pawns to twin guards
+            // and expect to win"; vs105 12:58-13:36: 20 Pawns at 87 against Hammers at 46 reached the belt at their base
+            // one by one, ~2 s apart, each killed walking in by a Twin Guard (reach 490, ~320 dps on a Pawn: dead in 1.2 s
+            // of a 3.6 s walk) or a Guard; 17:00-17:40 the same, 18 more. Together, 20 Pawns lose ~3 walking in and kill a
+            // Twin Guard's 1,670 hp in about a second)
+            let into = {
+                let towers: Vec<(Vec3, &Def)> = if mode == "retreat" {
+                    Vec::new()
+                } else {
+                    self.world
+                        .enemies
+                        .values()
+                        .filter_map(|e| self.def(e.def).filter(|td| !td.mobile && td.is_armed()).map(|td| (e.pos, td)))
+                        .collect()
+                };
+                // each bound member's time to the reach's edge, by tower
+                let mut edge: BTreeMap<usize, Vec<(i32, f32)>> = BTreeMap::new();
+                for &(u, at, wait, _, _) in &places {
+                    let Some((o, md)) = self.world.own.get(&u).and_then(|o| self.def(o.def).map(|d| (o, d))) else { continue };
+                    if wait || md.speed <= 0.0 {
+                        continue;
+                    }
+                    for (i, (tp, td)) in towers.iter().enumerate() {
+                        let reach = self.defs.range_vs(td, md) + md.radius;
+                        if reach <= md.radius || at.d2(tp) >= reach || self.defs.range_vs(md, td) >= self.defs.range_vs(td, md) {
+                            continue;
+                        }
+                        // only the wave's (`slowest`, its last arrival): one walking from the lab past that joins the next
+                        // fight, and waited for, each new one held the front again as the lab sent them on
+                        let t = (o.pos.d2(tp) - reach).max(0.0) / md.speed;
+                        if t <= slowest {
+                            edge.entry(i).or_default().push((u, t));
+                        }
+                    }
+                }
+                let mut hold: BTreeSet<i32> = BTreeSet::new();
+                for v in edge.values() {
+                    let last = v.iter().map(|x| x.1).fold(0.0, f32::max);
+                    hold.extend(v.iter().filter(|x| last - x.1 > tick).map(|x| x.0));
+                }
+                hold
+            };
+            let together = into.len();
             for (u, at, wait, d, fp) in places {
+                let wait = wait || into.contains(&u);
                 self.army.slot_d.insert(u, d);
                 let was_t = self.army.slot_t.insert(u, (target, fp)).map(|x| x.0);
                 // one holding already keeps its first hold: sent again where it stands each tick, the chase a fight order
@@ -4554,6 +4646,7 @@ impl Brain {
                 "[ANV-FORM] f={f} {mode} n={} sent={sent} why=new{why_new}/tgt{why_tgt}/form{why_form}/go{why_go} waiting={waiting} slowest={slowest:.0}s {who}{}",
                 alive.len(),
                 if out_of_reach > 0 { format!(" out_of_reach={out_of_reach}") } else { String::new() }
+                    + &if together > 0 { format!(" together={together}") } else { String::new() }
             ));
             // every decision with its inputs, kept or changed (rs091: no line from f=16530 to f=17820 while 4 Levelers killed
             // 27 of ours - the inputs of the 43 s that lost the army were never seen)

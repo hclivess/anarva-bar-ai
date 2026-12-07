@@ -710,20 +710,20 @@ impl Brain {
         // out of it. Every tail began at the trunk's step nearest its building, and one put up on that step emptied every
         // walk from it (vs104 replayed f=27736: all 91 paths empty at one look; the tails from (1448,3724) and
         // (1544,3724), in our base, empty from 20386 on)
-        let trunk_free: Vec<bool> = {
-            let trunk = self.raid_trunk.borrow();
+        let bodies: Vec<(i32, crate::brain::site::Rect2)> = self
+            .world
+            .own
+            .values()
+            .filter_map(|o| self.def(o.def).filter(|u| !u.mobile).map(|u| (o.id, crate::brain::site::body(u, o.pos, 0))))
+            .collect();
+        // under a building of ours other than `but` (the path's own target, whose last steps lie about it)
+        let covered_but = |p: Vec3, but: i32| {
             let half = self.raid_half.get();
-            let bodies: Vec<crate::brain::site::Rect2> = self
-                .world
-                .own
-                .values()
-                .filter_map(|o| self.def(o.def).filter(|u| !u.mobile).map(|u| crate::brain::site::body(u, o.pos, 0)))
-                .collect();
-            trunk
+            bodies
                 .iter()
-                .map(|p| !bodies.iter().any(|r| p.x > r.x0 - half && p.x < r.x1 + half && p.z > r.z0 - half && p.z < r.z1 + half))
-                .collect()
+                .any(|(id, r)| *id != but && p.x > r.x0 - half && p.x < r.x1 + half && p.z > r.z0 - half && p.z < r.z1 + half)
         };
+        let trunk_free: Vec<bool> = self.raid_trunk.borrow().iter().map(|&p| !covered_but(p, -1)).collect();
         let gone: Vec<Vec3> = std::mem::take(&mut *self.raid_freed.borrow_mut());
         let mut opened = 0usize;
         if self.raid_open.get() && c.1.values().any(|x| x.0.is_empty()) {
@@ -731,6 +731,9 @@ impl Brain {
                 opened += 1;
                 let _t = TimeOnDrop::new(self, "raid_paths.miss");
                 if self.trunk_walk(g, pt, f, &trunk_free).len() >= 2 {
+                    // a path with no way round has no length to bound where freed ground can open it: any building gone
+                    // on the ring that closed it can (vs105 replayed f=9376: a path kept as blocked in its gap was found
+                    // again in the game, `new=1 empty=0`). Its cause is cut at the detour's ends instead (below)
                     c.1.retain(|_, x| !x.0.is_empty());
                     break;
                 }
@@ -762,6 +765,18 @@ impl Brain {
                     let kept = kept.filter(|x| x.0.len() >= 2).map(|x| (x.0.clone(), x.1.unwrap_or((0, x.0.len()))));
                     let key = |a: Vec3| (a.x as i32, a.z as i32);
                     let p = if let Some((old, (i, j))) = kept.as_ref().map(|(o2, c2)| (o2, *c2)).filter(|(o2, (i, _))| *i < o2.len()) {
+                        // the detour's ends on steps none of our buildings covers: one put up on the trunk cut every
+                        // path there, the way round it was walked from or to a step under it and came back empty, and
+                        // all of them were emptied by one building (vs105 f=52066: 7 detours, 124 paths empty) and walked
+                        // again whole at the next building lost (f=52081: 124 walks, 20-30 ms frames from 19:00)
+                        let mut i = i;
+                        while i > 0 && covered_but(old[i], o.id) {
+                            i -= 1;
+                        }
+                        let mut j = j;
+                        while j < old.len() && covered_but(old[j], o.id) {
+                            j += 1;
+                        }
                         let (from, to) = (old[i], if j < old.len() { old[j] } else { o.pos });
                         let k2 = (key(from), key(to));
                         let way = match ways.get(&k2) {

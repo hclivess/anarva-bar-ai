@@ -421,6 +421,26 @@ impl Brain {
             .kept(&self.site_cache, &key).and_then(|(rr, p)| within(rr, p)) {
                 return v;
         }
+        // none anywhere on the map, found from another point (`site_none`); for a kind that stands only on a vent, also a
+        // none for a vent kind no larger: every vent site is a vent with its ground clear, and a body that covers the
+        // smaller one's covers that ground too. vs105 f=29821: the first Advanced Constructor searched the map for the
+        // Advanced Geothermal and the Geothermal-powered Metal Maker (radius 6,690 and 8,026) 135 frames after a
+        // Constructor found no site for a Geothermal anywhere
+        {
+            let none = self.site_none.borrow();
+            if none.contains(&(def, facing)) {
+                return None;
+            }
+            if let Some(d) = self.def(def).filter(|d| d.need_geo) {
+                let under = none.iter().any(|&(k, fc)| {
+                    fc == facing
+                        && self.def(k).is_some_and(|kd| kd.need_geo && kd.xsize <= d.xsize && kd.zsize <= d.zsize)
+                });
+                if under {
+                    return None;
+                }
+            }
+        }
         // a site kept from an earlier pass, nothing gone since: none stays none (an added blocker frees no square), a site
         // stands if the engine still passes it - its search at the site itself takes it first, being the nearest. One kept
         // beyond the radius is none without asking: taken since, the nearest that passes lies farther still
@@ -474,6 +494,9 @@ impl Brain {
         self.asked(what, ms);
         if what == "site" {
             self.site_keep.borrow_mut().insert(key, (self.epoch, rr, p));
+            if p.is_none() && rr.is_infinite() {
+                self.site_none.borrow_mut().insert((def, facing));
+            }
         }
         // a site the engine gives is its own answer from there at any radius (the nearest square that passes, at distance
         // 0): kept so, the next job's search from the site of the one before asks the engine at the site only. Searched

@@ -34,6 +34,9 @@ pub struct Own {
     /// what one metal put into the job turns into (its value over its cost, picked against the other jobs)
     pub vpm: f32,
     pub pos: Vec3,
+    /// the read at which its place last changed (its birth if never): one that read the same since stood still from
+    /// here (`refresh`)
+    pub rest: i32,
     pub hp: f32,
     /// the share of it built when last read (`refresh`; 1 once finished): read again of an unfinished one only, at each
     /// world read. Read by every pick's economy, frame after frame, 4,786 of 7,129 answers a game minute were the one
@@ -159,6 +162,8 @@ pub struct World {
     pub builder_dead_s: f32,
     /// the frame of the last `refresh`: a unit not hit since keeps the health it had
     pub read_at: i32,
+    /// the frame of the `refresh` before that: a unit of ours that read the same at both stood a whole read after it
+    pub read_prev: i32,
 }
 
 impl World {
@@ -176,6 +181,7 @@ impl World {
             spend: 0.0,
             vpm: 1.0,
             pos,
+            rest: g.frame,
             hp: 0.0,
             progress: if done { 1.0 } else { g.unit_progress(id) },
             hit: -1,
@@ -188,6 +194,9 @@ impl World {
             if let Some(o) = self.own.get_mut(&id) {
                 o.done = true;
                 o.progress = 1.0;
+                // finished, it is sent out of its lab with no word to us (`CFactory`'s exit move): at rest only once seen
+                // standing across a read from here
+                o.rest = g.frame;
             }
         }
     }
@@ -202,6 +211,8 @@ impl World {
     pub fn refresh(&mut self, g: &mut Game, defs: &Defs) {
         let f = g.frame;
         let since = self.read_at;
+        let prev = self.read_prev;
+        self.read_prev = since;
         self.read_at = f;
         let mut gone: Vec<i32> = Vec::new();
         let mut taken: Vec<i32> = Vec::new();
@@ -232,11 +243,81 @@ impl World {
                     }
             })
         };
+        // A unit of ours that stood still is where it stood until something moves it, as a player sees: an order (ours,
+        // or the next of its queue when the engine tells one done: `Game::still_since`), a hit's push, a unit walking
+        // into it, or a foe it may turn on coming into its weapon's reach (a unit on manoeuvre goes after a target in
+        // reach, Recoil `CMobileCAI::MobileAutoGenerateTarget`). Each of these before the read before last, and the place
+        // the same at it and the last, it stood a whole read after them all: a reason just before a read may not have
+        // shown in it yet. Timed from when it stopped instead, the builders at their frames, told an order done every few
+        // seconds, were read for good (vs105 replayed, minute 18: 693 of 729). Read at every read, the army standing at its defend place
+        // and the builders at their frames were asked again for the place they had: vs105 replayed, minute 18,
+        // `Unit_getPos@w.refresh` 3,519 of 13,654 the answer it had, six Rocketeers and Construction Bots 120 times each
+        // (at every read), asked again per unit in use 29.1 against the first half's 25.6. Only a unit whose queue is
+        // empty or a build: one guarding, mending or fighting follows its target with no word to us
+        let dt = (f - since).max(0) as f32 / 30.0;
+        // (id, place, body, reach of its weapons) of those at rest; (place, how far it can have come, foe) of what moves
+        let mut rest: Vec<(i32, Vec3, f32, f32)> = Vec::new();
+        let mut movers: Vec<(Vec3, f32, bool)> = Vec::new();
+        for o in self.own.values_mut() {
+            let Some(d) = defs.get(o.def) else {
+                o.pos = g.unit_pos(o.id);
+                continue;
+            };
+            if !d.mobile {
+                continue;
+            }
+            if o.done
+                && o.rest <= prev
+                && prev < since
+                && o.hit < prev
+                && g.still_since(o.id, prev)
+                && g.unit_orders(o.id).first().is_none_or(|c| c.0 < 0)
+            {
+                rest.push((o.id, o.pos, d.radius, d.range_ground.max(d.radius)));
+                continue;
+            }
+            let p = g.unit_pos(o.id);
+            if p != o.pos {
+                o.rest = f;
+                movers.push((p, d.radius + d.speed * dt, false));
+            }
+            o.pos = p;
+        }
+        if !rest.is_empty() {
+            // a foe known since the last read can have come its fastest since; a building of theirs stays
+            for e in self.enemies.values() {
+                let (body, speed) = defs.get(e.def).map_or((0.0, e.top), |d| (d.radius, d.speed.max(e.top)));
+                movers.push((e.pos, body + if e.building { 0.0 } else { speed * dt }, true));
+            }
+            // looked up by square, the side the farthest reach: each one at rest looks at its own square and the eight
+            // round it, so the work grows with what is near, not with all of it
+            let side = (movers.iter().map(|m| m.1).fold(0.0, f32::max) + rest.iter().map(|r| r.3).fold(0.0, f32::max)).max(1.0);
+            let sq = |p: Vec3| ((p.x / side).floor() as i32, (p.z / side).floor() as i32);
+            let mut grid: crate::det::HashMap<(i32, i32), Vec<usize>> = Default::default();
+            for (i, m) in movers.iter().enumerate() {
+                grid.entry(sq(m.0)).or_default().push(i);
+            }
+            for (id, at, body, reach) in rest {
+                let (cx, cz) = sq(at);
+                let near = (-1..=1).flat_map(|x| (-1..=1).map(move |z| (cx + x, cz + z))).any(|c| {
+                    grid.get(&c).is_some_and(|v| {
+                        v.iter().any(|&i| {
+                            let (p, came, foe) = movers[i];
+                            p.d2(&at) <= came + if foe { reach } else { body }
+                        })
+                    })
+                });
+                if near {
+                    let p = g.unit_pos(id);
+                    if let Some(o) = self.own.get_mut(&id).filter(|o| o.pos != p) {
+                        o.pos = p;
+                        o.rest = f;
+                    }
+                }
+            }
+        }
         for o in self.own.values_mut() {
             let d = defs.get(o.def);
-            if d.is_none_or(|d| d.mobile) {
-                o.pos = g.unit_pos(o.id);
-            }
             // a finished unit at its full health that nothing hit since the last read is as it was
             // a nanoframe's health moves with its progress, `maxHealth` times each build or decay step (Recoil Unit.cpp
             // `AddBuildPower` 2023, 2051; decay 1043): unhit and not reclaimed (progress not down), worked out, not asked.
@@ -336,8 +417,11 @@ impl World {
             // time: while that is short of the gap between it and our nearest unit's reach (and ours of it), whatever it
             // did there touches nothing of ours, as a player leaves an idle army across the map unwatched until it could
             // matter. Asked at every read, standing enemies' places were 1,323 of 3,343 the answer they had a game minute
-            // (sim q13, team 0, 18:00, `Unit_getPos@w.refresh`)
-            let parked = kept.as_ref().filter(|k| k.vel == Vec3::default() && still.is_none()).and_then(|k| {
+            // (sim q13, team 0, 18:00, `Unit_getPos@w.refresh`). A blip on radar too, once its kind is known (seen, or read
+            // by its speed): its speed bounds it as a unit's in sight does, and the radar's error on its place is no
+            // motion of it. Parked only in sight, standing blips were 1,535 of the 1,745 enemy places asked again for the
+            // answer they had (vs105 replayed, minute 18; Cortex units on radar beside their base)
+            let parked = before.filter(|k| k.def >= 0 && k.vel == Vec3::default() && still.is_none()).and_then(|k| {
                 let d = defs.get(k.def)?;
                 let far = d.speed * (f - k.read) as f32 / 30.0;
                 let gap = self
@@ -348,9 +432,9 @@ impl World {
                         o.pos.d2(&k.pos) - self.reach(k.id, d).max(ours)
                     })
                     .fold(f32::INFINITY, f32::min);
-                (far < gap).then_some(k)
+                (far < gap).then(|| k.clone())
             });
-            let (pos, vel) = match (still.or(parked), before) {
+            let (pos, vel) = match (still.or(parked.as_ref()), before) {
                 (Some(e), _) => (e.pos, e.vel),
                 (None, Some(k)) if f > since => {
                     let p = g.unit_pos(id);
@@ -378,7 +462,7 @@ impl World {
                 team: -1,
                 read: f,
             });
-            if still.or(parked).is_none() {
+            if still.is_none() && parked.is_none() {
                 e.read = f;
             }
             e.pos = pos;

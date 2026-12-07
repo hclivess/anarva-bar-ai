@@ -200,6 +200,12 @@ pub struct Brain {
     /// (2 x radius / 16)^2). rs266 live: `site=33843/23627` ms a game minute, the lab sites searched again each pass
     /// Kept with the radius searched (`build_site`); those found before the last removal are let go with it.
     pub site_keep: std::cell::RefCell<HashMap<SiteKey, (i32, f32, Option<Vec3>)>>,
+    /// the kinds (def, facing) a search found no site for anywhere on the map (its radius past the farthest corner):
+    /// none from one point is none from every point, until a removal frees ground that fits the kind (let go with
+    /// `site_keep`). Kept by the point searched from only, a builder a step away searched the map again for the none it
+    /// had: vs105 f=29821, the Advanced Fusion, Experimental Gantry and the rest from (1377,3694), 5 searches, 28 ms
+    /// of engine time live. Bounded by the kinds
+    pub site_none: std::cell::RefCell<std::collections::HashSet<(i32, i32)>>,
     /// the economy read this frame, its baseline forecast run once (`eco`): every decision of the frame reads the same
     /// count, none runs it again
     pub eco_at: std::cell::RefCell<Option<(i32, econ::Eco)>>,
@@ -451,7 +457,7 @@ pub struct Brain {
     /// others; let go at its next pick
     pub reclaim_queue: BTreeMap<i32, Vec<Vec3>>,
     /// where a threatened unit was sent out of reach (`[ANV-SAFE] leave`): kept while it is still out of every foe's reach
-    pub leave_to: BTreeMap<i32, Vec3>,
+    pub leave_to: BTreeMap<i32, (Vec3, i32)>,
     /// bumped by what makes every builder's plan stale: a building or builder of ours lost or hit, a lab done
     /// builders whose plan a building lost made stale (`on_destroyed`): one with a job on its ground, and the nearest
     pub plan_lost: std::collections::BTreeSet<i32>,
@@ -828,6 +834,7 @@ impl Brain {
             asked_by: Default::default(),
             site_cache: memo::Memo::new("site_cache", memo::Forget::Frame),
             site_keep: Default::default(),
+            site_none: Default::default(),
             statics: Default::default(),
             static_gone: 0,
             site_miss: Default::default(),
@@ -1422,6 +1429,17 @@ impl Brain {
                             .or_insert_with(|| g.find_build_site(k.0, *p, h + hb + gap, sp, k.3).is_some())
                 })
             });
+            drop(keep);
+            // a map-wide none: any removal on the map is within its reach, the same check on the freed ground
+            self.site_none.borrow_mut().retain(|&(d, fc)| {
+                let hb = half(d);
+                !gone.iter().enumerate().any(|(i, (p, h, gd))| {
+                    fits(d, *p, *gd)
+                        && *freed
+                            .entry((d, fc, i))
+                            .or_insert_with(|| g.find_build_site(d, *p, h + hb + gap, sp, fc).is_some())
+                })
+            });
         }
         self.statics = now;
     }
@@ -1532,8 +1550,16 @@ impl Brain {
             // yet changes no measure: read at every update until then, the watch was most of the game's queue reads
             // (gate11 replayed, 18:00: `Unit_CurrentCommand_getId@update` 2,226 of 2,355 the answer it had). Late
             // arrivals past twice it are measured by `order_late`
+            // After a resend, not before the resend has had the slowest yet to arrive: held within it is the resend
+            // arriving (`resend_came`), which measures nothing and ends the watch a few frames sooner. Read at every
+            // update from the resend, one builder's resent Advanced Solar was read 1,250 times in a game minute for the
+            // queue it had (vs105 replayed, 18:00, `Unit_getCurrentCommands@update` 1,250 of 1,260, u=4028)
             let delay = self.order_delay;
-            let due = |w: &(i32, i32, i32, Vec3, bool, i32)| delay == 0 || w.5 > 0 || f - w.1 > delay;
+            let due = |w: &(i32, i32, i32, Vec3, bool, i32)| {
+                // read at the latest where it is read as lost (`f - at > 2 * delay`) or the resend has had the slowest
+                // to arrive
+                delay == 0 || (w.5 > 0 && (f - w.5 >= delay || f - w.1 > 2 * delay)) || (w.5 == 0 && f - w.1 > delay)
+            };
             for (w, stand) in watch.iter_mut().zip(stands) {
                 if !stand && !due(w) {
                     continue;

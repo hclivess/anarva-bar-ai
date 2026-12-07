@@ -240,6 +240,9 @@ struct UnitFacts {
     max_hp: Option<f32>,
     /// ordered reclaimed by us: its health falls with no hit event, so it is never settled again (till it dies)
     reclaimed: bool,
+    /// the frame the engine last told its queue changed (`forget_orders`: an order done, the unit idle): its next order
+    /// can set it walking with no word from us (`still_since`)
+    told: i32,
 }
 
 #[derive(Clone, Copy)]
@@ -721,6 +724,7 @@ impl Game {
         self.orders_last.borrow_mut().remove(&u);
         if let Some(f) = self.unit_seen.borrow_mut().get_mut(&u) {
             f.fire_told = false;
+            f.told = self.frame;
         }
         // a build sent and not yet in the queue stays waited for: an event of the unit tells its queue changed (the order
         // before it done), not that the build arrived. Let go here, the queue read at the event stood until the unit's
@@ -749,12 +753,29 @@ impl Game {
         self.last_sent.borrow_mut().remove(&u);
         self.orders_last.borrow_mut().remove(&u);
     }
+    /// Nothing of ours or the engine's queue has set the unit going since `f0`: no order on its way, the last one sent
+    /// arrived before `f0` (sent longer than the slowest arrival measured before it; none measured, it may not have), and
+    /// no change of its queue told since. A unit of ours never read (no facts kept) is not known still
+    pub fn still_since(&self, u: c_int, f0: i32) -> bool {
+        if self.orders_sent.borrow().contains_key(&u) {
+            return false;
+        }
+        let delay = self.order_delay.get();
+        if self.last_sent.borrow().get(&u).is_some_and(|&s| delay <= 0 || s + delay >= f0) {
+            return false;
+        }
+        self.unit_seen.borrow().get(&u).is_some_and(|f| f.told < f0)
+    }
     /// A build sent to the unit is still on its way: an idle told now is the engine's for the order before it
     pub fn build_on_way(&self, u: c_int) -> bool {
         self.orders_sent.borrow().get(&u).is_some_and(|e| e.1.is_some())
     }
     /// An order sent to the unit after frame `f0` is no longer waited for (arrived, or past the slowest arrival): one
     /// unit's orders arrive in the order sent, so any sent to it at or before `f0` has arrived or never will
+    /// The frame the last order of ours to the unit was sent
+    pub fn last_sent_at(&self, u: c_int) -> Option<i32> {
+        self.last_sent.borrow().get(&u).copied()
+    }
     pub fn order_came_after(&self, u: c_int, f0: i32) -> bool {
         self.last_sent.borrow().get(&u).is_some_and(|&f| f > f0) && !self.orders_sent.borrow().contains_key(&u)
     }
