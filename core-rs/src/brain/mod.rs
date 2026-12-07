@@ -56,6 +56,8 @@ use crate::world::{Job, World};
 
 /// The engine's unit slow-update period (UNIT_SLOWUPDATE_RATE, frames): orders given faster than this act no sooner.
 pub const SLOW: i32 = 15;
+pub static PARTS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+pub static WHY: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
 pub static PROF: [std::sync::atomic::AtomicU64; 12] = [const { std::sync::atomic::AtomicU64::new(0) }; 12];
 pub(crate) struct ProfOnDrop(pub usize, pub std::time::Instant);
 impl Drop for ProfOnDrop { fn drop(&mut self) { prof(self.0, self.1) } }
@@ -273,6 +275,10 @@ pub struct Brain {
     pub tower_seen: std::cell::RefCell<
         crate::det::HashMap<i32, (Option<(f32, Vec3, String, f32, f32)>, Vec<(Vec3, f32)>)>,
     >,
+    /// what the tower sites were weighed on: our base (`base_gen`) and the enemy's fighters seen (`enemy_mix`). Where a
+    /// tower pays is the base's decision, not the asking builder's: weighed again only when one of them changed, never
+    /// at each builder's pick (vs113 sim 0:00-33:29: 12,792 tower weighings, 345,141 raid forecasts, cleared per pick)
+    pub tower_inputs: std::cell::RefCell<Option<(u64, Vec<(i32, f32)>)>>,
     /// the army tick's run cut short, its passes taken this tick and in the last (and the tick), and the runs cut
     pub army_run: Option<crate::brain::army::ArmyRun>,
     pub army_passes: (i64, i64, i32),
@@ -502,6 +508,24 @@ pub struct Brain {
     /// build orders watched frame by frame until they are held or let go: (builder, frame, def, place, held yet)
     /// (unit, frame sent, def, where, held, frame resent or 0)
     pub order_watch: Vec<(i32, i32, i32, Vec3, bool, i32)>,
+    /// The loop is driven by events, never by the clock (owner, 2026-12-07: "The whole loop becomes event-driven. Nothing
+    /// runs per frame"). `dirty`: an engine event came since the last pass; `wake`: the earliest frame a part of the
+    /// brain forecast something to happen that no event will tell (a store filling or running dry, an order due, a log
+    /// line due, an enemy in sight moving). The pass runs at the slow update's frame only when one of them is due.
+    pub dirty: bool,
+    /// an event came since the army last decided
+    pub army_dirty: bool,
+    pub wake: i32,
+    /// the order watch's own next due frame (an order's wait running out), or an event
+    pub watch_wake: i32,
+    pub wake_why: usize,
+    /// what the events since the last pass can have changed: the economy (a unit of ours begun, finished or lost, a
+    /// builder or lab done with its order) or the fight (damage, an enemy seen or lost, a fighter done with its order).
+    /// A pass decides only the parts whose inputs moved
+    pub econ_dirty: bool,
+    pub combat_dirty: bool,
+    /// the frame of the last pass: what the pass integrates over (`their_income_total`) spans the time since
+    pub last_pass: i32,
     /// orders read as lost, still watched for arriving late: (unit, frame sent, def, where)
     pub order_late: Vec<(i32, i32, i32, Vec3)>,
     /// (builder, def, site) the engine never took even when resent: not offered to that builder again
@@ -922,6 +946,7 @@ impl Brain {
             searches: Default::default(),
             search_ends: Default::default(),
             tower_seen: Default::default(),
+            tower_inputs: Default::default(),
             own_lists_cache: std::cell::RefCell::new((u64::MAX, Default::default())),
             en_cache: memo::Memo::new("en_cache", memo::Forget::Frame),
             dps_cache: memo::Memo::new("dps_cache", memo::Forget::Stamp),
@@ -989,6 +1014,14 @@ impl Brain {
             no_reach: Vec::new(),
             engaged: BTreeMap::new(),
             order_watch: Vec::new(),
+            dirty: true,
+            army_dirty: true,
+            wake: 0,
+            watch_wake: 0,
+            wake_why: 0,
+            econ_dirty: true,
+            combat_dirty: true,
+            last_pass: 0,
             order_late: Vec::new(),
             refused: Vec::new(),
             order_heard: -1,
@@ -1599,7 +1632,7 @@ impl Brain {
         // So an order is in flight until it is held, and lost once an order given after it has been held while it
         // has not: no wait to guess
         let tp = std::time::Instant::now();
-        if !self.order_watch.is_empty() || !self.order_late.is_empty() {
+        if (!self.order_watch.is_empty() || !self.order_late.is_empty()) && (self.dirty || f >= self.watch_wake) {
             let mut watch = std::mem::take(&mut self.order_watch);
             // held: the unit's queue has this build in it (a build's command id is minus the def), not merely some
             // order - a guarding builder holds its guard before ours arrives (rs081: two orders read as lost, as a
@@ -1783,9 +1816,27 @@ impl Brain {
             });
             self.order_watch = watch;
             self.order_late.extend(lost);
+            // the next frame any watched order's wait runs out: before the first order's delay is known, the next frame
+            let d = self.order_delay;
+            self.watch_wake = self
+                .order_watch
+                .iter()
+                .map(|w| {
+                    if d == 0 {
+                        f + 1
+                    } else if w.5 > 0 {
+                        (w.5 + d).min(w.1 + 2 * d + 1)
+                    } else {
+                        w.1 + d + 1
+                    }
+                })
+                .chain(self.order_late.iter().map(|l| if d == 0 { f + 1 } else { l.1 + d + 1 }))
+                .min()
+                .unwrap_or(i32::MAX)
+                .max(f + 1);
         }
         prof(2, tp);
-        if f % SLOW != 0 {
+        if f % SLOW != 0 || !(self.dirty || f >= self.wake) {
             // the army decides on its own frame, the one farthest from the slow passes on either side (7 and 8 frames
             // off). On the slow pass's frame it stacked on the builders' job search: rs266 replayed to 31:00, the worst
             // frame 557 ms (172 ms builders + 378 ms army, f=54360) and 113 frames a minute over the 33 ms a frame has,
@@ -1793,7 +1844,8 @@ impl Brain {
             // by frame number, never by the clock: the same game takes the same decisions on any machine
             // each frame starts with its whole time to count against (`frame_left`)
             self.budget.frame_left.set(FRAME_MS);
-            if f % (2 * SLOW) == SLOW / 2 {
+            if f % (2 * SLOW) == SLOW / 2 && (self.army_dirty || f >= self.wake) {
+                self.army_dirty = false;
                 let mut acc = self.time_ms;
                 let before = acc;
                 self.frame_jobs_start = self.job_ms.borrow().clone();
@@ -1844,6 +1896,20 @@ impl Brain {
         }
         // the slow pass's own looks are not shared out (no pick runs on its frame)
         self.budget.frame_left.set(f64::INFINITY);
+        WHY[if self.dirty { 0 } else { self.wake_why }].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let woke = f >= self.wake;
+        // the economy's parts run on its events, a store crossing, an order due or the log's cadence; the fight's on its
+        // events or an enemy in sight
+        let econ = self.econ_dirty || (woke && self.wake_why != 4);
+        let combat = self.combat_dirty || (woke && self.wake_why == 4);
+        PARTS[0].fetch_add(econ as u64, std::sync::atomic::Ordering::Relaxed);
+        PARTS[1].fetch_add(combat as u64, std::sync::atomic::Ordering::Relaxed);
+        self.dirty = false;
+        self.econ_dirty = false;
+        self.combat_dirty = false;
+        self.army_dirty = combat;
+        let since = self.last_pass;
+        self.last_pass = f;
         let tw = std::time::Instant::now();
         // its questions counted under its name (`[ANV-ASK-AGAIN]`), not with the untimed rest
         let prev = crate::tape::scope_enter("w.refresh");
@@ -1939,7 +2005,7 @@ impl Brain {
             self.learn_commander(d, false);
         }
         let mi = g.income(g.res_m);
-        let dt = SLOW as f32 / FPS;
+        let dt = (f - since).max(0) as f32 / FPS;
         // what they earn, as a player reads it: at least what the extractors of theirs we have seen (and not seen die)
         // yield on their spots, plus their commander; at least what we earn (they play the same map). Taken as what we
         // earn alone, the budget fell to 0 once we had killed more than we earned (rs080: `earned=3979 dead=4075
@@ -2112,7 +2178,9 @@ impl Brain {
         self.frame_jobs_start = self.job_ms.borrow().clone();
         self.refine_enemy_home();
         lap(0, &mut t, &mut acc);
-        self.safety(g);
+        if combat {
+            self.safety(g);
+        }
         // theirs: energy kept to their metal as ours is to our metal - their metal income is what we read of their economy
         // (extractors and commander seen). Our whole energy income read as theirs paid BARb's D-gun 0.9 shots a second:
         // rs211 f=22740 `e=447` while BARb earned 200 (metal 7.2 vs our 18.3), and its commander alone read dps 1519 -
@@ -2153,17 +2221,23 @@ impl Brain {
             .filter_map(|e| self.def(e.def))
             .map(|d| d.storage_e)
             .sum::<f32>();
-        self.dgun(g);
+        if combat {
+            self.dgun(g);
+        }
         lap(1, &mut t, &mut acc);
-        {
+        if econ || combat {
             let (_, raider, ready) = self.spot_hold(g);
             self.raid_home = self.raid_first(g, self.home, ready, raider).0;
             // the force values read it (`force_ctx`): those taken earlier this frame (the D-gun's) are stale
             *self.force_cache.borrow_mut() = None;
         }
-        self.builders(g);
+        if econ {
+            self.builders(g);
+        }
         lap(2, &mut t, &mut acc);
-        self.factories(g);
+        if econ {
+            self.factories(g);
+        }
         lap(3, &mut t, &mut acc);
         // the economy forecast, logged at the harness's own sampling of the truth (live_series: every 5 game seconds)
         // so `examples/sim_check.rs` can replay the model against what happened
@@ -2282,6 +2356,45 @@ impl Brain {
             ));
             self.job_ms.borrow_mut().clear();
         }
+        self.wake = self.next_wake(g, f);
+    }
+
+    /// The next frame a pass is due with no event to tell it: the earliest of
+    /// - a store reaching full or empty at the flows measured now (an overflow or a stall changes what pays);
+    /// - an order's wait running out (`watch_wake`);
+    /// - the log lines' cadence (the 5 s `[ANV-SIM]`, the 30 s raid forecast, the minute's `[ANV-TIME]`);
+    /// - a mobile enemy in sight or on radar: it moves, and where it is decides what the army and the builders do, so a
+    ///   player watches it at every update while it is there.
+    fn next_wake(&mut self, g: &Game, f: i32) -> i32 {
+        let next = |n: i32| (f / n + 1) * n;
+        let mut w = next(5 * FPS as i32);
+        self.wake_why = 1;
+        if self.watch_wake < w { w = self.watch_wake; self.wake_why = 2; }
+        for r in [g.res_m, g.res_e] {
+            let (cur, sto) = (g.current(r), g.storage(r));
+            let net = g.income(r) - g.usage(r);
+            let secs = if net > 0.0 {
+                (sto - cur) / net
+            } else if net < 0.0 {
+                cur / -net
+            } else {
+                f32::INFINITY
+            };
+            if secs.is_finite() && f + (secs * FPS).ceil().max(1.0) as i32 <= w {
+                w = f + (secs * FPS).ceil().max(1.0) as i32;
+                self.wake_why = 3;
+            }
+        }
+        let watching = self
+            .world
+            .enemies
+            .values()
+            .any(|e| (e.los || e.radar) && !e.building && self.def(e.def).is_none_or(|d| d.mobile));
+        if watching || self.army_run.is_some() {
+            w = w.min(f + 1);
+            self.wake_why = 4;
+        }
+        w.max(f + 1)
     }
 
     /// Their base is where their labs are: the centroid of the enemy labs remembered, else the start assumed for them.

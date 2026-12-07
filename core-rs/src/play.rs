@@ -479,6 +479,8 @@ pub struct Play {
     /// update of frame f comes before frame f's sim, the tape's `F f` / `E 3 f` / events), the floor of that delay. With
     /// it, the frame of the update that gave it
     pending: Vec<(i32, Order, i16, i32)>,
+    /// what each team saw of each enemy at the last look (in sight, on radar): a change is an engine event
+    sight: Vec<HashMap<i32, (bool, bool)>>,
 }
 
 fn d2(a: &[f32; 3], b: &[f32; 3]) -> f32 {
@@ -551,6 +553,7 @@ impl Play {
             corpses: Vec::new(),
             ending: Default::default(),
             pending: Vec::new(),
+            sight: vec![HashMap::default(); teams],
         };
         p.com_def = p.first_commander();
         // the team's own store: what the first answer had, less the commander's (it is counted with the units)
@@ -932,6 +935,12 @@ impl Play {
             }
         }
         self.combat();
+        // the engine's sight is redrawn as units move and tells the AI each enemy entering and leaving it (13-16): the
+        // brain runs on those events, never polls for them. Looked at with the slow update, as the engine's LOS
+        // updates a unit's sight when it has moved a square
+        if self.frame % 15 == 0 {
+            self.sight_events();
+        }
         if self.frame % FPS as i32 == 0 {
             // where the armed mobile units stand, each second, as the deep capture samples a real game (`d_pos`)
             let at: Vec<String> = self
@@ -1393,6 +1402,32 @@ impl Play {
             .map(|x| x.id)
             .collect();
         self.ending.extend(on);
+    }
+
+    fn sight_events(&mut self) {
+        for t in 0..self.teams.len() as i32 {
+            let now: Vec<(i32, (bool, bool))> =
+                self.units.values().filter(|e| e.team != t).map(|e| (e.id, self.visible(t, e))).collect();
+            let mut evs = Vec::new();
+            let was = std::mem::take(&mut self.sight[t as usize]);
+            let mut next: HashMap<i32, (bool, bool)> = HashMap::default();
+            for (id, (los, radar)) in now {
+                let (l0, r0) = was.get(&id).copied().unwrap_or((false, false));
+                if los != l0 {
+                    evs.push(vec![if los { 13.0 } else { 14.0 }, id as f64]);
+                }
+                if radar != r0 {
+                    evs.push(vec![if radar { 15.0 } else { 16.0 }, id as f64]);
+                }
+                if los || radar {
+                    next.insert(id, (los, radar));
+                }
+            }
+            self.sight[t as usize] = next;
+            for e in evs {
+                self.ev(t, e);
+            }
+        }
     }
 
     fn visible(&self, team: i32, e: &Unit) -> (bool, bool) {

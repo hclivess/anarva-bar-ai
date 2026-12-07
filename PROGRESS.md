@@ -5,6 +5,31 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: the loop on events: a pass only when something happened, each part only on its own events
+
+- **The order** (owner, 2026-12-07): "The whole loop becomes event-driven. Nothing runs per frame." The brain re-read the
+  whole world and re-decided every builder, lab and the army at every slow update (4 a second) whatever happened.
+- **Now:** every engine event marks what it can change (`Brain::econ_dirty`: a unit begun, finished or lost, a builder
+  or lab done or idle; `combat_dirty`: damage, an enemy seen or lost, a fighter done or idle). The pass runs only when an
+  event came or a part's own forecast falls due (`Brain::wake`, `next_wake`: a store reaching full or empty at the
+  flows now, an order's wait running out, the log's cadence, a mobile enemy in sight). Builders and labs decide only on
+  the economy's events, safety and the D-gun only on the fight's. The order watch runs at its due frame, not every frame.
+  The world model now sends the sight events the engine sends (13-16, `Play::sight_events`); it sent none, so only a
+  poll could see an enemy come.
+- **Where a tower pays is the base's decision**, kept until our base (`base_gen`) or their fighters seen (`enemy_mix`)
+  change (`tower_inputs`), no longer weighed again at each builder's pick: 12,792 weighings and 345,141 raid forecasts in
+  one 33-minute game before.
+- **Start searches kept by their inputs** for the process (`START_SEEN`): the second team's start search reuses the
+  first's (1,613 -> 1,203 evaluations); the four searches of one team have different inputs, so the start still costs
+  6.4 s of a game. Its bound prunes 62 of 476 candidates: next.
+- **Measured** (vs113 tape, `--teams 2`, each run a different game as the decisions moved): events only, 25:48, brain
+  updates 13.4 s; split by part, 33:29, 16.0 s; the tower kept, 26:47, 8.6 s (builders 5.9 s -> 1.9 s for team 0). Passes:
+  5,486 of 6,192 slow updates still ran (events 4,334: 31k events in 26 minutes, damage 12k, sight 6.5k, idle 5.2k, order
+  done 4.7k). Per game minute the brains take ~0.32 s, the world ~0.16 s, the start 6.4 s once: ~50x the 0.6 s rule.
+- **Next:** a pass still decides a whole part on any of its events; an event must reach only what it concerns (one
+  builder's pick, the army near the fight); the start's bound; the world model on events (movement and economy in closed
+  form between them, no per-unit step). Play against the same-map winners not checked yet (`tools/ledger.py`).
+
 ## 2026-12-07: decision first, then one narrow search; a 60-minute game in memory 267.6 s -> 32.8 s; next: everything on events
 
 - **The rule** (owner, 2026-12-07): no real game until a 60-minute game in memory (`examples/play.rs`, both teams) runs

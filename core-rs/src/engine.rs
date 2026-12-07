@@ -163,6 +163,7 @@ pub unsafe fn event(id: c_int, topic: c_int, data: *const c_void) -> c_int {
 }
 
 /// One event to the brain (live, and from the tape offline)
+pub static TOPICS: [std::sync::atomic::AtomicU64; 32] = [const { std::sync::atomic::AtomicU64::new(0) }; 32];
 pub fn dispatch(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
     // the questions an event's handling asks are counted under its kind (`[ANV-ASK-ALL]`), an update's untimed rest under
     // "update": counted as "-", 4,764 waypoints a game minute at 19:00 had no source (rs275 replayed)
@@ -226,6 +227,33 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
     // tells both, and only that unit's kept queue goes
     if matches!(topic, EVENT_COMMAND_FINISHED | EVENT_UNIT_IDLE | EVENT_UNIT_DESTROYED | EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED) {
         g.forget_orders(i(0), topic == EVENT_COMMAND_FINISHED);
+    }
+    // every engine event wakes the brain's next pass (`Brain::dirty`): the loop runs on what happened
+    if topic != EVENT_UPDATE {
+        if (topic as usize) < 32 { TOPICS[topic as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+        b.dirty = true;
+        // what the event can have changed: a builder or lab done or idle moves the economy, a fighter the fight; a unit
+        // begun, finished, lost or given moves both; damage and sight the fight
+        let maker = b.world.own.get(&i(0)).and_then(|o| b.def(o.def)).is_some_and(|d| d.builder);
+        match topic {
+            EVENT_UNIT_IDLE | EVENT_COMMAND_FINISHED => {
+                if maker {
+                    b.econ_dirty = true;
+                } else {
+                    b.combat_dirty = true;
+                    b.army_dirty = true;
+                }
+            }
+            EVENT_UNIT_CREATED | EVENT_UNIT_FINISHED | EVENT_UNIT_DESTROYED | EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED => {
+                b.econ_dirty = true;
+                b.combat_dirty = true;
+                b.army_dirty = true;
+            }
+            _ => {
+                b.combat_dirty = true;
+                b.army_dirty = true;
+            }
+        }
     }
     match topic {
         EVENT_WEAPON_FIRED if !n.is_empty() => g.weapon_fired(i(0)),

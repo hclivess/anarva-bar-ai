@@ -4571,7 +4571,6 @@ impl Brain {
         self.pick_jobs = None;
         self.plan_seen.borrow_mut().1.clear();
         self.plan_paths.borrow_mut().clear();
-        self.tower_seen.borrow_mut().clear();
         *self.pick_order.borrow_mut() = None;
     }
 
@@ -4646,7 +4645,6 @@ impl Brain {
                 self.pick_period.set(self.period());
                 self.pick_frame.set(g.frame);
                 self.pick_tries.set(0);
-                self.tower_seen.borrow_mut().clear();
             }
             self.budget.pick_floor.set(if retry { self.budget.pick_redone.get() + self.budget.pick_cut_ms.get() } else { 0.0 });
             self.budget.pick_spent.set(0.0);
@@ -4701,7 +4699,6 @@ impl Brain {
                 self.pick_jobs = None;
                 self.plan_seen.borrow_mut().1.clear();
                 self.plan_paths.borrow_mut().clear();
-                self.tower_seen.borrow_mut().clear();
                 *self.pick_order.borrow_mut() = None;
             }
             return;
@@ -6802,6 +6799,8 @@ impl Brain {
         self.order_late.retain(|l| l.0 != bid);
         self.order_watch
             .push((bid, g.frame, j.def, j.pos, false, 0));
+        // the watch looks at it from the next frame (`watch_wake`)
+        self.watch_wake = self.watch_wake.min(g.frame + 1);
         self.claims.push((j.def, j.pos, bid));
         self.leave_claim.remove(&bid);
         let cost = self.def(j.def).map(|d| d.cost_m).unwrap_or(0.0);

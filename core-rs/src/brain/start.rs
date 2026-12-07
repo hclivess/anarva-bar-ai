@@ -197,6 +197,42 @@ impl Brain {
         grid: f32,
     ) -> (Vec<(f32, Vec3, String)>, f32) {
         // the horizon before the game: the commander is all we own, earning its own make
+        // a start's value is the map's and the two commanders': searched once for its inputs and kept for the process (each
+        // team's search of the other's box is that team's own; the start chosen repeats the search made at init)
+        let key = format!(
+            "{:?} {:?} {:?} {} {} {:?} {:?} {} {} {}",
+            (rect.x0, rect.z0, rect.x1, rect.z1),
+            them.0.map(|r| (r.x0, r.z0, r.x1, r.z1)),
+            them.1.map(|p| (p.x, p.z)),
+            com.id,
+            their.id,
+            extra.iter().map(|p| (p.x, p.z)).collect::<Vec<_>>(),
+            allies.iter().map(|p| (p.x, p.z)).collect::<Vec<_>>(),
+            grid,
+            self.defs.e_per_m,
+            self.spots.len()
+        );
+        if let Some((v, h, n)) = START_SEEN.with(|c| c.borrow().get(&key).cloned()) {
+            self.start_searched.set(n);
+            return (v, h);
+        }
+        let out = self.start_values_search(g, rect, them, com, their, extra, allies, grid);
+        START_SEEN.with(|c| c.borrow_mut().insert(key, (out.0.clone(), out.1, self.start_searched.get())));
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_values_search(
+        &self,
+        g: &Game,
+        rect: Rect,
+        them: Them,
+        com: &Def,
+        their: &Def,
+        extra: &[Vec3],
+        allies: &[Vec3],
+        grid: f32,
+    ) -> (Vec<(f32, Vec3, String)>, f32) {
         let h = com.value(self.defs.e_per_m) / com.make_m.max(f32::EPSILON)
             + self.map.0.hypot(self.map.1) / their.speed.max(f32::EPSILON);
         // candidates: the box on a grid of the commander's build reach (a start within reach of a point builds what
@@ -250,6 +286,12 @@ impl Brain {
 
 /// The other side: its box, and its start once reasoned (None: anywhere in the box)
 pub type Them = (Option<Rect>, Option<Vec3>);
+
+type StartSeen = std::collections::HashMap<String, (Vec<(f32, Vec3, String)>, f32, usize)>;
+thread_local! {
+    /// the start searches made in this process, by their inputs (`start_values_why`)
+    static START_SEEN: std::cell::RefCell<StartSeen> = Default::default();
+}
 
 /// The metal a commander starting at `c` and the constructors after it hold before the other side, less what the other
 /// side holds, over the horizon `h`.

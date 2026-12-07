@@ -239,6 +239,9 @@ fn main() {
         let (m, first) = tape::misses(t as i32);
         let _ = writeln!(summary, "wall: updates {t_upd:.2} s, world steps {t_step:.2} s, events {t_ev:.2} s");
     eprintln!("wall: updates {t_upd:.2} s, world steps {t_step:.2} s, events {t_ev:.2} s");
+    eprintln!("topics: {:?}", SkirmishAI::engine::TOPICS.iter().enumerate().map(|(i,x)| (i, x.load(std::sync::atomic::Ordering::Relaxed))).filter(|x| x.1 > 0).collect::<Vec<_>>());
+    eprintln!("parts run (economy, fight): {:?}", SkirmishAI::brain::PARTS.iter().map(|x| x.load(std::sync::atomic::Ordering::Relaxed)).collect::<Vec<_>>());
+    eprintln!("passes by why (event, log, order, store, watching): {:?}", SkirmishAI::brain::WHY.iter().map(|x| x.load(std::sync::atomic::Ordering::Relaxed)).collect::<Vec<_>>());
     let _ = writeln!(summary, "team {t} misses: {m:?} first {first:?}");
     }
     eprintln!("units at the end: {built:?}");
