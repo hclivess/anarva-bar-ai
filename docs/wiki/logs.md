@@ -54,7 +54,7 @@ flowchart LR
 | `[ANV-DELAY]` | mod.rs:1338, 1081 | `u= <name> sent f= held after N frames (stands=)`; `late order sent f= held after N frames`: the measured order delay | [orders.md](orders.md) |
 | `[ANV-DROP]` | econ.rs:3597 | `u= <name> at (x,z) after N frames, builder at (x,z) can_build=` | [orders.md](orders.md) |
 | `[ANV-STUCK]` | econ.rs:3299 | `#u site (x,z) best= for N s: out of reach` | [builders.md](builders.md) |
-| `[ANV-RECLAIM]` | econ.rs:4513 | `u= feature f at (x,z) v= t= rate= over ...`: a reclaim job taken | [builders.md](builders.md) |
+| `[ANV-RECLAIM]` | econ.rs:4513 | `u= feature f at (x,z) v= t= rate= over ...` (`t_rez=`: seconds before their resurrector reaches the wreck; within the horizon the wreck is worth what it would raise) : a reclaim job taken | [builders.md](builders.md) |
 | `[ANV-RECLAIM] more queued` | econ.rs | `u= N more queued, S s busy`: the wrecks queued after the first | [builders.md](builders.md) |
 | `[ANV-ASSIST]` | econ.rs:5834 | `u= lab #id v= over the lead v= t=\|none [lab= bp= dm= free= eFree= t=]`: a builder put on a producing lab, worth more than its lead job | [builders.md](builders.md) |
 | `[ANV-ASSIST] lab frame` | econ.rs:5864 | `u= lab frame #id t=: no job pays`: a builder with no paying job sent to the nearest unfinished lab of ours | [builders.md](builders.md) |
@@ -117,7 +117,8 @@ flowchart LR
 | `[ANV-FORM]` | army.rs:4171 | `<mode> n= sent= why=newA/tgtB/formC/goD waiting= slowest=Ns <who> wave=a/b wave_t=Ns off_ground=[ out_of_reach=]`: the formation's orders this tick, each by its cause: a member with no place yet, the target moved, its place in the line moved, released from holding; `slowest` = when the fight can start (holders wait for it), `wave_t` = the wave's last arrival, `out_of_reach` = holders stepped out of their towers' reach (shown only when above 0) | [army.md](army.md) |
 | `[ANV-POST]` | army.rs:3714 | `<note> at (x,z) n= of N save= loss= held= gs= t_kill= stand=`: a post sent | [army.md](army.md) |
 | `[ANV-POST] ended` | army.rs:2413, 2287, 2304, 2314 | the raider gone, unseen, home, or the guarded unit gone | [army.md](army.md) |
-| `[ANV-POST] dropped/kept` | army.rs:2534, 2368 | `a= gs= t_raider= t_back=`; `a= gs= t_fight= t_raider= t_back=` | [army.md](army.md) |
+| `[ANV-POST] dropped/kept` | army.rs:2534, 2368 | `a= gs= t_raider= t_back=`; `a= gs= t_fight= t_raider= t_back= on= freed=` (members past the fewest that win sent back to the body) | [army.md](army.md) |
+| `[ANV-POST] dropped ... not worth it` | army.rs | `save= loss= held= a= gs=`: a kept post whose save no longer pays for its loss and the members' time | [army.md](army.md) |
 | `[ANV-SKIP]` | army.rs:3728 | the post's fields with `react=` and `stand=`: a post not sent | [army.md](army.md) |
 | `[ANV-HUNT]` | army.rs:1375 | `<name> #raider at (x,z) n= saved= loss= t= us= them= stayed=` | [army.md](army.md) |
 | `[ANV-HUNT] end` | army.rs:1124 | `#hunter on #raider <reason>` | [army.md](army.md) |

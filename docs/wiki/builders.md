@@ -101,7 +101,11 @@ its job list (`pick_jobs`) and the plans already played (`plan_seen`) kept; othe
    time (metal at pM, energy at pE, over the walk and the reclaim; only where no seen fighter of theirs reaches it before
    the builder is done, and never under a tower's guns: `foe_reach` reads an armed building as reach 0 inside its
    range and none outside, a building seen once kept where it was after it leaves sight (sim self92: a Sentry sited in a
-   remembered Exploiter's reach, rebuilt 2,272 times); rs192, Hooked winner 1415ee6a reclaimed Solar wrecks 2:52-3:55). When its value per second beats
+   remembered Exploiter's reach, rebuilt 2,272 times); rs192, Hooked winner 1415ee6a reclaimed Solar wrecks 2:52-3:55).
+   A wreck their resurrector can reach within the horizon (`their_rez_reach`: a seen one walks from where it is, an
+   unseen kind seen before from their start; `t_rez=` in the log) is worth at least the unit it would raise
+   (`Feature_getResurrectDef`, read once per wreck): left, it comes back as their army (vs106: 26 Graverobbers raised 113
+   units, 107 of them our losses, while every wreck read `deny=0`). When its value per second beats
    the leading job's: `[ANV-RECLAIM] f= u= feature F at (x,z) v= t= rate= over <kind> rate=` (econ.rs:4513), a reclaim
    order, job `Reclaim`. Then, like a player clearing a field, it queues (shift) the next wreck from where that one lies,
    with the time already spent taken off the horizon and off every foe's time to reach it, while each beats the leading

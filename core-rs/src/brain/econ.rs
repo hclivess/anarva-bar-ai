@@ -1195,13 +1195,48 @@ impl Brain {
         hold: f32,
         (ready, raider): (f32, f32),
     ) -> (f32, f32, usize, f32, f32) {
+        // home holds at our share of the fight there while their armed units stand in reach of it, not fully: held at
+        // 1.0 whatever stood at it, staying at a home under fire read no risk and every walk off it read caught, and the
+        // commander stood at its start under a Sumo and three Thuds, 3753 hp to 257 in 44 s (vs106 f=59400-60660,
+        // `home:shot (1377,3694):18346` against `957666` for the next cover)
+        let at_home: Vec<(i32, f32, f32)> = self
+            .world
+            .enemies
+            .values()
+            .filter(|e| e.los || e.radar)
+            .filter_map(|e| {
+                self.def(e.def)
+                    .filter(|d| d.is_armed() && !d.flies)
+                    .filter(|d| e.pos.d2(&self.home) <= self.world.reach(e.id, d))
+                    .map(|_| (e.def, 1.0, e.pos.d2(&self.home)))
+            })
+            .collect();
+        let far_home = at_home.iter().map(|x| x.2).fold(0.0, f32::max);
+        let home_hold = if at_home.is_empty() {
+            1.0
+        } else {
+            let them: Vec<(i32, f32)> = at_home.iter().map(|x| (x.0, x.1)).collect();
+            let far = far_home;
+            let ours: Vec<(i32, f32)> = self
+                .world
+                .own
+                .values()
+                .filter(|o| o.done && o.pos.d2(&self.home) <= far)
+                .filter(|o| self.def(o.def).is_some_and(|d| d.is_armed() && !d.flies && (!d.builder || d.commander)))
+                .map(|o| (o.def, 1.0))
+                .collect();
+            super::army::share(
+                self.force_of(&ours, &them).strength(),
+                self.force_of(&them, &ours).strength(),
+            )
+        };
         let cover: Vec<(Vec3, f32)> = self
             .army
             .members
             .iter()
             .filter_map(|u| self.world.own.get(u))
             .map(|o| (o.pos, hold))
-            .chain(std::iter::once((self.home, 1.0)))
+            .chain(std::iter::once((self.home, home_hold)))
             // home is where what holds it stands, not the start point alone: our lab and our towers hold as it does.
             // Home read as one point, the commander 150 from it at our own lab read caught, and it refused to finish a
             // Construction Bot there at `com_risk=251327 way=0.00` and a Sentry at 303945 (rs247 f=4200)
@@ -1214,7 +1249,8 @@ impl Brain {
                         self.def(o.def)
                             .is_some_and(|d| d.factory || (!d.mobile && d.is_armed()))
                     })
-                    .map(|o| (o.pos, 1.0)),
+                    // those standing in the fight at home hold as home does
+                    .map(|o| (o.pos, if o.pos.d2(&self.home) <= far_home { home_hold } else { 1.0 })),
             )
             .collect();
         // the share of a raid that catches it at q, `r` seconds before a raider gets there: by the cover it reaches
@@ -1715,6 +1751,28 @@ impl Brain {
 
     /// Seconds until a builder of theirs (a constructor or the commander) can reclaim at `p`: from where it stands if in
     /// sight or on radar, else from their likeliest base (`their_starts`, best first) at their fastest builder's speed.
+    /// When their resurrectors can be at `p`: those seen walk from where they are, the rest of the kinds seen from their
+    /// start; none ever seen, never
+    fn their_rez_reach(&self, p: Vec3) -> f32 {
+        let mut fastest: Option<(f32, f32)> = None;
+        let mut t = f32::INFINITY;
+        for e in self.world.enemies.values() {
+            let Some(d) = self.def(e.def).filter(|d| d.can_resurrect && d.mobile) else { continue };
+            if e.los || e.radar {
+                t = t.min((e.pos.d2(&p) - d.build_distance).max(0.0) / d.speed.max(f32::EPSILON));
+            }
+            if fastest.is_none_or(|x| d.speed > x.0) {
+                fastest = Some((d.speed, d.build_distance));
+            }
+        }
+        let from_base = self
+            .their_starts
+            .first()
+            .zip(fastest)
+            .map_or(f32::INFINITY, |(&(_, s), (sp, bd))| (s.d2(&p) - bd).max(0.0) / sp.max(f32::EPSILON));
+        t.min(from_base)
+    }
+
     fn their_builder_reach(&self, p: Vec3) -> f32 {
         // those in sight or on radar from where they stand; one seen long ago may be anywhere in a disc that soon covers
         // the map (rs208 replayed: `t_them=0` on every wreck), so the rest walk from their base, where builders return to
@@ -3489,7 +3547,12 @@ impl Brain {
                                         e.pos.d2(&q) <= ed.range_ground
                                     })
                                     .count() as f32;
-                                h * inside / (n + 1.0) * t_go
+                                // and on past the walk when its end is no cover and still in their reach, as for a shooter
+                                // heard: counted on the walk alone, home under fire 10 off read `18346` against `957666`
+                                // for the next, and the commander stood at its start under a Sumo and three Thuds slower
+                                // than it, 3753 hp to 257 in 44 s (vs106 f=59400-60660, `home:shot`, dead at 33:42)
+                                let after = if !cover && e.pos.d2(p) <= ed.range_ground { h * t_die } else { 0.0 };
+                                h * inside / (n + 1.0) * t_go + after
                             }
                         })
                         .sum::<f32>()
@@ -6210,6 +6273,15 @@ impl Brain {
                         bound = bound.max(rate(l));
                     }
                 }
+                // and the unit a resurrector of theirs raises from it if left, denied once it is all taken (below): what
+                // it raises into is fixed while the wreck lasts, read once
+                if self.their_rez_reach(p) <= h && lk > 0.0 && tt0 + tfull * lk <= h {
+                    let rez = self.def(g.feature_rez_def(f)).map_or(0.0, |d| d.value(self.defs.e_per_m));
+                    if rez > 0.0 {
+                        let kept_all = (m1 * lk).min(room_m) * eco.p_m + (e1 * lk).min(room_e) * eco.p_e;
+                        bound = bound.max((kept_all + rez * eco.p_m) / (tt0 + tfull * lk).max(f32::EPSILON));
+                    }
+                }
                 if bound <= 0.0 {
                     return None;
                 }
@@ -6282,6 +6354,17 @@ impl Brain {
             } else {
                 0.0
             };
+            // and a wreck their resurrector reaches within the horizon is the whole unit raised against us, not its metal:
+            // our guns near it did not stop that (vs106: 26 Graverobbers raised 113 of our dead - 36 extractors, 32 Pawns,
+            // 22 Anacondas - which then killed 107 of our 503 losses, the commander's last hp among them; every reclaim line
+            // read `deny=0`, `t_ours=0`). What it raises into is the engine's fact, read once per wreck
+            let t_rez = self.their_rez_reach(p);
+            let deny_m = if t_rez <= h {
+                let rez = g.feature_rez_def(f);
+                deny_m.max(self.def(rez).map_or(0.0, |d| d.value(self.defs.e_per_m)))
+            } else {
+                deny_m
+            };
             // the risk is never below none: a wreck that can't beat the best without it is out before its walk is risk-priced
             // (gate14 21:00 replayed: 525 `com_risk` in one frame, 18 of its 29 ms, the queue's 11 picks each pricing every
             // wreck again)
@@ -6312,7 +6395,7 @@ impl Brain {
                     p,
                     v,
                     busy,
-                    format!("[walk={tt:.0} reclaim={tr:.0} foe={reach:.0} kept={keep_m:.0}/{m:.0} deny={deny_m:.0} t_them={t_them:.0} t_ours={t_ours:.0} feats={n} com_risk={risk:.0} army_d={army_d:.0}]"),
+                    format!("[walk={tt:.0} reclaim={tr:.0} foe={reach:.0} kept={keep_m:.0}/{m:.0} deny={deny_m:.0} t_them={t_them:.0} t_rez={t_rez:.0} t_ours={t_ours:.0} feats={n} com_risk={risk:.0} army_d={army_d:.0}]"),
                 ));
             }
         }

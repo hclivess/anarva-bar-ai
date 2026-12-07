@@ -81,6 +81,10 @@ wins    = taken < hp
 rs263: a Leveler with 213 hp left, 293 off and inside the commander's 300 laser, read `dps=0 t_kill=inf` at its own
 reach alone, and the commander took its fire from 1887 hp to death without a shot.
 
+A slower foe fires on the walk while it is in its reach and, when the end is no cover (home under fire, the walk off)
+and still in its reach, on past it for `t_die`: counted on the walk alone, home 10 off under a Sumo and three Thuds read
+`18346` against `957666` for the next cover (vs106 f=59400-60660).
+
 ## The choice (in this order)
 
 1. **Help comes in time** (rs079): if it does not win, and some armed mobile unit of ours (not this one) can walk into

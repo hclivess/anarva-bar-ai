@@ -204,6 +204,15 @@ each tick, a post came and went every tick). Each post ends, and says why:
   (army.rs:2540; rs089, rs191). The raiders that guard counted in full there (`fought_at`) are covered too, and their
   own posts join this one: `[ANV-POST] f= #raider joined #raider at (x,z) n=` (gate07: one post per raider split the army
   at one spot into posts of one unit, 15,922 of 25,208 `n=1`).
+- **Still worth it** (vs106 f=21607: 30 units held at (4944,4466) on `a=6797` against `gs=6440`, while the body held
+  1-12 units of a 7-10.7k army): a kept post is weighed as it was sent. `save` (kept in `post_when` from the posting)
+  against the square-law loss there, `m x (1 - sqrt(1 - (gs/a)^2))` with `m` the stand and the members, plus the members'
+  time, `held = sum(fighter_value / H) x t_meet`. When `save <= loss + held`: `[ANV-POST] ... dropped at (x,z) save= loss=
+  held= a= gs=: not worth it`, and its members go back to the body.
+- **Only as many as win** (vs106 f=33007: 43 units at (968,3469) on `a=10674` against `gs=15` while Pyros burnt 10
+  Construction Turrets): the members are taken nearest first by walk time on top of the stand, each added while the loss
+  it saves is more than its own time there (`loss_k - l > per_u x t_m`). The rest go back to the body: `freed=` on the kept
+  line.
 
 ### Base loss (army.rs:2565-2608)
 

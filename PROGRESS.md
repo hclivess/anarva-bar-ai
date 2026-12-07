@@ -5,6 +5,25 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: posts, wrecks and the commander before vs107 (owner: "do better?")
+
+- **Posts held the army** (vs106: posts held 17-58 units at 11-21 min, the body 1-12). A kept post is now weighed as it
+  was sent: dropped when its `save` no longer beats the square-law loss there plus the members' time (`not worth it`),
+  and kept with only as many members as win, nearest first; the rest go back to the body (`freed=`). vs106 replayed:
+  34-267 members freed a minute. Still open: the attack eval weighs the body left after the posts, not the whole army.
+- **Our wrecks raised against us** (vs106: 26 Graverobbers raised 113 units, 107 of them our losses, every wreck read
+  `deny=0`). A wreck their resurrector reaches within the horizon is worth at least what it would raise (`t_rez=`).
+  `Feature_getResurrectDef` is not on the vs106 tape (565 neutral answers), so only a real game shows it acting.
+- **The commander died standing at home** (vs106 f=59400-60660, `home:shot (1377,3694):18346` against `957666`).
+  A slower foe's fire goes on past a walk whose end is no cover, and home holds at our share of the fight there while
+  their armed units stand in its reach (`com_risk`). Replayed, home still ranks first: the replay sees 1 foe (70 dps) of
+  the 716 dps it takes (the live game saw 4); the rest comes from Mortys and Arbiters on radar, and no shot heard is
+  placed on replay.
+- **Gate**: `decide --check` parts only on the new `freed=` field. `perf_check runs/vs106/g00:0 --to 33:00` FAIL: to
+  26:00 the worst frame is 67 ms (live 53 ms; `tower.setup`/`raid_paths.miss`, `lab.out`, `att.eval` as before), and
+  from 27:00 the replay leaves the tape (284 build-site questions unrecorded, charged 0.6-1.2 s). The gate tape is
+  re-recorded by vs107.
+
 ## 2026-12-07: vs106 lost at 33:42; trades 0.24; vs106 is the gate tape
 
 - **Result**: LOSS at 33:42, commander killed at home by a Morty on radar (every cover `home:shot` from 33:00, 3 D-guns

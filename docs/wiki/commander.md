@@ -62,7 +62,10 @@ For every non-extractor job of the commander:
 
 ```
 cover    = every army member at `hold`, home at 1, and our finished labs and armed buildings at 1 (rs247: home as
-           one point, the commander 150 from it at our own lab read caught, com_risk=251327)
+           one point, the commander 150 from it at our own lab read caught, com_risk=251327); while their armed units
+           stand in reach of home, home and what stands in that fight hold at our share there (ours in that circle
+           against theirs), not 1 (vs106 f=59400-60660: staying at a home under fire read no risk, every walk off it
+           read caught, and the commander died standing at its start)
 reach(q) = min(ready + distance from enemy_home / raider speed, foe_reach(q))
 caught(q, r) = min over cover of 1 - (1 - min(walk back / max(r, walk back), 1)) x its hold
 on_way   = max over the engine's path points w of exposure(reach(w), t at w) x caught(w) x (1 - alone(w))

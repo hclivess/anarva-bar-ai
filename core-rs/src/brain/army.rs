@@ -53,7 +53,7 @@ pub struct Army {
     /// once they saw ours coming was dropped the next tick on everything that could reach it at once: Mace #30066 got a
     /// move a second for minutes, the post at (2472,1909) sent on `gs=284` and dropped on `gs=3561` (gate18 decide
     /// f=25207-25447; 937 moves at 14:00, the queue read again 793 of 810)
-    pub post_when: std::cell::RefCell<BTreeMap<(i32, Option<i32>), (i32, i32)>>,
+    pub post_when: std::cell::RefCell<BTreeMap<(i32, Option<i32>), (i32, i32, f32)>>,
     /// the member out to look at their base (rs094: `seen=-0` all game; the budget guessed their economy at 3513 against
     /// a real 5025 and read their army 2.3x its size, and the army stood on defend while 1.6x theirs)
     pub scout: Option<(i32, Vec3, i32)>,
@@ -3119,12 +3119,13 @@ impl Brain {
                     // the fight is when both are there: the later of our members' arrival and the raider's, then the fight.
                     // Counted to our arrival alone, a raider 46 s off read as met by one Pawn while its group came with it
                     // (gate07 f=30007: `kept ... n=1 gs=35-40 t_fight=9 t_raider=39-46`)
-                    let (react, t_meet) = match self.army.post_when.borrow().get(&(rid, guarded)) {
-                        Some(&(react_at, end_at)) => (
+                    let (react, t_meet, save) = match self.army.post_when.borrow().get(&(rid, guarded)) {
+                        Some(&(react_at, end_at, save)) => (
                             (react_at - f) as f32 / FPS,
                             (t_u.max(t_raider) + t_fight).min((end_at - f) as f32 / FPS),
+                            save,
                         ),
-                        None => (0.0, t_u.max(t_raider) + t_fight),
+                        None => (0.0, t_u.max(t_raider) + t_fight, f32::INFINITY),
                     };
                     let gs = guard_react(at, t_meet, react.max(0.0), Some(c)).strength();
                     let t_back = c_body.d2(&at) / slowest.max(f32::EPSILON);
@@ -3147,8 +3148,78 @@ impl Brain {
                         ));
                         continue;
                     }
+                    // and kept only while it still pays, by the test it was sent on: what it saves against what the fight
+                    // there costs (the square law's loss on the members and the stand beside them) and what the members are
+                    // worth in the body meanwhile. Kept on `a > gs` alone, a post held 30 of our units at (4944,4466) on an
+                    // even fight (`a=6797 gs=6440`, 68% of them forecast lost) while the body met BARb's 37-55 with 10
+                    // (vs106 f=21607; posts held 27-92 units at 18:00-20:00, the body 10-12)
+                    let stand_m: f32 = self.stand_at(at, rd).iter().map(|s| s.2).sum();
+                    let (m_post, per_s) = members.iter().filter_map(|m| self.def(m.0)).fold(
+                        (stand_m, 0.0f32),
+                        |(mm, ps), d| {
+                            (
+                                mm + d.value(self.defs.e_per_m),
+                                ps + self.fighter_value(d).max(0.0) / self.h.max(1.0 / FPS),
+                            )
+                        },
+                    );
+                    let loss = m_post * (1.0 - (1.0 - (gs / a).powi(2)).max(0.0).sqrt());
+                    let held = per_s * t_meet;
+                    if save <= loss + held {
+                        notes.push(format!(
+                            "[ANV-POST] f={f} #{rid} dropped at ({:.0},{:.0}) n={} save={save:.0} loss={loss:.0} held={held:.0} a={a:.0} gs={gs:.0}: not worth it",
+                            at.x, at.z, group.len()
+                        ));
+                        continue;
+                    }
+                    // and with only the members that still pay there: nearest first, each one more while it cuts the loss
+                    // there by more than it is worth in the body over the fight, as the posting rule picks them. Posts that
+                    // joined and members that stayed once the raid shrank were all kept: 43 units (`a=10674`) stood at
+                    // (968,3469) against one raider (`gs=15`) while Pyros burnt 10 Construction Turrets 600 off (vs106
+                    // f=33007-33300, 18:20-18:35); the rest go back to the body
+                    let end_at = self.army.post_when.borrow().get(&(rid, guarded)).map(|w| w.1);
+                    let rd_mix = [(rd.id, 1.0)];
+                    let stand = self.stand_at(at, rd);
+                    let stand_p: Vec<(i32, f32)> = stand.iter().map(|s| (s.0, s.1)).collect();
+                    let (mut f_mix, mut f_rd) = (self.force_of(&stand_p, &mix), self.force_of(&stand_p, &rd_mix));
+                    let (mut m_k, mut loss_k) = (stand_m, f32::INFINITY);
+                    let mut order: Vec<(i32, i32, f32)> = group
+                        .iter()
+                        .filter_map(|u| self.world.own.get(u))
+                        .filter_map(|o| self.def(o.def).map(|d| (o.id, o.def, o.pos.d2(&at) / d.speed.max(f32::EPSILON))))
+                        .collect();
+                    order.sort_by(|x, y| x.2.total_cmp(&y.2).then(x.0.cmp(&y.0)));
+                    let mut keep: Vec<i32> = Vec::new();
+                    for (u, def, t_ui) in order {
+                        let Some(d) = self.def(def) else { continue };
+                        let one = [(def, 1.0)];
+                        let (um_mix, um_rd) = (self.force_of(&one, &mix), self.force_of(&one, &rd_mix));
+                        let w_mix = Force { dps: f_mix.dps + um_mix.dps, hp: f_mix.hp + um_mix.hp };
+                        let w_rd = Force { dps: f_rd.dps + um_rd.dps, hp: f_rd.hp + um_rd.hp };
+                        let t_f = rd.health / w_rd.dps.max(f32::EPSILON);
+                        let mut t_m = t_ui.max(t_raider) + t_f;
+                        if let Some(end) = end_at {
+                            t_m = t_m.min((end - f) as f32 / FPS);
+                        }
+                        let a_k = w_mix.strength();
+                        let gs_k = guard_react(at, t_m, react.max(0.0), Some(c)).strength();
+                        let um = d.value(self.defs.e_per_m);
+                        let l = if a_k > gs_k {
+                            (m_k + um) * (1.0 - (1.0 - (gs_k / a_k).powi(2)).max(0.0).sqrt())
+                        } else {
+                            f32::INFINITY
+                        };
+                        let per_u = self.fighter_value(d).max(0.0) / self.h.max(1.0 / FPS);
+                        if loss_k.is_finite() && loss_k - l <= per_u * t_m {
+                            break;
+                        }
+                        (f_mix, f_rd, m_k, loss_k) = (w_mix, w_rd, m_k + um, l);
+                        keep.push(u);
+                    }
+                    let freed = group.len() - keep.len();
+                    let group = keep;
                     notes.push(format!(
-                        "[ANV-POST] f={f} #{rid} kept at ({:.0},{:.0}) n={} a={a:.0} gs={gs:.0} t_fight={t_fight:.0} t_raider={t_raider:.0} t_back={t_back:.0} on={}",
+                        "[ANV-POST] f={f} #{rid} kept at ({:.0},{:.0}) n={} a={a:.0} gs={gs:.0} t_fight={t_fight:.0} t_raider={t_raider:.0} t_back={t_back:.0} on={} freed={freed}",
                         at.x, at.z, group.len(), if shot_at.is_some() { "hit" } else if guarded.is_some() { "guard" } else { "hunt" }
                     ));
                     for &u in &group {
@@ -4426,7 +4497,7 @@ impl Brain {
                     notes.push(format!("[ANV-POST] f={f} #{rid} at ({:.0},{:.0}) n={n} of {} save={save:.0} loss={loss:.0} held={held:.0} gs={gs:.0} t_kill={t_kill:.0} react={win_react:.0} stand={stand_names}", at.x, at.z, alive.len()));
                     self.army.post_when.borrow_mut().insert(
                         (rid, guarded),
-                        (f + (win_react * FPS) as i32, f + (win * FPS).ceil() as i32),
+                        (f + (win_react * FPS) as i32, f + (win * FPS).ceil() as i32, save),
                     );
                     covered.insert(rid);
                     covered.extend(fought_at(at, win, win_react));
