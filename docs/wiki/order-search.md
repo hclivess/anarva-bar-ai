@@ -38,7 +38,10 @@ flowchart TD
 
 - Only jobs with value > 0, from the list sorted by value per second.
 - One site holds one building: of jobs placed on overlapping footprints, only the most valuable stays (rs148: three labs
-  and two energy buildings on one site in one order).
+  and two energy buildings on one site in one order). Most valuable by value, not by value per second: until 2026-12-07
+  the first of them in value per second kept the site, so the Bot Lab (v=18686, built sooner) held the opening's lab site
+  from the Vehicle Plant (v=19069) in vs108 at f=1. The labs left out are logged on the order line (`| shadowed: <lab>
+  v= t= under <kept> v= <note>`).
 - `own[k]`: the builder's walk to job k (`travel_secs`). `walk[k][m]`: from job k to job m; a non-extractor job m is placed
   again where the builder then stands when that is closer and the ground takes it (`next()`, the engine's site search);
   an extractor's worth is its spot, so it is never moved (rs137, rs138). That placement is asked only for the pairs the
@@ -61,8 +64,8 @@ bit set's width (owner's game, Comet Catcher Remake, 5:43), so the order is now 
 
 Pairwise advantages summed are not that order (rs141).
 
-**Log:** `[ANV-ORDER] f= u= n= best= ratio_first= order a@x,z(v= b= w=) > b@... > ...` (econ.rs:4397): the cost of the
-best order and of the order by value per second alone (rs142). While we have no lab, the time the best order has the lab
+**Log:** `[ANV-ORDER] f= u= n= best= ratio_first= order a@x,z(v= b= w=) > b@... > ... [| shadowed: ...]` (econ.rs): the cost of the
+best order and of the order by value per second alone (rs142), and the labs whose site another job holds. While we have no lab, the time the best order has the lab
 done is kept as `plan_lab` (econ.rs:4399-4415), which the opponent model reads.
 
 A pick cut by the frame budget goes on where it stopped (`Brain::pick_order`, `econ::PickOrder`): the walk rows found, the order reached and, once the search ended, its answer, keyed by the builder and its jobs. Before, each attempt searched the order afresh (self11: the commander's first pick ran it 95 times; order time a minute 59/0/0/36/230/1/15/83 ms, self13 36/0/0/0/1/45/6/2; perf_check rs275 to 25:00: heaviest minute 16.3 -> 6.2 s, replay 167 -> 106 s, PASS at 28 ms).

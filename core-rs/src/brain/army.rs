@@ -3544,7 +3544,15 @@ impl Brain {
                         .map_or(0.0, |e| e.uncertainty(&self.defs, f, unknown))
                         .min(among())
                 };
-                let t = (at.d2(&c) + search) / speed.max(f32::EPSILON);
+                // a unit of theirs runs once the body comes for it, straight away from it at its own speed: the body closes
+                // only at what it has over that, and never on one as fast. Walked at as if it stood, 94 of ours chased a
+                // vehicle along the north edge, its place moving 46 a second west, and turned to another target when it
+                // got away (vs107 f=43027-43237: `attack (2782,452)` to `(2505,460)`, then `(3952,1008)`, 13 lost)
+                let flees = if is_com { 0.0 } else { self.def(def).filter(|d| d.mobile).map_or(0.0, |d| d.speed) };
+                if flees >= speed {
+                    continue;
+                }
+                let t = (at.d2(&c) + search) / (speed - flees).max(f32::EPSILON);
                 // the towers on the way are fought too: every armed building whose reach crosses the route from our army to
                 // the target (rs076: `attack (5784,1608) n=11 ... approach=0` through a belt of LLTs and HLLTs at x=4900-5800;
                 // 14 Pawns lost for no kill, 10:55-11:09). The route is the one the army walks, the engine's path for its

@@ -4711,17 +4711,42 @@ impl Brain {
             // spot, and the labs' draw buried what energy first does (rs148 f=0: `lab@2384,1408` x3, `energy@2536,1368`
             // x2; the plans within 3% of each other)
             let mut live: Vec<usize> = Vec::new();
+            // the labs left out for another job on their ground, logged with the order: which lab kind a site holds is the
+            // opening's shape, and the order line showed only the kept one (vs108 f=1: `lab@1488,3664` the Bot Lab, the
+            // Vehicle Plant searched at the same site and never shown; the Comet Catcher winners' plant at 1:09-1:21)
+            let mut shadowed: Vec<String> = Vec::new();
             for i in (0..jobs.len()).take_while(|&i| jobs[i].value > 0.0) {
                 let foot = |x: &Pick| {
                     self.def(x.def)
                         .map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32)
                 };
-                if !live.iter().any(|&k| {
+                // the one worth most, as said: the jobs come in value per second, and the first of them on the ground
+                // kept it (vs108 f=1: the Bot Lab, v=18686, built sooner, held the site from the Vehicle Plant, v=19069).
+                // How soon a job pays is the order search's to weigh, among the jobs the ground can hold
+                match live.iter().position(|&k| {
                     jobs[k].pos.d2(&jobs[i].pos) < (foot(&jobs[k]) + foot(&jobs[i])) / 2.0
                 }) {
-                    live.push(i);
+                    None => live.push(i),
+                    Some(at) => {
+                        let k = live[at];
+                        let (keep, out) = if jobs[i].value > jobs[k].value { (i, k) } else { (k, i) };
+                        live[at] = keep;
+                        if jobs[out].what == "lab" {
+                            shadowed.push(format!(
+                                "{} v={:.0} t={:.0} under {} v={:.0} {}",
+                                self.def(jobs[out].def).map_or("?", |d| d.name.as_str()),
+                                jobs[out].value,
+                                jobs[out].busy,
+                                self.def(jobs[keep].def).map_or("?", |d| d.name.as_str()),
+                                jobs[keep].value,
+                                jobs[out].note
+                            ));
+                        }
+                    }
                 }
             }
+            // in value per second again, the order the search starts from
+            live.sort_unstable();
             // every live job is ordered, with no cut by time: a search cut to what fits the machine's time made the same
             // game choose differently on a loaded machine, and a client catching up chose worse (owner, 2026-12-02: "i
             // think the catch up actually ruins your entire decision tree"). The exact search over every order (2^n x
@@ -5776,7 +5801,12 @@ impl Brain {
                             )
                         })
                         .collect();
-                    g.log(&format!("[ANV-ORDER] f={} u={bid} n={n} best={cur:.0} ratio_first={lead0:.0} order {}", g.frame, names.join(" > ")));
+                    g.log(&format!(
+                        "[ANV-ORDER] f={} u={bid} n={n} best={cur:.0} ratio_first={lead0:.0} order {}{}",
+                        g.frame,
+                        names.join(" > "),
+                        if shadowed.is_empty() { String::new() } else { format!(" | shadowed: {}", shadowed.join(" ; ")) }
+                    ));
                     // the lab in our best order while we have none: walks and builds up to it, in order
                     let no_lab = !self
                         .world

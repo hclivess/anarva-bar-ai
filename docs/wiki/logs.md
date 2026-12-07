@@ -45,7 +45,7 @@ flowchart LR
 |---|---|---|---|
 | `[ANV-PICK]` | econ.rs:4564 | `f= u= H= pM= pE= dem=m/e upkeep= mInc= mFull= spend= room= nosite= \| top 3 jobs with their notes` | [builders.md](builders.md) |
 | `[ANV-ORDER] ... sim` | econ.rs:4362 | `u= sim h= <plan:got=[...]> -> <first> \| from <state>` | [order-search.md](order-search.md) |
-| `[ANV-ORDER] ... order` | econ.rs:4397 | `u= n= best= ratio_first= order a@x,z(v= b= w=) > ...` | [order-search.md](order-search.md) |
+| `[ANV-ORDER] ... order` | econ.rs:4397 | `u= n= best= ratio_first= order a@x,z(v= b= w=) > ... \| shadowed: <lab> v= t= under <kept> v= <note>` (labs whose site another job holds) | [order-search.md](order-search.md) |
 | `[ANV-ORDER] ... next as planned` | econ.rs:4441 | `u= what@x,z next as planned`: the plan's next job sent, not the search's lead | [order-search.md](order-search.md) |
 | `[ANV-ORDER] ... first` | econ.rs:4495 | `u= what@x,z first: the others wait least after it` | [order-search.md](order-search.md) |
 | `[ANV-ORDER] ... build` | econ.rs:4615 | `u= build <name> at (x,y,z) ret=`: the order sent | [builders.md](builders.md) |

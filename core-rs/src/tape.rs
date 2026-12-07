@@ -80,10 +80,10 @@ struct Tape {
     /// offline: each build-site search without its radius, and the radius and question of every one the game asked
     /// (`site_model`), built at the first miss
     site_sib: Option<HashMap<String, Vec<(f32, u32)>>>,
-    /// offline: a build-site search's engine time, `a + b x area` ns, with the map's area (`site_fit`): the engine walks
+    /// offline: a build-site search's engine time, `a + b x area` ns, with the map's area (`site_fit`, up to the largest area measured): the engine walks
     /// its squares nearest out and stops at the first that passes (Recoil `CGameHelper::ClosestBuildPos`), so a search
     /// costs the area it walked, pi d^2 to the site found or the whole disk, cut to the map, for none
-    site_fit: Option<(f64, f64, f64)>,
+    site_fit: Option<(f64, f64, f64, f64)>,
     /// offline: misses answered by a model instead of a guess, by callback
     pub modelled: BTreeMap<String, u32>,
     /// offline: the tape holds the engine's finished orders (`EVENT_COMMAND_FINISHED`); one recorded before they were
@@ -543,6 +543,12 @@ pub fn misses(id: c_int) -> (BTreeMap<String, u32>, Vec<String>) {
     with(id, |t| (t.misses.clone(), t.miss_keys.clone()))
 }
 
+/// Offline: the build-site search's time model (`site_fit`): ns at no area, ns per elmo^2, the map's area, the largest
+/// area measured (the model answers up to it)
+pub fn site_fit_of(id: c_int) -> Option<(f64, f64, f64, f64)> {
+    with(id, |t| t.site_fit)
+}
+
 /// Offline: the questions the game never asked that a model answered from what it did ask (`site_model`), by callback.
 pub fn modelled(id: c_int) -> BTreeMap<String, u32> {
     with(id, |t| t.modelled.clone())
@@ -793,16 +799,19 @@ fn site_area(key: &str, a: Option<&Ans>, map: f64) -> Option<f64> {
 
 /// A site search's modelled engine time (ns), from `site_fit`
 fn site_cost(t: &mut Tape, key: &str) -> Option<u64> {
-    let (a, b, map) = t.site_fit?;
+    let (a, b, map, most) = t.site_fit?;
     let ans = site_peek(t, key);
     let area = site_area(key, ans.as_ref(), map)?;
-    Some((a + b * area).max(0.0) as u64)
+    // within the areas measured only: vs108 had 180 lone searches, every one found within 182 elmos, and their slope
+    // carried to a map-wide none charged it 229 ms where the whole update's 15 searches had cost 14.5 ms live (f=2431).
+    // Past them the update's live time answers, as for any other callback
+    (area <= most).then(|| (a + b * area).max(0.0) as u64)
 }
 
 /// `site_fit` from the tape: least squares of engine time on area walked over the updates that made one site search and
 /// wrote its answer (the time is that search's alone). vs105: 637 such, a 51 us + 0.255 ns per elmo^2 (a map-wide none
 /// 12.8 ms); vs104: 413, 67 us + 0.262 ns. None without the map's size or with fewer than two areas
-fn site_fit(t: &Tape) -> Option<(f64, f64, f64)> {
+fn site_fit(t: &Tape) -> Option<(f64, f64, f64, f64)> {
     let by_id: HashMap<u32, &str> = t.keys.iter().map(|(k, &i)| (i, k.as_str())).collect();
     let dim = |name: &str| -> Option<f64> {
         let i = *t.keys.get(name)?;
@@ -831,7 +840,8 @@ fn site_fit(t: &Tape) -> Option<(f64, f64, f64)> {
         return None;
     }
     let b = pts.iter().map(|p| (p.0 - mx) * (p.1 - my)).sum::<f64>() / sxx;
-    Some((my - b * mx, b, map))
+    let most = pts.iter().map(|p| p.0).fold(0.0, f64::max);
+    Some((my - b * mx, b, map, most))
 }
 
 /// A build-site search the game never asked at this radius, answered from one it asked at the same place with another:

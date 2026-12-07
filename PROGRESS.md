@@ -5,6 +5,24 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: vs108 lost at 38:02; trades 0.29; the opening's lab site keeps the lab worth most; the gate's site model bounded
+
+- **Result**: LOSS at 38:02 (Comet Catcher Remake 1.8, Armada against Cortex). The base was gone at 18:00 and the commander
+  lived alone until a Karganeth killed it. Killed 7,912, lost 27,613 (0.29; vs107 0.16). Below the same-map winners on
+  the army in every minute (75 against 547 at 4:00, 810 against 2,637 at 9:00) and on energy from 2:00.
+- **The opening** (spectator Next 1): the Comet Catcher winners build a Vehicle Plant at 1:09-1:21 (ea25036b team 0
+  armvp 1:09, 18a2046b team 1 armvp 1:17, 57d1df6a team 0 corvp 1:21, `built` in `runs/replays.db`), then Rovers every
+  3-7 s. We built the Bot Lab at 0:56 and a Pawn every 20-50 s. The new `shadowed` field on the order line showed why:
+  the Vehicle Plant was searched at the same site and was worth more (v=19069 against the Bot Lab's 18686), but the
+  "one site holds one building" rule kept the first in value per second, the sooner-built Bot Lab. The rule now keeps
+  the one worth most, as its comment said. vs108 replayed at f=1: the order begins `lab:armvp@1488,3664`.
+- **Gate**: the site search model (`tape.rs` `site_fit`) carried its slope to map-wide searches it never measured and
+  charged a 239 ms frame at 2:00 (15 searches that cost 14.5 ms live). It is now bounded to the largest area it measured,
+  and past that the update's live time is charged. `perf_check runs/vs108/g00:0 --to 38:00` passed at 32 ms before the
+  lab change. After the change it FAILS at 67 ms (20:00): from f=1 the replay leaves the game (20,441
+  `Map_isPossibleToBuildAt` and 790 site searches have no tape answer), so vs109 re-records the gate tape.
+- Also in: an attack target faster than the body's slowest member is not chased (`army.rs`, the attack candidates).
+
 ## 2026-12-07: the attack spreads over what stands about its target; raid paths keep a shut gap (before vs108)
 
 - **Formation** (vs107 16:30-18:40 at (4643,1864): 96 of 102 members stood in rows beyond their reach of the target while

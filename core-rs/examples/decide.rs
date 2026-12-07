@@ -68,6 +68,13 @@ fn main() {
         "tape {path}: {blocks} updates, read in {:.1} s",
         t0.elapsed().as_secs_f32()
     );
+    if let Some((a, b, map, most)) = tape::site_fit_of(id) {
+        eprintln!(
+            "site search time: {:.0} us + {b:.3} ns per elmo^2 up to {:.0} elmo^2 measured (map {map:.0}); past it the update's live time",
+            a / 1e3,
+            most
+        );
+    }
     let mut out: Vec<String> = Vec::new();
     let emit = |lines: Vec<String>, out: &mut Vec<String>| {
         for l in lines {

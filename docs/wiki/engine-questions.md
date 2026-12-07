@@ -87,7 +87,10 @@ offline:
   call is charged the update's mean for its callback, for as many calls as the update had live; a call past them is
   charged the game's mean for its callback (gate11 f=30587: the update's one 13.4 ms map-wide Geothermal search, charged
   to 16 replayed searches of radius 130, made a 248 ms frame the game never had; charged so, the worst frame of that
-  minute is 40 ms). A change to *which* walks are asked (a new goal, fewer long walks) is still charged the old mean on an
+  minute is 40 ms). A build-site search is charged by the area it walks (the tape's lone searches fitted, `site_fit`),
+  but only within the areas measured: vs108's 180 lone searches all found a site within 182 elmos, and that slope carried
+  to a map-wide none charged it 229 ms where the update's 15 searches had cost 14.5 ms live (f=2431); past the largest
+  area measured, the update's live time answers. `decide` prints the fit and its range. A change to *which* walks are asked (a new goal, fewer long walks) is still charged the old mean on an
   old tape, so a change to a question's cost is judged on a tape recorded with it.
 - A hurt unit's health is asked only while something can mend it: a builder ordered to repair it, or guarding, within
   its reach; an idle builder mends nothing (Recoil `CBuilderCAI::SlowUpdate`: an empty queue goes to
