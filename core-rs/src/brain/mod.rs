@@ -305,6 +305,9 @@ pub struct Brain {
     pub raid_half: std::cell::Cell<f32>,
     /// where their raider of the kind the raid paths are walked for steps out of their base (`raid_paths`)
     pub raid_from: std::cell::Cell<Vec3>,
+    /// their raider's walk from `raid_from` to our base (`raid_paths`): a new building's way is its head to the step
+    /// nearest the building and a short walk from there
+    pub raid_trunk: std::cell::RefCell<Vec<Vec3>>,
     /// whether their raider of that kind has a way from there to our base (`raid_paths`)
     pub raid_open: std::cell::Cell<bool>,
     /// the army's routes by move type and end, each with its walker's half-diagonal (`army_route`); kept like the raid
@@ -829,6 +832,7 @@ impl Brain {
             raid_path_cache: Default::default(),
             raid_half: std::cell::Cell::new(0.0),
             raid_from: Default::default(),
+            raid_trunk: Default::default(),
             raid_open: std::cell::Cell::new(true),
             route_cache: Default::default(),
             army_ticks: std::cell::Cell::new((0, 0)),
@@ -2611,6 +2615,19 @@ impl Brain {
         // 23:30-24:00: each eaten turret threw away the plans of the builders nearest it, `stale: a building lost on
         // its ground`, five replans in 30 s, each picking sites 70-105 s' walk away while 3,062 metal spilled)
         let eaten = self.eating.remove(&u).is_some();
+        // nor is an extractor BAR took away under our stronger one (`unit_mex_upgrade_reclaimer`: destroyed with no
+        // attacker when the one on top within 10 of it is done, its metal refunded): its spot is ours and better. Read as a
+        // loss, each Moho done threw the plans near it away (vs102: `stale: a building lost on its ground` 7 s after
+        // each, the Advanced Constructors hopping between Moho sites)
+        let replaced = attacker < 0
+            && self.world.own.get(&u).is_some_and(|o| {
+                let ext = self.def(o.def).map_or(0.0, |d| d.extracts);
+                ext > 0.0
+                    && self.world.own.values().any(|q| {
+                        q.id != u && q.pos.d2(&o.pos) <= 10.0 && self.defs.get(q.def).is_some_and(|d| d.extracts > ext)
+                    })
+            });
+        let eaten = eaten || replaced;
         if let Some((at, half, lost)) = self
             .world
             .own

@@ -193,6 +193,13 @@ cut: vs98 21:00, 517 walks, 258 ms on one frame. A building means a finished str
 `Enemy.building` (a frame going up): their units killed as frames had read as freed ground (sim self141: 1,661 Instigator
 and 461 Halberd cuts). In-memory self142: `raid_paths.miss` 498-903 calls a minute at 13:00-15:00 (0-1 ms), against
 1,049-1,859 at 12:00-13:00 in self140.
+A path not yet found (a new building, a raider kind or base let go) is the trunk (`raid_trunk`, their raider's walk from
+`raid_from` to our base) up to its step nearest the building, then one walk from that step (`trunk_walk`): a shortest
+walk's every head is the shortest to its end. Walked whole from their base, each was a walk across the map: 87 in one frame
+when the way opened, 41-42 when new buildings were weighed (vs102 replayed, f=29881, 27511, 52411; `raid_paths.miss`
+38-49 ms a frame). Each look that walks logs `[ANV-RPATH]` (new, detour, moved; the key before and after; kept; empty):
+vs102 to 30:00, 1,337 new, 1,377 detours, 305 after a kind or base change. The tape can't answer the new walks (it holds
+the live game's questions only), so the gate is re-recorded by the next real game.
 `on_finished`
 clears the last two when one of ours is finished (rs265: `tower.behind_miss=1054/25710` ms a minute before).
 

@@ -138,7 +138,15 @@ extractor's exact position: BAR's `cmd_mex_denier` refuses an extractor order wi
 spot's radius unless the order stands exactly on it, and the old extractor is rarely at the spot's centre (vs100: 58 of
 58 Moho orders `[ANV-DROP]`; vs101: 6 Moho frames in 41 minutes). Players' Mohos stand at distance 0 from the
 extractor they replace in 1,108 of 1,351 cases (`built`, `runs/replays.db`). On finish BAR destroys the old one and
-refunds its metal (`unit_mex_upgrade_reclaimer`).
+refunds its metal (`unit_mex_upgrade_reclaimer`). That removal (no attacker, an extractor of ours that extracts more
+within 10) is not a building lost: it is counted with the eaten (`on_destroyed`, mod.rs) and lets go no plan (vs102: each
+finished Moho sent its builders to a full search, `replanned (a building lost on its ground ...)`).
+
+**A job is done when its building is, not when its order is.** The plan keeps the job it last sent (`Plan::issued`); when
+the builder comes free again and our unfinished frame of that job still stands, the job goes back to the plan's front and
+the builder returns to it (`[ANV-PLAN] f= u= back to its frame: name@x,z`). Before, a safety retreat or an order cut
+freed the builder, the plan popped the next job and the frame was left to decay (vs102: 16 Mohos begun, 5 finished). In
+memory (vs100 tape, 30 min): self155 left 23% / 69% of the buildings begun unfinished, self160 15% / 52% (241 returns).
 **Inputs:** travel and build time, metal of the spot x (extracts - the old extractor's), the
 [raid model](raid-model.md) (`raid_first_memo` est/raid.rs:451, `spot_held_memo` est/hold.rs:17, `retake` est/hold.rs:137,
 `raid_by` est/raid.rs:243), the spot's own record (`spot_life` econ.rs:2891, `spot_odds` econ.rs:2908), whether a seen tower

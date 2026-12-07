@@ -69,6 +69,8 @@ flowchart LR
 | Tag | Writer | Fields | Page |
 |---|---|---|---|
 | `[ANV-SIM]` | mod.rs:1803 | every 5 s: `<state> \| in30 m= e= wasteM= missE= \| now flows=m/e use=m/e pull=m/e` | [economy-sim.md](economy-sim.md) |
+| `[ANV-RPATH]` | est/raid.rs `raid_paths` | each look that walks: `pt= walks new= detour= moved= (was pt= base x,z; now base x,z) kept= empty=` | [raid-model.md](raid-model.md) |
+| `[ANV-PLAN] ... back to its frame` | econ.rs `follow_plan` | the builder came free with its job's frame still standing: `u= back to its frame: name@x,z` | [builders.md](builders.md) |
 | `[ANV-RAID]` | mod.rs:1835 | every 30 s: `ready= mid=x,z their_home=x,z n/metal +0:... +30:... +60:... +120:...` | [raid-model.md](raid-model.md) |
 
 ## Fire, safety and the commander

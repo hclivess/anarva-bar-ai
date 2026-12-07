@@ -5,6 +5,24 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: Moho hopping and raid-path walks fixed before vs103; the owner: "you seem to be focused on raiding his main base only"
+
+- **A job is done when its building is** (`Plan::issued`, econ.rs `follow_plan`): a builder freed with its job's frame still
+  standing goes back to it (`[ANV-PLAN] back to its frame`). The extractor an upgrade replaces is not a building lost
+  (`on_destroyed`: no attacker, a stronger extractor of ours within 10), so a finished Moho no longer lets go its
+  builders' plans. In memory (vs100 tape, 30 min): buildings begun and left unfinished 23% / 69% (self155) -> 15% / 52%
+  (self160), 241 returns to a frame.
+- **Raid paths from the trunk** (est/raid.rs `trunk_walk`): a new building's path is their raider's trunk to its nearest
+  step plus a short walk, not a walk across the map from their base. vs102 replayed: up to 87 whole walks in one frame
+  (38-56 ms frames at 15:00-17:00, 26:00-30:00, all `raid_paths.miss`). The vs102 tape can't answer the new walks (it holds
+  the live game's questions only), so `perf_check` on it can't judge the change: vs103 is played to re-record the gate
+  tape (CLAUDE.md: a gate tape that can't judge the code is re-recorded by a real game). The 24:00 frame (`other`/`site`,
+  56 ms) and the walls test at 28:00 are not touched yet.
+- **The owner's remark, measured on vs102**: of the army's goals, `attack (6626,1668)` (their labs' centroid) 231 lines and
+  `(7083,2417)` 165, raids 48 lines of 2,154, each one with the whole army. The raid value of an unseen spot is one
+  extractor's cost times `share` (army.rs, `raids`), not the income they lose until it is rebuilt, and no detachment
+  raids while the main army holds. Next change after vs103.
+
 ## 2026-12-07: vs102 lost at 43:52; Mohos accepted but abandoned, attacks into an unseen tower belt; vs102 is the gate tape
 
 - **vs102: lost at 43:52** (spectator: [docs/spectator/vs102.md](docs/spectator/vs102.md)). Below the 3 same-map winners on

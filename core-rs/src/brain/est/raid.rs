@@ -637,6 +637,9 @@ impl Brain {
         self.raid_half.set(half);
         let mut c = self.raid_path_cache.borrow_mut();
         let key = (pt, self.enemy_home.x as i32, self.enemy_home.z as i32);
+        // the walks this look and why (`[ANV-RPATH]`): (new, detour, of a kind or base let go)
+        let mut why = (0usize, 0usize, 0usize);
+        let (was, now) = (c.0, key);
         if c.0 != key {
             let _t = TimeOnDrop::new(self, "raid_paths.reset");
             // their base moved: every path is from elsewhere. Another raider kind: its own set is kept, and what was
@@ -673,6 +676,7 @@ impl Brain {
             // no way from there to our base: none to any building of ours either, as each stands on ground our builders
             // reached from it. Each asked anyway came back empty (the 3,255 above)
             self.raid_open.set(trunk.len() >= 2);
+            *self.raid_trunk.borrow_mut() = trunk.clone();
             // (a key let go by a building gone, `forget_ground`, is no move: the paths found stay)
             if (c.0 .1, c.0 .2) != (key.1, key.2) && c.0 != Default::default() {
                 let reach = self.pt_half(pt);
@@ -732,6 +736,7 @@ impl Brain {
                                 if !self.may_miss(crate::brain::WALK) {
                                     continue;
                                 }
+                                why.1 += 1;
                                 let _t = TimeOnDrop::new(self, "raid_paths.miss");
                                 let _t2 = TimeOnDrop::new(self, "raid_paths.tail");
                                 let w = g.path_points(pt, from, to, 0.0);
@@ -754,8 +759,9 @@ impl Brain {
                         if !self.may_miss(crate::brain::WALK) {
                             continue;
                         }
+                        if was == now { why.0 += 1 } else { why.2 += 1 }
                         let _t = TimeOnDrop::new(self, "raid_paths.miss");
-                        g.path_points(pt, self.raid_from.get(), o.pos, 0.0)
+                        self.trunk_walk(g, pt, o.pos)
                     };
                     c.1.insert((pt, o.id), (p.clone(), None));
                     p
@@ -765,7 +771,39 @@ impl Brain {
                 out.push((o.id, p));
             }
         }
+        if why != (0, 0, 0) {
+            g.log(&format!(
+                "[ANV-RPATH] f={} pt={pt} walks new={} detour={} moved={} (was pt={} base {},{}; now base {},{}) kept={} empty={}",
+                g.frame, why.0, why.1, why.2, was.0, was.1, was.2, now.1, now.2, c.1.len(),
+                c.1.values().filter(|x| x.0.is_empty()).count()
+            ));
+        }
         out
+    }
+
+    /// Their raider's way to `to`: the trunk (`raid_trunk`, their base to ours) to its step nearest `to`, then the walk
+    /// from there. A shortest walk's every head is the shortest to its end, so where the way to `to` leaves the trunk it is
+    /// the trunk up to there; the short walk finds the rest. Walked whole from their base, each new building was a walk
+    /// across the map: 87 in one frame when the way opened, 41-42 when the tower job weighed new buildings (vs102
+    /// replayed, f=29881, 27511, 52411; `raid_paths.miss` 38-49 ms a frame)
+    fn trunk_walk(&self, g: &Game, pt: i32, to: Vec3) -> Vec<Vec3> {
+        let trunk = self.raid_trunk.borrow();
+        let Some(i) = (trunk.len() >= 2)
+            .then(|| (0..trunk.len()).min_by(|&a, &b| trunk[a].d2(&to).total_cmp(&trunk[b].d2(&to))))
+            .flatten()
+        else {
+            return g.path_points(pt, self.raid_from.get(), to, 0.0);
+        };
+        let tail = g.path_points(pt, trunk[i], to, 0.0);
+        let p = if tail.len() < 2 {
+            // no way from the trunk to it: none from their base either, as the trunk is their raider's own ground
+            Vec::new()
+        } else {
+            let mut p = trunk[..=i].to_vec();
+            p.extend(tail.into_iter().skip(1));
+            p
+        };
+        p
     }
 
     /// Their `them` against our mix: the strength a spot's hold sets ours against, once a frame per raid (`en_cache`)

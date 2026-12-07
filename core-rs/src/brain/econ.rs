@@ -220,6 +220,11 @@ pub struct Plan {
     /// and 76 extractors, its store forecast empty and met, and ordered extractors through an energy stall from 2:00 to
     /// 4:50 (`banked=1098` at 5:00 where the same-map winners held 217, energy 124 where they made 220)
     pub e_binds: bool,
+    /// the job given last, kept until its building stands done: a builder stopped on it (a safety retreat, a raid)
+    /// comes back to its own frame before the job after it. Taken off at issue, each stop moved the plan on and left the
+    /// frame to decay (vs102: 16 Mohos begun, 5 done; armack #635 `[ANV-SAFE] leave` f=48840 then `next as planned`
+    /// f=48856 and f=48886, two Moho jobs gone in 2 s)
+    pub issued: Option<(Pick, bool)>,
 }
 
 #[derive(Debug, Clone)]
@@ -1359,6 +1364,26 @@ impl Brain {
     /// issue it, without weighing every job again. Returns false when there is no plan or it is stale (logged with the
     /// reason, `[ANV-PLAN] ... stale`), and the full pick runs
     fn follow_plan(&mut self, g: &mut Game, bid: i32) -> bool {
+        // its last job's frame still standing unfinished: that job again, first (`Plan::issued`)
+        if let Some((j, safe)) = self.plans.get(&bid).and_then(|p| p.issued.clone()) {
+            let foot = self.def(j.def).map_or(0.0, |x| (x.xsize.max(x.zsize) * 8) as f32);
+            let open = self.world.own.values().any(|q| q.def == j.def && !q.done && q.pos.d2(&j.pos) <= foot);
+            if let Some(p) = self.plans.get_mut(&bid) {
+                p.issued = None;
+                if open {
+                    p.jobs.push_front((j.clone(), safe));
+                }
+            }
+            if open {
+                g.log(&format!(
+                    "[ANV-PLAN] f={} u={bid} back to its frame: {}@{:.0},{:.0}",
+                    g.frame,
+                    self.def(j.def).map_or("?", |x| x.name.as_str()),
+                    j.pos.x,
+                    j.pos.z
+                ));
+            }
+        }
         // a planned job another builder of ours has taken is still built, and its building is in the economy the plan
         // foresaw: the plan goes on with the job after it. Thrown away, it was searched again from nothing (gate06
         // replayed, 23:00-25:00: "its next site taken by another builder", 76 of 180 plans let go)
@@ -1379,8 +1404,9 @@ impl Brain {
             ));
         }
         let Some(next) = self.plans.get(&bid).and_then(|p| p.jobs.front()).map(|x| (x.0.def, x.0.pos)) else {
-            if self.plans.contains_key(&bid) {
-                self.drop_plan(g, bid, "done");
+            // every job given and its last done: the plan ends as it was made to, no news (`stale` counts news)
+            if self.plans.remove(&bid).is_some() {
+                self.plan_lost.remove(&bid);
             }
             return false;
         };
@@ -1511,7 +1537,8 @@ impl Brain {
                     "a fighter of theirs reaches the next site in {foe:.0} s, before the job is done in {:.0} s",
                     j.busy
                 ))
-            } else if !g.can_build_at(j.def, j.pos, self.facing_for(j.def, j.pos))
+            } else if !self.world.own.values().any(|q| q.def == j.def && !q.done && q.pos.d2(&j.pos) <= foot)
+                && !g.can_build_at(j.def, j.pos, self.facing_for(j.def, j.pos))
                 && {
                     // a site taken since the plan was made (a copy's, by the one before it, now standing) is found
                     // again from where it was, within the builder's reach of it: the job is the same, only its place
@@ -1579,12 +1606,9 @@ impl Brain {
             }
         }
         let left = self.plans.get_mut(&bid).map_or(0, |p| {
-            p.jobs.pop_front();
+            p.issued = p.jobs.pop_front();
             p.jobs.len()
         });
-        if left == 0 {
-            self.plans.remove(&bid);
-        }
         self.plan_next.remove(&bid);
         g.log(&format!(
             "[ANV-PLAN] f={} u={bid} next as planned: {}:{}@{:.0},{:.0} v={:.0} t={:.0}, {left} left",
@@ -5853,7 +5877,17 @@ impl Brain {
             .collect();
         self.plans.insert(
             bid,
-            Plan { jobs: seq, labs_due, wreck_gen: self.wreck_gen, wreck_rate, eco: class, frame, path, e_binds: eco.p_e > eco.e_floor },
+            Plan {
+                jobs: seq,
+                labs_due,
+                wreck_gen: self.wreck_gen,
+                wreck_rate,
+                eco: class,
+                frame,
+                path,
+                e_binds: eco.p_e > eco.e_floor,
+                issued: None,
+            },
         );
     }
 
