@@ -71,7 +71,7 @@ flowchart LR
 | Tag | Writer | Fields | Page |
 |---|---|---|---|
 | `[ANV-SIM]` | mod.rs:1803 | every 5 s: `<state> \| in30 m= e= wasteM= missE= \| now flows=m/e use=m/e pull=m/e` | [economy-sim.md](economy-sim.md) |
-| `[ANV-RPATH]` | est/raid.rs `raid_paths` | each look that walks: `pt= walks new= detour= moved= (was pt= base x,z; now base x,z) kept= empty=` | [raid-model.md](raid-model.md) |
+| `[ANV-RPATH]` | est/raid.rs `raid_paths` | each look that walks: `pt= walks new= detour= moved= gone= (was pt= base x,z; now base x,z) kept= empty=`; `gone=` the walks from ground freed by a building of ours lost while a path was empty | [raid-model.md](raid-model.md) |
 | `[ANV-PLAN] ... back to its frame` | econ.rs `follow_plan` | the builder came free with its job's frame still standing: `u= back to its frame: name@x,z` | [builders.md](builders.md) |
 | `[ANV-RAID]` | mod.rs:1835 | every 30 s: `ready= mid=x,z their_home=x,z n/metal +0:... +30:... +60:... +120:...` | [raid-model.md](raid-model.md) |
 
@@ -121,8 +121,10 @@ flowchart LR
 | `[ANV-SKIP]` | army.rs:3728 | the post's fields with `react=` and `stand=`: a post not sent | [army.md](army.md) |
 | `[ANV-HUNT]` | army.rs:1375 | `<name> #raider at (x,z) n= saved= loss= t= us= them= stayed=` | [army.md](army.md) |
 | `[ANV-HUNT] end` | army.rs:1124 | `#hunter on #raider <reason>` | [army.md](army.md) |
-| `[ANV-RAIDP] sent` | army.rs:1748 | `n= of <free> to (x,z) v= <note>`: a raiding party sent at one of their extractor spots | [army.md](army.md) |
-| `[ANV-RAIDP] end` | army.rs:1624, 1640 | `n= at (x,z) spot (x,z): beaten where it stands\|the spot is empty`; `the party is dead` | [army.md](army.md) |
+| `[ANV-RAIDP] sent` | army.rs:1834 | `n= of <free> to (x,z) v= <note>`: a raiding party sent at an extractor of theirs we know, its walk round their towers | [army.md](army.md) |
+| `[ANV-RAIDP] end` | army.rs:1636, 1652 | `n= at (x,z) spot (x,z): beaten where it stands\|the extractor is gone`; `the party is dead` | [army.md](army.md) |
+| `[ANV-RAIDP] none` | army.rs:1852 | `free= towers= buildings= extractors= on spots= lost at= worth under loss=`: why no party went | [army.md](army.md) |
+| `[ANV-RAIDP] killed` | mod.rs:3790 | `#id <name> at (x,z): the nearest member d off`: a building of theirs killed while a party was out | [army.md](army.md) |
 | `[ANV-WEDGED]` | army.rs:1517, 1852 | `#u <name> at (x,z) moved d of D (speed x delay) from (x,z), N short of (x,z)`; `#u free` | [army.md](army.md) |
 | `[ANV-SCOUT] send` | army.rs:1707 | `<name>#id to (x,z) t= cost= guessed= seen= looked=` | [scouting.md](scouting.md) |
 | `[ANV-SCOUT] end` | army.rs:1540, 1405 | `#id at (x,z) d= los= seen= labs=[...]`; `#id dead at (x,z) on the way to (x,z) seen= trail=` | [scouting.md](scouting.md) |

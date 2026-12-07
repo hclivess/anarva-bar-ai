@@ -702,6 +702,40 @@ impl Brain {
             self.behind_cache.clear();
             self.raid_way_cache.clear();
         }
+        // a building gone opens a way to a building we found none to only when its ground joins their raider's: from the
+        // trunk it is walked to once, and only if it is reached are the paths found empty walked again. Dropped at every
+        // building gone, the same ~40 empty walks were asked again at each: vs104 replayed 18:00-30:00, 2,511 empty
+        // walks for 162 buildings, 76 of them empty at one look and found at another as the base changed
+        // the trunk's steps a building of ours now stands on (with the raider's half about it): a walk from one finds no way
+        // out of it. Every tail began at the trunk's step nearest its building, and one put up on that step emptied every
+        // walk from it (vs104 replayed f=27736: all 91 paths empty at one look; the tails from (1448,3724) and
+        // (1544,3724), in our base, empty from 20386 on)
+        let trunk_free: Vec<bool> = {
+            let trunk = self.raid_trunk.borrow();
+            let half = self.raid_half.get();
+            let bodies: Vec<crate::brain::site::Rect2> = self
+                .world
+                .own
+                .values()
+                .filter_map(|o| self.def(o.def).filter(|u| !u.mobile).map(|u| crate::brain::site::body(u, o.pos, 0)))
+                .collect();
+            trunk
+                .iter()
+                .map(|p| !bodies.iter().any(|r| p.x > r.x0 - half && p.x < r.x1 + half && p.z > r.z0 - half && p.z < r.z1 + half))
+                .collect()
+        };
+        let gone: Vec<Vec3> = std::mem::take(&mut *self.raid_freed.borrow_mut());
+        let mut opened = 0usize;
+        if self.raid_open.get() && c.1.values().any(|x| x.0.is_empty()) {
+            for f in gone {
+                opened += 1;
+                let _t = TimeOnDrop::new(self, "raid_paths.miss");
+                if self.trunk_walk(g, pt, f, &trunk_free).len() >= 2 {
+                    c.1.retain(|_, x| !x.0.is_empty());
+                    break;
+                }
+            }
+        }
         let mut out = Vec::new();
         // the detours walked this look, by their ends: the paths through one gap share their steps there (spliced from
         // one trunk), and one walk round a building serves them all
@@ -761,7 +795,7 @@ impl Brain {
                         }
                         if was == now { why.0 += 1 } else { why.2 += 1 }
                         let _t = TimeOnDrop::new(self, "raid_paths.miss");
-                        self.trunk_walk(g, pt, o.pos)
+                        self.trunk_walk(g, pt, o.pos, &trunk_free)
                     };
                     c.1.insert((pt, o.id), (p.clone(), None));
                     p
@@ -771,9 +805,9 @@ impl Brain {
                 out.push((o.id, p));
             }
         }
-        if why != (0, 0, 0) {
+        if why != (0, 0, 0) || opened > 0 {
             g.log(&format!(
-                "[ANV-RPATH] f={} pt={pt} walks new={} detour={} moved={} (was pt={} base {},{}; now base {},{}) kept={} empty={}",
+                "[ANV-RPATH] f={} pt={pt} walks new={} detour={} moved={} gone={opened} (was pt={} base {},{}; now base {},{}) kept={} empty={}",
                 g.frame, why.0, why.1, why.2, was.0, was.1, was.2, now.1, now.2, c.1.len(),
                 c.1.values().filter(|x| x.0.is_empty()).count()
             ));
@@ -786,10 +820,16 @@ impl Brain {
     /// the trunk up to there; the short walk finds the rest. Walked whole from their base, each new building was a walk
     /// across the map: 87 in one frame when the way opened, 41-42 when the tower job weighed new buildings (vs102
     /// replayed, f=29881, 27511, 52411; `raid_paths.miss` 38-49 ms a frame)
-    fn trunk_walk(&self, g: &Game, pt: i32, to: Vec3) -> Vec<Vec3> {
+    fn trunk_walk(&self, g: &Game, pt: i32, to: Vec3, free: &[bool]) -> Vec<Vec3> {
         let trunk = self.raid_trunk.borrow();
+        // (the steps up to it are the walk's head: one on our ground is passed through by a head that met it before it
+        // stood, and the tail leaves from the nearest step still open)
         let Some(i) = (trunk.len() >= 2)
-            .then(|| (0..trunk.len()).min_by(|&a, &b| trunk[a].d2(&to).total_cmp(&trunk[b].d2(&to))))
+            .then(|| {
+                (0..trunk.len())
+                    .filter(|&k| free.get(k).copied().unwrap_or(true))
+                    .min_by(|&a, &b| trunk[a].d2(&to).total_cmp(&trunk[b].d2(&to)))
+            })
             .flatten()
         else {
             return g.path_points(pt, self.raid_from.get(), to, 0.0);

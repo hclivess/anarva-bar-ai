@@ -200,6 +200,12 @@ when the way opened, 41-42 when new buildings were weighed (vs102 replayed, f=29
 38-49 ms a frame). Each look that walks logs `[ANV-RPATH]` (new, detour, moved; the key before and after; kept; empty):
 vs102 to 30:00, 1,337 new, 1,377 detours, 305 after a kind or base change. The tape can't answer the new walks (it holds
 the live game's questions only), so the gate is re-recorded by the next real game.
+The tail starts from the nearest trunk step that none of our standing buildings covers (grown by the raider's half
+width): a step under one of ours is ground no walker stands on, and every tail from it came back empty (vs104 replayed
+f=27736: all 91 paths empty, the tails from (1448,3724) and (1544,3724), inside our base). A building of ours gone
+(`forget_ground`, noted in `raid_freed`) keeps the paths it cut but, while any path is empty, walks one empty building's
+path again from the freed ground; a walk that reaches it lets the empty ones go to be walked afresh. `[ANV-RPATH]` counts
+those walks in `gone=`. On vs104 the gate's frames over 33 ms went from 11 to 6 (none after 20:00).
 `on_finished`
 clears the last two when one of ours is finished (rs265: `tower.behind_miss=1054/25710` ms a minute before).
 

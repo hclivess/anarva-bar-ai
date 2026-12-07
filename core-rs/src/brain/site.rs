@@ -641,7 +641,12 @@ impl Brain {
             let b = body(d, p, 0);
             may_wall(&blocks, &groups, b, walker) && self.walls_kept(key, &blocks, b, &widths)
         };
-        let clear = |p: Vec3| !lanes.iter().any(|l| l.overlaps(&body(d, p, 0))) && !walls(p);
+        let open = |p: Vec3| !lanes.iter().any(|l| l.overlaps(&body(d, p, 0)));
+        let clear = |p: Vec3| open(p) && !walls(p);
+        // a square the engine refuses needs no flood: the ground's answer (one question, kept per square) is asked before
+        // the walls (a flood of the base's chain, ~0.3 ms in a grown base). vs104 replayed 28:00: 115 floods in one
+        // frame's option search, 35 ms of 59
+        let fits = |p: Vec3| open(p) && g.can_build_at(def, p, 0) && !walls(p);
         let first = self.build_site(g, def, at, radius, 0)?;
         if clear(first) {
             return Some(first);
@@ -677,7 +682,7 @@ impl Brain {
         // each side's own square asked first (one test, `Map_isPossibleToBuildAt`): the nearest that the ground takes is
         // the site. The engine's search from each side cost ~1.8 ms (gate07 replayed 19:00, `site=93/52`, 190 ms in
         // one frame once builders and spots were ground too) and is left for when none passes
-        if let Some(p) = sides.iter().copied().find(|&p| clear(p) && g.can_build_at(def, p, 0)) {
+        if let Some(p) = sides.iter().copied().find(|&p| fits(p)) {
             return Some(p);
         }
         // searched only from a side clear of our grounds: from one on another of them the engine's nearest square is that
@@ -728,7 +733,7 @@ impl Brain {
             ring.sort_by(|a, b| a.d2(&at).total_cmp(&b.d2(&at)));
             // ring 0's two rows are its one square
             ring.dedup_by(|a, b| a.x == b.x && a.z == b.z);
-            if let Some(p) = ring.into_iter().find(|&p| clear(p) && g.can_build_at(def, p, 0)) {
+            if let Some(p) = ring.into_iter().find(|&p| fits(p)) {
                 return Some(p);
             }
         }

@@ -107,6 +107,12 @@ reach alone, and the commander took its fire from 1887 hp to death without a sho
      ends no chase (rs263: the commander "left" 9 off to home with nothing armed left there, a Leveler kept firing, dead
      at 6:59);
    - a slower foe fires while the walk is in its reach, sampled every shortest reach along it (rs076);
+   - a remembered foe out of sight fires from when it has walked into reach and turned (its walk counts like its turn),
+     a tower from when our walk enters its reach: counted from the first second, the commander read `dps_in=1169
+     t_die=3.2` at full hp with one Gator 742 off and the rest 73-108 s away, and stood till dead (vs104 f=41460);
+   - the straight-off point is not the only way off: the ways within a right angle of straight, a shortest reach of
+     theirs apart, each ending as far out of their reach as it can. Clamped to the map, the one straight walk slid into
+     the map's corner with its back to the wall (vs104 f=41460 `cover=[... (0,6144)]`);
    - for the commander when its death ends the game: that fire as a share of hp times `at_stake`, plus `com_risk` along
      the way (rs246: a Pawn deep in their half read as the cover).
    The cheapest wins, ties to the nearer; the first four are logged as `cover=[...:price/fire]`. A price that is the

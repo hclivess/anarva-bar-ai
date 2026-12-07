@@ -5,6 +5,29 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: the commander, raids and frame time fixed before vs105 (owner: "fix the commander, raids and frame time, then play vs105")
+
+- **The commander** (`safety`, econ.rs): a remembered foe fires from when it has walked into reach, a tower from when our
+  walk enters its reach (vs104 f=41460: `dps_in=1169 t_die=3.2` at full hp from foes 73-108 s away); the ways off fan out
+  within a right angle of straight instead of one clamped walk into the map's corner. vs104 replayed: covers at
+  (848,4081) and (2147,4189), no corner.
+- **Raids** (`raid_party`, army.rs): only extractors of theirs we know, matched to their spot within the footprint
+  (none of vs104's 7 known had been a target: BARb stands them ~82 off the centre); walked round their towers, the fire
+  still taken priced; what meets the party where it gathers counted (41 of 75 in-memory parties ended beaten at the next
+  tick); done when the extractor is gone, not when the spot is in sight; `[ANV-RAIDP] none` and `killed` logged.
+- **Frame time** (gate vs104, `perf_check runs/vs104/g00:0 --to 30:00`): 34 frames over 33 ms -> 3.
+  - the site search asks the engine's ground before the walls flood (115 floods in one 59 ms frame at 28:00);
+  - raid tails start from a trunk step none of our buildings covers (f=27736: all 91 paths empty, every tail from
+    inside our base); ground freed by a lost building re-walks one empty path;
+  - the plan search grows the energy run that gained a copy at a time before trying every place again (666 economy
+    runs in one search -> 166 at most; the same jobs in 1,268 of 1,269 `[ANV-PLAN]` lines).
+- **Still FAIL, from the tape**: the 3 frames left (17:00-19:00, 38-41 ms) sit where the replay has left vs104: to
+  18:00 it asked 6,516 `Map_isPossibleToBuildAt` and 469 site searches the tape had no answer for, each answered
+  "can't build" (a Solar walked every ring of the map, 10.6 ms, for a site the live game never searched). The gate tape is
+  re-recorded by vs105 (CLAUDE.md: "record a new tape whenever necessary").
+- **Tools**: `swing.py` and `vs_winners.py` count both extractor tiers (`mex=T1/T2`); a Moho replacing an extractor
+  had dropped the count (vs104 25:00: 7 + 9 read as 7).
+
 ## 2026-12-07: vs104 lost at 30:49; the Advanced Bot Lab at 12:19; raids killed nothing; vs104 is the gate tape
 
 - **vs104: lost at 30:49**, the commander killed at home by a Goliath after ~50 s standing with every cover `home:shot`

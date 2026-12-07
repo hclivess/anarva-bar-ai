@@ -36,7 +36,9 @@ JUDGED = [s for s in STATS if s != "buildings"]
 # our extractors: the harness's tech line (the stats line has none); the players' come from replays.db stats.mex. rs262 was
 # under the winners on extractors from 3:00 to its loss at 28:57 (1 against their 2-4) while its army was over them, so
 # the result says each stat's first fall, not only the economy-and-army mark
-TECH = re.compile(r"\[HARNESS\] tech f=(\d+) team=(\d) .*?mex=(\d+)/")
+# mex=T1/T2: both stand as extractors (a Moho replaces the extractor it upgrades; vs104 at 25:00 held 7 + 9 and was
+# counted 7)
+TECH = re.compile(r"\[HARNESS\] tech f=(\d+) team=(\d) .*?mex=(\d+)/(\d+)")
 
 
 def values(t):
@@ -180,7 +182,7 @@ def main():
             fr, team = int(m.group(1)), int(m.group(2))
             samples.setdefault(fr, {})[team] = values(m.groups())
         for m in TECH.finditer(chunk):
-            mex.setdefault(int(m.group(1)), {})[int(m.group(2))] = int(m.group(3))
+            mex.setdefault(int(m.group(1)), {})[int(m.group(2))] = int(m.group(3)) + int(m.group(4))
         for fr in sorted(samples):
             pair = samples[fr]
             if 0 not in pair or 1 not in pair or pair.get("done"):

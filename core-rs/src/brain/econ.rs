@@ -2976,11 +2976,21 @@ impl Brain {
                         continue;
                     };
                     let hit = self.defs.dps(ed, d);
-                    let turn = self.turn_to(e, ed, id, o.pos, d);
+                    // its fire begins when it is in reach and turned to us: a mobile one's walk counts as much as its turn.
+                    // Taken as the turn alone, every remembered foe within t_kill's walk fired from the first second: the
+                    // commander read `dps_in=1169 t_die=3.2` at full hp with one Gator 742 off and the rest 73-108 s away,
+                    // and stood till dead (vs104 f=41460: `#451:241/84.7`, `#24823:400/108.4`, all `@0`)
+                    // A tower's begins when we walk into its reach on the way to the fight: one by the attacker counted
+                    // from the first second, the commander read 6 towers 2,900 off by a mobile anti-nuke (`cormabm#1426`)
+                    // as on it, `dps_in=1932 t_die=1.9` at hp 3700 (vs104 f=41490, replayed with the walk above)
+                    let gap = (e.pos.d2(&o.pos) - self.world.reach(e.id, ed)).max(0.0);
+                    let turn = if ed.mobile {
+                        (gap / ed.speed.max(f32::EPSILON)).max(self.turn_to(e, ed, id, o.pos, d))
+                    } else {
+                        (gap / d.speed.max(f32::EPSILON)).max(self.turn_to(e, ed, id, o.pos, d))
+                    };
                     let joins = if ed.mobile {
-                        ((e.pos.d2(&o.pos) - self.world.reach(e.id, ed)).max(0.0) / ed.speed.max(f32::EPSILON))
-                            .max(turn)
-                            <= t_kill
+                        turn <= t_kill
                     } else {
                         e.pos.d2(&o.pos) <= self.world.reach(e.id, ed)
                             || nearest
@@ -3358,11 +3368,38 @@ impl Brain {
                     let n = (dx * dx + dz * dz).sqrt().max(f32::EPSILON);
                     let step = (reach - n).max(0.0) + d.speed * t_die.max(1.0 / 30.0);
                     let (w, h) = g.map_size();
-                    Vec3::new(
-                        (o.pos.x + dx / n * step).clamp(0.0, w),
-                        o.pos.y,
-                        (o.pos.z + dz / n * step).clamp(0.0, h),
-                    )
+                    let half = (d.xsize.max(d.zsize) * 4) as f32;
+                    let at = |a: f32| {
+                        let (c, s) = (a.cos(), a.sin());
+                        let (ux, uz) = ((dx * c - dz * s) / n, (dx * s + dz * c) / n);
+                        Vec3::new(
+                            (o.pos.x + ux * step).clamp(half, w - half),
+                            o.pos.y,
+                            (o.pos.z + uz * step).clamp(half, h - half),
+                        )
+                    };
+                    // straight off the threat, clamped to the map, slid the walk along the edge into the corner with its
+                    // back to the wall (vs104 f=41460 `cover=[... (0,6144)]`, the map's corner): the ways off within a
+                    // right angle of straight, a shortest reach of theirs apart at the walk's end, each ending as far out
+                    // of their reach as it can (the least, over the foes, of the gap to the foe past its reach)
+                    let short = foes
+                        .iter()
+                        .filter_map(|e| self.def(e.def))
+                        .map(|ed| ed.range_ground)
+                        .filter(|r| *r > 0.0)
+                        .fold(f32::INFINITY, f32::min);
+                    let da = if short.is_finite() { (short / step.max(f32::EPSILON)).max(f32::EPSILON) } else { std::f32::consts::FRAC_PI_2 };
+                    let k = (std::f32::consts::FRAC_PI_2 / da).floor() as i32;
+                    let clear = |p: &Vec3| {
+                        foes.iter()
+                            .filter_map(|e| self.def(e.def).map(|ed| e.pos.d2(p) - ed.range_ground))
+                            .chain(heard.iter().map(|hh| hh.0.d2(p) - hh.1))
+                            .fold(f32::INFINITY, f32::min)
+                    };
+                    (-k..=k)
+                        .map(|i| at(i as f32 * da))
+                        .max_by(|a, b| clear(a).total_cmp(&clear(b)))
+                        .unwrap_or_else(|| at(0.0))
                 };
                 // - and of those, the one reached under the least fire: a foe as fast as it fires all the way, and past the
                 // end too when the end is no cover (only cover ends a chase); a slower one while the walk is in its reach
@@ -5481,7 +5518,7 @@ impl Brain {
                         }
                     }
                     while let Some(short) = cur.2 {
-                        let mut better: Option<(Vec<usize>, (f32, String, Option<usize>), Option<std::rc::Rc<crate::brain::sim::Rec>>)> =
+                        let mut better: Option<(Vec<usize>, (f32, String, Option<usize>), Option<std::rc::Rc<crate::brain::sim::Rec>>, usize, usize)> =
                             None;
                         // a copy put anywhere in a run of the same job is the same order: tried once a run, the
                         // first of it, as before. Tried after every copy, the copies ran the economy the square of their
@@ -5514,15 +5551,39 @@ impl Brain {
                             rec_out.borrow_mut().take();
                             if let Some(r) = eval(&o) {
                                 if r.0 < better.as_ref().map_or(cur.0, |b| b.1 .0) {
-                                    better = Some((o, r, rec_out.borrow_mut().take()));
+                                    better = Some((o, r, rec_out.borrow_mut().take(), p, m));
                                 }
                             }
                         }
                         match better {
-                            Some((o, r, nr)) => {
+                            Some((o, r, nr, p, m)) => {
                                 order = o;
                                 cur = r;
                                 rec = nr;
+                                // the run that gained is grown a copy at a time while each gains, before every place is
+                                // tried again: the climb added one Solar a round and tried every energy run each time,
+                                // the same run winning round after round (vs104 replayed f=23821: 666 runs of the economy
+                                // in one search, 4 firsts, 16 jobs; frames of 40-60 ms of `plans`). It still ends only on a
+                                // round where no place gains
+                                let mut q = p;
+                                while cur.2.is_some() {
+                                    let mut o = order.clone();
+                                    o.insert(q + 1, m);
+                                    *resume.borrow_mut() = Some((
+                                        rec.clone().unwrap_or_else(|| std::rc::Rc::new(Default::default())),
+                                        q + 1,
+                                    ));
+                                    rec_out.borrow_mut().take();
+                                    match eval(&o).filter(|r| r.0 < cur.0) {
+                                        Some(r) => {
+                                            order = o;
+                                            cur = r;
+                                            rec = rec_out.borrow_mut().take();
+                                            q += 1;
+                                        }
+                                        None => break,
+                                    }
+                                }
                             }
                             None => break,
                         }

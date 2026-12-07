@@ -66,10 +66,12 @@ def ours(run):
         t = re.search(r'\[HARNESS\] tech f=%d team=0[^\n]*' % fr, txt)
         if not s:
             continue
+        # both tiers stand as extractors (mex=T1/T2; a Moho replaces the one it upgrades)
+        mex_all = lambda line: (lambda q: float(q.group(1)) + float(q.group(2)) if q else None)(re.search(r'mex=(\d+)/(\d+)', line))
         g = lambda k, line: (float(re.search(k + r'([0-9.]+)', line).group(1)) if re.search(k + r'([0-9.]+)', line) else None)
         line = s.group(0)
         per[m] = {'m_inc': g('m_inc=', line), 'e_inc': g('e_inc=', line), 'army': g('army_m=', line),
-                  'm_bank': g(r' m=', line), 'mex': g('mex=', t.group(0)) if t else None, 'builders': g('con=', t.group(0)) if t else None}
+                  'm_bank': g(r' m=', line), 'mex': mex_all(t.group(0)) if t else None, 'builders': g('con=', t.group(0)) if t else None}
     built = re.findall(r'\[ANV\] built ([a-z]+) t=([0-9]+)s', txt)
     op = {}
     lab = next(((u, int(tt)) for u, tt in built if u in ('armlab', 'armvp', 'armhp', 'armap', 'armsy')), None)

@@ -303,7 +303,9 @@ pub struct Brain {
     /// A path a building came near keeps its course, with the steps from the last before it to the first past it marked
     /// (`cut`, merged over every building since): the raider walks round the building and on along the old course, and
     /// only that detour is asked of the engine (`raid_paths`)
-    pub raid_path_cache: std::cell::RefCell<((i32, i32, i32), HashMap<(i32, i32), (Vec<Vec3>, Option<(usize, usize)>)>)>,
+/// the ground of buildings gone since the raid paths were last looked at (`raid_paths`): bounded by the buildings lost
+    pub raid_freed: std::cell::RefCell<Vec<Vec3>>,
+        pub raid_path_cache: std::cell::RefCell<((i32, i32, i32), HashMap<(i32, i32), (Vec<Vec3>, Option<(usize, usize)>)>)>,
     /// half the diagonal of the raider the raid paths are found for (`raid_paths`): how near a building must stand to
     /// a path to have turned it (`forget_ground`)
     pub raid_half: std::cell::Cell<f32>,
@@ -835,6 +837,7 @@ impl Brain {
             pt_halves: memo::Memo::new("pt_halves", memo::Forget::Never),
             walk_routes: memo::Memo::new("walk_routes", memo::Forget::Unused),
             raid_path_cache: Default::default(),
+            raid_freed: Default::default(),
             raid_half: std::cell::Cell::new(0.0),
             raid_from: Default::default(),
             raid_trunk: Default::default(),
@@ -2453,7 +2456,11 @@ impl Brain {
         // building in our base turned every path's last steps and the tower job asked the engine again for all of them,
         // from their base: gate17 replayed 12:00-20:00, up to 87 paths in one frame, 189 ms (`raid_paths.miss`)
         // (no path: a building put up can't open one, as for the walks above)
-        c.1.retain(|k, (p, _)| Some(k.1) != gone && (!p.is_empty() || !freed));
+        c.1.retain(|k, _| Some(k.1) != gone);
+        // (the paths found empty are walked again only if the ground freed joins their raider's: `raid_paths`)
+        if freed {
+            self.raid_freed.borrow_mut().push(at);
+        }
         // a building gone can open the way from their base: its one walk asked again, not every building's empty one
         if freed && !self.raid_open.get() {
             c.0 = Default::default();
@@ -3769,6 +3776,24 @@ impl Brain {
 
     pub fn on_enemy_destroyed(&mut self, g: &Game, e: i32) {
         self.wreck_gen += 1;
+        // the raiding party's extractor destroyed: what the party is for, told with how near its nearest member stood
+        // (a party's end said only that the extractor was gone from what we know, killed or not: sim raid01)
+        if let Some(x) = self.world.enemies.get(&e).filter(|x| self.army.raid.values().any(|s| s.d2(&x.pos) <= 1.0)) {
+            let near = self
+                .army
+                .raid
+                .keys()
+                .filter_map(|u| self.world.own.get(u))
+                .map(|o| o.pos.d2(&x.pos))
+                .fold(f32::INFINITY, f32::min);
+            g.log(&format!(
+                "[ANV-RAIDP] f={} killed #{e} {} at ({:.0},{:.0}): the nearest member {near:.0} off",
+                g.frame,
+                self.def(x.def).map_or("?", |d| d.name.as_str()),
+                x.pos.x,
+                x.pos.z
+            ));
+        }
         if let Some((at, d)) = self.world.enemies.get(&e).and_then(|x| self.def(x.def).map(|d| (x.pos, d))) {
             g.forget_sites(at, econ::footprint_half(d) + self.site_half());
         }

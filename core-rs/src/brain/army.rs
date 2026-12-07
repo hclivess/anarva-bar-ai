@@ -87,9 +87,9 @@ pub struct Army {
     pub raid: BTreeMap<i32, Vec3>,
     /// when the party was sent to its spot: the spot is done once looked at since with no building of theirs there
     pub raid_sent: i32,
-    /// what a weighing that sent no party read (free members, enemies known, their buildings known, our extractors, their
-    /// spots past their rebuild time): weighed again only once one of them moved
-    pub raid_key: Option<(usize, usize, usize, usize, usize)>,
+    /// what a weighing that sent no party read (free members, enemies known, their buildings known): weighed again only
+    /// once one of them moved
+    pub raid_key: Option<(usize, usize, usize)>,
 }
 
 impl Army {
@@ -1504,7 +1504,7 @@ impl Brain {
     fn raid_party(&mut self, g: &mut Game) {
         let f = g.frame;
         let ev = self.defs.e_per_m;
-        let (home, enemy_home) = (self.home, self.enemy_home);
+        let enemy_home = self.enemy_home;
         // the members still out
         let alive: BTreeMap<i32, Vec3> = self
             .army
@@ -1513,7 +1513,7 @@ impl Brain {
             .filter(|(u, _)| self.world.own.contains_key(u) && self.army.members.contains(u))
             .map(|(&u, &p)| (u, p))
             .collect();
-        // their cheapest extractor (footprint, extraction, value, build time) and quickest constructor (speed, build
+        // their cheapest extractor (footprint, build time) and quickest constructor (speed, build
         // power), as numbers: nothing borrowed from the defs lives past here
         let mex = self.def(self.their_com).and_then(|c| {
             c.options
@@ -1521,7 +1521,7 @@ impl Brain {
                 .filter_map(|&o| self.def(o))
                 .filter(|d| d.is_mex())
                 .min_by(|a, b| a.cost_m.total_cmp(&b.cost_m))
-                .map(|d| ((d.xsize.max(d.zsize) * 8) as f32, d.extracts, d.value(ev), d.build_time))
+                .map(|d| ((d.xsize.max(d.zsize) * 8) as f32, d.build_time))
         });
         let con = self
             .their_options()
@@ -1530,10 +1530,12 @@ impl Brain {
             .filter(|d| d.mobile && d.builder && !d.flies)
             .max_by(|a, b| a.build_speed.total_cmp(&b.build_speed))
             .map(|d| (d.speed, d.build_speed));
-        let (Some((footprint, mex_x, mex_v, mex_bt)), Some((con_speed, con_bp))) = (mex, con) else {
+        let (Some((footprint, mex_bt)), Some((con_speed, con_bp))) = (mex, con) else {
             self.army.raid.clear();
             return;
         };
+        // an extractor mines its spot from anywhere within the engine's extractor radius (map fact, read once)
+        let reach_m = footprint.max(g.extractor_radius());
         // their buildings known: id, place, an extractor's extraction (none for another kind) and value
         let built: Vec<(i32, Vec3, Option<f32>, f32)> = self
             .world
@@ -1564,16 +1566,25 @@ impl Brain {
             .collect();
         // what of theirs is at `p` within `t`: every armed enemy whose reach plus its run covers it, an unseen one for the
         // share of the disc it may have crossed that does (as the hunt reads it)
-        let them_at = |p: Vec3, t: f32| -> Vec<(i32, f32)> {
+        // (each enemy once, at the most of it any of the places `at` sees)
+        let them_in = |at: &[(Vec3, f32)]| -> Vec<(i32, f32)> {
             let v: Vec<(i32, f32)> = armed
                 .iter()
-                .filter_map(|&(id, at, reach, speed, u)| {
-                    let near = reach + speed * t;
-                    (at.d2(&p) <= near + u).then(|| (id, if u > near { (near / u).powi(2) } else { 1.0 }))
+                .filter_map(|&(id, pos, reach, speed, u)| {
+                    at.iter()
+                        .filter_map(|&(p, t)| {
+                            let near = reach + speed * t;
+                            (pos.d2(&p) <= near + u).then(|| if u > near { (near / u).powi(2) } else { 1.0 })
+                        })
+                        .reduce(f32::max)
+                        .map(|w| (id, w))
                 })
                 .collect();
             super::econ::merge_kinds(&v)
         };
+        let them_at = |p: Vec3, t: f32| them_in(&[(p, t)]);
+        // a tick of the army's (two slow updates)
+        let tick = (2 * SLOW) as f32 / FPS;
         // the party out: kept while its spot holds something of theirs or is unlooked since it was sent, and while it beats
         // what stands there; weighed again from where it stands otherwise
         if !alive.is_empty() {
@@ -1587,15 +1598,16 @@ impl Brain {
             let c = party.iter().fold(Vec3::new(0.0, 0.0, 0.0), |s, p| s.add(&p.1)).scale(1.0 / party.len() as f32);
             let us = super::econ::merge_kinds(&party.iter().map(|p| (p.2, 1.0)).collect::<Vec<_>>());
             // what meets it where it stands now: the enemies whose reach covers it this tick
-            let tick = (2 * SLOW) as f32 / FPS;
             let here = them_at(c, tick);
             let beaten = !here.is_empty() && self.force_of(&us, &here).strength() <= self.force_of(&here, &us).strength();
             let target = at_spot(spot);
-            let looked = self.spots.iter().find(|s| s.pos.d2(&spot) <= footprint).is_some_and(|s| s.looked >= self.army.raid_sent);
+            // done once the extractor is gone from what we know of theirs (killed, or seen gone): a spot counted as looked at
+            // when inside a member's sight disc ended parties 300-400 off with the extractor standing behind a rise
+            // (vs104 f=7567 at (5835,2617) for (5704,2264), and 4:12, 8:04, 17:17; 48 parties, no extractor killed)
             let why = if beaten {
                 Some("beaten where it stands")
-            } else if target.is_none() && looked {
-                Some("the spot is empty")
+            } else if target.is_none() {
+                Some("the extractor is gone")
             } else {
                 None
             };
@@ -1641,8 +1653,8 @@ impl Brain {
             self.army.raid.clear();
             self.army.raid_key = None;
         }
-        // each free member: id, place, def, speed, value
-        let free: Vec<(i32, Vec3, i32, f32, f32)> = self
+        // each free member: id, place, def, speed, value, hp, half width
+        let free: Vec<(i32, Vec3, i32, f32, f32, f32, f32)> = self
             .army
             .members
             .iter()
@@ -1651,50 +1663,100 @@ impl Brain {
             .filter_map(|o| {
                 self.def(o.def)
                     .filter(|d| d.is_armed() && !d.flies)
-                    .map(|d| (o.id, o.pos, d.id, d.speed, d.value(ev)))
+                    .map(|d| (o.id, o.pos, d.id, d.speed, d.value(ev), d.health, (d.xsize.max(d.zsize) * 4) as f32))
             })
             .collect();
         if free.is_empty() {
             return;
         }
-        let theirs: Vec<&super::Spot> = self.spots.iter().filter(|s| s.pos.d2(&enemy_home) < s.pos.d2(&home)).collect();
-        let held = self
-            .world
-            .own
-            .values()
-            .filter(|o| o.done && self.def(o.def).is_some_and(|d| d.is_mex()))
-            .count();
-        let share = (held as f32 / (theirs.len() as f32).max(1.0)).min(1.0);
         let t_c = |p: Vec3| p.d2(&enemy_home) / con_speed.max(f32::EPSILON) + mex_bt / con_bp.max(f32::EPSILON);
-        let full = theirs.iter().filter(|s| (f - s.looked) as f32 / FPS >= t_c(s.pos)).count();
-        let key = (free.len(), self.world.enemies.len(), built.len(), held, full);
+        let key = (free.len(), self.world.enemies.len(), built.len());
         if self.army.raid_key == Some(key) {
             return;
         }
-        // each spot: place, worth, the odds, its rate, and the most a party could make of it a second (its worth over the
-        // quickest member's trip, as no party gets there sooner): taken best bound first, and a spot whose bound is under
-        // the best found is passed without a force weighed
-        let mut spots: Vec<(Vec3, f32, f32, f32, f32)> = theirs
-            .iter()
-            .filter_map(|sp| {
-                // what a raid there takes: the extractor seen, or the odds one stands there now
-                let (present, x, value) = match at_spot(sp.pos) {
-                    Some((_, _, Some(x), v)) => (1.0, x, v),
-                    Some(_) => return None,
-                    None => {
-                        let since = (f - sp.looked) as f32 / FPS;
-                        (share * (since / t_c(sp.pos).max(1.0 / FPS)).min(1.0), mex_x, mex_v)
+        // their towers known: place, reach, def. A player walks round a sentry's reach to the extractor nobody guards
+        // (owner, 2026-12-07: "YOU STILL DONT SEEM TO AVOID SENTRIES WHEN RAIDING, THERE ARE A LOT OF OPEN SPOTS")
+        let towers: Vec<(Vec3, f32, i32)> = self
+            .world
+            .enemies
+            .values()
+            .filter_map(|e| self.def(e.def).filter(|d| !d.mobile && d.is_armed()).map(|d| (e.pos, d.range_ground, d.id)))
+            .collect();
+        let (mw, mh) = g.map_size();
+        // the walk from `from` to `to`: past each tower whose reach the line crosses, a step beside it, just out of its
+        // reach (`pad`, the walker's own half width: a weapon reaches the body's edge). A tower over the spot itself is
+        // fought there (`them_at`), not walked round, and one already on us is walked out of, not round
+        let route = |from: Vec3, to: Vec3, pad: f32| -> Vec<Vec3> {
+            let (dx, dz) = (to.x - from.x, to.z - from.z);
+            let len = (dx * dx + dz * dz).sqrt().max(f32::EPSILON);
+            let mut steps: Vec<(f32, Vec3)> = towers
+                .iter()
+                .filter(|t| t.0.d2(&to) > t.1 + pad && t.0.d2(&from) > t.1 + pad)
+                .filter_map(|t| {
+                    let along = (((t.0.x - from.x) * dx + (t.0.z - from.z) * dz) / len).clamp(0.0, len);
+                    let q = Vec3::new(from.x + dx * along / len, to.y, from.z + dz * along / len);
+                    let off = q.d2(&t.0);
+                    (off < t.1 + pad).then(|| {
+                        let (nx, nz) = if off > f32::EPSILON { ((q.x - t.0.x) / off, (q.z - t.0.z) / off) } else { (-dz / len, dx / len) };
+                        let r = t.1 + 2.0 * pad;
+                        (along, Vec3::new((t.0.x + nx * r).clamp(0.0, mw), to.y, (t.0.z + nz * r).clamp(0.0, mh)))
+                    })
+                })
+                .collect();
+            steps.sort_by(|a, b| a.0.total_cmp(&b.0));
+            steps.into_iter().map(|x| x.1).chain(std::iter::once(to)).collect()
+        };
+        // the tower fire on a walk at `v` (damage, every tower not over its end): each one's dps on the walker for the
+        // time the walk is in its reach
+        let walk_fire = |from: Vec3, path: &[Vec3], md: i32, v: f32| -> f32 {
+            let Some(md) = self.def(md) else { return 0.0 };
+            let end = path.last().copied().unwrap_or(from);
+            let mut a = from;
+            let mut dmg = 0.0;
+            for &b in path {
+                let (dx, dz) = (b.x - a.x, b.z - a.z);
+                let len = (dx * dx + dz * dz).sqrt();
+                if len > f32::EPSILON {
+                    for t in towers.iter().filter(|t| t.0.d2(&end) > t.1) {
+                        let along = ((t.0.x - a.x) * dx + (t.0.z - a.z) * dz) / len;
+                        let off2 = (t.0.x - a.x).powi(2) + (t.0.z - a.z).powi(2) - along * along;
+                        if off2 < t.1 * t.1 {
+                            let half = (t.1 * t.1 - off2).sqrt();
+                            let chord = ((along + half).min(len) - (along - half).max(0.0)).max(0.0);
+                            dmg += self.def(t.2).map_or(0.0, |td| self.defs.dps(td, md)) * chord / v.max(f32::EPSILON);
+                        }
                     }
-                };
+                }
+                a = b;
+            }
+            dmg
+        };
+        // each extractor of theirs we know: place, worth (what it makes until they build it again, and itself), its
+        // rate, and the most a party could make of it a second (its worth over the quickest member's straight trip, as no
+        // party gets there sooner): taken best bound first, a spot whose bound is under the best found is passed. Only one
+        // seen: a spot guessed held by the share of theirs we hold (`present`) sent 46 of 48 parties to ground with
+        // nothing on it (vs104 `present=0.02-0.24`)
+        let mut spots: Vec<(Vec3, f32, f32, f32, i32)> = built
+            .iter()
+            .filter_map(|b| {
+                let x = b.2?;
+                let md = self.world.enemies.get(&b.0)?.def;
+                // its spot: the one in its reach. BARb stands its extractors 82 off the engine's spot centre (vs104: all 7
+                // known at the spot + (40,72), e.g. #6163 at (5008,1776) for (4968,1704)), mining the same; matched within
+                // the footprint, none of them was ever a raid target
+                let sp = self.spots.iter().find(|s| s.pos.d2(&b.1) <= reach_m)?;
                 let rate = sp.metal * x;
-                let worth = present * (value + rate * t_c(sp.pos));
-                let t_min = free.iter().map(|m| m.1.d2(&sp.pos) / m.3.max(f32::EPSILON)).fold(f32::MAX, f32::min);
-                (worth > 0.0).then(|| (sp.pos, worth, present, rate, worth / t_min.max(1.0 / FPS)))
+                let worth = b.3 + rate * t_c(b.1);
+                let t_min = free.iter().map(|m| m.1.d2(&b.1) / m.3.max(f32::EPSILON)).fold(f32::MAX, f32::min);
+                (worth > 0.0).then(|| (b.1, worth, rate, worth / t_min.max(1.0 / FPS), md))
             })
             .collect();
-        spots.sort_by(|a, b| b.4.total_cmp(&a.4));
-        let mut best: Option<(f32, Vec3, Vec<i32>, String)> = None;
-        for (at, worth, present, rate, bound) in spots {
+        spots.sort_by(|a, b| b.3.total_cmp(&a.3));
+        // why no party went: extractors known, those no party of ours wins at, those whose worth is under the loss
+        let (known, mut lost, mut dear) = (spots.len(), 0, 0);
+        let mut best: Option<(f32, Vec3, Vec<i32>, Vec<Vec3>, String)> = None;
+        for (at, worth, rate, bound, md) in spots {
+            let Some(mdef) = self.def(md) else { continue };
             if best.as_ref().is_some_and(|b| bound <= b.0) {
                 break;
             }
@@ -1702,18 +1764,36 @@ impl Brain {
             let mut cands = free.clone();
             cands.sort_by(|a, b| b.3.total_cmp(&a.3).then(a.1.d2(&at).total_cmp(&b.1.d2(&at))));
             // the first k of them: their trip, and our strength and theirs at the spot by then
+            // the walk from where they are together, round the towers, at the slowest one's pace; the fire on it taken
+            // by the party as a whole (a tower shoots one at a time), as metal at the party's metal per hp
             let weigh = |k: usize| {
                 let picked = &cands[..k];
                 let hs = picked.iter().map(|p| p.3).fold(f32::MAX, f32::min);
-                let far = picked.iter().map(|p| p.1.d2(&at)).fold(0.0, f32::max);
-                let t = far / hs.max(f32::EPSILON);
+                let slow = picked.iter().min_by(|a, b| a.3.total_cmp(&b.3)).map_or(0, |p| p.2);
+                let pad = picked.iter().map(|p| p.6).fold(0.0, f32::max);
+                let c = picked.iter().fold(Vec3::new(0.0, 0.0, 0.0), |s, p| s.add(&p.1)).scale(1.0 / k as f32);
+                let path = route(c, at, pad);
+                let gather = picked.iter().map(|p| p.1.d2(&c)).fold(0.0, f32::max);
+                let walk = path.iter().fold((c, 0.0), |(a, l), &b| (b, l + a.d2(&b))).1;
+                let t = (gather + walk) / hs.max(f32::EPSILON);
+                let (pm, php) = picked.iter().fold((0.0, 0.0), |(m, h), p| (m + p.4, h + p.5));
+                let hit = walk_fire(c, &path, slow, hs).min(php) * pm / php.max(f32::EPSILON);
                 let us = super::econ::merge_kinds(&picked.iter().map(|p| (p.2, 1.0)).collect::<Vec<_>>());
-                let them = them_at(at, t);
-                (t, self.force_of(&us, &them).strength(), self.force_of(&them, &us).strength())
+                // what meets it there: whatever of theirs can bring fire on the spot while the party shoots the extractor
+                // down (its hp over the party's dps on it), from where it stands now, as they answer a raid once it is
+                // there. Counted from the party's whole trip, their army anywhere on their half met every party: 5-8
+                // extractors known and none worth the loss from 8:00 on (vs104 replayed)
+                let dps: f32 = picked.iter().filter_map(|p| self.def(p.2)).map(|d| self.defs.dps(d, mdef)).sum();
+                let t_down = mdef.health / dps.max(f32::EPSILON);
+                // and what meets it where it gathers, as the party out is checked each tick: sent where it was already
+                // beaten, 41 of 75 parties ended so at the next tick (vs104 replayed)
+                let them = them_in(&[(at, t_down), (c, tick)]);
+                (t + t_down, self.force_of(&us, &them).strength(), self.force_of(&them, &us).strength(), hit, path)
             };
             // the fewest that win there, halving: none if all of them would not
             let all = weigh(cands.len());
             if all.1 <= all.2 {
+                lost += 1;
                 continue;
             }
             let (mut lo, mut hi, mut got) = (1, cands.len(), all);
@@ -1726,24 +1806,30 @@ impl Brain {
                     lo = mid + 1;
                 }
             }
-            let (t, a, b) = got;
+            let (t, a, b, hit, path) = got;
             let party_m: f32 = cands[..hi].iter().map(|p| p.4).sum();
-            let loss = party_m * (1.0 - (1.0 - (b / a).powi(2)).max(0.0).sqrt());
+            let loss = party_m * (1.0 - (1.0 - (b / a).powi(2)).max(0.0).sqrt()) + hit;
             let v = (worth - loss) / t.max(1.0 / FPS);
+            if v <= 0.0 {
+                dear += 1;
+            }
             if v > 0.0 && best.as_ref().is_none_or(|b| v > b.0) {
                 best = Some((
                     v,
                     at,
                     cands[..hi].iter().map(|p| p.0).collect(),
+                    path.clone(),
                     format!(
-                        "worth={worth:.0} present={present:.2} rate={rate:.2} t_c={:.0} loss={loss:.0} t={t:.0} us={a:.0} them={b:.0}",
-                        t_c(at)
+                        "{} worth={worth:.0} rate={rate:.2} t_c={:.0} loss={loss:.0} walk_fire={hit:.0} round={} t={t:.0} us={a:.0} them={b:.0}",
+                        mdef.name,
+                        t_c(at),
+                        path.len() - 1
                     ),
                 ));
             }
         }
         match best {
-            Some((v, at, party, note)) => {
+            Some((v, at, party, path, note)) => {
                 g.log(&format!(
                     "[ANV-RAIDP] f={f} sent n={} of {} to ({:.0},{:.0}) v={v:.1} {note}",
                     party.len(),
@@ -1751,14 +1837,26 @@ impl Brain {
                     at.x,
                     at.z
                 ));
+                // walked step by step round the towers (queued moves; never an attack-move)
                 for &u in &party {
-                    g.move_to(u, at, 0);
+                    for (i, &p) in path.iter().enumerate() {
+                        g.move_to(u, p, if i == 0 { 0 } else { crate::game::OPT_SHIFT });
+                    }
                     self.army.raid.insert(u, at);
                 }
                 self.army.raid_sent = f;
                 self.army.raid_key = None;
             }
-            None => self.army.raid_key = Some(key),
+            None => {
+                g.log(&format!(
+                    "[ANV-RAIDP] f={f} none: free={} towers={} buildings={} extractors={} on spots={known} lost at={lost} worth under loss={dear}",
+                    free.len(),
+                    towers.len(),
+                    built.len(),
+                    built.iter().filter(|b| b.2.is_some()).count()
+                ));
+                self.army.raid_key = Some(key);
+            }
         }
     }
 

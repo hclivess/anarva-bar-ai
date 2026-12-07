@@ -416,24 +416,29 @@ army, and after that the only goals were their base and the middle (owner, 2026-
 his main base only").
 
 ```
+spots = the extractors of theirs we know (seen, or on radar), each matched to the spot within its footprint
+        (BARb stands them ~82 off the spot centre; vs104: none of the 7 known had been a target)
 t_c   = their quickest constructor's walk from their base to the spot + its build time of their cheapest extractor
-worth = present x (extractor's value + spot metal x extraction x t_c)
-        present: 1 when an extractor of theirs is seen there; else the share of their spots they hold, once their
-        constructor has had the time
-party = the fewest free members, fastest first, that beat what of theirs can reach the spot by the time the party does
-        (found by halving the count; strength by the square law)
-loss  = the party's metal x (1 - sqrt(1 - (them/us)^2))
+worth = extractor's value + spot metal x extraction x t_c
+walk  = from where the members are, step by step round every tower of theirs whose reach the line crosses, just out
+        of its reach (a tower over the spot itself is fought there); the fire still taken on it, as metal
+party = the fewest free members, fastest first, that beat what of theirs can bring fire on the spot while the party
+        shoots the extractor down, and what meets them where they gather (found by halving; square law)
+loss  = the party's metal x (1 - sqrt(1 - (them/us)^2)) + the towers' fire on the walk
 v     = (worth - loss) / the slowest member's trip
 ```
 
 Spots are taken in order of an upper bound (worth / the quickest trip) and the search stops once no spot left can beat
-the best found. The best spot with v > 0 gets the party: `[ANV-RAIDP] f= sent n= of <free> to (x,z) v=`. Members get
-a `move` and, at a building of theirs, a target; never an attack-move. The party stays on its spot until it is seen with
-nothing of theirs left (`the spot is empty`), then weighs again from there with the same members. It comes back to the
-body when nothing pays or what reaches it beats it (`beaten where it stands`). Raiding members count as away for the
-body's posts (`leave`, `away`). The whole-army raid option values a spot the same way:
-`share x min(since / t_c, 1) x (extractor's value + spot metal x extraction x t_c)`. In memory (vs100 tape, self163,
-30 min): 105 parties sent by team 0.
+the best found. The best spot with v > 0 gets the party: `[ANV-RAIDP] f= sent n= of <free> to (x,z) v=`; with none,
+`[ANV-RAIDP] none` says why (no free member, extractors known, those no party wins at, those worth under the loss). Members
+walk the queued steps round the towers and, in reach of the extractor, get it as their target; never an attack-move
+(owner, 2026-12-07: "YOU STILL DONT SEEM TO AVOID SENTRIES WHEN RAIDING, THERE ARE A LOT OF OPEN SPOTS"). The party stays
+until the extractor is gone from what we know of theirs (`the extractor is gone`; a spot counted done once inside a
+member's sight ended parties with the extractor standing behind a rise: vs104, 48 parties, none killed), then weighs
+again from there with the same members. It comes back to the body when what reaches it beats it (`beaten where it
+stands`). A building of theirs killed while a party is out logs `[ANV-RAIDP] killed` with the nearest member's distance.
+Raiding members count as away for the body's posts (`leave`, `away`). Before (guessed spots): `present` = the share of
+their spots they hold sent 46 of 48 vs104 parties to ground with nothing on it.
 
 ## Their commander and ours in the army
 
