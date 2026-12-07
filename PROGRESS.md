@@ -5,6 +5,21 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: vs106 lost at 33:42; trades 0.24; vs106 is the gate tape
+
+- **Result**: LOSS at 33:42, commander killed at home by a Morty on radar (every cover `home:shot` from 33:00, 3 D-guns
+  all game). Below the same-map winners on both from 4:00; army above them 10:00-31:00 (3,132-10,682), extractors up to
+  29 at 14:00, then 15 at 18:00, 8 at 23:00, 1 at 30:00. Killed 17,061 metal, lost 70,888 (0.24; vs105 0.10).
+- **The changes**: `killed=` stays inside `mob=` and towers are out of it; no attack on their start (`base_t=0/0` on all
+  28 lines: no tower of theirs seen to measure, so it never acted). The army attacked only 14:16-14:37 (forecast 48
+  killed / 0 lost, truth 0 / 162 + 108 on the way out); `att=-` after. 0 FIGHT/PATROL/ATTACK orders (17,859 MOVE).
+- **Frame time**: 18 frames over 33 ms (vs105: 52), worst 53 ms at 20:25; `lab.out` worst in 6 of 9 minutes from 21:49,
+  `tower.setup`/`raid_paths.miss` 13-22 ms with no tower built, 2,016 `att.eval` in one frame at 19:27.
+- **Next (docs/spectator/vs106.md)**: the army spread over guard posts (8,600 `[ANV-POST] on=guard`, groups of 1-15 while
+  the army was 7-10.7k; BARb walked 37-55 through the middle from 13:30); our wrecks raised by 26 Graverobbers (113
+  raised, 107 of our 503 losses); the commander staying under fire at home; raids 44 of 49 beaten where they stand.
+- **Gate tape**: vs106 (`perf_check runs/vs106/g00:0 --to 33:00`), recorded by fd503ea.
+
 ## 2026-12-07: army trades and frame time before vs106 (owner: "fix the frame time and the army trades, then play vs106"; "you cant just spend pawns to twin guards and expect to win")
 
 - **Towers were counted as their army killed** (`attack`, army.rs). `killed = their_army_m x g.hp / their army's hp`
