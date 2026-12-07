@@ -331,6 +331,18 @@ idle. Each frame runs in the engine's order (the tape's `F f`, `E 3 f`, then the
 the world as the last sim left it, then the sim runs and its events are told. The brain's orders are applied at the
 start of the sim after the update that gave them: an AI's command goes out as a net message. That is the floor of
 the delay; the engine's own delay is not measured yet. So the late idle meets the next order there too (gate14).
+**On events, not frames** (2026-12-07, owner: "nothing will be per-frame"). The world jumps from event to event
+(`Play::advance_to`): between two events every flow is constant, so the stores, the builds and the reclaims are
+integrated over the span in one step, and the next event is computed (a store reaching empty, full or the converters'
+level; a build or reclaim done; a walk's arrival; a reload; an enemy able to come into reach, `calm`; a pending order;
+a slow update with sight to redraw). A walk is planned whole when it is ordered (`Trip`): legs cut at each ground
+square, frame by frame as the engine steps it, one event at its arrival. A builder's first step is paid on the frame it
+starts, as Recoil's `CBuilder::Update` steps it then (`start_build`); the frames after are the flow's. The driver
+(`examples/play.rs`) calls a brain only at its `Brain::due` frame and the world only at its own: the update of frame f
+reads the world as frame f-1 left it, then the world steps to f and tells its events, the engine's order. Checked against
+the per-frame world it replaced (vs113 tape, both teams): every birth and finish the same to the frame until the first
+fight (4:50), the one-frame drift of a build paid in shares where the old world paid it whole or not at all. Off by
+one, the drift compounds: an LLT done a frame late missed a slow pass and sent the commander to another spot.
 Modelled since 2026-12-07: BAR's extractor denier (an extractor order refused near an allied extractor unless it stands exactly on it), the stacking of a stronger extractor on a weaker one and the old one's refund at finish (`unit_mex_upgrade_reclaimer`); before, every Moho order failed in memory (sim self153: 9 `[ANV-DROP]`, none built). Not modelled (don't judge these here): features and their reclaim (a unit's reclaim is modelled since 2026-12-06: its health going, its whole metal back at the end) (geothermal vents (a feature): a vent-only kind stands only where the tape's engine gave it a site (`Map_findClosestBuildSite`), none on Comet Catcher Remake 1.8; before 2026-12-06 Geothermals stood anywhere (self73: 92 of them)), pathing (a cliff is no detour), acceleration and turning,
 accuracy and projectile flight (every shot hits at once), experience (health, fire rate, BAR's range growth), build slope, water beyond the depth test, a death script's length (a corpse stays listed one frame and answers questions as it stood), air, cloak,
 stockpiles, the D-gun, idle engagement by move state (an idle unit chases a target within its range plus `200 x moveState^2` and returns on its leash, Recoil `CMobileCAI::GenerateAttackCmd`, MobileCAI.cpp:1217; a mobile unit takes its lab's move state unless its def sets one, Unit.cpp:359-363, the Hammer holds position, armham.lua:22: the model's idle units fire only at what is in reach, 2026-12-06). Found against the engine's source (2026-12-04 audit, Recoil and BAR master), still to model:

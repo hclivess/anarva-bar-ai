@@ -199,7 +199,9 @@ third sooner than the engine did (vs110 against sim op111, the same orders; 2026
 new extractor's make at once, where the engine answers the last two slow updates' make (`CUnit::UpdateResources`), 0 then
 half, and only once BAR activates it. The two-update sum is modelled now (`play.rs` `made_hist`, sim op119 reproduced vs112's
 opening); the activation's delay is still unmodelled. The orders' net delay is modelled at its floor of one frame
-(gate14); the engine's measured delay is still to come. Each is listed in the README (*play*) and closes when the world models it, checked with
+(gate14); the engine's measured delay is still to come. Since the world runs on events (2026-12-07): a build or a stall is paid as a share of the
+span's flow where the engine pays each builder's step whole or not at all (one frame's drift under a shortage), and a
+walk is planned at its order along a straight line, so a target that moves is followed only at the walker's next look. Each is listed in the README (*play*) and closes when the world models it, checked with
 `play_check.py` against a recorded game.
 
 ## Terrain speed (exposed 2026-12-04)

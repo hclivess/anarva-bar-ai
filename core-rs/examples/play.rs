@@ -113,20 +113,49 @@ fn main() {
     // where the wall time goes: the brains' updates, the world's step, the events delivered (owner, 2026-12-07: "i can
     // accept 0.6s for 60 minutes"; a 12-minute game took 12.7 s while the brains' own timers summed to ~2.6 s)
     let (mut t_upd, mut t_step, mut t_ev) = (0.0f64, 0.0f64, 0.0f64);
-    for f in 0..=last {
+    // from event to event: the next frame anything happens is the earliest of the world's next event (the update of
+    // that frame, as the world steps to a frame right after its update and tells its events), a brain's next update that does something (`Brain::due`), and the
+    // driver's own second (the game's end, the series, the minute's lines). The frames between are no frames: the world
+    // jumps them in one step (`Play::advance_to`) and no brain is called
+    let mut f = 0;
+    let mut stops = 0u64;
+    let every = std::env::var_os("ANV_EVERY").is_some();
+    let mut why = [0u64; 4];
+    let mut wwhy: std::collections::BTreeMap<&'static str, u64> = Default::default();
+    let mut bwhy: std::collections::BTreeMap<&'static str, u64> = Default::default();
+    while f <= last {
+        let from = f;
+        let wd = w.borrow_mut().due();
+        let sec = from + (-from).rem_euclid(30);
+        let f_next = ais.iter().map(|(_, b)| b.due(from)).min().unwrap_or(i32::MAX).min(wd).min(sec).min(last).max(from);
+        // `ANV_EVERY`: every frame an update, for checking that the jumps skip only updates that do nothing
+        let f_next = if every { from } else { f_next };
+        f = f_next;
+        stops += 1;
+        {
+            let bd: Vec<i32> = ais.iter().map(|(_, b)| b.due(from)).collect();
+            let k = if bd[0] == f { 0 } else if bd.get(1) == Some(&f) { 1 } else if wd == f { 2 } else { 3 };
+            why[k] += 1;
+            if k == 2 { let r = w.borrow_mut().due_why(); *wwhy.entry(r).or_insert(0) += 1; }
+            if k < 2 { let r = ais[k].1.due_why(from); *bwhy.entry(r).or_insert(0) += 1; }
+        }
         let t0 = std::time::Instant::now();
-        deliver(&mut ais, &mut logs, &mut emit, Some(f), true);
+        w.borrow_mut().advance_to(f - 1);
         let t1 = std::time::Instant::now();
-        w.borrow_mut().step();
+        deliver(&mut ais, &mut logs, &mut emit, Some(f), true);
         let t2 = std::time::Instant::now();
+        w.borrow_mut().advance_to(f);
+        let t3 = std::time::Instant::now();
         deliver(&mut ais, &mut logs, &mut emit, Some(f), false);
-        t_upd += (t1 - t0).as_secs_f64();
-        t_step += (t2 - t1).as_secs_f64();
-        t_ev += t2.elapsed().as_secs_f64();
+        t_step += (t1 - t0).as_secs_f64() + (t3 - t2).as_secs_f64();
+        t_upd += (t2 - t1).as_secs_f64();
+        t_ev += t3.elapsed().as_secs_f64();
+        // the units in use over the frames jumped
+        let span = (f + 1 - from) as f64;
         for (t, (_, b)) in ais.iter().enumerate() {
             let u = units[t].entry(f / (30 * 60)).or_insert((0.0, 0.0));
-            u.0 += (b.world.own.len() + b.world.enemies.len()) as f64;
-            u.1 += 1.0;
+            u.0 += (b.world.own.len() + b.world.enemies.len()) as f64 * span;
+            u.1 += span;
         }
         // the game's end under `deathmode=com` (every real game's setup, `tools/run_match.py`), checked once a second:
         // the harness's lines as its widget writes them (`decided ... dead=true`, `RESULT winners=`), which `swing`
@@ -205,7 +234,9 @@ fn main() {
             println!("{line}");
             let _ = writeln!(summary, "{line}");
         }
+        f += 1;
     }
+    eprintln!("stops: {stops} of {} frames; brain0/brain1/world/sec {why:?}; world {wwhy:?}; brain {bwhy:?}", last + 1);
     for l in &mut logs {
         let _ = l.flush();
     }

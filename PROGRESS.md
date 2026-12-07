@@ -5,6 +5,24 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: the world on events: no frame stepped that nothing happens in
+
+- **The order** (owner, 2026-12-07): "rewrite the world model on events" / "nothing will be per-frame". The world model
+  (`core-rs/src/play.rs`) stepped every frame: each unit's walk, each builder's step, each weapon, each store.
+- **Now:** `Play::advance_to` jumps from event to event. The flows of a span are constant (`flow`: income, use and pull
+  per team, the shortage paid oldest first, energy first; the converters at their level) and integrated at once
+  (`integrate`); the next event is computed (`due_with`). A walk is planned whole at its order (`Trip`, cut at each ground
+  square). Combat looks only at units an enemy can reach (`calm`: the gap over the closing speed) or that reload. The
+  driver (`examples/play.rs`) calls each brain only at `Brain::due` and the world only at its own events.
+- **Checked against the per-frame world** (vs113 tape, both teams, 10 min): two off-by-ones found and fixed. The driver
+  gave the update of frame f after stepping to f (every order a frame late), and a builder's first step on its start
+  frame was missing (every build a frame long). One frame compounded: an LLT done at 2025 not 2024 missed the slow pass,
+  the commander went to another spot, 55 s of drift. Now every birth and finish is the same to the frame until the
+  first fight (4:50); at 10:00 metal 36.4/32.6 against 34.1/33.0, units 48/47 against 52/47.
+- **Measured** (60 in-memory minutes, game over at 28:28): 22.1 s, 0.78 s a game minute (before: 1.12). The world takes
+  2.5 s, the brains 11.4 s, the start ~8 s. Still ~78x the owner's 0.6 s for 60 minutes: the brains are next (a pick
+  only for the decision an event asks, the start's search).
+
 ## 2026-12-07: the loop on events: a pass only when something happened, each part only on its own events
 
 - **The order** (owner, 2026-12-07): "The whole loop becomes event-driven. Nothing runs per frame." The brain re-read the

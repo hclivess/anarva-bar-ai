@@ -128,6 +128,15 @@ world's: self06's first minute spent 19 s in the world's site search for 3 Float
 (fixed: the deepest point read once, the offset rings kept per radius), and 1.4 s before frame 0 on fields for move
 types no unit of either commander's build tree has (`pieces_ahead` now walks only the two trees).
 
+**On events** (2026-12-07): the world does not step frames. `Play::advance_to` integrates each span's constant flows
+(stores, builds, reclaims) at once and stops at the next event: a store at empty, full or the converters' level, a build
+or reclaim done, a walk's arrival (a walk is planned whole at its order, `Trip`, a leg per ground square), a reload, an
+enemy able to come into reach (`calm`), an order arriving, a sight redraw. The driver calls a brain only at
+`Brain::due`. The update of frame f reads the world as f-1 left it, then the world steps to f and tells its events; a
+builder's first step is paid on its start frame (`start_build`). Against the per-frame world it replaced (vs113 tape):
+the same to the frame until the first fight. `ANV_EVERY=1` gives every frame an update, to check that the jumps skip
+only updates that do nothing; the `stops:` line counts what stopped each jump.
+
 `tools/play_check.py <sim g00>` sets the world against the engine: each build paired with the same one in the game
 the tape came from. solo01 against e2e003: the lab at 20 s against 22 s, the first extractor 70 against 68, the first
 Constructor Bot 72 against 73, the first Tick 81 against 82; after that the games part (no enemy in solo01).

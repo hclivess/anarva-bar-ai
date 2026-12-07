@@ -355,6 +355,36 @@ impl Order {
     }
 }
 
+/// A walk planned whole: the line to the goal cut at each ground square (16 elmos, its speed holds within one), each leg
+/// with the frame it ends at (from the start), where and how fast. Where the unit is at any frame is read off it, so a
+/// walk is two events, the order and the arrival, as a player sees it: no look at each square
+#[derive(Clone, Debug)]
+pub struct Trip {
+    to: [f32; 3],
+    reach: f32,
+    from: i32,
+    start: [f32; 3],
+    legs: Vec<(f32, [f32; 3], [f32; 3])>,
+    arrive: i32,
+    blocked: bool,
+}
+
+impl Trip {
+    /// where and how fast at frame `f`
+    fn at(&self, f: i32) -> ([f32; 3], [f32; 3]) {
+        let s = (f - self.from) as f32;
+        let i = self.legs.partition_point(|l| l.0 < s);
+        match self.legs.get(i) {
+            None => (self.legs.last().map_or(self.start, |l| l.1), [0.0; 3]),
+            Some(l) => {
+                let (t0, p0) = if i == 0 { (0.0, self.start) } else { (self.legs[i - 1].0, self.legs[i - 1].1) };
+                let k = s - t0;
+                ([p0[0] + l.2[0] * k, 0.0, p0[2] + l.2[2] * k], l.2)
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Unit {
     pub id: i32,
@@ -362,6 +392,8 @@ pub struct Unit {
     pub def: i32,
     pub pos: [f32; 3],
     vel: [f32; 3],
+    /// the walk it is on, planned whole when ordered (`walk`)
+    trip: Option<Trip>,
     pub hp: f32,
     /// 0..1 while built; the commander, spawned whole, reads 0 as in the engine
     pub progress: f32,
@@ -390,7 +422,33 @@ pub struct Unit {
     rest_from: i32,
     /// the share of it reclaimed so far (0..1): taken whole at 1
     reclaimed: f32,
+    /// the next frame its orders are looked at (arrival, a square crossed, a wait over); i32::MAX: only an event wakes it
+    due: i32,
+    /// the nanoframe it adds build power to, and the unit it reclaims, between the frames it is looked at
+    build_on: Option<i32>,
+    reclaim_on: Option<i32>,
 }
+
+/// A team's flows between two events, per frame: what is made, used and asked, and the share of its need each builder
+/// and upkeep payer gets (all, or in a shortage the oldest first, as the engine steps its units in creation order)
+#[derive(Default, Clone, Debug)]
+struct Flow {
+    inc: [f32; 2],
+    used: [f32; 2],
+    pull: [f32; 2],
+    /// the stores' level the converters keep, and the converters' use a second
+    level: f32,
+    conv_s: f32,
+    /// unit -> share of its need paid (builders and upkeep payers)
+    paid: HashMap<i32, f32>,
+    /// unit -> its make a second (metal, energy) at these flows
+    make: HashMap<i32, [f32; 2]>,
+}
+
+/// Recoil `UNIT_SLOWUPDATE_RATE`: a unit's make, upkeep, healing and its command AI's look come every 15 frames
+const UNIT_SLOW: i32 = 15;
+/// a store this close to empty, full or the converters' level is at it (numeric guard)
+const AT: f32 = 1e-3;
 
 #[derive(Default, Clone, Debug)]
 pub struct Team {
@@ -413,7 +471,23 @@ pub struct Team {
 
 pub struct Play {
     pub facts: Facts,
-    defs: HashMap<i32, Def>,
+    defs: HashMap<i32, std::rc::Rc<Def>>,
+    /// each def's mover for the ground's speed factor, made once a def
+    movers: HashMap<i32, std::rc::Rc<crate::brain::ground::Mover>>,
+    /// the most any unit loaded can move in one frame (elmos): its speed at the ground's best factor. Bounds how soon
+    /// an enemy can come into a weapon's reach or a unit's sight
+    vmax: f32,
+    /// the best ground factor on this map (the terrain's speed map at its most, never below 1)
+    ground_best: f32,
+    /// each armed unit's next frame an enemy can be in its reach: before it, it neither looks for a target nor fires
+    /// (`calm_until`, set from the nearest enemy and the fastest closing speed; woken by a unit appearing near it)
+    calm: HashMap<i32, i32>,
+    /// per team, each enemy's next frame its sight or radar state can change; `sight_all`: look at all at the next look
+    /// (a unit of the team finished or lost: its sight changed)
+    sight_due: Vec<HashMap<i32, i32>>,
+    sight_all: Vec<bool>,
+    /// debug switch read once (`ANV_ORDERS`)
+    orders_log: bool,
     pub frame: i32,
     pub units: BTreeMap<i32, Unit>,
     pub teams: Vec<Team>,
@@ -518,6 +592,13 @@ impl Play {
         let mut p = Play {
             facts,
             defs: HashMap::default(),
+            movers: HashMap::default(),
+            vmax: 0.0,
+            ground_best: 1.0,
+            calm: HashMap::default(),
+            sight_due: vec![HashMap::default(); teams],
+            sight_all: vec![true; teams],
+            orders_log: std::env::var_os("ANV_ORDERS").is_some(),
             frame: -1,
             units: BTreeMap::new(),
             teams: vec![Team::default(); teams],
@@ -555,6 +636,7 @@ impl Play {
             pending: Vec::new(),
             sight: vec![HashMap::default(); teams],
         };
+        p.ground_best = p.terrain.values().flatten().copied().fold(1.0, f32::max);
         p.com_def = p.first_commander();
         // the team's own store: what the first answer had, less the commander's (it is counted with the units)
         let cd = p.def(p.com_def).storage;
@@ -597,9 +679,82 @@ impl Play {
     pub fn def(&mut self, d: i32) -> &Def {
         if !self.defs.contains_key(&d) {
             let x = load_def(&self.facts, d);
-            self.defs.insert(d, x);
+            let v = self.step_most(&x);
+            self.defs.insert(d, std::rc::Rc::new(x));
+            if v > self.vmax {
+                // a faster unit than any before: every calm and every sight forecast was made without it
+                self.vmax = v;
+                self.calm.clear();
+                self.sight_all.iter_mut().for_each(|a| *a = true);
+            }
         }
         &self.defs[&d]
+    }
+
+    /// the def, shared (no copy)
+    fn rdef(&mut self, d: i32) -> std::rc::Rc<Def> {
+        self.def(d);
+        self.defs[&d].clone()
+    }
+
+    /// the most a unit of this def moves in a frame: its speed at the ground's best (climbing and water only slow it)
+    fn step_most(&self, d: &Def) -> f32 {
+        let deep = d.depth_mod.iter().copied().fold(1.0, f32::max);
+        d.speed / FPS * self.ground_best * deep
+    }
+
+    /// a unit came to `p` without walking there (made, or put out of its lab): the calm of every armed enemy that
+    /// could now reach it ends, and every team's sight of it is looked at again
+    fn appear(&mut self, u: i32, _team: i32, _p: [f32; 3]) {
+        self.stir(u);
+        for d in &mut self.sight_due {
+            d.remove(&u);
+        }
+    }
+
+    /// the most `x` moves in a frame now: its def's most while on a trip, none standing (it stands until an order or an
+    /// arrival, both events)
+    fn moving(&self, x: &Unit) -> f32 {
+        match &x.trip {
+            Some(t) if t.arrive > self.frame || t.blocked => self.defs.get(&x.def).map_or(0.0, |d| self.step_most(d)),
+            _ => 0.0,
+        }
+    }
+
+    /// `u` appeared or began to move: its own calm is looked at again, and each enemy's calm is cut to when `u` can be in
+    /// its reach at their speeds now
+    fn stir(&mut self, u: i32) {
+        let f = self.frame;
+        self.calm.remove(&u);
+        let Some(x) = self.units.get(&u) else { return };
+        let (team, p, mu) = (x.team, x.pos, self.moving(x));
+        let cut: Vec<(i32, i32)> = self
+            .calm
+            .iter()
+            .filter(|(_, until)| **until > f)
+            .filter_map(|(a, until)| {
+                let y = self.units.get(a).filter(|y| y.team != team)?;
+                let df = self.defs.get(&y.def)?;
+                let r = df.weapons.iter().map(|w| w.range).fold(0.0, f32::max);
+                let gap = d2(&y.pos, &p) - r;
+                let close = mu + self.moving(y);
+                let k = if gap <= 0.0 {
+                    0
+                } else if close > 0.0 {
+                    (gap / close).floor().min((i32::MAX / 4) as f32) as i32
+                } else {
+                    return None;
+                };
+                (f + k < *until).then_some((*a, f + k))
+            })
+            .collect();
+        for (a, c) in cut {
+            if c <= f {
+                self.calm.remove(&a);
+            } else {
+                self.calm.insert(a, c);
+            }
+        }
     }
 
     fn rand(&mut self) -> f32 {
@@ -659,12 +814,19 @@ impl Play {
     /// The engine's speed factor on the ground under `pos` walking toward `to` (`ground::speed_mod`, as the brain's walk
     /// model costs it): the uphill slope and its normal from the heightmap, the water's depth, the terrain type
     fn ground_speed(&mut self, d: i32, pos: [f32; 3], to: [f32; 3]) -> f32 {
-        let df = self.def(d);
-        let m = crate::brain::ground::Mover {
-            slope_mod: df.slope_mod,
-            class: df.speed_class,
-            depth_mod: df.depth_mod.clone(),
-            ..Default::default()
+        let m = match self.movers.get(&d) {
+            Some(m) => m.clone(),
+            None => {
+                let df = self.def(d);
+                let m = std::rc::Rc::new(crate::brain::ground::Mover {
+                    slope_mod: df.slope_mod,
+                    class: df.speed_class,
+                    depth_mod: df.depth_mod.clone(),
+                    ..Default::default()
+                });
+                self.movers.insert(d, m.clone());
+                m
+            }
         };
         let (dx, dz) = (to[0] - pos[0], to[2] - pos[2]);
         let l = (dx * dx + dz * dz).sqrt();
@@ -852,7 +1014,7 @@ impl Play {
     fn new_unit(&mut self, team: i32, def: i32, pos: [f32; 3], facing: i32, built: bool) -> i32 {
         let id = self.next_id + team;
         self.next_id += 7;
-        let df = self.def(def).clone();
+        let df = self.rdef(def);
         self.truth.push(format!("born {} {team} {id} {} {:.0} {:.0}", self.frame, df.name, pos[0], pos[2]));
         let spot = if df.extracts > 0.0 {
             self.spots
@@ -871,6 +1033,7 @@ impl Play {
                 def,
                 pos,
                 vel: [0.0; 3],
+                trip: None,
                 hp: if built { df.health } else { (df.health * 0.0001).max(0.1) },
                 progress: 0.0,
                 built,
@@ -886,9 +1049,16 @@ impl Play {
                 conv_use: 0.0,
                 rest_from: self.frame,
                 reclaimed: 0.0,
+                due: if built { self.frame + 1 } else { i32::MAX },
+                build_on: None,
+                reclaim_on: None,
             },
         );
         self.place(id);
+        self.appear(id, team, pos);
+        if built {
+            self.sight_all[team as usize] = true;
+        }
         id
     }
 
@@ -910,9 +1080,372 @@ impl Play {
         }
     }
 
-    /// one sim frame
+    /// The world to frame `to`, event to event: between two events every unit moves, builds and reclaims at a constant
+    /// rate and every store fills or drains at a constant flow, so the frames between are one closed-form step
+    /// (`integrate`); at an event (`due`) the world does what happens then (`discrete`): an order applied, a unit's look
+    /// at its orders, a build or reclaim done, a shot, a look at sight, a store at empty, full or the converters' level,
+    /// the second's accounts. Nothing is stepped frame by frame
+    pub fn advance_to(&mut self, to: i32) {
+        while self.frame < to {
+            let flows: Vec<Flow> = (0..self.teams.len() as i32).map(|t| self.flow(t)).collect();
+            let next = self.due_with(&flows).min(to);
+            self.integrate(next - self.frame, &flows);
+            self.frame = next;
+            self.discrete();
+        }
+    }
+
+    /// one sim frame (the old driver's call)
     pub fn step(&mut self) {
-        self.frame += 1;
+        let to = self.frame + 1;
+        self.advance_to(to);
+    }
+
+    /// the next frame the world has something to do or tell
+    pub fn due(&mut self) -> i32 {
+        let flows: Vec<Flow> = (0..self.teams.len() as i32).map(|t| self.flow(t)).collect();
+        self.due_with(&flows)
+    }
+
+    pub fn due_why(&mut self) -> &'static str {
+        let flows: Vec<Flow> = (0..self.teams.len() as i32).map(|t| self.flow(t)).collect();
+        let d = self.due_with(&flows);
+        let g = self.frame;
+        if self.pending.iter().any(|p| p.3 + 1 == d) { return "pending"; }
+        if self.units.values().any(|x| x.due == d) {
+            let x = self.units.values().find(|x| x.due == d).unwrap();
+            return match x.queue.front() { Some(Order::Move(_)) => "unit-move", Some(Order::Fight(_)) => "unit-fight", Some(Order::Patrol(_)) => "unit-patrol", Some(Order::Attack(_)) => "unit-attack", Some(Order::Build{..}) => "unit-build", Some(Order::Guard(_)) => "unit-guard", Some(Order::Repair(_)) => "unit-repair", Some(Order::Reclaim(_)) => "unit-reclaim", _ => "unit-other" };
+        }
+        for x in self.units.values() {
+            if x.built && self.defs.get(&x.def).is_some_and(|df| !df.weapons.is_empty()) {
+                let c = self.calm.get(&x.id).copied().unwrap_or(i32::MIN);
+                let v = if c > g { c } else { x.reload.iter().copied().min().unwrap_or(g + 1) };
+                if v.max(g+1) == d { return if c > g { "calm" } else { "reload" }; }
+            }
+        }
+        if d % 30 == 0 { return "second"; }
+        if d % 15 == 0 { return "sight"; }
+        "other"
+    }
+
+    fn due_with(&self, flows: &[Flow]) -> i32 {
+        let g = self.frame;
+        // the second's accounts (income, usage, pull; the deep capture's positions)
+        let mut d = (g.div_euclid(FPS as i32) + 1) * FPS as i32;
+        for p in &self.pending {
+            d = d.min(p.3 + 1);
+        }
+        // each nanoframe's and reclaimed unit's rate, summed over the units on it: one pass
+        let mut build: HashMap<i32, f32> = HashMap::default();
+        let mut recl: HashMap<i32, f32> = HashMap::default();
+        for x in self.units.values() {
+            d = d.min(x.due);
+            if let Some(fr) = x.build_on.and_then(|b| self.units.get(&b)).filter(|b| !b.built) {
+                let bp = self.defs.get(&x.def).map_or(0.0, |d| d.build_speed);
+                let bt = self.defs.get(&fr.def).map_or(f32::EPSILON, |d| d.build_time.max(f32::EPSILON));
+                let paid = flows.get(x.team as usize).and_then(|fl| fl.paid.get(&x.id)).copied().unwrap_or(0.0);
+                *build.entry(fr.id).or_insert(0.0) += bp / bt / FPS * paid;
+            }
+            if let Some(e) = x.reclaim_on.and_then(|e| self.units.get(&e)) {
+                let rs = self.defs.get(&x.def).map_or(0.0, |d| d.reclaim_speed);
+                let bt = self.defs.get(&e.def).map_or(f32::EPSILON, |d| d.build_time.max(f32::EPSILON));
+                *recl.entry(e.id).or_insert(0.0) += rs / bt / FPS;
+            }
+            if x.built && self.defs.get(&x.def).is_some_and(|df| !df.weapons.is_empty()) {
+                let c = self.calm.get(&x.id).copied().unwrap_or(i32::MIN);
+                d = d.min(if c > g { c } else { x.reload.iter().copied().min().unwrap_or(g + 1) });
+            }
+        }
+        for (fr, r) in build {
+            if r > 0.0 {
+                d = d.min(g + ((1.0 - self.units[&fr].progress) / r).ceil().max(1.0) as i32);
+            }
+        }
+        for (e, r) in recl {
+            if r > 0.0 {
+                d = d.min(g + ((1.0 - self.units[&e].reclaimed) / r).ceil().max(1.0) as i32);
+            }
+        }
+        // sight is looked at with the slow update, the pairs that can have changed
+        let sight = if self.sight_all.iter().any(|a| *a) {
+            g + 1
+        } else {
+            self.sight_due.iter().flat_map(|m| m.values().copied()).min().unwrap_or(i32::MAX)
+        };
+        if sight < i32::MAX {
+            d = d.min((sight.max(g + 1) + UNIT_SLOW - 1).div_euclid(UNIT_SLOW) * UNIT_SLOW);
+        }
+        // a store at empty, full or the converters' level
+        for (t, fl) in flows.iter().enumerate() {
+            let sto = self.storage_of(t as i32);
+            let cur = self.teams[t].cur;
+            for r in 0..2 {
+                let net = fl.inc[r] - fl.used[r];
+                let mut cross = |k: f32| d = d.min(g + k.ceil().max(1.0) as i32);
+                if net < 0.0 && cur[r] > AT {
+                    cross(cur[r] / -net);
+                }
+                if net > 0.0 && cur[r] < sto[r] - AT {
+                    cross((sto[r] - cur[r]) / net);
+                }
+                if r == 1 && fl.level > 0.0 {
+                    if net < 0.0 && cur[1] > fl.level + AT {
+                        cross((cur[1] - fl.level) / -net);
+                    }
+                    if net > 0.0 && cur[1] < fl.level - AT {
+                        cross((fl.level - cur[1]) / net);
+                    }
+                }
+            }
+        }
+        d.max(g + 1)
+    }
+
+    fn storage_of(&self, t: i32) -> [f32; 2] {
+        let mut s = self.teams[t as usize].base_sto;
+        for x in self.units.values().filter(|x| x.team == t && x.built) {
+            if let Some(d) = self.defs.get(&x.def) {
+                s[0] += d.storage[0];
+                s[1] += d.storage[1];
+            }
+        }
+        s
+    }
+
+    /// A team's flows now. Every built unit makes its make, its negative upkeep, its wind; an upkeep payer pays its
+    /// energy (an extractor unpaid extracts nothing, Recoil `CUnit::SlowUpdate`); a builder draws build power x cost /
+    /// build time. With the store above empty all is paid; at empty the income goes to the oldest first, each whole
+    /// until the last, paid its share (the engine steps its units in creation order, `activeUnits`, a whole step or none:
+    /// over the frames, the marginal one's share). The converters (BAR `game_energy_conversion.lua`) take the energy
+    /// above the team's `mmLevel` at their capacity, and at the level what is left over
+    fn flow(&self, t: i32) -> Flow {
+        let mut fl = Flow::default();
+        let sto = self.storage_of(t);
+        let cur = self.teams[t as usize].cur;
+        fl.level = sto[1] * self.mm_level;
+        let mut base = [0.0f32; 2];
+        // (id, energy need a frame, metal it extracts a frame when paid)
+        let mut upkeep: Vec<(i32, f32, f32)> = Vec::new();
+        // (id, metal and energy need a frame)
+        let mut builders: Vec<(i32, [f32; 2])> = Vec::new();
+        // (id, energy capacity a second, efficiency)
+        let mut convs: Vec<(i32, f32, f32)> = Vec::new();
+        for x in self.units.values().filter(|x| x.team == t) {
+            let Some(df) = self.defs.get(&x.def) else { continue };
+            if x.built {
+                let mut m = [df.make[0], df.make[1]];
+                if df.upkeep[1] < 0.0 {
+                    m[1] -= df.upkeep[1];
+                }
+                if df.wind > 0.0 {
+                    m[1] += self.wind_now.min(df.wind);
+                }
+                base[0] += m[0];
+                base[1] += m[1];
+                fl.make.insert(x.id, m);
+                if df.upkeep[1] > 0.0 {
+                    upkeep.push((x.id, df.upkeep[1] / FPS, df.extracts * x.spot / FPS));
+                } else if df.extracts > 0.0 {
+                    let e = fl.make.get_mut(&x.id).expect("made");
+                    e[0] += df.extracts * x.spot;
+                    base[0] += df.extracts * x.spot;
+                }
+                if let Some((c, eff)) = df.conv {
+                    convs.push((x.id, c, eff));
+                }
+            }
+            if let Some(f) = x.build_on.and_then(|f| self.units.get(&f)).filter(|f| !f.built) {
+                if let Some(fd) = self.defs.get(&f.def) {
+                    let share = df.build_speed / fd.build_time.max(f32::EPSILON) / FPS;
+                    builders.push((x.id, [fd.cost[0] * share, fd.cost[1] * share]));
+                }
+            }
+        }
+        let inc_e = base[1] / FPS;
+        // energy: upkeep and builders, by age
+        let mut need_e: Vec<(i32, f32)> = upkeep.iter().map(|u| (u.0, u.1)).chain(builders.iter().map(|b| (b.0, b.1[1]))).collect();
+        need_e.sort_by_key(|n| n.0);
+        let dem_e: f32 = need_e.iter().map(|n| n.1).sum();
+        let mut fe: HashMap<i32, f32> = HashMap::default();
+        if cur[1] <= AT && dem_e > inc_e {
+            let mut left = inc_e;
+            for &(id, n) in &need_e {
+                let k = if n > 0.0 { (left / n).clamp(0.0, 1.0) } else { 1.0 };
+                left -= n * k;
+                fe.insert(id, k);
+            }
+        } else {
+            for &(id, _) in &need_e {
+                fe.insert(id, 1.0);
+            }
+        }
+        let paid_up: f32 = upkeep.iter().map(|u| u.1 * fe[&u.0]).sum();
+        // metal: base, extraction paid, and the builders' metal at their energy share
+        let mut inc_m = base[0] / FPS;
+        for &(id, _, ext) in &upkeep {
+            let k = fe[&id];
+            inc_m += ext * k;
+            if let Some(m) = fl.make.get_mut(&id) {
+                m[0] += ext * FPS * k;
+            }
+        }
+        // converters, the best first
+        convs.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
+        let cap: f32 = convs.iter().map(|c| c.1).sum::<f32>() / FPS;
+        let paid_b_e0: f32 = builders.iter().map(|b| b.1[1] * fe[&b.0]).sum();
+        let surplus = inc_e - paid_up - paid_b_e0;
+        let conv = if cap <= 0.0 {
+            0.0
+        } else if cur[1] > fl.level + AT {
+            cap
+        } else if cur[1] >= fl.level - AT {
+            surplus.clamp(0.0, cap)
+        } else {
+            0.0
+        };
+        fl.conv_s = conv * FPS;
+        let mut left = fl.conv_s;
+        for &(id, c, eff) in &convs {
+            let a = left.min(c).max(0.0);
+            left -= c;
+            inc_m += a * eff / FPS;
+            if let Some(m) = fl.make.get_mut(&id) {
+                m[0] += a * eff;
+            }
+        }
+        let mut need_m: Vec<(i32, f32)> = builders.iter().map(|b| (b.0, b.1[0] * fe[&b.0])).collect();
+        need_m.sort_by_key(|n| n.0);
+        let dem_m: f32 = need_m.iter().map(|n| n.1).sum();
+        let mut fm: HashMap<i32, f32> = HashMap::default();
+        if cur[0] <= AT && dem_m > inc_m {
+            let mut left = inc_m;
+            for &(id, n) in &need_m {
+                let k = if n > 0.0 { (left / n).clamp(0.0, 1.0) } else { 1.0 };
+                left -= n * k;
+                fm.insert(id, k);
+            }
+        }
+        let mut used = [0.0f32, paid_up + conv];
+        let mut pull = [0.0f32, upkeep.iter().map(|u| u.1).sum::<f32>() + cap.min(conv.max(0.0))];
+        for &(id, n) in &builders {
+            let k = fe[&id] * fm.get(&id).copied().unwrap_or(1.0);
+            used[0] += n[0] * k;
+            used[1] += n[1] * k;
+            pull[0] += n[0];
+            pull[1] += n[1];
+            fl.paid.insert(id, k);
+        }
+        for &(id, _, _) in &upkeep {
+            fl.paid.insert(id, fe[&id]);
+        }
+        fl.inc = [inc_m, inc_e];
+        fl.used = used;
+        fl.pull = pull;
+        fl
+    }
+
+    /// `dt` frames at the flows: stores, builds, reclaims, movement, the slow updates' healing and make answers
+    fn integrate(&mut self, dt: i32, flows: &[Flow]) {
+        if dt <= 0 {
+            return;
+        }
+        let (f0, k) = (self.frame, dt as f32);
+        for _ in 0..dt {
+            self.update_wind();
+        }
+        for (t, fl) in flows.iter().enumerate() {
+            let sto = self.storage_of(t as i32);
+            let level = fl.level;
+            let tm = &mut self.teams[t];
+            for r in 0..2 {
+                let was = tm.cur[r];
+                let mut c = was + (fl.inc[r] - fl.used[r]) * k;
+                // a crossing is an event: the step ends on it
+                if r == 1 && level > 0.0 && (was - level) * (c - level) < 0.0 {
+                    c = level;
+                }
+                if c > sto[r] {
+                    tm.waste[r] += c - sto[r];
+                    c = sto[r];
+                }
+                tm.cur[r] = c.max(0.0);
+                tm.acc[0][r] += fl.inc[r] * k;
+                tm.acc[1][r] += fl.used[r] * k;
+                tm.acc[2][r] += fl.pull[r] * k;
+            }
+            if fl.conv_s > 0.0 || tm.mm_use.is_some() || fl.level > 0.0 && fl.conv_s > 0.0 {
+                tm.mm_use = Some(fl.conv_s);
+            }
+        }
+        // builds and reclaims
+        let work: Vec<(i32, i32, f32)> = self
+            .units
+            .values()
+            .filter_map(|b| b.build_on.map(|f| (b.id, f, flows.get(b.team as usize).and_then(|fl| fl.paid.get(&b.id)).copied().unwrap_or(0.0))))
+            .collect();
+        for (b, f, paid) in work {
+            let bp = self.units.get(&b).and_then(|x| self.defs.get(&x.def)).map_or(0.0, |d| d.build_speed);
+            let Some(fd) = self.units.get(&f).filter(|x| !x.built).and_then(|x| self.defs.get(&x.def)).cloned() else { continue };
+            let share = bp / fd.build_time.max(f32::EPSILON) / FPS * paid * k;
+            if share <= 0.0 {
+                continue;
+            }
+            let x = self.units.get_mut(&f).expect("frame");
+            x.progress = (x.progress + share).min(1.0);
+            x.hp = (x.hp + fd.health * share).min(fd.health);
+            x.rest_from = f0 + dt;
+        }
+        let recl: Vec<(i32, i32)> = self.units.values().filter_map(|b| b.reclaim_on.map(|e| (b.id, e))).collect();
+        for (b, e) in recl {
+            let rs = self.units.get(&b).and_then(|x| self.defs.get(&x.def)).map_or(0.0, |d| d.reclaim_speed);
+            let Some(ed) = self.units.get(&e).and_then(|x| self.defs.get(&x.def)).cloned() else { continue };
+            let x = self.units.get_mut(&e).expect("reclaimed");
+            x.reclaimed += rs / ed.build_time.max(f32::EPSILON) / FPS * k;
+            x.hp = (x.hp - ed.health * rs / ed.build_time.max(f32::EPSILON) / FPS * k).max(0.0);
+        }
+        // movement, and each unit's slow updates in the step (healing, the flank's swing, the make it answers)
+        let (mw, mh) = (self.map_w, self.map_h);
+        let ids: Vec<i32> = self.units.keys().copied().collect();
+        for u in ids {
+            let (moved, d, team, built) = {
+                let x = &self.units[&u];
+                (x.trip.as_ref().map(|t| t.at(f0 + dt)), x.def, x.team, x.built)
+            };
+            if let Some((p, v)) = moved {
+                let (nx, nz) = (p[0].clamp(0.0, mw), p[2].clamp(0.0, mh));
+                let y = self.elevation(nx, nz);
+                let x = self.units.get_mut(&u).expect("u");
+                x.pos = [nx, y, nz];
+                x.vel = v;
+            }
+            let n = (f0 + dt + u).div_euclid(UNIT_SLOW) - (f0 + u).div_euclid(UNIT_SLOW);
+            if n <= 0 || !built {
+                continue;
+            }
+            let Some(df) = self.defs.get(&d).cloned() else { continue };
+            let make = flows.get(team as usize).and_then(|fl| fl.make.get(&u)).copied().unwrap_or([0.0; 2]);
+            let conv = flows.get(team as usize).filter(|_| df.conv.is_some()).map(|fl| fl.conv_s);
+            let end = f0 + dt;
+            let x = self.units.get_mut(&u).expect("u");
+            for _ in 0..n.min(3) {
+                x.made = [(x.made_hist[0][0] + x.made_hist[1][0]) / 2.0, (x.made_hist[0][1] + x.made_hist[1][1]) / 2.0];
+                x.made_hist = [make, x.made_hist[0]];
+            }
+            for _ in 0..n {
+                x.flank.slow(&df.flank);
+            }
+            if x.hp < df.health {
+                let idle = if end - x.rest_from > df.idle_time { df.heal[1] } else { 0.0 };
+                x.hp = (x.hp + (idle + df.heal[0]) * n as f32).min(df.health);
+            }
+            if let (Some((c, eff)), Some(_)) = (df.conv, conv) {
+                x.conv_use = if eff > 0.0 { (make[0] / eff).min(c) } else { 0.0 };
+            }
+        }
+    }
+
+    /// what happens at this frame
+    fn discrete(&mut self) {
         let f = self.frame;
         self.corpses.retain(|c| c.1 >= f);
         let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending).into_iter().partition(|p| p.3 < f);
@@ -920,34 +1453,35 @@ impl Play {
         for (u, o, opt, _) in now {
             self.apply(u, o, opt);
         }
-        if let Some(w) = std::env::var("ANV_DRAW").ok().and_then(|v| v.parse::<i32>().ok()).filter(|&w| f == w + 900) {
-            for (b, (bd, fd, e, ok, tried)) in std::mem::take(&mut self.draw) {
-                let (bn, fname) = (self.def(bd).name.clone(), self.def(fd).name.clone());
-                eprintln!("DRAW f={w} #{b} {bn} on {fname} e/s={:.1} steps={ok}/{tried}", e / 30.0);
-            }
+        // builds done
+        let done: Vec<i32> = self.units.values().filter(|x| !x.built && x.progress >= 1.0 - 1e-5).map(|x| x.id).collect();
+        for u in done {
+            self.finish(u);
         }
-        self.update_wind();
-        self.economy();
-        let ids: Vec<i32> = self.units.keys().copied().collect();
+        // reclaims done
+        let gone: Vec<i32> = self.units.values().filter(|x| x.reclaimed >= 1.0 - 1e-5).map(|x| x.id).collect();
+        for e in gone {
+            self.reclaimed(e);
+        }
+        let ids: Vec<i32> = self.units.values().filter(|x| x.due <= f).map(|x| x.id).collect();
         for u in ids {
-            if self.units.contains_key(&u) {
+            if self.units.get(&u).is_some_and(|x| x.due <= f) {
                 self.act(u);
             }
         }
         self.combat();
         // the engine's sight is redrawn as units move and tells the AI each enemy entering and leaving it (13-16): the
-        // brain runs on those events, never polls for them. Looked at with the slow update, as the engine's LOS
-        // updates a unit's sight when it has moved a square
-        if self.frame % 15 == 0 {
+        // brain runs on those events, never polls for them. Looked at with the slow update
+        if f % UNIT_SLOW == 0 {
             self.sight_events();
         }
-        if self.frame % FPS as i32 == 0 {
+        if f % FPS as i32 == 0 {
             // where the armed mobile units stand, each second, as the deep capture samples a real game (`d_pos`)
             let at: Vec<String> = self
                 .units
                 .values()
                 .filter(|u| u.built && self.defs.get(&u.def).is_some_and(|d| !d.weapons.is_empty() && d.speed > 0.0 && d.build_speed <= 0.0))
-                .map(|u| format!("pos {} {} {} {} {:.0} {:.0}", self.frame, u.team, u.id, self.defs[&u.def].name, u.pos[0], u.pos[2]))
+                .map(|u| format!("pos {} {} {} {} {:.0} {:.0}", f, u.team, u.id, self.defs[&u.def].name, u.pos[0], u.pos[2]))
                 .collect();
             self.truth.extend(at);
             for t in &mut self.teams {
@@ -959,217 +1493,116 @@ impl Play {
         }
     }
 
-    fn economy(&mut self) {
-        // a unit's make and upkeep come in its slow update (Recoil `CUnit::SlowUpdate`, every UNIT_SLOWUPDATE_RATE = 15
-        // frames, the units spread over them): half a second's worth at once, the upkeep all or nothing beside the
-        // builders' steps of every frame. Paid every frame before the builders, upkeep came first and a stall never cut
-        // extraction; the engine cuts it (rs052: 7 extractors, metal 11.2 -> 6.6/s)
-        let slow = 15;
-        let du = slow as f32 / FPS;
-        let ids: Vec<i32> = self.units.keys().copied().filter(|u| (self.frame + u).rem_euclid(slow) == 0).collect();
-        for u in ids {
-            let (t, d, built, spot) = {
-                let x = &self.units[&u];
-                (x.team as usize, x.def, x.built, x.spot)
-            };
-            if !built {
-                continue;
-            }
-            let df = self.def(d).clone();
-            let frame = self.frame;
-            if let Some(x) = self.units.get_mut(&u) {
-                x.flank.slow(&df.flank);
-                // healing (Recoil `CUnit::SlowUpdate`): below its most, `idleAutoHeal` once rested past `idleTime`,
-                // and `autoHeal` always
-                if x.hp < df.health {
-                    let idle = if frame - x.rest_from > df.idle_time { df.heal[1] } else { 0.0 };
-                    x.hp = (x.hp + idle + df.heal[0]).min(df.health);
-                }
-            }
-            let mut made = [df.make[0], df.make[1]];
-            // a negative upkeep is a production (BAR's solars: energyUpkeep -20)
-            if df.upkeep[1] < 0.0 {
-                made[1] -= df.upkeep[1];
-            }
-            if df.wind > 0.0 {
-                made[1] += self.wind_now.min(df.wind);
-            }
-            let up = df.upkeep[1].max(0.0) * du;
-            let cu = self.units[&u].conv_use;
-            let tm = &mut self.teams[t];
-            // an upkeep the team can't pay stops the unit's own work (an extractor without energy extracts nothing:
-            // `if (UseResources(positiveUpkeep * 0.5f)) ... AddResources({metalExtract * 0.5f, 0})`)
-            let on = up <= 0.0 || tm.cur[1] >= up;
-            if on && up > 0.0 {
-                tm.cur[1] -= up;
-                tm.acc[1][1] += up;
-                tm.acc[2][1] += up;
-            }
-            if on && df.extracts > 0.0 {
-                made[0] += df.extracts * spot;
-            }
-            // a converter: made unconditionally, its use taken when the store holds it (Recoil `CUnit::SlowUpdate`:
-            // `AddResources(resourcesUncondMake); UseResources(resourcesUncondUse);`)
-            if let Some((_, eff)) = df.conv {
-                made[0] += cu * eff;
-                let take = cu * du;
-                if take > 0.0 && tm.cur[1] >= take {
-                    tm.cur[1] -= take;
-                    tm.acc[1][1] += take;
-                }
-                tm.acc[2][1] += take;
-            }
-            tm.cur[0] += made[0] * du;
-            tm.cur[1] += made[1] * du;
-            tm.acc[0][0] += made[0] * du;
-            tm.acc[0][1] += made[1] * du;
-            let x = self.units.get_mut(&u).expect("live");
-            x.made = [(x.made_hist[0][0] + x.made_hist[1][0]) / 2.0, (x.made_hist[0][1] + x.made_hist[1][1]) / 2.0];
-            x.made_hist = [made, x.made_hist[0]];
-        }
-        // converters: BAR's gadget (`game_energy_conversion.lua` GameFrame) takes one team a frame, each once in 15
-        // (`resourceRefreshRate`): the energy above the level, `eCur - eStor * mmLevel`, is spread over the converters by
-        // efficiency, the best first, half a second's capacity at most (`resourceFraction`); each converter in turn gets
-        // its own capacity until the use runs out (`UpdateMetalMakers`), and the team's use a second is published as `mmUse`
-        let refresh = 15;
-        for t in 0..self.teams.len() as i32 {
-            if self.frame.rem_euclid(refresh) != t % refresh {
-                continue;
-            }
-            let mut steps: Vec<(f32, Vec<(i32, f32)>)> = Vec::new();
-            let ids: Vec<i32> = self.units.keys().copied().collect();
-            for id in ids {
-                let x = &self.units[&id];
-                if x.team != t || !x.built {
+    /// a nanoframe done: built, told, its builders' orders ended (`done_building`) and those on it looked at
+    fn finish(&mut self, f: i32) {
+        let df = {
+            let d = self.units[&f].def;
+            self.rdef(d)
+        };
+        let frame = self.frame;
+        let x = self.units.get_mut(&f).expect("frame");
+        x.built = true;
+        x.progress = 1.0;
+        x.hp = df.health;
+        x.due = frame + 1;
+        let (xt, xp) = (x.team, x.pos);
+        self.sight_all[xt as usize] = true;
+        self.truth.push(format!("done {frame} {xt} {f} {} {:.0} {:.0}", df.name, xp[0], xp[2]));
+        self.ev(xt, vec![6.0, f as f64]);
+        // BAR's `unit_mex_upgrade_reclaimer`: an extractor done over another (within 10 of its centre) destroys it and
+        // refunds its metal cost to the new one's team
+        if df.extracts > 0.0 {
+            let beneath: Vec<(i32, i32, i32, [f32; 3])> = self
+                .units
+                .values()
+                .filter(|y| y.id != f && y.built && d2(&y.pos, &xp) <= 10.0)
+                .map(|y| (y.id, y.team, y.def, y.pos))
+                .collect();
+            for (e, et, ed, ep) in beneath {
+                let (ext, cost, name) = {
+                    let d = self.def(ed);
+                    (d.extracts, d.cost[0], d.name.clone())
+                };
+                if ext <= 0.0 {
                     continue;
                 }
-                if let Some((c, e)) = self.def(x.def).conv {
-                    match steps.iter_mut().find(|s| s.0 == e) {
-                        Some(s) => s.1.push((id, c)),
-                        None => steps.push((e, vec![(id, c)])),
-                    }
-                }
+                self.teams[xt as usize].cur[0] += cost;
+                self.truth.push(format!("reclaimed {frame} {et} {e} {name} {:.0} {:.0} {xt}", ep[0], ep[2]));
+                self.units.remove(&e);
+                self.unplace(e);
+                self.sight_all[et as usize] = true;
+                self.ev(et, vec![10.0, e as f64, -1.0]);
+                self.lost(e);
             }
-            if steps.is_empty() && self.teams[t as usize].mm_use.is_none() {
-                continue;
-            }
-            steps.sort_by(|a, b| b.0.total_cmp(&a.0));
-            let sto = self.storage(t);
-            let tm = &self.teams[t as usize];
-            let mut amount = tm.cur[1] - sto[1] * self.mm_level;
-            let mut e_conv = 0.0f32;
-            for (_, us) in &steps {
-                let cap: f32 = us.iter().map(|u| u.1).sum();
-                if cap > 1.0 {
-                    if amount > 1.0 {
-                        let step = (cap * refresh as f32 / FPS).min(amount);
-                        e_conv += step;
-                        amount -= step;
-                    } else {
-                        break;
-                    }
-                }
-            }
-            let use_s = FPS / refresh as f32 * e_conv;
-            let mut left = use_s;
-            for (_, us) in &steps {
-                for &(id, c) in us {
-                    let a = if left > 0.0 { left.min(c).max(0.0) } else { 0.0 };
-                    left -= c;
-                    if let Some(x) = self.units.get_mut(&id) {
-                        x.conv_use = a;
-                    }
-                }
-            }
-            self.teams[t as usize].mm_use = Some(use_s);
         }
-        for t in 0..self.teams.len() as i32 {
-            let sto = self.storage(t);
-            let tm = &mut self.teams[t as usize];
-            for r in 0..2 {
-                if tm.cur[r] > sto[r] {
-                    tm.waste[r] += tm.cur[r] - sto[r];
-                    tm.cur[r] = sto[r];
-                }
-            }
+        self.done_building(f);
+        // the lab or a helper on it looks at its order now
+        let on: Vec<i32> = self.units.values().filter(|b| b.build_on == Some(f)).map(|b| b.id).collect();
+        for b in on {
+            let x = self.units.get_mut(&b).expect("b");
+            x.build_on = None;
+            x.due = x.due.min(frame);
         }
     }
 
-    /// a build step of `bp` on nanoframe `f`, paid by team `t` if it holds the share; true when it finished it
-    fn build_step(&mut self, t: i32, f: i32, bp: f32, builder: i32) -> bool {
-        let Some(fr) = self.units.get(&f) else { return false };
-        if fr.built {
-            return false;
+    /// `e` reclaimed whole: its metal to the reclaimer's team, gone, the reclaimers' orders done
+    fn reclaimed(&mut self, e: i32) {
+        let frame = self.frame;
+        let Some((ep, ed, et)) = self.units.get(&e).map(|x| (x.pos, x.def, x.team)) else { return };
+        let by: Vec<i32> = self.units.values().filter(|y| y.reclaim_on == Some(e)).map(|y| y.id).collect();
+        let t = by.first().and_then(|b| self.units.get(b)).map_or(et, |b| b.team);
+        let (cost, name) = {
+            let d = self.def(ed);
+            (d.cost[0], d.name.clone())
+        };
+        self.teams[t as usize].cur[0] += cost;
+        self.truth.push(format!("reclaimed {frame} {et} {e} {name} {:.0} {:.0} {t}", ep[0], ep[2]));
+        self.units.remove(&e);
+        self.unplace(e);
+        self.sight_all[et as usize] = true;
+        self.ev(et, vec![10.0, e as f64, -1.0]);
+        let on: Vec<i32> = self
+            .units
+            .values()
+            .filter(|y| matches!(y.queue.front(), Some(Order::Reclaim(r)) if *r == e))
+            .map(|y| y.id)
+            .collect();
+        for b in on {
+            self.pop(b);
         }
-        let df = self.def(fr.def).clone();
-        let share = bp / df.build_time / FPS;
-        let need = [df.cost[0] * share, df.cost[1] * share];
-        let win = std::env::var("ANV_DRAW").ok().and_then(|v| v.parse::<i32>().ok()).filter(|&w| t == 0 && self.frame >= w && self.frame < w + 900);
-        let bdef = self.units.get(&builder).map_or(-1, |b| b.def);
-        let fdef = self.units[&f].def;
-        let tm = &mut self.teams[t as usize];
-        if win.is_some() {
-            let x = self.draw.entry(builder).or_insert((bdef, fdef, 0.0, 0, 0));
-            x.4 += 1;
-            if tm.cur[0] >= need[0] && tm.cur[1] >= need[1] {
-                x.2 += if std::env::var_os("ANV_DRAW_M").is_some() { need[0] } else { need[1] };
-                x.3 += 1;
-            }
-        }
-        tm.acc[2][0] += need[0];
-        tm.acc[2][1] += need[1];
-        if tm.cur[0] < need[0] || tm.cur[1] < need[1] {
-            return false;
-        }
-        tm.cur[0] -= need[0];
-        tm.cur[1] -= need[1];
-        tm.acc[1][0] += need[0];
-        tm.acc[1][1] += need[1];
-        let x = self.units.get_mut(&f).expect("frame");
-        x.progress = (x.progress + share).min(1.0);
-        x.rest_from = self.frame;
-        x.hp = (x.hp + df.health * share).min(df.health);
-        if x.progress >= 1.0 {
-            x.built = true;
-            x.hp = df.health;
-            let (xt, xp) = (x.team, x.pos);
-            self.truth.push(format!("done {} {xt} {f} {} {:.0} {:.0}", self.frame, df.name, xp[0], xp[2]));
-            self.ev(t, vec![6.0, f as f64]);
-            // BAR's `unit_mex_upgrade_reclaimer`: an extractor done over another (within 10 of its centre) destroys it and
-            // refunds its metal cost to the new one's team
-            if df.extracts > 0.0 {
-                let beneath: Vec<(i32, i32, i32, [f32; 3])> = self
-                    .units
-                    .values()
-                    .filter(|y| y.id != f && y.built && d2(&y.pos, &xp) <= 10.0)
-                    .map(|y| (y.id, y.team, y.def, y.pos))
-                    .collect();
-                for (e, et, ed, ep) in beneath {
-                    let (ext, cost, name) = {
-                        let d = self.def(ed);
-                        (d.extracts, d.cost[0], d.name.clone())
-                    };
-                    if ext <= 0.0 {
-                        continue;
-                    }
-                    self.teams[xt as usize].cur[0] += cost;
-                    self.truth.push(format!("reclaimed {} {et} {e} {name} {:.0} {:.0} {xt}", self.frame, ep[0], ep[2]));
-                    self.units.remove(&e);
-                    self.unplace(e);
-                    self.ev(et, vec![10.0, e as f64, -1.0]);
-                }
-            }
-            let _ = builder;
-            return true;
-        }
-        false
+        self.lost(e);
     }
 
+    /// `e` is gone: those working on it or ordered at it look at their orders the next frame
+    fn lost(&mut self, e: i32) {
+        let frame = self.frame;
+        for x in self.units.values_mut() {
+            let at = x.build_on == Some(e)
+                || x.reclaim_on == Some(e)
+                || matches!(x.queue.front(), Some(Order::Attack(r) | Order::Guard(r) | Order::Repair(r) | Order::Reclaim(r)) if *r == e);
+            if at {
+                x.build_on = x.build_on.filter(|b| *b != e);
+                x.reclaim_on = x.reclaim_on.filter(|b| *b != e);
+                x.due = x.due.min(frame + 1);
+            }
+        }
+        self.calm.remove(&e);
+    }
+
+    fn wake_by(&mut self, u: i32, at: i32) {
+        if let Some(x) = self.units.get_mut(&u) {
+            x.due = x.due.min(at);
+        }
+    }
     /// the unit's order done: next one, the engine's word, and idle when none is left
     fn pop(&mut self, u: i32) {
         let Some(x) = self.units.get_mut(&u) else { return };
         x.queue.pop_front();
         x.vel = [0.0; 3];
+        x.trip = None;
+        x.build_on = None;
+        x.reclaim_on = None;
+        x.due = x.due.min(self.frame + 1);
         let (t, empty) = (x.team, x.queue.is_empty());
         self.ev(t, vec![22.0, u as f64]);
         if empty {
@@ -1177,51 +1610,117 @@ impl Play {
         }
     }
 
-    /// toward p at the def's speed; true when there (within `reach`)
+    fn halt(&mut self, u: i32) {
+        if let Some(x) = self.units.get_mut(&u) {
+            x.vel = [0.0; 3];
+            x.trip = None;
+        }
+    }
+
+    /// Toward p at the def's speed on the ground it crosses, planned whole at the order (`Trip`) and looked at again at
+    /// the arrival. True when there (within `reach`)
     fn walk(&mut self, u: i32, p: [f32; 3], reach: f32) -> bool {
-        let (pos, d) = {
+        let f = self.frame;
+        let p = [p[0].clamp(0.0, self.map_w), p[1], p[2].clamp(0.0, self.map_h)];
+        let (pos, d, same) = {
             let x = &self.units[&u];
-            (x.pos, x.def)
+            let same = x.trip.as_ref().filter(|t| t.to == p && t.reach == reach).map(|t| (t.arrive, t.blocked));
+            (x.pos, x.def, same)
         };
-        let sp = self.def(d).speed / FPS * self.ground_speed(d, pos, p);
+        if let Some((arrive, blocked)) = same {
+            if blocked {
+                return false;
+            }
+            if f >= arrive {
+                self.halt(u);
+                return true;
+            }
+            self.wake_by(u, arrive);
+            return false;
+        }
+        let speed = self.def(d).speed / FPS;
+        let sp0 = speed * self.ground_speed(d, pos, p);
         let dist = d2(&pos, &p);
         // within one step of reach is there: the step left would be lost to rounding (self01: 178.0006 from a site
         // reached at 178, a step of 0.0006 a frame that never landed, the commander stood still for 9 minutes)
-        if dist <= reach + sp {
-            self.units.get_mut(&u).expect("u").vel = [0.0; 3];
+        if dist <= reach + sp0 {
+            self.halt(u);
             return true;
         }
-        if sp <= 0.0 {
-            return false;
+        let (ux, uz) = ((p[0] - pos[0]) / dist, (p[2] - pos[2]) / dist);
+        // the distance along the line to the next square's edge
+        let edge = |x: f32, v: f32| {
+            if v > 0.0 {
+                ((x / 16.0).floor() * 16.0 + 16.0 - x) / v
+            } else if v < 0.0 {
+                (x - (x / 16.0).floor() * 16.0) / -v
+            } else {
+                f32::INFINITY
+            }
+        };
+        // frame by frame as the engine steps it: each frame's step at the speed of the square it starts in, and there
+        // once within one step of reach. Whole frames in each square, so a leg ends where a frame starts
+        let (mut cur, mut left, mut t) = (pos, dist - reach, 0i32);
+        let mut legs = Vec::new();
+        let mut blocked = false;
+        loop {
+            let sp = speed * self.ground_speed(d, cur, p);
+            if left <= sp {
+                break;
+            }
+            if sp <= 0.0 {
+                blocked = true;
+                break;
+            }
+            // the first frame that starts past the square's edge, and the first within a step of reach
+            let past = (edge(cur[0], ux).min(edge(cur[2], uz)) / sp).floor().min(1e7) as i32 + 1;
+            let stop = ((left - sp) / sp).ceil().max(1.0).min(1e7) as i32;
+            let n = past.min(stop);
+            let go = n as f32 * sp;
+            cur = [cur[0] + ux * go, 0.0, cur[2] + uz * go];
+            left -= go;
+            t += n;
+            legs.push((t as f32, cur, [ux * sp, 0.0, uz * sp]));
+            if n == stop {
+                break;
+            }
         }
-        let k = sp.min(dist - reach) / dist;
-        let (dx, dz) = ((p[0] - pos[0]) * k, (p[2] - pos[2]) * k);
-        let (nx, nz) = ((pos[0] + dx).clamp(0.0, self.map_w), (pos[2] + dz).clamp(0.0, self.map_h));
-        let y = self.elevation(nx, nz);
+        let arrive = f + t.max(1);
         let x = self.units.get_mut(&u).expect("u");
-        x.pos = [nx, y, nz];
-        x.vel = [dx, 0.0, dz];
+        x.vel = legs.first().map_or([0.0; 3], |l| l.2);
+        x.trip = Some(Trip { to: p, reach, from: f, start: pos, legs, arrive, blocked });
+        if !blocked {
+            x.due = x.due.min(arrive);
+        }
+        self.stir(u);
         false
     }
 
+    /// A unit's look at its orders, at its due frame: it sets what the unit does until the next (a walk, a build, a
+    /// reclaim) and when it looks again
     fn act(&mut self, u: i32) {
+        let f = self.frame;
         let (t, d, built, head, pos) = {
-            let x = &self.units[&u];
+            let x = self.units.get_mut(&u).expect("u");
+            x.due = i32::MAX;
             (x.team, x.def, x.built, x.queue.front().cloned(), x.pos)
         };
         if !built {
             return;
         }
         if self.ending.contains(&u) {
-            // its order ends at its slow update (the phase `economy` pays at); it stands till then
-            if (self.frame + u).rem_euclid(15) == 0 {
+            // its build order ends at its own slow update
+            let r = (f + u).rem_euclid(UNIT_SLOW);
+            if r == 0 {
                 self.ending.remove(&u);
                 self.pop(u);
+            } else {
+                self.wake_by(u, f + UNIT_SLOW - r);
             }
             return;
         }
-        let df = self.def(d).clone();
         let Some(o) = head else { return };
+        let df = self.rdef(d);
         match o {
             Order::Done(_) => self.pop(u),
             Order::Move(p) => {
@@ -1230,14 +1729,19 @@ impl Play {
                 }
             }
             Order::Fight(p) | Order::Patrol(p) => {
-                // a fighter holds to shoot at what is in reach (its weapons fire in `combat`)
                 if self.target_in_range(u).is_some() {
-                    self.units.get_mut(&u).expect("u").vel = [0.0; 3];
+                    // it stands and fights; its command AI looks again at its slow update
+                    self.halt(u);
+                    self.wake_by(u, f + UNIT_SLOW);
                     return;
                 }
                 if self.walk(u, p, SQ) && matches!(o, Order::Fight(_)) {
                     self.pop(u);
+                    return;
                 }
+                // an enemy can come into reach when its calm ends
+                let c = self.calm.get(&u).copied().unwrap_or(f + 1);
+                self.wake_by(u, c.max(f + 1));
             }
             Order::Attack(e) => {
                 let Some(ep) = self.units.get(&e).map(|x| x.pos) else {
@@ -1246,35 +1750,32 @@ impl Play {
                 };
                 let r = df.weapons.iter().map(|w| w.range).fold(0.0, f32::max);
                 self.walk(u, ep, r * 0.9);
+                // the target moves: looked at again with the command AI's slow update
+                self.wake_by(u, f + UNIT_SLOW);
             }
             Order::Build { def, pos: site, facing } => {
                 if !df.mobile {
-                    // a lab: makes the unit at itself
-                    let f = match self.units[&u].making {
-                        Some(f) if self.units.contains_key(&f) => f,
+                    let fr = match self.units[&u].making {
+                        Some(x) if self.units.contains_key(&x) => x,
                         _ => {
-                            let f = self.new_unit(t, def, pos, 0, false);
-                            self.units.get_mut(&u).expect("lab").making = Some(f);
-                            self.ev(t, vec![5.0, f as f64, u as f64]);
-                            f
+                            let x = self.new_unit(t, def, pos, 0, false);
+                            self.units.get_mut(&u).expect("lab").making = Some(x);
+                            self.ev(t, vec![5.0, x as f64, u as f64]);
+                            x
                         }
                     };
-                    // done either by its own step or by a builder guarding the lab (`Guard` helps what the lab makes, its
-                    // step can be the last): the lab lets it out either way, as the engine's factory does once the unit
-                    // is finished (Recoil `CFactory::FinishBuild`). Left to its own step, a unit finished by an assisting
-                    // builder held the queue for good (sim self67 14:48-30:00: Bot Lab #1070 `making` a finished unit,
-                    // 34 lab decisions all game, the store full)
-                    let done_by_other = self.units.get(&f).is_some_and(|x| x.built);
-                    if done_by_other || self.build_step(t, f, df.build_speed, u) {
-                        // out in front of the lab (south: facing 0), done
+                    if self.units.get(&fr).is_some_and(|x| x.built) {
                         let (_, zs) = self.foot(d, self.units[&u].facing);
                         let out = [pos[0], 0.0, (pos[2] + zs as f32 * SQ / 2.0 + SQ * 2.0).min(self.map_h)];
                         let out = [out[0], self.elevation(out[0], out[2]), out[2]];
-                        let nu = self.units.get_mut(&f).expect("made");
+                        let nu = self.units.get_mut(&fr).expect("made");
                         nu.pos = out;
+                        self.appear(fr, t, out);
                         self.units.get_mut(&u).expect("lab").making = None;
-                        self.ev(t, vec![7.0, f as f64]);
+                        self.ev(t, vec![7.0, fr as f64]);
                         self.pop(u);
+                    } else {
+                        self.start_build(u, fr);
                     }
                     return;
                 }
@@ -1282,71 +1783,38 @@ impl Play {
                 if !self.walk(u, site, r) {
                     return;
                 }
-                // a frame of ours on the site: built on; a free site: begun; anything else: the order fails
                 let sq = self.squares(def, site, facing, 0);
                 let there = sq.first().and_then(|s| self.occ.get(s).copied());
-                let f = match there {
-                    Some(f) if self.units.get(&f).is_some_and(|x| x.team == t && x.def == def && !x.built) => f,
-                    // taken: the order fails, unless what stands there is a weaker extractor this one stacks on (`free`)
+                let fr = match there {
+                    Some(x) if self.units.get(&x).is_some_and(|y| y.team == t && y.def == def && !y.built) => x,
                     _ => {
                         if !self.free(def, site, facing, 0, None) {
                             self.pop(u);
                             return;
                         }
-                        let f = self.new_unit(t, def, site, facing, false);
-                        self.ev(t, vec![5.0, f as f64, u as f64]);
-                        f
+                        let x = self.new_unit(t, def, site, facing, false);
+                        self.ev(t, vec![5.0, x as f64, u as f64]);
+                        x
                     }
                 };
-                if self.build_step(t, f, df.build_speed, u) {
-                    self.done_building(f);
-                }
+                self.start_build(u, fr);
             }
             Order::Reclaim(e) => {
-                let Some((ep, ed, et)) = self.units.get(&e).map(|x| (x.pos, x.def, x.team)) else {
+                let Some(ep) = self.units.get(&e).map(|x| x.pos) else {
                     self.pop(u);
                     return;
                 };
-                let er = self.def(ed).radius;
+                let er = self.units.get(&e).map(|x| x.def).map_or(0.0, |ed| self.def(ed).radius);
                 if !self.walk(u, ep, df.build_dist + er) {
                     return;
                 }
-                let (bt, cost, ehealth) = {
-                    let d = self.def(ed);
-                    (d.build_time, d.cost[0], d.health)
-                };
-                let x = self.units.get_mut(&e).expect("reclaimed");
-                x.reclaimed += df.reclaim_speed / bt / FPS;
-                // and its health with it, as the engine shows a reclaim (Recoil `CUnit::AddBuildPower`, reclaim of a unit
-                // standing: `health += maxHealth * step`, step negative); the Brain reads the share left from it
-                x.hp = (x.hp - ehealth * df.reclaim_speed / bt / FPS).max(0.0);
-                if x.reclaimed >= 1.0 {
-                    // taken: its metal to the reclaimer's team (capped by the store at the economy pass), no wreck, and
-                    // the engine's destroyed event with no attacker
-                    self.teams[t as usize].cur[0] += cost;
-                    let name = self.def(ed).name.clone();
-                    self.truth.push(format!("reclaimed {} {et} {e} {name} {:.0} {:.0} {t}", self.frame, ep[0], ep[2]));
-                    self.units.remove(&e);
-                    self.unplace(e);
-                    self.ev(et, vec![10.0, e as f64, -1.0]);
-                    let on: Vec<i32> = self
-                        .units
-                        .values()
-                        .filter(|y| matches!(y.queue.front(), Some(Order::Reclaim(r)) if *r == e))
-                        .map(|y| y.id)
-                        .collect();
-                    for b in on {
-                        self.pop(b);
-                    }
-                }
-                let _ = pos;
+                self.units.get_mut(&u).expect("u").reclaim_on = Some(e);
             }
             Order::Guard(g) | Order::Repair(g) => {
                 let Some(gx) = self.units.get(&g).cloned() else {
                     self.pop(u);
                     return;
                 };
-                // the frame to help: the target itself while built, or what it is making (a lab, a builder)
                 let job = if !gx.built {
                     Some(g)
                 } else if let Some(m) = gx.making.filter(|m| self.units.contains_key(m)) {
@@ -1363,12 +1831,12 @@ impl Play {
                     }
                 };
                 let reach = df.build_dist + self.def(gx.def).radius;
-                match job {
-                    Some(f) => {
-                        let fp = self.units[&f].pos;
-                        let fr = self.def(self.units[&f].def).radius;
-                        if self.walk(u, fp, df.build_dist + fr) && self.build_step(t, f, df.build_speed, u) {
-                            self.done_building(f);
+                match job.filter(|j| self.units.get(j).is_some_and(|x| !x.built)) {
+                    Some(j) => {
+                        let jp = self.units[&j].pos;
+                        let jr = self.def(self.units[&j].def).radius;
+                        if self.walk(u, jp, df.build_dist + jr) {
+                            self.start_build(u, j);
                         }
                     }
                     None => {
@@ -1376,15 +1844,47 @@ impl Play {
                             self.pop(u);
                         } else {
                             self.walk(u, gx.pos, reach);
+                            // what it guards takes up a job: seen at its command AI's slow update
+                            self.wake_by(u, f + UNIT_SLOW);
                         }
                     }
                 }
-                let _ = pos;
             }
         }
     }
 
-    /// a structure finished by builders: each whose order was on it moves on
+    /// a builder set on a nanoframe: the engine's builder steps it in the frame it reaches it (Recoil `CBuilder::Update`
+    /// after the command AI's start), so that frame's step is paid here, whole or not at all as each step is; the frames
+    /// after are the flow's (`integrate`)
+    fn start_build(&mut self, u: i32, fr: i32) {
+        let Some(x) = self.units.get(&u) else { return };
+        if x.build_on == Some(fr) {
+            return;
+        }
+        let (t, bp) = (x.team as usize, self.defs.get(&x.def).map_or(0.0, |d| d.build_speed));
+        self.units.get_mut(&u).expect("u").build_on = Some(fr);
+        let Some(fd) = self.units.get(&fr).filter(|y| !y.built).and_then(|y| self.defs.get(&y.def)).cloned() else { return };
+        let share = bp / fd.build_time.max(f32::EPSILON) / FPS;
+        let need = [fd.cost[0] * share, fd.cost[1] * share];
+        let tm = &mut self.teams[t];
+        tm.acc[2][0] += need[0];
+        tm.acc[2][1] += need[1];
+        if tm.cur[0] < need[0] || tm.cur[1] < need[1] {
+            return;
+        }
+        tm.cur[0] -= need[0];
+        tm.cur[1] -= need[1];
+        tm.acc[1][0] += need[0];
+        tm.acc[1][1] += need[1];
+        let y = self.units.get_mut(&fr).expect("frame");
+        y.progress = (y.progress + share).min(1.0);
+        y.hp = (y.hp + fd.health * share).min(fd.health);
+        y.rest_from = self.frame;
+        if y.progress >= 1.0 - 1e-5 {
+            self.finish(fr);
+        }
+    }
+
     fn done_building(&mut self, f: i32) {
         let (fd, fp, team) = {
             let x = &self.units[&f];
@@ -1405,14 +1905,41 @@ impl Play {
     }
 
     fn sight_events(&mut self) {
+        let f = self.frame;
         for t in 0..self.teams.len() as i32 {
-            let now: Vec<(i32, (bool, bool))> =
-                self.units.values().filter(|e| e.team != t).map(|e| (e.id, self.visible(t, e))).collect();
+            let all = std::mem::replace(&mut self.sight_all[t as usize], false);
+            let viewers: Vec<([f32; 3], f32, f32)> = self
+                .units
+                .values()
+                .filter(|x| x.team == t && x.built)
+                .filter_map(|x| self.defs.get(&x.def).map(|d| (x.pos, d.los, d.radar)))
+                .collect();
+            let enemies: Vec<(i32, [f32; 3], f32)> = self
+                .units
+                .values()
+                .filter(|e| e.team != t)
+                .filter(|e| all || self.sight_due[t as usize].get(&e.id).is_none_or(|&d| d <= f))
+                .map(|e| (e.id, e.pos, self.defs.get(&e.def).map_or(self.vmax, |d| self.step_most(d))))
+                .collect();
             let mut evs = Vec::new();
-            let was = std::mem::take(&mut self.sight[t as usize]);
-            let mut next: HashMap<i32, (bool, bool)> = HashMap::default();
-            for (id, (los, radar)) in now {
-                let (l0, r0) = was.get(&id).copied().unwrap_or((false, false));
+            for (id, p, ve) in enemies {
+                // in sight or on radar of the nearest viewer that has it; the margin to the nearest edge of any viewer's
+                // sight or radar is how far the two must close or part before it changes
+                let (mut los, mut radar, mut margin) = (false, false, f32::INFINITY);
+                for &(vp, l, r) in &viewers {
+                    let d = d2(&vp, &p);
+                    los |= d <= l;
+                    radar |= d <= r;
+                    margin = margin.min((d - l).abs());
+                    if r > 0.0 {
+                        margin = margin.min((d - r).abs());
+                    }
+                }
+                let radar = los || radar;
+                let close = ve + self.vmax;
+                let k = if close > 0.0 { (margin / close).floor().min((i32::MAX / 4) as f32) as i32 } else { i32::MAX / 4 };
+                self.sight_due[t as usize].insert(id, f + k.max(1));
+                let (l0, r0) = self.sight[t as usize].get(&id).copied().unwrap_or((false, false));
                 if los != l0 {
                     evs.push(vec![if los { 13.0 } else { 14.0 }, id as f64]);
                 }
@@ -1420,10 +1947,15 @@ impl Play {
                     evs.push(vec![if radar { 15.0 } else { 16.0 }, id as f64]);
                 }
                 if los || radar {
-                    next.insert(id, (los, radar));
+                    self.sight[t as usize].insert(id, (los, radar));
+                } else {
+                    self.sight[t as usize].remove(&id);
                 }
             }
-            self.sight[t as usize] = next;
+            // the gone leave the lists (the engine tells their end as destroyed, not as leaving sight)
+            let units = &self.units;
+            self.sight[t as usize].retain(|id, _| units.contains_key(id));
+            self.sight_due[t as usize].retain(|id, _| units.contains_key(id));
             for e in evs {
                 self.ev(t, e);
             }
@@ -1460,6 +1992,9 @@ impl Play {
     }
 
     fn target_in_range(&self, u: i32) -> Option<i32> {
+        if self.calm.get(&u).is_some_and(|&c| c > self.frame) {
+            return None;
+        }
         let x = &self.units[&u];
         let df = self.defs.get(&x.def)?;
         let r = df.weapons.iter().map(|w| w.range).fold(0.0, f32::max);
@@ -1474,18 +2009,57 @@ impl Play {
     }
 
     fn combat(&mut self) {
-        let ids: Vec<i32> = self.units.keys().copied().collect();
+        let f = self.frame;
+        // only the units whose calm is over and a weapon is loaded look
+        let ids: Vec<i32> = self
+            .units
+            .values()
+            .filter(|x| x.built && self.calm.get(&x.id).is_none_or(|&c| c <= f) && x.reload.iter().any(|&r| r <= f))
+            .map(|x| x.id)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
         let mut hits: Vec<(i32, i32, f32, i32)> = Vec::new();
+
         for u in ids {
+            if self.calm.get(&u).is_some_and(|&c| c > f) {
+                continue;
+            }
             let (x, df) = {
-                let x = self.units[&u].clone();
-                if !x.built {
+                let x = &self.units[&u];
+                if !x.built || self.defs.get(&x.def).is_some_and(|d| d.weapons.is_empty()) {
                     continue;
                 }
-                let df = self.def(x.def).clone();
+                let x = x.clone();
+                let df = self.rdef(x.def);
                 (x, df)
             };
             if df.weapons.is_empty() {
+                continue;
+            }
+            if x.reload.iter().all(|&r| r > f) {
+                continue;
+            }
+            // none within reach: none can be before the gap to one closes at the speeds they move at now (a unit standing
+            // stays till an order or an arrival moves it, and a trip begun cuts the calm then: `stir`)
+            let maxr = df.weapons.iter().map(|w| w.range).fold(0.0, f32::max);
+            let mu = self.moving(&x);
+            let mut calm = i32::MAX / 4;
+            let mut inside = false;
+            for e in self.units.values().filter(|e| e.team != x.team) {
+                let gap = d2(&e.pos, &x.pos) - maxr;
+                if gap <= 0.0 {
+                    inside = true;
+                    break;
+                }
+                let close = mu + self.moving(e);
+                if close > 0.0 {
+                    calm = calm.min((gap / close).floor().min((i32::MAX / 4) as f32) as i32);
+                }
+            }
+            if !inside {
+                self.calm.insert(u, f + calm.max(1));
                 continue;
             }
             for (i, w) in df.weapons.iter().enumerate() {
@@ -1568,10 +2142,12 @@ impl Play {
                 let xp = self.units[&e].pos;
                 let name = self.defs.get(&ed).map_or_else(|| ed.to_string(), |d| d.name.clone());
                 self.truth.push(format!("dead {} {t} {e} {name} {:.0} {:.0} {bt}", self.frame, xp[0], xp[2]));
+                self.sight_all[t as usize] = true;
                 if let Some(x) = self.units.remove(&e) {
                     self.corpses.push((x, self.frame + 1));
                 }
                 self.unplace(e);
+                self.lost(e);
                 self.ev(t, vec![10.0, e as f64, by as f64]);
                 if bt >= 0 {
                     self.ev(bt, vec![18.0, e as f64]);
@@ -1602,12 +2178,19 @@ impl Play {
                     None => {}
                 }
                 t.orders[3] += u32::from(build_cut);
-                if same.is_some() && std::env::var_os("ANV_ORDERS").is_some() {
+                if same.is_some() && self.orders_log {
                     eprintln!("[ORD] f={frame} t={} u={u} same={same:?} from={:?} to={:?} at={:?}", x.team, x.queue.front().map(|f| f.id_params()), o.id_params(), x.pos);
                 }
             }
             x.queue.clear();
             x.vel = [0.0; 3];
+            x.trip = None;
+            x.build_on = None;
+            x.reclaim_on = None;
+            x.due = frame;
+        }
+        if x.queue.is_empty() {
+            x.due = frame;
         }
         x.queue.push_back(o);
     }
@@ -1841,6 +2424,9 @@ impl Play {
                 if let Some(x) = self.units.get_mut(&c.unitId).filter(|x| x.team == team) {
                     x.queue.clear();
                     x.vel = [0.0; 3];
+                    x.trip = None;
+                    x.build_on = None;
+                    x.reclaim_on = None;
                 }
                 let _ = CMD_STOP;
             }

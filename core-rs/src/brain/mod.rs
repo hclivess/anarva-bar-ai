@@ -2359,6 +2359,36 @@ impl Brain {
         self.wake = self.next_wake(g, f);
     }
 
+    /// The first frame from `from` on at which an update does anything: the first update; a pick or the army's run going on;
+    /// the order watch when an event came or an order's wait runs out; the slow pass on its frame when an event came or
+    /// its wake falls due; the army's on its own. Between, an update returns at once, so it is not called: the driver
+    /// jumps to this frame (`examples/play.rs`), as the engine would call it there
+    pub fn due(&self, from: i32) -> i32 {
+        if self.start_m < 0.0 || self.army_run.is_some() || !self.pick_queue.is_empty() {
+            return from;
+        }
+        // the first frame from x on that is r modulo m
+        let at = |x: i32, m: i32, r: i32| x + (r - x).rem_euclid(m);
+        let mut d = i32::MAX;
+        if !self.order_watch.is_empty() || !self.order_late.is_empty() {
+            d = if self.dirty { from } else { from.max(self.watch_wake) };
+        }
+        let s = if self.dirty { from } else { from.max(self.wake) };
+        d = d.min(at(s, SLOW, 0));
+        let a = if self.army_dirty { from } else { from.max(self.wake) };
+        d.min(at(a, 2 * SLOW, SLOW / 2))
+    }
+
+    pub fn due_why(&self, from: i32) -> &'static str {
+        if self.start_m < 0.0 { return "start"; }
+        if self.army_run.is_some() { return "army_run"; }
+        if !self.pick_queue.is_empty() { return "pick_queue"; }
+        let d = self.due(from);
+        if (!self.order_watch.is_empty() || !self.order_late.is_empty()) && d == (if self.dirty { from } else { from.max(self.watch_wake) }) { return if self.dirty {"watch-dirty"} else {"watch-wake"}; }
+        if d % SLOW == 0 { return if self.dirty {"slow-dirty"} else { ["?","cadence","watch","store","enemy"][self.wake_why.min(4)] }; }
+        if self.army_dirty { "army-dirty" } else { "army-wake" }
+    }
+
     /// The next frame a pass is due with no event to tell it: the earliest of
     /// - a store reaching full or empty at the flows measured now (an overflow or a stall changes what pays);
     /// - an order's wait running out (`watch_wake`);
