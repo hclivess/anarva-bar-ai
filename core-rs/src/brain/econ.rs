@@ -5880,11 +5880,18 @@ impl Brain {
                             flows_kept.borrow_mut().clear();
                             let mut bv = bv0;
                             let mut bo = bo0.clone();
+                            // the kept plan's own terms (`made=`, `x=`, `spill=`), logged with it: the line read `got=264993[e+6
+                            // armlab at 5 (lab kind)]` and why Solars x5 beat the extractor first 16 times over was not in the
+                            // log (vs113 f=301; the extractor at 1176,3336 left 16th, the 2nd extractor at 4:02)
+                            let mut bn = String::new();
                             if kind.is_some() {
                                 *resume.borrow_mut() = None;
                                 rec_out.borrow_mut().take();
                                 match eval(&bo) {
-                                    Some(r) => bv = r.0,
+                                    Some(r) => {
+                                        bv = r.0;
+                                        bn = r.1;
+                                    }
                                     None => {
                                         lab_as.set(None);
                                         flows_kept.borrow_mut().clear();
@@ -5905,6 +5912,7 @@ impl Brain {
                                     match eval(&o) {
                                         Some(r) if r.0 < bv => {
                                             bv = r.0;
+                                            bn = r.1.clone();
                                             bo = o;
                                             let extra = bo.len() - bo.iter().enumerate().filter(|(k, m)| !bo[..*k].contains(m)).count();
                                             let name = kind.and_then(|out| self.def(jobs[out].def)).map_or(String::new(), |d| format!("{} ", d.name));
@@ -5920,7 +5928,7 @@ impl Brain {
                                 let extra = bo.len() - bo.iter().enumerate().filter(|(k, m)| !bo[..*k].contains(m)).count();
                                 let name = self.def(jobs[out].def).map_or("?", |d| d.name.as_str());
                                 let at = bo.iter().position(|&m| m == l).unwrap_or(0);
-                                tried.push((bo[0], bv, format!("e+{extra} {name} at {at} ") + "(lab kind)"));
+                                tried.push((bo[0], bv, format!("e+{extra} {name} at {at} (lab kind) ") + &bn));
                             }
                             if won.as_ref().is_none_or(|w| bv < w.0) {
                                 won = Some((bv, bo, kind));

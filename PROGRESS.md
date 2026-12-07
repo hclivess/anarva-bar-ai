@@ -5,6 +5,32 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: vs113 lost at 23:22; the ledger shows the opening regressed from 51903ca on, bisected in memory
+
+- **Result**: LOSS at 23:22 (Comet Catcher Remake 1.8, Armada against Cortex). Killed 4,600, lost 29,706. Below the
+  same-map winners on both from 3:00. Spectator: docs/spectator/vs113.md. The income read (82106ab) acted: `mInc` equals
+  the truth at 13 of 17 minutes (vs112: 2.0 all game).
+- **The ledger** (`tools/ledger.py`, new; owner: "you keep going forward and regressing"): vs95-vs108 held the opening
+  near the winners' (lab at 56-58 s, first constructor at 80-82 s, 3 extractors at 2:00); from vs109 (51903ca) it fell
+  and every later game is worse (vs112, vs113: 1 extractor until 4:00, 2 cells at the winners' median against vs105's 12).
+- **Bisected in memory** (vs113 tape, both teams ours, 5 min; each commit built in a worktree outside `runs/`):
+  32d71f6 lab 50 s, constructor 73 s, 5 extractors at 2:00 (9 cells); 51903ca lab 152 s (5); 9c5cef9 (4); 676b789 (5);
+  ef65842 and 82106ab lab 92 s, constructor 157 s, 2 extractors at 2:00 (2), as vs113 played. The world reproduces
+  the real games' regression, so it is the gate for the opening (PROCESS.md §5b, the ratchet).
+- **The mechanism, the same in all four**: the f=1 plan is the winners' pattern (an extractor, Solars, the lab, then
+  extractors; `army_from=inf`, horizon 1641 s), and an early replan throws it away on a trigger that should not change
+  it: at f=1006 (0:33) "stale: economy" for m=615 e=1128 against a forecast of m=622 e=1100 (51903ca, 9c5cef9); at f=196
+  (0:06) "their clock set by its own lab" (676b789 on). The new search, with their raid at 91 s, puts six Solars and the
+  lab 8th (`f=196 mex@1176,3336:got=525648[e+6 armlab lab7 made=4838 x=34993 spill=78930]` against the lab first
+  `452800[e+6 lab0 made=4343 x=17413 spill=54017]`): once a raid is foreseen the valuation turns away from the lab, where
+  a player builds it *because* the raid comes (the winners' plants at 1:09-1:21, Rovers right after).
+- **Reverting was not the fix** (owner: "you are reverting instead of learning?"): the four commits' aims (the lab kind,
+  the raid clock) stay; the work is the replan trigger and the lab's worth under a foreseen raid, checked in memory
+  against 32d71f6's ledger before any real game.
+- **perf_check on vs113: FAIL** (questions a unit in use above the first half's busiest at 14-18 min, 151.9 against
+  106.3; slowest frame 31 ms). The growth is `waypoint@raid_paths.tail` (4.2 to 18.0 a unit) and `raid_paths.miss`
+  (1.2 to 7.7): raid paths searched again as the army grows. vs109 stays the gate tape until it passes.
+
 ## 2026-12-07: vs112 lost at 40:25; our metal income was read as the commander's alone all game
 
 - **Result**: LOSS at 40:25 (Comet Catcher Remake 1.8, Armada against Cortex), decided by 16:00 (2 units, no buildings).

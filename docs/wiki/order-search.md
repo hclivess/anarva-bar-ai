@@ -139,7 +139,7 @@ waits on; rs145). So candidate plans are played forward from `sim_state` (every 
 - **The site's lab kind:** labs searched on one site are one job in the order (one site holds one building), the one worth
   most kept; the plan then plays its best order again with each other lab of that site in the lab's place (`lab_as`),
   each climbing its own step through the order (`labsteps`), and keeps the better, logged as `e+K <lab>` in the plan's
-  terms (`(lab kind)` when it won at the kept lab's step). Played only at the step the kept lab had climbed to, another
+  terms (`(lab kind)` when it won at the kept lab's step, followed by that plan's own `made=`, `x=` and `spill=`). Played only at the step the kept lab had climbed to, another
   kind lost where its own step was elsewhere (vs110 f=1: the Bot Lab 5th after one extractor). The lab's value has no clock (what its
   units and constructors make over the horizon); the plan has the commander's time it takes and the raid it meets.
   Kept by value alone, the Hovercraft Platform took the Comet Catcher site (sim op110 f=1006: `armvp v=7401 t=25 under

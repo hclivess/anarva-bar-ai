@@ -662,6 +662,14 @@ to work on. `--map "<map>"` compares with the players who won 1v1 on that map (i
 rule; without it, all 1v1 winners. Reads real runs and in-memory ones (`runs/sim/<name>`) alike.
 `python -I tools/vs_winners.py --map "Supreme Isthmus v2.1" --minutes 8 runs/sim/wind01`
 
+#### `ledger.py`: every game of the series, so a regression shows where it came in
+One row per game (`runs/vsNN` in order, then any run given, real or in memory): metal income, extractors and army at
+the chosen minutes, the opener (extractors and energy before the lab, the lab's and the first constructor's second)
+and the result. Each cell is marked against the same-map winners (`+` at their median, `~` in their spread, `-` below)
+and `v` where it is worse than an earlier game of ours reached. The ratchet in [PROCESS.md](PROCESS.md) §5b: every
+change is played in memory before and after on the gate tape and set side by side here.
+`python -I tools/ledger.py --minutes 1,2,4,8,12 runs/sim/before runs/sim/after`
+
 #### `game_view.py`: the truth against what we believed
 Joins one of our games' deep capture (what happened) with Anarvā's log (what it knew and decided). `blind` lists each
 of our losses with whether its killer was seen, heard or targeted; `timeline` shows truth and decisions frame by frame;

@@ -75,6 +75,24 @@ Log every decision with its alternatives, so the next game shows what it weighed
    constructors, energy, the army the first raid needs) failed eleven times when changed one term at a time
    (2026-11-26, PROGRESS.md). Check the replay view for what else moves with the gap before building a fix.
 
+## 5b. The ratchet: no change may undo what an earlier one got right
+
+Owner, 2026-12-07: "you dont have any fucking systematic approach, you keep going forward and regressing" / "you are
+reverting instead of learning?". The ledger showed it: the opening held the winners' pattern from vs95 to vs108 (lab at
+56-58 s, 3 extractors at 2:00), and the four commits that "fixed" it from 51903ca on each made it worse (vs112, vs113:
+1 extractor until 4:00). Each was judged by one game against its own aim and never against what came before.
+
+1. **The ledger is the scoreboard.** `python -I tools/ledger.py` lists every game of the series against the same-map
+   winners, cell by cell (`+` at their median, `~` in their spread, `-` below, `v` worse than an earlier game of ours).
+2. **Every change is played in memory on the gate tape before and after**, with the code before it as the baseline:
+   `play.exe runs/<gate>/g00/tape_0.txt runs/sim/<name> --teams 2 --minutes 12` for both, then
+   `ledger.py --from 999 runs/sim/<before> runs/sim/<after>`. A cell that turns `v` is a regression: find its mechanism
+   in the two logs (the decision lines that differ first) before going on.
+3. **A regression is learned, not reverted.** The finding goes into PROGRESS.md as a mechanism (what the decision
+   weighed, which input moved it, why a player would not), and the fix keeps both the aim of the change and what it broke.
+4. **Bisect in memory.** When the ledger shows a series regressing, each commit since the last good game is built in a
+   worktree outside `runs/` and played on the same tape; the first that turns a cell `v` is read first.
+
 ## 6. Verify: mechanism first, then a round, then back to 3
 
 1. **Mechanism:** in a short game, did the change do what it was meant to? Read the log lines it writes (a count of how

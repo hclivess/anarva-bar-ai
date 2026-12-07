@@ -43,6 +43,9 @@ def steps(run):
          "and the opener, gaps ranked by their spread",
          PY + [t("vs_winners.py")] + (["--map", mapname(g)] if mapname(g) else []) + ["--minutes", "15",
                                                                                        os.path.join("runs", run)], ROOT, None),
+        ("ledger", "every game of the series cell by cell against the same-map winners, `v` where a game is worse than an "
+         "earlier one reached: where a regression came in (PROCESS.md 5b)",
+         PY + [t("ledger.py")] + (["--map", mapname(g)] if mapname(g) else []), ROOT, None),
         ("blind", "each of our losses: was its killer seen, heard, targeted (needs the deep capture)",
          PY + [t("game_view.py"), "blind", run], ROOT, None),
         ("fights", "each attack: the forecast at its start against what happened (needs the deep capture)",
