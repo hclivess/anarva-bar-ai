@@ -1417,7 +1417,14 @@ impl Brain {
         // (a lab keeps the site `lab_site` chose, its facing and door lane with it: searched again from the stand as a Solar
         // is, the Bot Lab went from (1488,3664) to (1296,3776), on the metal spot at (1256,3704) the plan's next job was,
         // sim op_x f=271 -> f=781 `its next site can't be built`)
-        if let Some((at, r)) = stand.filter(|_| self.def(next.0).is_some_and(|d| !d.is_mex() && !d.factory)) {
+        // - never a job whose frame of ours stands there: its site is taken by its own frame, and moved it began another
+        // frame each time the builder came back to it (sim self161: 268 frames left at 0-2%, a Construction Turret's
+        // `back to its frame` then `next as planned` at a new site, every 2-20 s)
+        let framed = self.def(next.0).is_some_and(|d| {
+            let foot = (d.xsize.max(d.zsize) * 8) as f32;
+            self.world.own.values().any(|q| q.def == next.0 && !q.done && q.pos.d2(&next.1) <= foot)
+        });
+        if let Some((at, r)) = stand.filter(|_| !framed && self.def(next.0).is_some_and(|d| !d.is_mex() && !d.factory)) {
             // and a planned site taken since (a lab and a Solar, vfy280 replayed f=1471, f=2521) goes up there too
             let open = g.can_build_at(next.0, next.1, self.facing_for(next.0, next.1)) && !self.walls_at(g, next.0, next.1);
             if let Some(p) = self.site(g, next.0, at, r).filter(|p| !open || p.d2(&at) < next.1.d2(&at)) {
@@ -2953,11 +2960,17 @@ impl Brain {
                     .iter()
                     .min_by(|a, b| a.pos.d2(&o.pos).total_cmp(&b.pos.d2(&o.pos)))
                     .map(|e| e.pos);
+                // and one out of sight now that we remember, where we last saw it: a player keeps the Goliath seen by
+                // the base half a minute ago in mind. Weighed by sight alone, the commander walked out after a Mauser
+                // 900 off while the Goliath and a Banisher our posts had hunted 400-600 away were out of sight; 3,737 hp
+                // to 449 in 7 s and the game (vs103 f=38550-38970; Goliath #8934 seen at (2895,3265) f=37800). An enemy
+                // proven gone from where we saw it is dropped from memory (`World`), so what is kept may still be there
                 for e in self
                     .world
                     .enemies
                     .values()
-                    .filter(|e| (e.los || e.radar) && !who.contains(&e.id))
+                    .filter(|e| !who.contains(&e.id))
+                    .filter(|e| e.los || e.radar || self.def(e.def).is_some_and(|ed| ed.mobile))
                 {
                     let Some(ed) = self.def(e.def).filter(|ed| ed.is_armed() && !ed.flies) else {
                         continue;
@@ -3451,7 +3464,7 @@ impl Brain {
                 });
                 let price = |p: &Vec3, cover: bool| {
                     let fire = walk_fire(p, cover);
-                    match com {
+                    let v = match com {
                         Some((stake, hold, raider, ready)) => {
                             (fire / hp.max(f32::EPSILON)).min(1.0) * stake
                                 + self
@@ -3469,7 +3482,12 @@ impl Brain {
                                     .0
                         }
                         None => fire,
-                    }
+                    };
+                    // the fire itself ranks covers whose price is the whole stake: past the commander's hp every cover
+                    // read alike and the nearest won, a new one each tick as it walked (vs103 f=38655-38865: `to
+                    // (1548,3228)`, `(1853,3690)`, `(2063,3958)`, `(1710,3878)` at `cover=[...:47485 ...:47485]`, 180
+                    // elmos in 14 s, dead at (2039,3577))
+                    (v, fire)
                 };
                 // the covers it weighed, each with its price (home marked `shot` when under their reach): a leave
                 // toward their side said nothing of why (rs246 f=20430-20805)
@@ -3478,7 +3496,7 @@ impl Brain {
                 // half (rs246 f=20430 `cover=[home:shot (1173,778):11212]`)
                 let home_shot = (com.is_some() && shot(&self.home))
                     .then(|| (self.home, price(&self.home, false)));
-                let mut cands: Vec<(Vec3, f32)> = army
+                let mut cands: Vec<(Vec3, (f32, f32))> = army
                     .iter()
                     .chain(std::iter::once(&self.home))
                     .filter(|p| !shot(p))
@@ -3486,7 +3504,8 @@ impl Brain {
                     .chain(std::iter::once((off_at, price(&off_at, false))))
                     .chain(home_shot)
                     .collect();
-                cands.sort_by(|a, b| a.1.total_cmp(&b.1));
+                let rank = |a: &(f32, f32), b: &(f32, f32)| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1));
+                cands.sort_by(|a, b| rank(&a.1, &b.1));
                 if !heard.is_empty() {
                     cover_why += &format!(
                         " heard=[{}]",
@@ -3503,23 +3522,22 @@ impl Brain {
                     cands
                         .iter()
                         .take(4)
-                        .map(|(p, c)| format!("({:.0},{:.0}):{c:.0}", p.x, p.z))
+                        .map(|(p, c)| format!("({:.0},{:.0}):{:.0}/{:.0}", p.x, p.z, c.0, c.1))
                         .collect::<Vec<_>>()
                         .join(" ")
                 );
-                let to = cands
+                let best = cands
                     .into_iter()
-                    .min_by(|a, b| {
-                        a.1.total_cmp(&b.1)
-                            .then(a.0.d2(&o.pos).total_cmp(&b.0.d2(&o.pos)))
-                    })
-                    .map_or(off_at, |x| x.0);
+                    .min_by(|a, b| rank(&a.1, &b.1).then(a.0.d2(&o.pos).total_cmp(&b.0.d2(&o.pos))));
+                let to = best.map_or(off_at, |x| x.0);
                 // the walk it is on keeps its end while that end is still out of every foe's reach: the cover it chose
                 // is still cover, and an army cover slides with the army, so re-picked each tick it was a new order every
                 // 15 frames, each a queue read again (gate02 replayed, 18:00-18:10: `armck #3333 leave ... to
                 // (2203,740)`, `(2190,751)`, `(2174,758)`... from one Bandit, its queue asked 81 times in 300 frames)
+                // - and while no other is better: one under their reach now is still the walk out when every other is
+                // worse (the vs103 turns above)
                 let kept = self.leave_to.get(&id).copied().filter(|k| {
-                    !shot(k)
+                    (!shot(k) || best.is_some_and(|b| rank(&price(k, false), &b.1).is_le()))
                         && g.unit_orders(id).first().is_some_and(|q| {
                             q.0 == crate::game::CMD_MOVE && q.1.len() >= 3 && Vec3 { x: q.1[0], y: q.1[1], z: q.1[2] }.d2(k) == 0.0
                         })
@@ -5828,6 +5846,30 @@ impl Brain {
             }
         }
         let Some(j) = jobs.into_iter().find(|j| j.value > 0.0) else {
+            // with no job paying, the nearest lab frame of ours: `job_lab` weighed it at the build power of every builder
+            // with no job (`spare`), so the builder that finds none goes there, as a player puts the spare constructors
+            // on the advanced lab (vs103: `bp=990` weighed, one builder on the Advanced Bot Lab from 12:00, 81% at 21:00)
+            let frame = self.world.own.get(&bid).and_then(|o| {
+                let b = self.def(o.def).filter(|b| b.mobile && b.builder)?;
+                self.world
+                    .own
+                    .values()
+                    .filter(|q| !q.done)
+                    .filter(|q| self.def(q.def).is_some_and(|qd| qd.factory && !qd.mobile))
+                    .map(|q| (q.id, self.travel_secs(g, b, o.pos, q.pos)))
+                    .filter(|x| x.1.is_finite())
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+            });
+            if let Some((fr, tt)) = frame {
+                g.log(&format!("[ANV-ASSIST] f={} u={bid} lab frame #{fr} t={tt:.0}: no job pays", g.frame));
+                g.repair(bid, fr, 0);
+                if let Some(o) = self.world.own.get_mut(&bid) {
+                    o.job = Job::Assist(fr);
+                    o.job_frame = g.frame;
+                }
+                self.search_end(bid, "assist");
+                return;
+            }
             self.found_nothing.insert(bid, g.frame);
             self.search_end(bid, "nothing");
             return;

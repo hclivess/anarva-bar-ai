@@ -116,6 +116,18 @@ rs206), the commander's risk ([commander.md](commander.md)), and one site per la
 A Construction Turret in reach of a finished lab is valued like the lab's own extra build power: what the lab makes
 faster with it, less what the metal it draws would make in our best lab now, less its cost (rs106, rs206).
 
+**A lab frame is built by whatever is spare.** `job_lab` weighs a new lab at the build power of every builder with no
+job and every turret in reach (`spare`), so that build power is put on the frame:
+- a finished turret in reach of a new lab frame (`on_created`, mod.rs) builds it, then goes back to guarding its lab
+  (`repair`, then `guard` with shift): `[ANV-NANO] #t builds lab frame #u <name> d=, then lab #l`;
+- a turret that finishes with an unfinished lab in reach (`on_finished`) builds that first;
+- a builder whose pick finds no job that pays goes to the nearest unfinished lab of ours (`Job::Assist`, econ.rs:5864):
+  `[ANV-ASSIST] u= lab frame #id t=: no job pays`.
+
+vs103 had weighed `bp=990` for the Advanced Bot Lab while one builder built it from 12:00 (81% at 21:00, no T2 in 21 min;
+the same-map winners' median for their first T2 lab: 12.3 min). In memory (vs100 tape, 30 min): the Advanced Lab at about
+12 min (self161) against about 19 before; self163, team 0 had 5 Moho extractors from the Advanced Vehicle Plant.
+
 ### What a lab is worth (`lab_output_value`, econ.rs:1782-1861)
 
 Over the lab's options. Every unit made joins the army and fights for the rest of the game, so all `n` count by force

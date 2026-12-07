@@ -574,9 +574,22 @@ impl Brain {
     }
 
     pub fn site(&self, g: &Game, def: i32, at: Vec3, radius: f32) -> Option<Vec3> {
+        let ground = (self.base_gen, self.wreck_gen, self.world.enemy_gen);
+        let failed = self
+            .site_fail
+            .borrow()
+            .get(&def)
+            .is_some_and(|(k, a, r)| *k == ground && a.d2(&at) <= *r - radius);
+        if failed {
+            self.site_miss.borrow_mut().insert(def);
+            return None;
+        }
         let p = self.site_in(g, def, at, radius);
         if p.is_none() {
             self.site_miss.borrow_mut().insert(def);
+            self.site_fail.borrow_mut().insert(def, (ground, at, radius));
+        } else {
+            self.site_fail.borrow_mut().remove(&def);
         }
         p
     }

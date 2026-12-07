@@ -5,6 +5,30 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: the commander, the T2 lab and raids fixed before vs104 (owner: "fix the commander, t2 lab and raids, then play vs104")
+
+- **The commander** (`safety`, econ.rs): a remembered mobile foe out of sight joins the fight read where it was last seen,
+  and covers whose price is the whole stake are ranked by the fire taken. vs103 replayed: at f=38550 it now leaves, where it
+  had walked out after a Mauser with a Goliath 400-600 away out of sight (3,737 hp to 449 in 7 s), then turned between four
+  covers priced alike until dead.
+- **The T2 lab**: spare build power is put on a lab frame (turrets in reach build it first, `[ANV-NANO] builds lab frame`;
+  a builder with no paying job goes to it, `[ANV-ASSIST] lab frame`). `job_lab` already weighed the frame at that build
+  power (vs103: `bp=990` weighed, one builder on it from 12:00, 81% at 21:00; the same-map winners' median first T2 lab
+  12.3 min). A plan's job whose own frame stands at its site is no longer moved off it (sim self161: 268 frames begun at
+  0-2%, now 10-15). In memory (vs100 tape, 30 min): the Advanced Lab at ~12 min (self161) against ~19; self163 team 0,
+  56 extractors and 5 Moho.
+- **Raids** (`raid_party`, army.rs): a party of the fewest fastest members that win goes after one of their extractor
+  spots while the body holds; it is valued by what the spot makes until they rebuild it, less the square-law loss, over
+  the trip. It is ordered with `move` and targets only, never an attack-move. self163: 105 parties sent by team 0
+  (vs103: raids only at 2:33-9:23, each the whole army).
+- **Failed site searches are remembered** (`site_fail`, site.rs): a search that found nothing on unchanged ground, asked
+  again no farther, isn't walked again.
+- **perf_check: the gate tapes can't judge this code.** Both vs102 and vs103 replays leave their tapes: 24,651 and 18,506
+  `Map_isPossibleToBuildAt` the game never asked, each answered "no" and charged the engine's mean, so the energy site
+  searches walk the whole map (vs103 replayed 15:00: 21-26 ms per search, radius 8,000-24,000). HEAD on vs103 had every
+  question answered from the tape (slowest 31 ms, PASS). vs104 is played as the new gate tape (CLAUDE.md: record a new gate
+  tape when the replay leaves the recorded game), and `perf_check` runs on it after the game.
+
 ## 2026-12-07: vs103 lost at 21:39; the commander died at home; frames held under 33 ms
 
 - **vs103: lost at 21:39**, the commander killed at home by a Goliath (spectator: [docs/spectator/vs103.md](docs/spectator/vs103.md)).

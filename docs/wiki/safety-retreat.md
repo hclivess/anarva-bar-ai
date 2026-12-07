@@ -68,6 +68,9 @@ joiners = every armed ground enemy in sight or on radar not among the attackers 
           a mobile one when its walk into reach <= t_kill; a tower when it covers the builder, or the nearest
           attacker within the tower's reach plus ours                              (rs073, rs119)
           (their hp, their dps x fire share on us and our dps on them are added; t_kill is recomputed)
+          a mobile one out of sight counts too, where we last saw it (one proven gone is dropped from memory):
+          vs103 f=38550, the commander fought a Mauser 900 off with a Goliath and a Banisher 400-600 away out of
+          sight, 3,737 hp to 449 in 7 s
 t_die   = hp / dps_in
 taken   = the damage it takes killing them in turn: sorted by (their dps on us x seconds to kill), each one fires
           until it dies, starting after `run`; one it cannot hurt fires until the last killable one is dead;
@@ -106,13 +109,17 @@ reach alone, and the commander took its fire from 1887 hp to death without a sho
    - a slower foe fires while the walk is in its reach, sampled every shortest reach along it (rs076);
    - for the commander when its death ends the game: that fire as a share of hp times `at_stake`, plus `com_risk` along
      the way (rs246: a Pawn deep in their half read as the cover).
-   The cheapest wins, ties to the nearer; the first four are logged as `cover=[...]`.
+   The cheapest wins, ties to the nearer; the first four are logged as `cover=[...:price/fire]`. A price that is the
+   commander's whole stake reads the same for every cover past its hp, so the fire taken ranks those covers next:
+   otherwise the nearest won, and it changed each tick as the commander walked (vs103 f=38655-38865: four covers at
+   `47485`, 180 elmos in 14 s, dead at (2039,3577)).
 
 The order is given at most once per slow update while the builder has no job (or fights); a fight keeps the job
 `Fight(to)`, a leave clears the job, so it picks again once the threat passes. A constructor leaving an extractor keeps
 its claim (`leave_claim`, rs187). A leave keeps its end (`leave_to`) while that end is still out of every foe's reach:
 an army cover slides with the army, and re-picked each tick it was a new move every 15 frames, each one a queue read
-again (gate02 replayed, 18:00-18:10: `armck #3333` from one Bandit, its queue asked 81 times in 300 frames).
+again (gate02 replayed, 18:00-18:10: `armck #3333` from one Bandit, its queue asked 81 times in 300 frames). A kept
+end now under their reach is kept too while no other cover ranks better: the walk out is still the best walk.
 
 **A fight that ends.** With no threat on it, an `engaged` builder keeps its fight while one of its foes is still in sight
 or radar no farther off than when the fight began; once none is, the fight is over: it is stopped and picks again (rs180).

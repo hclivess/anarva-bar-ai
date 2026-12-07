@@ -180,6 +180,10 @@ pub struct Brain {
     /// that is absent from the line was either never valued or had nowhere to go (rs114: the Converter missing from
     /// every pick after 3:40 with energy wasted, and the log could not say which)
     pub site_miss: std::cell::RefCell<std::collections::BTreeSet<i32>>,
+    /// a site search that found nothing, per def: the ground it was asked on (our buildings, the wrecks, theirs), where
+    /// and how far. Asked again on the same ground, as near and no farther, it finds nothing again (vs103 replayed,
+    /// 15:00: an Advanced Solar searched in every pick with no site, 100 wall checks and 29 ms on one frame)
+    pub site_fail: std::cell::RefCell<BTreeMap<i32, ((u64, u64, u64), Vec3, f32)>>,
     /// `walls_any`'s answers (`walls_kept`): the hash of our grounds (`own_bodies`) last seen and those grounds, and per
     /// walker widths and footprint the answer with the ground it read. A pocket is a fact of those grounds and the
     /// footprint alone, so it is asked again only when a ground within its reach came or went; the same Construction
@@ -825,6 +829,7 @@ impl Brain {
             statics: Default::default(),
             static_gone: 0,
             site_miss: Default::default(),
+            site_fail: Default::default(),
             wall_seen: Default::default(),
             path_cache: memo::Memo::new("path_cache", memo::Forget::Unused),
             pt_halves: memo::Memo::new("pt_halves", memo::Forget::Never),
@@ -2276,6 +2281,52 @@ impl Brain {
             g.forget_sites(at, econ::footprint_half(d) + self.site_half());
             self.forget_ground(at, d, None, false);
         }
+        // a lab's frame is built by every construction turret whose reach covers it, then each goes back to the lab it
+        // guarded: `job_lab` weighs the frame at the build power of those turrets (`spare`), and a turret's one guard
+        // (`on_finished`) kept it on its own lab (vs103: the Advanced Bot Lab weighed at `bp=990`, built by one builder
+        // from 12:00, 81% at 21:00 when the game was lost)
+        let frame = self
+            .def(g.unit_def(u))
+            .filter(|d| d.factory && !d.mobile)
+            .map(|d| (d.name.clone(), (d.xsize.max(d.zsize) * 8) as f32 / 2.0));
+        if let Some((name, half)) = frame {
+            let at = self.world.own.get(&u).map_or_else(|| g.unit_pos(u), |o| o.pos);
+            let labs: Vec<(i32, Vec3)> = self
+                .world
+                .own
+                .values()
+                .filter(|q| q.done && self.def(q.def).is_some_and(|qd| qd.factory))
+                .map(|q| (q.id, q.pos))
+                .collect();
+            let turrets: Vec<(i32, Vec3)> = self
+                .world
+                .own
+                .values()
+                .filter(|q| q.done && !self.eating.contains_key(&q.id))
+                .filter(|q| {
+                    self.def(q.def)
+                        .is_some_and(|qd| qd.builder && !qd.mobile && !qd.factory && q.pos.d2(&at) <= qd.build_distance + half)
+                })
+                .map(|q| (q.id, q.pos))
+                .collect();
+            for (t, tp) in turrets {
+                g.repair(t, u, 0);
+                let back = labs.iter().min_by(|a, b| a.1.d2(&tp).total_cmp(&b.1.d2(&tp))).map(|l| l.0);
+                if let Some(l) = back {
+                    g.guard(t, l, crate::game::OPT_SHIFT);
+                }
+                if let Some(o) = self.world.own.get_mut(&t) {
+                    o.job_frame = g.frame;
+                }
+                g.log(&format!(
+                    "[ANV-NANO] f={} #{t} builds lab frame #{u} {} d={:.0}, then lab {}",
+                    g.frame,
+                    name,
+                    tp.d2(&at),
+                    back.map_or("-".to_string(), |l| format!("#{l}"))
+                ));
+            }
+        }
         self.ctr.created += 1;
         let def = g.unit_def(u);
         // the builder placed what it was told: its claim becomes the unit
@@ -2536,8 +2587,24 @@ impl Brain {
                 .filter(|q| q.done && self.def(q.def).is_some_and(|qd| qd.factory))
                 .min_by(|a, b| a.pos.d2(&at).total_cmp(&b.pos.d2(&at)))
                 .map(|q| (q.id, q.pos));
+            // - a lab's frame in its reach first (as `on_created` sends the turrets standing when it was begun)
+            let frame = self
+                .world
+                .own
+                .values()
+                .filter(|q| !q.done)
+                .find(|q| {
+                    self.def(q.def).is_some_and(|qd| {
+                        qd.factory && !qd.mobile && q.pos.d2(&at) <= d.build_distance + (qd.xsize.max(qd.zsize) * 8) as f32 / 2.0
+                    })
+                })
+                .map(|q| q.id);
+            if let Some(fr) = frame {
+                g.repair(u, fr, 0);
+                g.log(&format!("[ANV-NANO] f={} #{u} builds lab frame #{fr}, then the lab it guards", g.frame));
+            }
             if let Some((l, lp)) = lab {
-                g.guard(u, l, 0);
+                g.guard(u, l, if frame.is_some() { crate::game::OPT_SHIFT } else { 0 });
                 // the frame its guard was given: it lands `order_delay` later, and till then the turret has no order and
                 // is not idle (`factories`, the idle turrets eaten)
                 if let Some(o) = self.world.own.get_mut(&u) {

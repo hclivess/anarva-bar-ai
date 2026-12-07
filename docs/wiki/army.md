@@ -408,6 +408,33 @@ Raiders the body cannot catch are run down by members faster than them (rs046: o
   `[ANV-HUNT] f= <name> #raider at (x,z) n= saved= loss= t= us= them= stayed=` (army.rs:1375). Each hunter gets a
   `move` to the raider's current place every tick, with the raider set as its target (army.rs:1391).
 
+## Raiding party (`raid_party`, army.rs:1504)
+
+A few fast members raid their extractors while the body holds, as a player does. Before, a raid was the whole army or
+none, so raids stopped once the army was needed at home: vs103 had 38 raid lines, all at 2:33-9:23 and each the whole
+army, and after that the only goals were their base and the middle (owner, 2026-12-07: "you seem to be focused on raiding
+his main base only").
+
+```
+t_c   = their quickest constructor's walk from their base to the spot + its build time of their cheapest extractor
+worth = present x (extractor's value + spot metal x extraction x t_c)
+        present: 1 when an extractor of theirs is seen there; else the share of their spots they hold, once their
+        constructor has had the time
+party = the fewest free members, fastest first, that beat what of theirs can reach the spot by the time the party does
+        (found by halving the count; strength by the square law)
+loss  = the party's metal x (1 - sqrt(1 - (them/us)^2))
+v     = (worth - loss) / the slowest member's trip
+```
+
+Spots are taken in order of an upper bound (worth / the quickest trip) and the search stops once no spot left can beat
+the best found. The best spot with v > 0 gets the party: `[ANV-RAIDP] f= sent n= of <free> to (x,z) v=`. Members get
+a `move` and, at a building of theirs, a target; never an attack-move. The party stays on its spot until it is seen with
+nothing of theirs left (`the spot is empty`), then weighs again from there with the same members. It comes back to the
+body when nothing pays or what reaches it beats it (`beaten where it stands`). Raiding members count as away for the
+body's posts (`leave`, `away`). The whole-army raid option values a spot the same way:
+`share x min(since / t_c, 1) x (extractor's value + spot metal x extraction x t_c)`. In memory (vs100 tape, self163,
+30 min): 105 parties sent by team 0.
+
 ## Their commander and ours in the army
 
 - Their commander is in every guard (it builds, but it is armed; rs117) and is an attack target worth all they own under

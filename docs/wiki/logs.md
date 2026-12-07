@@ -56,10 +56,12 @@ flowchart LR
 | `[ANV-STUCK]` | econ.rs:3299 | `#u site (x,z) best= for N s: out of reach` | [builders.md](builders.md) |
 | `[ANV-RECLAIM]` | econ.rs:4513 | `u= feature f at (x,z) v= t= rate= over ...`: a reclaim job taken | [builders.md](builders.md) |
 | `[ANV-RECLAIM] more queued` | econ.rs | `u= N more queued, S s busy`: the wrecks queued after the first | [builders.md](builders.md) |
-| `[ANV-ASSIST]` | econ.rs:5513 | `u= lab #id v= over the lead v= t=\|none [lab= bp= dm= free= eFree= t=]`: a builder put on a producing lab, worth more than its lead job | [builders.md](builders.md) |
+| `[ANV-ASSIST]` | econ.rs:5834 | `u= lab #id v= over the lead v= t=\|none [lab= bp= dm= free= eFree= t=]`: a builder put on a producing lab, worth more than its lead job | [builders.md](builders.md) |
+| `[ANV-ASSIST] lab frame` | econ.rs:5864 | `u= lab frame #id t=: no job pays`: a builder with no paying job sent to the nearest unfinished lab of ours | [builders.md](builders.md) |
 | `[ANV-FRAMES]` | army.rs:4292 | `n= name@x,z:built:owed:builders ...` once a minute: every unfinished building of ours, the metal it still owes and the builders on it | [builders.md](builders.md) |
 | `[ANV-RESCUE]` | econ.rs:2145, 4317, 5376 | `to (x,z) <how> rate= <note>`; `done`; `none: <why>` | [builders.md](builders.md) |
-| `[ANV-NANO]` | mod.rs:2112 | `#turret guards lab #lab d=` | [builders.md](builders.md) |
+| `[ANV-NANO]` | mod.rs:2614 | `#turret guards lab #lab d=` | [builders.md](builders.md) |
+| `[ANV-NANO] builds lab frame` | mod.rs:2322, 2604 | `#turret builds lab frame #frame <name> d=, then lab #lab`; `#turret builds lab frame #frame, then the lab it guards`: a turret in reach of a new lab frame builds it first | [builders.md](builders.md) |
 | `[ANV-FAC] execute` | econ.rs:5583 | `<name> <kind> v= face= pM= useM= over= room= raid= meet= lives= dead= held= en= <prior_note> \| top 4 ... scout=` | [labs.md](labs.md) |
 | `[ANV-FAC] idle` | econ.rs:5555 | `<lab> #lid pM= m=cur+inc/s e=cur+inc/s build_e= \| <its picks>`: once when it stops, again when its best pick changes | [labs.md](labs.md) |
 | `[ANV] built` | mod.rs:2070 | `<name> t=<s>`, each finished unit | |
@@ -119,6 +121,8 @@ flowchart LR
 | `[ANV-SKIP]` | army.rs:3728 | the post's fields with `react=` and `stand=`: a post not sent | [army.md](army.md) |
 | `[ANV-HUNT]` | army.rs:1375 | `<name> #raider at (x,z) n= saved= loss= t= us= them= stayed=` | [army.md](army.md) |
 | `[ANV-HUNT] end` | army.rs:1124 | `#hunter on #raider <reason>` | [army.md](army.md) |
+| `[ANV-RAIDP] sent` | army.rs:1748 | `n= of <free> to (x,z) v= <note>`: a raiding party sent at one of their extractor spots | [army.md](army.md) |
+| `[ANV-RAIDP] end` | army.rs:1624, 1640 | `n= at (x,z) spot (x,z): beaten where it stands\|the spot is empty`; `the party is dead` | [army.md](army.md) |
 | `[ANV-WEDGED]` | army.rs:1517, 1852 | `#u <name> at (x,z) moved d of D (speed x delay) from (x,z), N short of (x,z)`; `#u free` | [army.md](army.md) |
 | `[ANV-SCOUT] send` | army.rs:1707 | `<name>#id to (x,z) t= cost= guessed= seen= looked=` | [scouting.md](scouting.md) |
 | `[ANV-SCOUT] end` | army.rs:1540, 1405 | `#id at (x,z) d= los= seen= labs=[...]`; `#id dead at (x,z) on the way to (x,z) seen= trail=` | [scouting.md](scouting.md) |
