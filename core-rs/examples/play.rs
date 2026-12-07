@@ -1,7 +1,7 @@
 //! A game played in memory (`SkirmishAI::play`): the real brain, one per team, against the world model, with no engine.
 //!
 //!     cargo run --release --target-dir target/tools3 --example play -- ../runs/e2e003/g00/tape_0.txt \
-//!         ../runs/sim/self01 [--teams 2] [--minutes 8] [--seed 1]
+//!         ../runs/sim/self01 [--teams 2] [--minutes 8] [--seed 1] [--order-delay N]
 //!
 //! The tape gives the fixed facts (defs, map, spots, setup). The game is written as the engine writes it: team 0's AI
 //! log in `<out>/g00/infolog.txt` (`[t=..][f=NNNNNNN] Skirmish AI <Anarva>: msg`), so `check_game`, `vs_winners`, `swing`
@@ -30,6 +30,22 @@ fn main() {
     let t_load = std::time::Instant::now();
     let facts = play::Facts::load(&tape_path).unwrap_or_else(|e| panic!("{tape_path}: {e}"));
     let w = Rc::new(RefCell::new(play::Play::new(facts, teams, seed)));
+    // the net's delay of an order: given (`--order-delay`), else the slowest order the brain measured in the game the
+    // tape came from (`[ANV-DELAY] ... held after N frames` in the infolog beside it), else none
+    let order_delay: i32 = opt("--order-delay").and_then(|s| s.parse().ok()).unwrap_or_else(|| {
+        let log = std::path::Path::new(&tape_path).with_file_name("infolog.txt");
+        std::fs::read(&log)
+            .map(|b| {
+                String::from_utf8_lossy(&b)
+                    .lines()
+                    .filter(|l| l.contains("[ANV-DELAY]"))
+                    .filter_map(|l| l.split("held after ").nth(1)?.split_whitespace().next()?.parse::<i32>().ok())
+                    .max()
+                    .unwrap_or(0)
+            })
+            .unwrap_or(0)
+    });
+    w.borrow_mut().order_delay = order_delay;
     let shared: Rc<RefCell<dyn tape::World>> = Rc::new(RefCell::new(play::Shared(w.clone())));
 
     let mut logs: Logs = (0..teams)
@@ -105,7 +121,7 @@ fn main() {
     let mut series =
         std::io::BufWriter::new(std::fs::File::create(format!("{g00}/LuaUI/Config/live_series.txt")).expect("series"));
     let _ = writeln!(summary, "tape: {tape_path}");
-    let _ = writeln!(summary, "teams: {teams} seed: {seed} minutes: {minutes}");
+    let _ = writeln!(summary, "teams: {teams} seed: {seed} minutes: {minutes} order delay: {order_delay}");
     let last = (minutes * 60.0 * 30.0) as i32;
     // each team's units in use each game minute (its own and the enemy's it knows), the mean over its frames: what its
     // questions are set against (`[ANV-ASK]` units=), as `decide --check` counts them on a replay

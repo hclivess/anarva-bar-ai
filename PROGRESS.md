@@ -5,6 +5,20 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: the opening queued ahead, the order's way in memory
+
+- The commander's opening is shift-queued one building ahead, as players do (66 of 80 commanders held 2+ orders in
+  their first 90 s, `d_queue`): when a pick issues an opening building, the next is searched and sent behind it
+  (`queue_ahead`); the next pick takes it as its job with no order sent while the engine holds it (`adopt_queued`).
+  `[ANV-QUEUE]` logs each.
+- `play.rs` gives every order the net's way (`Play::order_delay`, `--order-delay`; by default the slowest order the
+  brain measured in the tape's game, vs115: 28 frames). In memory on vs115's tape with it: Light Laser 33 -> 30 s, lab
+  78 -> 72 s (winner 34.5 / 77.5; real vs115 39 / 86). Memory still runs ~8 s ahead of the real lab without the queue:
+  what remains of that gap is unmodelled and listed for the next real game to show.
+- The 28 frames are the harness's: the headless game runs at ~60x, and a 1x game's net is a frame or two. A conditions
+  gap against players, not ours to close in the AI; the queue makes the opening not wait on it either way.
+- perf_check vs109 to 39:00: PASS (slowest frame 19 ms).
+
 ## 2026-12-07: extractors where the players put them (the map's metal read)
 
 - vs115 (real, the first tape with the engine's metal layer, Comet Catcher Remake 1.8, Armada against BARb's Cortex):

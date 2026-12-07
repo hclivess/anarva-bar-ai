@@ -48,6 +48,17 @@ that place (`place_goal` in `site`/`lab_site`), and the job nearest it is kept. 
 box (`STARTS`); the lab makes their queue unit by unit (`LAB_OPENINGS`, `lab_made`). Logs: `[ANV-DECIDE] ... the
 player's place`, `[ANV-START] the player's start`, `[ANV-FAC] ... the player's queue`.
 
+**Queued ahead** (`queue_ahead`, `adopt_queued`, econ.rs). A player shift-queues the commander's opening (66 of 80
+commanders in the deep replays held 2 or more orders in their first 90 s, `d_queue` in runs/replays_deep.db). When a
+pick issues an opening building, the opening's next building (the decision a pick would make once this one stands:
+`opening_left` counts every claim not yet standing as had) is searched at once and sent with shift behind it, and claimed.
+The builder's next pick, while the engine still holds that build, takes it as its job with no order sent and queues the
+one after; gone from the queue (an order since replaced it), it is let go and the builder picks as any other. A resent
+order sends the queued build behind it again. Without it each building waited for the engine's late idle (up to 15
+frames) and the next order's way (vs115: 28 frames at the harness's speed): in memory on vs115's tape with that delay,
+the lab 78 s without, 72 s with (the winner 77.5 s; real vs115 86 s). Log: `[ANV-QUEUE] ... queued behind`, `taken as
+queued`, `no longer queued`.
+
 ## Who picks (`builders`, econ.rs:3239-3417)
 
 **Stuck walks first** (econ.rs:3245-3312). A builder walking to a build site whose path length to it has not shrunk for

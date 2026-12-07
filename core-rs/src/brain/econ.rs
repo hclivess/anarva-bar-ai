@@ -2018,6 +2018,16 @@ impl Brain {
                 }
             }
         }
+        // and those ordered and not yet standing (a claim: every job's site and every build queued ahead): queued behind
+        // the current building, the next is the one after it
+        for &(def, pos, _) in &self.claims {
+            let Some(d) = self.def(def) else { continue };
+            let Some(it) = items.iter().find(|it| it.0 == d.name) else { continue };
+            let foot = (d.xsize.max(d.zsize) * 8) as f32;
+            if !self.world.own.values().any(|o| o.def == def && o.pos.d2(&pos) < foot) {
+                *have.entry(it.0).or_default() += 1;
+            }
+        }
         let until = g.frame as f32 / FPS + h;
         items
             .iter()
@@ -2155,6 +2165,7 @@ impl Brain {
         };
         let h = self.horizon(g);
         self.decided_now.set(false);
+        self.opening_def.set(None);
         // a decided building with no job for this builder (a tower where no raid reaches: the tower kind places one
         // only against a raid) is passed over for the next decision, each building at most once a pick
         let news = (self.world.enemy_gen, self.world.own.len());
@@ -2197,6 +2208,7 @@ impl Brain {
                 }
             }
             self.decided_now.set(!out.is_empty());
+            self.opening_def.set(at.and(only.first().copied()).filter(|_| !out.is_empty()));
             if !out.is_empty() || self.budget.cut() {
                 return out;
             }
@@ -4636,9 +4648,11 @@ impl Brain {
         self.pick_queue = queue;
         // a claim the builder no longer works on is released
         let own = &self.world.own;
+        let ahead = &self.queued_ahead;
         self.claims.retain(|c| {
             own.get(&c.2)
                 .is_some_and(|o| matches!(o.job, Job::Build { def, .. } if def == c.0))
+                || ahead.get(&c.2).is_some_and(|q| q.def == c.0 && q.pos.d2(&c.1) < 1.0)
         });
     }
 
@@ -4841,6 +4855,9 @@ impl Brain {
             || g.unit_order_count(bid) > 0;
         // the kept plan first, while nothing it rests on changed; a pick cut short is a full pick under way
         let fresh = self.pick_jobs.as_ref().is_none_or(|p| p.0 != bid);
+        if fresh && self.adopt_queued(g, bid) {
+            return;
+        }
         let tf = std::time::Instant::now();
         let followed = fresh && self.follow_plan(g, bid);
         super::prof(6, tf);
@@ -6772,7 +6789,72 @@ impl Brain {
             self.keep_plan(g, &eco, bid, seq, new_path, wreck_rate, g.frame);
         }
         self.search_end(bid, "job");
+        let opening = self.opening_def.get() == Some(j.def);
         self.issue_job(g, bid, j);
+        if opening {
+            self.queue_ahead(g, &eco, bid);
+        }
+    }
+
+    /// The opening's next building queued behind the builder's job (shift), as a player queues the commander's opening:
+    /// the next is the decision a pick would make once this one stands (`jobs` reads the job as had, `opening_left`), so
+    /// it is the pick that would come, made now and sent with the order before it. One a pick: the next pick takes it
+    /// (`adopt_queued`) and queues the one after
+    fn queue_ahead(&mut self, g: &mut Game, eco: &Eco, bid: i32) {
+        let cur = self.world.own.get(&bid).and_then(|o| match o.job {
+            Job::Build { def, .. } => Some(def),
+            _ => None,
+        });
+        let Some(cur) = cur else { return };
+        let jobs = self.jobs(g, eco, bid);
+        let Some(next) = self.opening_def.get() else { return };
+        if self.budget.cut() {
+            return;
+        }
+        let Some(j) = jobs.into_iter().find(|j| j.def == next) else { return };
+        let facing = self.facing_for(j.def, j.pos);
+        g.build(bid, j.def, j.pos, facing, crate::game::OPT_SHIFT);
+        g.log(&format!(
+            "[ANV-QUEUE] f={} u={bid} {} at ({:.0},{:.0}) queued behind {}",
+            g.frame,
+            self.def(j.def).map_or("?", |d| d.name.as_str()),
+            j.pos.x,
+            j.pos.z,
+            self.def(cur).map_or("?", |d| d.name.as_str())
+        ));
+        self.claims.push((j.def, j.pos, bid));
+        self.queued_ahead.insert(bid, j);
+    }
+
+    /// A builder whose job ended with a build queued ahead: the engine went on to it, so it is the job, with no order
+    /// sent; and the opening's next goes behind it. Gone from the engine's queue (an order since replaced it), it is let
+    /// go and the builder picks as any other. True when taken
+    fn adopt_queued(&mut self, g: &mut Game, bid: i32) -> bool {
+        let Some(j) = self.queued_ahead.remove(&bid) else { return false };
+        if !self.world.own.get(&bid).is_some_and(|o| o.job == Job::None) {
+            self.queued_ahead.insert(bid, j);
+            return false;
+        }
+        let held = g.unit_orders(bid).iter().any(|o| {
+            o.0 == -j.def && o.1.len() >= 3 && (o.1[0] - j.pos.x).abs() < 1.0 && (o.1[2] - j.pos.z).abs() < 1.0
+        });
+        let name = self.def(j.def).map_or("?", |d| d.name.as_str()).to_string();
+        if !held {
+            g.log(&format!("[ANV-QUEUE] f={} u={bid} {name} at ({:.0},{:.0}) no longer queued: picked again", g.frame, j.pos.x, j.pos.z));
+            self.claims.retain(|c| !(c.2 == bid && c.0 == j.def && c.1.d2(&j.pos) < 1.0));
+            return false;
+        }
+        g.log(&format!("[ANV-QUEUE] f={} u={bid} {name} at ({:.0},{:.0}) taken as queued", g.frame, j.pos.x, j.pos.z));
+        let side = self.world.own.get(&bid).and_then(|o| self.def(o.def)).and_then(|b| b.name.get(..3)).map(|p| if p == "arm" { "armada" } else { "cortex" });
+        self.claims.retain(|c| !(c.2 == bid && c.0 == j.def && c.1.d2(&j.pos) < 1.0));
+        let opening = self.opening_left(g, side, self.horizon(g)).iter().any(|l| l.0 == name);
+        self.issue_job_as(g, bid, j, true);
+        if opening {
+            let eco = self.eco(g);
+            self.queue_ahead(g, &eco, bid);
+        }
+        self.search_end(bid, "queued");
+        true
     }
 
     /// The order searched, kept as the builder's plan from `frame` on (now, or when the wrecks it reclaims first are in)
@@ -6870,8 +6952,17 @@ impl Brain {
 
     /// The job given to the builder: the order, its watch, the claim on the site and the builder's spend
     fn issue_job(&mut self, g: &mut Game, bid: i32, j: Pick) {
+        self.issue_job_as(g, bid, j, false)
+    }
+
+    /// `held`: the engine already holds the build (queued ahead behind the job before): no order is sent
+    fn issue_job_as(&mut self, g: &mut Game, bid: i32, j: Pick, held: bool) {
         let facing = self.facing_for(j.def, j.pos);
-        let ret = g.build(bid, j.def, j.pos, facing, 0);
+        // a new order without shift replaces the builder's queue, and what was queued ahead with it
+        if !held {
+            self.queued_ahead.remove(&bid);
+        }
+        let ret = if held { 0 } else { g.build(bid, j.def, j.pos, facing, 0) };
         // what the engine said to the order, and whether the unit holds it at once (rs080: 106 orders gone at the
         // next slow update with can_build=true, the builder not moved)
         // (an AI's order reaches the unit through the net a frame or more later: whether it holds it is watched

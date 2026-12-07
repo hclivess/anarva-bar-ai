@@ -555,6 +555,11 @@ pub struct Play {
     /// update of frame f comes before frame f's sim, the tape's `F f` / `E 3 f` / events), the floor of that delay. With
     /// it, the frame of the update that gave it
     pending: Vec<(i32, Order, i16, i32)>,
+    /// frames an order takes on its way past that floor: the net's, measured in the game the tape came from (the brain's
+    /// `[ANV-DELAY]`, the slowest order held; vs115: 28 frames, at the harness's ~60x speed, where a 1x game's net is a
+    /// frame or two). Without it memory gave every order the next frame, and each building of the opening came ~1 s
+    /// sooner than the real game's (vs115 against its tape: the lab 72 s in memory, 86 s real)
+    pub order_delay: i32,
     /// what each team saw of each enemy at the last look (in sight, on radar): a change is an engine event
     sight: Vec<HashMap<i32, (bool, bool)>>,
 }
@@ -647,6 +652,7 @@ impl Play {
             corpses: Vec::new(),
             ending: Default::default(),
             pending: Vec::new(),
+            order_delay: 0,
             sight: vec![HashMap::default(); teams],
         };
         p.ground_best = p.terrain.values().flatten().copied().fold(1.0, f32::max);
@@ -2177,7 +2183,7 @@ impl Play {
 
     fn give(&mut self, u: i32, o: Order, opt: i16) {
         // asked in the update of the frame after the last sim (`step` comes after the update)
-        let at = self.frame + 1;
+        let at = self.frame + 1 + self.order_delay;
         self.pending.push((u, o, opt, at));
     }
 

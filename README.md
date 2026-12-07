@@ -334,7 +334,8 @@ A builder's order on a finished building ends at its slow update, as Recoil's `C
 idle. Each frame runs in the engine's order (the tape's `F f`, `E 3 f`, then the frame's events): the brain's update reads
 the world as the last sim left it, then the sim runs and its events are told. The brain's orders are applied at the
 start of the sim after the update that gave them: an AI's command goes out as a net message. That is the floor of
-the delay; the engine's own delay is not measured yet. So the late idle meets the next order there too (gate14).
+the delay; past it each order waits `Play::order_delay` more frames, the net's way measured in the tape's game (vs115:
+28 frames at the harness's ~60x speed; `--order-delay`). So the late idle meets the next order there too (gate14).
 **On events, not frames** (2026-12-07, owner: "nothing will be per-frame"). The world jumps from event to event
 (`Play::advance_to`): between two events every flow is constant, so the stores, the builds and the reclaims are
 integrated over the span in one step, and the next event is computed (a store reaching empty, full or the converters'
@@ -736,7 +737,8 @@ code. See [The decision replay](#the-decision-replay).
 
 #### `play` (`core-rs/examples/play.rs`, `core-rs/src/play.rs`): games played in memory, no engine
 The real brain against itself (`--teams 2`) or alone (`--teams 1`) behind the world model, from a tape; what the world plays by and what it leaves out: [The world model](#the-world-model-games-in-memory). Each minute line counts the orders `given/same/cut/build-cut` per team; `ANV_ORDERS=1` lists each order given over another ([offline.md](docs/wiki/offline.md)); the game ends as a real one does (`deathmode=com`: a team with no commander alive is out; the harness's `RESULT winners=` line is written and `play.txt` says `game over at m:ss`); `ANV_DRAW=<frame>` prints, 30 s after that frame, every builder's draw over those 30 s (`DRAW f= #id builder on frame e/s= steps=ok/tried`, energy; metal with `ANV_DRAW_M=1`), to set the forecast's flows against what the world's builders spent (self113 27:00: 249.6 metal/s against the forecast's 268.5).
-`cargo run --release --target-dir target/tools3 --example play -- ../runs/e2e003/g00/tape_0.txt ../runs/sim/self01 --teams 2 --minutes 10 [--seed 1] [--trace 150]`
+An order reaches the world `--order-delay N` frames after the floor of the next frame; by default the slowest order the brain measured in the game the tape came from (`[ANV-DELAY]` in the infolog beside the tape; vs115: 28 frames, the harness's ~60x speed), written in `play.txt`'s header.
+`cargo run --release --target-dir target/tools3 --example play -- ../runs/e2e003/g00/tape_0.txt ../runs/sim/self01 --teams 2 --minutes 10 [--seed 1] [--trace 150] [--order-delay N]`
 
 #### `play_check.py`: the world against the engine
 Pairs each unit and building a game finished with the same one (same kind, same order) in another game, by time:
