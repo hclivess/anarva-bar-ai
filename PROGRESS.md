@@ -7,6 +7,18 @@ and [TACTICS.md](TACTICS.md).
 
 ## 2026-12-07: extractors where the players put them (the map's metal read)
 
+- vs115 (real, the first tape with the engine's metal layer, Comet Catcher Remake 1.8, Armada against BARb's Cortex):
+  LOSS at 27:36, below the same-map winners on both from 6:00 (vs114: 4:00); spectator:
+  [docs/spectator/vs115.md](docs/spectator/vs115.md). Layer read (`layer 512x384 read`); extractors 9/17/55 s (winner
+  9.5/16/48.5, the first two on their squares), lab 86 s (winner 77.5, vs114 155). From 2:00 growth stalls (6-7
+  extractors while the winners go 5 -> 16, metal store full at 6:00, 7 Rovers before the second constructor), no attack
+  mode all game, no tier 2; outranged by their tier 2 from ~16:00.
+- Memory against the engine on vs115's tape: build times agree to the frame (an extractor 180 frames in both); the
+  difference is between buildings. Each order lands 28-30 frames after it is sent (`[ANV-DELAY]`, 15 of 16 at 30; the
+  headless game runs at ~60x, 2,566 frames in 1.4 s), on top of the builder's late idle (up to 15 frames); the world
+  applies an order the next frame. Players never wait: of 80 commanders in the deep replays, 66 had 2 or more orders
+  queued in their first 90 s (`d_queue`, runs/replays_deep.db). Next: keep the opening's next building queued behind the
+  current one, and the order delay into `play.rs`.
 - Cause of the slow first extractors: the engine's spot list (`Map_getResourceMapSpotsPositions`) puts every Comet
   Catcher Remake 1.8 spot at (-40,-72) off its patch, and we built on it. Players stand an extractor anywhere it still
   takes the whole patch, at the edge toward their base: of the same-map players' 173 places, 31 on the patch's middle,
