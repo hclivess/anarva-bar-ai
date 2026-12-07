@@ -98,4 +98,5 @@ and 4:28; rs262, rs268).
 - Their towers: a site under one is lost at once (rs133, rs144); a builder's walk through one is priced (`route_fire`,
   econ.rs:1717, rs111).
 - An unseen tower that shoots us is placed as a ghost ([sight.md](sight.md)).
-- A building going up or coming down clears the raid paths and `behind` caches (`forget_ground`, mod.rs:1964-2063).
+- A building going up or coming down marks the stretch of each raid path it can change, walked again alone, and clears
+  the `behind` caches (`forget_ground`; [raid-model.md](raid-model.md)).

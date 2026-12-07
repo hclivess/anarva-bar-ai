@@ -5,6 +5,39 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: no pockets in either base to 15:00; raid paths walked again only where a building changed them (vs97, vs98; sims self133-146)
+
+- **vs97** was stopped by me at 2:00 by mistake (not a result). **vs98: lost at 39:32.** Owner: "yeah you keep blocking
+  everything". `walled.py` on vs98 (at the widest walker born by each look) found pockets from 19:00 about the base.
+- **Why the wall test let them through:**
+  - Each site was tested against what stood, not against the sites other builders were walking to: two clear alone
+    closed a ring between them (vs98 21:00). The claims are now bodies (`own_bodies`).
+  - A held lab site or a stale plan on the same ground was read as "ground already shut", which excused the building
+    that really shut it (self136: three lab sites at (1600,3664)). Blocks on the new body's ground are left out.
+  - Held lab sites outlived the ground they were found on: dropped when a building makes them wall
+    (`[ANV-LABSITE] ... dropped`). A plan whose next job is a walling lab site is dropped and planned again. The lab
+    search counted walling as one blocked lane and took the least bad of four walling facings (self145: the Bot Lab
+    built on a site dropped three times as walling). A walling facing is now no candidate.
+  - The test ran at the widest walker's width alone: ground shut to a Fatboy (7 squares) can still hold a 6-wide
+    builder, and a Construction Turret shut 48 squares a builder stood on (self143 f=19397). Now every width
+    (`walker_widths`, `walls_any`).
+  - New log `[ANV-WALL]`: a building of ours that went up walling ground in, with its builder, job and plan.
+  - Self146: no pocket at any minute to 15:00 in either team (self142: 7 pockets at 12:00 in team 0; self144: 4 at 15:00).
+- **Raid paths (querytardation, vs98 21:00: 517 walks, 258 ms on one frame from `tower.setup` -> `raid_paths.miss`):**
+  - A building used to truncate every kept path within the reach, walked again from there. Now only the stretch it can
+    change is walked again and spliced in: a building put up only lengthens walks (cut where its body plus the reach
+    crosses a segment), one gone only shortens walks passing near its ground (ellipse bound, then the near test).
+  - `Enemy.building` means a frame going up (`unit_being_built`), not a structure. Read as "a structure", every enemy
+    unit killed as a frame was freed ground and every finished enemy building that died was missed (self141: 1,661
+    Instigator and 461 Halberd cuts). Fixed in `on_enemy_destroyed`, the statics in `new_epoch`, and their unseen
+    commander's search in army.rs (all now `!def.mobile`).
+  - `raid_paths.miss` calls a minute: self137 380/546/1,465/2,522 at 10-13:00; self140 48/29/1,049/1,859; self142
+    498/543/903 at 13:00/14:00/15:00, 0-1 ms a minute.
+- **Still open from vs98:** extractors not rebuilt, Moho orders never held, Energy Converters picked over extractors with
+  the store full, the army switching between attack and retreat into towers, the army defending while extractors fell,
+  late tier 2, `jobs`/`options` at 10.8 s a minute at 27:00.
+- **Perf:** gate23 replayed leaves the recorded game (above), so a new gate tape is recorded with one real game.
+
 ## 2026-12-07: our buildings no longer wall our units in (vs96; sims self122-132)
 
 - **vs96 (lost at 22:34).** The commander stood at speed 0 from 11:08 to 15:12. It was walled in by our own Solars,

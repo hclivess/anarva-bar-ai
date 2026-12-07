@@ -180,7 +180,17 @@ died. `spot_odds` then gives, under that mean life, two values:
 - `raid_way_cache` is keyed by raid reach.
 - `behind_cache` is keyed by site, tower reach and raid reach.
 
-`forget_ground` (mod.rs:1983) clears all three when a building of either side goes up or comes down. `on_finished`
+`forget_ground` (mod.rs) clears the last two when a building of either side goes up or comes down. A kept raid path is
+not thrown away: it is marked to walk again only over the stretch the building can change (`cut`: from the first to past
+the last segment it touches), and `raid_paths` walks that stretch alone and splices it in. A building put up only
+lengthens walks, so only segments crossing its body plus the raider's reach are cut (`path_first_cross`); one gone can
+shorten only walks that pass near its ground (the ellipse bound: endpoints to its place and back no longer than the path
+plus the reach, then `path_first_near`). Before, every path within the reach was truncated and walked again from the
+cut: vs98 21:00, 517 walks, 258 ms on one frame. A building means a finished structure (`!def.mobile`), not
+`Enemy.building` (a frame going up): their units killed as frames had read as freed ground (sim self141: 1,661 Instigator
+and 461 Halberd cuts). In-memory self142: `raid_paths.miss` 498-903 calls a minute at 13:00-15:00 (0-1 ms), against
+1,049-1,859 at 12:00-13:00 in self140.
+`on_finished`
 clears the last two when one of ours is finished (rs265: `tower.behind_miss=1054/25710` ms a minute before).
 
 The per-frame caches below are cleared each `period()`, and a miss is computed only while the frame budget allows

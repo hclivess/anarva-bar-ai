@@ -677,10 +677,12 @@ game's infolog, or with `--log` the decision replay of an older game with today'
 
 #### `walled.py`: did our buildings wall our own units in?
 Stamps our standing buildings and frames each minute on the engine's 8-elmo grid and finds the pockets: ground a walker
-as wide as our widest (the commander, 6 squares) can stand on that is cut off from open ground. A look that finds a new
+as wide as our widest born by then (`w=` on each line; the commander's 6 squares, a Fatboy's 7) can stand on that is cut
+off from open ground. A look that finds a new
 pocket names the buildings put up since. Reads an in-memory game's `truth.txt`, or a real game's deep capture. Terrain
 is not stamped: a pocket is one our buildings made alone. vs96: pockets about the base from 8:00, the commander stood
-there from 11:08 to 15:12. The AI's own test is `walls_in` in `site.rs` (*sites* in the wiki).
+there from 11:08 to 15:12. The AI's own test is `walls_in` in `site.rs` (*labs* in the wiki); a building that went up
+walling ground in anyway is logged `[ANV-WALL]` with its builder and job.
 `python -I tools/walled.py runs/vs96/g00 [--team 0] [--step 60]`
 
 #### `symbolize.py`: crash frames to source lines

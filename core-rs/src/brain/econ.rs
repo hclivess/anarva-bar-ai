@@ -1042,8 +1042,13 @@ impl Brain {
     /// every lab a builder could build: rs116, a lab two steps away set the gap for every Solar, Wind and Converter, and
     /// from 7:46 none had a site) and our walking builders, the commander first, by the footprint the engine walks it
     /// with (its move data's, `TestMoveSquareRange`, where the tape has it)
-    pub(crate) fn walker_squares(&self) -> i32 {
-        self.world
+    /// Every width our walkers come in, narrowest first: ground shut to the widest can still be open
+    /// to the narrower, and a building that shuts it for them walls them in (sim self143 f=19397: tested at the Fatboy's
+    /// 7 squares alone, a Construction Turret at (1208,3560) shut 48 squares a 6-wide walker stood on, passed as ground
+    /// already shut)
+    pub(crate) fn walker_widths(&self) -> Vec<i32> {
+        let mut v: Vec<i32> = self
+            .world
             .own
             .values()
             .filter_map(|o| self.def(o.def))
@@ -1053,8 +1058,11 @@ impl Brain {
             .chain(self.world.own.values().filter_map(|o| self.def(o.def)).filter(|d| d.builder))
             .filter(|d| d.mobile && !d.flies)
             .map(|d| d.xsize.max(d.zsize).max(d.move_xsize))
-            .max()
-            .unwrap_or(0)
+            .filter(|&w| w > 0)
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
     }
 
     /// Space the engine's site search keeps about a new building (Recoil `CGameHelper::ClosestBuildPos`: no immobile
@@ -1349,6 +1357,13 @@ impl Brain {
                     j.0.pos = p;
                 }
             }
+        }
+        // a lab keeps its site (above), so a lab site that walls ground in among what went up since drops the plan: it is
+        // planned again from a site searched now (sim self144: Bot Labs at (1648,3776) and (1488,3568) and the Advanced
+        // Bot Lab at (1512,3800) went up from plans held from before their neighbours, each walling ground in)
+        if self.def(next.0).is_some_and(|d| d.factory) && self.walls_at(g, next.0, next.1) {
+            self.drop_plan(g, bid, "its lab site walls ground in now");
+            return false;
         }
         let Some(plan) = self.plans.get(&bid) else {
             return false;
@@ -7111,6 +7126,15 @@ pub fn seg_d(p: Vec3, a: Vec3, b: Vec3) -> f32 {
 /// path to the engine again: 159 walks, 13,681 waypoint questions a game minute, 8,653 the answer they had (gate03, 18:00)
 /// The first point of `pts` whose step on passes within `r` of `p`, give or take that step (as `path_near` tests a
 /// path whole): the course up to it is the walk's own, untouched by what stands at `p`; None when no step does
+/// The first step of `pts` whose straight walk comes within `r` of `p` (the raider walks each step straight): a building
+/// put up there, its half-diagonal and the raider's in `r`, stands in the way; one farther leaves the walk as it was
+pub fn path_first_cross(pts: &[Vec3], p: Vec3, r: f32) -> Option<usize> {
+    if pts.len() == 1 {
+        return (pts[0].d2(&p) <= r).then_some(0);
+    }
+    pts.windows(2).position(|w| seg_d(p, w[0], w[1]) <= r)
+}
+
 pub fn path_first_near(pts: &[Vec3], p: Vec3, r: f32) -> Option<usize> {
     if pts.first().is_some_and(|a| a.d2(&p) <= r) {
         return Some(0);

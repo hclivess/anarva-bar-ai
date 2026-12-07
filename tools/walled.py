@@ -96,13 +96,21 @@ def main():
     # widest of them by the footprint it walks with - the width `spacing` keeps between our buildings
     born = {e[3] for e in events if e[1] == "born"}
     mobile = {d for d in born | {k for k in defs if k.endswith("com")} if d in defs and defs[d][2] > 0}
+    # the widest walker of ours born by each look: a pocket too narrow for the walkers that exist yet traps none (vs98: a
+    # Fatboy, 7 squares, came after the Advanced Bot Lab; read at 7 from the start, the base had pockets from 9:00, at the
+    # widest born by then from 19:00)
     width = max([max(defs[d]) for d in mobile if d in born] or [0])
     if width <= 0:
         sys.exit("no walker footprint in the tape")
+    first_born = {}
+    for e in events:
+        if e[1] == "born" and e[3] in mobile:
+            first_born.setdefault(e[3], e[0])
+    walkers = sorted((f, max(defs[d])) for d, f in first_born.items())
     is_building = lambda d: d in defs and defs[d][2] == 0 and d not in mobile
     standing = {}
     last = events[-1][0] if events else 0
-    print(f"walker width {width} squares ({width * 8} elmos); buildings from {truth}, footprints from {tape}")
+    print(f"widest walker {width} squares ({width * 8} elmos), each look at the widest born by then; buildings from {truth}, footprints from {tape}")
     i = 0
     step = max(1, a.step) * 30
     since = []
@@ -119,6 +127,7 @@ def main():
             i += 1
         if not standing:
             continue
+        width = max([w for f, w in walkers if f <= f_end] or [max(w for f, w in walkers)])
         cells = set()
         for d, x, z in standing.values():
             xs, zs, _ = defs[d]
@@ -166,7 +175,7 @@ def main():
             f"({sum(p[0] for p in c) * 8 // len(c) + 4},{sum(p[1] for p in c) * 8 // len(c) + 4}):{len(c)}"
             for c in sorted(pockets, key=len, reverse=True)[:6])
         secs = f_end // 30
-        print(f"{secs // 60:3d}:{secs % 60:02d} buildings={len(standing):3d} pockets={len(pockets)} squares={sum(map(len, pockets))}"
+        print(f"{secs // 60:3d}:{secs % 60:02d} w={width} buildings={len(standing):3d} pockets={len(pockets)} squares={sum(map(len, pockets))}"
               + (f"  {where}" if where else "") + (f"  after {' '.join(since)}" if len(pockets) > had else ""))
         had = len(pockets)
         since = []

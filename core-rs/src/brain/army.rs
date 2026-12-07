@@ -2880,7 +2880,8 @@ impl Brain {
                     self.world
                         .enemies
                         .values()
-                        .filter(|e| e.building)
+                        // (a building of theirs by its def: `e.building` is a frame still going up, of any kind)
+                        .filter(|e| self.def(e.def).is_some_and(|d| !d.mobile))
                         .map(|e| e.pos.d2(&at))
                         .fold(0.0, f32::max)
                 };

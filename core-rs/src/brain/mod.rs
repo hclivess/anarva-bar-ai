@@ -289,9 +289,10 @@ pub struct Brain {
     /// changes only when a building goes up or comes down (`on_created`, `on_destroyed`, `on_enemy_destroyed` clear it):
     /// kept for one frame, about 100 engine paths were found again for every tower job, 100-260 us each in the engine
     /// (rs265 20:00: `path=7907/76084` ms/calls a game minute, `tower=51907`)
-    /// A path cut by a building near it keeps its course up to the first step that passes near (the flag false): the raider
-    /// walks the same ground to there, and only the rest is asked of the engine (`raid_paths`)
-    pub raid_path_cache: std::cell::RefCell<((i32, i32, i32), HashMap<(i32, i32), (Vec<Vec3>, bool)>)>,
+    /// A path a building came near keeps its course, with the steps from the last before it to the first past it marked
+    /// (`cut`, merged over every building since): the raider walks round the building and on along the old course, and
+    /// only that detour is asked of the engine (`raid_paths`)
+    pub raid_path_cache: std::cell::RefCell<((i32, i32, i32), HashMap<(i32, i32), (Vec<Vec3>, Option<(usize, usize)>)>)>,
     /// half the diagonal of the raider the raid paths are found for (`raid_paths`): how near a building must stand to
     /// a path to have turned it (`forget_ground`)
     pub raid_half: std::cell::Cell<f32>,
@@ -1355,7 +1356,7 @@ impl Brain {
                 self.world
                     .enemies
                     .values()
-                    .filter(|e| e.building)
+                    .filter(|e| self.def(e.def).is_some_and(|d| !d.mobile))
                     .map(|e| (e.id, (e.def, e.pos))),
             )
             .collect();
@@ -2247,6 +2248,69 @@ impl Brain {
         if builder >= 0 {
             self.claims.retain(|c| !(c.2 == builder && c.0 == def));
         }
+        // a building of ours that went up walling ground in among what stands (`site::walls_in`, our standing buildings
+        // alone): every site is tested before its order, so one logged here came by a way the test missed (`walled.py`
+        // finds the pockets from the truth; this names the building, its builder and the job it was on)
+        if let (Some(d), Some(o)) = (self.def(def).filter(|d| !d.mobile), self.world.own.get(&u)) {
+            let me = site::body(d, o.pos, if d.factory { g.unit_facing(u) } else { 0 });
+            let stand: Vec<site::Rect2> = self
+                .world
+                .own
+                .values()
+                .filter(|o2| o2.id != u)
+                .filter_map(|o2| {
+                    self.def(o2.def)
+                        .filter(|d2| !d2.mobile)
+                        .map(|d2| site::body(d2, o2.pos, if d2.factory { g.unit_facing(o2.id) } else { 0 }))
+                })
+                .collect();
+            if site::walls_any(&stand, me, &self.walker_widths()) {
+                let job = self.world.own.get(&builder).map_or_else(|| "-".to_string(), |b| format!("{:?}", b.job));
+                g.log(&format!(
+                    "[ANV-WALL] f={} u={u} {} at ({:.0},{:.0}) walls ground in: builder={builder} job={job} plan={}",
+                    g.frame,
+                    d.name,
+                    o.pos.x,
+                    o.pos.z,
+                    self.plans.contains_key(&builder)
+                ));
+            }
+        }
+        // a lab's held site that now walls ground in among what stands is dropped and found again: kept, it counted as
+        // the wall that had already cut that ground off, and every building beside it passed (sim self134 f=25144: the
+        // Advanced Vehicle Plant's site at (1672,3784), held while the base grew about it, let the Bot Lab at (1600,3664)
+        // shut 143 squares)
+        if self.def(def).is_some_and(|d| !d.mobile) && !self.lab_sites.borrow().is_empty() {
+            let w = self.walker_widths();
+            let all = self.own_bodies(g);
+            let sites: Vec<(i32, Vec3, i32)> = self.lab_sites.borrow().iter().map(|e| (e.0, e.2, e.3)).collect();
+            let gone: Vec<bool> = sites
+                .iter()
+                .map(|&(ld, at, face)| {
+                    self.def(ld).is_some_and(|ld| {
+                        let me = site::body(ld, at, face);
+                        let rest: Vec<site::Rect2> = all.iter().copied().filter(|b| !b.same(&me)).collect();
+                        site::walls_any(&rest, me, &w)
+                    })
+                })
+                .collect();
+            if gone.iter().any(|&x| x) {
+                let mut k = 0;
+                self.lab_sites.borrow_mut().retain(|_| {
+                    k += 1;
+                    !gone[k - 1]
+                });
+                for (s, _) in sites.iter().zip(&gone).filter(|x| *x.1) {
+                    g.log(&format!(
+                        "[ANV-LABSITE] f={} {} site ({:.0},{:.0}) walls ground in now: dropped",
+                        g.frame,
+                        self.def(s.0).map_or("?", |d| d.name.as_str()),
+                        s.1.x,
+                        s.1.z
+                    ));
+                }
+            }
+        }
     }
 
     /// A building `d` of either side went up or came down at `at` (`gone`: ours, destroyed): the raid paths it can have
@@ -2310,14 +2374,40 @@ impl Brain {
         if freed && !self.raid_open.get() {
             c.0 = Default::default();
         }
-        for (k, (p, whole)) in c.1.iter_mut() {
+        // and of what is past the building, only the way round it: a building put up or taken down moves the walk where
+        // it stands, and past it the raider goes on as before. The whole tail walked again, every building in our base
+        // sent every path through the base to the engine once more, 517 walks and 1.2 s in the 21:00 minute and a 258 ms
+        // frame (vs98 live, `raid_paths.miss=1160/517`, `raid_paths.tail=799/354`)
+        // A building put up turns a walk only where it stands on the walk's steps (its half-diagonal and the raider's
+        // half from a step's straight line): elsewhere the old course is still open and still the shortest, as a
+        // building put up only lengthens walks through its ground. One taken down can open a shorter way anywhere near
+        // the course, give or take the step that passes nearest (`path_first_near`). Read as near within a step's length,
+        // every building beside a long straight step turned it: 2,522 walks in the sim's 13:00 minute, of 249 tower jobs
+        // (self138)
+        // A shorter way through the ground a building left must pass over it: only a path whose ends lie within its
+        // length of that ground, by the straight line through it, can have one (the walks' ellipse, above). Read as near
+        // within a step's length alone, a fight's every building lost sent the paths about it back to the engine: 2,087
+        // walks in the sim's 13:00 minute (self139)
+        let hit = |p: &[Vec3], r: f32| if freed { econ::path_first_near(p, at, r) } else { econ::path_first_cross(p, at, r) };
+        for (k, (p, cut)) in c.1.iter_mut() {
             let r = reach.get(&k.0).copied().unwrap_or(0.0);
-            if let Some(i) = econ::path_first_near(p, at, r) {
-                p.truncate(i + 1);
-                *whole = false;
+            if freed && p.len() >= 2 {
+                let l: f32 = p.windows(2).map(|w| w[0].d2(&w[1])).sum();
+                let (a, b) = (p[0], p[p.len() - 1]);
+                if a.d2(&at) + at.d2(&b) - 2.0 * r > l {
+                    continue;
+                }
+            }
+            if let Some(i) = hit(p, r) {
+                // the last step that passes near, and the point past it the detour walks to (the end: to the building)
+                let last = (i..p.len().saturating_sub(1))
+                    .rev()
+                    .find(|&w| hit(&p[w..w + 2], r).is_some())
+                    .unwrap_or(i);
+                let j = last + 2;
+                *cut = Some(cut.map_or((i, j), |(a, b)| (a.min(i), b.max(j))));
             }
         }
-        c.1.retain(|_, (p, whole)| *whole || p.len() > 1);
         drop(c);
         // a walk's course comes from the same estimator as its length and is let go by the same ellipse (its length the
         // course's own); a walk with no course found goes when a building goes
@@ -3573,9 +3663,11 @@ impl Brain {
             .world
             .enemies
             .get(&e)
-            .filter(|x| x.building)
-            .and_then(|x| self.def(x.def).map(|d| (x.pos, d)))
+            .and_then(|x| self.def(x.def).filter(|d| !d.mobile).map(|d| (x.pos, d)))
         {
+            // a building of theirs gone frees its ground (by its def: `x.building` is a frame still going up, and read so
+            // every Instigator and Halberd killed as a frame sent the raid paths about the fight back to the engine, 1,661
+            // and 461 of the cuts in sim self141 11:00-13:00, while their finished buildings destroyed freed nothing)
             self.forget_ground(at, d, None, true);
             self.no_reach.clear();
         }

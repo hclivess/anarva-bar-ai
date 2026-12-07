@@ -651,9 +651,10 @@ impl Brain {
             // (a key let go by a building gone, `forget_ground`, is no move: the paths found stay)
             if (c.0 .1, c.0 .2) != (key.1, key.2) && c.0 != Default::default() {
                 let reach = self.pt_half(pt);
-                let old: Vec<((i32, i32), (Vec<Vec3>, bool))> = c.1.drain().collect();
-                for (k, (p, whole)) in old {
-                    if k.0 != pt || p.len() < 2 || trunk.len() < 2 {
+                let old: Vec<((i32, i32), (Vec<Vec3>, Option<(usize, usize)>))> = c.1.drain().collect();
+                for (k, (p, cut)) in old {
+                    // (one with a detour still to walk is walked whole: its marks are for the old course's steps)
+                    if k.0 != pt || p.len() < 2 || trunk.len() < 2 || cut.is_some() {
                         continue;
                     }
                     let meet = trunk.iter().enumerate().find_map(|(j, t)| {
@@ -664,7 +665,7 @@ impl Brain {
                     if let Some((j, i)) = meet {
                         let mut q: Vec<Vec3> = trunk[..=j].to_vec();
                         q.extend_from_slice(&p[i + 1..]);
-                        c.1.insert(k, (q, whole));
+                        c.1.insert(k, (q, None));
                     }
                 }
             }
@@ -673,6 +674,9 @@ impl Brain {
             self.raid_way_cache.clear();
         }
         let mut out = Vec::new();
+        // the detours walked this look, by their ends: the paths through one gap share their steps there (spliced from
+        // one trunk), and one walk round a building serves them all
+        let mut ways: std::collections::BTreeMap<((i32, i32), (i32, i32)), Vec<Vec3>> = Default::default();
         for o in self
             .world
             .own
@@ -684,32 +688,51 @@ impl Brain {
             // frame's ceiling the pick goes on next frame (`miss_over`: the sites below are not weighed), the walks
             // found so far kept
             let p = match c.1.get(&(pt, o.id)) {
-                Some((p, true)) => p.clone(),
+                Some((p, None)) => p.clone(),
                 kept => {
                     if !self.raid_open.get() {
-                        c.1.insert((pt, o.id), (Vec::new(), true));
+                        c.1.insert((pt, o.id), (Vec::new(), None));
                         continue;
                     }
-                    if !self.may_miss(crate::brain::WALK) {
-                        continue;
-                    }
-                    let _t = TimeOnDrop::new(self, "raid_paths.miss");
-                    // a course cut short by a building goes on from where it was cut (`forget_ground`)
-                    let p = match kept.map(|x| x.0.clone()).filter(|x| !x.is_empty()) {
-                        Some(mut head) => {
-                            let _t = TimeOnDrop::new(self, "raid_paths.tail");
-                            let from = *head.last().unwrap_or(&self.raid_from.get());
-                            let tail = g.path_points(pt, from, o.pos, 0.0);
-                            if tail.is_empty() {
-                                Vec::new()
-                            } else {
-                                head.extend(tail.into_iter().skip(1));
-                                head
+                    // a course a building came near: the way round it from the last step before to the first past it
+                    // (`forget_ground`), the rest kept
+                    let kept = kept.filter(|x| x.0.len() >= 2).map(|x| (x.0.clone(), x.1.unwrap_or((0, x.0.len()))));
+                    let key = |a: Vec3| (a.x as i32, a.z as i32);
+                    let p = if let Some((old, (i, j))) = kept.as_ref().map(|(o2, c2)| (o2, *c2)).filter(|(o2, (i, _))| *i < o2.len()) {
+                        let (from, to) = (old[i], if j < old.len() { old[j] } else { o.pos });
+                        let k2 = (key(from), key(to));
+                        let way = match ways.get(&k2) {
+                            Some(w) => w.clone(),
+                            None => {
+                                if !self.may_miss(crate::brain::WALK) {
+                                    continue;
+                                }
+                                let _t = TimeOnDrop::new(self, "raid_paths.miss");
+                                let _t2 = TimeOnDrop::new(self, "raid_paths.tail");
+                                let w = g.path_points(pt, from, to, 0.0);
+                                ways.insert(k2, w.clone());
+                                w
                             }
+                        };
+                        if way.is_empty() {
+                            // no way round: none to the building from there either, as an unfound tail was
+                            Vec::new()
+                        } else {
+                            let mut q: Vec<Vec3> = old[..=i].to_vec();
+                            q.extend(way.into_iter().skip(1));
+                            if j + 1 < old.len() {
+                                q.extend_from_slice(&old[j + 1..]);
+                            }
+                            q
                         }
-                        None => g.path_points(pt, self.raid_from.get(), o.pos, 0.0),
+                    } else {
+                        if !self.may_miss(crate::brain::WALK) {
+                            continue;
+                        }
+                        let _t = TimeOnDrop::new(self, "raid_paths.miss");
+                        g.path_points(pt, self.raid_from.get(), o.pos, 0.0)
                     };
-                    c.1.insert((pt, o.id), (p.clone(), true));
+                    c.1.insert((pt, o.id), (p.clone(), None));
                     p
                 }
             };

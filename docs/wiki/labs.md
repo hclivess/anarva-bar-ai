@@ -29,8 +29,9 @@ A lab is a builder job in `jobs()` (jobs/lab.rs:16-294), ranked with every other
   stay apart: one rectangle round all of them put the sides past it, and the Solars and the lab lost the near ground
   (sim op_z: 8.9 metal/s from 1:00 to 4:00, 18.1 at 4:00 with the pieces apart). A miss is counted in `nosite=`.
 - **No building walls ground in** (`walls_in`, site.rs; vs96: pockets about the base from 8:00, the commander stood at
-  speed 0 from 11:08 to 15:12). A site is refused when it would leave ground a walker as wide as our widest
-  (`walker_squares`: the labs' ground products and our builders, the commander's 6 squares) can stand on but not leave.
+  speed 0 from 11:08 to 15:12). A site is refused when it would leave ground any of our walkers can stand on but not
+  leave, tested at every width they come in (`walker_widths`, `walls_any`: the labs' ground products and our builders;
+  tested at the Fatboy's 7 squares alone, a Construction Turret shut 48 squares a 6-wide walker stood on, sim self143).
   Only a building that touches two buildings of one joined group can close a ring (`wall_groups`/`may_wall`: bodies
   joined when, each grown by the walker, they overlap), and the flood runs over that chain alone, grown by a walker, so
   the test costs what is near the site. Our bodies (`own_bodies`) are the buildings and frames standing, factories as
@@ -39,6 +40,16 @@ A lab is a builder job in `jobs()` (jobs/lab.rs:16-294), ranked with every other
   a halo of free ground about each building, which starved the opening of sites (self122: the lab at 2:07). The spacing
   (`spacing`) stays half the widest lab product. In-memory self131/132: no pocket before 12:10-13:00 (was 1:20 and
   3:00). `tools/walled.py` counts the pockets in any game.
+  - Our bodies also hold the sites builders are on their way to (`claims`): two sites each clear alone closed a ring
+    between them (vs98 21:00, 8 pockets from 1). Blocks on the new body's own ground are left out of the test (a stale
+    plan for the same ground was "ground already shut" and excused it; self136: three lab sites at (1600,3664)).
+  - A held lab site that walls ground in once a building goes up is dropped (`[ANV-LABSITE] ... dropped`), a plan whose
+    next job is a lab on a walling site is dropped and planned again, and a lab facing that walls is no candidate in
+    the lab search (if none is clear, the lab is searched as any building is, `site`). Counted only as one blocked lane,
+    the Bot Lab went up on a site dropped three times as walling (self145 f=24424).
+  - Every building of ours that goes up walling ground in among what stands is logged `[ANV-WALL]` with its builder,
+    job and whether a plan held it. In-memory self146: no pocket at any minute to 15:00 in either team (self142: 7 at
+    12:00).
 - The labs are weighed before every other option in `jobs()`, so a lab's site is chosen first and the rest stay off it
   (sim op_site: a Solar on the lab's ground, and the order kept only the one worth more; every plan without a lab).
   A lab's site is never searched again from where its builder stands (the stand re-site and the order's `next`): that
