@@ -602,12 +602,37 @@ impl Brain {
     /// The way their raider walks from their base to each standing building of ours (the engine's path for its move
     /// type), by building id: the ground it must cross to reach it
     pub fn raid_paths(&self, g: &Game) -> Vec<(i32, Vec<Vec3>)> {
-        let raider = self
-            .raid_by(g, self.home, self.horizon(g), self.their_first())
-            .iter()
-            .filter_map(|&(d, _)| self.def(d))
-            .find(|d| d.path_type >= 0)
-            .map(|d| (d.path_type, footprint_half(d)));
+        // the ground kind whose walks the raid paths are: the one already walked while it is still in the raid (a branch kept
+        // until what it rests on goes), else one whose paths are already found, else the one carrying the most of the
+        // raid's metal (the towers are there to stop its force). Taken as the first in the list (their oldest live raider,
+        // by id), the kind changed 21 times in vs100 and each of 10 kinds first met walked every building's path across
+        // the map in one frame: 37 -> 30 -> 24 -> 6 in 27:15-28:12, 47 and 37 walks, 80 ms. The most metal alone changed 36
+        // times; kept while in the raid, once (vs100 replayed: type 16, in the raid all game). The cost: the paths are one
+        // ground kind's while the raid holds up to 12 (vs100 28:58), close on flat ground, apart where slopes part them
+        let mut by_pt: Vec<(i32, f32, f32)> = Vec::new();
+        for (d, k) in self.raid_by(g, self.home, self.horizon(g), self.their_first()) {
+            let Some(d) = self.def(d).filter(|d| d.path_type >= 0) else { continue };
+            match by_pt.iter_mut().find(|x| x.0 == d.path_type) {
+                Some(x) => {
+                    x.1 += k * d.cost_m;
+                    x.2 = x.2.max(footprint_half(d));
+                }
+                None => by_pt.push((d.path_type, k * d.cost_m, footprint_half(d))),
+            }
+        }
+        let raider = {
+            let c = self.raid_path_cache.borrow();
+            let walked: std::collections::BTreeSet<i32> = c.1.keys().map(|k| k.0).collect();
+            let best = |v: &mut dyn Iterator<Item = &(i32, f32, f32)>| {
+                v.max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0))).map(|x| (x.0, x.2))
+            };
+            by_pt
+                .iter()
+                .find(|x| x.0 == c.0 .0 && c.0 != Default::default())
+                .map(|x| (x.0, x.2))
+                .or_else(|| best(&mut by_pt.iter().filter(|x| walked.contains(&x.0))))
+                .or_else(|| best(&mut by_pt.iter()))
+        };
         let Some((pt, half)) = raider else { return Vec::new() };
         self.raid_half.set(half);
         let mut c = self.raid_path_cache.borrow_mut();

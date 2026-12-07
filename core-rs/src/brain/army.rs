@@ -363,6 +363,33 @@ impl Brain {
     /// `form_up`, each row two blasts behind the last, and the back rows reached our corner - `attack kept
     /// (6626,3408)` 12:00-30:00 while the army walked from their base home to (851,5308), a Warrior 287 from its
     /// place at (0,5652) (sim self92 f=52987). `form_up` places by it and `group_spacing` reads the splash by it
+    /// Where a member that holds for the others stands: `from`, or, inside the reach of an armed building of theirs we
+    /// know, pushed straight away from each such building to the edge of its reach (its range and the member's body). A
+    /// hold is waiting, not fighting: inside a tower's reach the member is shot standing still. vs100 16:27-21:30: 58 of
+    /// 60 held for a Hammer walking out from our lab (`waiting=58 slowest=104s`), at the LLT/HLLT belt at x 4000-5000;
+    /// 59 of ours died to those towers and 0 of theirs, `killed=0`. Each push moves away from one building; the pass
+    /// runs once per building known, so a member between two ends outside both or as far as the ground allows
+    fn hold_at(&self, from: Vec3, d: &Def) -> Vec3 {
+        let towers: Vec<(Vec3, f32)> = self
+            .world
+            .enemies
+            .values()
+            .filter_map(|e| self.def(e.def).filter(|sd| !sd.mobile && sd.is_armed()).map(|sd| (e.pos, sd.range_ground + d.radius)))
+            .filter(|t| t.1 > d.radius)
+            .collect();
+        let mut at = from;
+        for _ in 0..towers.len() {
+            let Some(&(p, r)) = towers.iter().filter(|t| t.0.d2(&at) < t.1).min_by(|a, b| (a.0.d2(&at) - a.1).total_cmp(&(b.0.d2(&at) - b.1))) else {
+                break;
+            };
+            let dd = at.d2(&p);
+            let away = if dd > f32::EPSILON { at.sub(&p).scale(1.0 / dd) } else { self.home.sub(&p).scale(1.0 / self.home.d2(&p).max(f32::EPSILON)) };
+            at = p.add(&away.scale(r));
+            at.y = from.y;
+        }
+        at
+    }
+
     fn their_blast(&self) -> f32 {
         self.world
             .enemies
@@ -1785,8 +1812,9 @@ impl Brain {
     /// body apart, and further where the enemy's widest blast would reach two at once. A ring holds a half circle at
     /// the shortest range in it; the rest stand further back, row after row. For `defend` the target is a place to
     /// hold, not an enemy: the members stand on a line through it, across the way from the enemy's base.
-    /// They get there together: each one's time to its place, and those there a tick or more before the slowest hold
-    /// where they are (on a fight order, so they fire on what comes) until they would not.
+    /// They get there together: each one's time to its place, and those there a tick or more before the fight can start
+    /// (the first arrival at which those come so far beat what meets them; `slowest` in the log, the wave's last `wave_t`)
+    /// hold where they are, out of their towers' reach (`hold_at`), until they would not.
     fn form_up(
         &self,
         units: &[i32],
@@ -1935,13 +1963,18 @@ impl Brain {
             .iter()
             .zip(&place)
             .zip(&t)
+            // - except one holding on our order: it stands still because it was told to, at the front. Left out, the wave
+            // counted only the walkers from the lab, which alone never beat the guard, so it reached to the farthest of
+            // them and the front held for it while the lab sent more (vs100 16:00-21:30: `waiting=58 wave=34/34` of 60,
+            // `slowest=104s` a Hammer at our base, the attack's `t` held at 218 s for five minutes, `killed=0`)
             .filter(|((x, p), _)| {
                 !self.army.stuck.contains_key(&x.0)
-                    && self
-                        .army
-                        .slot_d
-                        .get(&x.0)
-                        .is_none_or(|&was| x.1.d2(p) < was)
+                    && (self.army.holding.contains(&x.0)
+                        || self
+                            .army
+                            .slot_d
+                            .get(&x.0)
+                            .is_none_or(|&was| x.1.d2(p) < was))
             })
             .map(|((x, p), &ti)| (ti, x, p))
             .collect();
@@ -1958,7 +1991,13 @@ impl Brain {
         // barely beats the guard, the wave kept nothing (square law: a strength just over theirs keeps ~0 of itself) and
         // the rest came one by one into a tower whose hp it had hardly dented (rs236 8:40-9:58: 1-5 of 8 in the Twin
         // Guard's reach at any time, `wave=5/6`, 10 lost to it and nothing taken)
+        // The front holds only until the fight can start: the first arrival at which those come so far beat what meets them
+        // there. The wave's later members arrive while the fight runs and join it; held for the wave's last member, the
+        // whole front waited 74-107 s for a Hammer walking out from our lab with a wave of 55-61 (vs100 replayed, 18:00-22:30:
+        // `wave=55/55 slowest=74s`, `wave=61/61 slowest=107s`, a fight against their base long enough for every member to
+        // arrive in it)
         let mut fight_end: Option<f32> = None;
+        let mut start: Option<(f32, Option<(&(i32, Vec3, &Def), &Vec3)>)> = None;
         for &(ti, x, p) in &coming {
             if fight_end.is_some_and(|e| ti > e) {
                 break;
@@ -1968,7 +2007,12 @@ impl Brain {
             let (w, g) = (self.force_of(&wave, &mix), need(ti));
             if w.strength() > g.strength() {
                 fight_end = Some(ti + g.hp / w.dps.max(f32::EPSILON));
+                start.get_or_insert((ti, Some((x, p))));
             }
+        }
+        let wave_t = slowest.0;
+        if let Some(s0) = start {
+            slowest = s0;
         }
         let who = slowest.1.map_or(String::new(), |(x, p)| {
             format!(
@@ -1982,7 +2026,7 @@ impl Brain {
             )
         });
         let slowest = slowest.0;
-        let who = format!("{who} wave={}/{} off_ground={off_ground}", wave.len(), coming.len());
+        let who = format!("{who} wave={}/{} wave_t={wave_t:.0}s off_ground={off_ground}", wave.len(), coming.len());
         let places = us
             .iter()
             .zip(place)
@@ -4014,6 +4058,8 @@ impl Brain {
             // point for all, the fast ones met the enemy alone and the rest piled on that point, most out of range -
             // rs228: more members idle with a target in reach than firing, in 18 of its minutes)
             let (mut sent, mut waiting) = (0, 0);
+            // holds stepped out of a tower's reach (`hold_at`)
+            let mut out_of_reach = 0;
             // why each order was sent: a new member, the target moved, or its place in the formation moved
             let (mut why_new, mut why_tgt, mut why_form, mut why_go) = (0, 0, 0, 0);
             let mut holding = BTreeSet::new();
@@ -4064,10 +4110,20 @@ impl Brain {
                 let was_t = self.army.slot_t.insert(u, (target, fp)).map(|x| x.0);
                 // one holding already keeps its first hold: sent again where it stands each tick, the chase a fight order
                 // allows moved the hold with it - 570 off the target in 15 s (rs229 f=9030-9460)
-                if wait && self.army.holding.contains(&u) && !changed {
-                    holding.insert(u);
-                    waiting += 1;
-                    continue;
+                // A hold is out of the reach of their armed buildings we know (`hold_at`): the one kept, or where it stands
+                let mut at = at;
+                if wait {
+                    let ud = self.world.own.get(&u).and_then(|o| self.def(o.def));
+                    let kept = self.army.slot.get(&u).copied().filter(|_| self.army.holding.contains(&u) && !changed);
+                    let h = ud.map_or(kept.unwrap_or(at), |ud| self.hold_at(kept.unwrap_or(at), ud));
+                    let stepped = h.d2(&kept.unwrap_or(at)) > f32::EPSILON;
+                    out_of_reach += i32::from(stepped);
+                    if kept.is_some() && !stepped {
+                        holding.insert(u);
+                        waiting += 1;
+                        continue;
+                    }
+                    at = h;
                 }
                 if wait {
                     holding.insert(u);
@@ -4113,8 +4169,9 @@ impl Brain {
             self.army.slot_t.retain(|u, _| members.contains(u));
             self.army.slot_d.retain(|u, _| members.contains(u));
             notes.push(format!(
-                "[ANV-FORM] f={f} {mode} n={} sent={sent} why=new{why_new}/tgt{why_tgt}/form{why_form}/go{why_go} waiting={waiting} slowest={slowest:.0}s {who}",
-                alive.len()
+                "[ANV-FORM] f={f} {mode} n={} sent={sent} why=new{why_new}/tgt{why_tgt}/form{why_form}/go{why_go} waiting={waiting} slowest={slowest:.0}s {who}{}",
+                alive.len(),
+                if out_of_reach > 0 { format!(" out_of_reach={out_of_reach}") } else { String::new() }
             ));
             // every decision with its inputs, kept or changed (rs091: no line from f=16530 to f=17820 while 4 Levelers killed
             // 27 of ours - the inputs of the 43 s that lost the army were never seen)

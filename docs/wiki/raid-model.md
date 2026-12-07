@@ -168,7 +168,10 @@ died. `spot_odds` then gives, under that mean life, two values:
 ## Towers: what lies behind a site (`raid_paths`, `raid_ways`)
 
 - **`raid_paths`** (est/raid.rs:540) is the engine path of their raider from `enemy_home` to each finished unarmed
-  building of ours, using the path type of the raid's kinds.
+  building of ours, using the path type of one raider kind: the kind already walked while it can still raid, else the
+  walked kind with the most metal, else the kind with the most metal (vs100: picking the first in the list changed kind
+  21 times and walked 10 new kinds, 47 and 37 walks in one frame at 27:15-28:12, 80 ms; kept, it changed once). The cost:
+  the paths are one kind's while a raid holds up to 12.
 - **`raid_ways`** (est/raid.rs:476) gives one `RaidWay` (econ.rs:5684) per building, for a raid reach: where the raider
   stands to fire on it, the stretch of path walked up to that point, and the box around both.
   - `RaidWay::behind(at, range)` (est/raid.rs:551) says a tower at `at` stands in the way: its reach covers the stand or

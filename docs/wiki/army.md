@@ -318,11 +318,17 @@ Owner: "army moves one by one", "your formations are shit" (rs228: more members 
   towers), never of the stand-in mix of every unit their labs could make (sim self92: with their army dead that set ~40
   rows, the back rows in our corner, and the army walked home under `attack kept`; `group_spacing` reads the same).
 - **Waited for:** only members getting nearer their place and not wedged (rs229: a Pawn parked in their base held three
-  others 31 s).
+  others 31 s), and the members already holding (they stand still by order, so "getting nearer" never held for them:
+  vs100 18:00-22:30, `waiting=58 wave=34/34` of 60, the attack's `t` held at 218 s, `killed=0`).
 - **The wave:** the first to arrive, until together they beat `need(t) = guard(target, t)`; then every member arriving
   before that fight is over (`fight_end` = arrival + guard hp / wave dps) joins it (rs230, rs236). The rest stream in.
-- **Hold:** a member that would arrive a tick or more before the slowest of the wave holds where it is; one already holding
-  keeps its first hold (rs229).
+- **Hold:** a member that would arrive a tick or more before the fight can start (the first arrival at which those come
+  so far beat `need`; `slowest=` in the log) holds; the wave's later members join the fight as they arrive (`wave_t=`, the
+  wave's last arrival). Held for the wave's last member, the whole front waited 74-107 s for a Hammer walking out from our
+  lab (vs100 replayed: `wave=55/55 slowest=74s`); held for the start, half or more waited on a 60 s+ straggler in 79 of
+  403 attack lines against 256 (median wait 28 s against 66). One already holding keeps its first hold (rs229), unless
+  that spot is in reach of their armed buildings: `hold_at` steps it out of each tower's ground range plus its own radius
+  (vs100 16:27-21:30: 60 held at the LLT/HLLT belt, 59 dead, `killed=0`); `out_of_reach=` counts those stepped.
 - **Tumbleweeds** (a unit whose weapon is its death) stand out of their blast's reach of our commander (army.rs:3773-3814;
   rs241: our own Tumbleweeds' chain of blasts killed the commander at full health).
 - A retreat has no formation: every member moves home at its own speed.
@@ -337,7 +343,7 @@ Owner: "army moves one by one", "your formations are shit" (rs228: more members 
   member leaving a post rejoins the body's target. No member ever gets a FIGHT (attack-move) order: what it shoots is
   picked by the micro (`[ANV-AIM]`, `CMD_UNIT_SET_TARGET`), never left to the engine (owner, 2026-12-04: "army should
   not use attack move, thats very noob").
-- Logs: `[ANV-FORM] f= <mode> n= sent= why=new/tgt/form/go waiting= slowest=<s>s <name>#id@x,z d= was= wave=a/b` (army.rs:3869), then every tick,
+- Logs: `[ANV-FORM] f= <mode> n= sent= why=new/tgt/form/go waiting= slowest=<s>s <name>#id@x,z d= was= wave=a/b wave_t=<s>s off_ground=[ out_of_reach=]` (army.rs:4171), then every tick,
   kept or changed (rs091): `[ANV-ARMY] f= <mode>[ kept] (x,z) n= spacing= ours= enemy= unseen= unknown_m= here= hit=
   <prior_note> meet= att= n_att= gs_min=<s>@x,z(g= way= more= t_fight= t=) <why>` (army.rs:3876). `why`: attack `[com= search= case= taken= killed=
   loss= home_lost= home= raid_t= army_m= keep= approach= t= t_fight= reinf= razed= t_hold= field= hold= gs= guard= way= route=

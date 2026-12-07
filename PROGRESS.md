@@ -5,6 +5,29 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: vs100 lost; the army no longer holds in their towers' reach or for its last straggler, raid paths keep one kind
+
+- **vs100: lost.** From 16:27 to 21:30, 58 of 60 held for a Hammer walking out from our lab (`waiting=58 slowest=104s`),
+  standing at their LLT/HLLT belt at x 4000-5000: 59 dead, `killed=0`, the attack's `t` held at 218 s.
+- **Holding steps out of reach** (`hold_at`, army.rs): a holder's spot is pushed out of every armed enemy building's ground
+  range plus its own radius; `[ANV-FORM] out_of_reach=` counts those stepped (shown only when above 0, so the replay stays
+  text-identical where no tower is near).
+- **Holders count as coming**: they stand still by order, so "getting nearer its place" had dropped them from the wave
+  (`wave=34/34` of 60 with 58 waiting).
+- **Hold until the fight can start, not for the wave's last member**: the front waits only to the first arrival at which
+  those come beat what meets them; later members join the running fight (`wave_t=` logs the wave's last arrival). vs100
+  replayed: half or more waiting on a 60 s+ straggler in 79 of 403 attack lines against 256 in the game (median wait 28 s
+  against 66). The replay parts at f=7897 (4:23), when the holder change first acts, so the later counts are read from
+  positions that follow the tape.
+- **Raid paths keep one raider kind** (est/raid.rs): picking the first raider in the list changed kind 21 times and walked
+  10 new kinds (27:15-28:12: 47 and 37 walks in one frame, 80 ms); the kept kind changed once.
+- Checks: cargo test 25 passed; sim self150 (20 min, both teams, vs100's tape) clean; perf on vs100 to 10:30 slowest frame
+  24 ms. **gate23 parts at frame 1 against this code** and vs100 at 4:23, so no tape judges past it: vs101 records the new
+  gate tape.
+- Still open from vs100: `walls` in the lab site search at 22:00-24:00 (83 ms), question growth at minutes 18-19 and 24,
+  labs eaten with no T1 lab from 23:27, energy at 0 at 9:00-12:00, 1 extractor at 1:00 (winners 3), 29 extractors never
+  rebuilt, our D-gun killed our own Pawn (f=24405).
+
 ## 2026-12-07: vs99 lost at 22:51; their D-gun paid as we pay ours, the wall test searched from the taken corners and kept (sim self147-148)
 
 - **vs99: lost at 22:51.** At 9:34 every attack of an army 1.8x theirs read `None` (`gs_min=6515`) while 3 Gators killed
