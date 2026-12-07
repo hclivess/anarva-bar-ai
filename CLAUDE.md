@@ -31,9 +31,11 @@ PLAY AGAINST YOURSELF" / "WITHOUT EVER STARTING THE GAME" / "I DONT WANT YOU TO 
 SIMULATIONS AGAINST YOURSELF IN MEMORY NOW" / "YEAH YOU ALSO HAVE THE TAPES" / "PROJECT EVERYTHING YOU LEARN DURING
 THOSE SIMULATIONS BACK INTO OUR ENTIRE ECOSYSTEM AND ALL ITS PARTS WHERE APPLICABLE" / "WRITE IT IN CLAUDE.MD".
 
-- **No real games** until the owner says otherwise. Owner, 2026-12-04: "you are allowed 1 real game run per 50 out of the
-  game simulations": one real game (with its spectator) for every 50 in-memory games, to check the world model and
-  the Brain against the engine. Changes are judged by in-memory games: the real Brain plays
+- **Real games whenever needed** (owner, 2026-12-07: "new rule: you can run a real game whenever you need one"; it
+  replaces the 2026-12-04 limit of one real game per 50 in-memory games). A real game is played when it answers what
+  the in-memory games can't: the world model or the Brain against the engine, a change against BARb. Every real game
+  still has its spectator, runs one at a time, and installs only after perf_check passes. Changes are still worked out
+  in memory first: the real Brain plays
   behind a world model (`core-rs/src/play.rs`, `examples/play.rs`), alone or against itself, with no engine.
 - The static facts (unit and weapon defs, the map, the spots, the ground) come from a recorded tape. The world plays
   out the rest by the engine's rules: economy, building, labs, movement, sight and combat.
@@ -336,7 +338,7 @@ is a decision nobody made.
 - **Record a new gate tape whenever necessary** (owner, 2026-12-04: "so play a ffresh real game if need be ffs" /
   "record a new tape whenever necessary, note it down"). When the gate tape can't judge the current code (its replay
   leaves the recorded game, it is lost, or it lacks what the change asks), install the current code and play one real
-  game with a spectator to record it, without asking; it counts toward the 1-per-50 real games. Note each new gate tape
+  game with a spectator to record it, without asking. Note each new gate tape
   in PROGRESS.md and point the perf_check command above at it.
 - **No frame cap** (owner, 2026-12-04: "remove the frame cap" / "it hides issues"). The cap (`FRAME_MS`/`LOOK_MS`
   in `Budget::take`, the army's share) was removed: a pick cut at its share began again and hid the waste it caused

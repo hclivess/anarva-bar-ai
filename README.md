@@ -55,7 +55,7 @@ commander alive in two, but lost on points: BARb's buildings stood at ~30k again
 put BARb's army at ~21,000 metal against 4,660 real. Each change and its games are in [PROGRESS.md](PROGRESS.md); what
 helped and what didn't is in [CLAUDE.md](CLAUDE.md).
 
-**Now: developed in memory** (owner, 2026-12-03/04: no real games, one real game per 50 in memory). The real brain
+**Now: developed in memory** (owner, 2026-12-03; real games whenever needed since 2026-12-07). The real brain
 plays itself behind a world model ([The world model](#the-world-model-games-in-memory)), 8 game minutes in ~20 s. Latest (self09, All That Glitters,
 Armada mirror, 2026-12-04) against the 110 1v1 winners at 4:00: metal income 11.1/s against their median 19.1, energy
 126 against 220, army 390 against 602; at 5:00 the army is level (810 against 817). The top gap is the opening: the
@@ -176,8 +176,8 @@ every check, the builder's plan and the frame budget: [docs/wiki/engine-question
 
 Owner's design, 2026-11-26. Since 2026-12-03 every change is judged first in memory: the real brain against itself
 behind the world model (`play`, no engine), its record read by the same tools as a real game's, against the same
-winners. One real game (with its spectator) is allowed per 50 in-memory games, to check the world model and the brain
-against the engine. Phase 1's real-game lanes below run at that rate.
+winners. A real game (with its spectator) is played whenever one is needed (owner, 2026-12-07), to check the world model and the brain
+against the engine. Phase 1's real-game lanes below run when needed.
 
 **Judging a change, in memory (the loop):**
 1. **A tape of a map the winners played.** The comparison is with the players who won 1v1 on the same map
@@ -203,7 +203,7 @@ flowchart TB
     subgraph P1["Phase 1 - now"]
         direction TB
         L0["In memory: the brain against itself<br/>behind the world model, from a tape<br/><code>examples/play.rs</code>"]
-        L1["1 real game per 50 in memory<br/>Anarvā vs BARb hard + spectator<br/><code>tools/swing.py</code>"]
+        L1["real game when needed<br/>Anarvā vs BARb hard + spectator<br/><code>tools/swing.py</code>"]
         L2["1vN + swing-stop + spectator + log<br/>Anarvā vs N x BARb hard<br/><code>swing.py --n1 N</code>"]
         L3["Owner's games<br/>chat remarks -> GitHub issues<br/><code>docs/owner_feedback/</code>"]
     end
@@ -223,7 +223,7 @@ flowchart TB
 | Part | State | Where |
 |---|---|---|
 | In-memory games (self-play, world model) | running: every change | `core-rs/examples/play.rs`, `runs/sim/<name>/` |
-| 1v1 lane (swing-stop, spectator, logs) | one real game per 50 in memory | `tools/swing.py`, spectator agent notes in `docs/spectator/` |
+| 1v1 lane (swing-stop, spectator, logs) | a real game whenever needed | `tools/swing.py`, spectator agent notes in `docs/spectator/` |
 | 1vN lane | available, not yet run | `swing.py --n1 N` |
 | Owner's games | running | `docs/owner_feedback/`, GitHub issues |
 | Real self-play (engine) | available | `swing.py --opp Anarva:anarva` |
@@ -249,7 +249,7 @@ against the game's own record (what happened), and against the engine's own sour
 | Model | Code | What it forecasts | Checked by |
 |---|---|---|---|
 | Economy | `core-rs/src/brain/sim.rs` | metal and energy, second by second, 30 s ahead | `sim_check` on every logged state; `sim_parts.py` part by part |
-| World | `core-rs/src/play.rs` | whole games with no engine: economy, building, labs, movement, sight, combat | `play_check.py` (the opening against the recorded game); one real game per 50 |
+| World | `core-rs/src/play.rs` | whole games with no engine: economy, building, labs, movement, sight, combat | `play_check.py` (the opening against the recorded game); a real game whenever needed |
 | Ground | `core-rs/src/brain/ground.rs` | walk times by slope, water and terrain | `ground_check` against the engine's walks; `parity.py speed` against its code |
 | Wind | `core-rs/src/game.rs` (`wind_forecast`), `play.rs` (`wind_step`) | the wind over the planning horizon; the wind each frame; BAR's block of wind defs on a calm map (avg < 5) | `parity.py wind`, `parity.py forecast` against the engine's code |
 | Flanking | `core-rs/src/flank.rs` | a hit's damage by the side it lands on (1x the side a unit faces to 2x behind it in BAR) | `parity.py flank` against `CUnit::GetFlankingDamageBonus` |
