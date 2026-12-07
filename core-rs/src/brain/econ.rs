@@ -2003,7 +2003,7 @@ impl Brain {
     /// The player's opening buildings not yet ours, as far ahead as the plan looks (`opening_gen.rs`): each building
     /// of ours takes the player's first of its def. Empty once the opening is built, or with no opening for this map and
     /// side
-    pub fn opening_left(&self, g: &Game, side: Option<&str>, h: f32) -> Vec<(&'static str, f32)> {
+    pub fn opening_left(&self, g: &Game, side: Option<&str>, h: f32) -> Vec<(&'static str, f32, f32, f32, f32)> {
         let mapn = self.setup.game.get("mapname").unwrap_or("").trim().to_lowercase();
         let op = super::opening_gen::OPENINGS
             .iter()
@@ -2021,16 +2021,53 @@ impl Brain {
         let until = g.frame as f32 / FPS + h;
         items
             .iter()
-            .filter(|(u, _, _)| match have.get_mut(*u) {
+            .filter(|(u, ..)| match have.get_mut(*u) {
                 Some(c) if *c > 0 => {
                     *c -= 1;
                     false
                 }
                 _ => true,
             })
-            .filter(|(_, _, t)| *t <= until)
-            .map(|(u, d, _)| (*u, *d))
+            .filter(|(_, _, t, ..)| *t <= until)
+            .copied()
             .collect()
+    }
+
+    /// The player's place (forward toward the enemy start, aside to its left) on our start. A map is the same seen from
+    /// both starts either turned about its centre or mirrored, and a mirror turns aside the other way: the way taken is
+    /// the one that puts the player's extractors on our spots (Comet Catcher Remake, sim lab5: turned, the second
+    /// extractor's place was 308 from any spot and the third's 531). Read once a start, from the map's spots
+    pub fn opening_place(&self, side: Option<&str>, fw: f32, aside: f32) -> Vec3 {
+        let to = self.enemy_home.sub(&self.home);
+        let n = to.d2(&Vec3::new(0.0, 0.0, 0.0)).max(f32::EPSILON);
+        let (fx, fz) = (to.x / n, to.z / n);
+        let at = |fw: f32, a: f32| Vec3::new(self.home.x + fx * fw - fz * a, 0.0, self.home.z + fz * fw + fx * a);
+        let hand = match self.opening_hand.get() {
+            Some((h, k)) if h.d2(&self.home) == 0.0 => k,
+            _ => {
+                let mapn = self.setup.game.get("mapname").unwrap_or("").trim().to_lowercase();
+                let op = super::opening_gen::OPENINGS
+                    .iter()
+                    .find(|o| Some(o.1) == side && !o.0.is_empty() && o.0.to_lowercase() == mapn)
+                    .or_else(|| super::opening_gen::OPENINGS.iter().find(|o| Some(o.1) == side && o.0.is_empty()));
+                let miss = |k: f32| -> f32 {
+                    op.map_or(0.0, |o| {
+                        o.4.iter()
+                            .filter(|it| self.defs.by_name(it.0).is_some_and(|d| d.is_mex()))
+                            .map(|it| {
+                                let p = at(it.3, it.4 * k);
+                                self.spots.iter().map(|s| s.pos.d2(&p)).fold(f32::INFINITY, f32::min)
+                            })
+                            .filter(|d| d.is_finite())
+                            .sum()
+                    })
+                };
+                let k = if miss(-1.0) < miss(1.0) { -1.0 } else { 1.0 };
+                self.opening_hand.set(Some((self.home, k)));
+                k
+            }
+        };
+        at(fw, aside * hand)
     }
 
     /// The decision, before any site is searched (owner, 2026-12-07: "you ISSUE A DECISION AND ONLY THEN YOU CALL A
@@ -2047,7 +2084,7 @@ impl Brain {
     /// - an armed enemy known adds the armed buildings to any of these: a raid is not an economy's shortage.
     ///
     /// None: every option (nothing binds and nothing is thrown away, or no option answers)
-    pub fn decided(&self, g: &Game, eco: &Eco, b: &Def, h: f32, skip: &[i32]) -> Option<(String, Vec<i32>)> {
+    pub fn decided(&self, g: &Game, eco: &Eco, b: &Def, h: f32, skip: &[i32]) -> Option<(String, Vec<i32>, Option<(f32, f32)>)> {
         let opts: Vec<&Def> =
             b.options.iter().filter_map(|&o| self.def(o)).filter(|d| !d.mobile && !skip.contains(&d.id)).collect();
         let is_energy = |d: &Def| energy_rate(d, g) > 0.0 && d.weapons.is_empty() && !d.factory && !d.is_mex();
@@ -2069,10 +2106,22 @@ impl Brain {
         };
         let side = b.name.get(..3).map(|p| if p == "arm" { "armada" } else { "cortex" });
         let left = self.opening_left(g, side, h);
-        // their next building this builder can put up: the order is the decision, one kind at a time, as the player
-        // made it (every kind left in the horizon at once was 15 kinds searched a pick, dec12)
-        if let Some((k, d)) = left.iter().enumerate().find_map(|(k, l)| opts.iter().find(|d| d.name == l.0).map(|d| (k, d))) {
-            return Some((format!("the player's opening, {} of {} left", k + 1, left.len()), with_threat(vec![d.id])));
+        // their next building this builder can put up, and where: the order and the place are the decision, one building
+        // at a time, as the player made it (every kind left in the horizon at once was 15 kinds searched a pick, dec12).
+        // The kind alone let the search put it anywhere: vs114 followed the player's kinds one for one (extractor,
+        // extractor, Solar, Light Laser, extractor, Solar, Vehicle Plant) but walked to an extractor 146 s away at 1:36
+        // (5864,5560) and a Light Laser 970 out, so the player's lab at 77 s was ours at 2:13 (f=3991) and done at 2:35.
+        // The place is the player's, forward toward the enemy start and to its side, on our job of that kind nearest it
+        // (`jobs`): the distance alone put the third extractor across the base from the Solar it stood by, and the walks
+        // there and back made the lab 22 s late (sim lab3: 99 s against the player's 77 s)
+        if let Some((k, d, at)) =
+            left.iter().enumerate().find_map(|(k, l)| opts.iter().find(|d| d.name == l.0).map(|d| (k, d, (l.3, l.4))))
+        {
+            return Some((
+                format!("the player's opening, {} of {} left, at {:.0} forward {:.0} aside", k + 1, left.len(), at.0, at.1),
+                with_threat(vec![d.id]),
+                Some(at),
+            ));
         }
         let ge: f32 = eco.gap_e.iter().sum::<f32>() * eco.e_make;
         let gm: f32 = eco.gap_m.iter().sum();
@@ -2096,7 +2145,7 @@ impl Brain {
         if v.is_empty() {
             return None;
         }
-        Some((why, with_threat(v)))
+        Some((why, with_threat(v), None))
     }
 
     /// The decision (`decided`), then the search for it alone; every option only when the decision's found nothing
@@ -2112,10 +2161,41 @@ impl Brain {
         let mut skip: Vec<i32> =
             self.no_job.borrow().iter().filter(|(k, v)| k.0 == b.id && **v == news).map(|(k, _)| k.1).collect();
         let known = skip.len();
-        while let Some((why, only)) = self.decided(g, eco, b, h, &skip) {
+        while let Some((why, only, at)) = self.decided(g, eco, b, h, &skip) {
             let names: Vec<&str> = only.iter().filter_map(|&o| self.def(o)).map(|d| d.name.as_str()).collect();
             g.log(&format!("[ANV-DECIDE] f={} u={bid} {why}: {}", g.frame, names.join(",")));
-            let out = self.jobs_of(g, eco, bid, Some(&only));
+            let side = b.name.get(..3).map(|p| if p == "arm" { "armada" } else { "cortex" });
+            self.place_goal.set(at.zip(only.first().copied()).map(|((fw, aside), d)| (d, self.opening_place(side, fw, aside))));
+            let mut out = self.jobs_of(g, eco, bid, Some(&only));
+            self.place_goal.set(None);
+            // the player's building at the player's place: our job of its kind nearest the point as far forward of our
+            // start toward the enemy's, and as far aside, as theirs stood (an armed building added under a threat stays
+            // beside it)
+            if let (Some((fw, aside)), Some(&first)) = (at, only.first()) {
+                let goal = self.opening_place(side, fw, aside);
+                let off = |p: &Pick| p.pos.d2(&goal);
+                // the three sites nearest the place, with how far off each is
+                let mut near: Vec<(f32, Vec3)> = out.iter().filter(|p| p.def == first).map(|p| (off(p), p.pos)).collect();
+                let n_sites = near.len();
+                near.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let near: Vec<String> =
+                    near.iter().take(3).map(|(d, p)| format!("{:.0},{:.0}({d:.0})", p.x, p.z)).collect();
+                g.log(&format!(
+                    "[ANV-DECIDE] f={} u={bid} the player's place {:.0},{:.0} (home {:.0},{:.0}): {} sites {}",
+                    g.frame,
+                    goal.x,
+                    goal.z,
+                    self.home.x,
+                    self.home.z,
+                    n_sites,
+                    near.join(" ")
+                ));
+                if let Some(best) =
+                    out.iter().filter(|p| p.def == first).min_by(|a, b| off(a).total_cmp(&off(b))).map(|p| p.pos)
+                {
+                    out.retain(|p| p.def != first || p.pos.d2(&best) == 0.0);
+                }
+            }
             self.decided_now.set(!out.is_empty());
             if !out.is_empty() || self.budget.cut() {
                 return out;
@@ -5811,15 +5891,15 @@ impl Brain {
                             let until = g.frame as f32 / FPS + h;
                             let left: Vec<(&str, f32)> = items
                                 .iter()
-                                .filter(|(u, _, _)| match have.get_mut(*u) {
+                                .filter(|(u, ..)| match have.get_mut(*u) {
                                     Some(c) if *c > 0 => {
                                         *c -= 1;
                                         false
                                     }
                                     _ => true,
                                 })
-                                .filter(|(_, _, t)| *t <= until)
-                                .map(|(u, d, _)| (*u, *d))
+                                .filter(|(_, _, t, ..)| *t <= until)
+                                .map(|(u, d, ..)| (*u, *d))
                                 .collect();
                             // in the order the last search tuned them to, the player's for those it had not weighed: the passes
                             // then move only what the game changed since. Begun afresh from the player's each search, the
@@ -6415,11 +6495,26 @@ impl Brain {
                         // plan does, or `their_first` would read no raid for good)
                         let mut at = seconds(g.frame);
                         let mut prev: Option<usize> = None;
+                        let mut has_lab = false;
                         for &m in &order {
                             at += prev.map_or(own[m], |k| walk[k][m]) + build[m];
                             prev = Some(m);
                             if self.def(jobs[live[m]].def).is_some_and(|d| d.factory) {
+                                has_lab = true;
                                 break;
+                            }
+                        }
+                        // an order searched over the player's one building holds no lab: the lab stands where the
+                        // player's stood, as long after their next building as it was for them (vs114: the order's end,
+                        // 3237 s, read as their first fighter at 54:00 and the plan thrown away at 0:40 for it)
+                        if !has_lab {
+                            let side = bd.name.get(..3).map(|p| if p == "arm" { "armada" } else { "cortex" });
+                            let left = self.opening_left(g, side, f32::INFINITY);
+                            if let (Some(next), Some(lab)) = (
+                                left.first(),
+                                left.iter().find(|l| self.defs.by_name(l.0).is_some_and(|d| d.factory && !d.mobile)),
+                            ) {
+                                at = seconds(g.frame) + (lab.2 - next.2).max(0.0);
                             }
                         }
                         if self.plan_lab.get().is_none() {
@@ -7855,7 +7950,39 @@ impl Brain {
             } else {
                 idle_now.push((lid, None));
             }
+            // the player's lab queue, one unit at a time, as the player made it: their next unit this lab makes, past those
+            // ours were ordered to make. The lab's own pick made five Constructor Vehicles before its first fighter at
+            // 210 s (sim lab2, vs113 tape) where the player made two Rovers, a Constructor Vehicle and six more Rovers
+            // (18a2046b team 1, the first fighter at 85 s); the queue is the player's, the pick only once it is done
+            let player = {
+                let side = lab.name.get(..3).map(|p| if p == "arm" { "armada" } else { "cortex" });
+                let mapn = self.setup.game.get("mapname").unwrap_or("").trim().to_lowercase();
+                let op = super::opening_gen::LAB_OPENINGS
+                    .iter()
+                    .find(|o| Some(o.1) == side && !o.0.is_empty() && o.0.to_lowercase() == mapn)
+                    .or_else(|| super::opening_gen::LAB_OPENINGS.iter().find(|o| Some(o.1) == side && o.0.is_empty()));
+                op.and_then(|&(_, _, _, items)| {
+                    let mut made = self.lab_made.clone();
+                    items
+                        .iter()
+                        .filter(|(u, _)| match made.get_mut(*u) {
+                            Some(c) if *c > 0 => {
+                                *c -= 1;
+                                false
+                            }
+                            _ => true,
+                        })
+                        .find_map(|(u, _)| lab.options.iter().copied().find(|&o| self.def(o).is_some_and(|d| d.name == *u)))
+                })
+            };
+            let picks: Vec<(f32, i32, &str)> = match player {
+                Some(d) => vec![(picks.iter().find(|p| p.1 == d).map_or(1.0, |p| p.0.max(1.0)), d, "the player's queue")],
+                None => picks,
+            };
             if let Some(&(v, def, what)) = picks.first().filter(|p| p.0 > 0.0) {
+                if let Some(n) = self.def(def).map(|d| d.name.clone()) {
+                    *self.lab_made.entry(n).or_default() += 1;
+                }
                 g.produce(lid, def, 0);
                 self.fac_order.insert(
                     lid,

@@ -39,6 +39,15 @@ flowchart TD
     click watch "#orders"
 ```
 
+## The player's opening (`decided`, `opening_place`, econ.rs; `choose_start`, start.rs)
+
+While the best same-map 1v1 winner's opening (`brain/opening_gen.rs`, written by `tools/gen_opening.py`) has buildings
+left, the decision is their next building at their place: forward toward the enemy start and aside, turned or mirrored
+onto our start by whichever hand puts their extractors nearest our spots (`opening_hand`). The site search runs about
+that place (`place_goal` in `site`/`lab_site`), and the job nearest it is kept. Our start is theirs, or its image in our
+box (`STARTS`); the lab makes their queue unit by unit (`LAB_OPENINGS`, `lab_made`). Logs: `[ANV-DECIDE] ... the
+player's place`, `[ANV-START] the player's start`, `[ANV-FAC] ... the player's queue`.
+
 ## Who picks (`builders`, econ.rs:3239-3417)
 
 **Stuck walks first** (econ.rs:3245-3312). A builder walking to a build site whose path length to it has not shrunk for

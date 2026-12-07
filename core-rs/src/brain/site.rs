@@ -597,6 +597,9 @@ impl Brain {
     }
 
     pub fn site(&self, g: &Game, def: i32, at: Vec3, radius: f32) -> Option<Vec3> {
+        // the player's place for the building decided now: its site about there, not about the builder (sim lab6: the
+        // second Solar 357 and the lab 272 from where the player's stood, searched about the commander)
+        let at = self.place_goal.get().filter(|q| q.0 == def).map_or(at, |q| q.1);
         let ground = (self.base_gen, self.wreck_gen, self.world.enemy_gen);
         let failed = self
             .site_fail
@@ -778,6 +781,7 @@ impl Brain {
         // again for the constructors it would make (rs275 replayed, 23:00: 5,743 walks a minute from sites never asked
         // before, `cv.full`; frames of 111-304 ms from 21:00). Kept while within the search's own radius of the place
         // asked about, until a building lands on it or its door lane (`forget_ground`); bounded by the sites in use
+        let at = self.place_goal.get().filter(|q| q.0 == def).map_or(at, |q| q.1);
         let now = self.period();
         // asked about on a grid of the lab's own width: a builder that moved less than a lab's width asked again about
         // the same ground, and a disk with no site was searched afresh for each step of 2-13 (gate06 replayed, 24:00:

@@ -5,6 +5,28 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: the player's opening copied 1:1, start and places included
+
+- vs114 (real, Comet Catcher Remake 1.8, Armada against BARb's Cortex): LOSS at 31:10, below the same-map winners on
+  both from 4:00 (spectator: [docs/spectator/vs114.md](docs/spectator/vs114.md)). It followed winner 18a2046b's
+  buildings kind by kind, but the lab was done at 2:35 against their 1:17. Owner: "your lab was late... because you
+  followed a winer who built it at correct time? make it make sense!" / "yeah because you have 0 space planning".
+- Why, measured in memory on the vs113 tape, finish times against the player's:
+  - the decision named the kind, not the place: the third extractor went across the base (1992,3288) and the
+    commander walked there and back (lab 99 s);
+  - our start was our own search's (1378,3698), 1200 from the player's (936,2562): their places fit their start's spots;
+  - the Solars' and the lab's sites were searched about the commander, 272-357 from the player's;
+  - the lab made five Constructor Vehicles before a fighter (210 s); the player made two Rovers first.
+- Now (owner: "copy it 1:1 statically and then just abstract it into weights"): the player's start (`STARTS`, its image
+  in our box), each building at the player's place (forward toward the enemy start and aside, the map's turn read from
+  where their extractors fall on our spots; sites searched about that place, `Brain::place_goal`), the lab's queue
+  unit by unit (`LAB_OPENINGS`), and our lab clock from the player's when our plan holds no lab.
+- Sim lab7 (vs113 tape): extractor 10/10, extractor 16/16, Solar 25/25, Light Laser 34/35, extractor 52/48, Solar
+  61/57, lab 81/77 s (was 99); first fighter ordered at 82 s; 2:00 bank 200 (winners 190), 3:00 army 310 (341), 5:00
+  army 798 (772). From 3:00 metal banks up (5:00: 956 against 217).
+- Open: the engine's spot list misses most extractor places (SCRIPT_SIGHT, *Extractor places*): the player's first two
+  extractors have no spot of ours within 150. Next: read the metal map. perf_check vs109: PASS (slowest frame 19 ms).
+
 ## 2026-12-07: one ground per move data
 
 - 25 move types in the two trees, 15 distinct move data: each had its own pieces and fields. Now kept once under the

@@ -141,6 +141,7 @@ Examples of what that means in practice:
 | When to tech | the upgrades' return over the producer life measured in this game (each upgrade earns from when it stands, at all our build power) must beat what the same metal buys as army |
 | Reclaiming our own plants | only when a plant we can build now (not vent-bound) makes more energy per metal, and energy stays in surplus without it |
 | Faction | from the commander that actually spawned: a random side resolves only then |
+| The opening | the best same-map 1v1 winner's, copied 1:1 (owner, 2026-12-07: "copy it 1:1 statically and then just abstract it into weights"): their start (or its image in our box), each building in their order at their place (forward toward the enemy start and aside, on whichever turn of the map puts their extractors on our spots), and their lab's queue unit by unit. `tools/gen_opening.py` writes `brain/opening_gen.rs` (`OPENINGS`, `LAB_OPENINGS`, `STARTS`) from `runs/replays.db`; `[ANV-DECIDE]` logs each building's place and the three nearest sites, `[ANV-START] the player's start`, `[ANV-FAC] ... the player's queue` |
 
 Every builder choice is logged with its alternatives (`[ANV-PICK]` lines: the job taken and the best job
 of each other type, in seconds), so each economic decision can be read from the log.

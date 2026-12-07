@@ -219,6 +219,12 @@ pub struct Brain {
     /// the player's opening as the last search tuned it, (def, the player's distance from their start): the next search
     /// starts from it, so only what changed since moves (econ.rs, `[ANV-OPENING]`)
     pub opening_tuned: std::cell::RefCell<Vec<(&'static str, f32)>>,
+    /// the units our labs were ordered to make, by def name: how far along the player's lab queue we are (`LAB_OPENINGS`)
+    pub lab_made: BTreeMap<String, usize>,
+    /// the turn of the player's places onto our start, read once from where their extractors land on our spots
+    pub opening_hand: std::cell::Cell<Option<(Vec3, f32)>>,
+    /// the player's place for the building decided now (def, point): its site is searched about it, not the builder
+    pub place_goal: std::cell::Cell<Option<(i32, Vec3)>>,
     /// the immobile units we knew of at the last world read (ours, and the enemy's buildings), each with its def and place,
     /// and the frame one of them was last found gone: a removal can free a nearer square within its reach, so the sites
     /// kept whose search could reach its ground are searched again
@@ -889,6 +895,9 @@ impl Brain {
             lab_facing: Default::default(),
             eco_at: Default::default(),
             opening_tuned: Default::default(),
+            lab_made: Default::default(),
+            opening_hand: Default::default(),
+            place_goal: Default::default(),
             lab_sites: Default::default(),
             lab_none: Default::default(),
             ctr: Counters::default(),
