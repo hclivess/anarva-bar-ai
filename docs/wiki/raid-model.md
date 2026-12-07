@@ -206,6 +206,11 @@ f=27736: all 91 paths empty, the tails from (1448,3724) and (1544,3724), inside 
 (`forget_ground`, noted in `raid_freed`) keeps the paths it cut but, while any path is empty, walks one empty building's
 path again from the freed ground; a walk that reaches it lets the empty ones go to be walked afresh. `[ANV-RPATH]` counts
 those walks in `gone=`. On vs104 the gate's frames over 33 ms went from 11 to 6 (none after 20:00).
+A way round one of our buildings the engine finds none for is walked instead from the trunk to the detour's end, once
+for every path through that gap: the step a detour starts from can stand on ground the engine blocks that our footprints
+don't cover. If that comes back empty too, the path is *shut*: its course and gap are kept (`raid_shut`), and when a
+building gone opens the way only the way round the gap is walked again. Emptied, all of them were walked again whole:
+vs107 live, 18 looks of 46-108 walks in one frame (f=43861: 85 walks for one gap).
 `on_finished`
 clears the last two when one of ours is finished (rs265: `tower.behind_miss=1054/25710` ms a minute before).
 

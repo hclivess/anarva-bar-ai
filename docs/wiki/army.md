@@ -331,6 +331,15 @@ Owner: "army moves one by one", "your formations are shit" (rs228: more members 
   shortest reach))`, each row a blast further back. The blast is `their_blast`: the widest of the enemies known (army and
   towers), never of the stand-in mix of every unit their labs could make (sim self92: with their army dead that set ~40
   rows, the back rows in our corner, and the army walked home under `attack kept`; `group_spacing` reads the same).
+- **Rows by what they hold** (vs107): a row further back is a wider ring, so each row holds what its half circle holds
+  (`pi x r / gap + 1`), not an equal share. Split equally, 100 members made 18 rows and the last stood 1,000-1,800
+  behind the target.
+- **Spread over what stands about the target** (vs107 16:30-18:40 at (4643,1864): 96 of 102 stood beyond their reach
+  of the target while the front fought, 8 of our 97 dead there): a body larger than the target's first ring spreads over
+  the enemies within the depth its rows would take (seen, on radar, or a known building; not flying), nearest the
+  target first, each taking the members nearest it on its own half circle. The rest form rows on the target. The log's
+  `rows= spread= behind=`: rows on the target, members spread over the enemies about it, members on the target's rows
+  standing beyond their reach (vs107 replayed: `behind` 96 -> 0-48).
 - **Waited for:** only members getting nearer their place and not wedged (rs229: a Pawn parked in their base held three
   others 31 s), and the members already holding (they stand still by order, so "getting nearer" never held for them:
   vs100 18:00-22:30, `waiting=58 wave=34/34` of 60, the attack's `t` held at 218 s, `killed=0`).

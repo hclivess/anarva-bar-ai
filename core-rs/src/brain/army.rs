@@ -2259,6 +2259,76 @@ impl Brain {
         // the gap between two neighbours' centres: their bodies, or a blast on one not reaching the other
         let gap = |a: &Def, b: &Def| (a.radius + b.radius).max(blast + a.radius.max(b.radius));
         let reach = |d: &Def| d.range_ground.max(d.radius);
+        // a body larger than the target's half circle holds spreads over what stands about it, as a player's army spreads
+        // over a base: each further enemy, nearest the target first, takes the members nearest it on its own half circle,
+        // as many as that holds. Kept on the target alone, 96 of 102 stood in rows beyond their reach of it while the
+        // front fought (vs107 16:30-18:40 at (4643,1864), 2,105 killed in 2 min, 8 of our 97 dead there; the rest
+        // stood). Only a place the rows behind would have stood as near to: the target's rows reach no farther
+        let mut placed: Vec<(usize, Vec3)> = Vec::new();
+        if !line && us.len() > 1 {
+            let n = us.len();
+            let step = order.windows(2).map(|w| gap(us[w[0]].2, us[w[1]].2)).sum::<f32>() / (n - 1) as f32;
+            let near0 = us.iter().map(|x| reach(x.2)).fold(f32::MAX, f32::min);
+            let deep0 = us.iter().map(|x| 2.0 * x.2.radius.max(blast)).fold(0.0f32, f32::max);
+            let cap = |r: f32| ((std::f32::consts::PI * r / step.max(f32::EPSILON)).floor() as usize + 1).max(1);
+            if step > f32::EPSILON && n > cap(near0) {
+                // how far back the target's own rows would stand for the whole body
+                let mut held = 0;
+                let mut k = 0;
+                while held < n {
+                    held += cap(near0 + k as f32 * deep0);
+                    k += 1;
+                }
+                let far = near0 + k as f32 * deep0;
+                let mut spots: Vec<Vec3> = self
+                    .world
+                    .enemies
+                    .values()
+                    .filter(|e| e.pos.d2(&target) <= far && e.pos.d2(&target) > step)
+                    .filter(|e| e.los || e.radar || self.def(e.def).is_some_and(|d| !d.mobile))
+                    .filter(|e| self.def(e.def).is_some_and(|d| !d.flies))
+                    .map(|e| e.pos)
+                    .collect();
+                spots.sort_by(|a, b| a.d2(&target).total_cmp(&b.d2(&target)));
+                let mut free: Vec<bool> = vec![true; n];
+                // the target keeps its own first ring
+                let mut left = n - cap(near0);
+                let mut taken: Vec<Vec3> = vec![target];
+                for q in spots {
+                    if left == 0 {
+                        break;
+                    }
+                    if taken.iter().any(|t| t.d2(&q) <= near0) {
+                        continue;
+                    }
+                    taken.push(q);
+                    let (fx, fz) = (c.x - q.x, c.z - q.z);
+                    let l = (fx * fx + fz * fz).sqrt();
+                    let (qx, qz) = if l > f32::EPSILON { (fx / l, fz / l) } else { (ux, uz) };
+                    let (rx, rz) = (-qz, qx);
+                    // the members nearest it, so no walk crosses the body
+                    let mut mine: Vec<usize> = (0..n).filter(|&i| free[i]).collect();
+                    mine.sort_by(|&a, &b| us[a].1.d2(&q).total_cmp(&us[b].1.d2(&q)));
+                    mine.truncate(cap(near0).min(left));
+                    let side_q = |i: usize| (us[i].1.x - q.x) * rx + (us[i].1.z - q.z) * rz;
+                    mine.sort_by(|&a, &b| side_q(a).total_cmp(&side_q(b)));
+                    let mut at = vec![0.0f32; mine.len()];
+                    for j in 1..mine.len() {
+                        at[j] = at[j - 1] + gap(us[mine[j - 1]].2, us[mine[j]].2);
+                    }
+                    let mid = at.last().copied().unwrap_or(0.0) / 2.0;
+                    for (j, &i) in mine.iter().enumerate() {
+                        let r = reach(us[i].2);
+                        let (sa, ca) = ((at[j] - mid) / r).sin_cos();
+                        placed.push((i, Vec3 { x: q.x + r * (qx * ca + rx * sa), y: q.y, z: q.z + r * (qz * ca + rz * sa) }));
+                        free[i] = false;
+                    }
+                    left -= mine.len();
+                }
+                order.retain(|&i| free[i]);
+            }
+        }
+        let spread_to = placed.len();
         let width: f32 = order.windows(2).map(|w| gap(us[w[0]].2, us[w[1]].2)).sum();
         let near = us.iter().map(|x| reach(x.2)).fold(f32::MAX, f32::min);
         let rows = if line {
@@ -2270,9 +2340,46 @@ impl Brain {
             .iter()
             .map(|x| 2.0 * x.2.radius.max(blast))
             .fold(0.0f32, f32::max);
+        // each row holds what its half circle holds: a row further back is a wider ring. Split into equal rows, the half
+        // circle at a Pawn's reach held 5-6 of 100, so 18 rows stood `deep` apart and the last ones 1,000-1,800 behind
+        // the target, out of every fight while the front rows fought one at a time (vs107 16:30-18:40, (4643,1864):
+        // `n=85-102`, `slowest` 1,300 from it, 6,684 lost for 2,105 killed and 110 of the 44k forecast taken)
+        let m = order.len();
+        let step = if m > 1 { width / (m - 1) as f32 } else { width };
+        let caps: Vec<usize> = if line || m <= 1 || step <= f32::EPSILON {
+            vec![m.div_ceil(rows).max(1); rows]
+        } else {
+            let mut caps = Vec::new();
+            let mut held = 0;
+            while held < m {
+                let r = near + caps.len() as f32 * deep;
+                let k = ((std::f32::consts::PI * r / step).floor() as usize + 1).max(1);
+                caps.push(k);
+                held += k;
+            }
+            caps
+        };
+        let rows = caps.len();
+        // members go to the rows in their order across the approach, each to the row furthest short of its share so
+        // far, so every row spans the whole width and no path crosses another
+        let mut rows_of: Vec<Vec<usize>> = vec![Vec::new(); rows];
+        let total: usize = caps.iter().sum();
+        for (j, &i) in order.iter().enumerate() {
+            let k = (0..rows)
+                .filter(|&k| rows_of[k].len() < caps[k])
+                .max_by(|&a, &b| {
+                    let need = |k: usize| caps[k] as f32 * (j + 1) as f32 / total as f32 - rows_of[k].len() as f32;
+                    need(a).total_cmp(&need(b)).then(b.cmp(&a))
+                })
+                .unwrap_or(rows - 1);
+            rows_of[k].push(i);
+        }
         let mut place: Vec<Vec3> = vec![target; us.len()];
+        for &(i, p) in &placed {
+            place[i] = p;
+        }
         for row in 0..rows {
-            let mine: Vec<usize> = order.iter().copied().skip(row).step_by(rows).collect();
+            let mine: Vec<usize> = rows_of[row].clone();
             let mut at = vec![0.0f32; mine.len()];
             for k in 1..mine.len() {
                 at[k] = at[k - 1] + gap(us[mine[k - 1]].2, us[mine[k]].2);
@@ -2414,7 +2521,16 @@ impl Brain {
             )
         });
         let slowest = slowest.0;
-        let who = format!("{who} wave={}/{} wave_t={wave_t:.0}s off_ground={off_ground}", wave.len(), coming.len());
+        // how far behind the target the last row stands, and the rows: a body deeper than its reach fights in parts
+        let behind = order
+            .iter()
+            .filter(|&&i| place[i].d2(&target) > reach(us[i].2) + us[i].2.radius)
+            .count();
+        let who = format!(
+            "{who} wave={}/{} wave_t={wave_t:.0}s off_ground={off_ground} rows={rows} spread={spread_to} behind={behind}",
+            wave.len(),
+            coming.len()
+        );
         let places = us
             .iter()
             .zip(place)

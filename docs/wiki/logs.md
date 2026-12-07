@@ -71,7 +71,7 @@ flowchart LR
 | Tag | Writer | Fields | Page |
 |---|---|---|---|
 | `[ANV-SIM]` | mod.rs:1803 | every 5 s: `<state> \| in30 m= e= wasteM= missE= \| now flows=m/e use=m/e pull=m/e` | [economy-sim.md](economy-sim.md) |
-| `[ANV-RPATH]` | est/raid.rs `raid_paths` | each look that walks: `pt= walks new= detour= moved= gone= (was pt= base x,z; now base x,z) kept= empty=`; `gone=` the walks from ground freed by a building of ours lost while a path was empty | [raid-model.md](raid-model.md) |
+| `[ANV-RPATH]` | est/raid.rs `raid_paths` | each look that walks: `pt= walks new= detour= moved= gone= (was pt= base x,z; now base x,z) kept= empty=`; `gone=` the walks from ground freed by a building of ours lost while a path was empty; `empty=` counts the shut paths (course kept, walked round the gap again only when a building gone opens the way). `detour empty from (x,z) to (x,z): from the trunk N steps`: a way round one of our buildings the engine found none for, walked instead from the trunk to the detour's end (one walk for every path through that gap) | [raid-model.md](raid-model.md) |
 | `[ANV-PLAN] ... back to its frame` | econ.rs `follow_plan` | the builder came free with its job's frame still standing: `u= back to its frame: name@x,z` | [builders.md](builders.md) |
 | `[ANV-RAID]` | mod.rs:1835 | every 30 s: `ready= mid=x,z their_home=x,z n/metal +0:... +30:... +60:... +120:...` | [raid-model.md](raid-model.md) |
 
@@ -114,7 +114,7 @@ flowchart LR
 | Tag | Writer | Fields | Page |
 |---|---|---|---|
 | `[ANV-ARMY]` | army.rs:3876 | `<mode>[ kept] (x,z) n= spacing= ours= enemy= unseen= unknown_m= here= hit= <prior_note> meet= att= n_att= gs_min=v@x,z(g= way= more= t_fight= t=) [why] second=` (the least guarded target's parts: guard, the way's, more coming, fight time, travel); an attack's `why` ends `mob=` (their army's hp in the guard, the only part `killed` counts) and `base_t=dps/hp` (their unseen buildings as towers, at their unseen commander's start) | [army.md](army.md) |
-| `[ANV-FORM]` | army.rs:4171 | `<mode> n= sent= why=newA/tgtB/formC/goD waiting= slowest=Ns <who> wave=a/b wave_t=Ns off_ground=[ out_of_reach=]`: the formation's orders this tick, each by its cause: a member with no place yet, the target moved, its place in the line moved, released from holding; `slowest` = when the fight can start (holders wait for it), `wave_t` = the wave's last arrival, `out_of_reach` = holders stepped out of their towers' reach (shown only when above 0) | [army.md](army.md) |
+| `[ANV-FORM]` | army.rs:4171 | `<mode> n= sent= why=newA/tgtB/formC/goD waiting= slowest=Ns <who> wave=a/b wave_t=Ns off_ground= rows= spread= behind=[ out_of_reach=]`: the formation's orders this tick, each by its cause: a member with no place yet, the target moved, its place in the line moved, released from holding; `slowest` = when the fight can start (holders wait for it), `wave_t` = the wave's last arrival, `out_of_reach` = holders stepped out of their towers' reach (shown only when above 0) | [army.md](army.md) |
 | `[ANV-POST]` | army.rs:3714 | `<note> at (x,z) n= of N save= loss= held= gs= t_kill= stand=`: a post sent | [army.md](army.md) |
 | `[ANV-POST] ended` | army.rs:2413, 2287, 2304, 2314 | the raider gone, unseen, home, or the guarded unit gone | [army.md](army.md) |
 | `[ANV-POST] dropped/kept` | army.rs:2534, 2368 | `a= gs= t_raider= t_back=`; `a= gs= t_fight= t_raider= t_back= on= freed=` (members past the fewest that win sent back to the body) | [army.md](army.md) |

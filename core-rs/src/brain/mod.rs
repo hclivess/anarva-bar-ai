@@ -311,6 +311,9 @@ pub struct Brain {
     /// only that detour is asked of the engine (`raid_paths`)
 /// the ground of buildings gone since the raid paths were last looked at (`raid_paths`): bounded by the buildings lost
     pub raid_freed: std::cell::RefCell<Vec<Vec3>>,
+    /// raid paths whose way round one of our buildings is shut (no way round, nor from the trunk): their course kept,
+    /// walked again only when a building gone opens the way (`raid_paths`)
+    pub raid_shut: std::cell::RefCell<std::collections::BTreeSet<(i32, i32)>>,
         pub raid_path_cache: std::cell::RefCell<((i32, i32, i32), HashMap<(i32, i32), (Vec<Vec3>, Option<(usize, usize)>)>)>,
     /// half the diagonal of the raider the raid paths are found for (`raid_paths`): how near a building must stand to
     /// a path to have turned it (`forget_ground`)
@@ -845,6 +848,7 @@ impl Brain {
             walk_routes: memo::Memo::new("walk_routes", memo::Forget::Unused),
             raid_path_cache: Default::default(),
             raid_freed: Default::default(),
+            raid_shut: Default::default(),
             raid_half: std::cell::Cell::new(0.0),
             raid_from: Default::default(),
             raid_trunk: Default::default(),
@@ -2483,6 +2487,7 @@ impl Brain {
         // from their base: gate17 replayed 12:00-20:00, up to 87 paths in one frame, 189 ms (`raid_paths.miss`)
         // (no path: a building put up can't open one, as for the walks above)
         c.1.retain(|k, _| Some(k.1) != gone);
+        self.raid_shut.borrow_mut().retain(|k| Some(k.1) != gone);
         // (the paths found empty are walked again only if the ground freed joins their raider's: `raid_paths`)
         if freed {
             self.raid_freed.borrow_mut().push(at);

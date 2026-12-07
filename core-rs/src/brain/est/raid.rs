@@ -699,6 +699,8 @@ impl Brain {
                 }
             }
             c.0 = key;
+            // (a shut path's course was dropped with the rest: walked again whole)
+            self.raid_shut.borrow_mut().retain(|k| c.1.contains_key(k));
             self.behind_cache.clear();
             self.raid_way_cache.clear();
         }
@@ -726,11 +728,13 @@ impl Brain {
         let trunk_free: Vec<bool> = self.raid_trunk.borrow().iter().map(|&p| !covered_but(p, -1)).collect();
         let gone: Vec<Vec3> = std::mem::take(&mut *self.raid_freed.borrow_mut());
         let mut opened = 0usize;
-        if self.raid_open.get() && c.1.values().any(|x| x.0.is_empty()) {
+        if self.raid_open.get() && (c.1.values().any(|x| x.0.is_empty()) || !self.raid_shut.borrow().is_empty()) {
             for f in gone {
                 opened += 1;
                 let _t = TimeOnDrop::new(self, "raid_paths.miss");
                 if self.trunk_walk(g, pt, f, &trunk_free).len() >= 2 {
+                    // a shut path walks again only its way round, one walk for every path through the gap
+                    self.raid_shut.borrow_mut().clear();
                     // a path with no way round has no length to bound where freed ground can open it: any building gone
                     // on the ring that closed it can (vs105 replayed f=9376: a path kept as blocked in its gap was found
                     // again in the game, `new=1 empty=0`). Its cause is cut at the detour's ends instead (below)
@@ -742,7 +746,7 @@ impl Brain {
         let mut out = Vec::new();
         // the detours walked this look, by their ends: the paths through one gap share their steps there (spliced from
         // one trunk), and one walk round a building serves them all
-        let mut ways: std::collections::BTreeMap<((i32, i32), (i32, i32)), Vec<Vec3>> = Default::default();
+        let mut ways: std::collections::BTreeMap<((i32, i32), (i32, i32)), (Vec<Vec3>, bool)> = Default::default();
         for o in self
             .world
             .own
@@ -753,6 +757,9 @@ impl Brain {
             // first time walked all 51 at once, 31 ms of one frame (rs275 replayed, 15:00, path type 30). Past the
             // frame's ceiling the pick goes on next frame (`miss_over`: the sites below are not weighed), the walks
             // found so far kept
+            if self.raid_shut.borrow().contains(&(pt, o.id)) {
+                continue;
+            }
             let p = match c.1.get(&(pt, o.id)) {
                 Some((p, None)) => p.clone(),
                 kept => {
@@ -789,13 +796,42 @@ impl Brain {
                                 let _t = TimeOnDrop::new(self, "raid_paths.miss");
                                 let _t2 = TimeOnDrop::new(self, "raid_paths.tail");
                                 let w = g.path_points(pt, from, to, 0.0);
-                                ways.insert(k2, w.clone());
-                                w
+                                // a way round that comes back empty is no proof there is none: the step it starts from can
+                                // stand on ground the engine blocks (a building's yard, a wreck) that our footprints don't
+                                // cover. Read as none, it emptied every path through it, and the next building lost walked
+                                // them all again whole and found them: vs107 replayed f=43591, the way (2176,3456) ->
+                                // (1632,3762) empty for 84 paths, all 85 found by f=43861; 90-110 walks in one frame, 11
+                                // times in 15:00-28:00, frames to 83 ms. The way from the trunk to the detour's end, the
+                                // walk a whole path begins with, answers it once for every path through that gap
+                                let r = if w.len() >= 2 {
+                                    (w, false)
+                                } else {
+                                    let t = self.trunk_walk(g, pt, to, &trunk_free);
+                                    g.log(&format!(
+                                        "[ANV-RPATH] f={} detour empty from ({:.0},{:.0}) to ({:.0},{:.0}): from the trunk {} steps",
+                                        g.frame, from.x, from.z, to.x, to.z, t.len()
+                                    ));
+                                    (t, true)
+                                };
+                                ways.insert(k2, r.clone());
+                                r
                             }
                         };
-                        if way.is_empty() {
-                            // no way round: none to the building from there either, as an unfound tail was
-                            Vec::new()
+                        let (way, whole) = way;
+                        if way.len() < 2 {
+                            // no way round, nor from the trunk: none to the building from there either, as an unfound
+                            // tail was. Its course and the gap are kept: emptied, all of them were walked again whole
+                            // when a building gone opened the way (vs107 replayed f=43861: 85 walks in one frame for one
+                            // gap), where one walk round the gap answers every path through it
+                            c.1.insert((pt, o.id), (old.clone(), Some((i, j))));
+                            self.raid_shut.borrow_mut().insert((pt, o.id));
+                            continue;
+                        } else if whole {
+                            let mut q = way;
+                            if j + 1 < old.len() {
+                                q.extend_from_slice(&old[j + 1..]);
+                            }
+                            q
                         } else {
                             let mut q: Vec<Vec3> = old[..=i].to_vec();
                             q.extend(way.into_iter().skip(1));
@@ -824,7 +860,7 @@ impl Brain {
             g.log(&format!(
                 "[ANV-RPATH] f={} pt={pt} walks new={} detour={} moved={} gone={opened} (was pt={} base {},{}; now base {},{}) kept={} empty={}",
                 g.frame, why.0, why.1, why.2, was.0, was.1, was.2, now.1, now.2, c.1.len(),
-                c.1.values().filter(|x| x.0.is_empty()).count()
+                c.1.values().filter(|x| x.0.is_empty()).count() + self.raid_shut.borrow().len()
             ));
         }
         out

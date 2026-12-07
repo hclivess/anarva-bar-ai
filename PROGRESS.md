@@ -5,6 +5,21 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: the attack spreads over what stands about its target; raid paths keep a shut gap (before vs108)
+
+- **Formation** (vs107 16:30-18:40 at (4643,1864): 96 of 102 members stood in rows beyond their reach of the target while
+  the front fought; 2,105 killed in 2 min, 8 of our 97 dead there by corban/corgator/correap). Rows now hold what their
+  half circle holds, and a body larger than the target's first ring spreads over the enemies within the depth its rows
+  would take, each taking the members nearest it. vs107 replayed: members beyond reach 96 -> 0-48 (`behind=`).
+- **Raid paths** (vs107 live: 18 looks of 46-108 walks in one frame, the 34:00 frame 75 ms in `raid_paths.miss`): an
+  empty way round one of our buildings emptied every path through the gap, and the next building lost walked them all
+  again whole and found them. An empty detour is now walked from the trunk once per gap; still empty, the path is shut
+  with its course kept and only its gap walked again when a building gone opens the way. vs107 replayed to 29:00: no look
+  over 30 new walks (16 before), new walks 2,826 -> 1,256.
+- **Gate**: `perf_check runs/vs107/g00:0 --to 38:00` FAIL. The new walks are questions the tape has no answer for (23,636
+  path walks, 1,911 build sites; engine time charged 1.6 -> 11.0 s), so the replay parts from the game. The 2:00 204 ms
+  frame is charged time: live, 23 ms. vs108 re-records the gate tape.
+
 ## 2026-12-07: vs107 lost at 38:09; trades 0.16; the army moves as one; vs107 is the gate tape
 
 - **Result**: LOSS at 38:09. A Karganeth (90% on radar) killed the commander west of our start after our army was gone.
