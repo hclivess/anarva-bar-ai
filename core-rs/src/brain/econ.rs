@@ -4715,6 +4715,9 @@ impl Brain {
             // opening's shape, and the order line showed only the kept one (vs108 f=1: `lab@1488,3664` the Bot Lab, the
             // Vehicle Plant searched at the same site and never shown; the Comet Catcher winners' plant at 1:09-1:21)
             let mut shadowed: Vec<String> = Vec::new();
+            // the labs that share a site with the one kept, (kept job, other job): the plan plays its best order with each
+            // in the lab's place and keeps the better (below, `lab_as`)
+            let mut alts: Vec<(usize, usize)> = Vec::new();
             for i in (0..jobs.len()).take_while(|&i| jobs[i].value > 0.0) {
                 let foot = |x: &Pick| {
                     self.def(x.def)
@@ -4731,15 +4734,25 @@ impl Brain {
                         let k = live[at];
                         let (keep, out) = if jobs[i].value > jobs[k].value { (i, k) } else { (k, i) };
                         live[at] = keep;
+                        if jobs[out].what == "lab" && jobs[keep].what == "lab" {
+                            // a lab that lost its site to another kept its place in the chain: the kept one stands for both
+                            for a in alts.iter_mut().filter(|a| a.0 == out) {
+                                a.0 = keep;
+                            }
+                            alts.push((keep, out));
+                        }
                         if jobs[out].what == "lab" {
                             shadowed.push(format!(
-                                "{} v={:.0} t={:.0} under {} v={:.0} {}",
+                                "{} v={:.0} t={:.0} under {} v={:.0} {} kept as {}",
                                 self.def(jobs[out].def).map_or("?", |d| d.name.as_str()),
                                 jobs[out].value,
                                 jobs[out].busy,
                                 self.def(jobs[keep].def).map_or("?", |d| d.name.as_str()),
                                 jobs[keep].value,
-                                jobs[out].note
+                                jobs[out].note,
+                                // the kept lab's terms too: the pick line lists one job a kind, so a lab that won its site
+                                // with no other kind above it showed no terms at all (sim op109 f=1006: `armhp v=9460`)
+                                jobs[keep].note
                             ));
                         }
                     }
@@ -4968,6 +4981,8 @@ impl Brain {
             // simulator, on top of every job under way, and the one that holds the least value back by the times the
             // simulator gives wins: the same measure as the search, with the times the economy allows
             let mut lead = order.first().map_or(0, |&k| live[k]);
+            // the lab kind the plan chose for the site, (step in `live`, job): set in `live` once the search is done
+            let mut lab_swap: Option<(usize, usize)> = None;
             // the economy search ran to its answer: its order is the decision, the plan the last one kept is not put
             // before it (`plan_next`)
             let mut searched = false;
@@ -4984,6 +4999,15 @@ impl Brain {
                 // (rs150 f=0: `lab v=1240` at the end of every order, so only the lab-first plan made constructors,
                 // `b3`, and the rest had the commander build all nine jobs). Each first job is tried with the lab at
                 // every step after it
+                // the lab's kind as the plan plays it: the job's own, or another lab of the same site while that one is
+                // tried in its place (`alts`)
+                let lab_as: std::cell::Cell<Option<(usize, i32)>> = std::cell::Cell::new(None);
+                let def_of = |m: usize| -> i32 {
+                    match lab_as.get() {
+                        Some((l, d)) if l == m => d,
+                        _ => jobs[live[m]].def,
+                    }
+                };
                 let lab_m = best
                     .iter()
                     .copied()
@@ -5048,7 +5072,7 @@ impl Brain {
                     Default::default();
                 // whether the plan's lab would make a constructor first, by the lab's own valuation (`lab_picks`), once
                 // a search for each lab job: the crew made one for every waiting job while the lab made Fleas (self27)
-                let lab_cv: std::cell::RefCell<crate::det::HashMap<usize, bool>> = Default::default();
+                let lab_cv: std::cell::RefCell<crate::det::HashMap<(usize, i32), bool>> = Default::default();
                 // when the plan's lab turns to the army: their first raid at our home (Crew::army_from), one picture for
                 // the frame
                 let (army_from, army_after) = {
@@ -5058,6 +5082,25 @@ impl Brain {
                         self.their_unit_secs() + self.home.d2(&self.enemy_home) / raider.max(f32::EPSILON),
                     )
                 };
+                // their first raid at our home, the same for every plan weighed: their opening is theirs, not a mirror
+                // of the plan under weight. Read as one build after each plan's own lab (`army_after`), a plan that put
+                // our lab off put their raid off with it, and a late lab cost nothing (vs109 f=1, constructors paced by
+                // what the plan pays: the lab 25th, at 8:00; in truth their Grunts at our extractors from 2:39, seven
+                // lost by 8:43). Before any forecast of theirs: the soonest the clock allows their first fighter
+                // (`their_first_physical`, the lab's and the fighter's energy paid) and its walk here
+                let raid_at = if army_from.is_finite() {
+                    army_from
+                } else {
+                    (self.their_first_physical() - seconds(g.frame)).max(0.0) + (army_after - self.their_unit_secs()).max(0.0)
+                };
+                // their first fighter's metal: their quickest ground fighter, at the most metal a second a lab of the
+                // plan's draws over its build
+                let their_first_m = live
+                    .iter()
+                    .filter_map(|&j| self.def(jobs[j].def).filter(|d| d.factory))
+                    .map(|d| self.lab_draw(d).0)
+                    .fold(0.0, f32::max)
+                    * self.their_unit_secs();
                 // `free`: the run with energy free (the bound on what energy copies can buy, below)
                 let eval_now = |order: &[usize], free: bool| -> Option<(f32, String, Option<usize>)> {
                     let _te = TimeOnDrop::new(self, "plans.eval");
@@ -5071,7 +5114,7 @@ impl Brain {
                             st.flows.push(f.clone());
                             continue;
                         }
-                        let Some(b) = self.def(jobs[live[m]].def) else {
+                        let Some(b) = self.def(def_of(m)) else {
                             ok = false;
                             break;
                         };
@@ -5112,9 +5155,9 @@ impl Brain {
                     // (unit facts); it walks from the lab at its own speed
                     let lab = order
                         .iter()
-                        .position(|&m| self.def(jobs[live[m]].def).is_some_and(|d| d.factory));
+                        .position(|&m| self.def(def_of(m)).is_some_and(|d| d.factory));
                     let con = lab
-                        .and_then(|l| self.def(jobs[live[order[l]]].def))
+                        .and_then(|l| self.def(def_of(order[l])))
                         .and_then(|ld| {
                             ld.options
                                 .iter()
@@ -5153,8 +5196,9 @@ impl Brain {
                             .collect(),
                         lab: con.and(lab).filter(|&l| {
                             let m = live[order[l]];
-                            *lab_cv.borrow_mut().entry(m).or_insert_with(|| {
-                                self.def(jobs[m].def).is_some_and(|ld| {
+                            let md = def_of(order[l]);
+                            *lab_cv.borrow_mut().entry((m, md)).or_insert_with(|| {
+                                self.def(md).is_some_and(|ld| {
                                     self.lab_picks(g, &eco, ld, jobs[m].pos, None)
                                         .0
                                         .first()
@@ -5167,8 +5211,8 @@ impl Brain {
                             .map_or(0.0, |d| d.build_speed / bd.build_speed.max(f32::EPSILON)),
                         slow: con.map_or(1.0, |d| bd.speed / d.speed.max(f32::EPSILON)),
                         rank: self.world.own.get(&bid).map_or(0.0, |o| o.born as f32),
-                        army_from: Some(army_from),
-                        army_after: Some(army_after),
+                        army_from: Some(raid_at),
+                        army_after: None,
                     };
                     if free {
                         free_e(&mut st, crew.power);
@@ -5191,7 +5235,7 @@ impl Brain {
                             .iter()
                             .map(|&m| {
                                 let j = &jobs[live[m]];
-                                (j.def, j.pos.x.to_bits(), j.pos.z.to_bits())
+                                (def_of(m), j.pos.x.to_bits(), j.pos.z.to_bits())
                             })
                             .collect();
                         self.plan_paths
@@ -5217,16 +5261,56 @@ impl Brain {
                     let made: f32 = order
                         .iter()
                         .enumerate()
-                        .filter(|(_, &m)| self.def(jobs[live[m]].def).is_some_and(|d| d.factory))
+                        .filter(|(_, &m)| self.def(def_of(m)).is_some_and(|d| d.factory))
                         .map(|(step, _)| out.stood[k0 + step] * eco.use_m)
                         .sum::<f32>()
                         + mine;
+                    // what their raid leaves standing: from `raid_at` on, a building keeps our share (the square law,
+                    // army::share) of the fighters there - ours, what the plan's lab has made by then at the pace the
+                    // plan pays it (`made` from when it turns to the army), theirs their first fighter and their lab's at
+                    // the pace this plan pays ours after (unseen, theirs taken as ours: the horizon's premise; at a
+                    // lab's full draw, no plan's extractor outlived the raid and the plant first won with six Solars,
+                    // `got` below 0 for every extractor first). `kept[n]`: the standing seconds from grid point n to the horizon, each held by
+                    // that share, over the horizon. Counted as standing whole whatever came, an extractor was worth the
+                    // same with no army to meet the raid and the plans that put the lab off read best (vs109: Grunts
+                    // #21741 and #17282 killed 7 extractors and 5 Solars from 2:39 to 8:43, every one in sight; the
+                    // same-map winners' plants at 1:09-1:21, a Rover every 3-7 s from 1:24-1:50)
+                    let kept: Vec<f32> = {
+                        let ours_from = lab.map_or(f32::INFINITY, |l| {
+                            let done = out.done[k0 + l];
+                            done.max(crew.turn(done))
+                        });
+                        let ours_pace = lab.map_or(0.0, |l| out.made[k0 + l] / (h - ours_from).max(f32::EPSILON));
+                        // at the sim's own step
+                        let dt = crate::brain::sim::STEP;
+                        let n = (h / dt).ceil().max(1.0) as usize;
+                        let w = |t: f32| {
+                            if t < raid_at {
+                                1.0
+                            } else {
+                                let ours = ours_pace * (t - ours_from).max(0.0);
+                                let theirs = their_first_m + ours_pace * (t - raid_at);
+                                crate::brain::army::share(ours, theirs)
+                            }
+                        };
+                        let mut kept = vec![0.0; n + 1];
+                        for k in (0..n).rev() {
+                            kept[k] = kept[k + 1] + w((k as f32 + 0.5) * dt) * dt / h;
+                        }
+                        kept
+                    };
+                    let kept_from = |t: f32| {
+                        let last = kept.len() - 1;
+                        let x = t.clamp(0.0, h) / crate::brain::sim::STEP;
+                        let k = (x.floor() as usize).min(last);
+                        kept[k] + (kept[(k + 1).min(last)] - kept[k]) * (x - k as f32)
+                    };
                     let got: f32 = order
                         .iter()
                         .enumerate()
                         .map(|(step, &m)| {
                             let i = k0 + step;
-                            if self.def(jobs[live[m]].def).is_some_and(|d| d.factory) {
+                            if self.def(def_of(m)).is_some_and(|d| d.factory) {
                                 // each metal of fighters for the share of the horizon it stands, as every job (sim
                                 // Out::stood)
                                 out.stood[i] * eco.use_m
@@ -5235,8 +5319,14 @@ impl Brain {
                                 // the times of the others show
                                 0.0
                             } else {
-                                // from when it holds something (a tower: when a raid can be there), not before
-                                val[m] * (1.0 - out.done[i].max(jobs[live[m]].from).min(h) / h)
+                                // from when it holds something (a tower: when a raid can be there), not before; a
+                                // tower holds its own ground, anything else what our army holds there (`kept`)
+                                let from = out.done[i].max(jobs[live[m]].from).min(h);
+                                if self.def(def_of(m)).is_some_and(|d| d.is_armed()) {
+                                    val[m] * (1.0 - from / h)
+                                } else {
+                                    val[m] * kept_from(from)
+                                }
                             }
                         })
                         .sum::<f32>()
@@ -5251,7 +5341,7 @@ impl Brain {
                     let expand: f32 = lab
                         .zip(con)
                         .and_then(|(l, cd)| {
-                            let ld = self.def(jobs[live[order[l]]].def)?;
+                            let ld = self.def(def_of(order[l]))?;
                             let mx = cd
                                 .options
                                 .iter()
@@ -5263,7 +5353,17 @@ impl Brain {
                             if !free.is_finite() {
                                 return None;
                             }
-                            let each = cd.build_time / ld.build_speed.max(f32::EPSILON);
+                            // a constructor every `each` while the plan's economy pays for one: the lab makes at the
+                            // pace the plan's stores let it (`made`, the metal it spent producing from when it stood to
+                            // the horizon), never faster than its build power. Counted at build power alone, a plant
+                            // standing on an empty energy store read a constructor every 18 s from 0:22 and the plant
+                            // first won by its expansion (vs109 f=1: `lab@1488,3664 got=497780 [lab0 x=33014]` against
+                            // the lab 2nd after a Solar 463588; energy 0-3 from 0:30 to 3:00, the first constructor at
+                            // 1:36; the 3 same-map winners: 2-3 extractors, the plant done at 1:09-1:21)
+                            let built = out.made.get(k0 + l).copied().unwrap_or(0.0);
+                            let pace = built / (h - free).max(f32::EPSILON);
+                            let each = (cd.build_time / ld.build_speed.max(f32::EPSILON))
+                                .max(cd.cost_m / pace.max(f32::EPSILON));
                             let tb = mx.build_time / cd.build_speed.max(f32::EPSILON);
                             // open spots, nearest the lab first; one the order already takes stands from when the
                             // order has it done, and a constructor adds only what it gets there sooner. Left out,
@@ -5343,7 +5443,7 @@ impl Brain {
                                 .iter()
                                 .enumerate()
                                 .filter(|(_, &m)| {
-                                    self.def(jobs[live[m]].def).is_some_and(|d| d.is_mex())
+                                    self.def(def_of(m)).is_some_and(|d| d.is_mex())
                                 })
                                 .map(|(step, &m)| (jobs[live[m]].pos, out.done[k0 + step].min(h)))
                                 .collect();
@@ -5437,7 +5537,7 @@ impl Brain {
                         .iter()
                         .map(|&m| {
                             let j = &jobs[live[m]];
-                            (j.def, j.pos.x.to_bits(), j.pos.z.to_bits())
+                            (def_of(m), j.pos.x.to_bits(), j.pos.z.to_bits())
                         })
                         .collect();
                     {
@@ -5522,8 +5622,18 @@ impl Brain {
                             firsts.extend((0..=len).map(|at| (plan(f0, Some(at), near), f0, near)));
                         }
                     }
+                    // the lab at each step after the best other first, as scored: the curve the lab's place was chosen on
+                    // (vs109 f=1: the extractor first best with the lab 26th, every step before it lower, and the plant
+                    // first chosen over it; the same-map winners' plant after 2-3 extractors)
+                    let mut curve: Vec<String> = Vec::new();
                     for (o, f0, near) in firsts {
                         let Some(r) = eval(&o) else { continue };
+                        if Some(f0) == lead_first && Some(f0) != lab_m {
+                            if let Some(p) = o.iter().position(|&m| Some(m) == lab_m) {
+                                let made = r.1.split_whitespace().find(|w| w.starts_with("made=")).unwrap_or("");
+                                curve.push(format!("{p}:{:.0}{}", -r.0, if made.is_empty() { String::new() } else { format!("/{made}") }));
+                            }
+                        }
                         let b = by_near.entry((f0, near)).or_insert(f32::INFINITY);
                         *b = b.min(r.0);
                         tried.push((o[0], r.0, "e+0 ".to_string() + &r.1));
@@ -5533,6 +5643,16 @@ impl Brain {
                         if round.as_ref().is_none_or(|b| r.0 < b.0) {
                             round = Some((r.0, o, r));
                         }
+                    }
+                    if !curve.is_empty() {
+                        g.log(&format!(
+                            "[ANV-ORDER] f={} u={bid} labsteps after {}@{:.0},{:.0}: {}",
+                            g.frame,
+                            lead_first.map_or("?", |f| jobs[live[f]].what),
+                            lead_first.map_or(0.0, |f| jobs[live[f]].pos.x),
+                            lead_first.map_or(0.0, |f| jobs[live[f]].pos.z),
+                            curve.join(" ")
+                        ));
                     }
                     let Some(rb) = round else { break };
                     if won.as_ref().is_some_and(|w| rb.0 >= w.0) {
@@ -5738,6 +5858,35 @@ impl Brain {
                         }
                     }
                 }
+                // which lab the site holds is the plan's to choose: the best order played again with each other lab of
+                // the site in the lab's place, the better kept. Kept by its value alone, the Hovercraft Platform took the
+                // site (sim op110 f=1006: `armvp v=7401 t=25 under armhp v=9460`; dm 9.1 against 6.8, made 10165 against
+                // 8018 from the same `disp=5.0`): its constructor's first job read 3448 against the Construction Vehicle's
+                // 2505 (build power 110 against 90), its Skater 77 against the Rover's 297, while the 58 s it held the
+                // commander against 25 s and the raid it met showed only in the plan. Built at 1:17, the Vehicle Plant at
+                // 2:00; 0 of the 3 same-map winners built one (plants at 1:09-1:21). One run a lab of the site
+                if let (Some(l), Some((bv0, bo))) = (lab_m, full.clone()) {
+                    let mut bv = bv0;
+                    for &(_, out) in alts.iter().filter(|a| a.0 == live[l]) {
+                        lab_as.set(Some((l, jobs[out].def)));
+                        flows_kept.borrow_mut().clear();
+                        *resume.borrow_mut() = None;
+                        rec_out.borrow_mut().take();
+                        let r = eval(&bo);
+                        lab_as.set(None);
+                        flows_kept.borrow_mut().clear();
+                        if let Some(r) = r.filter(|r| r.0 < bv) {
+                            bv = r.0;
+                            lab_swap = Some((l, out));
+                            let extra = bo.len() - bo.iter().enumerate().filter(|(k, m)| !bo[..*k].contains(m)).count();
+                            let name = self.def(jobs[out].def).map_or("?", |d| d.name.as_str());
+                            tried.push((bo[0], bv, format!("e+{extra} {name} ") + &r.1));
+                        }
+                    }
+                    if bv < bv0 {
+                        full = Some((bv, bo));
+                    }
+                }
                 // cut short: the plans played so far are kept, the search goes on next frame
                 if self.budget.cut() {
                     self.search_end(bid, "cut.plans");
@@ -5766,7 +5915,7 @@ impl Brain {
                         })
                         .collect();
                     g.log(&format!(
-                        "[ANV-ORDER] f={} u={bid} sim h={h:.0} army_from={army_from:.0}/{army_after:.0} {} -> {} | from {}",
+                        "[ANV-ORDER] f={} u={bid} sim h={h:.0} army_from={army_from:.0}/{army_after:.0} raid_at={raid_at:.0} {} -> {} | from {}",
                         g.frame,
                         shown.join(" "),
                         jobs[live[f0]].what,
@@ -5774,10 +5923,19 @@ impl Brain {
                     ));
                     lead = live[f0];
                     searched = true;
-                    if let Some((_, o)) = full.filter(|(_, o)| o.first() == Some(&f0)) {
-                        order = o;
+                    match full.filter(|(_, o)| o.first() == Some(&f0)) {
+                        Some((_, o)) => order = o,
+                        // the lab kind was chosen on the full order: on another, the kept lab stands
+                        None => lab_swap = None,
                     }
                 }
+            }
+            // the site's lab as the plan chose it, for the plan carried out and its record
+            if let Some((l, out)) = lab_swap {
+                if lead == live[l] {
+                    lead = out;
+                }
+                live[l] = out;
             }
             // the search's inputs and answer: the best order in full and its cost, against the best order that starts with
             // the ratio leader (rs142: no `first` at f=0 and the commander walked to the corner again, while the four jobs

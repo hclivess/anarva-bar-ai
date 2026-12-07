@@ -44,7 +44,8 @@ flowchart LR
 | Tag | Writer | Fields | Page |
 |---|---|---|---|
 | `[ANV-PICK]` | econ.rs:4564 | `f= u= H= pM= pE= dem=m/e upkeep= mInc= mFull= spend= room= nosite= \| top 3 jobs with their notes` | [builders.md](builders.md) |
-| `[ANV-ORDER] ... sim` | econ.rs:4362 | `u= sim h= <plan:got=[...]> -> <first> \| from <state>` | [order-search.md](order-search.md) |
+| `[ANV-ORDER] ... sim` | econ.rs:4362 | `u= sim h= army_from= raid_at= <plan:got=[...]> -> <first> \| from <state>` | [order-search.md](order-search.md) |
+| `[ANV-ORDER] ... labsteps` | econ.rs | `u= labsteps after <first>: step:got/made= ...` (the lab at each step after the best other first) | [order-search.md](order-search.md) |
 | `[ANV-ORDER] ... order` | econ.rs:4397 | `u= n= best= ratio_first= order a@x,z(v= b= w=) > ... \| shadowed: <lab> v= t= under <kept> v= <note>` (labs whose site another job holds) | [order-search.md](order-search.md) |
 | `[ANV-ORDER] ... next as planned` | econ.rs:4441 | `u= what@x,z next as planned`: the plan's next job sent, not the search's lead | [order-search.md](order-search.md) |
 | `[ANV-ORDER] ... first` | econ.rs:4495 | `u= what@x,z first: the others wait least after it` | [order-search.md](order-search.md) |
@@ -106,7 +107,7 @@ flowchart LR
 | Tag | Writer | Fields | Page |
 |---|---|---|---|
 | `[ANV-STEP]` | mod.rs:2716 | `u= <name> at (x,z) #eid dist= dy= reach= -> (x,z)`: a unit walked into reach of a foe it can't hit from where it holds | [army.md](army.md) |
-| `[ANV-AIM]` | mod.rs (`micro`) | `u= <name> #eid <name> threat= rate= left= worth= value= of= was=`: a unit's target, chosen by worth, sent when it changes | [army.md](army.md) |
+| `[ANV-AIM]` | mod.rs (`micro`) | `u= <name> #eid <name> threat= rate= left= worth= value= of= was=`: a unit's target, chosen by worth, sent when it changes; `threat` in value a second (guns, and a resurrector's raising) | [army.md](army.md) |
 | `[ANV-NOREACH]` | mod.rs:2615 | `u= <name> at (x,z) #eid: no shot from its step` | [army.md](army.md) |
 
 ## Army and scouting

@@ -203,15 +203,19 @@ impl Brain {
             .fold(f32::MAX, f32::min)
     }
 
-    /// The soonest their lab and first fighter can be, by build time and the energy beyond the start alone.
+    /// The soonest their lab and first fighter can be, by build time and the energy beyond the start alone: the lab's
+    /// and the fighter's both, the fighter being paid from the same commander's make once the start is spent (charged
+    /// the lab's alone, a plant on the starting store read its first fighter at 0:25+; vs109, our own plant at 0:22 on
+    /// that store, its first fighter at 2:00, the energy empty from 0:30)
     pub(crate) fn their_first_physical(&self) -> f32 {
         let unit = |l: &Def| {
             self.their_t1
                 .iter()
                 .filter_map(|&i| self.def(i))
                 .filter(|d| self.is_fighter(d) && !d.flies && l.options.contains(&d.id))
-                .map(|d| d.build_time / l.build_speed.max(f32::EPSILON))
-                .fold(f32::MAX, f32::min)
+                .map(|d| (d.build_time / l.build_speed.max(f32::EPSILON), d.cost_e))
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .unwrap_or((f32::MAX, 0.0))
         };
         self.def(self.their_com)
             .or_else(|| self.def(self.our_com))
@@ -221,9 +225,10 @@ impl Brain {
                     .filter_map(|&l| self.def(l))
                     .filter(|l| l.factory && l.build_speed > 0.0)
                     .map(|l| {
-                        let built = l.build_time / c.build_speed.max(f32::EPSILON);
-                        let paid = (l.cost_e - self.start_e).max(0.0) / c.make_e.max(f32::EPSILON);
-                        built.max(paid) + unit(l)
+                        let (secs, unit_e) = unit(l);
+                        let built = l.build_time / c.build_speed.max(f32::EPSILON) + secs;
+                        let paid = (l.cost_e + unit_e - self.start_e).max(0.0) / c.make_e.max(f32::EPSILON);
+                        built.max(paid)
                     })
                     .fold(f32::MAX, f32::min)
             })

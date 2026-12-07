@@ -614,6 +614,21 @@ unsafe extern "C" fn w_UnitDef_getReclaimSpeed(id: c_int, unitDefId: c_int) -> c
     }
 }
 
+unsafe extern "C" fn w_UnitDef_getResurrectSpeed(id: c_int, unitDefId: c_int) -> c_float {
+    let mut k = String::from("UnitDef_getResurrectSpeed");
+    tape::kn(&mut k, unitDefId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().UnitDef_getResurrectSpeed.expect("UnitDef_getResurrectSpeed"))(id, unitDefId));
+        let mut a = Ans::default();
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "UnitDef_getResurrectSpeed");
+        a.get_n(&mut j) as c_float
+    }
+}
+
 unsafe extern "C" fn w_UnitDef_getMinWaterDepth(id: c_int, unitDefId: c_int) -> c_float {
     let mut k = String::from("UnitDef_getMinWaterDepth");
     tape::kn(&mut k, unitDefId as f64);
@@ -2568,6 +2583,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.UnitDef_getBuildDistance = Some(w_UnitDef_getBuildDistance);
     c.UnitDef_getBuildSpeed = Some(w_UnitDef_getBuildSpeed);
     c.UnitDef_getReclaimSpeed = Some(w_UnitDef_getReclaimSpeed);
+    c.UnitDef_getResurrectSpeed = Some(w_UnitDef_getResurrectSpeed);
     c.UnitDef_getMinWaterDepth = Some(w_UnitDef_getMinWaterDepth);
     c.UnitDef_getArmorType = Some(w_UnitDef_getArmorType);
     c.UnitDef_FlankingBonus_getMode = Some(w_UnitDef_FlankingBonus_getMode);

@@ -100,19 +100,40 @@ waits on; rs145). So candidate plans are played forward from `sim_state` (every 
   constructors for the jobs still waiting: the lab option that can build an extractor with the most build power per value
   (rs172); `power` = its build power over the builder's, `slow` = the builder's speed over the constructor's. A frame of
   ours already standing is resumed, only what is left of it (rs149).
-- **Measure** (`got`): each job its value x the share of H it stands (`1 - min(max(done, from), H) / H`, `from` = when it
-  begins to hold something, a tower from when a raid can be there); a lab, `stood x use_m` (the metal it spends producing,
+- **Their raid** (`raid_at`, the same for every plan weighed): `army_from` once a raid of theirs is forecast, else the
+  soonest the clock allows their first fighter (`their_first_physical`: their quickest lab and fighter, the energy of both
+  beyond the start paid from the commander's make) and its walk to our home. The crew's lab turns to the army then. It
+  was read as one build after each plan's own lab (`army_after`), so a plan that put our lab off put their raid off with
+  it (vs109 f=1, constructors paced honestly: the lab 25th, at 8:00; in truth Grunts at our extractors from 2:39).
+- **Measure** (`got`): each job its value x the share of H it stands, held: before `raid_at` whole, after it at our
+  share there (`army::share`, the square law) of the fighters our plan's lab has made by then (at the pace the plan pays
+  it, `made` over the time from its turn to the army) against their first fighter and their lab after it at the same pace
+  (theirs taken as ours, the horizon's premise). A tower stands whole from `from` (when a raid can be there). Counted
+  whole whatever came, an extractor was worth the same with no army to meet the raid, and the plans that put the lab off
+  read best (vs109: 7 extractors and 5 Solars lost 2:39-8:43). With their lab at its full draw instead, no extractor
+  outlived the raid and the lab first won with six Solars. vs109 f=1 now: extractor, Solar x3, the plant done at 55 s
+  (`got=229970` against the plant first `217092`); in memory (sim op109) the extractor at 0:06, Solars at 0:15/0:24/0:33,
+  a second extractor at 0:46, the lab at 1:17; the 3 same-map winners' plants at 1:09-1:21. A lab, `stood x use_m` (the metal it spends producing,
   rs167); a second copy of a job, 0; plus what our standing labs make in the same plan (`mine`: a new lab's metal comes
   out of theirs when metal is short, rs207).
 - **Expansion** (`x=`, econ.rs:4094-4170): the lab's constructors, one after another from when it is done, take the open
   extractor spots nearest the lab; each adds metal x pM x `spot_hold` for the time it gets there before the plan's own
-  extractor does (rs172, rs174), less what it costs: the constructor and its extractor (`value`), and the fighters the
+  extractor does (rs172, rs174), one every constructor build time or as fast as the plan pays (`made` over the time
+  after the lab, the constructor's metal at that pace: at build power alone, a plant on an empty energy store read a
+  constructor every 18 s from 0:22, `x=33014`, and the plant first won; vs109's first came at 1:36), less what it costs: the constructor and its extractor (`value`), and the fighters the
   lab doesn't make while it builds the constructor (the lab's metal draw x its build time x `use_m`, over what is left of
   H). A spot counts only from when the constructors we have, and those our standing labs make one after another, would
   take it (`crew_done`, nearest home first, each from when it is free plus its walk and build): what a new lab's
   constructors add is how much sooner they are (sim cvseq f=3301: the Hovercraft Platform `x=187589` of `got=286574`,
   the second lab at 1:50 with 3 extractors at 2-4 min; with the crew, `x=7371` and one lab to 5:00). A constructor is counted only when that is above 0 (sim op_site4: free, the plan bought one per open spot,
   `b10 x=69667`, while the lab weighed the same constructor at 0.245 against a Pawn's 44.2). The open spots are found once per pick, not once per plan (rs266).
+- **The site's lab kind:** labs searched on one site are one job in the order (one site holds one building), the one worth
+  most kept; the plan then plays its best order again with each other lab of that site in the lab's place (`lab_as`, one
+  run each) and keeps the better, logged as `e+K <lab>` in the plan's terms. The lab's value has no clock (what its
+  units and constructors make over the horizon); the plan has the commander's time it takes and the raid it meets.
+  Kept by value alone, the Hovercraft Platform took the Comet Catcher site (sim op110 f=1006: `armvp v=7401 t=25 under
+  armhp v=9460`, its constructor's build power 110 against 90, its Skater 77 against the Rover's 297); played in the plan,
+  the Vehicle Plant won and stood at 1:07 (sim op111; the 3 same-map winners' plants at 1:09-1:21).
 - The plan with the most `got` wins; its first job leads.
 
 **Cut short:** each plan played is a look of kind `PLAN` (`may_take(PLAN, n)`, one look a job of the order, econ.rs:4218). A plan already played for this
@@ -120,7 +141,8 @@ builder is taken from `plan_seen` (keyed by the jobs' kinds and sites, econ.rs:4
 spent, the search stops (econ.rs:4336) and the builder resumes on the next frame with what it played kept
 ([frame-budget.md](frame-budget.md)).
 
-**Log:** `[ANV-ORDER] f= u= sim h= what@x,z:got=N[e+K labL bB made=M x=X done,...] ... -> first | from <state line>`
+**Log:** `[ANV-ORDER] f= u= labsteps after what@x,z: step:got/made=M ...` the lab at each step after the best other first,
+as scored (the curve its place is chosen on). `[ANV-ORDER] f= u= sim h= army_from=F/A raid_at=R what@x,z:got=N[e+K labL bB made=M x=X done,...] ... -> first | from <state line>`
 (econ.rs:4362): the best plan for each first job, `e+K` its energy copies, `labL` the lab's step, `bB` the builders,
 `done` each job's finish in seconds.
 

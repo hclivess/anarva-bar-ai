@@ -31,6 +31,7 @@ AngelScript brain. A blind spot is fixed when first met, not worked around.
 | deepest water a mover enters | `UnitDef_MoveData_getDepth` (`Def::max_depth`) | 2026-12-03 | the ground model's walks for the start (a Tidal stand reached by wading, rs277) |
 | where allies started | the starts allies loaded before us sent, kept in the process (`Anv_allyStarts`, as a player sees allies' markers) | 2026-12-03 | the start choice in team games (rs277: four AIs sent the same point) |
 | builder abilities | `def.IsAbleToRepair/Reclaim/Resurrect()` | 2026-11-26 | rez bots and builders, without name lists |
+| how fast a unit raises the dead | `UnitDef_getResurrectSpeed` (`Def::rez_speed`) | 2026-12-07 | a Graverobber in reach priced by the value it raises a second at the wrecks around it (`micro`, `[ANV-AIM] threat=`; vs108: 44 of ours raised) |
 | a job's decision value | `task.value` | 2026-11-26 | towers and evacuations competing on value |
 | a job's metal and energy (a wreck's, for reclaim) | `task.GetCostM()`, `task.GetCostE()` | 2026-11-26 | rez bots' evacuation (their jobs counted 0) |
 | enemy faction (their commanders, from the setup's team sides) | `AiEnemyCommanders(names)` | 2026-11-27 | raid model's labs and the unseen mix: Cortex, not every faction (swe79) |
@@ -227,8 +228,9 @@ not in `CWeapon::range`: `WeaponFacts::reach_at` adds it.
   rate); the fight values (`Force::strength`, the army's go/hold) still don't count the side a hit lands on, and where a
   unit stands to hit a flank is not chosen.
 - **The unit limit** (2026-12-04): `Unit_getLimit`/`Unit_getMax` are not read.
-- **Resurrection** (rs250): a player sees the Graverobbers raise our dead. The AI logs nothing about it and only counts
-  the raised units as enemies. The tools reuse the raised unit's id as the killer (blind.txt: our lab killed by
+- **Resurrection** (rs250): a player sees the Graverobbers raise our dead. The AI only counts the raised units as
+  enemies; since 2026-12-07 the army prices a Graverobber in reach by the wrecks around it (`[ANV-AIM] threat=`), but
+  the raising itself (its beam, the wreck it works on) is still not read. The tools reuse the raised unit's id as the killer (blind.txt: our lab killed by
   `armstump#22279`, our own Stout after it was raised).
 
 - **hits taken by our unit types from each enemy type** (damage events: attacker def, victim def, damage) - to replace the modelled dodge (HitChance) with what this game shows; Levelers killed 130 Pawns the model said dodge half their shots (cmd_m75).

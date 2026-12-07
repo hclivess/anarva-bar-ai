@@ -383,7 +383,12 @@ Every slow update (mod.rs:1513), for each member:
 - **Target** (owner, 2026-12-04: "targeting should absolutely not be automatic"): the candidates are ranked before any
   trace, and the first with a clear shot is the unit's target. Worth = threat x rate / left (the square law: the fire an
   enemy takes off our army for each second of ours spent on it):
-  - threat: the damage a second its guns deal the members within their reach, once a look;
+  - threat: the value a second it takes off us, once a look: its guns' damage a second on each member within their reach
+    times that member's value a hit point; and for a resurrector in sight that a member can hit (a Graverobber), the value
+    it raises a second at the best wreck within its build distance plus one look's walk (`features_in`, each feature's
+    facts and what it raises into read once): its resurrect speed (`UnitDef_getResurrectSpeed`, `Def::rez_speed`) over
+    that unit's build time. vs108: 19 Graverobbers raised 44 of our units, which killed 97 of ours; with a gun's threat
+    alone theirs was 0, and 15 of the 19 died after 12:00;
   - rate: this unit's damage a second on it, times the flanking bonus of the side it would hit (`World::flank_k`, its side
     followed from our hits, `World::flank_hit`);
   - left: its health (`World::enemy_hp`, asked once a look) less the fire already given to it this look over one of this

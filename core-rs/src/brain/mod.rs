@@ -3304,7 +3304,7 @@ impl Brain {
         }
     }
 
-    fn micro(&mut self, g: &Game) {
+    fn micro(&mut self, g: &mut Game) {
         let dt = SLOW as f32 / FPS;
         let mut steps: Vec<(i32, Vec3, String)> = Vec::new();
         let (mut ended, mut began, mut out, mut arrived) =
@@ -3313,7 +3313,49 @@ impl Brain {
         // the target each unit fires at is ours to choose, as a player's is (owner, 2026-12-04: "targeting should
         // absolutely not be automatic"). Square law: an enemy's worth killing first is the damage it deals our army each
         // second over the seconds it takes to kill (Lanchester: the fire it takes off us per second of ours spent). Its
-        // threat: what its guns deal the members within their reach, once a look
+        // threat: the value its guns take off the members within their reach a second (each one's damage a second on a
+        // member times what that member is worth a hit point), once a look; in value, so that one taking it by other
+        // means than guns weighs on the same scale
+        //
+        // a resurrector raises the dead into their army, ours too: it takes the value it raises a second at the best wreck
+        // it reaches by the next look, its resurrect speed over that unit's build time (vs108: 19 Graverobbers raised 44
+        // of our units, 17 Pawns and 11 Hammers among them, and those killed 97 of ours; with no gun its threat was 0 and
+        // every armed foe in reach was shot first, 15 of the 19 died after 12:00). Asked once a look for each one in sight
+        // that a member can hit: it walks, and the wrecks in its reach with it
+        let reach_dt = SLOW as f32 / FPS;
+        let raisers: Vec<(i32, Vec3, f32, f32)> = self
+            .world
+            .enemies
+            .values()
+            .filter(|e| e.los)
+            .filter_map(|e| {
+                let ed = self.def(e.def).filter(|d| d.can_resurrect)?;
+                // the engine raises at `resurrectSpeed / buildTime` a second (Recoil `CBuilder`), its speed defaulting to
+                // the build speed, and a unit that can resurrect has one above 0 (`UnitDef.cpp`): 0 is a tape from before
+                // the question was asked, answered as the engine's default
+                let speed = if ed.rez_speed > 0.0 { ed.rez_speed } else { ed.build_speed };
+                self.army
+                    .members
+                    .iter()
+                    .filter_map(|m| self.world.own.get(m))
+                    .filter_map(|m| self.def(m.def).map(|md| (m, md)))
+                    .any(|(m, md)| e.pos.d2(&m.pos) <= self.defs.range_vs(md, ed) && self.defs.dps(md, ed) > 0.0)
+                    .then_some((e.id, e.pos, ed.build_distance + ed.speed * reach_dt, speed))
+            })
+            .collect();
+        let mut raise: BTreeMap<i32, f32> = BTreeMap::new();
+        for (id, at, r, speed) in raisers {
+            let best = g
+                .features_in(at, r, |_| true)
+                .into_iter()
+                // its facts first, so what it raises into is kept with them (`Game::feature_rez_def`), read once
+                .filter_map(|f| g.feature_facts(f).and_then(|_| self.def(g.feature_rez_def(f))))
+                .map(|rd| speed * rd.value(self.defs.e_per_m) / rd.build_time.max(1.0))
+                .fold(0.0f32, f32::max);
+            if best > 0.0 {
+                raise.insert(id, best);
+            }
+        }
         let threat: BTreeMap<i32, f32> = self
             .world
             .enemies
@@ -3328,9 +3370,9 @@ impl Brain {
                     .filter_map(|m| self.world.own.get(m))
                     .filter_map(|m| self.def(m.def).map(|md| (m, md)))
                     .filter(|(m, md)| e.pos.d2(&m.pos) <= self.defs.range_vs(ed, md))
-                    .map(|(_, md)| self.defs.dps(ed, md))
+                    .map(|(_, md)| self.defs.dps(ed, md) * md.value(self.defs.e_per_m) / md.health.max(1.0))
                     .sum();
-                Some((e.id, t))
+                Some((e.id, t + raise.get(&e.id).copied().unwrap_or(0.0)))
             })
             .collect();
         // the fire already given to each enemy this look (damage a second), and its health, asked once a look of an enemy

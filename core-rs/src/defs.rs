@@ -109,6 +109,8 @@ pub struct Def {
     /// takes units over by its build power (BAR's commanders and Decoy/Commando units): a capture is an attack
     pub can_capture: bool,
     pub can_resurrect: bool,
+    /// the build time it raises a second (`UnitDef_getResurrectSpeed`; the engine's default is its build speed)
+    pub rez_speed: f32,
     pub can_cloak: bool,
     pub cloak_cost: f32,
     /// energy per second while cloaked and moving, and how near an enemy reveals it (unit facts)
@@ -473,6 +475,7 @@ impl Defs {
                 can_reclaim: cb!(g, UnitDef_isAbleToReclaim, id),
                 can_capture: cb!(g, UnitDef_isAbleToCapture, id),
                 can_resurrect: cb!(g, UnitDef_isAbleToResurrect, id),
+                rez_speed: cb!(g, UnitDef_getResurrectSpeed, id),
                 can_cloak: cb!(g, UnitDef_isAbleToCloak, id),
                 cloak_cost: cb!(g, UnitDef_getCloakCost, id),
                 cloak_cost_moving: cb!(g, UnitDef_getCloakCostMoving, id),

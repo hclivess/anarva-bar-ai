@@ -5,6 +5,46 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: vs109 lost at 39:14; the opening puts extractors and energy before the plant; their raid is the clock
+
+- **Result**: LOSS at 39:14 (Comet Catcher Remake 1.8, Armada against Cortex). Killed 7,182, lost 30,568 (0.23); 71%
+  of the losses by 20:00, the base gone at 20:00, the commander alone to 39:14 (an Intimidator never in sight). Below
+  the same-map winners on all four measures 1:00-9:00 (army 0 against 547 at 4:00, metal income 6.6 against 15.8).
+  Frames: none over 33 ms, the worst 23 ms. Spectator: [docs/spectator/vs109.md](docs/spectator/vs109.md).
+- **The plant before any extractor** (owner, 2026-12-07: "plant before metal extractors.. you are a tru retard"): the
+  Vehicle Plant at 0:22 on the starting store, energy 0-3 from 0:30 to 3:00, the first extractor at 1:15, the first
+  constructor at 1:36, Rovers from 4:13. The 3 same-map winners: 2-3 extractors and energy first, the plant at 1:09-1:21,
+  a Rover every 3-7 s. The new `labsteps` line (the plan's score with the lab at each step) showed why the plant first
+  won at f=1 (`got=497780` against 463588 with it second):
+  - the lab's constructors were counted one per build time from the moment it stood (`x=33014`), on an energy store the
+    plan itself had emptied. Now one as fast as the plan pays (`made` over the time after the lab), never faster than
+    its build power;
+  - with that alone the lab went 25th (8:00): their first raid was read as one build after each plan's *own* lab, so a
+    late lab put their raid off too, and an extractor counted as standing to the horizon whatever came. Now their raid
+    (`raid_at`) is the same for every plan weighed (the forecast, else the clock's soonest: `their_first_physical`, now
+    paying the first fighter's energy as well as the lab's, plus the walk), and after it a building is worth our square-law
+    share of the fighters there (ours as the plan's lab makes them, theirs from their first fighter at the same pace).
+  vs109 replayed at f=1: extractor, Solar x3, plant done at 55 s (`got=229970` against the plant first `217092`). In memory
+  (`play`, sim op109, 5 min): extractor 0:06, Solars 0:15/0:24/0:33, extractor 0:46, lab 1:17; metal income 6.6/8.9/8.9/
+  13.5/18.1 at 1-5 min. The lab it put up was the Hovercraft Platform, the Vehicle Plant only at 2:00 (0 of 3 same-map
+  winners build one). The site's labs were settled by value alone before the plan saw them: the Platform `v=9460` over
+  the Plant's 7401 on its constructor (first job 3448 against 2505: build power 110 against 90), its Skater 77 against
+  the Rover's 297, the fighters' force saturated at ~4300 either way; the 58 s it held the commander against 25 s showed
+  only in the plan. Now the plan plays its best order with each lab of the site and keeps the better. In memory (sim
+  op111, 5 min, against the 3 same-map winners): extractor 0:06, Solar x3, extractor 0:45, **Vehicle Plant 1:07**
+  (winners 1:09-1:21), Flea 1:14, Rovers from 1:55; army 110/220/330/471 at 2-5 min (winners' median 155/341/547/772),
+  metal income 6.6/6.6/8.9/10/22.5 (8.9/8.9/13.5/15.8/22.7). Still short: 2 extractors before the lab against 3, and
+  income at 3-4 min.
+- **Gate**: `perf_check runs/vs109/g00:0 --to 39:00` PASS, slowest frame 32 ms at 14:00; vs109 (recorded by 51903ca, a
+  39:14 game) is the gate tape.
+- **Graverobbers priced** (vs108: raised Armada units killed 97 of ours; vs109: 30, 21 by Blitz): an enemy that can
+  resurrect is worth to the targeting what it raises: the best wreck within its reach (build distance plus its walk
+  between looks) at its resurrect speed (`UnitDef_getResurrectSpeed`, new in [SCRIPT_SIGHT.md](SCRIPT_SIGHT.md); the
+  engine's default is its build speed) over that wreck's build time, at the wreck's value. The threat term is now value a
+  second (dps x the target's value over its health).
+- **Tape**: `UnitDef_getResurrectSpeed` is a new callback (`tools/gen_tape.py` re-run); older tapes answer it neutrally
+  (0, read as the build speed).
+
 ## 2026-12-07: vs108 lost at 38:02; trades 0.29; the opening's lab site keeps the lab worth most; the gate's site model bounded
 
 - **Result**: LOSS at 38:02 (Comet Catcher Remake 1.8, Armada against Cortex). The base was gone at 18:00 and the commander
