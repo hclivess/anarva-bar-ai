@@ -533,7 +533,19 @@ impl Brain {
         // (the tail `Eco::m_spare` read as spare: a converter at 1:14, sim self80-85), so only a stretch from now counts
         let full_now = out.m_spill.iter().take_while(|&&x| x > 0.0).count() as f32;
         eco.spill_m = mean(&out.m_spill, 0.0, now.max(full_now)) * now.max(full_now);
-        let planned = out.done.iter().copied().filter(|t| t.is_finite()).fold(now, f32::max);
+        // the metal no planned job spends is thrown away only while every builder still holds a job of its plan: from the
+        // first builder whose chain ends, the forecast holds it idle while we give it its next job, and what overflows
+        // then is that blind tail, not spare. Up to the last chain's end, the turret read `free=27.1` against 11.2 income
+        // and 9.4 spent at 1:53 (sim self119 f=3391, ~10,000 metal "thrown away" in 371 s), came at 2:34, tripled the
+        // lab's draw, both stores ran empty at 4:10 (`m=0/1550 e=2/1600`) and Bot Lab #1070 was eaten at `pM=23.04`;
+        // 6 Bot Labs and 5 Vehicle Plants were built and eaten in 30 min (self116, before: none)
+        // (a chain whose end is not done within the horizon keeps its builder the whole run)
+        let followed: std::collections::BTreeSet<usize> = base.after.iter().flatten().map(|&(p, _)| p).collect();
+        let planned = (0..base.after.len())
+            .filter(|&i| base.after[i].is_some() && !followed.contains(&i))
+            .filter_map(|i| out.done.get(i).copied())
+            .fold(out.m_spill.len() as f32, f32::min)
+            .max(now);
         eco.spill_m_plan = mean(&out.m_spill, 0.0, planned) * planned;
         eco.spill_e = mean(&out.e_spill, 0.0, now) * now;
         eco.base = std::rc::Rc::new(base);
@@ -6907,6 +6919,11 @@ impl Brain {
             .values()
             .filter(|o| o.done && !self.eating.contains_key(&o.id))
             .filter(|o| self.def(o.def).is_some_and(|d| d.builder && !d.mobile && !d.factory))
+            // and its last order has had time to land: a turret's guard reaches the engine `order_delay` after it is
+            // given, and read before that it had no order (sim self117 f=9840: turret #1350 eaten 2 frames after it was
+            // finished and set to guard Bot Lab #1070, which was busy; 104 turrets built and 29 eaten in 30 min, against
+            // 14 and 2 in self116)
+            .filter(|o| g.frame - o.job_frame > self.order_delay)
             .filter(|o| g.unit_order_count(o.id) == 0)
             .map(|o| (o.id, o.pos, o.def))
             .collect();
@@ -6923,6 +6940,12 @@ impl Brain {
         // we could not rebuild in time is the option of its output given away for the whole plan; one no builder of
         // ours can make (an advanced lab with no advanced constructor) is never eaten
         let h = self.horizon(g);
+        // - and only while metal binds: eaten, the lab or turret becomes its metal, worth pM each. At pM 1 that metal buys
+        // no more than it is, so the trade gains nothing and gives away the building (sim self120: Bot Labs eaten at
+        // `pM=1.00` at 12:09, 15:07, 17:50, 20:25 and 22:06, each rebuilt minutes later; 80 turrets built, 54 eaten)
+        if eco.p_m <= 1.0 {
+            return;
+        }
         for (lid, lpos, ldef) in eat.into_iter().chain(idle_nanos) {
             let Some(d) = self.def(ldef).cloned() else { continue };
             if d.cost_m > room {
@@ -6994,7 +7017,21 @@ impl Brain {
             return;
         }
         for &b in &near {
+            // a turret goes back to the lab it guarded once it has eaten: the reclaim replaces its guard, and with no
+            // order after it the eater read idle and was eaten next (self117: turrets eaten in chains beside a busy lab)
+            let kept = g
+                .unit_orders(b)
+                .first()
+                .filter(|(c, _)| *c == crate::game::CMD_GUARD)
+                .and_then(|(_, p)| p.first().map(|&t| t as i32))
+                .filter(|&t| t != lid);
             g.reclaim_unit(b, lid, 0);
+            if let Some(t) = kept {
+                g.guard(b, t, crate::game::OPT_SHIFT);
+            }
+            if let Some(o) = self.world.own.get_mut(&b) {
+                o.job_frame = g.frame;
+            }
             self.eaters.insert(b);
         }
         if let Some((w, _)) = walker {

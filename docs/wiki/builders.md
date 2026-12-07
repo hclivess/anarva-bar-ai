@@ -240,7 +240,10 @@ extra useful energy adds `more x (per_e x price - e_floor) x left` (rs120, rs132
 minus what the moved metal would make in our best lab now, minus cost (rs206), minus the energy it buys
 (`fed_output`, below). **Note** gains `eBought=`. Its free metal is never less than what the forecast throws away
 while the builders' planned jobs run (`Eco::spill_m_plan`), spread over its life: no plan of ours spends that (sim
-self88 f=7681: `free=0.0` with 1153 banked and 13400 thrown away). A lab does not take this floor: on it a Vehicle Plant
+self88 f=7681: `free=0.0` with 1153 banked and 13400 thrown away). Counted only up to the first builder whose plan
+chain ends: past it the forecast holds that builder idle, and its overflow is the forecast's blind tail (sim self119
+f=3391: up to the last chain's end, `free=27.1` against 11.2 income; the turret came at 2:34 and both stores ran empty
+at 4:10). A lab does not take this floor: on it a Vehicle Plant
 and a second Bot Lab went up at 2:31-3:55 and the extractors fell from 13 to 8 (self89).
 **In the forecast** a planned turret, once up, draws the nearest lab in its reach at its own build power
 (`job_flow`'s `then_m/then_e` = lab draw x turret bp / lab bp, as the world model's `Order::Guard`). Left out, every

@@ -147,6 +147,8 @@ Their armed units (their commander included) are read as a player reads them, in
 ground range of the group's first and with uncertainties within that range of each other form a group at their centre,
 whose disc `u` holds where every member may be (max of member uncertainty + distance to the centre). Every guard below
 walks the groups, not the units (rs259: unit by unit the army took 331 of 364 s a minute with 182 of theirs remembered).
+Their commander not remembered is a group of one at their start (`u=0`), where the attack targets it: left out, the
+waves into their base read it absent (sim self118 f=9007 `corcom#-1 meet=47`, 5 Pawns dead beside it at 5:24).
 
 ### Inputs per pass (army.rs:2165-2280)
 

@@ -2208,7 +2208,8 @@ impl Brain {
                     )),
                 }
             }
-            gs.into_iter()
+            let mut out: Vec<Group> = gs
+                .into_iter()
                 .map(|(mut gr, _, _, members)| {
                     let k = members.len() as f32;
                     let (sx, sz) = members
@@ -2221,7 +2222,23 @@ impl Brain {
                     gr.u = members.iter().map(|m| m.1 + m.0.d2(&c)).fold(0.0, f32::max);
                     gr
                 })
-                .collect()
+                .collect();
+            // their commander unseen stands where a player knows it is, at their start - where the attack below targets it
+            // (`com_seen.unwrap_or(self.enemy_home)`) - so it guards there too: counted only when remembered, the waves into
+            // their base read it as absent (sim self118 f=9007: `corcom#-1 meet=47`, 5 Pawns sent at (6704,3235) beside
+            // corcom #1008 at (6626,3262) and 9 Grunts, all 5 dead at 5:24-5:26; ~50 more fighters died 1-2 at a time on
+            // the same road 9:53-15:50)
+            if !self.world.enemies.values().any(|e| e.def == self.their_com)
+                && self.def(self.their_com).is_some()
+            {
+                out.push(Group {
+                    def: self.their_com,
+                    pos: self.enemy_home,
+                    u: 0.0,
+                    n: 1.0,
+                });
+            }
+            out
         };
         let mut seen = self.army_looks.get();
         loop {

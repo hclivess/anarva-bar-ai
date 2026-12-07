@@ -179,6 +179,12 @@ f=5550: the lab left the economy state 5700-6750 while the engine pulled 85 e/s 
 `scout=` (rs160, rs258). An idle lab logs `[ANV-FAC] f= idle <lab> #id pM= m=+/s e=+/s build_e= | picks scout=`
 (econ.rs:5555) once when it stops and again when its best pick changes (`fac_idle`, rs259).
 
+**Eaten when idle** (`[ANV-EAT]`): an idle lab, or a turret with no order left (its last order given more than
+`order_delay` ago), is reclaimed into its metal when the store has room for it, our mobile builders can put it back up
+within the horizon, and metal binds (`pM > 1`): at pM 1 its metal buys no more than it is, and the trade only gives
+the building away (sim self120: Bot Labs eaten at `pM=1.00` from 12:09 and each rebuilt; 54 of 80 turrets eaten;
+self121 with the gate: 11 turrets, none eaten, won at 13:21). A turret that eats goes back to the lab it guarded.
+
 ```mermaid
 flowchart TD
     Eco["income, store, owed, spend"] --> Free["free metal and disp"]

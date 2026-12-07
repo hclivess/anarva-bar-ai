@@ -5,6 +5,41 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: no phantom free metal, no eating at pM 1, their unseen commander guards their base (sims self118-121)
+
+- **What went wrong after 2d5ca50.** self117-119 did not end in 30 min (self116 won at 14:45). The chain, read in
+  self119:
+  1. At 1:53 a Construction Turret was priced on `free=27.1` metal/s against 11.2 income and 9.4 spent
+     (f=3391).
+  2. It went up at 2:34 and tripled the lab's draw.
+  3. Both stores were empty at 4:10 (`m=0/1550 e=2/1600`). self116 at the same moment held 469 metal and
+     1579 energy.
+  4. Bot Lab #1070 was eaten at `pM=23.04` (f=7755).
+  5. Over 30 min, 6 Bot Labs, 5 Vehicle Plants and 54 turrets were built and eaten.
+- **Fixes.**
+  - econ.rs `eco`: `Eco::spill_m_plan` counts the forecast's overflow only up to the first builder whose plan chain
+    ends. Past it, the forecast holds that builder idle, and the overflow was that blind tail, not spare metal. It
+    used to count up to the last chain's end: about 10,000 metal "thrown away" in 371 s.
+  - econ.rs `factories`: a lab or turret is eaten only while metal binds (`pM > 1`). At pM 1 the metal back buys no
+    more than it is. self120 ate Bot Labs at `pM=1.00` from 12:09, and each was rebuilt.
+  - army.rs groups: their commander, when not remembered, guards their start, where the attack targets it. Before,
+    the waves read it as absent (self118 f=9007 `corcom#-1 meet=47`, 5 Pawns dead beside it at 5:24-5:26).
+  - Turrets: a guard order counts from when it is given (`job_frame`, against `order_delay`); a turret that eats goes
+    back to its lab.
+- **Result** (in memory, gate23 tape, both teams our Brain):
+
+  | run | change | turrets built / eaten | labs eaten | end |
+  |---|---|---|---|---|
+  | self116 | before 2d5ca50 | 14 / 2 | 0 | won 14:45 |
+  | self119 | 2d5ca50 + turret orders + commander | 86 / 54 | 11 | no end |
+  | self120 | + spill to the first chain end | 80 / 54 | 6 | won 22:08 |
+  | self121 | + eat only at pM > 1 | 11 / 0 | 1 | won 13:21 |
+
+- **Against the 3 same-map winners at 5:00.** self121 had metal income 15.8 (winners 22.7), army 561 (772) and
+  bank 561 (217). Income fell from 20.4 at 4:00: the next gap.
+- **Checks.** Tests 23/23. perf_check gate23 FAIL: 35 ms on one frame at 6:00 (the `jobs/options` pick; it was 32 ms
+  before). It must PASS before the next install.
+
 ## 2026-12-06: a builder back from a retreat is not stuck; the turret came 6 minutes sooner (sim self117)
 
 - **Cause.** The stuck check (`[ANV-STUCK]`) times a walk from the builder's best distance to its site. A retreat

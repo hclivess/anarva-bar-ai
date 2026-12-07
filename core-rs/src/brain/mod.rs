@@ -2415,6 +2415,11 @@ impl Brain {
                 .map(|q| (q.id, q.pos));
             if let Some((l, lp)) = lab {
                 g.guard(u, l, 0);
+                // the frame its guard was given: it lands `order_delay` later, and till then the turret has no order and
+                // is not idle (`factories`, the idle turrets eaten)
+                if let Some(o) = self.world.own.get_mut(&u) {
+                    o.job_frame = g.frame;
+                }
                 g.log(&format!(
                     "[ANV-NANO] f={} #{u} guards lab #{l} d={:.0}",
                     g.frame,
