@@ -5,6 +5,23 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: vs102 lost at 43:52; Mohos accepted but abandoned, attacks into an unseen tower belt; vs102 is the gate tape
+
+- **vs102: lost at 43:52** (spectator: [docs/spectator/vs102.md](docs/spectator/vs102.md)). Below the 3 same-map winners on
+  both from 6:00 (metal 20.4 against 34.1, army 615 against 942); above them on the economy 11:00-18:00 (income 55.8-107
+  against 54.8, 29-31 extractors at 12-16 against 25), then 31 extractors fell to 15 by 20:00 to Gator and Raider raids
+  (`sent=0` rescues). Killed/lost 16,713/109,877.
+- **Moho orders now carried out**: 0 `[ANV-DROP] armmoho` (vs100: 58 of 58). But 16 begun, 5 done, the first at 24:29
+  (players' median 14.8 min): 9 frames left to decay while their builders hopped jobs every 7-20 s
+  (`replanned (a building lost on its ground ...)` from the replaced extractor; a job counted done once its frame stood).
+- **The Advanced Bot Lab kept** (23:00-38:05, killed by a corvroc), 10 Advanced Constructors, no T2 army, no Fusion. It came
+  ~11 min after the players' median while the metal store was full at 15-19 min (`armalab v=-424..-486` at pM 1.00).
+- **Attacks did not trade**: 20-38 min in attack mode, exchange 0.11 (lost 47,958, killed 7,150, forecast 103,137 killed),
+  into a 56-105k tower belt 86-88% unseen. No FIGHT/PATROL/ATTACK orders from our army (62,598 MOVE).
+- **New gate tape: vs102** (CLAUDE.md's perf_check now points at it; its replay runs all 30 minutes). It FAILS: slowest
+  frame 72 ms at 14:00 (builders' tower option, the wall test), as the game did (42 frames over 33 ms, worst 75 ms at
+  13:33). It must pass before the next install.
+
 ## 2026-12-07: vs101 lost; every Moho order had been refused, the Advanced Lab was eaten at birth, posts stood on our sites
 
 - **vs101: lost at 41:33** (Armada against Cortex, Comet Catcher Remake 1.8). Spectator: [docs/spectator/vs101.md](docs/spectator/vs101.md).
