@@ -75,6 +75,9 @@ pub struct Spot {
     pub metal: f32,
     /// last frame one of our units had it in sight
     pub looked: i32,
+    /// its metal on the map's layer (`metal::Layer::patch`): `pos` is the patch's middle and an extractor stands where it
+    /// still takes every square (`Brain::mex_place`); None when the engine gives no layer (tapes before 2026-12-07)
+    pub patch: Option<std::rc::Rc<crate::metal::Patch>>,
 }
 
 /// Counters the per-minute check line reports.
@@ -742,8 +745,13 @@ impl Brain {
             .map(|d| (d.id, d.xsize.max(d.zsize) as f32 * 8.0 / 2.0));
         let reach_m = g.extractor_radius();
         // the engine pads its list with empty entries at (0,0) (rs110 on Hooked: 18 spots, 12 of them `(0,0)` with no metal)
+        // each spot on its metal: the engine's list puts it off the patch (Comet Catcher Remake 1.8: all 80 at (-40,-72)
+        // from the middle, `tools/map_metal.py`); the layer's patch within the extractor's reach gives the middle
+        let layer = g.metal_layer();
         let spots: Vec<Spot> = g.metal_spots().into_iter().filter(|p| p.y > 0.0).map(|p| {
-            let at = Vec3::new(p.x, g.elevation(p.x, p.z), p.z);
+            let patch = layer.patch(p.x, p.z, reach_m).map(std::rc::Rc::new);
+            let (px, pz) = patch.as_ref().map_or((p.x, p.z), |q| q.mid);
+            let at = Vec3::new(px, g.elevation(px, pz), pz);
             let pos = match mex {
                 Some((m, half)) if !g.can_build_at(m, at, 0) => match g.find_build_site(m, at, (reach_m - half).max(0.0), 0, 0) {
                     Some(q) => {
@@ -757,7 +765,7 @@ impl Brain {
                 },
                 _ => at,
             };
-            Spot { pos, metal: p.y, looked: 0 }
+            Spot { pos, metal: p.y, looked: 0, patch }
         }).collect();
         // the water a tidal generator stands in, as a player sees it on the map: every point at the generator's own
         // footprint where the engine lets it be built (rs109 on Hooked: sites were searched round the start only, the one
@@ -815,10 +823,16 @@ impl Brain {
             .filter(|x| x.1 > 0.0)
             .collect();
         g.log(&format!(
-            "[ANV-SPOTS] {}",
+            "[ANV-SPOTS] layer {}x{} {} {}",
+            layer.w,
+            layer.h,
+            if layer.is_empty() { "none (spots as the engine gives them)" } else { "read (spots on their patch's middle)" },
             spots
                 .iter()
-                .map(|s| format!("({:.0},{:.0})={:.2}", s.pos.x, s.pos.z, s.metal))
+                .map(|s| match &s.patch {
+                    Some(q) => format!("({:.0},{:.0})={:.2}/{}sq", s.pos.x, s.pos.z, s.metal, q.squares.len()),
+                    None => format!("({:.0},{:.0})={:.2}", s.pos.x, s.pos.z, s.metal),
+                })
                 .collect::<Vec<_>>()
                 .join(" ")
         ));

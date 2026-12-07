@@ -127,6 +127,8 @@ pub struct Game {
     mm_level: std::cell::OnceCell<f32>,
     /// the heightmap's vertices, read once (`corners`)
     corners: std::cell::RefCell<Option<Vec<f32>>>,
+    /// the metal layer, read once (`metal_layer`)
+    metal: std::cell::OnceCell<std::rc::Rc<crate::metal::Layer>>,
     /// The team's economy readings this frame, by reading and resource: the engine moves them only as the sim steps.
     /// Asked again by every job's value, the tower job alone read the income 122k times a game minute (rs274 21:00,
     /// `q:Economy_getIncome@tower.raid`)
@@ -272,6 +274,7 @@ impl Game {
             wind_fc: std::cell::Cell::new((usize::MAX, 0, 0, 0.0)),
             facts: Default::default(),
             corners: Default::default(),
+            metal: Default::default(),
             site_seen: Default::default(),
             econ_seen: Default::default(),
             team_seen: Default::default(),
@@ -1125,6 +1128,22 @@ impl Game {
             .chunks(3)
             .map(|c| Vec3::new(c[0], c[1], c[2]))
             .collect()
+    }
+    /// The map's metal layer, one value a metal square of 16 elmos (half the heightmap's squares each way), read once: the
+    /// metal under the ground is a fixed fact (empty when the engine gives none)
+    pub fn metal_layer(&self) -> std::rc::Rc<crate::metal::Layer> {
+        self.metal
+            .get_or_init(|| {
+                let (w, h) = self.map_size();
+                let (w, h) = ((w / crate::metal::SQ) as usize, (h / crate::metal::SQ) as usize);
+                let mut m = vec![0i16; w * h];
+                let got = cb!(self, Map_getResourceMapRaw, self.res_m, m.as_mut_ptr(), (w * h) as c_int).max(0) as usize;
+                if got != w * h {
+                    m.clear();
+                }
+                std::rc::Rc::new(crate::metal::Layer { w, h, m })
+            })
+            .clone()
     }
     pub fn can_build_at(&self, def: c_int, p: Vec3, facing: i32) -> bool {
         let key = (def, p.x.to_bits(), p.z.to_bits(), facing);

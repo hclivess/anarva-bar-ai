@@ -145,6 +145,13 @@ reach (`travel_secs` infinite, see `[ANV-STUCK]`) is no job (econ.rs:1706).
 
 ### Extractor (jobs/mex.rs:15-303)
 
+**Where:** a spot stands on the middle of its metal patch (the map's metal layer, `metal.rs`, read once), and an open
+spot's extractor goes to the patch's edge nearest the builder (or the player's place) that still takes every square
+(`Brain::mex_place`, `Patch::near_edge`): the engine takes a square whose centre is strictly inside the range, so the
+whole patch is had from ~90 elmos out, and the walk is that much shorter. Same-map players do this: of 173 places, 31
+on the middle, the rest ~86-93 out toward their base (`tools/map_metal.py`, 2026-12-07). Without the layer (older
+tapes) the spot is the engine's.
+
 **Options:** every open metal spot and every spot of ours whose extractor extracts less than this one, not claimed (an
 upgrade); found once a frame per extractor def (`cv_open_spots`, econ.rs:4908). An upgrade is ordered at the old
 extractor's exact position: BAR's `cmd_mex_denier` refuses an extractor order with an allied extractor within the

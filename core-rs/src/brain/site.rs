@@ -274,9 +274,29 @@ pub fn walls_in(blocks: &[Rect2], new: Rect2, w: i32) -> bool {
     walls_any(blocks, new, &[w])
 }
 
+impl Brain {
+    /// Where an extractor stands on a spot, as a player stands it: the place nearest `from` that still takes the spot's
+    /// whole patch (`metal::Patch::near_edge`), on the build grid and where the engine lets it stand; the patch's middle
+    /// otherwise. In the opening `from` is the player's own place (`place_goal`), so their place when it takes the patch
+    /// (the winner 18a2046b's (944,2448) on Comet Catcher, 82 nearer their start than the middle, `tools/map_metal.py`).
+    /// One answer per grid point of a patch's edge, so `can_build_at` asks at most a patch's rim, kept by its cache.
+    pub(crate) fn mex_place(&self, g: &Game, s: &crate::brain::Spot, d: &crate::defs::Def, from: Vec3) -> Vec3 {
+        let Some(p) = &s.patch else { return s.pos };
+        let from = self.place_goal.get().filter(|q| q.0 == d.id).map_or(from, |q| q.1);
+        let grid = |x: f32, z: f32| (snap(x, d.xsize), snap(z, d.zsize));
+        match p.near_edge((from.x, from.z), g.extractor_radius(), &grid) {
+            Some((x, z)) if (x - s.pos.x).abs() + (z - s.pos.z).abs() > 0.0 => {
+                let at = Vec3::new(x, g.elevation(x, z), z);
+                if g.can_build_at(d.id, at, 0) { at } else { s.pos }
+            }
+            _ => s.pos,
+        }
+    }
+}
+
 /// A centre on the engine's build grid for a footprint `size` squares across (Recoil `CGameHelper::Pos2BuildPos`): on a
 /// square's middle when `size & 2`, else on a square's corner, two squares apart
-fn snap(v: f32, size: i32) -> f32 {
+pub(crate) fn snap(v: f32, size: i32) -> f32 {
     let sq = 8.0;
     if size & 2 != 0 {
         (v / (sq * 2.0)).floor() * sq * 2.0 + sq

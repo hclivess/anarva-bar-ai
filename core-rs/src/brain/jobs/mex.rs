@@ -37,7 +37,7 @@ impl Brain {
                 // "exclude upgrading mexes"); sent to the spot's centre, every Moho order was refused (vs100: 58 of 58
                 // `[ANV-DROP] ... armmoho`, `never held`; vs101: 6 Moho frames all game). Players' Mohos stand on their
                 // extractor: 1,108 of 1,351 at distance 0 (`built`, runs/replays.db, armmex/cormex then armmoho/cormoho)
-                let mut site = s.pos;
+                let mut site = if is_open { self.mex_place(g, s, d, o.pos) } else { s.pos };
                 let old = if is_open {
                     None
                 } else {
@@ -60,7 +60,7 @@ impl Brain {
                     }
                 };
                 let _m0 = TimeOnDrop::new(self, "mex.walk");
-                let tt = self.travel_secs(g, b, o.pos, s.pos);
+                let tt = self.travel_secs(g, b, o.pos, site);
                 drop(_m0);
                 if !tt.is_finite() {
                     continue;

@@ -58,8 +58,8 @@ def main():
                 if ty == "f32" and src:
                     rep.append(f"std::ptr::copy_nonoverlapping({src[0]}, {n}, 3);")
                 rep.append(f"a.put_{ty}(&mut j, {n}, 3);")
-            elif t in ("*mut c_float", "*mut c_int") and (n + "_sizeMax") in names_only:
-                ty = "f32" if "float" in t else "i32"
+            elif t in ("*mut c_float", "*mut c_int", "*mut c_short") and (n + "_sizeMax") in names_only:
+                ty = "f32" if "float" in t else "i16" if "short" in t else "i32"
                 key.append(f"tape::kn(&mut k, if {n}.is_null() {{ 0.0 }} else {{ 1.0 }});")
                 rec.insert(0, f"tape::fill_{ty}({n}, {n}_sizeMax);")
                 rec.append(f"a.filled_{ty}({n}, {n}_sizeMax);")

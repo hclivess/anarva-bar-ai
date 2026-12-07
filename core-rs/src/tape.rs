@@ -946,6 +946,13 @@ pub unsafe fn fill_f32(p: *mut f32, n: c_int) {
         std::slice::from_raw_parts_mut(p as *mut u32, n.max(0) as usize).fill(SENT_F);
     }
 }
+/// a short array (the metal layer, `Map_getResourceMapRaw`: 0..255 a square) is marked below anything the engine writes
+const SENT_S: i16 = i16::MIN + 0x0de;
+pub unsafe fn fill_i16(p: *mut i16, n: c_int) {
+    if !p.is_null() {
+        std::slice::from_raw_parts_mut(p, n.max(0) as usize).fill(SENT_S);
+    }
+}
 pub unsafe fn fill_i32(p: *mut c_int, n: c_int) {
     if !p.is_null() {
         std::slice::from_raw_parts_mut(p, n.max(0) as usize).fill(SENT_I);
@@ -1004,6 +1011,16 @@ impl Ans {
         };
         self.0.push(F::A(v));
     }
+    pub unsafe fn filled_i16(&mut self, p: *mut i16, max: c_int) {
+        let v = if p.is_null() {
+            Vec::new()
+        } else {
+            let s = std::slice::from_raw_parts(p, max.max(0) as usize);
+            let n = s.iter().rposition(|x| *x != SENT_S).map_or(0, |i| i + 1);
+            s[..n].iter().map(|x| *x as f64).collect()
+        };
+        self.0.push(F::A(v));
+    }
     pub unsafe fn strs(&mut self, p: *mut *const c_char, n: i32) {
         let v = if p.is_null() {
             Vec::new()
@@ -1041,6 +1058,14 @@ impl Ans {
         if let (Some(F::A(v)), false) = (self.0.get(*j), p.is_null()) {
             for (i, x) in v.iter().take(max).enumerate() {
                 *p.add(i) = *x as c_int;
+            }
+        }
+        *j += 1;
+    }
+    pub unsafe fn put_i16(&self, j: &mut usize, p: *mut i16, max: usize) {
+        if let (Some(F::A(v)), false) = (self.0.get(*j), p.is_null()) {
+            for (i, x) in v.iter().take(max).enumerate() {
+                *p.add(i) = *x as i16;
             }
         }
         *j += 1;

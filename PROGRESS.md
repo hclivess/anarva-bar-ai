@@ -5,6 +5,24 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: extractors where the players put them (the map's metal read)
+
+- Cause of the slow first extractors: the engine's spot list (`Map_getResourceMapSpotsPositions`) puts every Comet
+  Catcher Remake 1.8 spot at (-40,-72) off its patch, and we built on it. Players stand an extractor anywhere it still
+  takes the whole patch, at the edge toward their base: of the same-map players' 173 places, 31 on the patch's middle,
+  the rest ~86-93 out (`tools/map_metal.py`, new). Winner 18a2046b's first two extractors were 114 and 170 from their
+  start; the engine's spots were 266 and 290.
+- Now: the map's metal layer is read once (`Map_getResourceMapRaw`, `Game::metal_layer`, `core-rs/src/metal.rs`), each
+  spot moves to its patch's middle, and an open spot's extractor goes to the patch edge nearest the builder (or the
+  player's place) that still takes every square by the engine's range test (`Brain::mex_place`). `play.rs` credits an
+  extractor with the squares it actually takes. Tapes before today lack the layer; the in-memory game ran on a vs113 copy
+  with the archive's layer added (`map_metal.py --tape-out`); the next real game records the engine's own answer.
+- In memory (lab7 -> lab8, vs113 tape, against the same-map winners 70/77/82 s lab): extractors 10/16/52 s -> 6/12/44 s
+  (winner 9/16/48), lab done 81 -> 72 s, first armed 81.5 -> 73 s (winners 85/96/110). Builds through 3:20 are otherwise
+  the same order. Still off: metal banked at 3:00 605 (winners 109/120/262) and at 5:00 683 (129/217/251), and army
+  at 3:00 155, 5:00 471 (winners' median 341, 772), lost in the first fights, not unbuilt. The in-memory game ended
+  22:41, team 0 won. perf_check vs109 PASS (slowest frame 19 ms); the old tapes have no layer and replay unchanged.
+
 ## 2026-12-07: the player's opening copied 1:1, start and places included
 
 - vs114 (real, Comet Catcher Remake 1.8, Armada against BARb's Cortex): LOSS at 31:10, below the same-map winners on

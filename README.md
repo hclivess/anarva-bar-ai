@@ -832,6 +832,14 @@ landed is set against what `Defs::dps_reach` assumes. `python tools/firing_range
 Runs each per-game tool on a run and keeps its output (`runs/<run>/overview/`) for the live page, so all the work on a
 game is on one page. `swing.py` runs it after every game. `python tools/overview.py rs218`
 
+#### `map_metal.py`: the map's metal and where players put extractors
+Reads a map's metal layer from its archive (unitsync), joins it into patches as BAR's spot finder does, says whether it
+is a metal map, and sets the same-map players' extractor places (`runs/replays.db`) against the patches.
+`--tape-out TAPE COPY` writes a copy of a tape recorded before the AI read the layer, with the layer added, so the
+in-memory game runs current code on it.
+
+    python -I tools/map_metal.py "Comet Catcher Remake 1.8" [--near x,z] [--tape-out runs/vs113/g00/tape_0.txt copy.txt]
+
 #### `gen_tape.py`: the tape's callback wrappers
 Generates `core-rs/src/tape_gen.rs`: a recording and replaying wrapper for every engine callback the core calls, read
 from the engine header's argument names. Rerun when the core starts calling a new engine function.

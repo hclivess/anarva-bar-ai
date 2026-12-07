@@ -1768,6 +1768,26 @@ unsafe extern "C" fn w_Map_getSlopeMap(id: c_int, slopes: *mut c_float, slopes_s
     }
 }
 
+unsafe extern "C" fn w_Map_getResourceMapRaw(id: c_int, resourceId: c_int, resources: *mut c_short, resources_sizeMax: c_int) -> c_int {
+    let mut k = String::from("Map_getResourceMapRaw");
+    tape::kn(&mut k, resourceId as f64);
+    tape::kn(&mut k, if resources.is_null() { 0.0 } else { 1.0 });
+    tape::kn(&mut k, resources_sizeMax as f64);
+    if tape::recording(id) {
+        tape::fill_i16(resources, resources_sizeMax);
+        let r = tape::timed(|| (tape::real().Map_getResourceMapRaw.expect("Map_getResourceMapRaw"))(id, resourceId, resources, resources_sizeMax));
+        let mut a = Ans::default();
+        a.filled_i16(resources, resources_sizeMax);
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "Map_getResourceMapRaw");
+        a.put_i16(&mut j, resources, resources_sizeMax as usize);
+        a.get_n(&mut j) as c_int
+    }
+}
+
 unsafe extern "C" fn w_Map_getResourceMapSpotsPositions(id: c_int, resourceId: c_int, spots_AposF3: *mut c_float, spots_AposF3_sizeMax: c_int) -> c_int {
     let mut k = String::from("Map_getResourceMapSpotsPositions");
     tape::kn(&mut k, resourceId as f64);
@@ -2657,6 +2677,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.Map_getHeight = Some(w_Map_getHeight);
     c.Map_getCornersHeightMap = Some(w_Map_getCornersHeightMap);
     c.Map_getSlopeMap = Some(w_Map_getSlopeMap);
+    c.Map_getResourceMapRaw = Some(w_Map_getResourceMapRaw);
     c.Map_getResourceMapSpotsPositions = Some(w_Map_getResourceMapSpotsPositions);
     c.Map_getName = Some(w_Map_getName);
     c.Map_getElevationAt = Some(w_Map_getElevationAt);

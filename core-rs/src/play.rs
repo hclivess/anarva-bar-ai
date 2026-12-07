@@ -508,6 +508,8 @@ pub struct Play {
     water_dmg: f32,
     hw: usize,
     spots: Vec<[f32; 3]>,
+    /// each spot's patch on the metal layer (None for every spot on a tape without the layer)
+    patches: Vec<Option<crate::metal::Patch>>,
     ext_r: f32,
     wind: (f32, f32),
     wind_now: f32,
@@ -568,8 +570,18 @@ impl Play {
         let heights: Vec<f32> = facts.arr_prefix("Map_getCornersHeightMap 1 ").iter().map(|x| *x as f32).collect();
         let hw = (map_w / SQ) as usize + 1;
         let sp = facts.arr_prefix("Map_getResourceMapSpotsPositions 0 1 ");
-        let spots = sp.chunks(3).filter(|c| c.len() == 3).map(|c| [c[0] as f32, c[1] as f32, c[2] as f32]).collect();
         let ext_r = facts.n("Map_getExtractorRadius 0") as f32;
+        // the metal layer (a tape from 2026-12-07 on): each spot on its patch's middle, where BAR's spot finder puts it
+        // (and `cmd_mex_denier` reads it), and an extractor paid for the share of the patch it takes (Recoil
+        // `CExtractorBuilding`: the squares whose centre is inside its range); without it, the engine's spots as before
+        let layer = {
+            let (w, h) = ((map_w / crate::metal::SQ) as usize, (map_h / crate::metal::SQ) as usize);
+            let m: Vec<i16> = facts.arr_prefix("Map_getResourceMapRaw 0 1 ").iter().map(|x| *x as i16).collect();
+            if m.len() == w * h { crate::metal::Layer { w, h, m } } else { crate::metal::Layer::default() }
+        };
+        let raw: Vec<[f32; 3]> = sp.chunks(3).filter(|c| c.len() == 3).map(|c| [c[0] as f32, c[1] as f32, c[2] as f32]).collect();
+        let patches: Vec<Option<crate::metal::Patch>> = raw.iter().map(|s| layer.patch(s[0], s[2], ext_r)).collect();
+        let spots = raw.iter().zip(&patches).map(|(s, p)| p.as_ref().map_or(*s, |p| [p.mid.0, s[1], p.mid.1])).collect();
         let wind = (facts.n("Map_getMinWind") as f32, facts.n("Map_getMaxWind") as f32);
         let terrain: HashMap<i32, Vec<f32>> = (0..4)
             .map(|c| (c, facts.arr_prefix(&format!("Map_getSpeedModMap {c} ")).iter().map(|x| *x as f32).collect()))
@@ -613,6 +625,7 @@ impl Play {
             heights,
             hw,
             spots,
+            patches,
             ext_r,
             wind,
             wind_now: 0.0,
@@ -1016,7 +1029,13 @@ impl Play {
         self.next_id += 7;
         let df = self.rdef(def);
         self.truth.push(format!("born {} {team} {id} {} {:.0} {:.0}", self.frame, df.name, pos[0], pos[2]));
-        let spot = if df.extracts > 0.0 {
+        let spot = if df.extracts > 0.0 && self.patches.iter().any(|p| p.is_some()) {
+            self.spots
+                .iter()
+                .zip(&self.patches)
+                .filter_map(|(s, p)| p.as_ref().map(|p| s[1] * p.taken(pos[0], pos[2], self.ext_r) / p.worth().max(f32::EPSILON)))
+                .sum()
+        } else if df.extracts > 0.0 {
             self.spots
                 .iter()
                 .filter(|s| d2(s, &pos) <= self.ext_r + SQ * 2.0)
