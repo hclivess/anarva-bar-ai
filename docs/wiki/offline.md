@@ -117,6 +117,13 @@ It writes the record a real game writes (`runs/sim/<name>/g00/infolog.txt`, team
 summary in `play.txt`), so `check_game`, `vs_winners`, `swing` and `overview` read it unchanged. Once a minute it writes
 the harness's truth line for both teams (`[HARNESS] stats f=.. team=.. army_m= static_m= m_inc= e_inc= m=cur/store
 e=cur/store`), as the engine's widget does, so `sim_check` sets the economy forecast against the world's truth too.
+Alliances follow the tape's setup script (`allyteam=` per `[teamN]`, `World::ally`): allies share sight, read each other
+through `getFriendlyUnits` and as their own allyteam, and each sees the starts sent before its own (`Anv_allyStarts`,
+answered from the world's starts: answered empty, both allies of the 2v1 chose (1958,1378) and the second's plant order
+sat refused 8.6 min, sim m2v1a). A side is out when none of its teams has a commander, and the winners are every team of
+the sides left (`World::alive_sides`). At an empty energy store who is paid follows the engine's slow-update cycle
+(`World::cycle_paid`: `n/15+1` units a frame in creation order, make and upkeep half a second all or none, builders a
+step a frame all or none).
 The game ends as every real game is set up (`deathmode=com`, `tools/run_match.py`): once a second the world counts
 the teams with a commander alive (`customParams.iscommander`, `World::alive_teams`), and when one is out it writes
 the harness's `[HARNESS] decided ... dead=true`, `final` and `RESULT winners=` lines and stops (`game over at m:ss`

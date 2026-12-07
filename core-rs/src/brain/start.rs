@@ -35,34 +35,6 @@ impl Brain {
             let seen: Vec<String> = self.ally_starts.iter().map(|p| format!("({:.0},{:.0})", p.x, p.z)).collect();
             g.log(&format!("[ANV-START] allies seen {}", seen.join(" ")));
         }
-        // the best same-map player's start, the first of their opening copied as it was (owner, 2026-12-07: "you could
-        // copy it 1:1 statically and then just abstract it into weights"): their buildings' places fit their start's
-        // spots and no other (sim lab5: from ours, 1200 away, their second extractor had no spot within 450 of its
-        // place, and the walks made the lab 22 s late). Their start as it stands in our box: itself, or the map turned
-        // about its centre or mirrored, whichever lies in the box. The search below only where none does
-        let mapn = self.setup.game.get("mapname").unwrap_or("").trim().to_lowercase();
-        let side = com.name.get(..3).map(|p| if p == "arm" { "armada" } else { "cortex" });
-        if let Some(&(_, _, rid, x, z)) =
-            super::opening_gen::STARTS.iter().find(|o| Some(o.1) == side && !o.0.is_empty() && o.0.to_lowercase() == mapn)
-        {
-            let (w, hh) = g.map_size();
-            let close = g.game_param("tooCloseToSpawn", 0.0);
-            let images = [(x, z), (w - x, hh - z), (w - x, z), (x, hh - z)];
-            if let Some(p) = images
-                .iter()
-                .map(|&(x, z)| Vec3::new(x, g.elevation(x, z), z))
-                .collect::<Vec<_>>()
-                .into_iter()
-                .find(|p| rect.contains(p) && refused(self, g, rect, com, &self.ally_starts, close, *p).is_none())
-            {
-                g.log(&format!(
-                    "[ANV-START] the player's start: {rid} at ({x:.0},{z:.0}), ours ({:.0},{:.0}) in box ({:.0},{:.0})-({:.0},{:.0})",
-                    p.x, p.z, rect.x0, rect.z0, rect.x1, rect.z1
-                ));
-                pieces_ahead(self, g);
-                return p;
-            }
-        }
         let (vals, h) = self.start_values_why(g, rect, (enemy_rect, from), com, their, &[], &self.ally_starts, 0.0);
         let n = vals.len();
         // the best the game allows, as a player sees a refused spot and takes the next (best first, so the checks stop at

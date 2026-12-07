@@ -8,7 +8,6 @@ pub mod est;
 pub mod ground;
 pub mod jobs;
 pub mod memo;
-pub mod opening_gen;
 pub mod sim;
 pub mod site;
 pub mod start;
@@ -219,24 +218,6 @@ pub struct Brain {
     /// the economy read this frame, its baseline forecast run once (`eco`): every decision of the frame reads the same
     /// count, none runs it again
     pub eco_at: std::cell::RefCell<Option<(i32, econ::Eco)>>,
-    /// the player's opening as the last search tuned it, (def, the player's distance from their start): the next search
-    /// starts from it, so only what changed since moves (econ.rs, `[ANV-OPENING]`)
-    pub opening_tuned: std::cell::RefCell<Vec<(&'static str, f32)>>,
-    /// the units our labs were ordered to make, by def name: how far along the player's lab queue we are (`LAB_OPENINGS`)
-    pub lab_made: BTreeMap<String, usize>,
-    /// the turn of the player's places onto our start, read once from where their extractors land on our spots
-    pub opening_hand: std::cell::Cell<Option<(Vec3, f32)>>,
-    /// the player's place for the building decided now (def, point): its site is searched about it, not the builder
-    pub place_goal: std::cell::Cell<Option<(i32, Vec3)>>,
-    /// The kind the last `jobs` found as the player's opening's next building (None: the decision was not the opening)
-    pub opening_def: std::cell::Cell<Option<i32>>,
-    /// builder -> the opening's next building, shift-queued behind its job when that job was issued, as a player queues
-    /// the commander's opening: 66 of 80 commanders in the deep replays held 2 or more orders in their first 90 s
-    /// (`d_queue`, runs/replays_deep.db). One order at a time, ours stood at each building for the engine's idle (the
-    /// build order ends at the builder's next slow update) and the next order's way (vs115: 28-30 frames an order at
-    /// the harness's speed; the lab 86 s against the winner's 77.5). Its next pick takes it as given while the engine
-    /// holds it (`adopt_queued`)
-    pub queued_ahead: BTreeMap<i32, econ::Pick>,
     /// the immobile units we knew of at the last world read (ours, and the enemy's buildings), each with its def and place,
     /// and the frame one of them was last found gone: a removal can free a nearer square within its reach, so the sites
     /// kept whose search could reach its ground are searched again
@@ -917,12 +898,6 @@ impl Brain {
             slope_w,
             lab_facing: Default::default(),
             eco_at: Default::default(),
-            opening_tuned: Default::default(),
-            lab_made: Default::default(),
-            opening_hand: Default::default(),
-            place_goal: Default::default(),
-            opening_def: Default::default(),
-            queued_ahead: BTreeMap::new(),
             lab_sites: Default::default(),
             lab_none: Default::default(),
             ctr: Counters::default(),
@@ -1817,11 +1792,6 @@ impl Brain {
             {
                 let facing = self.facing_for(w.2, w.3);
                 g.build(w.0, w.2, w.3, facing, 0);
-                // the resend replaces the queue: the build queued ahead goes behind it again
-                if let Some((qd, qp)) = self.queued_ahead.get(&w.0).map(|q| (q.def, q.pos)) {
-                    let qf = self.facing_for(qd, qp);
-                    g.build(w.0, qd, qp, qf, crate::game::OPT_SHIFT);
-                }
                 g.log(&format!("[ANV-ORDER] f={f} u={} build {} resent: {} frames, the slowest order took {delay}", w.0, self.def(w.2).map_or("?", |d| d.name.as_str()), f - w.1));
                 w.5 = f;
             }

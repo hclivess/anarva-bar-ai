@@ -141,7 +141,8 @@ Examples of what that means in practice:
 | When to tech | the upgrades' return over the producer life measured in this game (each upgrade earns from when it stands, at all our build power) must beat what the same metal buys as army |
 | Reclaiming our own plants | only when a plant we can build now (not vent-bound) makes more energy per metal, and energy stays in surplus without it |
 | Faction | from the commander that actually spawned: a random side resolves only then |
-| The opening | the best same-map 1v1 winner's, copied 1:1 (owner, 2026-12-07: "copy it 1:1 statically and then just abstract it into weights"): their start (or its image in our box), each building in their order at their place (forward toward the enemy start and aside, on whichever turn of the map puts their extractors on our spots), and their lab's queue unit by unit. `tools/gen_opening.py` writes `brain/opening_gen.rs` (`OPENINGS`, `LAB_OPENINGS`, `STARTS`) from `runs/replays.db`; `[ANV-DECIDE]` logs each building's place and the three nearest sites, `[ANV-START] the player's start`, `[ANV-FAC] ... the player's queue` |
+| The opening | no fixed opening (owner, 2026-12-08: "remove static openings"): the start from the value of the spots it reaches (`choose_start`), a start our allies sent before us left to them, and every building the same live decision as later on (`decided`) |
+| The enemy's tier | their tier is the floor of the `techlevel` of what we have seen of theirs; we go up when theirs is above ours, or when what they could have spent unseen (buildings of theirs not seen since, plus their income over the time our next-tier lab would stand, at our builder's power) reaches their next-tier lab's cost (owner: "enemy going t2 and t3 are your greatest worries") |
 
 Every builder choice is logged with its alternatives (`[ANV-PICK]` lines: the job taken and the best job
 of each other type, in seconds), so each economic decision can be read from the log.
@@ -309,8 +310,8 @@ converter level off the game, for example, cut the energy error from 901 to 249 
 
 ### The world model: games in memory
 
-The real brain, one per team, plays against a world model instead of the engine: alone (`--teams 1`) or against
-itself (`--teams 2`). The fixed facts (unit and weapon defs, the map, its ground and metal spots, the wind range, the
+The real brain, one per team, plays against a world model instead of the engine: alone (`--teams 1`), against
+itself (`--teams 2`), or in alliances as the tape's setup sets them (`--teams 3` on a 2v1 tape: two allies against one; allies share sight, read each other as friendly and see the starts sent before theirs). The fixed facts (unit and weapon defs, the map, its ground and metal spots, the wind range, the
 converter level, the setup) are the engine's own answers on a recorded tape. The world plays out the rest by the
 engine's rules: economy (make, upkeep, extraction = the def's share x the spot's metal, the wind as the engine walks
 it (every 15 s the last vector pushed by (rand-0.5)*most and clamped to [least, most], smoothstep between: Recoil
@@ -323,6 +324,7 @@ is nearly all of it). With no engine in the loop every millisecond in `[ANV-TIME
 the AI's time goes: a site search for 3 Floating Converters took 19 s on land (self06), now answered at once when the
 map has no water deep enough (`closest_site`, the deepest point read once), and the rings of offsets it searches are
 kept per radius.
+At an empty energy store the world pays as the engine does within one slow-update cycle (`World::cycle_paid`): Recoil `CUnitHandler::SlowUpdateUnits` slow-updates `n/15+1` units a frame in creation order, each adding its make and paying its upkeep for half a second, all or none (an extractor unpaid extracts nothing), and each builder draws its step a frame, all or none. Read as "oldest first over a smooth income", the lab took it all and seven extractors made nothing for four minutes (sim t2g: 2.0 metal/s 2:00-4:00); with the cycle, 4.8 / 8.9 / 15.8 metal/s at 2:00 / 3:00 / 4:00 (sim t2h).
 Water is modelled only as far as depth: a site needing water fails at once on a map without it.
 A unit walks at its def speed times the engine's ground factor (`ground::speed_mod`, Recoil `CMoveMath::GetPosSpeedMod`
 with the move direction): tanks and bots by uphill slope x `slopeMod` (downhill free), the water's cost and
@@ -738,7 +740,7 @@ code. See [The decision replay](#the-decision-replay).
 `cargo run --release --example decide -- ../runs/rs167/g00 --to 3:00 --grep ANV-ORDER`
 
 #### `play` (`core-rs/examples/play.rs`, `core-rs/src/play.rs`): games played in memory, no engine
-The real brain against itself (`--teams 2`) or alone (`--teams 1`) behind the world model, from a tape; what the world plays by and what it leaves out: [The world model](#the-world-model-games-in-memory). Each minute line counts the orders `given/same/cut/build-cut` per team; `ANV_ORDERS=1` lists each order given over another ([offline.md](docs/wiki/offline.md)); the game ends as a real one does (`deathmode=com`: a team with no commander alive is out; the harness's `RESULT winners=` line is written and `play.txt` says `game over at m:ss`); `ANV_DRAW=<frame>` prints, 30 s after that frame, every builder's draw over those 30 s (`DRAW f= #id builder on frame e/s= steps=ok/tried`, energy; metal with `ANV_DRAW_M=1`), to set the forecast's flows against what the world's builders spent (self113 27:00: 249.6 metal/s against the forecast's 268.5).
+The real brain against itself (`--teams 2`), alone (`--teams 1`) or in the tape's alliances (`--teams 3` on a 2v1 tape) behind the world model, from a tape; what the world plays by and what it leaves out: [The world model](#the-world-model-games-in-memory). Each minute line counts the orders `given/same/cut/build-cut` per team; `ANV_ORDERS=1` lists each order given over another ([offline.md](docs/wiki/offline.md)); the game ends as a real one does (`deathmode=com`: a team with no commander alive is out; the harness's `RESULT winners=` line is written and `play.txt` says `game over at m:ss`); `ANV_DRAW=<frame>` prints, 30 s after that frame, every builder's draw over those 30 s (`DRAW f= #id builder on frame e/s= steps=ok/tried`, energy; metal with `ANV_DRAW_M=1`), to set the forecast's flows against what the world's builders spent (self113 27:00: 249.6 metal/s against the forecast's 268.5).
 An order reaches the world `--order-delay N` frames after the floor of the next frame; by default the slowest order the brain measured in the game the tape came from (`[ANV-DELAY]` in the infolog beside the tape; vs115: 28 frames, the harness's ~60x speed), written in `play.txt`'s header.
 `cargo run --release --target-dir target/tools3 --example play -- ../runs/e2e003/g00/tape_0.txt ../runs/sim/self01 --teams 2 --minutes 10 [--seed 1] [--trace 150] [--order-delay N]`
 

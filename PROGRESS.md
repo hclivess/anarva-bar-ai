@@ -5,6 +5,24 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-08: no static openings; the enemy's tier; the engine's energy cycle; the first 2v1 won in memory
+
+- Static openings removed (owner: "remove static openings"): `brain/opening_gen.rs`, `tools/gen_opening.py`, the
+  copied start, the queue-ahead (`[ANV-QUEUE]`) and the player's lab queue are gone. Every building is the live decision.
+- The enemy's tier drives ours (owner: "enemy going t2 and t3 are your greatest worries"): up a tier when theirs is
+  above, or when their unseen buildings plus their income over our next lab's build time reach their next-tier lab's
+  cost. With energy and metal both short the options are both.
+- The world pays at an empty energy store as the engine's slow-update cycle does (`cycle_paid`). Read as the oldest
+  first, the lab took all and seven extractors made nothing for four minutes (sim t2g: 2.0 metal/s 2:00-4:00); with the
+  cycle (vs115 tape, 1v1, sim t2h) 4.8 / 8.9 / 15.8 metal/s at 2:00 / 3:00 / 4:00, 68.6 at 15:00.
+- The world plays alliances from the tape's setup (`--teams 3` on the v2a02 tape: two of ours against one).
+  - sim m2v1a: LOST at 19:05. Team 1 stood idle all game: it was never told its ally's start (`Anv_allyStarts` answered
+    empty), chose the same (1958,1378), and its plant order there was refused for 8.6 minutes.
+  - sim m2v1b (allies' starts answered from the world): **WON at 24:23** (winners 0,1). Team 1 started at (1378,1378).
+    Metal income, teams 0 / 1 / enemy: 11.2 / 7.1 / 7.7 at 3:00; 36.4 / 29.5 / 50.9 at 8:00; 61.7 / 37.9 / 59.4 at
+    15:00. The 72,000 frames took 29.9 s.
+- perf_check vs109: PASS (slowest frame 16 ms).
+
 ## 2026-12-07: v2a02; the commander builds what the player's commander built; allies split the spots
 
 - v2a02 (real, the same 2v1): LOSS at 37:10, below the same-map winners on both from 3:00. Spectator:

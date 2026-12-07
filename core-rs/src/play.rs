@@ -490,6 +490,9 @@ pub struct Play {
     orders_log: bool,
     pub frame: i32,
     pub units: BTreeMap<i32, Unit>,
+    /// each team's allyteam, from the tape's setup script (`[teamN] allyteam=K`): allies share sight and never fight,
+    /// and a side loses when every team of its allyteam has lost its commander (the engine's `deathmode=com`)
+    pub ally: Vec<i32>,
     pub teams: Vec<Team>,
     next_id: i32,
     /// events per team, given to its brain after the frame
@@ -571,6 +574,21 @@ fn d2(a: &[f32; 3], b: &[f32; 3]) -> f32 {
 impl Play {
     pub fn new(facts: Facts, teams: usize, seed: u64) -> Play {
         let map_w = facts.n("Map_getWidth") as f32 * SQ;
+        // each team's allyteam, from the setup script (`[teamN] ... allyteam=K;`, its newlines escaped on the tape)
+        let setup = facts.get("Game_getSetupScript").cloned().unwrap_or_default().replace("\\n", "\n");
+        let ally: Vec<i32> = (0..teams)
+            .map(|t| {
+                setup
+                    .find(&format!("[team{t}]"))
+                    .and_then(|i| {
+                        let r = &setup[i..];
+                        let end = r.find('}').unwrap_or(r.len());
+                        let k = r[..end].find("allyteam=")?;
+                        r[k + 9..end].split(';').next()?.trim().parse().ok()
+                    })
+                    .unwrap_or(t as i32)
+            })
+            .collect();
         let map_h = facts.n("Map_getHeight") as f32 * SQ;
         let heights: Vec<f32> = facts.arr_prefix("Map_getCornersHeightMap 1 ").iter().map(|x| *x as f32).collect();
         let hw = (map_w / SQ) as usize + 1;
@@ -618,6 +636,7 @@ impl Play {
             orders_log: std::env::var_os("ANV_ORDERS").is_some(),
             frame: -1,
             units: BTreeMap::new(),
+            ally,
             teams: vec![Team::default(); teams],
             next_id: 1000,
             events: vec![Vec::new(); teams],
@@ -683,6 +702,20 @@ impl Play {
 
     /// the teams still in the game under `deathmode=com` (the setup every real game is played with,
     /// `tools/run_match.py`): those with a commander alive, finished or not, as BAR's `game_end.lua` counts them
+    /// two teams of different allyteams
+    pub fn foe(&self, a: i32, b: i32) -> bool {
+        self.ally.get(a as usize).copied().unwrap_or(a) != self.ally.get(b as usize).copied().unwrap_or(b)
+    }
+
+    /// the allyteams with a commander standing: the game is over when one is left
+    pub fn alive_sides(&mut self) -> Vec<i32> {
+        let mut v: Vec<i32> = self.alive_teams().iter().map(|&t| self.ally.get(t as usize).copied().unwrap_or(t)).collect();
+        v.dedup();
+        v.sort();
+        v.dedup();
+        v
+    }
+
     pub fn alive_teams(&mut self) -> Vec<i32> {
         let ud: Vec<(i32, i32)> = self.units.values().map(|u| (u.team, u.def)).collect();
         let mut alive: Vec<i32> = Vec::new();
@@ -752,7 +785,7 @@ impl Play {
             .iter()
             .filter(|(_, until)| **until > f)
             .filter_map(|(a, until)| {
-                let y = self.units.get(a).filter(|y| y.team != team)?;
+                let y = self.units.get(a).filter(|y| self.foe(y.team, team))?;
                 let df = self.defs.get(&y.def)?;
                 let r = df.weapons.iter().map(|w| w.range).fold(0.0, f32::max);
                 let gap = d2(&y.pos, &p) - r;
@@ -1292,13 +1325,9 @@ impl Play {
         need_e.sort_by_key(|n| n.0);
         let dem_e: f32 = need_e.iter().map(|n| n.1).sum();
         let mut fe: HashMap<i32, f32> = HashMap::default();
-        if cur[1] <= AT && dem_e > inc_e {
-            let mut left = inc_e;
-            for &(id, n) in &need_e {
-                let k = if n > 0.0 { (left / n).clamp(0.0, 1.0) } else { 1.0 };
-                left -= n * k;
-                fe.insert(id, k);
-            }
+        let cycled = cur[1] <= AT && dem_e > inc_e;
+        if cycled {
+            fe = self.cycle_paid(t, cur, &fl.make, &upkeep, &builders);
         } else {
             for &(id, _) in &need_e {
                 fe.insert(id, 1.0);
@@ -1342,7 +1371,8 @@ impl Play {
         need_m.sort_by_key(|n| n.0);
         let dem_m: f32 = need_m.iter().map(|n| n.1).sum();
         let mut fm: HashMap<i32, f32> = HashMap::default();
-        if cur[0] <= AT && dem_m > inc_m {
+        // (the cycle paid the builders' metal steps too)
+        if !cycled && cur[0] <= AT && dem_m > inc_m {
             let mut left = inc_m;
             for &(id, n) in &need_m {
                 let k = if n > 0.0 { (left / n).clamp(0.0, 1.0) } else { 1.0 };
@@ -1367,6 +1397,71 @@ impl Play {
         fl.used = used;
         fl.pull = pull;
         fl
+    }
+
+    /// At an empty energy store, who is paid follows the engine's order within one slow-update cycle, played through:
+    /// Recoil `CUnitHandler::SlowUpdateUnits` slow-updates `activeUnits.size() / 15 + 1` units a frame in creation order
+    /// from the cycle's frame 0, and `CUnit::SlowUpdate` adds a unit's make for half a second and pays its upkeep for
+    /// half a second, all or none (an extractor unpaid extracts nothing); every frame each builder then draws its step,
+    /// all or none (`CUnit::AddBuildPower`). The income comes in chunks at its producers' slots, so an extractor whose
+    /// slot falls before the builders have drawn the chunk away is paid. Read as the oldest first over a smooth income,
+    /// the lab (older) took it all and seven extractors made nothing for four minutes (sim t2g: 2.0 metal a second
+    /// 2:00-4:00, store empty). Returns each payer's share of its need over the cycle (builders: steps paid / 15).
+    fn cycle_paid(
+        &self,
+        t: i32,
+        cur: [f32; 2],
+        make: &HashMap<i32, [f32; 2]>,
+        upkeep: &[(i32, f32, f32)],
+        builders: &[(i32, [f32; 2])],
+    ) -> HashMap<i32, f32> {
+        let sto = self.storage_of(t);
+        let per = self.units.len() / UNIT_SLOW as usize + 1;
+        // the team's units with their slot in the cycle, in creation order (`units` iterates by id, ids rise with creation)
+        let slot: Vec<(i32, i32)> = self
+            .units
+            .keys()
+            .enumerate()
+            .filter(|(_, id)| self.units[id].team == t)
+            .map(|(i, &id)| (id, (i / per) as i32))
+            .collect();
+        let half = UNIT_SLOW as f32 / FPS;
+        let mut have = cur;
+        let mut paid: HashMap<i32, f32> = HashMap::default();
+        let mut steps: HashMap<i32, f32> = HashMap::default();
+        for k in 0..UNIT_SLOW {
+            for &(id, _) in slot.iter().filter(|s| s.1 == k) {
+                if let Some(m) = make.get(&id) {
+                    // the make before it is paid for: an extractor's metal is added below, only when its upkeep is paid
+                    let ext = upkeep.iter().find(|u| u.0 == id).map_or(0.0, |u| u.2 * FPS);
+                    have[0] += (m[0] - ext).max(0.0) * half;
+                    have[1] += m[1] * half;
+                }
+                if let Some(&(_, need, ext)) = upkeep.iter().find(|u| u.0 == id) {
+                    let n = need * UNIT_SLOW as f32;
+                    if have[1] >= n {
+                        have[1] -= n;
+                        have[0] += ext * UNIT_SLOW as f32;
+                        paid.insert(id, 1.0);
+                    } else {
+                        paid.insert(id, 0.0);
+                    }
+                }
+                have[0] = have[0].min(sto[0]);
+                have[1] = have[1].min(sto[1]);
+            }
+            for &(id, n) in builders {
+                if have[0] >= n[0] && have[1] >= n[1] {
+                    have[0] -= n[0];
+                    have[1] -= n[1];
+                    *steps.entry(id).or_default() += 1.0;
+                }
+            }
+        }
+        for &(id, _) in builders {
+            paid.insert(id, steps.get(&id).copied().unwrap_or(0.0) / UNIT_SLOW as f32);
+        }
+        paid
     }
 
     /// `dt` frames at the flows: stores, builds, reclaims, movement, the slow updates' healing and make answers
@@ -1942,7 +2037,7 @@ impl Play {
             let enemies: Vec<(i32, [f32; 3], f32)> = self
                 .units
                 .values()
-                .filter(|e| e.team != t)
+                .filter(|e| self.foe(e.team, t))
                 .filter(|e| all || self.sight_due[t as usize].get(&e.id).is_none_or(|&d| d <= f))
                 .map(|e| (e.id, e.pos, self.defs.get(&e.def).map_or(self.vmax, |d| self.step_most(d))))
                 .collect();
@@ -1990,7 +2085,8 @@ impl Play {
     fn visible(&self, team: i32, e: &Unit) -> (bool, bool) {
         let mut los = false;
         let mut radar = false;
-        for x in self.units.values().filter(|x| x.team == team && x.built) {
+        // allies share their sight (the engine's line of sight is per allyteam)
+        for x in self.units.values().filter(|x| !self.foe(x.team, team) && x.built) {
             let Some(df) = self.defs.get(&x.def) else { continue };
             let dist = d2(&x.pos, &e.pos);
             if dist <= df.los {
@@ -2028,7 +2124,7 @@ impl Play {
         }
         self.units
             .values()
-            .filter(|e| e.team != x.team && d2(&e.pos, &x.pos) <= r)
+            .filter(|e| self.foe(e.team, x.team) && d2(&e.pos, &x.pos) <= r)
             .min_by(|a, b| d2(&a.pos, &x.pos).total_cmp(&d2(&b.pos, &x.pos)).then(a.id.cmp(&b.id)))
             .map(|e| e.id)
     }
@@ -2072,7 +2168,7 @@ impl Play {
             let mu = self.moving(&x);
             let mut calm = i32::MAX / 4;
             let mut inside = false;
-            for e in self.units.values().filter(|e| e.team != x.team) {
+            for e in self.units.values().filter(|e| self.foe(e.team, x.team)) {
                 let gap = d2(&e.pos, &x.pos) - maxr;
                 if gap <= 0.0 {
                     inside = true;
@@ -2096,12 +2192,12 @@ impl Play {
                 let set = x
                     .aim
                     .and_then(|t| self.units.get(&t))
-                    .filter(|e| e.team != x.team && d2(&e.pos, &x.pos) <= w.range)
+                    .filter(|e| self.foe(e.team, x.team) && d2(&e.pos, &x.pos) <= w.range)
                     .map(|e| (e.id, e.def));
                 let tgt = set.or_else(|| {
                     self.units
                         .values()
-                        .filter(|e| e.team != x.team && d2(&e.pos, &x.pos) <= w.range)
+                        .filter(|e| self.foe(e.team, x.team) && d2(&e.pos, &x.pos) <= w.range)
                         .map(|e| (self.pick_value(w, &x.pos, e), e))
                         .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.id.cmp(&b.1.id)))
                         .map(|(_, e)| (e.id, e.def))
@@ -2239,7 +2335,7 @@ impl Play {
                 _ => n(0.0),
             });
         };
-        let own = x.team == team;
+        let own = !self.foe(x.team, team);
         let (los, seen) = if own { (true, true) } else { self.visible(team, &x) };
         if !seen {
             return Some(match name {
@@ -2254,7 +2350,8 @@ impl Play {
             "Unit_getPos" => a(&x.pos.map(|v| v as f64)),
             "Unit_getVel" => a(&x.vel.map(|v| v as f64)),
             "Unit_getDef" => n(if los { x.def as f64 } else { -1.0 }),
-            "Unit_getTeam" | "Unit_getAllyTeam" => n(x.team as f64),
+            "Unit_getTeam" => n(x.team as f64),
+            "Unit_getAllyTeam" => n(self.ally.get(x.team as usize).copied().unwrap_or(x.team) as f64),
             "Unit_getHealth" => n(x.hp as f64),
             "Unit_getMaxHealth" => n(df.health as f64),
             "Unit_getBuildProgress" => n(x.progress as f64),
@@ -2297,7 +2394,8 @@ impl Play {
         let t = team as usize;
         let res = || args.first().copied().unwrap_or(0.0) as usize;
         let r = match name {
-            "Game_getMyTeam" | "Game_getMyAllyTeam" => n(team as f64),
+            "Game_getMyTeam" => n(team as f64),
+            "Game_getMyAllyTeam" => n(self.ally.get(t).copied().unwrap_or(team) as f64),
             "Game_getCurrentFrame" => n(self.frame as f64),
             "Map_getCurWind" => n(self.wind_now as f64),
             // BAR's Build Blocking gadget (the game's rule, `unit_restrictions.isWindDisabled`): every wind def is
@@ -2313,6 +2411,18 @@ impl Play {
             "Economy_getPull" => n(self.teams[t].pull[res().min(1)] as f64),
             "Economy_getStorage" => n(self.storage(team)[res().min(1)] as f64),
             "Economy_getExcess" => n(0.0),
+            // the starts our allies sent before us (`engine::start`, the live AIs' shared list): every team of the asked
+            // allyteam whose start is in, as x, z pairs. Answered empty, both allies of a 2v1 chose (1958,1378) and the
+            // second's Vehicle Plant order there sat refused for 8.6 min (sim m2v1a)
+            "shared" if key.starts_with("Anv_allyStarts ") => {
+                let al: i32 = key.split(' ').nth(1).and_then(|w| w.parse().ok()).unwrap_or(-1);
+                let v: Vec<f64> = (0..self.teams.len())
+                    .filter(|&u| u != t && self.ally.get(u) == Some(&al))
+                    .filter_map(|u| self.teams[u].start)
+                    .flat_map(|p| [p[0] as f64, p[2] as f64])
+                    .collect();
+                std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("	")
+            }
             "shared" => n(0.0),
             "Map_getStartPos" => a(&self.teams[t].start.unwrap_or([0.0; 3]).map(|v| v as f64)),
             "Map_getElevationAt" => n(self.elevation(args[0] as f32, args[1] as f32) as f64),
@@ -2333,7 +2443,7 @@ impl Play {
                     .units
                     .values()
                     .chain(self.corpses.iter().map(|c| &c.0))
-                    .filter(|x| x.team != team)
+                    .filter(|x| self.foe(x.team, team))
                     .cloned()
                     .collect();
                 let ids = es
@@ -2346,8 +2456,10 @@ impl Play {
                     .collect();
                 Self::list(ids)
             }
-            "getTeamUnits" | "getFriendlyUnits" => {
-                Self::list(self.units.values().filter(|x| x.team == team).map(|x| x.id).collect())
+            "getTeamUnits" => Self::list(self.units.values().filter(|x| x.team == team).map(|x| x.id).collect()),
+            // every unit of our allyteam, ours among them, as the engine gives it
+            "getFriendlyUnits" => {
+                Self::list(self.units.values().filter(|x| !self.foe(x.team, team)).map(|x| x.id).collect())
             }
             "getFeaturesIn" | "getFeatures" => Self::list(Vec::new()),
             "Feature_getDef" => n(-1.0),

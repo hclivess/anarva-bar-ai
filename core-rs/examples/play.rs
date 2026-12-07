@@ -134,6 +134,7 @@ fn main() {
     // driver's own second (the game's end, the series, the minute's lines). The frames between are no frames: the world
     // jumps them in one step (`Play::advance_to`) and no brain is called
     let mut f = 0;
+    let mut dead: Vec<i32> = Vec::new();
     let mut stops = 0u64;
     let every = std::env::var_os("ANV_EVERY").is_some();
     let mut why = [0u64; 4];
@@ -177,12 +178,20 @@ fn main() {
         // the harness's lines as its widget writes them (`decided ... dead=true`, `RESULT winners=`), which `swing`
         // and `batch` read for the result (self114: the copy's commander died at 25:23 and the game ran on to 30:00)
         if teams > 1 && f % 30 == 0 {
+            // by allyteam: a team whose commander died is out, its side plays on while an ally stands (2v1)
             let alive = w.borrow_mut().alive_teams();
-            if alive.len() < teams {
-                for t in (0..teams as i32).filter(|t| !alive.contains(t)) {
-                    let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] decided f={f} dead=true team={t}");
-                }
-                let ws: Vec<String> = alive.iter().map(|t| t.to_string()).collect();
+            let sides = w.borrow_mut().alive_sides();
+            let n_sides = { let mut v = w.borrow().ally.clone(); v.sort(); v.dedup(); v.len() };
+            let fell: Vec<i32> = (0..teams as i32).filter(|t| !alive.contains(t) && !dead.contains(t)).collect();
+            for t in fell {
+                dead.push(t);
+                let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] decided f={f} dead=true team={t}");
+            }
+            if sides.len() < n_sides {
+                // the winners are the standing side's teams, a fallen ally's among them (the engine's allyteam result)
+                let ally = w.borrow().ally.clone();
+                let ws: Vec<String> =
+                    (0..teams as i32).filter(|&t| sides.contains(&ally[t as usize])).map(|t| t.to_string()).collect();
                 let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] final f={f}");
                 let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] RESULT winners={}", ws.join(","));
                 let end = format!("game over at {}:{:02} (f={f}): winners={}", f / 1800, f / 30 % 60, ws.join(","));

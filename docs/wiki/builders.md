@@ -39,31 +39,26 @@ flowchart TD
     click watch "#orders"
 ```
 
-## The player's opening (`decided`, `opening_place`, econ.rs; `choose_start`, start.rs)
+## No fixed opening; the enemy's tier (`decided`, econ.rs; `choose_start`, start.rs)
 
-While the best same-map 1v1 winner's opening (`brain/opening_gen.rs`, written by `tools/gen_opening.py`) has buildings
-left, the decision is their next building at their place: forward toward the enemy start and aside, turned or mirrored
-onto our start by whichever hand puts their extractors nearest our spots (`opening_hand`). The site search runs about
-that place (`place_goal` in `site`/`lab_site`), and the job nearest it is kept. Our start is theirs, or its image in our
-box (`STARTS`); the lab makes their queue unit by unit (`LAB_OPENINGS`, `lab_made`). Logs: `[ANV-DECIDE] ... the
-player's place`, `[ANV-START] the player's start`, `[ANV-FAC] ... the player's queue`.
+There is no opening table (owner, 2026-12-08: "remove static openings"; `opening_gen.rs` and `tools/gen_opening.py`
+are gone). The start is the box point whose reachable spots are worth most (`choose_start`), with a start an ally sent
+before us left to it; every building from the first is the same live decision as later on (`decided`: what is short,
+energy, metal or both, and what spends it).
 
-**Queued ahead** (`queue_ahead`, `adopt_queued`, econ.rs). A player shift-queues the commander's opening (66 of 80
-commanders in the deep replays held 2 or more orders in their first 90 s, `d_queue` in runs/replays_deep.db). When a
-pick issues an opening building, the opening's next building (the decision a pick would make once this one stands:
-`opening_left` counts every claim not yet standing as had) is searched at once and sent with shift behind it, and claimed.
-The builder's next pick, while the engine still holds that build, takes it as its job with no order sent and queues the
-one after; gone from the queue (an order since replaced it), it is let go and the builder picks as any other. A resent
-order sends the queued build behind it again. Without it each building waited for the engine's late idle (up to 15
-frames) and the next order's way (vs115: 28 frames at the harness's speed): in memory on vs115's tape with that delay,
-the lab 78 s without, 72 s with (the winner 77.5 s; real vs115 86 s). Log: `[ANV-QUEUE] ... queued behind`, `taken as
-queued`, `no longer queued`.
+**Both short.** With energy and metal both short the options are both: energy producers and extractors, weighed against
+each other by the plan search, instead of whichever gap is larger alone (sim t2f: the commander's lab then extractor after
+extractor at 0 energy).
 
-**Each builder its own buildings** (`decided`, `opening_gen.rs`). The opening marks each building with who built it:
-the player's commander (`cbuild`) or a constructor. Our commander takes only the commander's, and a constructor only
-the constructors'. 18a2046b's commander built 16 of its first 24 buildings, none over 1,180 from the start; its
-constructors took the extractors 1,500-2,900 out. In memory, metal spent 2:00-5:00 went from 420/555/536 a minute to
-730/1,110/1,050 (the winner's 752/923/1,083; sim stall3 -> stall4).
+**The enemy's tier** (owner: "enemy going t2 and t3 are your greatest worries and should influence your build order").
+Their tier is the floor of the `techlevel` of what we have seen of theirs (the Air Plant's 1.5 is tier 1). We go up a tier
+when theirs is above ours, or when what they could have spent where we can't see (`static_unseen_m`, their buildings not
+seen since, plus their income over the time our next-tier lab would stand: its build time at our builder's power, the
+least over the labs we can build) reaches the cost of their next-tier lab. Log: `[ANV-DECIDE] ... tier {ours} against
+theirs {theirs}: ...`.
+
+**Energy thrown, bounded**: the energy the plan throws away counts only over the time it is run (`run_plan`, `run_now`),
+not its unseen tail.
 
 **A refused site falls through** (`jobs`, econ.rs). The decision's one site (the job nearest the player's place) is
 checked against the engine-refused list (`refused`: builder, def, site, pushed when an order was "never held") inside
