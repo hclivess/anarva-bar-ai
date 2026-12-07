@@ -5,6 +5,23 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: vs104 lost at 30:49; the Advanced Bot Lab at 12:19; raids killed nothing; vs104 is the gate tape
+
+- **vs104: lost at 30:49**, the commander killed at home by a Goliath after ~50 s standing with every cover `home:shot`
+  (spectator: [docs/spectator/vs104.md](docs/spectator/vs104.md)). Killed/lost 11,301/88,604. Below the same-map winners
+  on both from 5:00; above them on the economy from 11:00 and on the army from 12:00.
+- **T2 acted**: five turrets built the Advanced Bot Lab frame from 10:38, done 12:19 (winners with a T2 lab: median 12.7
+  min; vs103 none). Follow-through slow: first T2 constructor 16:33, first Moho 20:49 (winners: 14.9).
+- **Raids**: 48 parties 2:26-17:17, 0 extractors killed. `the spot is empty` ended parties with the extractor standing
+  (4:12, 4:19, 8:04, 17:17); three sends at `v=0.0 present=0.00`; `present` is a probability (AUDIT).
+- **Commander**: remembered foes summed as if in reach (23:02: `dps_in=1169 t_die=3.2` with one Gator 742 off); the map
+  corner offered as a cover; no D-gun.
+- **Gate tape vs104** (`perf_check runs/vs104/g00:0 --to 30:00`): every question answered from the tape; FAIL, slowest 58
+  ms at 26:00, 25 frames over 33 ms (27:00: 11), `walls`, `tower.setup`, `raid_paths.miss`, the option search's site.
+- **Next, ranked**: commander safety (arrival-timed remembered fire, no corner cover, D-gun / walk off when no cover);
+  army trades 0.17 (30 of 34 attacks forecast `killed=0`); raids (`looked`, `present`); the frame-time FAIL; swing.py
+  counts no Moho in its extractors (stale tool).
+
 ## 2026-12-07: the commander, the T2 lab and raids fixed before vs104 (owner: "fix the commander, t2 lab and raids, then play vs104")
 
 - **The commander** (`safety`, econ.rs): a remembered mobile foe out of sight joins the fight read where it was last seen,
