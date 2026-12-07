@@ -225,6 +225,12 @@ pub struct Plan {
     /// frame to decay (vs102: 16 Mohos begun, 5 done; armack #635 `[ANV-SAFE] leave` f=48840 then `next as planned`
     /// f=48856 and f=48886, two Moho jobs gone in 2 s)
     pub issued: Option<(Pick, bool)>,
+    /// made before their clock existed (`Brain::plan_lab` unset): weighed against the soonest the game allows their first
+    /// fighter, which no player opens with. Its own lab then set their clock (they face the same choice), and the plan is
+    /// weighed once more against it (vs110 f=1: `raid_at=62` from the floor, the Bot Lab 5th at 0:58 after one
+    /// extractor; BARb's lab 0 at 1:00 in vs105-vs110, its first Grunt at our extractor at 2:02; the 3 same-map
+    /// winners' plants at 1:09-1:21 after 2-3 extractors)
+    pub blind: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1553,6 +1559,12 @@ impl Brain {
             Some("a building lost on its ground or nearest it".to_string())
         } else if let Some((l, _)) = lab_new {
             Some(format!("a lab done it did not foresee (#{l})"))
+        } else if plan.blind {
+            Some(format!(
+                "their clock set by its own lab: their first fighter at {:.0} s, weighed against the soonest {:.0} s",
+                self.their_first(),
+                self.their_first_physical()
+            ))
         } else if !plan.e_binds && eco.p_e > eco.e_floor {
             // the other turn (priced binding, free now) only overvalued its energy jobs, which a stall's plan holds few of
             // and soon builds: weighed again at it too, self103 threw 245 plans away on it, each stall's end a search for
@@ -5076,7 +5088,10 @@ impl Brain {
                 // when the plan's lab turns to the army: their first raid at our home (Crew::army_from), one picture for
                 // the frame
                 let (army_from, army_after) = {
-                    let (_, raider, ready) = self.spot_hold(g);
+                    let (_, fastest, ready) = self.spot_hold(g);
+                    // at the pace of the fighter their clock times, while none is seen; then their fastest
+                    let seen = self.world.enemies.values().any(|e| self.def(e.def).is_some_and(|d| d.is_armed() && !d.builder && d.mobile));
+                    let raider = if seen { fastest } else { self.their_first_speed() };
                     (
                         self.raid_first_memo(g, self.home, ready, raider).2,
                         self.their_unit_secs() + self.home.d2(&self.enemy_home) / raider.max(f32::EPSILON),
@@ -5828,63 +5843,77 @@ impl Brain {
                 // step was searched before the copies, against one Solar, where the lab second wins; the copies then
                 // went after it (gate19 f=1, extractor first with its energy beside it: extractor, lab, Solar x3 at
                 // `got=532935`, against `561235` for extractor, extractor, Solar x4, lab in the same run). Each step is
-                // one run, and the climb ends at the first that loses
-                if let (Some(l), Some((mut bv, mut bo))) = (lab_m, full.clone()) {
-                    if bo[0] != l {
-                        let start = bv;
-                        for dir in [1isize, -1] {
-                            while let Some(p) = bo.iter().position(|&m| m == l) {
-                                let q = p as isize + dir;
-                                if q < 1 || q as usize >= bo.len() {
-                                    break;
-                                }
-                                let mut o = bo.clone();
-                                o.swap(p, q as usize);
+                // one run, and the climb ends at the first that loses.
+                // Which lab the site holds is the plan's to choose, each lab of the site climbing its own step: kept by
+                // its value alone, the Hovercraft Platform took the site (sim op110 f=1006: `armvp v=7401 t=25 under
+                // armhp v=9460`; its constructor's first job 3448 against the Construction Vehicle's 2505, its Skater 77
+                // against the Rover's 297, while the 58 s it held the commander against 25 s and the raid it met showed
+                // only in the plan). Played only at the step the kept lab climbed to, the other lab lost there: vs110
+                // f=1, the Bot Lab 5th (`e+2 armlab lab4`) after one extractor, where the Vehicle Plant's step is after a
+                // second (sim op111 f=1006 replanned: extractor, then `armvp` at 1:07; the 3 same-map winners' plants
+                // at 1:09-1:21 after 2-3 extractors). A few runs a lab of the site
+                if let (Some(l), Some((bv0, bo0))) = (lab_m, full.clone()) {
+                    if bo0[0] != l {
+                        let kinds: Vec<Option<usize>> =
+                            std::iter::once(None).chain(alts.iter().filter(|a| a.0 == live[l]).map(|a| Some(a.1))).collect();
+                        let mut won: Option<(f32, Vec<usize>, Option<usize>)> = None;
+                        for kind in kinds {
+                            lab_as.set(kind.map(|out| (l, jobs[out].def)));
+                            flows_kept.borrow_mut().clear();
+                            let mut bv = bv0;
+                            let mut bo = bo0.clone();
+                            if kind.is_some() {
                                 *resume.borrow_mut() = None;
                                 rec_out.borrow_mut().take();
-                                match eval(&o) {
-                                    Some(r) if r.0 < bv => {
-                                        bv = r.0;
-                                        bo = o;
-                                        let extra = bo.len() - bo.iter().enumerate().filter(|(k, m)| !bo[..*k].contains(m)).count();
-                                        tried.push((bo[0], bv, format!("e+{extra} ") + &r.1));
+                                match eval(&bo) {
+                                    Some(r) => bv = r.0,
+                                    None => {
+                                        lab_as.set(None);
+                                        flows_kept.borrow_mut().clear();
+                                        continue;
                                     }
-                                    _ => break,
                                 }
                             }
+                            for dir in [1isize, -1] {
+                                while let Some(p) = bo.iter().position(|&m| m == l) {
+                                    let q = p as isize + dir;
+                                    if q < 1 || q as usize >= bo.len() {
+                                        break;
+                                    }
+                                    let mut o = bo.clone();
+                                    o.swap(p, q as usize);
+                                    *resume.borrow_mut() = None;
+                                    rec_out.borrow_mut().take();
+                                    match eval(&o) {
+                                        Some(r) if r.0 < bv => {
+                                            bv = r.0;
+                                            bo = o;
+                                            let extra = bo.len() - bo.iter().enumerate().filter(|(k, m)| !bo[..*k].contains(m)).count();
+                                            let name = kind.and_then(|out| self.def(jobs[out].def)).map_or(String::new(), |d| format!("{} ", d.name));
+                                            tried.push((bo[0], bv, format!("e+{extra} {name}") + &r.1));
+                                        }
+                                        _ => break,
+                                    }
+                                }
+                            }
+                            lab_as.set(None);
+                            flows_kept.borrow_mut().clear();
+                            if let Some(out) = kind.filter(|_| bv < bv0) {
+                                let extra = bo.len() - bo.iter().enumerate().filter(|(k, m)| !bo[..*k].contains(m)).count();
+                                let name = self.def(jobs[out].def).map_or("?", |d| d.name.as_str());
+                                let at = bo.iter().position(|&m| m == l).unwrap_or(0);
+                                tried.push((bo[0], bv, format!("e+{extra} {name} at {at} ") + "(lab kind)"));
+                            }
+                            if won.as_ref().is_none_or(|w| bv < w.0) {
+                                won = Some((bv, bo, kind));
+                            }
                         }
-                        if bv < start {
-                            full = Some((bv, bo));
+                        if let Some((bv, bo, kind)) = won {
+                            lab_swap = kind.map(|out| (l, out));
+                            if bv < bv0 {
+                                full = Some((bv, bo));
+                            }
                         }
-                    }
-                }
-                // which lab the site holds is the plan's to choose: the best order played again with each other lab of
-                // the site in the lab's place, the better kept. Kept by its value alone, the Hovercraft Platform took the
-                // site (sim op110 f=1006: `armvp v=7401 t=25 under armhp v=9460`; dm 9.1 against 6.8, made 10165 against
-                // 8018 from the same `disp=5.0`): its constructor's first job read 3448 against the Construction Vehicle's
-                // 2505 (build power 110 against 90), its Skater 77 against the Rover's 297, while the 58 s it held the
-                // commander against 25 s and the raid it met showed only in the plan. Built at 1:17, the Vehicle Plant at
-                // 2:00; 0 of the 3 same-map winners built one (plants at 1:09-1:21). One run a lab of the site
-                if let (Some(l), Some((bv0, bo))) = (lab_m, full.clone()) {
-                    let mut bv = bv0;
-                    for &(_, out) in alts.iter().filter(|a| a.0 == live[l]) {
-                        lab_as.set(Some((l, jobs[out].def)));
-                        flows_kept.borrow_mut().clear();
-                        *resume.borrow_mut() = None;
-                        rec_out.borrow_mut().take();
-                        let r = eval(&bo);
-                        lab_as.set(None);
-                        flows_kept.borrow_mut().clear();
-                        if let Some(r) = r.filter(|r| r.0 < bv) {
-                            bv = r.0;
-                            lab_swap = Some((l, out));
-                            let extra = bo.len() - bo.iter().enumerate().filter(|(k, m)| !bo[..*k].contains(m)).count();
-                            let name = self.def(jobs[out].def).map_or("?", |d| d.name.as_str());
-                            tried.push((bo[0], bv, format!("e+{extra} {name} ") + &r.1));
-                        }
-                    }
-                    if bv < bv0 {
-                        full = Some((bv, bo));
                     }
                 }
                 // cut short: the plans played so far are kept, the search goes on next frame
@@ -5982,6 +6011,9 @@ impl Brain {
                             if self.def(jobs[live[m]].def).is_some_and(|d| d.factory) {
                                 break;
                             }
+                        }
+                        if self.plan_lab.get().is_none() {
+                            self.plan_lab_first.set(Some(g.frame));
                         }
                         self.plan_lab.set(Some(at));
                     }
@@ -6258,6 +6290,7 @@ impl Brain {
                 path,
                 e_binds: eco.p_e > eco.e_floor,
                 issued: None,
+                blind: self.plan_lab_first.get() == Some(g.frame),
             },
         );
     }

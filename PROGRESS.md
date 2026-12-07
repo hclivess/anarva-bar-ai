@@ -5,6 +5,31 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: vs110 cut short by my mistake; their first raid on their own clock; an extractor's save at its yield
+
+- **vs110 has no result**: I killed its healthy spring-headless at 2:49, reading swing.log's last line ("Loading Skirmish
+  AIs") as a hang without checking the infolog's frame against the clock. Its demo is 0 bytes; the infolog and the
+  spectator note (docs/spectator/vs110.md) stand. Before any kill now: the infolog's modification time and last frame
+  against `date`.
+- **Opening (owner: "plant before metal extractors")**: vs110 f=1 put the Bot Lab 5th after one extractor. Three
+  causes, each fixed in the model:
+  - the site's other lab kinds were played only at the kept lab's step: each kind now climbs its own step (`labsteps`);
+  - the first plan is made before their clock exists, so their raid sat at the physical floor (62 s, BARb's lab 0 at
+    1:00 in vs105-vs110): it is weighed once more when its own lab has set the clock (`Plan::blind`,
+    `[ANV-PLAN] stale: their clock set by its own lab`);
+  - their first raid walked at their fastest fighter's pace (a hovercraft's): it now walks at the pace of the fighter
+    their clock times (`their_first_speed`).
+  In memory from vs110's tape (sim op114): extractor 0:06, Solar 0:15/0:24, the lab 0:41, extractor 1:02. Still the lab
+  before the 2nd extractor, where the 3 same-map winners put 2-3 extractors and energy first (plants 1:09-1:21); the
+  lab-step curve loses 1-8% of `got` per step through `made`. Open: what the winners weigh that our lab output doesn't.
+- **Intercepts**: one Pawn skipped the Grunt on our extractor six times (vs110 f=4387-4567, `save=124 held=283`) and
+  went raiding: the save counted the extractor's cost, the Pawn's hold was weighed over the horizon. Buildings in a save
+  are now priced as the fronts price them (`building_worth`: an extractor's metal over H too). `decide` on vs110 posts
+  it (`save=5811 loss=0 held=205`); on vs109 to 20:00, skips 1090 -> 836, intercept looks 78 -> 123, attack 48 -> 30.
+- **Gate**: perf_check vs109 PASS (slowest frame 33 ms at 14:00); 25 tests pass.
+- **Unmodelled, found**: the in-memory world built vs110's opening about a third sooner than the engine (README *play*,
+  SCRIPT_SIGHT.md).
+
 ## 2026-12-07: vs109 lost at 39:14; the opening puts extractors and energy before the plant; their raid is the clock
 
 - **Result**: LOSS at 39:14 (Comet Catcher Remake 1.8, Armada against Cortex). Killed 7,182, lost 30,568 (0.23); 71%

@@ -375,6 +375,8 @@ pub struct Brain {
     /// When our own best order puts our first lab up, in seconds of the game: the mirror of when theirs can be (econ.rs
     /// `their_first`); the last such plan once ours stands
     pub plan_lab: std::cell::Cell<Option<f32>>,
+    /// the frame `plan_lab` was first set: the plan made then was weighed with no clock of theirs (`Plan::blind`)
+    pub plan_lab_first: std::cell::Cell<Option<i32>>,
     /// their commander's route from where we read their start (`their_com_route`), kept for that start
     pub their_route: std::cell::RefCell<Option<(Vec3, Route)>>,
     /// the walks between two places of the start model's routes (unit kind, place, place -> seconds): the places are the
@@ -907,6 +909,7 @@ impl Brain {
             force_cache: Default::default(),
             met_cache: Default::default(),
             plan_lab: Default::default(),
+            plan_lab_first: Default::default(),
             their_route: Default::default(),
             route_walks: memo::Memo::new("route_walks", memo::Forget::Never),
             places_kept: memo::Memo::new("places_kept", memo::Forget::Never),

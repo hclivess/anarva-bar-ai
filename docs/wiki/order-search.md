@@ -105,6 +105,13 @@ waits on; rs145). So candidate plans are played forward from `sim_state` (every 
   beyond the start paid from the commander's make) and its walk to our home. The crew's lab turns to the army then. It
   was read as one build after each plan's own lab (`army_after`), so a plan that put our lab off put their raid off with
   it (vs109 f=1, constructors paced honestly: the lab 25th, at 8:00; in truth Grunts at our extractors from 2:39).
+  The floor is what no player opens with (BARb's lab 0 at 1:00 in vs105-vs110): a plan made before their clock exists
+  (`Plan::blind`, the first) is weighed once more when its own lab has set it (`their_first`: they face the same choice),
+  `[ANV-PLAN] stale: their clock set by its own lab`. Their first raid walks at the pace of the fighter the clock times
+  (`their_first_speed`), their fastest only once an armed unit of theirs is seen. On Comet Catcher (vs110's tape, sim
+  op114) the clock's own lab at 0:41 puts their raid at 1:31 and the replan keeps the lab third: a fixed point of the
+  model, the same-map winners' plants at 1:09-1:21 after 2-3 extractors (the lab-step curve `labsteps`: each step later
+  loses 1-8% of `got`, through `made`). Open: what the winners weigh that the model's lab output does not.
 - **Measure** (`got`): each job its value x the share of H it stands, held: before `raid_at` whole, after it at our
   share there (`army::share`, the square law) of the fighters our plan's lab has made by then (at the pace the plan pays
   it, `made` over the time from its turn to the army) against their first fighter and their lab after it at the same pace
@@ -128,8 +135,10 @@ waits on; rs145). So candidate plans are played forward from `sim_state` (every 
   the second lab at 1:50 with 3 extractors at 2-4 min; with the crew, `x=7371` and one lab to 5:00). A constructor is counted only when that is above 0 (sim op_site4: free, the plan bought one per open spot,
   `b10 x=69667`, while the lab weighed the same constructor at 0.245 against a Pawn's 44.2). The open spots are found once per pick, not once per plan (rs266).
 - **The site's lab kind:** labs searched on one site are one job in the order (one site holds one building), the one worth
-  most kept; the plan then plays its best order again with each other lab of that site in the lab's place (`lab_as`, one
-  run each) and keeps the better, logged as `e+K <lab>` in the plan's terms. The lab's value has no clock (what its
+  most kept; the plan then plays its best order again with each other lab of that site in the lab's place (`lab_as`),
+  each climbing its own step through the order (`labsteps`), and keeps the better, logged as `e+K <lab>` in the plan's
+  terms (`(lab kind)` when it won at the kept lab's step). Played only at the step the kept lab had climbed to, another
+  kind lost where its own step was elsewhere (vs110 f=1: the Bot Lab 5th after one extractor). The lab's value has no clock (what its
   units and constructors make over the horizon); the plan has the commander's time it takes and the raid it meets.
   Kept by value alone, the Hovercraft Platform took the Comet Catcher site (sim op110 f=1006: `armvp v=7401 t=25 under
   armhp v=9460`, its constructor's build power 110 against 90, its Skater 77 against the Rover's 297); played in the plan,

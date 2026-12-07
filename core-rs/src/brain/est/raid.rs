@@ -184,6 +184,29 @@ impl Brain {
         )
     }
 
+    /// The speed of the fighter `their_unit_secs` times: their first raid walks at its own pace. Walked at their fastest
+    /// ground fighter's of any lab (a hovercraft's), the first Grunt crossed Comet Catcher in 28 s and the plan met
+    /// it at 1:31 (vs110 replayed, sim op113 f=196: `army_from=91`, their first fighter at 63 s; in truth a Grunt at our
+    /// extractor at 2:02)
+    pub(crate) fn their_first_speed(&self) -> f32 {
+        let Some(c) = self.def(self.their_com).or_else(|| self.def(self.our_com)) else {
+            return 0.0;
+        };
+        c.options
+            .iter()
+            .filter_map(|&l| self.def(l))
+            .filter(|l| l.factory && l.build_speed > 0.0)
+            .flat_map(|l| {
+                self.their_t1
+                    .iter()
+                    .filter_map(|&i| self.def(i))
+                    .filter(move |d| self.is_fighter(d) && !d.flies && l.options.contains(&d.id))
+                    .map(move |d| (d.build_time / l.build_speed.max(f32::EPSILON), d.speed))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map_or(0.0, |x| x.1)
+    }
+
     /// Their quickest ground fighter's build time at their quickest lab.
     pub(crate) fn their_unit_secs(&self) -> f32 {
         let Some(c) = self.def(self.their_com).or_else(|| self.def(self.our_com)) else {

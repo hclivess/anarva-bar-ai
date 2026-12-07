@@ -915,6 +915,24 @@ impl Brain {
             .collect()
     }
     /// What one more of `d` is worth while the enemy answers it with the same metal.
+    /// What a building of ours is worth standing: its cost, and an extractor's metal over the horizon (a lab's worth is
+    /// the army it makes, priced where the fronts are weighed). The fronts and the intercepts weigh it alike: the save at an
+    /// extractor counted its cost alone while the Pawn held there was weighed over the horizon, and one Pawn skipped the
+    /// Grunt on our extractor six times (vs110 f=4387-4567, `[ANV-SKIP] ... save=124 loss=0 held=283`) and went raiding
+    pub fn building_worth(&self, od: &Def, at: &Vec3) -> f32 {
+        let yield_m = if od.is_mex() {
+            self.spots
+                .iter()
+                .map(|sp| (sp.pos.d2(at), sp.metal))
+                .min_by(|x, y| x.0.total_cmp(&y.0))
+                .map_or(0.0, |x| x.1)
+                * od.extracts
+        } else {
+            0.0
+        };
+        od.value(self.defs.e_per_m) + yield_m * self.h
+    }
+
     pub fn fighter_value(&self, d: &Def) -> f32 {
         // the same all frame (the force context is taken once a frame): each lab's constructor value picked its best fighter
         // over every option again (rs266 38:00 replayed: `cv.head=3849/25156` ms/calls a game minute)
@@ -4018,7 +4036,7 @@ impl Brain {
                                 all_ours + od.value(self.defs.e_per_m)
                             }
                         } else {
-                            od.value(self.defs.e_per_m)
+                            self.building_worth(od, &o.pos)
                         };
                         let v = (lost + catch) * w * keep / t_kill.max(1.0 / FPS);
                         // a save worth nothing is no target: a raider long out of sight, its disc grown past every building,
@@ -4101,11 +4119,11 @@ impl Brain {
                 // there stands at an empty spot (rs089: `[ANV-POST] #7296 at (3110,2411)` 82 times over 2 minutes after
                 // that Grunt had gone home); it is met at the building it may come to
                 let (left, post_at) = if d.speed < speed && (e.los || e.radar) {
-                    let rate = dps * od.value(self.defs.e_per_m) / od.health.max(f32::EPSILON);
+                    let rate = dps * self.building_worth(od, &o.pos) / od.health.max(f32::EPSILON);
                     (
                         (rate * self.h)
                             .min(standing)
-                            .max(od.value(self.defs.e_per_m)),
+                            .max(self.building_worth(od, &o.pos)),
                         e.pos,
                     )
                 } else {
@@ -4113,7 +4131,7 @@ impl Brain {
                     // stands around it - each building the raider could go on to within its reach plus our travel,
                     // up to what it kills over the horizon (rs071: Pyros burnt the base 13:20-14:30, 4806 metal
                     // against 43, while the save was the one building, `[ANV-SKIP] f=24000 ... save=226 loss=376`)
-                    let rate = dps * od.value(self.defs.e_per_m) / od.health.max(f32::EPSILON);
+                    let rate = dps * self.building_worth(od, &o.pos) / od.health.max(f32::EPSILON);
                     let reach = d.range_ground + d.speed * t;
                     let around: f32 = self
                         .world
@@ -4123,13 +4141,13 @@ impl Brain {
                         .filter_map(|q| {
                             self.def(q.def)
                                 .filter(|qd| !qd.mobile && self.defs.dps(d, qd) > 0.0)
+                                .map(|qd| self.building_worth(qd, &q.pos))
                         })
-                        .map(|qd| qd.value(self.defs.e_per_m))
                         .sum();
                     (
                         around
-                            .min((rate * self.h).max(od.value(self.defs.e_per_m)))
-                            .max(od.value(self.defs.e_per_m)),
+                            .min((rate * self.h).max(self.building_worth(od, &o.pos)))
+                            .max(self.building_worth(od, &o.pos)),
                         o.pos,
                     )
                 };
@@ -4147,8 +4165,8 @@ impl Brain {
                 let t_save = if ours_com {
                     t_kill
                 } else {
-                    let rate = dps * od.value(self.defs.e_per_m) / od.health.max(f32::EPSILON);
-                    t_kill + (left - od.value(self.defs.e_per_m)).max(0.0) / rate.max(f32::EPSILON)
+                    let rate = dps * self.building_worth(od, &o.pos) / od.health.max(f32::EPSILON);
+                    t_kill + (left - self.building_worth(od, &o.pos)).max(0.0) / rate.max(f32::EPSILON)
                 };
                 // what the post stands by: our unit it meets the raider at, or none for a hunt
                 let guarded = (post_at.d2(&e.pos) > 0.0 || ours_com).then_some(o.id);
@@ -4387,7 +4405,6 @@ impl Brain {
                     // lose still holds the share the square law gives, with the towers and the commander there (rs078:
                     // the far front we lose is worth little, so it is not taken)
                     .map(|p| {
-                        let ev = self.defs.e_per_m;
                         let mut worth = 0.0f32;
                         let mut top = (0.0f32, "-");
                         for o in self.world.own.values().filter(|o| o.done) {
@@ -4397,14 +4414,7 @@ impl Brain {
                             if fronts.iter().any(|q| q.d2(&o.pos) < p.d2(&o.pos)) {
                                 continue;
                             }
-                            let yield_m = if od.is_mex() {
-                                self.spots
-                                    .iter()
-                                    .map(|sp| (sp.pos.d2(&o.pos), sp.metal))
-                                    .min_by(|x, y| x.0.total_cmp(&y.0))
-                                    .map_or(0.0, |x| x.1)
-                                    * od.extracts
-                            } else if od.factory {
+                            let yield_m = if od.factory {
                                 // a lab yields the army: our income, as it is shared by the labs we have, turned into units
                                 // over the same horizon as an extractor's metal. At its cost alone the only lab read w=516
                                 // against the middle extractor's 8000+, and the army stood 600 out while one Incisor killed
@@ -4413,7 +4423,7 @@ impl Brain {
                             } else {
                                 0.0
                             };
-                            let v = od.value(ev) + yield_m * self.h;
+                            let v = self.building_worth(od, &o.pos) + yield_m * self.h;
                             if v > top.0 {
                                 top = (v, od.name.as_str());
                             }

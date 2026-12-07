@@ -269,14 +269,17 @@ All are compared on one scale: metal per second of the trip. The first strictly 
    keep  = 1 - (guard(o, t) / ours)^2             (the guard cached per building for the pass)
    skip the building when our towers and commander there (stand_at) beat that guard             (rs219)
    catch = the raider's value when it is slower than the body, else 0
-   lost  = the building's value; our commander: the hp it spends winning, or all we own if what meets it wins (rs174)
+   lost  = the building's worth (`building_worth`: its value, an extractor's metal over H too, as the fronts weigh it;
+           vs110); our commander: the hp it spends winning, or all we own if what meets it wins (rs174)
    v     = (lost + catch) x w x keep / t_kill
    ```
    Each raider keeps its best place and its runner-up (`rd_best`). For the chosen one, the `save`: a raider slower than us
    and in sight is hunted where it is, for what it kills at its rate over H (at least the building, at most all we have
    standing; rs063, rs065, rs089); a faster or unseen one is met at the building, for the buildings it reaches around it
    (rs071); our commander is met where it stands, and the save is `lost`. `t_save` adds the rest of the save at the
-   raider's rate (rs188).
+   raider's rate (rs188). Every building in the save is priced at `building_worth`: at its cost alone, an extractor's save
+   (124) lost to one Pawn's hold weighed over H (283), and the Pawn skipped the Grunt on it six times and went raiding
+   (vs110 f=4387-4567); priced alike, it posts there (`decide` on vs110: `save=5811 loss=0 held=205`).
 3. **Raid an unseen spot** (army.rs:3271-3338; rs057). For each metal spot nearer `enemy_home` than `home` with no known
    building of theirs:
    ```

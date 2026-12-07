@@ -340,6 +340,8 @@ stockpiles, the D-gun, idle engagement by move state (an idle unit chases a targ
   (health and reload grow with experience); weapons fire at enemies in range whether seen or not;
 - construction decay (modrules: a frame left 9 s decays);
 - build start: no build stance, ground levelling or yard opening before a job or a lab's unit.
+- the opening's pace: the world built vs110's first minutes about a third sooner than the engine (sim op111 against the
+  tape, 2026-12-07), cause not yet found.
 
 ### Engine parity: our models against the engine's C++
 

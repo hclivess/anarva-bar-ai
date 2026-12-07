@@ -73,6 +73,7 @@ flowchart LR
 |---|---|---|---|
 | `[ANV-SIM]` | mod.rs:1803 | every 5 s: `<state> \| in30 m= e= wasteM= missE= \| now flows=m/e use=m/e pull=m/e` | [economy-sim.md](economy-sim.md) |
 | `[ANV-RPATH]` | est/raid.rs `raid_paths` | each look that walks: `pt= walks new= detour= moved= gone= (was pt= base x,z; now base x,z) kept= empty=`; `gone=` the walks from ground freed by a building of ours lost while a path was empty; `empty=` counts the shut paths (course kept, walked round the gap again only when a building gone opens the way). `detour empty from (x,z) to (x,z): from the trunk N steps`: a way round one of our buildings the engine found none for, walked instead from the trunk to the detour's end (one walk for every path through that gap) | [raid-model.md](raid-model.md) |
+| `[ANV-PLAN] ... stale: their clock set by its own lab` | econ.rs `follow_plan` | the first plan, made before their clock existed (`Plan::blind`), weighed once more: `their first fighter at N s, weighed against the soonest M s` | [order-search.md](order-search.md) |
 | `[ANV-PLAN] ... back to its frame` | econ.rs `follow_plan` | the builder came free with its job's frame still standing: `u= back to its frame: name@x,z` | [builders.md](builders.md) |
 | `[ANV-RAID]` | mod.rs:1835 | every 30 s: `ready= mid=x,z their_home=x,z n/metal +0:... +30:... +60:... +120:...` | [raid-model.md](raid-model.md) |
 
