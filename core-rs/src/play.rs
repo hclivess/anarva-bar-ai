@@ -52,7 +52,9 @@ const SQ: f32 = 8.0;
 
 /// The answers a tape holds, the last one per question: the fixed facts are the same in every game on the map
 pub struct Facts {
-    last: HashMap<String, String>,
+    /// sorted, so a question asked with a buffer is found by its prefix in one range lookup: scanned key by key, each
+    /// def the world read cost ~6 ms of the tape's ~80k keys, 1.3 s before the first frame (2026-12-07)
+    last: std::collections::BTreeMap<String, String>,
 }
 
 fn fields(a: &str) -> Vec<&str> {
@@ -87,7 +89,7 @@ impl Facts {
     pub fn load(path: &str) -> std::io::Result<Facts> {
         let text = std::fs::read_to_string(path)?;
         let mut keys: HashMap<u32, String> = HashMap::default();
-        let mut last: HashMap<String, String> = HashMap::default();
+        let mut last: std::collections::BTreeMap<String, String> = Default::default();
         for l in text.lines() {
             if let Some(r) = l.strip_prefix("D ") {
                 if let Some((i, k)) = r.split_once(' ') {
@@ -112,11 +114,13 @@ impl Facts {
     fn n(&self, k: &str) -> f64 {
         self.last.get(k).and_then(|a| fields(a).first().map(|f| num_of(f))).unwrap_or(0.0)
     }
+    /// the answers whose question starts with `prefix`, in key order
+    fn prefixed<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = (&'a String, &'a String)> + 'a {
+        self.last.range::<str, _>((std::ops::Bound::Included(prefix), std::ops::Bound::Unbounded)).take_while(move |(k, _)| k.starts_with(prefix))
+    }
     /// an array answer asked with a buffer: the one key starting with `prefix`
     fn arr_prefix(&self, prefix: &str) -> Vec<f64> {
-        let mut ks: Vec<&String> = self.last.keys().filter(|k| k.starts_with(prefix)).collect();
-        ks.sort();
-        ks.last().and_then(|k| self.last.get(*k)).and_then(|a| fields(a).first().map(|f| arr_of(f))).unwrap_or_default()
+        self.prefixed(prefix).last().and_then(|(_, a)| fields(a).first().map(|f| arr_of(f))).unwrap_or_default()
     }
 }
 
@@ -228,10 +232,10 @@ pub struct Def {
 fn load_def(f: &Facts, d: i32) -> Def {
     let g = |name: &str| f.n(&format!("UnitDef_{name} {d}")) as f32;
     let r = |name: &str, res: i32| f.n(&format!("UnitDef_{name} {d} {res}")) as f32;
+    let pre = format!("UnitDef_getCustomParams {d} 1 ");
     let params: Vec<(String, String)> = f
-        .last
-        .iter()
-        .find(|(k, _)| k.starts_with(&format!("UnitDef_getCustomParams {d} 1 ")))
+        .prefixed(&pre)
+        .next()
         .map(|(_, a)| {
             let fs = fields(a);
             let ks = fs.first().map(|x| strs_of(x)).unwrap_or_default();
@@ -498,7 +502,7 @@ impl Play {
         let mm_level = facts.n("Team_getRulesParamFloat 0 mmLevel 0") as f32;
         let com_def = facts.n("Unit_getDef 7972") as i32;
         let mut vents: Vec<[f32; 3]> = Vec::new();
-        for (k, ans) in facts.last.iter() {
+        for (k, ans) in facts.prefixed("Map_findClosestBuildSite ") {
             let Some(d) = k.strip_prefix("Map_findClosestBuildSite ").and_then(|r| r.split(' ').next()) else { continue };
             if facts.n(&format!("UnitDef_isNeedGeo {d}")) == 0.0 {
                 continue;
@@ -561,8 +565,7 @@ impl Play {
 
     /// the tape's own commander: the def of the unit created before frame 0
     fn first_commander(&self) -> i32 {
-        let mut ks: Vec<(&String, &String)> = self.facts.last.iter().filter(|(k, _)| k.starts_with("Unit_getDef ")).collect();
-        ks.sort();
+        let ks: Vec<(&String, &String)> = self.facts.prefixed("Unit_getDef ").collect();
         // BAR's commanders are the defs named <faction>com: the one the tape's units include
         for (_, a) in &ks {
             let d = num_of(fields(a).first().copied().unwrap_or("n-1")) as i32;

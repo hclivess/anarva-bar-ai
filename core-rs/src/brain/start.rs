@@ -474,7 +474,77 @@ fn value_why(
         .collect();
     if bound {
         let left: f32 = left_to.iter().map(|l| l.0).sum();
-        let most: f32 = can.iter().map(|&i| gain(i, st(n, i)).max(0.0)).sum();
+        // the commander builds one place at a time: whatever route it takes, the places on it are built one after
+        // another before the last of them must be done, so their build seconds sum within the latest deadline. The most
+        // any route adds is then the most gain whose build seconds fit there, a place's gain taken at its best moment in
+        // its window (a cost paid later is worth less, so a dear place can gain more late) and the last place cut to
+        // the time left. Every place's gain summed at once searched 450 of 476 candidates' routes (vs113 tape, 12:00)
+        let latest = can.iter().map(|&i| lim[i]).fold(0.0f32, f32::max);
+        let mut by: Vec<(f32, f32)> = can
+            .iter()
+            .map(|&i| {
+                let g = gain(i, st(n, i)).max(gain(i, lim[i])).max(0.0);
+                (g, items[i].2 / com.build_speed.max(f32::EPSILON))
+            })
+            .filter(|x| x.0 > 0.0)
+            .collect();
+        by.sort_by(|a, b| (b.0 * a.1).total_cmp(&(a.0 * b.1)));
+        let (mut most, mut room) = (0.0f32, latest);
+        for (g, w) in by {
+            if room <= 0.0 {
+                break;
+            }
+            most += if w <= room { g } else { g * room / w.max(f32::EPSILON) };
+            room -= w;
+        }
+        // and the clock: the k-th place of a route is done no sooner than the k shortest steps (each a build and the
+        // least walk into it from another place) after the start, so a place whose deadline falls before that step
+        // can't fill it. The lower of the two bounds is kept; the pick is the same (vs113 tape: 414 of 476 routes
+        // searched against 450, the same start)
+        let step_least: Vec<f32> = can
+            .iter()
+            .map(|&i| {
+                let walk_in = can
+                    .iter()
+                    .filter(|&&j| j != i)
+                    .map(|&j| least_s(com, &items[j].0, &items[i].0))
+                    .fold(f32::INFINITY, f32::min);
+                items[i].2 / com.build_speed.max(f32::EPSILON) + if walk_in.is_finite() { walk_in } else { 0.0 }
+            })
+            .collect();
+        let mut sorted = step_least.clone();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        // the clock at each step k: the k shortest steps after the first
+        let mut slot_t = vec![0.0f32; sorted.len()];
+        let mut clock = 0.0f32;
+        for (k, s) in sorted.iter().enumerate() {
+            if k > 0 {
+                clock += s;
+            }
+            slot_t[k] = clock;
+        }
+        // each place fills at most one step and each step holds one place; a place can fill step k only while it is done
+        // there before their side has it (its last step by its deadline), and is worth at most its best gain in its window.
+        // The most such an assignment adds is found exactly greedily (steps with deadlines form a matroid): the richest
+        // place first, into the latest step still free by its deadline
+        let mut weighed: Vec<(f32, usize)> = can
+            .iter()
+            .filter_map(|&i| {
+                let last = slot_t.iter().rposition(|&t| st(n, i).max(t) < lim[i])?;
+                let g = gain(i, st(n, i)).max(gain(i, lim[i]));
+                (g > 0.0).then_some((g, last))
+            })
+            .collect();
+        weighed.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        let mut taken = vec![false; slot_t.len()];
+        let mut slots = 0.0f32;
+        for (g, last) in weighed {
+            if let Some(k) = (0..=last).rev().find(|&k| !taken[k]) {
+                taken[k] = true;
+                slots += g;
+            }
+        }
+        let most = most.min(slots);
         spent(b, "start_bound", t_route);
         return (left + most, String::new());
     }

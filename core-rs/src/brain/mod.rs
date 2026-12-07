@@ -8,6 +8,7 @@ pub mod est;
 pub mod ground;
 pub mod jobs;
 pub mod memo;
+pub mod opening_gen;
 pub mod sim;
 pub mod site;
 pub mod start;
@@ -55,6 +56,10 @@ use crate::world::{Job, World};
 
 /// The engine's unit slow-update period (UNIT_SLOWUPDATE_RATE, frames): orders given faster than this act no sooner.
 pub const SLOW: i32 = 15;
+pub static PROF: [std::sync::atomic::AtomicU64; 12] = [const { std::sync::atomic::AtomicU64::new(0) }; 12];
+pub(crate) struct ProfOnDrop(pub usize, pub std::time::Instant);
+impl Drop for ProfOnDrop { fn drop(&mut self) { prof(self.0, self.1) } }
+pub(crate) fn prof(i: usize, t: std::time::Instant) { PROF[i].fetch_add(t.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed); }
 /// What a builder's pick reads that can change while it waits: the wrecks (`wreck_gen`), our base (`base_gen`), the foes
 /// known (`World::enemy_gen`), the sites other builders claim, and the economy's class (a store full or running empty)
 pub type PickKey = (u64, u64, u64, u64, (u8, u8));
@@ -209,6 +214,9 @@ pub struct Brain {
     /// the economy read this frame, its baseline forecast run once (`eco`): every decision of the frame reads the same
     /// count, none runs it again
     pub eco_at: std::cell::RefCell<Option<(i32, econ::Eco)>>,
+    /// the player's opening as the last search tuned it, (def, the player's distance from their start): the next search
+    /// starts from it, so only what changed since moves (econ.rs, `[ANV-OPENING]`)
+    pub opening_tuned: std::cell::RefCell<Vec<(&'static str, f32)>>,
     /// the immobile units we knew of at the last world read (ours, and the enemy's buildings), each with its def and place,
     /// and the frame one of them was last found gone: a removal can free a nearer square within its reach, so the sites
     /// kept whose search could reach its ground are searched again
@@ -235,6 +243,8 @@ pub struct Brain {
     pub hold_seen: std::cell::RefCell<BTreeMap<i32, (f32, f32, f32)>>,
     /// the update the pick being weighed began in (`memo_period`)
     pub pick_period: std::cell::Cell<i32>,
+    /// the pick's news (`memo::Forget::News`): its count and the key it was last read at
+    pub news: std::cell::Cell<(i64, Option<u64>)>,
     pub pick_frame: std::cell::Cell<i32>,
     /// the attempts the pick under way has taken (`[ANV-CUTS]` when it ends or is dropped)
     pub pick_tries: std::cell::Cell<u32>,
@@ -257,7 +267,7 @@ pub struct Brain {
     pub searches: std::cell::RefCell<BTreeMap<i32, u32>>,
     /// how they ended (`search_end`): a job given, help, reclaim, nothing while helping, or cut by the frame's share
     pub search_ends: std::cell::RefCell<BTreeMap<(i32, &'static str), u32>>,
-    pub plan_paths: std::cell::RefCell<crate::det::HashMap<Vec<(i32, u32, u32)>, std::rc::Rc<(Vec<f32>, Vec<f32>)>>>,
+    pub plan_paths: std::cell::RefCell<crate::det::HashMap<Vec<(i32, u32, u32)>, std::rc::Rc<(Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>)>>>,
     /// the tower sites a pick cut short already walked, by tower kind: its best site and the frames standing (cleared when
     /// the pick ends or another begins)
     pub tower_seen: std::cell::RefCell<
@@ -436,6 +446,13 @@ pub struct Brain {
     pub pick_queue: std::collections::VecDeque<(i32, i32)>,
     /// builders whose last weighing found nothing to take or help, and the frame of it: they wait their turn as helpers do
     pub found_nothing: BTreeMap<i32, i32>,
+    /// the last `jobs` answered a decision (`Brain::decided`): its best job is taken whatever its value alone, the
+    /// decision having said whether, the search only where
+    pub decided_now: std::cell::Cell<bool>,
+    /// buildings a decision named that found no job, with what they were weighed against (the enemies known: `enemy_gen`;
+    /// our units: their count): not named again till either changes. Asked again with nothing changed, a tower where no
+    /// raid reached was searched 1,936 times in 60 minutes and found nothing 1,980 times (sim dec60: tower 3.6 s of 4.8 s)
+    pub no_job: std::cell::RefCell<BTreeMap<(i32, i32), (u64, usize)>>,
     /// bumped when a building or a builder of ours is begun, finished or lost, or any unit of ours is lost: what a
     /// builder's pick can take, help or claim (a fighter finished changes none of it)
     pub base_gen: u64,
@@ -531,19 +548,37 @@ pub struct Brain {
 /// another (`i18nfromunit`, `evocomlvl`, `decoyfor`) - whose name shares the most leading letters with the side's
 /// name; among equals the one other defs refer back to. The spawned or seen commander replaces it (`learn_commander`).
 pub fn commander_of(defs: &Defs, side: &str) -> i32 {
+    match defs.com_of.get(&side.to_lowercase()) {
+        Some(&c) => c,
+        None => commander_in(&defs.all, side),
+    }
+}
+
+/// Every faction's starting commander: a commander no def builds or evolves into and no stand-in (the tests
+/// `commander_in` applies before it matches a side's name)
+pub fn starting_commanders(all: &[Def]) -> Vec<i32> {
+    let built: crate::det::HashSet<i32> = all.iter().flat_map(|d| d.options.iter().copied()).collect();
+    let evolved: crate::det::HashSet<&str> = all.iter().filter_map(|d| d.param("evolution_target")).collect();
+    all.iter()
+        .filter(|d| d.commander && !built.contains(&d.id) && !evolved.contains(d.name.as_str()))
+        .filter(|d| ["i18nfromunit", "evocomlvl", "decoyfor"].iter().all(|k| d.param(k).is_none()))
+        .map(|d| d.id)
+        .collect()
+}
+
+/// The commander of a faction among these defs (name, tags and build lists are enough)
+pub fn commander_in(all: &[Def], side: &str) -> i32 {
     let side = side.to_lowercase();
-    let built: crate::det::HashSet<i32> = defs
-        .all
+    let built: crate::det::HashSet<i32> = all
         .iter()
         .flat_map(|d| d.options.iter().copied())
         .collect();
-    let evolved: crate::det::HashSet<&str> = defs
-        .all
+    let evolved: crate::det::HashSet<&str> = all
         .iter()
         .filter_map(|d| d.param("evolution_target"))
         .collect();
     let refs = |name: &str| {
-        defs.all
+        all
             .iter()
             .filter(|d| d.params.values().any(|v| v == name))
             .count()
@@ -554,7 +589,7 @@ pub fn commander_of(defs: &Defs, side: &str) -> i32 {
             .take_while(|(a, b)| a == b)
             .count()
     };
-    defs.all
+    all
         .iter()
         .filter(|d| d.commander && !built.contains(&d.id) && !evolved.contains(d.name.as_str()))
         .filter(|d| {
@@ -829,6 +864,7 @@ impl Brain {
             slope_w,
             lab_facing: Default::default(),
             eco_at: Default::default(),
+            opening_tuned: Default::default(),
             lab_sites: Default::default(),
             lab_none: Default::default(),
             ctr: Counters::default(),
@@ -871,6 +907,7 @@ impl Brain {
             budget: Default::default(),
             hold_seen: Default::default(),
             pick_period: std::cell::Cell::new(0),
+            news: std::cell::Cell::new((0, None)),
             pick_frame: std::cell::Cell::new(0),
             pick_tries: std::cell::Cell::new(0),
             pick_at: (Vec3::default(), 0.0),
@@ -892,6 +929,8 @@ impl Brain {
             spacing_gen: 0,
             pick_queue: Default::default(),
             found_nothing: Default::default(),
+            decided_now: Default::default(),
+            no_job: Default::default(),
             base_gen: 0,
             weighed_on: Default::default(),
             epoch: -1,
@@ -901,13 +940,13 @@ impl Brain {
             raid_way_cache: memo::Memo::new("raid_way_cache", memo::Forget::Never),
             behind_cache: memo::Memo::new("behind_cache", memo::Forget::Never),
             raid_home: Vec::new(),
-            cv_cache: memo::Memo::new("cv_cache", memo::Forget::Update),
+            cv_cache: memo::Memo::new("cv_cache", memo::Forget::News),
             cv_note: Default::default(),
             cv_open: memo::Memo::new("cv_open", memo::Forget::Frame),
             fighter_vals: memo::Memo::new("fighter_vals", memo::Forget::Frame),
             fight_of_cache: memo::Memo::new("fight_of_cache", memo::Forget::Frame),
-            spot_hold_cache: memo::Memo::new("spot_hold_cache", memo::Forget::Update),
-            cv_spot_cache: memo::Memo::new("cv_spot_cache", memo::Forget::Update),
+            spot_hold_cache: memo::Memo::new("spot_hold_cache", memo::Forget::News),
+            cv_spot_cache: memo::Memo::new("cv_spot_cache", memo::Forget::News),
             enemy_cache: Default::default(),
             force_cache: Default::default(),
             met_cache: Default::default(),
@@ -1361,6 +1400,7 @@ impl Brain {
         match f {
             memo::Forget::Never | memo::Forget::Stamp => 0,
             memo::Forget::Update => self.memo_period() as i64,
+            memo::Forget::News => self.news.get().0,
             memo::Forget::Frame => self.epoch as i64,
             memo::Forget::Unused => self.period() as i64
         }
@@ -1531,6 +1571,13 @@ impl Brain {
     }
 
     pub fn on_frame(&mut self, g: &mut Game) {
+        let t = std::time::Instant::now();
+        let slow = g.frame % SLOW == 0;
+        self.on_frame_in(g);
+        let us = t.elapsed().as_micros() as u64;
+        PROF[slow as usize].fetch_add(us, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn on_frame_in(&mut self, g: &mut Game) {
         let t0 = std::time::Instant::now();
         // the frame's own time (`frame_cost`): in a replay the thread's cycles, not what the machine gave elsewhere
         // (`clock`); two reads a frame, the parts' timers stay on the wall clock (a cycle read each part's entry and exit,
@@ -1551,6 +1598,7 @@ impl Brain {
         // dropped at the next slow update arrived after it, and the builder was switched to another job meanwhile).
         // So an order is in flight until it is held, and lost once an order given after it has been held while it
         // has not: no wait to guess
+        let tp = std::time::Instant::now();
         if !self.order_watch.is_empty() || !self.order_late.is_empty() {
             let mut watch = std::mem::take(&mut self.order_watch);
             // held: the unit's queue has this build in it (a build's command id is minus the def), not merely some
@@ -1736,6 +1784,7 @@ impl Brain {
             self.order_watch = watch;
             self.order_late.extend(lost);
         }
+        prof(2, tp);
         if f % SLOW != 0 {
             // the army decides on its own frame, the one farthest from the slow passes on either side (7 and 8 frames
             // off). On the slow pass's frame it stacked on the builders' job search: rs266 replayed to 31:00, the worst
@@ -1757,7 +1806,9 @@ impl Brain {
                 acc[0] += t.elapsed().as_secs_f64() * 1000.0;
                 t = std::time::Instant::now();
                 let prev = crate::tape::scope_enter("army.tick");
+                let tp = std::time::Instant::now();
                 self.army_tick(g);
+                prof(3, tp);
                 crate::tape::scope_leave(prev);
                 acc[4] += t.elapsed().as_secs_f64() * 1000.0;
                 self.time_ms = acc;
@@ -1770,7 +1821,9 @@ impl Brain {
                     let t = std::time::Instant::now();
                     let a0 = self.budget.army_ever.get();
                     let prev = crate::tape::scope_enter("army.tick");
+                    let tp = std::time::Instant::now();
                     self.army_tick(g);
+                    prof(5, tp);
                     crate::tape::scope_leave(prev);
                     // what the army took leaves the pick the rest of the frame
                     self.budget.frame_left.set(self.budget.frame_left.get() - ARMY_MS * (self.budget.army_ever.get() - a0) as f64);
@@ -1779,7 +1832,9 @@ impl Brain {
                 if !self.pick_queue.is_empty() {
                     let t = std::time::Instant::now();
                     let prev = crate::tape::scope_enter("pick");
+                    let tp = std::time::Instant::now();
                     self.pick_next(g);
+                    prof(4, tp);
                     crate::tape::scope_leave(prev);
                     self.time_ms[2] += t.elapsed().as_secs_f64() * 1000.0;
                 }

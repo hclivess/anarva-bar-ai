@@ -184,6 +184,8 @@ impl Def {
 
 pub struct Defs {
     pub all: Vec<Def>,
+    /// each faction of the setup's commander (lower-case side name), chosen once from the defs' tags at load
+    pub com_of: HashMap<String, i32>,
     by_name: HashMap<String, usize>,
     /// category flags of the domains, from the game's own category names
     pub cat_air: i32,
@@ -404,6 +406,68 @@ impl Defs {
         let n = cb!(g, getUnitDefs, std::ptr::null_mut(), 0).max(0) as usize;
         let mut ids = vec![0; n];
         let n = cb!(g, getUnitDefs, ids.as_mut_ptr(), n as c_int).max(0) as usize;
+        // a player knows the factions in the lobby and what their commanders build, not every def the game ships: each
+        // def's name, tags and build list first (what tells a faction's commander and its tree apart), then every fact
+        // only of the defs some commander of the setup's factions can come to field - its build tree, and the defs its
+        // tags name (evolutions, drones). Every def of every faction read in full was ~30,000 questions a brain at
+        // minute 0 (vs113 tape: UnitDef x1148, WeaponDef x645, FeatureDef_getName x964)
+        let mut light: Vec<Def> = ids[..n]
+            .iter()
+            .map(|&id| {
+                let mut d = Def {
+                    id,
+                    name: cstr(cb!(g, UnitDef_getName, id)),
+                    ..Default::default()
+                };
+                d.params = params(g, |k, v| cb!(g, UnitDef_getCustomParams, id, k, v));
+                d.commander = d.params.contains_key("iscommander");
+                let no = cb!(g, UnitDef_getBuildOptions, id, std::ptr::null_mut(), 0).max(0) as usize;
+                d.options = vec![0; no];
+                let no = cb!(g, UnitDef_getBuildOptions, id, d.options.as_mut_ptr(), no as c_int).max(0) as usize;
+                d.options.truncate(no);
+                d
+            })
+            .collect();
+        // the factions a player knows: every faction's starting commander (a commander no def builds or evolves into,
+        // and no stand-in: `commander_in`'s own tests), whichever the lobby put against us; the setup's sides name theirs
+        let mut com_of: HashMap<String, i32> = HashMap::default();
+        let map = g.map_size();
+        let setup = crate::setup::Setup::read(&g.setup_script(), map.0, map.1);
+        for side in setup.sides.values() {
+            let side = side.to_lowercase();
+            if !com_of.contains_key(&side) {
+                com_of.insert(side.clone(), crate::brain::commander_in(&light, &side));
+            }
+        }
+        let starts = crate::brain::starting_commanders(&light);
+        let light_by_name: HashMap<&str, usize> = light.iter().enumerate().map(|(i, d)| (d.name.as_str(), i)).collect();
+        let light_by_id: HashMap<i32, usize> = light.iter().enumerate().map(|(i, d)| (d.id, i)).collect();
+        let mut want: std::collections::BTreeSet<i32> = std::collections::BTreeSet::new();
+        let mut stack: Vec<i32> = com_of.values().copied().filter(|&c| c >= 0).chain(starts.iter().copied()).collect();
+        while let Some(id) = stack.pop() {
+            if !want.insert(id) {
+                continue;
+            }
+            let Some(&i) = light_by_id.get(&id) else { continue };
+            let d = &light[i];
+            stack.extend(d.options.iter().copied());
+            stack.extend(d.params.values().filter_map(|v| light_by_name.get(v.as_str())).map(|&j| light[j].id));
+        }
+        // a setup whose factions name no commander (a custom side): every def, as before
+        if want.is_empty() {
+            want = ids[..n].iter().copied().collect();
+        }
+        drop(light_by_name);
+        let light_names: HashMap<i32, String> = light.iter().map(|d| (d.id, d.name.clone())).collect();
+        let mut light: HashMap<i32, Def> = light.drain(..).map(|d| (d.id, d)).collect();
+        let ids: Vec<i32> = ids[..n].iter().copied().filter(|id| want.contains(id)).collect();
+        let n = ids.len();
+        g.log(&format!(
+            "[ANV-INIT] defs read in full: {} of {} (the factions' trees from {})",
+            n,
+            n + light.len(),
+            starts.iter().filter_map(|c| light_names.get(c)).cloned().collect::<Vec<_>>().join(",")
+        ));
         // what a weapon can hit is read against the categories the units carry: the bits of every unit that flies, and
         // of every unit that does not. Read against the names "SURFACE"/"UNDERWATER"/"VTOL" no BAR weapon matched - its
         // weapons aim at categories such as NOTSUB (rs118: `armcom_armcomlaser ... r300 ... m64` and every Pawn, Grunt and
@@ -427,9 +491,10 @@ impl Defs {
         let mut seen_w: HashMap<i32, Weapon> = HashMap::default();
         let mut read = |wd: i32| seen_w.entry(wd).or_insert_with(|| weapon(g, wd)).clone();
         for &id in &ids[..n] {
+            let lt = light.remove(&id).unwrap_or_default();
             let mut d = Def {
                 id,
-                name: cstr(cb!(g, UnitDef_getName, id)),
+                name: lt.name,
                 human: cstr(cb!(g, UnitDef_getHumanName, id)),
                 cost_m: cb!(g, UnitDef_getCost, id, rm),
                 cost_e: cb!(g, UnitDef_getCost, id, re),
@@ -490,7 +555,7 @@ impl Defs {
             if d.power <= 0.0 {
                 d.power = d.cost_m + d.cost_e / 60.0;
             }
-            d.params = params(g, |k, v| cb!(g, UnitDef_getCustomParams, id, k, v));
+            d.params = lt.params;
             d.range_grows = d.param("rangexpscale").is_some();
             let mut fdir = [0.0f32; 3];
             cb!(g, UnitDef_FlankingBonus_getDir, id, fdir.as_mut_ptr());
@@ -529,17 +594,8 @@ impl Defs {
             // mobile as the engine decides it (UnitDef::IsImmobileUnit): a move type or flight. canMove alone is not:
             // BAR's labs carry it, for their rally orders (rs008: no lab was a factory, none was ever built)
             d.mobile = d.path_type >= 0 || d.flies;
-            let no = cb!(g, UnitDef_getBuildOptions, id, std::ptr::null_mut(), 0).max(0) as usize;
-            d.options = vec![0; no];
-            let no = cb!(
-                g,
-                UnitDef_getBuildOptions,
-                id,
-                d.options.as_mut_ptr(),
-                no as c_int
-            )
-            .max(0) as usize;
-            d.options.truncate(no);
+            // (the options read in the first pass: those outside the factions' trees are no option of theirs)
+            d.options = lt.options.into_iter().filter(|o| want.contains(o)).collect();
             for m in 0..cb!(g, UnitDef_getWeaponMounts, id) {
                 let wd = cb!(g, UnitDef_WeaponMount_getWeaponDef, id, m);
                 if wd < 0 {
@@ -583,13 +639,23 @@ impl Defs {
         let fn_ = cb!(g, getFeatureDefs, std::ptr::null_mut(), 0).max(0);
         let mut fids = vec![0 as c_int; fn_ as usize];
         let fn_ = cb!(g, getFeatureDefs, fids.as_mut_ptr(), fn_).max(0) as usize;
-        let by_fname: HashMap<String, c_int> =
-            // a slot the engine left unfilled stays 0, no def: `getFeatureDefs` counted 999 and wrote 998 ids, and
-            // `FeatureDef_getName(0)` crashed the engine at load (gate05, tape_0 lines 114408-114411)
-            fids[..fn_.min(fids.len())].iter().filter(|&&f| f > 0).map(|&f| (cstr(cb!(g, FeatureDef_getName, f)), f)).collect();
-        for d in all.iter_mut() {
-            let w = cstr(cb!(g, UnitDef_getWreckName, d.id));
-            if let Some(&f) = by_fname.get(&w) {
+        // the wrecks our defs leave, by name; the feature defs are read only until each is found
+        let wrecks: Vec<String> = all.iter().map(|d| cstr(cb!(g, UnitDef_getWreckName, d.id))).collect();
+        let mut missing: std::collections::BTreeSet<&str> = wrecks.iter().map(|w| w.as_str()).filter(|w| !w.is_empty()).collect();
+        let mut by_fname: HashMap<String, c_int> = HashMap::default();
+        // a slot the engine left unfilled stays 0, no def: `getFeatureDefs` counted 999 and wrote 998 ids, and
+        // `FeatureDef_getName(0)` crashed the engine at load (gate05, tape_0 lines 114408-114411)
+        for &f in fids[..fn_.min(fids.len())].iter().filter(|&&f| f > 0) {
+            if missing.is_empty() {
+                break;
+            }
+            let name = cstr(cb!(g, FeatureDef_getName, f));
+            if missing.remove(name.as_str()) {
+                by_fname.insert(name, f);
+            }
+        }
+        for (d, w) in all.iter_mut().zip(&wrecks) {
+            if let Some(&f) = by_fname.get(w) {
                 d.wreck_m = g.fdef_res(f, rm);
             }
         }
@@ -678,6 +744,7 @@ impl Defs {
             .collect();
         Defs {
             weapon,
+            com_of,
             all: by_id,
             by_name,
             cat_air,
@@ -1035,6 +1102,7 @@ mod tests {
             ..Default::default()
         };
         let defs = Defs {
+            com_of: Default::default(),
             all: vec![],
             by_name: Default::default(),
             cat_air: 0,
@@ -1084,6 +1152,7 @@ mod tests {
             ..Default::default()
         };
         let mut defs = Defs {
+            com_of: Default::default(),
             all: vec![],
             by_name: Default::default(),
             cat_air: 0,
@@ -1146,6 +1215,7 @@ mod tests {
             ..Default::default()
         };
         let defs = Defs {
+            com_of: Default::default(),
             all: vec![],
             by_name: Default::default(),
             cat_air: 0,

@@ -5,6 +5,27 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: decision first, then one narrow search; a 60-minute game in memory 267.6 s -> 32.8 s; next: everything on events
+
+- **The rule** (owner, 2026-12-07): no real game until a 60-minute game in memory (`examples/play.rs`, both teams) runs
+  in 0.6 s (CLAUDE.md). Measured on the vs113 tape: 267.6 s (brain updates 214.9 s, `jobs()` 132.8 s over 7,660 picks,
+  the world's steps 43.2 s). The searches inside every pick: 1.98M tower raid reads, 46k wall checks (40.7 s), 38k tower
+  searches (34.3 s). Engine questions were 1.43M (about 400 a second): the waste was our own asking, not the engine's.
+- **Decision first** (owner: "you ISSUE A DECISION AND ONLY THEN YOU CALL A FUCKING PICK OR A JOB"): `Brain::decided`
+  names what is built next before any site is searched: the same-map winner's next building in their order
+  (`opening_gen.rs`), else the input that binds (energy or metal short over the forecast, `gap_e`/`gap_m`), else what
+  spends what is thrown away; armed buildings only while an armed enemy is in sight or radar now. `jobs()` searches
+  that kind alone (`jobs_of`); a decided job takes its best site, or its nearest when none pays alone (an extractor
+  before its energy priced -23 and the best "site" was one 148 s away at their base that kept nothing). A named
+  building with no job is not named again till the enemies known or our units change (`Brain::no_job`: towers asked
+  1,936 times, none found 1,980 times, sim dec60). Logged as `[ANV-DECIDE]`.
+- **Result** (sim dec60b, vs113 tape, 60 minutes): 32.8 s; brain updates 19.3 s, `jobs()` 3.4 s, world steps 5.9 s,
+  start ~7 s. Still 55x the gate. Per team: builders 4.6 s, army 2.5 s, own 2.4 s, world view 1.7 s: every part still
+  runs on a clock (a slow frame every 15 frames re-reads every unit; the army re-decided every 30 frames; the world
+  model steps every unit every frame). The budget is 2.8 us per team per frame, so nothing may run per frame: the
+  brain wakes on events and on the moments it foresaw, and the world jumps from event to event. That is the next step.
+- Not yet checked: play quality of the decided games against the same-map winners (`tools/ledger.py`).
+
 ## 2026-12-07: vs113 lost at 23:22; the ledger shows the opening regressed from 51903ca on, bisected in memory
 
 - **Result**: LOSS at 23:22 (Comet Catcher Remake 1.8, Armada against Cortex). Killed 4,600, lost 29,706. Below the

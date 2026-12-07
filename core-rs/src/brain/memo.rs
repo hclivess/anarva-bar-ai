@@ -26,6 +26,12 @@ pub enum Forget {
     Frame,
     /// at each new stamp of the inputs the owner gives (an income, the units landed)
     Stamp,
+    /// at each piece of news a builder's pick reads (`Brain::news`, `spot_news_key`: our extractors, towers and labs, the
+    /// claims on them, the enemies known, the economy's class - changed since the last fresh pick): what every pick weighs alike, such
+    /// as a lab's constructor over every spot, is the same answer until then. Forgotten at each update, it was worked
+    /// out again for each builder's pick: 1,598 constructor values over 105,437 spot holds for 186 picks (sim d12,
+    /// vs113 tape, 12:00)
+    News,
     /// kept while in use, across updates (`Brain::period`): once the store holds twice what it held after its last trim,
     /// what was not asked at the update just before the new one is let go (anything that grows without limit is
     /// unacceptable: owner, 2026-12-02). `turn_keeping` says which entries stay whatever their use (a field to a spot:
@@ -68,7 +74,7 @@ impl<K: Hash + Eq, V> Memo<K, V> {
             return;
         }
         match self.forget {
-            Forget::Update | Forget::Frame | Forget::Stamp => i.map.clear(),
+            Forget::Update | Forget::Frame | Forget::Stamp | Forget::News => i.map.clear(),
             Forget::Unused => {
                 if i.base == 0 {
                     i.base = i.map.len();

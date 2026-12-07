@@ -27,6 +27,7 @@ fn main() {
     let g00 = format!("{out}/g00");
     std::fs::create_dir_all(&g00).expect("out dir");
 
+    let t_load = std::time::Instant::now();
     let facts = play::Facts::load(&tape_path).unwrap_or_else(|e| panic!("{tape_path}: {e}"));
     let w = Rc::new(RefCell::new(play::Play::new(facts, teams, seed)));
     let shared: Rc<RefCell<dyn tape::World>> = Rc::new(RefCell::new(play::Shared(w.clone())));
@@ -38,6 +39,7 @@ fn main() {
         })
         .collect();
     let wall = std::time::Instant::now();
+    eprintln!("tape read: {:.2} s", t_load.elapsed().as_secs_f64());
     let mut emit = |t: usize, lines: Vec<String>, logs: &mut Logs| {
         let s = wall.elapsed().as_secs_f64();
         for l in lines {
@@ -57,6 +59,16 @@ fn main() {
         let (g, b) = engine::start(id, cb);
         emit(t, tape::take_log(), &mut logs);
         ais.push((g, b));
+    }
+    eprintln!("start: {:.2} s (the tape read and every brain started)", t_load.elapsed().as_secs_f64());
+    if std::env::var_os("ANV_STARTASKS").is_some() {
+        for t in 0..teams as i32 {
+            let mut v: Vec<_> = tape::asks(t).get(&0).map(|m| m.iter().map(|(k, x)| (x.0, *k)).collect()).unwrap_or_default();
+            v.sort_by(|a, b| b.0.cmp(&a.0));
+            for (n, k) in v.iter().take(12) {
+                eprintln!("  t{t} {n:6} {} {}", k.0, k.1);
+            }
+        }
     }
     let coms: Vec<i32> = ais.iter().map(|(_, b)| b.our_com).collect();
     w.borrow_mut().spawn_commanders(&coms);
@@ -98,10 +110,19 @@ fn main() {
     // each team's units in use each game minute (its own and the enemy's it knows), the mean over its frames: what its
     // questions are set against (`[ANV-ASK]` units=), as `decide --check` counts them on a replay
     let mut units: Vec<std::collections::BTreeMap<i32, (f64, f64)>> = vec![Default::default(); teams];
+    // where the wall time goes: the brains' updates, the world's step, the events delivered (owner, 2026-12-07: "i can
+    // accept 0.6s for 60 minutes"; a 12-minute game took 12.7 s while the brains' own timers summed to ~2.6 s)
+    let (mut t_upd, mut t_step, mut t_ev) = (0.0f64, 0.0f64, 0.0f64);
     for f in 0..=last {
+        let t0 = std::time::Instant::now();
         deliver(&mut ais, &mut logs, &mut emit, Some(f), true);
+        let t1 = std::time::Instant::now();
         w.borrow_mut().step();
+        let t2 = std::time::Instant::now();
         deliver(&mut ais, &mut logs, &mut emit, Some(f), false);
+        t_upd += (t1 - t0).as_secs_f64();
+        t_step += (t2 - t1).as_secs_f64();
+        t_ev += t2.elapsed().as_secs_f64();
         for (t, (_, b)) in ais.iter().enumerate() {
             let u = units[t].entry(f / (30 * 60)).or_insert((0.0, 0.0));
             u.0 += (b.world.own.len() + b.world.enemies.len()) as f64;
@@ -216,9 +237,12 @@ fn main() {
     let _ = writeln!(summary, "unanswered questions: {:?}", p.misses);
     for t in 0..teams {
         let (m, first) = tape::misses(t as i32);
-        let _ = writeln!(summary, "team {t} misses: {m:?} first {first:?}");
+        let _ = writeln!(summary, "wall: updates {t_upd:.2} s, world steps {t_step:.2} s, events {t_ev:.2} s");
+    eprintln!("wall: updates {t_upd:.2} s, world steps {t_step:.2} s, events {t_ev:.2} s");
+    let _ = writeln!(summary, "team {t} misses: {m:?} first {first:?}");
     }
     eprintln!("units at the end: {built:?}");
     eprintln!("unanswered: {:?}", p.misses);
+    eprintln!("PROF ms: other frames, slow frames, order watch, army own frame, picks, army run, follow_plan, jobs, weigh_builder, -, -, -: {:?}", SkirmishAI::brain::PROF.iter().map(|x| x.load(std::sync::atomic::Ordering::Relaxed)/1000).collect::<Vec<_>>());
     eprintln!("{last} frames in {:.1}s", wall.elapsed().as_secs_f64());
 }

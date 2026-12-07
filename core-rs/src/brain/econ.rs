@@ -209,11 +209,11 @@ pub struct Plan {
     /// the economy's state (metal, energy) when made: `Brain::eco_class`
     pub eco: (u8, u8),
     pub frame: i32,
-    /// the stores its order foresaw, metal and energy at each whole second from `frame` (sim::Out::m_path, e_path): the
+    /// the stores its order foresaw, metal and energy at each whole second from `frame` (sim::Out::m_path, e_path), and their sizes then (m_cap, e_cap): the
     /// plan is weighed again when the economy leaves the state it foresaw, not when it reaches one the plan's own jobs
     /// bring about (self06: an energy store crossing empty, as the jobs planned drew it, threw the plan away four
     /// times, 2-15 s of search each and another job each time). None: no forecast kept, the state when made is the test
-    pub path: Option<std::rc::Rc<(Vec<f32>, Vec<f32>)>>,
+    pub path: Option<std::rc::Rc<(Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>)>>,
     /// whether energy bound (`Eco::p_e` above its floor) when its jobs were priced: every job's value was weighed at
     /// that price, so the plan is weighed again when it turns. Its forecast foreseeing the store empty is no test of
     /// this: self102's commander kept a plan searched at frame 1 (`pE=0.017`, nothing drawing yet) of 3 Solars, the lab
@@ -1402,6 +1402,24 @@ impl Brain {
         (self.wreck_gen, self.base_gen, self.world.enemy_gen, claims, self.eco_class(g, eco))
     }
 
+    /// What a constructor's value over the spots reads (`memo::Forget::News`): the extractors, towers and labs of ours
+    /// (each begun or done), the claims on extractor and tower sites, the enemies known and the economy's class. Not the
+    /// whole pick's key: every Solar begun or claimed moved it, and the news came at 31 of 39 picks (sim p4, vs113 tape,
+    /// 4:00), each one every lab's constructors weighed again over every spot
+    pub fn spot_news_key(&self, g: &Game, eco: &Eco) -> u64 {
+        let counts = |def: i32| self.def(def).is_some_and(|d| !d.mobile && (d.is_mex() || d.is_armed() || d.factory));
+        let mix = |h: u64, x: u64| (h ^ x).wrapping_mul(0x100_0000_01b3);
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for o in self.world.own.values().filter(|o| counts(o.def)) {
+            h = mix(h, (o.id as u32 as u64) << 1 | u64::from(o.done));
+        }
+        for c in self.claims.iter().filter(|c| counts(c.0)) {
+            h = mix(h, (c.0 as u32 as u64) << 32 ^ c.1.x.to_bits() as u64 ^ (c.1.z.to_bits() as u64).rotate_left(16));
+        }
+        let (a, b) = self.eco_class(g, eco);
+        mix(mix(h, self.world.enemy_gen), (a as u64) << 8 | b as u64)
+    }
+
     /// The builder's kept plan, followed when nothing it rests on changed: its next job is issued as a full pick would
     /// issue it, without weighing every job again. Returns false when there is no plan or it is stale (logged with the
     /// reason, `[ANV-PLAN] ... stale`), and the full pick runs
@@ -1499,10 +1517,14 @@ impl Brain {
                 // foresaw done (an extractor's 50 metal), and 2050 set against today's 2000 read as wasting while ours, full
                 // and spending what it earns, read ok (gate14 replayed f=33136: a 6 s old plan of 16 jobs thrown away,
                 // `economy (0, 2) m=2000 ... foresaw (1, 2) m=2050`, for the same job)
+                // and at the size it had then: a store full at the forecast's 1100 is full, not 100 short of today's
+                // 1200 (vs113 f=2491, the seeded winners' opening thrown away on `e=1200 where it foresaw e=1100`)
                 let at = |k: usize| {
                     let mut e = eco.clone();
-                    e.m_cur = p.0[k].min(eco.m_sto);
-                    e.e_cur = p.1[k].min(eco.e_sto);
+                    e.m_sto = p.2.get(k).copied().unwrap_or(eco.m_sto);
+                    e.e_sto = p.3.get(k).copied().unwrap_or(eco.e_sto);
+                    e.m_cur = p.0[k].min(e.m_sto);
+                    e.e_cur = p.1[k].min(e.e_sto);
                     self.eco_class(g, &e)
                 };
                 // in whole steps of the forecast, rounded up: it moves a second at a time (sim::STEP), and a span under a
@@ -1978,7 +2000,144 @@ impl Brain {
         *t = std::time::Instant::now();
     }
 
+    /// The player's opening buildings not yet ours, as far ahead as the plan looks (`opening_gen.rs`): each building
+    /// of ours takes the player's first of its def. Empty once the opening is built, or with no opening for this map and
+    /// side
+    pub fn opening_left(&self, g: &Game, side: Option<&str>, h: f32) -> Vec<(&'static str, f32)> {
+        let mapn = self.setup.game.get("mapname").unwrap_or("").trim().to_lowercase();
+        let op = super::opening_gen::OPENINGS
+            .iter()
+            .find(|o| Some(o.1) == side && !o.0.is_empty() && o.0.to_lowercase() == mapn)
+            .or_else(|| super::opening_gen::OPENINGS.iter().find(|o| Some(o.1) == side && o.0.is_empty()));
+        let Some(&(_, _, _, _, items)) = op else { return Vec::new() };
+        let mut have: BTreeMap<&str, usize> = BTreeMap::new();
+        for o in self.world.own.values() {
+            if let Some(d) = self.def(o.def) {
+                if let Some(it) = items.iter().find(|it| it.0 == d.name) {
+                    *have.entry(it.0).or_default() += 1;
+                }
+            }
+        }
+        let until = g.frame as f32 / FPS + h;
+        items
+            .iter()
+            .filter(|(u, _, _)| match have.get_mut(*u) {
+                Some(c) if *c > 0 => {
+                    *c -= 1;
+                    false
+                }
+                _ => true,
+            })
+            .filter(|(_, _, t)| *t <= until)
+            .map(|(u, d, _)| (*u, *d))
+            .collect()
+    }
+
+    /// The decision, before any site is searched (owner, 2026-12-07: "you ISSUE A DECISION AND ONLY THEN YOU CALL A
+    /// FUCKING PICK OR A JOB"): what the economy lacks, read off the one forecast every price reads (`Eco::gap_e`,
+    /// `gap_m`, `e_thrown`, `spill_m`), and only the builder's options that answer it are searched. Searching every
+    /// option at every site and keeping the best cost 12.6 ms a pick, 7,660 picks in a 60-minute game in memory (sim t60,
+    /// vs113 tape: `jobs=96215/7660`, walls 46k and towers 38k of those searches), where a player who sees energy short
+    /// puts up energy. In order:
+    /// - the player's opening while it has buildings left: their order is the decision;
+    /// - the input that held the jobs back longer over the horizon, at what each costs to make (a second of energy short
+    ///   at `e_make` metal an energy against one of metal short): energy makers, or extractors (with converters while the
+    ///   forecast throws energy away);
+    /// - neither held them back and the forecast throws metal or energy away: what spends it (labs, turrets, radar...);
+    /// - an armed enemy known adds the armed buildings to any of these: a raid is not an economy's shortage.
+    ///
+    /// None: every option (nothing binds and nothing is thrown away, or no option answers)
+    pub fn decided(&self, g: &Game, eco: &Eco, b: &Def, h: f32, skip: &[i32]) -> Option<(String, Vec<i32>)> {
+        let opts: Vec<&Def> =
+            b.options.iter().filter_map(|&o| self.def(o)).filter(|d| !d.mobile && !skip.contains(&d.id)).collect();
+        let is_energy = |d: &Def| energy_rate(d, g) > 0.0 && d.weapons.is_empty() && !d.factory && !d.is_mex();
+        let is_conv = |d: &Def| d.param("energyconv_capacity").is_some();
+        let pick = |f: &dyn Fn(&Def) -> bool| -> Vec<i32> { opts.iter().filter(|d| f(d)).map(|d| d.id).collect() };
+        // an armed enemy in our sight or radar now: one seen once and gone is no raid on us now (every tower kind was
+        // added to every decision for the rest of the game after the first one seen, sim dec12d)
+        let threat = self
+            .world
+            .enemies
+            .values()
+            .any(|e| (e.los || e.radar) && self.def(e.def).is_some_and(|d| d.mobile && d.is_armed() && !d.builder));
+        let with_threat = |mut v: Vec<i32>| {
+            if threat {
+                let add: Vec<i32> = opts.iter().filter(|d| d.is_armed() && !v.contains(&d.id)).map(|d| d.id).collect();
+                v.extend(add);
+            }
+            v
+        };
+        let side = b.name.get(..3).map(|p| if p == "arm" { "armada" } else { "cortex" });
+        let left = self.opening_left(g, side, h);
+        // their next building this builder can put up: the order is the decision, one kind at a time, as the player
+        // made it (every kind left in the horizon at once was 15 kinds searched a pick, dec12)
+        if let Some((k, d)) = left.iter().enumerate().find_map(|(k, l)| opts.iter().find(|d| d.name == l.0).map(|d| (k, d))) {
+            return Some((format!("the player's opening, {} of {} left", k + 1, left.len()), with_threat(vec![d.id])));
+        }
+        let ge: f32 = eco.gap_e.iter().sum::<f32>() * eco.e_make;
+        let gm: f32 = eco.gap_m.iter().sum();
+        let thrown_e: f32 = eco.e_thrown.iter().sum();
+        let (why, v) = if ge > gm {
+            (format!("energy short (gap {ge:.0} metal-eq against metal {gm:.0})"), pick(&is_energy))
+        } else if gm > 0.0 {
+            let mut v = pick(&|d: &Def| d.is_mex());
+            if thrown_e > 0.0 {
+                v.extend(pick(&is_conv));
+            }
+            (format!("metal short (gap {gm:.0} against energy {ge:.0}, energy thrown {thrown_e:.0})"), v)
+        } else if eco.spill_m > 0.0 || thrown_e > 0.0 {
+            (
+                format!("nothing short, thrown away metal {:.0} energy {thrown_e:.0}: spending", eco.spill_m),
+                pick(&|d: &Def| !d.is_mex() && !is_energy(d) && !is_conv(d)),
+            )
+        } else {
+            return None;
+        };
+        if v.is_empty() {
+            return None;
+        }
+        Some((why, with_threat(v)))
+    }
+
+    /// The decision (`decided`), then the search for it alone; every option only when the decision's found nothing
     pub fn jobs(&self, g: &Game, eco: &Eco, bid: i32) -> Vec<Pick> {
+        let Some(b) = self.world.own.get(&bid).and_then(|o| self.def(o.def)) else {
+            return vec![];
+        };
+        let h = self.horizon(g);
+        self.decided_now.set(false);
+        // a decided building with no job for this builder (a tower where no raid reaches: the tower kind places one
+        // only against a raid) is passed over for the next decision, each building at most once a pick
+        let news = (self.world.enemy_gen, self.world.own.len());
+        let mut skip: Vec<i32> =
+            self.no_job.borrow().iter().filter(|(k, v)| k.0 == b.id && **v == news).map(|(k, _)| k.1).collect();
+        let known = skip.len();
+        while let Some((why, only)) = self.decided(g, eco, b, h, &skip) {
+            let names: Vec<&str> = only.iter().filter_map(|&o| self.def(o)).map(|d| d.name.as_str()).collect();
+            g.log(&format!("[ANV-DECIDE] f={} u={bid} {why}: {}", g.frame, names.join(",")));
+            let out = self.jobs_of(g, eco, bid, Some(&only));
+            self.decided_now.set(!out.is_empty());
+            if !out.is_empty() || self.budget.cut() {
+                return out;
+            }
+            g.log(&format!("[ANV-DECIDE] f={} u={bid} no job for it: the next", g.frame));
+            let mut nj = self.no_job.borrow_mut();
+            nj.retain(|_, v| *v == news);
+            for &o in &only {
+                nj.insert((b.id, o), news);
+            }
+            skip.extend(only);
+        }
+        if skip.len() > known {
+            g.log(&format!("[ANV-DECIDE] f={} u={bid} no decision left: every option", g.frame));
+        } else {
+            g.log(&format!("[ANV-DECIDE] f={} u={bid} nothing short, nothing thrown away: every option", g.frame));
+        }
+        self.jobs_of(g, eco, bid, None)
+    }
+
+    /// The jobs of the options given (every option: None), each at its sites, priced and ordered
+    pub fn jobs_of(&self, g: &Game, eco: &Eco, bid: i32, only: Option<&[i32]>) -> Vec<Pick> {
         let mut tj = std::time::Instant::now();
         self.site_miss.borrow_mut().clear();
         let Some(o) = self.world.own.get(&bid) else {
@@ -2017,6 +2176,7 @@ impl Brain {
             .copied()
             .filter(|&o| self.def(o).is_some_and(|d| d.factory))
             .chain(b.options.iter().copied().filter(|&o| self.def(o).is_none_or(|d| !d.factory)))
+            .filter(|o| only.is_none_or(|v| v.contains(o)))
             .collect();
         for &opt in &opts {
             // the pick is cut for this frame (`may_miss`): its finds are kept, the rest is looked at next frame
@@ -4476,6 +4636,13 @@ impl Brain {
             self.budget.miss_over.set(false);
             let retry = self.pick_cut == Some((bid, queued));
             if !retry {
+                // the news a fresh pick reads: held through a pick cut short, as its update is (`memo_period`)
+                let eco = self.eco(g);
+                let key = self.spot_news_key(g, &eco);
+                let (n, was) = self.news.get();
+                        if was != Some(key) {
+                    self.news.set((n + 1, Some(key)));
+                }
                 self.pick_period.set(self.period());
                 self.pick_frame.set(g.frame);
                 self.pick_tries.set(0);
@@ -4542,6 +4709,7 @@ impl Brain {
     }
 
     fn weigh_builder(&mut self, g: &mut Game, bid: i32) {
+        let _pw = super::ProfOnDrop(8, std::time::Instant::now());
         // weighed now: found nothing again only if `help` finds nothing either
         let found_none = self.found_nothing.remove(&bid).is_some();
         // a dropped build order is no job: its spend must not price the builder's next pick (rs043: an order given
@@ -4596,7 +4764,10 @@ impl Brain {
             || g.unit_order_count(bid) > 0;
         // the kept plan first, while nothing it rests on changed; a pick cut short is a full pick under way
         let fresh = self.pick_jobs.as_ref().is_none_or(|p| p.0 != bid);
-        if fresh && self.follow_plan(g, bid) {
+        let tf = std::time::Instant::now();
+        let followed = fresh && self.follow_plan(g, bid);
+        super::prof(6, tf);
+        if followed {
             return;
         }
         // a builder waiting (helping, or whose last weighing found nothing) is weighed again when something its pick reads
@@ -4668,7 +4839,9 @@ impl Brain {
                 let eco = pre_eco.take().unwrap_or_else(|| self.eco(g));
                 drop(t);
                 let t = TimeOnDrop::new(self, "jobs");
+                let tj = std::time::Instant::now();
                 let jobs = self.jobs(g, &eco, bid);
+                super::prof(7, tj);
                 drop(t);
                 if self.budget.cut() {
                     self.search_end(bid, "cut.jobs");
@@ -4695,7 +4868,7 @@ impl Brain {
         // at 2:39. The winner from the same start, 1415ee6a team 0: middle extractor 0:14, Tidal 0:46, lab 0:54 by the
         // pond, the corner extractor by a Construction Bot at 2:31)
         let mut new_plan = None;
-        let mut new_path: Option<std::rc::Rc<(Vec<f32>, Vec<f32>)>> = None;
+        let mut new_path: Option<std::rc::Rc<(Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>)>> = None;
         if let Some((bd, cur)) = self
             .world
             .own
@@ -5269,7 +5442,12 @@ impl Brain {
                             .collect();
                         self.plan_paths
                             .borrow_mut()
-                            .insert(key, std::rc::Rc::new((std::mem::take(&mut out.m_path), std::mem::take(&mut out.e_path))));
+                            .insert(key, std::rc::Rc::new((
+                                std::mem::take(&mut out.m_path),
+                                std::mem::take(&mut out.e_path),
+                                std::mem::take(&mut out.m_cap),
+                                std::mem::take(&mut out.e_cap),
+                            )));
                     }
                     // what the plan has realized by the horizon: each job its value for the share of the horizon it
                     // stands (the search's measure, value x seconds waited, turned around); a lab, what it makes. Its
@@ -5525,6 +5703,10 @@ impl Brain {
                     // worth (sim self26: the lab fifth and one Solar after it, the store full 0:40-12:00 with energy
                     // empty, `wasteM=251..556` a 30 s)
                     let spill = out.m_waste * eco.p_m + out.e_waste * eco.e_floor;
+                    // the plan's terms apart, logged with it: what its jobs make kept from the raid (`v=`), its lab's
+                    // constructors' spots (`x=`) and what it spills, so a lab's place shows which term moved it (vs113
+                    // f=196 in memory: the lab 8th after six Solars at 525648, first at 452800, `x` 34993 against 17413)
+                    let base = got;
                     let got = got + expand - spill;
                     let held = -got;
                     if clock && !free {
@@ -5546,7 +5728,7 @@ impl Brain {
                     Some((
                         held,
                         format!(
-                            "lab{lab_at} b{} made={made:.0} x={expand:.0} spill={spill:.0} ",
+                            "lab{lab_at} b{} made={made:.0} v={base:.0} x={expand:.0} spill={spill:.0} ",
                             out.builders
                         ) + &out.done[k0..]
                             .iter()
@@ -5613,9 +5795,68 @@ impl Brain {
                 // building's draw, its make, the lab it feeds) is the building's, the same for both. Every job first was
                 // 484 runs in one pick at 1:00 (gate11 replayed: `plans.eval=143/484`, a 157 ms frame), 19 of its 38
                 // jobs extractors
+                let side = jobs.iter().find_map(|j| self.def(j.def)).map(|d| if d.name.starts_with("arm") { "armada" } else { "cortex" });
+                // the map from the start script read once (`Map_getName` is a question the tape never held)
+                let mapn = self.setup.game.get("mapname").unwrap_or("").trim().to_lowercase();
+                let op = super::opening_gen::OPENINGS
+                    .iter()
+                    .find(|o| Some(o.1) == side && !o.0.is_empty() && o.0.to_lowercase() == mapn)
+                    .or_else(|| super::opening_gen::OPENINGS.iter().find(|o| Some(o.1) == side && o.0.is_empty()));
+                let name = |d: i32| self.def(d).map_or(String::new(), |d| d.name.clone());
+                let left: Vec<(&'static str, f32)> = match op {
+                    Some(&(_, _, _, _, items)) => {
+                            // ours already, begun or done: each building of ours takes the player's first of its def
+                            let mut have: BTreeMap<String, usize> = BTreeMap::new();
+                            for o in self.world.own.values() {
+                                *have.entry(name(o.def)).or_default() += 1;
+                            }
+                            // theirs not yet ours, as far ahead as the plan looks: what the player stood before now + h
+                            let until = g.frame as f32 / FPS + h;
+                            let left: Vec<(&str, f32)> = items
+                                .iter()
+                                .filter(|(u, _, _)| match have.get_mut(*u) {
+                                    Some(c) if *c > 0 => {
+                                        *c -= 1;
+                                        false
+                                    }
+                                    _ => true,
+                                })
+                                .filter(|(_, _, t)| *t <= until)
+                                .map(|(u, d, _)| (*u, *d))
+                                .collect();
+                            // in the order the last search tuned them to, the player's for those it had not weighed: the passes
+                            // then move only what the game changed since. Begun afresh from the player's each search, the
+                            // passes ran the plan 649 times in a frame of 78 ms (perf_check vs109, 1:00); cut to one pass each
+                            // way, they lost what they had found (sim seed12d: 12 cells of the ledger against 14)
+                            let left: Vec<(&str, f32)> = {
+                                let tuned = self.opening_tuned.borrow();
+                                let mut taken = vec![false; tuned.len()];
+                                let mut keyed: Vec<(usize, (&str, f32))> = left
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, &it)| {
+                                        let at = (0..tuned.len()).find(|&j| !taken[j] && tuned[j].0 == it.0 && tuned[j].1 == it.1);
+                                        if let Some(j) = at {
+                                            taken[j] = true;
+                                        }
+                                        (at.unwrap_or(tuned.len() + i), it)
+                                    })
+                                    .collect();
+                                keyed.sort_by_key(|x| x.0);
+                                keyed.into_iter().map(|x| x.1).collect()
+                            };
+                        left
+                    }
+                    None => Vec::new(),
+                };
+                // while the player's opening has buildings left, it is the plan and its fine-tune the search: the search
+                // over every first, the lab's steps and the energy copies ran beside it and decided nothing (perf_check
+                // vs109 at 1:00: 649 runs of the plan in a frame of 79 ms, its answer only logged)
+                let seeded = !left.is_empty();
                 let heads: Vec<usize> = best
                     .iter()
                     .enumerate()
+                    .filter(|_| !seeded)
                     .filter(|&(k, &m)| !best[..k].iter().any(|&x| jobs[live[x]].def == jobs[live[m]].def))
                     .map(|(_, &m)| m)
                     .collect();
@@ -5663,8 +5904,12 @@ impl Brain {
                         let Some(r) = eval(&o) else { continue };
                         if Some(f0) == lead_first && Some(f0) != lab_m {
                             if let Some(p) = o.iter().position(|&m| Some(m) == lab_m) {
-                                let made = r.1.split_whitespace().find(|w| w.starts_with("made=")).unwrap_or("");
-                                curve.push(format!("{p}:{:.0}{}", -r.0, if made.is_empty() { String::new() } else { format!("/{made}") }));
+                                let terms: Vec<&str> = r
+                                    .1
+                                    .split_whitespace()
+                                    .filter(|w| ["made=", "v=", "x=", "spill="].iter().any(|k| w.starts_with(k)))
+                                    .collect();
+                                curve.push(format!("{p}:{:.0}/{}", -r.0, terms.join("/")));
                             }
                         }
                         let b = by_near.entry((f0, near)).or_insert(f32::INFINITY);
@@ -5899,25 +6144,34 @@ impl Brain {
                                     }
                                 }
                             }
+                            // later, a step at a time while each gains; earlier, through every energy job before it
+                            // even past a step that loses, and only then to the first loss: the copies went in just before
+                            // the lab (where energy first fell short) and the lab's worth over them is not one slope. Ended
+                            // at the first loss, the lab stayed behind six Solars whatever the steps beyond paid (vs113
+                            // tape in memory, f=196: the lab's steps at `e+0` read 96122, 95946, 96234 from the 1st to the
+                            // 3rd; with its copies the plan kept extractor, Solar x6, Bot Lab at 1:32, the constructor at
+                            // 2:37; the 3 same-map winners: 2 energy before the plant at 1:09-1:21). One run a copy
                             for dir in [1isize, -1] {
-                                while let Some(p) = bo.iter().position(|&m| m == l) {
+                                let mut probe = bo.clone();
+                                while let Some(p) = probe.iter().position(|&m| m == l) {
                                     let q = p as isize + dir;
-                                    if q < 1 || q as usize >= bo.len() {
+                                    if q < 1 || q as usize >= probe.len() {
                                         break;
                                     }
-                                    let mut o = bo.clone();
-                                    o.swap(p, q as usize);
+                                    let past_energy = dir < 0 && jobs[live[probe[q as usize]]].what == "energy";
+                                    probe.swap(p, q as usize);
                                     *resume.borrow_mut() = None;
                                     rec_out.borrow_mut().take();
-                                    match eval(&o) {
+                                    match eval(&probe) {
                                         Some(r) if r.0 < bv => {
                                             bv = r.0;
                                             bn = r.1.clone();
-                                            bo = o;
+                                            bo = probe.clone();
                                             let extra = bo.len() - bo.iter().enumerate().filter(|(k, m)| !bo[..*k].contains(m)).count();
                                             let name = kind.and_then(|out| self.def(jobs[out].def)).map_or(String::new(), |d| format!("{} ", d.name));
                                             tried.push((bo[0], bv, format!("e+{extra} {name}") + &r.1));
                                         }
+                                        Some(_) if past_energy => {}
                                         _ => break,
                                     }
                                 }
@@ -5985,6 +6239,136 @@ impl Brain {
                         }
                         // the lab kind was chosen on the full order: on another, the kept lab stands
                         None => lab_swap = None,
+                    }
+                }
+                // The best player's opening, from its first building not yet ours, then fine-tuned. Owner, 2026-12-07:
+                // "cant you just start by replaying an exact build order of the best player using your fucking priority
+                // thing and then finetune it?" The search scored its own openings and put the players' below them: one
+                // extractor until 4:00 and the lab at 1:32 behind six Solars (vs112, vs113), while every one of the 218
+                // players of the 110 1v1 replays opens with 2-3 extractors and 2-3 energy before a lab at ~63 s (winners
+                // and losers alike, `runs/replays.db`). The order is the player's (`opening_gen.rs`, from
+                // `tools/gen_opening.py`: the best 1v1 winner on this map and faction, else on any map), each building
+                // on our job of the same def nearest the player's distance from their start; the rest of the search's
+                // order follows. It departs from the player one swap of neighbours at a time, each only where the plan's
+                // value gains, and each departure is logged (`[ANV-OPENING]`). Done when every building of it is ours
+                if let Some(&(omap, _, rid, skill, items)) = op {
+                    let mut seed: Vec<usize> = Vec::new();
+                    let mut seed_items: Vec<(&'static str, f32)> = Vec::new();
+                    let mut kind: Option<(usize, usize)> = None;
+                    let mut missing: Vec<&str> = Vec::new();
+                    for &(u, d) in &left {
+                        // the lab: the site's kept lab, or the lab of the player's kind on the same site
+                        if let Some(l) = lab_m.filter(|&l| {
+                            name(jobs[live[l]].def) == u || alts.iter().any(|a| a.0 == live[l] && name(jobs[a.1].def) == u)
+                        }) {
+                            if !seed.contains(&l) {
+                                if name(jobs[live[l]].def) != u {
+                                    kind = alts.iter().find(|a| a.0 == live[l] && name(jobs[a.1].def) == u).map(|a| (l, a.1));
+                                }
+                                seed.push(l);
+                                seed_items.push((u, d));
+                            }
+                            continue;
+                        }
+                        // the rest: our job of that def nearest the player's distance from their start; an energy
+                        // building repeats (its copies), any other is taken once
+                        let pick = (0..n)
+                            .filter(|&m| name(jobs[live[m]].def) == u)
+                            .filter(|&m| jobs[live[m]].what == "energy" || !seed.contains(&m))
+                            .min_by(|&a, &b| {
+                                let da = (jobs[live[a]].pos.d2(&self.home) - d).abs();
+                                let db = (jobs[live[b]].pos.d2(&self.home) - d).abs();
+                                da.total_cmp(&db)
+                            });
+                        match pick {
+                            Some(m) => {
+                                seed.push(m);
+                                seed_items.push((u, d));
+                            }
+                            None => {
+                                if !missing.contains(&u) {
+                                    missing.push(u)
+                                }
+                            }
+                        }
+                    }
+                    if !seed.is_empty() {
+                        let k = seed.len();
+                        let mut o = seed.clone();
+                        o.extend(order.iter().copied().filter(|&m| jobs[live[m]].what == "energy" || !seed.contains(&m)));
+                        let set_kind = |kind: Option<(usize, usize)>| {
+                            lab_as.set(kind.map(|(l, out)| (l, jobs[out].def)));
+                            flows_kept.borrow_mut().clear();
+                        };
+                        set_kind(kind);
+                        let run = |o: &[usize]| {
+                            *resume.borrow_mut() = None;
+                            rec_out.borrow_mut().take();
+                            eval(o)
+                        };
+                        let show = |o: &[usize]| {
+                            o[..k]
+                                .iter()
+                                .map(|&m| match kind {
+                                    Some((l, out)) if l == m => name(jobs[out].def),
+                                    _ => name(jobs[live[m]].def),
+                                })
+                                .collect::<Vec<_>>()
+                                .join(",")
+                        };
+                        if let Some(r0) = run(&o) {
+                            let (mut bv, mut bn) = (r0.0, r0.1.clone());
+                            let start = show(&o);
+                            let mut moves: Vec<String> = Vec::new();
+                            // `ANV_NOTUNE` set: the player's order played exactly, the experiment the fine-tune is judged
+                            // against (sim seed12n: 12 cells of the ledger, the plant at 1:27; tuned, seed12c: 14, the
+                            // plant at 1:36, income 20.4 at 4:00 against 15.8, extractors 33 at 12:00 against 25)
+                            let mut gained = std::env::var_os("ANV_NOTUNE").is_none();
+                            while gained {
+                                gained = false;
+                                for p in 0..k.saturating_sub(1) {
+                                    if o[p] == o[p + 1] {
+                                        continue;
+                                    }
+                                    let mut t = o.clone();
+                                    t.swap(p, p + 1);
+                                    if let Some(r) = run(&t).filter(|r| r.0 < bv) {
+                                        moves.push(format!(
+                                            "{}<->{} +{:.0}",
+                                            name(jobs[live[o[p]]].def),
+                                            name(jobs[live[o[p + 1]]].def),
+                                            bv - r.0
+                                        ));
+                                        bv = r.0;
+                                        bn = r.1;
+                                        o = t;
+                                        seed_items.swap(p, p + 1);
+                                        gained = true;
+                                    }
+                                }
+                            }
+                            *self.opening_tuned.borrow_mut() = seed_items.clone();
+                            let own_best = tried.iter().map(|t| t.1).fold(f32::INFINITY, f32::min);
+                            g.log(&format!(
+                                "[ANV-OPENING] f={} u={bid} player {rid} ({skill:.1}, {}) left {}/{}: {start} got={:.0} -> tuned {} got={:.0} [{bn}] departures: {} | the search's own best got={:.0}{}",
+                                g.frame,
+                                if omap.is_empty() { "any map" } else { omap },
+                                left.len(),
+                                items.len(),
+                                -r0.0,
+                                show(&o),
+                                -bv,
+                                if moves.is_empty() { "none".to_string() } else { moves.join(" ") },
+                                -own_best,
+                                if missing.is_empty() { String::new() } else { format!(" | no job for {}", missing.join(",")) }
+                            ));
+                            won_pace = paces.borrow().get(&bv.to_bits()).copied();
+                            lead = live[o[0]];
+                            order = o;
+                            lab_swap = kind;
+                            searched = true;
+                        }
+                        set_kind(None);
                     }
                 }
             }
@@ -6238,7 +6622,17 @@ impl Brain {
                 }
             }
         }
-        let Some(j) = jobs.into_iter().find(|j| j.value > 0.0) else {
+        // a decided job is taken at its best site: the decision said whether (`decided`), the value only where
+        // with none paying alone (an extractor before its energy: `v=-23` at 0:00, sim dbg), the decided kind at its
+        // nearest site, as a player sent for an extractor takes the closest open spot: its best value then was a far
+        // spot that kept nothing (`kept=0`, v=0, 148 s from our start at their base, sim dec12c)
+        let decided = self.decided_now.get();
+        let jobs = if decided && !jobs.iter().any(|j| j.value > 0.0) {
+            jobs.into_iter().min_by(|a, b| a.busy.total_cmp(&b.busy)).into_iter().collect()
+        } else {
+            jobs
+        };
+        let Some(j) = jobs.into_iter().find(|j| decided || j.value > 0.0) else {
             // with no job paying, the nearest lab frame of ours: `job_lab` weighed it at the build power of every builder
             // with no job (`spare`), so the builder that finds none goes there, as a player puts the spare constructors
             // on the advanced lab (vs103: `bp=990` weighed, one builder on the Advanced Bot Lab from 12:00, 81% at 21:00)
@@ -6297,7 +6691,7 @@ impl Brain {
         eco: &Eco,
         bid: i32,
         seq: std::collections::VecDeque<(Pick, bool)>,
-        path: Option<std::rc::Rc<(Vec<f32>, Vec<f32>)>>,
+        path: Option<std::rc::Rc<(Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>)>>,
         wreck_rate: Option<f32>,
         frame: i32,
     ) {

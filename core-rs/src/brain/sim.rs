@@ -167,6 +167,11 @@ pub struct Out {
     /// stores at each whole second
     pub m_path: Vec<f32>,
     pub e_path: Vec<f32>,
+    /// the stores' sizes at each whole second: a store full in the forecast is full at the size it had then, one Solar
+    /// fewer done (vs113 f=2491: `e=1200 where it foresaw e=1100`, both full, read against today's 1200 as room and the
+    /// winners' opening thrown away)
+    pub m_cap: Vec<f32>,
+    pub e_cap: Vec<f32>,
     /// at each whole second, what one more of each would have bought: energy/s the jobs and the upkeep wanted beyond
     /// what came, only while energy held them back more than metal did (`e_gap`); metal/s likewise (`m_gap`). Recorded
     /// only for a state that asks (`State::gaps`): the plan search's runs read none of them. The one count every price and
@@ -212,6 +217,8 @@ pub struct Rec {
     snaps: Vec<Option<std::rc::Rc<Snap>>>,
     m_path: Vec<f32>,
     e_path: Vec<f32>,
+    m_cap: Vec<f32>,
+    e_cap: Vec<f32>,
 }
 
 impl Rec {
@@ -250,6 +257,8 @@ impl State {
         let out = Self::turn(s, hands, 0, 0.0, out, 0.0, secs, &[], Some(crew), Some(&mut rec));
         rec.m_path = out.m_path.clone();
         rec.e_path = out.e_path.clone();
+        rec.m_cap = out.m_cap.clone();
+        rec.e_cap = out.e_cap.clone();
         (out, rec)
     }
 
@@ -283,6 +292,8 @@ impl State {
         let steps = ((snap.t / STEP).round() as usize).min(rec.m_path.len());
         out.m_path = rec.m_path[..steps].to_vec();
         out.e_path = rec.e_path[..steps].to_vec();
+        out.m_cap = rec.m_cap[..steps.min(rec.m_cap.len())].to_vec();
+        out.e_cap = rec.e_cap[..steps.min(rec.e_cap.len())].to_vec();
         let mut new = keep.then(|| {
             let mut snaps = vec![None; crew.pool.len()];
             for (x, v) in rec.snaps.iter().take(j).enumerate() {
@@ -296,6 +307,8 @@ impl State {
         if let Some(r) = new.as_mut() {
             r.m_path = out.m_path.clone();
             r.e_path = out.e_path.clone();
+            r.m_cap = out.m_cap.clone();
+            r.e_cap = out.e_cap.clone();
         }
         (out, new)
     }
@@ -369,6 +382,8 @@ impl State {
                 }) {
                     let m_path = std::mem::take(&mut out.m_path);
                     let e_path = std::mem::take(&mut out.e_path);
+                    let m_cap = std::mem::take(&mut out.m_cap);
+                    let e_cap = std::mem::take(&mut out.e_cap);
                     let snap = std::rc::Rc::new(Snap {
                         s: s.clone(),
                         hands: hands.clone(),
@@ -379,6 +394,8 @@ impl State {
                     });
                     out.m_path = m_path;
                     out.e_path = e_path;
+                    out.m_cap = m_cap;
+                    out.e_cap = e_cap;
                     let free = hands.iter().filter(|h| h.job.is_none()).count();
                     for x in taken..(taken + free).min(c.pool.len()) {
                         if x < r.snaps.len() {
@@ -598,6 +615,8 @@ impl State {
             t += dt;
             out.m_path.push(s.m);
             out.e_path.push(s.e);
+            out.m_cap.push(s.m_sto);
+            out.e_cap.push(s.e_sto);
             if s.gaps {
                 out.e_gap.push(e_gap);
                 out.m_gap.push(m_gap);
@@ -647,6 +666,8 @@ impl State {
                 }
                 out.m_path.extend(std::iter::repeat_n(s.m, n as usize));
                 out.e_path.extend(std::iter::repeat_n(s.e, n as usize));
+                out.m_cap.extend(std::iter::repeat_n(s.m_sto, n as usize));
+                out.e_cap.extend(std::iter::repeat_n(s.e_sto, n as usize));
                 if s.gaps {
                     out.e_gap.extend(std::iter::repeat_n(e_gap, n as usize));
                     out.m_gap.extend(std::iter::repeat_n(m_gap, n as usize));
@@ -745,6 +766,8 @@ impl State {
                     let (m1, e1) = (s.m, s.e);
                     out.m_path.extend((1..=k as usize).map(|j| m1 + dm * j as f32));
                     out.e_path.extend((1..=k as usize).map(|j| e1 + de * j as f32));
+                    out.m_cap.extend(std::iter::repeat_n(s.m_sto, k as usize));
+                    out.e_cap.extend(std::iter::repeat_n(s.e_sto, k as usize));
                     s.m = (m1 + dm * k).clamp(0.0, s.m_sto);
                     s.e = (e1 + de * k).clamp(0.0, s.e_sto);
                     if s.gaps {

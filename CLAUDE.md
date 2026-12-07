@@ -31,6 +31,10 @@ PLAY AGAINST YOURSELF" / "WITHOUT EVER STARTING THE GAME" / "I DONT WANT YOU TO 
 SIMULATIONS AGAINST YOURSELF IN MEMORY NOW" / "YEAH YOU ALSO HAVE THE TAPES" / "PROJECT EVERYTHING YOU LEARN DURING
 THOSE SIMULATIONS BACK INTO OUR ENTIRE ECOSYSTEM AND ALL ITS PARTS WHERE APPLICABLE" / "WRITE IT IN CLAUDE.MD".
 
+- **No real game until the in-memory game is fast** (owner, 2026-12-07: "you wont spend a real game" / "you will achieve
+  0.6s per 60 minutes on the out of game simulation, only then you ll run a game"). A 60-minute game in memory
+  (`examples/play.rs`, both teams) must run in 0.6 s before the next real game; until then every change is judged in
+  memory and on the recorded tapes.
 - **Real games whenever needed** (owner, 2026-12-07: "new rule: you can run a real game whenever you need one"; it
   replaces the 2026-12-04 limit of one real game per 50 in-memory games). A real game is played when it answers what
   the in-memory games can't: the world model or the Brain against the engine, a change against BARb. Every real game

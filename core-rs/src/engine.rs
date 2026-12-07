@@ -34,8 +34,11 @@ pub unsafe fn init(id: c_int, cb: *const SSkirmishAICallback) -> c_int {
 
 /// The AI's start: the brain, the start position chosen and sent (live and in the offline replay alike)
 pub fn start(id: c_int, cb: &'static SSkirmishAICallback) -> (Game, Brain) {
+    let t0 = std::time::Instant::now();
     let mut g = Game::new(id, cb);
+    let t1 = std::time::Instant::now();
     let mut b = Brain::new(&mut g);
+    let t2 = std::time::Instant::now();
     // the starts our allies sent before us (x, z pairs), taped so the replay sees them as the game did
     let ally = g.ally;
     let seen = crate::tape::shared(id, &format!("Anv_allyStarts {ally}"), || {
@@ -58,6 +61,14 @@ pub fn start(id: c_int, cb: &'static SSkirmishAICallback) -> (Game, Brain) {
     SENT.with(|s| s.borrow_mut().push((ally, p.x, p.z)));
     b.start_sent = Some(p);
     g.log(&format!("[ANV-START] sent ({:.0},{:.0}) r={r}", p.x, p.z));
+    // the start's own cost: the game's facts read, the brain built, the start chosen (the in-memory game's 8 s before
+    // frame 0, 2026-12-07)
+    g.log(&format!(
+        "[ANV-TIME] start ms: game={:.0} brain={:.0} start={:.0}",
+        (t1 - t0).as_secs_f64() * 1e3,
+        (t2 - t1).as_secs_f64() * 1e3,
+        t2.elapsed().as_secs_f64() * 1e3
+    ));
     (g, b)
 }
 

@@ -136,7 +136,8 @@ impl Brain {
     }
 
     /// The largest half-diagonal of a building any side can put up (`footprint_half`): how near another footprint a
-    /// site's answer can be changed by it
+    /// site's answer can be changed by it. Any side in this game: the defs read in full are the factions' trees
+    /// (defs.rs), so a scavenger's or a raptor's building no player puts up no longer widens it
     pub fn site_half(&self) -> f32 {
         if let Some(h) = self.pt_halves.peek(&i32::MIN) {
             return h;
