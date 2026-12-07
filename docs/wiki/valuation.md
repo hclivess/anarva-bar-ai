@@ -54,6 +54,12 @@ own make, capped at its def's `make_m`, so reclaim does not count as income: a f
 once (rs209 17:07-19:13: read as income, `mInc=38.9-52.7` against 11-15 from the extractors planned 13 labs and plants
 in 2 minutes, all of them lost unfinished). With no unit of ours done, it is the engine's income.
 
+A make is kept once two reads a slow update apart agree. The engine answers the last two slow updates' make
+(`CUnit::UpdateResources`), so a new extractor answers 0, then half, then its make; until its answer settles, a paid
+extractor counts its spot's metal x its extraction. Its first 0 kept as a fact, vs112 read `mInc=2.0` (the commander's
+make) from the 0:09 extractor to 33:00 against the harness's 4.3, and the opening put five Solars and the lab before a
+second extractor (sim op119 on vs112's tape did the same; with the fix, sim op120: extractors 0:06 and 0:18).
+
 ## Prices (`eco`, econ.rs:212; the `Eco` struct, econ.rs:84)
 
 | Field | Meaning |

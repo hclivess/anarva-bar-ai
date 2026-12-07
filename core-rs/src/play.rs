@@ -373,8 +373,12 @@ pub struct Unit {
     aim: Option<i32>,
     /// an extractor's metal spot value
     spot: f32,
-    /// metal this unit made in the last frame (`Unit_getResourceMake`)
+    /// what the engine answers for this unit's make a second (`Unit_getResourceMake`): its last two slow updates' adds,
+    /// summed at the start of a slow update before it adds its own (Recoil `CUnit::UpdateResources`,
+    /// `resourcesMakeI + resourcesMakeOld`), so a new maker answers 0, then half, then its make
     made: [f32; 2],
+    /// the make a second of its last two slow updates, the newest first
+    made_hist: [[f32; 2]; 2],
     /// a converter's energy use a second, set by BAR's converter gadget at its team pass (`"uue"`); its make is this
     /// times its efficiency (`"umm"`), paid at the unit's slow update
     conv_use: f32,
@@ -872,6 +876,7 @@ impl Play {
                 aim: None,
                 spot,
                 made: [0.0; 2],
+                made_hist: [[0.0; 2]; 2],
                 conv_use: 0.0,
                 rest_from: self.frame,
                 reclaimed: 0.0,
@@ -1006,7 +1011,9 @@ impl Play {
             tm.cur[1] += made[1] * du;
             tm.acc[0][0] += made[0] * du;
             tm.acc[0][1] += made[1] * du;
-            self.units.get_mut(&u).expect("live").made = made;
+            let x = self.units.get_mut(&u).expect("live");
+            x.made = [(x.made_hist[0][0] + x.made_hist[1][0]) / 2.0, (x.made_hist[0][1] + x.made_hist[1][1]) / 2.0];
+            x.made_hist = [made, x.made_hist[0]];
         }
         // converters: BAR's gadget (`game_energy_conversion.lua` GameFrame) takes one team a frame, each once in 15
         // (`resourceRefreshRate`): the energy above the level, `eCur - eStor * mmLevel`, is spread over the converters by

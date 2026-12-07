@@ -195,7 +195,10 @@ frame, 2026-12-04), air, cloak,
 stockpiles and the D-gun, idle engagement by move state (an idle unit chases a target within its range plus `200 x moveState^2` and returns on its leash, Recoil `CMobileCAI::GenerateAttackCmd`, MobileCAI.cpp:1217; a mobile unit takes its lab's move state unless its def sets one, Unit.cpp:359-363, the Hammer holds position, armham.lua:22: the model's idle units fire only at what is in reach, 2026-12-06). The 2026-12-04 audit against Recoil and BAR source adds: sight and radar traced
 over the ground (ours are circles), splash, veterancy, firing only at what is seen,
 construction decay, build stance and yard delays. The opening's pace: the world built vs110's first minutes about a
-third sooner than the engine did (vs110 against sim op111, the same orders; 2026-12-07), cause not yet found. The orders' net delay is modelled at its floor of one frame
+third sooner than the engine did (vs110 against sim op111, the same orders; 2026-12-07); one cause found: the world answered a
+new extractor's make at once, where the engine answers the last two slow updates' make (`CUnit::UpdateResources`), 0 then
+half, and only once BAR activates it. The two-update sum is modelled now (`play.rs` `made_hist`, sim op119 reproduced vs112's
+opening); the activation's delay is still unmodelled. The orders' net delay is modelled at its floor of one frame
 (gate14); the engine's measured delay is still to come. Each is listed in the README (*play*) and closes when the world models it, checked with
 `play_check.py` against a recorded game.
 

@@ -5,6 +5,27 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: vs112 lost at 40:25; our metal income was read as the commander's alone all game
+
+- **Result**: LOSS at 40:25 (Comet Catcher Remake 1.8, Armada against Cortex), decided by 16:00 (2 units, no buildings).
+  Killed 6,087, lost 8,668. Below the same-map winners on both from 3:00. Worst frame 29 ms. Spectator:
+  docs/spectator/vs112.md.
+- **Opening**: extractor 0:09, Solars x5 to 0:59, Bot Lab 1:22, Vehicle Plant 1:23-4:17 on 4.3 metal/s, the 2nd
+  extractor at 8:23. Energy wasted 107-146/s at 1-7 min, metal stalled 2-8 min. The winners: 3 extractors and 2 energy,
+  the plant at 70-82 s, 17 extractors at 8:00.
+- **Cause found**: `metal_flow` kept each maker's first `Unit_getResourceMake` as a fixed fact. The engine answers the last
+  two slow updates' make (`CUnit::UpdateResources`), so a new extractor answers 0, then half: the tape shows the opening
+  extractor asked once, at f=300, answer 0, never again. `mInc=2.0` (the commander's make) from 0:09 to 33:00 against the
+  harness's 4.3: every plan saw extractors make nothing. Fixed: a make is kept once two reads a slow update apart agree (an
+  extractor's 0 only while unpaid), and till then a paid extractor counts its spot's yield, as a player reads the income
+  step up. The world (`play.rs`) now answers the engine's two-update make: sim op119 on vs112's tape reproduced the real
+  opening (one extractor, five Solars, the lab); with the fix, sim op120: extractors 0:06 and 0:18, `mInc` 6.6 at 1:00.
+- **Gate**: the vs109 tape can't judge this code: the replay leaves the recorded game at 15:00 (the recorded pick priced
+  metal at `pM=51534`, the replay at 14.97), and its new site questions have no answer on the tape (`nosite=armsolar,...`,
+  one 57 ms frame). Recording a new gate tape with the next game (CLAUDE.md §3).
+- **Next** (spectator): the lab made no constructor for 5.5 min (the commander alone built); labs over income (the Vehicle
+  Plant on 4.3 metal/s, Bot Labs rebuilt at 10:41 and 13:16); their base never found; a Grunt lived 5 min in our base.
+
 ## 2026-12-07: vs111 lost at 15:51; their lab's pace is our last plan's, and extractors come before the lab
 
 - **Result**: LOSS at 15:51 (Comet Catcher Remake 1.8, Armada against Cortex). Killed 3,252, lost 15,891 (0.20); even to

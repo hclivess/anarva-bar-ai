@@ -332,8 +332,8 @@ pub struct Brain {
     pub army_ticks: std::cell::Cell<(i32, i32)>,
     /// `metal_flow` this frame, by the frame and our units' count and finished count
     pub flow_seen: std::cell::Cell<Option<((i32, usize, usize), f32)>>,
-    /// what a maker made when last read, and the frame it was read; see `metal_flow_read`
-    pub make_seen: std::cell::RefCell<crate::det::HashMap<i32, (f32, i32)>>,
+    /// what a maker made when last read, the frame it was read, and whether it is settled (kept): see `metal_flow_read`
+    pub make_seen: std::cell::RefCell<crate::det::HashMap<i32, (f32, i32, bool)>>,
     /// the converter gadget's `mmUse` when last read, and the frame: read once a team update, the converters' metal is
     /// worked out from it (`metal_flow_read`)
     pub mm_use_seen: std::cell::Cell<(f32, i32)>,
@@ -1217,15 +1217,15 @@ impl Brain {
             .own
             .values()
             .filter(|o| o.done)
-            .filter_map(|o| self.def(o.def).map(|d| (o.id, d)))
+            .filter_map(|o| self.def(o.def).map(|d| (o.id, d, o.pos)))
             .inspect(|_| any = true)
             // asked only of a unit whose def can make metal: an extractor, a converter, a unit with its own make, a
             // standing builder (it reclaims); a mobile builder's share is capped at its own make, and every other unit
             // makes none. Asked of every unit, 211k questions a game minute at 30:00, 99.9% the same answer (rs266
             // replayed, `Unit_getResourceMake`); on rs266 the defs that made metal were exactly these (Extractor,
             // Advanced Extractor, Exploiter, both converters, the commander, and the constructors' reclaim)
-            .filter(|(_, d)| d.make_m > 0.0 || d.is_mex() || d.param("energyconv_capacity").is_some())
-            .map(|(u, d)| {
+            .filter(|(_, d, _)| d.make_m > 0.0 || d.is_mex() || d.param("energyconv_capacity").is_some())
+            .map(|(u, d, at_pos)| {
                 if d.builder {
                     return d.make_m.max(0.0);
                 }
@@ -1239,15 +1239,36 @@ impl Brain {
                 // slow pass), the second was the first's answer by construction. Asked at every read, the converters and
                 // stalled extractors were 6,415 of 6,458 makes the answer they had a game minute (sim q02, team 0, 18:00,
                 // `Unit_getResourceMake@update` and `@eco`)
-                if let Some(&(v, at)) = kept.get(&u) {
-                    let paid = d.upkeep_e * crate::game::TEAM_UPDATE as f32 / 30.0 <= low;
-                    if (fixed && (paid || at >= flipped)) || g.frame - at < crate::game::TEAM_UPDATE {
-                        return v;
+                // a make is settled once two reads a slow update apart agree, an extractor's 0 only while the store
+                // can't pay its upkeep: the engine answers the last two slow updates' make (`CUnit::UpdateResources`,
+                // `resourcesMakeI + resourcesMakeOld`, summed before the update adds its own) and an extractor extracts
+                // only once activated, so a new one answers 0, then half, then its make. Its first answer kept as a
+                // fixed fact, vs112 counted only the commander's 2.0 metal from the 0:09 extractor to 33:00 (tape: 0 at
+                // f=300, never asked again; `mInc=2.0` against the harness's 4.3), and the opening stacked Solars over a
+                // 2nd extractor
+                // Until settled, a paid extractor counts what its spot yields (`building_worth`'s yield: the spot's metal x
+                // its extraction), what the engine's answer reaches two updates on: a player reads the income step up at
+                // once. Read at its lag, the opening's first extractor counted 0 at the replan 0:07 after it, and the
+                // order put five Solars and the lab before a second extractor (sim op119 on vs112's tape, as vs112 did)
+                let paid = d.upkeep_e * crate::game::TEAM_UPDATE as f32 / 30.0 <= low;
+                let full = |v: f32, sure: bool| {
+                    if d.is_mex() && paid && !sure {
+                        v.max(self.spots.iter().map(|sp| (sp.pos.d2(&at_pos), sp.metal)).min_by(|x, y| x.0.total_cmp(&y.0)).map_or(0.0, |x| x.1) * d.extracts)
+                    } else {
+                        v
+                    }
+                };
+                let last = kept.get(&u).copied();
+                if let Some((v, at, sure)) = last {
+                    if (sure && fixed && (paid || at >= flipped)) || g.frame - at < crate::game::TEAM_UPDATE {
+                        return full(v, sure);
                     }
                 }
                 let made = g.unit_resource_make(u, g.res_m);
-                kept.insert(u, (made, g.frame));
-                made
+                let sure = last.is_some_and(|(v, at, _)| v.to_bits() == made.to_bits() && g.frame - at >= crate::game::TEAM_UPDATE)
+                    && (made > 0.0 || !d.is_mex() || !paid);
+                kept.insert(u, (made, g.frame, sure));
+                full(made, sure)
             })
             .sum::<f32>()
             + conv_m.unwrap_or(0.0);
