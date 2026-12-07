@@ -137,8 +137,8 @@ A D-gun shot costs energy, so a commander's dps depends on what pays for it. The
 
 | Field | Value | Read by |
 |---|---|---|
-| `e_inc` | our energy income x their metal income / ours (they earn as we do, scaled by what we read of them) | `dps_n`: their shots |
-| `e_sto_theirs` | the energy storage of every enemy unit seen, read as full | `dps_n`: their shots |
+| `e_inc` | our free energy (`e_ours`: income less what our other draws take) x their metal income / ours: they spend as we do, so only what their draws leave pays a shot (their whole income read as free paid the D-gun every reload: vs99 9:34 `e_inc=921`, their commander 1237 dps against their army's 1004, every attack `None`) | `dps_n`: their shots |
+| `e_sto_theirs` | the store every team has by the setup (`e_sto_base`: ours less our units' storages, read once) plus every enemy unit seen's, read as full (the seen storages alone were 100 at vs99 9:34, under one 500-energy shot) | `dps_n`: their shots |
 | `e_ours` | our energy income less the engine's measured use | `dps_ours_n`: our shots |
 | `e_sto_ours` | our energy store now, spent over one reload | `dps_ours_n`: our shots |
 

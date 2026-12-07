@@ -33,8 +33,17 @@ A lab is a builder job in `jobs()` (jobs/lab.rs:16-294), ranked with every other
   leave, tested at every width they come in (`walker_widths`, `walls_any`: the labs' ground products and our builders;
   tested at the Fatboy's 7 squares alone, a Construction Turret shut 48 squares a 6-wide walker stood on, sim self143).
   Only a building that touches two buildings of one joined group can close a ring (`wall_groups`/`may_wall`: bodies
-  joined when, each grown by the walker, they overlap), and the flood runs over that chain alone, grown by a walker, so
-  the test costs what is near the site. Our bodies (`own_bodies`) are the buildings and frames standing, factories as
+  joined when, each grown by the walker, they overlap), and the test runs over that chain's window alone, so it costs
+  what is near the site. One grid and one summed table serve every width; per width, the corners the new body takes are
+  found, and from the ground beside them each region is searched best-first toward the window's nearest edge: open
+  ground meets it in a few steps, a pocket runs out. A region shut now that the taken corners joined to open ground is a
+  pocket (flooding the whole window from its edge read every square of the base per width: vs99 replayed 16:00,
+  106 x 126 squares, 5 widths, `walls=18/45` of a 35 ms frame; tested equal to that flood on 400 generated bases,
+  `search_matches_flood`). The answers are kept (`walls_kept`, `wall_seen`) per widths and footprint with the ground
+  they read, asked again only when a ground within that reach came or went (vs99 replayed 15:00: one Turret site
+  flooded 15 times a search, 20-odd searches with the base unchanged, 1,026 ms). The widths are per lab
+  (`walker_widths_for`): our walkers and the ground units that lab makes (vs99 f=21607: the Advanced Bot Lab at
+  (1576,3960) tested at [3,4,5,6], walling a 7-wide walker once it stood). Our bodies (`own_bodies`) are the buildings and frames standing, factories as
   they face, and every lab's reserved site. The same test runs on a plan's re-site (`walls_at`), on the lab's own site
   search, and on Construction Turrets (they go through `site` now; self128 team 1: one closed 35 squares). It replaces
   a halo of free ground about each building, which starved the opening of sites (self122: the lab at 2:07). The spacing

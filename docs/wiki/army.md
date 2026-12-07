@@ -339,7 +339,7 @@ Owner: "army moves one by one", "your formations are shit" (rs228: more members 
   not use attack move, thats very noob").
 - Logs: `[ANV-FORM] f= <mode> n= sent= why=new/tgt/form/go waiting= slowest=<s>s <name>#id@x,z d= was= wave=a/b` (army.rs:3869), then every tick,
   kept or changed (rs091): `[ANV-ARMY] f= <mode>[ kept] (x,z) n= spacing= ours= enemy= unseen= unknown_m= here= hit=
-  <prior_note> meet= att= n_att= gs_min=<s>@x,z <why>` (army.rs:3876). `why`: attack `[com= search= case= taken= killed=
+  <prior_note> meet= att= n_att= gs_min=<s>@x,z(g= way= more= t_fight= t=) <why>` (army.rs:3876). `why`: attack `[com= search= case= taken= killed=
   loss= home_lost= home= raid_t= army_m= keep= approach= t= t_fight= reinf= razed= t_hold= field= hold= gs= guard= way= route=
   ours= ws= other=] second=`, intercept `[raider= seen= v= save= t= t_kill= w= keep= second=]`, raid `[v= worth= share= since=
   t_c= loss= t=] second=`, defend `[front ...] [held ...] best_att=[...]`.

@@ -180,6 +180,13 @@ pub struct Brain {
     /// that is absent from the line was either never valued or had nowhere to go (rs114: the Converter missing from
     /// every pick after 3:40 with energy wasted, and the log could not say which)
     pub site_miss: std::cell::RefCell<std::collections::BTreeSet<i32>>,
+    /// `walls_any`'s answers (`walls_kept`): the hash of our grounds (`own_bodies`) last seen and those grounds, and per
+    /// walker widths and footprint the answer with the ground it read. A pocket is a fact of those grounds and the
+    /// footprint alone, so it is asked again only when a ground within its reach came or went; the same Construction
+    /// Turret site was flood-filled 15 times a search, 10 ms each, 20-odd searches in a row with the base unchanged (vs99
+    /// replayed 11:00-16:00: 1,026 ms of site searches at 15:00, `found=Some((1672, 3768))` every time). Bounded by the
+    /// sites tried about the grounds we hold
+    pub wall_seen: std::cell::RefCell<(u64, Vec<site::Rect2>, std::collections::HashMap<(u64, [u32; 4]), (bool, site::Rect2)>)>,
     /// per (def, x, z, facing), with the radius it was searched to (`build_site`)
     pub site_cache: memo::Memo<SiteKey, (f32, Option<Vec3>)>,
     /// the engine's closest build sites kept past their frame, each with the frame it was found: valid while nothing
@@ -381,6 +388,9 @@ pub struct Brain {
     pub start_m: f32,
     /// the frame our commander last fired its D-gun
     pub dgun_at: i32,
+    /// the energy store a team holds by the game's setup, apart from its units' (our store less our units' storages,
+    /// read once: the same for both teams, a fact a player knows)
+    pub e_sto_base: Option<f32>,
     /// metal value of the labs we finished (spent, and not army)
     pub lab_value: f32,
     /// the planning horizon this slow update (s)
@@ -812,6 +822,7 @@ impl Brain {
             statics: Default::default(),
             static_gone: 0,
             site_miss: Default::default(),
+            wall_seen: Default::default(),
             path_cache: memo::Memo::new("path_cache", memo::Forget::Unused),
             pt_halves: memo::Memo::new("pt_halves", memo::Forget::Never),
             walk_routes: memo::Memo::new("walk_routes", memo::Forget::Unused),
@@ -886,6 +897,7 @@ impl Brain {
             m_inc: 0.0,
             start_m: -1.0,
             dgun_at: i32::MIN / 2,
+            e_sto_base: None,
             lab_value: 0.0,
             h: 0.0,
             now: 0.0,
@@ -1980,9 +1992,13 @@ impl Brain {
         // (extractors and commander seen). Our whole energy income read as theirs paid BARb's D-gun 0.9 shots a second:
         // rs211 f=22740 `e=447` while BARb earned 200 (metal 7.2 vs our 18.3), and its commander alone read dps 1519 -
         // a 4799 front against an army of 1577 - turning the attack on it (ours 6433) to defend
-        self.defs.e_inc = g.income(g.res_e) * self.their_m_inc / self.m_inc.max(f32::EPSILON);
-        // ours: the part of the income the other draws leave, and the store (spent over one reload in dps_paid)
+        // - and spent as we spend ours: only the part the other draws leave pays a shot, as ours is paid (`e_ours`). Their
+        // whole income read as free paid the D-gun every reload for the whole fight: vs99 9:34 `e_inc=921` against
+        // 500 a shot, their commander read 1237 dps against their whole army's 1004, and every attack of an army 1.8x
+        // theirs read `None` (`gs_min=6515`, g=5815 with g_army=3342) while 3 Gators killed 12 extractors and
+        // constructors (9:30-11:30); their commander killed 0-3 of ours a game in vs95-vs99, one with the D-gun
         self.defs.e_ours = (g.income(g.res_e) - g.usage(g.res_e)).max(0.0);
+        self.defs.e_inc = self.defs.e_ours * self.their_m_inc / self.m_inc.max(f32::EPSILON);
         self.defs.e_sto_ours = g.current(g.res_e);
         {
             let (w, a, b) = self.e_low.get();
@@ -1990,14 +2006,28 @@ impl Brain {
             let e = self.defs.e_sto_ours;
             self.e_low.set(if now == w { (w, a.min(e), b) } else { (now, e, if now == w + 1 { a } else { e }) });
         }
-        // theirs: the storage of what we have seen of them, read as full
-        self.defs.e_sto_theirs = self
+        // theirs: the storage of what we have seen of them, read as full, on the store every team has by the setup (the
+        // seen storages alone were 100 at vs99 9:34, under one 500-energy shot: the engine fires a shot only from what
+        // the store holds)
+        if self.e_sto_base.is_none() && self.world.own.values().any(|o| o.done) {
+            let units: f32 = self
+                .world
+                .own
+                .values()
+                .filter(|o| o.done)
+                .filter_map(|o| self.def(o.def))
+                .map(|d| d.storage_e)
+                .sum();
+            self.e_sto_base = Some((g.storage(g.res_e) - units).max(0.0));
+        }
+        self.defs.e_sto_theirs = self.e_sto_base.unwrap_or(0.0)
+            + self
             .world
             .enemies
             .values()
             .filter_map(|e| self.def(e.def))
             .map(|d| d.storage_e)
-            .sum();
+            .sum::<f32>();
         self.dgun(g);
         lap(1, &mut t, &mut acc);
         {
@@ -2281,7 +2311,6 @@ impl Brain {
         // Advanced Vehicle Plant's site at (1672,3784), held while the base grew about it, let the Bot Lab at (1600,3664)
         // shut 143 squares)
         if self.def(def).is_some_and(|d| !d.mobile) && !self.lab_sites.borrow().is_empty() {
-            let w = self.walker_widths();
             let all = self.own_bodies(g);
             let sites: Vec<(i32, Vec3, i32)> = self.lab_sites.borrow().iter().map(|e| (e.0, e.2, e.3)).collect();
             let gone: Vec<bool> = sites
@@ -2290,7 +2319,7 @@ impl Brain {
                     self.def(ld).is_some_and(|ld| {
                         let me = site::body(ld, at, face);
                         let rest: Vec<site::Rect2> = all.iter().copied().filter(|b| !b.same(&me)).collect();
-                        site::walls_any(&rest, me, &w)
+                        site::walls_any(&rest, me, &self.walker_widths_for(ld.id))
                     })
                 })
                 .collect();

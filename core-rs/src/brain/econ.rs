@@ -1065,6 +1065,27 @@ impl Brain {
         v
     }
 
+    /// `walker_widths` with the walkers a building of `def` brings: a lab's own units walk past it too. Tested at the
+    /// widths of the labs we had, the Advanced Bot Lab's site passed at 3-6 squares and its frame shut ground to the
+    /// Fatboy it makes, 7 squares (vs99 f=21607 `[ANV-WALL] ... armalab at (1576,3960)`, `walker_widths` [3,4,5,6] at
+    /// the search, [3,4,5,6,7] once it stood)
+    pub(crate) fn walker_widths_for(&self, def: i32) -> Vec<i32> {
+        let mut v = self.walker_widths();
+        if let Some(d) = self.def(def).filter(|d| d.factory) {
+            v.extend(
+                d.options
+                    .iter()
+                    .filter_map(|&o| self.def(o))
+                    .filter(|u| u.mobile && !u.flies)
+                    .map(|u| u.xsize.max(u.zsize).max(u.move_xsize))
+                    .filter(|&w| w > 0),
+            );
+            v.sort_unstable();
+            v.dedup();
+        }
+        v
+    }
+
     /// Space the engine's site search keeps about a new building (Recoil `CGameHelper::ClosestBuildPos`: no immobile
     /// object within its half plus `minDist` squares): half the widest walker, so two buildings set by it leave room
     /// between them only when each kept it. Ground cut off whole is refused apart (`site::walls_in`)

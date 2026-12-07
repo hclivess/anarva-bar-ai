@@ -2142,7 +2142,7 @@ impl Brain {
             String,
             (f32, usize),
             String,
-            (f32, Vec3),
+            (f32, Vec3, [f32; 5]),
         );
         type Rd = (
             i32,
@@ -2801,7 +2801,9 @@ impl Brain {
             let mut att_why = String::new();
             // the least guarded target, its guard (seen, unseen share, towers on the way) against our strength: `att=-` alone
             // did not say why no attack paid (rs200 14:00-20:00: 37 ticks `att=- n_att=8` with ours=5228 enemy=670)
-            let mut att_gs: (f32, Vec3) = (f32::INFINITY, Vec3::default());
+            // with what it is made of (their guard there, the towers on the way, what their labs add over the fight, the fight's
+            // and the walk's seconds): vs99 9:30-11:30 held 1.6x their known army home on `gs_min=6583` alone
+            let mut att_gs: (f32, Vec3, [f32; 5]) = (f32::INFINITY, Vec3::default(), [0.0; 5]);
             // their commander is a target too: where its death ends the game (deathmode com, the default) it takes everything
             // they own with it, as a player ahead goes for it rather than the next extractor (rs142: army 1773 against 525 and
             // income 18.3 against 9.1 at 18:00, `attack kept (496,1888)` and `(1240,1816)` - extractors - all game, and the
@@ -3022,7 +3024,7 @@ impl Brain {
                     .map(|ld| self.lab_draw(ld).0)
                     .sum::<f32>()
                     .min(self.m_inc);
-                let eval = |g: Force, rest: Force| -> (f32, Option<(f32, String)>) {
+                let eval = |g: Force, rest: Force| -> ((f32, [f32; 5]), Option<(f32, String)>) {
                     // their labs make units while we fight: over the fight (the guard's hp at our dps) their income adds its metal
                     // of their army's mix to the guard (rs208: 24 attacks begun at keep 0.00-0.24, every one into a base whose
                     // lab kept making Levelers; 6527 metal lost for 4169 killed, `game_view.py fights rs208`)
@@ -3040,13 +3042,14 @@ impl Brain {
                         hp: g.hp + way.hp + more.hp,
                     }
                     .strength();
+                    let parts = [g.strength(), way.strength(), more.strength(), t_fight, t];
                     let keep = 1.0 - (gs / ours.strength().max(f32::EPSILON)).powi(2);
                     // units are whole: the fight is won only if at least one of ours is left standing, the n of the body
                     // times the survivors' share sqrt(keep). Less than one is the last unit dying too, and nothing taken:
                     // rs217 f=7590 attacked their commander with 8 units at `keep=0.01` (0.8 left) on `taken=3233`, and
                     // the army fell 1236 -> 341 with the commander alive
                     if us.len() as f32 * keep.max(0.0).sqrt() < 1.0 {
-                        return (gs, None);
+                        return ((gs, parts), None);
                     }
                     let surv = keep.sqrt();
                     // the field is ours while our survivors outfight what else of their army is left plus what their labs make
@@ -3142,11 +3145,11 @@ impl Brain {
                     let home_s = home_force.strength();
                     let rest_s = rest.strength();
                     let why = format!("taken={taken:.0} killed={killed:.0} loss={loss:.0} home_lost={home_lost:.0} home={home_s:.0}/{rest_s:.0} raid_t={raid_t:.0} army_m={army_m:.0} keep={keep:.2} approach={approach:.0} t={t:.0} t_fight={t_fight:.0} reinf={:.0} razed={razed:.2} t_hold={t_hold:.0} lab_m={our_lab_m:.1} field={field:.0} hold={hold:.2} gs={gs:.0} guard={:.0}/{:.0} way={:.0}/{:.0} route={} ours={:.0}/{:.0}", more.strength(), g.dps, g.hp, way.dps, way.hp, if near.is_empty() { 0 } else { route.len() }, ours.dps, ours.hp);
-                    (gs, Some((v, why)))
+                    ((gs, parts), Some((v, why)))
                 };
-                let (gs, home) = eval(g, less(fe_all, g_army));
+                let ((gs, parts), home) = eval(g, less(fe_all, g_army));
                 if gs < att_gs.0 {
-                    att_gs = (gs, at);
+                    att_gs = (gs, at, parts);
                 }
                 let (_, out) = eval(less(g, back), less(fe_all, g_there));
                 let (Some((vh, wh)), Some((vo, wo))) = (home, out) else {
@@ -4117,9 +4120,9 @@ impl Brain {
             // 27 of ours - the inputs of the 43 s that lost the army were never seen)
             {
                 g.log(&format!(
-                "[ANV-ARMY] f={} {}{} ({:.0},{:.0}) n={} spacing={:.0} ours={:.0} enemy={:.0} unseen={:.0} unknown_m={:.0} here={:.0} hit={taken:.0} {} meet={meet:.0} att={} n_att={} gs_min={:.0}@{:.0},{:.0} {}",
+                "[ANV-ARMY] f={} {}{} ({:.0},{:.0}) n={} spacing={:.0} ours={:.0} enemy={:.0} unseen={:.0} unknown_m={:.0} here={:.0} hit={taken:.0} {} meet={meet:.0} att={} n_att={} gs_min={:.0}@{:.0},{:.0}(g={:.0} way={:.0} more={:.0} t_fight={:.0} t={:.0}) {}",
                 f, mode, if changed { "" } else { " kept" }, target.x, target.z, alive.len(), self.defs.spacing.sqrt(), ours.strength(), self.enemy_force().strength(), unseen.strength(), self.enemy_ctx().unknown_m, here,
-                self.prior_note.borrow(), if att.1 > 0 && att.0 > f32::MIN { format!("{:.1}", att.0) } else { "-".into() }, att.1, att_gs.0, att_gs.1.x, att_gs.1.z,
+                self.prior_note.borrow(), if att.1 > 0 && att.0 > f32::MIN { format!("{:.1}", att.0) } else { "-".into() }, att.1, att_gs.0, att_gs.1.x, att_gs.1.z, att_gs.2[0], att_gs.2[1], att_gs.2[2], att_gs.2[3], att_gs.2[4],
                 match mode { "attack" | "raid" => format!("{why} second={second:.1}"), "intercept" => format!("{why} second={second:.1}]"), "defend" => format!("{why}{att_why}"), _ => String::new() }
             ));
             }

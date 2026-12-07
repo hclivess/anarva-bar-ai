@@ -5,6 +5,31 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: vs99 lost at 22:51; their D-gun paid as we pay ours, the wall test searched from the taken corners and kept (sim self147-148)
+
+- **vs99: lost at 22:51.** At 9:34 every attack of an army 1.8x theirs read `None` (`gs_min=6515`) while 3 Gators killed
+  12 extractors and constructors (9:30-11:30). The logged parts (new: `gs_min=v@x,z(g= way= more= t_fight= t=)`) showed
+  the guard at 5815, of which their army was 3342: the rest was their commander, read at 1237 dps.
+- **Their D-gun's energy:** `e_inc` read their whole energy income (scaled by metal) as free for shots, 921 against 500 a
+  shot, so it fired every reload all fight. Now it is our free energy (`e_ours`) scaled the same way: they spend as we
+  do. Their store had read only the seen storages (100, under one shot); it now adds the store every team has by the
+  setup (`e_sto_base`, ours less our units', read once). Their commander killed 0-3 of ours a game in vs95-vs99.
+- **Walling, per lab:** a lab's site is tested at our walkers' widths plus the ground units that lab makes
+  (`walker_widths_for`; vs99 f=21607: the Advanced Bot Lab at (1576,3960) tested at [3,4,5,6] and walled a 7-wide
+  walker once it stood). Self147 and self148: 0 pockets to 15:00 in both teams, no `[ANV-WALL]`.
+- **The wall test's cost (querytardation), vs99 replayed:**
+  - The same Construction Turret site was flood-filled 15 times a search, in 20-odd searches with the base unchanged
+    (15:00: 1,026 ms of site searches). Answers are now kept (`walls_kept`) per widths and footprint with the ground they
+    read, and asked again only when a ground in that reach came or went.
+  - Each width flooded the whole window from its edge (16:00: 106 x 126 squares x 5 widths, `walls=18/45` of a 35 ms
+    frame). Now one grid and one summed table serve every width, and the ground beside the taken corners is searched
+    best-first toward the nearest edge. It is tested equal to the old flood on 400 generated bases (`search_matches_flood`).
+  - Frames over 33 ms at 16:00: 30, then 4, then none.
+- **The gate can't judge this code:** gate23's replay leaves the recorded game at f=391 (FAIL at HEAD too), and vs99's at
+  f=1. vs99's only failing frame is 18:00, 100 ms: an unrecorded `isPossibleToBuildAt` replays as false, so ring searches
+  walk to their full radius (11,684 squares asked). The question growth at minutes 12 and 15 (`raid_paths.miss`,
+  `getCurrentCommands@update`) fails at HEAD too. Per the rule, the next real game (vs100) records the new gate tape.
+
 ## 2026-12-07: no pockets in either base to 15:00; raid paths walked again only where a building changed them (vs97, vs98; sims self133-146)
 
 - **vs97** was stopped by me at 2:00 by mistake (not a result). **vs98: lost at 39:32.** Owner: "yeah you keep blocking
