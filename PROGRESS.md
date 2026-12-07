@@ -5,6 +5,24 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: vs107 lost at 38:09; trades 0.16; the army moves as one; vs107 is the gate tape
+
+- **Result**: LOSS at 38:09. A Karganeth (90% on radar) killed the commander west of our start after our army was gone.
+  Below the same-map winners on both from 4:00 (metal 14.6 against 15.8, army 378 against 547); above them on both
+  12:00-36:00 (metal 61-155 against 54.8, army 4.1-20.7k against 3.0-4.5k); extractors above them to 27:00 (up to 33),
+  6 at 38:00. Killed 24,172, lost 152,720 (0.16; vs106 0.24).
+- **Posts acted**: 2,276 kept lines (vs106 9,452), 1,301 members freed, 2 `not worth it`; the body 44-98 units at
+  13-31 min (vs106 1-17); attacks in 24 of 38 minutes (vs106 14:16-14:37 only). They lose: 60 attacks forecast 255,786
+  killed, 16,215 came, 45,482 lost in them and 34,523 on the way out.
+- **Wrecks**: no Graverobber this game, so `t_rez` mostly reads inf; the callback answers live (f=40801 `deny=59 t_rez=37`).
+- **Commander**: never stood under fire at home (118 leave, 3 hold; vs106 85 hold), lived 4:27 longer; at the end it fled a
+  Karganeth in 30-90 elmo steps toward the map edge and died there.
+- **Next (docs/spectator/vs107.md)**: the attack's value (forecast kills 16x the truth, the walk out unpriced, attacks at
+  `keep=0.13`, three targets in 30 s); units against their T2/T3 (both advanced labs up, T1 built, no fusion, income 2x
+  the winners from 20:00); frame time (53 frames over 33 ms, worst 85 ms, `tower.setup`/`raid_paths` with no tower built).
+- **Gate tape**: vs107 (`perf_check runs/vs107/g00:0 --to 38:00`): FAIL, slowest 204 ms at 2:00; questions a unit over
+  the first half in minutes 24, 26, 27 (asked again: 23, 24, 26, 27, 33).
+
 ## 2026-12-07: posts, wrecks and the commander before vs107 (owner: "do better?")
 
 - **Posts held the army** (vs106: posts held 17-58 units at 11-21 min, the body 1-12). A kept post is now weighed as it
