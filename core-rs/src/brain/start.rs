@@ -963,7 +963,7 @@ fn pieces_ahead(b: &Brain, g: &Game) {
     // ships' and hovers' ground on a map where nobody makes them, read as a player never would (querytardation, CLAUDE.md)
     let ours = tree(b, b.our_com);
     let theirs = tree(b, b.their_com);
-    let mut pts: Vec<i32> = ours.iter().chain(&theirs).filter_map(|&i| b.def(i)).map(|d| d.path_type).filter(|&p| p >= 0).collect();
+    let mut pts: Vec<i32> = ours.iter().chain(&theirs).filter_map(|&i| b.def(i)).map(|d| d.path_type).filter(|&p| p >= 0).map(|p| ground_of(b, g).canon(p)).collect();
     pts.sort_unstable();
     pts.dedup();
     let mut made = 0;
@@ -981,7 +981,7 @@ fn pieces_ahead(b: &Brain, g: &Game) {
     // `walk_field=30/8` within `cv.full`, 3.75 ms a field against 0.25 at the mean)
     let t = std::time::Instant::now();
     // our builders only: the fields are a lab of ours weighing a constructor of its own to each spot
-    let mut pts: Vec<i32> = ours.iter().filter_map(|&i| b.def(i)).filter(|d| d.builder && d.speed > 0.0).map(|d| d.path_type).filter(|&p| p >= 0).collect();
+    let mut pts: Vec<i32> = ours.iter().filter_map(|&i| b.def(i)).filter(|d| d.builder && d.speed > 0.0).map(|d| d.path_type).filter(|&p| p >= 0).map(|p| ground_of(b, g).canon(p)).collect();
     pts.sort_unstable();
     pts.dedup();
     let spots: Vec<Vec3> = b.spots.iter().map(|s| s.pos).collect();
@@ -1026,6 +1026,7 @@ fn walk_field(
     to: Vec3,
 ) -> Option<(std::rc::Rc<super::ground::Coarse>, std::rc::Rc<(Vec<u32>, Vec<f32>)>)> {
     let ground = ground_of(b, g);
+    let pt = ground.canon(pt);
     let co = {
         let kept = b.coarse.peek(&pt);
         match kept {
@@ -1080,6 +1081,7 @@ fn walk_field(
 
 /// Is the walk to `to` for move type `pt` a lookup (its pieces and its field kept), no work?
 pub(super) fn walk_kept(b: &Brain, pt: i32, to: Vec3) -> bool {
+    let pt = b.ground.get().map_or(pt, |gr| gr.canon(pt));
     let key = (pt, ((to.z / super::ground::SQ) as u32) << 16 | (to.x / super::ground::SQ) as u32);
     b.coarse.has(&pt) && b.coarse_fields.has(&key)
 }

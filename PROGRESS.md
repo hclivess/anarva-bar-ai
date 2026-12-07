@@ -5,6 +5,15 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: one ground per move data
+
+- 25 move types in the two trees, 15 distinct move data: each had its own pieces and fields. Now kept once under the
+  first twin (`Ground::canon`): pieces 897 -> 498 ms, fields 456 -> 359 ms per team before frame 0 (vs113 tape, 60
+  in-memory minutes 22.1 -> 20.9 s); every start candidate and `[ANV-SIM]` line identical.
+- Tried and dropped: the start route's climb seeded from the neighbour candidates' routes instead of every first place
+  (`start_route` 1742 -> 234 ms) found the same start but scored 579 of 817 candidates lower, up to 3,652: a weaker
+  search, not a faster one.
+
 ## 2026-12-07: the world on events: no frame stepped that nothing happens in
 
 - **The order** (owner, 2026-12-07): "rewrite the world model on events" / "nothing will be per-frame". The world model

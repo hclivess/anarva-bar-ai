@@ -159,6 +159,9 @@ In short:
 
 - A fixed fact (a def, the ground, the map, the wind's range) is read once and kept; a changing fact is asked again
   only for a named reason: an engine event, a building landing near it, or moving state read each update.
+  Move types with the same move data (slope, depths, class, depth modifiers) share one ground: the pieces and fields
+  are made once under the first of them (`Ground::canon`; 15 grounds for 25 move types, the pieces 0.9 -> 0.5 s before
+  frame 0 on the vs113 tape, every start candidate and economy line the same).
 - A walk ends where the walker can stand (a lab's door within its fighters' range, an army at the target's footprint).
 - A builder keeps the rest of its best order as a plan (`[ANV-PLAN]`) and weighs every job again only when the game is
   not where the plan said it would be. A waiting builder is weighed again only when its inputs changed, and each

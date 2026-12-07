@@ -88,6 +88,10 @@ pub struct Ground {
     /// squares a standing building covers (either side)
     blocked: RefCell<Vec<bool>>,
     movers: HashMap<i32, Mover>,
+    /// each move type's twin: the first (lowest id) with the same move data. Its ground is the same fact, so every cache
+    /// keyed by move type (pieces, fields) is kept once under the twin (BAR's 25 move types in a 1v1's trees; each read
+    /// apart, 0.9 s of pieces before frame 0, per team)
+    canon: HashMap<i32, i32>,
     /// per (move type, place's square): the walk to it from every square (elmos; infinite: no way) and the update it
     /// was last read in
     fields: RefCell<HashMap<(i32, u32), (std::rc::Rc<Vec<f32>>, i32)>>,
@@ -122,6 +126,21 @@ impl Ground {
                 (((b + d) - (a + c)) / 32.0, ((c + d) - (a + b)) / 32.0)
             })
             .collect();
+        let mut ids: Vec<i32> = movers.keys().copied().collect();
+        ids.sort_unstable();
+        let same = |a: &Mover, b: &Mover| {
+            let bits = |m: &Mover| {
+                let mut v = vec![m.max_slope.to_bits(), m.max_depth.to_bits(), m.min_water.to_bits(), m.slope_mod.to_bits(), m.class as u32];
+                v.extend(m.depth_mod.iter().map(|x| x.to_bits()));
+                v
+            };
+            bits(a) == bits(b)
+        };
+        let mut canon: HashMap<i32, i32> = Default::default();
+        for (k, &pt) in ids.iter().enumerate() {
+            let twin = ids[..k].iter().copied().find(|q| canon.get(q) == Some(q) && same(&movers[q], &movers[&pt]));
+            canon.insert(pt, twin.unwrap_or(pt));
+        }
         Ground {
             w,
             h,
@@ -132,9 +151,15 @@ impl Ground {
             water_dmg: 0.0,
             blocked: RefCell::new(vec![false; w * h]),
             movers,
+            canon,
             fields: Default::default(),
             made: Default::default(),
         }
+    }
+
+    /// The move type whose ground `pt`'s is (`canon`): itself when none before it moves the same
+    pub fn canon(&self, pt: i32) -> i32 {
+        self.canon.get(&pt).copied().unwrap_or(pt)
     }
 
     /// The ground's speeds, read once with it: the terrain types' per move class and the water's damage
@@ -234,6 +259,7 @@ impl Ground {
 
     /// The field to `to` for move type `pt`: kept, or made now (counted in `made`)
     pub fn field(&self, pt: i32, to: Vec3, now: i32) -> Option<std::rc::Rc<Vec<f32>>> {
+        let pt = self.canon(pt);
         let m = self.movers.get(&pt)?.clone();
         let key = (pt, self.sq(to) as u32);
         if let Some(v) = self.fields.borrow_mut().get_mut(&key) {
