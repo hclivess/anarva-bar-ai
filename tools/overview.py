@@ -53,6 +53,9 @@ def steps(run):
          PY + [t("raid_check.py"), run], ROOT, None),
         ("hold_check", "each spot's survival price against what happened to the building: the first raid on it, or none came",
          PY + [t("hold_check.py"), run], ROOT, None),
+        ("walled", "whether our buildings walled ground in: pockets a walker as wide as our widest can stand on but not leave, "
+         "by minute, with the buildings put up before each new one (a real game needs the deep capture)",
+         PY + [t("walled.py"), g], ROOT, None),
         ("sim_check", "the economy model replayed on every logged state against the harness truth",
          cargo + ["sim_check", "--", os.path.join("..", g)], os.path.join(ROOT, "core-rs"), CARGO_ENV),
         ("sim_bias", "the 30 s economy forecast against the stores 30 s later, by minute (bias and error)",

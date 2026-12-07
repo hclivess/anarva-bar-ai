@@ -28,6 +28,17 @@ A lab is a builder job in `jobs()` (jobs/lab.rs:16-294), ranked with every other
   first (`Map_isPossibleToBuildAt`, one test), the engine's search from the sides only when none passes. The pieces
   stay apart: one rectangle round all of them put the sides past it, and the Solars and the lab lost the near ground
   (sim op_z: 8.9 metal/s from 1:00 to 4:00, 18.1 at 4:00 with the pieces apart). A miss is counted in `nosite=`.
+- **No building walls ground in** (`walls_in`, site.rs; vs96: pockets about the base from 8:00, the commander stood at
+  speed 0 from 11:08 to 15:12). A site is refused when it would leave ground a walker as wide as our widest
+  (`walker_squares`: the labs' ground products and our builders, the commander's 6 squares) can stand on but not leave.
+  Only a building that touches two buildings of one joined group can close a ring (`wall_groups`/`may_wall`: bodies
+  joined when, each grown by the walker, they overlap), and the flood runs over that chain alone, grown by a walker, so
+  the test costs what is near the site. Our bodies (`own_bodies`) are the buildings and frames standing, factories as
+  they face, and every lab's reserved site. The same test runs on a plan's re-site (`walls_at`), on the lab's own site
+  search, and on Construction Turrets (they go through `site` now; self128 team 1: one closed 35 squares). It replaces
+  a halo of free ground about each building, which starved the opening of sites (self122: the lab at 2:07). The spacing
+  (`spacing`) stays half the widest lab product. In-memory self131/132: no pocket before 12:10-13:00 (was 1:20 and
+  3:00). `tools/walled.py` counts the pockets in any game.
 - The labs are weighed before every other option in `jobs()`, so a lab's site is chosen first and the rest stay off it
   (sim op_site: a Solar on the lab's ground, and the order kept only the one worth more; every plan without a lab).
   A lab's site is never searched again from where its builder stands (the stand re-site and the order's `next`): that

@@ -1038,9 +1038,28 @@ impl Brain {
         }
     }
 
-    /// Space left between buildings: the half footprint of the largest ground unit our labs make, so they pass - the labs
-    /// we have, not every lab a builder could build (rs116: a lab two steps away set the gap for every Solar, Wind and
-    /// Converter, and from 7:46 none had a site, `nosite=armfmkr,armmakr,armsolar,armtide,armwin`)
+    /// The widest ground unit that walks our base, in the engine's squares: what our labs make (the labs we have, not
+    /// every lab a builder could build: rs116, a lab two steps away set the gap for every Solar, Wind and Converter, and
+    /// from 7:46 none had a site) and our walking builders, the commander first, by the footprint the engine walks it
+    /// with (its move data's, `TestMoveSquareRange`, where the tape has it)
+    pub(crate) fn walker_squares(&self) -> i32 {
+        self.world
+            .own
+            .values()
+            .filter_map(|o| self.def(o.def))
+            .filter(|d| d.factory)
+            .flat_map(|l| l.options.iter())
+            .filter_map(|&o| self.def(o))
+            .chain(self.world.own.values().filter_map(|o| self.def(o.def)).filter(|d| d.builder))
+            .filter(|d| d.mobile && !d.flies)
+            .map(|d| d.xsize.max(d.zsize).max(d.move_xsize))
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Space the engine's site search keeps about a new building (Recoil `CGameHelper::ClosestBuildPos`: no immobile
+    /// object within its half plus `minDist` squares): half the widest walker, so two buildings set by it leave room
+    /// between them only when each kept it. Ground cut off whole is refused apart (`site::walls_in`)
     pub(crate) fn spacing(&self) -> i32 {
         let biggest = self
             .world
@@ -1324,7 +1343,7 @@ impl Brain {
         // sim op_x f=271 -> f=781 `its next site can't be built`)
         if let Some((at, r)) = stand.filter(|_| self.def(next.0).is_some_and(|d| !d.is_mex() && !d.factory)) {
             // and a planned site taken since (a lab and a Solar, vfy280 replayed f=1471, f=2521) goes up there too
-            let open = g.can_build_at(next.0, next.1, self.facing_for(next.0, next.1));
+            let open = g.can_build_at(next.0, next.1, self.facing_for(next.0, next.1)) && !self.walls_at(g, next.0, next.1);
             if let Some(p) = self.site(g, next.0, at, r).filter(|p| !open || p.d2(&at) < next.1.d2(&at)) {
                 if let Some(j) = self.plans.get_mut(&bid).and_then(|p| p.jobs.front_mut()) {
                     j.0.pos = p;
@@ -3995,19 +4014,32 @@ impl Brain {
                 continue;
             }
             // the path is measured to the reach already; the reach to the footprint only tells one that arrived
-            let rest = if e.1 <= reach { 0.0 } else { e.1 };
+            let (best, from) = (e.1, e.2);
+            let rest = if best <= reach { 0.0 } else { best };
             // and still walking: one at work, or waiting on its order, stands (rs189 f=2100-2190: the commander built a
             // Solar from 185 off its centre, the reach counted to the footprint's corner, at speed 0)
             // asked last, of one that has way left and is past the time it takes: asked first, of every standing
             // builder at every look (one at work stands at its site), the velocity was 1,552 of 1,976 the answer it had a
             // game minute (sim q04, team 0, 18:00, `Unit_getVel@walkers`)
-            let late = rest > 0.0 && g.frame - e.2 > (rest / speed * FPS) as i32 + self.order_delay;
+            // standing still counts too: one that has way left past its reach and has not come closer for the walk's
+            // time is not at work there. Asked only of a moving one, the commander walled in by our own buildings stood
+            // at speed 0 with its Vehicle Plant order 332 off for 66 s and was let be until a twitch (vs96 f=22096-24510:
+            // `Unit_getVel` 0 from f=22515, `[ANV-STUCK] ... for 80 s` at the first non-zero)
+            // ... but one standing beside a frame of its job is at work: it builds from past the reach counted here
+            // (sim self124 with standing counted: 81 stuck, the commander at its extractor frame from 180-365 off; rs189).
+            // The walled-in commander had no frame at its site
+            let late = rest > 0.0 && g.frame - from > (rest / speed * FPS) as i32 + self.order_delay;
             if late && {
                 let _scope = crate::tape::Scope::new("walkers");
                 let v = g.unit_vel(id);
                 v.x.hypot(v.z) > 0.0
+                    || !self
+                        .world
+                        .own
+                        .values()
+                        .any(|f| !f.done && self.def(f.def).is_some_and(|d| !d.mobile) && f.pos.d2(&pos) <= 64.0 * 64.0)
             } {
-                stuck.push((id, pt, pos, e.1, (g.frame - e.2) as f32 / FPS));
+                stuck.push((id, pt, pos, best, (g.frame - from) as f32 / FPS));
             }
         }
         for (u, pt, pos, best, secs) in stuck {

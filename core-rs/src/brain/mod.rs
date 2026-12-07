@@ -2569,6 +2569,10 @@ impl Brain {
         if let Some(o) = self.world.own.get(&u) {
             if let Some(d) = self.def(o.def).filter(|d| !d.mobile) {
                 self.forget_ground(o.pos, d, Some(u), true);
+                // a building gone can open the way to a site a walk did not reach, as it drops a path not found: kept
+                // for good, one walled-in walk barred the only lab site for the rest of the game (vs96: barred at f=24510,
+                // the walls died at f=27000, no lab offered in 636 picks to the end)
+                self.no_reach.clear();
             }
         }
         self.engaged.remove(&u);
@@ -3573,6 +3577,7 @@ impl Brain {
             .and_then(|x| self.def(x.def).map(|d| (x.pos, d)))
         {
             self.forget_ground(at, d, None, true);
+            self.no_reach.clear();
         }
         self.world.enemy_destroyed(&self.defs, e);
     }

@@ -5,6 +5,34 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: our buildings no longer wall our units in (vs96; sims self122-132)
+
+- **vs96 (lost at 22:34).** The commander stood at speed 0 from 11:08 to 15:12. It was walled in by our own Solars,
+  Advanced Solars and Radars. `tools/walled.py` (new; reads an in-memory game's truth or a real game's deep capture)
+  shows pockets about the base from 8:00, at (1217,3667) and (1327,3739). It was never called stuck: the stuck test
+  only counted a walk whose path length did not shrink, and a builder that stands still never qualifies.
+- **The fix, one pattern, not a gap rule** (`walls_in`, `wall_groups`, `may_wall` in site.rs; the wiki's *labs* page):
+  - A site is refused when it would leave ground a walker as wide as our widest (the commander, 6 squares) can stand on
+    but not leave.
+  - Only a building touching two of one joined group can close a ring, and the flood covers only that chain.
+  - The same test runs on plan re-sites (`walls_at`), on lab sites and on Construction Turrets (now through `site`).
+  - Lab-site reservations count as ground.
+  - A halo of free ground about each building, tried first, starved the opening of sites (self122: lab at 2:07, the
+    third Solar without a site).
+  - Counting the commander in `spacing` moved the start plan (self123), so `spacing` stays half the widest lab product.
+  - Results: self131/132 had no pocket until 12:10-13:00 (the last commit: from 1:20 and 3:00), and
+    economies as before (self132 team 0: 20.4 metal/s at 4:00, 38.7 at 8:00, 101.6 at 14:00).
+- **Stuck test:** a builder standing still with way left is now stuck too, unless an unfinished frame of ours stands
+  within 64 elmos of its site. Without that exception, self124 had 81 false stucks; self125 and self132 have 0.
+  `no_reach` is cleared when a building of ours or theirs is destroyed (the ground opened).
+- **Perf: the gate tape can't judge this change.** gate23 replayed leaves the recorded game at f=391 (the first Solar on
+  a new square). After that, 7,295 `isPossibleToBuildAt` questions in 3 minutes have no answer and come back "refused".
+  - One Solar search then walked the whole map: radius 78,481, ring 128, a 48 ms frame at 2:00. The last commit
+    replays the same tape at 29 ms.
+  - The ring walk itself was O(rings³): every square of each ring's block was listed and then filtered to the edge.
+    It now lists the edge alone (8k squares).
+  - The rest is the unanswered questions. Per the rule, the next real game records a new gate tape.
+
 ## 2026-12-07: no phantom free metal, no eating at pM 1, their unseen commander guards their base (sims self118-121)
 
 - **What went wrong after 2d5ca50.** self117-119 did not end in 30 min (self116 won at 14:45). The chain, read in

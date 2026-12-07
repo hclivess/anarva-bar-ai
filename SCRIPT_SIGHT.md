@@ -151,7 +151,11 @@ as it stood; `[ANV-HEARD] tower #id ... away (range R)` logs each hit from past 
 square a mobile unit stands on and a metal spot's ground. A player sees both. `site_in` now keeps every site off our
 mobile builders, off a lab's chosen ground and (for all but an extractor) off every metal spot (gate07 f=1: a Solar under
 the commander, up only at f=226; sim op_x f=271: the Bot Lab on a spot). Still blind: their units and our fighters
-standing on a site (the engine moves ours off; theirs stop the build).
+standing on a site (the engine moves ours off; theirs stop the build). The engine's search also passes a site that closes a ring of our
+buildings (it knows no walker): a player sees the gap close. `walls_in` now refuses one that leaves a pocket a walker as
+wide as ours can stand in but not leave (vs96: the commander walled in from 11:08 to 15:12). Still blind there: the
+terrain (slopes and water a walker can't cross count as open ground, in `walls_in` and in `tools/walled.py` alike), and
+the enemy's buildings.
 
 ### Exposed 2026-12-06 (where unseen fire comes from, #145)
 

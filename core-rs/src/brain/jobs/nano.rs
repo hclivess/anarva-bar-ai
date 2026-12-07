@@ -31,7 +31,10 @@ impl Brain {
             let mut best: Option<(f32, f32, Vec3, String, f32)> = None;
             for &(ld, lp) in &labs {
                 let Some(ldef) = self.def(ld) else { continue };
-                let Some(pos) = self.build_site(g, opt, lp, d.build_distance, 0) else {
+                // the site every other building takes (`site`): off the labs' door lanes and never closing a pocket.
+                // Asked of the engine alone, a turret went up flush between the Cortex lab and its Solars and an extractor
+                // and shut 35 squares a commander stands on (sim self128 team 1, 1:20, cornanotc at (6600,3272))
+                let Some(pos) = self.site(g, opt, lp, d.build_distance) else {
                     continue;
                 };
                 // in reach: its build range to the lab's footprint edge
