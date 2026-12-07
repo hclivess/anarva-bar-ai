@@ -33,7 +33,19 @@ and [TACTICS.md](TACTICS.md).
     commander's search in army.rs (all now `!def.mobile`).
   - `raid_paths.miss` calls a minute: self137 380/546/1,465/2,522 at 10-13:00; self140 48/29/1,049/1,859; self142
     498/543/903 at 13:00/14:00/15:00, 0-1 ms a minute.
-- **Still open from vs98:** extractors not rebuilt, Moho orders never held, Energy Converters picked over extractors with
+- **vs98's "Moho never held" was the walls too.** The engine drops a build order whose site can't be reached, and the
+  builder reads it as "never held". The advanced constructors that got them stood in the pockets `walled.py` finds
+  (u=28732 at (1726,3672) in the pocket at (1678,3662) from 23:00; no `[ANV-SAFE]` for it at f=49800-50300). The first
+  Moho order was at 24:29, after the pockets formed at 19:00. Extractors were the first pick in 340 of 1,152 builder
+  picks from 25:00 to 33:00: picked, but walled in or fleeing the Gators (`[ANV-SAFE] leave`, 10,648 lines).
+- **vs99 (Armada vs Cortex, Comet Catcher): lost at 22:51.** Streak 0/10. Attack-move orders: 0. One `[ANV-WALL]`:
+  an Advanced Bot Lab frame at (1576,3960) at f=21607 (builder 7714, plan=true), never finished; every other building
+  stood clear. Against the same-map 1v1 winners (`check_game`): behind on extractors, constructors, labs, energy and army
+  at nearly every minute; the lab made only constructors from 9:05 to 12:09 (34 by then, the winners 18); the army
+  stood on defence while 1.6-2x the enemy's known army (9:30-11:30, every attack valued `None`: `gs_min=6583` against
+  ours=5813); extractors 17 -> 0 and none rebuilt; metal stored full from 16:00 while builders stood idle. The
+  spectator's notes: `docs/spectator/vs99.md`.
+- **Still open from vs98:** Energy Converters picked over extractors with
   the store full, the army switching between attack and retreat into towers, the army defending while extractors fell,
   late tier 2, `jobs`/`options` at 10.8 s a minute at 27:00.
 - **Perf:** gate23 replayed leaves the recorded game (above), so a new gate tape is recorded with one real game.

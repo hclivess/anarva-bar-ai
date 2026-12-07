@@ -436,7 +436,8 @@ def report(game_dir, db_path, maps_json):
              "army did not move": [], "below top players' army": [], "builders idle while wasting": [], "factory idle": [],
              "micro: more units idle with a target in reach than firing": [],
              "micro: more units hit without replying than firing": [],
-             "micro: more outranged hits than shots fired": [], "micro: units standing still under fire": [], "lag: a game minute took longer than a real one": []}
+             "micro: more outranged hits than shots fired": [], "micro: units standing still under fire": [], "lag: a game minute took longer than a real one": [],
+             "FROZEN: every builder idle while wasting": []}
     # the game's pace: real seconds per game minute, from the harness stats lines' wall clock. A player's game runs one
     # game minute per real minute; an AI slower than that can't play one, and the engine stops an AI that hangs (rs099:
     # 40 s per game minute at 5:00, 10 min at 16:00, stopped at 17:08 with its stack in `dps_vs`)
