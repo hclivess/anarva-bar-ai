@@ -4998,6 +4998,8 @@ impl Brain {
             // the economy search ran to its answer: its order is the decision, the plan the last one kept is not put
             // before it (`plan_next`)
             let mut searched = false;
+            // the pace of the plan that won, for `plan_pace`
+            let mut won_pace: Option<f32> = None;
             if n > 1 {
                 let _plans_t = TimeOnDrop::new(self, "plans");
                 let base = self.sim_state(g, &eco);
@@ -5116,6 +5118,18 @@ impl Brain {
                     .map(|d| self.lab_draw(d).0)
                     .fold(0.0, f32::max)
                     * self.their_unit_secs();
+                // their lab's pace after their first fighter: the pace of our last plan's lab, the plan their clock was
+                // set by (`plan_pace`, as `raid_at` is fixed for every plan weighed). Read as each plan's own, a plan
+                // with more extractors grew their army with ours, the economy fell out of the share and only the head
+                // start counted: the lab before the 2nd extractor whatever came (sim op114 from vs110's tape: the lab
+                // at 0:41, the 2nd extractor 1:02; the 3 same-map winners: 2-3 extractors and energy, plants 1:09-1:21)
+                // - while their raid is the clock's (no armed unit of theirs seen, as the raid's pace above): once one
+                // is seen, their army is what is seen, and the opening's pace held at 18:00 made the search heavier
+                // (vs109 tape: 1.7 s of AI in the minute against 1.2, a frame of 36 ms)
+                let clock = !self.world.enemies.values().any(|e| self.def(e.def).is_some_and(|d| d.is_armed() && !d.builder && d.mobile));
+                let their_pace = self.plan_pace.get().filter(|_| clock);
+                // each plan's own pace, by its value: the one that wins sets theirs for the next search
+                let paces: std::cell::RefCell<std::collections::HashMap<u32, f32>> = Default::default();
                 // `free`: the run with energy free (the bound on what energy copies can buy, below)
                 let eval_now = |order: &[usize], free: bool| -> Option<(f32, String, Option<usize>)> {
                     let _te = TimeOnDrop::new(self, "plans.eval");
@@ -5290,12 +5304,13 @@ impl Brain {
                     // same with no army to meet the raid and the plans that put the lab off read best (vs109: Grunts
                     // #21741 and #17282 killed 7 extractors and 5 Solars from 2:39 to 8:43, every one in sight; the
                     // same-map winners' plants at 1:09-1:21, a Rover every 3-7 s from 1:24-1:50)
+                    let ours_from = lab.map_or(f32::INFINITY, |l| {
+                        let done = out.done[k0 + l];
+                        done.max(crew.turn(done))
+                    });
+                    let ours_pace = lab.map_or(0.0, |l| out.made[k0 + l] / (h - ours_from).max(f32::EPSILON));
                     let kept: Vec<f32> = {
-                        let ours_from = lab.map_or(f32::INFINITY, |l| {
-                            let done = out.done[k0 + l];
-                            done.max(crew.turn(done))
-                        });
-                        let ours_pace = lab.map_or(0.0, |l| out.made[k0 + l] / (h - ours_from).max(f32::EPSILON));
+                        let pace_t = their_pace.unwrap_or(ours_pace);
                         // at the sim's own step
                         let dt = crate::brain::sim::STEP;
                         let n = (h / dt).ceil().max(1.0) as usize;
@@ -5304,7 +5319,7 @@ impl Brain {
                                 1.0
                             } else {
                                 let ours = ours_pace * (t - ours_from).max(0.0);
-                                let theirs = their_first_m + ours_pace * (t - raid_at);
+                                let theirs = their_first_m + pace_t * (t - raid_at);
                                 crate::brain::army::share(ours, theirs)
                             }
                         };
@@ -5512,6 +5527,9 @@ impl Brain {
                     let spill = out.m_waste * eco.p_m + out.e_waste * eco.e_floor;
                     let got = got + expand - spill;
                     let held = -got;
+                    if clock && !free {
+                        paces.borrow_mut().insert(held.to_bits(), ours_pace);
+                    }
                     // whether more energy could have bought anything in this run (sim::Out::e_short, conv_room): the
                     // energy pace short of full, or metal short while converters stood idle for want of energy. Neither, and a copy of an energy job adds
                     // only its own build time before the jobs after it: no copy can gain (the climb below)
@@ -5953,7 +5971,10 @@ impl Brain {
                     lead = live[f0];
                     searched = true;
                     match full.filter(|(_, o)| o.first() == Some(&f0)) {
-                        Some((_, o)) => order = o,
+                        Some((v, o)) => {
+                            order = o;
+                            won_pace = paces.borrow().get(&v.to_bits()).copied();
+                        }
                         // the lab kind was chosen on the full order: on another, the kept lab stands
                         None => lab_swap = None,
                     }
@@ -6016,6 +6037,9 @@ impl Brain {
                             self.plan_lab_first.set(Some(g.frame));
                         }
                         self.plan_lab.set(Some(at));
+                        if let Some(p) = won_pace {
+                            self.plan_pace.set(Some(p));
+                        }
                     }
                 }
             }

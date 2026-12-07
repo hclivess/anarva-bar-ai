@@ -110,8 +110,10 @@ waits on; rs145). So candidate plans are played forward from `sim_state` (every 
   `[ANV-PLAN] stale: their clock set by its own lab`. Their first raid walks at the pace of the fighter the clock times
   (`their_first_speed`), their fastest only once an armed unit of theirs is seen. On Comet Catcher (vs110's tape, sim
   op114) the clock's own lab at 0:41 puts their raid at 1:31 and the replan keeps the lab third: a fixed point of the
-  model, the same-map winners' plants at 1:09-1:21 after 2-3 extractors (the lab-step curve `labsteps`: each step later
-  loses 1-8% of `got`, through `made`). Open: what the winners weigh that the model's lab output does not.
+  model while their lab's pace was each plan's own: a plan with more extractors grew their army with ours, the economy
+  fell out of the share and only the head start counted. Their pace is now our last plan's (`plan_pace`, the plan their
+  clock was set by, fixed for every plan weighed as `raid_at` is), while no armed unit of theirs is seen; from vs110's
+  tape (sim op117): extractors at 0:06 and 0:18, Solars to 1:12, the lab at 1:32 (the winners' plants 1:09-1:21).
 - **Measure** (`got`): each job its value x the share of H it stands, held: before `raid_at` whole, after it at our
   share there (`army::share`, the square law) of the fighters our plan's lab has made by then (at the pace the plan pays
   it, `made` over the time from its turn to the army) against their first fighter and their lab after it at the same pace

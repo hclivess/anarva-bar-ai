@@ -377,6 +377,9 @@ pub struct Brain {
     pub plan_lab: std::cell::Cell<Option<f32>>,
     /// the frame `plan_lab` was first set: the plan made then was weighed with no clock of theirs (`Plan::blind`)
     pub plan_lab_first: std::cell::Cell<Option<i32>>,
+    /// the pace (metal a second) our last plan's lab made fighters at: their lab's after their first fighter, as their
+    /// clock is ours (the order search's `their_pace`)
+    pub plan_pace: std::cell::Cell<Option<f32>>,
     /// their commander's route from where we read their start (`their_com_route`), kept for that start
     pub their_route: std::cell::RefCell<Option<(Vec3, Route)>>,
     /// the walks between two places of the start model's routes (unit kind, place, place -> seconds): the places are the
@@ -910,6 +913,7 @@ impl Brain {
             met_cache: Default::default(),
             plan_lab: Default::default(),
             plan_lab_first: Default::default(),
+            plan_pace: Default::default(),
             their_route: Default::default(),
             route_walks: memo::Memo::new("route_walks", memo::Forget::Never),
             places_kept: memo::Memo::new("places_kept", memo::Forget::Never),

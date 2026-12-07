@@ -5,6 +5,25 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: vs111 lost at 15:51; their lab's pace is our last plan's, and extractors come before the lab
+
+- **Result**: LOSS at 15:51 (Comet Catcher Remake 1.8, Armada against Cortex). Killed 3,252, lost 15,891 (0.20); even to
+  8:00 (442/374), then 8:00-9:00 and 12:00-13:00 lost. Below the same-map winners on both from 3:00 (metal 11.2 against
+  13.5, army 195 against 341). Worst frame 29 ms. Spectator: docs/spectator/vs111.md.
+- **Opening as vs110**: extractor 0:09, Solars x3, Bot Lab 0:58, 2nd extractor 1:36; the blind replan fired (f=301) and
+  kept the same job. Energy wasted 67-76/s at 1-2 min, metal stalled 2-6 min. The winners: 3 extractors and 2 energy,
+  the Vehicle Plant at 70-82 s, 642-844 metal banked at 1:00 (ours 204).
+- **Cause found**: their army after their first fighter grew at each plan's own lab pace, so a plan with more extractors
+  grew theirs with ours: the economy cancelled out of the square-law share and only the head start counted, rewarding
+  the earliest lab. Their pace is now our last plan's (`plan_pace`, as `raid_at` is fixed for every plan weighed), while
+  no armed unit of theirs is seen. In memory from vs110's tape (sim op117): extractors 0:06 and 0:18, Solars to 1:12,
+  the lab 1:32. A first try held the pace all game: the vs109 gate rose to 1.7 s a minute and a 36 ms frame (FAIL);
+  bounded to the clock phase, PASS (slowest 31 ms).
+- **Intercepts (vs111)**: the first Grunt posted at f=5707 and killed at 3:17, the second at 3:48. After 9:00 the skips
+  rose again (691 at 11:00). No `attack` look all game; their base at (6899,684) was never found (`bases=0/1`).
+- **Next** (spectator): three labs on 13 metal/s by 4:49; the army never attacks (no base found); raid-target churn every
+  ~4 s 6:00-8:10 with nothing new seen (querytardation); Graverobber-raised units killed 35 of ours.
+
 ## 2026-12-07: vs110 cut short by my mistake; their first raid on their own clock; an extractor's save at its yield
 
 - **vs110 has no result**: I killed its healthy spring-headless at 2:49, reading swing.log's last line ("Loading Skirmish
