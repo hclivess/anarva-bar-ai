@@ -5,6 +5,19 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-07: vs103 lost at 21:39; the commander died at home; frames held under 33 ms
+
+- **vs103: lost at 21:39**, the commander killed at home by a Goliath (spectator: [docs/spectator/vs103.md](docs/spectator/vs103.md)).
+  Below the same-map winners on both from 4:00, above them on the economy 13:00-17:00 (31 extractors against 25) and on
+  the army from 15:00 (9,076 at 21:00). Killed/lost 5,963/28,296.
+- **Frame time**: 0 frames over 33 ms in the game (vs102 to the same time: 15, worst 75 ms); a raid-path walk 0.2-0.3 ms
+  (vs102 0.5-1.6). `perf_check runs/vs103/g00:0 --to 21:00` PASS, slowest 31 ms at 16:00. The worst look left: whole
+  re-walks when the estimate of their base flips between (6916,942) and (6771,797).
+- **Plans**: 34 returns to a frame; `stale: a building lost` 49 (vs102 to 21:47: 143); buildings left to decay 33 of 173
+  (vs102: 58 of 243). No Moho (no T2: the Advanced Bot Lab, begun 11:59 by one builder at v=-4251..-34929, was 89% done).
+- **Next, ranked**: the commander's safety check fought a Mauser with a Goliath in reach (3,737 -> 449 hp in 7 s); no T2
+  lab in 21 min (players' median 12.3); raids only 2:33-9:23 and only with the whole army (the owner's remark).
+
 ## 2026-12-07: Moho hopping and raid-path walks fixed before vs103; the owner: "you seem to be focused on raiding his main base only"
 
 - **A job is done when its building is** (`Plan::issued`, econ.rs `follow_plan`): a builder freed with its job's frame still
