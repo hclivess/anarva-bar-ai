@@ -263,8 +263,11 @@ All are compared on one scale: metal per second of the trip. The first strictly 
      away     = t + t_fight for their commander when its death ends the game, else 2t                      (rs213)
      raid_t   = max(away - meet, 0), at most rest hp / home_force dps when home_force is stronger          (rs227)
      home_lost = min(rest dps x raid_t x m_per_hp, standing_m)
+     raiders  = their_army_m x rest hp share x raid_dead: the raid is a fight both ways; what stays home
+                kills them all in raid_t when stronger (min(raid_t x home dps / rest hp, 1)), else the square
+                law's share 1 - sqrt(1 - (home / rest)^2) before it falls                                  (v1a10)
      field    = wreck_share x (loss + killed) x (2 x hold - 1),  hold = min(t_hold / H, 1)                 (rs208)
-     v        = (taken + killed - loss - home_lost + field) / t
+     v        = (taken + killed + raiders - loss - home_lost + field) / t
      ```
 
 `kill_worth` (army.rs) is what a unit's death takes from them, in metal: its cost, and what it makes until their income
@@ -388,7 +391,7 @@ Owner: "army moves one by one", "your formations are shit" (rs228: more members 
 - Logs: `[ANV-FORM] f= <mode> n= sent= why=new/tgt/form/go waiting= slowest=<s>s <name>#id@x,z d= was= wave=a/b wave_t=<s>s off_ground=[ out_of_reach=]` (army.rs:4171), then every tick,
   kept or changed (rs091): `[ANV-ARMY] f= <mode>[ kept] (x,z) n= spacing= ours= enemy= unseen= unknown_m= here= hit=
   <prior_note> meet= att= n_att= gs_min=<s>@x,z(g= way= more= t_fight= t=) <why>` (army.rs:3876). `why`: attack `[com= search= case= taken= killed=
-  loss= home_lost= home= raid_t= army_m= keep= approach= t= t_fight= reinf= razed= t_hold= field= hold= gs= guard= way= route=
+  loss= home_lost= raiders= home= raid_t= army_m= keep= approach= t= t_fight= reinf= razed= t_hold= field= hold= gs= guard= way= route=
   ours= mob= base_t=dps/hp ws= other=] second=`, intercept `[raider= seen= v= save= t= t_kill= w= keep= second=]`, raid `[v= worth= share= since=
   t_c= loss= t=] second=`, defend `[front ...] [held ...] best_att=[...]`.
 

@@ -45,7 +45,7 @@ The same playback also writes `LuaUI/Config/replay_deep.tsv` (BAR lets user widg
 `luaui/config/` and `luaui/widgets/`). `replay_db.py run` gzips it to `runs/replay_deep/<id>.tsv.gz` and ingests
 it into `runs/replays_deep.db`. A schema change re-ingests from the kept files (`tools/replay_deep.py reingest`) and
 never plays a replay again. `python tools/replay_db.py deep` plays once more the replays done before the capture
-existed. Unit ids are lives (`u`, the order of creation): the engine reuses the ids of dead units.
+existed (`--map <name part>` only that map's). Unit ids are lives (`u`, the order of creation): the engine reuses the ids of dead units.
 
 | Table | Contents | How often |
 |---|---|---|
@@ -83,6 +83,59 @@ Tools over it:
   `apm`, `off` (closed solars and the energy lost), `seen`, `vision`, `ground`, `speed`, `chat`, `sql`.
 - `python tools/replay_deep.py capture runs/<run>/g00/demos/<file>.sdfz`: one of our own games, stored as
   `ours-<run>`, so `replay_view.py compare ours-<run>:0 <winner id>:<team>` lays it next to a winner's.
+
+## How the 1v1 winners move their armies (deep capture, 2026-12-08)
+
+`python -I tools/army_moves.py` over the deep-captured 1v1s: 15 winners and 15 losers on 14 maps, plus the Comet
+Catcher Remake 1.8 games, against our seven real 1v1s on Comet Catcher (v1a04-v1a10, `--ours ours-v1a04:0,...`). The
+army is the ground army (armed, mobile, no builder, no commander, air apart). Each minute: its metal; `front`, its
+metal-weighted place on the line from its start (0) to the enemy's (1); `tip`, the furthest group holding a tenth of
+its metal or more; the number of such groups; and `fight`, where its damage landed on that line. (`d_start` reads 0,0
+in every capture so far; the start is where the commander appeared, as `replaylib` has it.)
+
+| Minute | Winners: front / tip / fight / groups | Losers | Ours (v1a04-v1a10) |
+|---|---|---|---|
+| 4 | 0.45 / 0.82 / 0.69 / 3 | 0.35 / 0.61 / 0.63 / 2.5 | 0.36 / 0.77 / 0.05 / 2 |
+| 6 | 0.38 / 0.67 / 0.70 / 2 | 0.39 / 0.70 / 0.37 / 3.5 | 0.08 / 0.15 / 0.23 / 2 |
+| 8 | 0.49 / 0.71 / 0.73 / 2 | 0.27 / 0.34 / 0.46 / 2 | 0.15 / 0.29 / 0.25 / 2 |
+| 10-20 | (most 1v1s end by 10) | | 0.10-0.18 / 0.10-0.25 / 0.15-0.35 / 1 |
+
+- **Winners fight on the enemy's half.** Their damage lands at 0.6-0.75 of the way to the enemy start from minute 4;
+  the losers' at 0.35-0.5, ours at 0.05-0.35 all game. The army's centre stands near the middle (0.4-0.5), on its own
+  side of it, and the leading group well past it (0.6-0.8).
+- **Winners hold the ground they took.** A pull-back (the centre 0.15 or more back in a minute after taking more than it
+  dealt) came in 2 of 15 winners' games and in 10 of 15 losers'.
+- **Winners keep 2-3 groups**, the largest 40-60% of the metal; ours is one body (largest share 0.9-1.0) from minute 15.
+- **What the damage hits** (first 15 minutes, the army's damage by victim): winners 56% their army, 19% constructors, 10%
+  buildings, 8% turrets, 7% extractors; losers 67% army; ours 87% army, 7% constructors, 4% extractors.
+- **On Comet Catcher.** 57d1df6a ([APM]Hellontoast beat AgentOG, 10:06): Hellontoast held its half (front 0.2-0.28)
+  while AgentOG pushed to 0.5-0.6 and fought on Hellontoast's side to 6:00; once ahead at 8:00 (3506 metal of army
+  against 1920) it moved out: front 0.49-0.64, the tip past AgentOG's start (1.07-1.11), its damage at 0.57-0.85.
+  18a2046b ([MADO]Artur91 beat Hellontoast, 14:30): the winner's army was the smaller most of the game (2042 against
+  2090 at 8:00, 2651 against 5120 at 13:00); its centre stood at 0.3-0.4 while one of 3-4 groups reached the enemy start
+  again and again (tip 0.92-1.12 at 2, 3, 8, 9, 10 and 13 minutes), and its damage landed at 0.6-0.9.
+  ea25036b ([APM]Hellontoast beat Artur91 again, 18:00) went the other way round: Artur91 pushed (centre 0.44-0.66,
+  tip 0.94-1.13 from 9 to 16 minutes, damage at 0.72-0.89) and took more than it dealt at 12, 13, 14 and 16 minutes;
+  Hellontoast stood at 0.07-0.37 and fought at 0.1-0.4 with 2-4 groups, pulled back at 6, 7 and 10, and won on its
+  own half with the larger army (4015 against 4700 at 16:00, then Artur91's attack spent). So the place is not the
+  rule: a player moves out when the fight there pays (ahead, or the enemy spread), and holds when the enemy must come
+  to it at a loss.
+- **Ours:** v1a10 (loss 35:46) had more army than every same-map winner from 12 to 26 minutes and stood on `defend` 90%
+  of its decisions, at 0.1-0.2: the attack read `killed=2412 home_lost=4991` (f=40027, ours 24,579 against 6,917).
+
+The reasons, for the AI (never the numbers): the army is worth most where it takes and denies (their constructors
+and extractors die there, their army must come through it to reach ours), and a lead not used is a lead their income
+closes. A player holds its half while behind and moves out when ahead; what it leaves at home fights any raid that comes.
+
+Turned into a decision (army.rs `eval`, 2026-12-08): the attack's cost of the raid at home was counted (`home_lost`, the
+rest of their army hitting our base for `raid_t`), but not what the raid costs them: what stays home kills those raiders
+(all of them in `raid_t` when stronger, else the square law's share), now `raiders` in the attack's value. Replayed on
+v1a10's tape (`decide ... --to 23:00`): the army attacks 67-98% of decisions at 17-22 minutes against the game's own
+2-10% (`defend` 90%+). In memory (self-play, both teams carry it; three distinct games from the v1a04-v1a10 tapes) it
+moved out earlier (12:00 against 15:00) and the games ended later in two of three (18:25 -> 23:32, 20:40 -> 28:27;
+26:19 -> 22:46): the earlier attack fought at the middle claims at a trade of 60 killed for 63 lost (12-17 minutes,
+against 74 for 38 standing there in `defend`). The open gap is the one ea25036b shows: whether the fight at the place
+pays, not only whether the army is the larger.
 
 ## Categories are discovered, not assigned
 

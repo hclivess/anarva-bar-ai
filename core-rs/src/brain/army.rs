@@ -4052,6 +4052,23 @@ impl Brain {
                         (away - meet).max(0.0)
                     };
                     let home_lost = (rest.dps * raid_t * m_per_hp).min(standing_m);
+                    // and the raid is a fight both ways: what stays home kills the raiders while they raze, all of them in
+                    // `raid_t` when it is the stronger (their hp at its dps), else the square law's share of them before it
+                    // falls. Charged what the raid razes and never credited the raiders it killed, an army 3.6x theirs held
+                    // at home: v1a10 f=40027 (real 1v1, loss 35:46), ours=24579 against enemy=6917, their army at their
+                    // extractor (3872,880) read `killed=2412 home_lost=4991 home=7404/5091 raid_t=13`, att=-18.5, and the
+                    // army stood on `defend` 90% of the game at 0.1-0.2 of the way to their start, where the 1v1 winners'
+                    // stands at 0.4-0.5 and pushes when ahead (`tools/army_moves.py`; Comet Catcher 57d1df6a, Hellontoast
+                    // from 8:00 on 3506 against 1920)
+                    let raid_dead = if raid_t <= 0.0 {
+                        0.0
+                    } else if home_force.strength() > rest.strength() {
+                        (raid_t * home_force.dps / rest.hp.max(f32::EPSILON)).min(1.0)
+                    } else {
+                        let r = home_force.strength() / rest.strength().max(f32::EPSILON);
+                        1.0 - (1.0 - r * r).max(0.0).sqrt()
+                    };
+                    let raiders = their_army_m * (rest.hp / fe_all.hp.max(f32::EPSILON)).min(1.0) * raid_dead;
                     // the fight's dead stay on the field as wrecks (their metal the share measured from the wrecks seen,
                     // `wreck_share`), and whoever holds the field reclaims them: we hold it while our survivors outlast their new
                     // units (`t_hold` over the horizon), else they reclaim our dead and theirs. Feeding them is a loss twice over
@@ -4064,10 +4081,10 @@ impl Brain {
                     };
                     let wrecks = self.wreck_share * (loss + killed);
                     let field = wrecks * (2.0 * hold - 1.0);
-                    let v = (taken + killed - loss - home_lost + field) / t.max(1.0 / FPS);
+                    let v = (taken + killed + raiders - loss - home_lost + field) / t.max(1.0 / FPS);
                     let home_s = home_force.strength();
                     let rest_s = rest.strength();
-                    let why = format!("taken={taken:.0} killed={killed:.0} loss={loss:.0} home_lost={home_lost:.0} home={home_s:.0}/{rest_s:.0} raid_t={raid_t:.0} army_m={army_m:.0} keep={keep:.2} approach={approach:.0} t={t:.0} t_fight={t_fight:.0} reinf={:.0} razed={razed:.2} t_hold={t_hold:.0} lab_m={our_lab_m:.1} field={field:.0} hold={hold:.2} gs={gs:.0} guard={:.0}/{:.0} way={:.0}/{:.0} route={} ours={:.0}/{:.0} mob={:.0} base_t={:.0}/{:.0}", more.strength(), g.dps, g.hp, way.dps, way.hp, if near.is_empty() { 0 } else { route.len() }, ours.dps, ours.hp, g_mob.hp, if unseen_com { base_unseen.dps } else { 0.0 }, if unseen_com { base_unseen.hp } else { 0.0 });
+                    let why = format!("taken={taken:.0} killed={killed:.0} loss={loss:.0} home_lost={home_lost:.0} raiders={raiders:.0} home={home_s:.0}/{rest_s:.0} raid_t={raid_t:.0} army_m={army_m:.0} keep={keep:.2} approach={approach:.0} t={t:.0} t_fight={t_fight:.0} reinf={:.0} razed={razed:.2} t_hold={t_hold:.0} lab_m={our_lab_m:.1} field={field:.0} hold={hold:.2} gs={gs:.0} guard={:.0}/{:.0} way={:.0}/{:.0} route={} ours={:.0}/{:.0} mob={:.0} base_t={:.0}/{:.0}", more.strength(), g.dps, g.hp, way.dps, way.hp, if near.is_empty() { 0 } else { route.len() }, ours.dps, ours.hp, g_mob.hp, if unseen_com { base_unseen.dps } else { 0.0 }, if unseen_com { base_unseen.hp } else { 0.0 });
                     ((gs, parts), Some((v, why)))
                 };
                 let ((gs, parts), home) = eval(g, g_army, less(fe_all, g_army));

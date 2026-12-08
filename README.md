@@ -945,6 +945,13 @@ player kind.
 From the deep capture: fighters linked when within weapon range of each other, the group sizes and whether they stand
 on the enemy's half, per minute, for winners and losers.
 
+#### `army_moves.py`: where an army stands and where it fights
+From the deep capture: each minute the army's metal, its place on the line from its start to the enemy's (centre and
+leading group), its groups, and where its damage landed; the medians for winners, losers and our games, and when each
+moved out and pulled back. `python -I tools/army_moves.py --map "Comet Catcher" --ours ours-v1a10:0 --until 20`.
+`--log <infolog> --line x,z:x,z` reads a game of ours with no capture (one played in memory): the army's decisions per
+minute by mode and where they sent it.
+
 #### `analyze_vsbots.py`: how one human beats several BARbs
 The human's curve against the bots' (each and combined) and what the human built when.
 

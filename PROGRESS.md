@@ -5,6 +5,26 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-08: how the players move their armies; the raid at home is a fight both ways
+
+- **Study** (owner: "study real player army movement"): new tool `tools/army_moves.py` over the deep capture (15 winners
+  and 15 losers of the deep 1v1s, three Comet Catcher Remake 1.8 games captured for it with `replay_db.py deep --map`)
+  and our seven real 1v1s (v1a04-v1a10). The winners' army centre stands at 0.4-0.5 of the way to the enemy start,
+  the leading group at 0.6-0.8, their damage lands at 0.6-0.75, they keep 2-3 groups and pull back in 2 of 15 games
+  (losers 10 of 15). Ours stands at 0.1-0.2, fights at 0.15-0.35, one body from 15:00; 87% of our damage hits their
+  army (winners 56%, 19% their constructors). On Comet the place is not the rule: ea25036b's winner held its own
+  half while the loser pushed and spent itself. Findings and reasons in REPLAYS.md; `overview.py` runs the tool on our
+  games (`--ours ours-<run>:0`, needs the deep capture); `--log` reads an in-memory game's `[ANV-ARMY]` modes.
+- **The raid at home is a fight both ways** (army.rs `eval`): the attack counted what the rest of their army takes from
+  our base while it is away (`home_lost`) and not what those raiders lose to what stays: now `raiders`, all of them
+  in `raid_t` when home is the stronger, else the square law's share. v1a10 f=40027 read `killed=2412 home_lost=4991
+  home=7404/5091` and stood home with 24,579 against 6,917. Replayed on v1a10's tape (`decide --to 23:00`): attack
+  67-98% of decisions at 17-22 minutes against the game's 2-10%. In memory, self-play, three distinct games from the
+  v1a04-v1a10 tapes (rk / bba): it moves out at 12:00 against 15:00 and the games end 23:32 / 18:25, 28:27 / 20:40,
+  22:46 / 26:19; its earlier attack traded 60 killed for 63 lost at the middle claims (12-17 minutes; standing there in
+  `defend`, 74 for 38). Kept as the missing term it is; the open gap is whether the fight at the place pays.
+  Tests 28 pass; perf_check v1a04 PASS (slowest frame 30 ms).
+
 ## 2026-12-08: v1a09 and v1a10 lost on the enemy-loss valuation; a lab's order on its way counts
 
 - **v1a09** (real 1v1, de355b3): **loss at 25:45**, killed/lost 0.30, below the same-map winners on both from 3:00.

@@ -52,6 +52,10 @@ def steps(run):
          PY + [t("game_view.py"), "fights", run], ROOT, None),
         ("timeline", "the truth and our decisions, frame by frame (needs the deep capture)",
          PY + [t("game_view.py"), "timeline", run], ROOT, None),
+        ("army_moves", "where our army stood and fought each minute (centre, leading group, groups, where its damage landed) "
+         "against the same-map 1v1 winners' (needs the deep capture; ours is team 0)",
+         PY + [t("army_moves.py"), "--ours", f"ours-{run}:0", "--until", "30"] + (["--map", mapname(g).split(" ")[0]] if mapname(g) else []),
+         ROOT, None),
         ("raid_check", "the raid forecast against the enemy's armed units that came",
          PY + [t("raid_check.py"), run], ROOT, None),
         ("hold_check", "each spot's survival price against what happened to the building: the first raid on it, or none came",
