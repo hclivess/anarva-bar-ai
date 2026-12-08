@@ -174,8 +174,31 @@ impl Brain {
                 };
                 // the builder is at risk too (when a raider can first be there, and its own hold: `mex_facts_at`)
                 let (reach, own) = (f.reach, f.own);
-                // (the commander's: `com_risk_rel` after the picks, below)
-                let held_b = own;
+                // and the commander is the one unit their whole army comes for: where its death ends the game, a raid
+                // the spot's guard beats is not the fight it meets - the share it is held at is the whole army's
+                // (rs075: armcom at (3636,2891), 2100 out, `held=1.00 ... risk=72` against the raid mix, killed by
+                // 4 Lashers (cormist) and a Brute while our army was 3078 against 5210). Kept beside `com_risk_rel`
+                // (econ.rs, after the picks), which prices the walk against where the commander stands: that one reads
+                // the raid it could meet as one it wins alone before anything of theirs is seen, so without this hold
+                // every spot on the map read safe at 0:12, the one beside their base (5088,432) too, the order search
+                // filled its extractor-first plans with walks across the map and put a Hovercraft Platform up first at
+                // 0:43 (v1a15 f=376: `order lab@1488,2720(v=14484)`, n=81 jobs against v1a14's 34; first extractor 2:00+;
+                // the same-map winners: 3 extractors and 2 energy before the lab at 70-82 s)
+                let _r3 = TimeOnDrop::new(self, "mex.r.com");
+                let held_b = if b.commander {
+                    let out = tt + tb + s.pos.d2(&self.home) / b.speed.max(f32::EPSILON);
+                    let late = self.raid_by(g, s.pos, out, self.their_first());
+                    let late_hp = late
+                        .iter()
+                        .filter_map(|&(i, k)| self.def(i).map(|d| k * d.health))
+                        .sum();
+                    // (asked once per spot, raid and news like the other builders' holds: worked out per pick it was
+                    // 3,793 of the 13,386 holds a minute, v1a02 replayed, 19:00)
+                    self.spot_held_memo(s.pos, b, &late, late_hp, 1.0, None)
+                } else {
+                    own
+                };
+                drop(_r3);
                 // the spot's own record (`met`: the share of builds there a raid met within a build's time) is what
                 // happened with whatever guard we had, so the modelled hold does not discount it again: multiplied by
                 // (1 - held) it vanished where held read 1 (rs182: `1096,632 held=0.99 met=0.15 risk=1`; the spot at
@@ -187,12 +210,8 @@ impl Brain {
                 // built 14 extractors outward 1:18-9:05 and refused the home Solar at `com_risk=2231-6649 way=0.06-0.08`
                 // (f=7021-7876) with energy short and metal full (6:00: m=1611/1650 e=15/1600); the same-map winners'
                 // commander built Solars at home from 3:40 (57d1df6a, Hellontoast, 3:41-6:05, 5 Solars). Here its spot's
-                // record alone (`met`), which no model of the way holds
-                let risk = if b.commander {
-                    self.at_stake(g, eco, b) * spot_met
-                } else {
-                    self.at_stake(g, eco, b) * ((1.0 - held_b) * exposure(reach, tt + tb)).max(spot_met)
-                };
+                // record and its hold against their whole raid (above); the walk and where it stands are `com_risk_rel`'s
+                let risk = self.at_stake(g, eco, b) * ((1.0 - held_b) * exposure(reach, tt + tb)).max(spot_met);
                 drop(_r4);
                 // its energy over the time it stands: an upkeep is met by building the energy for it, which a player
                 // does rather than skip the extractor - the shortage's price holds only until that producer stands

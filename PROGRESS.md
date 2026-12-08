@@ -5,6 +5,23 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+
+## 2026-12-08: v1a15 lost 29:09; the commander's whole-raid hold at extractors comes back
+
+- v1a15 (Comet Catcher, Armada vs BARb hard Cortex): LOSS 29:09 (v1a14: 18:10). Below the same-map winners on economy
+  and army from 3:00. First lab a Hovercraft Platform at 0:43 before any extractor; 2-4 extractors at 4:00-5:00 against
+  the winners' 7-10.
+- Cause, found by replaying the v1a14 tape with c855fba and with the commit before it: c855fba dropped the commander's
+  hold against their whole raid at an extractor (`spot_held_memo`), leaving `com_risk_rel`, which reads the raid as one
+  the commander wins alone before anything of theirs is seen. At f=376 every spot on the map read safe (the one at
+  (5088,432) by their base too), the order search took 81 jobs (v1a14: 34) and its extractor-first plans walked across
+  the map, so lab-first won (`got=188401` against `105580`).
+- Fix: the hold is back for the commander's extractors, beside `com_risk_rel` for the walk. Replayed on v1a14 the opening
+  is the old one again (extractor, 4 Solars, extractor by 1:05). The 4:44 home Solar can't be judged on the tape once the
+  opening differs; the next game judges it. perf_check v1a04: PASS (31 ms, most calls 12,856).
+- Still open from v1a15: the commander idle through an energy stall 15:00-18:00 with every home job priced at the raid's
+  risk; the army flipping attack/retreat every 2-30 s at 22:25 while 2x theirs; no flags yet for either.
+
 ## 2026-12-08: the commander's extractors carry its whole risk (v1a15)
 
 v1a14 against the 3 same-map winners: energy income 151/171/251 at 5/6/7:00 against their 220/290/350, and metal full
