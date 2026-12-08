@@ -6,6 +6,25 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-09: v1a21 lost 16:28; the stuck re-read never fired, and builders reckoned raiders as firing before they arrived
+
+v1a21 (Armada against BARb hard Cortex, Comet Catcher Remake 1.8): the commander died at home to a Thud at 16:28. Below
+the same-map 1v1 winners on both economy and army from 3:00 (metal income 6.6 against their 13.5; army 240 against 341).
+Bot Lab at 1:45 (the winners: 70-82 s), still after five Solars. Spectator: [docs/spectator/v1a21.md](docs/spectator/v1a21.md).
+
+- **The stuck re-read never fired.** Its test, "not read since its best", came out false: the best was set at f=1950 and
+  the world's read was at f=1965 (1347,2613), 15 frames later. The commander was 153 off the site at f=2311, and the
+  extractor at (1024,2416) was never built. The test is now whether the walker could have walked into its reach since the
+  read, at its speed (`near - speed * dt <= reach`), and the re-read stamps the read even when the place comes back
+  unchanged. In memory (v1a21 tape, 6 min): 0 stuck calls.
+- **Raiders read by heading were counted as firing now.** `t_die = hp / dps_in` left out the raider's walk: three Grunts
+  900-980 off read `t_die=4.1` against ~14 s, and Construction Bot #21254 stayed and left by turns as one Grunt came in and
+  out of the count, 103 leaves before it died. The game had 731 leaves (82 a minute against 28 in v1a20), and 13 of the 16
+  builders lost died within 1 s of a leave. `threat` now returns when the first fire lands (`fire_at`), and
+  `t_die = fire_at + hp / dps_in`. `fire_at=` is on the hold, stay and leave lines.
+- **Acted as meant:** builders kept at work and lost within 1 s fell from 25 to 3.
+- **Gate:** every count passes; frame time 35-40 ms (FAIL) while the owner's BAR ran, as before this change.
+
 ## 2026-12-08: v1a20 lost 30:49; the commander's first extractor stopped from a stale place, idle builders kept to die
 
 - v1a20 (Comet Catcher, Armada vs BARb hard Cortex, 5c0993b): LOSS at 30:49, so the streak is still 0. Below the

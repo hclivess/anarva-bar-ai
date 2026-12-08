@@ -3194,14 +3194,16 @@ impl Brain {
     /// 60 s of a leave that began at t_die=0.2-6). Any heading with a part toward the builder was read as coming: in
     /// rs173 two Construction Bots 1400-2300 from a Grunt in BARb's half (blip #18578, read by its speed) left it 31
     /// times, each leave cut by the next job pick, and no extractor stood until 9:00 (`mex=0` at every ANV-CHECK).
-    pub fn threat(&self, g: &Game, o: &crate::world::Own, army: &[Vec3]) -> (f32, Vec<i32>) {
+    /// The third is the seconds before the first of that fire lands: 0 for fire taken, the walk of the nearest coming.
+    pub fn threat(&self, g: &Game, o: &crate::world::Own, army: &[Vec3]) -> (f32, Vec<i32>, f32) {
         let (mut dps_in, mut who) = self.fire_on(g, o);
         if dps_in > 0.0 {
-            return (dps_in, who);
+            return (dps_in, who, 0.0);
         }
         let Some(d) = self.def(o.def) else {
-            return (0.0, who);
+            return (0.0, who, 0.0);
         };
+        let mut first = f32::INFINITY;
         let cover = army
             .iter()
             .chain(std::iter::once(&self.home))
@@ -3239,9 +3241,10 @@ impl Brain {
             if t_arrive <= t_safe && finish.is_none_or(|f| f >= t_arrive) {
                 dps_in += hit;
                 who.push(e.id);
+                first = first.min(t_arrive);
             }
         }
-        (dps_in, who)
+        (dps_in, who, if first.is_finite() { first } else { 0.0 })
     }
 
     /// A builder under fire does what a player does with it: it fights back if it kills what shoots it before it dies,
@@ -3299,7 +3302,7 @@ impl Brain {
                 continue;
             };
             let Some(d) = self.def(o.def) else { continue };
-            let (mut dps_in, who) = self.threat(g, o, &army);
+            let (mut dps_in, who, mut fire_at) = self.threat(g, o, &army);
             if dps_in <= 0.0 {
                 // a fight it took on holds while one of its foes is still there to fight: seen, and no farther off than
                 // when the fight began. A raider weaving toward and away reads as a threat one tick and none the next,
@@ -3525,6 +3528,7 @@ impl Brain {
                         // its fire counts toward how long we last once it is on us; till then, in the line below
                         if turn <= 0.0 {
                             dps_in += hit;
+                            fire_at = 0.0;
                         }
                         their_hp += self.world.enemy_hp(g, e, ed);
                         my_sum += if self.at_ours(e, id, o.pos, d) {
@@ -3550,7 +3554,11 @@ impl Brain {
             } else {
                 f32::INFINITY
             };
-            let t_die = hp / dps_in;
+            // - from when the first of it lands: a raider read coming by its heading fires only once it has walked into
+            // reach. Taken as firing now, three Grunts 900-980 off read `t_die=4.1` (their walk ~10 s more) and the
+            // Construction Bot stayed and left by turns as one Grunt came in and out of the count, 103 leaves before it
+            // died (v1a21 f=18510-19230, #21254; 731 leaves in the game, 13 of 16 builders lost within 1 s of one)
+            let t_die = fire_at + hp / dps_in;
             // but they don't all fire till the end: it kills them one at a time, and each stops firing once dead. What
             // it takes is each one's dps for as long as that one lives, the one hurting most per second of our fire
             // first; t_kill against t_die counted every attacker alive to the last (rs083: the commander left two
@@ -3785,7 +3793,7 @@ impl Brain {
                 }
                 if g.frame - o.job_frame >= SLOW {
                     g.log(&format!(
-                        "[ANV-SAFE] f={} {} #{} hold at ({:.0},{:.0}) hp={hp:.0} dps_in={dps_in:.0} t_die={t_die:.1} t_kill={t_kill:.1} taken={taken:.0} range={:.0} foes={} near={:.0} reach={in_reach} fleeing={fleeing} coming={coming} outpaces={outpaces} on_ours={}",
+                        "[ANV-SAFE] f={} {} #{} hold at ({:.0},{:.0}) hp={hp:.0} dps_in={dps_in:.0} t_die={t_die:.1} fire_at={fire_at:.1} t_kill={t_kill:.1} taken={taken:.0} range={:.0} foes={} near={:.0} reach={in_reach} fleeing={fleeing} coming={coming} outpaces={outpaces} on_ours={}",
                         g.frame, d.name, id, o.pos.x, o.pos.z, d.range_ground, foes.len(),
                         first.map_or(f32::NAN, |e| e.pos.d2(&o.pos)), on_ours.len()
                     ));
@@ -4163,7 +4171,7 @@ impl Brain {
             if what == "stay" {
                 if g.frame - o.job_frame >= SLOW {
                     g.log(&format!(
-                        "[ANV-SAFE] f={} {} #{} stay at ({:.0},{:.0}) dps_in={dps_in:.0} t_die={t_die:.1} foes={}{stay_why}{cover_why}",
+                        "[ANV-SAFE] f={} {} #{} stay at ({:.0},{:.0}) dps_in={dps_in:.0} t_die={t_die:.1} fire_at={fire_at:.1} foes={}{stay_why}{cover_why}",
                         g.frame, d.name, id, o.pos.x, o.pos.z, foes.len()
                     ));
                 }
@@ -4265,7 +4273,7 @@ impl Brain {
                 .and_then(|o| self.frame_left(o, d))
                 .map_or("-".to_string(), |f| format!("{f:.1}"));
             g.log(&format!(
-                "[ANV-SAFE] f={} {} #{} {} at ({:.0},{:.0}) to ({:.0},{:.0}) hp={hp:.0} dps_in={dps_in:.0} t_die={t_die:.1} t_kill={t_kill:.1} taken={taken:.0} fin={fin} e_free={:.0} dps={my_dps:.0} foes={} [{}] line=[{line_why} ]{cover_why}",
+                "[ANV-SAFE] f={} {} #{} {} at ({:.0},{:.0}) to ({:.0},{:.0}) hp={hp:.0} dps_in={dps_in:.0} t_die={t_die:.1} fire_at={fire_at:.1} t_kill={t_kill:.1} taken={taken:.0} fin={fin} e_free={:.0} dps={my_dps:.0} foes={} [{}] line=[{line_why} ]{cover_why}",
                 g.frame, d.name, id, what, pos.x, pos.z, to.x, to.z, self.defs.e_ours, foes.len(), names.join(" ")
             ));
             if what == "fight" {
@@ -4774,13 +4782,20 @@ impl Brain {
             // once, the case being rare. Unread, the commander stood at work at its extractor frame at (1024,2416), 165 off,
             // while the world had it 370 off where it set out (tape: `Unit_getPos` unasked f=1995-2340), `best=417 for 12
             // s`; stopped, the frame decayed and the opening lost 20 s and a lab replan (v1a20 f=2340, v1a19, v1a09-v1a11)
-            // - and only one the world has not read since its best: read since, it was where the world has it (the gate
-            // tape, 22:00: 32 of 44 re-reads the answer the world had)
-            if late && self.world.own.get(&id).is_some_and(|o| o.read <= from) {
+            // - and only one that could have walked into its reach since the world read it, at its speed: read later, it
+            // can't be there yet (the gate tape, 22:00: 32 of 44 re-reads the answer the world had). Tested as "not read
+            // since its best", the read 15 frames after the best barred it: v1a21 f=2310, best set f=1950, read f=1965 at
+            // (1347,2613) `near=379 reach=177`, the commander 153 off at f=2311; the extractor was never built
+            let walked = |o: &crate::world::Own| near - speed * (g.frame - o.read) as f32 / FPS <= reach;
+            if late && self.world.own.get(&id).is_some_and(walked) {
                 let p = {
                     let _scope = crate::tape::Scope::new("walkers");
                     g.unit_pos(id)
                 };
+                // read now, whether it moved or not: asked once, not at every look
+                if let Some(o) = self.world.own.get_mut(&id) {
+                    o.read = g.frame;
+                }
                 if let Some(o) = self.world.own.get_mut(&id).filter(|o| o.pos.d2(&p) > 0.0) {
                     o.pos = p;
                     o.rest = g.frame;

@@ -197,3 +197,11 @@ straight-off step. See [open-gaps.md](open-gaps.md).
 **Citations:** rs061, rs065, rs068, rs071, rs073, rs074, rs076, rs077, rs079, rs083, rs117, rs119, rs144, rs155, rs171,
 rs173, rs174, rs176, rs177, rs179, rs180, rs183, rs186, rs187, rs197, rs203-rs205, rs214-rs218, rs243, rs245, rs246,
 rs263; owner 2026-11-30.
+
+### Time to die counts the raider's walk (v1a22)
+
+`t_die = fire_at + hp / dps_in`. `fire_at` is the seconds before the first fire lands: 0 for fire already taken, else the
+walk of the nearest raider read as coming by its heading (`threat`). Taken as firing at once, three Grunts 900-980 off
+read `t_die=4.1` against ~14, and a Construction Bot stayed and left by turns as one Grunt came in and out of the count
+(v1a21 #21254, 103 leaves; 731 leaves in the game, 13 of 16 builders lost within 1 s of one). Logged on the `hold`,
+`stay` and `leave` lines as `fire_at=`.
