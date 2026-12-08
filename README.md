@@ -192,7 +192,8 @@ against the engine. Phase 1's real-game lanes below run when needed.
 2. **Play it:** `cd core-rs && cargo build --release --target-dir target/tools3 --examples`, then
    `./target/tools3/release/examples/play.exe ../runs/rs279/g00/tape_0.txt ../runs/sim/<name> --teams 2 --minutes 8`
    (8 game minutes in about a minute). `ANV_ORDERS=1` lists every order given over another.
-3. **Against the players:** `python -I tools/vs_winners.py --map "Supreme Isthmus v2.1" --minutes 8 runs/sim/<name>`.
+3. **Against the players:** `python -I tools/vs_winners.py --minutes 8 runs/sim/<name>`: the run's own map by default
+   (the tape game's `script.txt`, which the world model copies beside the logs); `--map "<map>"` to name another.
    The opener (what stood before the lab, lab time, first fighter) and each minute's income, army and bank, ours
    against the winners' quartiles; the largest gap is the next thing to work on. For a winner's game building by
    building, read `built` in `runs/replays.db` (`replay_view.py` covers only the deep-captured replays).

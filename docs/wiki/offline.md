@@ -114,7 +114,7 @@ reads only the tape.
 the engine's rules: the economy (make, upkeep, wind, extraction, converters, stores), building in build-power steps,
 labs, straight-line walking, guard and repair, sight and radar, and combat from each weapon's damage, salvo and reload.
 It writes the record a real game writes (`runs/sim/<name>/g00/infolog.txt`, team 1 in `infolog_t1.txt`, a per-minute
-summary in `play.txt`), so `check_game`, `vs_winners`, `swing` and `overview` read it unchanged. Once a minute it writes
+summary in `play.txt`, and the tape game's start script as `script.txt`, whose map name sets the same-map winners), so `check_game`, `vs_winners`, `swing` and `overview` read it unchanged. Once a minute it writes
 the harness's truth line for both teams (`[HARNESS] stats f=.. team=.. army_m= static_m= m_inc= e_inc= m=cur/store
 e=cur/store`), as the engine's widget does, so `sim_check` sets the economy forecast against the world's truth too.
 Alliances follow the tape's setup script (`allyteam=` per `[teamN]`, `World::ally`): allies share sight, read each other

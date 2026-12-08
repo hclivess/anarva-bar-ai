@@ -48,6 +48,10 @@ fn main() {
     w.borrow_mut().order_delay = order_delay;
     let shared: Rc<RefCell<dyn tape::World>> = Rc::new(RefCell::new(play::Shared(w.clone())));
 
+    // the start script of the tape's game beside the logs, as a real game leaves it: the map's name for the tools that
+    // compare with the same-map winners (`vs_winners`, `check_game`); without it every memory run was set against all
+    // 110 1v1 winners (sim m1v1h: lab 81 s read 1.13 spreads late against all, inside the 3 Comet Catcher winners' 70-82 s)
+    let _ = std::fs::copy(std::path::Path::new(&tape_path).with_file_name("script.txt"), format!("{g00}/script.txt"));
     let mut logs: Logs = (0..teams)
         .map(|t| {
             let p = if t == 0 { format!("{g00}/infolog.txt") } else { format!("{g00}/infolog_t{t}.txt") };

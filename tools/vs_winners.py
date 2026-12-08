@@ -138,4 +138,15 @@ if __name__ == '__main__':
             sys.exit('unknown option ' + a[0])
         else:
             runs.append(a.pop(0))
+    # no --map: the runs' own map, from the start script beside each infolog (a real game's and, since 2026-12-08, a
+    # memory run's), so the comparison is with the same-map winners by default (CLAUDE.md); all winners only when the
+    # runs' map is unknown or they differ
+    if MAP is None:
+        maps = set()
+        for r in runs:
+            sp = os.path.join(r, 'g00', 'script.txt')
+            m = re.search(r'^\s*mapname=([^;]+);', open(sp, encoding='utf-8', errors='replace').read(), re.M | re.I) if os.path.exists(sp) else None
+            maps.add(m.group(1).strip() if m else None)
+        if len(maps) == 1 and None not in maps:
+            MAP = maps.pop()
     main(runs)
