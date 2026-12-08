@@ -908,6 +908,16 @@ range, over the deep capture: what the AI's `[ANV-LAND] share=` should read. `py
 A headless game with cheats where each attacker fires on each target (still and moving, near and far), and the damage
 landed is set against what `Defs::dps_reach` assumes. `python tools/firing_range.py run runs/range1`, then `show`.
 
+#### `issues.py`: the issues opened by hand, measured on a game
+
+`python -I tools/issues.py <run>` lists every ask of the open GitHub issues the owner and Vritrasura108 wrote
+(`docs/issues_manual.json`: the asks in their words, a status and a note), and, where the game logs it, what this game
+did: extractor upgrades, the tech 2 lab, hovercraft on a dry map, the same lab twice, the first scout and radar (each
+against the same-map 1v1 winners' first), constructor turrets against peak metal income, energy before the first lab,
+extractors by 4:00 and 8:00, Junos, seismic and AA, sight coverage and the result. The live page shows the same as
+"Issues opened by hand", one card per issue; an ask's status changes with the change that answers it. `overview.py`
+runs it.
+
 #### `tiers.py`: tier advancement against the winners
 When each side finished its first lab of tech 2 and 3 and its first unit of that tech, next to the players who won 1v1
 on the same map (all 1v1 winners when the map has none), each with the minute it won. The live page's *Tier advancement*

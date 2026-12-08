@@ -1,0 +1,71 @@
+{
+  "_about": "The open GitHub issues opened by hand (owner, 2026-12-08: \"go through all open issues, specifically those opened manually not by you and transfer a visualisation of them to the web interface? you are ignoring everything otherwise or regressing\"). Each ask is the author's point; `measure` names what tools/live.py reads off the run shown (issue_measures), `status` is ours where no measure exists: done, partial, open or unverified (not checked against code or a game since it was written). Which issues were opened by hand: those no Claude session created (the session transcripts' `gh issue create` results hold #40-#144 less those listed here; #1-#38 carry the 2026-11-23 design-session footer and #97 the status template). Update an ask's status in the same step as the change that answers it (CLAUDE.md: every part feeds back).",
+  "issues": [
+    {
+      "n": 145, "by": "hclivess", "on": "2026-12-05", "title": "This is very bad",
+      "asks": [
+        {"ask": "Value the late-game economy: upgrade metal extractors (a T2 extractor makes 4x the metal)", "measure": "t2_mex"},
+        {"ask": "Care about T2: model the ideal build order with no enemy (ceteris paribus), which puts fast T2 first, and compare ourselves with it", "measure": "t2_lab", "status": "open", "note": "no no-enemy ideal build order exists to compare with; the T2 lab follows the enemy (econ.rs `decided`, the tier: once they could have one)"},
+        {"ask": "Don't build the whole plan around what the enemy is seen doing: it may not be fully scouted", "status": "open", "note": "the T2 lab and the army estimate both read what was seen (army.rs `enemy_ctx`)"},
+        {"ask": "No hovercraft on Comet (what logic leads to it?)", "measure": "hover_dry"},
+        {"ask": "No two identical labs, the second blocking the first's exit", "measure": "dup_labs"},
+        {"ask": "No lag over a 60-minute game, no endless log spam", "status": "partial", "note": "perf_check gate (no frame over 33 ms, no part at CALLS_MAX a minute); the in-memory game at 0.78 s a minute"},
+        {"ask": "Read the actual replay content, not only the logs", "status": "partial", "note": "runs/replays_deep.db (every order, shot, sight bit) and tools/replay_view.py; our games by game_view.py capture"},
+        {"ask": "BARb abandoned in code but its thinking kept", "status": "unverified"},
+        {"ask": "A noob beats it 1v5: win", "measure": "result"}
+      ]
+    },
+    {
+      "n": 128, "by": "hclivess", "on": "2026-11-28", "title": "No averaging of the replay database",
+      "asks": [
+        {"ask": "Read specific plays of top players (1v1, PRO_Hayaji) and why, not averages, specifically the build order", "status": "partial", "note": "replay_view build, one game building by building (answered on the issue 2026-11-29); the live page shows each same-map winner as a lane, not a median, only on the tier chart so far"}
+      ]
+    },
+    {
+      "n": 127, "by": "hclivess", "on": "2026-11-27", "title": "Inspiration in bar-ai-sub-commanders",
+      "asks": [
+        {"ask": "Lab exits and lanes stay free of buildings", "status": "unverified", "note": "no measure yet: a building on a lab's exit lane is not logged"},
+        {"ask": "No building where enemy fire covered the spot lately, unless our fire covers it", "status": "unverified"},
+        {"ask": "The enemy's composition decides the turret", "status": "unverified"}
+      ]
+    },
+    {
+      "n": 125, "by": "Vritrasura108", "on": "2026-11-27", "title": "Understanding strategy",
+      "asks": [
+        {"ask": "A strategy before tactics: a master plan the decisions follow", "status": "open"},
+        {"ask": "Start where two or three extractors are in the commander's build range; reach the map's half first", "measure": "mex_first_min", "status": "partial", "note": "start.rs chooses the start in game"},
+        {"ask": "Open on solars (no energy debt), so the lab's first constructor comes without an energy stall", "measure": "energy_before_lab"},
+        {"ask": "Bots or vehicles: bots where there is much reclaim (rez bots)", "measure": "labs"},
+        {"ask": "A production area: the lab ringed by constructor turrets in a grid, one more per +5 metal income (his ratio, a yardstick here, not an AI input)", "measure": "nano_per_inc"},
+        {"ask": "An energy area (wind farms unless geo, or wind doesn't pay)", "status": "unverified"},
+        {"ask": "Defence against leaks: light laser turrets where the map is open, not overspent", "measure": "towers"},
+        {"ask": "Capture as many extractors as possible as fast as possible", "measure": "mex_count"},
+        {"ask": "Establish a frontline that stops leaks, then fight on it", "status": "open"}
+      ]
+    },
+    {
+      "n": 98, "by": "Vritrasura108", "on": "2026-11-25", "title": "Map awareness",
+      "asks": [
+        {"ask": "Mask the heightmap by each unit's max slope: the paths each unit can take, used when planning attacks", "status": "partial", "note": "constructor travel uses the engine path per move type; raids and attacks still use straight distance (answer of 2026-11-29)"},
+        {"ask": "Find chokepoints from it", "status": "partial", "note": "offline per start (TerrainFortify), not live"},
+        {"ask": "Find hills to build artillery on", "status": "open"}
+      ]
+    },
+    {
+      "n": 48, "by": "Vritrasura108", "on": "2026-11-24", "title": "Scouting policy",
+      "asks": [
+        {"ask": "Constant vision over as much of the battlefield as we can: a heat map of where we see and how old it is; scout the cold parts", "measure": "cov_sight", "status": "partial", "note": "the vision-age cell map picks scout targets"},
+        {"ask": "Land scouts first (cheapest), air scouts where land scouts can't get through, spy bots deep", "measure": "scouts"},
+        {"ask": "Early warning", "measure": "radar_first"},
+        {"ask": "Counter-intelligence: Junos on the borders, AA on the borders, seismic detectors over our ground", "measure": "counter_intel"},
+        {"ask": "An attack on our counter-spy systems is a breakthrough attempt, answered at once", "status": "open"}
+      ]
+    },
+    {
+      "n": 143, "by": "Vritrasura108", "on": "2026-12-01", "title": "Neural Network Tactical Engine",
+      "asks": [
+        {"ask": "A battle simulator on real unit defs and terrain that trains the best counters per terrain, enemy army and our labs, and coordinated fire (focus a T3 unit down before it answers)", "status": "open", "note": "a trained table of counters is what CLAUDE.md forbids (\"No counter table\"): needs the owner's call; coordinated fire is a decision we can compute live"}
+      ]
+    }
+  ]
+}

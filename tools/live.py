@@ -602,7 +602,7 @@ def data(run):
             result = rm.group(1).upper() + when
         status = result
     return {"run": run, "runs": names, "status": status, "result": result, "notes": notes(run), "swing": head, "pts": rows, "totals": totals, "statsrc": statsrc, "checks": checks, "army": army,
-            "units": units, "uframe": uframe, "starts": starts, "sides": sd, "of": of, "anarvas": n_anv, "hasmap": mapfile(run) is not None, "tiers": tiers(run, sd), "wtiers": winner_tiers(mapname(run)),
+            "units": units, "uframe": uframe, "starts": starts, "sides": sd, "of": of, "anarvas": n_anv, "hasmap": mapfile(run) is not None, "tiers": tiers(run, sd), "wtiers": winner_tiers(mapname(run)), "issues": issue_view(run, text, rows, result, sd),
             "map": mapname(run), "maps": {r: mapname(r) for r in names},
             **dec}
 
@@ -687,6 +687,187 @@ def winner_tiers(mapn):
         db.close()
     _WT[mapn] = (out, which)
     return _WT[mapn]
+
+
+_WB = {}
+
+
+def winner_built(mapn):
+    """Every unit the same-map 1v1 winners finished (all 1v1 winners when the map has none), as
+    [(player, game seconds, [(seconds, unit), ...]), ...] and which set it is; read once per map."""
+    if mapn not in _WB:
+        rows, which = [], ""
+        db_p = os.path.join(ROOT, "runs", "replays.db")
+        if os.path.exists(db_p):
+            import sqlite3
+            db = sqlite3.connect(f"file:{db_p}?mode=ro", uri=True)
+            q = ("SELECT r.id, t.team, t.name, r.minutes FROM replays r JOIN teams t ON t.replay_id = r.id "
+                 "WHERE r.file LIKE '1v1/%' AND t.won = 1")
+            ws = db.execute(q + " AND r.map = ?", (mapn,)).fetchall() if mapn else []
+            which = f"the {len(ws)} 1v1 winners on {mapn}"
+            if not ws:
+                ws = db.execute(q).fetchall()
+                which = f"all {len(ws)} 1v1 winners"
+            for rid, team, name, mins in ws:
+                b = [(f // 30, u) for f, u in db.execute(
+                    "SELECT frame, unit FROM built WHERE replay_id = ? AND team = ? ORDER BY frame", (rid, team))]
+                rows.append((name, round((mins or 0) * 60), b))
+            db.close()
+        _WB[mapn] = (rows, which)
+    return _WB[mapn]
+
+
+_MV = {}
+_IM = {}
+
+
+def movetypes():
+    """Each unit def's move type (hover3, tank3, bot2...), from runs/replays_deep.db movedefs; read once."""
+    if not _MV:
+        deep = os.path.join(ROOT, "runs", "replays_deep.db")
+        if os.path.exists(deep):
+            import sqlite3
+            db = sqlite3.connect(f"file:{deep}?mode=ro", uri=True)
+            _MV.update(db.execute("SELECT unit, movedef FROM movedefs").fetchall())
+            db.close()
+        _MV.setdefault("", "")
+    return _MV
+
+
+def issue_measures(run, text, rows, result, sd):
+    """What the run shown says on each ask of the issues opened by hand (docs/issues_manual.json; owner, 2026-12-08:
+    "transfer a visualisation of them to the web interface? you are ignoring everything otherwise or regressing"): per
+    measure key, {"v": what this game did, "ok": True/False/None (None: no verdict from one game)}. Our side only (team 0's
+    `[ANV] built`); the same-map winners where the database has the same fact. Kept per infolog size."""
+    key = (run, len(text))
+    if key in _IM:
+        return _IM[key]
+    T, MV = techdefs(), movetypes()
+    names = {}
+    for p in [os.path.join(ROOT, "runs", run, "g00", "LuaUI", "Config", "live_names.txt")] + sorted(
+            glob.glob(os.path.join(ROOT, "runs", "*", "g00", "LuaUI", "Config", "live_names.txt")), key=os.path.getmtime)[-1:]:
+        if os.path.exists(p):
+            for ln in open(p, encoding="utf-8", errors="replace"):
+                c = ln.rstrip("\n").split("\t")
+                if len(c) >= 2:
+                    names.setdefault(c[0], c[1])
+    built = [(int(t), u) for u, t in re.findall(r"\[ANV\] built (\S+) t=(\d+)s", text)]
+    mm = lambda s: f"{s // 60}:{s % 60:02d}"  # noqa: E731
+    first = lambda f: next(((t, u) for t, u in built if f(u)), None)  # noqa: E731
+    count = lambda f: sum(1 for _, u in built if f(u))  # noqa: E731
+    is_lab = lambda u: T.get(u, (1, False, False))[1]  # noqa: E731
+    is_mex = lambda u: "mex" in u or "moho" in u  # noqa: E731
+    # the defs' own facts where the deep capture has them: radar reach, a scout (fast, cheap, unarmed or near so)...
+    import sqlite3
+    deep = os.path.join(ROOT, "runs", "replays_deep.db")
+    ud = {}
+    if os.path.exists(deep):
+        db = sqlite3.connect(f"file:{deep}?mode=ro", uri=True)
+        for n, radar, air, static, armed, speed, cost, fac, builder, rng, sight in db.execute(
+                "SELECT name, radar, air, static, armed, speed, cost_m, factory, builder, range, sight FROM unitdefs"):
+            ud[n] = dict(radar=radar or 0, air=air, static=static, armed=armed, speed=speed or 0, cost=cost or 0,
+                         fac=fac, builder=builder, range=rng or 0, sight=sight or 0)
+        db.close()
+    d = lambda u: ud.get(u, {})  # noqa: E731
+    out = {}
+    # extractor upgrades: tech 2 extractors built
+    t2m = [(t, u) for t, u in built if is_mex(u) and T.get(u, (1,))[0] >= 2]
+    out["t2_mex"] = {"v": f"{len(t2m)} built" + (f", first at {mm(t2m[0][0])}" if t2m else " (none all game)"),
+                     "ok": bool(t2m)}
+    tl = [x for x in tiers(run, sd).get("us", []) if x[1] == "lab"]
+    out["t2_lab"] = {"v": (f"T2 lab at {mm(tl[0][2])}" if tl else "no T2 lab") +
+                     (f"; T3 lab at {mm(tl[1][2])}" if len(tl) > 1 else ""), "ok": None if tl else False}
+    # hovercraft where the map has no water: the platform (its in-game name) or a unit moving as a hover
+    hov = [u for _, u in built if "hover" in (MV.get(u) or "") or "Hovercraft" in names.get(u, "")]
+    dry = not has_water(run)
+    out["hover_dry"] = {"v": (f"{len(hov)} hovercraft builds" if hov else "none") + (" on a map without water" if dry else " (the map has water)"),
+                        "ok": (not hov) if dry else None}
+    labs = [u for _, u in built if is_lab(u)]
+    same = sorted({u for u in labs if labs.count(u) > 1})
+    out["dup_labs"] = {"v": f"{len(labs)} labs" + (f", the same twice: {', '.join(same)}" if same else ", none twice"),
+                       "ok": not same}
+    out["labs"] = {"v": ", ".join(f"{u} at {mm(t)}" for t, u in built if is_lab(u)) or "no lab", "ok": None}
+    out["result"] = {"v": result or "not over", "ok": (result or "").startswith("WIN") if result else None}
+    lab0 = first(is_lab)
+    pre = [u for t, u in built if lab0 and t <= lab0[0] and not is_lab(u)]
+    en = [u for u in pre if any(k in u for k in ("solar", "wind", "win", "tide")) and not is_mex(u)]
+    out["energy_before_lab"] = {"v": f"{len(en)} energy, {sum(map(is_mex, pre))} extractors before the lab" +
+                                (f" ({mm(lab0[0])})" if lab0 else " (no lab)"), "ok": None}
+    m1 = sum(1 for t, u in built if is_mex(u) and t <= 60)
+    out["mex_first_min"] = {"v": f"{m1} extractors in the first minute", "ok": None}
+    mexn = {k: sum(1 for t, u in built if is_mex(u) and t <= k * 60) for k in (4, 8)}
+    out["mex_count"] = {"v": f"{mexn[4]} extractors by 4:00, {mexn[8]} by 8:00 (built, losses not taken off)", "ok": None}
+    # constructor turrets against one per +5 metal income (#125's practical ratio, shown as his yardstick)
+    peak = max((r["us"].get("minc") or 0 for r in rows if isinstance(r.get("us"), dict)), default=0)
+    nano = count(lambda u: d(u).get("static") and d(u).get("builder") and not d(u).get("fac"))
+    out["nano_per_inc"] = {"v": f"{nano} constructor turrets; peak metal income {peak:.1f} (one per +5: {peak / 5:.0f})",
+                           "ok": nano >= int(peak / 5) if peak else None}
+    tw = [u for _, u in built if d(u).get("static") and d(u).get("armed") and not d(u).get("air")]
+    out["towers"] = {"v": f"{len(tw)} towers" + (f", first at {mm(first(lambda u: u in tw)[0])}" if tw else ""), "ok": None}
+    rad = first(lambda u: d(u).get("static") and d(u).get("radar", 0) > 0 and not d(u).get("fac"))
+    out["radar_first"] = {"v": f"first radar at {mm(rad[0])}" if rad else "no radar", "ok": None}
+    # a scout: mobile, sees at least three times as far as it shoots and at least as far as a Flea (600): Fleas, Rovers,
+    # Blinks, radar vehicles, AWACS; not a Pawn (sight 429, range 180), a transport or a jammer
+    sc = [(t, u) for t, u in built if d(u) and not d(u).get("static") and not d(u).get("builder")
+          and d(u)["sight"] >= max(3 * d(u)["range"], 600)]
+    air = [(t, u) for t, u in sc if d(u).get("air")]
+    out["scouts"] = {"v": (f"{len(sc)} scouts, first {sc[0][1]} at {mm(sc[0][0])}" if sc else "no scout") +
+                     f"; {len(air)} by air", "ok": bool(sc)}
+    juno = count(lambda u: "juno" in u)
+    seis = count(lambda u: "seismic" in names.get(u, "").lower())
+    aa = count(lambda u: bool(d(u).get("static") and d(u).get("armed")) and ("AA" in names.get(u, "") or "Anti-Air" in names.get(u, "")))
+    out["counter_intel"] = {"v": f"Junos {juno}, seismic detectors {seis}, AA buildings {aa}", "ok": None}
+    last = rows[-1]["us"] if rows and isinstance(rows[-1].get("us"), dict) else {}
+    cs = [r["us"].get("cov_sight") for r in rows if isinstance(r.get("us"), dict) and r["us"].get("cov_sight") is not None]
+    out["cov_sight"] = {"v": (f"sight covers {sum(cs) / len(cs):.1f}% of the map on average, {last.get('cov_sight', 0):.1f}% at the end"
+                              if cs else "sight coverage not recorded"), "ok": None}
+    # against the same-map winners where they built the same thing: each winner's first one (or "none in their m:ss
+    # game"), and the verdict: ours no later than the latest winner who did, none at all when every winner built one
+    ws, which = winner_built(mapname(run))
+    is_t2mex = lambda u: is_mex(u) and T.get(u, (1,))[0] >= 2  # noqa: E731
+    is_radar = lambda u: bool(d(u).get("static") and d(u).get("radar", 0) > 0 and not d(u).get("fac"))  # noqa: E731
+    is_scout = lambda u: bool(d(u) and not d(u).get("static") and not d(u).get("builder")  # noqa: E731
+                              and d(u)["sight"] >= max(3 * d(u)["range"], 600))
+    is_t2lab = lambda u: is_lab(u) and T.get(u, (1,))[0] >= 2  # noqa: E731
+    for k, f in (("t2_mex", is_t2mex), ("radar_first", is_radar), ("scouts", is_scout), ("t2_lab", is_t2lab)):
+        if not ws or k not in out:
+            continue
+        theirs = [next((t for t, u in b if f(u)), None) for _, _, b in ws]
+        txt = ", ".join(mm(t) if t is not None else f"none in {mm(g)}" for t, (_, g, _) in zip(theirs, ws))
+        out[k]["v"] += f"; {which}: {txt}"
+        did = [t for t in theirs if t is not None]
+        ours = next((t for t, u in built if f(u)), None)
+        if did:
+            out[k]["ok"] = ours is not None and ours <= max(did)
+    _IM.clear()
+    _IM[key] = out
+    return out
+
+
+def issue_view(run, text, rows, result, sd):
+    """The issues opened by hand (docs/issues_manual.json), each ask with its measure on this run filled in: the
+    status is the measure's verdict where one game gives one, else the ask's own status."""
+    p = os.path.join(ROOT, "docs", "issues_manual.json")
+    if not os.path.exists(p):
+        return []
+    with open(p, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    try:
+        M = issue_measures(run, text, rows, result, sd)
+    except Exception as e:  # a measure that fails says so on the page, the rest still shows
+        M = {"_error": {"v": f"measures failed: {e}", "ok": None}}
+    out = []
+    for i in doc.get("issues", []):
+        asks = []
+        for a in i.get("asks", []):
+            m = M.get(a.get("measure") or "")
+            st = a.get("status")
+            if m and m["ok"] is not None:
+                st = "met" if m["ok"] else "missed"
+            asks.append({"ask": a["ask"], "status": st or "measured", "note": a.get("note", ""), "measure": a.get("measure"),
+                         "v": m["v"] if m else None})
+        out.append({k: i[k] for k in ("n", "by", "on", "title")} | {"asks": asks})
+    return out
 
 
 HIST = {}  # run -> (stamp, history): a long game's history is read once, not on every replay request

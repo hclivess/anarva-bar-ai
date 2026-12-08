@@ -28,6 +28,15 @@ h1 small{font-weight:500;color:var(--mut);font-size:14px;margin-left:8px}
 @keyframes p{50%{opacity:.35}}
 select{font:inherit;padding:4px 8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
 .sp{flex:1}
+.iss{display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:12px;margin-bottom:18px}
+.iss .card h2 a{color:inherit;text-decoration:none}.iss .card h2 a:hover{text-decoration:underline}
+.iss .by{color:var(--mut);font-size:12px;margin:0 0 8px}
+.ask{display:grid;grid-template-columns:96px 1fr;gap:4px 10px;padding:7px 0;border-top:1px solid var(--grid);font-size:13px}
+.ask .v{grid-column:2;color:var(--mut);font-size:12px;font-family:"JetBrains Mono",monospace}
+.ask .n{grid-column:2;color:var(--faint);font-size:12px}
+.st{display:inline-flex;align-items:center;gap:4px;align-self:start;justify-self:start;padding:1px 8px;border-radius:99px;border:1px solid var(--line);font-size:11px;font-weight:600;white-space:nowrap;color:var(--mut)}
+.st.met{border-color:var(--good);color:var(--good)}.st.missed{border-color:var(--bad);color:var(--bad)}
+.st.partial{border-color:var(--c4);color:var(--fg)}.st.measured{border-color:var(--us);color:var(--fg)}
 .sw{color:var(--mut);font-size:13px;width:100%}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px;margin-bottom:12px}
 .tile,.card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
@@ -186,6 +195,9 @@ details.sgrp>summary:hover h3{color:var(--us)}
   <button id="sall" title="open or close every group (remembered)">open all</button></div>
 <p class="mut small" id="morenote" style="margin:-4px 2px 6px"></p>
 <div id="stats"></div>
+<div class="shead"><h2 class="sec">Issues opened by hand</h2><div class="lg" id="isslegend"></div></div>
+<p class="mut small" style="margin:-4px 2px 6px">the open GitHub issues the owner and Vritrasura108 wrote, each ask in their words, with what this game did on it (docs/issues_manual.json; measured against the same-map 1v1 winners where they built the same thing)</p>
+<div class="iss" id="issues"></div>
 <h2 class="sec">Notes</h2>
 <div class="notes">
   <details class="card" open><summary><h2>Ours</h2></summary><p>this game in PROGRESS.md: the result, what the change did, what comes next</p><div id="notes-ours" class="md"></div></details>
@@ -397,6 +409,22 @@ function renderNotes(D){
  $('#notes-spec').innerHTML=N.spectator?md(N.spectator):'<p>no spectator note yet (written while the game plays)</p>';
 }
 
+// the issues opened by hand: one card each, every ask with its status (icon and word, never colour alone) and what
+// this game did on it; drawn again only when the server's answer changed
+const STI={met:['✓','met in this game'],missed:['✗','missed in this game'],partial:['◐','partly done'],open:['○','not done'],
+ unverified:['?','not checked since written'],measured:['•','measured, no verdict from one game']};
+let issKey='';
+function renderIssues(D){
+ const I=D.issues||[],k=JSON.stringify(I);if(k===issKey)return;issKey=k;
+ const pill=s=>{const [i,l]=STI[s]||['·',s];return `<span class="st ${esc(s)}" title="${esc(l)}">${i} ${esc(s)}</span>`};
+ const n={};I.forEach(i=>i.asks.forEach(a=>n[a.status]=(n[a.status]||0)+1));
+ $('#isslegend').innerHTML=Object.keys(STI).filter(s=>n[s]).map(s=>pill(s)+` <span class=mut>${n[s]}</span>`).join(' ');
+ $('#issues').innerHTML=I.length?I.map(i=>`<div class=card><h2><a href="https://github.com/hclivess/anarva-bar-ai/issues/${i.n}" target=_blank rel=noopener>#${i.n} ${esc(i.title)}</a></h2>`+
+  `<p class=by>${esc(i.by)} · ${esc(i.on)}</p>`+i.asks.map(a=>`<div class=ask>${pill(a.status)}<span>${esc(a.ask)}</span>`+
+  (a.v?`<span class=v>${esc(named(a.v))}</span>`:'')+(a.note?`<span class=n>${esc(a.note)}</span>`:'')+`</div>`).join('')+`</div>`).join('')
+  :'<p class=mut>docs/issues_manual.json not found</p>';
+}
+
 function render(D){
  NM={us:(D.sides&&D.sides.us.short)||'Anarva',them:(D.sides&&D.sides.them.short)||'enemy',guess:'guess'};
  if(NM.us===NM.them){NM.us+=' (ours)';NM.them+=' (theirs)'}
@@ -406,7 +434,7 @@ function render(D){
  $('#stt').textContent=D.status;
  const R=(D.result||'').split(' ')[0];
  $('#st').className='pill '+(D.status==='live'?'live':'')+(R==='WIN'?' win':R==='LOSS'?' loss':'')+(RP&&!D.result?' rpl':'');
- renderNotes(D);
+ renderNotes(D);renderIssues(D);
  $('#tlnote').textContent=D.anarvas>1?`every decision the ${D.anarvas} Anarva AIs logged (one log, not told apart), by game time · hover a mark`:'every decision Anarva logged, by game time · hover a mark';
  $('#sw').textContent=D.swing||'';
  // two tabs: the real games and those played in memory (runs/sim/<name>); the list shows the open run's kind
