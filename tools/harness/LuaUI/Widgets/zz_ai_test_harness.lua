@@ -93,15 +93,21 @@ end
 --   rec_m / rec_e    metal and energy reclaimed so far (BAR's team stats gadget: teamStatsReclaimedMetal/Energy)
 --   rev / rev_m      units revived (resurrected) and their metal; walk: the distance the team's ground units moved
 --   m_prod m_used m_excess e_prod e_used e_excess  the engine's team statistics (its last 16 s entry): made, spent, wasted
+--   rep_hp / rep_m   health given back to finished units by the team's builders so far (owner, 2026-12-08: "add a
+--                    repair chart"), and its worth in metal (hp / max hp x the unit's metal cost): a builder whose build
+--                    target (Spring.GetUnitIsBuilding) is a finished unit repairs it; the target's health rise over the
+--                    second is counted once, however many builders work on it
 -- Every table here is keyed by team, or by a unit alive (lastPos, cleared on its death): nothing grows with the game.
 lastPos = {}
 local walked, convE, convM, bpSec, bpUsedSec, bpNow, bpUsedNow, revived, revivedM = {}, {}, {}, {}, {}, {}, {}, {}, {}
+local repHp, repM, repLast = {}, {}, {}  -- repLast: each unit under repair -> its health at the last second (only those)
 local spGetUnitCurrentBuildPower = Spring.GetUnitCurrentBuildPower
 local function teamParam(teamID, name)
 	local v = Spring.GetTeamRulesParam(teamID, name)
 	return tonumber(v)
 end
 local function sampleSecond()
+	local repNow = {}
 	for _, t in ipairs(Spring.GetTeamList()) do
 		if t ~= gaia then
 			local bp, used, w = 0, 0, walked[t] or 0
@@ -115,6 +121,19 @@ local function sampleSecond()
 						if (progress or 1) >= 1 then
 							bp = bp + ud.buildSpeed
 							if spGetUnitCurrentBuildPower then used = used + ud.buildSpeed * (spGetUnitCurrentBuildPower(u) or 0) end
+							local tg = Spring.GetUnitIsBuilding(u)
+							if tg and not repNow[tg] then
+								local hp, mhp, _, _, tp = Spring.GetUnitHealth(tg)
+								if hp and (tp or 0) >= 1 then
+									repNow[tg] = hp
+									local was = repLast[tg]
+									if was and hp > was then
+										local td = UnitDefs[Spring.GetUnitDefID(tg) or -1]
+										repHp[t] = (repHp[t] or 0) + (hp - was)
+										repM[t] = (repM[t] or 0) + (hp - was) / math.max(1, mhp or 1) * (td and td.metalCost or 0)
+									end
+								end
+							end
 						end
 					end
 					if ud.canMove and not ud.canFly then
@@ -142,6 +161,7 @@ local function sampleSecond()
 			end
 		end
 	end
+	repLast = repNow
 end
 -- a revived unit: created by a builder whose task is a resurrection (the engine's worker task, or the "resurrected" mark
 -- BAR's resurrection gadget sets in its own UnitCreated, which runs before the widgets hear of the unit)
@@ -165,13 +185,13 @@ local function num(v, f)
 	return string.format(f or "%d", v)
 end
 local function moreLine(teamID, last)
-	return string.format(" bp=%s bp_used=%s bp_s=%s bp_used_s=%s conv_cap=%s conv_use=%s conv_e=%s conv_m=%s rec_m=%s rec_e=%s rev=%d rev_m=%d walk=%d m_prod=%s m_used=%s m_excess=%s e_prod=%s e_used=%s e_excess=%s killed_n=%d lost_n=%d",
+	return string.format(" bp=%s bp_used=%s bp_s=%s bp_used_s=%s conv_cap=%s conv_use=%s conv_e=%s conv_m=%s rec_m=%s rec_e=%s rev=%d rev_m=%d walk=%d m_prod=%s m_used=%s m_excess=%s e_prod=%s e_used=%s e_excess=%s killed_n=%d lost_n=%d rep_hp=%d rep_m=%d",
 		num(bpNow[teamID], "%.0f"), num(bpUsedNow[teamID], "%.1f"), num(bpSec[teamID]), num(bpUsedSec[teamID]),
 		num(teamParam(teamID, "mmCapacity"), "%.0f"), num(teamParam(teamID, "mmUse"), "%.1f"), num(convE[teamID]), num(convM[teamID]),
 		num(reclaimedOf(teamID, "teamStatsReclaimedMetal")), num(reclaimedOf(teamID, "teamStatsReclaimedEnergy")),
 		revived[teamID] or 0, revivedM[teamID] or 0, walked[teamID] or 0,
 		num(last.metalProduced), num(last.metalUsed), num(last.metalExcess), num(last.energyProduced), num(last.energyUsed), num(last.energyExcess),
-		killedN[teamID] or 0, lostN[teamID] or 0)
+		killedN[teamID] or 0, lostN[teamID] or 0, repHp[teamID] or 0, repM[teamID] or 0)
 end
 
 local function teamLine(teamID)

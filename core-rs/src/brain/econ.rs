@@ -4540,7 +4540,7 @@ impl Brain {
         // pushing at the same spot. Its job goes, and the site is out of reach for its move type (rs189: the commander's
         // Beamer order at (2176,1488) from 6:23 to 12:20, the commander pressing north at (2205,1728), z unchanged for
         // ten minutes, a cliff of 100 between it and the site; nothing built from 5:01 to 12:27)
-        let walkers: Vec<(i32, Vec3, f32, f32, f32, i32, i32, i32)> = self
+        let walkers: Vec<(i32, Vec3, f32, f32, f32, i32, i32, i32, f32)> = self
             .world
             .own
             .values()
@@ -4568,13 +4568,14 @@ impl Brain {
                             d.path_type,
                             o.hit,
                             o.job_frame,
+                            o.pos.d2(&pos),
                         )
                     }),
                 _ => None,
             })
             .collect();
         let mut stuck: Vec<(i32, i32, Vec3, f32, f32)> = Vec::new();
-        for (id, pos, dist, reach, speed, pt, hit, since) in walkers {
+        for (id, pos, dist, reach, speed, pt, hit, since, near) in walkers {
             let e = self.walk_best.entry(id).or_insert((pos, dist, g.frame));
             // one fighting or hit since is held by the fight or the safety check, not by the ground; and a walk is timed
             // from its order: one given the same site again after the safety check sent it off kept the best from before
@@ -4601,15 +4602,21 @@ impl Brain {
             // (sim self124 with standing counted: 81 stuck, the commander at its extractor frame from 180-365 off; rs189).
             // The walled-in commander had no frame at its site
             let late = rest > 0.0 && g.frame - from > (rest / speed * FPS) as i32 + self.order_delay;
-            if late && {
+            // ... and one within its reach of a frame at its site is at work whether it stands or not: a builder shuffles as
+            // it builds, and the commander's extractor frame at (1024,2416), begun from 161 off, was dropped as out of
+            // reach while it built (v1a11 f=2310 `best=417`: the path measured to the frame's own blocked centre; the frame
+            // died at 1:31, the commander walked 690 east to the lab and back west at f=3181; the same site in v1a09-v1a11)
+            let frame_here = late
+                && self
+                    .world
+                    .own
+                    .values()
+                    // `d2` is the distance (game.rs), so the old `<= 64 x 64` took any frame within 4,096 for the site's
+                    .any(|f| !f.done && self.def(f.def).is_some_and(|d| !d.mobile) && f.pos.d2(&pos) <= 64.0);
+            if late && !(frame_here && near <= reach) && {
                 let _scope = crate::tape::Scope::new("walkers");
                 let v = g.unit_vel(id);
-                v.x.hypot(v.z) > 0.0
-                    || !self
-                        .world
-                        .own
-                        .values()
-                        .any(|f| !f.done && self.def(f.def).is_some_and(|d| !d.mobile) && f.pos.d2(&pos) <= 64.0 * 64.0)
+                v.x.hypot(v.z) > 0.0 || !frame_here
             } {
                 stuck.push((id, pt, pos, best, (g.frame - from) as f32 / FPS));
             }

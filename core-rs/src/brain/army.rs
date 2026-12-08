@@ -1690,6 +1690,13 @@ impl Brain {
             .iter()
             .filter(|u| !self.army.away(u))
             .filter_map(|u| self.world.own.get(u))
+            // one with an enemy on it this tick is in a fight, not free: the fewest that just won where they gathered were
+            // beaten there a tick later by the next of theirs to come, and sent again from the same fight (v1a11
+            // f=17197-18187 at (2600-2800,2400), our base under their raid: 54 sends and ends to (5664,768), every one
+            // `beaten where it stands` 2-10 s out); the fight at home is the army's
+            // (an enemy seen or on radar: an unseen one's disc of where it may be covers the whole base by then, and with it
+            // counted no member was free from 7:05 on, replayed)
+            .filter(|o| !armed.iter().any(|&(_, p, reach, speed, u)| u == 0.0 && p.d2(&o.pos) <= reach + speed * tick))
             .filter_map(|o| {
                 self.def(o.def)
                     .filter(|d| d.is_armed() && !d.flies)
@@ -1830,7 +1837,24 @@ impl Brain {
                 let t_down = mdef.health / dps.max(f32::EPSILON);
                 // and what meets it where it gathers, as the party out is checked each tick: sent where it was already
                 // beaten, 41 of 75 parties ended so at the next tick (vs104 replayed)
-                let them = them_in(&[(at, t_down), (c, tick)]);
+                // ... and on the way, where it stands at each tick, as the end check reads it there: one sent from where
+                // it gathered was beaten 1-6 s out by their raid in our base it walked through (v1a11 replayed f=17467-
+                // 17857, single units to (5664,768) ended at (2400-2600,2550), 30 of 32 parties so)
+                let mut at_ticks = vec![(at, t_down), (c, tick)];
+                let step = hs * tick;
+                if step > 0.0 {
+                    let mut a = c;
+                    for &b in &path {
+                        let len = a.d2(&b);
+                        let n = (len / step) as usize;
+                        for i in 1..=n {
+                            let k = i as f32 * step / len;
+                            at_ticks.push((Vec3::new(a.x + (b.x - a.x) * k, b.y, a.z + (b.z - a.z) * k), tick));
+                        }
+                        a = b;
+                    }
+                }
+                let them = them_in(&at_ticks);
                 (t + t_down, self.force_of(&us, &them).strength(), self.force_of(&them, &us).strength(), hit, path)
             };
             // the fewest that win there, halving: none if all of them would not

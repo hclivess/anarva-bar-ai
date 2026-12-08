@@ -674,13 +674,18 @@ colour, the stats no team recorded named below it. The further stats:
 build power standing and in use (and the share in use), energy:metal (energy income per metal income), converter
 capacity, energy converting now, energy converted and the metal it made, metal and energy reclaimed, units and metal
 revived, distance walked by ground units, the engine's metal/energy produced and wasted, and units killed and lost by
-count (beside the metal figures; an enemy's kill only, frozen when a team's last commander dies, as the metal is). The harness writes them at
+count (beside the metal figures; an enemy's kill only, frozen when a team's last commander dies, as the metal is), and repair
+(health its builders gave back to finished units, and its worth in metal at the unit's cost). The harness writes them at
 the end of every team line (`bp= bp_used= bp_s= bp_used_s= conv_cap= conv_use= conv_e= conv_m= rec_m= rec_e= rev= rev_m=
-walk= m_prod= m_used= m_excess= e_prod= e_used= e_excess= killed_n= lost_n=`, `-` where the game publishes none) from games played after
+walk= m_prod= m_used= m_excess= e_prod= e_used= e_excess= killed_n= lost_n= rep_hp= rep_m=`, `-` where the game publishes none) from games played after
 2026-12-08 on. Their sources are BAR's `mmCapacity`/`mmUse`/`mmAvgEffi` and `teamStatsReclaimed*` team params, the
-builders' `buildSpeed` x `GetUnitCurrentBuildPower`, resurrection at unit creation, ground unit positions each second,
+builders' `buildSpeed` x `GetUnitCurrentBuildPower`, resurrection at unit creation, a builder's build target that is a finished unit
+(`GetUnitIsBuilding`; its health rise each second, counted once), ground unit positions each second,
 and `GetTeamStatsHistory`. For an older game, build power comes from the unit history x the unit defs in
-`runs/replays_deep.db`, and converter capacity from each Anarva team's `[ANV-SIM] conv=`. Everything else is "not recorded"
+`runs/replays_deep.db`, and converter capacity from each Anarva team's `[ANV-SIM] conv=`. Area covered (each side's share of the map
+within weapon range of its armed units, of its towers and of either, overlapping ground counted once) is worked out
+by the page from the unit history and the longest weapon range of each def (`weapondefs` in `runs/replays_deep.db`), every
+5 s, rows of 16 elmos. Everything else is "not recorded"
 (never 0), and a side whose teams don't all have the stat shows "–" for it. `data.json` carries `statsrc` (each stat's source)
 and `totals`. The in-memory runs (`play.rs`) don't write these fields yet.
 

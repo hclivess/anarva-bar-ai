@@ -230,6 +230,9 @@ const ST={
  lost:{t:'Lost (metal)',u:'',p:'metal of own units killed by the enemy'},
  killed_n:{t:'Units killed',u:'',p:'enemy units killed, by count (an enemy kill only, frozen when the game is decided)'},
  lost_n:{t:'Units lost',u:'',p:'own units killed by the enemy, by count'},
+ cov:{t:'Area covered',u:'%',p:'share of the map in weapon range of an armed unit or tower, overlap counted once'},
+ cov_u:{t:'Area covered: units',u:'%',p:'in weapon range of a mobile armed unit, overlap counted once'},
+ cov_t:{t:'Area covered: towers',u:'%',p:'in weapon range of a tower, overlap counted once'},
  walk:{t:'Distance walked',u:'',p:'total distance moved by ground units (elmos)'},
  bp:{t:'Build power',u:'',p:'build power of the finished builders and labs'},
  bpu:{t:'Build power in use',u:'',p:'average between points (buildSpeed x current build power)'},
@@ -242,6 +245,8 @@ const ST={
  rec_e:{t:'Energy reclaimed',u:'',p:'total, from trees and features'},
  rev:{t:'Units revived',u:'',p:'total units resurrected'},
  rev_m:{t:'Metal revived',u:'',p:'metal of the units resurrected'},
+ rep_m:{t:'Repaired (metal)',u:'',p:'health builders gave back to finished units, at their cost (hp / max hp x metal)'},
+ rep_hp:{t:'Repaired (health)',u:'',p:'total health builders gave back to finished units'},
  m_prod:{t:'Metal produced',u:'',p:'total metal made (engine stats)'},
  e_prod:{t:'Energy produced',u:'',p:'total energy made (engine stats)'},
  m_excess:{t:'Metal wasted',u:'',p:'total metal lost to a full store (engine stats)'},
@@ -252,7 +257,8 @@ for(const k in ST){ST[k].k=k;ST[k].s=ST[k].s||['us','them']}
 // `key` is the stat shown on the group's line while it is closed
 const GROUPS=[
  {id:'eco',t:'Economy',open:1,key:'minc',ks:['minc','einc','eratio','mbank','ebank','static']},
- {id:'war',t:'Combat & movement',open:1,key:'army',ks:['army','killed','lost','killed_n','lost_n','walk']},
+ {id:'war',t:'Combat & movement',open:1,key:'army',ks:['army','killed','lost','killed_n','lost_n','rep_m','rep_hp','walk']},
+ {id:'cov',t:'Area covered',key:'cov',ks:['cov','cov_u','cov_t']},
  {id:'bp',t:'Build power',key:'bp',ks:['bp','bpu','bpshare']},
  {id:'conv',t:'Conversion & reclaim',key:'conv_m',ks:['conv_cap','conv_use','conv_e','conv_m','rec_m','rec_e','rev','rev_m']},
  {id:'prod',t:'Produced & wasted',key:'m_excess',ks:['m_prod','e_prod','m_excess','e_excess']},

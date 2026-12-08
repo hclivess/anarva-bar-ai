@@ -472,8 +472,11 @@ worth = extractor's value + spot metal x extraction x t_c
         advanced fusions, fusions, constructors")
 walk  = from where the members are, step by step round every tower of theirs whose reach the line crosses, just out
         of its reach (a tower over the spot itself is fought there); the fire still taken on it, as metal
+free  = an army member not away and with no enemy seen or on radar in reach of it this tick (one in a fight at home
+        is the army's: v1a11 sent and ended 54 parties from the fight in our base, each `beaten where it stands`)
 party = the fewest free members, fastest first, that beat what of theirs can bring fire on the spot while the party
-        shoots the extractor down, and what meets them where they gather (found by halving; square law)
+        shoots the extractor down, what meets them where they gather, and what meets them on the way at each tick's
+        place along the walk, as the end check reads it there (found by halving; square law)
 loss  = the party's metal x (1 - sqrt(1 - (them/us)^2)) + the towers' fire on the walk
 v     = (worth - loss) / the slowest member's trip
 ```

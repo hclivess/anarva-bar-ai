@@ -95,7 +95,9 @@ freeze.
 longer than the rest of the walk at its speed plus `order_delay` (and that has not been hit or engaged meanwhile, and whose clock is not older than its job: a walk is timed from its
 order, so a builder sent back to a site after the safety check sent it off starts afresh) is
 stopped, and so is one standing still with way left, unless an unfinished frame of ours stands within 64 elmos of its
-site (a builder builds from beyond the computed reach, rs189: without that, sim self124 had 81 false stucks; vs96: the
+site (64 is the distance; until 2026-12-08 the test read `64 x 64`, any frame within 4,096), and one within its reach
+of such a frame is never stopped, standing or shuffling (v1a11 f=2310: the commander's extractor frame dropped as out of
+reach while built from 161 off; a builder builds from beyond the computed reach, rs189: without that, sim self124 had 81 false stucks; vs96: the
 walled commander stood 80 s and was never called stuck, since its path length could not shrink while it stood). Either is
 stopped, its claim released and its job cleared; the site goes on `no_reach` for its path type, so `jobs()` leaves it
 out (econ.rs:1706). **Log:** `[ANV-STUCK] f= #u site (x,z) best= for N s: out of reach` (econ.rs:3299).

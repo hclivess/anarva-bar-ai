@@ -5,6 +5,34 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-08: v1a11 lost at 18:35; a builder at its frame is at work, a raid leaves no fight
+
+### v1a11
+
+Real 1v1 on Comet Catcher Remake 1.8, Armada against BARb hard (Cortex): **loss at 18:35**, killed/lost 0.20, below the
+same-map 1v1 winners on both economy and army from 3:00 (docs/spectator/v1a11.md). The army never had the larger
+force, so the `raiders` term of 962e630 had nothing to act on. What the spectator found, and what changed:
+
+- **The commander dropped its own extractor frame.** `[ANV-STUCK] f=2310 site (1024,2416) best=417`: the path was
+  measured to the frame's blocked centre and the commander, building from 161 off and shuffling, was called out of
+  reach (the third game running at this site). The frame died at 1:31 and the commander walked 690 to the lab and back.
+  A builder within its reach of an unfinished frame at its site is at work now, moving or not. Also the "frame at the
+  site" test read `d2 <= 64 x 64` with `d2` the distance (game.rs), so any frame within 4,096 counted. Replayed
+  (`decide --to 4:00`): no `[ANV-STUCK]` in the opening.
+- **Raids sent from a fight at home.** 42 parties were sent and 41 ended `beaten where it stands`, 54 lines to the
+  extractor at (5664,768), most 2-10 s out at (2400-2800,2400): the smallest party that won at its gather point was
+  beaten a tick later by the next of their raiders in our base. A member with an enemy seen or on radar in reach is
+  not free (counting unseen enemies' discs, none was free from 7:05 on: replayed and dropped), and the send now weighs
+  what meets the party at each tick's place along the walk. Replayed to 18:30: 42 sent / 41 beaten -> 10 / 9, the rest
+  beaten 20-80 s out after fighting, one extractor killed.
+- **BARb resurrected 45 of our units** (4,586 metal), added to SCRIPT_SIGHT.md.
+
+The live page has two new charts. **Repair**: health that builders gave back to finished units, and its worth in metal
+(the harness's `rep_hp=`/`rep_m=`, games from this one on). **Area covered**: each side's share of the map within
+weapon range of its armed units, of its towers and of either, overlapping ground counted once (from the unit history
+and the weapon defs). In v1a11 at 15:00 we covered 8.5% with units and none with towers; BARb covered 34.8%.
+Tests 28 pass; perf_check v1a04 PASS (28 ms).
+
 ## 2026-12-08: how the players move their armies; the raid at home is a fight both ways
 
 - **Study** (owner: "study real player army movement"): new tool `tools/army_moves.py` over the deep capture (15 winners

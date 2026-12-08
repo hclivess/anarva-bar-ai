@@ -10,7 +10,8 @@ Read-only: the game and its record are never touched. Sources, per run:
                                                deep capture in runs/replays_deep.db, `tools/game_view.py capture`)
   runs/<run>/g00/LuaUI/Config/live_series.txt  each team's economy every 5 game seconds; from 2026-12-08 also its
                                                build power (standing, in use), converters (capacity, energy converted,
-                                               metal made), reclaimed metal/energy, revived units, distance walked and
+                                               metal made), reclaimed metal/energy, revived units, distance walked, repair (health and metal, from
+                                               2026-12-08) and
                                                the engine's produced/used/wasted (`-` where the game publishes none)
   older games: build power from the unit history x runs/replays_deep.db unitdefs, converter capacity from each Anarva
   team's `[ANV-SIM] conv=`; the rest shows "-" (data.json `statsrc` names each stat's source, `totals` each team's)
@@ -35,7 +36,7 @@ SER = re.compile(r"(\d+) " + TEAM + r"([^\n]*)")
 # the further stats at the end of a team line (the harness's `moreLine`, games from 2026-12-08 on): each a number, or `-`
 # where the game publishes none; a line without them (older games, the memory runs' play.rs) has none of them
 MORE = ("bp", "bp_used", "bp_s", "bp_used_s", "conv_cap", "conv_use", "conv_e", "conv_m", "rec_m", "rec_e", "rev", "rev_m",
-        "walk", "m_prod", "m_used", "m_excess", "e_prod", "e_used", "e_excess", "killed_n", "lost_n")
+        "walk", "m_prod", "m_used", "m_excess", "e_prod", "e_used", "e_excess", "killed_n", "lost_n", "rep_hp", "rep_m")
 STEP = 30 * 10  # a chart point per 10 game seconds
 
 
@@ -267,6 +268,93 @@ def fallback(run, per, teams, n_anv):
     return src
 
 
+_RANGE = {}  # unit name -> its longest weapon's range, from the deep capture's weapon defs (read once)
+
+
+def ranges():
+    if not _RANGE:
+        deep = os.path.join(ROOT, "runs", "replays_deep.db")
+        if os.path.exists(deep):
+            import sqlite3
+            db = sqlite3.connect(f"file:{deep}?mode=ro", uri=True)
+            for n, r in db.execute("SELECT unit, MAX(range) FROM weapondefs WHERE damage > 0 GROUP BY unit"):
+                if (r or 0) > 0:
+                    _RANGE[n] = float(r)
+            db.close()
+        _RANGE.setdefault("", 0.0)
+    return _RANGE
+
+
+def union_area(discs, size, step):
+    """The ground inside any of the discs (x, z, r), each counted once however many cover it, clipped to the map
+    (size: x, z): every `step` rows across z, the discs' spans along x merged, their length summed."""
+    rows = {}
+    for x, z, r in discs:
+        lo, hi = max(0, int((z - r) // step)), min(int(size[1] // step), int((z + r) // step))
+        for i in range(lo, hi + 1):
+            dz = (i + 0.5) * step - z
+            if abs(dz) < r:
+                w = (r * r - dz * dz) ** 0.5
+                rows.setdefault(i, []).append((max(0.0, x - w), min(float(size[0]), x + w)))
+    area = 0.0
+    for spans in rows.values():
+        spans.sort()
+        a, b = spans[0]
+        for c, d in spans[1:]:
+            if c > b:
+                area += b - a
+                a, b = c, d
+            elif d > b:
+                b = d
+        area += b - a
+    return area * step
+
+
+def coverage(run, pts, sd):
+    """Each side's armed reach, ground counted once (owner, 2026-12-08: "non overlapping area coverage chart for units
+    and towers"): the share of the map within the longest weapon range of a finished armed unit (`cov_u`, moving) or
+    tower (`cov_t`, static), and of either (`cov`), from the unit history every 5 s (live_units_hist.txt or the deep
+    capture) and the weapon defs in runs/replays_deep.db. A game with neither, or no map file, has none."""
+    try:
+        g = ground(run)
+    except OSError:
+        return False
+    size = (g["x"], g["z"])
+    hp = os.path.join(ROOT, "runs", run, "g00", "LuaUI", "Config", "live_units_hist.txt")
+    stamp = os.path.getmtime(hp) if os.path.exists(hp) else None
+    was = _FB.get((run, "cov"))
+    if was and (was[0] == stamp or (stamp and time.time() - stamp < 60)):
+        got = was[1]
+    else:
+        H = history(run)
+        rng = ranges()
+        side = {t: k for k, v in sd.items() for t in v["teams"]}
+        kr = [(side.get(k[0]), rng.get(k[1], 0.0), not (k[3] & 1)) for k in H["kinds"]]
+        got = {}
+        for f, snap in zip(H["frames"], H["snaps"]):
+            if f not in pts:
+                continue
+            d = {}
+            for k, x, z, _hp, built in snap:
+                sk, r, tower = kr[k]
+                if sk and r > 0 and built >= 100:
+                    d.setdefault((sk, tower), []).append((x, z, r))
+            full = size[0] * size[1]
+            got[f] = {sk: {"cov_u": 100 * union_area(d.get((sk, False), []), size, 16) / full,
+                           "cov_t": 100 * union_area(d.get((sk, True), []), size, 16) / full,
+                           "cov": 100 * union_area(d.get((sk, False), []) + d.get((sk, True), []), size, 16) / full}
+                      for sk in sd}
+        if H["src"] and len(rng) > 1:
+            _FB[(run, "cov")] = (stamp, got)
+        else:
+            got = {}
+    for f, sv in got.items():
+        for sk, v in sv.items():
+            if sk in pts.get(f, {}):
+                pts[f][sk].update(v)
+    return bool(got)
+
+
 def derive(rows):
     """Each side's stats read from others, per chart point: energy per metal of income, the build power in use (the
     average between two points from the summed seconds, else the reading at the point) and its share of what stands."""
@@ -330,6 +418,8 @@ def data(run):
                 keys = set(got[0]).intersection(*got[1:])
                 p[k] = {x: sum(g[x] for g in got) for x in keys}
         pts[f] = p
+    if coverage(run, pts, sd):
+        statsrc.update({k: "unit history x weapon defs" for k in ("cov", "cov_u", "cov_t")})
     # the army's guess of the enemy's army metal, from its estimate note: only when one Anarva plays (the lines of
     # several AIs in one log don't say whose they are)
     for b in ([] if n_anv > 1 else re.finditer(r"f=(\d+)[^\n]*?\[inc=[^\]\n]*?budget=(\d+)", text)):
