@@ -6,6 +6,30 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-08: v1a18 lost 26:19; a tier-2 lab begun from overflow, posts that stripped the defending body
+
+- v1a18 (Comet Catcher, Armada vs BARb hard Cortex, d80292d): LOSS at 26:19, so the streak is still 0. Below the
+  same-map 1v1 winners on both from 4:00 (metal income 11.2 against their 15.8, `runs/v1a18.swing.txt`). Spectator:
+  `docs/spectator/v1a18.md`. Two causes, both fixed:
+  - **The tier-2 lab was begun from overflow.** At 5:44 (f=10321) the "nothing short" branch listed the Advanced Bot
+    Lab among what to spend thrown-away energy on, with 13.5 metal a second; the metal store sat empty from 5:00 to
+    10:00 while it stood. The 41 1v1 winners in `runs/replays.db` paid their first tier-2 lab with
+    income in 43 s at the median (10th-90th percentile 23-64 s). Now every branch holds the next tier's labs while
+    our income would pay one slower than one builder stands it (`econ.rs decided`, `labs held:` in the log). v1a17's
+    rule, paid in no slower than the whole team stands it (18-23 s), held tier 2 almost all game and is gone.
+  - **Guard posts stripped the defending body.** A member was weighed at a post against its worth in the body, and at
+    home that worth was 0 (`body_rate` counted only attack and raid), so posts held 13-39 units against a body of 4-15
+    from 14:00; at 24:30 (f=37327) five posts held 39 of 49 units and the tier-2 push took the base (58,500 metal lost
+    to 6,944 killed). Now at home (defend, intercept) the body's rate is what their army would raze of our base over
+    the horizon, a second (`army.rs`, `base_loss(h)/h`).
+  - In memory (v1a18's tape, 30 minutes, `runs/sim/v1a19a`): the tier-2 lab began at 7:13, paid in 50 s against one
+    builder's 83 s; posts held 2-6 of 14-29 units.
+  - The live page flags it (`/api/flags`, `stances.post_hold`): guard posts holding more units than the body on a
+    look. v1a18: 140 looks, the worst 41 against 1 at 18:35; the in-memory game: 7, the worst 4 against 1 at 8:31.
+  - Leanness, checked: no `[ANV-TIME] jobs` part of v1a18 reached 13,000 (`walk_s` 9,725 at 1:00; `walk_len@walk_s`
+    counts the questions inside those same calls and is not added to them). Gate: perf_check on v1a04 PASS (slowest
+    frame 33 ms, the most calls `q:Unit_getPos@w.refresh` 12,816).
+
 ## 2026-12-08: v1a17 lost 31:26; three fixes (the opening's stale replan, a tier-2 lab nobody could pay, posts that emptied the attack)
 
 - v1a17 (Comet Catcher, Armada vs BARb hard Cortex, 0c434fc): LOSS at 31:26, so the streak restarts. It opened with a

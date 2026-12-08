@@ -915,7 +915,7 @@ landed is set against what `Defs::dps_reach` assumes. `python tools/firing_range
 (harness army metal), its reckoning of the enemy army (`budget=`) against the truth, the most units and buildings lost
 in one minute (harness `lost_m`), raid parties beaten, builder retreat orders a minute, time short of
 metal or energy, any minute the army decided anew (stance or target, an `[ANV-ARMY]` line not `kept`) on a third of
-its looks or more (stance thrash), any part of our work at 13,000 calls a game minute or more (`busy`, from `[ANV-TIME] jobs`; drawn as
+its looks or more (stance thrash), any look whose guard posts held more units than the body (`stances.post_hold`), any part of our work at 13,000 calls a game minute or more (`busy`, from `[ANV-TIME] jobs`; drawn as
 *Busiest part*), and every issue topic below every same-map 1v1 winner at 5, 10 or 15 minutes), `/api/view/<key>`
 (one key of `data.json`, dotted to reach inside one: `stances.raids`; `?at=m:ss` cuts its time rows there), `/api/text/<tool>` (an overview tool's kept text;
 `?fresh=1` runs a Python one again) and `/api/log/<TAG>`. The page shows the flags as *What is wrong*.
@@ -935,7 +935,7 @@ the army kept or chose again and which stance, the raid planner's "no party" aga
 lab's roles and units, builders' picks and retreats, the plan going on, weighed again or stale and why, the commander,
 guard posts); the page draws it as *The decision tree as taken*, a circuit whose links are as wide as the times taken up
 to the replay cursor, those of the last 30 s solid. Both are `stances` in `data.json` (`army`, `raids`, `hunts`,
-`com`, `flee`, `posts`, `econ`, and `tree` rows [t, part, branch, outcome] indexing `names`). `overview.py` runs it.
+`com`, `flee`, `posts`, `econ`, `post_hold` rows [t, units at guard posts, units in the body] per look, and `tree` rows [t, part, branch, outcome] indexing `names`). `overview.py` runs it.
 
 #### The decision tape on the live page
 

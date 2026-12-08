@@ -1216,8 +1216,16 @@ def stances(run, text, unames=None):
     for f, d in re.findall(r"\[ANV-HUNT\] f=(\d+) (\S+)", text):
         edge(f, "Army", "hunt", "hunt " + hn(d))
     tree.sort(key=lambda e: e[0])
+    # the units the guard posts hold against the body, each look: the posts' members (`[ANV-POST] ... kept ... n=` and the
+    # new posts' `at ... n= of`) summed per frame, the body the `[ANV-ARMY]` line's `n=` that frame (v1a18 24:30, f=37327:
+    # posts took 17 of 49 units in one look, the body 9, the Cortex tier-2 push took the base)
+    body = {int(f): int(n) for f, n in re.findall(r"\[ANV-ARMY\] f=(\d+) \S+ \([^)]*\) n=(\d+)", text)}
+    held = {}
+    for f, n in re.findall(r"\[ANV-POST\] f=(\d+) #\d+ (?:kept|at) \([^)]*\) n=(\d+)", text):
+        held[int(f)] = held.get(int(f), 0) + int(n)
+    post_hold = [[f // 30, n, body[f]] for f, n in sorted(held.items()) if f in body]
     out = {"army": army, "raids": raids, "hunts": hunts, "com": com, "flee": flee, "posts": posts, "econ": econ,
-           "names": names, "tree": tree}
+           "names": names, "tree": tree, "post_hold": post_hold}
     _ST.clear()
     _ST[key] = out
     return out
@@ -1578,6 +1586,17 @@ def flags(D):
                     "evidence": "builders' DECIDE lines", "when": mm(E[0][0])})
     # what the issues talk about, against the same-map winners at 5, 10 and 15 minutes
     T = D.get("topics") or {}
+    # guard posts holding more of the army than the body (`stances.post_hold` [t, at posts, in the body]): a member is held
+    # at a post only while it is worth more there than in the body, so posts that outnumber the body on a look mean that
+    # rule read the body's worth low (v1a18 14:00-24:30: posts 13-39 units, the body 4-15, before the base fell)
+    ph = [h for h in S.get("post_hold") or [] if h[1] > h[2]]
+    if ph:
+        w = max(ph, key=lambda h: h[1] - h[2])
+        out.append({"part": "army", "what": f"guard posts held more units than the body on {len(ph)} look(s): "
+                                            f"{w[1]} at posts against {w[2]} in the body at {mm(w[0])}",
+                    "evidence": "[ANV-POST] kept/at n= summed per look against [ANV-ARMY] n=; "
+                                + ", ".join(f"{mm(h[0])} {h[1]}:{h[2]}" for h in ph[:6]),
+                    "when": mm(ph[0][0])})
     # a part of our work run CALLS_MAX times a game minute or more (tools/perf_check.py's limit): a breach found in a game
     # is fixed before the next game (CLAUDE.md, "Lean and event-based")
     over = [b for b in D.get("busy") or [] if b[2] >= CALLS_MAX]

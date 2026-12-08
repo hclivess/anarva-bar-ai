@@ -35,8 +35,9 @@ pub struct Army {
     pub holding: BTreeSet<i32>,
     pub target: Option<Vec3>,
     pub mode: &'static str,
-    /// the body's last decision's value per second and the army metal it was taken with, when it goes out (attack or
-    /// raid): what a member is worth in the body meanwhile is its metal's share of that rate (`Brain::in_body`)
+    /// the body's last decision's value per second and the army metal it was taken with: out (attack or raid) the
+    /// decision's value, at home (defend, intercept) the base their army would raze over the horizon a second; what a
+    /// member is worth in the body meanwhile is its metal's share of that rate (`Brain::in_body`)
     pub body_rate: (f32, f32),
     pub order_frame: i32,
     /// members detached to run down one raider (unit -> enemy id); the rest of the army takes the main decision
@@ -5217,8 +5218,15 @@ impl Brain {
                 self.army.mode = mode;
                 self.army.order_frame = f;
             }
+            // and at home (defend, intercept) what the body holds off: their whole army's dps razing our buildings, in
+            // metal a second (`base_loss`'s rate). At 0 there, posts weighed a member at its idle worth alone and held
+            // 13-39 units at extractors against a body of 4-15 from 14:00, and the Cortex tier-2 push took the base on
+            // 24:30 (v1a18 f=37327: five posts 39 of 49 units; lost 58,500 metal to 6,944 killed)
             self.army.body_rate = match (mode, best) {
                 ("attack" | "raid", Some((v, _, _))) => (v.max(0.0), army_m),
+                // over the horizon, their walk here first (`base_loss`): at the bare dps every member read worth more
+                // home than any post while their army stood across the map
+                ("defend" | "intercept", _) => (base_loss(self.h) / self.h.max(1.0 / FPS), army_m),
                 _ => (0.0, army_m),
             };
             // a retreat runs, each as fast as it can; a fight is taken in formation, every member at its place when the

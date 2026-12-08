@@ -2161,6 +2161,12 @@ impl Brain {
             .fold(0.0, f32::max);
         let up: Vec<i32> = pick(&|d: &Def| d.factory && tier(d) > ours);
         let next = up.iter().filter_map(|&i| self.def(i)).map(tier).fold(f32::INFINITY, f32::min);
+        // the labs above ours that our income doesn't pay as fast as our builders put them up (`paid_in` past `stands`
+        // below), and why: held from every branch, not only the tier's. The tier branch alone held them, and the
+        // energy-overflow branch began the Advanced Bot Lab at 5:44 on 13.5 metal a second (v1a18 f=10321: `nothing
+        // short ... thrown away ... energy 9424: spending: ...,armalab,...`): the metal store at 0 from 5:00 to 10:00,
+        // the army 324 -> 174, the lab standing only at 9:06
+        let mut held: (Vec<i32>, String) = (vec![], String::new());
         if ours > 0.0 && next.is_finite() {
             let theirs = self.world.enemies.values().filter_map(|e| self.def(e.def)).map(tier).fold(0.0, f32::max);
             let pre = self.def(self.their_com).and_then(|d| d.name.get(..3)).unwrap_or("");
@@ -2233,11 +2239,34 @@ impl Brain {
                 .map(|d| d.cost_m)
                 .fold(f32::INFINITY, f32::min);
             let paid_in = (our_lab - eco.m_cur).max(0.0) / eco.m_inc.max(f32::EPSILON);
-            if (theirs >= next || could >= their_lab) && paid_in <= stands {
+            // paid against the lab's build time at our strongest one builder's power (the commander, as a player puts
+            // it on the lab), not at every builder's: with 30 builders `stands` read 18-23 s, which no income pays (55
+            // metal a second pays 2,600 in 47 s), and tier 2 was held for good. The 41 1v1 winners' first tier-2 lab
+            // cost 43 s of their income at the median (10th-90th 23-64 s, runs/replays.db `built` tl>=2 fac static,
+            // `stats` m_inc the minute before); ours was begun at 192 s (v1a18 5:44) and 263 s (v1a17 4:14)
+            let one_bp = self
+                .world
+                .own
+                .values()
+                .filter(|o| o.done)
+                .filter_map(|o| self.def(o.def))
+                .filter(|d| d.build_speed > 0.0 && d.speed > 0.0)
+                .map(|d| d.build_speed)
+                .fold(b.build_speed, f32::max);
+            let one = up
+                .iter()
+                .filter_map(|&i| self.def(i))
+                .filter(|d| tier(d) == next)
+                .map(|d| d.build_time / one_bp.max(f32::EPSILON))
+                .fold(f32::INFINITY, f32::min);
+            if paid_in > one {
+                held = (up.clone(), format!("; tier-{next:.0} labs held: paid in {paid_in:.0} s, one builder stands it in {one:.0} s"));
+            }
+            if (theirs >= next || could >= their_lab) && paid_in <= one {
                 let v: Vec<i32> = up.iter().copied().filter(|&i| self.def(i).is_some_and(|d| tier(d) == next)).collect();
                 return Some((
                     format!(
-                        "tier {ours:.0} against theirs {theirs:.0}: unseen buildings of theirs not behind their income (less {owned:.0}) and their income while ours stands ({stands:.0} s, theirs {theirs_up:.0} s) {could:.0} against their tier-{next:.0} lab's {their_lab:.0}; ours paid in {paid_in:.0} s"
+                        "tier {ours:.0} against theirs {theirs:.0}: unseen buildings of theirs not behind their income (less {owned:.0}) and their income while ours stands ({stands:.0} s, theirs {theirs_up:.0} s) {could:.0} against their tier-{next:.0} lab's {their_lab:.0}; ours paid in {paid_in:.0} s, one builder stands it in {one:.0} s"
                     ),
                     with_threat(v),
                 ));
@@ -2310,6 +2339,13 @@ impl Brain {
             )
         } else {
             return None;
+        };
+        let mut v = v;
+        let why = if v.iter().any(|i| held.0.contains(i)) {
+            v.retain(|i| !held.0.contains(i));
+            why + &held.1
+        } else {
+            why
         };
         if v.is_empty() {
             return None;
