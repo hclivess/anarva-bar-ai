@@ -313,7 +313,7 @@ impl Brain {
                 // queue holds an order (Recoil CFactory, as `sim_state`): the last unit ordered is kept after the queue
                 // empties, and empty labs read as drawing put `spend=226.6` on an income of 197.9 with the metal store full
                 // (self51 f=50072: `free=0.6` for every turret, Light Lasers built instead on metal read free)
-                if let Some((u, vpm)) = (g.unit_order_count(o.id) > 0)
+                if let Some((u, vpm)) = self.lab_queued(g, o.id)
                     .then(|| self.fac_order.get(&o.id))
                     .flatten()
                     .and_then(|&(_, u, v)| self.def(u).map(|u| (u, v)))
@@ -341,7 +341,7 @@ impl Brain {
                 let Some(hd) = self.def(h.def) else { continue };
                 let job = if hd.factory {
                     // (a lab with an empty queue makes nothing, and its helpers draw nothing)
-                    (g.unit_order_count(t) > 0)
+                    self.lab_queued(g, t)
                         .then(|| self.fac_order.get(&t))
                         .flatten()
                         .and_then(|&(_, u, _)| self.def(u))
@@ -693,7 +693,7 @@ impl Brain {
             if hd.factory && h.done {
                 // a lab makes only from its queue (Recoil CFactory, play.rs `Order::Build` on a lab): one left empty
                 // draws nothing, and nor does a builder guarding it
-                if g.unit_order_count(t) == 0 {
+                if !self.lab_queued(g, t) {
                     return None;
                 }
                 let u = self.fac_order.get(&t).and_then(|&(_, u, _)| self.def(u))?;
@@ -794,7 +794,7 @@ impl Brain {
                 // only while its queue holds an order: `fac_order` keeps the last unit ordered after the queue ran
                 // out, and every lab and every Construction Turret guarding it drew on in the forecast - 185 m/s
                 // against the 37 the world spent, the metal store full from 20:00 with `spill=0` (self48 f=42000)
-                if let Some(u) = (g.unit_order_count(o.id) > 0)
+                if let Some(u) = self.lab_queued(g, o.id)
                     .then(|| self.fac_order.get(&o.id))
                     .flatten()
                     .and_then(|&(_, u, _)| self.def(u))
@@ -2227,7 +2227,7 @@ impl Brain {
             (format!("metal short (gap {gm:.0} against energy {ge:.0}, energy thrown {thrown_e:.0})"), v)
         } else if eco.spill_m > 0.0 || thrown_e > 0.0 {
             (
-                format!("nothing short, thrown away metal {:.0} energy {thrown_e:.0}: spending", eco.spill_m),
+                format!("nothing short (gap {ge:.0} metal-eq and metal {gm:.0}), thrown away metal {:.0} energy {thrown_e:.0}: spending", eco.spill_m),
                 // and what pays the spending: the throw is forecast with nothing planned, so a spend makes the other
                 // resource short. Spending alone, the commander's Vehicle Plant went up at 0:19 with no extractor and no
                 // energy (`nothing short, thrown away metal 3284`, f=1), and made 3.1 metal at 1:00 and its first armed
@@ -2294,6 +2294,16 @@ impl Brain {
             g.log(&format!("[ANV-DECIDE] f={} u={bid} nothing short, nothing thrown away: every option", g.frame));
         }
         self.jobs_of(g, eco, bid, None)
+    }
+
+    /// A lab makes from its queue (Recoil CFactory), and an order of ours on its way counts: the engine shows a build
+    /// order only when it arrives, up to 30 frames after it is sent (`[ANV-ORDER] ... the slowest order took 30`). Read
+    /// by the queue alone, the lab's draw left every forecast for that time after each order: at f=3166 of v1a09, 16
+    /// frames after the first Rocketeer was ordered, the forecast held nothing drawing (`flows=-`), read `nothing short
+    /// (gap 0 metal-eq and metal 0)` with 70 metal in store against the lab's 9 m/s, and the commander's plan dropped
+    /// every extractor for a Hovercraft Platform it never finished (1 extractor at 3:00, the same-map winners 5)
+    pub(crate) fn lab_queued(&self, g: &Game, lab: i32) -> bool {
+        g.unit_order_count(lab) > 0 || g.build_on_way(lab)
     }
 
     /// The jobs of the options given (every option: None), each at its sites, priced and ordered
@@ -7220,7 +7230,7 @@ impl Brain {
                 .fac_order
                 .iter()
                 .filter(|&(&lab, &(_, u, _))| {
-                    g.unit_order_count(lab) > 0
+                    self.lab_queued(g, lab)
                         && self.def(u).is_some_and(|d| d.builder && d.mobile)
                 })
                 .count();
@@ -7240,7 +7250,7 @@ impl Brain {
                 self.fac_order
                     .iter()
                     .filter(|&(&lab, &(_, u, _))| {
-                        g.unit_order_count(lab) > 0
+                        self.lab_queued(g, lab)
                             && self.def(u).is_some_and(|d| d.builder && d.mobile)
                     })
                     .map(|(_, &(_, u, _))| u),
@@ -7279,7 +7289,7 @@ impl Brain {
                 self.fac_order
                     .iter()
                     .filter(|&(&lab, &(_, u, _))| {
-                        g.unit_order_count(lab) > 0
+                        self.lab_queued(g, lab)
                             && self.def(u).is_some_and(|d| d.builder && d.mobile)
                     })
                     .map(|_| build),

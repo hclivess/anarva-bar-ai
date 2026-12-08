@@ -56,7 +56,9 @@ flowchart TD
   - a store keeps at most its capacity, and the rest is lost;
   - converters run on the energy stock above the level.
   - a lab draws only while its queue holds an order (Recoil `CFactory`), and a builder guarding an empty lab draws
-    nothing (self48 f=42000: 185 m/s forecast against 37 spent);
+    nothing (self48 f=42000: 185 m/s forecast against 37 spent). An order of ours still on its way to the engine (up
+    to 30 frames) counts as held (`lab_queued`): read by the queue alone, the lab left the forecast after each order
+    and v1a09 read `nothing short` at f=3166 with the store emptying;
 - **Step:** `STEP = 1.0` s (sim.rs:110).
 - **Out:**
   - final stores, spent and wasted metal and energy, missing energy and metal per second;

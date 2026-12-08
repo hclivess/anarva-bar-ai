@@ -291,7 +291,8 @@ engine's own rules, from the state `Brain::sim_state` reads off the live game.
   gate23 9:22 `pE=0.017` at 0/1800 and 12 of 20 extractors ordered into an empty store). A converter is worth only the
   metal the store keeps (self47: 62 converters into a full store).
 - A lab draws only while its queue holds an order (Recoil `CFactory`): an empty lab, and a builder guarding it, draw
-  nothing in the forecast (self48 f=42000: 185 m/s forecast against 37 spent; self49: 141 against 153).
+  nothing in the forecast (self48 f=42000: 185 m/s forecast against 37 spent; self49: 141 against 153). An order still
+  on its way to the engine counts as held (`lab_queued`, v1a09 f=3166).
 - Converters run only on energy above the team's converter level (`mmLevel`, read once: an AI team's never changes, `game_energy_conversion.lua`:432-443); stores cap, the rest is lost. A
   finished building adds its storage to the stores (a Solar +50 energy).
 - A step that only repeats the one before is not played again. When the stores did not move and nothing started,

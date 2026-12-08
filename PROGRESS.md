@@ -5,6 +5,31 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-08: v1a09 and v1a10 lost on the enemy-loss valuation; a lab's order on its way counts
+
+- **v1a09** (real 1v1, de355b3): **loss at 25:45**, killed/lost 0.30, below the same-map winners on both from 3:00.
+  Extractors 1 / 1 / 2 at 2:00 / 3:00 / 5:00 (winners 3 / 5 / 10). Their base was never found (`bases=0/1` to the end),
+  so `kill_worth` never had a turret, converter or fusion to rank: 28 of 31 raid sends went to extractors, and the
+  attack was never taken. Spectator note `docs/spectator/v1a09.md`.
+- **v1a10** (real 1v1, de355b3, the owner's game for the valuation): **loss at 35:46**, killed/lost 0.09, below the
+  winners on both from 3:00. Extractors 2 / 2 / 5; first lab a Hovercraft Platform at 134 s (winners 77). Their 20
+  Construction Turrets, 7 converters, 5 Fusions and 19 Advanced Solars stood 360-1,020 from their start, which no unit
+  of ours ever saw: 49 of 77 scout sends went to one corner 1,210 from it. The worth moves a target little above its cost
+  (a Solar 151 against 150): their income buys a building back in seconds. Our army stood above every same-map
+  winner's from 12:00 to 26:00 and still read `att<0` (f=43207: 28,930 against 7,672, the best target an LLT against
+  `home_lost=27291`). Spectator note `docs/spectator/v1a10.md`.
+- **A lab's order on its way counts as held** (`lab_queued`, econ.rs). The forecast counted a lab only while the engine
+  showed its order, which comes up to 30 frames after it is sent. At f=3166 of v1a09, 16 frames after the first
+  Rocketeer was ordered, nothing drew in the forecast (`flows=-`), the decision read `nothing short` with 70 metal in
+  store against the lab's 9 m/s, and the commander dropped every extractor for a Hovercraft Platform it never finished.
+  The decide line now logs the gaps it read. Replayed: `energy and metal short (gap 450 metal-eq and metal 381):
+  armsolar,armmex`. In memory on v1a09's tape, 12 minutes, both teams our code, one change apart (lq00 / lq01): team 0's
+  metal income 13.5 / 15.8 at 3:00, 19.1 / 27.2 at 5:00, 43.3 / 37.1 at 8:00, 68.6 / 68.6 at 12:00. Tests 28 pass;
+  perf_check v1a04 PASS (slowest frame 30 ms).
+- Next, from the two notes: find their base (the scout road returns to the same empty corner); check the attack's
+  `home_lost` against what home actually loses; stop re-sending a raid party to what beat the last one (the same Solar
+  15 times in 6 minutes).
+
 ## 2026-12-08: the real 1v1 v1a08 lost at 29:31; targets by what their death takes
 
 - **v1a08** (real 1v1 against BARb hard, Comet Catcher Remake 1.8, 9cd0a55): **loss at 29:31**, killed/lost 0.17 (8,408
