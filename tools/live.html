@@ -234,9 +234,11 @@ const ST={
  lost:{t:'Lost (metal)',u:'',p:'metal of own units killed by the enemy'},
  killed_n:{t:'Units killed',u:'',p:'enemy units killed, by count (an enemy kill only, frozen when the game is decided)'},
  lost_n:{t:'Units lost',u:'',p:'own units killed by the enemy, by count'},
- cov:{t:'Area covered',u:'%',p:'share of the map in weapon range of an armed unit or tower, overlap counted once'},
- cov_u:{t:'Area covered: units',u:'%',p:'in weapon range of a mobile armed unit, overlap counted once'},
- cov_t:{t:'Area covered: towers',u:'%',p:'in weapon range of a tower, overlap counted once'},
+ cov:{t:'Covered: weapons',u:'%',p:'share of the map in weapon range of an armed unit or tower, overlap counted once'},
+ cov_u:{t:'Covered: units',u:'%',p:'in weapon range of a mobile armed unit, overlap counted once'},
+ cov_t:{t:'Covered: towers',u:'%',p:'in weapon range of a tower, overlap counted once'},
+ cov_r:{t:'Covered: radars',u:'%',p:'share of the map in radar range of a finished unit or building (the commander\'s own included), overlap counted once'},
+ cov_s:{t:'Covered: sonars',u:'%',p:'share of the map\'s water in sonar range, overlap counted once; none on a map without water'},
  walk:{t:'Distance walked',u:'',p:'total distance moved by ground units (elmos)'},
  bp:{t:'Build power',u:'',p:'build power of the finished builders and labs'},
  bpu:{t:'Build power in use',u:'',p:'average between points (buildSpeed x current build power)'},
@@ -262,7 +264,7 @@ for(const k in ST){ST[k].k=k;ST[k].s=ST[k].s||['us','them']}
 const GROUPS=[
  {id:'eco',t:'Economy',open:1,key:'minc',ks:['minc','einc','eratio','mbank','ebank','static']},
  {id:'war',t:'Combat & movement',open:1,key:'army',ks:['army','killed','lost','killed_n','lost_n','rep_m','rep_hp','walk']},
- {id:'cov',t:'Area covered',key:'cov',ks:['cov','cov_u','cov_t']},
+ {id:'cov',t:'Area covered',key:'cov',ks:['cov','cov_u','cov_t','cov_r','cov_s']},
  {id:'bp',t:'Build power',key:'bp',ks:['bp','bpu','bpshare']},
  {id:'conv',t:'Conversion & reclaim',key:'conv_m',ks:['conv_cap','conv_use','conv_e','conv_m','rec_m','rec_e','rev','rev_m']},
  {id:'prod',t:'Produced & wasted',key:'m_excess',ks:['m_prod','e_prod','m_excess','e_excess']},
@@ -415,7 +417,8 @@ function stats(){if(!LAST)return;statSkeleton();const {P,AP,D}=LAST;
   d.querySelector('.meta').textContent=on.length?`${on.length} chart${on.length===1?'':'s'}${off.length?` · ${off.length} not recorded`:''}`:'not recorded in this game';
   d.querySelector('.kv').innerHTML=has(ST[g.key])?`${ST[g.key].t} ${now(ST[g.key],P)}`:'';
   const body=d.querySelector('.body');if(!d.open){body.innerHTML='';continue}
-  body.innerHTML=`${on.length?'<div class=sm></div>':''}${off.length?`<p class=nrec>not recorded in this game: ${off.map(c=>c.t).join(', ')}</p>`:''}`;
+  const why=c=>((D.statsrc||{})[c.k]||'').startsWith('none:')?` (${D.statsrc[c.k].slice(5).trim()})`:'';
+  body.innerHTML=`${on.length?'<div class=sm></div>':''}${off.length?`<p class=nrec>not recorded in this game: ${off.map(c=>c.t+why(c)).join(', ')}</p>`:''}`;
   if(on.length)charts(body.querySelector('.sm'),on,P)}
  allLabel();totals(D)}
 // a total for one team: its last line, with the ratios worked out as the charts do

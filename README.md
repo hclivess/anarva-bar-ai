@@ -685,7 +685,11 @@ and `GetTeamStatsHistory`. For an older game, build power comes from the unit hi
 `runs/replays_deep.db`, and converter capacity from each Anarva team's `[ANV-SIM] conv=`. Area covered (each side's share of the map
 within weapon range of its armed units, of its towers and of either, overlapping ground counted once) is worked out
 by the page from the unit history and the longest weapon range of each def (`weapondefs` in `runs/replays_deep.db`), every
-5 s, rows of 16 elmos. Everything else is "not recorded"
+5 s, rows of 16 elmos. The same group shows the ground in radar range (*Covered: radars*, share of the map) and the
+water in sonar range (*Covered: sonars*, share of the map's water; none on a map without water, the reason given),
+owner, 2026-12-08: "add Area covered: Radars/Sonars". The ranges are each def's `radarDistance` and `sonarDistance`,
+written by the harness once a game as columns 3-4 of `live_names.txt` (an older game borrows the newest such list, else
+the radar range of `unitdefs` in `runs/replays_deep.db`); a radar switched off still counts. Everything else is "not recorded"
 (never 0), and a side whose teams don't all have the stat shows "–" for it. `data.json` carries `statsrc` (each stat's source)
 and `totals`. The in-memory runs (`play.rs`) don't write these fields yet.
 

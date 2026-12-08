@@ -310,6 +310,63 @@ def union_area(discs, size, step):
     return area * step
 
 
+_SENS = {}  # run -> ({unit name: (radar, sonar)}, where they came from)
+
+
+def sensors(run):
+    """Each unit def's radar and sonar range (elmos), static facts: from the run's live_names.txt (the harness writes
+    them as columns 3-4 from 2026-12-08), else the newest game's that has them (the defs are the game's, the same in
+    every run of one version), else the radar range alone from runs/replays_deep.db (it holds no sonar)."""
+    if run in _SENS:
+        return _SENS[run]
+    own = os.path.join(ROOT, *run.split("/"), "g00", "LuaUI", "Config", "live_names.txt") if run.startswith("sim/") else \
+        os.path.join(ROOT, "runs", run, "g00", "LuaUI", "Config", "live_names.txt")
+    cands = [own] + sorted(glob.glob(os.path.join(ROOT, "runs", "*", "g00", "LuaUI", "Config", "live_names.txt")),
+                           key=os.path.getmtime, reverse=True)
+    for p in cands:
+        if not os.path.exists(p):
+            continue
+        got = {}
+        with open(p, encoding="utf-8", errors="replace") as fh:
+            for ln in fh:
+                c = ln.rstrip("\n").split("\t")
+                if len(c) >= 4:
+                    got[c[0]] = (float(c[2] or 0), float(c[3] or 0))
+        if got:
+            _SENS[run] = (got, "unit history x the game's radar and sonar ranges")
+            return _SENS[run]
+    got = {}
+    deep = os.path.join(ROOT, "runs", "replays_deep.db")
+    if os.path.exists(deep):
+        import sqlite3
+        db = sqlite3.connect(f"file:{deep}?mode=ro", uri=True)
+        got = {n: (float(r or 0), None) for n, r in db.execute("SELECT name, radar FROM unitdefs")}
+        db.close()
+    _SENS[run] = (got, "unit history x radar ranges (replay capture; no sonar ranges)")
+    return _SENS[run]
+
+
+def has_water(run):
+    try:
+        return any(h < 0 for row in ground(run)["h"] for h in row)
+    except OSError:
+        return False
+
+
+def water_cover(discs, g, water):
+    """The water cells of the map's ground grid (`water`: their (i, j)) whose centre lies inside any disc, each once."""
+    step, got = g["step"], set()
+    for x, z, r in discs:
+        r2 = r * r
+        for j in range(max(0, int((z - r) // step)), int((z + r) // step) + 1):
+            dz = (j + 0.5) * step - z
+            for i in range(max(0, int((x - r) // step)), int((x + r) // step) + 1):
+                dx = (i + 0.5) * step - x
+                if dx * dx + dz * dz <= r2 and (i, j) in water:
+                    got.add((i, j))
+    return len(got)
+
+
 def coverage(run, pts, sd):
     """Each side's armed reach, ground counted once (owner, 2026-12-08: "non overlapping area coverage chart for units
     and towers"): the share of the map within the longest weapon range of a finished armed unit (`cov_u`, moving) or
@@ -330,6 +387,11 @@ def coverage(run, pts, sd):
         rng = ranges()
         side = {t: k for k, v in sd.items() for t in v["teams"]}
         kr = [(side.get(k[0]), rng.get(k[1], 0.0), not (k[3] & 1)) for k in H["kinds"]]
+        sens = sensors(run)[0]
+        ks = [sens.get(k[1], (0.0, None)) for k in H["kinds"]]
+        has_sonar = any(s is not None for _r, s in sens.values())
+        # the water of the ground grid (below 0 height), once a call: sonar hears only there
+        water = {(i, j) for j, row in enumerate(g["h"]) for i, h in enumerate(row) if h < 0}
         got = {}
         for f, snap in zip(H["frames"], H["snaps"]):
             if f not in pts:
@@ -337,13 +399,26 @@ def coverage(run, pts, sd):
             d = {}
             for k, x, z, _hp, built in snap:
                 sk, r, tower = kr[k]
-                if sk and r > 0 and built >= 100:
+                if not sk or built < 100:
+                    continue
+                if r > 0:
                     d.setdefault((sk, tower), []).append((x, z, r))
+                rr, rs = ks[k]
+                if rr > 0:
+                    d.setdefault((sk, "radar"), []).append((x, z, rr))
+                if rs:
+                    d.setdefault((sk, "sonar"), []).append((x, z, rs))
             full = size[0] * size[1]
-            got[f] = {sk: {"cov_u": 100 * union_area(d.get((sk, False), []), size, 16) / full,
-                           "cov_t": 100 * union_area(d.get((sk, True), []), size, 16) / full,
-                           "cov": 100 * union_area(d.get((sk, False), []) + d.get((sk, True), []), size, 16) / full}
-                      for sk in sd}
+            got[f] = {}
+            for sk in sd:
+                v = {"cov_u": 100 * union_area(d.get((sk, False), []), size, 16) / full,
+                     "cov_t": 100 * union_area(d.get((sk, True), []), size, 16) / full,
+                     "cov": 100 * union_area(d.get((sk, False), []) + d.get((sk, True), []), size, 16) / full,
+                     "cov_r": 100 * union_area(d.get((sk, "radar"), []), size, 16) / full}
+                # sonar: a share of the water, so a map without water (Comet Catcher) or ranges unknown has none
+                if has_sonar and water:
+                    v["cov_s"] = 100 * water_cover(d.get((sk, "sonar"), []), g, water) / len(water)
+                got[f][sk] = v
         if H["src"] and len(rng) > 1:
             _FB[(run, "cov")] = (stamp, got)
         else:
@@ -428,6 +503,9 @@ def data(run):
         pts[f] = p
     if coverage(run, pts, sd):
         statsrc.update({k: "unit history x weapon defs" for k in ("cov", "cov_u", "cov_t")})
+        statsrc.update({k: sensors(run)[1] for k in ("cov_r", "cov_s")})
+        if not any("cov_s" in v for p in pts.values() for k, v in p.items() if isinstance(v, dict)):
+            statsrc["cov_s"] = "none: no water on this map" if not has_water(run) else "none: sonar ranges unknown for this game"
     # the army's guess of the enemy's army metal, from its estimate note: only when one Anarva plays (the lines of
     # several AIs in one log don't say whose they are)
     for b in ([] if n_anv > 1 else re.finditer(r"f=(\d+)[^\n]*?\[inc=[^\]\n]*?budget=(\d+)", text)):
@@ -601,7 +679,7 @@ def decisions(text, cfg):
         with open(p, encoding="utf-8", errors="replace") as fh:
             for ln in fh:
                 c = ln.rstrip("\n").split("\t")
-                if len(c) == 2:
+                if len(c) >= 2:
                     names[c[0]] = c[1]
     built = [[int(t), u] for u, t in re.findall(r"\[ANV\] built (\S+) t=(\d+)s", text)]
     fac = [[int(f) / 30, u, r] for f, u, r in re.findall(r"\[ANV-FAC\] f=(\d+) execute (\S+) (\w+)", text)]

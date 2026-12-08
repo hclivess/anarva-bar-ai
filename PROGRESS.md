@@ -16,8 +16,11 @@ normally (its infolog was being written; the memory note now says to compare its
 - The army held the middle against a larger army and was lost; 11 of 12 raid parties "beaten where it stands". Their
   base was never scouted, the ninth game running.
 - Leanness held: the most calls of any part `held.def` 10,457 a minute; worst frame 32 ms.
+- Radar (the page's new *Covered: radars*): ours stayed at the commander's own 3.1% of the map to ~12:00 (24.9% at
+  12:10, back to 3.1% at 18:10). The three 1v1 winners on Comet Catcher built their first radar at 2:45 (57d1df6a), 2:55
+  (18a2046b) and 3:34 (ea25036b), 3-5 radars each.
 - Next: energy binding with metal full prices metal down and makes the plan stale (the mirror of `m_binds`), judged in
-  memory first.
+  memory first; then why no radar is built before 12:00 when the winners have one by 3:34.
 
 **Shot energy** (owner: "some armada units draw energy firing"): the world model now pays a shot's energy before it
 fires, as Recoil's `CWeapon::UpdateFire` does (`WeaponDef_getCost w 1`). Armada pays it on the Welder, Jaguar,

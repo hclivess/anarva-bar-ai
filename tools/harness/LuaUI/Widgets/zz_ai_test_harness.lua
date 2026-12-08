@@ -295,7 +295,9 @@ local function liveMap()
 	local nm = io.open("LuaUI/Config/live_names.txt", "w")
 	if not nm then return end
 	for _, ud in pairs(UnitDefs) do
-		nm:write(ud.name, "\t", ud.translatedHumanName or ud.humanName or ud.name, "\n")
+		-- and its radar and sonar range (elmos), for the page's area covered by radars and sonars (owner, 2026-12-08:
+		-- "add Area covered: Radars/Sonars"); a reader of the first two columns is unchanged
+		nm:write(ud.name, "\t", ud.translatedHumanName or ud.humanName or ud.name, "\t", ud.radarDistance or 0, "\t", ud.sonarDistance or 0, "\n")
 	end
 	nm:close()
 end
