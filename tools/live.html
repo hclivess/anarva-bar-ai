@@ -213,6 +213,8 @@ const CH2=[
  {k:'conv_m',t:'Metal from converters',u:'',p:'total metal the converters made',s:['us','them']},
  {k:'rec_m',t:'Metal reclaimed',u:'',p:'total, from wrecks and features',s:['us','them']},
  {k:'rec_e',t:'Energy reclaimed',u:'',p:'total, from trees and features',s:['us','them']},
+ {k:'killed_n',t:'Units killed',u:'',p:'enemy units killed, by count (an enemy kill only, frozen when the game is decided)',s:['us','them']},
+ {k:'lost_n',t:'Units lost',u:'',p:'own units killed by the enemy, by count',s:['us','them']},
  {k:'rev',t:'Units revived',u:'',p:'total units resurrected',s:['us','them']},
  {k:'rev_m',t:'Metal revived',u:'',p:'metal of the units resurrected',s:['us','them']},
  {k:'walk',t:'Distance walked',u:'',p:'total distance moved by ground units (elmos)',s:['us','them']},
@@ -317,7 +319,7 @@ function render(D){
    return `<div class=tile><div class=k>${k} · ${esc(NM.us)} / ${esc(NM.them)}</div><div class=v>${fmt(a,'')} <span>/ ${fmt(b,'')}</span></div><div class="d ${cls}">${lab}${b?` ${r>=1?'+':''}${Math.round((r-1)*100)}%`:''}</div></div>`};
   let gt='';if(l.guess!=null){const r=l.guess/Math.max(1,l.them.army);gt=`<div class=tile><div class=k>Our guess of their army</div><div class=v>${fmt(l.guess,'')} <span>/ ${fmt(l.them.army,'')} real</span></div><div class="d ${Math.abs(r-1)<.25?'up':'down'}">off by ${r>=1?'+':''}${Math.round((r-1)*100)}%</div></div>`}
   $('#tiles').innerHTML=`<div class=tile><div class=k>Game clock</div><div class=v>${mm(l.t)}</div><div class="d even">${esc(D.run)}${D.map?' · '+esc(D.map):''}</div></div>`+
-   tile('Metal income',l.us.minc,l.them.minc)+tile('Army',l.us.army,l.them.army)+tile('Buildings',l.us.static,l.them.static)+tile('Killed (metal)',l.us.killed,l.them.killed)+gt;
+   tile('Metal income',l.us.minc,l.them.minc)+tile('Army',l.us.army,l.them.army)+tile('Buildings',l.us.static,l.them.static)+tile('Killed (metal)',l.us.killed,l.them.killed)+(l.us.killed_n!=null&&l.them.killed_n!=null?tile('Units killed',l.us.killed_n,l.them.killed_n):'')+gt;
  } else $('#tiles').innerHTML='';
  charts($('#charts'),CH,P);
  const AP=RP?FULL.pts:P,has=c=>AP.some(p=>c.s.some(s=>val(p,s,c.k)!=null));
@@ -329,7 +331,7 @@ function render(D){
  $('#checks').innerHTML=(D.checks||[]).map(esc).join('\n');
  $('#army').innerHTML=(D.army||[]).map(esc).join('\n');
 }
-const TOT=[['army','army'],['static','buildings'],['minc','metal/s'],['einc','energy/s'],['killed','killed'],['lost','lost'],['bp','build power'],
+const TOT=[['army','army'],['static','buildings'],['minc','metal/s'],['einc','energy/s'],['killed','killed'],['lost','lost'],['killed_n','units killed'],['lost_n','units lost'],['bp','build power'],
  ['conv_cap','conv. cap'],['conv_e','e converted'],['conv_m','m converted'],['rec_m','m reclaimed'],['rec_e','e reclaimed'],['rev','revived'],['rev_m','m revived'],
  ['walk','walked'],['m_prod','m produced'],['e_prod','e produced'],['m_excess','m wasted'],['e_excess','e wasted']];
 function totals(D){const T=D.totals;

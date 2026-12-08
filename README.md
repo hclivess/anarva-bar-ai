@@ -663,9 +663,10 @@ decisions in the log come from all of them and the page says so.
 *More stats* (owner, 2026-12-08), a chart per stat for each side plus a *Totals by team* table (each team's last line):
 build power standing and in use (and the share in use), energy:metal (energy income per metal income), converter
 capacity, energy converting now, energy converted and the metal it made, metal and energy reclaimed, units and metal
-revived, distance walked by ground units, and the engine's metal/energy produced and wasted. The harness writes them at
+revived, distance walked by ground units, the engine's metal/energy produced and wasted, and units killed and lost by
+count (beside the metal figures; an enemy's kill only, frozen when a team's last commander dies, as the metal is). The harness writes them at
 the end of every team line (`bp= bp_used= bp_s= bp_used_s= conv_cap= conv_use= conv_e= conv_m= rec_m= rec_e= rev= rev_m=
-walk= m_prod= m_used= m_excess= e_prod= e_used= e_excess=`, `-` where the game publishes none) from games played after
+walk= m_prod= m_used= m_excess= e_prod= e_used= e_excess= killed_n= lost_n=`, `-` where the game publishes none) from games played after
 2026-12-08 on. Their sources are BAR's `mmCapacity`/`mmUse`/`mmAvgEffi` and `teamStatsReclaimed*` team params, the
 builders' `buildSpeed` x `GetUnitCurrentBuildPower`, resurrection at unit creation, ground unit positions each second,
 and `GetTeamStatsHistory`. For an older game, build power comes from the unit history x the unit defs in

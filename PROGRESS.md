@@ -5,6 +5,30 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-08: the real 2v1 v2a05 won; raid walks from a blocked trunk step; units killed by count; on to 1v1
+
+- **v2a05** (real 2v1, Comet Catcher Remake 1.8, e549cc2): **win** at 23:42, BARb's commander killed in its base by a
+  Mauser shell with 62 of team 0's units there; both commanders lived. Killed/lost 20,021/35,763 (0.56; v2a04 0.31).
+  Against the 3 same-map winners: under them on both from 4:00 (team 0: 11.2 metal/s against 15.8, army 220 against 547);
+  team 0's army above theirs from 13:00, its metal from 17:00 (102 metal/s, 47 extractors at 22:00); team 1's army from
+  14:00, its metal never (30-39 metal/s 10-22:00 with 5 -> 28 builders). The face filter acted (`no job for it: the next`
+  184 and 494 times; the commander passed `armmex@7456,784 v=-1131180`, 5,530 out, and lived), the turret fix acted
+  (first turrets 4:39 and 4:55; winners 6.2). Still: first labs at 139 s and 154 s (winners 70-82 s), tier 2 at 5
+  extractors on both teams (winners keep one lab to ~10), the refused commander weighed again 112 times with nothing to
+  do. Spectator: `docs/spectator/v2a05.md`.
+- **Raid walks from a blocked step.** perf_check on v2a05: the slowest frame 49 ms at 22:39, `raid_paths.miss` 115 walks:
+  team 0 walked the same 15 empty raid paths again at nearly every building lost (`walks new=15 gone=1`). The engine
+  answers no path only when its search never leaves the start's node and that node is all impassable (Recoil
+  `QTPFS::PathSearch`, `havePartPath`; a goal it can't reach still gets a partial path, `badGoal`): the trunk steps the
+  tails leave from were blocked (the raid's way in is where the fights left their wrecks), which our own footprints don't
+  show. A step whose walk returns none is now marked, and the walk leaves from the next open one; the marks are bounded by
+  the trunk's steps and let go with it. The tape can't test a new walk (`decide` answers a question the game never asked
+  with no path: both a goal-radius try and this one read as every path empty), so the engine's rule is the evidence and
+  v1a01 its check (`[ANV-RPATH] step N ... blocked`). perf_check on v2a05 now: slowest frame 34 ms, the replay off the tape
+  (1,473 picks against 397 live): v1a01 records the next gate tape.
+- **Units killed and lost by count** on the live page and in the harness line (`killed_n= lost_n=`), beside the metal.
+- **Next: 1v1 against BARb hard** (owner, 2026-12-08: "play 1v1 vs barb hard"), v1a01 on Comet Catcher Remake 1.8.
+
 ## 2026-12-08: v2a04 lost; no decided job below zero at face; the commander's warp-in in the world model; live page stats
 
 - **v2a04** (real 2v1, Comet Catcher Remake 1.8, 32f7521): **loss**. Team 0's commander was killed at 23:27 at

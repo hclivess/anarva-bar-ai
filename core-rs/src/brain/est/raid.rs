@@ -705,6 +705,7 @@ impl Brain {
             // reached from it. Each asked anyway came back empty (the 3,255 above)
             self.raid_open.set(trunk.len() >= 2);
             *self.raid_trunk.borrow_mut() = trunk.clone();
+            self.raid_step_blocked.borrow_mut().clear();
             // (a key let go by a building gone, `forget_ground`, is no move: the paths found stay)
             if (c.0 .1, c.0 .2) != (key.1, key.2) && c.0 != Default::default() {
                 let reach = self.pt_half(pt);
@@ -901,28 +902,40 @@ impl Brain {
     /// replayed, f=29881, 27511, 52411; `raid_paths.miss` 38-49 ms a frame)
     fn trunk_walk(&self, g: &Game, pt: i32, to: Vec3, free: &[bool]) -> Vec<Vec3> {
         let trunk = self.raid_trunk.borrow();
+        if trunk.len() < 2 {
+            return g.path_points(pt, self.raid_from.get(), to, 0.0);
+        }
         // (the steps up to it are the walk's head: one on our ground is passed through by a head that met it before it
         // stood, and the tail leaves from the nearest step still open)
-        let Some(i) = (trunk.len() >= 2)
-            .then(|| {
+        // A walk that comes back with no path left from a blocked step, not toward an unreachable building: the engine
+        // answers none only when its search never leaves the start's node and that node is all impassable (Recoil
+        // `QTPFS::PathSearch::ExecuteSearch`, `havePartPath`; a goal it can't reach still gets the way toward it,
+        // `badGoal`). The trunk is where their raids walk in and where the fights were, so wrecks and an ally's buildings
+        // stand on its steps, which our own footprints don't cover: read as the building unreachable, 15 of team 0's
+        // paths came back empty at every building lost and were walked again at the next (v2a05 replayed 22:00-23:00,
+        // `walks new=15 gone=1` 11 times, the slowest frame 49 ms). The step is marked and the walk leaves from the next
+        // nearest open one: each walk with no path marks one step, so they are bounded by the trunk's steps
+        loop {
+            let i = {
+                let blocked = self.raid_step_blocked.borrow();
                 (0..trunk.len())
-                    .filter(|&k| free.get(k).copied().unwrap_or(true))
+                    .filter(|&k| free.get(k).copied().unwrap_or(true) && !blocked.contains(&k))
                     .min_by(|&a, &b| trunk[a].d2(&to).total_cmp(&trunk[b].d2(&to)))
-            })
-            .flatten()
-        else {
-            return g.path_points(pt, self.raid_from.get(), to, 0.0);
-        };
-        let tail = g.path_points(pt, trunk[i], to, 0.0);
-        let p = if tail.len() < 2 {
-            // no way from the trunk to it: none from their base either, as the trunk is their raider's own ground
-            Vec::new()
-        } else {
-            let mut p = trunk[..=i].to_vec();
-            p.extend(tail.into_iter().skip(1));
-            p
-        };
-        p
+            };
+            // no open step left: none to it from their base either, as the trunk is their raider's own ground
+            let Some(i) = i else { return Vec::new() };
+            let tail = g.path_points(pt, trunk[i], to, 0.0);
+            if tail.len() >= 2 {
+                let mut p = trunk[..=i].to_vec();
+                p.extend(tail.into_iter().skip(1));
+                return p;
+            }
+            self.raid_step_blocked.borrow_mut().insert(i);
+            g.log(&format!(
+                "[ANV-RPATH] f={} step {i} ({:.0},{:.0}) blocked: no path from it to ({:.0},{:.0}); {} of {} steps blocked",
+                g.frame, trunk[i].x, trunk[i].z, to.x, to.z, self.raid_step_blocked.borrow().len(), trunk.len()
+            ));
+        }
     }
 
     /// Their `them` against our mix: the strength a spot's hold sets ours against, once a frame per raid (`en_cache`)

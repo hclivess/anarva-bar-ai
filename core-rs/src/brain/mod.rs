@@ -338,6 +338,11 @@ pub struct Brain {
     /// their raider's walk from `raid_from` to our base (`raid_paths`): a new building's way is its head to the step
     /// nearest the building and a short walk from there
     pub raid_trunk: std::cell::RefCell<Vec<Vec3>>,
+    /// the trunk's steps a walk from came back with no path: the engine answers none only when its search never leaves
+    /// the start's node and that node is all impassable (Recoil `QTPFS::PathSearch::ExecuteSearch`, `havePartPath`; a goal
+    /// it can't reach still gets the way toward it, `badGoal`), so the step is blocked (a wreck, an ally's building), not
+    /// the building walked to unreachable. Bounded by the trunk's steps; let go with the trunk (`raid_paths`)
+    pub raid_step_blocked: std::cell::RefCell<std::collections::BTreeSet<usize>>,
     /// whether their raider of that kind has a way from there to our base (`raid_paths`)
     pub raid_open: std::cell::Cell<bool>,
     /// the army's routes by move type and end, each with its walker's half-diagonal (`army_route`); kept like the raid
@@ -926,6 +931,7 @@ impl Brain {
             raid_half: std::cell::Cell::new(0.0),
             raid_from: Default::default(),
             raid_trunk: Default::default(),
+            raid_step_blocked: Default::default(),
             raid_open: std::cell::Cell::new(true),
             route_cache: Default::default(),
             army_ticks: std::cell::Cell::new((0, 0)),

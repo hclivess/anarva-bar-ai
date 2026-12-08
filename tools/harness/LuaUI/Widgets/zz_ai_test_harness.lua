@@ -16,6 +16,9 @@ local SPEED = 60
 -- swe310 read "kill share 0.33" from 2 kills vs 4 losses while we had killed 240 metal and lost 181; swe309-313 spectator).
 -- A death counts when an enemy team killed it (a cancelled frame or a self-destruct is no kill), at the metal built so far.
 local killedM, lostM = {}, {}
+-- and the units, counted by the same rule (an enemy's kill, frozen when the game is decided): the metal says what a
+-- fight was worth, the count how many it took (owner, 2026-12-08: "units killed stats ... per count")
+local killedN, lostN = {}, {}
 -- The game is decided when a team's last commander dies: BAR then blows up everything that team has, and those deaths are
 -- no kills (owner, 2026-12-01: "endgame stats are broken because everything explodes when you kill commander"; rs226: killed
 -- 8540 at 21:00, 11240 in the final line at 21:12, army and buildings 0). `decided` logs every team at that moment and the
@@ -39,6 +42,8 @@ function widget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, attackerD
 		local m = ud.metalCost * (progress or 1)
 		lostM[unitTeam] = (lostM[unitTeam] or 0) + m
 		killedM[attackerTeam] = (killedM[attackerTeam] or 0) + m
+		lostN[unitTeam] = (lostN[unitTeam] or 0) + 1
+		killedN[attackerTeam] = (killedN[attackerTeam] or 0) + 1
 	end
 	if ud.customParams and ud.customParams.iscommander and lastCommander(unitID, unitTeam) then
 		logAll("decided")
@@ -160,12 +165,13 @@ local function num(v, f)
 	return string.format(f or "%d", v)
 end
 local function moreLine(teamID, last)
-	return string.format(" bp=%s bp_used=%s bp_s=%s bp_used_s=%s conv_cap=%s conv_use=%s conv_e=%s conv_m=%s rec_m=%s rec_e=%s rev=%d rev_m=%d walk=%d m_prod=%s m_used=%s m_excess=%s e_prod=%s e_used=%s e_excess=%s",
+	return string.format(" bp=%s bp_used=%s bp_s=%s bp_used_s=%s conv_cap=%s conv_use=%s conv_e=%s conv_m=%s rec_m=%s rec_e=%s rev=%d rev_m=%d walk=%d m_prod=%s m_used=%s m_excess=%s e_prod=%s e_used=%s e_excess=%s killed_n=%d lost_n=%d",
 		num(bpNow[teamID], "%.0f"), num(bpUsedNow[teamID], "%.1f"), num(bpSec[teamID]), num(bpUsedSec[teamID]),
 		num(teamParam(teamID, "mmCapacity"), "%.0f"), num(teamParam(teamID, "mmUse"), "%.1f"), num(convE[teamID]), num(convM[teamID]),
 		num(reclaimedOf(teamID, "teamStatsReclaimedMetal")), num(reclaimedOf(teamID, "teamStatsReclaimedEnergy")),
 		revived[teamID] or 0, revivedM[teamID] or 0, walked[teamID] or 0,
-		num(last.metalProduced), num(last.metalUsed), num(last.metalExcess), num(last.energyProduced), num(last.energyUsed), num(last.energyExcess))
+		num(last.metalProduced), num(last.metalUsed), num(last.metalExcess), num(last.energyProduced), num(last.energyUsed), num(last.energyExcess),
+		killedN[teamID] or 0, lostN[teamID] or 0)
 end
 
 local function teamLine(teamID)
