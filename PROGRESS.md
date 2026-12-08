@@ -6,6 +6,24 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-08: v1a17 lost 31:26; three fixes (the opening's stale replan, a tier-2 lab nobody could pay, posts that emptied the attack)
+
+- v1a17 (Comet Catcher, Armada vs BARb hard Cortex, 0c434fc): LOSS at 31:26, so the streak restarts. It opened with a
+  Hovercraft Platform at 1:03 and had 2.5 extractors at 5:00 (v1a16: 8.8; the same-map winners: 10). Spectator note:
+  `docs/spectator/v1a17.md`.
+- 1. The opening: at f=1006 the plan read stale on half a second of energy. Ours was 1048 of 1100, rising about 47 a
+  second, and the forecast had the store full. The replan picked the Hovercraft Platform (8660 against the Bot Lab's
+  6162). Fix (`econ.rs`, the stale check): a store is no longer stale when one step on or back at its own flow puts it
+  in the class the forecast had.
+- 2. Tier 2 at 4:14 on 9.9 metal a second (`armavp`; the frame was lost unfinished at 5:55). Fix (`decided()`): the
+  next-tier branch is taken only when our income and store pay the lab within its `stands` time. On the v1a16 replay,
+  f=7516 and f=8056 now read energy and metal short and go for solars and extractors.
+- 3. At 12-13 min our army was 1.4-2.2x theirs. Raider posts took 17 of the 22 attacking members (`f=21757 attack kept
+  n=22` -> `f=21787 defend n=5`), and what was left made five 1-30 s attacks at exchange 0.19, two of them at `keep` 0.03
+  and 0.14. Fix (`Brain::in_body`, `Army::body_rate`): while the body attacks or raids, a member is worth its metal's
+  share of that decision's value a second, not its idle fighter value. A post now takes it only when it saves more than
+  that.
+
 ## 2026-12-08: v1a16 WON 23:51; the tower sites keep their raids when a fighter dies
 
 - v1a16 (Comet Catcher, Armada vs BARb hard Cortex, 8ceb731): **WIN at 23:51**, their commander walked into our army at

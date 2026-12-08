@@ -1124,7 +1124,7 @@ def stances(run, text, unames=None):
     """What each part of the AI was set to do, over the game (owner, 2026-12-08: "ALSO VISUALISE THE DEFENSE/OFFENSE
     STANCE YOU DO FOR THE ARMY AND EVERYTHING ELSE"), from its own log lines; kept per infolog size:
     army [t, stance, n, our strength, their strength as reckoned, of it unseen, x, z, their army metal as reckoned
-    (`budget=`), of it out of sight (`unknown_m=`)] (`[ANV-ARMY]`; strength is sqrt(dps x hp), not metal); raids [t sent, t over, n, of, x, z, target,
+    (`budget=`), of it out of sight (`unknown_m=`), 1 when the decision changed stance or target, 0 when kept] (`[ANV-ARMY]`; strength is sqrt(dps x hp), not metal); raids [t sent, t over, n, of, x, z, target,
     how it ended] (`[ANV-RAIDP]`); hunts [t, def, n] (`[ANV-HUNT]`); com [t, what, detail] (`[ANV-SAFE]` armcom,
     `[ANV-RESCUE]` to, `[ANV-CLOAK]`); flee [t, def] (builders' `[ANV-SAFE]` leave); posts [t, on] (`[ANV-POST]`);
     econ [t, what is short] (`[ANV-DECIDE]`)."""
@@ -1135,10 +1135,10 @@ def stances(run, text, unames=None):
         return _ST[key]
     num = lambda s, k: float(m.group(1)) if (m := re.search(rf"\b{k}=(-?[\d.]+)", s)) else None  # noqa: E731
     army = []
-    for m in re.finditer(r"\[ANV-ARMY\] f=(\d+) (\w+)(?: kept)? \((-?\d+),(-?\d+)\) n=(\d+)([^\n]*)", text):
-        r = m.group(6)
-        army.append([int(m.group(1)) // 30, m.group(2), int(m.group(5)), num(r, "ours"), num(r, "enemy"), num(r, "unseen"),
-                     int(m.group(3)), int(m.group(4)), num(r, "budget"), num(r, "unknown_m")])
+    for m in re.finditer(r"\[ANV-ARMY\] f=(\d+) (\w+)( kept)? \((-?\d+),(-?\d+)\) n=(\d+)([^\n]*)", text):
+        r = m.group(7)
+        army.append([int(m.group(1)) // 30, m.group(2), int(m.group(6)), num(r, "ours"), num(r, "enemy"), num(r, "unseen"),
+                     int(m.group(4)), int(m.group(5)), num(r, "budget"), num(r, "unknown_m"), 0 if m.group(3) else 1])
     raids, open_ = [], None
     for m in re.finditer(r"\[ANV-RAIDP\] f=(\d+) (sent|end|killed)([^\n]*)", text):
         t, what, r = int(m.group(1)) // 30, m.group(2), m.group(3)
@@ -1524,6 +1524,21 @@ def flags(D):
                             "evidence": f"reckoned metal (budget=) off the truth by 1.5x or more on {len(rs)} of {len(ratios)} "
                                         f"looks; worst {worst[2]:.0f} against {worst[3]:.0f} at {mm(worst[0])}",
                             "when": mm(rs[0][0])})
+    # stance thrash: the army decided anew (stance or target, a line not `kept`) on a third of its looks or more in a
+    # minute, each stance held under three looks: less than its order takes to form up and walk. v1a17 12:00-20:00, 23-32
+    # changes a minute between defend, intercept and retreat while the base fell; v1a16 (won), at most 13 a minute
+    per = {}
+    for a in A[1:]:
+        m = int(a[0]) // 60
+        looks, ch = per.get(m, (0, 0))
+        per[m] = (looks + 1, ch + (a[10] if len(a) > 10 else 0))
+    thrash = sorted(m for m, (looks, ch) in per.items() if looks >= 3 and 3 * ch >= looks)
+    if thrash:
+        w = max(thrash, key=lambda m: per[m][1])
+        out.append({"part": "army", "what": f"stance or target changed on a third of its looks or more in {len(thrash)} minute(s)",
+                    "evidence": f"worst {mm(w * 60)}: {per[w][1]} changes in {per[w][0]} looks; minutes "
+                                + ", ".join(mm(m * 60) for m in thrash[:8]),
+                    "when": mm(thrash[0] * 60)})
     # the most lost in one minute (harness lost_m: every unit of ours destroyed, the army's net metal hides it while the
     # lab replaces it: v1a14 11:00-12:00 lost 2697 metal and 34 units while the army's metal fell 720)
     L = [(p["t"], p["us"].get("lost"), p["us"].get("lost_n"), p["us"].get("army")) for p in P

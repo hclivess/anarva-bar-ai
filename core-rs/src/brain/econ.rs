@@ -1629,12 +1629,34 @@ impl Brain {
                     let net = inc - used;
                     (fore - cur) * net > 0.0 && (fore - cur).abs() <= net.abs() * (crate::brain::sim::STEP + frac)
                 };
-                let m = if near(wm, |c| c.0, class.0).is_some() || reach(eco.m_cur, p.0[sec], eco.m_inc, g.usage(g.res_m)) {
+                // - and ours a step on (or back) at its own flow in the class the forecast had: a class is a band of the
+                // store against our own size (full within a tick), so the store's distance to that band is the time off
+                // the forecast, not its distance to the forecast's store. The forecast's energy full at its 1150 read as
+                // 102 off where ours, 1048 of 1100 at +47 a second, was full a second on (v1a17 f=1006: `economy (0, 0)
+                // m=725 e=1048 where it foresaw (0, 1) ... e=1150 at 21 s`, the plan v1a16 kept - Solars, the Bot Lab at
+                // 1:58 - thrown away for a Hovercraft Platform at 1:03; 2.5 extractors at 5:00 against v1a16's 8.8)
+                let stepped = |dir: f32| {
+                    let t = (crate::brain::sim::STEP + frac) * dir;
+                    let mut e = eco.clone();
+                    e.m_cur = (eco.m_cur + (eco.m_inc - g.usage(g.res_m)) * t).clamp(0.0, eco.m_sto);
+                    e.e_cur = (eco.e_cur + (eco.e_inc - g.usage(g.res_e)) * t).clamp(0.0, eco.e_sto);
+                    self.eco_class(g, &e)
+                };
+                let (on, back) = (stepped(1.0), stepped(-1.0));
+                let m = if near(wm, |c| c.0, class.0).is_some()
+                    || reach(eco.m_cur, p.0[sec], eco.m_inc, g.usage(g.res_m))
+                    || on.0 == here.0
+                    || back.0 == here.0
+                {
                     class.0
                 } else {
                     here.0
                 };
-                let e = if near(we, |c| c.1, class.1).is_some() || reach(eco.e_cur, p.1[sec], eco.e_inc, g.usage(g.res_e)) {
+                let e = if near(we, |c| c.1, class.1).is_some()
+                    || reach(eco.e_cur, p.1[sec], eco.e_inc, g.usage(g.res_e))
+                    || on.1 == here.1
+                    || back.1 == here.1
+                {
                     class.1
                 } else {
                     here.1
@@ -2198,11 +2220,24 @@ impl Brain {
             let theirs_up = self.defs.all.iter().filter(theirs_of).filter(|d| d.factory && tier(d) == next)
                 .map(|d| d.build_time / their_bp.max(f32::EPSILON)).fold(f32::INFINITY, f32::min);
             let could = unseen + self.their_m_inc * (stands - theirs_up).max(0.0);
-            if theirs >= next || could >= their_lab {
+            // - and only while our income and store pay our lab as fast as our builders put it up: past that the metal,
+            // not the build power, stands it, and every builder held to the lab and towers left the extractors a raid
+            // took unbuilt, so the metal never came (v1a17 4:14: `armavp` begun on 9.9 metal a second, `stands` 52 s
+            // against 2,600 metal; extractors 2 at 5:00 against the same-map winners' 10, the frame lost unfinished at
+            // 5:55, their own tier-2 lab only at 17:55). A lab that can't be paid makes nothing (owner, 2026-12-06: "a
+            // lab where you produce nothing is completely worthless"): the economy that pays it is the decision first
+            let our_lab = up
+                .iter()
+                .filter_map(|&i| self.def(i))
+                .filter(|d| tier(d) == next)
+                .map(|d| d.cost_m)
+                .fold(f32::INFINITY, f32::min);
+            let paid_in = (our_lab - eco.m_cur).max(0.0) / eco.m_inc.max(f32::EPSILON);
+            if (theirs >= next || could >= their_lab) && paid_in <= stands {
                 let v: Vec<i32> = up.iter().copied().filter(|&i| self.def(i).is_some_and(|d| tier(d) == next)).collect();
                 return Some((
                     format!(
-                        "tier {ours:.0} against theirs {theirs:.0}: unseen buildings of theirs not behind their income (less {owned:.0}) and their income while ours stands ({stands:.0} s, theirs {theirs_up:.0} s) {could:.0} against their tier-{next:.0} lab's {their_lab:.0}"
+                        "tier {ours:.0} against theirs {theirs:.0}: unseen buildings of theirs not behind their income (less {owned:.0}) and their income while ours stands ({stands:.0} s, theirs {theirs_up:.0} s) {could:.0} against their tier-{next:.0} lab's {their_lab:.0}; ours paid in {paid_in:.0} s"
                     ),
                     with_threat(v),
                 ));

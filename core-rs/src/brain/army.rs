@@ -35,6 +35,9 @@ pub struct Army {
     pub holding: BTreeSet<i32>,
     pub target: Option<Vec3>,
     pub mode: &'static str,
+    /// the body's last decision's value per second and the army metal it was taken with, when it goes out (attack or
+    /// raid): what a member is worth in the body meanwhile is its metal's share of that rate (`Brain::in_body`)
+    pub body_rate: (f32, f32),
     pub order_frame: i32,
     /// members detached to run down one raider (unit -> enemy id); the rest of the army takes the main decision
     pub hunt: BTreeMap<i32, i32>,
@@ -993,6 +996,17 @@ impl Brain {
             0.0
         };
         od.value(self.defs.e_per_m) + yield_m * self.h
+    }
+
+    /// What one member of this kind is worth in the body a second, the rate a post weighs it against: its fighter value over
+    /// the horizon, or, while the body goes out (attack, raid), its metal's share of that decision's value a second,
+    /// whichever is more. Weighed at its fighter value alone, an attack's members read as idle: v1a17 12:01-13:49, posts
+    /// took 17 of the 22 attacking their base (`f=21757 attack kept n=22`, `f=21787 defend n=5`), and the rest made five
+    /// 1-30 s attacks at exchange 0.19, two at `keep` 0.03 and 0.14 on what was left (`f=23167 attack n=15 ... keep=0.14`)
+    pub fn in_body(&self, d: &Def) -> f32 {
+        let idle = self.fighter_value(d).max(0.0) / self.h.max(1.0 / FPS);
+        let (rate, m) = self.army.body_rate;
+        idle.max(rate * d.value(self.defs.e_per_m) / m.max(f32::EPSILON))
     }
 
     pub fn fighter_value(&self, d: &Def) -> f32 {
@@ -3677,7 +3691,7 @@ impl Brain {
                         |(mm, ps), d| {
                             (
                                 mm + d.value(self.defs.e_per_m),
-                                ps + self.fighter_value(d).max(0.0) / self.h.max(1.0 / FPS),
+                                ps + self.in_body(d),
                             )
                         },
                     );
@@ -3727,7 +3741,7 @@ impl Brain {
                         } else {
                             f32::INFINITY
                         };
-                        let per_u = self.fighter_value(d).max(0.0) / self.h.max(1.0 / FPS);
+                        let per_u = self.in_body(d);
                         if loss_k.is_finite() && loss_k - l <= per_u * t_m {
                             break;
                         }
@@ -5052,7 +5066,7 @@ impl Brain {
                                 o.id,
                                 o.pos.d2(&at) / d.speed.max(f32::EPSILON),
                                 d.value(self.defs.e_per_m),
-                                self.fighter_value(d).max(0.0) / self.h.max(1.0 / FPS),
+                                self.in_body(d),
                             )
                         })
                     })
@@ -5203,6 +5217,10 @@ impl Brain {
                 self.army.mode = mode;
                 self.army.order_frame = f;
             }
+            self.army.body_rate = match (mode, best) {
+                ("attack" | "raid", Some((v, _, _))) => (v.max(0.0), army_m),
+                _ => (0.0, army_m),
+            };
             // a retreat runs, each as fast as it can; a fight is taken in formation, every member at its place when the
             // slowest gets to its own (owner: "army moves one by one", "your formations are shit": one fight order to one
             // point for all, the fast ones met the enemy alone and the rest piled on that point, most out of range -
