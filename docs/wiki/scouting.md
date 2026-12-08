@@ -95,6 +95,12 @@ BARb's tier 2 and tier 3 labs).
 
 **Not down a road a scout died on** (army.rs:1658; rs123): a death point is on the way when going by it is no longer
 than the way itself plus `2 x los` (ground path length by the member's move type).
+When the likeliest start's road is held, the member looks at the best of the starts left by the same gain per second
+whose road no death point lies on (`scout_alts`; v1a05: one Tick dead at (3975,3136) at 2:24 held the road to (6626,3118)
+and no scout went out for 8 minutes while (8076,1522) stood 26 below it in value). Starts within a sight of one found held
+share its verdict, so a search walks one road per sight of their box; it is kept per member until the death points
+change, the member moves half its sight, or the start found is ruled out (a look only takes starts away, so none found
+stays none).
 
 **Which member:** the least `value x travel time` (army.rs:1646).
 **Sent when** the guessed metal (`unplaced_m`) is more than that cost (army.rs:1694); it gets a move to the spot and its

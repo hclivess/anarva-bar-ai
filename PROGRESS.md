@@ -5,6 +5,26 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-08: the real 1v1 v1a05 lost at 23:57; scouts take an open road; a claimed spot is a front's worth
+
+- **v1a05** (real 1v1 against BARb hard, Comet Catcher Remake 1.8, 0bd50db): **loss at 23:57**, killed/lost 0.25. Our
+  commander was killed by a Cortex rocket bot (corhrk) that showed in radar and was never in sight. The spectator's gaps
+  (`docs/spectator/v1a05.md`):
+  - We guessed their start at (6626,3118) and never corrected it. BARb stood at (6899,684), and all 8 scouts died on
+    the way.
+  - With nothing seen, their army read 10-15 (`budget`) against a true 344-2,038.
+  - 66 extractors were lost at 11:00-20:00 to Grunts and Maces while our army stood at home. Against the same-map 1v1
+    winners: a bank of 829 at 2:00 against their 190, and only 4 extractors from 2:00 to 5:00.
+- **A held road holds one start, not every start** (`scout`, army.rs `scout_alts`): when the likeliest start's road
+  runs past a death point, the scout looks at the best start left whose road is open. On v1a05's tape the next scout
+  goes up the north road to (6626,72) at 2:41. Before, one Tick dead at (3975,3136) kept every scout home until 10:17.
+- **A spot being claimed is worth the extractor going up there** (defend fronts, army.rs): on v1a05's tape at
+  f=19837 the army holds (3456,3648), where their Maces walked; before, it read `w=0/g=0.98` there and stood at our
+  start.
+- Checks: tests pass; `perf_check` v1a04 to 41:00 PASS (slowest frame 32 ms; the most calls in a minute:
+  Unit_getPos 12,764).
+- Open: the army estimate with nothing seen; the opening bank; the answer to their tier 2.
+
 ## 2026-12-08: the real 1v1 v1a04 lost at 41:10; nothing at 13,000 a minute on its tape; v1a04 the new gate tape
 
 - **v1a04** (real 1v1 against BARb hard, Comet Catcher Remake 1.8, 402a8db): **loss at 41:10**, killed/lost 0.10. Our

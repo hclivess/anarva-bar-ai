@@ -306,6 +306,8 @@ All are compared on one scale: metal per second of the trip. The first strictly 
    ```
    worth  = each building of ours at its nearest front: value + yield x H
             (an extractor: its spot's metal; a lab: our metal income / labs, rs240; the commander is not a front's worth)
+            + at a claimed spot, the extractor going up there (v1a05 f=19837: the claim their Maces walked to read
+              w=0/g=0.98, every other front g=0, and the army of 5214 stood at home)
    threat = guard_in(front, span), each enemy counted at the front of our building nearest it (rs241),
             the unseen part only at the front nearest their base (rs239)
    gain   = share(our army + our towers there, threat) - share(our towers there, threat)

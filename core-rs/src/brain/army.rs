@@ -74,6 +74,11 @@ pub struct Army {
     /// at most d. Weighed again every army tick, every member's roads were asked anew as it stood (rs275 replayed 7:00:
     /// `q:path_length@scout.road=3912/1874` ms/calls a game minute, 65 ms an army tick)
     pub scout_roads: (Vec<(Vec3, f32)>, BTreeMap<i32, (Vec3, Vec3, bool)>),
+    /// Each member's other start when the likeliest one's road is held (`scout`): where it stood and the start whose
+    /// road is open (none: every start left is past a death point). Cleared with `scout_roads`; kept while the member
+    /// stays within half its sight and the start found is not ruled out (a look only takes starts away, so none found
+    /// stays none)
+    pub scout_alts: BTreeMap<i32, (Vec3, Option<Vec3>)>,
     /// where the scout out now was last seen alive, and its sight
     pub scout_at: (Vec3, f32),
     /// where the scout out now stood when it was sent
@@ -2020,6 +2025,7 @@ impl Brain {
         self.army.scout_dead.retain(|&(p, then)| seen <= then && !sights.iter().any(|(q, r)| q.d2(&p) <= *r));
         if self.army.scout_roads.0 != self.army.scout_dead {
             self.army.scout_roads = (self.army.scout_dead.clone(), BTreeMap::new());
+            self.army.scout_alts.clear();
         }
         let members = &self.army.members;
         self.army.scout_roads.1.retain(|u, _| members.contains(u));
@@ -2242,11 +2248,68 @@ impl Brain {
                         .iter()
                         .any(|&(p, _)| len(o.pos, p) + len(p, at) <= way + 2.0 * d.los)
                 });
+                // the likeliest start's road is held, not every start's: of the starts left, the best by the same
+                // gain per second whose road no death point lies on. v1a05: one Tick dead at (3975,3136) at 2:24 held
+                // the road to (6626,3118) and every member skipped it until 10:17, no scout out for 8 minutes while
+                // (8076,1522) stood 26 below it in value (5274 against 5300) and BARb at (6899,684). Starts tested
+                // within a sight of one found held share its verdict (the test allows a sight on each side), so a
+                // search walks one road per sight of their box, once per member until something changes
+                let (pos, speed) = (o.pos, d.speed);
+                let alt: Option<(bool, Option<Vec3>)> = (blocked && !lab_seen).then(|| {
+                    let kept_a = self
+                        .army
+                        .scout_alts
+                        .get(&u)
+                        .filter(|(from, p)| {
+                            from.d2(&o.pos) <= d.los / 2.0 && p.is_none_or(|p| left.iter().any(|(_, q)| q.d2(&p) <= f32::EPSILON))
+                        })
+                        .map(|x| x.1);
+                    let alt = kept_a.unwrap_or_else(|| {
+                        let mut ranked: Vec<(f32, Vec3)> = gains
+                            .borrow()
+                            .get(&d.los.to_bits())
+                            .map(|gs| {
+                                gs.iter()
+                                    .map(|&(gain, p)| (gain / (o.pos.d2(&p) / d.speed.max(f32::EPSILON)).max(1.0 / FPS), p))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+                        let to_dead: Vec<(Vec3, f32)> =
+                            self.army.scout_dead.iter().map(|&(q, _)| (q, len(o.pos, q))).collect();
+                        let mut held: Vec<Vec3> = vec![at];
+                        let mut found = None;
+                        for (_, p) in ranked {
+                            if held.iter().any(|h| h.d2(&p) <= d.los) {
+                                continue;
+                            }
+                            let way = len(o.pos, p);
+                            if to_dead.iter().any(|&(q, l)| l + len(q, p) <= way + 2.0 * d.los) {
+                                held.push(p);
+                                continue;
+                            }
+                            found = Some(p);
+                            break;
+                        }
+                        found
+                    });
+                    (kept_a.is_none(), alt)
+                });
                 if kept.is_none() {
-                    self.army.scout_roads.1.insert(u, (at, o.pos, blocked));
+                    self.army.scout_roads.1.insert(u, (at, pos, blocked));
                 }
                 if blocked {
-                    continue;
+                    let Some((fresh, alt)) = alt else {
+                        continue;
+                    };
+                    if fresh {
+                        self.army.scout_alts.insert(u, (pos, alt));
+                    }
+                    let Some(p) = alt else {
+                        continue;
+                    };
+                    pick = Some((key, u, p, cost, pos.d2(&p) / speed.max(f32::EPSILON)));
+                    break;
                 }
             }
             pick = Some((key, u, at, cost, t));
@@ -4435,7 +4498,11 @@ impl Brain {
                 // the front is what we hold and what our constructors are going to take: a player brings the army to the
                 // spot being claimed, not back to the extractors already standing (rs123: one extractor at our corner, the
                 // army defending it at (2965,69) while each constructor walked 74-97 s alone to the middle spots and died there)
-                let claims: Vec<Vec3> = self
+                // each claim with the extractor going up there: what the front is held for. Valued at the buildings
+                // standing nearest it alone, a claim read nothing: v1a05 f=19837, the one front with their Maces coming
+                // (3456,3648) read `w=0/g=0.98`, every other `g=0.00`, and the army of 5214 stood at our start while 3.2
+                // Maces and Grunts took the spots being claimed (66 extractors lost 11:00-20:00)
+                let claimed: Vec<(Vec3, Option<i32>)> = self
                     .world
                     .own
                     .values()
@@ -4443,7 +4510,7 @@ impl Brain {
                         crate::world::Job::Build { def, pos }
                             if self.def(def).is_some_and(|d| d.is_mex()) =>
                         {
-                            Some(pos)
+                            Some((pos, Some(def)))
                         }
                         _ => None,
                     })
@@ -4451,15 +4518,17 @@ impl Brain {
                         self.world
                             .own
                             .get(b)
-                            .is_some_and(|o| {
+                            .filter(|o| {
                                 matches!(
                                     o.job,
                                     crate::world::Job::None | crate::world::Job::Fight(_)
                                 )
                             })
-                            .then_some(p)
+                            // the extractor its builder makes: the first of its options that is one
+                            .map(|o| (p, self.def(o.def).and_then(|d| d.options.iter().copied().find(|&x| self.def(x).is_some_and(|x| x.is_mex())))))
                     }))
                     .collect();
+                let claims: Vec<Vec3> = claimed.iter().map(|c| c.0).collect();
                 // and the base itself: the lab and what stands around it are a front as the extractors are (rs238 7:04:
                 // `defend kept (2976,32)` at the corner extractor, the one front we beat (370), while their army (2053)
                 // came through the middle to the base; Pawns died one by one at the lab door 6:35-7:57, the lab at 8:18)
@@ -4560,6 +4629,21 @@ impl Brain {
                                 top = (v, od.name.as_str());
                             }
                             worth += v;
+                        }
+                        // the extractors going up at this front, once each spot
+                        let mut at_p: Vec<Vec3> = Vec::new();
+                        for &(q, def) in &claimed {
+                            if q.d2(&p) > f32::EPSILON || at_p.iter().any(|r| r.d2(&q) <= f32::EPSILON) {
+                                continue;
+                            }
+                            if let Some(od) = def.and_then(|x| self.def(x)) {
+                                at_p.push(q);
+                                let v = self.building_worth(od, &q);
+                                if v > top.0 {
+                                    top = (v, od.name.as_str());
+                                }
+                                worth += v;
+                            }
                         }
                         // what comes here: the enemies nearer this front than any other, and the unseen part of their
                         // army only at the front nearest their base, where it comes from. Each front read every enemy that
