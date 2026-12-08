@@ -26,6 +26,21 @@ def main():
                 print(f"       this game: {a['v']}")
             if a.get("note"):
                 print(f"       note: {a['note']}")
+    # what the issues talk about, as the page's charts: each at 5, 10 and 15 minutes (the last value before each)
+    T = D.get("topics")
+    if T:
+        cov = {s: [[p["t"], p[s]["cov_sight"]] for p in D.get("pts", []) if isinstance(p.get(s), dict) and p[s].get("cov_sight") is not None]
+               for s in ("us", "them")}
+        at = lambda pts, m: next((v for t, v in reversed(pts) if t <= m * 60), None) if pts and pts[-1][0] >= m * 60 - 10 else None  # noqa: E731
+        f = lambda v: "-" if v is None else (f"{v:.0f}" if isinstance(v, float) else str(v))  # noqa: E731
+        print()
+        print(f"what they talk about, at 5:00 / 10:00 / 15:00 (winners: {T['which']}):")
+        for key, iss, title, _sub, unit in T["defs"]:
+            us = cov["us"] if key == "sight" else T["us"].get(key, [])
+            th = cov["them"] if key == "sight" else T["them"].get(key, [])
+            row = lambda pts: "/".join(f(at(pts, m)) for m in (5, 10, 15))  # noqa: E731
+            ws = "  ".join(row(w[2].get(key, [])) for w in T["winners"])
+            print(f"  {title} {unit} ({iss}): ours {row(us)}  opponent {row(th)}  winners {ws}")
     n = {}
     for i in D.get("issues") or []:
         for a in i["asks"]:

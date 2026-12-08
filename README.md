@@ -915,8 +915,13 @@ landed is set against what `Defs::dps_reach` assumes. `python tools/firing_range
 did: extractor upgrades, the tech 2 lab, hovercraft on a dry map, the same lab twice, the first scout and radar (each
 against the same-map 1v1 winners' first), constructor turrets against peak metal income, energy before the first lab,
 extractors by 4:00 and 8:00, Junos, seismic and AA, sight coverage and the result. The live page shows the same as
-"Issues opened by hand", one card per issue; an ask's status changes with the change that answers it. `overview.py`
-runs it.
+an ask's status changes with the change that answers it. It then prints, at 5, 10 and 15 minutes, what the issues talk
+about, as the live page draws it over the whole game in "What the issues opened by hand talk about" (`topics` in
+`data.json`): extractors upgraded (share of standing extractors at tech 2), metal spots held (share of the map's spots),
+army at tech 2+ (share of army metal), constructor turrets, defences, scouts, radars, counter-intelligence (Junos,
+seismic), hovercraft and the map in sight. Ours and the opponent's come from the unit history (finished units every
+5 s); each same-map 1v1 winner's from the deep capture (`d_unit` finish and death, `d_spot`, `d_vision`), to the end of
+the game they won. `overview.py` runs it.
 
 #### `tiers.py`: tier advancement against the winners
 When each side finished its first lab of tech 2 and 3 and its first unit of that tech, next to the players who won 1v1

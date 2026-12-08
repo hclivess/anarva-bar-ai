@@ -195,9 +195,9 @@ details.sgrp>summary:hover h3{color:var(--us)}
   <button id="sall" title="open or close every group (remembered)">open all</button></div>
 <p class="mut small" id="morenote" style="margin:-4px 2px 6px"></p>
 <div id="stats"></div>
-<div class="shead"><h2 class="sec">Issues opened by hand</h2><div class="lg" id="isslegend"></div></div>
-<p class="mut small" style="margin:-4px 2px 6px">the open GitHub issues the owner and Vritrasura108 wrote, each ask in their words, with what this game did on it (docs/issues_manual.json; measured against the same-map 1v1 winners where they built the same thing)</p>
-<div class="iss" id="issues"></div>
+<div class="shead"><h2 class="sec">What the issues opened by hand talk about</h2></div>
+<p class="mut small" id="topicnote" style="margin:-4px 2px 6px"></p>
+<div class="charts" id="topics"></div>
 <h2 class="sec">Notes</h2>
 <div class="notes">
   <details class="card" open><summary><h2>Ours</h2></summary><p>this game in PROGRESS.md: the result, what the change did, what comes next</p><div id="notes-ours" class="md"></div></details>
@@ -409,20 +409,18 @@ function renderNotes(D){
  $('#notes-spec').innerHTML=N.spectator?md(N.spectator):'<p>no spectator note yet (written while the game plays)</p>';
 }
 
-// the issues opened by hand: one card each, every ask with its status (icon and word, never colour alone) and what
-// this game did on it; drawn again only when the server's answer changed
-const STI={met:['✓','met in this game'],missed:['✗','missed in this game'],partial:['◐','partly done'],open:['○','not done'],
- unverified:['?','not checked since written'],measured:['•','measured, no verdict from one game']};
-let issKey='';
-function renderIssues(D){
- const I=D.issues||[],k=JSON.stringify(I);if(k===issKey)return;issKey=k;
- const pill=s=>{const [i,l]=STI[s]||['·',s];return `<span class="st ${esc(s)}" title="${esc(l)}">${i} ${esc(s)}</span>`};
- const n={};I.forEach(i=>i.asks.forEach(a=>n[a.status]=(n[a.status]||0)+1));
- $('#isslegend').innerHTML=Object.keys(STI).filter(s=>n[s]).map(s=>pill(s)+` <span class=mut>${n[s]}</span>`).join(' ');
- $('#issues').innerHTML=I.length?I.map(i=>`<div class=card><h2><a href="https://github.com/hclivess/anarva-bar-ai/issues/${i.n}" target=_blank rel=noopener>#${i.n} ${esc(i.title)}</a></h2>`+
-  `<p class=by>${esc(i.by)} · ${esc(i.on)}</p>`+i.asks.map(a=>`<div class=ask>${pill(a.status)}<span>${esc(a.ask)}</span>`+
-  (a.v?`<span class=v>${esc(named(a.v))}</span>`:'')+(a.note?`<span class=n>${esc(a.note)}</span>`:'')+`</div>`).join('')+`</div>`).join('')
-  :'<p class=mut>docs/issues_manual.json not found</p>';
+// what the issues opened by hand talk about (#145 extractor upgrades and tech 2, #125 spots, turrets, defences, #48
+// scouting, radar, counter-intelligence, sight), each over the game: ours, the opponent's, each same-map 1v1 winner's
+let topicKey='';
+function renderTopics(D){
+ const T=D.topics;if(!T)return;const k=JSON.stringify([T.us,T.them,RP&&RP.t,D.pts&&D.pts.length]);if(k===topicKey)return;topicKey=k;
+ const cov=s=>(D.pts||[]).filter(p=>p[s]&&p[s].cov_sight!=null).map(p=>[p.t,p[s].cov_sight]);
+ const us=Object.assign({},T.us,{sight:cov('us')}),them=Object.assign({},T.them,{sight:cov('them')});
+ $('#topicnote').textContent=`each chart a thing an open issue asks about (the issue named), standing units every 5 s from the unit history · dashed: ${T.which} (deep capture), each to the end of the game it won`+(T.spots?` · the map has ${T.spots} metal spots`:'');
+ $('#topics').innerHTML=T.defs.map(([key,iss,title,sub,unit])=>lineChart(`${esc(title)} <span class=mut style="font-weight:500">${esc(iss)}</span>`,esc(sub),
+  [{n:NM.us,c:'var(--us)',pts:us[key]||[]},{n:NM.them,c:'var(--them)',pts:them[key]||[]}]
+  .concat(T.winners.map(([name,end,ser])=>({n:'winner '+name,c:'var(--mut)',dash:1,pts:ser[key]||[]}))),unit)).join('');
+ for(const c of $('#topics').querySelectorAll('.card'))hoverTip(c,c.querySelector('.tip'));
 }
 
 function render(D){
@@ -434,7 +432,7 @@ function render(D){
  $('#stt').textContent=D.status;
  const R=(D.result||'').split(' ')[0];
  $('#st').className='pill '+(D.status==='live'?'live':'')+(R==='WIN'?' win':R==='LOSS'?' loss':'')+(RP&&!D.result?' rpl':'');
- renderNotes(D);renderIssues(D);
+ renderNotes(D);renderTopics(D);
  $('#tlnote').textContent=D.anarvas>1?`every decision the ${D.anarvas} Anarva AIs logged (one log, not told apart), by game time · hover a mark`:'every decision Anarva logged, by game time · hover a mark';
  $('#sw').textContent=D.swing||'';
  // two tabs: the real games and those played in memory (runs/sim/<name>); the list shows the open run's kind
@@ -644,7 +642,7 @@ function timeline(D){
 
 function lineChart(title,sub,series,unit){ // series: [{n,c,pts:[[t,v]],dash}]
  const W=420,H=170,L=44,R=8,T=8,B=22,w=W-L-R,h=H-T-B;const all=series.flatMap(s=>s.pts);
- const tmax=RP?RP.end:Math.max(60,...all.map(p=>p[0])),ymax=nice(Math.max(1,...all.map(p=>p[1]))*1.05);
+ const tmax=RP?RP.end:Math.max(60,...all.map(p=>p[0])),ymax=unit==='%'?Math.min(100,nice(Math.max(1,...all.map(p=>p[1]))*1.05)):nice(Math.max(1,...all.map(p=>p[1]))*1.05);
  if(RP)series=series.map(s=>({...s,pts:s.pts.filter(p=>p[0]<=RP.t)}));
  const x=t=>L+w*t/tmax,y=v=>T+h-h*Math.min(v,ymax)/ymax;let g='';
  for(let i=0,k=TK(ymax);i<=k;i++){const v=ymax*i/k;g+=`<line x1=${L} x2=${W-R} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-6} y=${y(v)+3} text-anchor=end>${TL(v)}</text>`}

@@ -602,7 +602,7 @@ def data(run):
             result = rm.group(1).upper() + when
         status = result
     return {"run": run, "runs": names, "status": status, "result": result, "notes": notes(run), "swing": head, "pts": rows, "totals": totals, "statsrc": statsrc, "checks": checks, "army": army,
-            "units": units, "uframe": uframe, "starts": starts, "sides": sd, "of": of, "anarvas": n_anv, "hasmap": mapfile(run) is not None, "tiers": tiers(run, sd), "wtiers": winner_tiers(mapname(run)), "issues": issue_view(run, text, rows, result, sd),
+            "units": units, "uframe": uframe, "starts": starts, "sides": sd, "of": of, "anarvas": n_anv, "hasmap": mapfile(run) is not None, "tiers": tiers(run, sd), "wtiers": winner_tiers(mapname(run)), "topics": topics(run), "issues": issue_view(run, text, rows, result, sd),
             "map": mapname(run), "maps": {r: mapname(r) for r in names},
             **dec}
 
@@ -867,6 +867,147 @@ def issue_view(run, text, rows, result, sd):
             asks.append({"ask": a["ask"], "status": st or "measured", "note": a.get("note", ""), "measure": a.get("measure"),
                          "v": m["v"] if m else None})
         out.append({k: i[k] for k in ("n", "by", "on", "title")} | {"asks": asks})
+    return out
+
+
+_DF = {}
+
+
+def deffacts():
+    """Each unit def's facts the topic charts read, from runs/replays_deep.db (unitdefs, movedefs); read once."""
+    if not _DF:
+        deep = os.path.join(ROOT, "runs", "replays_deep.db")
+        if os.path.exists(deep):
+            import sqlite3
+            db = sqlite3.connect(f"file:{deep}?mode=ro", uri=True)
+            mv = dict(db.execute("SELECT unit, movedef FROM movedefs").fetchall())
+            for n, tl, fac, st, b, a, air, radar, sight, rng, cost in db.execute(
+                    "SELECT name, tl, factory, static, builder, armed, air, radar, sight, range, cost_m FROM unitdefs"):
+                _DF[n] = dict(tl=int(tl or 1), fac=bool(fac), static=bool(st), builder=bool(b), armed=bool(a), air=bool(air),
+                              radar=radar or 0, sight=sight or 0, range=rng or 0, cost=cost or 0, move=mv.get(n) or "")
+            db.close()
+        _DF.setdefault("", dict(tl=1, fac=False, static=False, builder=False, armed=False, air=False, radar=0, sight=0,
+                                range=0, cost=0, move=""))
+    return _DF
+
+
+def _is_mex(n):
+    return "mex" in n or "moho" in n
+
+
+# What the issues opened by hand talk about, as a measure of the units a side has standing at a moment (finished, alive):
+# (key, issues, title, what it shows, unit, f(defs standing, facts, map spots) -> value or None). Owner, 2026-12-08:
+# "visualise what the manually opened tickets TALK ABOUT" / "UPGRADED MEX % FOR EXAMPLE". Shown for us, the opponent
+# and each same-map 1v1 winner (CLAUDE.md: the yardstick is the players, BARb only the opponent).
+def _share(num, den):
+    return round(100 * num / den, 1) if den else None
+
+
+TOPICS = (
+    ("mex_up", "#145", "Extractors upgraded", "share of standing metal extractors that are tech 2 (a moho makes about 4x)", "%",
+     lambda u, F, s: _share(sum(1 for n in u if _is_mex(n) and F.get(n, F[""])["tl"] >= 2), sum(1 for n in u if _is_mex(n)))),
+    ("mex_held", "#125 #145", "Metal spots held", "standing extractors as a share of the map's metal spots", "%",
+     lambda u, F, s: _share(sum(1 for n in u if _is_mex(n)), s) if s else sum(1 for n in u if _is_mex(n))),
+    ("army_t2", "#145", "Army at tech 2+", "share of the standing army's metal (armed, mobile, not builders) in tech 2 or 3 units", "%",
+     lambda u, F, s: _share(sum(F[n]["cost"] for n in u if n in F and F[n]["armed"] and not F[n]["static"] and not F[n]["builder"] and F[n]["tl"] >= 2),
+                            sum(F[n]["cost"] for n in u if n in F and F[n]["armed"] and not F[n]["static"] and not F[n]["builder"]))),
+    ("nano", "#125", "Constructor turrets", "standing constructor turrets (his production area: about one per +5 metal income)", "",
+     lambda u, F, s: sum(1 for n in u if n in F and F[n]["static"] and F[n]["builder"] and not F[n]["fac"])),
+    ("towers", "#125", "Defences", "standing armed buildings (light laser turrets against leaks, anti-air...)", "",
+     lambda u, F, s: sum(1 for n in u if n in F and F[n]["static"] and F[n]["armed"])),
+    ("scouts", "#48", "Scouts", "standing units that see at least three times as far as they shoot and 600 or more (Flea, Rover, Blink, radar vehicles, AWACS)", "",
+     lambda u, F, s: sum(1 for n in u if n in F and not F[n]["static"] and not F[n]["builder"] and F[n]["sight"] >= max(3 * F[n]["range"], 600))),
+    ("radars", "#48", "Radars", "standing radar buildings: the early warning", "",
+     lambda u, F, s: sum(1 for n in u if n in F and F[n]["static"] and F[n]["radar"] > 0 and not F[n]["fac"])),
+    ("cintel", "#48", "Counter-intelligence", "standing Junos and seismic detectors", "",
+     lambda u, F, s: sum(1 for n in u if "juno" in n or n in ("armsd", "corsd", "legsd"))),
+    ("hover", "#145", "Hovercraft", "standing hovercraft and hovercraft platforms (Comet Catcher has no water)", "",
+     lambda u, F, s: sum(1 for n in u if n in F and ("hover" in F[n]["move"] or n in ("armhp", "corhp", "leghp", "armfhp", "corfhp")))),
+)
+_TP = {}
+_TPW = {}
+
+
+def winner_topics(mapn):
+    """The topic series of each same-map 1v1 winner whose game is in the deep capture (d_unit: each unit's finish and
+    death), every 10 game seconds, with the map's metal spots (d_spot) and the share of the map in its sight (d_vision);
+    read once per map."""
+    if mapn in _TPW:
+        return _TPW[mapn]
+    F = deffacts()
+    out, spots = [], 0
+    deep = os.path.join(ROOT, "runs", "replays_deep.db")
+    ws, which = winner_built(mapn)
+    db_p = os.path.join(ROOT, "runs", "replays.db")
+    if os.path.exists(deep) and os.path.exists(db_p):
+        import sqlite3
+        r = sqlite3.connect(f"file:{db_p}?mode=ro", uri=True)
+        q = ("SELECT r.id, t.team, t.name, r.minutes FROM replays r JOIN teams t ON t.replay_id = r.id "
+             "WHERE r.file LIKE '1v1/%' AND t.won = 1 AND r.map = ?")
+        rows = r.execute(q, (mapn,)).fetchall() if mapn else []
+        r.close()
+        db = sqlite3.connect(f"file:{deep}?mode=ro", uri=True)
+        for rid, team, name, mins in rows:
+            us = db.execute("SELECT def, done_f, died_f FROM d_unit WHERE replay_id = ? AND team = ? AND done_f IS NOT NULL",
+                            (rid, team)).fetchall()
+            if not us:
+                continue
+            sp = db.execute("SELECT COUNT(*) FROM d_spot WHERE replay_id = ?", (rid,)).fetchone()[0]
+            spots = spots or sp
+            # to the game's end, not past it: at the close every unit is marked dead
+            end = int((mins or 0) * 1800) or max(f for _, f, _ in us)
+            # and before the loser's units are all removed when they give up (one sample, 10 s, earlier)
+            lost = db.execute("SELECT MAX(died_f) FROM d_unit WHERE replay_id = ? AND team != ?", (rid, team)).fetchone()[0]
+            if lost:
+                end = min(end, lost - 300)
+            ser = {k: [] for k, *_ in TOPICS}
+            for f in range(0, end, 300):
+                alive = [n for n, a, d in us if a <= f and (d is None or d > f)]
+                for k, _, _, _, _, fn in TOPICS:
+                    v = fn(alive, F, sp)
+                    if v is not None:
+                        ser[k].append([f // 30, v])
+            # the share of the map its team saw: d_vision's grid, one character per cell, non-zero where in sight
+            ally = None
+            vis = []
+            for f, al, grid in db.execute("SELECT f, ally, grid FROM d_vision WHERE replay_id = ? ORDER BY f", (rid,)):
+                vis.append((f, al, grid))
+            if vis:
+                allies = sorted({al for _, al, _ in vis})
+                ally = allies[team] if team < len(allies) else allies[0]
+                ser["sight"] = [[f // 30, _share(sum(1 for c in g if c not in "0 "), len(g.strip()))] for f, al, g in vis if al == ally and f < end]
+            out.append([name, end // 30, ser])
+        db.close()
+    _TPW[mapn] = (out, spots, which)
+    return _TPW[mapn]
+
+
+def topics(run):
+    """The topic series for us (team 0) and the opponent (every other team) from the run's unit history (every 5 game
+    seconds; finished units only), next to the winners'. Kept per history stamp: a finished game's is worked out once."""
+    H = history(run)
+    key = (run, len(H["frames"]), H["frames"][-1] if H["frames"] else 0)
+    if key in _TP:
+        return _TP[key]
+    F = deffacts()
+    W, spots, which = winner_topics(mapname(run))
+    kinds = H["kinds"]
+    ser = {"us": {k: [] for k, *_ in TOPICS}, "them": {k: [] for k, *_ in TOPICS}}
+    for f, snap in zip(H["frames"], H["snaps"]):
+        side = {"us": [], "them": []}
+        for k, _x, _z, _hp, b in snap:
+            if b >= 100:
+                side["us" if kinds[k][0] == 0 else "them"].append(kinds[k][1])
+        for s, alive in side.items():
+            for k, _, _, _, _, fn in TOPICS:
+                v = fn(alive, F, spots)
+                if v is not None:
+                    ser[s][k].append([f // 30, v])
+    out = {"defs": [[k, iss, t, sub, unit] for k, iss, t, sub, unit, _ in TOPICS] +
+           [["sight", "#48", "Map in sight", "share of the map inside our sight (the harness's coverage; the winners' from their team's vision grid)", "%"]],
+           "us": ser["us"], "them": ser["them"], "winners": W, "which": which, "spots": spots, "src": H["src"]}
+    _TP.clear()
+    _TP[key] = out
     return out
 
 
