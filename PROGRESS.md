@@ -14,16 +14,26 @@ issue topics also show the same-map winners' average. Everything is under `/api`
 and `tools/stances.py` prints it in `overview.py`. Unit names are the game's.
 
 What v1a14 (LOSS 18:10, Comet Catcher, against the 3 same-map 1v1 winners) shows, by `/api/flags`:
-- The army defended 73% of the game. At 10:00 it was the larger army (4,507 metal against a true 3,460), but it thought
-  the enemy had 5,053. The estimate ran 1.5x the truth or more on 442 of 718 looks (worst 2.3x), so the army held home.
-- It lost 97% of the army in 48 s at 11:15 (5,399 -> 151 metal), on defend at (4272,1904). It never rebuilt it.
+- The army defended 73% of the game. Measured in metal (the harness), it was the smaller army from 4:00 on (10:00: 2,716
+  against 3,460), and its reckoning of theirs (`budget=`) stayed below the truth (10:00: 2,489; 1.5x or more under on 148
+  of 718 looks). A first reading said the opposite, from the log's `ours=`/`enemy=`: those are strength (sqrt(dps x hp)),
+  not metal. The flags now use metal only.
+- The worst minute was 14:10-15:10: 5,571 metal of units and buildings lost (25 of them), twice the army's metal, while
+  the army was on defend at home (1392,2720). At 11:00-12:00 the army lost 34 units (2,697 metal) fighting Thuds at
+  (4272,1904); the lab replaced most of it, so the army's net metal fell only 720.
 - The raid planner chose "no party" 238 times. 11 of its 12 parties were beaten where they stood, each about 24% of
   the army.
 - Builders got 1,631 retreat orders (108 a minute). The economy was short of something 78% of the game.
 - Against the winners: no scouts or radar by 5:00 (they had 2-8 and 2-3), no defences (2-6), and fewer metal spots
   held at 15:00.
-Next: the enemy estimate (`unseen`/`unknown_m`, where the uncommitted radar change also points), then what the army
-does as the larger army.
+Next: why the army loses its fights at equal-or-lower metal (11:00 against Thuds), and the base lost at 14:10.
+
+The decision tape on the live page (owner: "ALSO VISUALISE THE DECISION TAPE ON THE WEB INTERFACE"): engine calls by
+callback group, the engine's time answering them and the events by kind, per 10 s, with the costliest callbacks
+(`/api/view/tape`). v1a14: 470-850 orders a game minute from 11:00 to 17:00 (the army's guard posts and ticks first,
+named by `decide`), well under `CALLS_MAX`; `Map_findClosestBuildSite` cost 101 ms over 531 calls, the most of any
+callback, and the engine-ms spike at 2:40 is one of them. A first count read a command's topic number as its calls
+(14,012 "orders" at 14:00): a command's `T` line has a two-word name (`T cmd <topic> <calls> <ns>`).
 
 ## 2026-12-08: v1a14 lost at 18:10; shot energy paid in memory; the live page's rates, energy, wind and sims
 

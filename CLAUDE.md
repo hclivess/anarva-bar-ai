@@ -27,6 +27,11 @@ wrong with gameplay".
 - Read `/api/flags` and the views before choosing the next change; a flag left unexplained is the first thing to work.
 - Everything new on the page is reachable through the API in the same step, and a pattern seen on the page that the
   flags don't name becomes a flag.
+- **The API and the page are never stale against each other** (owner, 2026-12-08: "make sure that api is never stale and
+  always corresponds to the web interface and vice versa"). Both are drawn from the same `data()` in `tools/live.py`:
+  every chart, table and lane has its key under `/api/view`, every `/api` route shows on the page, and a field whose
+  meaning or unit changes (v1a14: the army's `ours=`/`enemy=` are strength, not metal; flags built on them were wrong)
+  changes in both, in their labels and in the README section, in the same step.
 
 ## LEAN AND EVENT-BASED: A BASIC REQUIREMENT
 

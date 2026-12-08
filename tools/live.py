@@ -22,6 +22,7 @@ The page's Replay plays the whole game back over game time: charts, tiles, units
 import glob
 import http.server
 import json
+import math
 import os
 import re
 import time
@@ -603,7 +604,7 @@ def data(run):
             result = rm.group(1).upper() + when
         status = result
     return {"run": run, "runs": names, "status": status, "result": result, "notes": notes(run), "swing": head, "pts": rows, "totals": totals, "statsrc": statsrc, "checks": checks, "army": army,
-            "units": units, "uframe": uframe, "starts": starts, "sides": sd, "of": of, "anarvas": n_anv, "hasmap": mapfile(run) is not None, "tiers": tiers(run, sd), "wtiers": winner_tiers(mapname(run)), "topics": topics(run), "stances": stances(run, text, dec["names"]), "issues": issue_view(run, text, rows, result, sd),
+            "units": units, "uframe": uframe, "starts": starts, "sides": sd, "of": of, "anarvas": n_anv, "hasmap": mapfile(run) is not None, "tiers": tiers(run, sd), "wtiers": winner_tiers(mapname(run)), "topics": topics(run), "stances": stances(run, text, dec["names"]), "tape": tape(run), "issues": issue_view(run, text, rows, result, sd),
             "map": mapname(run), "maps": {r: mapname(r) for r in names},
             **dec}
 
@@ -1012,13 +1013,118 @@ def topics(run):
     return out
 
 
+_TP = {}
+# the engine's AI event topics (Recoil's AISEvents.h, core-rs/src/ffi/events.rs)
+EV_NAMES = {1: "init", 2: "release", 3: "update", 4: "message", 5: "created", 6: "finished", 7: "idle", 8: "move failed",
+            9: "damaged", 10: "destroyed", 11: "given", 12: "captured", 13: "enemy in sight", 14: "enemy out of sight",
+            15: "enemy on radar", 16: "enemy off radar", 17: "enemy damaged", 18: "enemy destroyed", 19: "weapon fired",
+            20: "player command", 21: "seismic ping", 22: "order done", 23: "load", 24: "save", 25: "enemy created",
+            26: "enemy finished", 27: "lua message"}
+
+
+def cmd_names():
+    """The engine's command topics by number, read once from the bindings (core-rs/src/ffi): `T cmd <topic> ...` lines."""
+    if "cmd" not in _TP:
+        names = {}
+        try:
+            with open(os.path.join(ROOT, 'core-rs/src/ffi/commands.rs'), encoding="utf-8") as fh:
+                for m in re.finditer(r"pub const COMMAND_(\w+): c_int = (\d+);", fh.read()):
+                    names.setdefault(int(m.group(2)), m.group(1).replace("UNIT_", "").replace("_", " ").lower())
+        except OSError:
+            pass
+        _TP["cmd"] = names
+    return _TP["cmd"]
+
+
+def tape(run, bin_s=10):
+    """The decision tape (runs/<run>/g00/tape_0.txt, core-rs/src/tape.rs) per `bin_s` game seconds: the engine's calls by
+    callback group and the time it spent answering them (`T`), the answers that changed (`K`), the questions asked for
+    the first time (`D`), and the events by kind (`E`). Parsed once per file, cached by its size and time.
+
+    {bin, groups, events, rows: [[t, calls, ms, changed, new, {group: calls}, {event: n}]], top: [[callback, calls, ms]],
+     updates, size}"""
+    path = os.path.join(ROOT, "runs", run, "g00", "tape_0.txt")
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    key = (st.st_size, st.st_mtime)
+    if _TP.get(run, (None,))[0] == key:
+        return _TP[run][1]
+    rows, top, f, updates = {}, {}, -1, 0
+    step = 30 * bin_s
+
+    def row(fr):
+        b = max(0, fr) // step
+        r = rows.get(b)
+        if r is None:
+            r = rows[b] = [b * bin_s, 0, 0.0, 0, 0, {}, {}]
+        return r
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            c = line[:1]
+            if c == "K":
+                row(f)[3] += 1
+            elif c == "T":
+                parts = line.split()
+                if len(parts) < 4:
+                    continue
+                if parts[1] == "cmd":  # a command's name is two words: `T cmd <topic> <calls> <ns>` (tape.rs)
+                    if len(parts) < 5:
+                        continue
+                    topic = cmd_names().get(int(parts[2]), parts[2])
+                    grp = "paths" if topic.startswith("path") else "orders"  # a path is a question asked as a command
+                    name = topic if grp == "paths" else "order " + topic
+                    calls, ns = int(parts[3]), int(parts[4])
+                else:
+                    name, calls, ns = parts[1], int(parts[2]), int(parts[3])
+                    grp = name.split("_")[0]
+                r = row(f)
+                r[1] += calls
+                r[2] += ns / 1e6
+                r[5][grp] = r[5].get(grp, 0) + calls
+                t = top.setdefault(name, [0, 0.0])
+                t[0] += calls
+                t[1] += ns / 1e6
+            elif c == "D":
+                row(f)[4] += 1
+            elif c == "E":
+                parts = line.split()
+                if len(parts) > 1:
+                    ev = EV_NAMES.get(int(parts[1]), parts[1])
+                    if ev != "update":
+                        r = row(f)[6]
+                        r[ev] = r.get(ev, 0) + 1
+            elif c == "F":
+                try:
+                    f = int(line[2:])
+                except ValueError:
+                    continue
+                updates += 1
+    R = [rows[b] for b in sorted(rows)]
+    for r in R:
+        r[2] = round(r[2], 2)
+    gsum, esum = {}, {}
+    for r in R:
+        for k, v in r[5].items():
+            gsum[k] = gsum.get(k, 0) + v
+        for k, v in r[6].items():
+            esum[k] = esum.get(k, 0) + v
+    out = {"bin": bin_s, "groups": sorted(gsum, key=lambda k: -gsum[k]), "events": sorted(esum, key=lambda k: -esum[k]),
+           "rows": R, "top": sorted(([k, v[0], round(v[1], 1)] for k, v in top.items()), key=lambda r: -r[2])[:25],
+           "updates": updates, "size": st.st_size}
+    _TP[run] = (key, out)
+    return out
+
+
 _ST = {}
 
 
 def stances(run, text, unames=None):
     """What each part of the AI was set to do, over the game (owner, 2026-12-08: "ALSO VISUALISE THE DEFENSE/OFFENSE
     STANCE YOU DO FOR THE ARMY AND EVERYTHING ELSE"), from its own log lines; kept per infolog size:
-    army [t, stance, n, ours, enemy est., unseen, x, z] (`[ANV-ARMY]`); raids [t sent, t over, n, of, x, z, target,
+    army [t, stance, n, our strength, their strength as reckoned, of it unseen, x, z, their army metal as reckoned
+    (`budget=`), of it out of sight (`unknown_m=`)] (`[ANV-ARMY]`; strength is sqrt(dps x hp), not metal); raids [t sent, t over, n, of, x, z, target,
     how it ended] (`[ANV-RAIDP]`); hunts [t, def, n] (`[ANV-HUNT]`); com [t, what, detail] (`[ANV-SAFE]` armcom,
     `[ANV-RESCUE]` to, `[ANV-CLOAK]`); flee [t, def] (builders' `[ANV-SAFE]` leave); posts [t, on] (`[ANV-POST]`);
     econ [t, what is short] (`[ANV-DECIDE]`)."""
@@ -1032,7 +1138,7 @@ def stances(run, text, unames=None):
     for m in re.finditer(r"\[ANV-ARMY\] f=(\d+) (\w+)(?: kept)? \((-?\d+),(-?\d+)\) n=(\d+)([^\n]*)", text):
         r = m.group(6)
         army.append([int(m.group(1)) // 30, m.group(2), int(m.group(5)), num(r, "ours"), num(r, "enemy"), num(r, "unseen"),
-                     int(m.group(3)), int(m.group(4))])
+                     int(m.group(3)), int(m.group(4)), num(r, "budget"), num(r, "unknown_m")])
     raids, open_ = [], None
     for m in re.finditer(r"\[ANV-RAIDP\] f=(\d+) (sent|end|killed)([^\n]*)", text):
         t, what, r = int(m.group(1)) // 30, m.group(2), m.group(3)
@@ -1371,49 +1477,59 @@ def flags(D):
     def mm(t):
         return f"{int(t) // 60}:{int(t) % 60:02d}"
 
-    truth = [(p["t"], p["them"]["army"]) for p in P if p.get("them") and p["them"].get("army") is not None]
+    truth = [(p["t"], p["them"]["army"], (p.get("us") or {}).get("army")) for p in P
+             if p.get("them") and p["them"].get("army") is not None]
 
     def at(t):
-        best = None
-        for tt, v in truth:
+        best = (None, None)
+        for tt, v, u in truth:
             if tt <= t:
-                best = v
+                best = (v, u)
         return best
 
     A = S.get("army") or []
-    # the army held back while it was the larger army, because of what it thought the enemy had
+    # the army held back while it was the larger army (metal, from the harness), and what it reckoned they had
     held, lead, first, ratios = 0, [], None, []
     for i, a in enumerate(A):
         dt = (A[i + 1][0] if i + 1 < len(A) else a[0] + 5) - a[0]
-        tr = at(a[0])
-        if tr and a[4]:
-            ratios.append((a[0], a[4] / tr))
-        if tr is not None and a[3] and a[3] > tr and a[1] in ("defend", "retreat"):
+        tr, us = at(a[0])
+        if tr and len(a) > 8 and a[8] is not None:
+            ratios.append((a[0], a[8] / tr, a[8], tr))
+        if tr is not None and us and us > tr and a[1] in ("defend", "retreat"):
             held += dt
             first = first if first is not None else a[0]
-            lead.append(a[3] / max(1, tr))
+            lead.append(us / max(1, tr))
     if held >= 60:
         out.append({"part": "army", "what": f"held home ({mm(held)}) while the larger army",
-                    "evidence": f"ours over the truth by up to {max(lead):.1f}x in defend/retreat", "when": mm(first)})
+                    "evidence": f"our army metal over theirs by up to {max(lead):.1f}x while on defend/retreat", "when": mm(first)})
     if ratios:
         hi = [r for r in ratios if r[1] >= 1.5]
-        if hi:
-            worst = max(ratios, key=lambda r: r[1])
-            out.append({"part": "army", "what": "thought the enemy army larger than it was",
-                        "evidence": f"estimate over truth 1.5x or more for {len(hi)} of {len(ratios)} looks; worst {worst[1]:.1f}x",
-                        "when": mm(hi[0][0])})
-    # the army lost in one stretch: the largest fall of our army metal within 60 s
-    big = None
-    for i, a in enumerate(A):
-        for b in A[i + 1:]:
-            if b[0] - a[0] > 60:
+        lo = [r for r in ratios if r[1] <= 1 / 1.5]
+        for part, what, rs in (("army", "reckoned their army larger than it was", hi),
+                               ("army", "reckoned their army smaller than it was", lo)):
+            if rs:
+                worst = max(rs, key=lambda r: abs(math.log(max(r[1], 1e-6))))
+                out.append({"part": part, "what": what,
+                            "evidence": f"reckoned metal (budget=) off the truth by 1.5x or more on {len(rs)} of {len(ratios)} "
+                                        f"looks; worst {worst[2]:.0f} against {worst[3]:.0f} at {mm(worst[0])}",
+                            "when": mm(rs[0][0])})
+    # the most lost in one minute (harness lost_m: every unit of ours destroyed, the army's net metal hides it while the
+    # lab replaces it: v1a14 11:00-12:00 lost 2697 metal and 34 units while the army's metal fell 720)
+    L = [(p["t"], p["us"].get("lost"), p["us"].get("lost_n"), p["us"].get("army")) for p in P
+         if p.get("us") and p["us"].get("lost") is not None]
+    worst = None
+    for i, (t0, l0, n0, a0) in enumerate(L):
+        for t1, l1, n1, a1 in L[i + 1:]:
+            if t1 - t0 > 60:
                 break
-            if a[3] and b[3] is not None and (big is None or a[3] - b[3] > big[0]):
-                big = (a[3] - b[3], a, b)
-    if big and big[1][3] and big[0] >= 0.5 * big[1][3]:
-        out.append({"part": "army", "what": f"lost {100 * big[0] / big[1][3]:.0f}% of the army in {big[2][0] - big[1][0]} s",
-                    "evidence": f"{big[1][3]:.0f} -> {big[2][3]:.0f} metal while {big[1][1]} at ({big[1][6]},{big[1][7]})",
-                    "when": mm(big[1][0])})
+            if worst is None or l1 - l0 > worst[0]:
+                worst = (l1 - l0, t0, t1, (n1 or 0) - (n0 or 0), a0)
+    if worst and worst[4] and worst[0] >= 0.5 * worst[4]:
+        st = [a for a in A if a[0] <= worst[1]]
+        where = f" while {st[-1][1]} at ({st[-1][6]},{st[-1][7]})" if st else ""
+        out.append({"part": "army", "what": f"lost {worst[0]:.0f} metal of units and buildings ({worst[3]:.0f}) in {worst[2] - worst[1]:.0f} s",
+                    "evidence": f"{worst[0] / worst[4]:.1f}x the army's {worst[4]:.0f} metal at the start{where}",
+                    "when": mm(worst[1])})
     # the raid planner
     R = S.get("raids") or []
     if R:

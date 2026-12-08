@@ -1,5 +1,5 @@
 """What each part of the AI was set to do over one game, as text (the live page's Stances card): the army's stance by
-minute (time in each, its strength against what it thought the enemy had and the truth), every raid party and how it
+minute (time in each, our army metal, theirs as reckoned and the truth), every raid party and how it
 ended, hunts, the commander's states, builder retreats, guard posts and what the economy was short of.
 
     python -I tools/stances.py <run>
@@ -39,15 +39,18 @@ def main(run):
         print("\nArmy stance, time in each:", ", ".join(f"{k} {mm(v)} ({100 * v / max(1, end - A[0][0]):.0f}%)"
                                                      for k, v in tot.most_common()))
         truth = {p["t"] // 60: p["them"].get("army") for p in P if p.get("them")}
-        print(f"{'min':>4} {'stance (most of the minute)':<28} {'n':>3} {'ours':>6} {'thought':>8} {'unseen':>7} {'truth':>6}")
+        mine = {p["t"] // 60: p["us"].get("army") for p in P if p.get("us")}
+        print("army metal: ours and theirs from the harness, theirs as reckoned (budget=) and of it out of sight (unknown_m=)")
+        print(f"{'min':>4} {'stance (most of the minute)':<28} {'n':>3} {'ours':>6} {'reckoned':>8} {'unseen':>7} {'truth':>6}")
         for m in range(int(A[0][0] // 60), int(end // 60) + 1):
             rows = [a for a in A if a[0] // 60 == m]
             if not rows:
                 continue
             st = spans(rows, (m + 1) * 60).most_common()
             last = rows[-1]
-            print(f"{m + 1:>4} {', '.join(f'{k} {v:.0f}s' for k, v in st):<28} {last[2]:>3} {last[3] or 0:>6.0f} "
-                  f"{last[4] or 0:>8.0f} {last[5] or 0:>7.0f} {truth.get(m) or 0:>6}")
+            print(f"{m + 1:>4} {', '.join(f'{k} {v:.0f}s' for k, v in st):<28} {last[2]:>3} {mine.get(m) or 0:>6.0f} "
+                  f"{(last[8] if len(last) > 8 else 0) or 0:>8.0f} {(last[9] if len(last) > 9 else 0) or 0:>7.0f} "
+                  f"{truth.get(m) or 0:>6}")
     print(f"\nRaid parties ({len(S['raids'])}):")
     for r in S["raids"]:
         print(f"  {mm(r[0])}-{mm(r[1]) if r[1] is not None else '...'} {r[2]} of {r[3]} at {r[6]} ({r[4]},{r[5]}): {r[7]}")

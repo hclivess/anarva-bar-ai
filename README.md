@@ -65,11 +65,11 @@ lab at 0:20 on 30 energy/s, where the winners make 3 extractors and 3 energy fir
 
 ### Watching a game live
 
-![The live page for rs124 on Hooked: score, battlefield, economy, every decision and the minute-by-minute checks](docs/live_page.gif)
+![The live page for v1a14 on Comet Catcher: score, battlefield, economy, every decision and the minute-by-minute checks](docs/live_page.gif)
 
 *`python tools/live.py`, then <http://localhost:8790> (`?run=<run>` for a finished game; the newest run by default). It
-reads the game's log and the harness files and refreshes every 5 s; the game is never touched. Recorded from rs124
-(Hooked 1.1.1, Anarvā as Armada against BARb hard as Cortex, lost at 15:11). Regenerate with
+reads the game's log and the harness files and refreshes every 5 s; the game is never touched. Recorded from v1a14
+(Comet Catcher Remake 1.8, Anarvā as Armada against BARb hard as Cortex, lost at 18:10). Regenerate with
 `python tools/make_live_gif.py --run <run>`.*
 
 The page shows, for both sides:
@@ -81,7 +81,7 @@ The page shows, for both sides:
 | Units on the field | every kind each side has, by role (commanders, fighters, constructors, labs, towers, buildings); hover a kind and its marks light up on the map while the rest fade | `live_units.txt` |
 | Stats | one small chart per stat, every 10 game seconds, in collapsible groups: Economy (metal and energy income, energy:metal, both stores, buildings), Combat & movement (army, metal and units killed and lost, walked), Build power (standing, in use, share), Conversion & reclaim (converters, reclaimed, revived), Produced & wasted; a stat the game lacks is named on one line; totals by team in the same groups | `live_series.txt` (further stats from games of 2026-12-08 on); older: unit history x defs, `[ANV-SIM] conv=` |
 | Decision timeline | what each lab made, what was finished, the builders' choice, the army's action, scouts, retreats | `[ANV-FAC]`, `[ANV]`, `[ANV-PICK]`, `[ANV-ARMY]` |
-| Decision charts | the army's inputs (ours, BARb as we thought, BARb real, budget), builders' choices and lab output per minute, compute time per part | `[ANV-ARMY]`, `[ANV-PICK]`, `[ANV-FAC]`, `[ANV-TIME]` |
+| Decision charts | the army's inputs (ours, BARb as we reckoned it, BARb real, budget), builders' choices and lab output per minute, compute time per part | `[ANV-ARMY]`, `[ANV-PICK]`, `[ANV-FAC]`, `[ANV-TIME]` |
 | Checks | each minute: stall or waste, stores, incomes, extractors, army ratio, movement, trades, idle builders and labs | `[ANV-CHECK]` |
 
 ## Install
@@ -265,9 +265,9 @@ against the game's own record (what happened), and against the engine's own sour
 
 ### The economy simulator
 
-![The simulator against rs124: every 5 game seconds the AI's 30 s forecast of its metal and energy stores, against what the stores did](docs/simulator.gif)
+![The simulator against v1a14: every 5 game seconds the AI's 30 s forecast of its metal and energy stores, against what the stores did](docs/simulator.gif)
 
-*rs124 (Hooked 1.1.1): 177 forecasts, mean error 30 s on of 67 metal and 143 energy. Orange is the forecast made at
+*v1a14 (Comet Catcher Remake 1.8): 213 forecasts, mean error 30 s on of 175 metal and 378 energy. Orange is the forecast made at
 the clock, faint orange the five before it, blue the store the harness measured. Regenerate with
 `cargo run --release --example sim_check -- ../runs/<run>/g00 30 --paths ../runs/<run>/sim_paths.csv` (in `core-rs/`),
 then `python tools/make_sim_gif.py --run <run>`.*
@@ -467,12 +467,12 @@ positions, 89,457 orders and 127,092 state changes.
 **Our own games, from the same capture.** Each of our games is captured from its demo too (`game_view.py capture
 <run>`), so it can be read with the same tools as a winner's, plus what Anarvā knew:
 
-![rs124 from its deep capture: every unit of both sides, with BARb's units faint where we had no sight of them](docs/our_game.gif)
+![v1a14 from its deep capture: every unit of both sides, with BARb's units faint where we had no sight of them](docs/our_game.gif)
 
-*rs124, Hooked 1.1.1: Anarvā (Armada, orange) against BARb hard (Cortex, blue). BARb's units are drawn solid while we
-had them in sight, hollow on radar only, faint unseen (`d_pos.los`). At 10:00 our army led 1642 to 605 and attacked
-BARb's base, of which almost every building had never been seen. Regenerate with
-`python tools/make_replay_gif.py --id ours-rs124 --out docs/our_game.gif --step 6`.*
+*v1a14, Comet Catcher Remake 1.8: Anarvā (Armada, orange) against BARb hard (Cortex, blue). BARb's units are drawn solid while we
+had them in sight, hollow on radar only, faint unseen (`d_pos.los`). From 4:00 our army was the smaller (10:00: 2,716
+metal against 3,460); at 11:00-12:00 it lost 34 units (2,697 metal) to Thuds east of the base, and at 14:10 the base fell. Regenerate with
+`python tools/make_replay_gif.py --id ours-v1a14 --out docs/our_game.gif --step 6`.*
 
 **The tools that read it** are under [Tools](#tools): [The replay library](#the-replay-library-top-players) (playing back, storing, the replay view) and [Assessing our games](#assessing-our-games) (ours against the winners).
 
@@ -507,12 +507,12 @@ Wind is built hardest between minutes 6 and 9. The raiders arrive in the same wi
 2–6, Incisors (`corgator`) at 8–10. Winners build about 17 construction turrets per game, most of them at minutes
 8–10.
 
-**Where they build** (Feast of Hades, 15 winning players, both start sides overlaid, growing minute by minute):
+**Where they build** (Comet Catcher Remake 1.8, the map of our 1v1s, 3 winning players, both start sides overlaid, growing minute by minute):
 
-![Build heatmap on Feast of Hades](docs/heatmap_feast_of.gif)
+![Build heatmap on Comet Catcher](docs/heatmap_comet_catcher.gif)
 
-Extractors cover the whole map. Energy stays packed in the two base corners, and defences sit along the middle and
-the extractor fields.
+By minute 16 the three winners hold extractors over the whole map (32.7 each). Their energy stays packed at the two
+starts, and their defences (27.3 each) spread over the middle and the extractor fields.
 
 **Which units kill the most** (metal killed by attacking unit type, both players, all 1v1 replays):
 
@@ -911,8 +911,9 @@ landed is set against what `Defs::dps_reach` assumes. `python tools/firing_range
 #### The live page's API: everything on the page, readable
 
 `tools/live.py` serves, next to the page, `/api?run=<run>` (the index: every view, tool and log tag), `/api/flags`
-(what is wrong in this game, read off the views: the army held home while the larger army, its estimate of the enemy
-against the truth, the army lost in one stretch, raid parties beaten, builder retreat orders a minute, time short of
+(what is wrong in this game, read off the views, every amount in metal: the army held home while the larger army
+(harness army metal), its reckoning of the enemy army (`budget=`) against the truth, the most units and buildings lost
+in one minute (harness `lost_m`), raid parties beaten, builder retreat orders a minute, time short of
 metal or energy, and every issue topic below every same-map 1v1 winner at 5, 10 or 15 minutes), `/api/view/<key>`
 (one key of `data.json`, dotted to reach inside one: `stances.raids`; `?at=m:ss` cuts its time rows there), `/api/text/<tool>` (an overview tool's kept text;
 `?fresh=1` runs a Python one again) and `/api/log/<TAG>`. The page shows the flags as *What is wrong*.
@@ -920,8 +921,9 @@ metal or energy, and every issue topic below every same-map 1v1 winner at 5, 10 
 #### `stances.py`: what each part of the AI was set to do
 
 `python -I tools/stances.py <run>` prints, from the game's own log lines, the army's stance minute by minute (`[ANV-ARMY]`:
-defend, intercept, raid, retreat; time in each; its units and metal against the enemy army it thought it faced, the
-unseen part of that estimate, and the harness truth), every raid party with its size, target and how it ended
+defend, intercept, raid, retreat; time in each; our army metal (harness), the enemy army's metal as reckoned
+(`budget=`) and of it out of sight (`unknown_m=`), and the harness truth. The log's `ours=`/`enemy=` are strength,
+sqrt(dps x hp), not metal: the API keeps both, the charts and flags use metal), every raid party with its size, target and how it ended
 (`[ANV-RAIDP]`), hunts (`[ANV-HUNT]`), the commander's states (`[ANV-SAFE]` fight/hold/leave, `[ANV-RESCUE]`,
 `[ANV-CLOAK]`), builder retreats, guard posts (`[ANV-POST]`) and what the economy was short of (`[ANV-DECIDE]`). The
 live page draws the same as the *Stances* card under Decisions: army metal over a stance band, then one lane per part
@@ -931,6 +933,24 @@ lab's roles and units, builders' picks and retreats, the plan going on, weighed 
 guard posts); the page draws it as *The decision tree as taken*, a circuit whose links are as wide as the times taken up
 to the replay cursor, those of the last 30 s solid. Both are `stances` in `data.json` (`army`, `raids`, `hunts`,
 `com`, `flee`, `posts`, `econ`, and `tree` rows [t, part, branch, outcome] indexing `names`). `overview.py` runs it.
+
+#### The decision tape on the live page
+
+Owner, 2026-12-08: "ALSO VISUALISE THE DECISION TAPE ON THE WEB INTERFACE". Under the decision tree the page draws the
+game's tape (`runs/<run>/g00/tape_0.txt`, the format under *The decision replay*) per 10 game seconds:
+- *engine calls*: what the AI asked of the engine, stacked by callback group (`Unit`, `Economy`, `Map`...); orders
+  (`order move`, `order build`...) and path questions (`path init`, waypoints) are their own groups, named from the
+  command topics in `core-rs/src/ffi/commands.rs`;
+- *engine ms*: the time the engine spent answering them (the `T` lines);
+- *events*: the engine's events by kind (damaged, enemy in sight, order done...), updates left out.
+
+The panels' scale is the game after its first 10 s: the init reads every def once, and its bar is clipped (marked ▲,
+its count in the tooltip). Under them, the callbacks that cost the engine most time over the whole game. The hover shows
+each bin's counts, the answers that changed (`K`) and the questions asked for the first time (`D`). It is `tape` in
+`data.json` and `/api/view/tape` (`bin`, `groups`, `events`, `rows` [t, calls, ms, changed, new, {group: calls},
+{event: n}], `top` [callback, calls, ms], `updates`, `size`), parsed once per tape and cached by its size and time.
+v1a14: 470-850 orders a game minute from 11:00 to 17:00, the army's guard posts and ticks first (`decide` names the part); `Map_findClosestBuildSite`
+cost the engine 101 ms over 531 calls, the most of any callback.
 
 #### `issues.py`: the issues opened by hand, measured on a game
 

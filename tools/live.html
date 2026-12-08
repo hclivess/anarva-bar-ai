@@ -703,6 +703,32 @@ function rateCharts(D){
 // tier advancement (owner, 2026-12-08: "make a chart on tier advancement (t2, t3) and first unit popped of that type
 // (same chart)"): a lane per side and per same-map 1v1 winner; square: first lab of that tech finished, circle: first unit
 // of that tech finished; a winner's lane ends where its game ended
+function tapeChart(D){
+ const T=D.tape;if(!T||!T.rows||!T.rows.length)return `<div class=card style="grid-column:1/-1"><h2>Decision tape</h2><p>no tape_0.txt for this run</p></div>`;
+ const R=T.rows,cut=t=>!RP||t<=RP.t,tmax=RP?RP.end:Math.max(60,...R.map(r=>r[0]+T.bin));
+ const W=1200,L=150,Rr=10,x=t=>L+(W-L-Rr)*t/tmax,bw=Math.max(1,x(T.bin)-x(0)-1);let g='',top=6;
+ const keep=(list,n)=>list.slice(0,n),G=keep(T.groups,top),E=keep(T.events,top);
+ const panel=(y0,h,label,vals,keys,col,tip)=>{ // stacked bars per bin, keys in fixed order, the rest as "other"
+  // the scale is the game's after its first bin: the init reads every def once and would flatten the rest (clipped, marked ▲)
+  const tot=vals.map(v=>Object.values(v).reduce((a,b)=>a+b,0)),rest=tot.slice(1),hi=Math.max(1,...(rest.length?rest:tot)),st=nice(hi/3),ym=st*Math.ceil(hi/st),y=v=>Math.max(y0,y0+h-h*v/ym);
+  for(let v=0;v<=ym+st/2;v+=st)g+=`<line x1=${L} x2=${W-Rr} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-6} y=${y(v)+3} text-anchor=end>${TL(v)}</text>`;
+  g+=`<text class=ax x=${L-60} y=${y0+h/2+4} text-anchor=end style="fill:var(--mut);font-size:11.5px">${label}</text>`;
+  R.forEach((r,i)=>{if(cut(r[0])&&tot[i]>ym)g+=`<text class=ax x=${x(r[0])+bw/2} y=${y0-3} text-anchor=middle>▲</text>`});
+  R.forEach((r,i)=>{if(!cut(r[0]))return;let acc=0;const v=vals[i],parts=[...keys.map((k,j)=>[k,v[k]||0,col(j)]),['other',tot[i]-keys.reduce((a,k)=>a+(v[k]||0),0),'var(--mut)']];
+   const t=`<b>${mm(r[0])}</b>–${mm(r[0]+T.bin)} · ${tip(r,tot[i])}<br>`+parts.filter(p=>p[1]>0).map(p=>`${esc(p[0])} ${Math.round(p[1])}`).join(' · ');
+   for(const [k,n,c] of parts){if(n<=0||acc>=ym)continue;const y1=y(acc+n),hh=Math.max(0.5,y(acc)-y1-(acc?1:0));g+=`<rect x=${x(r[0])} y=${y1} width=${bw} height=${hh} fill="${c}" data-u="${t}" />`;acc+=n}
+   g+=`<rect x=${x(r[0])} y=${y0} width=${bw} height=${h} fill=transparent data-u="${t}" />`});
+  return y0+h};
+ let yb=panel(18,110,'engine calls',R.map(r=>r[5]),G,C,(r,n)=>`${n} engine calls, ${r[2]} ms answering them · ${r[3]} answers changed, ${r[4]} questions new`);
+ yb=panel(yb+28,70,'engine ms',R.map(r=>({ms:r[2]})),['ms'],()=>C(6),(r)=>`the engine spent ${r[2]} ms answering ${r[1]} calls`);
+ yb=panel(yb+28,90,'events',R.map(r=>r[6]),E,j=>C(j),(r,n)=>`${n} engine events (updates not counted)`);
+ const step=nice(tmax/60/10)*60;for(let t=0;t<=tmax+1;t+=step)g+=`<text class=ax x=${x(t)} y=${yb+16} text-anchor=middle>${t/60}:00</text>`;
+ if(RP)g+=`<line x1=${x(RP.t)} x2=${x(RP.t)} y1=10 y2=${yb} stroke="var(--fg)" stroke-dasharray="3 3" />`;
+ const lgG=G.map((k,j)=>`<span><i style="background:${C(j)}"></i>${esc(k)}</span>`).join('')+`<span><i style="background:var(--mut)"></i>other</span>`;
+ const lgE=E.map((k,j)=>`<span><i style="background:${C(j)}"></i>${esc(k)}</span>`).join('');
+ const tb=`<table><tr><th>callback</th><th>calls</th><th>ms</th><th>µs a call</th></tr>`+T.top.slice(0,12).map(r=>`<tr><td>${esc(r[0])}</td><td>${r[1]}</td><td>${r[2]}</td><td>${(1000*r[2]/Math.max(1,r[1])).toFixed(1)}</td></tr>`).join('')+`</table>`;
+ return `<div class=card style="grid-column:1/-1"><h2>Decision tape</h2><p>what the AI asked of the engine and what the engine told it, per ${T.bin} s, from <code>tape_0.txt</code> (${T.updates} updates, ${(T.size/1e6).toFixed(1)} MB; core-rs/src/tape.rs, replayed by <code>decide</code>)</p><div class=lg>calls by callback group: ${lgG}</div><div class=lg>events: ${lgE}</div><svg viewBox="0 0 ${W} ${yb+22}">${g}</svg><div class=tip></div><p>the callbacks that cost the engine most time, whole game</p>${tb}</div>`}
+
 function tierChart(D){
  const T=D.tiers||{},[WT,which]=D.wtiers||[[],''];
  const lanes=[['us',NM.us,T.us||[],null,'var(--us)'],['them',NM.them,T.them||[],null,'var(--them)']].concat(
@@ -740,21 +766,22 @@ function stanceChart(D){
  const W=1200,L=150,R=10,x=t=>L+(W-L-R)*t/tmax;let g='';
  // panel 1: army metal, ours against the estimate and the truth
  const PH=150,PT=8,truth=P.filter(p=>p.them&&p.them.army!=null).map(p=>[p.t,p.them.army]);
- const A=S.army.filter(a=>cut(a[0])),ymax=nice(Math.max(1,...S.army.map(a=>Math.max(a[3]||0,a[4]||0)),...truth.map(p=>p[1]))*1.05);
+ const mine=P.filter(p=>p.us&&p.us.army!=null).map(p=>[p.t,p.us.army]);
+ const A=S.army.filter(a=>cut(a[0])),ymax=nice(Math.max(1,...S.army.map(a=>a[8]||0),...truth.map(p=>p[1]),...mine.map(p=>p[1]))*1.05);
  const y=v=>PT+PH-PH*Math.min(v,ymax)/ymax;
  for(let i=0,k=TK(ymax);i<=k;i++){const v=ymax*i/k;g+=`<line x1=${L} x2=${W-R} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-6} y=${y(v)+3} text-anchor=end>${TL(v)}</text>`}
  
  const path=(pts,c,extra)=>pts.length?`<path d="${pts.map((p,i)=>`${i?'L':'M'}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join('')}" fill=none stroke="${c}" stroke-width=2 stroke-linejoin=round ${extra||''} />`:'';
  g+=path(truth.filter(p=>cut(p[0])),'var(--them)');
- g+=path(A.filter(a=>a[4]!=null).map(a=>[a[0],a[4]]),'var(--them)','stroke-dasharray="5 4"');
- g+=path(A.filter(a=>a[5]!=null).map(a=>[a[0],a[5]]),'var(--mut)','stroke-dasharray="2 3"');
- g+=path(A.filter(a=>a[3]!=null).map(a=>[a[0],a[3]]),'var(--us)');
+ g+=path(A.filter(a=>a[8]!=null).map(a=>[a[0],a[8]]),'var(--them)','stroke-dasharray="5 4"');
+ g+=path(A.filter(a=>a[9]!=null).map(a=>[a[0],a[9]]),'var(--mut)','stroke-dasharray="2 3"');
+ g+=path(mine.filter(p=>cut(p[0])),'var(--us)');
  for(const a of A.filter((_,i,l)=>l.length<120||i%Math.ceil(l.length/120)==0))
-  g+=`<rect x=${x(a[0])-3} y=${PT} width=6 height=${PH} fill=transparent data-u="<b>${mm(a[0])}</b> army ${esc(a[1])} with ${a[2]} units at (${a[6]}, ${a[7]})<br>ours ${Math.round(a[3])} · thought they had ${Math.round(a[4])} (unseen ${Math.round(a[5])})" />`;
+  g+=`<rect x=${x(a[0])-3} y=${PT} width=6 height=${PH} fill=transparent data-u="<b>${mm(a[0])}</b> army ${esc(a[1])} with ${a[2]} units at (${a[6]}, ${a[7]})<br>reckoned their army ${Math.round(a[8]||0)} metal (out of sight ${Math.round(a[9]||0)}) · strength ours ${Math.round(a[3])}, theirs ${Math.round(a[4])}" />`;
  // the stance band right under it
  const BY=PT+PH+6,BH=14;
  for(let i=0;i<A.length;i++){const a=A[i],t2=i+1<A.length?A[i+1][0]:a[0]+5;
-  g+=`<rect x=${x(a[0])} y=${BY} width=${Math.max(1,x(t2)-x(a[0]))} height=${BH} fill="${stC(STANCE,a[1])}" data-u="<b>${mm(a[0])}</b> army ${esc(a[1])} · ${a[2]} units · ours ${Math.round(a[3])} against ${Math.round(a[4])} thought" />`}
+  g+=`<rect x=${x(a[0])} y=${BY} width=${Math.max(1,x(t2)-x(a[0]))} height=${BH} fill="${stC(STANCE,a[1])}" data-u="<b>${mm(a[0])}</b> army ${esc(a[1])} · ${a[2]} units · reckoned theirs ${Math.round(a[8]||0)} metal" />`}
  g+=`<text class=ax x=${L-6} y=${BY+11} text-anchor=end style="fill:var(--mut);font-size:11.5px">army stance</text>`;
  // the lanes
  const lanes=['Raid party','Hunts','Commander','Builders fled','Guard posts','Lab made','Economy short'],LT=BY+BH+10,LH=26;
@@ -779,7 +806,7 @@ function stanceChart(D){
  const H=ly(lanes.length)+20,step=nice(tmax/60/10)*60;for(let t=0;t<=tmax+1;t+=step)g+=`<text class=ax x=${x(t)} y=${H-4} text-anchor=middle>${t/60}:00</text>`;
  const key=(list,lab)=>list.map(k=>`<span><i style="background:${stC(list,k)}"></i>${esc(lab?lab(k):k)}</span>`).join('');
  const used=l=>STANCE.filter(s=>S.army.some(a=>a[1]===s));
- return `<div class=card style="grid-column:1/-1"><h2>Stances</h2><p>what each part of the AI was set to do · top: army metal, <b style="color:var(--us)">ours</b>, <b style="color:var(--them)">theirs (truth)</b>, theirs as we thought (dashed), of which unseen (dotted grey) · hover anything</p>`+
+ return `<div class=card style="grid-column:1/-1"><h2>Stances</h2><p>what each part of the AI was set to do · top: army metal, <b style="color:var(--us)">ours</b>, <b style="color:var(--them)">theirs (truth)</b>, theirs as we reckoned it (dashed), of which out of sight (dotted grey) · hover anything</p>`+
   `<div class=lg>army: ${key(used())} · commander: ${key(CW.filter(c=>S.com.some(x=>x[1]===c)))}</div><div class=lg>lab: ${key(FR)} · economy short: ${key(EC)} · raids <span><i style="background:${C(6)}"></i>out</span> · posts <span><i style="background:${C(2)}"></i>on guard</span><span><i style="background:${C(7)}"></i>on a hit</span></div>`+
   `<svg viewBox="0 0 ${W} ${H}">${g}</svg><div class=tip></div></div>`;
 }
@@ -847,7 +874,7 @@ function dcharts(D){
  const parts=['world','safety','builders','factories','army'],T=D.think||[];
  h+=barChart('Thinking time','seconds of computer time per game minute, by part · above 60 the game waits on us',
   T.map(r=>({t:Math.round(r[0]/60)-1,c:Object.fromEntries(parts.map((p,i)=>[p,r[i+1]/1000]))})),parts);
- h=flagCard(D)+stanceChart(D)+circuit(D)+tierChart(D)+rateCharts(D)+h;
+ h=flagCard(D)+stanceChart(D)+circuit(D)+tapeChart(D)+tierChart(D)+rateCharts(D)+h;
  $('#dcharts').innerHTML=h;
  for(const c of $('#dcharts').children)hoverTip(c,c.querySelector('.tip'));
 }
