@@ -678,9 +678,12 @@ count (beside the metal figures; an enemy's kill only, frozen when a team's last
 (health its builders gave back to finished units, and its worth in metal at the unit's cost), Juno kills (radars and
 jammers, units and buildings, a team's Junos destroyed: the killer's def from `UnitDestroyed`; owner, 2026-12-08: "add
 chart for radars and jammers destroyed by juno") and nuke damage dealt and taken (metal-weighted damage of weapons an
-anti-nuke can stop, their def's `targetable`, from `UnitDamaged`'s weapon; owner: "add chart for nuke damage"). The harness writes them at
+anti-nuke can stop, their def's `targetable`, from `UnitDamaged`'s weapon; owner: "add chart for nuke damage"), and damage dealt by weapon kind (owner, 2026-12-08: "in charts separate
+damage types (laser, plasma, torpedo, bomb, etc)"): lasers, plasma, missiles, torpedoes, bombs, lightning, flame, D-gun,
+EMG, nukes, death blasts and other (debris, crushing), each weapon def's kind from its engine `type`, its `targetable`
+(nuke) and the unit defs' death and self-destruct explosions; metal-weighted like the damage above. The harness writes them at
 the end of every team line (`bp= bp_used= bp_s= bp_used_s= conv_cap= conv_use= conv_e= conv_m= rec_m= rec_e= rev= rev_m=
-walk= m_prod= m_used= m_excess= e_prod= e_used= e_excess= killed_n= lost_n= rep_hp= rep_m= juno_n= nuke_out= nuke_in=`, `-` where the game publishes none) from games played after
+walk= m_prod= m_used= m_excess= e_prod= e_used= e_excess= killed_n= lost_n= rep_hp= rep_m= juno_n= nuke_out= nuke_in= dd_<kind>=`, `-` where the game publishes none) from games played after
 2026-12-08 on. Their sources are BAR's `mmCapacity`/`mmUse`/`mmAvgEffi` and `teamStatsReclaimed*` team params, the
 builders' `buildSpeed` x `GetUnitCurrentBuildPower`, resurrection at unit creation, a builder's build target that is a finished unit
 (`GetUnitIsBuilding`; its health rise each second, counted once), ground unit positions each second,

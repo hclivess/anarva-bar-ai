@@ -84,6 +84,25 @@ local isNuke = {}
 for id, wd in pairs(WeaponDefs) do
 	if (wd.targetable or 0) > 0 then isNuke[id] = true end
 end
+-- damage dealt by weapon kind (owner, 2026-12-08: "in charts separate damage types (laser, plasma, torpedo, bomb,
+-- etc)"), metal-weighted like the damage above and credited to the victim's foes: each weapon def's kind once, from its
+-- engine type; a unit's death or self-destruct blast is "explosion", a weapon an anti-nuke can stop is "nuke", and the
+-- engine's own damage (debris, crushing: a negative weapon id) is "other". Written as dd_<kind>= on every team line
+local DMG_KINDS = { "laser", "plasma", "missile", "torpedo", "bomb", "lightning", "flame", "dgun", "emg", "nuke", "explosion", "other" }
+local KIND_OF_TYPE = { BeamLaser = "laser", LaserCannon = "laser", Cannon = "plasma", MissileLauncher = "missile",
+	StarburstLauncher = "missile", TorpedoLauncher = "torpedo", AircraftBomb = "bomb", LightningCannon = "lightning",
+	Flame = "flame", DGun = "dgun", EmgCannon = "emg" }
+local kindOf = {}
+for id, wd in pairs(WeaponDefs) do
+	kindOf[id] = isNuke[id] and "nuke" or KIND_OF_TYPE[wd.type] or "other"
+end
+for _, ud in pairs(UnitDefs) do
+	for _, n in ipairs({ ud.deathExplosion, ud.selfDExplosion }) do
+		local wd = n and WeaponDefNames[string.lower(n)]
+		if wd then kindOf[wd.id] = "explosion" end
+	end
+end
+local dmgKind = {}  -- team -> kind -> metal dealt
 function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, weaponDefID)
 	if decided or paralyzer or damage <= 0 or unitTeam == gaia then return end
 	local ud = UnitDefs[unitDefID]
@@ -97,6 +116,12 @@ function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, weap
 	if weaponDefID and isNuke[weaponDefID] then
 		nukeInM[unitTeam] = (nukeInM[unitTeam] or 0) + m
 		for _, t in ipairs(foes) do nukeOutM[t] = (nukeOutM[t] or 0) + m / #foes end
+	end
+	local kind = weaponDefID and kindOf[weaponDefID] or "other"
+	for _, t in ipairs(foes) do
+		local dk = dmgKind[t] or {}
+		dmgKind[t] = dk
+		dk[kind] = (dk[kind] or 0) + m / #foes
 	end
 end
 
@@ -205,6 +230,11 @@ local function num(v, f)
 	if v == nil then return "-" end
 	return string.format(f or "%d", v)
 end
+local function kindLine(teamID)
+	local dk, out = dmgKind[teamID] or {}, {}
+	for _, k in ipairs(DMG_KINDS) do out[#out + 1] = string.format(" dd_%s=%.0f", k, dk[k] or 0) end
+	return table.concat(out)
+end
 local function moreLine(teamID, last)
 	return string.format(" bp=%s bp_used=%s bp_s=%s bp_used_s=%s conv_cap=%s conv_use=%s conv_e=%s conv_m=%s rec_m=%s rec_e=%s rev=%d rev_m=%d walk=%d m_prod=%s m_used=%s m_excess=%s e_prod=%s e_used=%s e_excess=%s killed_n=%d lost_n=%d rep_hp=%d rep_m=%d juno_n=%d nuke_out=%.0f nuke_in=%.0f",
 		num(bpNow[teamID], "%.0f"), num(bpUsedNow[teamID], "%.1f"), num(bpSec[teamID]), num(bpUsedSec[teamID]),
@@ -213,7 +243,7 @@ local function moreLine(teamID, last)
 		revived[teamID] or 0, revivedM[teamID] or 0, walked[teamID] or 0,
 		num(last.metalProduced), num(last.metalUsed), num(last.metalExcess), num(last.energyProduced), num(last.energyUsed), num(last.energyExcess),
 		killedN[teamID] or 0, lostN[teamID] or 0, repHp[teamID] or 0, repM[teamID] or 0,
-		junoN[teamID] or 0, nukeOutM[teamID] or 0, nukeInM[teamID] or 0)
+		junoN[teamID] or 0, nukeOutM[teamID] or 0, nukeInM[teamID] or 0) .. kindLine(teamID)
 end
 
 local function teamLine(teamID)
