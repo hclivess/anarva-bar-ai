@@ -5,6 +5,32 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-08: the real 1v1 v1a06 lost at 24:46; the plans' extractors made no metal
+
+- **v1a06** (real 1v1 against BARb hard, Comet Catcher Remake 1.8, 83ebaf4): **loss at 24:46**, killed/lost 0.25 (8,546
+  against 34,635 metal), the commander killed at its start by a Reaper in sight. Below the same-map winners on both from
+  6:00 (v1a01-v1a05: 4:00). Extractors peaked at 28 at 14:00, above the winners' 25 for the first time in the series, then
+  fell to 15: 47 lost, 37 of them to single Incisors in sight. Spectator note `docs/spectator/v1a06.md`.
+  - Scouts taking an open road did not act: their base was found at 3:26 by the hunt over the likeliest starts, and the
+    rule runs only while no lab of theirs is seen. After that, 20 single scouts went to their base one by one and all
+    died on the road past two LLTs we had logged at 8:01 (open: weigh known towers on a send's road).
+  - A claimed spot as a front's worth acted: the army held (2608,2176) at 8:00-8:50 and (2400,2832) at 10:00-14:51.
+- **The opening's bank (vs_winners' top gap five games running: 2:00 bank 823 against 190):**
+  - Cause: in the plan search's forecast every planned extractor made no metal. `job_flow` took the spots under the
+    extractor's footprint (64), and on this map a spot's centre lies 80-93 off where the extractor is placed.
+  - Effect: the plan's metal ran dry, its lab stood waiting on metal with energy full, and no plan could show the energy
+    it lacked. The game had the opposite: energy 0 at 1:15-2:00 with 600-860 metal banked. Replayed at v1a06 f=376, all
+    34 extractor flows read `gm=0.00`.
+  - Fix: an extractor's metal is the spots within the engine's extraction radius, as the extractor's own site check
+    already reads it (`foot.max(g.extractor_radius())`).
+- **In memory, same tape, one change apart** (unfixed / fixed / same-map winners' median):
+  - 2:00 energy income 77 / 117 / 120;
+  - 2:00 bank 462 / 200 / 190;
+  - 5:00 metal income 18.8 / 21.4 / 22.7;
+  - 5:00 army 378 / 449 / 772.
+  - The first armed unit now comes later (77 s / 133 s / 96 s): next to look at.
+- Tests 27 pass. perf_check v1a04 to 41:00 PASS (slowest frame 27 ms; the most calls a minute Unit_getPos 12,771).
+
 ## 2026-12-08: the real 1v1 v1a05 lost at 23:57; scouts take an open road; a claimed spot is a front's worth
 
 - **v1a05** (real 1v1 against BARb hard, Comet Catcher Remake 1.8, 0bd50db): **loss at 23:57**, killed/lost 0.25. Our

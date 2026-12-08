@@ -37,7 +37,10 @@ flowchart TD
 - **Flow:** one builder's job, or one lab producing:
   - `start`: seconds until its builder arrives;
   - metal and energy per second at full supply, and `left` build seconds;
-  - what it adds once it stands (`gives_m`, `gives_e`);
+  - what it adds once it stands (`gives_m`, `gives_e`); an extractor's metal is the spots within the engine's
+    extraction radius of where it stands, not under its footprint: on Comet Catcher Remake a spot's centre lies 80-93 off
+    the placed extractor, and read under the footprint (64) every planned extractor made nothing, so the plans saw their lab
+    starve for metal with energy full while the game starved for energy with metal banked (v1a06, 2026-12-08);
   - what it draws itself from then on (`then_m`, `then_e`: a lab we build starts producing; rs122).
 - **Rules** (engine, Spring/Recoil):
   - a job draws build power x cost / build time;

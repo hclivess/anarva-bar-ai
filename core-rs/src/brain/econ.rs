@@ -939,12 +939,18 @@ impl Brain {
     ) -> super::sim::Flow {
         let foot = (b.xsize.max(b.zsize) * 8) as f32;
         let left = (1.0 - done_part).max(0.0) * b.build_time / bp.max(f32::EPSILON);
+        // an extractor gathers what lies within the engine's extraction radius, not under its footprint: the spot's
+        // centre stands 80-93 off where the extractor is placed on Comet Catcher Remake, so read under the footprint
+        // (64) every planned extractor made no metal in the plans' forecast, the lab stood on an empty metal store
+        // with energy full, and no plan could see the energy its lab and extractors would lack (v1a06 f=376 replayed:
+        // `gm=0.00` on all 34 extractors; energy 0 at 1:15-2:00 in the game with 600-860 metal banked)
+        let reach = foot.max(g.extractor_radius());
         let gives_m = if b.extracts > 0.0 {
             b.extracts
                 * self
                     .spots
                     .iter()
-                    .filter(|s| s.pos.d2(&pos) <= foot)
+                    .filter(|s| s.pos.d2(&pos) <= reach)
                     .map(|s| s.metal)
                     .fold(0.0, f32::max)
         } else {
