@@ -480,6 +480,13 @@ their spots they hold sent 46 of 48 vs104 parties to ground with nothing on it.
 - Their commander is in every guard (it builds, but it is armed; rs117) and is an attack target worth all they own under
   deathmode com, once our survivors can kill it (rs142, rs255). Unseen, it is searched for among their buildings (rs210,
   rs216).
+- **The commander hunt** (`com_hunting`, `com_hunt`, `look_at`, army.rs): once they have no building left and the
+  commander was never or no longer seen, the army's members' sight is kept as looks `(place, sight, frame)`. A look rules
+  a building out for good and the commander out of a disk that shrinks with its speed since the look (`r - v x age`).
+  The commander's candidate is the nearest grid point (step 2 x sight) no aged look covers, once a look covers
+  `enemy_home`; the scout goes to the same point when no box spot is left. Before, with every building dead the army
+  stood at their start box while the commander walked away: the in-memory 1v1 on v1a02 ran to 40:00 unfinished
+  (m1v1n); with the hunt it ends at 17:33 (m1v1o), and v1a01 at 13:09 (m1v1p, was 30:42).
 - Our commander is not an army member. It is a place the army intercepts for (rs144, rs174), part of `home_force` while it
   stands on our side (rs227), and the army is cover for it in [safety](safety-retreat.md) and
   [commander.md](commander.md).

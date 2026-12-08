@@ -122,6 +122,11 @@ pub fn scope_enter(s: &'static str) -> &'static str {
     SCOPE.with(|c| c.replace(s))
 }
 
+/// The brain's innermost timed part now
+pub fn scope() -> &'static str {
+    SCOPE.with(|c| c.get())
+}
+
 pub fn scope_leave(prev: &'static str) {
     SCOPE.with(|c| c.set(prev));
 }

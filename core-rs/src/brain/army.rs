@@ -58,8 +58,10 @@ pub struct Army {
     /// a real 5025 and read their army 2.3x its size, and the army stood on defend while 1.6x theirs)
     pub scout: Option<(i32, Vec3, i32)>,
     /// the spots of their box looked at with nothing new seen, and the seen economy they were looked at with
-    /// the ground our scouts have seen with nothing of their base on it: where each stood, and its sight
-    pub looked: Vec<(Vec3, f32)>,
+    /// the ground our scouts have seen with nothing of their base on it: where each stood, its sight and the frame. A
+    /// building stays where a look found it absent; their commander walks, so a look rules it out of a disk that shrinks
+    /// at its speed from that frame (`Brain::com_hunt`)
+    pub looked: Vec<(Vec3, f32, i32)>,
     pub looked_eco: f32,
     /// where our scouts died on the way, with what we had seen of them then: the road past it is held by something we
     /// did not see, and another scout down it dies the same (rs122: from 4:53 every scout went to (218,1812), 12 Pawns
@@ -1930,6 +1932,52 @@ impl Brain {
         (labs, found, their_players)
     }
 
+    /// A look at `at` with sight `los` on frame `f`: the looks it holds inside it are dropped, so the list is bounded by
+    /// the map's area over a sight's, never by the game's length (a place looked at again replaces its old look)
+    pub(crate) fn look_at(looked: &mut Vec<(Vec3, f32, i32)>, at: Vec3, los: f32, f: i32) {
+        looked.retain(|(l, r, _)| l.d2(&at) + r > los);
+        looked.push((at, los, f));
+    }
+
+    /// Their commander is all we have left to find: the game ends with it (deathmode com), it is not in sight or
+    /// memory, and nothing of theirs that stands still is known. A player then searches the map for it (m1v1n 30:00-40:00:
+    /// their last building dead, a 600-unit army stood on its spot to the end while their commander lived at (8138,5816))
+    pub(crate) fn com_hunting(&self) -> bool {
+        self.setup.modoption("deathmode").is_none_or(|m| m == "com")
+            && self.def(self.their_com).is_some()
+            && !self.world.enemies.values().any(|e| {
+                e.def == self.their_com || self.def(e.def).is_some_and(|d| !d.mobile)
+            })
+    }
+
+    /// Where their commander can be, nearest `from`: a point of the map, on a grid of the sight `los`, that no look rules
+    /// out. A look rules their commander out of its disk only as it stood then: the disk shrinks at the commander's speed
+    /// from the look's frame, as it may have walked in since. `None` when every point is ruled out
+    pub(crate) fn com_hunt(&self, f: i32, from: Vec3, los: f32) -> Option<Vec3> {
+        let v = self.def(self.their_com).map_or(0.0, |d| d.speed);
+        let out = |p: &Vec3| {
+            self.army
+                .looked
+                .iter()
+                .any(|(l, r, lf)| l.d2(p) < r - v * (f - lf) as f32 / FPS)
+        };
+        let step = (2.0 * los).max(f32::EPSILON);
+        let mut best: Option<Vec3> = None;
+        let mut x = los.min(self.map.0 / 2.0);
+        while x < self.map.0 {
+            let mut z = los.min(self.map.1 / 2.0);
+            while z < self.map.1 {
+                let p = Vec3::new(x, 0.0, z);
+                if !out(&p) && best.is_none_or(|b| p.d2(&from) < b.d2(&from)) {
+                    best = Some(p);
+                }
+                z += step;
+            }
+            x += step;
+        }
+        best
+    }
+
     fn scout(&mut self, g: &mut Game) {
         let f = g.frame;
         let ev = self.defs.e_per_m;
@@ -1984,10 +2032,10 @@ impl Brain {
             self.army.scout_at = (o.pos, los);
             // the ground it sees as it goes is looked at too: each time it has moved a sight past the last mark
             let (pos, last) = (o.pos, self.army.looked.last().copied());
-            if last.is_none_or(|(l, _)| l.d2(&pos) >= los)
-                && !self.army.looked.iter().any(|(l, r)| l.d2(&pos) < *r)
+            if last.is_none_or(|(l, _, _)| l.d2(&pos) >= los)
+                && !self.army.looked.iter().any(|(l, r, _)| l.d2(&pos) < *r)
             {
-                self.army.looked.push((pos, los));
+                Self::look_at(&mut self.army.looked, pos, los, f);
             }
             // an empty queue says it stopped only once its order can have arrived: orders reach the unit up to the
             // slowest measured late (rs093: 15-62 frames)
@@ -2021,7 +2069,7 @@ impl Brain {
             // a wedged scout saw nothing new: marking where it stands as looked made ten wedged ends at our own lab count as
             // ten looks (rs216: `looked` 10 -> 20 while their buildings seen stayed at 770, a true 2326)
             if !wedged {
-                self.army.looked.push((o.pos, los));
+                Self::look_at(&mut self.army.looked, o.pos, los, f);
             }
             g.log(&format!(
                 // the buildings of theirs we know (`e.building` is a frame still under construction, not a building)
@@ -2042,7 +2090,7 @@ impl Brain {
         // where to look: their base's centre, else the spot of their box nearest it not looked at, on a grid of the
         // scout's sight (each look covers a sight's radius)
         let lookable =
-            |p: &Vec3, los: f32| !self.army.looked.iter().any(|(l, r)| l.d2(p) < los.max(*r));
+            |p: &Vec3, los: f32| !self.army.looked.iter().any(|(l, r, _)| l.d2(p) < los.max(*r));
         let enemy_rect = self
             .setup
             .boxes
@@ -2069,13 +2117,14 @@ impl Brain {
         } else {
             self.their_starts
                 .iter()
-                .filter(|(_, p)| !self.army.looked.iter().any(|(l, r)| l.d2(p) < r + reach))
+                .filter(|(_, p)| !self.army.looked.iter().any(|(l, r, _)| l.d2(p) < r + reach))
                 // a start within their commander's build reach of a lab seen is that player's: found
                 .filter(|(_, p)| !labs.iter().any(|(_, l)| l.d2(p) < reach))
                 .copied()
                 .collect()
         };
         let gains: std::cell::RefCell<crate::det::HashMap<u32, Vec<(f32, Vec3)>>> = Default::default();
+        let hunt = self.com_hunting().then_some(());
         let spot = |los: f32, from: Vec3, speed: f32| -> Option<Vec3> {
             if !lab_seen {
                 let out = los + reach;
@@ -2114,7 +2163,12 @@ impl Brain {
                 }
                 x += step;
             }
-            best
+            // their box searched and nothing of theirs left to find in it: the commander they still have walks, and a
+            // player searches the map for it (m1v1n 30:00-40:00: their box looked over by 30:00, the scout then idle and
+            // a 600-unit army on their last base's spot while their commander stood at (8138,5816) to the end)
+            best.or_else(|| {
+                hunt.and_then(|_| self.com_hunt(f, from, los)).map(|p| Vec3::new(p.x, g.elevation(p.x, p.z), p.z))
+            })
         };
         // the cheapest scout by cost x time first, and the roads walked only until one is clear: the same pick as walking
         // every member's road, without asking the engine for the roads of those it would not have picked (rs275: 56-98
@@ -2136,7 +2190,7 @@ impl Brain {
             let Some(d) = self.def(o.def).filter(|d| d.speed > 0.0 && d.los > 0.0) else {
                 continue;
             };
-            let at = if lab_seen {
+            let at = if lab_seen && hunt.is_none() {
                 *by_los.entry(d.los.to_bits()).or_insert_with(|| spot(d.los, o.pos, d.speed))
             } else {
                 spot(d.los, o.pos, d.speed)
@@ -2194,7 +2248,8 @@ impl Brain {
         let Some((_, u, at, cost, t)) = pick else {
             return;
         };
-        if guessed <= cost {
+        // (their commander hunted: finding it ends the game, worth all they own, more than any scout)
+        if guessed <= cost && hunt.is_none() {
             return;
         }
         self.army.scout = Some((u, at, f));
@@ -2854,6 +2909,33 @@ impl Brain {
                 .scale(1.0 / pos.len() as f32);
             // how far the members stand from the middle: the body walks anywhere within it (`army_route`)
             let spread = pos.iter().map(|p| p.d2(&c)).fold(0.0, f32::max);
+            // their commander hunted: what the body sees rules it out as a scout's look does, and the body goes to where it
+            // can still be once their base's spot is ruled out (m1v1n 34:00-40:00: `attack kept (6626,3118) here=0`, 600
+            // units on their dead base's spot while their commander stood 3,100 away)
+            let hunt_at: Option<Vec3> = if self.com_hunting() {
+                let f = g.frame;
+                let mut los = f32::MAX;
+                for &u in &body {
+                    let Some((p, l)) = self.world.own.get(&u).and_then(|o| self.def(o.def).map(|d| (o.pos, d.los))) else {
+                        continue;
+                    };
+                    los = los.min(l);
+                    if l > 0.0 && !self.army.looked.iter().any(|(q, r, lf)| *lf == f && q.d2(&p) + l <= *r) {
+                        Self::look_at(&mut self.army.looked, p, l, f);
+                    }
+                }
+                let v = self.def(self.their_com).map_or(0.0, |d| d.speed);
+                let home = self.enemy_home;
+                let home_out =
+                    self.army.looked.iter().any(|(q, r, lf)| q.d2(&home) < r - v * (f - lf) as f32 / FPS);
+                if home_out && los < f32::MAX {
+                    self.com_hunt(f, c, los).map(|p| Vec3::new(p.x, g.elevation(p.x, p.z), p.z))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             let speed = body
                 .iter()
                 .filter_map(|u| self.world.own.get(u))
@@ -3466,7 +3548,7 @@ impl Brain {
                 .collect();
             if ends && self.def(self.their_com).is_some() {
                 cands.push((
-                    com_seen.unwrap_or(self.enemy_home),
+                    com_seen.or(hunt_at).unwrap_or(self.enemy_home),
                     self.their_com,
                     com_seen.is_none(),
                     -1,
@@ -3945,7 +4027,12 @@ impl Brain {
                     // while the army intercepted at our corner 1000 off for a Construction Bot (rs144 f=14340-14453). Its loss
                     // is everything we have, as their commander is everything they have (the attack above)
                     let mut top: Option<(f32, f32, Rd)> = None;
-                    for &(o, od, ours_com, t, hp) in &places {
+                    // each place's save at best first (what it holds, our army keeping all of itself), then its guard in
+                    // that order: once the best a place could be worth can't pass the raider's runner-up, nor can any
+                    // after it, and their guards are not worked out. In the places' own order the runner-up rose late
+                    // and `rd.guard` ran 26,515 times a game minute (v1a01 replayed, 22:00: 31 a pass, 841 passes)
+                    let mut cands = Vec::new();
+                    for (pi, &(o, od, ours_com, t, hp)) in places.iter().enumerate() {
                         let dps = *dps_of
                             .entry((d.id, od.id))
                             .or_insert_with(|| self.defs.dps(d, od));
@@ -4012,10 +4099,13 @@ impl Brain {
                         };
                         // what the save is worth at best, our army keeping all of itself: a pair that can't pass the
                         // raider's runner-up even so changes nothing below, and its guard is not worked out
-                        if let Some((_, v2, _)) = top {
-                            if (lost + catch) * w / t_kill.max(1.0 / FPS) <= v2 {
-                                continue;
-                            }
+                        let ub = (lost + catch) * w / t_kill.max(1.0 / FPS);
+                        cands.push((ub, pi, o, od, ours_com, t, t_kill, dps, w, catch, lost));
+                    }
+                    cands.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+                    for (ub, _, o, od, ours_com, t, t_kill, dps, w, catch, lost) in cands {
+                        if top.is_some_and(|(_, v2, _)| ub <= v2) {
+                            break;
                         }
                         // they walk toward the save only once they know of it: when the raider at the building first
                         // sees ours coming, its sight short of our walk there - as the post below counts it. From our
@@ -4537,6 +4627,24 @@ impl Brain {
                 // three Grunts last seen 35 s before, 2200-2300 off), so the Grunt was skipped and killed our Bot Lab alone in
                 // 32 s with the Pawn 480 away (rs174 f=6090-7050, `[ANV-SKIP] ... loss=inf gs=1815 t_kill=59`)
                 let raider = self.world.enemies.get(&rid).and_then(|e| self.def(e.def));
+                // the raider itself fights the post whenever it gets there: it is what the post is for. The guard counts an
+                // enemy within its reach and the walk it makes once it knows of the fight, so a raider still walking in, its
+                // sight far from ours, read as none of itself: v1a02 12:00-19:00, `gs=2-126`, 526 of 1,076 posts sent one unit
+                // (`f=26737 #27664 at (1392,2720) n=1 of 20 save=25763 held=195 gs=39` against an 820-hp Gator), 27
+                // extractors lost, Gator #3575 alive 4:27 to the end with 12 kills. The part of it the guard left out is added
+                let with_raider = |g: Force, t_arrive: f32, react: f32| -> Force {
+                    let Some((e, rd)) = self.world.enemies.get(&rid).zip(raider) else {
+                        return g;
+                    };
+                    let u = e.uncertainty(&self.defs, f, unknown);
+                    let near = rd.range_ground + rd.speed * (t_arrive - react).max(0.0);
+                    let w = (1.0 - disc_within(e.pos.d2(&at), u, near)).max(0.0);
+                    let r = force_us(&[(rd.id, w)]);
+                    Force {
+                        dps: g.dps + r.dps,
+                        hp: g.hp + r.hp,
+                    }
+                };
                 let mut gs = 0.0f32;
                 let mut near: Vec<(i32, f32, f32, f32)> = alive
                     .iter()
@@ -4584,7 +4692,7 @@ impl Brain {
                     let a = f_mix.strength();
                     let t_fight = raider.map_or(0.0, |rd| rd.health / f_rd.dps.max(f32::EPSILON));
                     win = (t_raider + t_fight).min(t_kill);
-                    gs = guard_from(at, win, Some(c)).strength();
+                    gs = with_raider(guard_from(at, win, Some(c)), win, 0.0).strength();
                     if a > gs {
                         loss = m * (1.0 - (1.0 - (gs / a).powi(2)).sqrt());
                     }
@@ -4621,7 +4729,7 @@ impl Brain {
                     let t_fight =
                         raider.map_or(0.0, |rd| rd.health / with_rd.dps.max(f32::EPSILON));
                     let t_meet = (t_u.max(t_raider) + t_fight).min(t_kill);
-                    let gs_new = guard_react(at, t_meet, react, Some(c)).strength();
+                    let gs_new = with_raider(guard_react(at, t_meet, react, Some(c)), t_meet, react).strength();
                     let l = if a > gs_new {
                         (m + um) * (1.0 - (1.0 - (gs_new / a).powi(2)).sqrt())
                     } else {

@@ -115,6 +115,9 @@ pub struct World {
     /// bumped when an enemy is first known or is gone (killed, or a ghost let go): a builder's pick weighs the foes it
     /// knows, and one weighed before is weighed again only when this or another of its inputs changed (`Brain::pick_key`)
     pub enemy_gen: u64,
+    /// the same for an armed enemy, or one not yet known by kind (a radar dot, a ghost heard): what a spot's hold reads
+    /// (`memo::Forget::SpotNews`). A solar or an extractor of theirs seen first raids no spot
+    pub armed_gen: u64,
     /// metal value of enemy units we killed / of ours lost
     pub killed_m: f32,
     /// the part of `killed_m` that was their army (armed, mobile, not a builder)
@@ -410,6 +413,7 @@ impl World {
             e.los = false;
             e.radar = false;
         }
+        let scope_prev = crate::tape::scope_enter("w.enemies");
         for id in seen {
             let in_los = los.contains(&id);
             if self.dying.contains(&id) {
@@ -456,6 +460,9 @@ impl World {
             let was = self.known.get(&id).copied().unwrap_or(-1);
             if !self.enemies.contains_key(&id) {
                 self.enemy_gen += 1;
+                if defs.get(was).is_none_or(|d| d.is_armed()) {
+                    self.armed_gen += 1;
+                }
             }
             let e = self.enemies.entry(id).or_insert(Enemy {
                 id,
@@ -505,6 +512,7 @@ impl World {
                 }
             }
         }
+        crate::tape::scope_leave(scope_prev);
         // our allies' units, as a player sees an ally's base: the list each read (moving state), each new unit's kind and,
         // for a building, its place asked once (a building stays where it stands)
         if allies {
@@ -589,6 +597,9 @@ impl World {
         self.hit_reach.remove(&id);
         if let Some(e) = self.enemies.remove(&id) {
             self.enemy_gen += 1;
+            if defs.get(e.def).is_none_or(|d| d.is_armed()) {
+                self.armed_gen += 1;
+            }
             if let Some(d) = defs.get(e.def) {
                 self.killed_m += d.value(defs.e_per_m);
                 if d.mobile && d.is_armed() && !d.builder {

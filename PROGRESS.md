@@ -5,6 +5,40 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-08: v1a02 lost at 22:40; nothing runs 13,000 times a minute; their commander hunted; spots counted once
+
+- **v1a02** (real 1v1 against BARb hard, Comet Catcher Remake 1.8, 36596c3): **loss** at 22:40. The commander died at
+  home to a Banisher in BARb's tier-2 push. Killed/lost 4,957/23,117 metal (0.21). No defensive building all game. Under
+  the same-map winners on both from 4:00. Spectator: [docs/spectator/v1a02.md](docs/spectator/v1a02.md).
+- **Nothing 13,000 times a game minute** (owner: "nothing is allowed to run 13k a minute"). `perf_check` fails any
+  `[ANV-TIME] jobs` part at `CALLS_MAX` (13,000) or more. What ran that often was the same work again for news that
+  changed nothing:
+  - Spot holds, extractor facts and a constructor's spot values are forgotten at a spot news but not at a claim
+    (`Forget::SpotNews`). 81 of 85 news were claims (v1a02 replayed, 19:00), and each one wiped every spot's value
+    (`cv.hold` 38,778 calls a minute).
+  - The hold memo is not keyed by the whole-army share (`whole`), which is the answer only where nothing of theirs
+    comes. `held.def` was 14,427 a minute.
+  - Each spot is one job of the kind worth most there. Each spot was valued at both prices in one walk.
+  - Walks from labs and sites to spots are kept (`ground_walks`).
+  - Raider saves are searched best first.
+  - The busiest parts afterwards: v1a01 `rd.guard` 12,663; v1a02 `att.path` 11,160. Slowest frames 32 ms (v1a01) and
+    28 ms (v1a02).
+  - The questions-per-unit growth rule still reads over from minute 12 on v1a02, as it did before. Its base is minutes
+    9-11, before any fight, and the over-minutes are the fighting minutes (intercepts).
+- **Spots counted once.** A constructor's spot was one job per extractor kind it builds (a Metal Extractor and again an
+  Exploiter or Twilight), so its schedule took the same spot twice and every lab's constructor value was about doubled.
+  - In memory on v1a01: team 0 (Armada) has 20.4 metal/s at 5:00 (HEAD 13.5).
+  - Team 1 (Cortex) now opens with a Hovercraft Platform (`corhp v=15595`, Bot Lab 9,847, HEAD's Bot Lab 37,227). Its
+    fast Construction Hovercraft reaches spots first.
+  - Then it fed 31 of 32 Halberds and 26 of 30 Construction Hovercraft one at a time to team 0's army at its own base by
+    10:00. Open: an army that can't win at home trickling into the fight.
+- **Their commander hunted.** With every building of theirs dead, the army stood at their start box while the commander
+  walked away. The in-memory 1v1 on v1a02 ran to 40:00 unfinished (m1v1n).
+  - Each look is now kept with its frame. A look rules a building out for good, and the commander out of a disk that
+    shrinks with its speed since the look.
+  - The army and the scout go to the nearest point no aged look covers (wiki *army*, *scouting*).
+  - In memory: v1a02 won at 17:33 (m1v1o), v1a01 at 13:09 (m1v1p, was 30:42).
+
 ## 2026-12-08: the real 1v1 v1a01 lost; raiders in sight went unanswered; the save counts their reaction time
 
 - **v1a01** (real 1v1 against BARb hard, Comet Catcher Remake 1.8, 9ddd012): **loss** at 38:17. Killed/lost 14,361/56,730

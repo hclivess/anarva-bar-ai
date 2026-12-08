@@ -36,6 +36,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CORE = os.path.join(ROOT, "core-rs")
 FPS = 30  # engine fact: frames per game second
 FRAME_MS = 1000.0 / FPS
+# the owner's bound on any part's calls a game minute (2026-12-08); a tool setting, not a decision
+CALLS_MAX = 13000
 
 # the largest recorded games, by units at their end: rs266 is the game that froze (both teams are Anarvā)
 DEFAULT = ["runs/rs266/g00:1", "runs/rs266/g00:0"]
@@ -294,6 +296,21 @@ def main():
         if top:
             print(f"  heaviest minute's parts (ms/calls): " + " ".join(f"{k}={ms}/{n}" for ms, n, k in top))
         failed |= bool(bad)
+        # no part runs 13,000 times a game minute (owner, 2026-12-08: "nothing is allowed to run 13k a minute", after
+        # `rd.guard` read 13,260 calls in one minute of v1a01 replayed): a part called that often is a decision redone
+        # for each of what exists, not for what changed, however cheap each call
+        many = sorted(((n, k, f) for f, ps in parts.items() for ms, n, k in ps if n >= CALLS_MAX), reverse=True)
+        if many:
+            seen = {}
+            for n, k, f in many:
+                seen.setdefault(k, (n, f, sum(1 for _, k2, _ in many if k2 == k)))
+            print(f"{game}: parts at {CALLS_MAX} calls a minute or more: " + " ".join(
+                f"{k}={n}@{f / FPS / 60:.0f}:00({c} min)" for k, (n, f, c) in seen.items()))
+        else:
+            print(f"{game}: no part at {CALLS_MAX} calls a minute (the most: " + ", ".join(
+                f"{k}={n}" for n, k in sorted(((max(n for f2, ps2 in parts.items() for _, n, k2 in ps2 if k2 == k), k)
+                                                for k in {k for ps in parts.values() for _, _, k in ps}), reverse=True)[:3]) + ")")
+        failed |= bool(many)
     # a pass on a tape without the engine's time is not a pass: the game is recorded again
     print("FAIL" if failed else ("UNMEASURED (no engine time on " + ", ".join(unmeasured) + ")") if unmeasured else "PASS")
     sys.exit(1 if failed or unmeasured else 0)

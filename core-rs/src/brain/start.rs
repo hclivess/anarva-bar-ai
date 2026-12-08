@@ -415,7 +415,7 @@ fn value_why(
                 if lb >= theirs.min(ally).min(h) || net(i, lb) <= 0.0 {
                     lb
                 } else {
-                    t + walk(u, c, &items[i].0) + build
+                    t + walks_from(b, g, u, c, &items)[i] + build
                 }
             });
             let (x, z) = (items[i].0.x, items[i].0.z);
@@ -448,13 +448,13 @@ fn value_why(
         // `com_route` keeps its legs under, the places being `places`' for the same commander), so the 829 candidates
         // walk each leg once (vfy278: 93k path queries before the start, nearly all legs asked again per candidate)
         let w = if a == n {
-            walk(com, c, &items[i].0)
+            walks_from(b, g, com, c, &items)[i]
         } else {
             // (keyed by the places' index among all of `places`, as `com_route` keys them)
             let key = (com.id, gi[a] as u32, gi[i] as u32);
             let kept = b.route_walks.peek(&key);
             kept.unwrap_or_else(|| {
-                let w = walk(com, &items[a].0, &items[i].0);
+                let w = { let _t = super::econ::TimeOnDrop::new(b, "start.leg"); walk(com, &items[a].0, &items[i].0) };
                 // (a walk whose path the look's share refused is the straight line: not kept)
                 if !b.budget.cut() {
                     b.route_walks.put(key, w);
@@ -760,7 +760,7 @@ fn their_times(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h: f32) 
             if let Some((ct, u)) = first_con_of(b, their) {
                 for (i, ti) in t.iter_mut().enumerate() {
                     *ti = ti.min(
-                        ct + walk(u, &q, &items[i].0)
+                        ct + { let _t = super::econ::TimeOnDrop::new(b, "start.their_con"); walk(u, &q, &items[i].0) }
                             + items[i].2 / u.build_speed.max(f32::EPSILON),
                     );
                 }
@@ -792,7 +792,7 @@ fn their_times(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h: f32) 
                         if lb >= best {
                             break;
                         }
-                        best = best.min(walk(their, &pts[k], &it.0));
+                        best = best.min({ let _t = super::econ::TimeOnDrop::new(b, "start.box"); walk(their, &pts[k], &it.0) });
                     }
                     best + build_s(it)
                 })
@@ -802,6 +802,14 @@ fn their_times(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h: f32) 
     };
     spent(b, "start_their", t_their);
     t
+}
+
+/// `prefix` + `scope` as a name that lives for the game: made once per pair (bounded by the parts' names)
+pub(super) fn by_scope(prefix: &'static str, scope: &'static str) -> &'static str {
+    thread_local! {
+        static NAMES: std::cell::RefCell<crate::det::HashMap<(&'static str, &'static str), &'static str>> = Default::default();
+    }
+    NAMES.with(|n| *n.borrow_mut().entry((prefix, scope)).or_insert_with(|| Box::leak(format!("{prefix}{scope}").into_boxed_str())))
 }
 
 /// Adds the time from `t` to the start reasoning's part `part` (logged at the start as `[ANV-START] ms`)
@@ -828,6 +836,34 @@ fn walk_s(b: &Brain, g: &Game, u: &Def, from: &Vec3, to: &Vec3) -> f32 {
             .unwrap_or(from.d2(to))
     };
     (l - u.build_distance).max(0.0) / u.speed.max(f32::EPSILON)
+}
+
+/// The seconds `u` walks from the candidate start `c` to each of `items` (`walk_s`), worked out once per builder kind
+/// and candidate and kept for the game: the start's searches (ours, then theirs as their best reply, then ours again
+/// against it) read the same candidate's walks, and its bound and its route read each place's. Asked pair by pair, the
+/// start walked 287,877 times on v1a02 (Comet Catcher, 476 candidates, ~80 places each: `start.leg0` 167,881, `start.con`
+/// 110,271), the same pairs two and three times over; the places a candidate weighs are a fact of the candidate (the map's
+/// spots and the water nearest it), so the walks are made at once from the fields to the places (`walk_len_in`)
+fn walks_from(b: &Brain, g: &Game, u: &Def, c: &Vec3, items: &[Item]) -> std::rc::Rc<Vec<f32>> {
+    let key = (u.id, c.x as i32, c.z as i32, items.len() as i32);
+    if let Some(v) = b.start_walks.peek(&key) {
+        return v;
+    }
+    let _t = super::econ::TimeOnDrop::new(b, "start.walks");
+    let v: Vec<f32> = items
+        .iter()
+        .map(|it| {
+            let l = if u.path_type < 0 || !ground_of(b, g).knows(u.path_type) {
+                c.d2(&it.0)
+            } else {
+                walk_len_in(b, g, u.path_type, *c, it.0, u.build_distance).unwrap_or(c.d2(&it.0))
+            };
+            (l - u.build_distance).max(0.0) / u.speed.max(f32::EPSILON)
+        })
+        .collect();
+    let v = std::rc::Rc::new(v);
+    b.start_walks.put(key, v.clone());
+    v
 }
 
 /// The ground model, made once from the slope map and the heightmap read once
@@ -926,13 +962,29 @@ pub(super) fn walk_len(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, goal:
     if !ground_of(b, g).knows(pt) {
         return b.path_len(g, pt, from, to, goal);
     }
+    // a walk over the ground read once is a fact of the map (the model has no buildings): kept while in use, as a player
+    // remembers how far things are. Read afresh at each look, the lab's constructor pick walked from the same lab sites to
+    // the same spots on every spot news (v1a02 replayed, 18:00-19:00: `walk_len=37317`, `walk_len@cv.full=15041`)
+    let key = (ground_of(b, g).canon(pt), from.x as i32, from.z as i32, to.x as i32, to.z as i32, goal as i32);
+    if let Some(l) = b.kept(&b.ground_walks, &key) {
+        return l;
+    }
+    let t_len = std::time::Instant::now();
+    let l = walk_len_in(b, g, pt, from, to, goal);
+    spent(b, "walk_len", t_len);
+    // and under the part that asked (`walk_len@cv.full`): a walk count names the decision walking, once per part name
+    spent(b, by_scope("walk_len@", crate::tape::scope()), t_len);
+    b.ground_walks.put(key, l);
+    l
+}
+
+/// `walk_len` over the ground model, not counted on its own: a read of the field kept to `to` at `from` (~0.24 us,
+/// v1a02's start: 287,877 in 69 ms), for a part that counts the reads it makes as one (`walks_from`)
+fn walk_len_in(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, goal: f32) -> Option<f32> {
     let (co, f) = walk_field(b, g, pt, to)?;
     let (w, h) = (ground_of(b, g).w, ground_of(b, g).h);
     let straight = from.d2(&to);
-    let t_len = std::time::Instant::now();
-    let l = co.length(w, h, &f, from, to).map(|l| (l - goal).max(straight));
-    spent(b, "walk_len", t_len);
-    l
+    co.length(w, h, &f, from, to).map(|l| (l - goal).max(straight))
 }
 
 /// The walk's course from `from` to within `goal` of `to` for move type `pt`, over the same pieces and field as its
@@ -1247,7 +1299,7 @@ fn com_route(
             if best.is_some_and(|b| bound < b.0) {
                 break;
             }
-            let s = items[left[k]].2 / u.build_speed.max(f32::EPSILON) + walk(from, &at, left[k]);
+            let s = items[left[k]].2 / u.build_speed.max(f32::EPSILON) + { let _t = super::econ::TimeOnDrop::new(b, "start.route"); walk(from, &at, left[k]) };
             let v = r(left[k], s);
             if best.is_none_or(|b| v > b.0 || (v == b.0 && k > b.1)) {
                 best = Some((v, k, s));

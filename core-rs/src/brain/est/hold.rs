@@ -29,10 +29,15 @@ impl Brain {
             mex.id,
             raid.iter().map(|&(k, w)| (k, w.to_bits())).collect(),
             raid_hp.to_bits(),
-            whole.to_bits(),
             guard.map_or(-1, |t| t.id),
         );
-        self.memo(&self.held_cache, key, "memo.held_miss", 0.0, || self.spot_held(at, mex, raid, raid_hp, whole, None, None, guard))
+        // `whole` is the answer only where nothing of theirs comes or stands there, so it is no key: kept as NaN for
+        // "no fight" and read as `whole` here. Keyed by it, every unit built or lost moved the share and every spot's
+        // hold was worked out again (v1a01 replayed, 18:00: `held.def` 14,427 a game minute, `memo.held_miss` 7,324)
+        let v = self.memo(&self.held_cache, key, "memo.held_miss", 0.0, || {
+            self.spot_held(at, mex, raid, raid_hp, f32::NAN, None, None, guard)
+        });
+        if v.is_nan() { whole } else { v }
     }
 
     /// What a spot holds for an extractor `d` put up by a builder of kind `b` this update, whoever the builder is: the

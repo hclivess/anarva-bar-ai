@@ -98,6 +98,13 @@ than the way itself plus `2 x los` (ground path length by the member's move type
 start is kept for the wedged test.
 **Log:** `[ANV-SCOUT] f= send <name>#id to (x,z) t= cost= guessed= seen= looked=` (army.rs:1707).
 
+## Hunting their commander
+
+With none of their buildings left (deathmode com), `scout` takes the commander hunt's point (`com_hunt`, army.rs) when
+no spot of their box is left to look at, and it is sent even when the guessed metal is below the trip's cost: the
+commander is the game. Each look is kept with its frame (`army.looked: (place, sight, frame)`); a newer look that
+contains an older one replaces it, so the list is bounded by the map's area over the sight. See [army.md](army.md).
+
 ## What sight feeds
 
 What the scout sees updates enemy memory, `refine_enemy_home`, their income estimate and the army's estimate

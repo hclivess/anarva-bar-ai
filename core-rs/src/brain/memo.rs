@@ -32,6 +32,11 @@ pub enum Forget {
     /// out again for each builder's pick: 1,598 constructor values over 105,437 spot holds for 186 picks (sim d12,
     /// vs113 tape, 12:00)
     News,
+    /// at each piece of that news but the claims (`Brain::spot_news`): what one spot is worth to a new constructor, its
+    /// hold and its value at a lab's walk. A claim takes its spot out of the open spots each call reads before its cache,
+    /// and changes no other spot's worth; forgotten at every claim, each builder's pick wiped every spot's value for the
+    /// next (v1a02 replayed 19:00: 81 of 85 news were claims, `cv.hold=38778` and `cv.line=38778` calls a game minute)
+    SpotNews,
     /// kept while in use, across updates (`Brain::period`): once the store holds twice what it held after its last trim,
     /// what was not asked at the update just before the new one is let go (anything that grows without limit is
     /// unacceptable: owner, 2026-12-02). `turn_keeping` says which entries stay whatever their use (a field to a spot:
@@ -74,7 +79,7 @@ impl<K: Hash + Eq, V> Memo<K, V> {
             return;
         }
         match self.forget {
-            Forget::Update | Forget::Frame | Forget::Stamp | Forget::News => i.map.clear(),
+            Forget::Update | Forget::Frame | Forget::Stamp | Forget::News | Forget::SpotNews => i.map.clear(),
             Forget::Unused => {
                 if i.base == 0 {
                     i.base = i.map.len();

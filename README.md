@@ -782,9 +782,13 @@ e2e003: lab 20 s / 22 s, first extractor 70 / 68, first Constructor Bot 72 / 73,
 
 #### `perf_check.py`: the AI's time and questions at scale
 Replays a recorded game through the current code (`decide`) and fails on any frame over the engine's 33.3 ms, any
-fixed fact asked twice, or questions (and questions asked again) a unit in use above the first half's busiest minutes
+fixed fact asked twice, questions (and questions asked again) a unit in use above the first half's busiest minutes
 (see
-[engine-questions.md](docs/wiki/engine-questions.md)). `--cost` measures what one look of each kind costs
+[engine-questions.md](docs/wiki/engine-questions.md)), or any part of the AI (`[ANV-TIME] jobs`, by name) called 13,000
+times or more in a game minute (`CALLS_MAX`; owner, 2026-12-08: "nothing is allowed to run 13k a minute"): a count
+that high is work done again for what nothing changed, or done per item where one decision covers them, and it prints
+every part over it with its minute (v1a02's fight at our base, 18:00-19:00, had `walk_len` 37,317, `cv.line` and
+`cv.hold` 20,868, `cv.full` 15,041 before the spot loop was made one job per spot and the ground walks were kept). `--cost` measures what one look of each kind costs
 (its 99th percentile) and fails when it is above `LOOK_MS`. Must pass before every install.
 Each frame is timed by the replaying thread's own CPU cycles (`core-rs/src/clock.rs`, `decide --wall` for the wall
 clock), so it can run while BAR is open: on the wall clock the owner's game made the same frames up to 7x slower (rs275

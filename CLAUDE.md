@@ -303,7 +303,10 @@ is a decision nobody made.
 - **No frame over 33 ms** (owner, 2026-12-02: "after you resolve it we need a performance test so it never crawls back"):
   `python -I tools/perf_check.py runs/v2a03/g00:0 --to 35:00` must PASS before every install (v2a03, recorded 2026-12-08 by 0851f39, a 35:22 real 2v1, the first gate tape of three teams; before it vs109, recorded 2026-12-07 by 51903ca, a 39:14 game; before it vs108, recorded by 32d71f6, a 38:02 game; before it vs107, recorded by 8e4a802, a 38:09 game; before it vs106, recorded by fd503ea, a 33:42 game; before it vs104, recorded by 4ad379a, a 30:49 game: every question answered from its tape; vs102 and vs103 left their tapes from 4ad379a on, 18-25k build checks unanswered). Work is spread over frames
   by count (a share of the last update's), never by the clock: the same game decides the same on any machine (owner:
-  "i think the catch up actually ruins your entire decision tree").
+  "i think the catch up actually ruins your entire decision tree"). **No part runs 13,000 times a game minute** (owner,
+  2026-12-08: "nothing is allowed to run 13k a minute"): `perf_check` fails on any `[ANV-TIME] jobs` part at
+  `CALLS_MAX` or more; such a count is work done again for what nothing changed, or done per item where one decision
+  covers them.
 - **Querytardation and querytardation creep** (owner, 2026-12-04: "remove querytardation such as that ours re-searches the full
   order on every look", "note the term querytardation ... and the term \"querytardation creep\""). *Querytardation*: asking,
   searching or deciding again what nothing has changed: a requery with no reason to have moved, a plan thrown away

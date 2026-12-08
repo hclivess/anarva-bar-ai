@@ -20,7 +20,7 @@ pub type Timed = (f64, u32);
 /// A build-site query: def, anchor x and z, radius, facing.
 pub type SiteKey = (i32, i32, i32, i32);
 /// `spot_held`'s inputs as bits: the spot, the extractor, the raid, its hp, the share held without it, the tower by it
-pub type HeldKey = (u32, u32, i32, Vec<(i32, u32)>, u32, u32, i32);
+pub type HeldKey = (u32, u32, i32, Vec<(i32, u32)>, u32, i32);
 /// a spot's win-back inputs as bits: the spot, when their first raider is ready, its speed, the share held
 pub type BackKey = (u32, u32, u32, u32, u32);
 /// what a spot holds for an extractor of one kind put up by a builder of one kind this update, whoever the builder is
@@ -226,6 +226,9 @@ pub struct Brain {
     /// each walk's length (`path_len`), by (move type, from, to, goal): a fact of the ground, kept while in use and let
     /// go where a building can have turned it (`forget_ground`)
     pub path_cache: memo::Memo<PathKey, Option<f32>>,
+    /// each walk's length over the ground read once (`start::walk_len`), by (move type, from, to, goal): the ground model
+    /// has no buildings, so a walk is a fact of the map, kept while in use
+    pub ground_walks: memo::Memo<PathKey, Option<f32>>,
     /// each move type's largest walker half-diagonal (`pt_half`)
     pub pt_halves: memo::Memo<i32, f32>,
     /// each walk's course (its waypoints) and the update it was last asked in (`walk_route`): kept like the lengths,
@@ -236,7 +239,7 @@ pub struct Brain {
     pub raid_first_cache: memo::Memo<(u32, u32, u32, u32), (Vec<(i32, f32)>, f32, f32)>,
     /// `Brain::front_lead`: the frame it was worked out on and their largest lead over our fighters at any building of ours
     pub front_cache: std::cell::Cell<(i32, f32)>,
-    /// `spot_held` this frame by its inputs (`spot_held_memo`): the same spot, raid and extractor for every builder
+    /// `spot_held` by its inputs (`spot_held_memo`): the same spot, raid and extractor for every builder, until a spot news
     pub held_cache: memo::Memo<HeldKey, f32>,
     /// the frame's share of looks and the pick's charge (`budget::Budget`)
     pub budget: budget::Budget,
@@ -246,6 +249,8 @@ pub struct Brain {
     pub pick_period: std::cell::Cell<i32>,
     /// the pick's news (`memo::Forget::News`): its count and the key it was last read at
     pub news: std::cell::Cell<(i64, Option<u64>)>,
+    /// the same without the claims (`memo::Forget::SpotNews`): what one spot is worth to a new constructor
+    pub spot_news: std::cell::Cell<(i64, Option<u64>)>,
     pub pick_frame: std::cell::Cell<i32>,
     /// the attempts the pick under way has taken (`[ANV-CUTS]` when it ends or is dropped)
     pub pick_tries: std::cell::Cell<u32>,
@@ -293,7 +298,9 @@ pub struct Brain {
     /// a spot's facts for the extractor pick, by (spot, builder kind, extractor kind), for the update (`MexFacts`): the
     /// same for every builder of a kind, worked out once instead of at each builder's pick (rs275 replayed, 33:00:
     /// `mex=7272/2596` ms/picks a game minute over 226,676 spots). Bounded by the spots and the kinds
-    pub mex_facts: memo::Memo<(usize, i32, i32), std::rc::Rc<MexFacts>>,
+    /// and the share held, the raider's speed and when it can come (their bits), kept until a spot news (as the
+    /// constructor's spot holds are, `spot_hold_cache`)
+    pub mex_facts: memo::Memo<(usize, i32, i32, u32, u32, u32), std::rc::Rc<MexFacts>>,
     /// `raid_by`'s part that doesn't read the time asked, by place for the frame: each known armed enemy's walk there (in
     /// the world's order), the fighter metal known, the kinds seen, whether their commander is known. Walked over every
     /// enemy at each call, the commander's round trip at every spot alone was `mex.r.com=421/123239` ms a game minute
@@ -407,6 +414,9 @@ pub struct Brain {
     /// the walks between two places of the start model's routes (unit kind, place, place -> seconds): the places are the
     /// map's spots and Tidal sites, so it holds at most their number squared per commander kind
     pub route_walks: memo::Memo<(i32, u32, u32), f32>,
+    /// the start's walks from each candidate to its places, by builder kind (`start::walks_from`): bounded by the
+    /// candidates of the boxes
+    pub start_walks: memo::Memo<(i32, i32, i32, i32), std::rc::Rc<Vec<f32>>>,
     /// what each commander kind builds on the way in the start model (`start::places`), made once from fixed facts: one
     /// entry a commander kind
     pub places_kept: memo::Memo<i32, std::rc::Rc<(Vec<start::Item>, f32)>>,
@@ -925,6 +935,7 @@ impl Brain {
             site_fail: Default::default(),
             wall_seen: Default::default(),
             path_cache: memo::Memo::new("path_cache", memo::Forget::Unused),
+            ground_walks: memo::Memo::new("ground_walks", memo::Forget::Unused),
             pt_halves: memo::Memo::new("pt_halves", memo::Forget::Never),
             walk_routes: memo::Memo::new("walk_routes", memo::Forget::Unused),
             raid_path_cache: Default::default(),
@@ -944,11 +955,12 @@ impl Brain {
             e_low: std::cell::Cell::new((-1, 0.0, 0.0)),
             raid_first_cache: memo::Memo::new("raid_first_cache", memo::Forget::Update),
             front_cache: std::cell::Cell::new((-1, f32::NEG_INFINITY)),
-            held_cache: memo::Memo::new("held_cache", memo::Forget::Update),
+            held_cache: memo::Memo::new("held_cache", memo::Forget::SpotNews),
             budget: Default::default(),
             hold_seen: Default::default(),
             pick_period: std::cell::Cell::new(0),
             news: std::cell::Cell::new((0, None)),
+            spot_news: std::cell::Cell::new((0, None)),
             pick_frame: std::cell::Cell::new(0),
             pick_tries: std::cell::Cell::new(0),
             pick_at: (Vec3::default(), 0.0),
@@ -977,7 +989,7 @@ impl Brain {
             weighed_on: Default::default(),
             epoch: -1,
             back_cache: memo::Memo::new("back_cache", memo::Forget::Update),
-            mex_facts: memo::Memo::new("mex_facts", memo::Forget::Update),
+            mex_facts: memo::Memo::new("mex_facts", memo::Forget::SpotNews),
             raid_by_base: memo::Memo::new("raid_by_base", memo::Forget::Frame),
             raid_way_cache: memo::Memo::new("raid_way_cache", memo::Forget::Never),
             behind_cache: memo::Memo::new("behind_cache", memo::Forget::Never),
@@ -988,8 +1000,8 @@ impl Brain {
             fighter_vals: memo::Memo::new("fighter_vals", memo::Forget::Frame),
             fight_of_cache: memo::Memo::new("fight_of_cache", memo::Forget::Frame),
             whole_force_cache: memo::Memo::new("whole_force_cache", memo::Forget::Frame),
-            spot_hold_cache: memo::Memo::new("spot_hold_cache", memo::Forget::News),
-            cv_spot_cache: memo::Memo::new("cv_spot_cache", memo::Forget::News),
+            spot_hold_cache: memo::Memo::new("spot_hold_cache", memo::Forget::SpotNews),
+            cv_spot_cache: memo::Memo::new("cv_spot_cache", memo::Forget::SpotNews),
             enemy_cache: Default::default(),
             force_cache: Default::default(),
             met_cache: Default::default(),
@@ -998,6 +1010,7 @@ impl Brain {
             plan_pace: Default::default(),
             their_route: Default::default(),
             route_walks: memo::Memo::new("route_walks", memo::Forget::Never),
+            start_walks: memo::Memo::new("start_walks", memo::Forget::Never),
             places_kept: memo::Memo::new("places_kept", memo::Forget::Never),
             ground: Default::default(),
             coarse: memo::Memo::new("coarse", memo::Forget::Never),
@@ -1452,6 +1465,7 @@ impl Brain {
             memo::Forget::Never | memo::Forget::Stamp => 0,
             memo::Forget::Update => self.memo_period() as i64,
             memo::Forget::News => self.news.get().0,
+            memo::Forget::SpotNews => self.spot_news.get().0,
             memo::Forget::Frame => self.epoch as i64,
             memo::Forget::Unused => self.period() as i64
         }
@@ -2506,7 +2520,7 @@ impl Brain {
         // lab; read open for those, it became their base, 1,130 from (6899,684)). One that saw a lab there keeps it open
         // (rs226: their real base (32,1952) found by a look at f=8850, then ruled out by that same look)
         let open = |p: &Vec3| {
-            !self.army.looked.iter().any(|(l, r)| {
+            !self.army.looked.iter().any(|(l, r, _)| {
                 l.d2(p) < r + reach && !self.their_built.values().any(|&(b, _, lab)| lab && b.d2(p) < r + reach)
             })
         };
@@ -4052,6 +4066,7 @@ impl Brain {
         let known = self.world.enemies.contains_key(&id);
         if !known {
             self.world.enemy_gen += 1;
+            self.world.armed_gen += 1;
         }
         self.world.enemies.insert(
             id,
@@ -4099,6 +4114,7 @@ impl Brain {
         for id in gone {
             self.world.enemies.remove(&id);
             self.world.enemy_gen += 1;
+            self.world.armed_gen += 1;
             self.world.ghosts.retain(|h| h.id != id);
             g.log(&format!("[ANV-HEARD] f={} #{id} gone", g.frame));
         }

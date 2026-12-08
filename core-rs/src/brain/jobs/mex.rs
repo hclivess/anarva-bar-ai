@@ -82,9 +82,12 @@ impl Brain {
                 // a spot inside the reach of an enemy tower we have seen is theirs from the start: what goes up there,
                 // and the builder putting it up, is under fire at once (rs068: armamex@4312,1832 by a Twin Guard, the
                 // army sent to defend it lost 17 Pawns, 9 to the tower)
-                // the spot's facts for this builder's kind, worked out once an update (`mex_facts_at`)
+                // the spot's facts for this builder's kind (`mex_facts_at`), worked out again at a spot news or when the
+                // share held, the raider's speed or the time it can come has moved (its inputs), not at each update: read
+                // afresh each update, `held.def` ran 14,818 times a game minute (v1a01 replayed, 18:00), 7,468 of them
+                // the same spots' holds missed again for the next update
                 let f = {
-                    let key = (si, b.id, d.id);
+                    let key = (si, b.id, d.id, held.to_bits(), raider.to_bits(), ready.to_bits());
                     match self.kept(&self.mex_facts, &key) {
                         Some(f) => f,
                         None => {
