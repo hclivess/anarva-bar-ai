@@ -502,6 +502,43 @@ impl Brain {
         f
     }
 
+    /// Their cheapest energy, in metal per e/s of net yield, among their faction's buildings (infinite: none).
+    pub fn their_e_cost(&self) -> f32 {
+        let pre = self.def(self.their_com).and_then(|d| d.name.get(..3)).unwrap_or("");
+        self.defs.all.iter().filter(|d| d.name.starts_with(pre) && !d.mobile && !d.factory && d.make_e - d.upkeep_e > 0.0)
+            .map(|d| d.cost_m / (d.make_e - d.upkeep_e)).fold(f32::INFINITY, f32::min)
+    }
+
+    /// The metal in buildings their income shows they own and we have not seen: the extractors behind their income above
+    /// their commander's make (at the mean spot's yield, their cheapest extractor) with the energy that pays their upkeep
+    /// (their cheapest energy), less those seen; and their tier-1 lab while none of theirs is seen. A player reading their
+    /// income knows it stands on extractors, not towers. Shared by the tier-2 lab race (`econ.rs`) and their unseen
+    /// towers (`base_unseen` in the attack)
+    pub fn their_eco_unseen_m(&self) -> f32 {
+        let pre = self.def(self.their_com).and_then(|d| d.name.get(..3)).unwrap_or("");
+        let theirs_of = |d: &&Def| d.name.starts_with(pre) && !d.mobile;
+        let tier = |d: &Def| d.param("techlevel").and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(1.0).floor();
+        let mex = self.defs.all.iter().filter(theirs_of).filter(|d| d.is_mex() && d.extracts > 0.0)
+            .min_by(|x, y| x.cost_m.total_cmp(&y.cost_m));
+        let spot_m = self.spots.iter().map(|s| s.metal).sum::<f32>() / self.spots.len().max(1) as f32;
+        let com_m = self.def(self.their_com).map_or(0.0, |d| d.make_m);
+        let e_cost = self.their_e_cost();
+        let upkeep = |d: &Def| if e_cost.is_finite() { d.upkeep_e.max(0.0) * e_cost } else { 0.0 };
+        let owned_mex = mex.map_or(0.0, |x| {
+            let n = (self.their_m_inc - com_m).max(0.0) / (spot_m * x.extracts).max(f32::EPSILON);
+            n * (x.cost_m + upkeep(x))
+        });
+        let seen_mex: f32 = self.world.enemies.values().filter_map(|e| self.def(e.def)).filter(|d| d.is_mex())
+            .map(|d| d.cost_m + upkeep(d)).sum();
+        let lab1 = if self.world.enemies.values().any(|e| self.def(e.def).is_some_and(|d| d.factory)) {
+            0.0
+        } else {
+            self.defs.all.iter().filter(theirs_of).filter(|d| d.factory && tier(d) == 1.0)
+                .map(|d| d.cost_m).fold(f32::INFINITY, f32::min)
+        };
+        (owned_mex - seen_mex).max(0.0) + if lab1.is_finite() { lab1 } else { 0.0 }
+    }
+
     pub fn strength_per_metal(&self, d: &Def) -> f32 {
         let mix = self.enemy_mix();
         (self.dps_vs(d, &mix) * d.health).sqrt() / d.value(self.defs.e_per_m).max(f32::EPSILON)
@@ -721,8 +758,11 @@ impl Brain {
             })
             .collect();
         self.prior_note.replace(format!(
-            "[inc={:.1} earned={so_far:.0} static={seen_static:.0} builders={seen_b:.0} shown={shown:.0} dead={dead:.0} rate={rate:.2} cap={cap:.2} made={:.0} budget={budget:.0} unplaced={unplaced:.0} bound={bound_m:.0} fs={:.0} fe={:.0} mix={}]",
+            "[inc={:.1}(seen={:.1} com={:.1} floor={:.1}) earned={so_far:.0} static={seen_static:.0} builders={seen_b:.0} shown={shown:.0} dead={dead:.0} rate={rate:.2} cap={cap:.2} made={:.0} budget={budget:.0} unplaced={unplaced:.0} bound={bound_m:.0} fs={:.0} fe={:.0} mix={}]",
             self.their_m_inc,
+            self.their_inc_parts[0],
+            self.their_inc_parts[1],
+            self.their_inc_parts[2],
             made.min(1e9),
             fs.strength(),
             fe.strength(),
@@ -3890,7 +3930,21 @@ impl Brain {
                     Force::default()
                 } else {
                     let seen_t = force_us(&kinds);
-                    let k = self.enemy_ctx().static_unseen_m * (armed_m / all_m) / armed_m;
+                    // ...of what is left once the buildings their income shows (extractors, the energy their spending
+                    // burns at the energy-to-metal of what we have seen them build, their lab) are taken off: a player
+                    // knows an income stands on an economy. Spread at the armed share seen, the towers at the front we
+                    // happen to see, it read 17,963-18,091 strength unseen at their base at 9:29 against 1,190 metal of
+                    // defence in truth (v1a12 f=17017), and their commander could never be attacked
+                    let (sm, se) = self.world.enemies.values().filter_map(|e| self.def(e.def))
+                        .fold((0.0f32, 0.0f32), |(m, e), d| (m + d.cost_m, e + d.cost_e));
+                    let e_cost = self.their_e_cost();
+                    let e_seen: f32 = self.world.enemies.values().filter_map(|e| self.def(e.def))
+                        .filter(|d| !d.mobile && !d.factory && d.make_e - d.upkeep_e > 0.0)
+                        .map(|d| d.make_e - d.upkeep_e).sum();
+                    let e_need = self.their_m_inc * se / sm.max(f32::EPSILON);
+                    let energy = if e_cost.is_finite() { (e_need - e_seen).max(0.0) * e_cost } else { 0.0 };
+                    let towers = (self.enemy_ctx().static_unseen_m - self.their_eco_unseen_m() - energy).max(0.0);
+                    let k = towers * (armed_m / all_m) / armed_m;
                     Force {
                         dps: seen_t.dps * k,
                         hp: seen_t.hp * k,

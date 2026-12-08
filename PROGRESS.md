@@ -46,6 +46,25 @@ against the second-strongest group, hunts bound to their target. Adopt as struct
 
 Tests 28 pass; perf_check v1a04 PASS (slowest frame 28 ms; the most `q:Unit_getPos@w.refresh` 12,795).
 
+### Their income checked against the spots we saw; their economy before their towers
+
+- Why v1a12's army never attacked, read on its tape (`decide`): every building target's guard was their whole army
+  (~1,800 strength) and ~1,100 of towers against our pass group's 1,280-1,473, and their unseen commander carried
+  17,963-18,091 strength of unseen towers at 9:29 against 1,190 metal of defence in truth (`defM`).
+- Their income (`inc=`, now logged `inc=x(seen= com= floor=)`): the commander's chain counted every free spot within
+  its walk, those our eyes had seen empty too: 43.3 at 8:00 against 22.7 true. A chain step finished before we looked and
+  saw no extractor there no longer counts: 29.5 at 8:00, 45.6 at 12:00 (50.0 true), and what they earned by 9:00 reads
+  8,978 against the truth's `m_prod` 8,873. `check_game` prints the estimate beside their true income.
+- Their unseen buildings as towers: the unplaced metal is real (their static 5,508 at 8:00, ~700 seen), but it was spread
+  at the armed share of what we saw, the towers at the front. The economy their income shows comes off first
+  (`their_eco_unseen_m`: the extractors behind it with their upkeep energy, their lab, the energy their spending burns),
+  shared with the tier-2 lab race in `econ.rs`.
+- The army modes replayed on v1a12 are unchanged by either (543 defend, 64 raid, 59 intercept): the truth's armies stood
+  level to 14:00 (3,749 against 3,995). The game was lost on the economy: 2 extractors until 3:51 (the same-map winners 7
+  at 4:00, 3 before their lab), the commander on four Solars from 1:50 to 3:51 on an empty store, a Hovercraft Platform
+  whose units drew 206 e/s on 90 (the winners: a Vehicle Plant and Rovers). In memory the same tape opens otherwise
+  (a Vehicle Plant at f=1, 22.7 metal at 4:00, 108 army): the world model and the engine part at the first pick. Open.
+
 ### The army decides on events
 
 - Why the army never held: an event gate existed (`army_dirty`), but any enemy moving in sight woke the army every tick

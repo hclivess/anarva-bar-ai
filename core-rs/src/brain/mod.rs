@@ -438,6 +438,9 @@ pub struct Brain {
     pub force_cache: std::cell::RefCell<Option<(f32, std::rc::Rc<army::ForceCtx>)>>,
     /// their metal income as read from their extractors seen (at least ours), and its sum over the game
     pub their_m_inc: f32,
+    /// what `their_m_inc` was the most of: their extractors seen, their commander's chain of extractors, our own peak
+    /// (capped by the spots free to them); logged as `inc=x(seen= com= floor=)`
+    pub their_inc_parts: [f32; 3],
     pub their_income_total: f32,
     /// A wreck's metal over its unit's cost, the most of the armed units that move (def facts, `Def::wreck_m`, read at
     /// load; measured from wrecks seen at our deaths before: 0.59-0.60, gate03). 0 when the defs name no wrecks
@@ -1036,6 +1039,7 @@ impl Brain {
             coarse: memo::Memo::new("coarse", memo::Forget::Never),
             coarse_fields: memo::Memo::new("coarse_fields", memo::Forget::Unused),
             their_m_inc: 0.0,
+            their_inc_parts: [0.0; 3],
             their_income_total: 0.0,
             wreck_share,
             our_peak_inc: 0.0,
@@ -2228,17 +2232,25 @@ impl Brain {
                 if clock > now {
                     break;
                 }
+                // ...unless we looked at that spot after the chain had its extractor up there and saw none: the commander
+                // was elsewhere then, doing what we did not see (its time spent, nothing built). v1a12: the chain read
+                // 43.3 at 8:00 against 22.7 true, every spot within its walk counted though our eyes had seen them empty
+                let looked_s = s.looked as f32 / FPS;
+                let has_mex = self.world.enemies.values().any(|e| {
+                    self.defs.get(e.def).is_some_and(|d| d.is_mex() && e.pos.d2(&s.pos) <= ((d.xsize.max(d.zsize) * 8) as f32))
+                });
+                if s.looked > 0 && !has_mex && looked_s >= lab_s + clock {
+                    continue;
+                }
                 sum += s.metal * ext;
                 at = s.pos;
             }
             sum + c.make_m
         });
         // (no extractor known for them yet: no cap to read)
-        self.their_m_inc = seen_inc.max(com_chain).max(if ext > 0.0 {
-            self.our_peak_inc.min(free)
-        } else {
-            self.our_peak_inc
-        });
+        let floor = if ext > 0.0 { self.our_peak_inc.min(free) } else { self.our_peak_inc };
+        self.their_inc_parts = [seen_inc, com_chain, floor];
+        self.their_m_inc = seen_inc.max(com_chain).max(floor);
         self.their_income_total += self.their_m_inc * dt;
         self.m_inc = self.metal_flow(g, mi);
         self.h = self.horizon(g);

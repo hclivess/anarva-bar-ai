@@ -613,14 +613,15 @@ def knowledge(game_dir, me):
     est = {}
     # the estimate's own bracket (army.rs enemy_ctx, since rs126): their income, what it earned, their buildings and the
     # fighters seen, the army budget, and the metal nothing seen accounts for
-    for m in re.finditer(r"\[ANV-ARMY\] f=(\d+) .*?\[inc=([\d.]+) earned=(-?\d+) static=(-?\d+) .*?shown=(-?\d+) .*?"
+    # (its terms since 2026-12-08: `inc=x(seen= com= floor=)`)
+    for m in re.finditer(r"\[ANV-ARMY\] f=(\d+) .*?\[inc=([\d.]+)(?:\([^)]*\))? earned=(-?\d+) static=(-?\d+) .*?shown=(-?\d+) .*?"
                          r"budget=(-?\d+) unplaced=(-?\d+)", text):
         est.setdefault(int(m.group(1)) // 1800, (int(m.group(6)), float(m.group(2)), int(m.group(4)), int(m.group(5)),
                                                  int(m.group(7))))
     truth = {}
-    for m in re.finditer(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=(\d) .*?army_m=(\d+) static_m=(\d+)", text):
+    for m in re.finditer(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=(\d) .*?army_m=(\d+) static_m=(\d+) m_inc=([\d.]+)", text):
         if int(m.group(2)) != me:
-            truth[int(m.group(1)) // 1800] = (int(m.group(3)), int(m.group(4)))
+            truth[int(m.group(1)) // 1800] = (int(m.group(3)), int(m.group(4)), float(m.group(5)))
     sends = re.findall(r"\[ANV-SCOUT\] f=(\d+) send (\S+)", text)
     ends = re.findall(r"\[ANV-SCOUT\] f=\d+ end #\d+ (dead|at)", text)
     # a scout wedged at the start of its way (army.rs, `[ANV-WEDGED]` just before its end) looked at nothing: counted as a
@@ -630,11 +631,11 @@ def knowledge(game_dir, me):
     wedged = sum(1 for f in re.findall(r"\[ANV-SCOUT\] f=(\d+) end #\d+ at", text) if f in wf)
     first = f"first {int(sends[0][0]) // 1800}:{int(sends[0][0]) % 1800 // 30:02d} ({sends[0][1]})" if sends else "none"
     print(f"  scouting: {len(sends)} sent, {ends.count('at') - wedged} looked, {wedged} wedged, {ends.count('dead')} died; {first}")
-    print("  what we knew (ours / truth):  min  army budget/true ratio  shown  their inc  buildings seen/true  unplaced")
+    print("  what we knew (ours / truth):  min  army budget/true ratio  shown  their inc/true  buildings seen/true  unplaced")
     for minute in sorted(set(est) & set(truth)):
         b, inc, st_seen, shown, unplaced = est[minute]
-        a, st = truth[minute]
-        print(f"  {'':30s}{minute:4d}  {b:6d}/{a:<6d} {b / max(a, 1):5.2f}x  {shown:5d}  {inc:9.1f}  {st_seen:6d}/{st:<6d}  {unplaced:8d}")
+        a, st, true_inc = truth[minute]
+        print(f"  {'':30s}{minute:4d}  {b:6d}/{a:<6d} {b / max(a, 1):5.2f}x  {shown:5d}  {inc:6.1f}/{true_inc:<6.1f}  {st_seen:6d}/{st:<6d}  {unplaced:8d}")
 
 
 def commander_fights(game_dir):

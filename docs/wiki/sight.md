@@ -147,9 +147,14 @@ and our Bot Lab, with no factory for 89 s, and no line of ours knew.
   there, and goes on, as far as the clock allows (rs136). It is a player's commander: it puts up their quickest tier-1
   lab once and, with each extractor, the energy that pays its upkeep (their quickest energy per e/s). Without them the
   chain read 22.7 at 3:18 against 12.4 true at 3:00 (sim m1v1c); with them their earnings at 5:00 read about 5,500, as the
-  truth's income gives (sim m1v1e).
+  truth's income gives (sim m1v1e). A step the chain would have finished before we looked at that spot and saw no
+  extractor of theirs there is not counted: the commander was elsewhere then (its time still spent). Without it the chain
+  read 43.3 at 8:00 against 22.7 true (v1a12); with it 29.5, and 45.6 at 12:00 against 50.0.
 - **Mirror:** our peak extractor income so far (rs082), capped by what the free spots plus their commander's make can
   give (rs086).
+
+The three are logged in the army note as `inc=x(seen= com= floor=)`; `check_game` prints the estimate next to the
+truth (`their inc/true`).
 
 A spot under our extractors is not free. Neither is one we have seen empty more recently than their quickest constructor
 can raise an extractor (rs106).

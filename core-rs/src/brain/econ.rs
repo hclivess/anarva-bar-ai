@@ -2127,31 +2127,14 @@ impl Brain {
             // lab is built by a T1 lab's constructor). Counted whole, the start store and every metal earned read as a
             // tier-2 lab: 2,000 of 2,765 at 2:25 (sim m1v1b), the T2 lab before the economy stood
             let theirs_of = |d: &&Def| d.name.starts_with(pre) && !d.mobile;
-            let mex = self.defs.all.iter().filter(theirs_of).filter(|d| d.is_mex() && d.extracts > 0.0)
-                .min_by(|x, y| x.cost_m.total_cmp(&y.cost_m));
-            let spot_m = self.spots.iter().map(|s| s.metal).sum::<f32>() / self.spots.len().max(1) as f32;
-            let com_m = self.def(self.their_com).map_or(0.0, |d| d.make_m);
-            let e_cost = self.defs.all.iter().filter(theirs_of).filter(|d| !d.factory && d.make_e - d.upkeep_e > 0.0)
-                .map(|d| d.cost_m / (d.make_e - d.upkeep_e)).fold(f32::INFINITY, f32::min);
-            let owned_mex = mex.map_or(0.0, |x| {
-                let n = (self.their_m_inc - com_m).max(0.0) / (spot_m * x.extracts).max(f32::EPSILON);
-                n * (x.cost_m + if e_cost.is_finite() { x.upkeep_e.max(0.0) * e_cost } else { 0.0 })
-            });
-            let seen_mex: f32 = self.world.enemies.values().filter_map(|e| self.def(e.def)).filter(|d| d.is_mex())
-                .map(|d| d.cost_m + if e_cost.is_finite() { d.upkeep_e.max(0.0) * e_cost } else { 0.0 }).sum();
-            let lab1 = if self.world.enemies.values().any(|e| self.def(e.def).is_some_and(|d| d.factory)) {
-                0.0
-            } else {
-                self.defs.all.iter().filter(theirs_of).filter(|d| d.factory && tier(d) == 1.0)
-                    .map(|d| d.cost_m).fold(f32::INFINITY, f32::min)
-            };
+            let e_cost = self.their_e_cost();
             // the energy plant that lets their income become that lab: its energy at the lab's own energy-to-metal
             // ratio, at their cheapest energy per metal (their true static at 4:00 was 2,200 against 932 counted by
             // the extractors alone, sim m1v1c)
             let lab_ratio = self.defs.all.iter().filter(theirs_of).filter(|d| d.factory && tier(d) == next)
                 .min_by(|x, y| x.cost_m.total_cmp(&y.cost_m)).map_or(0.0, |d| d.cost_e / d.cost_m.max(f32::EPSILON));
             let owned_e = if e_cost.is_finite() { self.their_m_inc * lab_ratio * e_cost } else { 0.0 };
-            let owned = (owned_mex - seen_mex).max(0.0) + if lab1.is_finite() { lab1 } else { 0.0 } + owned_e;
+            let owned = self.their_eco_unseen_m() + owned_e;
             let unseen = (self.enemy_cache.borrow().as_ref().map_or(0.0, |c| c.1.static_unseen_m) - owned).max(0.0);
             // their lab stands only its build time after they start it, at their build power: their commander and the
             // builders of theirs seen alive. Theirs started now stands no sooner than ours, so only their income over
