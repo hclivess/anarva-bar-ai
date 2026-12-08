@@ -2161,14 +2161,24 @@ impl Brain {
         // 72 e/s against 30, the store empty) and metal from ~150 s on, read `metal short (gap 9747 against energy 40)`,
         // and the commander put up seven extractors with no energy to run them (sim t2f: 2.0 metal a second at 3:00)
         let both = ge > 0.0 && gm > 0.0;
+        // with no lab of ours, done or under way, its labs too: a lab is how the builders that close any gap multiply.
+        // Without it, short of both at 0:10, the commander planned 77 Solars and extractors and worked them alone to
+        // 4:38, no lab before 5:00 (sim m1v1g), where the same-map winners' lab stood at 56-71 s. The plan search weighs
+        // it against the rest (at 0:00 it put a Solar before it)
+        let no_lab = !self.world.own.values().any(|o| self.def(o.def).is_some_and(|d| d.factory && !d.mobile));
+        let labs = || if no_lab { pick(&|d: &Def| d.factory && !d.mobile && tier(d) <= ours.max(1.0)) } else { vec![] };
         let (why, v) = if both {
             let mut v = pick(&is_energy);
             v.extend(pick(&|d: &Def| d.is_mex()));
+            v.extend(labs());
             (format!("energy and metal short (gap {ge:.0} metal-eq and metal {gm:.0})"), v)
         } else if ge > gm {
-            (format!("energy short (gap {ge:.0} metal-eq against metal {gm:.0})"), pick(&is_energy))
+            let mut v = pick(&is_energy);
+            v.extend(labs());
+            (format!("energy short (gap {ge:.0} metal-eq against metal {gm:.0})"), v)
         } else if gm > 0.0 {
             let mut v = pick(&|d: &Def| d.is_mex());
+            v.extend(labs());
             // and the lab whose constructors put up a richer extractor than any this builder can (a player short of
             // metal with the spots taken goes up a tier for them): read off the defs, the lab's builders' options. Only
             // extractors were weighed while metal was short, so no advanced lab was ever weighed: v2a02 played 37 min on
@@ -2192,7 +2202,15 @@ impl Brain {
         } else if eco.spill_m > 0.0 || thrown_e > 0.0 {
             (
                 format!("nothing short, thrown away metal {:.0} energy {thrown_e:.0}: spending", eco.spill_m),
-                pick(&|d: &Def| !d.is_mex() && !is_energy(d) && !is_conv(d)),
+                // and what pays the spending: the throw is forecast with nothing planned, so a spend makes the other
+                // resource short. Spending alone, the commander's Vehicle Plant went up at 0:19 with no extractor and no
+                // energy (`nothing short, thrown away metal 3284`, f=1), and made 3.1 metal at 1:00 and its first armed
+                // unit at 3:46, where the same-map winners had 2-3 extractors and 2-4 energy before their lab at 56-71 s,
+                // 7.7 metal at 1:00 and their first armed unit at 96 s (sim m1v1a). The plan search plays each forward and
+                // weighs the order. What pays it is energy: metal is what is thrown, so no extractor (with them in, the
+                // plan search put up extractor after extractor with the store full and no lab by 3:00, sim m1v1f) and no
+                // converter
+                pick(&|d: &Def| !d.is_mex() && !is_conv(d)),
             )
         } else {
             return None;

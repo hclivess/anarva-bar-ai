@@ -50,6 +50,13 @@ energy, metal or both, and what spends it).
 each other by the plan search, instead of whichever gap is larger alone (sim t2f: the commander's lab then extractor after
 extractor at 0 energy).
 
+**What pays the spend, and the first lab.** Nothing short (the store thrown away) offers what spends it and the
+energy that pays it, never extractors or converters: spending alone put the Vehicle Plant up at 0:19 with no extractor
+and no energy (sim m1v1a, first armed unit 3:46). With no lab of ours, done or under way, the labs of our tier join every
+short decision: without them the commander planned Solars and extractors alone to 5:00 (sim m1v1g). The plan search
+orders them; in memory on vs115's tape the commander now puts up 3 extractors and 2 energy before its lab (done 81 s)
+and its first armed unit at 82 s, where the same-map 1v1 winners have 2-3 and 2-3, 56-71 s and 77-120 s (sim m1v1h).
+
 **The enemy's tier** (owner: "enemy going t2 and t3 are your greatest worries and should influence your build order").
 Their tier is the floor of the `techlevel` of what we have seen of theirs (the Air Plant's 1.5 is tier 1). We go up a tier
 when theirs is above ours, or when what they could have spent where we can't see reaches the cost of their next-tier lab.

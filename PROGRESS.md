@@ -5,6 +5,15 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-08: the opening's order from the decision: what pays the spend, and the first lab
+
+- `decided` (econ.rs): "nothing short" now offers energy with the spending (no extractors, no converters), and with no
+  lab of ours the labs join every short decision. In memory on vs115's tape, team 0 (sim m1v1h) against the same-map
+  1v1 winners (`vs_winners`): extractors before the lab 0 -> 3 (winners 2/3/3), energy 0 -> 2 (2/3/4), lab 19 -> 81 s
+  (56/63/71), first armed unit 226 -> 82 s (77/96/120). Still behind: energy at 2:00 77 (129/164/195), army at 3:00 129
+  (234/361/430), metal at 5:00 14.5 (19.7/24.5/28.6). The mirror is lost at 21:15 (team 1, same code).
+- The 2v1 in memory still won (sim m2v1e, v2a02's tape, 27:29). Tests 27 pass; perf_check vs109 PASS (slowest 23 ms).
+
 ## 2026-12-08: no static openings; the enemy's tier; the engine's energy cycle; the first 2v1 won in memory
 
 - Static openings removed (owner: "remove static openings"): `brain/opening_gen.rs`, `tools/gen_opening.py`, the
