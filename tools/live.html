@@ -147,6 +147,9 @@ details.sgrp>summary:hover h3{color:var(--us)}
 .tot thead th{text-align:right;vertical-align:bottom;line-height:1.3}
 .tot thead th.us{box-shadow:inset 0 -3px var(--us)}.tot thead th.them{box-shadow:inset 0 -3px var(--them)}
 .tot thead th small{display:block;font-weight:500;color:var(--faint)}
+.tabs{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.tabs button{border:0;border-radius:0;background:transparent;color:var(--mut);padding:4px 10px;font:inherit;cursor:pointer}
+.tabs button.on{background:var(--grid);color:var(--fg);font-weight:600}
 @media (max-width:420px){.logs{grid-template-columns:1fr}.counts{grid-template-columns:1fr}}
 </style>
 <div class="wrap">
@@ -154,6 +157,7 @@ details.sgrp>summary:hover h3{color:var(--us)}
   <h1 id="h1">Anarva <small id="vs"></small></h1>
   <span id="st" class="pill"><span class="dot"></span><span id="stt">…</span></span>
   <span class="sp"></span>
+  <span class="tabs" role="tablist" aria-label="which games"><button id="tabreal" role="tab">Real games</button><button id="tabsim" role="tab" title="games played in memory (examples/play.rs), no engine">In memory</button></span>
   <select id="run" aria-label="game"></select>
   <button id="theme" title="dark / light (remembered) · Alt-click: follow the system" aria-label="switch dark or light theme"></button>
   <button id="rpgo" title="play the game back over game time: charts, units, decisions">&#9654; Replay</button>
@@ -269,6 +273,9 @@ const col=s=>`var(--${s})`;
 const fmt=(v,u)=>v==null?'–':(Math.abs(v)>=100?Math.round(v).toLocaleString():(+v).toFixed(1))+u;
 const mm=t=>`${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`;
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+// ticks on a nice top (1, 2 or 5 x 10^n): five steps (20 -> 4s, 50 -> 10s, never 12.5 shown as 13); a small whole top, one a unit
+function TK(m){return m>=1&&m<5?Math.round(m):5}
+const TL=v=>v<10&&v%1?v.toFixed(1):Math.round(v).toLocaleString();
 function nice(m){if(m<=0)return 1;const e=10**Math.floor(Math.log10(m)),f=m/e;return (f<=1?1:f<=2?2:f<=5?5:10)*e}
 
 // the replay: the whole game (FULL) cut at the cursor; axes stay those of the whole game, so nothing rescales as it plays
@@ -291,8 +298,15 @@ function chart(c,P){
  return {svg:`<svg viewBox="0 0 ${W} ${H}" role=img aria-label="${c.t}">${g}</svg>`,x,tmax,L,w,W};
 }
 
+// unit codes shown as the game names them (owner, 2026-12-08: "unit codes suck make them real unit names"): every
+// armX/corX/legX in notes, tool output and log lines becomes its in-game name, from the run's names list
+let NAMED=null;
+function setNames(N){const ks=Object.keys(N||{}).filter(k=>/^(arm|cor|leg)[a-z0-9_]+$/.test(k)&&N[k]&&N[k]!==k).sort((a,b)=>b.length-a.length);
+ NAMED=ks.length?{re:new RegExp('\\b('+ks.join('|')+')\\b','g'),N}:null}
+const named=s=>NAMED?String(s).replace(NAMED.re,c=>NAMED.N[c]):String(s);
 // a small Markdown reader for the notes: headings, lists, bold, code, tables shown as preformatted text
 function md(src){
+ src=named(src||'');
  const inl=s=>esc(s).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>');
  let h='',list=0,pre=0;
  // a wrapped line (not a heading, item, table row or blank) continues the line before it
@@ -329,13 +343,13 @@ async function renderOverview(run){
   const tag=tr.dataset.tag,box=$('#sublog');
   if(!box.hidden&&box.dataset.tag===tag){box.hidden=true;return}
   const L=await (await fetch(`log.json?run=${encodeURIComponent(run)}&tag=${encodeURIComponent(tag)}`)).json();
-  box.dataset.tag=tag;box.hidden=false;box.textContent=L.lines.length?L.lines.join('\n'):tag+': no lines in this game';
+  box.dataset.tag=tag;box.hidden=false;box.textContent=L.lines.length?named(L.lines.join('\n')):tag+': no lines in this game';
  });
- $('#tools').innerHTML=(O.tools||[]).map(t=>`<details class="tool"><summary><b>${esc(t.name)}</b> <span class="mut">${esc(t.what)}</span>${t.rc?` <span class="bad">exit ${t.rc}</span>`:''}</summary><div class="mut small"><code>${esc(t.cmd)}</code> · ${esc(t.at||'')}${t.secs!=null?` · ${t.secs}s`:''}</div><pre class="log">${esc(t.text||'')}</pre></details>`).join('')||'<p>no tool output yet: <code>python tools/overview.py '+esc(run)+'</code></p>';
+ $('#tools').innerHTML=(O.tools||[]).map(t=>`<details class="tool"><summary><b>${esc(t.name)}</b> <span class="mut">${esc(t.what)}</span>${t.rc?` <span class="bad">exit ${t.rc}</span>`:''}</summary><div class="mut small"><code>${esc(t.cmd)}</code> · ${esc(t.at||'')}${t.secs!=null?` · ${t.secs}s`:''}</div><pre class="log">${esc(named(t.text||''))}</pre></details>`).join('')||'<p>no tool output yet: <code>python tools/overview.py '+esc(run)+'</code></p>';
 }
 let notesRun=null;
 function renderNotes(D){
- if(notesRun===D.run)return;notesRun=D.run;
+ if(notesRun===D.run)return;notesRun=D.run;setNames(D.names);
  renderOverview(D.run);
  const N=D.notes||{};
  $('#notes-ours').innerHTML=N.ours?md(N.ours):'<p>no notes of ours on this game yet</p>';
@@ -354,7 +368,11 @@ function render(D){
  renderNotes(D);
  $('#tlnote').textContent=D.anarvas>1?`every decision the ${D.anarvas} Anarva AIs logged (one log, not told apart), by game time · hover a mark`:'every decision Anarva logged, by game time · hover a mark';
  $('#sw').textContent=D.swing||'';
- $('#run').innerHTML=D.runs.map(r=>`<option value="${esc(r)}" ${r===D.run?'selected':''}>${esc(r)}${(D.maps||{})[r]?' · '+esc(D.maps[r]):''}</option>`).join('');
+ // two tabs: the real games and those played in memory (runs/sim/<name>); the list shows the open run's kind
+ const isSim=r=>r.startsWith('sim/'),simTab=TAB??isSim(D.run||'');
+ $('#tabreal').classList.toggle('on',!simTab);$('#tabsim').classList.toggle('on',simTab);
+ $('#tabreal').setAttribute('aria-selected',!simTab);$('#tabsim').setAttribute('aria-selected',simTab);
+ $('#run').innerHTML=D.runs.filter(r=>isSim(r)===simTab).map(r=>`<option value="${esc(r)}" ${r===D.run?'selected':''}>${esc(r)}${(D.maps||{})[r]?' · '+esc(D.maps[r]):''}</option>`).join('');
  const P=D.pts||[],l=P[P.length-1];
  if(l){
   const tile=(k,a,b,extra)=>{const r=b?a/b:1,cls=r>=1.1?'up':r<0.9?'down':'even',lab=r>=1.1?'ahead':r<0.9?'behind':'even';
@@ -366,7 +384,7 @@ function render(D){
  } else $('#tiles').innerHTML='';
  $('#statlegend').innerHTML=`<span><i style="background:var(--us)"></i>${esc(NM.us)}</span><span><i style="background:var(--them)"></i>${esc(NM.them)}</span>`+(D.anarvas>1?'':'<span><i class=dash></i>our guess of their army</span>')+'<span>· hover a title for what it counts</span>';
  const src=D.statsrc||{},fb=Object.entries(src).filter(([k,v])=>v!=='harness');
- $('#morenote').textContent=(Object.values(src).includes('harness')?'further stats from the harness team lines':'this game\'s harness predates the further stats: each group lists what it did not record (a game from 2026-12-08 on has them all)')+
+ $('#morenote').textContent=((D.run||'').startsWith('sim/')?'played in memory: no engine, so no harness stats; the decisions below are what the brain logged':Object.values(src).includes('harness')?'further stats from the harness team lines':'this game\'s harness predates the further stats: each group lists what it did not record (a game from 2026-12-08 on has them all)')+
   (fb.length?' · '+fb.map(([k,v])=>`${k} from ${v}`).join(' · '):'');
  LAST={P,AP:RP?FULL.pts:P,D};stats();
  $('#checks').innerHTML=(D.checks||[]).map(esc).join('\n');
@@ -559,24 +577,55 @@ function lineChart(title,sub,series,unit){ // series: [{n,c,pts:[[t,v]],dash}]
  const tmax=RP?RP.end:Math.max(60,...all.map(p=>p[0])),ymax=nice(Math.max(1,...all.map(p=>p[1]))*1.05);
  if(RP)series=series.map(s=>({...s,pts:s.pts.filter(p=>p[0]<=RP.t)}));
  const x=t=>L+w*t/tmax,y=v=>T+h-h*Math.min(v,ymax)/ymax;let g='';
- for(let i=0;i<=4;i++){const v=ymax*i/4;g+=`<line x1=${L} x2=${W-R} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-6} y=${y(v)+3} text-anchor=end>${Math.round(v).toLocaleString()}</text>`}
+ for(let i=0,k=TK(ymax);i<=k;i++){const v=ymax*i/k;g+=`<line x1=${L} x2=${W-R} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-6} y=${y(v)+3} text-anchor=end>${TL(v)}</text>`}
  const step=nice(tmax/60/5)*60;for(let t=0;t<=tmax+1;t+=step)g+=`<text class=ax x=${x(t)} y=${H-6} text-anchor=middle>${t/60}:00</text>`;
  for(const s of series){if(!s.pts.length)continue;g+=`<path d="${s.pts.map((p,i)=>`${i?'L':'M'}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join('')}" fill=none stroke="${s.c}" stroke-width=2 stroke-linejoin=round ${s.dash?'stroke-dasharray="5 4"':''} />`;
   for(const p of s.pts.filter((_,i,a)=>a.length<40||i%Math.ceil(a.length/40)==0||i==a.length-1))g+=`<circle cx=${x(p[0])} cy=${y(p[1])} r=6 fill=transparent data-u="<b>${mm(p[0])}</b> ${s.n} ${fmt(p[1],unit)}" />`}
- return `<div class=card><h2>${title}</h2><p>${sub}</p><div class=lg>${series.map(s=>`<span><i style="background:${s.c}"></i>${s.n}</span>`).join('')}</div><svg viewBox="0 0 ${W} ${H}">${g}</svg><div class=tip></div></div>`}
+ return `<div class=card><h2>${title}</h2><p>${sub}</p><div class=lg>${series.length<2?'':series.filter(s=>s.pts.length).map(s=>`<span><i style="background:${s.c}"></i>${s.n}</span>`).join('')}</div><svg viewBox="0 0 ${W} ${H}">${g}</svg><div class=tip></div></div>`}
 
 function barChart(title,sub,rows,keys,lab){ // rows: [{t, counts:{k:n}}]
  const all=rows;if(RP)rows=rows.map(r=>r.t*60<RP.t?r:{t:r.t,c:{}});
  const W=420,H=170,L=36,R=8,T=8,B=22,w=W-L-R,h=H-T-B;const tot=r=>keys.reduce((a,k)=>a+(r.c[k]||0),0);
- const ymax=nice(Math.max(1,...all.map(tot))),n=Math.max(1,rows.length),bw=w/n;let g='';
- const y=v=>T+h-h*v/ymax;for(let i=0;i<=4;i++){const v=ymax*i/4;g+=`<line x1=${L} x2=${W-R} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-6} y=${y(v)+3} text-anchor=end>${Math.round(v).toLocaleString()}</text>`}
+ const ymax=nice(Math.max(1,...all.map(r=>Math.max(tot(r),r.m||0)))),n=Math.max(1,rows.length),bw=w/n;let g='';
+ const y=v=>T+h-h*v/ymax;for(let i=0,k=TK(ymax);i<=k;i++){const v=ymax*i/k;g+=`<line x1=${L} x2=${W-R} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-6} y=${y(v)+3} text-anchor=end>${TL(v)}</text>`}
  rows.forEach((r,i)=>{let acc=0;keys.forEach((k,j)=>{const v=r.c[k]||0;if(!v)return;
   g+=`<rect x=${L+i*bw+1} y=${y(acc+v)} width=${Math.max(1,bw-2)} height=${Math.max(0,y(acc)-y(acc+v)-1)} rx=1.5 fill="${C(j)}" data-u="<b>minute ${r.t+1}</b> ${esc(lab?lab(k):k)}: ${fmt(v,'')}" />`;acc+=v});
+  if(r.m!=null&&(!RP||r.t*60<RP.t))g+=`<rect x=${L+i*bw} y=${y(Math.min(r.m,ymax))-1} width=${bw} height=2 fill="var(--fg)" data-u="<b>minute ${r.t+1}</b> ${esc(r.mn||'measured')}: ${fmt(r.m,'')}" />`;
   if(n<=20||i%Math.ceil(n/10)==0)g+=`<text class=ax x=${L+i*bw+bw/2} y=${H-6} text-anchor=middle>${r.t}</text>`});
  return `<div class=card><h2>${title}</h2><p>${sub}</p>${legend(keys,lab)}<svg viewBox="0 0 ${W} ${H}">${g}</svg><div class=tip></div></div>`}
 
 function perMinute(list,key){const m={};for(const it of list){const t=Math.floor(it[0]/60),k=key(it);(m[t]=m[t]||{t,c:{}}).c[k]=(m[t].c[k]||0)+1}
  const last=Math.max(-1,...Object.keys(m).map(Number));return Array.from({length:last+1},(_,t)=>m[t]||{t,c:{}})}
+
+// queries, events, energy by origin and the wind (owner, 2026-12-08: "the most important chart should be queries per
+// minute" / "another chart: events per minute" / "an energy draw chart on the web interface split by origin" / "the wind
+// blow chart should probably also be there")
+const EVN={created:'our unit begun',finished:'our unit finished',idle:'our unit idle',move_failed:'our move failed',damaged:'our unit hit',
+ destroyed:'our unit lost',given:'unit given',captured:'unit captured',enter_los:'enemy seen',leave_los:'enemy out of sight',
+ enter_radar:'enemy on radar',leave_radar:'enemy off radar',enemy_damaged:'enemy hit',enemy_destroyed:'enemy killed',fired:'our weapon fired',
+ seismic:'seismic ping',cmd_done:'order done',enemy_created:'enemy unit begun',enemy_finished:'enemy unit finished',other:'other'};
+const JOBN={mex:'extractor',energy:'energy',lab:'lab',convert:'converter',nano:'turret',radar:'radar',raise:'resurrect',reclaim:'reclaim',
+ assist:'assist',defence:'tower',defense:'tower',storage:'storage',repair:'repair'};
+function rateCharts(D){
+ const R=D.rate||[];let h='';
+ if(R.length)h+=lineChart('Queries a minute','questions the AI put to the engine each game minute · the work the event model still does; fewer is leaner',
+  [{n:'questions',c:'var(--us)',pts:R.map(r=>[r[0],r[1]])}],'');
+ const kt={};for(const r of R)for(const [k,v] of Object.entries(r[3]))if(k!=='update')kt[k]=(kt[k]||0)+v;
+ const ek=Object.keys(kt).sort((a,b)=>kt[b]-kt[a]),top=ek.slice(0,ek.length>8?7:8),keys=ek.length>8?top.concat(['other']):top;
+ if(ek.length)h+=barChart('Events a minute','what woke the AI each game minute (x: game minute), by kind · the 30 game ticks a second are not counted',
+  R.map(r=>{const c={};for(const [k,v] of Object.entries(r[3]))if(k!=='update'){const q=top.includes(k)?k:'other';c[q]=(c[q]||0)+v}
+   return {t:Math.round(r[0]/60)-1,c}}),keys,k=>EVN[k]||k);
+ const E=D.euse||[],org=['com','con','nano','lab','raise','upkeep','conv','unaccounted'];
+ const lab={com:'commander',con:'constructors',nano:'turrets',lab:'labs',raise:'resurrection',upkeep:'standing upkeep (radar…)',conv:'converters',unaccounted:'measured, not in the model (shots…)'};
+ if(E.length){const m={};for(const e of E){const t=Math.max(0,Math.floor((e[0]-1e-6)/60));(m[t]=m[t]||[]).push(e)}
+  const rows=Object.keys(m).map(Number).sort((a,b)=>a-b).map(t=>{const L=m[t],av=i=>L.reduce((a,e)=>a+e[i],0)/L.length,c={};
+   org.forEach((k,j)=>c[k]=j<7?av(j+2):Math.max(0,av(9)));return {t,c,m:av(1),mn:'energy in use, measured'}});
+  h+=barChart('Energy draw by origin',"energy used a second, the mean of each game minute (x: game minute) · coloured bar: who draws it, as our model counts it · thin line across it: what the engine measured (bar above the line: the model counts more than was drawn; line above the bar: draw the model doesn't know)",
+   rows,org,k=>lab[k])}
+ const Wd=D.wind||[];
+ if(Wd.length)h+=lineChart('Wind',D.turbines==='blocked'?'wind speed the engine reports · the game blocks wind turbines on this map, so the wind gives us no energy':'wind speed the engine reports · each wind turbine makes this much energy a second',
+  [{n:'wind',c:'var(--c3)',pts:Wd}],'');
+ return h}
 
 function dcharts(D){
  const real=(D.pts||[]).map(p=>[p.t,p.them.army]);
@@ -590,12 +639,13 @@ function dcharts(D){
   {n:'ours',c:'var(--us)',pts:A.map(a=>[a[0],a[5]])},
   {n:NM.them+', as we thought',c:'var(--them)',pts:A.map(a=>[a[0],a[6]])}],'');
  const kinds=cats((D.picks||[]).map(p=>p[1]));
- h+=barChart("Builders' choices",'what the best-valued job was, each pick, per minute',perMinute(D.picks||[],p=>p[1]),kinds);
+ h+=barChart("Builders' choices",'the job valued best at each builder decision, counted per game minute (x: game minute)',perMinute(D.picks||[],p=>p[1]),kinds,k=>JOBN[k]||k);
  const units=cats((D.fac||[]).map(f=>f[1]));
  h+=barChart('Lab output','units ordered from the labs, per minute',perMinute(D.fac||[],f=>units.includes(f[1])?f[1]:'other'),units,u=>nameOf(D,u));
  const parts=['world','safety','builders','factories','army'],T=D.think||[];
  h+=barChart('Thinking time','seconds of computer time per game minute, by part · above 60 the game waits on us',
   T.map(r=>({t:Math.round(r[0]/60)-1,c:Object.fromEntries(parts.map((p,i)=>[p,r[i+1]/1000]))})),parts);
+ h=rateCharts(D)+h;
  $('#dcharts').innerHTML=h;
  for(const c of $('#dcharts').children)hoverTip(c,c.querySelector('.tip'));
 }
@@ -643,7 +693,7 @@ function snapAt(f){const F=HISTD&&HISTD.frames;if(!F||!F.length||f<F[0])return n
 function clip(F,t){
  const D={...F},at=x=>x[0]<=t;
  D.pts=(F.pts||[]).filter(p=>p.t<=t);
- for(const k of ['built','fac','armyd','picks','scouts','flee','stand','think'])D[k]=(F[k]||[]).filter(at);
+ for(const k of ['built','fac','armyd','picks','scouts','flee','stand','think','rate','euse','wind'])D[k]=(F[k]||[]).filter(at);
  D.checkrows=(F.checkrows||[]).filter(r=>r.t*60<=t);
  D.checks=(F.checks||[]).filter(c=>+(c.match(/^t=(\d+)m/)||[0,0])[1]*60<=t);
  D.army=(F.army||[]).filter(a=>+(a.match(/^f=(\d+)/)||[0,0])[1]<=t*30);
@@ -681,7 +731,10 @@ $('#rpt').oninput=e=>{if(!RP)return;RP.t=+e.target.value;RP.playing=false;paint(
 document.addEventListener('keydown',e=>{if(!RP||e.target.tagName==='SELECT'||(e.target.tagName==='INPUT'&&e.target.type!=='range'))return;
  if(e.key===' '){e.preventDefault();$('#rpplay').click()}
  else if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();RP.playing=false;RP.t=Math.max(0,Math.min(RP.end,RP.t+(e.key==='ArrowRight'?10:-10)));paint()}});
-$('#run').onchange=e=>{run=e.target.value;history.replaceState(null,'','?run='+encodeURIComponent(run));if(RP)stopReplay();tick()};
+let TAB=null;
+for(const [id,sim] of [['#tabreal',false],['#tabsim',true]])$(id).onclick=()=>{if(TAB===sim)return;TAB=sim;
+ const first=(FULL&&FULL.runs||[]).find(r=>r.startsWith('sim/')===sim);if(first){run=first;history.replaceState(null,'','?run='+encodeURIComponent(run));if(RP)stopReplay();tick()}};
+$('#run').onchange=e=>{run=e.target.value;TAB=run.startsWith('sim/');history.replaceState(null,'','?run='+encodeURIComponent(run));if(RP)stopReplay();tick()};
 if(new URLSearchParams(location.search).has('replay'))tick().then(startReplay);else tick();
 setInterval(()=>{if(![...document.querySelectorAll('.tip')].some(t=>t.style.display==='block'))tick()},5000);
 </script>

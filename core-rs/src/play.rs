@@ -194,6 +194,10 @@ pub struct Wpn {
     pub dmg: Vec<f64>,
     /// `proximityPriority`, the weight of nearness in the engine's pick (a tape without it: the engine's default, 1)
     pub proximity: f32,
+    /// energy a salvo takes from the team's store (`WeaponDef_getCost w 1`, the def's `energypershot`): Recoil
+    /// `CWeapon::UpdateFire` fires only when the team has it (`HaveResources`) and then takes it (`UseResources`).
+    /// Left out, every shot was free in memory (owner, 2026-12-08: "some armada units draw energy firing")
+    pub cost_e: f32,
 }
 
 #[derive(Clone, Default, Debug)]
@@ -288,6 +292,7 @@ fn load_def(f: &Facts, d: i32) -> Def {
                     let k = format!("WeaponDef_getProximityPriority {w}");
                     f.get(&k).map(|_| f.n(&k) as f32).unwrap_or(1.0)
                 },
+                cost_e: f.n(&format!("WeaponDef_getCost {w} 1")) as f32,
             })
         })
         .collect();
@@ -532,6 +537,8 @@ pub struct Team {
     pub orders: [u32; 4],
     /// what the converter gadget published as the team's conversion a second (`mmUse`), unset until its first pass
     pub mm_use: Option<f32>,
+    /// the energy its shots have taken, all game (`Wpn::cost_e`)
+    pub shot_e: f32,
 }
 
 pub struct Play {
@@ -2410,6 +2417,17 @@ impl Play {
                         .map(|(_, e)| (e.id, e.def))
                 });
                 let Some((e, ed)) = tgt else { continue };
+                // a shot that costs energy waits, loaded, for a store that holds it; fired, it takes it at once
+                if w.cost_e > 0.0 {
+                    let tm = &mut self.teams[x.team as usize];
+                    if tm.cur[1] < w.cost_e {
+                        continue;
+                    }
+                    tm.cur[1] -= w.cost_e;
+                    tm.acc[1][1] += w.cost_e;
+                    tm.acc[2][1] += w.cost_e;
+                    tm.shot_e += w.cost_e;
+                }
                 let armor = self.def(ed).armor;
                 let dmg = w.dmg.get(armor).or(w.dmg.first()).copied().unwrap_or(0.0) as f32 * w.salvo;
                 hits.push((e, u, dmg, w.def));

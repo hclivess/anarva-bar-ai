@@ -45,7 +45,17 @@ pub struct Flow {
     /// store stayed below full while the world's filled (self113 27:00-27:30: 2 Bot Labs and 2 Construction Turrets
     /// eaten, ~1,400 metal; the forecast ended 3,656 below the truth, 570 of it draw)
     pub back_m: f32,
+    /// whose draw it is, for the energy-by-origin log (`[ANV-EUSE]`): `WHO_*`; nothing the model reads
+    pub who: u8,
 }
+
+/// a flow's origin (`Flow::who`): the commander's build, a constructor's or resurrector's, a turret's, a lab's production,
+/// a raise
+pub const WHO_COM: u8 = 1;
+pub const WHO_CON: u8 = 2;
+pub const WHO_NANO: u8 = 3;
+pub const WHO_LAB: u8 = 4;
+pub const WHO_RAISE: u8 = 5;
 
 /// The rank of a builder made after the state was taken: younger than every unit there
 pub const NEW: f32 = f32::MAX;
@@ -863,6 +873,7 @@ impl State {
                         sto_e: *v.get(9).unwrap_or(&0.0),
                         rank: f.split(':').nth(10).filter(|_| v.len() >= 11).map_or(0.0, |r| if r == "new" { NEW } else { r.parse().unwrap_or(0.0) }),
                         back_m: *v.get(11).unwrap_or(&0.0),
+                        who: 0,
                     })
                 })
                 .collect::<Option<Vec<_>>>()?

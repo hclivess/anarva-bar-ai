@@ -294,6 +294,10 @@ fn main() {
         }
     }
     let _ = writeln!(summary, "units at the end: {built:?}");
+    // the energy each team's shots took (Recoil `CWeapon::UpdateFire`: a weapon with an energy cost fires only on it)
+    let shots: Vec<f32> = p.teams.iter().map(|t| t.shot_e).collect();
+    let _ = writeln!(summary, "energy shots took, by team: {shots:.0?}");
+    eprintln!("energy shots took, by team: {shots:.0?}");
     let _ = writeln!(summary, "unanswered questions: {:?}", p.misses);
     for t in 0..teams {
         let (m, first) = tape::misses(t as i32);

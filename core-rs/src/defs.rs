@@ -407,6 +407,12 @@ impl Weapon {
 }
 
 impl Defs {
+    /// Can any builder build a wind generator: the game blocks them where the map's mean wind is under 5 (the options
+    /// lose them at load: `[ANV-INIT] blocked by the game`), and there the wind is read by nothing
+    pub fn wind_buildable(&self) -> bool {
+        self.all.iter().flat_map(|d| d.options.iter()).any(|&o| self.all.get(o as usize).is_some_and(|w| w.wind_gen > 0.0))
+    }
+
     pub fn load(g: &mut Game) -> Defs {
         let flag = |g: &Game, n: &str| {
             let s = CString::new(n).unwrap();

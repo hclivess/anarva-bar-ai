@@ -355,7 +355,7 @@ the per-frame world it replaced (vs113 tape, both teams): every birth and finish
 fight (4:50), the one-frame drift of a build paid in shares where the old world paid it whole or not at all. Off by
 one, the drift compounds: an LLT done a frame late missed a slow pass and sent the commander to another spot.
 Modelled since 2026-12-07: BAR's extractor denier (an extractor order refused near an allied extractor unless it stands exactly on it), the stacking of a stronger extractor on a weaker one and the old one's refund at finish (`unit_mex_upgrade_reclaimer`); before, every Moho order failed in memory (sim self153: 9 `[ANV-DROP]`, none built). Wrecks are modelled since 2026-12-08: a death leaves its def's wreck, reclaimed step by step into the store's room or raised by a resurrector, the raise's energy in the team's use and pull and cut youngest first like a build (rez06, paid beside the books: the 30 s forecast at 6,488 energy against 0, energy bias +891; rez08 in the books: -110). Not modelled (don't judge these here): rocks and trees (only wrecks are features; a unit's reclaim is modelled since 2026-12-06: its health going, its whole metal back at the end) (geothermal vents (a feature): a vent-only kind stands only where the tape's engine gave it a site (`Map_findClosestBuildSite`), none on Comet Catcher Remake 1.8; before 2026-12-06 Geothermals stood anywhere (self73: 92 of them)), pathing (a cliff is no detour, and a builder our buildings wall in still walks out: v1a07's commander, walled in for 6:30 in the game, built on in memory), acceleration and turning,
-accuracy and projectile flight (every shot hits at once), experience (health, fire rate, BAR's range growth), build slope, water beyond the depth test, a death script's length (a corpse stays listed one frame and answers questions as it stood), air, cloak,
+accuracy and projectile flight (every shot hits at once; a shot's energy is paid since 2026-12-08: a weapon with an energy cost fires only when the store holds it and takes it, Recoil `CWeapon::UpdateFire`, `Team::shot_e`; Armada's Welder, Jaguar, Platypus, Sentry, Overwatch, Beamer and the commander's D-gun among them), experience (health, fire rate, BAR's range growth), build slope, water beyond the depth test, a death script's length (a corpse stays listed one frame and answers questions as it stood), air, cloak,
 stockpiles, the D-gun, idle engagement by move state (an idle unit chases a target within its range plus `200 x moveState^2` and returns on its leash, Recoil `CMobileCAI::GenerateAttackCmd`, MobileCAI.cpp:1217; a mobile unit takes its lab's move state unless its def sets one, Unit.cpp:359-363, the Hammer holds position, armham.lua:22: the model's idle units fire only at what is in reach, 2026-12-06). Found against the engine's source (2026-12-04 audit, Recoil and BAR master), still to model:
 - sight and radar: circles, where the engine traces rays over the ground from `losHeight`/`radarHeight`; radar off
   when deactivated, stunned or jammed;
@@ -688,6 +688,17 @@ by the page from the unit history and the longest weapon range of each def (`wea
 5 s, rows of 16 elmos. Everything else is "not recorded"
 (never 0), and a side whose teams don't all have the stat shows "–" for it. `data.json` carries `statsrc` (each stat's source)
 and `totals`. The in-memory runs (`play.rs`) don't write these fields yet.
+
+*Decisions* opens with four charts (owner, 2026-12-08: "the most important chart should be queries per minute" /
+"another chart: events per minute" / "an energy draw chart on the web interface split by origin" / "the wind blow chart
+should probably also be there"): *Queries a minute* (`[ANV-RATE] q=`, the offline `[ANV-ASK] asked=` for a run without
+it), *Events a minute* by kind (`[ANV-RATE] by=`, the game ticks not counted), *Energy draw by origin* (`[ANV-EUSE]`, a
+bar per minute of who draws it as the model counts it, a line across it at the engine's measured use) and *Wind* (the
+engine's wind from `[ANV-SIM]`, captioned when the game blocks wind turbines on the map). A run played in memory has no
+map or harness stats; the page shows its decisions, and borrows unit names from the newest real run. The header's *Real
+games* / *In memory* tabs list the two apart (the in-memory runs are `runs/sim/<name>`, newest 40). Unit codes never
+show (owner: "unit codes suck make them real unit names"): every `armX`/`corX`/`legX` in the notes, the tool outputs
+and the log lines is shown under its in-game name from the run's names list.
 
 A theme button in the header switches dark and light. The choice is kept in the browser (`localStorage`), Alt-click
 returns to the system's setting, and with no choice the page follows `prefers-color-scheme` (`?theme=dark|light` wins).

@@ -376,8 +376,16 @@ def derive(rows):
             prev[k] = (p["t"], o)
 
 
+def sims():
+    """The games played in memory (`examples/play.rs` into runs/sim/<name>), newest first, as `sim/<name>` (owner,
+    2026-12-08: "the simulations should be represented on the web interface, separate tab?")."""
+    logs = glob.glob(os.path.join(ROOT, "runs", "sim", "*", "g00", "infolog.txt"))
+    logs.sort(key=os.path.getmtime, reverse=True)
+    return ["sim/" + os.path.basename(os.path.dirname(os.path.dirname(p))) for p in logs[:40]]
+
+
 def data(run):
-    names = runs()
+    names = runs() + sims()
     run = run or (names[0] if names else None)
     if run and run not in names:  # an older run asked for by name stays in the list
         names.append(run)
@@ -575,12 +583,20 @@ def kv(s):
     return out
 
 
+# `[ANV-EUSE]`'s origins, in its order: the energy use line, then who draws it
+EUSE = ("use", "com", "con", "nano", "lab", "raise", "upkeep", "conv", "rest")
+
+
 def decisions(text, cfg):
     """Every decision Anarva logged, as series for the page: what it built, what each lab made, what the builders
     weighed and chose, what the army did and why, where scouts went, where units fled, how long each part thought,
     and the minute-by-minute check."""
     names = {}
     p = os.path.join(cfg, "live_names.txt")
+    if not os.path.exists(p):
+        # a game played in memory writes no names: the unit names are the game's, the same in every run's list
+        got = sorted(glob.glob(os.path.join(ROOT, "runs", "*", "g00", "LuaUI", "Config", "live_names.txt")), key=os.path.getmtime)
+        p = got[-1] if got else p
     if os.path.exists(p):
         with open(p, encoding="utf-8", errors="replace") as fh:
             for ln in fh:
@@ -611,6 +627,22 @@ def decisions(text, cfg):
     for m in re.finditer(r"\[ANV-TIME\] f=(\d+) ms per minute: ([^\n]*)", text):
         k = kv(m.group(2))
         think.append([int(m.group(1)) / 30] + [k.get(x, 0) for x in ("world", "safety", "builders", "factories", "army")])
+    # queries and events a game minute (owner, 2026-12-08: "the most important chart should be queries per minute" /
+    # "another chart: events per minute"): `[ANV-RATE]`; before it was logged, the offline `[ANV-ASK]` count of a sim
+    rate = []
+    for m in re.finditer(r"\[ANV-RATE\] f=(\d+) q=(\d+) q_ms=(\d+) ev=\d+ by=(\S*)", text):
+        by = {k: int(v) for k, v in (x.split(":") for x in m.group(4).split(",") if ":" in x)}
+        rate.append([int(m.group(1)) / 30, int(m.group(2)), int(m.group(3)), by])
+    if not rate:
+        rate = [[(int(mm) + 1) * 60, int(n), 0, {}] for mm, n in re.findall(r"\[ANV-ASK\] m=(\d+) asked=(\d+)", text)]
+    # the energy in use by origin, every 5 s (owner: "an energy draw chart on the web interface split by origin")
+    euse = []
+    for m in re.finditer(r"\[ANV-EUSE\] f=(\d+) ([^\n]*)", text):
+        k = kv(m.group(2))
+        euse.append([int(m.group(1)) / 30] + [k.get(x, 0) for x in EUSE])
+    # the wind as the engine reports it, and whether a turbine can be built here (owner: "the wind blow chart")
+    wind = [[int(f) / 30, float(w)] for f, w in re.findall(r"\[ANV-SIM\] f=(\d+) [^\n]*?\| wind now=(-?[\d.]+)", text)]
+    tb = re.search(r"\| wind now=[^\n]*? turbines=(\w+)", text)
     checks = []
     for m in re.finditer(r"\[ANV-CHECK\] t=(\d+)m ([^\n]*)", text):
         k = kv(m.group(2))
@@ -626,12 +658,15 @@ def decisions(text, cfg):
     if th:
         plan["theirs"] = [int(th.group(3)), int(th.group(4))]
     return {"names": names, "built": built, "fac": fac, "armyd": army, "picks": picks, "scouts": scouts,
-            "flee": flee, "stand": stand, "think": think, "checkrows": checks, "plan": plan}
+            "flee": flee, "stand": stand, "think": think, "checkrows": checks, "plan": plan,
+            "rate": rate, "euse": euse, "wind": wind, "turbines": tb.group(1) if tb else None}
 
 
 def ground(run):
     """The map's heights from the harness (once a game): size, cell, name and the grid."""
     p = mapfile(run)
+    if p is None:  # a game with no map file (one played in memory): no ground, as for a missing file
+        raise FileNotFoundError(run)
     with open(p, encoding="utf-8", errors="replace") as fh:
         first = fh.readline().split(" ", 3)
         grid = [[int(float(v)) for v in ln.split()] for ln in fh if ln.strip()]

@@ -659,6 +659,17 @@ impl Brain {
         st
     }
 
+    /// whose draw a builder's flow is (`sim::Flow::who`)
+    fn who(d: &Def) -> u8 {
+        if d.commander {
+            super::sim::WHO_COM
+        } else if d.speed > 0.0 {
+            super::sim::WHO_CON
+        } else {
+            super::sim::WHO_NANO
+        }
+    }
+
     fn sim_state_ix(&self, g: &Game, eco: &Eco) -> (super::sim::State, BTreeMap<i32, usize>) {
         // each builder's own flow (its build or its assist), for its plan's jobs to follow
         let mut ix: BTreeMap<i32, usize> = BTreeMap::new();
@@ -765,6 +776,7 @@ impl Brain {
                 None => flows.push(super::sim::Flow {
                     start,
                     rank: o.born as f32,
+                    who: Self::who(d),
                     m: d.build_speed * b.cost_m / bt,
                     e: d.build_speed * b.cost_e / bt,
                     left: f32::INFINITY,
@@ -797,6 +809,7 @@ impl Brain {
                     f.sto_m = 0.0;
                     f.sto_e = 0.0;
                     f.rank = o.born as f32;
+                    f.who = Self::who(d);
                     flows.push(f);
                 }
             }
@@ -816,6 +829,7 @@ impl Brain {
                     flows.push(super::sim::Flow {
                         start: 0.0,
                         rank: o.born as f32,
+                        who: super::sim::WHO_LAB,
                         m: d.build_speed * u.cost_m / u.build_time,
                         e: d.build_speed * u.cost_e / u.build_time,
                         left: f32::INFINITY,
@@ -855,7 +869,7 @@ impl Brain {
                 .unwrap_or(d.build_speed)
                 .max(f32::EPSILON);
             ix.insert(o.id, flows.len());
-            flows.push(super::sim::Flow { rank: o.born as f32, ..self.job_flow(g, d.build_speed, bp, b, pos, start, done_part) });
+            flows.push(super::sim::Flow { rank: o.born as f32, who: Self::who(d), ..self.job_flow(g, d.build_speed, bp, b, pos, start, done_part) });
         }
         // a lab or turret being eaten (`factories`, `eat`) hands its whole metal back at the end: the reclaim power of
         // every builder on it (the engine's reclaim order: `reclaim_speed` a second, the unit taken at
@@ -893,7 +907,7 @@ impl Brain {
             let Some((e, secs, p, reach)) = self.raise_draw(g, o.id) else { continue };
             let speed = self.def(o.def).map_or(0.0, |d| d.speed);
             let start = if speed > 0.0 { (o.pos.d2(&p) - reach).max(0.0) / speed } else { 0.0 };
-            flows.push(super::sim::Flow { start, e, left: secs.max(f32::EPSILON), rank: o.born as f32, ..Default::default() });
+            flows.push(super::sim::Flow { start, e, left: secs.max(f32::EPSILON), rank: o.born as f32, who: super::sim::WHO_RAISE, ..Default::default() });
         }
         let conv_e: f32 = self
             .world
@@ -1022,6 +1036,7 @@ impl Brain {
             // its builder's age: set by the caller, or by the plan's crew when a builder takes it
             rank: 0.0,
             back_m: 0.0,
+            who: 0,
         }
     }
 

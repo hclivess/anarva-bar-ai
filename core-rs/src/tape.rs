@@ -656,6 +656,8 @@ fn known(id: c_int, key: &str) -> bool {
 
 pub fn answer(id: c_int, key: &str, name: &'static str) -> (Ans, usize) {
     if let Some(a) = world_answer(id, key, name) {
+        // a question the world model answers is still one asked: counted for `[ANV-RATE] q=` (no engine time in memory)
+        engine_add(0);
         return with(id, |t| {
             let minute = t.frame.max(0) / (30 * 60);
             let scope = SCOPE.with(|c| c.get());

@@ -583,6 +583,12 @@ pub struct Brain {
     pub order_delay: i32,
     pub army: army::Army,
     pub last_check: i32,
+    /// this game minute's engine events by topic (`engine::dispatch`), and the engine calls and their time asked while
+    /// handling them and the updates (`tape::engine_so_far`): `[ANV-RATE]`, the live page's queries and events a minute
+    /// (owner, 2026-12-08: "the most important chart should be queries per minute ... another chart: events per minute")
+    pub ev_n: [u32; 32],
+    pub q_n: u64,
+    pub q_ns: u64,
     /// their candidate starts with the value each has for them, best first (start.rs `start_values`)
     pub their_starts: Vec<(f32, Vec3)>,
     /// every building of theirs ever seen (unit id -> where, metal), kept after it dies: where they built tells where
@@ -1101,6 +1107,9 @@ impl Brain {
             order_delay: 0,
             army: army::Army::default(),
             last_check: 0,
+            ev_n: [0; 32],
+            q_n: 0,
+            q_ns: 0,
             their_starts: Vec::new(),
             their_built: BTreeMap::new(),
             their_pick: None,
@@ -2387,10 +2396,41 @@ impl Brain {
                 .filter(|(i, x)| x.start <= 0.0 && x.left > 0.0 && st.after.get(*i).is_none_or(|a| a.is_none()))
                 .map(|(_, x)| x)
                 .fold((0.0, 0.0), |a, x| (a.0 + x.m, a.1 + x.e));
+            // the wind as the engine reports it, and whether a wind generator can be built: on a map whose turbines the game
+            // blocks (Comet Catcher, wind 1-4: `[ANV-INIT] blocked by the game: ...armwin`) it is weather, no energy of ours
+            // (owner, 2026-12-08: "there is no wind on comet catcher" / "the wind blow chart should probably also be there")
+            let wind = format!(
+                " | wind now={:.1} ahead={:.1} h={:.0} turbines={}",
+                g.wind_now(),
+                g.wind_ahead(f32::INFINITY),
+                g.wind_h.get(),
+                if self.defs.wind_buildable() { "yes" } else { "blocked" }
+            );
             g.log(&format!(
-                "[ANV-SIM] f={f} {} | in30 m={:.0} e={:.0} wasteM={:.0} missE={:.1} | now flows={fm:.1}/{fe:.1} use={:.1}/{:.1} pull={:.1}/{:.1} | wind now={:.1} ahead={:.1} h={:.0}",
+                "[ANV-SIM] f={f} {} | in30 m={:.0} e={:.0} wasteM={:.0} missE={:.1} | now flows={fm:.1}/{fe:.1} use={:.1}/{:.1} pull={:.1}/{:.1}{wind}",
                 st.line(), o.m, o.e, o.m_waste, o.e_missing, g.usage(g.res_m), g.usage(g.res_e), g.pull(g.res_m), g.pull(g.res_e),
-                g.wind_now(), g.wind_ahead(f32::INFINITY), g.wind_h.get()
+            ));
+            // the energy drawn now by origin, as the model holds it (each flow's `who`, the upkeep, the converters' gadget
+            // figure `mmUse`), against the engine's measured use: `rest` is what the model does not hold (shots that cost
+            // energy, a cloak, a shield). Owner, 2026-12-08: "there should be an energy draw chart on the web interface split
+            // by origin"; "con turrets and rezbots draw energy"; "some armada units draw energy firing"
+            let mut by = [0.0f32; 6];
+            for (i, x) in st.flows.iter().enumerate() {
+                if x.start <= 0.0 && x.left > 0.0 && st.after.get(i).is_none_or(|a| a.is_none()) {
+                    by[(x.who as usize).min(5)] += x.e;
+                }
+            }
+            // the gadget's figure is read only while a converter of ours stands (none: none converts)
+            let conv = if st.conv_e > 0.0 { g.team_param("mmUse", 0.0).max(0.0) } else { 0.0 };
+            let upkeep = eco.e_upkeep.max(0.0);
+            let use_e = g.usage(g.res_e);
+            let held: f32 = by.iter().sum::<f32>() + conv + upkeep;
+            g.log(&format!(
+                "[ANV-EUSE] f={f} use={use_e:.1} com={:.1} con={:.1} nano={:.1} lab={:.1} raise={:.1} upkeep={upkeep:.1} conv={conv:.1} rest={:.1}",
+                by[sim::WHO_COM as usize], by[sim::WHO_CON as usize],
+                by[sim::WHO_NANO as usize], by[sim::WHO_LAB as usize],
+                by[sim::WHO_RAISE as usize],
+                use_e - held
             ));
         }
         // the raid forecast, logged every 30 game seconds: what can stand at the middle of the map (the edge of our
@@ -2472,6 +2512,33 @@ impl Brain {
                 parts.join(" ")
             ));
             self.job_ms.borrow_mut().clear();
+            // the minute's engine questions and events: what the event model asks of the engine, against what happened
+            use crate::ffi::events::*;
+            let names = [
+                (EVENT_UPDATE, "update"), (EVENT_UNIT_CREATED, "created"), (EVENT_UNIT_FINISHED, "finished"),
+                (EVENT_UNIT_IDLE, "idle"), (EVENT_UNIT_MOVE_FAILED, "move_failed"), (EVENT_UNIT_DAMAGED, "damaged"),
+                (EVENT_UNIT_DESTROYED, "destroyed"), (EVENT_UNIT_GIVEN, "given"), (EVENT_UNIT_CAPTURED, "captured"),
+                (EVENT_ENEMY_ENTER_LOS, "enter_los"), (EVENT_ENEMY_LEAVE_LOS, "leave_los"),
+                (EVENT_ENEMY_ENTER_RADAR, "enter_radar"), (EVENT_ENEMY_LEAVE_RADAR, "leave_radar"),
+                (EVENT_ENEMY_DAMAGED, "enemy_damaged"), (EVENT_ENEMY_DESTROYED, "enemy_destroyed"),
+                (EVENT_WEAPON_FIRED, "fired"), (EVENT_SEISMIC_PING, "seismic"), (EVENT_COMMAND_FINISHED, "cmd_done"),
+                (EVENT_ENEMY_CREATED, "enemy_created"), (EVENT_ENEMY_FINISHED, "enemy_finished"),
+            ];
+            let by: Vec<String> = names
+                .iter()
+                .filter(|(t, _)| self.ev_n[*t as usize] > 0)
+                .map(|(t, n)| format!("{n}:{}", self.ev_n[*t as usize]))
+                .collect();
+            let ev: u32 = self.ev_n.iter().enumerate().filter(|(t, _)| *t as i32 != EVENT_UPDATE).map(|(_, n)| n).sum();
+            g.log(&format!(
+                "[ANV-RATE] f={f} q={} q_ms={:.0} ev={ev} by={}",
+                self.q_n,
+                self.q_ns as f64 / 1e6,
+                if by.is_empty() { "-".to_string() } else { by.join(",") }
+            ));
+            self.ev_n = [0; 32];
+            self.q_n = 0;
+            self.q_ns = 0;
         }
         self.wake = self.next_wake(g, f);
     }

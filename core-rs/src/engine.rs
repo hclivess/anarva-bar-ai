@@ -181,7 +181,14 @@ pub fn dispatch(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
         EVENT_COMMAND_FINISHED => "ev.cmd_done",
         _ => "ev.other",
     });
+    let (q0, ns0) = crate::tape::engine_so_far();
     dispatch_in(g, b, topic, n);
+    let (q1, ns1) = crate::tape::engine_so_far();
+    b.q_n += q1 - q0;
+    b.q_ns += ns1 - ns0;
+    if (topic as usize) < b.ev_n.len() {
+        b.ev_n[topic as usize] += 1;
+    }
     crate::tape::scope_leave(prev);
 }
 

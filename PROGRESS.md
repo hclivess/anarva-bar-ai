@@ -5,6 +5,33 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-08: v1a14 lost at 18:10; shot energy paid in memory; the live page's rates, energy, wind and sims
+
+**v1a14** (real 1v1, Comet Catcher Remake 1.8, Armada against BARb hard Cortex, commit cdb31fe): lost at 18:10.
+Spectator: [docs/spectator/v1a14.md](docs/spectator/v1a14.md). v1a13 before it was killed while still loading
+normally (its infolog was being written; the memory note now says to compare its mtime with the clock first).
+- `Plan::m_binds` never fired: pM stayed 1.00 all game. The mirror case is what happened: metal stood full (1,424-1,622
+  of 1,650 at 5-7 min) while energy stalled. Against the same-map winners: banked metal at 5:00 1,424 against 217; our
+  lab at 129 s against their 77 s. An Advanced Solar was picked in the stall (t=169).
+- The army held the middle against a larger army and was lost; 11 of 12 raid parties "beaten where it stands". Their
+  base was never scouted, the ninth game running.
+- Leanness held: the most calls of any part `held.def` 10,457 a minute; worst frame 32 ms.
+- Next: energy binding with metal full prices metal down and makes the plan stale (the mirror of `m_binds`), judged in
+  memory first.
+
+**Shot energy** (owner: "some armada units draw energy firing"): the world model now pays a shot's energy before it
+fires, as Recoil's `CWeapon::UpdateFire` does (`WeaponDef_getCost w 1`). Armada pays it on the Welder, Jaguar,
+Platypus, Sentry, Overwatch, Beamer, Dragon's Claw, Razorback, Paladin, Manta, Sabre, Sharpshooter, Thor and the
+commander's D-gun. v1a14's tape played 25 minutes in memory: shots took 4,154 energy for us, 9,985 for them.
+
+**Logs and the live page** (owner: queries a minute "the most important chart", events a minute, energy draw by
+origin, the wind, "make sure none of the charts are confusing", the simulations in a separate tab, real unit names):
+`[ANV-RATE]` (queries and events a minute, by kind) and `[ANV-EUSE]` (energy in use by origin) are new; `[ANV-SIM]`
+always carries the wind and whether turbines can be built (Comet Catcher blocks them: we never built one there). The
+offline query count equals `[ANV-ASK] asked=` minute by minute. Charts: one legend only for two series or more,
+labelled job kinds, ticks that don't repeat. Tabs *Real games* / *In memory*. Unit codes shown as in-game names.
+perf_check v1a04 PASS (30 ms).
+
 ## 2026-12-08: a plan priced on energy is weighed again when metal binds instead
 
 v1a12 (real 1v1 on Comet Catcher Remake 1.8, loss 18:15) had 2 extractors until 3:51. The three winners on that map
