@@ -2932,6 +2932,18 @@ impl Brain {
             .filter(|u| self.world.own.contains_key(u))
             .collect();
         self.army.members = alive.iter().copied().collect();
+        // what this decision weighs of theirs: where each enemy stands, and how far it may walk before it is weighed again
+        let tick = (2 * super::SLOW) as f32 / FPS;
+        self.army_seen = self
+            .world
+            .enemies
+            .values()
+            .filter(|e| e.los || e.radar)
+            .map(|e| {
+                let d = self.def(e.def);
+                (e.id, (e.pos, d.map_or(0.0, |d| d.weapons.iter().map(|w| w.range).fold(d.speed * tick, f32::max))))
+            })
+            .collect();
         let t = self.army_ticks.get();
         self.army_ticks.set((t.1, g.frame));
         // the routes kept are those a pass of the last tick walked on (`army_route`): the cache holds no more than the

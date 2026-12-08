@@ -32,7 +32,9 @@ of it acts no sooner than its end, so what a decision weighs is the same on all 
 
 The army tick's frame is `SLOW / 2 = 7` frames after a slow pass and 8 before the next: the frame farthest from the slow
 passes on either side. On the slow pass's own frame it stacked on the builders' job search (rs266 f=54360 above). The
-army frame carries no pick; a slow frame carries no army run (`army_share` leaves it out of its count).
+army frame carries no pick; a slow frame carries no army run (`army_share` leaves it out of its count). On its frame the
+army decides only on an event or an enemy that walked out of what it weighed; otherwise the tick is held
+([army.md](army.md), `[ANV-HOLD]`).
 
 Every memo (`memo::Memo`, `memo.rs:43`) lets its answers go by its `Forget` rule (`memo.rs:19`). The job search's
 (`held_cache`, `raid_first_cache`, `back_cache`, `cv_cache`, `spot_hold_cache`, ...) are `Forget::Update`: kept for the

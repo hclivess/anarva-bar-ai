@@ -243,16 +243,26 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
                 } else {
                     b.combat_dirty = true;
                     b.army_dirty = true;
+                    b.army_why = topic as i32;
                 }
             }
+            // the army reads our fighters and what is lost: a frame begun is no member and nothing to hold, a building or
+            // builder finished joins no army (a raider going for it moves, and is weighed by `army_moved`)
             EVENT_UNIT_CREATED | EVENT_UNIT_FINISHED | EVENT_UNIT_DESTROYED | EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED => {
                 b.econ_dirty = true;
                 b.combat_dirty = true;
-                b.army_dirty = true;
+                let fighter = b.def(g.unit_def(i(0))).is_some_and(|d| d.mobile && !d.builder && d.is_armed());
+                if topic != EVENT_UNIT_CREATED && (topic != EVENT_UNIT_FINISHED || fighter) {
+                    b.army_dirty = true;
+                    b.army_why = topic as i32;
+                }
             }
+            // our own shot and its hit move no army decision: what they change comes as a kill, a hit on ours or a sight
+            EVENT_WEAPON_FIRED | EVENT_ENEMY_DAMAGED => b.combat_dirty = true,
             _ => {
                 b.combat_dirty = true;
                 b.army_dirty = true;
+                b.army_why = topic as i32;
             }
         }
     }

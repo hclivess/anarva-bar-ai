@@ -8,6 +8,16 @@ work spread over the frames to the next tick (`ArmyRun`, below and [frame-budget
 reads also values every fighter a lab makes ([labs.md](labs.md#fighter-batch-rs081-rs082-rs087-rs092-rs093-rs202)) and the stakes
 of every extractor and tower. How each member fires once it is at its place is the micro (below, mod.rs:2556).
 
+The tick decides again only when something happened since its last decision (`army_dirty`, set in `engine.rs`): one of
+our fighters finished, idle or lost, any unit of ours hit or lost, an enemy seen, heard on radar, gone or killed. An enemy
+it already knows wakes it only by walking out of what the last decision weighed: farther from where it stood then than
+its own reach, or one tick's walk if more (`Brain::army_moved`). Our own shots and their hits, a frame begun, a building
+or builder finished, and the clock wake it no more. Otherwise the tick is held and the orders stand; the next decision
+logs the ticks held and what woke it: `[ANV-HOLD] f= held=n since f= why=event <topic> | #id walked d (over allowance)`,
+and `army.held` counts the held ticks in `[ANV-TIME] jobs`. Before it, any enemy moving in sight woke the army every
+tick: on v1a12's real tape it now holds 356 of about 1,080 ticks (`army.attack` 863 -> 798 calls in its 17th minute);
+in memory on the same tape 259 of about 1,465.
+
 ```mermaid
 flowchart TD
   World["world refresh: ours, enemies, hits"] --> Start["army_start: wedged, spacing"]

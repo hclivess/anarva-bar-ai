@@ -542,6 +542,12 @@ pub struct Brain {
     pub dirty: bool,
     /// an event came since the army last decided
     pub army_dirty: bool,
+    /// where each enemy in sight or on radar stood when the army last decided, and how far it may walk before the army
+    /// decides again (`army_moved`); the army ticks held since, and the first one held
+    pub army_seen: BTreeMap<i32, (Vec3, f32)>,
+    pub army_held: (i32, i32),
+    /// the engine event that last woke the army, by its topic number (the `[ANV-HOLD]` line's `why`)
+    pub army_why: i32,
     pub wake: i32,
     /// the order watch's own next due frame (an order's wait running out), or an event
     pub watch_wake: i32,
@@ -1061,6 +1067,9 @@ impl Brain {
             order_watch: Vec::new(),
             dirty: true,
             army_dirty: true,
+            army_seen: BTreeMap::new(),
+            army_held: (0, 0),
+            army_why: -1,
             wake: 0,
             watch_wake: 0,
             wake_why: 0,
@@ -1890,7 +1899,27 @@ impl Brain {
             // by frame number, never by the clock: the same game takes the same decisions on any machine
             // each frame starts with its whole time to count against (`frame_left`)
             self.budget.frame_left.set(FRAME_MS);
-            if f % (2 * SLOW) == SLOW / 2 && (self.army_dirty || f >= self.wake) {
+            // the army decides again on an event (`army_dirty`: ours made, done, idle, hit or lost; theirs seen, gone or
+            // killed) or on an enemy that walked out of what the last decision weighed (`army_moved`), never because time
+            // passed: woken every tick while any enemy moved in sight, it decided 60 times a game minute through the
+            // whole middle game, 863 `army.attack` calls in v1a12's 17th minute (owner, 2026-12-08: "event-based wherever
+            // possible")
+            let army_due = f % (2 * SLOW) == SLOW / 2;
+            let moved = if army_due && !self.army_dirty { self.army_moved() } else { None };
+            if army_due && !self.army_dirty && moved.is_none() {
+                if self.army_held.0 == 0 {
+                    self.army_held.1 = f;
+                }
+                self.army_held.0 += 1;
+                // counted in `[ANV-TIME] jobs` as the ticks held
+                let _t = econ::TimeOnDrop::new(self, "army.held");
+            }
+            if army_due && (self.army_dirty || moved.is_some()) {
+                if self.army_held.0 > 0 {
+                    let why = moved.map_or(format!("event {}", self.army_why), |(id, d, a)| format!("#{id} walked {d:.0} (over {a:.0})"));
+                    g.log(&format!("[ANV-HOLD] f={f} held={} since f={} why={why}", self.army_held.0, self.army_held.1));
+                    self.army_held.0 = 0;
+                }
                 self.army_dirty = false;
                 let mut acc = self.time_ms;
                 let before = acc;
@@ -1953,7 +1982,9 @@ impl Brain {
         self.dirty = false;
         self.econ_dirty = false;
         self.combat_dirty = false;
-        self.army_dirty = combat;
+        // the army keeps its own events (`army_dirty`, set by them): an enemy in sight is weighed by how far it walked
+        // (`army_moved`), not woken for
+        let _ = combat;
         let since = self.last_pass;
         self.last_pass = f;
         let tw = std::time::Instant::now();
@@ -2454,6 +2485,17 @@ impl Brain {
     /// - the log lines' cadence (the 5 s `[ANV-SIM]`, the 30 s raid forecast, the minute's `[ANV-TIME]`);
     /// - a mobile enemy in sight or on radar: it moves, and where it is decides what the army and the builders do, so a
     ///   player watches it at every update while it is there.
+    /// An enemy in sight or on radar that walked out of what the army's last decision weighed: farther from where it
+    /// stood then than its own reach (the ground it threatens no longer the ground weighed) or one tick's walk, whichever
+    /// is more. Returns the first, how far it walked and its allowance
+    fn army_moved(&self) -> Option<(i32, f32, f32)> {
+        self.world.enemies.values().filter(|e| e.los || e.radar).find_map(|e| {
+            let (p, a) = self.army_seen.get(&e.id)?;
+            let d = e.pos.d2(p);
+            (d > *a).then_some((e.id, d, *a))
+        })
+    }
+
     fn next_wake(&mut self, g: &Game, f: i32) -> i32 {
         let next = |n: i32| (f / n + 1) * n;
         let mut w = next(5 * FPS as i32);

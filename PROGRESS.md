@@ -46,6 +46,23 @@ against the second-strongest group, hunts bound to their target. Adopt as struct
 
 Tests 28 pass; perf_check v1a04 PASS (slowest frame 28 ms; the most `q:Unit_getPos@w.refresh` 12,795).
 
+### The army decides on events
+
+- Why the army never held: an event gate existed (`army_dirty`), but any enemy moving in sight woke the army every tick
+  (`next_wake`'s `watching`, and the slow pass set `army_dirty` from it), and our own shots and their hits
+  (`WEAPON_FIRED`, `ENEMY_DAMAGED`) marked it dirty too. In a middle game it decided 60 times a minute.
+- Now it decides again on an event: one of our fighters finished, idle or lost; any unit of ours hit or lost; an enemy
+  seen, on radar, gone or killed. An enemy it knows wakes it by walking out of what was weighed: farther than its own
+  reach, or one tick's walk if more (`army_moved`). A frame begun, a building or builder finished, our own fire and the
+  clock no longer wake it. `[ANV-HOLD] f= held= since f= why=` names what woke it after a hold.
+- Measured: v1a12's real tape (`decide`) holds 356 of about 1,080 ticks, what woke it most an enemy on radar (18), a
+  fighter idle (16), an enemy off radar (8); `army.attack` 863 -> 798 calls in the 17th minute. In memory on the same
+  tape 259 of about 1,465 held; the game went another way (25:00 army 19,209, attacking with 57) than the one before
+  (6,549 defending), one game, not a judgement.
+- The first attempt (a hash of every input, places included) held 5%: our members and theirs move most ticks. What
+  moves a decision is a named change, not any change.
+- Tests 28 pass; perf_check v1a04 PASS.
+
 ### Two of BARb's structures tried for leanness, measured, and dropped
 
 - **A grid of their armed units by place** for `defenders` (what of theirs reaches a place): the in-memory game came out
