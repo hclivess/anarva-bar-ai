@@ -247,6 +247,19 @@ const ST={
  dd_nuke:{t:'Damage: nukes',u:'',p:'damage dealt by weapons an anti-nuke can stop, in metal of what was hit; cumulative'},
  dd_explosion:{t:'Damage: death blasts',u:'',p:'damage dealt by units blowing up as they die or self-destruct, in metal of what was hit; cumulative'},
  dd_other:{t:'Damage: other',u:'',p:'damage from any other weapon, debris or crushing, in metal of what was hit; cumulative'},
+ dt_building:{t:'Taken: buildings',u:'',p:'damage taken by buildings and labs (static), in metal of what was hit; cumulative'},
+ dt_commander:{t:'Taken: commander',u:'',p:'damage taken by the commander, in metal of what was hit; cumulative'},
+ dt_bot:{t:'Taken: bots',u:'',p:'damage taken by legged units (bots), in metal of what was hit; cumulative'},
+ dt_vehicle:{t:'Taken: vehicles',u:'',p:'damage taken by tracked and wheeled vehicles, in metal of what was hit; cumulative'},
+ dt_hover:{t:'Taken: hovercraft',u:'',p:'damage taken by hovercraft, in metal of what was hit; cumulative'},
+ dt_air:{t:'Taken: aircraft',u:'',p:'damage taken by aircraft, in metal of what was hit; cumulative'},
+ dt_ship:{t:'Taken: ships',u:'',p:'damage taken by surface ships, in metal of what was hit; cumulative'},
+ dt_sub:{t:'Taken: submarines',u:'',p:'damage taken by submarines, in metal of what was hit; cumulative'},
+ dt_t1:{t:'Taken: T1',u:'',p:'damage taken by tech 1 units and buildings, in metal of what was hit; cumulative'},
+ dt_t2:{t:'Taken: T2',u:'',p:'damage taken by tech 2 units and buildings, in metal of what was hit; cumulative'},
+ dt_t3:{t:'Taken: T3',u:'',p:'damage taken by tech 3 (experimental) units and buildings, in metal of what was hit; cumulative'},
+ dt_light:{t:'Taken: light units',u:'',p:'damage taken by mobile units with health below the median mobile unit of the game, in metal of what was hit; cumulative'},
+ dt_heavy:{t:'Taken: heavy units',u:'',p:'damage taken by mobile units with health above the median mobile unit of the game, in metal of what was hit; cumulative'},
  killed_n:{t:'Units killed',u:'',p:'enemy units killed, by count (an enemy kill only, frozen when the game is decided)'},
  lost_n:{t:'Units lost',u:'',p:'own units killed by the enemy, by count'},
  cov:{t:'Covered: weapons',u:'%',p:'share of the map in weapon range of an armed unit or tower, overlap counted once'},
@@ -288,6 +301,7 @@ const GROUPS=[
  {id:'eco',t:'Economy',open:1,key:'minc',ks:['minc','einc','eratio','mbank','ebank','static']},
  {id:'war',t:'Combat & movement',open:1,key:'army',ks:['army','killed','lost','killed_n','lost_n','rep_m','rep_hp','walk','juno_n','nuke_out','nuke_in']},
  {id:'dmg',t:'Damage by weapon type',key:'dd_plasma',ks:['dd_laser','dd_plasma','dd_missile','dd_torpedo','dd_bomb','dd_lightning','dd_flame','dd_dgun','dd_emg','dd_nuke','dd_explosion','dd_other']},
+ {id:'taken',t:'Damage taken by target',key:'dt_building',ks:['dt_building','dt_commander','dt_bot','dt_vehicle','dt_hover','dt_air','dt_ship','dt_sub','dt_t1','dt_t2','dt_t3','dt_light','dt_heavy']},
  {id:'cov',t:'Area covered',key:'cov',ks:['cov','cov_u','cov_t','cov_aa','cov_shield','cov_anuke']},
  {id:'sense',t:'Sight & sensors',key:'cov_radar',ks:['cov_sight','cov_asight','cov_radar','cov_sonar','cov_jam','cov_sjam','cov_seis']},
  {id:'bp',t:'Build power',key:'bp',ks:['bp','bpu','bpshare']},
@@ -655,6 +669,29 @@ function rateCharts(D){
   [{n:'wind',c:'var(--c3)',pts:Wd}],'');
  return h}
 
+// tier advancement (owner, 2026-12-08: "make a chart on tier advancement (t2, t3) and first unit popped of that type
+// (same chart)"): a lane per side and per same-map 1v1 winner; square: first lab of that tech finished, circle: first unit
+// of that tech finished; a winner's lane ends where its game ended
+function tierChart(D){
+ const T=D.tiers||{},[WT,which]=D.wtiers||[[],''];
+ const lanes=[['us',NM.us,T.us||[],null,'var(--us)'],['them',NM.them,T.them||[],null,'var(--them)']].concat(
+  WT.map(w=>['w',w[1]+' · '+w[0].slice(0,8),w[3],w[2],'var(--mut)']));
+ const tmax=Math.max(60,RP?RP.end:Math.max(0,...(D.pts||[]).map(p=>p.t)),...WT.map(w=>w[2]));
+ const W=1200,L=200,R=14,LH=28,Tp=6,H=Tp+LH*lanes.length+22,x=t=>L+(W-L-R)*t/tmax,y=i=>Tp+LH*i+LH/2;let g='';
+ const step=nice(tmax/60/10)*60;for(let t=0;t<=tmax+1;t+=step)g+=`<line x1=${x(t)} x2=${x(t)} y1=${Tp} y2=${H-20} stroke="var(--grid)" /><text class=ax x=${x(t)} y=${H-6} text-anchor=middle>${t/60}:00</text>`;
+ const tc=tl=>tl>=3?'var(--c7)':'var(--c4)';
+ lanes.forEach(([k,n,steps,end,col],i)=>{
+  g+=`<text class=ax x=${L-8} y=${y(i)+4} text-anchor=end style="font-size:11.5px;fill:${col}">${esc(n)}</text>`;
+  const stop=end!=null?end:(RP?RP.t:tmax);g+=`<line x1=${L} x2=${x(Math.min(stop,tmax))} y1=${y(i)} y2=${y(i)} stroke="var(--grid)" stroke-width=3 />`;
+  if(end!=null)g+=`<line x1=${x(end)} x2=${x(end)} y1=${y(i)-8} y2=${y(i)+8} stroke="var(--fg)" stroke-width=2 data-u="<b>${mm(end)}</b> ${esc(n)} won${steps.length?'':' without leaving tech 1'}" />`;
+  if(!steps.length){const ex=x(Math.min(stop,tmax)),lft=ex>W-R-70;g+=`<text class=ax x=${lft?ex-8:ex+8} y=${y(i)+4} text-anchor=${lft?'end':'start'} style="font-size:11px">${end!=null?'won at T1':'T1 only'}</text>`}
+  for(const [tl,st,t,u] of steps){if(RP&&k!=='w'&&t>RP.t)continue;
+   const tip=`data-u="<b>${mm(t)}</b> ${esc(n)}: first T${tl} ${st==='lab'?'lab':'unit'} finished · ${esc(nameOf(D,u))}"`;
+   g+=st==='lab'?`<rect x=${x(t)-6} y=${y(i)-6} width=12 height=12 rx=2 fill="${tc(tl)}" stroke="var(--card)" stroke-width=2 ${tip} />`
+    :`<circle cx=${x(t)} cy=${y(i)} r=6 fill="${tc(tl)}" stroke="var(--card)" stroke-width=2 ${tip} />`}});
+ return `<div class=card style="grid-column:1/-1"><h2>Tier advancement</h2><p>when each side finished its first lab of tech 2 and 3 (square) and its first unit of that tech (circle), from the unit history every 5 s · grey lanes: ${esc(which)}, each to the end of the game it won</p>`+
+  `<div class=lg><span><i style="background:var(--c4)"></i>T2</span><span><i style="background:var(--c7)"></i>T3</span></div><svg viewBox="0 0 ${W} ${H}">${g}</svg><div class=tip></div></div>`}
+
 function dcharts(D){
  const real=(D.pts||[]).map(p=>[p.t,p.them.army]);
  const A=(D.armyd||[]).filter((_,i,a)=>a.length<300||i%Math.ceil(a.length/300)==0);
@@ -673,7 +710,7 @@ function dcharts(D){
  const parts=['world','safety','builders','factories','army'],T=D.think||[];
  h+=barChart('Thinking time','seconds of computer time per game minute, by part · above 60 the game waits on us',
   T.map(r=>({t:Math.round(r[0]/60)-1,c:Object.fromEntries(parts.map((p,i)=>[p,r[i+1]/1000]))})),parts);
- h=rateCharts(D)+h;
+ h=tierChart(D)+rateCharts(D)+h;
  $('#dcharts').innerHTML=h;
  for(const c of $('#dcharts').children)hoverTip(c,c.querySelector('.tip'));
 }

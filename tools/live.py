@@ -38,7 +38,8 @@ SER = re.compile(r"(\d+) " + TEAM + r"([^\n]*)")
 MORE = ("bp", "bp_used", "bp_s", "bp_used_s", "conv_cap", "conv_use", "conv_e", "conv_m", "rec_m", "rec_e", "rev", "rev_m",
         "walk", "m_prod", "m_used", "m_excess", "e_prod", "e_used", "e_excess", "killed_n", "lost_n", "rep_hp", "rep_m",
         "juno_n", "nuke_out", "nuke_in") + tuple("dd_" + k for k in (
-    "laser", "plasma", "missile", "torpedo", "bomb", "lightning", "flame", "dgun", "emg", "nuke", "explosion", "other"))
+    "laser", "plasma", "missile", "torpedo", "bomb", "lightning", "flame", "dgun", "emg", "nuke", "explosion", "other")) + tuple("dt_" + k for k in (
+    "building", "commander", "bot", "vehicle", "hover", "air", "ship", "sub", "t1", "t2", "t3", "light", "heavy"))
 STEP = 30 * 10  # a chart point per 10 game seconds
 
 
@@ -601,9 +602,91 @@ def data(run):
             result = rm.group(1).upper() + when
         status = result
     return {"run": run, "runs": names, "status": status, "result": result, "notes": notes(run), "swing": head, "pts": rows, "totals": totals, "statsrc": statsrc, "checks": checks, "army": army,
-            "units": units, "uframe": uframe, "starts": starts, "sides": sd, "of": of, "anarvas": n_anv, "hasmap": mapfile(run) is not None,
+            "units": units, "uframe": uframe, "starts": starts, "sides": sd, "of": of, "anarvas": n_anv, "hasmap": mapfile(run) is not None, "tiers": tiers(run, sd), "wtiers": winner_tiers(mapname(run)),
             "map": mapname(run), "maps": {r: mapname(r) for r in names},
             **dec}
+
+
+_TL = {}
+
+
+def techdefs():
+    """Each unit def's tech level and whether it is a lab, from runs/replays_deep.db unitdefs (BAR's techlevel)."""
+    if not _TL:
+        deep = os.path.join(ROOT, "runs", "replays_deep.db")
+        if os.path.exists(deep):
+            import sqlite3
+            db = sqlite3.connect(f"file:{deep}?mode=ro", uri=True)
+            for n, tl, fac, st in db.execute("SELECT name, tl, factory, static FROM unitdefs"):
+                _TL[n] = (int(tl or 1), bool(fac), bool(st))
+            db.close()
+        _TL.setdefault("", (1, False, False))
+    return _TL
+
+
+def tiers(run, sd):
+    """Each side's tier advancement (owner, 2026-12-08: "make a chart on tier advancement (t2, t3) and first unit popped of
+    that type (same chart)"): the game second its first lab of tech 2 and of tech 3 stood finished, and its first finished
+    mobile unit of that tech, from the unit history (every 5 s, so to within 5 s) x the defs' tech level. Returns
+    {side: [[tier, "lab" or "unit", seconds, unit name], ...]} in time order; a step not reached is absent."""
+    hp = os.path.join(ROOT, "runs", run, "g00", "LuaUI", "Config", "live_units_hist.txt")
+    stamp = os.path.getmtime(hp) if os.path.exists(hp) else None
+    was = _FB.get((run, "tiers"))
+    if was and (was[0] == stamp or (stamp and time.time() - stamp < 60)):
+        return was[1]
+    H, T = history(run), techdefs()
+    side = {t: k for k, v in sd.items() for t in v["teams"]}
+    kt = [(side.get(k[0]), *T.get(k[1], (1, False, False)), k[1]) for k in H["kinds"]]
+    first = {}
+    for f, snap in zip(H["frames"], H["snaps"]):
+        for k, _x, _z, _hp, built in snap:
+            sk, tl, fac, static, name = kt[k]
+            if not sk or tl < 2 or built < 100:
+                continue
+            step = "lab" if fac else ("unit" if not static else None)
+            if step and (sk, tl, step) not in first:
+                first[(sk, tl, step)] = (f // 30, name)
+    got = {sk: sorted([[tl, step, t, name] for (s, tl, step), (t, name) in first.items() if s == sk], key=lambda r: r[2])
+           for sk in sd}
+    if H["src"]:
+        _FB[(run, "tiers")] = (stamp, got)
+    return got
+
+
+_WT = {}
+
+
+def winner_tiers(mapn):
+    """The same steps for the players who won 1v1 on this map (runs/replays.db built: each unit at its finish, with its
+    tech level), all 1v1 winners when the map has none: [[replay id, player, game seconds, [[tier, step, seconds,
+    unit], ...]], ...]
+    and which set it is. The yardstick for ours, never BARb's (CLAUDE.md)."""
+    if mapn in _WT:
+        return _WT[mapn]
+    db_p = os.path.join(ROOT, "runs", "replays.db")
+    out, which = [], ""
+    if os.path.exists(db_p):
+        import sqlite3
+        db = sqlite3.connect(f"file:{db_p}?mode=ro", uri=True)
+        q = ("SELECT r.id, t.team, t.name, r.minutes FROM replays r JOIN teams t ON t.replay_id = r.id "
+             "WHERE r.file LIKE '1v1/%' AND t.won = 1")
+        rows = db.execute(q + " AND r.map = ?", (mapn,)).fetchall() if mapn else []
+        which = f"the {len(rows)} 1v1 winners on {mapn}"
+        if not rows:
+            rows = db.execute(q).fetchall()
+            which = f"all {len(rows)} 1v1 winners (none on {mapn or 'this map'})"
+        for rid, team, name, mins in rows:
+            first = {}
+            for f, unit, tl, fac, static in db.execute(
+                    "SELECT frame, unit, tl, fac, static FROM built WHERE replay_id = ? AND team = ? AND tl >= 2 "
+                    "ORDER BY frame", (rid, team)):
+                step = "lab" if fac else ("unit" if not static else None)
+                if step and (tl, step) not in first:
+                    first[(tl, step)] = (f // 30, unit)
+            out.append([rid, name, round((mins or 0) * 60), sorted([[tl, s, t, u] for (tl, s), (t, u) in first.items()], key=lambda r: r[2])])
+        db.close()
+    _WT[mapn] = (out, which)
+    return _WT[mapn]
 
 
 HIST = {}  # run -> (stamp, history): a long game's history is read once, not on every replay request

@@ -681,9 +681,14 @@ chart for radars and jammers destroyed by juno") and nuke damage dealt and taken
 anti-nuke can stop, their def's `targetable`, from `UnitDamaged`'s weapon; owner: "add chart for nuke damage"), and damage dealt by weapon kind (owner, 2026-12-08: "in charts separate
 damage types (laser, plasma, torpedo, bomb, etc)"): lasers, plasma, missiles, torpedoes, bombs, lightning, flame, D-gun,
 EMG, nukes, death blasts and other (debris, crushing), each weapon def's kind from its engine `type`, its `targetable`
-(nuke) and the unit defs' death and self-destruct explosions; metal-weighted like the damage above. The harness writes them at
+(nuke) and the unit defs' death and self-destruct explosions; metal-weighted like the damage above, and damage taken by
+target (owner, 2026-12-08: "also split/unify where damage was taken - buildings, light units, air units, heavy units,
+hovercrafts, bots, vehicles, t1,t2,t3 etc"): by what it is (buildings, commanders, bots, vehicles, hovercraft, aircraft,
+ships, submarines, from the def's move type and flags), by tech level (T1, T2, T3) and by weight (light or heavy: a mobile
+unit's health against the median health of the mobile, non-lab defs), each a separate cut of the same damage, so a hit
+counts once in each. The harness writes them at
 the end of every team line (`bp= bp_used= bp_s= bp_used_s= conv_cap= conv_use= conv_e= conv_m= rec_m= rec_e= rev= rev_m=
-walk= m_prod= m_used= m_excess= e_prod= e_used= e_excess= killed_n= lost_n= rep_hp= rep_m= juno_n= nuke_out= nuke_in= dd_<kind>=`, `-` where the game publishes none) from games played after
+walk= m_prod= m_used= m_excess= e_prod= e_used= e_excess= killed_n= lost_n= rep_hp= rep_m= juno_n= nuke_out= nuke_in= dd_<kind>= dt_<target>=`, `-` where the game publishes none) from games played after
 2026-12-08 on. Their sources are BAR's `mmCapacity`/`mmUse`/`mmAvgEffi` and `teamStatsReclaimed*` team params, the
 builders' `buildSpeed` x `GetUnitCurrentBuildPower`, resurrection at unit creation, a builder's build target that is a finished unit
 (`GetUnitIsBuilding`; its health rise each second, counted once), ground unit positions each second,
@@ -708,7 +713,12 @@ and `totals`. The in-memory runs (`play.rs`) don't write these fields yet.
 should probably also be there"): *Queries a minute* (`[ANV-RATE] q=`, the offline `[ANV-ASK] asked=` for a run without
 it), *Events a minute* by kind (`[ANV-RATE] by=`, the game ticks not counted), *Energy draw by origin* (`[ANV-EUSE]`, a
 bar per minute of who draws it as the model counts it, a line across it at the engine's measured use) and *Wind* (the
-engine's wind from `[ANV-SIM]`, captioned when the game blocks wind turbines on the map). A run played in memory has no
+engine's wind from `[ANV-SIM]`, captioned when the game blocks wind turbines on the map). Above them *Tier advancement* (owner, 2026-12-08: "make a
+chart on tier advancement (t2, t3) and first unit popped of that type (same chart)"): a lane per side and per 1v1 winner
+on the same map (all 1v1 winners when the map has none), a square where the first lab of tech 2 or 3 stood finished and a
+circle at the first finished unit of that tech, from the unit history (to within its 5 s) x the defs' tech level; a
+winner's lane ends at the minute it won, from the `built` table of `runs/replays.db`. `data.json` carries it as `tiers`
+and `wtiers`; `python -I tools/tiers.py <run>` prints the same as text, and `overview.py` runs it. A run played in memory has no
 map or harness stats; the page shows its decisions, and borrows unit names from the newest real run. The header's *Real
 games* / *In memory* tabs list the two apart (the in-memory runs are `runs/sim/<name>`, newest 40). Unit codes never
 show (owner: "unit codes suck make them real unit names"): every `armX`/`corX`/`legX` in the notes, the tool outputs
@@ -897,6 +907,12 @@ range, over the deep capture: what the AI's `[ANV-LAND] share=` should read. `py
 #### `firing_range.py`: every weapon against every target, in the engine
 A headless game with cheats where each attacker fires on each target (still and moving, near and far), and the damage
 landed is set against what `Defs::dps_reach` assumes. `python tools/firing_range.py run runs/range1`, then `show`.
+
+#### `tiers.py`: tier advancement against the winners
+When each side finished its first lab of tech 2 and 3 and its first unit of that tech, next to the players who won 1v1
+on the same map (all 1v1 winners when the map has none), each with the minute it won. The live page's *Tier advancement*
+chart as text, from the same functions of `live.py`. `python -I tools/tiers.py <run>`; `overview.py` runs it. v1a14:
+ours T2 lab 10:55 (first unit, a Welder, 11:15); the three winners on Comet Catcher Remake 1.8 won at T1 (10:06, 14:30, 18:00).
 
 #### `overview.py`: every per-game tool on one run
 Runs each per-game tool on a run and keeps its output (`runs/<run>/overview/`) for the live page, so all the work on a

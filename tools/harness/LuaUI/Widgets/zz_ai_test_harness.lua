@@ -103,6 +103,45 @@ for _, ud in pairs(UnitDefs) do
 	end
 end
 local dmgKind = {}  -- team -> kind -> metal dealt
+-- where damage was taken (owner, 2026-12-08: "also split/unify where damage was taken - buildings, light units, air
+-- units, heavy units, hovercrafts, bots, vehicles, t1,t2,t3 etc"), metal-weighted like the damage above, by the hit
+-- unit's def, classed once: what it is (building, commander, bot, vehicle, hover, air, ship, sub, from its move type's
+-- name as BAR names them), its tech level (BAR's customParams.techlevel) and, for a mobile unit, light or heavy (its
+-- health below or above the median of the game's mobile unit defs). Written as dt_<class>= on every team line
+local TAKEN = { "building", "commander", "bot", "vehicle", "hover", "air", "ship", "sub", "t1", "t2", "t3", "light", "heavy" }
+local classOf = {}  -- unitDefID -> { what, tier, weight or nil }
+do
+	local hps = {}
+	for _, ud in pairs(UnitDefs) do
+		if ud.canMove and not ud.isFactory and (ud.health or 0) > 0 then hps[#hps + 1] = ud.health end
+	end
+	table.sort(hps)
+	local median = hps[math.max(1, math.ceil(#hps / 2))] or 0
+	for id, ud in pairs(UnitDefs) do
+		local md = ud.moveDef and ud.moveDef.name or ""
+		local what
+		if ud.customParams and ud.customParams.iscommander then what = "commander"
+		elseif ud.canFly then what = "air"
+		elseif not ud.canMove or ud.isFactory then what = "building"
+		elseif md:find("uboat", 1, true) then what = "sub"
+		elseif md:find("boat", 1, true) then what = "ship"
+		elseif md:find("hover", 1, true) then what = "hover"
+		elseif md:find("tank", 1, true) then what = "vehicle"
+		else what = "bot" end
+		local tl = math.max(1, math.min(3, tonumber(ud.customParams and ud.customParams.techlevel) or 1))
+		local weight = (what ~= "building") and ((ud.health or 0) > median and "heavy" or "light") or nil
+		classOf[id] = { what, "t" .. tl, weight }
+	end
+end
+local dmgTaken = {}  -- team -> class -> metal taken
+local function addTaken(team, unitDefID, m)
+	local c, dt = classOf[unitDefID], dmgTaken[team] or {}
+	dmgTaken[team] = dt
+	if not c then return end
+	for i = 1, 3 do
+		if c[i] then dt[c[i]] = (dt[c[i]] or 0) + m end
+	end
+end
 function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, weaponDefID)
 	if decided or paralyzer or damage <= 0 or unitTeam == gaia then return end
 	local ud = UnitDefs[unitDefID]
@@ -112,6 +151,7 @@ function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, weap
 	local foes = foesOf(unitTeam)
 	if #foes == 0 then return end
 	dmgInM[unitTeam] = (dmgInM[unitTeam] or 0) + m
+	addTaken(unitTeam, unitDefID, m)
 	for _, t in ipairs(foes) do dmgOutM[t] = (dmgOutM[t] or 0) + m / #foes end
 	if weaponDefID and isNuke[weaponDefID] then
 		nukeInM[unitTeam] = (nukeInM[unitTeam] or 0) + m
@@ -233,6 +273,8 @@ end
 local function kindLine(teamID)
 	local dk, out = dmgKind[teamID] or {}, {}
 	for _, k in ipairs(DMG_KINDS) do out[#out + 1] = string.format(" dd_%s=%.0f", k, dk[k] or 0) end
+	local dt = dmgTaken[teamID] or {}
+	for _, k in ipairs(TAKEN) do out[#out + 1] = string.format(" dt_%s=%.0f", k, dt[k] or 0) end
 	return table.concat(out)
 end
 local function moreLine(teamID, last)
