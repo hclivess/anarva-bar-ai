@@ -295,9 +295,26 @@ local function liveMap()
 	local nm = io.open("LuaUI/Config/live_names.txt", "w")
 	if not nm then return end
 	for _, ud in pairs(UnitDefs) do
-		-- and its radar and sonar range (elmos), for the page's area covered by radars and sonars (owner, 2026-12-08:
-		-- "add Area covered: Radars/Sonars"); a reader of the first two columns is unchanged
-		nm:write(ud.name, "\t", ud.translatedHumanName or ud.humanName or ud.name, "\t", ud.radarDistance or 0, "\t", ud.sonarDistance or 0, "\n")
+		-- and the reach of everything it covers (elmos), for the page's area covered (owner, 2026-12-08: "add Area covered:
+		-- Radars/Sonars" / "add jammer coverage too ... plasma shield coverage, antinuke coverage and any other"), columns
+		-- 3-12: radar sonar jammer sonar-jammer seismic sight air-sight shield anti-nuke anti-air. Each field under both
+		-- the names engines have given it (Recoil lists radarRadius/jammerRadius..., older ones radarDistance...); a reader
+		-- of the first two columns is unchanged
+		local shield, antinuke, aa = 0, 0, 0
+		for _, w in ipairs(ud.weapons or {}) do
+			local wd = WeaponDefs[w.weaponDef]
+			if wd then
+				shield = math.max(shield, wd.shieldRadius or (wd.shield and wd.shield.radius) or 0)
+				if (wd.interceptor or 0) > 0 then antinuke = math.max(antinuke, wd.coverageRange or 0) end
+				-- a weapon kept to aircraft (BAR's onlytargetcategory VTOL): its reach is the anti-air umbrella
+				if w.onlyTargets and w.onlyTargets.vtol then aa = math.max(aa, wd.range or 0) end
+			end
+		end
+		nm:write(ud.name, "\t", ud.translatedHumanName or ud.humanName or ud.name,
+			"\t", ud.radarDistance or ud.radarRadius or 0, "\t", ud.sonarDistance or ud.sonarRadius or 0,
+			"\t", ud.radarDistanceJam or ud.jammerRadius or 0, "\t", ud.sonarDistanceJam or ud.sonarJamRadius or 0,
+			"\t", ud.seismicDistance or ud.seismicRadius or 0, "\t", ud.sightDistance or ud.losRadius or 0,
+			"\t", ud.airSightDistance or ud.airLosRadius or 0, "\t", shield, "\t", antinuke, "\t", aa, "\n")
 	end
 	nm:close()
 end

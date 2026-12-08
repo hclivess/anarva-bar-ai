@@ -237,8 +237,16 @@ const ST={
  cov:{t:'Covered: weapons',u:'%',p:'share of the map in weapon range of an armed unit or tower, overlap counted once'},
  cov_u:{t:'Covered: units',u:'%',p:'in weapon range of a mobile armed unit, overlap counted once'},
  cov_t:{t:'Covered: towers',u:'%',p:'in weapon range of a tower, overlap counted once'},
- cov_r:{t:'Covered: radars',u:'%',p:'share of the map in radar range of a finished unit or building (the commander\'s own included), overlap counted once'},
- cov_s:{t:'Covered: sonars',u:'%',p:'share of the map\'s water in sonar range, overlap counted once; none on a map without water'},
+ cov_aa:{t:'Covered: anti-air',u:'%',p:'share of the map in range of a weapon kept to aircraft, overlap counted once'},
+ cov_shield:{t:'Covered: shields',u:'%',p:'share of the map under a plasma shield, overlap counted once'},
+ cov_anuke:{t:'Covered: anti-nuke',u:'%',p:'share of the map an anti-nuke protects (its coverage range), overlap counted once'},
+ cov_sight:{t:'Sight',u:'%',p:'share of the map in sight of a finished unit or building, overlap counted once'},
+ cov_asight:{t:'Air sight',u:'%',p:'share of the map in sight of aircraft (air line of sight), overlap counted once'},
+ cov_radar:{t:'Radar',u:'%',p:'share of the map in radar range (the commander\'s own included), overlap counted once'},
+ cov_sonar:{t:'Sonar',u:'%',p:'share of the map\'s water in sonar range, overlap counted once'},
+ cov_jam:{t:'Jammers',u:'%',p:'share of the map hidden from enemy radar by a jammer, units and buildings alike, overlap counted once'},
+ cov_sjam:{t:'Sonar jammers',u:'%',p:'share of the map\'s water hidden from enemy sonar, overlap counted once'},
+ cov_seis:{t:'Seismic',u:'%',p:'share of the map a seismic detector hears, overlap counted once'},
  walk:{t:'Distance walked',u:'',p:'total distance moved by ground units (elmos)'},
  bp:{t:'Build power',u:'',p:'build power of the finished builders and labs'},
  bpu:{t:'Build power in use',u:'',p:'average between points (buildSpeed x current build power)'},
@@ -264,7 +272,8 @@ for(const k in ST){ST[k].k=k;ST[k].s=ST[k].s||['us','them']}
 const GROUPS=[
  {id:'eco',t:'Economy',open:1,key:'minc',ks:['minc','einc','eratio','mbank','ebank','static']},
  {id:'war',t:'Combat & movement',open:1,key:'army',ks:['army','killed','lost','killed_n','lost_n','rep_m','rep_hp','walk']},
- {id:'cov',t:'Area covered',key:'cov',ks:['cov','cov_u','cov_t','cov_r','cov_s']},
+ {id:'cov',t:'Area covered',key:'cov',ks:['cov','cov_u','cov_t','cov_aa','cov_shield','cov_anuke']},
+ {id:'sense',t:'Sight & sensors',key:'cov_radar',ks:['cov_sight','cov_asight','cov_radar','cov_sonar','cov_jam','cov_sjam','cov_seis']},
  {id:'bp',t:'Build power',key:'bp',ks:['bp','bpu','bpshare']},
  {id:'conv',t:'Conversion & reclaim',key:'conv_m',ks:['conv_cap','conv_use','conv_e','conv_m','rec_m','rec_e','rev','rev_m']},
  {id:'prod',t:'Produced & wasted',key:'m_excess',ks:['m_prod','e_prod','m_excess','e_excess']},
@@ -385,7 +394,7 @@ function render(D){
    tile('Metal income',l.us.minc,l.them.minc)+tile('Army',l.us.army,l.them.army,gt)+tile('Killed (metal)',l.us.killed,l.them.killed)+(l.us.killed_n!=null&&l.them.killed_n!=null?tile('Units killed',l.us.killed_n,l.them.killed_n):'');
  } else $('#tiles').innerHTML='';
  $('#statlegend').innerHTML=`<span><i style="background:var(--us)"></i>${esc(NM.us)}</span><span><i style="background:var(--them)"></i>${esc(NM.them)}</span>`+(D.anarvas>1?'':'<span><i class=dash></i>our guess of their army</span>')+'<span>· hover a title for what it counts</span>';
- const src=D.statsrc||{},fb=Object.entries(src).filter(([k,v])=>v!=='harness');
+ const src=D.statsrc||{},fb=Object.entries(src).filter(([k,v])=>v!=='harness'&&!v.startsWith('none:'));
  $('#morenote').textContent=((D.run||'').startsWith('sim/')?'played in memory: no engine, so no harness stats; the decisions below are what the brain logged':Object.values(src).includes('harness')?'further stats from the harness team lines':'this game\'s harness predates the further stats: each group lists what it did not record (a game from 2026-12-08 on has them all)')+
   (fb.length?' · '+fb.map(([k,v])=>`${k} from ${v}`).join(' · '):'');
  LAST={P,AP:RP?FULL.pts:P,D};stats();

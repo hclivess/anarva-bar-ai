@@ -310,39 +310,49 @@ def union_area(discs, size, step):
     return area * step
 
 
-_SENS = {}  # run -> ({unit name: (radar, sonar)}, where they came from)
+# every reach the page covers, in the order the harness writes them as columns 3-12 of live_names.txt; `water` ones
+# count a share of the map's water (sonar hears, and sonar jammers hide, only there), the rest a share of the map
+REACH = ("radar", "sonar", "jam", "sjam", "seis", "sight", "asight", "shield", "anuke", "aa")
+WATER = ("sonar", "sjam")
+_SENS = {}  # run -> ({unit name: {reach: elmos, or None where unknown}}, where they came from)
 
 
 def sensors(run):
-    """Each unit def's radar and sonar range (elmos), static facts: from the run's live_names.txt (the harness writes
-    them as columns 3-4 from 2026-12-08), else the newest game's that has them (the defs are the game's, the same in
-    every run of one version), else the radar range alone from runs/replays_deep.db (it holds no sonar)."""
+    """Each unit def's reach (elmos), static facts: from the run's live_names.txt (the harness writes them from
+    2026-12-08), else the newest game's list that has them (the defs are the game's, the same in every run of one
+    version), else what the replay capture holds (runs/replays_deep.db unitdefs: radar and sight; the rest unknown)."""
     if run in _SENS:
         return _SENS[run]
-    own = os.path.join(ROOT, *run.split("/"), "g00", "LuaUI", "Config", "live_names.txt") if run.startswith("sim/") else \
-        os.path.join(ROOT, "runs", run, "g00", "LuaUI", "Config", "live_names.txt")
+    own = os.path.join(ROOT, "runs", *run.split("/"), "g00", "LuaUI", "Config", "live_names.txt")
     cands = [own] + sorted(glob.glob(os.path.join(ROOT, "runs", "*", "g00", "LuaUI", "Config", "live_names.txt")),
                            key=os.path.getmtime, reverse=True)
+    best = ({}, 0)
     for p in cands:
         if not os.path.exists(p):
             continue
-        got = {}
+        got, width = {}, 0
         with open(p, encoding="utf-8", errors="replace") as fh:
             for ln in fh:
                 c = ln.rstrip("\n").split("\t")
                 if len(c) >= 4:
-                    got[c[0]] = (float(c[2] or 0), float(c[3] or 0))
-        if got:
-            _SENS[run] = (got, "unit history x the game's radar and sonar ranges")
-            return _SENS[run]
+                    got[c[0]] = {k: float(c[2 + i] or 0) if 2 + i < len(c) else None for i, k in enumerate(REACH)}
+                    width = max(width, len(c))
+        if width > best[1]:
+            best = (got, width)
+        if width >= 2 + len(REACH):
+            break
+    if best[0]:
+        _SENS[run] = (best[0], "unit history x the game's unit defs (live_names.txt)")
+        return _SENS[run]
     got = {}
     deep = os.path.join(ROOT, "runs", "replays_deep.db")
     if os.path.exists(deep):
         import sqlite3
         db = sqlite3.connect(f"file:{deep}?mode=ro", uri=True)
-        got = {n: (float(r or 0), None) for n, r in db.execute("SELECT name, radar FROM unitdefs")}
+        got = {n: dict({k: None for k in REACH}, radar=float(r or 0), sight=float(s or 0))
+               for n, r, s in db.execute("SELECT name, radar, sight FROM unitdefs")}
         db.close()
-    _SENS[run] = (got, "unit history x radar ranges (replay capture; no sonar ranges)")
+    _SENS[run] = (got, "unit history x the replay capture's unit defs (radar and sight only)")
     return _SENS[run]
 
 
@@ -368,10 +378,17 @@ def water_cover(discs, g, water):
 
 
 def coverage(run, pts, sd):
-    """Each side's armed reach, ground counted once (owner, 2026-12-08: "non overlapping area coverage chart for units
-    and towers"): the share of the map within the longest weapon range of a finished armed unit (`cov_u`, moving) or
-    tower (`cov_t`, static), and of either (`cov`), from the unit history every 5 s (live_units_hist.txt or the deep
-    capture) and the weapon defs in runs/replays_deep.db. A game with neither, or no map file, has none."""
+    """Each side's reach, ground counted once (owner, 2026-12-08: "non overlapping area coverage chart for units and
+    towers" / "add Area covered: Radars/Sonars" / "add jammer coverage too (from both units and jammer buildings) and
+    plasma shield coverage, antinuke coverage and any other coverages"), from the unit history every 5 s
+    (live_units_hist.txt or the deep capture), finished units only:
+      cov, cov_u, cov_t  the longest weapon range of an armed unit or tower, of a mobile one, of a tower
+                         (weapondefs in runs/replays_deep.db)
+      cov_<reach>        each reach of REACH (sensors()): radar, jammers (units and buildings alike), seismic, sight,
+                         air sight, plasma shields, anti-nuke, anti-air, as a share of the map; sonar and sonar jammers
+                         as a share of its water
+    A reach whose ranges this game can't know, or a water reach on a map without water, is left out (the page says
+    why). A game with no unit history or no map file has none."""
     try:
         g = ground(run)
     except OSError:
@@ -388,10 +405,11 @@ def coverage(run, pts, sd):
         side = {t: k for k, v in sd.items() for t in v["teams"]}
         kr = [(side.get(k[0]), rng.get(k[1], 0.0), not (k[3] & 1)) for k in H["kinds"]]
         sens = sensors(run)[0]
-        ks = [sens.get(k[1], (0.0, None)) for k in H["kinds"]]
-        has_sonar = any(s is not None for _r, s in sens.values())
-        # the water of the ground grid (below 0 height), once a call: sonar hears only there
+        known = {r for r in REACH if any(v.get(r) is not None for v in sens.values())}
+        ks = [[(r, (sens.get(k[1]) or {}).get(r) or 0.0) for r in REACH if r in known] for k in H["kinds"]]
+        # the water of the ground grid (below 0 height), once a call
         water = {(i, j) for j, row in enumerate(g["h"]) for i, h in enumerate(row) if h < 0}
+        full = size[0] * size[1]
         got = {}
         for f, snap in zip(H["frames"], H["snaps"]):
             if f not in pts:
@@ -403,21 +421,20 @@ def coverage(run, pts, sd):
                     continue
                 if r > 0:
                     d.setdefault((sk, tower), []).append((x, z, r))
-                rr, rs = ks[k]
-                if rr > 0:
-                    d.setdefault((sk, "radar"), []).append((x, z, rr))
-                if rs:
-                    d.setdefault((sk, "sonar"), []).append((x, z, rs))
-            full = size[0] * size[1]
+                for name, rr in ks[k]:
+                    if rr > 0:
+                        d.setdefault((sk, name), []).append((x, z, rr))
             got[f] = {}
             for sk in sd:
                 v = {"cov_u": 100 * union_area(d.get((sk, False), []), size, 16) / full,
                      "cov_t": 100 * union_area(d.get((sk, True), []), size, 16) / full,
-                     "cov": 100 * union_area(d.get((sk, False), []) + d.get((sk, True), []), size, 16) / full,
-                     "cov_r": 100 * union_area(d.get((sk, "radar"), []), size, 16) / full}
-                # sonar: a share of the water, so a map without water (Comet Catcher) or ranges unknown has none
-                if has_sonar and water:
-                    v["cov_s"] = 100 * water_cover(d.get((sk, "sonar"), []), g, water) / len(water)
+                     "cov": 100 * union_area(d.get((sk, False), []) + d.get((sk, True), []), size, 16) / full}
+                for name in known:
+                    if name in WATER:
+                        if water:
+                            v["cov_" + name] = 100 * water_cover(d.get((sk, name), []), g, water) / len(water)
+                    else:
+                        v["cov_" + name] = 100 * union_area(d.get((sk, name), []), size, 16) / full
                 got[f][sk] = v
         if H["src"] and len(rng) > 1:
             _FB[(run, "cov")] = (stamp, got)
@@ -503,9 +520,14 @@ def data(run):
         pts[f] = p
     if coverage(run, pts, sd):
         statsrc.update({k: "unit history x weapon defs" for k in ("cov", "cov_u", "cov_t")})
-        statsrc.update({k: sensors(run)[1] for k in ("cov_r", "cov_s")})
-        if not any("cov_s" in v for p in pts.values() for k, v in p.items() if isinstance(v, dict)):
-            statsrc["cov_s"] = "none: no water on this map" if not has_water(run) else "none: sonar ranges unknown for this game"
+        for r in REACH:
+            k = "cov_" + r
+            if any(k in v for p in pts.values() for v in p.values() if isinstance(v, dict)):
+                statsrc[k] = sensors(run)[1]
+            elif r in WATER and not has_water(run):
+                statsrc[k] = "none: no water on this map"
+            else:
+                statsrc[k] = "none: its ranges are logged by games from 2026-12-08 on; none has run yet"
     # the army's guess of the enemy's army metal, from its estimate note: only when one Anarva plays (the lines of
     # several AIs in one log don't say whose they are)
     for b in ([] if n_anv > 1 else re.finditer(r"f=(\d+)[^\n]*?\[inc=[^\]\n]*?budget=(\d+)", text)):
