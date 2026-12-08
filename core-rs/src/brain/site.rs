@@ -627,7 +627,11 @@ impl Brain {
     pub fn site(&self, g: &Game, def: i32, at: Vec3, radius: f32) -> Option<Vec3> {
         // the player's place for the building decided now: its site about there, not about the builder (sim lab6: the
         // second Solar 357 and the lab 272 from where the player's stood, searched about the commander)
-        let ground = (self.base_gen, self.wreck_gen, self.world.enemy_gen);
+        // what can open ground where none was found: a building or builder of ours gone or begun (`base_gen`), a wreck
+        // gone (`wrecks_gone`). A wreck come or an enemy seen only takes ground; keyed by every death and every enemy seen
+        // (`wreck_gen`, `enemy_gen`), a search that had found no Advanced Solar site out to 8,051 was walked again ring by
+        // ring at each pick, 20.6 ms of a 37 ms frame (v1a04 replayed, f=34201)
+        let ground = (self.base_gen, self.wrecks_gone.get());
         let failed = self
             .site_fail
             .borrow()

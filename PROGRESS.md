@@ -5,6 +5,34 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-08: we raise our dead; the raise's energy in the books
+
+The owner: "you are not reviving anything"; then "yes lazarus are expensive" and "on energy". 79 of the 110 1v1 winners
+in `runs/replays.db` make a resurrector; the Comet Catcher Remake 1.8 winner ea25036b makes three Lazarus from 11:00. Our
+builders now weigh raising a wreck beside reclaiming it (`reclaim_best`): the unit raised is worth its cost, and the raise
+costs its energy x `Mod_getResurrectEnergyCostFactor` at the energy price; the raise's draw enters the economy forecast
+(`raise_draw`, `sim_state`).
+
+- **The in-memory world models wrecks** (`play.rs`): a death leaves its def's wreck; it is reclaimed step by step into
+  the store's room or raised. A raise paid its energy beside the books at first (rez06: the 30 s forecast at 6,488
+  energy against 0 in the game, energy bias +891, 34,603 metal thrown away while energy stood at 0). It is now the
+  builder's own step in the flows, as Recoil's `UseEnergy`: in use and pull, cut youngest first (rez07: bias +345; rez08:
+  -110, metal |err| 264). A wreck kind the recorded game never asked about is answered from the dead unit's def (rez07:
+  50 `FeatureDef_*` questions unanswered; rez08: none).
+- **Perf**: the wrecks' site checks broke the gate (38 ms at 20:00 against 29 ms at HEAD). A failed site search is
+  now kept until a building of ours is begun or gone, or a wreck near a builder is gone (`site_fail` keyed on
+  `(base_gen, wrecks_gone)`). An energy site is searched only as far as one can still pay inside the horizon; before,
+  the search asked the engine about 3,690 squares, 20.6 ms of a 37 ms frame (v1a04 replayed, f=34201). perf_check v1a04
+  PASS, 25 ms. Tests 28 pass.
+- **Still open**:
+  - rez07's energy stalls weren't raises. In 92 of 256 states the energy stood under 2%, and none of them had a raise
+    drawing. At 8:20 the advanced lab drew 300 energy a second against 379 made. That lab came at 6:32, against 9:06
+    without wrecks (held4), because the wrecks' metal made it look affordable.
+  - In rez08, both stores are full from 15:00: metal income 147-170 a second, 83,457 metal thrown away. The spending
+    doesn't grow with the income.
+  - The energy price still sits at the converter floor through the stalls. Raises and labs are priced as if energy
+    were free.
+
 ## 2026-12-08: v1a12 lost at 18:15; leanness, range kept, circling, the party walks together
 
 ### v1a12

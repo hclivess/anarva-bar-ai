@@ -364,6 +364,13 @@ impl Brain {
                         young(o.born, o.vpm);
                     }
                 }
+            } else if let Some((e, _, p, reach)) = self.raise_draw(g, o.id) {
+                // a raise draws the unit's energy x the factor over its seconds, once the raiser is within reach (Recoil
+                // `CBuilder::UpdateResurrect`: each step `UseEnergy`, whole or none); no metal. Left out, 30 Lazarus raising
+                // drew the store to 0 from 12:00 on while energy read cheap (sim rez03)
+                if o.pos.d2(&p) <= reach {
+                    dem_e += e;
+                }
             } else if let Job::Build { def, pos } = o.job {
                 // a builder draws only once it is at the site - within its build distance of the footprint's edge
                 // (footprints are in 8-elmo squares); on the way it draws nothing. Counted from the order, the demand
@@ -874,6 +881,13 @@ impl Brain {
                 rank: 0.0,
                 ..Default::default()
             });
+        }
+        // each raise under way or walked to: its energy draw over its seconds, stopped first as the youngest builder's step
+        for o in self.world.own.values().filter(|o| o.done) {
+            let Some((e, secs, p, reach)) = self.raise_draw(g, o.id) else { continue };
+            let speed = self.def(o.def).map_or(0.0, |d| d.speed);
+            let start = if speed > 0.0 { (o.pos.d2(&p) - reach).max(0.0) / speed } else { 0.0 };
+            flows.push(super::sim::Flow { start, e, left: secs.max(f32::EPSILON), rank: o.born as f32, ..Default::default() });
         }
         let conv_e: f32 = self
             .world
@@ -1756,6 +1770,18 @@ impl Brain {
     /// Seconds before an enemy fighter we know of can have p in its reach: the nearest of those remembered, from where
     /// it was last seen less the ground it may have covered since (rs073: 5 Brutes and a Reaper 300 from the
     /// commander's extractor while the job's risk read only their base, `safe=2 risk=0`).
+    /// The raise builder `bid` is on (its `Job::Reclaim` a wreck it raises): energy/s drawn, seconds, the place and the
+    /// reach it works from. What a wreck raises into is read once per wreck
+    fn raise_draw(&self, g: &Game, bid: i32) -> Option<(f32, f32, Vec3, f32)> {
+        let o = self.world.own.get(&bid)?;
+        let Job::Reclaim(p) = o.job else { return None };
+        let &(_, f) = self.raising.get(&bid)?.iter().find(|r| r.0.d2(&p) <= f32::EPSILON)?;
+        let d = self.def(o.def).filter(|d| d.rez_speed > 0.0)?;
+        let u = self.def(g.feature_rez_def(f)).filter(|u| u.build_time > 0.0)?;
+        let secs = u.build_time / d.rez_speed;
+        Some((u.cost_e * self.defs.rez_e / secs, secs, p, d.build_distance + u.radius))
+    }
+
     pub(crate) fn foe_reach(&self, g: &Game, p: Vec3) -> f32 {
         let fastest = self
             .their_options()
@@ -4997,8 +5023,10 @@ impl Brain {
         }
         self.plans.remove(&bid);
         self.reclaim_queue.remove(&bid);
+        self.raising.remove(&bid);
         let own = &self.world.own;
         self.reclaim_queue.retain(|u, _| own.contains_key(u));
+        self.raising.retain(|u, _| own.contains_key(u));
         self.leave_to.retain(|u, _| own.contains_key(u));
         // a pick cut short goes on with the jobs it drew (`pick_jobs`): drawn again, their sites moved and none of the
         // plans it had played was met again (rs266 replayed: the first search done only at f=59, 364 plans on that frame)
@@ -6530,10 +6558,10 @@ impl Brain {
         let start = self.world.own.get(&bid).map(|o| o.pos);
         let wreck = start.and_then(|at| self.reclaim_best(g, &eco, bid, at, 0.0, &[]));
         let wreck_rate = wreck.as_ref().map(|x| x.2 / x.3.max(f32::EPSILON));
-        if let Some((f, p, v, busy, note)) = wreck {
+        if let Some((f, p, v, busy, note, raise)) = wreck {
             let rate = v / busy.max(f32::EPSILON);
             if lead_rate.is_none_or(|(lr, _)| rate > lr) {
-                let (spent, left) = self.reclaim_run(g, &eco, bid, (f, p, v, busy, note), lead_rate);
+                let (spent, left) = self.reclaim_run(g, &eco, bid, (f, p, v, busy, note, raise), lead_rate);
                 // the order searched is kept, to begin when the wrecks are in: it was searched for the economy as it
                 // stands, and the wrecks only add metal to it. Thrown away, the same builder searched it all again after
                 // each wreck (gate06 replayed, 24:00-25:00: u=5175 four searches of 237-431 economy runs in 120 frames,
@@ -6718,10 +6746,10 @@ impl Brain {
         g: &mut Game,
         eco: &Eco,
         bid: i32,
-        first: (i32, Vec3, f32, f32, String),
+        first: (i32, Vec3, f32, f32, String, bool),
         lead_rate: Option<(f32, &'static str)>,
     ) -> (f32, Option<f32>) {
-        let (f, p, v, busy, note) = first;
+        let (f, p, v, busy, note, raise) = first;
         let rate = v / busy.max(f32::EPSILON);
         g.log(&format!(
             "[ANV-RECLAIM] f={} u={bid} feature {f} at ({:.0},{:.0}) v={v:.0} t={busy:.0} rate={rate:.1} over {} {note}",
@@ -6730,16 +6758,26 @@ impl Brain {
             p.z,
             lead_rate.map_or("nothing pays".to_string(), |(lr, w)| format!("{w} rate={lr:.1}"))
         ));
-        g.reclaim_feature(bid, f, 0);
+        if raise {
+            g.resurrect_feature(bid, f, 0);
+        } else {
+            g.reclaim_feature(bid, f, 0);
+        }
         let (mut from, mut spent, mut queued) = (p, busy, vec![p]);
+        let mut raises: Vec<(Vec3, i32)> = if raise { vec![(p, f)] } else { Vec::new() };
         let mut left = None;
-        while let Some((f2, p2, v2, busy2, _)) = self.reclaim_best(g, eco, bid, from, spent, &queued) {
+        while let Some((f2, p2, v2, busy2, _, raise2)) = self.reclaim_best(g, eco, bid, from, spent, &queued) {
             let r2 = v2 / busy2.max(f32::EPSILON);
             if lead_rate.is_some_and(|(lr, _)| r2 <= lr) {
                 left = Some(r2);
                 break;
             }
-            g.reclaim_feature(bid, f2, crate::game::OPT_SHIFT);
+            if raise2 {
+                raises.push((p2, f2));
+                g.resurrect_feature(bid, f2, crate::game::OPT_SHIFT);
+            } else {
+                g.reclaim_feature(bid, f2, crate::game::OPT_SHIFT);
+            }
             (from, spent) = (p2, spent + busy2);
             queued.push(p2);
         }
@@ -6747,6 +6785,7 @@ impl Brain {
             g.log(&format!("[ANV-RECLAIM] f={} u={bid} {} more queued, {spent:.0} s busy", g.frame, queued.len() - 1));
         }
         self.reclaim_queue.insert(bid, queued);
+        self.raising.insert(bid, raises);
         self.claims.retain(|c| c.2 != bid);
         self.plan_next.remove(&bid);
         if let Some(o) = self.world.own.get_mut(&bid) {
@@ -6815,6 +6854,18 @@ impl Brain {
         }
     }
 
+    /// What raising wreck `f` gives builder `b` (one that can resurrect): the unit it raises, at its metal-equivalent, less
+    /// the energy the raise draws (`Defs::rez_e` of its energy cost), and the seconds it takes (its build time over the
+    /// builder's resurrect speed, as Recoil's `CBuilder` steps it). Only a whole wreck: a part reclaimed is left to reclaim
+    fn rez_of(&self, g: &Game, eco: &Eco, b: &Def, f: i32, share: f32) -> Option<(f32, f32)> {
+        if !b.can_resurrect || b.rez_speed <= 0.0 || share < 1.0 {
+            return None;
+        }
+        let d = self.def(g.feature_rez_def(f))?;
+        let v = d.value(self.defs.e_per_m) * eco.p_m - d.cost_e * self.defs.rez_e * eco.p_e;
+        (v > 0.0).then_some((v, d.build_time / b.rez_speed))
+    }
+
     /// The wreck or rock most worth this builder's time: what reclaiming it yields (metal at pM, energy at pE) over the
     /// walk and the reclaim (the feature's reclaim time left over the builder's reclaim speed, engine facts), taken
     /// only where no seen fighter of theirs can reach it before the builder is done. Players reclaim the wrecks after a
@@ -6830,7 +6881,7 @@ impl Brain {
         at: Vec3,
         spent: f32,
         queued: &[Vec3],
-    ) -> Option<(i32, Vec3, f32, f32, String)> {
+    ) -> Option<(i32, Vec3, f32, f32, String, bool)> {
         let _scope = crate::tape::Scope::new("reclaim_best");
         let _t = TimeOnDrop::new(self, "reclaim.best");
         let o = self.world.own.get(&bid)?;
@@ -6849,6 +6900,20 @@ impl Brain {
         let feats = g.features_in(at, b.speed * h, |x| {
             self.world.own.values().any(|q| self.def(q.def).is_some_and(|d| q.pos.d2(&x) <= d.los))
         });
+        // kept for the lab's wreck workers: the widest look this update stands (a wider one round another builder replaces it)
+        {
+            let mut k = self.feats_known.borrow_mut();
+            if b.speed * h >= k.2 || g.frame != self.feats_frame.get() {
+                // a wreck the last look kept, inside this look and missing from it, is gone: its ground is open again
+                let r = b.speed * h;
+                let gone = k.0.iter().filter(|f| !feats.contains(f) && g.feature_pos(**f).d2(&at) <= r).count();
+                if gone > 0 {
+                    self.wrecks_gone.set(self.wrecks_gone.get() + gone as u64);
+                }
+                *k = (feats.clone(), at, r);
+                self.feats_frame.set(g.frame);
+            }
+        }
         drop(_tf);
         // taken by another builder of ours already (its job is that wreck)
         // (and the ones queued after it, ours this pick included)
@@ -6922,6 +6987,11 @@ impl Brain {
                         bound = bound.max((kept_all + rez * eco.p_m) / (tt0 + tfull * lk).max(f32::EPSILON));
                     }
                 }
+                // or raised whole by a builder of ours that can (a player's Lazarus): the unit back for the energy of the raise
+                if let Some((rv, rt)) = self.rez_of(g, eco, b, f, lk) {
+                    let denied = if deny { m1 * eco.p_m } else { 0.0 };
+                    bound = bound.max((rv + denied) / (tt0 + rt).max(f32::EPSILON));
+                }
                 if bound <= 0.0 {
                     return None;
                 }
@@ -6930,7 +7000,7 @@ impl Brain {
             .collect();
         cand.sort_by(|a, b| b.0.total_cmp(&a.0));
         let _tw = TimeOnDrop::new(self, "reclaim.weigh");
-        let mut best: Option<(i32, Vec3, f32, f32, String)> = None;
+        let mut best: Option<(i32, Vec3, f32, f32, String, bool)> = None;
         let mut best_rate = 0.0f32;
         let n = worth;
         // the commander's walk to a wreck risks the game as its walk to a site does: reclaim was the one job priced
@@ -6942,14 +7012,16 @@ impl Brain {
             (self.at_stake(g, eco, b), self.com_hold(), raider, ready)
         });
         drop(_tc);
-        for (bound, f, p0, line, _) in cand {
+        for (bound, f, p0, line, trk) in cand {
             if bound <= best_rate {
                 break;
             }
             // a foe there before even the straight walk ends (never longer than the path) is there before the path's: out
             // without the path. Walked first, every wreck on the field was walked and then dropped for the foe at each
             // builder's pick (v1a04 replayed, 36:00: `walk_len@reclaim.weigh` 33,176 calls a game minute)
+            // ...unless our fighters cover it before the foe comes (a foe meets our guns first): then the foe is no limit
             let reach0 = self.foe_reach(g, p0) - spent;
+            let reach0 = if reach0 <= line && self.our_guard_reach(p0) < reach0 + spent { f32::INFINITY } else { reach0 };
             if reach0 <= line {
                 continue;
             }
@@ -6965,16 +7037,17 @@ impl Brain {
             if reach0 <= tt0 {
                 continue;
             }
-            // asked now: the share left may have fallen and the wreck been shoved since they were read
-            let tr = g.feature_reclaim_time(f) / b.reclaim_speed;
-            let p = g.feature_pos(f);
-            let moved = p.d2(&p0) > f32::EPSILON;
-            let tt = if moved { self.travel_secs(g, b, at, p) } else { tt0 };
+            // weighed on the share and place kept; only the pick is asked again (below): asked for every wreck weighed, 1,327
+            // of 1,327 came back as kept in one minute once our guns' cover let more wrecks through (v1a04 replayed, 23:00)
+            let tr = trk;
+            let p = p0;
+            let moved = false;
+            let tt = tt0;
             let busy = tt + tr;
             if !busy.is_finite() || busy > h {
                 continue;
             }
-            let reach = if moved { self.foe_reach(g, p) - spent } else { reach0 };
+            let reach = if moved && reach0.is_finite() { self.foe_reach(g, p) - spent } else { reach0 };
             if reach <= busy {
                 continue;
             }
@@ -6982,7 +7055,7 @@ impl Brain {
             // spenders draw beyond the income over the time it takes, plus the room left in the store (rs199: 1296 of
             // the 2342 metal reclaimed went into a full store; f=15990 our own lab's wreck taken `over lab rate=3.2` at
             // 1150/1150). `v` above, uncapped, stays the bound the sort breaks on: the cap only lowers a rate
-            let (m, e) = g.feature_value(f);
+            let (m, e) = g.feature_kept(f).map_or((0.0, 0.0), |(m1, e1, _, lk)| (m1 * lk, e1 * lk));
             let keep_m =
                 m.min((eco.dem_m - eco.m_inc).max(0.0) * busy + (eco.m_sto - eco.m_cur).max(0.0));
             let keep_e =
@@ -7015,6 +7088,14 @@ impl Brain {
             // (gate14 21:00 replayed: 525 `com_risk` in one frame, 18 of its 29 ms, the queue's 11 picks each pricing every
             // wreck again)
             let v0 = (keep_m + deny_m) * eco.p_m + keep_e * eco.p_e;
+            // raised, the wreck is the unit (less the raise's energy) and denied to them all the same; taken where it pays
+            // more a second than its reclaim, and only where no foe reaches it before the raise ends
+            let rez = g
+                .feature_kept(f)
+                .and_then(|(_, _, _, lk)| self.rez_of(g, eco, b, f, lk))
+                .map(|(rv, rt)| (rv + deny_m * eco.p_m, tt + rt))
+                .filter(|&(rv, rb)| rb <= h && reach > rb && rv / rb.max(f32::EPSILON) > v0 / busy.max(f32::EPSILON));
+            let (v0, busy) = rez.unwrap_or((v0, busy));
             if v0 / busy.max(f32::EPSILON) <= best_rate {
                 continue;
             }
@@ -7041,8 +7122,18 @@ impl Brain {
                     p,
                     v,
                     busy,
-                    format!("[walk={tt:.0} reclaim={tr:.0} foe={reach:.0} kept={keep_m:.0}/{m:.0} deny={deny_m:.0} t_them={t_them:.0} t_rez={t_rez:.0} t_ours={t_ours:.0} feats={n} com_risk={risk:.0} army_d={army_d:.0}]"),
+                    format!("[walk={tt:.0} reclaim={tr:.0} foe={reach:.0} kept={keep_m:.0}/{m:.0} deny={deny_m:.0} t_them={t_them:.0} t_rez={t_rez:.0} t_ours={t_ours:.0} feats={n} com_risk={risk:.0} army_d={army_d:.0} raise={}]", rez.map_or("-".to_string(), |(rv, rb)| format!("{rv:.0}/{rb:.0}s"))),
+                    rez.is_some(),
                 ));
+            }
+        }
+        // the pick asked now: the share left falls while something reclaims it and a blast shoves a wreck, with no event
+        // for either. Changed, it is weighed again on the fresh facts (asked once a frame each, so this ends)
+        if let Some((f, p, ..)) = &best {
+            let was = g.feature_kept(*f).map(|k| (k.0, k.3));
+            g.feature_value(*f);
+            if g.feature_kept(*f).map(|k| (k.0, k.3)) != was || g.feature_pos(*f).d2(p) > f32::EPSILON {
+                return self.reclaim_best(g, eco, bid, at, spent, queued);
             }
         }
         best
@@ -7137,6 +7228,118 @@ impl Brain {
         self.memo(&self.cv_cache, key, "lab.cv", std::rc::Rc::new(Vec::new()), || self.constructor_value_now(g, eco, lab_def, lab, cv))
     }
 
+    /// Each further wreck worker's gain (a builder with no build options: a Lazarus, a Graverobber), out of the lab at `lab`
+    /// after `build` seconds: the wrecks known now that no builder of ours has taken and no foe reaches first, each raised
+    /// (`rez_of`) or reclaimed, whichever pays more a second, the best first; each worker takes them until its horizon is
+    /// spent, the next worker the rest. Wrecks still to come (the fights ahead) are not counted: a player builds one when
+    /// there are wrecks to raise
+    fn wreck_stream(&self, g: &Game, eco: &Eco, lab: Vec3, cv: &Def, build: f32, h: f32) -> Vec<f32> {
+        let _t = TimeOnDrop::new(self, "cv.wrecks");
+        let h = h - build;
+        if h <= 0.0 || cv.speed <= 0.0 {
+            return Vec::new();
+        }
+        let taken: Vec<Vec3> = self
+            .world
+            .own
+            .values()
+            .filter_map(|q| match q.job { Job::Reclaim(p) => Some((q.id, p)), _ => None })
+            .flat_map(|(id, p)| std::iter::once(p).chain(self.reclaim_queue.get(&id).cloned().unwrap_or_default()))
+            .collect();
+        let feats = self.feats_known.borrow().0.clone();
+        let known = feats.len();
+        let mut raised = 0;
+        // why each wreck was left: taken by a builder of ours, past the horizon's walk, worth nothing to this worker, a foe first
+        let drop = std::cell::Cell::new([0usize; 4]);
+        let out = |i: usize| {
+            let mut d = drop.get();
+            d[i] += 1;
+            drop.set(d);
+        };
+        let mut jobs: Vec<(f32, f32, bool)> = feats
+            .into_iter()
+            .filter_map(|f| {
+                let (m1, e1, t1, lk) = g.feature_kept(f)?;
+                let p = g.feature_pos(f);
+                if taken.iter().any(|t| t.d2(&p) <= f32::EPSILON) {
+                    out(0);
+                    return None;
+                }
+                if lab.d2(&p) > cv.speed * h {
+                    out(1);
+                    return None;
+                }
+                let walk = build + (lab.d2(&p) - cv.build_distance).max(0.0) / cv.speed;
+                let reclaim = (cv.can_reclaim && cv.reclaim_speed > 0.0)
+                    .then(|| ((m1 * eco.p_m + e1 * eco.p_e) * lk, t1 * lk / cv.reclaim_speed));
+                let raise = self.rez_of(g, eco, cv, f, lk);
+                let Some((v, t, r)) = [reclaim.map(|(v, t)| (v, t, false)), raise.map(|(v, t)| (v, t, true))]
+                    .into_iter()
+                    .flatten()
+                    .filter(|&(v, _, _)| v > 0.0)
+                    .max_by(|a, b| (a.0 / (walk + a.1)).total_cmp(&(b.0 / (walk + b.1))))
+                else {
+                    out(2);
+                    return None;
+                };
+                if walk + t > h + build {
+                    out(1);
+                    return None;
+                }
+                // a foe there before the work ends takes the worker, not the wreck, unless our fighters cover the wreck before
+                // it comes: it meets our guns first, as their builders do in the deny test (rez02: 262 of 270 wrecks out for
+                // a foe, the field our army held among them; 3 raises a game)
+                let foe = self.foe_reach(g, p);
+                if foe <= walk + t && self.our_guard_reach(p) >= foe {
+                    out(3);
+                    return None;
+                }
+                Some((v, walk - build + t, r))
+            })
+            .collect();
+        jobs.sort_by(|a, b| (b.0 / b.1.max(f32::EPSILON)).total_cmp(&(a.0 / a.1.max(f32::EPSILON))));
+        let worked = jobs.len();
+        // each worker in turn fills its horizon with the best left
+        let mut stream = Vec::new();
+        let (mut sum, mut used) = (0.0, 0.0);
+        for (v, t, r) in jobs {
+            if used + t > h && used > 0.0 {
+                stream.push(sum);
+                (sum, used) = (0.0, 0.0);
+            }
+            if t <= h {
+                sum += v;
+                used += t;
+                raised += usize::from(r);
+            }
+        }
+        if sum > 0.0 {
+            stream.push(sum);
+        }
+        // the wreck workers we have (made or being made) fill their horizons first: the next one's gain is what is left
+        // after them (rez03: the first fill was read for each, 30 Lazarus made, their raises drew the energy store to 0
+        // from 12:00 to the end while metal filled)
+        let have = self
+            .world
+            .own
+            .values()
+            .filter(|q| self.def(q.def).is_some_and(|d| d.mobile && d.options.is_empty() && (d.can_resurrect || d.can_reclaim)))
+            .count();
+        let stream: Vec<f32> = stream.into_iter().skip(have).collect();
+        self.cv_note.borrow_mut().insert(
+            (cv.id, eco.p_m == 1.0),
+            format!(
+                "[wrecks={known} worth={worked} raised={raised} h={h:.0} have={have} stream={} out=taken:{} far:{} naught:{} foe:{}]",
+                stream.iter().map(|v| format!("{v:.0}")).collect::<Vec<_>>().join("/"),
+                drop.get()[0],
+                drop.get()[1],
+                drop.get()[2],
+                drop.get()[3]
+            ),
+        );
+        stream
+    }
+
     /// The value of one constructor from this lab: the best job it would take on arrival, less its own cost.
     fn constructor_value_now(
         &self,
@@ -7150,6 +7353,12 @@ impl Brain {
         let h = self.horizon(g);
         let ev = self.defs.e_per_m;
         let (lab_bp, draw) = (lab_def.build_speed, self.lab_draw(lab_def).0);
+        // a builder that builds nothing (a Lazarus, a Graverobber) works the wrecks: valued by them, not by build jobs
+        // (it read 0 here: no job, so never made, while 79 of the 110 1v1 winners in runs/replays.db made one)
+        if cv.options.is_empty() && (cv.can_resurrect || cv.can_reclaim) {
+            drop(t_head);
+            return std::rc::Rc::new(self.wreck_stream(g, eco, lab, cv, cv.build_time / lab_bp.max(f32::EPSILON), h));
+        }
         // the metal an extractor brings is worth what the lab turns it into, as a builder's extractor job prices it: the
         // force that metal makes in this lab's best fighter while the enemy puts the same metal into theirs (the square law
         // gives each later unit less), or the metal itself where nothing would make more of it (rs046: a Pawn valued at
@@ -8091,6 +8300,7 @@ impl Brain {
             self.claims.retain(|c| c.2 != w);
             self.plan_next.remove(&w);
             self.reclaim_queue.insert(w, vec![lpos]);
+            self.raising.remove(&w);
             if let Some(o) = self.world.own.get_mut(&w) {
                 o.job = Job::Reclaim(lpos);
                 o.job_frame = g.frame;

@@ -23,7 +23,13 @@
 //!   - combat: each finished armed unit fires each weapon when reloaded at the enemy in range the engine would pick
 //!     (`pick_value`: nearness, hp, damage and worth), the weapon's damage to the target's armour class times its salvo.
 //!
-//! Not modelled, so not to be judged here (README, *play*): features and their reclaim (no wrecks, no trees), pathing
+//!   - wrecks: a unit dies into its def's wreck (`UnitDef_getWreckName`: its metal and energy, its reclaim time);
+//!     reclaimed at the builder's `reclaim_speed` / reclaim time a second, its resources back step by step to the store's
+//!     room; raised at `rez_speed` / the unit's buildTime a second, each step paying the unit's energy x
+//!     `Mod_getResurrectEnergyCostFactor` through the builders' flows (in use and pull, cut youngest first, as Recoil's
+//!     `UseEnergy`), and the unit standing up whole at the end;
+//!
+//! Not modelled, so not to be judged here (README, *play*): rocks and trees (only wrecks are features), pathing
 //! (straight lines; a cliff is no detour), acceleration and turning, accuracy and projectile flight (every shot hits at
 //! once), terrain slope at build sites, water, air, cloak, stockpiles, the commander's D-gun, transports.
 use std::cell::RefCell;
@@ -43,6 +49,10 @@ const CMD_ATTACK: i32 = 20;
 const CMD_GUARD: i32 = 25;
 const CMD_REPAIR: i32 = 40;
 const CMD_RECLAIM: i32 = 90;
+const CMD_RESURRECT: i32 = 125;
+/// a feature in an order's parameter: its id past the units' (Recoil `GlobalConstants.h` `MAX_UNITS`; the engine adds its
+/// game's unit limit, at most this)
+const MAX_UNITS: f64 = 32000.0;
 /// 30 frames a game second (engine fact)
 const FPS: f32 = 30.0;
 /// the map's square (elmos): build positions and footprints are counted in them (engine fact, `SQUARE_SIZE`)
@@ -55,6 +65,8 @@ pub struct Facts {
     /// sorted, so a question asked with a buffer is found by its prefix in one range lookup: scanned key by key, each
     /// def the world read cost ~6 ms of the tape's ~80k keys, 1.3 s before the first frame (2026-12-07)
     last: std::collections::BTreeMap<String, String>,
+    /// the feature defs by name, as the brain read them at load (`FeatureDef_getName`): a unit's wreck is found by its name
+    feat_by_name: HashMap<String, i32>,
 }
 
 fn fields(a: &str) -> Vec<&str> {
@@ -106,7 +118,15 @@ impl Facts {
                 }
             }
         }
-        Ok(Facts { last })
+        let feat_by_name = last
+            .range::<str, _>((std::ops::Bound::Included("FeatureDef_getName "), std::ops::Bound::Unbounded))
+            .take_while(|(k, _)| k.starts_with("FeatureDef_getName "))
+            .filter_map(|(k, a)| {
+                let fd = k.rsplit(' ').next()?.parse().ok()?;
+                Some((fields(a).first()?.get(1..)?.to_string(), fd))
+            })
+            .collect();
+        Ok(Facts { last, feat_by_name })
     }
     pub fn get(&self, k: &str) -> Option<&String> {
         self.last.get(k)
@@ -187,6 +207,12 @@ pub struct Def {
     /// `UnitDef_getReclaimSpeed`: the build power a reclaim spends (BAR `modrules.lua` reclaim: `unitMethod = 1`, the
     /// whole unit taken at the end, `unitEfficiency = 1`, its metal cost back, `unitEnergyCostFactor = 0`)
     pub reclaim_speed: f32,
+    /// a resurrector's speed (`UnitDef_getResurrectSpeed`, build power a second) when it can raise (`isAbleToResurrect`)
+    pub rez_speed: f32,
+    /// the corpse it leaves (its `_dead`, resurrectable: Recoil `CFeatureHandler::CreateWreckage` gives level 0 its unit
+    /// def): the feature def, its metal and energy, and its reclaim time (the tape's, else the engine's default
+    /// `(metal + energy) x 6`, `FeatureDefHandler`)
+    pub wreck: Option<(i32, [f32; 2], f32)>,
     /// elmos a second
     pub speed: f32,
     /// the engine's move facts that slow it on the ground (`ground::speed_mod`): slope modifier, speed class, the depth
@@ -275,6 +301,17 @@ fn load_def(f: &Facts, d: i32) -> Def {
         build_time: g("getBuildTime").max(1.0),
         build_speed: g("getBuildSpeed"),
         reclaim_speed: g("getReclaimSpeed"),
+        rez_speed: if g("isAbleToResurrect") != 0.0 { g("getResurrectSpeed") } else { 0.0 },
+        wreck: f
+            .get(&format!("UnitDef_getWreckName {d}"))
+            .and_then(|a| fields(a).first().and_then(|s| s.get(1..)).and_then(|w| f.feat_by_name.get(w)).copied())
+            .map(|fd| {
+                let res = [0, 1].map(|r| f.n(&format!("FeatureDef_getContainedResource {fd} {r}")) as f32);
+                let k = format!("FeatureDef_getReclaimTime {fd}");
+                let t = f.get(&k).map(|_| f.n(&k) as f32).unwrap_or((res[0] + res[1]) * 6.0).max(1.0);
+                (fd, res, t)
+            })
+            .filter(|w| w.1[0] > 0.0),
         speed: g("getSpeed"),
         slope_mod: g("MoveData_getSlopeMod"),
         speed_class: g("MoveData_getSpeedModClass") as i32,
@@ -334,8 +371,25 @@ enum Order {
     /// reclaim a unit: the reclaimers' power over its build time takes it whole at the end, its metal cost to the
     /// reclaimer's team (BAR `modrules.lua`: `unitMethod = 1`, `unitEfficiency = 1`)
     Reclaim(i32),
-    /// an order with nothing to model (reclaim with no features): done at once
+    /// reclaim a wreck (true: raise it), the feature's id
+    Wreck(i32, bool),
+    /// an order with nothing to model (an area reclaim or raise): done at once
     Done(i32),
+}
+
+/// A unit's corpse (BAR `featureVisibility = 3`: every team sees every feature). Reclaimed gradually (`reclaimMethod = 0`):
+/// its metal and energy back as `left` falls; raised (Recoil `CBuilder::UpdateResurrect`) at the resurrect speed over the
+/// unit's build time, each step paying the unit's energy x `resurrect.energyCostFactor` and no metal, the unit whole at
+/// the end. Rocks, trees, heaps (a corpse destroyed) and a part-reclaimed corpse's repair before its raise are not modelled
+#[derive(Clone, Debug)]
+struct Wreck {
+    fd: i32,
+    pos: [f32; 3],
+    left: f32,
+    res: [f32; 2],
+    rtime: f32,
+    udef: i32,
+    raised: f32,
 }
 
 impl Order {
@@ -350,6 +404,8 @@ impl Order {
             Order::Repair(u) => (CMD_REPAIR, vec![*u as f64]),
             Order::Attack(u) => (CMD_ATTACK, vec![*u as f64]),
             Order::Reclaim(u) => (CMD_RECLAIM, vec![*u as f64]),
+            Order::Wreck(f, false) => (CMD_RECLAIM, vec![*f as f64 + MAX_UNITS]),
+            Order::Wreck(f, true) => (CMD_RESURRECT, vec![*f as f64 + MAX_UNITS]),
             Order::Done(c) => (*c, vec![]),
         }
     }
@@ -427,6 +483,8 @@ pub struct Unit {
     /// the nanoframe it adds build power to, and the unit it reclaims, between the frames it is looked at
     build_on: Option<i32>,
     reclaim_on: Option<i32>,
+    /// the wreck it works (true: raising it)
+    wreck_on: Option<(i32, bool)>,
     /// the frame its stun ends: until then it neither acts on its orders nor makes (Recoil `CUnit::SlowUpdate` returns
     /// before `UpdateResources` while stunned). Only the start commander has one (`spawn_commanders`)
     stun: i32,
@@ -555,6 +613,12 @@ pub struct Play {
     /// event (gate14: 13 ids listed 1-37+ frames after theirs). The death script's length is no def fact: the next frame,
     /// the least the tape shows (#28556, killed f=12134, listed at 12135 only)
     corpses: Vec<(Unit, i32)>,
+    /// the wrecks lying, by feature id, and the next id (the engine's feature ids are their own, apart from units')
+    wrecks: BTreeMap<i32, Wreck>,
+    next_feat: i32,
+    /// `resurrect.energyCostFactor` (the tape's `Mod_getResurrectEnergyCostFactor`, else the engine's default 0.5,
+    /// Recoil `ModInfo.cpp`; BAR `modrules.lua` sets 0.5)
+    rez_e: f32,
     /// builders whose building stands, their build order still queued until their slow update ends it (Recoil
     /// `CBuilderCAI`: the order is finished at the builder's next command update, and only then idle; gate13 f=381 done,
     /// idle at 391; gate14 f=286 done, idle at 301): the brain's next order meets that late idle, as in the engine
@@ -580,6 +644,7 @@ fn d2(a: &[f32; 3], b: &[f32; 3]) -> f32 {
 
 impl Play {
     pub fn new(facts: Facts, teams: usize, seed: u64) -> Play {
+        let rez_e = facts.get("Mod_getResurrectEnergyCostFactor").map_or(0.5, |_| facts.n("Mod_getResurrectEnergyCostFactor") as f32);
         let map_w = facts.n("Map_getWidth") as f32 * SQ;
         // each team's allyteam, from the setup script (`[teamN] ... allyteam=K;`, its newlines escaped on the tape)
         let setup = facts.get("Game_getSetupScript").cloned().unwrap_or_default().replace("\\n", "\n");
@@ -676,6 +741,9 @@ impl Play {
             truth: Vec::new(),
             draw: BTreeMap::new(),
             corpses: Vec::new(),
+            wrecks: BTreeMap::new(),
+            next_feat: 1,
+            rez_e,
             ending: Default::default(),
             pending: Vec::new(),
             order_delay: 0,
@@ -1117,6 +1185,7 @@ impl Play {
                 due: if built { self.frame + 1 } else { i32::MAX },
                 build_on: None,
                 reclaim_on: None,
+                wreck_on: None,
                 stun: i32::MIN,
             },
         );
@@ -1215,8 +1284,20 @@ impl Play {
         // each nanoframe's and reclaimed unit's rate, summed over the units on it: one pass
         let mut build: HashMap<i32, f32> = HashMap::default();
         let mut recl: HashMap<i32, f32> = HashMap::default();
+        // each wreck's share a frame: reclaimed (left falling) and raised (raised rising), summed over its workers
+        let mut wrk: HashMap<(i32, bool), f32> = HashMap::default();
         for x in self.units.values() {
             d = d.min(x.due);
+            if let Some((w, raise)) = x.wreck_on {
+                if let (Some(wr), Some(bd)) = (self.wrecks.get(&w), self.defs.get(&x.def)) {
+                    let r = if raise {
+                        bd.rez_speed / self.defs.get(&wr.udef).map_or(f32::MAX, |u| u.build_time.max(f32::EPSILON))
+                    } else {
+                        bd.reclaim_speed / wr.rtime
+                    };
+                    *wrk.entry((w, raise)).or_insert(0.0) += r / FPS;
+                }
+            }
             if let Some(fr) = x.build_on.and_then(|b| self.units.get(&b)).filter(|b| !b.built) {
                 let bp = self.defs.get(&x.def).map_or(0.0, |d| d.build_speed);
                 let bt = self.defs.get(&fr.def).map_or(f32::EPSILON, |d| d.build_time.max(f32::EPSILON));
@@ -1241,6 +1322,12 @@ impl Play {
         for (e, r) in recl {
             if r > 0.0 {
                 d = d.min(g + ((1.0 - self.units[&e].reclaimed) / r).ceil().max(1.0) as i32);
+            }
+        }
+        for ((w, raise), r) in wrk {
+            if let Some(x) = self.wrecks.get(&w).filter(|_| r > 0.0) {
+                let left = if raise { 1.0 - x.raised } else { x.left };
+                d = d.min(g + (left / r).ceil().max(1.0) as i32);
             }
         }
         // sight is looked at with the slow update, the pairs that can have changed
@@ -1336,6 +1423,14 @@ impl Play {
                     let share = df.build_speed / fd.build_time.max(f32::EPSILON) / FPS;
                     builders.push((x.id, [fd.cost[0] * share, fd.cost[1] * share]));
                 }
+            }
+            // a raise is the builder's own step, as a build is (Recoil `CBuilder::Update`, resurrect: `UseEnergy` of the
+            // unit's energy x the factor x the step): in the team's use and pull, and cut with the youngest builders' jobs.
+            // Paid from the store beside the books, the raises emptied it unseen: rez06 22:00, the forecast at 6,488
+            // energy 30 s on against 0 in the game, 34,603 metal thrown away while energy stood at 0
+            if let Some(ud) = x.wreck_on.filter(|w| w.1).and_then(|w| self.wrecks.get(&w.0)).and_then(|wr| self.defs.get(&wr.udef)) {
+                let share = df.rez_speed / ud.build_time.max(f32::EPSILON) / FPS;
+                builders.push((x.id, [0.0, ud.cost[1] * self.rez_e * share]));
             }
         }
         let inc_e = base[1] / FPS;
@@ -1543,6 +1638,30 @@ impl Play {
             x.reclaimed += rs / ed.build_time.max(f32::EPSILON) / FPS * k;
             x.hp = (x.hp - ed.health * rs / ed.build_time.max(f32::EPSILON) / FPS * k).max(0.0);
         }
+        // wrecks worked: a reclaim gives back its share of the corpse's metal and energy (to the store's room); a raise steps
+        // by the share of its energy step the team paid (in the builders' flows, youngest cut first)
+        let ww: Vec<(i32, i32, i32, bool)> = self.units.values().filter_map(|b| b.wreck_on.map(|(w, r)| (b.id, b.team, w, r))).collect();
+        for (b, t, w, raise) in ww {
+            let Some(bd) = self.units.get(&b).and_then(|x| self.defs.get(&x.def)).cloned() else { continue };
+            let Some(x) = self.wrecks.get(&w).cloned() else { continue };
+            let sto = self.storage_of(t);
+            if raise {
+                // its energy is in the team's books (the builders' flows above): the step is the share they paid
+                let Some(ud) = self.defs.get(&x.udef).cloned() else { continue };
+                let paid = flows.get(t as usize).and_then(|fl| fl.paid.get(&b)).copied().unwrap_or(0.0);
+                let step = (bd.rez_speed / ud.build_time.max(f32::EPSILON) / FPS * k * paid).min(1.0 - x.raised);
+                self.wrecks.get_mut(&w).expect("wreck").raised += step;
+            } else {
+                let step = (bd.reclaim_speed / x.rtime / FPS * k).min(x.left);
+                let tm = &mut self.teams[t as usize];
+                for r in 0..2 {
+                    let c = tm.cur[r] + x.res[r] * step;
+                    tm.waste[r] += (c - sto[r]).max(0.0);
+                    tm.cur[r] = c.min(sto[r]);
+                }
+                self.wrecks.get_mut(&w).expect("wreck").left -= step;
+            }
+        }
         // movement, and each unit's slow updates in the step (healing, the flank's swing, the make it answers)
         let (mw, mh) = (self.map_w, self.map_h);
         let ids: Vec<i32> = self.units.keys().copied().collect();
@@ -1602,6 +1721,15 @@ impl Play {
         let gone: Vec<i32> = self.units.values().filter(|x| x.reclaimed >= 1.0 - 1e-5).map(|x| x.id).collect();
         for e in gone {
             self.reclaimed(e);
+        }
+        // wrecks reclaimed away or raised
+        let ends: Vec<(i32, bool)> = self
+            .wrecks
+            .iter()
+            .filter_map(|(&w, x)| if x.raised >= 1.0 - 1e-5 { Some((w, true)) } else if x.left <= 1e-5 { Some((w, false)) } else { None })
+            .collect();
+        for (w, raised) in ends {
+            self.wreck_done(w, raised);
         }
         let ids: Vec<i32> = self.units.values().filter(|x| x.due <= f).map(|x| x.id).collect();
         for u in ids {
@@ -1720,6 +1848,36 @@ impl Play {
         self.lost(e);
     }
 
+    /// wreck `w` gone, reclaimed away or raised: a raised unit stands whole for the first of its raisers' team (Recoil
+    /// `CBuilder::UpdateResurrect`: loaded whole, `beingBuilt = false`), and every order on the wreck is done
+    fn wreck_done(&mut self, w: i32, raised: bool) {
+        let Some(x) = self.wrecks.remove(&w) else { return };
+        let on: Vec<i32> = self
+            .units
+            .values()
+            .filter(|y| y.wreck_on.is_some_and(|o| o.0 == w) || matches!(y.queue.front(), Some(Order::Wreck(f, _)) if *f == w))
+            .map(|y| y.id)
+            .collect();
+        if raised {
+            if let Some(&b) = on.iter().find(|b| self.units.get(b).is_some_and(|y| y.wreck_on == Some((w, true)))) {
+                let t = self.units[&b].team;
+                let nu = self.new_unit(t, x.udef, x.pos, 0, false);
+                self.ev(t, vec![5.0, nu as f64, b as f64]);
+                self.finish(nu);
+                let name = self.def(x.udef).name.clone();
+                self.truth.push(format!("raised {} {t} {nu} {name} {:.0} {:.0} {b}", self.frame, x.pos[0], x.pos[2]));
+            }
+        }
+        for b in on {
+            if let Some(y) = self.units.get_mut(&b) {
+                y.wreck_on = None;
+            }
+            if self.units.get(&b).is_some_and(|y| matches!(y.queue.front(), Some(Order::Wreck(f, _)) if *f == w)) {
+                self.pop(b);
+            }
+        }
+    }
+
     /// `e` is gone: those working on it or ordered at it look at their orders the next frame
     fn lost(&mut self, e: i32) {
         let frame = self.frame;
@@ -1749,6 +1907,7 @@ impl Play {
         x.trip = None;
         x.build_on = None;
         x.reclaim_on = None;
+        x.wreck_on = None;
         x.due = x.due.min(self.frame + 1);
         let (t, empty) = (x.team, x.queue.is_empty());
         self.ev(t, vec![22.0, u as f64]);
@@ -1961,6 +2120,22 @@ impl Play {
                     return;
                 }
                 self.units.get_mut(&u).expect("u").reclaim_on = Some(e);
+            }
+            Order::Wreck(w, raise) => {
+                // a raise needs the corpse whole (a part-reclaimed one is repaired first in the engine: not modelled)
+                let Some((wp, ud)) = self.wrecks.get(&w).filter(|x| !raise || x.left >= 1.0).map(|x| (x.pos, x.udef)) else {
+                    self.pop(u);
+                    return;
+                };
+                if raise && df.rez_speed <= 0.0 || !raise && df.reclaim_speed <= 0.0 {
+                    self.pop(u);
+                    return;
+                }
+                let r = self.def(ud).radius;
+                if !self.walk(u, wp, df.build_dist + r) {
+                    return;
+                }
+                self.units.get_mut(&u).expect("u").wreck_on = Some((w, raise));
             }
             Order::Guard(g) | Order::Repair(g) => {
                 let Some(gx) = self.units.get(&g).cloned() else {
@@ -2299,6 +2474,12 @@ impl Play {
                 if let Some(x) = self.units.remove(&e) {
                     self.corpses.push((x, self.frame + 1));
                 }
+                // its corpse where it fell (a building's too); one destroyed to a heap is not modelled
+                if let Some((fd, res, rtime)) = self.def(ed).wreck {
+                    let id = self.next_feat;
+                    self.next_feat += 1;
+                    self.wrecks.insert(id, Wreck { fd, pos: xp, left: 1.0, res, rtime, udef: ed, raised: 0.0 });
+                }
                 self.unplace(e);
                 self.lost(e);
                 self.ev(t, vec![10.0, e as f64, by as f64]);
@@ -2340,6 +2521,7 @@ impl Play {
             x.trip = None;
             x.build_on = None;
             x.reclaim_on = None;
+            x.wreck_on = None;
             x.due = frame;
         }
         if x.queue.is_empty() {
@@ -2493,10 +2675,25 @@ impl Play {
             "getFriendlyUnits" => {
                 Self::list(self.units.values().filter(|x| !self.foe(x.team, team)).map(|x| x.id).collect())
             }
-            "getFeaturesIn" | "getFeatures" => Self::list(Vec::new()),
-            "Feature_getDef" => n(-1.0),
-            "Feature_getReclaimLeft" => n(0.0),
-            "Feature_getPosition" => a(&[0.0, 0.0, 0.0]),
+            // every feature is in sight (BAR `featureVisibility = 3`); the wrecks only: no rocks or trees
+            "getFeaturesIn" => {
+                let (p, r) = ([args.first().copied().unwrap_or(0.0) as f32, 0.0, args.get(2).copied().unwrap_or(0.0) as f32], args.get(3).copied().unwrap_or(0.0) as f32);
+                Self::list(self.wrecks.iter().filter(|(_, x)| d2(&x.pos, &p) <= r).map(|(&w, _)| w).collect())
+            }
+            "getFeatures" => Self::list(self.wrecks.keys().copied().collect()),
+            "Feature_getDef" => n(self.wrecks.get(&(args.first().copied().unwrap_or(-1.0) as i32)).map_or(-1.0, |x| x.fd as f64)),
+            "Feature_getReclaimLeft" => n(self.wrecks.get(&(args.first().copied().unwrap_or(-1.0) as i32)).map_or(0.0, |x| x.left as f64)),
+            "Feature_getPosition" => a(&self.wrecks.get(&(args.first().copied().unwrap_or(-1.0) as i32)).map_or([0.0; 3], |x| x.pos).map(|v| v as f64)),
+            "Feature_getResurrectDef" => n(self.wrecks.get(&(args.first().copied().unwrap_or(-1.0) as i32)).map_or(-1.0, |x| x.udef as f64)),
+            "Mod_getResurrectEnergyCostFactor" => n(self.rez_e as f64),
+            // a wreck kind the recorded game never asked about (a corpse it never saw): its facts as the world made it, from
+            // the dead unit's def (`Def::wreck`); unanswered before (rez07: 50 of each)
+            "FeatureDef_getContainedResource" | "FeatureDef_getReclaimTime" if self.facts.get(key).is_none() => {
+                let fd = args.first().copied().unwrap_or(-1.0) as i32;
+                let w = self.defs.values().filter_map(|d| d.wreck).find(|w| w.0 == fd);
+                let r = args.get(1).copied().unwrap_or(0.0) as usize;
+                n(w.map_or(0.0, |w| if name == "FeatureDef_getReclaimTime" { w.2 } else { w.1[r.min(1)] }) as f64)
+            }
             // a mount's cone, asked from 2026-12-08: a tape from before answers as the engine's default (`UnitDef.h`:
             // `maxMainDirAngleDif = -1`, all round; `mainDir` forward)
             "UnitDef_WeaponMount_getMaxAngleDif" => self.facts.get(key).cloned().unwrap_or_else(|| n(-1.0)),
@@ -2600,6 +2797,7 @@ impl Play {
                     x.trip = None;
                     x.build_on = None;
                     x.reclaim_on = None;
+            x.wreck_on = None;
                 }
                 let _ = CMD_STOP;
             }
@@ -2642,7 +2840,21 @@ impl Play {
                     self.give(c.unitId, Order::Reclaim(c.toReclaimUnitId), c.options);
                 }
             }
-            COMMAND_UNIT_RECLAIM_FEATURE | COMMAND_UNIT_RECLAIM_AREA => {
+            COMMAND_UNIT_RECLAIM_FEATURE => {
+                let c = &*(data as *const SReclaimFeatureUnitCommand);
+                if self.units.get(&c.unitId).is_some_and(|x| x.team == team) {
+                    let o = if self.wrecks.contains_key(&c.toReclaimFeatureId) { Order::Wreck(c.toReclaimFeatureId, false) } else { Order::Done(90) };
+                    self.give(c.unitId, o, c.options);
+                }
+            }
+            COMMAND_UNIT_RESURRECT => {
+                let c = &*(data as *const SResurrectUnitCommand);
+                if self.units.get(&c.unitId).is_some_and(|x| x.team == team) {
+                    let o = if self.wrecks.contains_key(&c.toResurrectFeatureId) { Order::Wreck(c.toResurrectFeatureId, true) } else { Order::Done(CMD_RESURRECT) };
+                    self.give(c.unitId, o, c.options);
+                }
+            }
+            COMMAND_UNIT_RECLAIM_AREA => {
                 let c = &*(data as *const SStopUnitCommand);
                 if self.units.get(&c.unitId).is_some_and(|x| x.team == team) {
                     self.give(c.unitId, Order::Done(90), c.options);

@@ -200,6 +200,9 @@ pub struct Defs {
     /// energy per metal of the game's energy converter (the rate a player trades at): from the converter def's
     /// customParams (energyconv_capacity / energyconv_efficiency)
     pub e_per_m: f32,
+    /// the energy a resurrection draws, as a share of the raised unit's energy cost (the game's mod rules, Recoil
+    /// `CBuilder` pays `energy x resurrectEnergyCostFactor` over the raise): read once. 0 on a tape from before it was read
+    pub rez_e: f32,
     /// the ground one unit of a moving group takes, measured live (the median nearest-neighbour distance among the
     /// mobile units of each side, squared); 0 until measured, when a group is read as packed footprint to footprint
     pub spacing: f32,
@@ -764,6 +767,7 @@ impl Defs {
             cat_surface,
             cat_under,
             e_per_m,
+            rez_e: cb!(g, Mod_getResurrectEnergyCostFactor),
             spacing: 0.0,
             spacing_of: Default::default(),
             e_inc: 0.0,
@@ -1122,6 +1126,7 @@ mod tests {
             cat_surface: 0,
             cat_under: 0,
             e_per_m: 1.0,
+            rez_e: 0.0,
             spacing: 0.0,
             spacing_of: Default::default(),
             e_inc: 0.0,
@@ -1172,6 +1177,7 @@ mod tests {
             cat_surface: 0,
             cat_under: 0,
             e_per_m: 1.0,
+            rez_e: 0.0,
             spacing: 0.0,
             spacing_of: Default::default(),
             e_inc: 150.0,
@@ -1235,6 +1241,7 @@ mod tests {
             cat_surface: 0,
             cat_under: 0,
             e_per_m: 1.0,
+            rez_e: 0.0,
             spacing: 0.0,
             spacing_of: Default::default(),
             e_inc: 0.0,

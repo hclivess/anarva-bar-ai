@@ -162,6 +162,13 @@ pub struct ForceCtx {
     answer: Vec<(i32, MixSum)>,
 }
 
+impl ForceCtx {
+    /// the enemy mix the fights are weighed against (`decide --labs` prints it)
+    pub fn them(&self) -> &[(i32, f32)] {
+        &self.them
+    }
+}
+
 /// `dps_vs(a, us)` kept as its two sums, so the dps against `us` with `n` more of one kind is the one kind's term
 /// changed: every other kind's term does not depend on it (a blast's share of one kind follows that kind's own count)
 #[derive(Clone, Copy, Default)]

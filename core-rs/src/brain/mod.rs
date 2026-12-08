@@ -192,10 +192,10 @@ pub struct Brain {
     /// that is absent from the line was either never valued or had nowhere to go (rs114: the Converter missing from
     /// every pick after 3:40 with energy wasted, and the log could not say which)
     pub site_miss: std::cell::RefCell<std::collections::BTreeSet<i32>>,
-    /// a site search that found nothing, per def: the ground it was asked on (our buildings, the wrecks, theirs), where
+    /// a site search that found nothing, per def: the ground it was asked on (our base, and the wrecks gone: what can open ground), where
     /// and how far. Asked again on the same ground, as near and no farther, it finds nothing again (vs103 replayed,
     /// 15:00: an Advanced Solar searched in every pick with no site, 100 wall checks and 29 ms on one frame)
-    pub site_fail: std::cell::RefCell<BTreeMap<i32, ((u64, u64, u64), Vec3, f32)>>,
+    pub site_fail: std::cell::RefCell<BTreeMap<i32, ((u64, u64), Vec3, f32)>>,
     /// `walls_any`'s answers (`walls_kept`): the hash of our grounds (`own_bodies`) last seen and those grounds, and per
     /// walker widths and footprint the answer with the ground it read. A pocket is a fact of those grounds and the
     /// footprint alone, so it is asked again only when a ground within its reach came or went; the same Construction
@@ -390,6 +390,14 @@ pub struct Brain {
     /// the inputs of the last constructor value worked out, per (constructor def, at face): the lab line prints them (a
     /// constructor read `armck=8.199` with nothing behind it, dying1 1:06, while the lab made Peewees on one Construction Bot)
     pub cv_note: std::cell::RefCell<std::collections::BTreeMap<(i32, bool), String>>,
+    /// the wrecks and rocks the builders' last wreck search was told of (`reclaim_best`), with the place it asked round and
+    /// how far: a wreck worker the lab weighs (`wreck_stream`) reads these, no question of its own. Bounded by the engine's
+    /// feature ids in that answer
+    pub feats_known: std::cell::RefCell<(Vec<i32>, Vec3, f32)>,
+    /// Wrecks we knew that a later look covering their place found gone (reclaimed, raised, burnt out): the only way a
+    /// wreck opens ground. A site search that found none is kept until our base or this changes (`Brain::site`)
+    pub wrecks_gone: std::cell::Cell<u64>,
+    pub feats_frame: std::cell::Cell<i32>,
     /// the spots an extractor def can take this frame, with what ours there extracts now (0 for a free spot): the same
     /// for every constructor and lab site, found once instead of on every walk
     pub cv_open: memo::Memo<i32, std::rc::Rc<Vec<(usize, f32)>>>,
@@ -517,6 +525,9 @@ pub struct Brain {
     /// the wrecks a builder was sent to reclaim, in its queue's order (the first is its `Job::Reclaim`): taken, for the
     /// others; let go at its next pick
     pub reclaim_queue: BTreeMap<i32, Vec<Vec3>>,
+    /// of those, the wrecks it raises (place, feature): a raise draws energy (the unit's energy x the mod's factor over the
+    /// raise's seconds) that the economy and its forecast count. Kept and let go with `reclaim_queue`
+    pub raising: BTreeMap<i32, Vec<(Vec3, i32)>>,
     /// where a threatened unit was sent out of reach (`[ANV-SAFE] leave`): kept while it is still out of every foe's reach
     pub leave_to: BTreeMap<i32, (Vec3, i32)>,
     /// bumped by what makes every builder's plan stale: a building or builder of ours lost or hit, a lab done
@@ -1019,6 +1030,9 @@ impl Brain {
             cv_cache: memo::Memo::new("cv_cache", memo::Forget::News),
             cvs_cache: memo::Memo::new("cvs_cache", memo::Forget::News),
             cv_note: Default::default(),
+            feats_known: Default::default(),
+            wrecks_gone: Default::default(),
+            feats_frame: Default::default(),
             cv_open: memo::Memo::new("cv_open", memo::Forget::Frame),
             fighter_vals: memo::Memo::new("fighter_vals", memo::Forget::Frame),
             fight_of_cache: memo::Memo::new("fight_of_cache", memo::Forget::Frame),
@@ -1060,6 +1074,7 @@ impl Brain {
             plan_was: BTreeMap::new(),
             plans: BTreeMap::new(),
             reclaim_queue: BTreeMap::new(),
+            raising: BTreeMap::new(),
             leave_to: BTreeMap::new(),
             plan_lost: Default::default(),
             labs_done: Vec::new(),

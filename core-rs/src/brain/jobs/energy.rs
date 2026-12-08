@@ -38,11 +38,23 @@ impl Brain {
                         return Then::NextOption;
                     }
                 },
-                None => (
-                    self.home,
-                    b.build_distance
-                        .max(b.speed * (h - self.build_secs(eco, b.build_speed, d)).max(0.0)),
-                ),
+                None => {
+                    // as far as a site can still pay: its value (`v` below) earns at most `er` at the dearer of energy's
+                    // two prices for the time left after the walk and the build, and so does its value at face; a site
+                    // past the walk where neither covers its cost is dropped at the pick whatever it is (`jobs_of`), and
+                    // was searched for nothing. The horizon's whole walk (8,051) walked the void between Comet Catcher's
+                    // asteroids ring by ring for an Advanced Solar that paid nowhere at pE 0.017: 3,690 squares asked of the
+                    // engine, 20.6 ms of a 37 ms frame (v1a04 replayed, f=34201)
+                    let tb = self.build_secs(eco, b.build_speed, d);
+                    let ratio = if eco.dem_e > 0.0 { eco.dem_m / eco.dem_e } else { 0.0 };
+                    let need = |cost: f32, price: f32| if er * price > 0.0 { cost / (er * price) } else { f32::INFINITY };
+                    let left = need(eco.cost(d), eco.p_e.max(eco.e_floor)).min(need(d.value(ev), ratio.max(eco.e_floor)));
+                    let walk = h - tb - left;
+                    if !(walk >= 0.0) {
+                        return Then::NextOption;
+                    }
+                    (self.home, b.build_distance + b.speed * walk)
+                }
             };
             // a stand in the water is the site: the engine took the whole footprint there (`can_build_at` above). Its
             // search round it kept the gap our labs' units need to pass between buildings, and next to our first

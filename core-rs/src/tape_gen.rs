@@ -1739,6 +1739,20 @@ unsafe extern "C" fn w_Team_getRulesParamString(id: c_int, teamId: c_int, teamRu
     }
 }
 
+unsafe extern "C" fn w_Mod_getResurrectEnergyCostFactor(id: c_int) -> c_float {
+    let mut k = String::from("Mod_getResurrectEnergyCostFactor");
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().Mod_getResurrectEnergyCostFactor.expect("Mod_getResurrectEnergyCostFactor"))(id));
+        let mut a = Ans::default();
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "Mod_getResurrectEnergyCostFactor");
+        a.get_n(&mut j) as c_float
+    }
+}
+
 unsafe extern "C" fn w_Map_getStartPos(id: c_int, return_posF3_out: *mut c_float) {
     let mut k = String::from("Map_getStartPos");
     if tape::recording(id) {
@@ -2726,6 +2740,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.Unit_getWeapons = Some(w_Unit_getWeapons);
     c.Team_getRulesParamFloat = Some(w_Team_getRulesParamFloat);
     c.Team_getRulesParamString = Some(w_Team_getRulesParamString);
+    c.Mod_getResurrectEnergyCostFactor = Some(w_Mod_getResurrectEnergyCostFactor);
     c.Map_getStartPos = Some(w_Map_getStartPos);
     c.Map_getWidth = Some(w_Map_getWidth);
     c.Map_getHeight = Some(w_Map_getHeight);

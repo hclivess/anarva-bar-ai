@@ -1550,6 +1550,16 @@ impl Game {
         };
         self.order(COMMAND_UNIT_RECLAIM_AREA, &mut c, || format!("{u} {p:?} {r} {opt}"))
     }
+    pub fn resurrect_feature(&self, u: c_int, f: c_int, opt: i16) -> c_int {
+        let mut c = SResurrectUnitCommand {
+            unitId: u,
+            groupId: -1,
+            options: opt,
+            timeOut: NO_TIMEOUT,
+            toResurrectFeatureId: f,
+        };
+        self.order(COMMAND_UNIT_RESURRECT, &mut c, || format!("{u} {f} {opt}"))
+    }
     pub fn resurrect_area(&self, u: c_int, p: Vec3, r: f32, opt: i16) -> c_int {
         let mut a = p.arr();
         let mut c = SResurrectAreaUnitCommand {

@@ -109,6 +109,7 @@ used ([frame-budget.md](frame-budget.md)).
 | The army moves as **one body at its slowest member's speed**; only detachments (post, hunt, scout) split off | army.rs:1720 (`form_up`) |
 | Weapons fire, targeting, formation and pathing are the **engine's** (`fight`/`move` orders) | engine |
 | Air, sea and tier 2 have no decisions of their own beyond what the same value formulas give | |
+| **Raising wrecks** (owner, 2026-12-08: "you are not reviving anything"; 79 of 110 1v1 winners make a resurrector, the Comet Catcher winner ea25036b three Lazarus from 11:00): valued since 2026-12-08 by `reclaim_best` (the unit's worth against its energy x the factor at the energy price), but the price stays at the converter floor while energy stalls, so the raise is still cheap when it isn't (rez08: 7 Lazarus, 34 raised, both stores full from 15:00) | econ.rs (`raise_draw`, `reclaim_best`) |
 
 Removed since 2026-12-01: the `[ANV-CHECK]` micro counts written as 0 (they are now counted, mod.rs:2725-2743), and the
 exact 2^n order DP (now the local search in §6).

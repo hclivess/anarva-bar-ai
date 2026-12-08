@@ -137,6 +137,30 @@ fn main() {
     }
     drop(orders);
     eprintln!("replayed in {:.1} s", t0.elapsed().as_secs_f32());
+    // `--labs a,b --to F --metal M`: what the lab valuation sees at frame F: each lab's fighters, how many M metal makes,
+    // their dps against the enemy mix it weighs, and `force_value` (the lab's `made` is the best fighter's, before its
+    // constructors and the store). Answers "why this lab" from the tape, without a game
+    if let Some(names) = opt("--labs") {
+        let metal: f32 = opt("--metal").and_then(|s| s.parse().ok()).unwrap_or(1000.0);
+        let ev = b.defs.e_per_m;
+        let c = b.force_ctx();
+        let name = |i: i32| b.defs.all.iter().find(|x| x.id == i).map_or("?".to_string(), |x| x.name.clone());
+        println!("f={to} e_per_m={ev:.2} metal={metal} them=[{}]", c.them().iter().map(|&(i, w)| format!("{}x{w:.1}", name(i))).collect::<Vec<_>>().join(" "));
+        for n in names.split(',') {
+            let Some(lab) = b.defs.all.iter().find(|d| d.name == n) else {
+                println!("{n}: no such def");
+                continue;
+            };
+            println!("{} m={} e={} bt={} bp={}", lab.name, lab.cost_m, lab.cost_e, lab.build_time, lab.build_speed);
+            for d in lab.options.iter().filter_map(|&o| b.defs.all.iter().find(|x| x.id == o)).filter(|d| d.mobile && b.is_fighter(d)) {
+                let k = metal / d.cost_m.max(f32::EPSILON);
+                println!(
+                    "  {:<10} m={:<5} e={:<6} hp={:<6} n={k:<6.1} dps_vs={:<7.2} force={:.0}",
+                    d.name, d.cost_m, d.cost_e, d.health, b.dps_vs(d, c.them()), b.force_value(d, k, k * d.value(ev))
+                );
+            }
+        }
+    }
     let (eng, has) = tape::engine_ms(id);
     if has {
         eprintln!("engine time charged as the game measured it: {eng:.0} ms");
