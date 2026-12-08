@@ -3811,6 +3811,7 @@ impl Brain {
             let chosen = on_ours.is_empty() && d.commander && ends;
             // its verdict is logged (`chose=kill/hp-share`): rs247's spectator could not tell a refusal from no fight
             let mut cover_why = String::new();
+            let mut stay_why = String::new();
             let pays = !chosen || {
                 let kill: f32 = foes
                     .iter()
@@ -4112,8 +4113,52 @@ impl Brain {
                                 q.0 == crate::game::CMD_MOVE && q.1.len() >= 3 && Vec3 { x: q.1[0], y: q.1[1], z: q.1[2] }.d2(k) == 0.0
                             }))
                 }).map(|x| x.0);
-                ("leave", kept.unwrap_or(to))
+                let to = kept.unwrap_or(to);
+                // a builder walking builds nothing (owner, 2026-12-08: "a walking builder is a dead investment" / "it
+                // doesnt produce anything while moving" / "they will just die running from a raid"): it leaves only when
+                // the walk saves it and saving it is worth the work the walk there and back gives up. One that dies on the
+                // way anyway (the fire on the walk to its best cover at least its hp) stays at its job and builds till
+                // help comes or it dies; the army's intercept counts our builders among what it guards. Dying on the way is
+                // the walk alone against its seconds left (`t_go` against `t_die`): what follows at the cover is the cover's
+                // to answer and is already in its price, and read into this test (`fire`, the chase on past a cover with no
+                // fighter) it said every walk died, and 13 Construction Bots stood till dead where 1 had been lost (v1a19
+                // tape in memory, 30:00: `fire=1520 hp=760 t_go=2.2`, twice its hp from the chase). v1a19: 5 of the
+                // 7 builders lost died within a second of a leave order, each sent off 16-132 times before (armck #5107
+                // 54 leaves, dead 12:54; armch #16746 132, dead 15:03). The commander keeps its own rule: its death
+                // ends the game
+                let rate = match &o.job {
+                    Job::Build { def, .. } => self
+                        .def(*def)
+                        .map_or(0.0, |jd| d.build_speed / jd.build_time.max(f32::EPSILON) * jd.value(self.defs.e_per_m)),
+                    _ => 0.0,
+                };
+                let fire = price(&to, !shot(&to)).1;
+                let t_go = o.pos.d2(&to) / d.speed.max(f32::EPSILON);
+                if com.is_none() && (t_go >= t_die || rate * 2.0 * t_go >= d.value(self.defs.e_per_m)) {
+                    stay_why = format!(
+                        " fire={fire:.0} hp={hp:.0} t_go={t_go:.1} work={:.0} worth={:.0}",
+                        rate * 2.0 * t_go,
+                        d.value(self.defs.e_per_m)
+                    );
+                    ("stay", o.pos)
+                } else {
+                    ("leave", to)
+                }
             };
+            if what == "stay" {
+                if g.frame - o.job_frame >= SLOW {
+                    g.log(&format!(
+                        "[ANV-SAFE] f={} {} #{} stay at ({:.0},{:.0}) dps_in={dps_in:.0} t_die={t_die:.1} foes={}{stay_why}{cover_why}",
+                        g.frame, d.name, id, o.pos.x, o.pos.z, foes.len()
+                    ));
+                }
+                // a walk out it was on ends here: the pick gives it its work again instead of the move it carried
+                if self.leave_to.contains_key(&id) {
+                    g.stop(id);
+                    left.push((id, None));
+                }
+                continue;
+            }
             // a player cloaks the commander to walk out of a fight it can't win (owner, 2026-11-30: "also use the fucking
             // cloak"; rs144: the commander left at hp=424 with three Grunts on it, faster than it, and died 2 s later at
             // (2530,1377)). What can't be seen can't be aimed at: it pays when the share of the unit lost on the walk out,

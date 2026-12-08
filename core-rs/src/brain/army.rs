@@ -4468,11 +4468,21 @@ impl Brain {
                             }
                             let mine = self.force_of(&[(od.id, 1.0)], &[(d.id, 1.0)]).strength();
                             let ts = them.strength();
+                            // and what meeting this one raider saves is its own part of the game: they beat the commander
+                            // without it too, and the post against it alone saves nothing the body doesn't come for, so it
+                            // counts its share of their strength (the square law's strength squared adds over units). Each
+                            // raider counted the whole game, and the posts held more than the body on 73 looks (v1a19, 28
+                            // posted to 1 in the body at 17:55; seven posts at (2400,2864), `save` 16-22k each, f=23077)
+                            let one = force_us(&[(d.id, 1.0)]);
+                            let ts_wo = ((them.dps - one.dps).max(0.0) * (them.hp - one.hp).max(0.0)).sqrt();
+                            let game = all_ours + od.value(self.defs.e_per_m);
                             if mine > ts {
                                 od.value(self.defs.e_per_m)
                                     * (1.0 - (1.0 - (ts / mine).powi(2)).sqrt())
+                            } else if mine > ts_wo {
+                                game
                             } else {
-                                all_ours + od.value(self.defs.e_per_m)
+                                game * (1.0 - (ts_wo / ts.max(f32::EPSILON)).powi(2)).max(0.0)
                             }
                         } else {
                             self.building_worth(od, &o.pos)
@@ -4602,38 +4612,46 @@ impl Brain {
                 // - and only one we see is hunted where it is: an unseen one is not where we last saw it, a unit sent
                 // there stands at an empty spot (rs089: `[ANV-POST] #7296 at (3110,2411)` 82 times over 2 minutes after
                 // that Grunt had gone home); it is met at the building it may come to
+                // - and what it kills there is its part of what all their raiders there kill: the buildings in reach of
+                // several are gone once all of them have killed them, at their rates together, and this one's part is its
+                // rate over that time. Counted alone, each raider at our base held the whole base: four posts at
+                // (2400,2864) each read `save=16528-17454` while the body was down to 1-2 (v1a19 f=23077), 73 looks
+                // with more posted than in the body (28 to 1 at 17:55)
+                let bw_hp = self.building_worth(od, &o.pos) / od.health.max(f32::EPSILON);
+                let reach_t = d.range_ground + d.speed * t;
+                let rates: f32 = self
+                    .world
+                    .enemies
+                    .values()
+                    .filter_map(|x| self.def(x.def).map(|xd| (x, xd)))
+                    .filter(|(_, xd)| xd.is_armed() && xd.mobile && !xd.flies)
+                    .filter(|(x, xd)| x.pos.d2(&o.pos) <= xd.range_ground + xd.speed * t || x.id == e.id)
+                    .map(|(_, xd)| self.defs.dps(xd, od) * bw_hp)
+                    .sum::<f32>()
+                    .max(dps * bw_hp);
+                let kills = |of: f32| -> f32 {
+                    let rate = dps * bw_hp;
+                    (rate * self.h.min(of / rates.max(f32::EPSILON))).max(self.building_worth(od, &o.pos))
+                };
                 let (left, post_at) = if d.speed < speed && (e.los || e.radar) {
-                    let rate = dps * self.building_worth(od, &o.pos) / od.health.max(f32::EPSILON);
-                    (
-                        (rate * self.h)
-                            .min(standing)
-                            .max(self.building_worth(od, &o.pos)),
-                        e.pos,
-                    )
+                    (kills(standing), e.pos)
                 } else {
                     // it outruns us, but to kill it stands: met at the building, the detachment there holds what
                     // stands around it - each building the raider could go on to within its reach plus our travel,
                     // up to what it kills over the horizon (rs071: Pyros burnt the base 13:20-14:30, 4806 metal
                     // against 43, while the save was the one building, `[ANV-SKIP] f=24000 ... save=226 loss=376`)
-                    let rate = dps * self.building_worth(od, &o.pos) / od.health.max(f32::EPSILON);
-                    let reach = d.range_ground + d.speed * t;
                     let around: f32 = self
                         .world
                         .own
                         .values()
-                        .filter(|q| q.done && q.pos.d2(&o.pos) <= reach)
+                        .filter(|q| q.done && q.pos.d2(&o.pos) <= reach_t)
                         .filter_map(|q| {
                             self.def(q.def)
                                 .filter(|qd| !qd.mobile && self.defs.dps(d, qd) > 0.0)
                                 .map(|qd| self.building_worth(qd, &q.pos))
                         })
                         .sum();
-                    (
-                        around
-                            .min((rate * self.h).max(self.building_worth(od, &o.pos)))
-                            .max(self.building_worth(od, &o.pos)),
-                        o.pos,
-                    )
+                    (kills(around), o.pos)
                 };
                 // the commander is met where it stands, and what the detachment saves is the game
                 let (left, post_at) = if ours_com {

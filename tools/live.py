@@ -1167,6 +1167,9 @@ def stances(run, text, unames=None):
         com.append([int(f) // 30, "cloak " + onoff, ""])
     com.sort(key=lambda c: c[0])
     flee = [[int(f) // 30, hn(d)] for f, d in re.findall(r"\[ANV-SAFE\] f=(\d+) (\S+) #\d+ leave", text) if d != "armcom" and "com" not in d]
+    # builders kept at their job under fire: the walk out would not get them clear (`t_go` past `t_die`) or would cost more
+    # work than they are worth (owner, 2026-12-08: "a walking builder is a dead investment")
+    stay = [[int(f) // 30, hn(d)] for f, d in re.findall(r"\[ANV-SAFE\] f=(\d+) (\S+) #\d+ stay at", text)]
     posts = [[int(f) // 30, on] for f, on in re.findall(r"\[ANV-POST\] f=(\d+) #\d+ (?:at|kept)[^\n]*? on=(\w+)", text)]
     econ = []
     for f, what in re.findall(r"\[ANV-DECIDE\] f=(\d+) u=\d+ ([a-z ]*?) short", text):
@@ -1225,7 +1228,7 @@ def stances(run, text, unames=None):
     for f, n in re.findall(r"\[ANV-POST\] f=(\d+) #\d+ (?:kept|at) \([^)]*\) n=(\d+)", text):
         held[int(f)] = held.get(int(f), 0) + int(n)
     post_hold = [[f // 30, n, body[f]] for f, n in sorted(held.items()) if f in body]
-    out = {"army": army, "raids": raids, "hunts": hunts, "com": com, "flee": flee, "posts": posts, "econ": econ,
+    out = {"army": army, "raids": raids, "hunts": hunts, "com": com, "flee": flee, "stay": stay, "posts": posts, "econ": econ,
            "names": names, "tree": tree, "post_hold": post_hold}
     _ST.clear()
     _ST[key] = out
@@ -1576,8 +1579,10 @@ def flags(D):
     F = S.get("flee") or []
     if F:
         mins = max(1, (F[-1][0] - F[0][0]) / 60)
-        out.append({"part": "builders", "what": f"{len(F)} retreat orders ({len(F) / mins:.0f} a minute)",
-                    "evidence": "builders leave and come back instead of working; see Builders fled", "when": mm(F[0][0])})
+        st = S.get("stay") or []
+        out.append({"part": "builders", "what": f"{len(F)} retreat orders ({len(F) / mins:.0f} a minute), {len(st)} kept at work",
+                    "evidence": "builders leave and come back instead of working; see Builders fled "
+                                "([ANV-SAFE] leave against stay)", "when": mm(F[0][0])})
     # the economy
     E = S.get("econ") or []
     if E:

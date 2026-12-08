@@ -935,7 +935,7 @@ the army kept or chose again and which stance, the raid planner's "no party" aga
 lab's roles and units, builders' picks and retreats, the plan going on, weighed again or stale and why, the commander,
 guard posts); the page draws it as *The decision tree as taken*, a circuit whose links are as wide as the times taken up
 to the replay cursor, those of the last 30 s solid. Both are `stances` in `data.json` (`army`, `raids`, `hunts`,
-`com`, `flee`, `posts`, `econ`, `post_hold` rows [t, units at guard posts, units in the body] per look, and `tree` rows [t, part, branch, outcome] indexing `names`). `overview.py` runs it.
+`com`, `flee`, `stay` (builders kept at their job under fire, [t, def]), `posts`, `econ`, `post_hold` rows [t, units at guard posts, units in the body] per look, and `tree` rows [t, part, branch, outcome] indexing `names`). `overview.py` runs it.
 
 #### The decision tape on the live page
 

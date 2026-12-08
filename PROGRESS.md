@@ -6,6 +6,38 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-08: v1a19 lost 18:36; builders kept at work, a decayed frame read as a loss, raiders each claiming the base
+
+- v1a19 (Comet Catcher, Armada vs BARb hard Cortex, 747f4ff): LOSS at 18:36, so the streak is still 0. Below the
+  same-map 1v1 winners on both from 3:00, the earliest swing yet: metal income 6.9 against 13.5, army 85 against 341
+  (`runs/v1a19.swing.txt`). Killed 2,330 metal, lost 21,157. Spectator: `docs/spectator/v1a19.md`.
+- **The opening's lab.** The commander began an extractor frame at (1024,2416) at f=2341 while `out of reach` of it,
+  went on to (800,2448) and left the frame. BAR decayed it at f=2662 with no attacker, and `on_destroyed` read it as
+  a building lost: `stale: a building lost on its ground` at f=2746 threw the plan away and the replan put a
+  Hovercraft Platform where the Bot Lab was planned (`made=11932` against the Bot Lab's 9912). Fix: a frame of ours
+  never finished and destroyed with no attacker is no loss (`left_frame`, mod.rs, beside the eaten turret and the
+  replaced extractor). Replayed (`decide ../runs/v1a19/g00 --to 3:30`): no stale replan, `next as planned:
+  lab:armlab@1392,2720`. Still open: the lab value rates hovercraft above bots on a land map (force by the square
+  law alone; slopes a hovercraft can't climb are not in it).
+- **Builders retreating to their deaths** (owner, 2026-12-08: "why dont you defend builders instead of retreating
+  them? they will just die running from a raid" / "a walking builder is a dead investment" / "it doesnt produce
+  anything while moving"). From the tape: 5 of 7 builders lost died within a second of a leave order, each sent off
+  16-132 times (armck #5107 54 leaves, dead 12:54; armch #16746 132, dead 15:03). Fix (econ.rs `safety`): a builder
+  leaves only when its walk to the best cover is shorter than its time to die (`t_go < t_die`) and the work it gives
+  up there and back is worth less than the builder; else it stays at its job (`[ANV-SAFE] stay`), and a walk out it was
+  on is stopped. First written with the cover's whole price (`fire >= hp`): that counts the chase past a cover with no
+  fighter, read every walk as death, and in memory 13 Construction Bots stood till dead where 1 had been lost
+  (v1a19 tape, `fire=1520 hp=760 t_go=2.2`); judged on the walk alone, the stays come only at `t_die` 0.0-1.8 s.
+- **Posts that stripped the body, again** (73 looks with more posted than in the body, 28 to 1 at 17:55; seven posts
+  at (2400,2864), f=23077, `save=16528-17454` each). Each raider at the base was counted as killing all of the base
+  over the horizon, true of each alone; together they kill it once. Fix (army.rs, intercept): a raider's save is its
+  rate over the time all the raiders in reach take to kill what is there (`rate_i x min(h, around / sum rate)`), so
+  the posts' saves add up to the base once; the commander's save is the game only when meeting this raider turns the
+  fight (they beat the commander with it and not without), else its share of their strength squared.
+- The live page: `stances.stay` [t, def] beside `flee`; the builders' flag counts retreat orders against stays.
+- Gate: `perf_check runs/v1a04/g00:0 --to 41:00` PASS (slowest frame 28 ms; no part at 13,000 calls a minute).
+
+
 ## 2026-12-08: v1a18 lost 26:19; a tier-2 lab begun from overflow, posts that stripped the defending body
 
 - v1a18 (Comet Catcher, Armada vs BARb hard Cortex, d80292d): LOSS at 26:19, so the streak is still 0. Below the

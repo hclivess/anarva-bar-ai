@@ -3182,7 +3182,13 @@ impl Brain {
                         q.id != u && q.pos.d2(&o.pos) <= 10.0 && self.defs.get(q.def).is_some_and(|d| d.extracts > ext)
                     })
             });
-        let eaten = eaten || replaced;
+        // nor a frame of ours never finished that went with no attacker: its builder walked off it and BAR let the empty
+        // frame decay. Its ground is free to take and nothing was lost; read as a loss, the commander's opening plan was
+        // thrown away and its Bot Lab became a Hovercraft Platform on a map with no water (v1a19 f=2662: extractor frame
+        // #10102 at (1024,2416), begun f=2341 when the commander was `out of reach` of it and went on to (800,2448);
+        // `stale: a building lost on its ground` at f=2746, `other job armhp@1488,2720 (planned armlab@1488,2720)`)
+        let left_frame = attacker < 0 && self.world.own.get(&u).is_some_and(|o| !o.done);
+        let eaten = eaten || replaced || left_frame;
         if let Some((at, half, lost)) = self
             .world
             .own
