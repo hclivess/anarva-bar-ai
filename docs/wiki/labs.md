@@ -50,8 +50,12 @@ A lab is a builder job in `jobs()` (jobs/lab.rs:16-294), ranked with every other
   (`spacing`) stays half the widest lab product. In-memory self131/132: no pocket before 12:10-13:00 (was 1:20 and
   3:00). `tools/walled.py` counts the pockets in any game.
   - Our bodies also hold the sites builders are on their way to (`claims`): two sites each clear alone closed a ring
-    between them (vs98 21:00, 8 pockets from 1). Blocks on the new body's own ground are left out of the test (a stale
-    plan for the same ground was "ground already shut" and excused it; self136: three lab sites at (1600,3664)).
+    between them (vs98 21:00, 8 pockets from 1). Blocks whose centre lies on the new body are left out of the test (a stale
+    plan for the same ground was "ground already shut" and excused it; self136: three lab sites at (1600,3664)). Only
+    those: a neighbour whose body meets the new one at an edge stays in. Our bodies are the def's footprint, and the
+    engine set two Solars 64 apart whose 80-elmo bodies overlap 16 at a corner. Dropped for any overlap, that Solar left
+    the ring, and the commander was walled in by its own four Solars from 0:56 to 7:26 (v1a07, the pocket of 7 squares
+    about (1356,2644); `site::walls_tests::v1a07_corner_neighbour_walls`).
   - A held lab site that walls ground in once a building goes up is dropped (`[ANV-LABSITE] ... dropped`), a plan whose
     next job is a lab on a walling site is dropped and planned again, and a lab facing that walls is no candidate in
     the lab search (if none is clear, the lab is searched as any building is, `site`). Counted only as one blocked lane,

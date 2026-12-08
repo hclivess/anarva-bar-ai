@@ -28,6 +28,14 @@ impl Rect2 {
     pub fn overlaps(&self, o: &Rect2) -> bool {
         self.x0 < o.x1 && o.x0 < self.x1 && self.z0 < o.z1 && o.z0 < self.z1
     }
+
+    /// a plan for this same ground: its centre lies on it (three labs' sites held at one point, sim self136). A neighbour
+    /// whose body only overlaps at the edge is a building beside it: our bodies are the def's footprint, and the engine
+    /// sets two Solars 64 apart whose 80-elmo bodies overlap 16 at a corner (v1a07 f=1021, (1352,2552) and (1416,2616))
+    pub fn holds_centre(&self, o: &Rect2) -> bool {
+        let (x, z) = ((o.x0 + o.x1) * 0.5, (o.z0 + o.z1) * 0.5);
+        self.x0 <= x && x <= self.x1 && self.z0 <= z && z <= self.z1
+    }
 }
 
 /// The walls our buildings make together, as a group number per building: two are joined when a walker `w` squares
@@ -119,8 +127,10 @@ pub fn walls_any(blocks: &[Rect2], new: Rect2, ws: &[i32]) -> bool {
     // a body on the new one's own ground is a plan for that ground (nothing stands where a building may go): counted, it
     // is the wall that had already shut the pocket, and the site excuses itself (sim self136 f=24762: the Bot Lab's,
     // the Vehicle Plant's and the Hovercraft Platform's sites all held at (1600,3664), each passing beside the others,
-    // and the Bot Lab shut 143 squares)
-    let blocks: Vec<Rect2> = blocks.iter().copied().filter(|r| !r.overlaps(&new)).collect();
+    // and the Bot Lab shut 143 squares). Only one whose centre it covers: dropped for any overlap, the Solar beside it whose body met its corner left the
+    // ring, and the commander was walled in by its own four Solars from 0:56 to 7:26 (v1a07: each site read open, the
+    // pocket of 7 squares about (1356,2644) shut by the second)
+    let blocks: Vec<Rect2> = blocks.iter().copied().filter(|r| !new.holds_centre(r)).collect();
     let blocks = &blocks[..];
     let win = chain_window(blocks, new, wf);
     let m = wf + 8.0;
@@ -596,7 +606,7 @@ impl Brain {
         // the reach at the widest walker (a narrower one's chain is part of it): its chain, its window's margin and the
         // joining distance beyond it
         let wf = widths.last().copied().unwrap_or(0) as f32 * 8.0;
-        let rest: Vec<Rect2> = blocks.iter().copied().filter(|r| !r.overlaps(&new)).collect();
+        let rest: Vec<Rect2> = blocks.iter().copied().filter(|r| !new.holds_centre(r)).collect();
         let c = chain_window(&rest, new, wf);
         let g = 2.0 * wf + 8.0;
         let reach = Rect2 { x0: c.x0 - g, x1: c.x1 + g, z0: c.z0 - g, z1: c.z1 + g };
@@ -974,7 +984,7 @@ mod walls_tests {
     // the whole-window flood `walls_in` was before the search from the taken corners: kept as the reference it must match
     fn walls_flood(blocks: &[Rect2], new: Rect2, w: i32) -> bool {
         let wf = w as f32 * 8.0;
-        let blocks: Vec<Rect2> = blocks.iter().copied().filter(|r| !r.overlaps(&new)).collect();
+        let blocks: Vec<Rect2> = blocks.iter().copied().filter(|r| !new.holds_centre(r)).collect();
         let win = chain_window(&blocks, new, wf);
         let m = wf + 8.0;
         let win = Rect2 { x0: win.x0 - m, x1: win.x1 + m, z0: win.z0 - m, z1: win.z1 + m };
@@ -1072,6 +1082,24 @@ mod walls_tests {
             assert_eq!(walls_any(&blocks, new, &ws), ws.iter().any(|&w| walls_flood(&blocks, new, w)), "new={new:?} blocks={blocks:?}");
         }
         assert!(walled > 0);
+    }
+
+    fn r(x0: f32, x1: f32, z0: f32, z1: f32) -> Rect2 {
+        Rect2 { x0, x1, z0, z1 }
+    }
+
+    // v1a07: the commander at (1349,2619) ringed by its own Solars; the second, A, whose body meets E's at a corner, shut
+    // 7 corners a commander (6 squares) could stand on
+    #[test]
+    fn v1a07_corner_neighbour_walls() {
+        let lab = r(1440.0, 1536.0, 2672.0, 2768.0);
+        let c = r(1360.0, 1424.0, 2688.0, 2752.0);
+        let d = r(1248.0, 1328.0, 2608.0, 2688.0);
+        let e = r(1312.0, 1392.0, 2512.0, 2592.0);
+        let a = r(1376.0, 1456.0, 2576.0, 2656.0);
+        assert!(!walls_in(&[c, d, lab], e, 6));
+        assert!(walls_in(&[c, d, e, lab], a, 6));
+        assert!(walls_flood(&[c, d, e, lab], a, 6));
     }
 
     fn sq(x: f32, z: f32, half: f32) -> Rect2 {

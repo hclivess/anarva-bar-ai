@@ -85,6 +85,10 @@ fastest ground fighter (rs167: as the fastest always, the count was three times 
 The metal made by the time it must leave their base to be at `at` is
 `unit_m + max(left x rate_m, (left - one) x blind_rate)`, where:
 - `left = now + t - walk - first`. It is 0 before the first fighter is out (rs170).
+  - A `left` within one engine frame of 0 counts the first fighter. `raid_first` sets `t` to the walk after `first`, so
+    `left` is 0 except for rounding. Read strictly, its sign decided whether the lab saw any raid: in memory on v1a06's
+    tape the lab read `raid=0` from f=2610 to f=3750 and made two Construction Bots before its first Pawn at 145 s
+    (winners 85-110 s). Counted, the first armed unit comes at 87 s (v1a07's tape).
 - `rate_m` is the rate they have shown: the fighter metal seen and killed, over the time since their first fighter could
   be out.
 - `blind_rate` is the most the lab can make, `unit_m / one` capped by our metal income (the horizon's premise), divided

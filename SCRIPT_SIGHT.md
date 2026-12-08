@@ -155,7 +155,7 @@ mobile builders, off a lab's chosen ground and (for all but an extractor) off ev
 the commander, up only at f=226; sim op_x f=271: the Bot Lab on a spot). Still blind: their units and our fighters
 standing on a site (the engine moves ours off; theirs stop the build). The engine's search also passes a site that closes a ring of our
 buildings (it knows no walker): a player sees the gap close. `walls_in` now refuses one that leaves a pocket a walker as
-wide as ours can stand in but not leave (vs96: the commander walled in from 11:08 to 15:12). Still blind there: the
+wide as ours can stand in but not leave (vs96: the commander walled in from 11:08 to 15:12). Since 2026-12-08 a neighbour whose body meets the new one only at an edge stays in the test (v1a07: the commander walled in by its own Solars 0:56-7:26, the first Solar dropped as "a plan for the same ground" because its 80-elmo body met the second's corner; the engine sets them 64 apart, so our footprint bodies are wider than what it blocks). Still blind there: the
 terrain (slopes and water a walker can't cross count as open ground, in `walls_in` and in `tools/walled.py` alike), and
 the enemy's buildings.
 

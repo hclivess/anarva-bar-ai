@@ -448,7 +448,10 @@ impl Brain {
             // `first` said (rs170 spectator: `held=0.00 raid=1.0` at the corner extractor at 0:00, four Sentries before
             // the lab)
             let left = now + t - walk - first;
-            let made_m = if left < 0.0 {
+            // within a frame of none is the first itself: raid_first sets `t` to its walk after `first`, and `left` is then
+            // 0 but for rounding, the side of 0 it fell on deciding whether the lab saw any raid (v1a06 in memory, f=2610 to
+            // f=3750: `raid=0` on every lab pick, two Construction Bots before the first Pawn at 145 s)
+            let made_m = if left < -1.0 / FPS {
                 0.0
             } else {
                 unit_m + (left * rate_m).max((left - blind_from).max(0.0) * blind_rate)

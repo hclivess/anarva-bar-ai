@@ -5,6 +5,34 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-08: the real 1v1 v1a07 lost at 13:39; the commander walled itself in
+
+- **v1a07** (real 1v1 against BARb hard, Comet Catcher Remake 1.8, e76f803): **loss at 13:39**, killed/lost 0.34 (2,201
+  against 6,388), the commander killed at its start by a cormist. Below the same-map winners on both from 3:00. One
+  extractor from 0:23 to 5:00 (winners 3 / 5 / 10 at 2:00 / 3:00 / 5:00). Spectator note `docs/spectator/v1a07.md`.
+  - The extractor-radius fix acted: energy was never at 0 in 1:15-2:00 and the 2:00 bank was 120 (winners 190). It
+    overshot: 5 Solars before the lab (winners 2), energy wasted 107/s at 1:00.
+  - **The commander walled itself in** with its own Solars from 0:56 to 7:26: the plan's extractor at (1392,2720) and
+    Solars at (1352,2552), (1416,2616), (1272,2568), (1304,2728) about it at (1349,2619). Six `[ANV-STUCK] out of reach`
+    walks from f=2340 to f=6510; `[ANV-RESCUE] rate=0.0` while the Bot Lab was raided 200 away. It got out when the lab's
+    death blast took the extractor. `walled.py` showed the pocket at 1:00 (7 squares at (1356,2644)).
+  - Cause: every site is tested (`walls_any`), but the test dropped any block overlapping the new body as "a plan for
+    the same ground" (self136). Our bodies are the def's footprint, and the engine set the Solars 64 apart with 80-elmo
+    bodies, so the second Solar's corner met the first's, the first left the test, and the ring read open. Replayed with
+    `decide` and set in a unit test, both the search and its reference flood said "no wall"; an independent flood shut
+    7 corners at the second Solar.
+  - Fix: only a block whose centre lies on the new body is that ground's plan (`Rect2::holds_centre`), in the test, its
+    reference and the kept answers' reach. Test `v1a07_corner_neighbour_walls`.
+  - The in-memory world has no pathing, so a walled builder still walks there (listed unmodelled).
+  - Not yet worked: their base never found (19 scouts, 11 dead); the first Construction Bot began a Vehicle Plant and
+    an Advanced Bot Lab at 4.3 metal/s (`kept=287598`), finishing neither.
+- **The lab's first fighter.** In memory on v1a06's tape the lab read `raid=0` at f=2610-3750 and made two Construction
+  Bots before its first Pawn (145 s). `raid_first` sets the arrival to the first raider's walk after `first`, so in
+  `raid_by` `left` is 0 except for rounding, and its sign decided whether any raid was forecast. Within one engine
+  frame now counts the first. In memory on v1a07's tape with both fixes: first armed unit 87 s (winners 85-110), metal
+  income 13.5 / 14.4 / 20.4 at 3 / 4 / 5:00 (winners' median 13.5 / 15.8 / 22.7), army 183 / 345 / 615 (341 / 547 /
+  772). Tests 28 pass; perf_check v1a04 PASS (slowest 31 ms).
+
 ## 2026-12-08: the real 1v1 v1a06 lost at 24:46; the plans' extractors made no metal
 
 - **v1a06** (real 1v1 against BARb hard, Comet Catcher Remake 1.8, 83ebaf4): **loss at 24:46**, killed/lost 0.25 (8,546
