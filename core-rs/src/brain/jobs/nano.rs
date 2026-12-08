@@ -124,6 +124,10 @@ impl Brain {
                 }
             }
             if let Some((v, busy, pos, note, _)) = best {
+                // a site at one lab is the turret's site: `site` marks a miss at each lab it searched, and the pick line
+                // read `nosite=armnanotc` beside the turret it took at another lab (v2a03 team 1, 20-30 min: 79 picks,
+                // `nosite=...armnanotc | nano:armnanotc@1144,792 v=680`)
+                self.site_miss.borrow_mut().remove(&opt);
                 out.push(Pick {
                     def: opt,
                     pos,

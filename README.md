@@ -200,7 +200,7 @@ against the engine. Phase 1's real-game lanes below run when needed.
 4. **Is the world right?** `python -I tools/play_check.py runs/sim/<name>/g00 runs/rs279/g00` (the opening against
    the recorded game) and `sim_check` for the economy model. What the world does not model is listed under
    [The world model](#the-world-model-games-in-memory): don't judge those parts there.
-5. **Speed:** `python -I tools/perf_check.py runs/vs109/g00:0 --to 39:00` must PASS before an install; a 60-minute
+5. **Speed:** `python -I tools/perf_check.py runs/v2a03/g00:0 --to 35:00` must PASS before an install; a 60-minute
    game in memory (both teams) runs in 0.78 s a minute or less (owner, 2026-12-07).
 6. **A real game whenever one is needed** (`tools/swing.py`, with its spectator) to check the world and the brain
    against the engine. The goal (owner, 2026-12-07): 10 wins in a row against BARb hard, the 2v1 first, then the 1v1.

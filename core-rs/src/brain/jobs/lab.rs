@@ -254,12 +254,26 @@ impl Brain {
                 // put up a second Bot Lab at 7:57 on `free=3.0 made=2428 kept=0` (self39 f=14041); the 1v1 winners
                 // have 3 Construction Turrets by 10:00 on Comet Catcher and a median 4 by 10:00, 7 by 20:00 on every
                 // map, with 3 labs by 15:00 (runs/replays.db, 110 games), while we built 5-17 labs and 0-1 turret
-                let turret = self
+                // - the turret by any builder of ours, done or under way, or one our finished labs make: the lab's first
+                // constructor is how a player gets the turret. Counted from finished builders alone, the commander (no
+                // turret among its options) and a Construction Vehicle still in the lab read `alt=inf tur=inf`, and a
+                // second Bot Lab went up at 3:10 on 11.2 metal/s and a Hovercraft Platform at 4:41 on one extractor
+                // (v2a03 f=5086 team 1, f=6181 team 0: `armcv done=false`); the Comet Catcher winners' first turret
+                // at a median 6.2 min, ours at 20.7 and 22.0
+                let made_by_labs = self
                     .world
                     .own
                     .values()
                     .filter(|q| q.done)
-                    .filter_map(|q| self.def(q.def).filter(|qd| qd.builder && qd.mobile))
+                    .filter_map(|q| self.def(q.def).filter(|qd| qd.factory))
+                    .flat_map(|qd| qd.options.iter().copied());
+                let turret = self
+                    .world
+                    .own
+                    .values()
+                    .map(|q| q.def)
+                    .chain(made_by_labs)
+                    .filter_map(|id| self.def(id).filter(|qd| qd.builder && qd.mobile))
                     .flat_map(|qd| qd.options.iter())
                     .filter_map(|&t| self.def(t))
                     .filter(|t| t.builder && !t.mobile && !t.factory && t.build_speed > 0.0)
@@ -355,7 +369,7 @@ impl Brain {
                         planned_e = (dm, de);
                     }
                 }
-                let note = format!("[{lab_note} frame={done_part:.2} alt={alt:.0} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} eBought={e_bought:.0} made={made:.0} stakes={:.0} us={:.0} en={:.0}]", b.build_speed + spare, crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
+                let note = format!("[{lab_note} frame={done_part:.2} alt={alt:.0} tur={turret:.2} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} eBought={e_bought:.0} made={made:.0} stakes={:.0} us={:.0} en={:.0}]", b.build_speed + spare, crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
                 out.push(Pick {
                     def: opt,
                     pos,

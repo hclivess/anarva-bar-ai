@@ -5,6 +5,31 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-08: the real 2v1 v2a03 lost; the turret against a second lab; v2a03 the new gate tape
+
+- **v2a03** (real, 2 Anarvā Armada against BARb hard Cortex, Comet Catcher Remake 1.8): **loss**, team 1's commander
+  killed at home by a Karganeth at 29:09, team 0's at ~35:22; killed/lost 16,246/55,084. Against the 3 same-map winners:
+  under them on both metal and army from 4:00 (team 0: 4.3 metal/s against 15.8, army 322 against 547); labs at 139 s and
+  156 s against their 70-82 s; both metal stores full at 2:00. Spectator: `docs/spectator/v2a03.md`.
+- **Construction turrets** against the winners: their first at a median 6.2 min on Comet Catcher (3 of 3), 4.7 min on all
+  maps (106 of 110), 2 standing by 8:00, 3 by 12:00; ours at 22.0 (team 0) and 20.7 (team 1), none before 20:00. Two
+  second labs took the metal instead (team 1 Bot Lab at 3:10, team 0 Hovercraft Platform at 4:41).
+- **Cause:** the lab's turret alternative (`alt`) was priced only from finished builders: the commander has no turret
+  among its options, and team 0's Construction Vehicle was still in the lab, so `alt=inf tur=inf` and the second lab won.
+  Now priced from every builder of ours, done or under way, and what our finished labs make. Replayed (`decide`): team 1's
+  second Bot Lab at f=5086 `v=8357` -> `v=-374`, a Solar taken; team 0's platform at f=6181 still wins (`alt=25805`: its
+  units valued twice the Vehicle Plant's against what was seen, a different output, not a twin).
+- **`nosite=armnanotc`** was logged whenever any one lab had no turret site, beside the turret taken at another (team 1,
+  20-30 min, 79 picks); now only when no lab has one.
+- **In memory** the fix changes nothing: the 1v1 mirror (m1v1j) is m1v1i (won 29:49, turrets at 3.7-3.9 min), the 2v1 on
+  v2a02's tape (m2v1j) is m2v1h (won 23:25). The 2v1 on v2a03's tape is lost at 37:03 with and without it (m2v1i, m2v1base).
+  The world model never reaches the real game's state: its first labs stand at 1.5-2.2 min, a constructor is out before the
+  second lab is weighed; the real labs stood at 2.3-2.6 min with the commander the only builder at 3:10. That opening gap
+  is the model's next fix.
+- **Gate tape:** v2a03 (recorded by 0851f39, the first three-team gate tape); vs109's replay leaves the game at f=1 since
+  the first-second change. `perf_check runs/v2a03/g00:0 --to 35:00` PASS, slowest frame 22 ms at 30:00, 35 minutes
+  replayed in 10 s.
+
 ## 2026-12-08: the first second as the engine has it; the memory wins re-earned
 
 - The short real check game chk208 (2v1, Comet Catcher) opened with the Vehicle Plant at f=1, where memory opened with a

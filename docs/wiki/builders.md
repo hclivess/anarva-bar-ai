@@ -325,6 +325,12 @@ and a second Bot Lab went up at 2:31-3:55 and the extractors fell from 13 to 8 (
 **In the forecast** a planned turret, once up, draws the nearest lab in its reach at its own build power
 (`job_flow`'s `then_m/then_e` = lab draw x turret bp / lab bp, as the world model's `Order::Guard`). Left out, every
 next turret saw the same free metal: 274 turrets in 30 min (self90), about 45 with it (self91).
+**Against a new lab** the turret is the other way to the same output (`alt` on the lab's line, `tur=` its metal a unit
+of build power): priced from any builder of ours, done or under way, or one our finished labs make. Priced from
+finished builders alone, the commander (no turret among its options) and a Construction Vehicle still in the lab read
+`alt=inf tur=inf`, and the real 2v1 v2a03 put up a second Bot Lab at 3:10 on 11.2 metal/s (replayed now: `v=-374`, a
+Solar taken) and a Hovercraft Platform at 4:41 on one extractor. A miss at one lab is no miss when another lab has a
+site: `nosite=armnanotc` is logged only when no lab had one (it read beside the turret taken, v2a03 team 1, 20-30 min).
 
 **Fed output** (`Brain::fed_output`, jobs/lab.rs, used by the lab and the turret): a lab short of the energy its
 units draw (`lab_draw`: flow x energy/metal) makes less than its metal can. Fed, it makes the output at the full
