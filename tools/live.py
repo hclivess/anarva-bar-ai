@@ -780,7 +780,8 @@ def issue_measures(run, text, rows, result, sd):
     out["t2_lab"] = {"v": (f"T2 lab at {mm(tl[0][2])}" if tl else "no T2 lab") +
                      (f"; T3 lab at {mm(tl[1][2])}" if len(tl) > 1 else ""), "ok": None if tl else False}
     # hovercraft where the map has no water: the platform (its in-game name) or a unit moving as a hover
-    hov = [u for _, u in built if "hover" in (MV.get(u) or "") or "Hovercraft" in names.get(u, "")]
+    # a hover move type is `hover`/`hhover`; the Platypus's `ahover2` is the amphibious bots' and was counted as one (v1a18)
+    hov = [u for _, u in built if re.match(r"h*hover", MV.get(u) or "") or "Hovercraft" in names.get(u, "")]
     dry = not has_water(run)
     out["hover_dry"] = {"v": (f"{len(hov)} hovercraft builds" if hov else "none") + (" on a map without water" if dry else " (the map has water)"),
                         "ok": (not hov) if dry else None}
@@ -924,7 +925,7 @@ TOPICS = (
     ("cintel", "#48", "Counter-intelligence", "standing Junos and seismic detectors", "",
      lambda u, F, s: sum(1 for n in u if "juno" in n or n in ("armsd", "corsd", "legsd"))),
     ("hover", "#145", "Hovercraft", "standing hovercraft and hovercraft platforms (Comet Catcher has no water)", "",
-     lambda u, F, s: sum(1 for n in u if n in F and ("hover" in F[n]["move"] or n in ("armhp", "corhp", "leghp", "armfhp", "corfhp")))),
+     lambda u, F, s: sum(1 for n in u if n in F and (re.match(r"h*hover", F[n]["move"] or "") or n in ("armhp", "corhp", "leghp", "armfhp", "corfhp")))),
 )
 _TP = {}
 _TPW = {}
