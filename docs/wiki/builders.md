@@ -52,9 +52,17 @@ extractor at 0 energy).
 
 **The enemy's tier** (owner: "enemy going t2 and t3 are your greatest worries and should influence your build order").
 Their tier is the floor of the `techlevel` of what we have seen of theirs (the Air Plant's 1.5 is tier 1). We go up a tier
-when theirs is above ours, or when what they could have spent where we can't see (`static_unseen_m`, their buildings not
-seen since, plus their income over the time our next-tier lab would stand: its build time at our builder's power, the
-least over the labs we can build) reaches the cost of their next-tier lab. Log: `[ANV-DECIDE] ... tier {ours} against
+when theirs is above ours, or when what they could have spent where we can't see reaches the cost of their next-tier lab.
+What they could have spent:
+- their buildings not seen (`static_unseen_m`), less what their income shows they own: the extractors behind it above
+  their commander's make, the energy that would let it become that lab (at the lab's energy-to-metal ratio and their
+  cheapest energy per metal), and a tier-1 lab if none of theirs was seen;
+- plus their income over the time ours takes to stand beyond theirs: ours with every builder of ours on it, theirs at
+  their commander's and seen builders' power.
+
+At one constructor's power and the whole of their income over it, the first constructor went to a tier-2 lab at 1:16 (sim
+m1v1a), where the 1v1 winners' first tier-2 lab came at 7.2 min at the earliest tenth and 12.7 the median (41 of 110
+built one). With these terms it comes at 4:42 (sim m1v1e). Log: `[ANV-DECIDE] ... tier {ours} against
 theirs {theirs}: ...`.
 
 **Energy thrown, bounded**: the energy the plan throws away counts only over the time it is run (`run_plan`, `run_now`),

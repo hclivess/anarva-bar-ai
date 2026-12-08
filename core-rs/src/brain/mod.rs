@@ -2131,7 +2131,19 @@ impl Brain {
                 .map(|d| d.build_time)
                 .fold(f32::MAX, f32::min)
                 / c.build_speed.max(f32::EPSILON);
-            let now = f as f32 / FPS;
+            // ...and it is a player's commander: it puts up their lab (their quickest tier-1 lab at its power, once)
+            // and the energy that pays each extractor's upkeep (their quickest energy per e/s at its power). Read as
+            // extractors back to back, their income was 22.7 at 3:18 against 12.4 true at 3:00 (sim m1v1c), and the
+            // tier-2 lab was started at 3:09
+            let t1 = || self.their_t1.iter().filter_map(|&i| self.defs.get(i));
+            let lab_s = t1().filter(|d| d.factory && !d.mobile && d.build_speed > 0.0)
+                .map(|d| d.build_time).fold(f32::INFINITY, f32::min);
+            let lab_s = if lab_s.is_finite() { lab_s / c.build_speed.max(f32::EPSILON) } else { 0.0 };
+            let e_s = t1().filter(|d| !d.mobile && !d.factory && d.make_e - d.upkeep_e > 0.0)
+                .map(|d| d.build_time / (d.make_e - d.upkeep_e)).fold(f32::INFINITY, f32::min);
+            let upkeep = t1().filter(|d| d.is_mex()).map(|d| d.upkeep_e.max(0.0)).fold(0.0, f32::max);
+            let build = build + if e_s.is_finite() { upkeep * e_s / c.build_speed.max(f32::EPSILON) } else { 0.0 };
+            let now = f as f32 / FPS - lab_s;
             let mut left: Vec<&Spot> = self
                 .spots
                 .iter()

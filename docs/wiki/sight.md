@@ -144,7 +144,10 @@ and our Bot Lab, with no factory for 89 s, and no line of ours knew.
 `their_m_inc` is the largest of three estimates:
 - **Seen:** the metal of each of their extractors we have seen, on its spot, plus their commander's make (rs080).
 - **Commander chain:** their commander walks from `enemy_home` to the free spot it reaches soonest, builds the extractor
-  there, and goes on, as far as the clock allows (rs136).
+  there, and goes on, as far as the clock allows (rs136). It is a player's commander: it puts up their quickest tier-1
+  lab once and, with each extractor, the energy that pays its upkeep (their quickest energy per e/s). Without them the
+  chain read 22.7 at 3:18 against 12.4 true at 3:00 (sim m1v1c); with them their earnings at 5:00 read about 5,500, as the
+  truth's income gives (sim m1v1e).
 - **Mirror:** our peak extractor income so far (rs082), capped by what the free spots plus their commander's make can
   give (rs086).
 

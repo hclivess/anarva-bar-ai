@@ -21,7 +21,18 @@ and [TACTICS.md](TACTICS.md).
   - sim m2v1b (allies' starts answered from the world): **WON at 24:23** (winners 0,1). Team 1 started at (1378,1378).
     Metal income, teams 0 / 1 / enemy: 11.2 / 7.1 / 7.7 at 3:00; 36.4 / 29.5 / 50.9 at 8:00; 61.7 / 37.9 / 59.4 at
     15:00. The 72,000 frames took 29.9 s.
-- perf_check vs109: PASS (slowest frame 16 ms).
+- The tier rule went up far too soon. In a 1v1 in memory (vs115 tape, sim m1v1a) the first constructor went to a tier-2
+  lab at 1:16, where the 1v1 winners' first came at 7.2 min at the earliest tenth (12.7 median; 41 of 110 built one).
+  Three fixes:
+  - our lab's time at every builder's power;
+  - their income only over the time ours takes beyond theirs;
+  - their unseen metal less what their income shows they own.
+  The enemy's commander chain now puts up their lab and the energy for each extractor's upkeep: their income read 22.7
+  at 3:18 against 12.4 true. Now the rule fires at 4:42 (sim m1v1e).
+  - Our side of the mirror at 8:00: 43.3 metal/s, against 27.2 before (m1v1b). It still lost the mirror at 23:44: team 0
+    is behind from 3:00 (7.9 against 12.4 metal/s; the winners' median is 12.6).
+  - The 2v1 still won (m2v1d, 25:29). Team 0 made 95.3 metal/s at 15:00, against 61.7 in m2v1b.
+- perf_check vs109: PASS (slowest frame 22 ms).
 
 ## 2026-12-07: v2a02; the commander builds what the player's commander built; allies split the spots
 

@@ -2071,24 +2071,77 @@ impl Brain {
                 .filter(|d| d.factory && !d.mobile && tier(d) == next && d.name.starts_with(pre))
                 .map(|d| d.cost_m)
                 .fold(f32::INFINITY, f32::min);
-            // the seconds our lab takes to stand at this builder's own build power (its build time, not the metal: at 3
-            // metal a second the metal's pace read 891 s, the enemy's income over it 18k, and the tier decision at 2:31
-            // stopped our opening at 2.0 metal, sim t2c)
+            // the seconds our lab takes to stand with every builder of ours on it, as a player puts the commander and
+            // the constructors on a tier-2 lab (its build time, not the metal: at 3 metal a second the metal's pace read
+            // 891 s, the enemy's income over it 18k, and the tier decision at 2:31 stopped our opening at 2.0 metal, sim
+            // t2c). At one constructor's power it read 300 s, the enemy's income over it beat their lab's cost, and the
+            // first constructor went to a tier-2 lab at 1:16 (sim m1v1a), where the 1v1 winners' first tier-2 lab came at
+            // 7.2 min at the earliest tenth and 12.7 the median (41 of 110 built one, runs/replays.db `built` tl>=2 fac)
+            let team_bp: f32 = self
+                .world
+                .own
+                .values()
+                .filter(|o| o.done)
+                .filter_map(|o| self.def(o.def))
+                .filter(|d| d.build_speed > 0.0 && d.speed > 0.0)
+                .map(|d| d.build_speed)
+                .sum::<f32>()
+                .max(b.build_speed);
             let stands = up
                 .iter()
                 .filter_map(|&i| self.def(i))
                 .filter(|d| tier(d) == next)
-                .map(|d| d.build_time / b.build_speed.max(f32::EPSILON))
+                .map(|d| d.build_time / team_bp.max(f32::EPSILON))
                 .fold(f32::INFINITY, f32::min);
             // what of theirs we can't place that is not their army: buildings we have not seen, their lab among them
             // (`EnemyCtx::static_unseen_m`), and the income they add while ours goes up
-            let unseen = self.enemy_cache.borrow().as_ref().map_or(0.0, |c| c.1.static_unseen_m);
-            let could = unseen + self.their_m_inc * stands;
+            // Less what their income shows they own: metal that bought their income is not free for a lab. The
+            // extractors behind their income above their commander's make (at the mean spot's yield), the energy those
+            // pay their upkeep with (their cheapest energy per metal), and a T1 lab if none of theirs was seen (a tier-2
+            // lab is built by a T1 lab's constructor). Counted whole, the start store and every metal earned read as a
+            // tier-2 lab: 2,000 of 2,765 at 2:25 (sim m1v1b), the T2 lab before the economy stood
+            let theirs_of = |d: &&Def| d.name.starts_with(pre) && !d.mobile;
+            let mex = self.defs.all.iter().filter(theirs_of).filter(|d| d.is_mex() && d.extracts > 0.0)
+                .min_by(|x, y| x.cost_m.total_cmp(&y.cost_m));
+            let spot_m = self.spots.iter().map(|s| s.metal).sum::<f32>() / self.spots.len().max(1) as f32;
+            let com_m = self.def(self.their_com).map_or(0.0, |d| d.make_m);
+            let e_cost = self.defs.all.iter().filter(theirs_of).filter(|d| !d.factory && d.make_e - d.upkeep_e > 0.0)
+                .map(|d| d.cost_m / (d.make_e - d.upkeep_e)).fold(f32::INFINITY, f32::min);
+            let owned_mex = mex.map_or(0.0, |x| {
+                let n = (self.their_m_inc - com_m).max(0.0) / (spot_m * x.extracts).max(f32::EPSILON);
+                n * (x.cost_m + if e_cost.is_finite() { x.upkeep_e.max(0.0) * e_cost } else { 0.0 })
+            });
+            let seen_mex: f32 = self.world.enemies.values().filter_map(|e| self.def(e.def)).filter(|d| d.is_mex())
+                .map(|d| d.cost_m + if e_cost.is_finite() { d.upkeep_e.max(0.0) * e_cost } else { 0.0 }).sum();
+            let lab1 = if self.world.enemies.values().any(|e| self.def(e.def).is_some_and(|d| d.factory)) {
+                0.0
+            } else {
+                self.defs.all.iter().filter(theirs_of).filter(|d| d.factory && tier(d) == 1.0)
+                    .map(|d| d.cost_m).fold(f32::INFINITY, f32::min)
+            };
+            // the energy plant that lets their income become that lab: its energy at the lab's own energy-to-metal
+            // ratio, at their cheapest energy per metal (their true static at 4:00 was 2,200 against 932 counted by
+            // the extractors alone, sim m1v1c)
+            let lab_ratio = self.defs.all.iter().filter(theirs_of).filter(|d| d.factory && tier(d) == next)
+                .min_by(|x, y| x.cost_m.total_cmp(&y.cost_m)).map_or(0.0, |d| d.cost_e / d.cost_m.max(f32::EPSILON));
+            let owned_e = if e_cost.is_finite() { self.their_m_inc * lab_ratio * e_cost } else { 0.0 };
+            let owned = (owned_mex - seen_mex).max(0.0) + if lab1.is_finite() { lab1 } else { 0.0 } + owned_e;
+            let unseen = (self.enemy_cache.borrow().as_ref().map_or(0.0, |c| c.1.static_unseen_m) - owned).max(0.0);
+            // their lab stands only its build time after they start it, at their build power: their commander and the
+            // builders of theirs seen alive. Theirs started now stands no sooner than ours, so only their income over
+            // the time ours takes beyond theirs counts (the whole of `stands` read their lab standing the moment they
+            // could pay for it)
+            let their_bp: f32 = self.def(self.their_com).map_or(0.0, |d| d.build_speed)
+                + self.world.enemies.values().filter_map(|e| self.def(e.def))
+                    .filter(|d| d.mobile && d.builder && d.id != self.their_com).map(|d| d.build_speed).sum::<f32>();
+            let theirs_up = self.defs.all.iter().filter(theirs_of).filter(|d| d.factory && tier(d) == next)
+                .map(|d| d.build_time / their_bp.max(f32::EPSILON)).fold(f32::INFINITY, f32::min);
+            let could = unseen + self.their_m_inc * (stands - theirs_up).max(0.0);
             if theirs >= next || could >= their_lab {
                 let v: Vec<i32> = up.iter().copied().filter(|&i| self.def(i).is_some_and(|d| tier(d) == next)).collect();
                 return Some((
                     format!(
-                        "tier {ours:.0} against theirs {theirs:.0}: unseen buildings of theirs and their income while ours stands ({stands:.0} s) {could:.0} against their tier-{next:.0} lab's {their_lab:.0}"
+                        "tier {ours:.0} against theirs {theirs:.0}: unseen buildings of theirs not behind their income (less {owned:.0}) and their income while ours stands ({stands:.0} s, theirs {theirs_up:.0} s) {could:.0} against their tier-{next:.0} lab's {their_lab:.0}"
                     ),
                     with_threat(v),
                 ));

@@ -142,7 +142,7 @@ Examples of what that means in practice:
 | Reclaiming our own plants | only when a plant we can build now (not vent-bound) makes more energy per metal, and energy stays in surplus without it |
 | Faction | from the commander that actually spawned: a random side resolves only then |
 | The opening | no fixed opening (owner, 2026-12-08: "remove static openings"): the start from the value of the spots it reaches (`choose_start`), a start our allies sent before us left to them, and every building the same live decision as later on (`decided`) |
-| The enemy's tier | their tier is the floor of the `techlevel` of what we have seen of theirs; we go up when theirs is above ours, or when what they could have spent unseen (buildings of theirs not seen since, plus their income over the time our next-tier lab would stand, at our builder's power) reaches their next-tier lab's cost (owner: "enemy going t2 and t3 are your greatest worries") |
+| The enemy's tier | their tier is the floor of the `techlevel` of what we have seen of theirs; we go up when theirs is above ours, or when what they could have spent unseen reaches their next-tier lab's cost: their unseen buildings less what their income shows they own (extractors, the energy to turn it into that lab, a tier-1 lab), plus their income over the time ours takes beyond theirs, every builder of ours on it (owner: "enemy going t2 and t3 are your greatest worries"; details in [builders.md](docs/wiki/builders.md)) |
 
 Every builder choice is logged with its alternatives (`[ANV-PICK]` lines: the job taken and the best job
 of each other type, in seconds), so each economic decision can be read from the log.
