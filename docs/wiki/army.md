@@ -176,6 +176,13 @@ waves into their base read it absent (sim self118 f=9007 `corcom#-1 meet=47`, 5 
   is added. `army` leaves out towers and their commander (rs210).
 - Shorthands: `guard_kind(p, t, from, army)`, `guard_from(p, t, from)`, `guard(p, t)`, `guard_react(p, t, react, from)`
   (army.rs:2372-2380).
+- The intercept's choice of a save counts the guard at the building with `guard_react(o, t, react, None)`, `react` =
+  our walk there less the raider kind's sight (they walk toward it only once the raider sees ours coming, as the posts
+  count it), kept per building and raider kind for the pass. With `react` 0 their whole estimated army read as arriving
+  at every extractor of ours and no save paid: v1a01 12:00-19:00, 16 extractors killed by single Grunts and Blitzes in
+  our sight, 248 `defend` ticks and no intercept (their army 4,675 metal, ours 4,608, estimated 7,110 in strength). The
+  guard is worked out only for a pair whose worth at a full keep passes the raider's runner-up (exact: no other pair can
+  change its best or runner-up).
 
 ### Posts carried from the last tick (army.rs:2381-2554)
 

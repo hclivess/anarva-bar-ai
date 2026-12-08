@@ -5,6 +5,32 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-08: the real 1v1 v1a01 lost; raiders in sight went unanswered; the save counts their reaction time
+
+- **v1a01** (real 1v1 against BARb hard, Comet Catcher Remake 1.8, 9ddd012): **loss** at 38:17. Killed/lost 14,361/56,730
+  metal (0.25), 113/414 units. First lab at 82 s, inside the same-map winners' 70-82 s (v2a03-05: 139-154 s). Under the
+  winners on both from 4:00 (11.2 metal/s against 15.8, army 259 against 547). The army passed the winners at 13:00 and
+  stayed above them to 27:00, but extractors fell from 23 at 12:00 to 7 at 19:00 (68 built in the game). Spectator:
+  [docs/spectator/v1a01.md](docs/spectator/v1a01.md).
+- **Why the extractors went:** `game_view.py blind v1a01`: from 12:00 to 19:00, 16 extractors were killed by single
+  Grunts and Blitzes (some of them ours, revived by BARb: `rev=77 rev_m=8726` by 23:00). The killers were 67-100% in
+  our sight and none was targeted. The army sat on `defend` for 248 ticks, with no intercept. The save's guard counted
+  their whole army as walking to the extractor from our first step (`react` 0). Our estimate of it was 7,110 in strength
+  against ours 4,539 (harness f=27000: their army 4,675 metal, ours 4,608), so every save read `keep<=0`. The intercept
+  now counts the guard from when the raider sees ours coming, as the posts already did (wiki *army*). Replayed on
+  v1a01: intercepts in minutes 12-18 (43 ticks; a Grunt at a Moho `keep=0.73`), until the replay leaves the game.
+- **The army never attacked** (`att=-` on all 35 targets: the least guarded target's guard `gs_min` 8.5k against a body of
+  1.8-4.5k). The same overestimate holds it; open.
+- **Speed:** the lab valuation valued its fighters at every metal level of the constructor stream, 19 valuations taking 25
+  of a 45 ms frame (v1a01 replayed 25:00). A lab makes whole units: the force of each whole count is kept for the frame
+  and the part unit read between two counts. The guard of the save is worked out only for a pair that can still pass
+  the raider's runner-up. perf_check on v1a01: slowest frame 31 ms (was 45). The questions-per-unit check reads over
+  (asked again 24-26 against 23.9 in minutes 19-23) only past where the replay leaves the game (units sent to intercepts
+  stay put in the recorded answers). The replay parts at f=1 by rounding (`v=77714` against `77713`), so v1a02 records
+  the new gate tape.
+- **Raid paths:** 35 `blocked` steps of 298 `[ANV-RPATH]` lines in v1a01; the spectator found steps marked for a path to
+  themselves (7) and the set never reset by target; open.
+
 ## 2026-12-08: the real 2v1 v2a05 won; raid walks from a blocked trunk step; units killed by count; on to 1v1
 
 - **v2a05** (real 2v1, Comet Catcher Remake 1.8, e549cc2): **win** at 23:42, BARb's commander killed in its base by a

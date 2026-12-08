@@ -3890,7 +3890,7 @@ impl Brain {
             // what guards a building of ours by the time we get there, and what of ours stands at it against a raider's
             // kind, are the same for every raider: worked out once a pass, not once per raider and building (rs259 50:00:
             // the army took 85 of 107 s a minute with 155 of theirs seen, each guard a walk over all of them)
-            let mut gs_at: BTreeMap<i32, f32> = BTreeMap::new();
+            let mut gs_at: BTreeMap<(i32, i32), f32> = BTreeMap::new();
             // and so are the places a raider can go for (our buildings, builders and commander) with our travel to each, and a
             // raider kind's dps against each kind of ours: the walk over our units and the weapons was made again for every
             // raider (rs266 31:00: `army.raiders=35853/1190` ms a game minute)
@@ -3973,34 +3973,6 @@ impl Brain {
                         // the share of where it may be from which it reaches the building by the time we arrive
                         let reach = d.range_ground + d.speed * t;
                         let w = if u > reach { (reach / u).powi(2) } else { 1.0 };
-                        let gs = *gs_at.entry(o.id).or_insert_with(|| {
-                            let _t = super::econ::TimeOnDrop::new(self, "rd.guard");
-                            guard(o.pos, t).strength()
-                        });
-                        let keep = 1.0 - (gs / ours.strength().max(f32::EPSILON)).powi(2);
-                        if keep <= 0.0 {
-                            continue;
-                        }
-                        // a building our towers and commander hold against what can meet them there needs no army, and its
-                        // save is no reason to cover the raider: picked as its best meeting place, the post went out `n=0`
-                        // on the stand alone and the raider counted as covered while it killed the buildings past it (rs219:
-                        // 128 of 177 posts `n=0`; Grunt #1938 got 60 of them, `stand=armbeamer`, and killed a Twilight and
-                        // 3 extractors, never answered)
-                        if !ours_com {
-                            let held = *stand_s.entry((o.id, d.id)).or_insert_with(|| {
-                                let _t = super::econ::TimeOnDrop::new(self, "rd.stand");
-                                let stand: Vec<(i32, f32)> =
-                                    self.stand_at(o.pos, d).iter().map(|s| (s.0, s.1)).collect();
-                                if stand.is_empty() {
-                                    0.0
-                                } else {
-                                    self.force_of(&stand, &mix).strength()
-                                }
-                            });
-                            if held > 0.0 && held > gs {
-                                continue;
-                            }
-                        }
                         // the raider itself is ours too only if it can't run: slower than us, or it must stand to kill
                         let catch = if d.speed < speed {
                             d.value(self.defs.e_per_m)
@@ -4038,6 +4010,48 @@ impl Brain {
                         } else {
                             self.building_worth(od, &o.pos)
                         };
+                        // what the save is worth at best, our army keeping all of itself: a pair that can't pass the
+                        // raider's runner-up even so changes nothing below, and its guard is not worked out
+                        if let Some((_, v2, _)) = top {
+                            if (lost + catch) * w / t_kill.max(1.0 / FPS) <= v2 {
+                                continue;
+                            }
+                        }
+                        // they walk toward the save only once they know of it: when the raider at the building first
+                        // sees ours coming, its sight short of our walk there - as the post below counts it. From our
+                        // first step, their whole army read as arriving at every extractor of ours and no save paid:
+                        // v1a01 12:00-19:00, 16 extractors killed by single Grunts and Blitzes in our sight, never
+                        // targeted, 248 `defend` ticks with `front ... army=3000-6400` at each against ours=4539 (their
+                        // army 4675 metal, ours 4608: harness f=27000)
+                        let react = (o.pos.d2(&c) - d.los).max(0.0) / speed.max(f32::EPSILON);
+                        let gs = *gs_at.entry((o.id, d.id)).or_insert_with(|| {
+                            let _t = super::econ::TimeOnDrop::new(self, "rd.guard");
+                            guard_react(o.pos, t, react, None).strength()
+                        });
+                        let keep = 1.0 - (gs / ours.strength().max(f32::EPSILON)).powi(2);
+                        if keep <= 0.0 {
+                            continue;
+                        }
+                        // a building our towers and commander hold against what can meet them there needs no army, and its
+                        // save is no reason to cover the raider: picked as its best meeting place, the post went out `n=0`
+                        // on the stand alone and the raider counted as covered while it killed the buildings past it (rs219:
+                        // 128 of 177 posts `n=0`; Grunt #1938 got 60 of them, `stand=armbeamer`, and killed a Twilight and
+                        // 3 extractors, never answered)
+                        if !ours_com {
+                            let held = *stand_s.entry((o.id, d.id)).or_insert_with(|| {
+                                let _t = super::econ::TimeOnDrop::new(self, "rd.stand");
+                                let stand: Vec<(i32, f32)> =
+                                    self.stand_at(o.pos, d).iter().map(|s| (s.0, s.1)).collect();
+                                if stand.is_empty() {
+                                    0.0
+                                } else {
+                                    self.force_of(&stand, &mix).strength()
+                                }
+                            });
+                            if held > 0.0 && held > gs {
+                                continue;
+                            }
+                        }
                         let v = (lost + catch) * w * keep / t_kill.max(1.0 / FPS);
                         // a save worth nothing is no target: a raider long out of sight, its disc grown past every building,
                         // held the army in intercept and so kept it from ever looking at their side (rs056: corfav#6110 unseen,

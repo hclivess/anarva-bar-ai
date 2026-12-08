@@ -2835,8 +2835,26 @@ impl Brain {
                     let kept = used.min((eco.m_sto - eco.m_cur).max(0.0));
                     let ne = n * early;
                     // none made before the meeting moves no share: the metal alone (as constructor_value's `worth`)
+                    // a lab makes whole units: the force of each whole count is worked out once a frame and the part
+                    // unit between two counts read on the line between them. Valued at every metal level the stream
+                    // steps through, each a new count, 19 lab valuations took 25 of a 45 ms frame (v1a01 replayed 25:00,
+                    // `lab.out=25/19`) for counts that repeat from one level and one site to the next
+                    let whole = |k: i32| -> f32 {
+                        if k <= 0 {
+                            return 0.0;
+                        }
+                        let key = (d.id, k);
+                        if let Some(v) = self.kept(&self.whole_force_cache, &key) {
+                            return v;
+                        }
+                        let v = self.force_value(d, k as f32, k as f32 * d.value(ev));
+                        self.whole_force_cache.put(key, v);
+                        v
+                    };
                     let force = if ne > 0.0 {
-                        self.force_value(d, ne, ne * d.value(ev))
+                        let k = ne.floor();
+                        let lo = whole(k as i32);
+                        lo + (ne - k) * (whole(k as i32 + 1) - lo)
                     } else {
                         0.0
                     };
