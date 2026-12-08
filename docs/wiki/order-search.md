@@ -4,7 +4,7 @@
 
 A builder with more than one positive job does not simply take the best value per second. It orders its jobs by the value
 they hold back, then plays the candidate orders forward in the [economy simulator](economy-sim.md), and takes the first
-job of the best plan. In `weigh_builder` (econ.rs:3659-4329), called for one builder a frame by `pick_next`
+job of the best plan. In `weigh_builder` (econ.rs:4971-5641), called for one builder a frame by `pick_next`
 ([builders.md](builders.md), [frame-budget.md](frame-budget.md)).
 
 Why: the winner on Hooked built the middle extractor at 0:14, two Tidal Generators, then the lab at 0:54; a per-job ranking
@@ -34,7 +34,7 @@ flowchart TD
     click watch "#orders"
 ```
 
-## Step 1: the jobs in the search (econ.rs:3680-3731)
+## Step 1: the jobs in the search (econ.rs:5055-5771)
 
 - Only jobs with value > 0, from the list sorted by value per second.
 - One site holds one building: of jobs placed on overlapping footprints, only the most valuable stays (rs148: three labs
@@ -50,7 +50,7 @@ flowchart TD
   23:00: 148 -> 110 ms, the 716 picks to 25:00 unchanged).
 - `build[k] = max(busy[k] - own[k], 0)`.
 
-## Step 2: the order (econ.rs:3715-3781)
+## Step 2: the order (econ.rs:5093-5159)
 
 `held_back(order)` = the sum over steps of (walk + build of that step) x the value of every job not yet done, that step's
 included. Every live job is ordered; there is no cut by time (owner, 2026-12-02: "i think the catch up actually ruins
@@ -66,11 +66,11 @@ Pairwise advantages summed are not that order (rs141).
 
 **Log:** `[ANV-ORDER] f= u= n= best= ratio_first= order a@x,z(v= b= w=) > b@... > ... [| shadowed: ...]` (econ.rs): the cost of the
 best order and of the order by value per second alone (rs142), and the labs whose site another job holds. While we have no lab, the time the best order has the lab
-done is kept as `plan_lab` (econ.rs:4399-4415), which the opponent model reads.
+done is kept as `plan_lab` (econ.rs:5331-6253), which the opponent model reads.
 
 A pick cut by the frame budget goes on where it stopped (`Brain::pick_order`, `econ::PickOrder`): the walk rows found, the order reached and, once the search ended, its answer, keyed by the builder and its jobs. Before, each attempt searched the order afresh (self11: the commander's first pick ran it 95 times; order time a minute 59/0/0/36/230/1/15/83 ms, self13 36/0/0/0/1/45/6/2; perf_check rs275 to 25:00: heaviest minute 16.3 -> 6.2 s, replay 167 -> 106 s, PASS at 28 ms).
 
-## Step 3: plan simulation (when n > 1; econ.rs:3877-4331)
+## Step 3: plan simulation (when n > 1; econ.rs:5287-5741)
 
 Each job's time depends on the others (a Tidal first feeds the lab after it; a lab first drains the energy every later job
 waits on; rs145). So candidate plans are played forward from `sim_state` (every job under way included) over H:
@@ -96,7 +96,7 @@ waits on; rs145). So candidate plans are played forward from `sim_state` (every 
 - **The lab's step again:** after the copies, the lab is moved one step at a time through the best order, while each step
   gains. Its step was searched against one Solar, where the lab second wins, and the copies went after it. gate19 f=1:
   extractor, lab, Solar x3 `got=532935` became extractor, Solar x3, lab `547803`.
-- **Builders:** `sim::Crew` (`run_crew`, econ.rs:4031). The builder weighed takes the plan's jobs; the plan's lab makes
+- **Builders:** `sim::Crew` (`run_crew`, econ.rs:5527). The builder weighed takes the plan's jobs; the plan's lab makes
   constructors for the jobs still waiting: the lab option that can build an extractor with the most build power per value
   (rs172); `power` = its build power over the builder's, `slow` = the builder's speed over the constructor's. A frame of
   ours already standing is resumed, only what is left of it (rs149).
@@ -125,7 +125,7 @@ waits on; rs145). So candidate plans are played forward from `sim_state` (every 
   a second extractor at 0:46, the lab at 1:17; the 3 same-map winners' plants at 1:09-1:21. A lab, `stood x use_m` (the metal it spends producing,
   rs167); a second copy of a job, 0; plus what our standing labs make in the same plan (`mine`: a new lab's metal comes
   out of theirs when metal is short, rs207).
-- **Expansion** (`x=`, econ.rs:4094-4170): the lab's constructors, one after another from when it is done, take the open
+- **Expansion** (`x=`, econ.rs:5597-5673): the lab's constructors, one after another from when it is done, take the open
   extractor spots nearest the lab; each adds metal x pM x `spot_hold` for the time it gets there before the plan's own
   extractor does (rs172, rs174), one every constructor build time or as fast as the plan pays (`made` over the time
   after the lab, the constructor's metal at that pace: at build power alone, a plant on an empty energy store read a
@@ -147,17 +147,17 @@ waits on; rs145). So candidate plans are played forward from `sim_state` (every 
   the Vehicle Plant won and stood at 1:07 (sim op111; the 3 same-map winners' plants at 1:09-1:21).
 - The plan with the most `got` wins; its first job leads.
 
-**Cut short:** each plan played is a look of kind `PLAN` (`may_take(PLAN, n)`, one look a job of the order, econ.rs:4218). A plan already played for this
-builder is taken from `plan_seen` (keyed by the jobs' kinds and sites, econ.rs:4198-4223). When the pick's share is
-spent, the search stops (econ.rs:4336) and the builder resumes on the next frame with what it played kept
+**Cut short:** each plan played is a look of kind `PLAN` (`may_take(PLAN, n)`, one look a job of the order, econ.rs:5864). A plan already played for this
+builder is taken from `plan_seen` (keyed by the jobs' kinds and sites, econ.rs:5789-5814). When the pick's share is
+spent, the search stops (econ.rs:6042) and the builder resumes on the next frame with what it played kept
 ([frame-budget.md](frame-budget.md)).
 
 **Log:** `[ANV-ORDER] f= u= labsteps after what@x,z: step:got/made=M ...` the lab at each step after the best other first,
 as scored (the curve its place is chosen on). `[ANV-ORDER] f= u= sim h= army_from=F/A raid_at=R what@x,z:got=N[e+K labL bB made=M x=X done,...] ... -> first | from <state line>`
-(econ.rs:4362): the best plan for each first job, `e+K` its energy copies, `labL` the lab's step, `bB` the builders,
+(econ.rs:6095): the best plan for each first job, `e+K` its energy copies, `labL` the lab's step, `bB` the builders,
 `done` each job's finish in seconds.
 
-## Step 4: a plan is carried out (econ.rs:4418-4467)
+## Step 4: a plan is carried out (econ.rs:6256-6305)
 
 The economy run's best order is the plan, in full with its energy copies; only the lead leaves it when the rest is
 kept (gate12 f=1: every index equal to the lead's was dropped, the 5 Solars weighed became 1) (self08 f=815: Solar first with five copies
@@ -173,9 +173,9 @@ was neither under way when the plan was made nor started by its own job (`Plan::
 fresh search still has it in its best order: weighed
 again each pick, one more cheap job went before the lab, and the lab that led every order from 0:17 came at 4:27 (rs176);
 a plan the search dropped is a plan that changed (rs207). **Log:** `[ANV-ORDER] f= u= what@x,z next as planned`
-(econ.rs:4441). The next job of this order is kept as the new `plan_next`; a late order taken back keeps it too
+(econ.rs:6374). The next job of this order is kept as the new `plan_next`; a late order taken back keeps it too
 ([orders.md](orders.md)). When the lead is not the list's first: `[ANV-ORDER] f= u= what@x,z first: the others wait
-least after it` (econ.rs:4495).
+least after it` (econ.rs:6447).
 
 After the search, a wreck can still go first, and the [pick](builders.md) is logged and ordered.
 

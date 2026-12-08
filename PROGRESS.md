@@ -5,6 +5,27 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-08: a plan priced on energy is weighed again when metal binds instead
+
+v1a12 (real 1v1 on Comet Catcher Remake 1.8, loss 18:15) had 2 extractors until 3:51. The three winners on that map
+(57d1df6a, 18a2046b, ea25036b) have 3 by 0:52, then 2 Solars and a Vehicle Plant at 1:09-1:22. The commander's plan at
+f=2536 (1:24) was priced while the energy store was empty (the converter built at 1:14 had drained it: `pM=1.00
+pE=0.560`). Solars were worth 10,955 and an extractor 2,295, so the plan held three Solars before extractor 3. Energy
+then filled (1,000-1,500) and metal sat at 0 from 1:50. Each Solar took ~40 s in that metal stall, yet the plan was kept
+"as planned" to f=6946 (3:51). The plan was only weighed again when energy *began* to bind, never when the binding input
+turned to metal. `Plan::m_binds` now records whether metal bound when the plan was priced. A plan priced on energy
+alone is weighed again once energy is at its floor and metal binds (`stale: metal binds where energy did when it was
+priced`). Replayed with `decide`, v1a12's plan is weighed again at f=3301 (1:50, `pM=24.42 pE=0.017`) and extractor 3
+comes at 2:05 instead of 3:51. It is one named turn, not each stall's end (self103's 245 replans): it fires 4 times in
+25 minutes in memory (mturn01), whose opening matches rez08's through minute 6.
+
+Against the same-map winners in memory (mturn01), metal income runs at or above theirs (4:00: 22.7 against 15.8).
+The gap is the army: 108 at 5:00 against their 772, with 935 metal banked. Their one Vehicle Plant (build power 150; a
+Rover takes 1,100 build time) makes a Rover every ~3.5 s, so something assists it. Our Bot Lab makes a Pawn every
+12.5 s, and our builders assist it only from 4:25 (Construction Turrets). Open.
+
+Tests 28 pass; perf_check v1a04 PASS (slowest frame 32 ms, the most calls `q:Unit_getPos@w.refresh` 12,826).
+
 ## 2026-12-08: we raise our dead; the raise's energy in the books
 
 The owner: "you are not reviving anything"; then "yes lazarus are expensive" and "on energy". 79 of the 110 1v1 winners

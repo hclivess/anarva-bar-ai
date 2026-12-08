@@ -59,7 +59,7 @@ flowchart TD
     nothing (self48 f=42000: 185 m/s forecast against 37 spent). An order of ours still on its way to the engine (up
     to 30 frames) counts as held (`lab_queued`): read by the queue alone, the lab left the forecast after each order
     and v1a09 read `nothing short` at f=3166 with the store emptying;
-- **Step:** `STEP = 1.0` s (sim.rs:110).
+- **Step:** `STEP = 1.0` s (sim.rs:233).
 - **Out:**
   - final stores, spent and wasted metal and energy, missing energy and metal per second;
   - `m_spill`, `e_spill`: metal over a full store, and energy over a full store or turned into metal a full metal store
@@ -75,9 +75,9 @@ flowchart TD
 ## Ways to run it
 
 - `run(secs)`: every flow at its own start, the planned jobs (`State::after`) behind their builders' current ones.
-- `run_after(secs, after)` (sim.rs:121): flow i starts `walk` seconds after flow j is done (one builder going job to
+- `run_after(secs, after)` (sim.rs:244): flow i starts `walk` seconds after flow j is done (one builder going job to
   job; rs145).
-- `run_crew(secs, crew)` (sim.rs:126): the plan's builders take the pool's jobs as they come free. The commander takes
+- `run_crew(secs, crew)` (sim.rs:249): the plan's builders take the pool's jobs as they come free. The commander takes
   the first. The plan's lab makes a constructor while a job waits untaken, else the army (rs149, winner 1415ee6a team 0:
   a Construction Bot built the corner extractor at 2:31) only while the lab's own pick (`lab_picks`) is a constructor
 and until the army's turn (`Crew::turn`): the forecast raid's arrival (`army_from`) or the lab's start plus the
@@ -89,7 +89,7 @@ then a Rover every ~5 s). Used by the
 Each plan played in a pick counts as one `PLAN` look. A pick takes no more than its share of looks a frame, and a pick
 cut short goes on in the next frame ([frame-budget.md](frame-budget.md)).
 
-## Filling it from the game (`sim_state`, econ.rs:443)
+## Filling it from the game (`sim_state`, econ.rs:290)
 
 - **The builder's job comes from the engine's queue.** Each builder's job is read from its first queued order: a build
   becomes a build job, and a repair or guard becomes an assist. Only when the queue is empty is the recorded job used.
@@ -113,7 +113,7 @@ cut short goes on in the next frame ([frame-budget.md](frame-budget.md)).
 
 ## Feedback
 
-Every 5 game seconds, `on_frame` (mod.rs:1791, logged at mod.rs:1803) runs the live state 30 s ahead and logs:
+Every 5 game seconds, `on_frame` (mod.rs:1683, logged at mod.rs:1681) runs the live state 30 s ahead and logs:
 
 ```
 [ANV-SIM] f= <state line> | in30 m= e= wasteM= missE= | now flows=M/E use=M/E pull=M/E

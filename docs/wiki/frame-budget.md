@@ -13,22 +13,22 @@ tree"; commit 800fce3).
 
 Why: rs266 (59 minutes, about 450 units, Anarvā against Anarvā) froze the owner's game. Whole updates of AI work fell
 on single frames: replayed to 31:00 the worst frame was 557 ms, 172 ms of builders and 378 ms of army on f=54360, 113
-frames a minute over 33 ms, while the 14 frames between slow updates did nothing (`mod.rs:1441` comment). At 37:00 one
+frames a minute over 33 ms, while the 14 frames between slow updates did nothing (`mod.rs:1683` comment). At 37:00 one
 292 ms frame held `army.raiders=166/89` and `rd.stand=111/50766` (ms/calls). The first pick of each update did the
 whole update's looking in one frame (`options` 45 ms on one frame, 375-386 plans on f=14).
 
 ## The cycle
 
 `SLOW = 15` (`mod.rs:57`) is the engine's unit slow-update period (UNIT_SLOWUPDATE_RATE): an order given on any frame
-of it acts no sooner than its end, so what a decision weighs is the same on all its frames. `FPS = 30` (`mod.rs:58`).
-`Brain::on_frame` (`mod.rs:1237`) sorts each frame into one of three kinds:
+of it acts no sooner than its end, so what a decision weighs is the same on all its frames. `FPS = 30` (`mod.rs:67`).
+`Brain::on_frame` (`mod.rs:1674`) sorts each frame into one of three kinds:
 
 | Frame | Condition | What runs | Code |
 |---|---|---|---|
-| Every frame | always | the wreck watch (on slow frames), the start store once, the order watch | `mod.rs:1249`, `mod.rs:1300` |
-| Slow pass | `f % 15 == 0` | world read, sight, their income, H, safety, D-gun, the builders' queue and its first pick, the labs, `[ANV-SIM]` every 5 s, `[ANV-RAID]` every 30 s, `check` and `[ANV-TIME]` every 60 s | `mod.rs:1493` |
-| Army tick | `f % 30 == 7` | its own world read (`world.refresh`, `new_epoch`), then `army_tick` | `mod.rs:1448` |
-| Any other frame | an army run cut short, or a builder queued | the army run goes on (`army_share`), then the next pick (`pick_next`) | `mod.rs:1466` |
+| Every frame | always | the wreck watch (on slow frames), the start store once, the order watch | `mod.rs:1682`, `mod.rs:1702` |
+| Slow pass | `f % 15 == 0` | world read, sight, their income, H, safety, D-gun, the builders' queue and its first pick, the labs, `[ANV-SIM]` every 5 s, `[ANV-RAID]` every 30 s, `check` and `[ANV-TIME]` every 60 s | `mod.rs:1987` |
+| Army tick | `f % 30 == 7` | its own world read (`world.refresh`, `new_epoch`), then `army_tick` | `mod.rs:1915` |
+| Any other frame | an army run cut short, or a builder queued | the army run goes on (`army_share`), then the next pick (`pick_next`) | `mod.rs:1681` |
 
 The army tick's frame is `SLOW / 2 = 7` frames after a slow pass and 8 before the next: the frame farthest from the slow
 passes on either side. On the slow pass's own frame it stacked on the builders' job search (rs266 f=54360 above). The
@@ -36,44 +36,44 @@ army frame carries no pick; a slow frame carries no army run (`army_share` leave
 army decides only on an event or an enemy that walked out of what it weighed; otherwise the tick is held
 ([army.md](army.md), `[ANV-HOLD]`).
 
-Every memo (`memo::Memo`, `memo.rs:43`) lets its answers go by its `Forget` rule (`memo.rs:19`). The job search's
+Every memo (`memo::Memo`, `memo.rs:54`) lets its answers go by its `Forget` rule (`memo.rs:19`). The job search's
 (`held_cache`, `raid_first_cache`, `back_cache`, `cv_cache`, `spot_hold_cache`, ...) are `Forget::Update`: kept for the
 update they were filled in, `period() = epoch / SLOW`
-(`mod.rs:1083`), where `epoch` is the frame of the last world read (`new_epoch`, `mod.rs:1159`). The army frame's read
+(`mod.rs:1473`), where `epoch` is the frame of the last world read (`new_epoch`, `mod.rs:1551`). The army frame's read
 falls in the same period as the slow pass before it, so builders weighed one a frame after a slow update share the memos
 as if they were weighed together. `new_epoch` also empties `en_cache` and notes a building gone since the last read
 (`static_gone`).
 
 ## Builder picks: one per frame from `pick_queue`
 
-`builders()` (`econ.rs:3239`) runs on the slow pass. It ends the walks that do not get there (`[ANV-STUCK]`), lists
-the free builders, and queues them instead of weighing them all at once (`econ.rs:3389`):
+`builders()` (`econ.rs:4510`) runs on the slow pass. It ends the walks that do not get there (`[ANV-STUCK]`), lists
+the free builders, and queues them instead of weighing them all at once (`econ.rs:4688`):
 
 - the builders with nothing to do first, then the waiting ones (a helper on `Job::Assist`, or one whose last weighing
   found nothing, `found_nothing`), the longest unweighed first;
 - only one waiting builder a slow update: it is building or helping already, and weighing it again only asks whether a
   better job came up (40 helpers weighed every slow update took 170 s of compute per game minute, rs228 f=48600);
-- a pick cut short in the last update goes first (`pick_cut`, `econ.rs:3407`);
+- a pick cut short in the last update goes first (`pick_cut`, `econ.rs:4514`);
 - a waiting builder whose inputs have not changed since its last weighing (`PickKey`: wrecks, base, enemies known,
   claims, the economy's class) is passed (`[ANV-SEARCH] ... unchanged:n`), not weighed again.
 
-`builders()` then calls `pick_next` once; each later frame of the update calls it again (`mod.rs:1480`).
-`pick_next` (`econ.rs:3440`) pops the next builder, passes over one that is gone, now in the army or a fight, or was
+`builders()` then calls `pick_next` once; each later frame of the update calls it again (`mod.rs:1683`).
+`pick_next` (`econ.rs:4743`) pops the next builder, passes over one that is gone, now in the army or a fight, or was
 given a job since it was queued (its `job_frame` changed), reads its position and health afresh (the world was read up
-to 14 frames before) and weighs it (`weigh_builder`, `econ.rs:3563`). One builder a frame at most.
+to 14 frames before) and weighs it (`weigh_builder`, `econ.rs:4875`). One builder a frame at most.
 
 ### The counted share: `may_miss(LOOK / PLAN)`
 
 A pick's cost is in two kinds of look (`budget.rs:9`), counted apart because a plan costs as much as hundreds of cache
 misses (counted as one kind, the misses before a plan grew the share past every plan: 386 plans on one frame):
 
-- `LOOK`: a cache miss in the job search, taken by `Brain::memo` (`mod.rs:1137`) for every memo it reads
-  (`spot_held_memo` `est/hold.rs:17`, `raid_first_memo` `est/raid.rs:451`, a spot's win-back `est/hold.rs:78`,
-  `constructor_value` `econ.rs:4968`); a constructor's open spots are taken together (`may_take(SPOT, n)`, `econ.rs:5195`);
-- `PLAN`: an order played in the economy simulator by the order search (`may_take(PLAN, n)`, `econ.rs:4218`, see
+- `LOOK`: a cache miss in the job search, taken by `Brain::memo` (`mod.rs:1529`) for every memo it reads
+  (`spot_held_memo` `est/hold.rs:17`, `raid_first_memo` `est/raid.rs:546`, a spot's win-back `est/hold.rs:84`,
+  `constructor_value` `econ.rs:4968`); a constructor's open spots are taken together (`may_take(SPOT, n)`, `econ.rs:7485`);
+- `PLAN`: an order played in the economy simulator by the order search (`may_take(PLAN, n)`, `econ.rs:5864`, see
   [order-search.md](order-search.md)).
 
-Before the weighing `pick_next` sets each kind's allowance (`econ.rs:3485`):
+Before the weighing `pick_next` sets each kind's allowance (`econ.rs:4785`):
 
 ```
 left  = SLOW - 1 - f % SLOW                  frames left in this update after this one
@@ -83,25 +83,25 @@ miss_left[k] = max(share, 1)
 ```
 
 `miss_now` counts the looks of each kind this update and `miss_last` the whole last update (`may_miss_period`,
-`mod.rs:1076`, rolls them when `period()` moves). The first update has no `last`, and an update that has already filled
+`mod.rs:1466`, rolls them when `period()` moves). The first update has no `last`, and an update that has already filled
 more than the last one says nothing of what is left: each frame then takes as many as the update's frames before it
 together, which leaves one frame about half of it at most.
 
 `may_miss(k)` (`Budget::take`, `brain/budget.rs`) takes one look of kind `k` from `miss_left`. Once a kind runs out it sets `miss_over`,
 which holds until the pick ends: every later `may_miss` of either kind says no, `jobs` returns empty
-(`econ.rs:1408`), the order search returns (`econ.rs:4336`), and the weighing gives no order. A cut look's answer is
-never stored in a memo (`Brain::keep`, `mod.rs:1127`, checks `budget.cut()` before each insert), so nothing decided on a cut answer survives.
+(`econ.rs:2058`), the order search returns (`econ.rs:6042`), and the weighing gives no order. A cut look's answer is
+never stored in a memo (`Brain::keep`, `mod.rs:1519`, checks `budget.cut()` before each insert), so nothing decided on a cut answer survives.
 Outside a pick the allowance is unlimited (`i64::MAX`).
 
 ### A cut pick carries on
 
-When `miss_over` is still set after `weigh_builder` (`econ.rs:3544`) the builder goes back to the head of the queue,
+When `miss_over` is still set after `weigh_builder` (`econ.rs:4843`) the builder goes back to the head of the queue,
 `pick_cut` holds it (with the job frame it was queued at). Next frame it goes on with what it
 found:
 
-- `pick_jobs` (`econ.rs:3623`): the builder's `Eco` and the job list it drew. Drawn again, the sites moved and none of
+- `pick_jobs` (`econ.rs:4935`): the builder's `Eco` and the job list it drew. Drawn again, the sites moved and none of
   the plans played was met again (rs266 replayed: the first search done only at f=59, 364 plans on that frame).
-- `plan_seen` (`econ.rs:4196`): the orders it played so far, by job kind and site, with their worth.
+- `plan_seen` (`econ.rs:5532`): the orders it played so far, by job kind and site, with their worth.
 - the memos of the update: every look not cut is stored and found again.
 
 A pick done in full clears `pick_cut`, `pick_jobs` and `plan_seen`. A pick not done when its update ends goes on into
@@ -109,10 +109,10 @@ the next (queued first again), where its share is spread by what this update fil
 
 ## The army tick spread: `army_share` and `ArmyRun`
 
-`army_tick` (`army.rs:1944`) on its frame starts a run (`army_start`, `army.rs:1975`: the members, the wedged, the
-group spacing, `hunt`, `scout`) unless a run is still going, and hands it to `army_loop` (`army.rs:2031`). The loop is
+`army_tick` (`army.rs:2942`) on its frame starts a run (`army_start`, `army.rs:2973`: the members, the wedged, the
+group spacing, `hunt`, `scout`) unless a run is still going, and hands it to `army_loop` (`army.rs:3045`). The loop is
 made of passes: each intercept takes the members it needs and the rest decide again, until the army's own decision
-(see [army.md](army.md)). Each frame takes its share of the passes (`army_share`, `army.rs:1925`):
+(see [army.md](army.md)). Each frame takes its share of the passes (`army_share`, `army.rs:2878`):
 
 ```
 tick  = (f - 7) div 30
@@ -124,9 +124,9 @@ share = now                    if now > last
 where `army_passes` holds (passes this tick, passes the last tick, the tick). When the share is spent with members
 still to decide, the loop stores an `ArmyRun` (`army.rs:15`: the members still to decide, the raiders already met
 (`covered`), the posts given so far and their raiders, whether the posts already out were carried (`carried`), and the
-notes still to log) and returns (`army.rs:2150`). The next frame's `army_tick` takes the run up,
+notes still to log) and returns (`army.rs:3181`). The next frame's `army_tick` takes the run up,
 keeping only members still ours and not away. The posts are given to the units, and the notes logged, only once the run
-ends (`army.rs:3899`), so a cut run never sends half an order. All on the tick's frame, 76 passes took 40-57 ms and 31
+ends (`army.rs:5391`), so a cut run never sends half an order. All on the tick's frame, 76 passes took 40-57 ms and 31
 frames a minute went over at 35:00 (rs266 replayed).
 
 Within one frame the passes also share what does not change between them: `stand_s` (what our towers and commander
@@ -135,7 +135,7 @@ enemy groups.
 
 ## Measured, not used: `[ANV-TIME]`
 
-The clock is read only to report. `frame_cost` (`mod.rs:1193`) keeps the minute's worst frame, its split by part and the
+The clock is read only to report. `frame_cost` (`mod.rs:1630`) keeps the minute's worst frame, its split by part and the
 frames over 33.3 ms; `job_done` and `time_part` add named parts (`w.refresh`, `army.hunt`, `memo.held_miss`, ...). Every
 60 s two lines are logged ([logs.md](logs.md)):
 

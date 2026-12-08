@@ -226,6 +226,12 @@ pub struct Plan {
     /// and 76 extractors, its store forecast empty and met, and ordered extractors through an energy stall from 2:00 to
     /// 4:50 (`banked=1098` at 5:00 where the same-map winners held 217, energy 124 where they made 220)
     pub e_binds: bool,
+    /// whether metal bound (`Eco::p_m` above 1) when its jobs were priced: a plan priced on energy alone binding, which
+    /// metal binds since and energy no longer, valued its energy jobs at a price gone and its extractors at none. Kept,
+    /// v1a12's commander built three Solars at ~40 s each in a metal stall, metal at 0 and energy at 1,000-1,500, from
+    /// 1:50 to 3:51 before its second extractor (plan f=2536 `pM=1.00 pE=0.560`, weighed again at f=6946 `pM=5.98
+    /// pE=0.017`)
+    pub m_binds: bool,
     /// the job given last, kept until its building stands done: a builder stopped on it (a safety retreat, a raid)
     /// comes back to its own frame before the job after it. Taken off at issue, each stop moved the plan on and left the
     /// frame to decay (vs102: 16 Mohos begun, 5 done; armack #635 `[ANV-SAFE] leave` f=48840 then `next as planned`
@@ -1640,6 +1646,11 @@ impl Brain {
             // and soon builds: weighed again at it too, self103 threw 245 plans away on it, each stall's end a search for
             // every builder
             Some(format!("energy binds since it was priced (pE={:.3}, floor {:.3})", eco.p_e, eco.e_floor))
+        } else if plan.e_binds && !plan.m_binds && eco.p_e <= eco.e_floor && eco.p_m > 1.0 {
+            // the binding input turned from energy to metal: not a stall's end (energy free, metal free: its energy jobs
+            // soon built, self103), but each of its energy jobs now waits on the metal its extractors were priced too
+            // low to bring
+            Some(format!("metal binds where energy did when it was priced (pM={:.2}, pE={:.3})", eco.p_m, eco.p_e))
         } else if foreseen.is_none() {
             Some("past its forecast".to_string())
         } else if foreseen != Some(class) {
@@ -6729,6 +6740,7 @@ impl Brain {
                 frame,
                 path,
                 e_binds: eco.p_e > eco.e_floor,
+                m_binds: eco.p_m > 1.0,
                 issued: None,
                 blind: self.plan_lab_first.get() == Some(g.frame),
             },
