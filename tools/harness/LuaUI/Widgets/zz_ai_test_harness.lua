@@ -19,6 +19,7 @@ local killedM, lostM = {}, {}
 -- and the units, counted by the same rule (an enemy's kill, frozen when the game is decided): the metal says what a
 -- fight was worth, the count how many it took (owner, 2026-12-08: "units killed stats ... per count")
 local killedN, lostN = {}, {}
+local junoN = {}  -- radars and jammers each team's Junos destroyed (UnitDestroyed)
 -- The game is decided when a team's last commander dies: BAR then blows up everything that team has, and those deaths are
 -- no kills (owner, 2026-12-01: "endgame stats are broken because everything explodes when you kill commander"; rs226: killed
 -- 8540 at 21:00, 11240 in the final line at 21:12, army and buildings 0). `decided` logs every team at that moment and the
@@ -44,6 +45,13 @@ function widget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, attackerD
 		killedM[attackerTeam] = (killedM[attackerTeam] or 0) + m
 		lostN[unitTeam] = (lostN[unitTeam] or 0) + 1
 		killedN[attackerTeam] = (killedN[attackerTeam] or 0) + 1
+		-- radars and jammers a Juno destroyed (owner, 2026-12-08: "add chart for radars and jammers destroyed by
+		-- juno"), credited to the Juno's team; a commander's own radar is no radar building or unit
+		local ad = attackerDefID and UnitDefs[attackerDefID]
+		if ad and ad.name:find("juno", 1, true) and not (ud.customParams and ud.customParams.iscommander)
+			and ((ud.radarDistance or ud.radarRadius or 0) > 0 or (ud.radarDistanceJam or ud.jammerRadius or 0) > 0) then
+			junoN[attackerTeam] = (junoN[attackerTeam] or 0) + 1
+		end
 	end
 	if ud.customParams and ud.customParams.iscommander and lastCommander(unitID, unitTeam) then
 		logAll("decided")
@@ -69,7 +77,14 @@ local function foesOf(team)
 	foesCache[team] = f
 	return f
 end
-function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer)
+-- nuke damage (owner, 2026-12-08: "add chart for nuke damage"): the metal-weighted damage of weapons an anti-nuke can
+-- stop (their def's `targetable`, the flag interceptors read), dealt and taken, credited like the damage above
+local nukeOutM, nukeInM = {}, {}
+local isNuke = {}
+for id, wd in pairs(WeaponDefs) do
+	if (wd.targetable or 0) > 0 then isNuke[id] = true end
+end
+function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, weaponDefID)
 	if decided or paralyzer or damage <= 0 or unitTeam == gaia then return end
 	local ud = UnitDefs[unitDefID]
 	if not ud or (ud.health or 0) <= 0 then return end
@@ -79,6 +94,10 @@ function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer)
 	if #foes == 0 then return end
 	dmgInM[unitTeam] = (dmgInM[unitTeam] or 0) + m
 	for _, t in ipairs(foes) do dmgOutM[t] = (dmgOutM[t] or 0) + m / #foes end
+	if weaponDefID and isNuke[weaponDefID] then
+		nukeInM[unitTeam] = (nukeInM[unitTeam] or 0) + m
+		for _, t in ipairs(foes) do nukeOutM[t] = (nukeOutM[t] or 0) + m / #foes end
+	end
 end
 
 -- The live page's further stats (owner, 2026-12-08: "add more stats, converted energy, build power, used build power,
@@ -93,6 +112,8 @@ end
 --   rec_m / rec_e    metal and energy reclaimed so far (BAR's team stats gadget: teamStatsReclaimedMetal/Energy)
 --   rev / rev_m      units revived (resurrected) and their metal; walk: the distance the team's ground units moved
 --   m_prod m_used m_excess e_prod e_used e_excess  the engine's team statistics (its last 16 s entry): made, spent, wasted
+--   juno_n           radars and jammers the team's Junos destroyed; nuke_out / nuke_in  nuke damage dealt and taken
+--                    in metal (UnitDestroyed and UnitDamaged above)
 --   rep_hp / rep_m   health given back to finished units by the team's builders so far (owner, 2026-12-08: "add a
 --                    repair chart"), and its worth in metal (hp / max hp x the unit's metal cost): a builder whose build
 --                    target (Spring.GetUnitIsBuilding) is a finished unit repairs it; the target's health rise over the
@@ -185,13 +206,14 @@ local function num(v, f)
 	return string.format(f or "%d", v)
 end
 local function moreLine(teamID, last)
-	return string.format(" bp=%s bp_used=%s bp_s=%s bp_used_s=%s conv_cap=%s conv_use=%s conv_e=%s conv_m=%s rec_m=%s rec_e=%s rev=%d rev_m=%d walk=%d m_prod=%s m_used=%s m_excess=%s e_prod=%s e_used=%s e_excess=%s killed_n=%d lost_n=%d rep_hp=%d rep_m=%d",
+	return string.format(" bp=%s bp_used=%s bp_s=%s bp_used_s=%s conv_cap=%s conv_use=%s conv_e=%s conv_m=%s rec_m=%s rec_e=%s rev=%d rev_m=%d walk=%d m_prod=%s m_used=%s m_excess=%s e_prod=%s e_used=%s e_excess=%s killed_n=%d lost_n=%d rep_hp=%d rep_m=%d juno_n=%d nuke_out=%.0f nuke_in=%.0f",
 		num(bpNow[teamID], "%.0f"), num(bpUsedNow[teamID], "%.1f"), num(bpSec[teamID]), num(bpUsedSec[teamID]),
 		num(teamParam(teamID, "mmCapacity"), "%.0f"), num(teamParam(teamID, "mmUse"), "%.1f"), num(convE[teamID]), num(convM[teamID]),
 		num(reclaimedOf(teamID, "teamStatsReclaimedMetal")), num(reclaimedOf(teamID, "teamStatsReclaimedEnergy")),
 		revived[teamID] or 0, revivedM[teamID] or 0, walked[teamID] or 0,
 		num(last.metalProduced), num(last.metalUsed), num(last.metalExcess), num(last.energyProduced), num(last.energyUsed), num(last.energyExcess),
-		killedN[teamID] or 0, lostN[teamID] or 0, repHp[teamID] or 0, repM[teamID] or 0)
+		killedN[teamID] or 0, lostN[teamID] or 0, repHp[teamID] or 0, repM[teamID] or 0,
+		junoN[teamID] or 0, nukeOutM[teamID] or 0, nukeInM[teamID] or 0)
 end
 
 local function teamLine(teamID)

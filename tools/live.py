@@ -36,7 +36,8 @@ SER = re.compile(r"(\d+) " + TEAM + r"([^\n]*)")
 # the further stats at the end of a team line (the harness's `moreLine`, games from 2026-12-08 on): each a number, or `-`
 # where the game publishes none; a line without them (older games, the memory runs' play.rs) has none of them
 MORE = ("bp", "bp_used", "bp_s", "bp_used_s", "conv_cap", "conv_use", "conv_e", "conv_m", "rec_m", "rec_e", "rev", "rev_m",
-        "walk", "m_prod", "m_used", "m_excess", "e_prod", "e_used", "e_excess", "killed_n", "lost_n", "rep_hp", "rep_m")
+        "walk", "m_prod", "m_used", "m_excess", "e_prod", "e_used", "e_excess", "killed_n", "lost_n", "rep_hp", "rep_m",
+        "juno_n", "nuke_out", "nuke_in")
 STEP = 30 * 10  # a chart point per 10 game seconds
 
 

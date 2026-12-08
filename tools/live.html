@@ -232,6 +232,9 @@ const ST={
  army:{t:'Army',u:'',p:'metal in fighting units (dashed: our guess of theirs)',s:['us','them','guess']},
  killed:{t:'Killed (metal)',u:'',p:'metal of the enemy units killed'},
  lost:{t:'Lost (metal)',u:'',p:'metal of own units killed by the enemy'},
+ juno_n:{t:'Juno kills',u:'',p:'radars and jammers (units and buildings) destroyed by the Junos of this side, by count'},
+ nuke_out:{t:'Nuke damage dealt (metal)',u:'',p:'damage dealt by weapons an anti-nuke can stop, in metal of what was hit'},
+ nuke_in:{t:'Nuke damage taken (metal)',u:'',p:'damage taken from weapons an anti-nuke can stop, in metal of what was hit'},
  killed_n:{t:'Units killed',u:'',p:'enemy units killed, by count (an enemy kill only, frozen when the game is decided)'},
  lost_n:{t:'Units lost',u:'',p:'own units killed by the enemy, by count'},
  cov:{t:'Covered: weapons',u:'%',p:'share of the map in weapon range of an armed unit or tower, overlap counted once'},
@@ -271,7 +274,7 @@ for(const k in ST){ST[k].k=k;ST[k].s=ST[k].s||['us','them']}
 // `key` is the stat shown on the group's line while it is closed
 const GROUPS=[
  {id:'eco',t:'Economy',open:1,key:'minc',ks:['minc','einc','eratio','mbank','ebank','static']},
- {id:'war',t:'Combat & movement',open:1,key:'army',ks:['army','killed','lost','killed_n','lost_n','rep_m','rep_hp','walk']},
+ {id:'war',t:'Combat & movement',open:1,key:'army',ks:['army','killed','lost','killed_n','lost_n','rep_m','rep_hp','walk','juno_n','nuke_out','nuke_in']},
  {id:'cov',t:'Area covered',key:'cov',ks:['cov','cov_u','cov_t','cov_aa','cov_shield','cov_anuke']},
  {id:'sense',t:'Sight & sensors',key:'cov_radar',ks:['cov_sight','cov_asight','cov_radar','cov_sonar','cov_jam','cov_sjam','cov_seis']},
  {id:'bp',t:'Build power',key:'bp',ks:['bp','bpu','bpshare']},
