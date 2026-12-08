@@ -5,6 +5,28 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-08: v2a04 lost; no decided job below zero at face; the commander's warp-in in the world model; live page stats
+
+- **v2a04** (real 2v1, Comet Catcher Remake 1.8, 32f7521): **loss**. Team 0's commander was killed at 23:27 at
+  (4745,1842), 2,800 elmos east of its start, by a Goliath chasing it since 19:32; team 1's at home at 51:18. Killed/lost
+  8,854/28,534. Against the 3 same-map winners: under them on both metal and army from 4:00 (team 0: 6.6 metal/s against
+  15.8, army 216 against 547). The turret fix acted (`alt=398/1177 tur=1.43`; first turrets 7:26 and 10:45, against
+  20.7-22.0 min in v2a03; winners 6.2), but team 0 still put up a Vehicle Plant on 8.9 metal/s before it. Spectator:
+  `docs/spectator/v2a04.md`. Tool fault noted there: in a 2v1 the harness froze killed/lost at the first commander's death.
+- **No decided job below zero at face.** With no site paying, a decided kind went to its nearest site whatever its value;
+  the nearest extractor left was in BARb's half (`armmex@7456,800 v=-55112 kept=63 risk=55251`, 573 such picks). Now a
+  site under zero at face (the builder's risk counted) is no job of the decision, which passes to the next. In memory:
+  1v1 on vs115's tape won 28:59 (m1v1l; m1v1j 29:49), picks 776 (443; 1705 when first dropped at the pick, which left
+  builders idle and weighed again at every building).
+- **The commander's warp-in** (world model): BAR's spawn gadget holds the commander stunned 3 s (`Game.spawnWarpInFrame`
+  = 90). Memory's first build began at f=32, the engine's at f=106-120; now at f=90 (m2v1k). See the wiki (*offline*).
+- **perf_check** on v2a03 leaves the tape at 6:00 (f=10801, the new decision picks elsewhere) and its late frames are judged
+  on unanswered questions (FAIL, 61 ms at 28:00); v2a05 records the new gate tape. Long games' slow frames are the army's
+  (`worst_parts=0/0/0/0/442` at 37:00 in m2v1n, 600 units; v2a04 on the old code: 2,528 frames over 33 ms): next.
+- **Live page** (`tools/live.py`): build power standing and in use, energy:metal, converted energy and its metal,
+  reclaimed metal and energy, revived, walked, produced and wasted, per team and totals, and a dark/light toggle. The new
+  figures come from the harness (`zz_ai_test_harness.lua`) from v2a06 on.
+
 ## 2026-12-08: the real 2v1 v2a03 lost; the turret against a second lab; v2a03 the new gate tape
 
 - **v2a03** (real, 2 Anarvā Armada against BARb hard Cortex, Comet Catcher Remake 1.8): **loss**, team 1's commander

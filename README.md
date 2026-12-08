@@ -80,6 +80,7 @@ The page shows, for both sides:
 | Battlefield | the ground, every unit (building, unit, under construction), start box, chosen and assumed starts, scout targets, retreats, the army's last stance | `live_map.txt`, `live_units.txt`, `[ANV-START]`, `[ANV-SCOUT]`, `[ANV-SAFE]` |
 | Units on the field | every kind each side has, by role (commanders, fighters, constructors, labs, towers, buildings); hover a kind and its marks light up on the map while the rest fade | `live_units.txt` |
 | Economy | metal and energy income, army, buildings, both stores, every 10 game seconds | `live_series.txt` |
+| More stats | build power (standing, in use, share), energy:metal, converters (capacity, converting, converted, metal made), reclaimed metal/energy, revived, walked, metal/energy produced and wasted; "–" where a game lacks one; totals by team | `live_series.txt` (games from 2026-12-08); older: unit history x defs, `[ANV-SIM] conv=` |
 | Decision timeline | what each lab made, what was finished, the builders' choice, the army's action, scouts, retreats | `[ANV-FAC]`, `[ANV]`, `[ANV-PICK]`, `[ANV-ARMY]` |
 | Decision charts | the army's inputs (ours, BARb as we thought, BARb real, budget), builders' choices and lab output per minute, compute time per part | `[ANV-ARMY]`, `[ANV-PICK]`, `[ANV-FAC]`, `[ANV-TIME]` |
 | Checks | each minute: stall or waste, stores, incomes, extractors, army ratio, movement, trades, idle builders and labs | `[ANV-CHECK]` |
@@ -658,6 +659,23 @@ The sides come from the game's start script (`[teamN]` ally team and faction, `[
 ally team, the other is the rest, each named by who plays it ("Anarva · Armada" against "BARb · Cortex", or "Anarva ×8"
 on both sides in an Anarva 8v8, rs278). A side's numbers are the sum of its teams. With more than one Anarva the
 decisions in the log come from all of them and the page says so.
+
+*More stats* (owner, 2026-12-08), a chart per stat for each side plus a *Totals by team* table (each team's last line):
+build power standing and in use (and the share in use), energy:metal (energy income per metal income), converter
+capacity, energy converting now, energy converted and the metal it made, metal and energy reclaimed, units and metal
+revived, distance walked by ground units, and the engine's metal/energy produced and wasted. The harness writes them at
+the end of every team line (`bp= bp_used= bp_s= bp_used_s= conv_cap= conv_use= conv_e= conv_m= rec_m= rec_e= rev= rev_m=
+walk= m_prod= m_used= m_excess= e_prod= e_used= e_excess=`, `-` where the game publishes none) from games played after
+2026-12-08 on. Their sources are BAR's `mmCapacity`/`mmUse`/`mmAvgEffi` and `teamStatsReclaimed*` team params, the
+builders' `buildSpeed` x `GetUnitCurrentBuildPower`, resurrection at unit creation, ground unit positions each second,
+and `GetTeamStatsHistory`. For an older game, build power comes from the unit history x the unit defs in
+`runs/replays_deep.db`, and converter capacity from each Anarva team's `[ANV-SIM] conv=`. Everything else shows "–"
+(never 0), and so does a side whose teams don't all have the stat. `data.json` carries `statsrc` (each stat's source)
+and `totals`. The in-memory runs (`play.rs`) don't write these fields yet.
+
+A theme button in the header switches dark and light. The choice is kept in the browser (`localStorage`), Alt-click
+returns to the system's setting, and with no choice the page follows `prefers-color-scheme` (`?theme=dark|light` wins).
+`python tools/live.py 8791` serves a second page on another port, to try a change beside the running one.
 
 #### `install.ps1`: install the AI into BAR
 Copies the built library and the AI's info into the one install, `AI/Skirmish/Anarva/stable`. Only while BAR is closed:

@@ -177,3 +177,10 @@ Each minute line of an in-memory game counts the orders `given/same/cut/build-cu
 income then. The world model publishes nothing before the first whole second, and each second's figures are per second
 over the frames they hold. Publishing frame 0 as the second (1.0 energy) opened every memory game on other figures than
 the engine's (chk208 against m2v1e).
+
+**The commander's warp-in.** BAR's `game_initial_spawn` creates the start commander stunned: paralyze damage at its
+health plus 0.075 of it, which the engine takes off at health / `paralyzeDeclineRate` (40) a second, and the gadget
+clears it at `Game.spawnWarpInFrame` (3 x gameSpeed): 3 s. A stunned unit neither carries out its orders nor makes
+(Recoil `CUnit::SlowUpdate` returns first). The world model holds the commander the same (`Unit::stun`): its first
+build began at f=32 in memory where the engine's began at f=106-120 (v2a03, vs115), and it made 3 s of metal it never
+had (v2a03 team 1 at f=300: 11.6 made, memory 17.9). Now f=90 (m2v1k).

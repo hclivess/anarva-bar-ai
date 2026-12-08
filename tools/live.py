@@ -8,10 +8,15 @@ Read-only: the game and its record are never touched. Sources, per run:
   runs/<run>/g00/LuaUI/Config/live_units.txt   every unit where it stands, rewritten every 5 game seconds
   runs/<run>/g00/LuaUI/Config/live_units_hist.txt  every unit snapshot of the game, for the replay (older games: their
                                                deep capture in runs/replays_deep.db, `tools/game_view.py capture`)
-  runs/<run>/g00/LuaUI/Config/live_series.txt  each team's economy every 5 game seconds
+  runs/<run>/g00/LuaUI/Config/live_series.txt  each team's economy every 5 game seconds; from 2026-12-08 also its
+                                               build power (standing, in use), converters (capacity, energy converted,
+                                               metal made), reclaimed metal/energy, revived units, distance walked and
+                                               the engine's produced/used/wasted (`-` where the game publishes none)
+  older games: build power from the unit history x runs/replays_deep.db unitdefs, converter capacity from each Anarva
+  team's `[ANV-SIM] conv=`; the rest shows "-" (data.json `statsrc` names each stat's source, `totals` each team's)
 Serves /, /data.json, /map.json, /overview.json, /history.json and /log.json?tag= (?run=rs106; default the newest run).
 The page's Replay plays the whole game back over game time: charts, tiles, units, decisions and checks up to the cursor.
-  python tools/live.py
+  python tools/live.py [port]     (default 8790)
 """
 import glob
 import http.server
@@ -25,8 +30,12 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 PORT = 8790
 TEAM = (r"team=(\d+) units=\d+ army_m=(\d+) static_m=(\d+) m_inc=([\d.]+) e_inc=(\d+) m=(\d+)/(\d+) e=(\d+)/(\d+) "
         r"killed_m=(\d+) lost_m=(\d+)")
-STAT = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ " + TEAM)
-SER = re.compile(r"(\d+) " + TEAM)
+STAT = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ " + TEAM + r"([^\n]*)")
+SER = re.compile(r"(\d+) " + TEAM + r"([^\n]*)")
+# the further stats at the end of a team line (the harness's `moreLine`, games from 2026-12-08 on): each a number, or `-`
+# where the game publishes none; a line without them (older games, the memory runs' play.rs) has none of them
+MORE = ("bp", "bp_used", "bp_s", "bp_used_s", "conv_cap", "conv_use", "conv_e", "conv_m", "rec_m", "rec_e", "rev", "rev_m",
+        "walk", "m_prod", "m_used", "m_excess", "e_prod", "e_used", "e_excess")
 STEP = 30 * 10  # a chart point per 10 game seconds
 
 
@@ -125,9 +134,13 @@ def sides(teams):
 
 def side(m):
     g = m.groups()
-    return int(g[0]), int(g[1]), {"army": int(g[2]), "static": int(g[3]), "minc": float(g[4]), "einc": int(g[5]),
-                                  "m": int(g[6]), "msto": int(g[7]), "e": int(g[8]), "esto": int(g[9]),
-                                  "killed": int(g[10]), "lost": int(g[11])}
+    v = {"army": int(g[2]), "static": int(g[3]), "minc": float(g[4]), "einc": int(g[5]),
+         "m": int(g[6]), "msto": int(g[7]), "e": int(g[8]), "esto": int(g[9]),
+         "killed": int(g[10]), "lost": int(g[11])}
+    for k, x in re.findall(r"\b(\w+)=(-?[\d.]+)(?=\s|$)", g[12] or ""):
+        if k in MORE:
+            v[k] = float(x)
+    return int(g[0]), int(g[1]), v
 
 
 def notes(run):
@@ -156,6 +169,123 @@ def notes(run):
                 parts.append(text[m.start():nxt.start() if nxt else len(text)].strip())
         out["ours"] = "\n\n".join(parts)
     return out
+
+
+_DEFS = {}   # unit name -> build power of a builder or lab, from the deep capture's unit defs (read once)
+_FB = {}     # (run, what) -> (stamp, values): a finished game's fallback series is worked out once
+_SIMC = {}   # infolog path -> (mtime, {frame: converter capacity})
+
+
+def buildpower():
+    if not _DEFS:
+        deep = os.path.join(ROOT, "runs", "replays_deep.db")
+        if os.path.exists(deep):
+            import sqlite3
+            db = sqlite3.connect(f"file:{deep}?mode=ro", uri=True)
+            for n, bp, b, fa in db.execute("SELECT name, buildpower, builder, factory FROM unitdefs"):
+                if (b or fa) and (bp or 0) > 0:
+                    _DEFS[n] = float(bp)
+            db.close()
+        _DEFS.setdefault("", 0.0)  # read once even when there is no capture
+    return _DEFS
+
+
+def fallback(run, per, teams, n_anv):
+    """Stats an older game's team lines lack (the harness logs them from 2026-12-08 on), worked out from what it did
+    record, into `per` where a team's line has none. Each is a fact recorded, never a guess:
+      bp       the build power standing: every finished unit of the unit history (live_units_hist.txt, or the deep
+               capture) whose def builds, at its def's build power (runs/replays_deep.db unitdefs)
+      conv_cap the converters' capacity in energy/s, as each Anarva team logged it in its `[ANV-SIM] conv=` (its own
+               infolog: infolog.txt for team 0, infolog_t<N>.txt for team N; the one log of several Anarvas is not
+               told apart, so team 0 only when it is the only Anarva or the per-team logs exist)
+    Returns where each such stat came from (the page names it)."""
+    src = {}
+    have = lambda k: any(k in v for tv in per.values() for v in tv.values())
+    for k in MORE:
+        if have(k):
+            src[k] = "harness"
+    if not have("bp") and per:
+        hp = os.path.join(ROOT, "runs", run, "g00", "LuaUI", "Config", "live_units_hist.txt")
+        stamp = os.path.getmtime(hp) if os.path.exists(hp) else None
+        # a game still writing its history (an older harness, live) reuses the series it had: the 11 MB file is not read
+        # again on every refresh, only once it has gone quiet
+        was = _FB.get((run, "bp"))
+        if was and (was[0] == stamp or (stamp and time.time() - stamp < 60)):
+            got = was[1]
+        else:
+            H = history(run)
+            defs = buildpower()
+            bpk = [defs.get(k[1], 0.0) for k in H["kinds"]]
+            want = set(per)
+            got = {}
+            for f, snap in zip(H["frames"], H["snaps"]):
+                if f not in want:
+                    continue
+                tb = got.setdefault(f, {})
+                for k, _x, _z, _hp, built in snap:
+                    if bpk[k] and built >= 100:
+                        t = H["kinds"][k][0]
+                        tb[t] = tb.get(t, 0.0) + bpk[k]
+            if H["src"] and len(defs) > 1:
+                _FB[(run, "bp")] = (stamp, got)
+            else:
+                got = {}
+        n = 0
+        for f, tb in got.items():
+            for t, v in per.get(f, {}).items():
+                if "bp" not in v:
+                    v["bp"] = tb.get(t, 0.0)
+                    n += 1
+        if n:
+            src["bp"] = "unit history x unit defs"
+    if not have("conv_cap"):
+        base = os.path.join(ROOT, "runs", run, "g00")
+        n = 0
+        for t, tv in teams.items():
+            if not (tv.get("ai") or "").lower().startswith("anarv"):
+                continue
+            path = os.path.join(base, f"infolog_t{t}.txt")
+            if t == 0:
+                path = os.path.join(base, "infolog.txt")
+                if n_anv > 1 and not os.path.exists(os.path.join(base, "infolog_t1.txt")):
+                    continue
+            if not os.path.exists(path):
+                continue
+            mt = os.path.getmtime(path)
+            if path not in _SIMC or _SIMC[path][0] != mt:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    cap = {int(f): max(0.0, float(c)) for f, c in
+                           re.findall(r"\[ANV-SIM\] f=(\d+) [^\n]*? conv=(-?[\d.]+)/", fh.read())}
+                _SIMC[path] = (mt, cap)
+            for f, c in _SIMC[path][1].items():
+                v = per.get(f, {}).get(t)
+                if v is not None and "conv_cap" not in v:
+                    v["conv_cap"] = c
+                    n += 1
+        if n:
+            src["conv_cap"] = "[ANV-SIM] conv= (Anarva's own reading)"
+    return src
+
+
+def derive(rows):
+    """Each side's stats read from others, per chart point: energy per metal of income, the build power in use (the
+    average between two points from the summed seconds, else the reading at the point) and its share of what stands."""
+    prev = {}
+    for p in rows:
+        for k in ("us", "them"):
+            o = p.get(k)
+            if not o:
+                continue
+            if o.get("minc", 0) > 0:
+                o["eratio"] = o["einc"] / o["minc"]
+            q = prev.get(k)
+            if q and "bp_used_s" in o and "bp_used_s" in q and p["t"] > q[0]:
+                o["bpu"] = (o["bp_used_s"] - q[1]["bp_used_s"]) / (p["t"] - q[0])
+            elif "bp_used" in o:
+                o["bpu"] = o["bp_used"]
+            if "bpu" in o and o.get("bp", 0) > 0:
+                o["bpshare"] = min(100.0, 100 * o["bpu"] / o["bp"])
+            prev[k] = (p["t"], o)
 
 
 def data(run):
@@ -187,18 +317,21 @@ def data(run):
                 m = SER.match(line)
                 if m:
                     put(*side(m))
-    # each side's stats summed over its teams, at the frames every team of the side reported
+    n_anv = sum(1 for v in teams.values() if (v.get("ai") or "").lower().startswith("anarv"))
+    statsrc = fallback(run, per, teams, n_anv)
+    # each side's stats summed over its teams, at the frames every team of the side reported; a stat summed only where
+    # every team of the side has it (a team without it leaves the side's value unknown, shown "-", never 0)
     pts = {}
     for f, tv in per.items():
         p = {"t": f / 30}
         for k, v in sd.items():
             got = [tv[t] for t in v["teams"] if t in tv]
             if got and len(got) == len(v["teams"]):
-                p[k] = {x: sum(g[x] for g in got) for x in got[0]}
+                keys = set(got[0]).intersection(*got[1:])
+                p[k] = {x: sum(g[x] for g in got) for x in keys}
         pts[f] = p
     # the army's guess of the enemy's army metal, from its estimate note: only when one Anarva plays (the lines of
     # several AIs in one log don't say whose they are)
-    n_anv = sum(1 for v in teams.values() if (v.get("ai") or "").lower().startswith("anarv"))
     for b in ([] if n_anv > 1 else re.finditer(r"f=(\d+)[^\n]*?\[inc=[^\]\n]*?budget=(\d+)", text)):
         f = int(b.group(1)) // STEP * STEP
         if f in pts:
@@ -213,6 +346,14 @@ def data(run):
     else:
         while len(rows) > 1 and any(rows[-1][k]["army"] + rows[-1][k]["static"] == 0 for k in ("us", "them")):
             rows.pop()
+    derive(rows)
+    totals = []  # each team's last line up to the end of the rows: its totals for the page's table
+    end = rows[-1]["t"] * 30 if rows else None
+    for t in sorted(of):
+        fs = [f for f in per if t in per[f] and (end is None or f <= end)]
+        if fs:
+            totals.append({"team": t, "side": of[t], "ai": teams.get(t, {}).get("ai") or "player",
+                           "faction": teams.get(t, {}).get("side", ""), "t": max(fs) / 30, **per[max(fs)][t]})
     units, uframe = [], 0
     un = os.path.join(cfg, "live_units.txt")
     if os.path.exists(un):
@@ -259,7 +400,7 @@ def data(run):
         else:
             result = rm.group(1).upper() + when
         status = result
-    return {"run": run, "runs": names, "status": status, "result": result, "notes": notes(run), "swing": head, "pts": rows, "checks": checks, "army": army,
+    return {"run": run, "runs": names, "status": status, "result": result, "notes": notes(run), "swing": head, "pts": rows, "totals": totals, "statsrc": statsrc, "checks": checks, "army": army,
             "units": units, "uframe": uframe, "starts": starts, "sides": sd, "of": of, "anarvas": n_anv, "hasmap": mapfile(run) is not None,
             "map": mapname(run), "maps": {r: mapname(r) for r in names},
             **dec}
@@ -518,4 +659,7 @@ class H(http.server.BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    http.server.ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
+    import sys
+    # an optional port (`python -I tools/live.py 8791`): a second page beside the running one, to try a change
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else PORT
+    http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()

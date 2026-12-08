@@ -29,7 +29,9 @@ local function lastCommander(unitID, unitTeam)
 	end
 	return true
 end
+local lastPos  -- each ground unit's position at the last second (the walked distance, below): forgotten at its death
 function widget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, attackerDefID, attackerTeam)
+	lastPos[unitID] = nil
 	local ud = UnitDefs[unitDefID]
 	if not ud or decided then return end
 	if attackerTeam ~= nil and attackerTeam ~= unitTeam and not Spring.AreTeamsAllied(attackerTeam, unitTeam) then
@@ -74,6 +76,98 @@ function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer)
 	for _, t in ipairs(foes) do dmgOutM[t] = (dmgOutM[t] or 0) + m / #foes end
 end
 
+-- The live page's further stats (owner, 2026-12-08: "add more stats, converted energy, build power, used build power,
+-- energy:metal ratio, total walked, reclaimed (both energy and metal), revived, etc"), each team's, read once a game
+-- second by `sampleSecond` and written at the end of every team line (tools/live.py reads them; a value the game does not
+-- publish is written `-`, never 0):
+--   bp / bp_used     build power of the finished builders and labs (their def's buildSpeed) and the part in use now
+--                    (buildSpeed x Spring.GetUnitCurrentBuildPower, as BAR's own team stats count it)
+--   bp_s / bp_used_s the same summed over the game's seconds, so the page shows the average use between two lines
+--   conv_cap / conv_use  the energy converter gadget's capacity and the energy it converts now, per second (mmCapacity,
+--                    mmUse); conv_e / conv_m the energy converted so far and the metal it made (mmUse x mmAvgEffi)
+--   rec_m / rec_e    metal and energy reclaimed so far (BAR's team stats gadget: teamStatsReclaimedMetal/Energy)
+--   rev / rev_m      units revived (resurrected) and their metal; walk: the distance the team's ground units moved
+--   m_prod m_used m_excess e_prod e_used e_excess  the engine's team statistics (its last 16 s entry): made, spent, wasted
+-- Every table here is keyed by team, or by a unit alive (lastPos, cleared on its death): nothing grows with the game.
+lastPos = {}
+local walked, convE, convM, bpSec, bpUsedSec, bpNow, bpUsedNow, revived, revivedM = {}, {}, {}, {}, {}, {}, {}, {}, {}
+local spGetUnitCurrentBuildPower = Spring.GetUnitCurrentBuildPower
+local function teamParam(teamID, name)
+	local v = Spring.GetTeamRulesParam(teamID, name)
+	return tonumber(v)
+end
+local function sampleSecond()
+	for _, t in ipairs(Spring.GetTeamList()) do
+		if t ~= gaia then
+			local bp, used, w = 0, 0, walked[t] or 0
+			local units = Spring.GetTeamUnits(t) or {}
+			for i = 1, #units do
+				local u = units[i]
+				local ud = UnitDefs[Spring.GetUnitDefID(u) or -1]
+				if ud then
+					if (ud.buildSpeed or 0) > 0 and (ud.isBuilder or ud.isFactory) then
+						local _, _, _, _, progress = Spring.GetUnitHealth(u)
+						if (progress or 1) >= 1 then
+							bp = bp + ud.buildSpeed
+							if spGetUnitCurrentBuildPower then used = used + ud.buildSpeed * (spGetUnitCurrentBuildPower(u) or 0) end
+						end
+					end
+					if ud.canMove and not ud.canFly then
+						local x, _, z = Spring.GetUnitPosition(u)
+						if x then
+							local p = lastPos[u]
+							if p then
+								local dx, dz = x - p[1], z - p[2]
+								w = w + math.sqrt(dx * dx + dz * dz)
+								p[1], p[2] = x, z
+							else
+								lastPos[u] = {x, z}
+							end
+						end
+					end
+				end
+			end
+			walked[t], bpNow[t], bpUsedNow[t] = w, bp, spGetUnitCurrentBuildPower and used or nil
+			bpSec[t] = (bpSec[t] or 0) + bp
+			if spGetUnitCurrentBuildPower then bpUsedSec[t] = (bpUsedSec[t] or 0) + used end
+			local use = teamParam(t, "mmUse")
+			if use then
+				convE[t] = (convE[t] or 0) + use
+				convM[t] = (convM[t] or 0) + use * (teamParam(t, "mmAvgEffi") or 0)
+			end
+		end
+	end
+end
+-- a revived unit: created by a builder whose task is a resurrection (the engine's worker task, or the "resurrected" mark
+-- BAR's resurrection gadget sets in its own UnitCreated, which runs before the widgets hear of the unit)
+function widget:UnitCreated(unitID, unitDefID, unitTeam, builderID)
+	if not builderID or decided then return end
+	local task = Spring.GetUnitWorkerTask and Spring.GetUnitWorkerTask(builderID)
+	if task == CMD.RESURRECT or Spring.GetUnitRulesParam(unitID, "resurrected") then
+		local ud = UnitDefs[unitDefID]
+		revived[unitTeam] = (revived[unitTeam] or 0) + 1
+		revivedM[unitTeam] = (revivedM[unitTeam] or 0) + (ud and ud.metalCost or 0)
+	end
+end
+-- BAR's team stats gadget sets a team's reclaim totals at its first reclaim: in a game that has the gadget a team with none
+-- yet reclaimed 0; in a game without it the total is unknown (`-`)
+local hasReclaimStats = VFS.FileExists("luarules/gadgets/api_teamstats.lua")
+local function reclaimedOf(teamID, name)
+	return teamParam(teamID, name) or (hasReclaimStats and 0 or nil)
+end
+local function num(v, f)
+	if v == nil then return "-" end
+	return string.format(f or "%d", v)
+end
+local function moreLine(teamID, last)
+	return string.format(" bp=%s bp_used=%s bp_s=%s bp_used_s=%s conv_cap=%s conv_use=%s conv_e=%s conv_m=%s rec_m=%s rec_e=%s rev=%d rev_m=%d walk=%d m_prod=%s m_used=%s m_excess=%s e_prod=%s e_used=%s e_excess=%s",
+		num(bpNow[teamID], "%.0f"), num(bpUsedNow[teamID], "%.1f"), num(bpSec[teamID]), num(bpUsedSec[teamID]),
+		num(teamParam(teamID, "mmCapacity"), "%.0f"), num(teamParam(teamID, "mmUse"), "%.1f"), num(convE[teamID]), num(convM[teamID]),
+		num(reclaimedOf(teamID, "teamStatsReclaimedMetal")), num(reclaimedOf(teamID, "teamStatsReclaimedEnergy")),
+		revived[teamID] or 0, revivedM[teamID] or 0, walked[teamID] or 0,
+		num(last.metalProduced), num(last.metalUsed), num(last.metalExcess), num(last.energyProduced), num(last.energyUsed), num(last.energyExcess))
+end
+
 local function teamLine(teamID)
 	local mCur, mStor, _, mInc = Spring.GetTeamResources(teamID, "metal")
 	local eCur, eStor, _, eInc = Spring.GetTeamResources(teamID, "energy")
@@ -102,6 +196,7 @@ local function teamLine(teamID)
 	return string.format("team=%d units=%d army_m=%d static_m=%d m_inc=%.1f e_inc=%.0f m=%d/%d e=%d/%d killed_m=%d lost_m=%d dmg_out=%d dmg_in=%d build_m=%d dmgm_out=%d dmgm_in=%d",
 		teamID, #units, army, eco, mInc or 0, eInc or 0, mCur or 0, mStor or 0, eCur or 0, eStor or 0,
 		killedM[teamID] or 0, lostM[teamID] or 0, last.damageDealt or 0, last.damageReceived or 0, build, dmgOutM[teamID] or 0, dmgInM[teamID] or 0)
+		.. moreLine(teamID, last)
 end
 
 -- What each team has built, by kind and tech level (diagnostic: when do the bots tech, convert, expand?)
@@ -214,6 +309,7 @@ local function liveUnits(n)
 end
 
 function widget:GameFrame(n)
+	if n % 30 == 0 and n > 0 and not decided then sampleSecond() end
 	if n == 30 then liveMap() end
 	if n % 150 == 0 and n > 0 then liveUnits(n) end
 	if n == 5 or n % 300 == 0 then

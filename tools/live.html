@@ -99,8 +99,15 @@ svg{display:block;width:100%;height:auto;overflow:visible}
 .rp .tm{font-variant-numeric:tabular-nums;font-weight:600;min-width:92px}
 button{font:inherit;font-size:13px;font-weight:600;padding:4px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
 button:hover{border-color:var(--us)}
+#theme{padding:4px 9px;min-width:34px}
+.empty{display:flex;align-items:center;justify-content:center;height:150px;color:var(--faint);font-size:13px;text-align:center;border:1px dashed var(--line);border-radius:10px}
+.empty b{font-size:22px;margin-right:8px;color:var(--mut)}
+.tot{overflow:auto}.tot table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}
+.tot th,.tot td{padding:4px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+.tot th:first-child,.tot td:first-child,.tot td.l{text-align:left}.tot thead th{color:var(--mut);font-weight:600}
+.tot tr.us td:first-child{box-shadow:inset 3px 0 var(--us)}.tot tr.them td:first-child{box-shadow:inset 3px 0 var(--them)}
 .pill.rpl{border-color:var(--us);color:var(--us)}.pill.rpl .dot{background:var(--us)}
-.mut{color:var(--mut)}.small{font-size:11.5px}.bad{color:#d9534f}
+.mut{color:var(--mut)}.small{font-size:11.5px}.bad{color:var(--bad)}
 .log{font:11.5px/1.6 'JetBrains Mono',ui-monospace,monospace;color:var(--mut);white-space:pre-wrap;word-break:break-word;max-height:240px;overflow:auto;margin-top:6px}
 .sec{font-size:16px;font-weight:700;margin:28px 2px 10px;letter-spacing:-.01em}
 .dchart{margin-top:12px}
@@ -124,6 +131,7 @@ button:hover{border-color:var(--us)}
   <span id="st" class="pill"><span class="dot"></span><span id="stt">…</span></span>
   <span class="sp"></span>
   <select id="run" aria-label="game"></select>
+  <button id="theme" title="dark / light (remembered) · Alt-click: follow the system" aria-label="switch dark or light theme"></button>
   <button id="rpgo" title="play the game back over game time: charts, units, decisions">&#9654; Replay</button>
   <div id="sw" class="sw"></div>
   <div id="rp" class="rp" hidden>
@@ -147,6 +155,10 @@ button:hover{border-color:var(--us)}
     <div class="legend" id="sidelegend" style="margin:10px 0 0"></div></div>
 </div>
 <div class="charts" id="charts" style="margin-top:12px"></div>
+<h2 class="sec">More stats</h2>
+<p class="mut small" id="morenote" style="margin:-6px 2px 10px"></p>
+<div class="charts" id="more"></div>
+<div class="card tot" style="margin-top:12px"><h2>Totals by team</h2><p id="totnote">each team's last line: cumulative stats at the end (or now, while live)</p><div id="totals"></div></div>
 <h2 class="sec">Notes</h2>
 <div class="notes">
   <details class="card" open><summary><h2>Ours</h2></summary><p>this game in PROGRESS.md: the result, what the change did, what comes next</p><div id="notes-ours" class="md"></div></details>
@@ -171,7 +183,12 @@ button:hover{border-color:var(--us)}
 <script>
 const $=s=>document.querySelector(s);
 let run=new URLSearchParams(location.search).get('run')||'';
-{const th=new URLSearchParams(location.search).get('theme');if(th)document.documentElement.dataset.theme=th}
+// the theme: ?theme= wins, then the choice remembered in this browser, else the system's (prefers-color-scheme)
+const THQ=new URLSearchParams(location.search).get('theme');
+function themeSet(t){const r=document.documentElement;if(t==='dark'||t==='light')r.dataset.theme=t;else delete r.dataset.theme}
+function themeLabel(){const b=document.querySelector('#theme');if(!b)return;const d=isDark(),own=THQ||localStorage.getItem('theme');
+ b.innerHTML=d?'&#9790;':'&#9728;';b.title=`${d?'dark':'light'}${own?'':' (following the system)'} · click: ${d?'light':'dark'} · Alt-click: follow the system`}
+themeSet(THQ||localStorage.getItem('theme'));
 // the sides come from the game (live.py `sides`): not always Anarva against BARb (owner, 2026-12-03, rs278 8v8)
 let NM={us:'Anarva',them:'enemy',guess:'guess'};
 const sideOf=(D,t)=>(D.of&&D.of[t])||(t==0?'us':'them');
@@ -182,6 +199,27 @@ const CH=[
  {k:'static',t:'Buildings',u:'',p:'metal in structures',s:['us','them']},
  {k:'mbank',t:'Metal store',u:'%',p:'100% = metal wasted',s:['us','them'],max:100},
  {k:'ebank',t:'Energy store',u:'%',p:'0% = stall · 100% = wasted',s:['us','them'],max:100},
+];
+// further stats (harness from 2026-12-08; older games: build power from the unit history, converter capacity from
+// [ANV-SIM]); a chart whose stat this game lacks shows "-", never a line at 0
+const CH2=[
+ {k:'bp',t:'Build power',u:'',p:'build power of the finished builders and labs',s:['us','them']},
+ {k:'bpu',t:'Build power in use',u:'',p:'average between points (buildSpeed x current build power)',s:['us','them']},
+ {k:'bpshare',t:'Build power used',u:'%',p:'share of the standing build power in use',s:['us','them'],max:100},
+ {k:'eratio',t:'Energy : metal',u:'',p:'energy income per metal income',s:['us','them']},
+ {k:'conv_cap',t:'Converter capacity',u:'/s',p:'energy the converters can take per second',s:['us','them']},
+ {k:'conv_use',t:'Energy converting',u:'/s',p:'energy converted per second, now',s:['us','them']},
+ {k:'conv_e',t:'Energy converted',u:'',p:'total energy put into converters',s:['us','them']},
+ {k:'conv_m',t:'Metal from converters',u:'',p:'total metal the converters made',s:['us','them']},
+ {k:'rec_m',t:'Metal reclaimed',u:'',p:'total, from wrecks and features',s:['us','them']},
+ {k:'rec_e',t:'Energy reclaimed',u:'',p:'total, from trees and features',s:['us','them']},
+ {k:'rev',t:'Units revived',u:'',p:'total units resurrected',s:['us','them']},
+ {k:'rev_m',t:'Metal revived',u:'',p:'metal of the units resurrected',s:['us','them']},
+ {k:'walk',t:'Distance walked',u:'',p:'total distance moved by ground units (elmos)',s:['us','them']},
+ {k:'m_excess',t:'Metal wasted',u:'',p:'total metal lost to a full store (engine stats)',s:['us','them']},
+ {k:'e_excess',t:'Energy wasted',u:'',p:'total energy lost to a full store (engine stats)',s:['us','them']},
+ {k:'m_prod',t:'Metal produced',u:'',p:'total metal made (engine stats)',s:['us','them']},
+ {k:'e_prod',t:'Energy produced',u:'',p:'total energy made (engine stats)',s:['us','them']},
 ];
 const val=(p,s,k)=>{if(s==='guess')return k==='army'?p.guess:undefined;const o=p[s];if(!o)return;
  if(k==='mbank')return 100*o.m/Math.max(1,o.msto);if(k==='ebank')return 100*o.e/Math.max(1,o.esto);return o[k]};
@@ -234,7 +272,7 @@ function md(src){
 function spark(pm,last){
  const vals=[];for(let i=0;i<=last;i++)vals.push(+(pm[i]||0));
  const mx=Math.max(1,...vals),w=Math.max(1,vals.length);
- return `<svg viewBox="0 0 ${w} 10" preserveAspectRatio="none" width="100%" height="14" aria-hidden="true">${vals.map((v,i)=>v?`<rect x="${i+.1}" y="${10-10*v/mx}" width=".8" height="${10*v/mx}" rx=".2" fill="var(--a,#5b8def)"/>`:'').join('')}</svg>`;
+ return `<svg viewBox="0 0 ${w} 10" preserveAspectRatio="none" width="100%" height="14" aria-hidden="true">${vals.map((v,i)=>v?`<rect x="${i+.1}" y="${10-10*v/mx}" width=".8" height="${10*v/mx}" rx=".2" fill="var(--a,var(--us))"/>`:'').join('')}</svg>`;
 }
 async function renderOverview(run){
  let O;try{O=await (await fetch('overview.json?run='+encodeURIComponent(run))).json()}catch(e){return}
@@ -281,8 +319,28 @@ function render(D){
   $('#tiles').innerHTML=`<div class=tile><div class=k>Game clock</div><div class=v>${mm(l.t)}</div><div class="d even">${esc(D.run)}${D.map?' · '+esc(D.map):''}</div></div>`+
    tile('Metal income',l.us.minc,l.them.minc)+tile('Army',l.us.army,l.them.army)+tile('Buildings',l.us.static,l.them.static)+tile('Killed (metal)',l.us.killed,l.them.killed)+gt;
  } else $('#tiles').innerHTML='';
- const host=$('#charts');host.innerHTML='';
- for(const c of CH){const r=chart(c,P),card=document.createElement('div');card.className='card';
+ charts($('#charts'),CH,P);
+ const AP=RP?FULL.pts:P,has=c=>AP.some(p=>c.s.some(s=>val(p,s,c.k)!=null));
+ charts($('#more'),CH2,P,has);
+ const src=D.statsrc||{},fb=Object.entries(src).filter(([k,v])=>v!=='harness');
+ $('#morenote').textContent=(Object.values(src).includes('harness')?'from the harness team lines':'this game\'s harness predates these stats: "-" where it recorded none (a game from 2026-12-08 on has them all)')+
+  (fb.length?' · '+fb.map(([k,v])=>`${k} from ${v}`).join(' · '):'');
+ totals(D);
+ $('#checks').innerHTML=(D.checks||[]).map(esc).join('\n');
+ $('#army').innerHTML=(D.army||[]).map(esc).join('\n');
+}
+const TOT=[['army','army'],['static','buildings'],['minc','metal/s'],['einc','energy/s'],['killed','killed'],['lost','lost'],['bp','build power'],
+ ['conv_cap','conv. cap'],['conv_e','e converted'],['conv_m','m converted'],['rec_m','m reclaimed'],['rec_e','e reclaimed'],['rev','revived'],['rev_m','m revived'],
+ ['walk','walked'],['m_prod','m produced'],['e_prod','e produced'],['m_excess','m wasted'],['e_excess','e wasted']];
+function totals(D){const T=D.totals;
+ if(!T||!T.length){$('#totals').innerHTML=RP&&FULL.totals&&FULL.totals.length?'<p class=mut>shown when the replay reaches the end</p>':'<p class=mut>–</p>';return}
+ $('#totnote').textContent=`each team's last line, at ${mm(Math.max(...T.map(t=>t.t)))}: cumulative stats at the end (or now, while live) · "–": not recorded in this game`;
+ $('#totals').innerHTML=`<table><thead><tr><th>team</th><th>side</th>${TOT.map(([,n])=>`<th>${n}</th>`).join('')}</tr></thead><tbody>${
+  T.map(t=>`<tr class=${t.side}><td class=l>${t.team} · ${esc(t.ai)}${t.faction?' · '+esc(t.faction):''}</td><td class=l>${esc(NM[t.side]||t.side)}</td>${TOT.map(([k])=>`<td>${fmt(t[k],'')}</td>`).join('')}</tr>`).join('')}</tbody></table>`}
+function charts(host,list,P,has){host.innerHTML='';
+ for(const c of list){const card=document.createElement('div');card.className='card';
+  if(has&&!has(c)){card.innerHTML=`<h2>${c.t}</h2><p>${c.p}</p><div class=empty><b>–</b>not recorded in this game</div>`;host.appendChild(card);continue}
+  const r=chart(c,P);
   card.innerHTML=`<h2>${c.t}</h2><p>${c.p}</p>${r.svg}<div class=tip></div>`;host.appendChild(card);
   const svg=card.querySelector('svg'),tip=card.querySelector('.tip'),xh=svg.querySelector('.xh'),hit=svg.querySelector('.hit');
   hit.addEventListener('mousemove',e=>{if(!P.length)return;const b=svg.getBoundingClientRect(),sx=(e.clientX-b.left)*r.W/b.width,t=(sx-r.L)/r.w*r.tmax;
@@ -292,12 +350,16 @@ function render(D){
    tip.style.display='block';const px=e.clientX-card.getBoundingClientRect().left;tip.style.left=Math.max(4,Math.min(px+12,card.clientWidth-tip.offsetWidth-6))+'px';tip.style.top='36px'});
   hit.addEventListener('mouseleave',()=>{tip.style.display='none';xh.setAttribute('visibility','hidden')});
  }
- $('#checks').innerHTML=(D.checks||[]).map(esc).join('\n');
- $('#army').innerHTML=(D.army||[]).map(esc).join('\n');
 }
 
 let mapRun=null,MAP=null;
 const isDark=()=>{const t=document.documentElement.dataset.theme;return t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches)};
+// a theme change repaints what is drawn from colors rather than CSS variables: the ground (canvas)
+function themeChanged(){themeLabel();mapRun=null;paint()}
+$('#theme').onclick=e=>{if(e.altKey){localStorage.removeItem('theme');themeSet(THQ)}
+ else{const t=isDark()?'light':'dark';localStorage.setItem('theme',t);themeSet(t)}themeChanged()};
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if(!document.documentElement.dataset.theme)themeChanged()});
+themeLabel();
 async function drawGround(D){
  if(!D.hasmap){ // no ground recorded (games before rs107): a plain field the size of everything we know of
   const xs=[...(D.plan&&D.plan.box?[D.plan.box[2]]:[]),...(D.plan&&D.plan.theirs?[D.plan.theirs[0]]:[]),...(D.armyd||[]).map(a=>a[2]),...(D.scouts||[]).map(a=>a[1])];
@@ -510,7 +572,7 @@ function clip(F,t){
  if(i!=null){D.units=HISTD.snaps[i].map(([k,x,z,hp,bp])=>{const q=HISTD.kinds[k];return [q[0],q[1],q[2],x,z,hp,bp,q[3]]});D.uframe=HISTD.frames[i]}
  else{D.units=[];D.unote=HISTD&&HISTD.src?null:`${MAP?MAP.name+' · ':''}no unit history for this game (older games: python tools/game_view.py capture ${F.run})`}
  const done=t>=RP.end-1e-6;
- D.result=done?F.result:null;D.status=done?F.status:'replay '+mm(t)+' / '+mm(RP.end);D.swing=done?F.swing:'';
+ D.totals=done?F.totals:null;D.result=done?F.result:null;D.status=done?F.status:'replay '+mm(t)+' / '+mm(RP.end);D.swing=done?F.swing:'';
  return D}
 function endOf(F){return Math.max(60,...(F.pts||[]).map(p=>p.t),...(HISTD&&HISTD.frames.length?[HISTD.frames[HISTD.frames.length-1]/30]:[]))}
 async function paint(){if(!FULL)return;const D=RP?clip(FULL,RP.t):FULL;

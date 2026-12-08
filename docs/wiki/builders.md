@@ -384,3 +384,11 @@ worth doing waits. **Log:** `[ANV-ASSIST] f= u= lab #id v= over the lead v= t=|n
   stays the rescue's ([safety-retreat.md](safety-retreat.md)).
 - `on_destroyed` (mod.rs:2167): the unit leaves the army, its claims and lab order are dropped; builder lifetimes feed the
   constructor's life expectancy ([labs.md](labs.md)).
+
+**A decided job that doesn't pay even at face is no job.** The decision names a kind (an extractor, energy); with no
+site paying at the live prices, its nearest site is taken, as a player sent for an extractor takes the closest open
+spot. A site whose value at face (`face`: its own metal against its cost, the builder's risk counted) is below zero is
+now dropped there, and the decision passes to the next (`[ANV-DECIDE] ... no job for it: the next`). With every near
+spot taken, the nearest left was in BARb's half: v2a04 team 0's Construction Vehicle took `armmex@7456,800 v=-55112
+kept=63 risk=55251` (573 picks below zero) and the commander died out there at 23:27. Dropped at the pick instead, the
+builder stood idle and was weighed again at every building (m1v1k: picks 443 -> 1705); in the decision, 776 (m1v1l).

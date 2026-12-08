@@ -427,6 +427,9 @@ pub struct Unit {
     /// the nanoframe it adds build power to, and the unit it reclaims, between the frames it is looked at
     build_on: Option<i32>,
     reclaim_on: Option<i32>,
+    /// the frame its stun ends: until then it neither acts on its orders nor makes (Recoil `CUnit::SlowUpdate` returns
+    /// before `UpdateResources` while stunned). Only the start commander has one (`spawn_commanders`)
+    stun: i32,
 }
 
 /// A team's flows between two events, per frame: what is made, used and asked, and the share of its need each builder
@@ -1114,6 +1117,7 @@ impl Play {
                 due: if built { self.frame + 1 } else { i32::MAX },
                 build_on: None,
                 reclaim_on: None,
+                stun: i32::MIN,
             },
         );
         self.place(id);
@@ -1137,6 +1141,17 @@ impl Play {
             let p = [p[0], self.elevation(p[0], p[2]), p[2]];
             let d = coms.get(t as usize).copied().filter(|d| *d > 0).unwrap_or(self.com_def);
             let c = self.new_unit(t, d, p, 0, true);
+            // BAR's `game_initial_spawn` warps the commander in stunned: paralyze damage set to its health plus
+            // 3 x 0.025 of it, which the engine takes off at health / paralyzeDeclineRate (40, `gamedata/modrules.lua`)
+            // a second, so 0.075 x 40 = 3 s, and the gadget clears it at `Game.spawnWarpInFrame` (3 x gameSpeed, the
+            // game's `Game` table), the same frame. Unmodelled, memory's
+            // commander began its first build at f=32 where the engine's began at f=106-120 (v2a03, vs115), made
+            // 3 s of metal it never had (v2a03 t1 f=300: 11.6 made, memory 17.9) and planned its opening on it
+            let warp = 3.0 * 0.025 * 40.0 * FPS;
+            if let Some(x) = self.units.get_mut(&c) {
+                x.stun = warp as i32;
+                x.due = x.stun;
+            }
             self.ev(t, vec![5.0, c as f64, -1.0]);
             self.ev(t, vec![6.0, c as f64]);
         }
@@ -1294,7 +1309,7 @@ impl Play {
         let mut convs: Vec<(i32, f32, f32)> = Vec::new();
         for x in self.units.values().filter(|x| x.team == t) {
             let Some(df) = self.defs.get(&x.def) else { continue };
-            if x.built {
+            if x.built && self.frame >= x.stun {
                 let mut m = [df.make[0], df.make[1]];
                 if df.upkeep[1] < 0.0 {
                     m[1] -= df.upkeep[1];
@@ -1838,6 +1853,11 @@ impl Play {
             (x.team, x.def, x.built, x.queue.front().cloned(), x.pos)
         };
         if !built {
+            return;
+        }
+        let stun = self.units[&u].stun;
+        if f < stun {
+            self.wake_by(u, stun);
             return;
         }
         if self.ending.contains(&u) {

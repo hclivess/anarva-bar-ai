@@ -2252,6 +2252,13 @@ impl Brain {
             // 2v1: u=19733's Solar at 1368,1256 dropped at f=1156 `can_build=true`, then 0 jobs at every pick for the
             // rest of the game, 1 extractor and 4.3 metal at 16:00)
             out.retain(|j| !self.refused.iter().any(|r| r.0 == bid && r.1 == j.def && r.2.d2(&j.pos) < f32::EPSILON));
+            // and a site that doesn't pay for itself even at face, the builder's risk counted (`face`), is no job of it:
+            // the shortage's price is what the decision answered, the risk is not. With every near spot taken, the
+            // nearest left stood in their half, and the decided extractor sent a Construction Vehicle there over and
+            // over (v2a04 team 0, f=28366: `armmex@7456,800 v=-55112 kept=63 risk=55251`, 573 picks below zero);
+            // dropped at the pick instead, the builder stood idle and was weighed again at every building (m1v1k:
+            // picks 443 -> 1705), where here the decision passes to the next
+            out.retain(|j| j.value > 0.0 || j.face >= 0.0);
             self.decided_now.set(!out.is_empty());
             if !out.is_empty() || self.budget.cut() {
                 return out;
