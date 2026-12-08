@@ -19,6 +19,7 @@ AngelScript brain. A blind spot is fixed when first met, not worked around.
 
 | Fact | Script name | Exposed | Needed by |
 |---|---|---|---|
+| a weapon mount's firing cone and direction | `UnitDef_WeaponMount_getMaxAngleDif`, `getMainDir` (`Weapon::arc`, `main_dir`) | 2026-12-08 | circling a target: only a unit whose every gun fires square to its motion circles (old tapes answer 0, a half-circle cone; play.rs answers all round) |
 | the map's metal (`Map_getResourceMapRaw`, one value per 16-elmo square, read once) | `Game::metal_layer`, `metal::Layer`/`Patch` | 2026-12-07 | extractor places: the engine's spot list puts every Comet Catcher Remake 1.8 spot at (-40,-72) from its patch (value 2295 against the patch's 3060 when all 12 squares are taken); a spot now stands on its patch's middle and an extractor at the patch's edge nearest its builder that still takes every square (`Patch::near_edge`, the engine's strict `<` range test), as the players do (173 same-map places: 31 on the middle, the rest ~86-93 out toward their base; `tools/map_metal.py`). The earlier "no spot within 48" reading was wrong: the places were missing, not the spots. Tapes before 2026-12-07 lack it; `map_metal.py --tape-out` adds the archive's layer to a copy |
 | the game's start spacing; a feature def's blocking | `Game::game_param("tooCloseToSpawn")`, `Game::feature_def_blocking` | 2026-12-03 | the start: BAR refuses a start within 350 of another's, on ground the commander can't stand on or under a blocking feature, and puts the team elsewhere (rs278: team 0 refused at (5148,7345), placed at (2308,11647) behind its allies) |
 | weapon splash radius | `def.GetAoe()` | 2026-11-26 | unit strength vs massed small units (44 Pawns lost to Pounders) |
@@ -245,6 +246,9 @@ reads (`World::reach`: a builder's or a site's danger, a tower in reach, a raide
 not in `CWeapon::range`: `WeaponFacts::reach_at` adds it.
 
 ## Still blind (open)
+
+- **Projectiles in flight** (2026-12-08): circling dodges a shell by the gun's facts (speed, blast), not by the shell
+  seen; `play.rs` lands every shot on its target, so a dodge gains nothing in memory and is judged only in real games.
 
 - **Experience** (2026-12-04): every hit gives its shooter experience (`CUnit::DoDamage`: 0.1 x experienceMult 0.3 x
   victim power / shooter power x damage / victim max health), and BAR's modrules turn it into up to x3.5 max health

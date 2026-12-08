@@ -2497,6 +2497,10 @@ impl Play {
             "Feature_getDef" => n(-1.0),
             "Feature_getReclaimLeft" => n(0.0),
             "Feature_getPosition" => a(&[0.0, 0.0, 0.0]),
+            // a mount's cone, asked from 2026-12-08: a tape from before answers as the engine's default (`UnitDef.h`:
+            // `maxMainDirAngleDif = -1`, all round; `mainDir` forward)
+            "UnitDef_WeaponMount_getMaxAngleDif" => self.facts.get(key).cloned().unwrap_or_else(|| n(-1.0)),
+            "UnitDef_WeaponMount_getMainDir" => self.facts.get(key).cloned().unwrap_or_else(|| a(&[0.0, 0.0, 1.0])),
             _ => {
                 // a fixed fact: the tape's answer (the team's own rules read as team 0's)
                 if name == "Team_getRulesParamFloat" && key.split(' ').nth(2) == Some("mmUse") {

@@ -165,6 +165,9 @@ pub struct Brain {
     /// each unit's step to a firing place (`[ANV-STEP]`): the target, the place and the frame by which it must have fired
     /// (the walk there at its speed and one reload), and whether it has reached the place (from then, one reload more)
     pub step_at: HashMap<i32, (i32, Vec3, i32, bool)>,
+    /// each unit circling its target to spoil the aim of the shots it takes (`[ANV-STRAFE]`): the way round it last
+    /// took (+1 anticlockwise, -1 clockwise). Kept only for the units circling at the last look
+    pub strafe: BTreeMap<i32, f32>,
     /// (our kind, their unit) a step was walked for and no shot came from the place: the engine's verdict that this kind
     /// can't fire at that unit from below it. Each unit's script limits how high its gun can aim, and the AI interface does
     /// not show that limit (SCRIPT_SIGHT.md). Steps aimed at Thugs on the plateau 145-190 above, 49-130 out, ended at the
@@ -927,6 +930,7 @@ impl Brain {
             lab_none: Default::default(),
             ctr: Counters::default(),
             step_at: Default::default(),
+            strafe: Default::default(),
             out_of_aim: Default::default(),
             quiet: Default::default(),
             aim: Default::default(),
@@ -2944,6 +2948,10 @@ impl Brain {
     }
 
     pub fn on_idle(&mut self, g: &mut Game, u: i32) {
+        // a party member at its leg: the party walks on once all are there
+        if self.army.raid.contains_key(&u) {
+            self.raid_gather(g);
+        }
         // a build order ended with nothing of its kind standing there: the engine gave it up (when, and where the
         // builder stood, tell why)
         if let Some(o) = self.world.own.get(&u) {
@@ -2991,6 +2999,8 @@ impl Brain {
     }
 
     pub fn on_destroyed(&mut self, g: &mut Game, u: i32, attacker: i32) {
+        // a party member lost: the rest may be standing at the leg waiting for it (asked after it leaves our units)
+        let gather = self.army.raid.contains_key(&u);
         self.plan_was.remove(&u);
         self.plan_lost.remove(&u);
         // a building of ours lost is a job more (its ground to take again), weighed by the builder nearest it, as a
@@ -3105,6 +3115,10 @@ impl Brain {
         *self.force_cache.borrow_mut() = None;
         self.claims.retain(|c| c.2 != u);
         self.fac_order.remove(&u);
+        if gather {
+            self.army.raid.remove(&u);
+            self.raid_gather(g);
+        }
     }
 
     /// Our commander's D-gun, fired as a player fires it: at the enemy whose blast kills the most value, our own units
@@ -3591,6 +3605,7 @@ impl Brain {
         let (mut ended, mut began, mut out, mut arrived) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut quiet = BTreeSet::new();
+        let mut strafe: BTreeMap<i32, f32> = BTreeMap::new();
         // the target each unit fires at is ours to choose, as a player's is (owner, 2026-12-04: "targeting should
         // absolutely not be automatic"). Square law: an enemy's worth killing first is the damage it deals our army each
         // second over the seconds it takes to kill (Lanchester: the fire it takes off us per second of ours spent). Its
@@ -3841,6 +3856,127 @@ impl Brain {
                     .and_then(|e| self.def(e.def))
                     .is_some_and(|ed| self.defs.range_vs(ed, d) > self.defs.range_vs(d, ed))
             });
+            // circling its target, as players run boats and heavy vehicles under fire (owner, 2026-12-08: "with boats +
+            // heavy non atrillery vehicles the movement should be circular to avoid projectiles"): a shell is aimed where
+            // the unit stood when it was fired, so a unit that moves its own radius and the shell's blast radius before
+            // the shell lands takes nothing from it. Worth it only when that holds for what hits it: every gun of the
+            // shooters (seen ones; one in the dark leaves the case unknown, and the unit holds) flies slower than that
+            // (`speed`), and none hits on the instant or tracks (`always_hits`). And only when it fires on: its target stays
+            // in reach round the circle and its guns turn to the side, the target square to its motion inside every
+            // mount's cone (`arc`, the cosine of the half-angle: at most 0 about the front). A unit walking a step, in a
+            // pull-back or sent away keeps that order
+            let dodges = hit
+                && !hits.is_empty()
+                && hits.iter().all(|a| {
+                    self.world.enemies.get(a).filter(|e| e.los || e.radar).and_then(|e| self.def(e.def).map(|ed| (e, ed))).is_some_and(|(e, ed)| {
+                        let dist = e.pos.d2(&o.pos);
+                        let mut guns = self.defs.can_hit(ed, d).peekable();
+                        guns.peek().is_some()
+                            && guns.all(|w| {
+                                !w.always_hits && w.speed > 0.0 && d.speed * dist / w.speed > d.radius + w.aoe
+                            })
+                    })
+                });
+            let turns = d.weapons.iter().filter(|w| !w.shield && !w.manual).all(|w| {
+                // the target square to the motion: at right angles to the front, on the side its cone looks to
+                w.arc <= 0.0 || w.main_dir[0].abs() >= w.arc
+            });
+            // its own range kept (players hold a unit that outranges its target at the edge of its range, out of the
+            // target's: the target's guns never reach it while its own do): a unit inside what its target reaches by the
+            // next look (its reach and its walk in that time), whose own reach still covers the target from beyond that,
+            // steps back along the line to its own edge when less of their fire reaches it there (every enemy seen,
+            // not the target alone: a step back into another's reach is no gain). Weighed only in that case, so a unit out
+            // of reach, or outranged, or level costs nothing more
+            let mut kited = false;
+            if let (None, Some(&(_, _, _, _, e, ed))) = (walking, best) {
+                let ours = self.defs.range_vs(d, ed);
+                let theirs = self.defs.range_vs(ed, d);
+                let closes = theirs + ed.speed * dt;
+                let dist = e.pos.d2(&o.pos);
+                if self.army.mode != "retreat"
+                    && !self.army.away(&u)
+                    && d.speed > 0.0
+                    && self.defs.dps(ed, d) > 0.0
+                    && dist <= closes
+                    && ours > closes
+                {
+                    let (rx, rz) = (o.pos.x - e.pos.x, o.pos.z - e.pos.z);
+                    let k = ours / rx.hypot(rz).max(f32::EPSILON);
+                    let (x, z) = (e.pos.x + rx * k, e.pos.z + rz * k);
+                    let to = Vec3 { x, y: g.elevation(x, z), z };
+                    let fire_at = |p: &Vec3| -> f32 {
+                        self.world
+                            .enemies
+                            .values()
+                            .filter(|x| x.los || x.radar)
+                            .filter_map(|x| self.def(x.def).map(|xd| (x, xd)))
+                            .filter(|(x, xd)| x.pos.d2(p) <= self.defs.range_vs(xd, d) + xd.speed * dt)
+                            .map(|(_, xd)| self.defs.dps(xd, d))
+                            .sum()
+                    };
+                    let (here, there) = (fire_at(&o.pos), fire_at(&to));
+                    if there < here && clear_from(e, ed, to.x, to.z, to.y + d.radius) {
+                        kited = true;
+                        steps.push((
+                            u,
+                            to,
+                            format!(
+                                "[ANV-KITE] f={} u={u} {} at ({:.0},{:.0}) #{} {} dist={dist:.0} theirs={theirs:.0} ours={ours:.0} fire={here:.0}->{there:.0} -> ({:.0},{:.0})",
+                                g.frame, d.name, o.pos.x, o.pos.z, e.id, ed.name, to.x, to.z
+                            ),
+                        ));
+                    }
+                }
+            }
+            if let (false, true, true, true, Some(&(_, _, _, _, e, ed))) = (kited, dodges, turns, walking.is_none(), best) {
+                if self.army.mode != "retreat" && !self.army.away(&u) && d.speed > 0.0 {
+                    let reach = self.defs.range_vs(d, ed);
+                    // round its own edge when that is beyond the target's reach (`ANV-KITE`), otherwise where it stands
+                    let r = if reach > self.defs.range_vs(ed, d) { reach } else { e.pos.d2(&o.pos).min(reach) };
+                    // one look's walk round the circle, as an angle
+                    let th = (d.speed * dt / r.max(d.radius.max(1.0))).min(std::f32::consts::FRAC_PI_2);
+                    let (rx, rz) = (o.pos.x - e.pos.x, o.pos.z - e.pos.z);
+                    let k = r / rx.hypot(rz).max(f32::EPSILON);
+                    let at = |side: f32| {
+                        let (c, sn) = (th.cos(), (side * th).sin());
+                        let (x, z) = (e.pos.x + (rx * c - rz * sn) * k, e.pos.z + (rx * sn + rz * c) * k);
+                        Vec3 { x, y: g.elevation(x, z), z }
+                    };
+                    // the way round with less of their fire on its place: the damage a second of every enemy seen that
+                    // reaches it there; equal, the way it went last
+                    let fire = |p: &Vec3| -> f32 {
+                        self.world
+                            .enemies
+                            .values()
+                            .filter(|x| x.los || x.radar)
+                            .filter_map(|x| self.def(x.def).map(|xd| (x, xd)))
+                            .filter(|(x, xd)| x.pos.d2(p) <= self.defs.range_vs(xd, d))
+                            .map(|(_, xd)| self.defs.dps(xd, d))
+                            .sum()
+                    };
+                    let was = self.strafe.get(&u).copied().unwrap_or(1.0);
+                    let mut ways: Vec<(f32, f32, Vec3)> = [was, -was]
+                        .into_iter()
+                        .map(|sd| at(sd))
+                        .zip([was, -was])
+                        .filter(|(p, _)| clear_from(e, ed, p.x, p.z, p.y + d.radius))
+                        .map(|(p, sd)| (fire(&p), sd, p))
+                        .collect();
+                    // a stable sort: on equal fire the way it went last stays first
+                    ways.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    if let Some(&(f, sd, to)) = ways.first() {
+                        strafe.insert(u, sd);
+                        steps.push((
+                            u,
+                            to,
+                            format!(
+                                "[ANV-STRAFE] f={} u={u} {} at ({:.0},{:.0}) #{} {} r={r:.0} side={sd:+.0} fire={f:.0} shooters={} -> ({:.0},{:.0})",
+                                g.frame, d.name, o.pos.x, o.pos.z, e.id, ed.name, hits.len(), to.x, to.z
+                            ),
+                        ));
+                    }
+                }
+            }
             let is_short = !in_reach && !fired && short.is_some();
             if let (false, false, Some((dist, at, reach, dy, eid))) = (in_reach, fired, short) {
                 // a player walks a unit that can't fire from where it holds to where it can; on hold position it never
@@ -3896,6 +4032,7 @@ impl Brain {
         self.step_at.extend(began);
         self.out_of_aim.extend(out);
         self.quiet = quiet;
+        self.strafe = strafe;
         // each unit's target, sent only when its pick changed: BAR's set-target holds through move and fight orders and
         // is dropped by the game only when the target dies or leaves sight and radar (`unit_target_on_the_move.lua`)
         for (u, e, note) in aims {

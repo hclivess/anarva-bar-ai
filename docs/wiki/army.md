@@ -424,6 +424,22 @@ Every slow update (mod.rs:1513), for each member:
   the first place with a clear shot, and is sent there (`move_to`): `[ANV-STEP] f= u= <name> at (x,z) #target dist= dy=
   reach= -> (x,z)` (mod.rs:2716). Not while the army retreats or the member is away, and not while a step is under way:
   ordered again toward a moving target the step never ended (rs253), nor at another target (rs257).
+- **Its own range kept** (owner, 2026-12-08: "are you still handling attack range wisely?"): a member inside what its
+  target reaches by the next look (the target's reach on it plus its walk in one look), whose own reach still covers the
+  target from beyond that, steps back along the line to its own range's edge when less fire of every enemy seen (each by
+  its reach plus one look's walk) reaches it there, and the shot from there is clear. Weighed only in that case. Before,
+  nothing stepped a unit back: it stood where the army's order left it, often inside a shorter gun's reach.
+  `[ANV-KITE] f= u= <name> at (x,z) #eid <name> dist= theirs= ours= fire=<here>-><there> -> (x,z)`. In memory on v1a12's
+  tape (25 min, both teams): 218 steps, Warriors off Halberds (325 against 300), Fatboys off Arrows (700 against 575),
+  each from 360-440 dps of their fire to none.
+- **Circling** (owner, 2026-12-08: "with boats + heavy non atrillery vehicles the movement should be circular to avoid
+  projectiles and rotate bodies"): when every recent hitter is seen and every gun of theirs that can hit the unit is
+  dodgeable (`speed x flight time > radius + blast`, not `always_hits`), and every mount of the unit can fire square to
+  its motion (`Weapon::arc`, `main_dir`: `UnitDef_WeaponMount_getMaxAngleDif`/`getMainDir`, read once), it walks one
+  look's way round its target, at its own range's edge when that is beyond the target's reach, otherwise where it
+  stands, the side with less of their fire on it (equal: the side it took last, `Brain::strafe`). Not when it kept its
+  range this look, nor in a pull-back or away: `[ANV-STRAFE] f= u= <name> at (x,z) #eid <name> r= side= fire= shooters=
+  -> (x,z)`.
 - **Out of aim**: a step is due by its walk plus one reload, and on reaching the place one reload more (rs255). It ends on a
   shot or the target gone. No shot by then: `[ANV-NOREACH] f= u= <name> at (x,z) #target: no shot from its step`
   (mod.rs:2615), and (our kind, their unit) goes into `out_of_aim` (mod.rs:144): a unit's script limits how high its gun
@@ -441,7 +457,10 @@ Raiders the body cannot catch are run down by members faster than them (rs046: o
   (army.rs:1124; rs054).
 - **Targets:** every armed or builder mobile ground enemy in sight or on radar on our side, not already hunted (rs090: a
   Rezzer raising our dead).
-- **Hunters:** free members (not away) faster than the raider, nearest first, added one at a time until a set pays:
+- **Hunters:** free members (not away) faster than the raider, nearest first; the fewest that pass the time test and
+  beat what can reach the raider are found by halving over the counts (the force model asked log2(n) times, not once per
+  count: v1a12 at 17:00 asked `hunt.force` 14,239 times a minute with 38 members at home; replayed with halving, 1,316),
+  and that set is weighed:
   ```
   t     = farthest hunter's distance out of reach / (slowest hunter's speed - raider's speed)
   skip if t > the raider's run to the midline           (rs050: t=689 s after an Instigator)
@@ -484,7 +503,12 @@ v     = (worth - loss) / the slowest member's trip
 Spots are taken in order of an upper bound (worth / the quickest trip) and the search stops once no spot left can beat
 the best found. The best spot with v > 0 gets the party: `[ANV-RAIDP] f= sent n= of <free> to (x,z) v=`; with none,
 `[ANV-RAIDP] none` says why (no free member, extractors known, those no party wins at, those worth under the loss). Members
-walk the queued steps round the towers and, in reach of the extractor, get it as their target; never an attack-move
+walk the steps round the towers together: each is given the first leg only, and the next once every living member stands
+idle at this one (`raid_gather`, on the engine's idle event and on a member's death, nothing per tick): `[ANV-GATHER] f=
+n= at (x,z) -> <next leg|the spot> legs left=`. A player sends a party with a gather wait at each waypoint ("P" mode);
+the engine's gather wait reads the player's selection (Recoil `CWaitCommandsAI::GatherWait`), which an AI has none of,
+so the waiting is ours. Given the whole way queued, each walked it at its own speed and they came strung out. Ctrl-move
+(group speed) is in `SelectedUnitsAI` too and is not open to an AI either. Members and, in reach of the extractor, get it as their target; never an attack-move
 (owner, 2026-12-07: "YOU STILL DONT SEEM TO AVOID SENTRIES WHEN RAIDING, THERE ARE A LOT OF OPEN SPOTS"). The party stays
 until its target is gone from what we know of theirs (`the target is gone`, `the extractor is gone` before 2026-12-08; a spot counted done once inside a
 member's sight ended parties with the extractor standing behind a rise: vs104, 48 parties, none killed), then weighs

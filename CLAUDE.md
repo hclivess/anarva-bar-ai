@@ -14,6 +14,23 @@ FUCKING BARB" / "WRITE TO CLAUDE.MD : ALWAYS COMPARE YOURSELF TO PLAYERS, NOT BA
   measure. Its numbers appear only as the situation we faced.
 - A spectator brief says this too; a tool that still prints a BARb comparison is a bug, fixed at once.
 
+## LEAN AND EVENT-BASED: A BASIC REQUIREMENT
+
+Owner, 2026-12-08: "are you still keeping leanness? no more 15k updates per frame?" / "keep leanness in claude.md as a
+basic requirement" / "event-based wherever possible".
+
+- **Leanness is a requirement of every change, not an optimisation done later.** No part runs `CALLS_MAX` (13,000) times
+  a game minute or more. A change that breaks this is not done, however well it plays.
+- **Event-based wherever possible.** A decision is taken again when an event says its inputs changed: a unit created,
+  finished, idle, damaged or destroyed, an enemy entering or leaving sight or radar, an order done, a building landing
+  near a path. It is not taken again because a timer fired. Where no event exists, re-decide only on a named change
+  (the target moved farther than one tick's walk, the count of members changed). Never "every look, to be safe".
+- **Search, don't sweep.** A size or count that wins is found by halving (the raid party, the hunt), never by trying
+  every count from one up. Work grows with what changed, never with what exists.
+- **Checked on the real game too, not only on the gate tape.** Every real game's `[ANV-TIME] jobs` lines are read for
+  any part at `CALLS_MAX` or more (v1a12, 17:00: `hunt.force` 14,239 a minute while the v1a04 gate tape passed: the gate
+  tape never met an army of 38 at home against theirs). A breach found in a game is fixed before the next game.
+
 ## EVERY PART FEEDS BACK, NOTHING STALE
 
 Owner, 2026-12-03: "EVERY PART OF THE SYSTEM MUST FEED BACK INTO THE RELEVANT PARTS, LEAVING NOTHING STALE".

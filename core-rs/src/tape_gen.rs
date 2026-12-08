@@ -1287,6 +1287,38 @@ unsafe extern "C" fn w_UnitDef_WeaponMount_getWeaponDef(id: c_int, unitDefId: c_
     }
 }
 
+unsafe extern "C" fn w_UnitDef_WeaponMount_getMainDir(id: c_int, unitDefId: c_int, weaponMountId: c_int, return_posF3_out: *mut c_float) {
+    let mut k = String::from("UnitDef_WeaponMount_getMainDir");
+    tape::kn(&mut k, unitDefId as f64);
+    tape::kn(&mut k, weaponMountId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().UnitDef_WeaponMount_getMainDir.expect("UnitDef_WeaponMount_getMainDir"))(id, unitDefId, weaponMountId, return_posF3_out));
+        let mut a = Ans::default();
+        a.arr_f32(return_posF3_out, 3);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "UnitDef_WeaponMount_getMainDir");
+        a.put_f32(&mut j, return_posF3_out, 3);
+    }
+}
+
+unsafe extern "C" fn w_UnitDef_WeaponMount_getMaxAngleDif(id: c_int, unitDefId: c_int, weaponMountId: c_int) -> c_float {
+    let mut k = String::from("UnitDef_WeaponMount_getMaxAngleDif");
+    tape::kn(&mut k, unitDefId as f64);
+    tape::kn(&mut k, weaponMountId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().UnitDef_WeaponMount_getMaxAngleDif.expect("UnitDef_WeaponMount_getMaxAngleDif"))(id, unitDefId, weaponMountId));
+        let mut a = Ans::default();
+        a.n(r as f64);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "UnitDef_WeaponMount_getMaxAngleDif");
+        a.get_n(&mut j) as c_float
+    }
+}
+
 unsafe extern "C" fn w_UnitDef_WeaponMount_getOnlyTargetCategory(id: c_int, unitDefId: c_int, weaponMountId: c_int) -> c_int {
     let mut k = String::from("UnitDef_WeaponMount_getOnlyTargetCategory");
     tape::kn(&mut k, unitDefId as f64);
@@ -2666,6 +2698,8 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.UnitDef_MoveData_getSpeedModClass = Some(w_UnitDef_MoveData_getSpeedModClass);
     c.UnitDef_getWeaponMounts = Some(w_UnitDef_getWeaponMounts);
     c.UnitDef_WeaponMount_getWeaponDef = Some(w_UnitDef_WeaponMount_getWeaponDef);
+    c.UnitDef_WeaponMount_getMainDir = Some(w_UnitDef_WeaponMount_getMainDir);
+    c.UnitDef_WeaponMount_getMaxAngleDif = Some(w_UnitDef_WeaponMount_getMaxAngleDif);
     c.UnitDef_WeaponMount_getOnlyTargetCategory = Some(w_UnitDef_WeaponMount_getOnlyTargetCategory);
     c.getEnemyUnits = Some(w_getEnemyUnits);
     c.getEnemyUnitsInRadarAndLos = Some(w_getEnemyUnitsInRadarAndLos);

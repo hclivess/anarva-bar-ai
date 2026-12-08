@@ -98,6 +98,13 @@ pub struct Army {
     /// what a weighing that sent no party read (free members, enemies known, their buildings known): weighed again only
     /// once one of them moved
     pub raid_key: Option<(usize, usize, usize)>,
+    /// the party's way, walked together (`raid_gather`): the leg every member walks to now, and those after it. A player
+    /// sends a party with a gather wait at each waypoint (the "P" mode: the 1v1 winners' Gators and Flashes, 37 gather
+    /// waits in 17 deep-captured replays) so it arrives as one body, as the square law it was weighed by assumes; the
+    /// engine's gather wait reads the player's selection (Recoil `CWaitCommandsAI::GatherWait`), which an AI has none
+    /// of, so the waiting is ours
+    pub raid_leg: Option<Vec3>,
+    pub raid_legs: std::collections::VecDeque<Vec3>,
 }
 
 impl Army {
@@ -1376,10 +1383,56 @@ impl Brain {
                 .collect();
             near_all.sort_by(|x, y| x.0.total_cmp(&y.0));
             drop(_hr);
+            // the fewest nearest hunters that win, found by halving, as the raid party's (`raid_party`): weighed for every
+            // count from one up, each raider every tick was two force values per hunter tried, and most raiders beat
+            // every count (v1a12 17:00: `hunt.force` 14,239 calls a minute, an army of 38 at home against theirs). A count
+            // whose chase outruns the raider's run home is passed over, and none wins if the most that may chase does not
+            let (dx0, dz0) = (enemy_home.x - home.x, enemy_home.z - home.z);
+            let span0 = (dx0 * dx0 + dz0 * dz0).sqrt().max(f32::EPSILON);
+            let to_mid0 = (span0 / 2.0 - ((rpos.x - home.x) * dx0 + (rpos.z - home.z) * dz0) / span0).max(0.0);
+            let chase = |k: usize| -> Option<f32> {
+                let hs = cands[..k].iter().map(|p| p.2.speed).fold(f32::MAX, f32::min);
+                let far = cands[..k].iter().map(|p| (p.1.d2(&rpos) - p.2.range_ground).max(0.0)).fold(0.0, f32::max);
+                let t = far / (hs - rd.speed).max(f32::EPSILON);
+                (t <= to_mid0 / rd.speed.max(f32::EPSILON)).then_some(t)
+            };
+            let ks: Vec<usize> = (1..=cands.len()).filter(|&k| chase(k).is_some()).collect();
+            let wins = |k: usize| -> bool {
+                let Some(t) = chase(k) else { return false };
+                let us = super::econ::merge_kinds(&cands[..k].iter().map(|p| (p.2.id, 1.0)).collect::<Vec<_>>());
+                let them: Vec<(i32, f32)> = armed
+                    .iter()
+                    .filter_map(|&(id, dist, reach, speed, u)| {
+                        let near = reach + speed * t;
+                        (dist <= near + u).then(|| (id, if u > near { (near / u).powi(2) } else { 1.0 }))
+                    })
+                    .collect();
+                let them = super::econ::merge_kinds(&them);
+                let _hf = super::econ::TimeOnDrop::new(self, "hunt.force");
+                self.force_of(&us, &them).strength() > self.force_of(&them, &us).strength()
+            };
+            let want = match ks.last() {
+                Some(&top) if wins(top) => {
+                    let (mut lo, mut hi) = (0, ks.len() - 1);
+                    while lo < hi {
+                        let mid = (lo + hi) / 2;
+                        if wins(ks[mid]) {
+                            hi = mid;
+                        } else {
+                            lo = mid + 1;
+                        }
+                    }
+                    ks[hi]
+                }
+                _ => 0,
+            };
             let mut picked: Vec<(i32, Vec3, &Def)> = Vec::new();
             let mut done = None;
-            for cnd in cands {
+            for cnd in cands.iter().copied().take(want) {
                 picked.push(cnd);
+                if picked.len() < want {
+                    continue;
+                }
                 // one entry per kind, as the tower's raid is (`merge_kinds`): force_of weighs each pair of entries, and the
                 // hunters and their armed units one by one were 642 force values in one hunt (rs273 Glitters replayed,
                 // 14:00: `hunt.force=31/642` ms)
@@ -1531,6 +1584,34 @@ impl Brain {
     /// do; it costs what the square law says they lose. Valued over the trip, the best spot that pays is taken; the party
     /// stays on it until the spot is seen with nothing of theirs left, then weighs again from where it stands, and comes
     /// back to the body when nothing pays or what it meets beats it
+    /// The party's gather at its leg, on an event only: a member went idle (it reached the leg, or its order ended) or one
+    /// died (the rest may stand waiting for it). When every living member is idle, all walk on to the next leg; after
+    /// the last, the party is at its spot and `raid_party` fires on it. Asked of the party's members alone, a handful of
+    /// order counts per event, nothing per tick
+    pub fn raid_gather(&mut self, g: &mut Game) {
+        let Some(leg) = self.army.raid_leg else { return };
+        let party: Vec<i32> = self.army.raid.keys().copied().filter(|u| self.world.own.contains_key(u)).collect();
+        if party.is_empty() || party.iter().any(|&u| g.unit_order_count(u) > 0) {
+            return;
+        }
+        let next = self.army.raid_legs.pop_front();
+        g.log(&format!(
+            "[ANV-GATHER] f={} n={} at ({:.0},{:.0}) -> {} legs left={}",
+            g.frame,
+            party.len(),
+            leg.x,
+            leg.z,
+            next.map_or("the spot".to_string(), |p| format!("({:.0},{:.0})", p.x, p.z)),
+            self.army.raid_legs.len()
+        ));
+        self.army.raid_leg = next;
+        if let Some(p) = next {
+            for &u in &party {
+                g.move_to(u, p, 0);
+            }
+        }
+    }
+
     fn raid_party(&mut self, g: &mut Game) {
         let f = g.frame;
         let ev = self.defs.e_per_m;
@@ -1653,7 +1734,7 @@ impl Brain {
                                     self.aim.insert(u, id);
                                 }
                             }
-                            _ if g.unit_order_count(u) == 0 && p.d2(&spot) > reach => {
+                            _ if self.army.raid_leg.is_none() && g.unit_order_count(u) == 0 && p.d2(&spot) > reach => {
                                 g.move_to(u, spot, 0);
                             }
                             _ => {}
@@ -1672,6 +1753,8 @@ impl Brain {
                     ));
                     self.army.raid.clear();
                     self.army.raid_key = None;
+                    self.army.raid_leg = None;
+                    self.army.raid_legs.clear();
                     if beaten {
                         return;
                     }
@@ -1682,6 +1765,8 @@ impl Brain {
             g.log(&format!("[ANV-RAIDP] f={f} end: the party is dead"));
             self.army.raid.clear();
             self.army.raid_key = None;
+            self.army.raid_leg = None;
+            self.army.raid_legs.clear();
         }
         // each free member: id, place, def, speed, value, hp, half width
         let free: Vec<(i32, Vec3, i32, f32, f32, f32, f32)> = self
@@ -1904,13 +1989,19 @@ impl Brain {
                     at.x,
                     at.z
                 ));
-                // walked step by step round the towers (queued moves; never an attack-move)
+                // walked leg by leg round the towers, together: each member is given the first leg only, and the next
+                // once every member stands idle at this one (`raid_gather`, on the engine's idle event; never an
+                // attack-move). Given the whole way queued, each walked it at its own speed and they came strung out
+                let mut legs: std::collections::VecDeque<Vec3> = path.iter().copied().collect();
+                let first = legs.pop_front();
                 for &u in &party {
-                    for (i, &p) in path.iter().enumerate() {
-                        g.move_to(u, p, if i == 0 { 0 } else { crate::game::OPT_SHIFT });
+                    if let Some(p) = first {
+                        g.move_to(u, p, 0);
                     }
                     self.army.raid.insert(u, at);
                 }
+                self.army.raid_leg = first;
+                self.army.raid_legs = legs;
                 self.army.raid_sent = f;
                 self.army.raid_key = None;
             }

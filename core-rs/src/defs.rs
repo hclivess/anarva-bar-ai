@@ -48,6 +48,12 @@ pub struct Weapon {
     pub proximity: f32,
     /// instant-hit or tracking: can't be dodged by moving
     pub always_hits: bool,
+    /// the mount's firing cone: the cosine of half its angle about `main_dir` (`UnitDef_WeaponMount_getMaxAngleDif`, the
+    /// engine's `maxMainDirAngleDif = cos(maxAngleDif / 2)`, -1 for a gun that fires all round). A tape recorded before it
+    /// was read answers 0, a half-circle cone, which still fires square to the unit's motion
+    pub arc: f32,
+    /// the cone's centre in the unit's own axes (x right, z front; `UnitDef_WeaponMount_getMainDir`), forward when unread
+    pub main_dir: [f32; 3],
 }
 
 #[derive(Debug, Clone, Default)]
@@ -301,6 +307,9 @@ fn weapon(g: &Game, wd: i32) -> Weapon {
                     kind.as_str(),
                     "MissileLauncher" | "StarburstLauncher" | "TorpedoLauncher"
                 )),
+        // the def's own (no mount): all round, forward; a mount's are read with it
+        arc: -1.0,
+        main_dir: [0.0, 0.0, 1.0],
         kind,
     }
 }
@@ -603,6 +612,10 @@ impl Defs {
                 }
                 let mut w = read(wd);
                 w.only_target = cb!(g, UnitDef_WeaponMount_getOnlyTargetCategory, id, m);
+                w.arc = cb!(g, UnitDef_WeaponMount_getMaxAngleDif, id, m);
+                let mut md = [0.0f32; 3];
+                cb!(g, UnitDef_WeaponMount_getMainDir, id, m, md.as_mut_ptr());
+                w.main_dir = if md == [0.0; 3] { [0.0, 0.0, 1.0] } else { md };
                 if w.manual && d.has_dgun {
                     if d.dgun.as_ref().is_none_or(|o| o.reload > w.reload) {
                         d.dgun = Some(w);

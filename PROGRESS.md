@@ -5,6 +5,47 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-08: v1a12 lost at 18:15; leanness, range kept, circling, the party walks together
+
+### v1a12
+
+Real 1v1 on Comet Catcher Remake 1.8, Armada against BARb hard (Cortex): **loss at 18:15**, killed/lost 3,935/15,597
+(0.25), below the same-map winners on both economy and army from 3:00 ([spectator](docs/spectator/v1a12.md)). The
+v1a11 fixes acted: no false `[ANV-STUCK]` on the commander; 19 raid parties sent and 15 `beaten where it stands` (v1a11:
+42/41). Still open, by the note: a Converter at 1:14 (`[ANV-PICK] f=2221 convert:armmakr`) with 2 extractors to 4:15
+(winners 7 at 4:00); the army never attacked (`att=-` on all 748 lines), its `enemy=` ~1.5x the truth; energy wasted
+while metal stalled; their base never found (eighth game).
+
+### Leanness (owner: "are you still keeping leanness? no more 15k updates per frame?")
+
+No. v1a12's `[ANV-TIME] jobs` at 17:00: `hunt.force` 14,239 calls a minute, over `CALLS_MAX` (13,000), while the v1a04
+gate tape passed: it never met 38 members at home. The hunt weighed every prefix of its hunters; it now finds the
+fewest that win by halving. Replayed on v1a12 to 18:10: 14,239 -> 1,316. CLAUDE.md has a new section, *Lean and
+event-based: a basic requirement*: no part at `CALLS_MAX`, events over timers, halving over sweeps, and every real game's
+jobs lines read.
+
+### BARb's approach, read from its code
+
+`docs/barb_approach.md` (a research pass over upstream CircuitAI f4a6ca3a): fixed staggered cadences, decisions held as
+tasks and re-taken on events, a threat grid read in O(1), enemy groups by incremental k-means, squads sized by power
+against the second-strongest group, hunts bound to their target. Adopt as structure (no numbers): first the threat grid
+(our risk questions each walk the enemy list) and hunts held as tasks re-weighed on events.
+
+### Range kept, circling, the party together
+
+- Its own range kept (owner: "are you still handling attack range wisely?"): nothing stepped a unit back out of a shorter
+  gun's reach. Now `[ANV-KITE]`. In memory on v1a12's tape, 25 min: 218 steps (Warriors off Halberds, Fatboys off Arrows,
+  each 360-440 dps of their fire to none).
+- Circling under dodgeable fire (owner's remark on boats and heavy vehicles): `[ANV-STRAFE]`, only for units whose guns
+  all fire square to their motion (the mount's cone, newly read). 8 in memory; `play.rs` does not fly shells, so the
+  dodge is judged in real games (SCRIPT_SIGHT.md).
+- The raid party walks leg by leg, every member waiting at each leg for the rest (`[ANV-GATHER]`, on idle and death
+  events): the owner's "P" mode. The engine's gather wait and ctrl-move both read the player's selection, which an AI
+  lacks. 11 gathers in memory; the parties are mostly beaten on the way (500-3,000 from their spot), so the next fix is
+  what the send weighs (the threat grid).
+
+Tests 28 pass; perf_check v1a04 PASS (slowest frame 28 ms; the most `q:Unit_getPos@w.refresh` 12,795).
+
 ## 2026-12-08: v1a11 lost at 18:35; a builder at its frame is at work, a raid leaves no fight
 
 ### v1a11
