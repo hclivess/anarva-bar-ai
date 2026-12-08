@@ -26,6 +26,10 @@ and [TACTICS.md](TACTICS.md).
 - `perf_check` v1a04 to 41:00: PASS, slowest frame 31 ms. v1a01/v1a02 still fail the growth rule by 3-30% in a few
   minutes past their first half, as before these changes. In memory 60 minutes run in 13.1 s (team 0 at 49 extractors,
   team 1 at 9). Tests 27/27.
+- **Scouts again after a death on the road.** One Tick dead at (5215,1529) at 8:52 held every road to their starts closed
+  until 25:59: a death point was let go only when one of ours saw it (82 members weighed, none sent). A first death is
+  now let go once we know more of their buildings than at the death; a second within a sight of one before still holds
+  until seen (gate06's ten dead in turn). Replayed v1a04 to 30:00: 63 sends (the tape had 12; replayed orders don't move).
 - **v1a04 is the new gate tape** (`perf_check runs/v1a04/g00:0 --to 41:00`): v2a03 leaves its tape at 6:00.
 
 ## 2026-12-08: v1a02 lost at 22:40; nothing runs 13,000 times a minute; their commander hunted; spots counted once

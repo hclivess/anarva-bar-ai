@@ -63,7 +63,8 @@ pub struct Army {
     /// at its speed from that frame (`Brain::com_hunt`)
     pub looked: Vec<(Vec3, f32, i32)>,
     pub looked_eco: f32,
-    /// where our scouts died on the way, with what we had seen of them then: the road past it is held by something we
+    /// where our scouts died on the way, with what we had seen of them then (infinite for a second death within a sight
+    /// of one before: something stands there): the road past it is held by something we
     /// did not see, and another scout down it dies the same (rs122: from 4:53 every scout went to (218,1812), 12 Pawns
     /// and 2 Fleas one after another, ~1000 metal, `looked` frozen at 19; rs120 7 to (429,1287); rs121 5 of 6)
     pub scout_dead: Vec<(Vec3, f32)>,
@@ -2012,7 +2013,11 @@ impl Brain {
             .values()
             .filter_map(|o| self.def(o.def).filter(|d| d.los > 0.0).map(|d| (o.pos, d.los)))
             .collect();
-        self.army.scout_dead.retain(|&(p, _)| !sights.iter().any(|(q, r)| q.d2(&p) <= *r));
+        // That alone held one send at most where something stands on the road (gate06 above), so a second death within a
+        // sight of the first is kept until one of ours sees it (`then` infinite). Held only by sight, one death closed the
+        // road for good: v1a04, one Tick dead at (5215,1529) at 8:52 with 1,005 of their buildings known held every road to
+        // their starts closed until 25:59, 12,414 known by then, 82 members weighed and none sent through BARb's tier 2 and 3
+        self.army.scout_dead.retain(|&(p, then)| seen <= then && !sights.iter().any(|(q, r)| q.d2(&p) <= *r));
         if self.army.scout_roads.0 != self.army.scout_dead {
             self.army.scout_roads = (self.army.scout_dead.clone(), BTreeMap::new());
         }
@@ -2024,7 +2029,9 @@ impl Brain {
                 // (rs100: a scout dead at (6983,1287) marked its target looked and the next went the same way and died)
                 let (died, _) = self.army.scout_at;
                 g.log(&format!("[ANV-SCOUT] f={f} end #{u} dead at ({:.0},{:.0}) on the way to ({:.0},{:.0}) seen={seen:.0} trail={}", died.x, died.z, at.x, at.z, self.army.looked.len()));
-                self.army.scout_dead.push((died, seen));
+                let (_, los) = self.army.scout_at;
+                let again = self.army.scout_dead.iter().any(|(p, _)| p.d2(&died) <= los);
+                self.army.scout_dead.push((died, if again { f32::INFINITY } else { seen }));
                 self.army.scout = None;
                 return;
             };
