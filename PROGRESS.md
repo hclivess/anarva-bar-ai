@@ -5,6 +5,26 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-08: stances, the decision tree and an API on the live page; what v1a14 shows
+
+The live page draws what each part was set to do (*Stances*: army metal ours, theirs and theirs as we thought, over the
+army's stance, with lanes for raid parties, hunts, the commander, builder retreats, guard posts, the lab and what the
+economy was short of) and *The decision tree as taken* (part > branch > outcome, links as wide as the times taken). The
+issue topics also show the same-map winners' average. Everything is under `/api` (`/api/flags` names what is wrong),
+and `tools/stances.py` prints it in `overview.py`. Unit names are the game's.
+
+What v1a14 (LOSS 18:10, Comet Catcher, against the 3 same-map 1v1 winners) shows, by `/api/flags`:
+- The army defended 73% of the game. At 10:00 it was the larger army (4,507 metal against a true 3,460), but it thought
+  the enemy had 5,053. The estimate ran 1.5x the truth or more on 442 of 718 looks (worst 2.3x), so the army held home.
+- It lost 97% of the army in 48 s at 11:15 (5,399 -> 151 metal), on defend at (4272,1904). It never rebuilt it.
+- The raid planner chose "no party" 238 times. 11 of its 12 parties were beaten where they stood, each about 24% of
+  the army.
+- Builders got 1,631 retreat orders (108 a minute). The economy was short of something 78% of the game.
+- Against the winners: no scouts or radar by 5:00 (they had 2-8 and 2-3), no defences (2-6), and fewer metal spots
+  held at 15:00.
+Next: the enemy estimate (`unseen`/`unknown_m`, where the uncommitted radar change also points), then what the army
+does as the larger army.
+
 ## 2026-12-08: v1a14 lost at 18:10; shot energy paid in memory; the live page's rates, energy, wind and sims
 
 **v1a14** (real 1v1, Comet Catcher Remake 1.8, Armada against BARb hard Cortex, commit cdb31fe): lost at 18:10.

@@ -46,7 +46,8 @@ def steps(run):
         ("ledger", "every game of the series cell by cell against the same-map winners, `v` where a game is worse than an "
          "earlier one reached: where a regression came in (PROCESS.md 5b)",
          PY + [t("ledger.py")] + (["--map", mapname(g)] if mapname(g) else []), ROOT, None),
-        ("issues", "each ask of the issues opened by hand (docs/issues_manual.json) and what this game did on it, against the same-map 1v1 winners", PY + [t("issues.py"), run], ROOT, None),
+        ("stances", "what each part of the AI was set to do: the army's stance by minute against what it thought they had and the truth, raids, hunts, the commander, retreats, guard posts, what the economy was short of", PY + [t("stances.py"), run], ROOT, None),
+    ("issues", "each ask of the issues opened by hand (docs/issues_manual.json) and what this game did on it, against the same-map 1v1 winners", PY + [t("issues.py"), run], ROOT, None),
     ("tiers", "when each side finished its first T2/T3 lab and first T2/T3 unit, next to the same-map 1v1 winners'",
          PY + [t("tiers.py"), run], ROOT, None),
         ("blind", "each of our losses: was its killer seen, heard, targeted (needs the deep capture)",

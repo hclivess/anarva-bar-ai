@@ -14,6 +14,20 @@ FUCKING BARB" / "WRITE TO CLAUDE.MD : ALWAYS COMPARE YOURSELF TO PLAYERS, NOT BA
   measure. Its numbers appear only as the situation we faced.
 - A spectator brief says this too; a tool that still prints a BARb comparison is a bug, fixed at once.
 
+## ALWAYS READ THE LIVE PAGE'S API TO FIND WHAT IS WRONG
+
+Owner, 2026-12-08: "everything that is displayed on the web interface should be available through some api so you can
+read it because obviously you need guidance" / "always use the web user interface api to also investigate what might be
+wrong with gameplay".
+
+- Every game is investigated through the live page's API, not only the logs: `http://localhost:8790/api?run=<run>` lists
+  everything; `/api/flags` is what is wrong (against the truth and the same-map winners); `/api/view/<key>[?at=m:ss]` is
+  any view of the page (stances, topics, tiers, pts...); `/api/text/<tool>` any overview tool; `/api/log/<TAG>` one
+  subsystem's lines. Without the server: `python -I tools/stances.py <run>` prints the flags and the decision tree.
+- Read `/api/flags` and the views before choosing the next change; a flag left unexplained is the first thing to work.
+- Everything new on the page is reachable through the API in the same step, and a pattern seen on the page that the
+  flags don't name becomes a flag.
+
 ## LEAN AND EVENT-BASED: A BASIC REQUIREMENT
 
 Owner, 2026-12-08: "are you still keeping leanness? no more 15k updates per frame?" / "keep leanness in claude.md as a

@@ -412,6 +412,10 @@ function renderNotes(D){
 // what the issues opened by hand talk about (#145 extractor upgrades and tech 2, #125 spots, turrets, defences, #48
 // scouting, radar, counter-intelligence, sight), each over the game: ours, the opponent's, each same-map 1v1 winner's
 let topicKey='';
+// the same-map winners' average every 10 s: the mean of those still playing (each its last value so far)
+function wavg(W,key){const out=[],end=Math.max(0,...W.map(w=>w[1]));
+ for(let t=0;t<=end;t+=10){const v=W.filter(w=>w[1]>=t).map(w=>{const p=(w[2][key]||[]).filter(q=>q[0]<=t);return p.length?p[p.length-1][1]:null}).filter(v=>v!=null);
+  if(v.length)out.push([t,+(v.reduce((a,b)=>a+b,0)/v.length).toFixed(1)])}return out}
 function renderTopics(D){
  const T=D.topics;if(!T)return;const k=JSON.stringify([T.us,T.them,RP&&RP.t,D.pts&&D.pts.length]);if(k===topicKey)return;topicKey=k;
  const cov=s=>(D.pts||[]).filter(p=>p[s]&&p[s].cov_sight!=null).map(p=>[p.t,p[s].cov_sight]);
@@ -419,7 +423,8 @@ function renderTopics(D){
  $('#topicnote').textContent=`each chart a thing an open issue asks about (the issue named), standing units every 5 s from the unit history · dashed: ${T.which} (deep capture), each to the end of the game it won`+(T.spots?` · the map has ${T.spots} metal spots`:'');
  $('#topics').innerHTML=T.defs.map(([key,iss,title,sub,unit])=>lineChart(`${esc(title)} <span class=mut style="font-weight:500">${esc(iss)}</span>`,esc(sub),
   [{n:NM.us,c:'var(--us)',pts:us[key]||[]},{n:NM.them,c:'var(--them)',pts:them[key]||[]}]
-  .concat(T.winners.map(([name,end,ser])=>({n:'winner '+name,c:'var(--mut)',dash:1,pts:ser[key]||[]}))),unit)).join('');
+  .concat(T.winners.map(([name,end,ser])=>({n:'winner '+name,c:'var(--mut)',dash:1,pts:ser[key]||[]})))
+  .concat(T.winners.length>1?[{n:`winners' average`,c:'var(--fg)',pts:wavg(T.winners,key)}]:[]),unit)).join('');
  for(const c of $('#topics').querySelectorAll('.card'))hoverTip(c,c.querySelector('.tip'));
 }
 
@@ -718,6 +723,112 @@ function tierChart(D){
  return `<div class=card style="grid-column:1/-1"><h2>Tier advancement</h2><p>when each side finished its first lab of tech 2 and 3 (square) and its first unit of that tech (circle), from the unit history every 5 s · grey lanes: ${esc(which)}, each to the end of the game it won</p>`+
   `<div class=lg><span><i style="background:var(--c4)"></i>T2</span><span><i style="background:var(--c7)"></i>T3</span></div><svg viewBox="0 0 ${W} ${H}">${g}</svg><div class=tip></div></div>`}
 
+// what each part of the AI was set to do, over the game (owner, 2026-12-08: "ALSO VISUALISE THE DEFENSE/OFFENSE STANCE
+// YOU DO FOR THE ARMY AND EVERYTHING ELSE"): the army's strength against what it thought the enemy had, under a band of
+// its stance; then one lane per part on the same clock. Colours in a fixed order per lane; every mark has a tooltip.
+const STANCE=['defend','intercept','raid','attack','retreat','hold'];
+const stC=(list,k)=>{const i=list.indexOf(k);return i<0?'var(--faint)':C(2+i%6)};
+let stKey='';
+// what is wrong in this game, read off the views below (the same as /api/flags): against the truth or the same-map winners
+function flagCard(D){const F=D.flags||[];if(!F.length)return '';
+ return `<div class=card style="grid-column:1/-1"><h2>What is wrong</h2><p>read off the views below · against the truth and the same-map 1v1 winners · the same as <a href="/api/flags?run=${encodeURIComponent(D.run)}">/api/flags</a>; every view: <a href="/api?run=${encodeURIComponent(D.run)}">/api</a></p><table style="width:100%;border-collapse:collapse;font-size:12.5px">`+
+  F.map(f=>`<tr style="border-top:1px solid var(--line)"><td style="padding:5px 8px;color:var(--mut);white-space:nowrap">${esc(f.when)}</td><td style="padding:5px 8px;color:var(--mut);white-space:nowrap">${esc(f.part)}</td><td style="padding:5px 8px;font-weight:600">${esc(f.what)}</td><td style="padding:5px 8px;color:var(--mut)">${esc(f.evidence)}</td></tr>`).join('')+'</table></div>'}
+function stanceChart(D){
+ const S=D.stances;if(!S||!S.army)return '';
+ const P=D.pts||[],tmax=RP?RP.end:Math.max(60,...P.map(p=>p.t),...S.army.map(a=>a[0]));
+ const cut=t=>!RP||t<=RP.t;
+ const W=1200,L=150,R=10,x=t=>L+(W-L-R)*t/tmax;let g='';
+ // panel 1: army metal, ours against the estimate and the truth
+ const PH=150,PT=8,truth=P.filter(p=>p.them&&p.them.army!=null).map(p=>[p.t,p.them.army]);
+ const A=S.army.filter(a=>cut(a[0])),ymax=nice(Math.max(1,...S.army.map(a=>Math.max(a[3]||0,a[4]||0)),...truth.map(p=>p[1]))*1.05);
+ const y=v=>PT+PH-PH*Math.min(v,ymax)/ymax;
+ for(let i=0,k=TK(ymax);i<=k;i++){const v=ymax*i/k;g+=`<line x1=${L} x2=${W-R} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-6} y=${y(v)+3} text-anchor=end>${TL(v)}</text>`}
+ 
+ const path=(pts,c,extra)=>pts.length?`<path d="${pts.map((p,i)=>`${i?'L':'M'}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join('')}" fill=none stroke="${c}" stroke-width=2 stroke-linejoin=round ${extra||''} />`:'';
+ g+=path(truth.filter(p=>cut(p[0])),'var(--them)');
+ g+=path(A.filter(a=>a[4]!=null).map(a=>[a[0],a[4]]),'var(--them)','stroke-dasharray="5 4"');
+ g+=path(A.filter(a=>a[5]!=null).map(a=>[a[0],a[5]]),'var(--mut)','stroke-dasharray="2 3"');
+ g+=path(A.filter(a=>a[3]!=null).map(a=>[a[0],a[3]]),'var(--us)');
+ for(const a of A.filter((_,i,l)=>l.length<120||i%Math.ceil(l.length/120)==0))
+  g+=`<rect x=${x(a[0])-3} y=${PT} width=6 height=${PH} fill=transparent data-u="<b>${mm(a[0])}</b> army ${esc(a[1])} with ${a[2]} units at (${a[6]}, ${a[7]})<br>ours ${Math.round(a[3])} · thought they had ${Math.round(a[4])} (unseen ${Math.round(a[5])})" />`;
+ // the stance band right under it
+ const BY=PT+PH+6,BH=14;
+ for(let i=0;i<A.length;i++){const a=A[i],t2=i+1<A.length?A[i+1][0]:a[0]+5;
+  g+=`<rect x=${x(a[0])} y=${BY} width=${Math.max(1,x(t2)-x(a[0]))} height=${BH} fill="${stC(STANCE,a[1])}" data-u="<b>${mm(a[0])}</b> army ${esc(a[1])} · ${a[2]} units · ours ${Math.round(a[3])} against ${Math.round(a[4])} thought" />`}
+ g+=`<text class=ax x=${L-6} y=${BY+11} text-anchor=end style="fill:var(--mut);font-size:11.5px">army stance</text>`;
+ // the lanes
+ const lanes=['Raid party','Hunts','Commander','Builders fled','Guard posts','Lab made','Economy short'],LT=BY+BH+10,LH=26;
+ const ly=i=>LT+LH*i;
+ lanes.forEach((n,i)=>{g+=`<rect x=${L} y=${ly(i)+3} width=${W-L-R} height=${LH-6} rx=4 fill="var(--grid)" /><text class=ax x=${L-6} y=${ly(i)+LH/2+4} text-anchor=end style="font-size:11.5px;fill:var(--mut)">${n}</text>`});
+ for(const r of S.raids.filter(r=>cut(r[0]))){const t2=r[1]==null?tmax:r[1];
+  g+=`<rect x=${x(r[0])} y=${ly(0)+6} width=${Math.max(3,x(t2)-x(r[0]))} height=${LH-12} rx=3 fill="${C(6)}" data-u="<b>${mm(r[0])}</b>–${r[1]==null?'':mm(r[1])} raid: ${r[2]} of ${r[3]} sent at ${esc(nameOf(D,r[6]))} (${r[4]}, ${r[5]})<br>ended: ${esc(r[7])}" />`}
+ for(const h of S.hunts.filter(h=>cut(h[0])))g+=`<circle cx=${x(h[0])} cy=${ly(1)+LH/2} r=4.5 fill="${C(4)}" stroke="var(--card)" stroke-width=1.5 data-u="<b>${mm(h[0])}</b> hunt ${esc(nameOf(D,h[1]))} with ${h[2]}" />`;
+ const CW=['fight','hold','leave','rescue','cloak on','cloak off'];
+ for(const c of S.com.filter(c=>cut(c[0])))g+=`<rect x=${x(c[0])-1.5} y=${ly(2)+5} width=3 height=${LH-10} rx=1 fill="${stC(CW,c[1])}" data-u="<b>${mm(c[0])}</b> commander: ${esc(c[1])} ${esc(c[2])}" />`;
+ const bin=(list,w)=>{const m={};for(const it of list)if(cut(it[0])){const b=Math.floor(it[0]/w);m[b]=(m[b]||0)+1}return m};
+ const F=bin(S.flee,10),fm=Math.max(1,...Object.values(F));
+ for(const [b,c] of Object.entries(F))g+=`<rect x=${x(b*10)} y=${ly(3)+5+(LH-10)*(1-c/fm)} width=${Math.max(1.5,x(10)-x(0)-1)} height=${(LH-10)*c/fm} fill="${C(7)}" data-u="<b>${mm(b*10)}</b> ${c} builder retreat orders in these 10 s" />`;
+ const PG=bin(S.posts.filter(p=>p[1]==='guard'),60),PHt=bin(S.posts.filter(p=>p[1]!=='guard'),60),pm=Math.max(1,...Object.values(PG),...Object.values(PHt));
+ for(const b of new Set([...Object.keys(PG),...Object.keys(PHt)])){const gd=PG[b]||0,ht=PHt[b]||0,w=Math.max(2,Math.min(x(b*60+60),W-R)-x(b*60)-2),h1=(LH-10)*gd/pm,h2=(LH-10)*ht/pm;
+  g+=`<rect x=${x(b*60)} y=${ly(4)+LH-5-h1} width=${w} height=${h1} fill="${C(2)}" data-u="<b>minute ${+b+1}</b> guard posts: ${gd} on guard, ${ht} on a hit" /><rect x=${x(b*60)} y=${ly(4)+LH-5-h1-h2} width=${w} height=${h2} fill="${C(7)}" data-u="<b>minute ${+b+1}</b> guard posts: ${gd} on guard, ${ht} on a hit" />`}
+ const FR=['fighter','constructor','scout'];
+ for(const [t,u,r] of (D.fac||[]).filter(f=>cut(f[0])))g+=`<circle cx=${x(t)} cy=${ly(5)+LH/2} r=4 fill="${stC(FR,r)}" stroke="var(--card)" stroke-width=1.5 data-u="<b>${mm(t)}</b> lab made ${esc(nameOf(D,u))} · ${esc(r)}" />`;
+ const EC=['nothing','energy','metal','energy and metal'],E=S.econ.filter(e=>cut(e[0]));
+ for(let i=0;i<E.length;i++){const e=E[i],t2=i+1<E.length?E[i+1][0]:(RP?RP.t:tmax);
+  g+=`<rect x=${x(e[0])} y=${ly(6)+6} width=${Math.max(1,x(t2)-x(e[0]))} height=${LH-12} fill="${stC(EC,e[1])}" data-u="<b>${mm(e[0])}</b>–${mm(t2)} ${esc(e[1])} short" />`}
+ const H=ly(lanes.length)+20,step=nice(tmax/60/10)*60;for(let t=0;t<=tmax+1;t+=step)g+=`<text class=ax x=${x(t)} y=${H-4} text-anchor=middle>${t/60}:00</text>`;
+ const key=(list,lab)=>list.map(k=>`<span><i style="background:${stC(list,k)}"></i>${esc(lab?lab(k):k)}</span>`).join('');
+ const used=l=>STANCE.filter(s=>S.army.some(a=>a[1]===s));
+ return `<div class=card style="grid-column:1/-1"><h2>Stances</h2><p>what each part of the AI was set to do · top: army metal, <b style="color:var(--us)">ours</b>, <b style="color:var(--them)">theirs (truth)</b>, theirs as we thought (dashed), of which unseen (dotted grey) · hover anything</p>`+
+  `<div class=lg>army: ${key(used())} · commander: ${key(CW.filter(c=>S.com.some(x=>x[1]===c)))}</div><div class=lg>lab: ${key(FR)} · economy short: ${key(EC)} · raids <span><i style="background:${C(6)}"></i>out</span> · posts <span><i style="background:${C(2)}"></i>on guard</span><span><i style="background:${C(7)}"></i>on a hit</span></div>`+
+  `<svg viewBox="0 0 ${W} ${H}">${g}</svg><div class=tip></div></div>`;
+}
+
+// the decision tree as it was taken (owner, 2026-12-08: "VISUALISE DECISIONS TOO AND THE DECISION TREE CIRCUIT"): each part
+// of the AI -> the branch it took -> the outcome, every link as wide as the times it was taken up to the cursor. A part's
+// block is as tall as the square root of its decisions (guard posts decide thousands of times, the lab a hundred), its
+// links share it linearly; what was decided in the last 30 s before the cursor is drawn solid, the rest faded.
+function circuit(D){
+ const S=D.stances;if(!S||!S.tree||!S.tree.length)return '';
+ const N=S.names,now=RP?RP.t:Infinity,E=S.tree.filter(e=>e[0]<=now),recent=now===Infinity?Math.max(...S.tree.map(e=>e[0]))-30:now-30;
+ const parts=[];const P={};
+ for(const [t,a,b,l] of E){let p=P[a];if(!p){p=P[a]={n:N[a],c:0,r:0,br:{}};parts.push(p)}p.c++;const rec=t>=recent;if(rec)p.r++;
+  let q=p.br[b];if(!q)q=p.br[b]={n:N[b],c:0,r:0,lf:{}};q.c++;if(rec)q.r++;let z=q.lf[l];if(!z)z=q.lf[l]={n:N[l],c:0,r:0};z.c++;if(rec)z.r++}
+ const ORDER=['Army','Raid planner','Lab','Builders',"Builders' plan",'Economy','Commander','Guard posts'];
+ parts.sort((a,b)=>(ORDER.indexOf(a.n)+99*(ORDER.indexOf(a.n)<0))-(ORDER.indexOf(b.n)+99*(ORDER.indexOf(b.n)<0)));
+ const W=1200,X0=150,X1=470,X2=800,NW=10,GAP=14,LG=3,MAXL=6;
+ const tot=parts.reduce((s,p)=>s+Math.sqrt(p.c),0),avail=900;let y=10,g='';
+ const band=(x1,y1,h1,x2,y2,h2,c,op,tip)=>{const m=(x1+x2)/2;
+  return `<path d="M${x1},${y1}C${m},${y1} ${m},${y2} ${x2},${y2}L${x2},${y2+h2}C${m},${y2+h2} ${m},${y1+h1} ${x1},${y1+h1}Z" fill="${c}" fill-opacity=${op} data-u="${tip}" />`};
+ parts.forEach((p,pi)=>{
+  const c=C(1+pi%8),H=Math.max(28,avail*Math.sqrt(p.c)/tot),k=H/p.c;
+  const brs=Object.values(p.br).sort((a,b)=>b.c-a.c);
+  // leaves: the largest per branch, the rest folded into "other"
+  let leaves=[];for(const b of brs){const l=Object.values(b.lf).sort((a,c)=>c.c-a.c);
+   const keep=l.slice(0,MAXL),rest=l.slice(MAXL);if(rest.length)keep.push({n:`${rest.length} others`,c:rest.reduce((s,z)=>s+z.c,0),r:rest.reduce((s,z)=>s+z.r,0)});
+   b.leaves=keep.filter(z=>!(z.n===b.n&&keep.length===1));leaves.push(...b.leaves.map(z=>[b,z]))}
+  const bh=brs.length,lh=leaves.length;
+  const bk=(H-GAP*0)/p.c;let by=y,ly=y,py=y;
+  // the part
+  g+=`<rect x=${X0-NW} y=${y} width=${NW} height=${H} rx=3 fill="${c}" data-u="<b>${esc(p.n)}</b>: ${p.c.toLocaleString()} decisions, ${p.r} in the last 30 s" />`;
+  g+=`<text x=${X0-NW-8} y=${y+H/2+4} text-anchor=end style="font-size:12.5px;font-weight:600;fill:var(--fg)">${esc(p.n)}</text><text class=ax x=${X0-NW-8} y=${y+H/2+17} text-anchor=end>${p.c.toLocaleString()}${p.r?` · ${p.r} now`:''}</text>`;
+  const bpos=new Map();
+  brs.forEach((b,i)=>{const h=Math.max(1.5,b.c*k),yy=by+i*LG;b.y=yy;
+   g+=band(X0,py,b.c*k,X1,yy,b.c*k,c,b.r?0.55:0.2,`<b>${esc(p.n)} → ${esc(b.n)}</b>: ${b.c.toLocaleString()} (${(100*b.c/p.c).toFixed(0)}%), ${b.r} in the last 30 s`);
+   g+=`<rect x=${X1} y=${yy} width=${NW} height=${h} rx=2 fill="${c}" />`;
+   g+=`<text x=${X1+NW+5} y=${yy+Math.min(h,24)/2+4} style="font-size:11.5px;fill:var(--fg)">${esc(b.n)} <tspan class=ax>${b.c.toLocaleString()}</tspan></text>`;
+   bpos.set(b,[yy,0]);py+=b.c*k;by+=Math.max(h,13)});
+  const LH=Math.max(H,lh*13),lk=LH/p.c;
+  for(const [b,z] of leaves){const bp=bpos.get(b),h=z.c*k,lhh=Math.max(1.5,z.c*lk),yy=ly;
+   g+=band(X1+NW,bp[0]+bp[1],h,X2,yy,lhh,c,z.r?0.6:0.16,`<b>${esc(p.n)} → ${esc(b.n)} → ${esc(nameOf(D,z.n))}</b>: ${z.c.toLocaleString()} (${(100*z.c/p.c).toFixed(1)}% of ${esc(p.n)}), ${z.r} in the last 30 s`);
+   bp[1]+=h;
+   g+=`<rect x=${X2} y=${yy} width=${NW} height=${lhh} rx=2 fill="${c}" fill-opacity=${z.r?1:.45} />`;
+   g+=`<text x=${X2+NW+6} y=${yy+Math.max(lhh,9)/2+4} style="font-size:11px;fill:${z.r?'var(--fg)':'var(--mut)'};font-weight:${z.r?600:400}">${esc(nameOf(D,z.n))} <tspan class=ax>${z.c.toLocaleString()}</tspan></text>`;
+   ly+=Math.max(lhh,13)}
+  y=Math.max(y+H,ly,by+brs.length*LG)+GAP+6});
+ return `<div class=card style="grid-column:1/-1"><h2>The decision tree as taken</h2><p>each part of the AI → the branch it took → the outcome, up to ${RP?mm(RP.t):'the end'} · links as wide as the times taken (a part's height ∝ √ its decisions) · solid: taken in the last 30 s · hover a link</p><svg viewBox="0 0 ${W} ${y}">${g}</svg><div class=tip></div></div>`;
+}
+
 function dcharts(D){
  const real=(D.pts||[]).map(p=>[p.t,p.them.army]);
  const A=(D.armyd||[]).filter((_,i,a)=>a.length<300||i%Math.ceil(a.length/300)==0);
@@ -736,7 +847,7 @@ function dcharts(D){
  const parts=['world','safety','builders','factories','army'],T=D.think||[];
  h+=barChart('Thinking time','seconds of computer time per game minute, by part · above 60 the game waits on us',
   T.map(r=>({t:Math.round(r[0]/60)-1,c:Object.fromEntries(parts.map((p,i)=>[p,r[i+1]/1000]))})),parts);
- h=tierChart(D)+rateCharts(D)+h;
+ h=flagCard(D)+stanceChart(D)+circuit(D)+tierChart(D)+rateCharts(D)+h;
  $('#dcharts').innerHTML=h;
  for(const c of $('#dcharts').children)hoverTip(c,c.querySelector('.tip'));
 }

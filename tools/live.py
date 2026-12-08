@@ -15,7 +15,7 @@ Read-only: the game and its record are never touched. Sources, per run:
                                                the engine's produced/used/wasted (`-` where the game publishes none)
   older games: build power from the unit history x runs/replays_deep.db unitdefs, converter capacity from each Anarva
   team's `[ANV-SIM] conv=`; the rest shows "-" (data.json `statsrc` names each stat's source, `totals` each team's)
-Serves /, /data.json, /map.json, /overview.json, /history.json and /log.json?tag= (?run=rs106; default the newest run).
+Serves /api (everything on the page: /api/flags, /api/view/<key>, /api/text/<tool>, /api/log/<TAG>), /, /data.json, /map.json, /overview.json, /history.json and /log.json?tag= (?run=rs106; default the newest run).
 The page's Replay plays the whole game back over game time: charts, tiles, units, decisions and checks up to the cursor.
   python tools/live.py [port]     (default 8790)
 """
@@ -26,6 +26,7 @@ import os
 import re
 import time
 import urllib.parse
+import sys
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 PORT = 8790
@@ -602,7 +603,7 @@ def data(run):
             result = rm.group(1).upper() + when
         status = result
     return {"run": run, "runs": names, "status": status, "result": result, "notes": notes(run), "swing": head, "pts": rows, "totals": totals, "statsrc": statsrc, "checks": checks, "army": army,
-            "units": units, "uframe": uframe, "starts": starts, "sides": sd, "of": of, "anarvas": n_anv, "hasmap": mapfile(run) is not None, "tiers": tiers(run, sd), "wtiers": winner_tiers(mapname(run)), "topics": topics(run), "issues": issue_view(run, text, rows, result, sd),
+            "units": units, "uframe": uframe, "starts": starts, "sides": sd, "of": of, "anarvas": n_anv, "hasmap": mapfile(run) is not None, "tiers": tiers(run, sd), "wtiers": winner_tiers(mapname(run)), "topics": topics(run), "stances": stances(run, text, dec["names"]), "issues": issue_view(run, text, rows, result, sd),
             "map": mapname(run), "maps": {r: mapname(r) for r in names},
             **dec}
 
@@ -1011,6 +1012,111 @@ def topics(run):
     return out
 
 
+_ST = {}
+
+
+def stances(run, text, unames=None):
+    """What each part of the AI was set to do, over the game (owner, 2026-12-08: "ALSO VISUALISE THE DEFENSE/OFFENSE
+    STANCE YOU DO FOR THE ARMY AND EVERYTHING ELSE"), from its own log lines; kept per infolog size:
+    army [t, stance, n, ours, enemy est., unseen, x, z] (`[ANV-ARMY]`); raids [t sent, t over, n, of, x, z, target,
+    how it ended] (`[ANV-RAIDP]`); hunts [t, def, n] (`[ANV-HUNT]`); com [t, what, detail] (`[ANV-SAFE]` armcom,
+    `[ANV-RESCUE]` to, `[ANV-CLOAK]`); flee [t, def] (builders' `[ANV-SAFE]` leave); posts [t, on] (`[ANV-POST]`);
+    econ [t, what is short] (`[ANV-DECIDE]`)."""
+    # every unit by its in-game name (owner, 2026-12-08: "use fucking real unit names not \"corak\""): Grunt, not corak
+    hn = lambda d: (unames or {}).get(d, d)  # noqa: E731
+    key = (run, len(text))
+    if key in _ST:
+        return _ST[key]
+    num = lambda s, k: float(m.group(1)) if (m := re.search(rf"\b{k}=(-?[\d.]+)", s)) else None  # noqa: E731
+    army = []
+    for m in re.finditer(r"\[ANV-ARMY\] f=(\d+) (\w+)(?: kept)? \((-?\d+),(-?\d+)\) n=(\d+)([^\n]*)", text):
+        r = m.group(6)
+        army.append([int(m.group(1)) // 30, m.group(2), int(m.group(5)), num(r, "ours"), num(r, "enemy"), num(r, "unseen"),
+                     int(m.group(3)), int(m.group(4))])
+    raids, open_ = [], None
+    for m in re.finditer(r"\[ANV-RAIDP\] f=(\d+) (sent|end|killed)([^\n]*)", text):
+        t, what, r = int(m.group(1)) // 30, m.group(2), m.group(3)
+        if what == "sent":
+            s = re.search(r"n=(\d+) of (\d+) to \((-?\d+),(-?\d+)\) v=\S+ (\S+)", r)
+            if s:
+                if open_:
+                    raids.append(open_ + [t, "sent again"])
+                open_ = [t, int(s.group(1)), int(s.group(2)), int(s.group(3)), int(s.group(4)), hn(s.group(5))]
+        elif open_:
+            why = r.split(": ", 1)[1].strip() if ": " in r else what
+            raids.append(open_ + [t, why])
+            open_ = None
+    if open_:
+        raids.append(open_ + [None, "still out"])
+    raids = [[r[0], r[6], r[1], r[2], r[3], r[4], r[5], r[7]] for r in raids]
+    hunts = [[int(f) // 30, hn(d), int(n)] for f, d, n in re.findall(r"\[ANV-HUNT\] f=(\d+) (\S+) #\d+ at \([^)]*\) n=(\d+)", text)]
+    com = []
+    for m in re.finditer(r"\[ANV-SAFE\] f=(\d+) armcom #\d+ (leave|hold|fight)( over)?([^\n]*)", text):
+        if not m.group(3):
+            com.append([int(m.group(1)) // 30, m.group(2), f"hp {num(m.group(4), 'hp') or 0:.0f}, taking {num(m.group(4), 'dps_in') or 0:.0f}/s"])
+    for f, x, z, what in re.findall(r"\[ANV-RESCUE\] f=(\d+) armcom #\d+ at \([^)]*\) to \((-?\d+),(-?\d+)\)[^\[]*\[save=(\S+)", text):
+        com.append([int(f) // 30, "rescue", f"to save {hn(what.split('@')[0])}"])
+    for f, onoff in re.findall(r"\[ANV-CLOAK\] f=(\d+) armcom #\d+ (on|off)", text):
+        com.append([int(f) // 30, "cloak " + onoff, ""])
+    com.sort(key=lambda c: c[0])
+    flee = [[int(f) // 30, hn(d)] for f, d in re.findall(r"\[ANV-SAFE\] f=(\d+) (\S+) #\d+ leave", text) if d != "armcom" and "com" not in d]
+    posts = [[int(f) // 30, on] for f, on in re.findall(r"\[ANV-POST\] f=(\d+) #\d+ (?:at|kept)[^\n]*? on=(\w+)", text)]
+    econ = []
+    for f, what in re.findall(r"\[ANV-DECIDE\] f=(\d+) u=\d+ ([a-z ]*?) short", text):
+        t = int(f) // 30
+        if not econ or econ[-1][1] != what:  # a change of what is short, not every builder asking
+            econ.append([t, what])
+    # the decision tree as taken: every decision line as [t, part, branch, leaf] (indices into `names`), so the page draws
+    # the circuit part -> branch -> outcome with each link as wide as the times it was taken up to the cursor
+    names, ix, tree = [], {}, []
+
+    def edge(f, part, branch, leaf):
+        ids = []
+        for n in (part, branch, leaf):
+            if n not in ix:
+                ix[n] = len(names)
+                names.append(n)
+            ids.append(ix[n])
+        tree.append([int(f) // 30] + ids)
+
+    for f, u, role in re.findall(r"\[ANV-FAC\] f=(\d+) execute (\S+) (\w+)", text):
+        edge(f, "Lab", role, hn(u))
+    for m in re.finditer(r"\[ANV-ARMY\] f=(\d+) (\w+)( kept)?", text):
+        edge(m.group(1), "Army", "kept" if m.group(3) else "chose again", m.group(2))
+    for f, what, r in re.findall(r"\[ANV-RAIDP\] f=(\d+) (\w+)([^\n]*)", text):
+        why = r.split(": ", 1)[1].strip() if what in ("end", "killed") and ": " in r else ""
+        if what == "sent":
+            why = "at " + (hn(m.group(1)) if (m := re.search(r" v=\S+ (\S+)", r)) else "?")
+        edge(f, "Raid planner", {"none": "no party", "sent": "party sent"}.get(what, "party over"),
+             (why or what) if what != "none" else "nothing worth the loss")
+    for f, kind in re.findall(r"\[ANV-PICK\] f=(\d+)[^|\n]*\| (\w+):", text):
+        edge(f, "Builders", "picked", kind)
+    for f, how, r in re.findall(r"\[ANV-PLAN\] f=(\d+) u=\d+ (\w+)([^\n]*)", text):
+        why = re.match(r":\s*([a-z' ]+?)(?:\s+(?:since|where|\(|at|weighed|of|is)|[,:(]|$)", r)
+        edge(f, "Builders' plan", {"next": "went on", "back": "went on", "weighed": "weighed again",
+                                    "replanned": "weighed again", "skips": "weighed again"}.get(how, how),
+             (why.group(1).strip() if how == "stale" and why else how))
+    for f, what in re.findall(r"\[ANV-DECIDE\] f=(\d+) u=\d+ ([a-z ]*?) short", text):
+        edge(f, "Economy", "short of", what)
+    for t, what, _ in com:
+        edge(t * 30, "Commander", "rescue" if what == "rescue" else "cloak" if what.startswith("cloak") else "safety", what)
+    for f, d in re.findall(r"\[ANV-SAFE\] f=(\d+) (\S+) #\d+ leave", text):
+        if "com" not in d:
+            edge(f, "Builders", "safety", "retreat")
+    for f, what in re.findall(r"\[ANV-POST\] f=(\d+) #\d+ (\w+)", text):
+        edge(f, "Guard posts", "held" if what in ("at", "kept") else "changed", what)
+    for f in re.findall(r"\[ANV-SKIP\] f=(\d+)", text):
+        edge(f, "Guard posts", "not taken", "skipped")
+    for f, d in re.findall(r"\[ANV-HUNT\] f=(\d+) (\S+)", text):
+        edge(f, "Army", "hunt", "hunt " + hn(d))
+    tree.sort(key=lambda e: e[0])
+    out = {"army": army, "raids": raids, "hunts": hunts, "com": com, "flee": flee, "posts": posts, "econ": econ,
+           "names": names, "tree": tree}
+    _ST.clear()
+    _ST[key] = out
+    return out
+
+
 HIST = {}  # run -> (stamp, history): a long game's history is read once, not on every replay request
 
 
@@ -1254,6 +1360,155 @@ def loglines(run, tag):
         return {"lines": [ln.rstrip("\n") for ln in fh if key in ln]}
 
 
+def flags(D):
+    """What is wrong in this game, read off the page's own views (owner, 2026-12-08: "everything that is displayed on the web
+    interface should be available through some api so you can read it because obviously you need guidance"). Each flag:
+    {part, what, evidence, when}; measured against the harness truth (what we thought the enemy had) or the same-map 1v1
+    winners (topics), never BARb. Read by `/api/flags`, the page's "What is wrong" card and `tools/stances.py`."""
+    out = []
+    S, P = D.get("stances") or {}, D.get("pts") or []
+
+    def mm(t):
+        return f"{int(t) // 60}:{int(t) % 60:02d}"
+
+    truth = [(p["t"], p["them"]["army"]) for p in P if p.get("them") and p["them"].get("army") is not None]
+
+    def at(t):
+        best = None
+        for tt, v in truth:
+            if tt <= t:
+                best = v
+        return best
+
+    A = S.get("army") or []
+    # the army held back while it was the larger army, because of what it thought the enemy had
+    held, lead, first, ratios = 0, [], None, []
+    for i, a in enumerate(A):
+        dt = (A[i + 1][0] if i + 1 < len(A) else a[0] + 5) - a[0]
+        tr = at(a[0])
+        if tr and a[4]:
+            ratios.append((a[0], a[4] / tr))
+        if tr is not None and a[3] and a[3] > tr and a[1] in ("defend", "retreat"):
+            held += dt
+            first = first if first is not None else a[0]
+            lead.append(a[3] / max(1, tr))
+    if held >= 60:
+        out.append({"part": "army", "what": f"held home ({mm(held)}) while the larger army",
+                    "evidence": f"ours over the truth by up to {max(lead):.1f}x in defend/retreat", "when": mm(first)})
+    if ratios:
+        hi = [r for r in ratios if r[1] >= 1.5]
+        if hi:
+            worst = max(ratios, key=lambda r: r[1])
+            out.append({"part": "army", "what": "thought the enemy army larger than it was",
+                        "evidence": f"estimate over truth 1.5x or more for {len(hi)} of {len(ratios)} looks; worst {worst[1]:.1f}x",
+                        "when": mm(hi[0][0])})
+    # the army lost in one stretch: the largest fall of our army metal within 60 s
+    big = None
+    for i, a in enumerate(A):
+        for b in A[i + 1:]:
+            if b[0] - a[0] > 60:
+                break
+            if a[3] and b[3] is not None and (big is None or a[3] - b[3] > big[0]):
+                big = (a[3] - b[3], a, b)
+    if big and big[1][3] and big[0] >= 0.5 * big[1][3]:
+        out.append({"part": "army", "what": f"lost {100 * big[0] / big[1][3]:.0f}% of the army in {big[2][0] - big[1][0]} s",
+                    "evidence": f"{big[1][3]:.0f} -> {big[2][3]:.0f} metal while {big[1][1]} at ({big[1][6]},{big[1][7]})",
+                    "when": mm(big[1][0])})
+    # the raid planner
+    R = S.get("raids") or []
+    if R:
+        beaten = [r for r in R if "beaten" in (r[7] or "")]
+        share = sum(r[2] / max(1, r[3]) for r in R) / len(R)
+        out.append({"part": "raids", "what": f"{len(beaten)} of {len(R)} parties beaten where they stood",
+                    "evidence": f"a party is on average {100 * share:.0f}% of the army", "when": mm(R[0][0])})
+    # flapping: the same unit told to leave over and over
+    F = S.get("flee") or []
+    if F:
+        mins = max(1, (F[-1][0] - F[0][0]) / 60)
+        out.append({"part": "builders", "what": f"{len(F)} retreat orders ({len(F) / mins:.0f} a minute)",
+                    "evidence": "builders leave and come back instead of working; see Builders fled", "when": mm(F[0][0])})
+    # the economy
+    E = S.get("econ") or []
+    if E:
+        end = max([p["t"] for p in P] + [E[-1][0]])
+        short = sum(((E[i + 1][0] if i + 1 < len(E) else end) - e[0]) for i, e in enumerate(E) if e[1] != "nothing")
+        out.append({"part": "economy", "what": f"short of something {100 * short / max(1, end - E[0][0]):.0f}% of the game",
+                    "evidence": "builders' DECIDE lines", "when": mm(E[0][0])})
+    # what the issues talk about, against the same-map winners at 5, 10 and 15 minutes
+    T = D.get("topics") or {}
+    for key, iss, title, *_ in T.get("defs") or []:
+        us = (T.get("us") or {}).get(key)
+        for m in (5, 10, 15):
+            t = m * 60
+            ws = [w for w in T.get("winners") or [] if w[1] >= t]
+            wv = []
+            for w in ws:
+                s = [v for tt, v in (w[2].get(key) or []) if tt <= t]
+                if s:
+                    wv.append(s[-1])
+            ov = [v for tt, v in (us or []) if tt <= t]
+            if wv and ov and ov[-1] < min(wv):
+                out.append({"part": "issues " + iss, "what": f"{title} below every same-map winner",
+                            "evidence": f"ours {ov[-1]:g} against {min(wv):g}-{max(wv):g}", "when": f"{m}:00"})
+                break
+    return out
+
+
+def api(path, q):
+    """Everything on the page as an API, for whoever reads it without the page (the AI's developer first): `/api` lists
+    it; `/api/flags` what is wrong; `/api/view/<key>` one view of `data.json` (`?at=m:ss` cuts its time rows there);
+    `/api/text/<tool>` a tool's text (its kept overview output; `?fresh=1` runs a Python tool again); `/api/log/<TAG>`
+    the lines of one subsystem. Every query takes `?run=`."""
+    run = (q.get("run") or [""])[0] or None
+    parts = [p for p in path.split("/") if p][1:]
+    if not parts:
+        D = data(run)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import overview as ov
+        r = D.get("run")
+        return {"run": r, "runs": D.get("runs"), "flags": "/api/flags?run=" + str(r),
+                "views": {k: ("list of %d" % len(v) if isinstance(v, list) else type(v).__name__) for k, v in D.items()},
+                "view": "/api/view/<key>?run=%s[&at=m:ss]" % r,
+                "text": {s[0]: s[1] for s in ov.steps(r)}, "text_url": "/api/text/<tool>?run=%s[&fresh=1]" % r,
+                "log": "/api/log/<TAG>?run=%s (TAG e.g. ARMY, RAIDP)" % r,
+                "tags": sorted(e["tag"] for e in overview(r)["subsystems"])}
+    if parts[0] == "flags":
+        D = data(run)
+        return {"run": D.get("run"), "result": D.get("result"), "flags": flags(D)}
+    if parts[0] == "view" and len(parts) > 1:
+        D = data(run)
+        v = D  # a dotted key reaches inside a view: stances.raids, topics.us.mex_up
+        for k in parts[1].split("."):
+            v = v.get(k) if isinstance(v, dict) else None
+        at = (q.get("at") or [""])[0]
+        if at and isinstance(v, list):
+            mi, _, se = at.partition(":")
+            t = int(mi) * 60 + int(se or 0)
+            v = [r for r in v if not (isinstance(r, (list, tuple)) and r and isinstance(r[0], (int, float)) and r[0] > t)
+                 and not (isinstance(r, dict) and isinstance(r.get("t"), (int, float)) and r["t"] > t)]
+        return {"run": D.get("run"), "key": parts[1], "value": v}
+    if parts[0] == "text" and len(parts) > 1:
+        r = run or (runs() or [None])[0]
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import overview as ov
+        step = next((s for s in ov.steps(r) if s[0] == parts[1]), None)
+        if not step:
+            return {"error": "no such tool", "tools": [s[0] for s in ov.steps(r)]}
+        kept = os.path.join(ROOT, "runs", r, "overview", parts[1] + ".txt")
+        if (q.get("fresh") or [""])[0] or not os.path.exists(kept):
+            if step[2][0] != sys.executable and "python" not in os.path.basename(str(step[2][0])).lower():
+                return {"error": "not kept and not a Python tool; run tools/overview.py " + r}
+            import subprocess
+            p = subprocess.run(step[2], cwd=step[3], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               timeout=600)
+            return {"run": r, "tool": parts[1], "text": p.stdout + p.stderr, "fresh": True}
+        with open(kept, encoding="utf-8", errors="replace") as fh:
+            return {"run": r, "tool": parts[1], "text": fh.read(), "fresh": False}
+    if parts[0] == "log" and len(parts) > 1:
+        return loglines(run, parts[1])
+    return {"error": "unknown", "see": "/api"}
+
+
 def PAGE():
     """The page, read fresh each request (a file object kept open returned it once and then empty pages)."""
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "live.html"), encoding="utf-8") as fh:
@@ -1265,7 +1520,9 @@ class H(http.server.BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         run = (urllib.parse.parse_qs(u.query).get("run") or [""])[0] or None
         try:
-            if u.path.endswith("map.json"):
+            if u.path == "/api" or u.path.startswith("/api/"):
+                out, kind = json.dumps(api(u.path, urllib.parse.parse_qs(u.query))).encode(), "application/json"
+            elif u.path.endswith("map.json"):
                 out, kind = json.dumps(ground(run)).encode(), "application/json"
             elif u.path.endswith("overview.json"):
                 out, kind = json.dumps(overview(run)).encode(), "application/json"
@@ -1275,7 +1532,8 @@ class H(http.server.BaseHTTPRequestHandler):
             elif u.path.endswith("history.json"):
                 out, kind = json.dumps(history(run or (runs() or [None])[0]), separators=(",", ":")).encode(), "application/json"
             elif u.path.endswith("data.json"):
-                out, kind = json.dumps(data(run)).encode(), "application/json"
+                d = data(run)
+                out, kind = json.dumps(dict(d, flags=flags(d))).encode(), "application/json"
             else:
                 out, kind = PAGE().encode("utf-8"), "text/html; charset=utf-8"
         except Exception as e:  # a file mid-write: the page keeps its last view and asks again

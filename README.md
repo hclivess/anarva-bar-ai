@@ -908,6 +908,30 @@ range, over the deep capture: what the AI's `[ANV-LAND] share=` should read. `py
 A headless game with cheats where each attacker fires on each target (still and moving, near and far), and the damage
 landed is set against what `Defs::dps_reach` assumes. `python tools/firing_range.py run runs/range1`, then `show`.
 
+#### The live page's API: everything on the page, readable
+
+`tools/live.py` serves, next to the page, `/api?run=<run>` (the index: every view, tool and log tag), `/api/flags`
+(what is wrong in this game, read off the views: the army held home while the larger army, its estimate of the enemy
+against the truth, the army lost in one stretch, raid parties beaten, builder retreat orders a minute, time short of
+metal or energy, and every issue topic below every same-map 1v1 winner at 5, 10 or 15 minutes), `/api/view/<key>`
+(one key of `data.json`, dotted to reach inside one: `stances.raids`; `?at=m:ss` cuts its time rows there), `/api/text/<tool>` (an overview tool's kept text;
+`?fresh=1` runs a Python one again) and `/api/log/<TAG>`. The page shows the flags as *What is wrong*.
+
+#### `stances.py`: what each part of the AI was set to do
+
+`python -I tools/stances.py <run>` prints, from the game's own log lines, the army's stance minute by minute (`[ANV-ARMY]`:
+defend, intercept, raid, retreat; time in each; its units and metal against the enemy army it thought it faced, the
+unseen part of that estimate, and the harness truth), every raid party with its size, target and how it ended
+(`[ANV-RAIDP]`), hunts (`[ANV-HUNT]`), the commander's states (`[ANV-SAFE]` fight/hold/leave, `[ANV-RESCUE]`,
+`[ANV-CLOAK]`), builder retreats, guard posts (`[ANV-POST]`) and what the economy was short of (`[ANV-DECIDE]`). The
+live page draws the same as the *Stances* card under Decisions: army metal over a stance band, then one lane per part
+on one clock. Last it prints the decision tree as taken (every decision line as part > branch > outcome, with counts:
+the army kept or chose again and which stance, the raid planner's "no party" against parties sent and how they ended, the
+lab's roles and units, builders' picks and retreats, the plan going on, weighed again or stale and why, the commander,
+guard posts); the page draws it as *The decision tree as taken*, a circuit whose links are as wide as the times taken up
+to the replay cursor, those of the last 30 s solid. Both are `stances` in `data.json` (`army`, `raids`, `hunts`,
+`com`, `flee`, `posts`, `econ`, and `tree` rows [t, part, branch, outcome] indexing `names`). `overview.py` runs it.
+
 #### `issues.py`: the issues opened by hand, measured on a game
 
 `python -I tools/issues.py <run>` lists every ask of the open GitHub issues the owner and Vritrasura108 wrote
@@ -921,7 +945,8 @@ about, as the live page draws it over the whole game in "What the issues opened 
 army at tech 2+ (share of army metal), constructor turrets, defences, scouts, radars, counter-intelligence (Junos,
 seismic), hovercraft and the map in sight. Ours and the opponent's come from the unit history (finished units every
 5 s); each same-map 1v1 winner's from the deep capture (`d_unit` finish and death, `d_spot`, `d_vision`), to the end of
-the game they won. `overview.py` runs it.
+the game they won, and their average (solid grey: every 10 s the mean of the winners still playing, each at its last
+value). `overview.py` runs it.
 
 #### `tiers.py`: tier advancement against the winners
 When each side finished its first lab of tech 2 and 3 and its first unit of that tech, next to the players who won 1v1
