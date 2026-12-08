@@ -459,6 +459,10 @@ pub struct Team {
     pub usage: [f32; 2],
     pub pull: [f32; 2],
     acc: [[f32; 2]; 3],
+    /// the frames `acc` holds (its sums are per frame): the figures are per second over them. A whole second but at the
+    /// game's start, where frame 0 was published as the second (`income` 1.0 energy at f=1 where the engine reports none,
+    /// so the opening was decided on other figures in memory than in the game: chk208's lab first, m2v1e's Solar)
+    acc_s: f32,
     pub start: Option<[f32; 3]>,
     pub waste: [f32; 2],
     /// the orders given (not queued behind others), those the unit was already carrying out (the same order again) and
@@ -1493,6 +1497,7 @@ impl Play {
                 tm.acc[1][r] += fl.used[r] * k;
                 tm.acc[2][r] += fl.pull[r] * k;
             }
+            tm.acc_s += k;
             if fl.conv_s > 0.0 || tm.mm_use.is_some() || fl.level > 0.0 && fl.conv_s > 0.0 {
                 tm.mm_use = Some(fl.conv_s);
             }
@@ -1604,11 +1609,18 @@ impl Play {
                 .map(|u| format!("pos {} {} {} {} {:.0} {:.0}", f, u.team, u.id, self.defs[&u.def].name, u.pos[0], u.pos[2]))
                 .collect();
             self.truth.extend(at);
-            for t in &mut self.teams {
-                t.income = t.acc[0];
-                t.usage = t.acc[1];
-                t.pull = t.acc[2];
+            // the engine's figures are written by its team update (`CTeam::ResetResourceState`), none of which has run at
+            // the start: its income at f=1 is 0 (chk208: `eFree=0.6`, the store's 1000 over the 1641 s horizon and no
+            // income), so the first second's frames go into the next one's figures
+            for t in self.teams.iter_mut().filter(|_| f > 0) {
+                if t.acc_s > 0.0 {
+                    let per = |a: [f32; 2]| a.map(|x| x * FPS / t.acc_s);
+                    t.income = per(t.acc[0]);
+                    t.usage = per(t.acc[1]);
+                    t.pull = per(t.acc[2]);
+                }
                 t.acc = [[0.0; 2]; 3];
+                t.acc_s = 0.0;
             }
         }
     }

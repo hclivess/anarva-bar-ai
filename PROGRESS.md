@@ -5,6 +5,19 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-08: the first second as the engine has it; the memory wins re-earned
+
+- The short real check game chk208 (2v1, Comet Catcher) opened with the Vehicle Plant at f=1, where memory opened with a
+  Solar. The world model published frame 0 as the first second's income (1.0 energy, then 30 with the scale fixed), while
+  the engine reports 0 until its first team update (`eFree=0.6` at f=1). play.rs now publishes nothing before the first
+  whole second. Memory then reproduced the engine (lab first) and lost the 2v1 (sim m2v1g, 20:21, team 0 at 2.0 metal/s
+  to 3:00): the earlier memory wins rested on the model's frame 0.
+- The decision now reads the facts before the engine's first measure, as the forecast's start already did (`e_inc`,
+  econ.rs): the Solar first again, for the engine's reason. In memory: the 2v1 won (m2v1h, 23:25), the 1v1 mirror won by
+  team 0 (m1v1i, 29:49; lab 71 s, 3 extractors before it, same-map winners 70-82 s and 3).
+- perf_check vs109 FROZE (no pick at minutes 2 and 37): its replay leaves the recorded game at f=1, so the gate tape is
+  re-recorded by the next real game (v2a03).
+
 ## 2026-12-08: the opening's order from the decision: what pays the spend, and the first lab
 
 - `decided` (econ.rs): "nothing short" now offers energy with the spending (no extractors, no converters), and with no

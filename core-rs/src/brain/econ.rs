@@ -459,7 +459,16 @@ impl Brain {
         // (rs207 f=10515: `dem=12.0 mInc=7.2 spend=6.2`, the store at 2/1250, `free=1.8` - a third Bot Lab begun at 5:52
         // with two standing and every job slowed)
         let spend_m = drawn_of(g.res_m).max(dem_m) + walking;
-        let e_inc = g.income(g.res_e);
+        // the engine's measure once it has one: its team update writes it every `TEAM_UPDATE` frames, none before the
+        // first (the engine answered 0 at f=1, chk208), and read as 0 the commander's 30 energy a second counted for
+        // nothing: the store's 1000 over the horizon was all the energy free (`eFree=0.6`) and the Vehicle Plant went up
+        // first with no Solar and no extractor before it, 2.0 metal a second to 3:00 (sim m2v1g). Before it, the facts, as
+        // the forecast's start reads them (`sim_state`)
+        let e_inc = if g.frame > crate::game::TEAM_UPDATE {
+            g.income(g.res_e)
+        } else {
+            self.world.own.values().filter(|o| o.done).filter_map(|o| self.def(o.def)).map(|d| energy_rate(d, g)).sum()
+        };
         // surplus energy is metal only through a converter we own; without one it overflows the store
         // - or one we can put up: a builder of ours that has a converter among its options makes surplus metal of it at
         // the converter's rate once it stands, and that is what a player builds energy for where metal spots are few
