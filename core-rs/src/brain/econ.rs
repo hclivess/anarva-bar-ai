@@ -4134,11 +4134,26 @@ impl Brain {
                 };
                 let fire = price(&to, !shot(&to)).1;
                 let t_go = o.pos.d2(&to) / d.speed.max(f32::EPSILON);
-                if com.is_none() && (t_go >= t_die || rate * 2.0 * t_go >= d.value(self.defs.e_per_m)) {
+                // ... but only one that produces where it stands: one with no job there (a build, an assist, a reclaim)
+                // builds nothing standing either, and stood till dead for nothing; walked, the raider chases it off our
+                // buildings and help or another target may still save it (v1a20 replayed to 20:00: 399 of 711 stays had
+                // no job, 33 builders lost, 30 within 0.6 s of a stay; armck #5675 stood idle 11.4 s off its cover, f=5355)
+                let produces = matches!(o.job, Job::Build { .. } | Job::Assist(_) | Job::Reclaim(_));
+                if com.is_none() && produces && (t_go >= t_die || rate * 2.0 * t_go >= d.value(self.defs.e_per_m)) {
                     stay_why = format!(
-                        " fire={fire:.0} hp={hp:.0} t_go={t_go:.1} work={:.0} worth={:.0}",
+                        " fire={fire:.0} hp={hp:.0} t_go={t_go:.1} work={:.0} worth={:.0} job={}",
                         rate * 2.0 * t_go,
-                        d.value(self.defs.e_per_m)
+                        d.value(self.defs.e_per_m),
+                        match &o.job {
+                            Job::None => "none",
+                            Job::Build { .. } => "build",
+                            Job::Assist(_) => "assist",
+                            Job::Reclaim(_) => "reclaim",
+                            Job::Move(_) => "move",
+                            Job::Fight(_) => "fight",
+                            Job::Attack(_) => "attack",
+                            Job::Retreat(_) => "retreat",
+                        }
                     );
                     ("stay", o.pos)
                 } else {
@@ -4726,7 +4741,7 @@ impl Brain {
                 _ => None,
             })
             .collect();
-        let mut stuck: Vec<(i32, i32, Vec3, f32, f32)> = Vec::new();
+        let mut stuck: Vec<(i32, i32, Vec3, f32, f32, String)> = Vec::new();
         for (id, pos, dist, reach, speed, pt, hit, since, near) in walkers {
             let e = self.walk_best.entry(id).or_insert((pos, dist, g.frame));
             // one fighting or hit since is held by the fight or the safety check, not by the ground; and a walk is timed
@@ -4754,6 +4769,27 @@ impl Brain {
             // (sim self124 with standing counted: 81 stuck, the commander at its extractor frame from 180-365 off; rs189).
             // The walled-in commander had no frame at its site
             let late = rest > 0.0 && g.frame - from > (rest / speed * FPS) as i32 + self.order_delay;
+            // the walk and `near` are measured from the position the world last read, and the world reads a builder's only
+            // near something (world.rs `refresh`): a walker past its time is read where it is before it is called stuck,
+            // once, the case being rare. Unread, the commander stood at work at its extractor frame at (1024,2416), 165 off,
+            // while the world had it 370 off where it set out (tape: `Unit_getPos` unasked f=1995-2340), `best=417 for 12
+            // s`; stopped, the frame decayed and the opening lost 20 s and a lab replan (v1a20 f=2340, v1a19, v1a09-v1a11)
+            // - and only one the world has not read since its best: read since, it was where the world has it (the gate
+            // tape, 22:00: 32 of 44 re-reads the answer the world had)
+            if late && self.world.own.get(&id).is_some_and(|o| o.read <= from) {
+                let p = {
+                    let _scope = crate::tape::Scope::new("walkers");
+                    g.unit_pos(id)
+                };
+                if let Some(o) = self.world.own.get_mut(&id).filter(|o| o.pos.d2(&p) > 0.0) {
+                    o.pos = p;
+                    o.rest = g.frame;
+                    if let Some(e) = self.walk_best.get_mut(&id) {
+                        e.2 = g.frame;
+                    }
+                    continue;
+                }
+            }
             // ... and one within its reach of a frame at its site is at work whether it stands or not: a builder shuffles as
             // it builds, and the commander's extractor frame at (1024,2416), begun from 161 off, was dropped as out of
             // reach while it built (v1a11 f=2310 `best=417`: the path measured to the frame's own blocked centre; the frame
@@ -4770,11 +4806,13 @@ impl Brain {
                 let v = g.unit_vel(id);
                 v.x.hypot(v.z) > 0.0 || !frame_here
             } {
-                stuck.push((id, pt, pos, best, (g.frame - from) as f32 / FPS));
+                let at = self.world.own.get(&id).map_or(pos, |o| o.pos);
+                stuck.push((id, pt, pos, best, (g.frame - from) as f32 / FPS,
+                    format!(" at ({:.0},{:.0}) near={near:.0} reach={reach:.0} frame={frame_here}", at.x, at.z)));
             }
         }
-        for (u, pt, pos, best, secs) in stuck {
-            g.log(&format!("[ANV-STUCK] f={} #{u} site ({:.0},{:.0}) best={best:.0} for {secs:.0} s: out of reach", g.frame, pos.x, pos.z));
+        for (u, pt, pos, best, secs, inputs) in stuck {
+            g.log(&format!("[ANV-STUCK] f={} #{u} site ({:.0},{:.0}) best={best:.0} for {secs:.0} s: out of reach{inputs}", g.frame, pos.x, pos.z));
             self.no_reach.push((pt, pos));
             self.walk_best.remove(&u);
             self.claims.retain(|c| c.2 != u);

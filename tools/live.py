@@ -1052,7 +1052,7 @@ def tape(run, bin_s=10):
     key = (st.st_size, st.st_mtime)
     if _TP.get(run, (None,))[0] == key:
         return _TP[run][1]
-    rows, top, f, updates = {}, {}, -1, 0
+    rows, top, f, updates, died = {}, {}, -1, 0, []
     step = 30 * bin_s
 
     def row(fr):
@@ -1093,6 +1093,8 @@ def tape(run, bin_s=10):
                 parts = line.split()
                 if len(parts) > 1:
                     ev = EV_NAMES.get(int(parts[1]), parts[1])
+                    if ev == "destroyed" and len(parts) > 2:  # `E 10 <unit> <attacker>` (tape.rs): one of ours lost
+                        died.append([max(0, f) / 30, int(parts[2])])
                     if ev != "update":
                         r = row(f)[6]
                         r[ev] = r.get(ev, 0) + 1
@@ -1113,7 +1115,7 @@ def tape(run, bin_s=10):
             esum[k] = esum.get(k, 0) + v
     out = {"bin": bin_s, "groups": sorted(gsum, key=lambda k: -gsum[k]), "events": sorted(esum, key=lambda k: -esum[k]),
            "rows": R, "top": sorted(([k, v[0], round(v[1], 1)] for k, v in top.items()), key=lambda r: -r[2])[:25],
-           "updates": updates, "size": st.st_size}
+           "updates": updates, "size": st.st_size, "died": died}
     _TP[run] = (key, out)
     return out
 
@@ -1169,7 +1171,7 @@ def stances(run, text, unames=None):
     flee = [[int(f) // 30, hn(d)] for f, d in re.findall(r"\[ANV-SAFE\] f=(\d+) (\S+) #\d+ leave", text) if d != "armcom" and "com" not in d]
     # builders kept at their job under fire: the walk out would not get them clear (`t_go` past `t_die`) or would cost more
     # work than they are worth (owner, 2026-12-08: "a walking builder is a dead investment")
-    stay = [[int(f) // 30, hn(d)] for f, d in re.findall(r"\[ANV-SAFE\] f=(\d+) (\S+) #\d+ stay at", text)]
+    stay = [[int(f) // 30, hn(d), int(u)] for f, d, u in re.findall(r"\[ANV-SAFE\] f=(\d+) (\S+) #(\d+) stay at", text)]
     posts = [[int(f) // 30, on] for f, on in re.findall(r"\[ANV-POST\] f=(\d+) #\d+ (?:at|kept)[^\n]*? on=(\w+)", text)]
     econ = []
     for f, what in re.findall(r"\[ANV-DECIDE\] f=(\d+) u=\d+ ([a-z ]*?) short", text):
@@ -1583,6 +1585,18 @@ def flags(D):
         out.append({"part": "builders", "what": f"{len(F)} retreat orders ({len(F) / mins:.0f} a minute), {len(st)} kept at work",
                     "evidence": "builders leave and come back instead of working; see Builders fled "
                                 "([ANV-SAFE] leave against stay)", "when": mm(F[0][0])})
+    # kept at work to die: a builder lost within a second of its last stay (v1a20: 30 of 38 builders lost; 399 of 711 stays
+    # had no job, kept where they built nothing)
+    st = S.get("stay") or []
+    if st:
+        last = {}
+        for r in st:
+            last[r[2]] = r
+        gone = [(t, last[u]) for t, u in (D.get("tape") or {}).get("died") or [] if u in last and 0 <= t - last[u][0] <= 1]
+        if gone:
+            out.append({"part": "builders", "what": f"{len(gone)} builders lost within a second of being kept at work",
+                        "evidence": "kept at their job under fire till dead: " + ", ".join(f"{r[1]} #{r[2]} {mm(t)}" for t, r in gone[:6])
+                                    + " ([ANV-SAFE] stay, the tape's destroyed events)", "when": mm(gone[0][0])})
     # the economy
     E = S.get("econ") or []
     if E:

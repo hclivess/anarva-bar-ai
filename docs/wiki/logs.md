@@ -54,7 +54,7 @@ flowchart LR
 | `[ANV-ORDER] ... idle` | mod.rs:3024 | `build <name> at (x,z) idle after N frames, builder at (x,z)` | [orders.md](orders.md) |
 | `[ANV-DELAY]` | mod.rs:1759, 1081 | `u= <name> sent f= held after N frames (stands=)`; `late order sent f= held after N frames`: the measured order delay | [orders.md](orders.md) |
 | `[ANV-DROP]` | econ.rs:4909 | `u= <name> at (x,z) after N frames, builder at (x,z) can_build=` | [orders.md](orders.md) |
-| `[ANV-STUCK]` | econ.rs:4570 | `#u site (x,z) best= for N s: out of reach` | [builders.md](builders.md) |
+| `[ANV-STUCK]` | econ.rs:4570 | `#u site (x,z) best= for N s: out of reach at (x,z) near= reach= frame=`: the builder's place as the world has it, its straight distance to the site, its reach and whether a frame of its job stands there (a walker past its time the world had not read since is read first) | [builders.md](builders.md) |
 | `[ANV-RECLAIM]` | econ.rs:4905 | `u= feature f at (x,z) v= t= rate= over ...` (`t_rez=`: seconds before their resurrector reaches the wreck; within the horizon the wreck is worth what it would raise) : a reclaim job taken | [builders.md](builders.md) |
 | `[ANV-RECLAIM] more queued` | econ.rs | `u= N more queued, S s busy`: the wrecks queued after the first | [builders.md](builders.md) |
 | `[ANV-ASSIST]` | econ.rs:6636 | `u= lab #id v= over the lead v= t=\|none [lab= bp= dm= free= eFree= t=]`: a builder put on a producing lab, worth more than its lead job | [builders.md](builders.md) |
@@ -86,7 +86,7 @@ flowchart LR
 |---|---|---|---|
 | `[ANV-SAFE] hold` | econ.rs:3654 | `<name> #id hold at (x,z) hp= dps_in= t_die= t_kill= taken= range= foes= near= reach= fleeing= coming= outpaces= on_ours=` | [safety-retreat.md](safety-retreat.md) |
 | `[ANV-SAFE] fight/leave` | econ.rs:4044 | `<name> #id fight\|leave at (x,z) to (x,z) hp= dps_in= t_die= t_kill= taken= fin= e_free= dps= foes= [name#id:dps ...] line=[...] <cover>` | [safety-retreat.md](safety-retreat.md) |
-| `[ANV-SAFE] stay` | econ.rs (`safety`) | `<name> #id stay at (x,z) dps_in= t_die= foes= fire= hp= t_go= work= worth= <cover>`: a builder (never the commander) kept at its job, its walk to the best cover longer than its time to die or costing more work there and back than it is worth | [safety-retreat.md](safety-retreat.md) |
+| `[ANV-SAFE] stay` | econ.rs (`safety`) | `<name> #id stay at (x,z) dps_in= t_die= foes= fire= hp= t_go= work= worth= job= <cover>`: a builder (never the commander) with work where it stands (`job=` build, assist or reclaim; one with none leaves) kept at its job, its walk to the best cover longer than its time to die or costing more work there and back than it is worth | [safety-retreat.md](safety-retreat.md) |
 | `[ANV-SAFE] fight over` | econ.rs:3182 | the fight ended | [safety-retreat.md](safety-retreat.md) |
 | `[ANV-CLOAK]` | econ.rs:3981, 5003 | `on at (x,z) to (x,z) t_go= need_e= e= worth= cost=`; `#id off at (x,z)` | [safety-retreat.md](safety-retreat.md) |
 | `[ANV-DGUN]` | mod.rs:3311 | `at <name>#id v= gain= ours= cost=` | [commander.md](commander.md) |

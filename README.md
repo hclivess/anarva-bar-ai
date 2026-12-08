@@ -935,7 +935,7 @@ the army kept or chose again and which stance, the raid planner's "no party" aga
 lab's roles and units, builders' picks and retreats, the plan going on, weighed again or stale and why, the commander,
 guard posts); the page draws it as *The decision tree as taken*, a circuit whose links are as wide as the times taken up
 to the replay cursor, those of the last 30 s solid. Both are `stances` in `data.json` (`army`, `raids`, `hunts`,
-`com`, `flee`, `stay` (builders kept at their job under fire, [t, def]), `posts`, `econ`, `post_hold` rows [t, units at guard posts, units in the body] per look, and `tree` rows [t, part, branch, outcome] indexing `names`). `overview.py` runs it.
+`com`, `flee`, `stay` (builders kept at their job under fire, [t, def, unit]), `posts`, `econ`, `post_hold` rows [t, units at guard posts, units in the body] per look, and `tree` rows [t, part, branch, outcome] indexing `names`). `overview.py` runs it.
 
 #### The decision tape on the live page
 
@@ -951,7 +951,7 @@ The panels' scale is the game after its first 10 s: the init reads every def onc
 its count in the tooltip). Under them, the callbacks that cost the engine most time over the whole game. The hover shows
 each bin's counts, the answers that changed (`K`) and the questions asked for the first time (`D`). It is `tape` in
 `data.json` and `/api/view/tape` (`bin`, `groups`, `events`, `rows` [t, calls, ms, changed, new, {group: calls},
-{event: n}], `top` [callback, calls, ms], `updates`, `size`), parsed once per tape and cached by its size and time.
+{event: n}], `top` [callback, calls, ms], `updates`, `size`, `died` [t, unit] of ours lost, the engine's destroyed events), parsed once per tape and cached by its size and time.
 v1a14: 470-850 orders a game minute from 11:00 to 17:00, the army's guard posts and ticks first (`decide` names the part); `Map_findClosestBuildSite`
 cost the engine 101 ms over 531 calls, the most of any callback.
 

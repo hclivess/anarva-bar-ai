@@ -6,6 +6,39 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-08: v1a20 lost 30:49; the commander's first extractor stopped from a stale place, idle builders kept to die
+
+- v1a20 (Comet Catcher, Armada vs BARb hard Cortex, 5c0993b): LOSS at 30:49, so the streak is still 0. Below the
+  same-map 1v1 winners on both from 3:00: metal income 8.9 against 13.5, army 54 against 341
+  (`runs/v1a20.swing.txt`). Our army passed the winners' median at 12:00 and stayed above it to 24:00, but income
+  stayed below theirs and the army never traded. Killed 5,147 metal, lost 45,003. Spectator: `docs/spectator/v1a20.md`.
+- **The decayed-frame fix acted**: no stale replan, and the Bot Lab came at 2:01. Builder leave orders halved
+  (589 against 1,114 in v1a19), with 1,010 kept at work.
+- **The commander's first extractor, stopped from a stale place.** `[ANV-STUCK] f=2340 #15582 site (1024,2416)
+  best=417 for 12 s: out of reach`, now logged with its inputs: `at (1340,2612) near=372 reach=177 frame=false`. The tape
+  has the commander at (1147,2525) at f=2341, 164 off and inside its reach. The world reads a builder's place only
+  when something is near it (world.rs `refresh`), so nothing asked between f=1995 and f=2340. The same stop hit v1a19
+  and v1a09-v1a11. Fix (econ.rs walkers): a walker past its time that the world hasn't read since its best was set is
+  read where it is before being called stuck. The gate tape at 22:00 asks it 3 times a minute; without the
+  `read <= from` test it was 44, 32 of them the answer the world had. The replay can't show the fix, since a question
+  the tape never asked gets its last answer; the in-memory game logs no stuck call in 5 minutes.
+- **Builders kept at work with no work.** Replayed to 20:00 (`decide --grep ANV-SAFE`, with `job=` now logged on
+  each stay): 711 stays, 399 with no job, 37 reclaiming, 275 building. 25 builders were lost within a second of a stay
+  (the new live flag below), among them `armck #5675`, which stood idle 11.4 s from cover at f=5355. A builder with
+  nothing to do builds nothing standing either, so the owner's "a walking builder is a dead investment" does not hold
+  for it. Walking, the raider chases it off our buildings and help may still come. Fix (econ.rs `safety`): only a
+  builder with work where it stands (build, assist, reclaim) is kept; one with none leaves. Replayed: stays 711 -> 320
+  to 8:07, where the replay leaves the tape.
+- The army already counts builders among the places its intercept saves (rs123). At 13:24 it had 1,898 against their
+  8,097, with 31 units on a hunt across the map, so there was no help to send.
+- Live page: the tape view gains `died` ([t, unit], the engine's destroyed events); `stay` rows gain the unit id; a
+  builders flag counts builders lost within a second of being kept at work (v1a20: 25).
+- The overview steps the spectator saw fail were its own calls with `runs/v1a20`; swing.py's run had every step
+  at rc=0.
+- `perf_check` on v1a04 to 41:00: every question count passes (questions per unit at most 77.7 at 22:00, against 80.4).
+  Frame times are over at 33:00-36:00 (38 ms), timed while the owner's BAR game was running (`spring` busy). Judged
+  by counts, as with BAR open; to re-run before the install.
+
 ## 2026-12-08: v1a19 lost 18:36; builders kept at work, a decayed frame read as a loss, raiders each claiming the base
 
 - v1a19 (Comet Catcher, Armada vs BARb hard Cortex, 747f4ff): LOSS at 18:36, so the streak is still 0. Below the

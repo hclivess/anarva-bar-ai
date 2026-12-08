@@ -175,12 +175,14 @@ Every unit cloaked last tick and not chosen this tick is decloaked.
 - `[ANV-SAFE] f= <name> #id fight|leave at (x,z) to (x,z) hp= dps_in= t_die= t_kill= taken= fin= e_free= dps= foes=
   [name#id:dps@dist ...] line=[ #id:fire/secs ...] chose=kill/give cover=[home:shot (x,z):price ...]` (econ.rs:4044);
   `fin` is the frame's seconds left (`-`: none).
-- `[ANV-SAFE] f= <name> #id stay at (x,z) dps_in= t_die= foes= fire= hp= t_go= work= worth= cover=[...]`: a builder
-  that would leave stays at its job instead when the walk to its best cover takes longer than it has left to live
+- `[ANV-SAFE] f= <name> #id stay at (x,z) dps_in= t_die= foes= fire= hp= t_go= work= worth= job= cover=[...]`: a builder
+  with work where it stands (`job=` build, assist or reclaim) that would leave stays at its job instead when the walk to its best cover takes longer than it has left to live
   (`t_go >= t_die`: it dies on the way anyway) or costs more work, there and back at its job's rate, than the builder is
   worth. A walking builder builds nothing (owner, 2026-12-08). One already walking out is stopped so the pick gives it its
   work back. The commander keeps its own pricing (its death ends the game). v1a19: 5 of 7 builders lost died within a
-  second of a leave, each sent off 16-132 times.
+  second of a leave, each sent off 16-132 times. A builder with no job there leaves: standing it builds nothing and dies
+  for nothing, walking it draws the raider off our buildings (v1a20 replayed to 20:00: 399 of 711 stays had no job; 30 of
+  38 builders lost died within 0.6 s of a stay).
 - `[ANV-SAFE] f= <name> #id fight over at (x,z)` (econ.rs:3182).
 - `[ANV-RESCUE] ... to (x,z) attack #id|move rate= [save=...]`, `... done`, `... none: <building> <why>; ...`
   (econ.rs:3245, 4316, 5375).
