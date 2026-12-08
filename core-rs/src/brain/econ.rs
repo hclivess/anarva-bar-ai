@@ -2892,13 +2892,9 @@ impl Brain {
         // made (rs228: the advanced lab's Advanced Construction Bot never counted beside its fighters; gate21: one counted,
         // so the upgrades it could do in parallel read as one at a time). The metal pays for at most what it buys
         let mut best = fight0;
-        for c in lab
-            .options
-            .iter()
-            .filter_map(|&o| self.def(o))
-            .filter(|d| d.mobile && d.builder && !d.is_armed())
-        {
-            let stream = self.constructor_stream(g, eco, lab, pos, c);
+        for (ci, stream) in self.constructor_streams(g, eco, lab, pos).iter() {
+            let Some(c) = self.def(*ci) else { continue };
+            let stream = stream.clone();
             let by_m = metal / c.cost_m.max(f32::EPSILON);
             let afford = if c.cost_e > 0.0 {
                 by_m.min(energy / c.cost_e)
@@ -6923,7 +6919,7 @@ impl Brain {
                 if bound <= 0.0 {
                     return None;
                 }
-                Some((bound, f, p, v, tfull * lk))
+                Some((bound, f, p, tt0, tfull * lk))
             })
             .collect();
         cand.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -6940,9 +6936,16 @@ impl Brain {
             (self.at_stake(g, eco, b), self.com_hold(), raider, ready)
         });
         drop(_tc);
-        for (bound, f, p0, _, _) in cand {
+        for (bound, f, p0, line, _) in cand {
             if bound <= best_rate {
                 break;
+            }
+            // a foe there before even the straight walk ends (never longer than the path) is there before the path's: out
+            // without the path. Walked first, every wreck on the field was walked and then dropped for the foe at each
+            // builder's pick (v1a04 replayed, 36:00: `walk_len@reclaim.weigh` 33,176 calls a game minute)
+            let reach0 = self.foe_reach(g, p0) - spent;
+            if reach0 <= line {
+                continue;
             }
             // first what the place last read decides: the reclaim takes no less than nothing, so busy is at least the walk,
             // and a wreck whose walk alone outlasts the horizon, or that a foe reaches before the walk ends, is out whatever
@@ -6953,7 +6956,6 @@ impl Brain {
                 continue;
             }
             // set against when we are there: after the wrecks queued before this one too
-            let reach0 = self.foe_reach(g, p0) - spent;
             if reach0 <= tt0 {
                 continue;
             }
@@ -7089,6 +7091,22 @@ impl Brain {
         self.constructor_stream(g, eco, lab_def, lab, cv)
             .first()
             .map_or(0.0, |v| v - cv.value(self.defs.e_per_m))
+    }
+
+    /// Each constructor kind this lab makes, with its stream (`constructor_stream`): one question for the lab's output
+    fn constructor_streams(&self, g: &Game, eco: &Eco, lab_def: &Def, lab: Vec3) -> std::rc::Rc<Vec<(i32, std::rc::Rc<Vec<f32>>)>> {
+        let key = (lab_def.id, lab.x as i32, lab.z as i32, u64::from(eco.p_m == 1.0));
+        self.memo(&self.cvs_cache, key, "lab.cvs", std::rc::Rc::new(Vec::new()), || {
+            std::rc::Rc::new(
+                lab_def
+                    .options
+                    .iter()
+                    .filter_map(|&o| self.def(o))
+                    .filter(|d| d.mobile && d.builder && !d.is_armed())
+                    .map(|c| (c.id, self.constructor_stream(g, eco, lab_def, lab, c)))
+                    .collect(),
+            )
+        })
     }
 
     /// Each further constructor's gain from this lab (gross of its cost), the 1st, 2nd, ... as the lab makes them

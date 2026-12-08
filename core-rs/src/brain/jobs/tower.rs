@@ -27,7 +27,7 @@ impl Brain {
             // it walked are walked once: redone at every retry, the walk of 81 sites charged 33 ms alone and the pick
             // was cut at the same place each frame (rs266 replayed 17:00: `looks=[2, 0, 10, 81]` at every retry, no
             // pick in 8 minutes the live game picked in)
-            let inputs = (self.base_gen, self.enemy_mix());
+            let inputs = (self.tower_gen, self.enemy_mix());
             if self.tower_inputs.borrow().as_ref() != Some(&inputs) {
                 self.tower_seen.borrow_mut().clear();
                 *self.tower_inputs.borrow_mut() = Some(inputs);

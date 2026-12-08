@@ -279,7 +279,7 @@ pub struct Brain {
     pub tower_seen: std::cell::RefCell<
         crate::det::HashMap<i32, (Option<(f32, Vec3, String, f32, f32)>, Vec<(Vec3, f32)>)>,
     >,
-    /// what the tower sites were weighed on: our base (`base_gen`) and the enemy's fighters seen (`enemy_mix`). Where a
+    /// what the tower sites were weighed on: our base (`tower_gen`) and the enemy's fighters seen (`enemy_mix`). Where a
     /// tower pays is the base's decision, not the asking builder's: weighed again only when one of them changed, never
     /// at each builder's pick (vs113 sim 0:00-33:29: 12,792 tower weighings, 345,141 raid forecasts, cleared per pick)
     pub tower_inputs: std::cell::RefCell<Option<(u64, Vec<(i32, f32)>)>>,
@@ -380,6 +380,10 @@ pub struct Brain {
     pub raid_home: Vec<(i32, f32)>,
     /// constructor_value per update: (lab def, site x, z, constructor def, at face)
     pub cv_cache: memo::Memo<(i32, i32, i32, i32, u64), std::rc::Rc<Vec<f32>>>,
+    /// every constructor kind's stream from one lab (`constructor_streams`), as one answer: a lab's output was weighed
+    /// for each job a builder looked at and asked each kind's stream apart (v1a04 replayed, 32:00: `lab.out` 6,206
+    /// calls, `lab.cvall` 13,272 lookups for 3,459 streams worked out)
+    pub cvs_cache: memo::Memo<(i32, i32, i32, u64), std::rc::Rc<Vec<(i32, std::rc::Rc<Vec<f32>>)>>>,
     /// the inputs of the last constructor value worked out, per (constructor def, at face): the lab line prints them (a
     /// constructor read `armck=8.199` with nothing behind it, dying1 1:06, while the lab made Peewees on one Construction Bot)
     pub cv_note: std::cell::RefCell<std::collections::BTreeMap<(i32, bool), String>>,
@@ -478,6 +482,10 @@ pub struct Brain {
     /// bumped when a building or a builder of ours is begun, finished or lost, or any unit of ours is lost: what a
     /// builder's pick can take, help or claim (a fighter finished changes none of it)
     pub base_gen: u64,
+    /// bumped when what the tower sites are weighed on changes (`engine::base_changed`): a building done or lost, an
+    /// armed one begun, a fighter or the commander lost. Keyed by `base_gen`, every frame begun or constructor done
+    /// weighed every site again (v1a04 replayed 30:00-34:00: 150 weighings in 4 minutes, 24,841 raid forecasts a minute)
+    pub tower_gen: u64,
     /// what a helper's (or a builder that found nothing's) last weighing read (`pick_key`): it is weighed again when that
     /// changed, not at every slow update (gate14 replayed, minute 22: the commander assisting, weighed every 15 frames,
     /// each weighing every wreck again: `Feature_getReclaimLeft@reclaim.weigh` 10,231 of 10,231 asked again)
@@ -986,6 +994,7 @@ impl Brain {
             decided_now: Default::default(),
             no_job: Default::default(),
             base_gen: 0,
+            tower_gen: 0,
             weighed_on: Default::default(),
             epoch: -1,
             back_cache: memo::Memo::new("back_cache", memo::Forget::Update),
@@ -995,6 +1004,7 @@ impl Brain {
             behind_cache: memo::Memo::new("behind_cache", memo::Forget::Never),
             raid_home: Vec::new(),
             cv_cache: memo::Memo::new("cv_cache", memo::Forget::News),
+            cvs_cache: memo::Memo::new("cvs_cache", memo::Forget::News),
             cv_note: Default::default(),
             cv_open: memo::Memo::new("cv_open", memo::Forget::Frame),
             fighter_vals: memo::Memo::new("fighter_vals", memo::Forget::Frame),

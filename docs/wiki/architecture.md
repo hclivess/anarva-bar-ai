@@ -20,8 +20,8 @@ Every kept answer is a `Memo<K, V>`. A memo is declared with its name and the on
 |---|---|---|
 | `Never` | it can't: defs, the ground, a spot's place, a field to a spot | `coarse`, `places_kept` |
 | `Update` | the engine's slow update turns (`Brain::memo_period`; held while a pick is cut, so the pick weighs one game) | `raid_first_cache`, `back_cache` |
-| `News` | a pick's news, claims included (`Brain::news`) | `cv_cache` |
-| `SpotNews` | a spot news but a claim: an armed enemy seen or killed (`World::armed_gen`), a building of ours done or lost, the economy's class (a claim takes one spot out of the open spots and moves no other spot's worth) | `held_cache`, `mex_facts`, `spot_hold_cache`, `cv_spot_cache` |
+| `News` | a pick's news, claims included (`Brain::news`) | `cv_cache`, `cvs_cache` (a lab's constructor kinds and their streams: `lab.out` asked them per kind, 13,272 lookups for 3,459 streams, v1a04 32:00) |
+| `SpotNews` | a spot news but a claim: an armed building of theirs or a dot of unknown kind seen or killed (`World::armed_gen`), a building of ours done or lost, the economy's class (a claim takes one spot out of the open spots and moves no other spot's worth) | `held_cache`, `mex_facts`, `spot_hold_cache`, `cv_spot_cache` |
 | `Frame` | the frame turns | `site_cache` |
 | `Stamp` | a stamp the owner gives changes (an income, a count of landed units) | `dps_cache` |
 | `Unused` | nothing asked for it during the last update: kept while in use, so the store is bounded by what is in use, not by the game's length (`turn_keeping` names entries that stay, a field to a spot) | `path_cache`, `walk_routes`, `coarse_fields` |

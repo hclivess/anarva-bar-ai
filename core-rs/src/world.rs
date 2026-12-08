@@ -37,6 +37,8 @@ pub struct Own {
     /// the read at which its place last changed (its birth if never): one that read the same since stood still from
     /// here (`refresh`)
     pub rest: i32,
+    /// the read at which its place was last asked (`refresh`): one far from every foe is asked every other read
+    pub read: i32,
     pub hp: f32,
     /// the share of it built when last read (`refresh`; 1 once finished): read again of an unfinished one only, at each
     /// world read. Read by every pick's economy, frame after frame, 4,786 of 7,129 answers a game minute were the one
@@ -115,8 +117,10 @@ pub struct World {
     /// bumped when an enemy is first known or is gone (killed, or a ghost let go): a builder's pick weighs the foes it
     /// knows, and one weighed before is weighed again only when this or another of its inputs changed (`Brain::pick_key`)
     pub enemy_gen: u64,
-    /// the same for an armed enemy, or one not yet known by kind (a radar dot, a ghost heard): what a spot's hold reads
-    /// (`memo::Forget::SpotNews`). A solar or an extractor of theirs seen first raids no spot
+    /// the same for an armed building of theirs, or one not yet known by kind (a radar dot, a ghost heard): what a spot's
+    /// hold reads (`memo::Forget::SpotNews`). A solar or an extractor of theirs seen first raids no spot, and a mobile one
+    /// seen first or killed is read where it stands at the next news, as its moves are: each one was news, 75 a minute,
+    /// every spot's hold worked out again at each (v1a02 replayed, 19:00: `held.def` 13,386 a minute)
     pub armed_gen: u64,
     /// metal value of enemy units we killed / of ours lost
     pub killed_m: f32,
@@ -195,6 +199,7 @@ impl World {
             vpm: 1.0,
             pos,
             rest: g.frame,
+            read: g.frame,
             hp: 0.0,
             progress: if done { 1.0 } else { g.unit_progress(id) },
             hit: -1,
@@ -271,6 +276,40 @@ impl World {
         // (id, place, body, reach of its weapons) of those at rest; (place, how far it can have come, foe) of what moves
         let mut rest: Vec<(i32, Vec3, f32, f32)> = Vec::new();
         let mut movers: Vec<(Vec3, f32, bool)> = Vec::new();
+        // A unit on the move read at the last read and out of every armed foe's reach is asked every other read: by the
+        // one after no foe can have it in reach (each closes at most its speed over the two reads' time; a foe's place
+        // where last known, as the rest below), and where it stands meanwhile is off by its own walk over one read - as a
+        // player glances at the army walking or razing and watches the units under fire. Where it walks to fire on a
+        // foe that can't shoot back, its place moves its walk all the same, which the other read catches.
+        // Asked at every read, the army walking was 15,044 of minute 34's 31,208 questions, 14,343 of them a new place
+        // (v1a04 replayed: 119 of 126 mobile units moving at each of the 120 reads)
+        let dt2 = 2.0 * dt;
+        let foes: Vec<(Vec3, f32)> = self
+            .enemies
+            .values()
+            .filter(|e| defs.get(e.def).is_none_or(|d| d.is_armed()))
+            .map(|e| {
+                let (reach, speed) = defs
+                    .get(e.def)
+                    .map_or((0.0, e.top), |d| (d.range_ground.max(d.range_air).max(d.radius), d.speed.max(e.top)));
+                (e.pos, reach + if e.building { 0.0 } else { speed * dt2 })
+            })
+            .collect();
+        let fside = (foes.iter().map(|x| x.1).fold(0.0, f32::max)
+            + self.own.values().filter_map(|o| defs.get(o.def)).filter(|d| d.mobile)
+                .map(|d| d.radius + d.speed * dt2).fold(0.0, f32::max))
+            .max(1.0);
+        let fsq = |p: Vec3| ((p.x / fside).floor() as i32, (p.z / fside).floor() as i32);
+        let mut fgrid: crate::det::HashMap<(i32, i32), Vec<usize>> = Default::default();
+        for (i, x) in foes.iter().enumerate() {
+            fgrid.entry(fsq(x.0)).or_default().push(i);
+        }
+        let near_foe = |at: Vec3, own: f32| {
+            let (cx, cz) = fsq(at);
+            (-1..=1).flat_map(|x| (-1..=1).map(move |z| (cx + x, cz + z))).any(|c| {
+                fgrid.get(&c).is_some_and(|v| v.iter().any(|&i| foes[i].0.d2(&at) <= foes[i].1 + own))
+            })
+        };
         for o in self.own.values_mut() {
             let Some(d) = defs.get(o.def) else {
                 o.pos = g.unit_pos(o.id);
@@ -289,7 +328,18 @@ impl World {
                 rest.push((o.id, o.pos, d.radius, d.range_ground.max(d.radius)));
                 continue;
             }
+            if o.done
+                && o.read == since
+                && since > prev
+                && o.hit < prev
+                && !near_foe(o.pos, d.radius + d.speed * dt2)
+            {
+                // (it may have walked into one at rest of ours: counted as moving its walk over both reads)
+                movers.push((o.pos, d.radius + d.speed * dt2, false));
+                continue;
+            }
             let p = g.unit_pos(o.id);
+            o.read = f;
             if p != o.pos {
                 o.rest = f;
                 movers.push((p, d.radius + d.speed * dt, false));
@@ -460,7 +510,7 @@ impl World {
             let was = self.known.get(&id).copied().unwrap_or(-1);
             if !self.enemies.contains_key(&id) {
                 self.enemy_gen += 1;
-                if defs.get(was).is_none_or(|d| d.is_armed()) {
+                if defs.get(was).is_none_or(|d| d.is_armed() && !d.mobile) {
                     self.armed_gen += 1;
                 }
             }
@@ -597,7 +647,7 @@ impl World {
         self.hit_reach.remove(&id);
         if let Some(e) = self.enemies.remove(&id) {
             self.enemy_gen += 1;
-            if defs.get(e.def).is_none_or(|d| d.is_armed()) {
+            if defs.get(e.def).is_none_or(|d| d.is_armed() && !d.mobile) {
                 self.armed_gen += 1;
             }
             if let Some(d) = defs.get(e.def) {

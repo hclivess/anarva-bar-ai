@@ -187,8 +187,9 @@ impl Brain {
                         .filter_map(|&(i, k)| self.def(i).map(|d| k * d.health))
                         .sum();
                     // (it holds what the raid by its first arrival holds, and more of theirs only lowers it; with
-                    // nothing of theirs able to come, nothing is at stake)
-                    self.spot_held(s.pos, b, &late, late_hp, 1.0, None, None, None)
+                    // nothing of theirs able to come, nothing is at stake). Asked once per spot, raid and news like the
+                    // other builders' holds: worked out per pick it was 3,793 of the 13,386 holds a minute (v1a02 replayed, 19:00)
+                    self.spot_held_memo(s.pos, b, &late, late_hp, 1.0, None)
                 } else {
                     own
                 };

@@ -5,6 +5,29 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-08: the real 1v1 v1a04 lost at 41:10; nothing at 13,000 a minute on its tape; v1a04 the new gate tape
+
+- **v1a04** (real 1v1 against BARb hard, Comet Catcher Remake 1.8, 402a8db): **loss at 41:10**, killed/lost 0.10. Our
+  commander was killed by a Goliath we never saw. The spectator's gaps (`docs/spectator/v1a04.md`): no answer to their
+  tier 2/3 (no fusion, no range to match it); the attack weighed targets without their defences; no scout from 8:52 to
+  25:59.
+  (v1a03 hung in loading before frame 0 and left no game.)
+- **Nothing runs 13,000 times a game minute on v1a04's tape** (owner's rule; replayed, `perf_check`). Before → after:
+  - `walk_len@reclaim.weigh` 33,176 → gone: a wreck whose straight line already outlasts the enemy's reach is not walked.
+  - `tower.raid`/`tower.behind` 24,841 → gone: the tower sites read `Brain::tower_gen`, bumped by a building done or
+    lost, an armed one begun, or a fighter or the commander lost, not every unit begun (150 weighings in 4 minutes).
+  - `att.*`/`army.route` 24,840 → 11,514: attack targets in reach of a better one of the same class (building, mobile)
+    are one target (86 of 112 targets at 41:00 were constructors side by side).
+  - `Unit_getPos@w.refresh` 19,290 → 12,764: a finished mobile unit not hit and with no armed enemy near is read every
+    other pass (119 of 126 moved at each read).
+  - `lab.cvall` 13,272 lookups → gone: a lab's constructor streams kept per news (`cvs_cache`).
+  - v1a02's `held.def` 13,386 → 11,108: the commander's spot hold through the memo, and a mobile enemy first seen or
+    killed is no longer spot news (75 a minute; it is read where it stands at the next news, as its moves are).
+- `perf_check` v1a04 to 41:00: PASS, slowest frame 31 ms. v1a01/v1a02 still fail the growth rule by 3-30% in a few
+  minutes past their first half, as before these changes. In memory 60 minutes run in 13.1 s (team 0 at 49 extractors,
+  team 1 at 9). Tests 27/27.
+- **v1a04 is the new gate tape** (`perf_check runs/v1a04/g00:0 --to 41:00`): v2a03 leaves its tape at 6:00.
+
 ## 2026-12-08: v1a02 lost at 22:40; nothing runs 13,000 times a minute; their commander hunted; spots counted once
 
 - **v1a02** (real 1v1 against BARb hard, Comet Catcher Remake 1.8, 36596c3): **loss** at 22:40. The commander died at

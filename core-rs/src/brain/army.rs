@@ -3546,6 +3546,27 @@ impl Brain {
                 .filter(|e| self.def(e.def).is_some_and(|d| !(d.is_armed() && d.mobile)))
                 .map(|e| (e.pos, e.def, false, e.id))
                 .collect();
+            // a place is attacked, not each unit in it: a building within our reach of one worth more is fought in the
+            // same fight - the same walk, the same guard, the same towers over it and the same buildings taken under their
+            // cover - so the place is weighed once, at the building there worth most. Weighed building by building, the
+            // army's pass walked 442 targets a tick, the same few places over (v1a04 replayed 37:00-41:00: `att.path`
+            // 24,840 calls a game minute)
+            cands.sort_by(|a, b| {
+                let v = |x: &(Vec3, i32, bool, i32)| self.def(x.1).map_or(0.0, |d| d.value(self.defs.e_per_m));
+                v(b).total_cmp(&v(a)).then(a.3.cmp(&b.3))
+            });
+            // (a unit runs from the army and a building does not, `flees` below: their constructors are a place of their
+            // own, the one there worth most standing for them all - at 41:00, 86 of the 112 targets were constructors,
+            // most of them Muskrats and Construction Hovercraft remembered where last seen)
+            let mut places: [Vec<Vec3>; 2] = [Vec::new(), Vec::new()];
+            cands.retain(|x| {
+                let k = self.def(x.1).is_some_and(|d| d.mobile) as usize;
+                if places[k].iter().any(|p| p.d2(&x.0) <= our_range) {
+                    return false;
+                }
+                places[k].push(x.0);
+                true
+            });
             if ends && self.def(self.their_com).is_some() {
                 cands.push((
                     com_seen.or(hunt_at).unwrap_or(self.enemy_home),

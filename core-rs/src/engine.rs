@@ -211,7 +211,7 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
     // what a builder's pick reads of our base (`Brain::base_gen`): a building or builder begun, finished or lost, any loss.
     // A created unit is read by `on_created` (below), lost ones before the handler lets them go
     if matches!(topic, EVENT_UNIT_FINISHED | EVENT_UNIT_DESTROYED | EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED) {
-        base_changed(b, i(0), topic == EVENT_UNIT_DESTROYED);
+        base_changed(b, i(0), topic == EVENT_UNIT_DESTROYED, false);
     }
     // created: an id read before as no one's (`unit_team`'s -1) is ours now
     if matches!(topic, EVENT_UNIT_CREATED | EVENT_UNIT_DESTROYED | EVENT_ENEMY_DESTROYED | EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED) {
@@ -276,7 +276,7 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
         }
         EVENT_UNIT_CREATED => {
             b.on_created(g, i(0), i(1));
-            base_changed(b, i(0), false);
+            base_changed(b, i(0), false, true);
         }
         EVENT_UNIT_FINISHED => b.on_finished(g, i(0)),
         EVENT_UNIT_IDLE => b.on_idle(g, i(0)),
@@ -310,9 +310,16 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
 }
 
 /// A unit of ours begun, finished, given or lost: the base a builder's pick reads changed, unless it is a fighter come in
-fn base_changed(b: &mut Brain, u: c_int, lost: bool) {
-    let fighter = b.world.own.get(&u).and_then(|o| b.def(o.def)).is_some_and(|d| d.mobile && !d.builder);
+fn base_changed(b: &mut Brain, u: c_int, lost: bool, begun: bool) {
+    let d = b.world.own.get(&u).and_then(|o| b.def(o.def)).map(|d| (d.mobile, d.builder, d.is_armed(), d.commander));
+    let fighter = d.is_some_and(|(mobile, builder, _, _)| mobile && !builder);
     if lost || !fighter {
         b.base_gen += 1;
+    }
+    // what the tower sites stand on (`Brain::tower_gen`): a building done or lost, an armed one begun (it guards as a
+    // frame), a fighter or the commander lost (they hold the site they reach first). A Solar's frame begun or a
+    // constructor done moves none of it
+    if d.is_none_or(|(mobile, _, armed, commander)| (!mobile && (!begun || armed)) || (lost && (fighter || commander))) {
+        b.tower_gen += 1;
     }
 }
