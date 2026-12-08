@@ -46,6 +46,20 @@ against the second-strongest group, hunts bound to their target. Adopt as struct
 
 Tests 28 pass; perf_check v1a04 PASS (slowest frame 28 ms; the most `q:Unit_getPos@w.refresh` 12,795).
 
+### Two of BARb's structures tried for leanness, measured, and dropped
+
+- **A grid of their armed units by place** for `defenders` (what of theirs reaches a place): the in-memory game came out
+  line for line the same, and slower (`held.def` 22 -> 32 ms, `rt.def` 23 -> 35 ms over 25 minutes on v1a12's tape). A
+  call walks tens of enemies in ~0.3 us; the grid's lookup and sort cost more. BARb needs it for hundreds of units.
+- **The army tick held while its inputs stand** (our members' places and hits, our buildings, every enemy in sight or on
+  radar and its place, kills, losses, the army's own state): in self-play 76 of 1,414 ticks held (members' places changed
+  on 93%, enemies' on 81%, hits on 52%, enemies seen or gone on 45%); on v1a12's real tape none (`army.attack` 863 calls
+  either way). The army costs ~50 ms a game minute; the time is in the builders' search (`jobs` 371, `options` 330,
+  `lab` 186 ms in v1a12's heaviest minute), already run on events.
+- The lesson: a part's calls are not its cost. Measure its time before changing its structure.
+- Found on the way: v1a12's tape fails perf_check's questions-a-unit check from minute 10 (82.4 a unit against 76.3), on
+  the code before either change: open.
+
 ## 2026-12-08: v1a11 lost at 18:35; a builder at its frame is at work, a raid leaves no fight
 
 ### v1a11
