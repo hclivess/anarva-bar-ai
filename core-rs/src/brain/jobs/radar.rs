@@ -82,7 +82,23 @@ impl Brain {
             // what is in our sight or on our radar this moment. A unit seen once and gone is not known: where it
             // stood is stale (rs114 3:00-6:00: `unseen=0` with BARb's army last seen, the radar valued at its cost
             // and never built - owner, 2026-11-30: "WHY NO RADAR")
-            let unseen_m = self.enemy_ctx().unknown_m;
+            // - read as what we can't rule out, not the point estimate: the estimate is paced by what was seen, so the less we
+            //   see the smaller it reads, and a radar valued on it is never built (v1a14: `unknown_m=8` at 3:15 and 94 at
+            //   4:44 against 172 and ~700 of BARb's army; `budget=7 bound=3465` at 4:12; the first radar at 10:44, the
+            //   three 1v1 winners on Comet Catcher Remake 1.8 had one by 2:45-3:34). What a look shows is the metal they
+            //   earned that nothing seen accounts for, up to what their labs could have made (`bound_m`), less what
+            //   stands in our sight or radar now
+            let ctx = self.enemy_ctx();
+            let now_m: f32 = self
+                .world
+                .enemies
+                .values()
+                .filter(|e| e.los || e.radar)
+                .filter_map(|e| self.def(e.def))
+                .filter(|d| d.is_armed() && !d.builder && d.mobile)
+                .map(|d| d.cost_m)
+                .sum();
+            let unseen_m = (ctx.bound_m - now_m).max(ctx.unknown_m);
             let way = self.home.d2(&self.enemy_home).max(f32::EPSILON);
             let front = self
                 .world

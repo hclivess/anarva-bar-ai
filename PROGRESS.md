@@ -5,6 +5,28 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-08: the commander's extractors carry its whole risk (v1a15)
+
+v1a14 against the 3 same-map winners: energy income 151/171/251 at 5/6/7:00 against their 220/290/350, and metal full
+while energy was empty (6:00: `m=1611/1650 e=15/1600`). The commander (u=14737) built 14 extractors outward from 1:18
+to 9:05. At 3:14-4:44 it was given `energy short ... armsolar` and refused the home Solar, which read
+`v=-2277/-4469` on `com_risk=2231-6649 way=0.06-0.08` (f=7021, 7876). The winners' commander builds Solars at home
+from 3:40 while constructors take the far spots (57d1df6a, Hellontoast: 5 Solars 3:41-6:05).
+
+The cause was two models of one risk. Every job but an extractor was charged `com_risk_rel`: the walk there and the
+site, set against where it stands. An extractor was charged its site alone, with no walk and no relative term. So the
+far extractor read safer than the Solar at home. Now one model: `econ.rs` charges `com_risk_rel` to every commander
+job. For the commander, `jobs/mex.rs` keeps only the spot's record (`met`), which no model of the way holds.
+
+Replayed on the v1a14 tape (`decide --to 4:50`): the far extractors now read `com_risk=0 stay=528-2122`. The commander
+takes the home Solar at f=7876 (`v=2415`) and f=8521 (`v=6447`). perf_check on the v1a04 gate: PASS (slowest frame
+32 ms; the most calls a minute 12,778). The same install carries two changes still unverified in a game:
+
+- `army.rs`: the defence front is valued `worth*gain - cost`, `cost = army_m*(1-keep.sqrt())`.
+- `radar.rs`: `unseen_m = (bound_m - now_m).max(unknown_m)`.
+
+Real game: v1a15.
+
 ## 2026-12-08: stances, the decision tree and an API on the live page; what v1a14 shows
 
 The live page draws what each part was set to do (*Stances*: army metal ours, theirs and theirs as we thought, over the

@@ -4984,11 +4984,22 @@ impl Brain {
                             share(with.strength(), threat.strength())
                                 - share(st.strength(), threat.strength())
                         };
+                        // and what the hold costs the army: the square law's losses, as the raid weighs them (`keep`
+                        // above). Held on what it saves alone, an Advanced Metal Extractor of 1591 at (4272,1904) read
+                        // g=0.99 against a force of 6062 strength to our 5291, and 34 units (2697 metal) died there in a
+                        // minute (v1a14 11:07-12:07)
+                        let keep = if threat.strength() <= 0.0 {
+                            1.0
+                        } else {
+                            (1.0 - (threat.strength() / with.strength().max(f32::EPSILON)).powi(2))
+                                .max(0.0)
+                        };
+                        let cost = army_m * (1.0 - keep.sqrt());
                         held_log.push(format!(
-                            "{:.0},{:.0}:w={worth:.0}({}={:.0})/g={gain:.2}",
+                            "{:.0},{:.0}:w={worth:.0}({}={:.0})/g={gain:.2}/c={cost:.0}",
                             p.x, p.z, top.1, top.0
                         ));
-                        (p, worth * gain)
+                        (p, worth * gain - cost)
                     })
                     .collect::<Vec<_>>()
                     .into_iter()

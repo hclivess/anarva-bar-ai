@@ -2654,7 +2654,8 @@ impl Brain {
         if b.commander {
             let stake = self.at_stake(g, eco, b);
             let hold = self.com_hold();
-            for p in out.iter_mut().filter(|p| p.what != "mex") {
+            // every job, the extractors too (mex.rs keeps only the spot's record for the commander)
+            for p in out.iter_mut() {
                 let (risk, on_way, pts, _, _, stay) = self.com_risk_rel(
                     g,
                     b,
