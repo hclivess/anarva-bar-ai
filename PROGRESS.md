@@ -6,6 +6,22 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-08: v1a16 WON 23:51; the tower sites keep their raids when a fighter dies
+
+- v1a16 (Comet Catcher, Armada vs BARb hard Cortex, 8ceb731): **WIN at 23:51**, their commander walked into our army at
+  (4923,1652). Win 1 of the 3 in a row asked. The commander's extractor hold acted: home extractor first, no Hovercraft
+  Platform, the commander at home. Still: the Bot Lab at 1:58 (the same-map winners 1:10-1:22), metal lost 35,843 for
+  15,372 killed (towers 161 of 401 losses), both stores full 11:00-24:00 (8,375 metal thrown away), the T2 lab at 21:28.
+  Spectator note: `docs/spectator/v1a16.md`.
+- Leanness breach found in the game's `[ANV-TIME] jobs` lines: `tower.raid` and `tower.behind` 19,729 a minute at 21:00,
+  over 13,000 at 15:00, 20:00 and 24:00. Replayed on its tape (`decide`, same counts): the sites were weighed again on
+  54 changes a minute, 36 of them a fighter of ours lost, and every weighing forecast every tower kind's ~112 raids again.
+- Fix: a fighter or the commander lost bumps `tower_fgen`, not `tower_gen`, and the sites' raid and what stands behind
+  them are kept per (kind, site) in `tower_site` while our buildings and their fighters seen hold. A fighter lost now
+  re-adds only who reaches each site in time. v1a16 replayed: 11,973 at 21:00 (from 19,729). The gate tape v1a04: the
+  same tower calls every minute (same decisions), raid forecasts 20-65% fewer, AI total 35.9 s either way. perf_check
+  v1a04: PASS (32 ms; the run before it 37 ms twice on frames in the lab, as noise; 8ceb731 on the same machine 32 ms).
+
 ## 2026-12-08: v1a15 lost 29:09; the commander's whole-raid hold at extractors comes back
 
 - v1a15 (Comet Catcher, Armada vs BARb hard Cortex): LOSS 29:09 (v1a14: 18:10). Below the same-map winners on economy

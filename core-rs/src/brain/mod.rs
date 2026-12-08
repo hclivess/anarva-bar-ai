@@ -285,7 +285,7 @@ pub struct Brain {
     /// what the tower sites were weighed on: our base (`tower_gen`) and the enemy's fighters seen (`enemy_mix`). Where a
     /// tower pays is the base's decision, not the asking builder's: weighed again only when one of them changed, never
     /// at each builder's pick (vs113 sim 0:00-33:29: 12,792 tower weighings, 345,141 raid forecasts, cleared per pick)
-    pub tower_inputs: std::cell::RefCell<Option<(u64, Vec<(i32, f32)>)>>,
+    pub tower_inputs: std::cell::RefCell<Option<(u64, u64, Vec<(i32, f32)>)>>,
     /// the army tick's run cut short, its passes taken this tick and in the last (and the tick), and the runs cut
     pub army_run: Option<crate::brain::army::ArmyRun>,
     pub army_passes: (i64, i64, i32),
@@ -500,6 +500,13 @@ pub struct Brain {
     /// armed one begun, a fighter or the commander lost. Keyed by `base_gen`, every frame begun or constructor done
     /// weighed every site again (v1a04 replayed 30:00-34:00: 150 weighings in 4 minutes, 24,841 raid forecasts a minute)
     pub tower_gen: u64,
+    /// bumped when a fighter of ours or the commander is lost (`engine::base_changed`): who reaches a tower site in time
+    /// changed, not its raid or what stands behind it (`tower_site` is kept)
+    pub tower_fgen: u64,
+    /// each tower site's raid and what stands behind it, by (tower kind, site): kept while our buildings (`tower_gen`)
+    /// and their fighters seen (`enemy_mix`) are, so a fighter lost weighs the sites again without forecasting raids
+    pub tower_site: std::cell::RefCell<crate::det::HashMap<(i32, u32, u32), std::rc::Rc<TowerSite>>>,
+    pub tower_site_inputs: std::cell::RefCell<Option<(u64, Vec<(i32, f32)>)>>,
     /// what a helper's (or a builder that found nothing's) last weighing read (`pick_key`): it is weighed again when that
     /// changed, not at every slow update (gate14 replayed, minute 22: the commander assisting, weighed every 15 frames,
     /// each weighing every wreck again: `Feature_getReclaimLeft@reclaim.weigh` 10,231 of 10,231 asked again)
@@ -695,6 +702,19 @@ pub fn t1_of(defs: &Defs, com: i32) -> Vec<i32> {
     t1.sort();
     t1.dedup();
     t1
+}
+
+/// A tower site's part that reads our buildings and their fighters seen, not our fighters (`Brain::tower_site`)
+pub struct TowerSite {
+    pub raid: Vec<(i32, f32)>,
+    pub en: f32,
+    pub vs_raid: Vec<(i32, f32)>,
+    pub worth: f32,
+    pub have: crate::brain::army::Force,
+    pub hp: f32,
+    pub covered: i32,
+    pub stands: Vec<(i32, f32)>,
+    pub kind_dps: crate::det::HashMap<i32, f32>,
 }
 
 impl Brain {
@@ -1025,6 +1045,9 @@ impl Brain {
             no_job: Default::default(),
             base_gen: 0,
             tower_gen: 0,
+            tower_fgen: 0,
+            tower_site: Default::default(),
+            tower_site_inputs: Default::default(),
             weighed_on: Default::default(),
             epoch: -1,
             back_cache: memo::Memo::new("back_cache", memo::Forget::Update),

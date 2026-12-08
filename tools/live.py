@@ -1346,6 +1346,14 @@ def decisions(text, cfg):
     for m in re.finditer(r"\[ANV-TIME\] f=(\d+) ms per minute: ([^\n]*)", text):
         k = kv(m.group(2))
         think.append([int(m.group(1)) / 30] + [k.get(x, 0) for x in ("world", "safety", "builders", "factories", "army")])
+    # the busiest part of the builders' and the army's work each game minute (`[ANV-TIME] jobs`, calls a minute): leanness
+    # is a requirement (owner, 2026-12-08: "nothing is allowed to run 13k a minute"; v1a16 21:00 `tower.raid` 19,729)
+    busy = []
+    for m in re.finditer(r"\[ANV-TIME\] f=(\d+) jobs ms/calls: ([^\n]*)", text):
+        ps = [(int(c), k, int(ms)) for k, ms, c in re.findall(r"(\S+?)=(\d+)/(\d+)", m.group(2)) if not k.startswith("q:")]
+        if ps:
+            c, k, ms = max(ps)
+            busy.append([int(m.group(1)) / 30, k, c, ms])
     # queries and events a game minute (owner, 2026-12-08: "the most important chart should be queries per minute" /
     # "another chart: events per minute"): `[ANV-RATE]`; before it was logged, the offline `[ANV-ASK]` count of a sim
     rate = []
@@ -1377,7 +1385,7 @@ def decisions(text, cfg):
     if th:
         plan["theirs"] = [int(th.group(3)), int(th.group(4))]
     return {"names": names, "built": built, "fac": fac, "armyd": army, "picks": picks, "scouts": scouts,
-            "flee": flee, "stand": stand, "think": think, "checkrows": checks, "plan": plan,
+            "flee": flee, "stand": stand, "think": think, "busy": busy, "checkrows": checks, "plan": plan,
             "rate": rate, "euse": euse, "wind": wind, "turbines": tb.group(1) if tb else None}
 
 
@@ -1466,6 +1474,9 @@ def loglines(run, tag):
         return {"lines": [ln.rstrip("\n") for ln in fh if key in ln]}
 
 
+# perf_check's limit on calls a game minute of any one part (tools/perf_check.py CALLS_MAX)
+CALLS_MAX = 13000
+
 def flags(D):
     """What is wrong in this game, read off the page's own views (owner, 2026-12-08: "everything that is displayed on the web
     interface should be available through some api so you can read it because obviously you need guidance"). Each flag:
@@ -1552,6 +1563,15 @@ def flags(D):
                     "evidence": "builders' DECIDE lines", "when": mm(E[0][0])})
     # what the issues talk about, against the same-map winners at 5, 10 and 15 minutes
     T = D.get("topics") or {}
+    # a part of our work run CALLS_MAX times a game minute or more (tools/perf_check.py's limit): a breach found in a game
+    # is fixed before the next game (CLAUDE.md, "Lean and event-based")
+    over = [b for b in D.get("busy") or [] if b[2] >= CALLS_MAX]
+    if over:
+        w = max(over, key=lambda b: b[2])
+        out.append({"part": "leanness", "what": f"{w[1]} ran {w[2]:,} times a game minute (limit {CALLS_MAX:,})",
+                    "evidence": f"{len(over)} minute(s) at the limit or over: "
+                                + ", ".join(f"{mm(b[0] - 60)} {b[1]} {b[2]:,}" for b in over[:6]),
+                    "when": mm(w[0] - 60)})
     for key, iss, title, *_ in T.get("defs") or []:
         us = (T.get("us") or {}).get(key)
         for m in (5, 10, 15):

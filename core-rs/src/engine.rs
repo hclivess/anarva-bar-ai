@@ -334,9 +334,11 @@ fn base_changed(b: &mut Brain, u: c_int, lost: bool, begun: bool) {
         b.base_gen += 1;
     }
     // what the tower sites stand on (`Brain::tower_gen`): a building done or lost, an armed one begun (it guards as a
-    // frame), a fighter or the commander lost (they hold the site they reach first). A Solar's frame begun or a
-    // constructor done moves none of it
-    if d.is_none_or(|(mobile, _, armed, commander)| (!mobile && (!begun || armed)) || (lost && (fighter || commander))) {
+    // frame). A fighter or the commander lost moves only who reaches the sites in time (`tower_fgen`; they hold the site
+    // they reach first): the sites' raids stand. A Solar's frame begun or a constructor done moves none of it
+    if d.is_none_or(|(mobile, _, armed, _)| !mobile && (!begun || armed)) {
         b.tower_gen += 1;
+    } else if lost && d.is_some_and(|(_, _, _, commander)| fighter || commander) {
+        b.tower_fgen += 1;
     }
 }

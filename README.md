@@ -914,7 +914,8 @@ landed is set against what `Defs::dps_reach` assumes. `python tools/firing_range
 (what is wrong in this game, read off the views, every amount in metal: the army held home while the larger army
 (harness army metal), its reckoning of the enemy army (`budget=`) against the truth, the most units and buildings lost
 in one minute (harness `lost_m`), raid parties beaten, builder retreat orders a minute, time short of
-metal or energy, and every issue topic below every same-map 1v1 winner at 5, 10 or 15 minutes), `/api/view/<key>`
+metal or energy, any part of our work at 13,000 calls a game minute or more (`busy`, from `[ANV-TIME] jobs`; drawn as
+*Busiest part*), and every issue topic below every same-map 1v1 winner at 5, 10 or 15 minutes), `/api/view/<key>`
 (one key of `data.json`, dotted to reach inside one: `stances.raids`; `?at=m:ss` cuts its time rows there), `/api/text/<tool>` (an overview tool's kept text;
 `?fresh=1` runs a Python one again) and `/api/log/<TAG>`. The page shows the flags as *What is wrong*.
 

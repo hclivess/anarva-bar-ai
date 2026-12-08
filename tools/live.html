@@ -645,7 +645,7 @@ function timeline(D){
  hoverTip($('#tl').parentElement,$('#ttip'));
 }
 
-function lineChart(title,sub,series,unit){ // series: [{n,c,pts:[[t,v]],dash}]
+function lineChart(title,sub,series,unit){ // series: [{n,c,pts:[[t,v]],dash,lab}] (lab: a name per point, in the hover)
  const W=420,H=170,L=44,R=8,T=8,B=22,w=W-L-R,h=H-T-B;const all=series.flatMap(s=>s.pts);
  const tmax=RP?RP.end:Math.max(60,...all.map(p=>p[0])),ymax=unit==='%'?Math.min(100,nice(Math.max(1,...all.map(p=>p[1]))*1.05)):nice(Math.max(1,...all.map(p=>p[1]))*1.05);
  if(RP)series=series.map(s=>({...s,pts:s.pts.filter(p=>p[0]<=RP.t)}));
@@ -653,7 +653,7 @@ function lineChart(title,sub,series,unit){ // series: [{n,c,pts:[[t,v]],dash}]
  for(let i=0,k=TK(ymax);i<=k;i++){const v=ymax*i/k;g+=`<line x1=${L} x2=${W-R} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-6} y=${y(v)+3} text-anchor=end>${TL(v)}</text>`}
  const step=nice(tmax/60/5)*60;for(let t=0;t<=tmax+1;t+=step)g+=`<text class=ax x=${x(t)} y=${H-6} text-anchor=middle>${t/60}:00</text>`;
  for(const s of series){if(!s.pts.length)continue;g+=`<path d="${s.pts.map((p,i)=>`${i?'L':'M'}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join('')}" fill=none stroke="${s.c}" stroke-width=2 stroke-linejoin=round ${s.dash?'stroke-dasharray="5 4"':''} />`;
-  for(const p of s.pts.filter((_,i,a)=>a.length<40||i%Math.ceil(a.length/40)==0||i==a.length-1))g+=`<circle cx=${x(p[0])} cy=${y(p[1])} r=6 fill=transparent data-u="<b>${mm(p[0])}</b> ${s.n} ${fmt(p[1],unit)}" />`}
+  for(const p of s.pts.filter((_,i,a)=>a.length<40||i%Math.ceil(a.length/40)==0||i==a.length-1))g+=`<circle cx=${x(p[0])} cy=${y(p[1])} r=6 fill=transparent data-u="<b>${mm(p[0])}</b> ${s.n}${s.lab?' '+s.lab[s.pts.indexOf(p)]:''} ${fmt(p[1],unit)}" />`}
  return `<div class=card><h2>${title}</h2><p>${sub}</p><div class=lg>${series.length<2?'':series.filter(s=>s.pts.length).map(s=>`<span><i style="background:${s.c}"></i>${s.n}</span>`).join('')}</div><svg viewBox="0 0 ${W} ${H}">${g}</svg><div class=tip></div></div>`}
 
 function barChart(title,sub,rows,keys,lab){ // rows: [{t, counts:{k:n}}]
@@ -874,6 +874,10 @@ function dcharts(D){
  const parts=['world','safety','builders','factories','army'],T=D.think||[];
  h+=barChart('Thinking time','seconds of computer time per game minute, by part · above 60 the game waits on us',
   T.map(r=>({t:Math.round(r[0]/60)-1,c:Object.fromEntries(parts.map((p,i)=>[p,r[i+1]/1000]))})),parts);
+ const B=D.busy||[];
+ if(B.length)h+=lineChart('Busiest part','calls a game minute of the busiest part of our work (hover: which) · the limit is 13,000 (CLAUDE.md, lean and event-based)',[
+  {n:'busiest part',c:'var(--us)',pts:B.map(b=>[b[0]-60,b[2]]),lab:B.map(b=>b[1])},
+  {n:'limit',c:'var(--them)',pts:B.map(b=>[b[0]-60,13000]),dash:1}],'');
  h=flagCard(D)+stanceChart(D)+circuit(D)+tapeChart(D)+tierChart(D)+rateCharts(D)+h;
  $('#dcharts').innerHTML=h;
  for(const c of $('#dcharts').children)hoverTip(c,c.querySelector('.tip'));
@@ -922,7 +926,7 @@ function snapAt(f){const F=HISTD&&HISTD.frames;if(!F||!F.length||f<F[0])return n
 function clip(F,t){
  const D={...F},at=x=>x[0]<=t;
  D.pts=(F.pts||[]).filter(p=>p.t<=t);
- for(const k of ['built','fac','armyd','picks','scouts','flee','stand','think','rate','euse','wind'])D[k]=(F[k]||[]).filter(at);
+ for(const k of ['built','fac','armyd','picks','scouts','flee','stand','think','busy','rate','euse','wind'])D[k]=(F[k]||[]).filter(at);
  D.checkrows=(F.checkrows||[]).filter(r=>r.t*60<=t);
  D.checks=(F.checks||[]).filter(c=>+(c.match(/^t=(\d+)m/)||[0,0])[1]*60<=t);
  D.army=(F.army||[]).filter(a=>+(a.match(/^f=(\d+)/)||[0,0])[1]<=t*30);
