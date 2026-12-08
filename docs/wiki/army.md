@@ -252,7 +252,7 @@ All are compared on one scale: metal per second of the trip. The first strictly 
      keep     = 1 - (gs / ours)^2;  none if n x sqrt(keep) < 1        (rs217: units are whole)
      t_hold   = (ours x sqrt(keep) - rest) / their growth              (rs209)
      razed    = min(our dps on the target x sqrt(keep) x min(t_hold, H) / hp of what the tower covers, 1)   (rs208)
-     taken    = value under the target's covering tower x razed
+     taken    = kill_worth of their buildings under the target's covering tower x razed
                 their commander: all they own + it, only if razed >= 1                                     (rs255)
                   + all we hold (standing_m + army_m) when its death ends the game: nothing is lost after it  (self115)
      approach = sum over towers on the line or at the target of dps x (their range - our range) / speed
@@ -266,6 +266,13 @@ All are compared on one scale: metal per second of the trip. The first strictly 
      field    = wreck_share x (loss + killed) x (2 x hold - 1),  hold = min(t_hold / H, 1)                 (rs208)
      v        = (taken + killed - loss - home_lost + field) / t
      ```
+
+`kill_worth` (army.rs) is what a unit's death takes from them, in metal: its cost, and what it makes until their income
+buys it back (its cost over their income, at most the horizon). What it makes: its metal and energy (energy at the
+converter's rate), a converter's metal, an extractor's at its spot, and a builder's share of their income, its build
+power over all their known build power (a Construction Turret, a constructor, a lab). At cost alone a Construction Turret
+spending a sixth of their income stood level with a wall. The candidates are ranked by it (the place's best building
+stands for the place), once a pass for every unit of theirs.
    - `att` keeps the best attack value whether taken or not (rs055), `best_att` its terms (shown on defend, rs216), and
      `gs_min` the least guarded target (rs200).
 2. **Intercept** (army.rs:2986-3265; rs041, rs044, rs045, rs051, rs056, rs123, rs144, rs174, rs219). For each armed mobile
@@ -457,6 +464,9 @@ spots = the extractors of theirs we know (seen, or on radar), each matched to th
         (BARb stands them ~82 off the spot centre; vs104: none of the 7 known had been a target)
 t_c   = their quickest constructor's walk from their base to the spot + its build time of their cheapest extractor
 worth = extractor's value + spot metal x extraction x t_c
+        and every other unarmed building of theirs (no lab): worth = kill_worth (above), a Construction Turret, a
+        converter, a Fusion (owner, 2026-12-08: "the high value targets are enemy construction turrets, converters,
+        advanced fusions, fusions, constructors")
 walk  = from where the members are, step by step round every tower of theirs whose reach the line crosses, just out
         of its reach (a tower over the spot itself is fought there); the fire still taken on it, as metal
 party = the fewest free members, fastest first, that beat what of theirs can bring fire on the spot while the party
@@ -470,7 +480,7 @@ the best found. The best spot with v > 0 gets the party: `[ANV-RAIDP] f= sent n=
 `[ANV-RAIDP] none` says why (no free member, extractors known, those no party wins at, those worth under the loss). Members
 walk the queued steps round the towers and, in reach of the extractor, get it as their target; never an attack-move
 (owner, 2026-12-07: "YOU STILL DONT SEEM TO AVOID SENTRIES WHEN RAIDING, THERE ARE A LOT OF OPEN SPOTS"). The party stays
-until the extractor is gone from what we know of theirs (`the extractor is gone`; a spot counted done once inside a
+until its target is gone from what we know of theirs (`the target is gone`, `the extractor is gone` before 2026-12-08; a spot counted done once inside a
 member's sight ended parties with the extractor standing behind a rise: vs104, 48 parties, none killed), then weighs
 again from there with the same members. It comes back to the body when what reaches it beats it (`beaten where it
 stands`). A building of theirs killed while a party is out logs `[ANV-RAIDP] killed` with the nearest member's distance.

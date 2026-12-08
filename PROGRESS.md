@@ -5,6 +5,35 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+## 2026-12-08: the real 1v1 v1a08 lost at 29:31; targets by what their death takes
+
+- **v1a08** (real 1v1 against BARb hard, Comet Catcher Remake 1.8, 9cd0a55): **loss at 29:31**, killed/lost 0.17 (8,408
+  against 50,507), the commander killed at its base by a Goliath unseen. Below the same-map winners on both from 5:00
+  (v1a07: 3:00). Spectator note `docs/spectator/v1a08.md`.
+  - The wall fix acted: no pocket at any minute (`walled.txt`). The commander began 9 extractors in 8 minutes (v1a07: 1).
+  - The first-raider fix acted: the lab's first pick read `raid=4202` and the first armed unit came at 78 s (winners
+    85-110). The first lab was a Hovercraft Platform, so the army was mostly Skimmers.
+  - Extractors 2 / 5 / 6 at 2:00 / 3:00 / 5:00 (winners 3 / 5 / 10). Eight were lost at 5:12-13:07 to single Incisors in
+    sight; that loss is the 5:00 swing.
+  - The metal store was full at 12-20 min (`banked=2497/2500`) while the labs made Skimmers and Fleas; we had fewer
+    constructors than the winners every minute.
+  - The only real attack (f=26497, `ours=7891 enemy=8059 unseen=687`) met 9,218 and lost half the army in 6 s.
+  - Their base was found at 12:12.
+- **Targets by what their death takes from them** (owner, 2026-12-08: "the high value targets are enemy construction
+  turrets, converters, advanced fusions, fusions, constructors").
+  - Before, the attack weighed a target and the buildings under its tower at cost alone, and raid parties went only for
+    extractors.
+  - `kill_worth` (army.rs) is a unit's cost plus what it makes until their income buys it back (its cost over their
+    income, at most the horizon). What it makes: its metal and energy, a converter's metal, an extractor's at its spot,
+    and a builder's share of their income (its build power over their known build power).
+  - The attack ranks its candidates and counts `taken` by it. Raid parties now also weigh every unarmed building of
+    theirs except labs (`[ANV-RAIDP] end ... the target is gone`).
+- **In memory on v1a08's tape**, 30 minutes, both teams our code, one change apart (kw00 / kw01):
+  - the Armada side at 25:00: killed/lost 39,485 / 60,551 against 79,082 / 59,767; metal income 59.5 against 230.4;
+  - Cortex at the end: 31 Advanced Solars, a Fusion and 28 Mohos standing, against its commander and 14 extractors;
+  - raid targets in kw01: 26 extractors, 17 Exploiters, 15 Advanced Solars, 5 Advanced Radar Towers.
+  - Tests 28 pass; perf_check v1a04 PASS (slowest frame 31 ms).
+
 ## 2026-12-08: the real 1v1 v1a07 lost at 13:39; the commander walled itself in
 
 - **v1a07** (real 1v1 against BARb hard, Comet Catcher Remake 1.8, e76f803): **loss at 13:39**, killed/lost 0.34 (2,201

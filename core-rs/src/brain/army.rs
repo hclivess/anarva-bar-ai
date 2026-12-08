@@ -1637,7 +1637,7 @@ impl Brain {
             let why = if beaten {
                 Some("beaten where it stands")
             } else if target.is_none() {
-                Some("the extractor is gone")
+                Some("the target is gone")
             } else {
                 None
             };
@@ -1781,6 +1781,19 @@ impl Brain {
                 (worth > 0.0).then(|| (b.1, worth, rate, worth / t_min.max(1.0 / FPS), md))
             })
             .collect();
+        // and every other unarmed building of theirs, at what its death takes from them (`kill_worth`): a Construction
+        // Turret, a converter, a Fusion is what a player's raid goes for (owner, 2026-12-08: "the high value targets are
+        // enemy construction turrets, converters, advanced fusions, fusions, constructors"); extractors alone were
+        // weighed, and a party passed the turrets spending their income on its way to a 2-metal extractor
+        let their_bp = self.their_bp();
+        spots.extend(built.iter().filter(|b| b.2.is_none()).filter_map(|b| {
+            let e = self.world.enemies.get(&b.0)?;
+            let d = self.def(e.def).filter(|d| !d.is_armed() && !d.factory)?;
+            let worth = self.kill_worth(g, d, b.1, their_bp);
+            let rate = (worth - b.3) / (b.3 / self.their_m_inc.max(f32::EPSILON)).min(self.h).max(1.0 / FPS);
+            let t_min = free.iter().map(|m| m.1.d2(&b.1) / m.3.max(f32::EPSILON)).fold(f32::MAX, f32::min);
+            (worth > 0.0).then(|| (b.1, worth, rate, worth / t_min.max(1.0 / FPS), d.id))
+        }));
         spots.sort_by(|a, b| b.3.total_cmp(&a.3));
         // why no party went: extractors known, those no party of ours wins at, those whose worth is under the loss
         let (known, mut lost, mut dear) = (spots.len(), 0, 0);
@@ -2719,6 +2732,51 @@ impl Brain {
         i64::MAX
     }
 
+    /// What killing one of their units takes from them, in metal: its cost, which they pay again to have it back, and
+    /// what it makes for them until then - their income buys it back no sooner than its cost over that income, and
+    /// never later than our horizon. What it makes: its metal and its energy (at the converter's rate), a converter's
+    /// metal, an extractor's at its spot, and a builder's share of their spending, its build power over all their known
+    /// build power (a Construction Turret, a constructor, a lab: what their income goes through). The owner, 2026-12-08:
+    /// "the high value targets are enemy construction turrets, converters, advanced fusions, fusions, constructors";
+    /// weighed at cost alone, a 300-metal Construction Turret that spends a sixth of their income stood level with a
+    /// 300-metal wall of nothing.
+    pub(crate) fn kill_worth(&self, g: &Game, d: &Def, at: Vec3, their_bp: f32) -> f32 {
+        let e_per_m = self.defs.e_per_m;
+        let value = d.value(e_per_m);
+        let inc = self.their_m_inc;
+        if inc <= 0.0 {
+            return value;
+        }
+        let mut rate = d.make_m - d.upkeep_m + super::econ::energy_rate(d, g) / e_per_m;
+        if let Some(c) = d.param("energyconv_capacity").and_then(|v| v.parse::<f32>().ok()) {
+            rate += c / e_per_m;
+        }
+        if d.is_mex() {
+            rate += self
+                .spots
+                .iter()
+                .min_by(|a, b| a.pos.d2(&at).total_cmp(&b.pos.d2(&at)))
+                .map_or(0.0, |s| s.metal * d.extracts);
+        }
+        if d.build_speed > 0.0 && their_bp > 0.0 {
+            rate += inc * (d.build_speed / their_bp).min(1.0);
+        }
+        value + rate.max(0.0) * (value / inc).min(self.h)
+    }
+
+    /// Their known build power: every unit of theirs seen that builds, their commander always (it is there, seen or not).
+    pub(crate) fn their_bp(&self) -> f32 {
+        let seen: f32 = self
+            .world
+            .enemies
+            .values()
+            .filter(|e| e.def != self.their_com)
+            .filter_map(|e| self.def(e.def))
+            .map(|d| d.build_speed)
+            .sum();
+        seen + self.def(self.their_com).map_or(0.0, |c| c.build_speed)
+    }
+
     pub fn army_tick(&mut self, g: &mut Game) {
         let mut tp = std::time::Instant::now();
         // a tick's passes are spread over the frames to the next tick (`ArmyRun`): a run not done goes on from here
@@ -3621,8 +3679,19 @@ impl Brain {
             // cover - so the place is weighed once, at the building there worth most. Weighed building by building, the
             // army's pass walked 442 targets a tick, the same few places over (v1a04 replayed 37:00-41:00: `att.path`
             // 24,840 calls a game minute)
+            // (each at what its death takes from them, `kill_worth`: a Construction Turret or a Fusion stands for the
+            // place, not the wall beside it)
+            // (worked out once a pass, each of their units: read again per target, every building was weighed once a target)
+            let their_bp = self.their_bp();
+            let worth: crate::det::HashMap<i32, f32> = self
+                .world
+                .enemies
+                .values()
+                .filter(|_| !same)
+                .filter_map(|e| self.def(e.def).map(|d| (e.id, self.kill_worth(g, d, e.pos, their_bp))))
+                .collect();
             cands.sort_by(|a, b| {
-                let v = |x: &(Vec3, i32, bool, i32)| self.def(x.1).map_or(0.0, |d| d.value(self.defs.e_per_m));
+                let v = |x: &(Vec3, i32, bool, i32)| worth.get(&x.3).copied().unwrap_or(0.0);
                 v(b).total_cmp(&v(a)).then(a.3.cmp(&b.3))
             });
             // (a unit runs from the army and a building does not, `flees` below: their constructors are a place of their
@@ -3844,10 +3913,10 @@ impl Brain {
                     .enemies
                     .values()
                     .filter(|s| s.pos.d2(&at) <= cover)
-                    .filter_map(|s| self.def(s.def).filter(|sd| !sd.mobile))
-                    .map(|sd| sd.value(self.defs.e_per_m))
+                    .filter(|s| self.def(s.def).is_some_and(|sd| !sd.mobile))
+                    .filter_map(|s| worth.get(&s.id).copied())
                     .sum::<f32>()
-                    .max(d.value(self.defs.e_per_m));
+                    .max(worth.get(&eid).copied().unwrap_or_else(|| d.value(self.defs.e_per_m)));
                 // and only the survivors take them: our sqrt(keep) left after the fight destroys buildings at its dps until
                 // their new units (their army's strength a metal, at their income) stand as strong as it. A near-even fight
                 // read the whole base as taken by the few left (rs208: forecast 80899 metal taken over the game's attacks,

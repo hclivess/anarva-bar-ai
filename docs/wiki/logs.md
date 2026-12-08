@@ -125,7 +125,7 @@ flowchart LR
 | `[ANV-HUNT]` | army.rs:1375 | `<name> #raider at (x,z) n= saved= loss= t= us= them= stayed=` | [army.md](army.md) |
 | `[ANV-HUNT] end` | army.rs:1124 | `#hunter on #raider <reason>` | [army.md](army.md) |
 | `[ANV-RAIDP] sent` | army.rs:1834 | `n= of <free> to (x,z) v= <note>`: a raiding party sent at an extractor of theirs we know, its walk round their towers | [army.md](army.md) |
-| `[ANV-RAIDP] end` | army.rs:1636, 1652 | `n= at (x,z) spot (x,z): beaten where it stands\|the extractor is gone`; `the party is dead` | [army.md](army.md) |
+| `[ANV-RAIDP] end` | army.rs:1636, 1652 | `n= at (x,z) spot (x,z): beaten where it stands\|the target is gone`; `the party is dead` | [army.md](army.md) |
 | `[ANV-RAIDP] none` | army.rs:1852 | `free= towers= buildings= extractors= on spots= lost at= worth under loss=`: why no party went | [army.md](army.md) |
 | `[ANV-RAIDP] killed` | mod.rs:3790 | `#id <name> at (x,z): the nearest member d off`: a building of theirs killed while a party was out | [army.md](army.md) |
 | `[ANV-WEDGED]` | army.rs:1517, 1852 | `#u <name> at (x,z) moved d of D (speed x delay) from (x,z), N short of (x,z)`; `#u free` | [army.md](army.md) |
