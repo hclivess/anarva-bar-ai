@@ -76,11 +76,10 @@ The page shows, for both sides:
 
 | Section | What it shows | From |
 |---|---|---|
-| Score | clock, metal income, army, buildings, metal killed, our guess of BARb's army against the truth | `[HARNESS] stats`, the army's estimate |
+| Score | clock, metal income, army (with our guess of BARb's army against the truth), metal killed, units killed | `[HARNESS] stats`, the army's estimate |
 | Battlefield | the ground, every unit (building, unit, under construction), start box, chosen and assumed starts, scout targets, retreats, the army's last stance | `live_map.txt`, `live_units.txt`, `[ANV-START]`, `[ANV-SCOUT]`, `[ANV-SAFE]` |
 | Units on the field | every kind each side has, by role (commanders, fighters, constructors, labs, towers, buildings); hover a kind and its marks light up on the map while the rest fade | `live_units.txt` |
-| Economy | metal and energy income, army, buildings, both stores, every 10 game seconds | `live_series.txt` |
-| More stats | build power (standing, in use, share), energy:metal, converters (capacity, converting, converted, metal made), reclaimed metal/energy, revived, walked, metal/energy produced and wasted; "–" where a game lacks one; totals by team | `live_series.txt` (games from 2026-12-08); older: unit history x defs, `[ANV-SIM] conv=` |
+| Stats | one small chart per stat, every 10 game seconds, in collapsible groups: Economy (metal and energy income, energy:metal, both stores, buildings), Combat & movement (army, metal and units killed and lost, walked), Build power (standing, in use, share), Conversion & reclaim (converters, reclaimed, revived), Produced & wasted; a stat the game lacks is named on one line; totals by team in the same groups | `live_series.txt` (further stats from games of 2026-12-08 on); older: unit history x defs, `[ANV-SIM] conv=` |
 | Decision timeline | what each lab made, what was finished, the builders' choice, the army's action, scouts, retreats | `[ANV-FAC]`, `[ANV]`, `[ANV-PICK]`, `[ANV-ARMY]` |
 | Decision charts | the army's inputs (ours, BARb as we thought, BARb real, budget), builders' choices and lab output per minute, compute time per part | `[ANV-ARMY]`, `[ANV-PICK]`, `[ANV-FAC]`, `[ANV-TIME]` |
 | Checks | each minute: stall or waste, stores, incomes, extractors, army ratio, movement, trades, idle builders and labs | `[ANV-CHECK]` |
@@ -660,7 +659,17 @@ ally team, the other is the rest, each named by who plays it ("Anarva · Armada"
 on both sides in an Anarva 8v8, rs278). A side's numbers are the sum of its teams. With more than one Anarva the
 decisions in the log come from all of them and the page says so.
 
-*More stats* (owner, 2026-12-08), a chart per stat for each side plus a *Totals by team* table (each team's last line):
+*Stats* (owner, 2026-12-08; regrouped the same day: "stats are getting crowded"). The header keeps four tiles: metal
+income, army (with our guess of the enemy's army beside it), metal killed and units killed. Every stat is a small chart in
+a responsive grid, its title line carrying the latest value for each side (hover the title for what it counts, hover the
+chart for the values at a moment), one colour legend for the whole section. The charts sit in five groups: *Economy*
+(metal and energy income, energy:metal, both stores, buildings), *Combat & movement* (army, metal killed and lost, units
+killed and lost, distance walked), *Build power*, *Conversion & reclaim* and *Produced & wasted*. Each group opens and
+closes on its title; the choice is kept in the browser (`localStorage` `statgroups`, Economy and Combat open by default,
+"open all"/"close all" beside the legend), a closed group draws nothing and shows its headline stat on its line. A stat
+this game did not record gets no chart: the group names it on one "not recorded in this game" line. *Totals by team*
+(each team's last line) is the last group: a row per stat in the same groups, a column per team underlined in its side's
+colour, the stats no team recorded named below it. The further stats:
 build power standing and in use (and the share in use), energy:metal (energy income per metal income), converter
 capacity, energy converting now, energy converted and the metal it made, metal and energy reclaimed, units and metal
 revived, distance walked by ground units, the engine's metal/energy produced and wasted, and units killed and lost by
@@ -670,8 +679,8 @@ walk= m_prod= m_used= m_excess= e_prod= e_used= e_excess= killed_n= lost_n=`, `-
 2026-12-08 on. Their sources are BAR's `mmCapacity`/`mmUse`/`mmAvgEffi` and `teamStatsReclaimed*` team params, the
 builders' `buildSpeed` x `GetUnitCurrentBuildPower`, resurrection at unit creation, ground unit positions each second,
 and `GetTeamStatsHistory`. For an older game, build power comes from the unit history x the unit defs in
-`runs/replays_deep.db`, and converter capacity from each Anarva team's `[ANV-SIM] conv=`. Everything else shows "–"
-(never 0), and so does a side whose teams don't all have the stat. `data.json` carries `statsrc` (each stat's source)
+`runs/replays_deep.db`, and converter capacity from each Anarva team's `[ANV-SIM] conv=`. Everything else is "not recorded"
+(never 0), and a side whose teams don't all have the stat shows "–" for it. `data.json` carries `statsrc` (each stat's source)
 and `totals`. The in-memory runs (`play.rs`) don't write these fields yet.
 
 A theme button in the header switches dark and light. The choice is kept in the browser (`localStorage`), Alt-click

@@ -48,9 +48,7 @@ select{font:inherit;padding:4px 8px;border-radius:8px;border:1px solid var(--lin
 .legend i{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
 .legend i.dash{background:repeating-linear-gradient(90deg,var(--guess) 0 5px,transparent 5px 8px)!important}
 .charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-#charts{grid-template-columns:repeat(3,minmax(0,1fr))}
-@media (max-width:980px){#charts{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:560px){.charts,#charts{grid-template-columns:1fr}}
+@media (max-width:560px){.charts{grid-template-columns:1fr}}
 .card{padding:14px 16px 10px;position:relative}
 .card h2{font-size:13px;font-weight:600;margin:0}
 .card p{margin:0 0 6px;color:var(--mut);font-size:12px}
@@ -100,12 +98,9 @@ svg{display:block;width:100%;height:auto;overflow:visible}
 button{font:inherit;font-size:13px;font-weight:600;padding:4px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
 button:hover{border-color:var(--us)}
 #theme{padding:4px 9px;min-width:34px}
-.empty{display:flex;align-items:center;justify-content:center;height:150px;color:var(--faint);font-size:13px;text-align:center;border:1px dashed var(--line);border-radius:10px}
-.empty b{font-size:22px;margin-right:8px;color:var(--mut)}
 .tot{overflow:auto}.tot table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}
 .tot th,.tot td{padding:4px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
 .tot th:first-child,.tot td:first-child,.tot td.l{text-align:left}.tot thead th{color:var(--mut);font-weight:600}
-.tot tr.us td:first-child{box-shadow:inset 3px 0 var(--us)}.tot tr.them td:first-child{box-shadow:inset 3px 0 var(--them)}
 .pill.rpl{border-color:var(--us);color:var(--us)}.pill.rpl .dot{background:var(--us)}
 .mut{color:var(--mut)}.small{font-size:11.5px}.bad{color:var(--bad)}
 .log{font:11.5px/1.6 'JetBrains Mono',ui-monospace,monospace;color:var(--mut);white-space:pre-wrap;word-break:break-word;max-height:240px;overflow:auto;margin-top:6px}
@@ -123,6 +118,35 @@ button:hover{border-color:var(--us)}
 #tl svg{margin-top:4px}
 .lg{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11.5px;color:var(--mut);margin:2px 0 4px}
 .lg i{width:9px;height:9px;border-radius:2px;display:inline-block;margin-right:5px;vertical-align:-1px}
+.lg i.dash{height:3px;width:14px;border-radius:2px;background:repeating-linear-gradient(90deg,var(--guess) 0 5px,transparent 5px 8px)!important}
+/* stats: groups of small multiples, each group collapsible and remembered (owner, 2026-12-08: "stats are getting crowded") */
+.shead{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 14px;margin:24px 2px 8px}.shead .sec{margin:0}
+.shead button{font-size:12px;padding:2px 10px}
+details.sgrp{border-top:1px solid var(--line)}
+details.sgrp>summary{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 10px;cursor:pointer;list-style:none;padding:9px 2px}
+details.sgrp>summary::-webkit-details-marker{display:none}
+details.sgrp>summary::before{content:'▸';color:var(--mut);width:10px;flex:none}details.sgrp[open]>summary::before{content:'▾'}
+details.sgrp>summary:hover h3{color:var(--us)}
+.sgrp h3{font-size:14px;font-weight:600;margin:0}
+.sgrp .meta{color:var(--faint);font-size:12px}
+.sgrp .kv{margin-left:auto;font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}
+.sgrp[open] .kv{visibility:hidden}
+.kv b,.now b{font-weight:600}.kv .u,.now .u{color:var(--us)}.kv .t,.now .t{color:var(--them)}
+.sm{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;padding:0 0 12px}
+.sm .card{padding:9px 11px 4px;border-radius:12px}
+.sm .hd{display:flex;align-items:baseline;gap:8px;margin-bottom:2px}
+.sm .hd h2{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:help}
+.sm .now{font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--faint)}
+.sm .ax{font-size:12px}
+.nrec{color:var(--faint);font-size:12px;margin:0 2px 12px}
+.sm+.nrec{margin-top:-4px}
+.sgrp .tot{display:inline-block;max-width:100%;vertical-align:top}.tot .nrec{width:0;min-width:100%}.tot table{width:auto;min-width:min(100%,520px)}
+.tot tr.g td{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.04em;font-weight:600;text-align:left;padding-top:10px;border-bottom:1px solid var(--line)}
+.tot td.k{color:var(--fg);text-align:left;padding-right:18px}
+.tot td,.tot th{border-bottom:1px solid var(--grid)}
+.tot thead th{text-align:right;vertical-align:bottom;line-height:1.3}
+.tot thead th.us{box-shadow:inset 0 -3px var(--us)}.tot thead th.them{box-shadow:inset 0 -3px var(--them)}
+.tot thead th small{display:block;font-weight:500;color:var(--faint)}
 @media (max-width:420px){.logs{grid-template-columns:1fr}.counts{grid-template-columns:1fr}}
 </style>
 <div class="wrap">
@@ -154,11 +178,10 @@ button:hover{border-color:var(--us)}
   <div class="card side"><h2>Units on the field</h2><p>each kind its own color and shape, as on the map · ring: whose it is</p><div class="counts" id="counts"></div>
     <div class="legend" id="sidelegend" style="margin:10px 0 0"></div></div>
 </div>
-<div class="charts" id="charts" style="margin-top:12px"></div>
-<h2 class="sec">More stats</h2>
-<p class="mut small" id="morenote" style="margin:-6px 2px 10px"></p>
-<div class="charts" id="more"></div>
-<div class="card tot" style="margin-top:12px"><h2>Totals by team</h2><p id="totnote">each team's last line: cumulative stats at the end (or now, while live)</p><div id="totals"></div></div>
+<div class="shead"><h2 class="sec">Stats</h2><div class="lg" id="statlegend"></div><span class="sp"></span>
+  <button id="sall" title="open or close every group (remembered)">open all</button></div>
+<p class="mut small" id="morenote" style="margin:-4px 2px 6px"></p>
+<div id="stats"></div>
 <h2 class="sec">Notes</h2>
 <div class="notes">
   <details class="card" open><summary><h2>Ours</h2></summary><p>this game in PROGRESS.md: the result, what the change did, what comes next</p><div id="notes-ours" class="md"></div></details>
@@ -192,36 +215,47 @@ themeSet(THQ||localStorage.getItem('theme'));
 // the sides come from the game (live.py `sides`): not always Anarva against BARb (owner, 2026-12-03, rs278 8v8)
 let NM={us:'Anarva',them:'enemy',guess:'guess'};
 const sideOf=(D,t)=>(D.of&&D.of[t])||(t==0?'us':'them');
-const CH=[
- {k:'minc',t:'Metal income',u:'/s',p:'metal per second',s:['us','them']},
- {k:'army',t:'Army',u:'',p:'metal in fighting units',s:['us','them','guess']},
- {k:'einc',t:'Energy income',u:'/s',p:'energy per second',s:['us','them']},
- {k:'static',t:'Buildings',u:'',p:'metal in structures',s:['us','them']},
- {k:'mbank',t:'Metal store',u:'%',p:'100% = metal wasted',s:['us','them'],max:100},
- {k:'ebank',t:'Energy store',u:'%',p:'0% = stall · 100% = wasted',s:['us','them'],max:100},
-];
-// further stats (harness from 2026-12-08; older games: build power from the unit history, converter capacity from
-// [ANV-SIM]); a chart whose stat this game lacks shows "-", never a line at 0
-const CH2=[
- {k:'bp',t:'Build power',u:'',p:'build power of the finished builders and labs',s:['us','them']},
- {k:'bpu',t:'Build power in use',u:'',p:'average between points (buildSpeed x current build power)',s:['us','them']},
- {k:'bpshare',t:'Build power used',u:'%',p:'share of the standing build power in use',s:['us','them'],max:100},
- {k:'eratio',t:'Energy : metal',u:'',p:'energy income per metal income',s:['us','them']},
- {k:'conv_cap',t:'Converter capacity',u:'/s',p:'energy the converters can take per second',s:['us','them']},
- {k:'conv_use',t:'Energy converting',u:'/s',p:'energy converted per second, now',s:['us','them']},
- {k:'conv_e',t:'Energy converted',u:'',p:'total energy put into converters',s:['us','them']},
- {k:'conv_m',t:'Metal from converters',u:'',p:'total metal the converters made',s:['us','them']},
- {k:'rec_m',t:'Metal reclaimed',u:'',p:'total, from wrecks and features',s:['us','them']},
- {k:'rec_e',t:'Energy reclaimed',u:'',p:'total, from trees and features',s:['us','them']},
- {k:'killed_n',t:'Units killed',u:'',p:'enemy units killed, by count (an enemy kill only, frozen when the game is decided)',s:['us','them']},
- {k:'lost_n',t:'Units lost',u:'',p:'own units killed by the enemy, by count',s:['us','them']},
- {k:'rev',t:'Units revived',u:'',p:'total units resurrected',s:['us','them']},
- {k:'rev_m',t:'Metal revived',u:'',p:'metal of the units resurrected',s:['us','them']},
- {k:'walk',t:'Distance walked',u:'',p:'total distance moved by ground units (elmos)',s:['us','them']},
- {k:'m_excess',t:'Metal wasted',u:'',p:'total metal lost to a full store (engine stats)',s:['us','them']},
- {k:'e_excess',t:'Energy wasted',u:'',p:'total energy lost to a full store (engine stats)',s:['us','them']},
- {k:'m_prod',t:'Metal produced',u:'',p:'total metal made (engine stats)',s:['us','them']},
- {k:'e_prod',t:'Energy produced',u:'',p:'total energy made (engine stats)',s:['us','them']},
+// every stat drawn, one small chart each; a chart whose stat this game lacks is listed as "not recorded", never a line at 0.
+// The further stats come from the harness from 2026-12-08 on (older games: build power from the unit history,
+// converter capacity from [ANV-SIM])
+const ST={
+ minc:{t:'Metal income',u:'/s',p:'metal per second'},
+ einc:{t:'Energy income',u:'/s',p:'energy per second'},
+ eratio:{t:'Energy : metal',u:'',p:'energy income per metal income'},
+ mbank:{t:'Metal store',u:'%',p:'100% = metal wasted',max:100},
+ ebank:{t:'Energy store',u:'%',p:'0% = stall · 100% = wasted',max:100},
+ static:{t:'Buildings',u:'',p:'metal in structures'},
+ army:{t:'Army',u:'',p:'metal in fighting units (dashed: our guess of theirs)',s:['us','them','guess']},
+ killed:{t:'Killed (metal)',u:'',p:'metal of the enemy units killed'},
+ lost:{t:'Lost (metal)',u:'',p:'metal of own units killed by the enemy'},
+ killed_n:{t:'Units killed',u:'',p:'enemy units killed, by count (an enemy kill only, frozen when the game is decided)'},
+ lost_n:{t:'Units lost',u:'',p:'own units killed by the enemy, by count'},
+ walk:{t:'Distance walked',u:'',p:'total distance moved by ground units (elmos)'},
+ bp:{t:'Build power',u:'',p:'build power of the finished builders and labs'},
+ bpu:{t:'Build power in use',u:'',p:'average between points (buildSpeed x current build power)'},
+ bpshare:{t:'Build power used',u:'%',p:'share of the standing build power in use',max:100},
+ conv_cap:{t:'Converter capacity',u:'/s',p:'energy the converters can take per second'},
+ conv_use:{t:'Energy converting',u:'/s',p:'energy converted per second, now'},
+ conv_e:{t:'Energy converted',u:'',p:'total energy put into converters'},
+ conv_m:{t:'Metal from converters',u:'',p:'total metal the converters made'},
+ rec_m:{t:'Metal reclaimed',u:'',p:'total, from wrecks and features'},
+ rec_e:{t:'Energy reclaimed',u:'',p:'total, from trees and features'},
+ rev:{t:'Units revived',u:'',p:'total units resurrected'},
+ rev_m:{t:'Metal revived',u:'',p:'metal of the units resurrected'},
+ m_prod:{t:'Metal produced',u:'',p:'total metal made (engine stats)'},
+ e_prod:{t:'Energy produced',u:'',p:'total energy made (engine stats)'},
+ m_excess:{t:'Metal wasted',u:'',p:'total metal lost to a full store (engine stats)'},
+ e_excess:{t:'Energy wasted',u:'',p:'total energy lost to a full store (engine stats)'},
+};
+for(const k in ST){ST[k].k=k;ST[k].s=ST[k].s||['us','them']}
+// the groups: the same in the charts and the totals; `open` is the default until the browser remembers a choice;
+// `key` is the stat shown on the group's line while it is closed
+const GROUPS=[
+ {id:'eco',t:'Economy',open:1,key:'minc',ks:['minc','einc','eratio','mbank','ebank','static']},
+ {id:'war',t:'Combat & movement',open:1,key:'army',ks:['army','killed','lost','killed_n','lost_n','walk']},
+ {id:'bp',t:'Build power',key:'bp',ks:['bp','bpu','bpshare']},
+ {id:'conv',t:'Conversion & reclaim',key:'conv_m',ks:['conv_cap','conv_use','conv_e','conv_m','rec_m','rec_e','rev','rev_m']},
+ {id:'prod',t:'Produced & wasted',key:'m_excess',ks:['m_prod','e_prod','m_excess','e_excess']},
 ];
 const val=(p,s,k)=>{if(s==='guess')return k==='army'?p.guess:undefined;const o=p[s];if(!o)return;
  if(k==='mbank')return 100*o.m/Math.max(1,o.msto);if(k==='ebank')return 100*o.e/Math.max(1,o.esto);return o[k]};
@@ -233,18 +267,20 @@ function nice(m){if(m<=0)return 1;const e=10**Math.floor(Math.log10(m)),f=m/e;re
 
 // the replay: the whole game (FULL) cut at the cursor; axes stay those of the whole game, so nothing rescales as it plays
 let FULL=null,RP=null,HISTD=null;
+// a small multiple: three gridlines, compact axis numbers (12k, 1.5M), the same time axis in every chart
+const kf=v=>{const a=Math.abs(v);return a>=1e6?+(v/1e6).toFixed(a>=1e7?0:1)+'M':a>=1e3?+(v/1e3).toFixed(a>=1e4?0:1)+'k':String(+v.toFixed(v%1?1:0))};
 function chart(c,P){
- const W=420,H=170,L=40,R=8,T=8,B=22,w=W-L-R,h=H-T-B,AP=RP?FULL.pts:P;
+ const W=300,H=128,L=32,R=6,T=6,B=20,w=W-L-R,h=H-T-B,AP=RP?FULL.pts:P;
  const tmax=RP?RP.end:Math.max(60,...P.map(p=>p.t));
  // the axis follows the truth; a wild guess is clipped at the top, not allowed to flatten both sides (rs226 19:46: 88424448000)
  const ymax=c.max||nice(Math.max(1,...AP.flatMap(p=>c.s.filter(s=>s!=='guess').map(s=>val(p,s,c.k)||0)))*1.05);
  const x=t=>L+w*t/tmax,y=v=>T+h-h*Math.min(v,ymax)/ymax;let g='';
- for(let i=0;i<=4;i++){const v=ymax*i/4;g+=`<line x1=${L} x2=${W-R} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-6} y=${y(v)+3} text-anchor=end>${Math.round(v).toLocaleString()}</text>`}
- const step=nice(tmax/60/5)*60;for(let t=0;t<=tmax+1;t+=step)g+=`<text class=ax x=${x(t)} y=${H-6} text-anchor=middle>${t/60}:00</text>`;
+ for(let i=0;i<=2;i++){const v=ymax*i/2;g+=`<line x1=${L} x2=${W-R} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-5} y=${y(v)+4} text-anchor=end>${kf(v)}</text>`}
+ const step=nice(tmax/60/4)*60;for(let t=0;t<=tmax+1;t+=step)g+=`<text class=ax x=${x(t)} y=${H-4} text-anchor=middle>${t/60}:00</text>`;
  for(const s of c.s){const pp=P.filter(p=>val(p,s,c.k)!=null);if(!pp.length)continue;
   const d=pp.map((p,i)=>`${i?'L':'M'}${x(p.t).toFixed(1)},${y(val(p,s,c.k)).toFixed(1)}`).join('');
-  g+=`<path d="${d}" fill=none stroke="${col(s)}" stroke-width=2 stroke-linejoin=round stroke-linecap=round ${s==='guess'?'stroke-dasharray="5 4"':''} />`;
-  const l=pp[pp.length-1];g+=`<circle cx=${x(l.t)} cy=${y(val(l,s,c.k))} r=4 fill="${col(s)}" stroke="var(--card)" stroke-width=2 />`}
+  g+=`<path d="${d}" fill=none stroke="${col(s)}" stroke-width=1.8 stroke-linejoin=round stroke-linecap=round ${s==='guess'?'stroke-dasharray="5 4"':''} />`;
+  const l=pp[pp.length-1];g+=`<circle cx=${x(l.t)} cy=${y(val(l,s,c.k))} r=3.2 fill="${col(s)}" stroke="var(--card)" stroke-width=1.5 />`}
  g+=`<line class=xh y1=${T} y2=${T+h} stroke="var(--faint)" stroke-dasharray="2 3" visibility=hidden /><rect class=hit x=${L} y=${T} width=${w} height=${h} fill=transparent />`;
  return {svg:`<svg viewBox="0 0 ${W} ${H}" role=img aria-label="${c.t}">${g}</svg>`,x,tmax,L,w,W};
 }
@@ -315,41 +351,76 @@ function render(D){
  $('#run').innerHTML=D.runs.map(r=>`<option value="${esc(r)}" ${r===D.run?'selected':''}>${esc(r)}${(D.maps||{})[r]?' · '+esc(D.maps[r]):''}</option>`).join('');
  const P=D.pts||[],l=P[P.length-1];
  if(l){
-  const tile=(k,a,b)=>{const r=b?a/b:1,cls=r>=1.1?'up':r<0.9?'down':'even',lab=r>=1.1?'ahead':r<0.9?'behind':'even';
-   return `<div class=tile><div class=k>${k} · ${esc(NM.us)} / ${esc(NM.them)}</div><div class=v>${fmt(a,'')} <span>/ ${fmt(b,'')}</span></div><div class="d ${cls}">${lab}${b?` ${r>=1?'+':''}${Math.round((r-1)*100)}%`:''}</div></div>`};
-  let gt='';if(l.guess!=null){const r=l.guess/Math.max(1,l.them.army);gt=`<div class=tile><div class=k>Our guess of their army</div><div class=v>${fmt(l.guess,'')} <span>/ ${fmt(l.them.army,'')} real</span></div><div class="d ${Math.abs(r-1)<.25?'up':'down'}">off by ${r>=1?'+':''}${Math.round((r-1)*100)}%</div></div>`}
+  const tile=(k,a,b,extra)=>{const r=b?a/b:1,cls=r>=1.1?'up':r<0.9?'down':'even',lab=r>=1.1?'ahead':r<0.9?'behind':'even';
+   return `<div class=tile><div class=k>${k} · ${esc(NM.us)} / ${esc(NM.them)}</div><div class=v>${fmt(a,'')} <span>/ ${fmt(b,'')}</span></div><div class=d><span class=${cls}>${lab}${b?` ${r>=1?'+':''}${Math.round((r-1)*100)}%`:''}</span>${extra||''}</div></div>`};
+  // the tiles: the few that matter at a glance; buildings and the rest are in the stats groups below
+  let gt='';if(l.guess!=null){const r=l.guess/Math.max(1,l.them.army);gt=` <span class=mut>· our guess ${fmt(l.guess,'')}</span> <span class=${Math.abs(r-1)<.25?'up':'down'}>(${r>=1?'+':''}${Math.round((r-1)*100)}%)</span>`}
   $('#tiles').innerHTML=`<div class=tile><div class=k>Game clock</div><div class=v>${mm(l.t)}</div><div class="d even">${esc(D.run)}${D.map?' · '+esc(D.map):''}</div></div>`+
-   tile('Metal income',l.us.minc,l.them.minc)+tile('Army',l.us.army,l.them.army)+tile('Buildings',l.us.static,l.them.static)+tile('Killed (metal)',l.us.killed,l.them.killed)+(l.us.killed_n!=null&&l.them.killed_n!=null?tile('Units killed',l.us.killed_n,l.them.killed_n):'')+gt;
+   tile('Metal income',l.us.minc,l.them.minc)+tile('Army',l.us.army,l.them.army,gt)+tile('Killed (metal)',l.us.killed,l.them.killed)+(l.us.killed_n!=null&&l.them.killed_n!=null?tile('Units killed',l.us.killed_n,l.them.killed_n):'');
  } else $('#tiles').innerHTML='';
- charts($('#charts'),CH,P);
- const AP=RP?FULL.pts:P,has=c=>AP.some(p=>c.s.some(s=>val(p,s,c.k)!=null));
- charts($('#more'),CH2,P,has);
+ $('#statlegend').innerHTML=`<span><i style="background:var(--us)"></i>${esc(NM.us)}</span><span><i style="background:var(--them)"></i>${esc(NM.them)}</span>`+(D.anarvas>1?'':'<span><i class=dash></i>our guess of their army</span>')+'<span>· hover a title for what it counts</span>';
  const src=D.statsrc||{},fb=Object.entries(src).filter(([k,v])=>v!=='harness');
- $('#morenote').textContent=(Object.values(src).includes('harness')?'from the harness team lines':'this game\'s harness predates these stats: "-" where it recorded none (a game from 2026-12-08 on has them all)')+
+ $('#morenote').textContent=(Object.values(src).includes('harness')?'further stats from the harness team lines':'this game\'s harness predates the further stats: each group lists what it did not record (a game from 2026-12-08 on has them all)')+
   (fb.length?' · '+fb.map(([k,v])=>`${k} from ${v}`).join(' · '):'');
- totals(D);
+ LAST={P,AP:RP?FULL.pts:P,D};stats();
  $('#checks').innerHTML=(D.checks||[]).map(esc).join('\n');
  $('#army').innerHTML=(D.army||[]).map(esc).join('\n');
 }
-const TOT=[['army','army'],['static','buildings'],['minc','metal/s'],['einc','energy/s'],['killed','killed'],['lost','lost'],['killed_n','units killed'],['lost_n','units lost'],['bp','build power'],
- ['conv_cap','conv. cap'],['conv_e','e converted'],['conv_m','m converted'],['rec_m','m reclaimed'],['rec_e','e reclaimed'],['rev','revived'],['rev_m','m revived'],
- ['walk','walked'],['m_prod','m produced'],['e_prod','e produced'],['m_excess','m wasted'],['e_excess','e wasted']];
-function totals(D){const T=D.totals;
- if(!T||!T.length){$('#totals').innerHTML=RP&&FULL.totals&&FULL.totals.length?'<p class=mut>shown when the replay reaches the end</p>':'<p class=mut>–</p>';return}
- $('#totnote').textContent=`each team's last line, at ${mm(Math.max(...T.map(t=>t.t)))}: cumulative stats at the end (or now, while live) · "–": not recorded in this game`;
- $('#totals').innerHTML=`<table><thead><tr><th>team</th><th>side</th>${TOT.map(([,n])=>`<th>${n}</th>`).join('')}</tr></thead><tbody>${
-  T.map(t=>`<tr class=${t.side}><td class=l>${t.team} · ${esc(t.ai)}${t.faction?' · '+esc(t.faction):''}</td><td class=l>${esc(NM[t.side]||t.side)}</td>${TOT.map(([k])=>`<td>${fmt(t[k],'')}</td>`).join('')}</tr>`).join('')}</tbody></table>`}
-function charts(host,list,P,has){host.innerHTML='';
+// ---------- stats: groups of small multiples, then the totals in the same groups ----------
+// open/closed per group is kept in this browser (localStorage `statgroups`); a closed group draws nothing
+let LAST=null;
+const SG=(()=>{try{return JSON.parse(localStorage.getItem('statgroups'))||{}}catch(e){return {}}})();
+const isOpen=g=>g.id in SG?!!SG[g.id]:!!g.open;
+const TOTG={id:'tot',t:'Totals by team',open:1};
+function statSkeleton(){const host=$('#stats');if(host.dataset.built)return;host.dataset.built=1;
+ for(const g of [...GROUPS,TOTG]){const d=document.createElement('details');d.className='sgrp';d.id='g-'+g.id;d.open=isOpen(g);
+  d.innerHTML=`<summary><h3>${g.t}</h3><span class=meta></span><span class=kv></span></summary><div class=body></div>`;
+  // the first toggle event is the page setting the default: only a change is remembered
+  d.addEventListener('toggle',()=>{if(d.open!==isOpen(g)){SG[g.id]=d.open?1:0;localStorage.setItem('statgroups',JSON.stringify(SG))}allLabel();if(d.open)stats()});
+  host.appendChild(d)}
+ $('#sall').onclick=()=>{const ds=[...document.querySelectorAll('details.sgrp')],o=ds.some(d=>!d.open);ds.forEach(d=>{d.open=o})};
+}
+function allLabel(){$('#sall').textContent=[...document.querySelectorAll('details.sgrp')].some(d=>!d.open)?'open all':'close all'}
+// the latest value of a stat, ours / theirs, for a chart's title line and a closed group's line
+function now(c,P){const l=P[P.length-1];if(!l)return '';const a=val(l,'us',c.k),b=val(l,'them',c.k);if(a==null&&b==null)return '';
+ const f=v=>v!=null&&Math.abs(v)>=1e4?kf(v)+c.u:fmt(v,c.u); // 4.7M, not 4,711,701: the title keeps its room
+ return `<b class=u>${f(a)}</b> / <b class=t>${f(b)}</b>`}
+function stats(){if(!LAST)return;statSkeleton();const {P,AP,D}=LAST;
+ const has=c=>AP.some(p=>c.s.some(s=>val(p,s,c.k)!=null));
+ for(const g of GROUPS){const d=$('#g-'+g.id),cs=g.ks.map(k=>ST[k]),on=cs.filter(has),off=cs.filter(c=>!has(c));
+  d.querySelector('.meta').textContent=on.length?`${on.length} chart${on.length===1?'':'s'}${off.length?` · ${off.length} not recorded`:''}`:'not recorded in this game';
+  d.querySelector('.kv').innerHTML=has(ST[g.key])?`${ST[g.key].t} ${now(ST[g.key],P)}`:'';
+  const body=d.querySelector('.body');if(!d.open){body.innerHTML='';continue}
+  body.innerHTML=`${on.length?'<div class=sm></div>':''}${off.length?`<p class=nrec>not recorded in this game: ${off.map(c=>c.t).join(', ')}</p>`:''}`;
+  if(on.length)charts(body.querySelector('.sm'),on,P)}
+ allLabel();totals(D)}
+// a total for one team: its last line, with the ratios worked out as the charts do
+function tval(t,k){if(k==='mbank')return t.msto?100*t.m/t.msto:undefined;if(k==='ebank')return t.esto?100*t.e/t.esto:undefined;
+ if(k==='bpu')return t.bp_used;if(k==='bpshare')return t.bp_used!=null&&t.bp?100*t.bp_used/t.bp:undefined;
+ if(k==='eratio')return t.einc!=null&&t.minc?t.einc/t.minc:undefined;return t[k]}
+// transposed: a row per stat, grouped as the charts are, a column per team (its side's color under the header)
+function totals(D){const T=D.totals,d=$('#g-tot'),body=d.querySelector('.body');
+ const at=T&&T.length?mm(Math.max(...T.map(t=>t.t))):'';
+ d.querySelector('.meta').textContent=at?`each team's last line, at ${at}: cumulative at the end (or now, while live)`:'';
+ if(!d.open){body.innerHTML='';return}
+ if(!T||!T.length){body.innerHTML=`<p class=nrec>${RP&&FULL.totals&&FULL.totals.length?'shown when the replay reaches the end':'–'}</p>`;return}
+ const missing=[];let rows='';
+ for(const g of GROUPS){const ks=g.ks.filter(k=>{const any=T.some(t=>tval(t,k)!=null);if(!any)missing.push(ST[k].t);return any});
+  if(!ks.length)continue;
+  rows+=`<tr class=g><td colspan=${T.length+1}>${g.t}</td></tr>`+ks.map(k=>`<tr><td class=k title="${esc(ST[k].p)}">${ST[k].t}</td>${T.map(t=>`<td>${fmt(tval(t,k),ST[k].u)}</td>`).join('')}</tr>`).join('')}
+ body.innerHTML=`<div class="card tot"><table><thead><tr><th></th>${T.map(t=>`<th class=${t.side}>${t.team} · ${esc(t.ai)}<small>${esc(NM[t.side]||t.side)}${t.faction?' · '+esc(t.faction):''}</small></th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`+
+  `${missing.length?`<p class=nrec style="margin:8px 0 2px">not recorded in this game: ${missing.join(', ')}</p>`:''}</div>`;
+ body.style.paddingBottom='12px'}
+function charts(host,list,P){host.innerHTML='';
  for(const c of list){const card=document.createElement('div');card.className='card';
-  if(has&&!has(c)){card.innerHTML=`<h2>${c.t}</h2><p>${c.p}</p><div class=empty><b>–</b>not recorded in this game</div>`;host.appendChild(card);continue}
   const r=chart(c,P);
-  card.innerHTML=`<h2>${c.t}</h2><p>${c.p}</p>${r.svg}<div class=tip></div>`;host.appendChild(card);
+  card.innerHTML=`<div class=hd><h2 title="${esc(c.p)}">${c.t}</h2><span class=now>${now(c,P)}</span></div>${r.svg}<div class=tip></div>`;host.appendChild(card);
   const svg=card.querySelector('svg'),tip=card.querySelector('.tip'),xh=svg.querySelector('.xh'),hit=svg.querySelector('.hit');
   hit.addEventListener('mousemove',e=>{if(!P.length)return;const b=svg.getBoundingClientRect(),sx=(e.clientX-b.left)*r.W/b.width,t=(sx-r.L)/r.w*r.tmax;
    const p=P.reduce((a,q)=>Math.abs(q.t-t)<Math.abs(a.t-t)?q:a,P[0]);
    xh.setAttribute('x1',r.x(p.t));xh.setAttribute('x2',r.x(p.t));xh.setAttribute('visibility','visible');
-   tip.innerHTML=`<b>${mm(p.t)}</b>`+c.s.filter(s=>val(p,s,c.k)!=null).map(s=>`<div class=r><i style="background:${col(s)}"></i>${NM[s]} ${fmt(val(p,s,c.k),c.u)}</div>`).join('');
-   tip.style.display='block';const px=e.clientX-card.getBoundingClientRect().left;tip.style.left=Math.max(4,Math.min(px+12,card.clientWidth-tip.offsetWidth-6))+'px';tip.style.top='36px'});
+   tip.innerHTML=`<b>${mm(p.t)}</b> <span class=mut>${c.t}</span>`+c.s.filter(s=>val(p,s,c.k)!=null).map(s=>`<div class=r><i style="background:${col(s)}"></i>${NM[s]} ${fmt(val(p,s,c.k),c.u)}</div>`).join('');
+   tip.style.display='block';const px=e.clientX-card.getBoundingClientRect().left;tip.style.left=Math.max(4,Math.min(px+12,card.clientWidth-tip.offsetWidth-6))+'px';tip.style.top='30px'});
   hit.addEventListener('mouseleave',()=>{tip.style.display='none';xh.setAttribute('visibility','hidden')});
  }
 }
