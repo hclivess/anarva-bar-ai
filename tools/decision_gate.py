@@ -461,12 +461,23 @@ def attrition(add, built, path):
         return
     died, by = collections.Counter(), collections.defaultdict(collections.Counter)
     first = {}
+    one = collections.defaultdict(list)   # one unit of theirs -> the frames at which it killed one of ours
     for ln in open(blind, encoding="utf-8", errors="replace"):
-        m = re.match(r"\s*(\d+):(\d+) (\w+)\s+(\w+)#", ln)
+        m = re.match(r"\s*(\d+):(\d+) (\w+)\s+(\w+)#(\d+)", ln)
         if m:
             died[m[3]] += 1
             by[m[3]][m[4]] += 1
             first.setdefault(m[3], (int(m[1]) * 60 + int(m[2])) * FPS)
+            one[(m[4], m[5])].append((int(m[1]) * 60 + int(m[2])) * FPS)
+    # killer: one unit of theirs went on killing ours, minute after minute, and nothing of ours ended it
+    long_ = sorted(((len(fs), k, i, fs) for (k, i), fs in one.items()
+                    if len(fs) >= 2 * REPEAT and fs[-1] - fs[0] >= WASTE * 60 * FPS), reverse=True)
+    for n, k, i, fs in long_[:SHOWN]:
+        add("killer", f"one unit of theirs went on killing ours and was left alive: {k}#{i}",
+            f"{n} of ours from {mm(fs[0])} to {mm(fs[-1])}", fs[0], gate="killer")
+    if len(long_) > SHOWN:
+        add("killer", f"{len(long_) - SHOWN} more units of theirs that each killed {2 * REPEAT} or more of ours over {WASTE} minutes or more",
+            f"{sum(e[0] for e in long_[SHOWN:])} of ours", long_[SHOWN][3][0], gate="killer")
     # turned: what killed ours was of a kind we make (our dead raised or taken by them, or our own fire)
     own = collections.Counter()
     for k, c in by.items():

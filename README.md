@@ -653,6 +653,7 @@ fault of these gates (each fault carries its `gate`; the full list with its evid
 | `extractors` | our extractor count falling in minutes the army stood at home (`defend`, `intercept`, `retreat`); the count never passing an early peak again (`[ANV-CARE] mex=`, else `[HARNESS] tech`) |
 | `passive` | three minutes or more at home (`defend`, `intercept`, `retreat`) while our army held more metal than theirs, by the harness truth (`[HARNESS] stats army_m` of both teams); v1a38: 14:00 to 21:00 |
 | `turned` | our deaths to units of kinds we make: our dead raised or taken against us, or our own fire (the capture's `blind.txt`) |
+| `killer` | one unit of theirs that killed 6 or more of ours over 3 minutes or more and was left alive (the capture's `blind.txt`): what kills us goes on unanswered |
 | `repair` | three minutes or more with things of ours left hurt (not hit for a minute) and no builder repairing (`[ANV-CARE] hurt= repairing=`) |
 | `idle` | three minutes or more with a builder standing with no job at the sample (`[ANV-CARE] idle=`) |
 | `wrecks` | three minutes or more in which metal died on the field (both sides, `[HARNESS] stats`) and no builder reclaimed or raised (`[ANV-CARE] reclaiming=`) |
