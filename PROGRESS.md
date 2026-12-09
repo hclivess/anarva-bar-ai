@@ -6,6 +6,41 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-09: v1a36 lost 31:39; a decision made is carried out; the decision gate
+
+v1a36 (921561e), Armada against BARb's Cortex on Comet Catcher Remake 1.8: LOSS at 31:39, below the 3 same-map 1v1
+winners on both from 4:00 (they won on tier 1 by 10:06-18:00). Metal lost 72,353, killed 11,238; 12,020 thrown away.
+The radar change acted (first radar ordered 2:25; v1a35: 9:06). Spectator note: docs/spectator/v1a36.md, written to
+the new brief (docs/spectator/BRIEF.md: faults ranked by metal, each with its decision line and code place).
+
+Faults by metal, largest first:
+
+1. **No answer to their tier 2 (56,059 lost to their tier-2 and tier-3 kinds; 5 Tigers took 27,265).** The Advanced
+   Vehicle Plant was decided at 7:46 and dropped 270 times (`below nothing: armavp v=-5460 made=7098 kept=7058`: the
+   lab job weighed the decision a second time against what the tier-1 labs would make of the metal), stood at 23:27,
+   made 2 Mausers, read idle because a fighter's cost was taken at the metal price 6.03 against its force in plain
+   metal (`armbull=-0.293 c=1241 cost=6268 fight=3430`), and was reclaimed by us at 24:55 while a site for the next was
+   searched 16 frames later. **Fixed:** a fighter's cost is at face (`lab_picks`); the only lab of its kind is never
+   reclaimed; a decision made is carried out (below).
+2. **Attacks on a forecast of losing: 19 attacks lost 20,901 and killed 4,860**, most at a commander not in sight
+   (`taken` counts all they own once `razed` reads 1). Open; the gate names it.
+3. **12,020 metal thrown away with one lab** (labs dropped as in 1). Covered by the fix; to be confirmed in v1a37.
+4. **Scouts fed down one road: 62 sent, 53 dead, 7,473 metal.** Open; the gate names it.
+5. Opener (lab at 0:22 with no extractor weighed), extractors lost to Incisors (4,902). Open.
+
+**A decision made is carried out** (owner: "how do you make a decision and then drop it"). The decision says whether;
+the job's value says where: when no job of a decision pays by its own count, its best site is the job
+(`[ANV-DECIDE] carried out:`). v1a36 dropped 23 kinds (radar 326 times, extractor 214, Sentry 207, a Solar at home at
+`v=-2127` once every site read lost) and every decision of a pick 260 times; in memory (runs/sim/gate) 0.
+
+**The decision gate** (`tools/decision_gate.py`, README *Tools*; flags on the live page, a step of `overview.py`):
+FAILs on decisions dropped, orders given again and again, lab sites dropped, a building reclaimed while ordered,
+scouts sent again for nothing, attacks begun to lose, the stance reversing. v1a36: 50 faults. In memory after the
+change: 14, none of them a dropped decision or a conflict (scouts 7, re-orders 5, attacks 1, stance 1).
+
+Leanness: the front choice sorted each building to its nearest front once (it ran fronts x buildings x fronts,
+`army.mode=35/3` at 34:00 of the gate tape); `perf_check runs/v1a04/g00:0 --to 41:00` PASS, slowest frame 31 ms.
+
 ## 2026-12-09: v1a35 lost 23:11; a building's death costs what it cost us, a builder only the risk a job adds; radar weighed in every decision
 
 Owner, 2026-12-09: "you dont scout, you dont know, you are just a stupid reactive loser. that is your number one

@@ -627,6 +627,20 @@ lines: `[REPLAY] SQUAD`, `[REPLAY] ARMY` (analyzer), `[ANV-SQUAD]` (Anarvā).
 Every tool in `tools/` and `core-rs/examples/`, one section each, grouped by what it's for. Python tools run from the
 repo root (`python -I tools/<tool>.py ...`), the Rust examples from `core-rs/`.
 
+### The decision gate (`tools/decision_gate.py`)
+
+Does the Brain carry out what it decides, and do its decisions agree with each other? It reads a game's own `[ANV-*]`
+lines (a real game or an in-memory one) and FAILs on: a decision made and dropped (`below nothing` then `no job for
+it`), every decision of a pick dropped, the same building ordered at the same site again and again, a lab site chosen
+and dropped, a building of ours reclaimed while the same kind is ordered, a scout sent again where nothing more was
+seen, attacks begun on a forecast of losing more than they kill, and the army's stance reversing back and forth. Run
+on an in-memory game before every install, with `perf_check`; its faults are also flags on the live page
+(`/api/flags`) and a step of `overview.py`.
+
+    cd core-rs && ./target/tools3/release/examples/play.exe ../runs/v1a35/g00/tape_0.txt ../runs/sim/gate --teams 2 --minutes 30
+    python -I tools/decision_gate.py runs/sim/gate      # before an install
+    python -I tools/decision_gate.py runs/<run>         # a real game
+
 ### Playing games
 
 #### `run_match.py`: one headless game

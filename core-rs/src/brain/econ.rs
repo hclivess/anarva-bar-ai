@@ -2474,7 +2474,25 @@ impl Brain {
             if !below.is_empty() {
                 g.log(&format!("[ANV-DECIDE] f={} u={bid} below nothing: {}", g.frame, below.join(" ; ")));
             }
+            // a decision made is carried out (owner, 2026-12-09: "how do you make a decision and then drop it"). The
+            // decision says whether: something is short, thrown away, or their tier is above ours. The job's value says
+            // where: the best site among the decision's options, the builder's risk and the price counted. Read as a
+            // second vote on whether, it dropped what was decided and the builder went to the next decision or stood:
+            // once they raided better than we held, every site read lost (`held=0.00 up=0.00`), a Solar at home was
+            // below nothing and we answered the loss by building less. v1a36: 23 kinds decided and dropped, every
+            // decision of a pick 260 times; the Advanced Vehicle Plant decided at 7:46 stood at 23:27 against tier 3
+            // (f=16032-40082 `below nothing: armavp v=-5460 made=7098 kept=7058`; `armsolar@904,2696 v=-2127
+            // [frame_risk=456][up_risk=885 up=0.00]`), 12,020 metal thrown away. The extractor sent into their half
+            // (v2a04 above) is not the best site of a decision that also holds a converter or one at home.
+            // `tools/decision_gate.py` fails a game where a decision is dropped again
+            let best = out.iter().max_by(|a, b| a.value.total_cmp(&b.value)).cloned();
             out.retain(|j| j.value > 0.0 || j.face >= 0.0);
+            if let (true, Some(mut j)) = (out.is_empty(), best) {
+                g.log(&format!("[ANV-DECIDE] f={} u={bid} carried out: {}@{:.0},{:.0} v={:.0}", g.frame, self.def(j.def).map_or("?", |d| d.name.as_str()), j.pos.x, j.pos.z, j.value));
+                j.value = j.value.max(f32::MIN_POSITIVE);
+                j.face = j.face.max(0.0);
+                out.push(j);
+            }
             self.decided_now.set(!out.is_empty());
             if !out.is_empty() || self.budget.cut() {
                 return out;
@@ -8603,6 +8621,13 @@ impl Brain {
                 let mut n = first;
                 let mut best = f32::MIN;
                 let mut best_n = n;
+                // a fighter's worth is metal (theirs killed, ours kept) and so is its cost: both at face, as the lab's
+                // forecast has it (`lab_output_value`). With the cost at the metal price, a shortage made every unit of
+                // the costlier lab worth less than nothing while the Bot Lab, asked half a second later at price 1, bought
+                // Hammers: the Advanced Vehicle Plant stood idle 90 s after it was built and was reclaimed, and its
+                // metal went into Hammers and Centurions against four Tzars (v1a36 f=44850 `idle armavp pM=6.03
+                // armbull=-0.293 c=1241 cost=6268 fight=3430`, `[ANV-EAT] armavp m=2600`; f=44880 `armham=7.285 pM=1.00`)
+                let cost = d.value(self.defs.e_per_m).max(f32::EPSILON);
                 loop {
                     // the forecast by what the kind has done in this game (`did_rel`)
                     let r = (did * self.force_value(d, n, n * cost) - n * cost) / (n * cost);
@@ -8818,6 +8843,13 @@ impl Brain {
                     .max(eco.spill_e / h.max(f32::EPSILON));
                 let (fed, _, bought) = self.fed_output(g, &eco, &d, lpos, dm, e_free, 0.0, h);
                 if fed - bought > d.value(ev) {
+                    continue;
+                }
+                // and only a lab with a twin standing is spare: the one lab of its kind is what the next decision
+                // orders again. Our only Advanced Vehicle Plant was reclaimed 90 s after it stood and a site for
+                // the next was searched 16 frames later (v1a36 f=44850 `[ANV-EAT] armavp m=2600`, f=44866
+                // `[ANV-LABSITE] search armavp`)
+                if !self.world.own.values().any(|o| o.done && o.def == ldef && o.id != lid) {
                     continue;
                 }
             }

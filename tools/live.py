@@ -1730,6 +1730,15 @@ def flags(D):
                 out.append({"part": "issues " + iss, "what": f"{title} below every same-map winner",
                             "evidence": f"ours {ov[-1]:g} against {min(wv):g}-{max(wv):g}", "when": f"{m}:00"})
                 break
+    # the decision gate (tools/decision_gate.py): decisions made and dropped, orders given again and again, decisions
+    # that undo each other, scouts sent again for nothing, attacks begun to lose, the stance reversing
+    try:
+        import decision_gate
+        log = os.path.join(ROOT, "runs", D.get("run") or "-", "g00", "infolog.txt")
+        if os.path.isfile(log):
+            out.extend(decision_gate.faults(log))
+    except Exception as e:  # noqa: BLE001
+        out.append({"part": "gate", "what": "the decision gate could not read this game", "evidence": str(e), "when": "0:00"})
     return out
 
 

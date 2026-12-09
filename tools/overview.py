@@ -37,6 +37,9 @@ def steps(run):
     cargo = ["cargo", "run", "-q", "--release", "--example"]
     return [
         # (name, what it answers, command, working dir, env)
+        ("decision_gate", "the decision gate: decisions made and dropped, orders given again, decisions that undo "
+         "each other, scouts sent again for nothing, attacks begun to lose, the stance reversing",
+         PY + [t("decision_gate.py"), g], ROOT, None),
         ("check_game", "the checklist: waste, stalls, army use, micro, the winners' curves, where it went wrong",
          PY + [t("check_game.py"), g], ROOT, None),
         ("vs_winners", "ours against the 1v1 winners on this game's map (players, not BARb), minute by minute to 15:00 "

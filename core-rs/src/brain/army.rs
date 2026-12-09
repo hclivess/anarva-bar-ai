@@ -5450,6 +5450,7 @@ impl Brain {
                     .chain(claims)
                     .chain(std::iter::once(self.home))
                     .collect();
+                self.time_part("army.mode", &mut tp);
                 // each candidate with what can meet us there, for the log: a front that flips shows which input moved
                 why = format!(
                     "[front ours={:.0} {}]",
@@ -5472,6 +5473,7 @@ impl Brain {
                         .collect::<Vec<_>>()
                         .join(" ")
                 );
+                self.time_part("mode.log", &mut tp);
                 let fronts = cand.clone();
                 // one span for every front: the army's walk from home to the farthest of them. Each timed by its own
                 // walk, home read what reaches it in 0 s - nothing - and the base was never worth the army's presence
@@ -5499,6 +5501,41 @@ impl Brain {
                     .map(|o| o.pos)
                     .collect();
                 let hit_front: std::cell::RefCell<crate::det::HashMap<(u32, u32), Option<Vec3>>> = Default::default();
+                // each building of ours goes to its nearest front once, with its worth, and the armed ones are listed
+                // once with their strength against their mix: asked again by every front (is another front nearer this
+                // building?) the weighing ran fronts x buildings x fronts and took 35 ms of one frame (v1a04 replayed,
+                // 34:00: `army.mode=35/3`, 322 units of ours). Summed in the same order as before, so no value changes
+                let mix = self.enemy_mix();
+                let mut front_worth: Vec<(f32, (f32, &str))> = vec![(0.0, (0.0, "-")); fronts.len()];
+                let mut armed: Vec<(Vec3, f32, f32, f32)> = Vec::new();
+                for o in self.world.own.values().filter(|o| o.done) {
+                    let Some(od) = self.def(o.def).filter(|od| !od.mobile) else {
+                        continue;
+                    };
+                    if od.is_armed() && od.range_ground > 0.0 {
+                        armed.push((o.pos, od.range_ground, self.dps_vs(od, &mix), od.health));
+                    }
+                    let near = fronts.iter().map(|q| q.d2(&o.pos)).fold(f32::INFINITY, f32::min);
+                    let yield_m = if od.factory {
+                        // a lab yields the army: our income, as it is shared by the labs we have, turned into units
+                        // over the same horizon as an extractor's metal. At its cost alone the only lab read w=516
+                        // against the middle extractor's 8000+, and the army stood 600 out while one Incisor killed
+                        // it (rs240 3:30-3:40); no lab finished again and the game was lost at 8:57
+                        self.m_inc / labs.max(1.0)
+                    } else {
+                        0.0
+                    };
+                    let v = self.building_worth(od, &o.pos) + yield_m * self.h;
+                    for (i, q) in fronts.iter().enumerate() {
+                        if q.d2(&o.pos) <= near {
+                            let fw = &mut front_worth[i];
+                            if v > fw.1.0 {
+                                fw.1 = (v, od.name.as_str());
+                            }
+                            fw.0 += v;
+                        }
+                    }
+                }
                 let front = cand
                     .into_iter()
                     // the front our army can stand at: not inside an enemy tower's reach, where it is shot and can't answer
@@ -5526,30 +5563,8 @@ impl Brain {
                     // lose still holds the share the square law gives, with the towers and the commander there (rs078:
                     // the far front we lose is worth little, so it is not taken)
                     .map(|p| {
-                        let mut worth = 0.0f32;
-                        let mut top = (0.0f32, "-");
-                        for o in self.world.own.values().filter(|o| o.done) {
-                            let Some(od) = self.def(o.def).filter(|od| !od.mobile) else {
-                                continue;
-                            };
-                            if fronts.iter().any(|q| q.d2(&o.pos) < p.d2(&o.pos)) {
-                                continue;
-                            }
-                            let yield_m = if od.factory {
-                                // a lab yields the army: our income, as it is shared by the labs we have, turned into units
-                                // over the same horizon as an extractor's metal. At its cost alone the only lab read w=516
-                                // against the middle extractor's 8000+, and the army stood 600 out while one Incisor killed
-                                // it (rs240 3:30-3:40); no lab finished again and the game was lost at 8:57
-                                self.m_inc / labs.max(1.0)
-                            } else {
-                                0.0
-                            };
-                            let v = self.building_worth(od, &o.pos) + yield_m * self.h;
-                            if v > top.0 {
-                                top = (v, od.name.as_str());
-                            }
-                            worth += v;
-                        }
+                        let fi = fronts.iter().position(|q| q.d2(&p) <= 0.0);
+                        let (mut worth, mut top) = fi.map_or((0.0f32, (0.0f32, "-")), |i| front_worth[i]);
                         // the extractors going up at this front, once each spot
                         let mut at_p: Vec<Vec3> = Vec::new();
                         for &(q, def) in &claimed {
@@ -5609,20 +5624,13 @@ impl Brain {
                             &nearest,
                             nearest_front(self.enemy_home),
                         );
-                        let mix = self.enemy_mix();
                         let mut st = Force::default();
-                        for o in self.world.own.values().filter(|o| o.done) {
-                            if let Some(od) = self.def(o.def).filter(|od| {
-                                !od.mobile
-                                    && od.is_armed()
-                                    && od.range_ground > 0.0
-                                    && o.pos.d2(&p) <= od.range_ground
-                            }) {
-                                st = Force {
-                                    dps: st.dps + self.dps_vs(od, &mix),
-                                    hp: st.hp + od.health,
-                                };
-                            }
+                        for &(q, range, dps, hp) in armed.iter().filter(|a| a.0.d2(&p) <= a.1) {
+                            let _ = (q, range);
+                            st = Force {
+                                dps: st.dps + dps,
+                                hp: st.hp + hp,
+                            };
                         }
                         let with = Force {
                             dps: st.dps + ours.dps,
@@ -5656,6 +5664,7 @@ impl Brain {
                     .filter(|x| x.1 > 0.0)
                     .max_by(|a, b| a.1.total_cmp(&b.1))
                     .map_or(self.home, |x| x.0);
+                self.time_part("mode.fronts", &mut tp);
                 why = format!("{why} [held {}]", held_log.join(" "));
                 (front, "defend")
             };
