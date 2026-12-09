@@ -673,17 +673,18 @@ def hum(code, human):
     the names are the game's, the same in every run (owner, 2026-12-09: "memory run units dont have proper naming")."""
     if human and human != code:
         return human
-    got = sorted(glob.glob(os.path.join(ROOT, "runs", "*", "g00", "LuaUI", "Config", "live_names.txt")), key=os.path.getmtime)
-    if not got:
-        return human or code
-    stamp = (got[-1], os.path.getmtime(got[-1]))
+    # looked for again only when a run folder came or went (the runs folder's time), never per row: per row it globbed
+    # every run for each of a memory run's ~10^5 history rows and the server stopped answering
+    stamp = os.path.getmtime(os.path.join(ROOT, "runs"))
     if _GN.get("stamp") != stamp:
+        got = sorted(glob.glob(os.path.join(ROOT, "runs", "*", "g00", "LuaUI", "Config", "live_names.txt")), key=os.path.getmtime)
         names = {}
-        with open(got[-1], encoding="utf-8", errors="replace") as fh:
-            for ln in fh:
-                c = ln.rstrip(chr(10)).split(chr(9))
-                if len(c) >= 2:
-                    names[c[0]] = c[1]
+        if got:
+            with open(got[-1], encoding="utf-8", errors="replace") as fh:
+                for ln in fh:
+                    c = ln.rstrip(chr(10)).split(chr(9))
+                    if len(c) >= 2:
+                        names[c[0]] = c[1]
         _GN.update(stamp=stamp, names=names)
     return _GN["names"].get(code, human or code)
 
