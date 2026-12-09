@@ -753,6 +753,17 @@ to work on. `--map "<map>"` compares with the players who won 1v1 on that map (i
 rule; without it, all 1v1 winners. Reads real runs and in-memory ones (`runs/sim/<name>`) alike.
 `python -I tools/vs_winners.py --map "Supreme Isthmus v2.1" --minutes 8 runs/sim/wind01`
 
+#### `composition.py`: what each side put its metal into, against the same-map winners
+
+Window by window (0-3, 3-6, 6-10, 10-14, 14-18, 18-24 minutes...), the metal built into the army by tier (mobile
+armed units), defences (static armed), constructors and economy and labs, and the army's leading units, ours next to
+each 1v1 winner on the same map (`runs/replays.db`; the median, and each winner's own number). A winner whose game had
+ended is left out of the window (`n=`). Our side comes from the live page's `built` view, so the page, the API and the
+tool read one list; the unit facts from the winners' `built` rows. Run by `overview.py` after each game
+(`/api/text/composition`).
+
+`python -I tools/composition.py runs/v1a23 [--map "Comet Catcher Remake 1.8"]`
+
 #### `ledger.py`: every game of the series, so a regression shows where it came in
 One row per game (`runs/vsNN` in order, then any run given, real or in memory): metal income, extractors and army at
 the chosen minutes, the opener (extractors and energy before the lab, the lab's and the first constructor's second)

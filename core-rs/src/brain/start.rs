@@ -721,9 +721,12 @@ fn value_why(
     (
         total,
         format!(
-            "rate={rate:.4} con={:.0} places={n}/{} {}",
+            "rate={rate:.4} con={:.0} places={n}/{} near={near_sum:.0} left+={:.0} left-={:.0} route={:.0} {}",
             first_con.map_or(f32::INFINITY, |x| x.0),
             can.len(),
+            left_to.iter().map(|l| l.0.max(0.0)).sum::<f32>(),
+            left_to.iter().map(|l| l.0.min(0.0)).sum::<f32>(),
+            best.0 - near_sum,
             why.join(" ")
         ),
     )

@@ -43,6 +43,9 @@ def steps(run):
          "and the opener, gaps ranked by their spread",
          PY + [t("vs_winners.py")] + (["--map", mapname(g)] if mapname(g) else []) + ["--minutes", "15",
                                                                                        os.path.join("runs", run)], ROOT, None),
+        ("composition", "what each side put its metal into, window by window: army by tier, defences, constructors, economy "
+         "and labs, and the army's leading units, ours against the same-map 1v1 winners (players, not BARb)",
+         PY + [t("composition.py"), os.path.join("runs", run)] + (["--map", mapname(g)] if mapname(g) else []), ROOT, None),
         ("ledger", "every game of the series cell by cell against the same-map winners, `v` where a game is worse than an "
          "earlier one reached: where a regression came in (PROCESS.md 5b)",
          PY + [t("ledger.py")] + (["--map", mapname(g)] if mapname(g) else []), ROOT, None),
