@@ -651,7 +651,7 @@ fault of these gates (each fault carries its `gate`; the full list with its evid
 | `scouting` | minutes from 5:00 with no building of theirs in sight for two minutes or more (`[ANV-COVER] look=`); scouts dead before arriving more often than arriving |
 | `radar` | minutes from 5:00 with no radar standing, or with buildings of ours outside every radar (`[ANV-COVER] radar=lit/all dark=`); losses to a killer neither in sight nor on radar (`blind.txt`) |
 | `extractors` | our extractor count falling in minutes the army stood at home (`defend`, `intercept`, `retreat`); the count never passing an early peak again (`[ANV-CARE] mex=`, else `[HARNESS] tech`) |
-| `passive` | three minutes or more at home while every `[ANV-ARMY]` line of them reads `ours` above `enemy` |
+| `passive` | three minutes or more at home (`defend`, `intercept`, `retreat`) while our army held more metal than theirs, by the harness truth (`[HARNESS] stats army_m` of both teams); v1a38: 14:00 to 21:00 |
 | `repair` | three minutes or more with things of ours left hurt (not hit for a minute) and no builder repairing (`[ANV-CARE] hurt= repairing=`) |
 | `idle` | three minutes or more with a builder standing with no job at the sample (`[ANV-CARE] idle=`) |
 | `wrecks` | three minutes or more in which metal died on the field (both sides, `[HARNESS] stats`) and no builder reclaimed or raised (`[ANV-CARE] reclaiming=`) |

@@ -613,13 +613,19 @@ def tending(add, care, estore, force, stats, tech, stances):
         if ms[-1] - peak >= REPEAT and mex[ms[-1]] < top:
             add("extractors", "the extractors never passed an early count again",
                 f"{top} at {peak}:00, {mex[ms[-1]]} at {ms[-1]}:00", peak * minute)
-    # passive: at home while the stronger
-    home = sorted(m for m, v in force.items()
-                  if all(s_ in HOME for s_, _, _ in v) and all(o > e > 0 for _, o, e in v))
+    # passive: at home while the army was the bigger one. By the truth (the harness's metal of both armies): the body's
+    # own `ours=` is what is left of it after the posts (v1a38 14:00-21:00: 5,991 against 4,119 metal at 16:00, the
+    # body n=1-3 reading `ours=970 enemy=18217`, on `defend` throughout)
+    both = {f // minute: (v[0][0], v[1][0]) for f, v in stats.items() if 0 in v and 1 in v and not f % minute}
+    if not both or not by:
+        add("blind", "passive: no `[HARNESS] stats` lines for both teams, or no stance", "", 0)
+    home = sorted(m for m, (o, e) in both.items()
+                  if o > e > 0 and by.get(m) and by[m].most_common(1)[0][0] in HOME)
     for r in [r for r in runs_of(home) if len(r) >= REPEAT][:SHOWN]:
-        o, e = force[r[0]][0][1:]
-        add("passive", "the army stood at home while the stronger", f"{len(r)} minutes, {r[0]}:00 to {r[-1]}:00; "
-            f"strength ours={o} enemy={e} at the start", r[0] * minute)
+        top = max(r, key=lambda m: both[m][0] - both[m][1])
+        add("passive", "the army stood at home while it was the bigger one",
+            f"{len(r)} minutes, {r[0]}:00 to {r[-1]}:00; at {top}:00 our army {both[top][0]} metal, theirs {both[top][1]}",
+            r[0] * minute)
     if not care:
         add("blind", "repair, idle, wrecks: no `[ANV-CARE]` lines (a record from before them)", "", 0)
     else:
