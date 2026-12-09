@@ -1078,6 +1078,16 @@ pub(super) fn map_reach(b: &Brain, g: &Game, d: &Def) -> (f32, f32) {
     v
 }
 
+/// `walk_len` read off the field to `to` and not kept: for a part that walks many places to one (a lab's reclaim, every
+/// rock to its site), each a read of the field (~0.24 us) that a kept walk a rock would only grow the cache by. Where the
+/// ground doesn't know the move type, the engine's walk (`walk_len`)
+pub(super) fn walk_len_read(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, goal: f32) -> Option<f32> {
+    if !ground_of(b, g).knows(pt) {
+        return walk_len(b, g, pt, from, to, goal);
+    }
+    walk_len_in(b, g, pt, from, to, goal)
+}
+
 fn walk_len_in(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, goal: f32) -> Option<f32> {
     let (co, f) = walk_field(b, g, pt, to)?;
     let (w, h) = (ground_of(b, g).w, ground_of(b, g).h);

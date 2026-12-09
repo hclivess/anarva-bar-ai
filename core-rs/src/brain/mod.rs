@@ -398,6 +398,12 @@ pub struct Brain {
     /// how far: a wreck worker the lab weighs (`wreck_stream`) reads these, no question of its own. Bounded by the engine's
     /// feature ids in that answer
     pub feats_known: std::cell::RefCell<(Vec<i32>, Vec3, f32)>,
+    /// the map's own rocks and trees: the first wreck search whose look covers the whole map (`reclaim_best`, from the
+    /// first builder's pick), kept for the game - a fact of the map a player reads at a look, what a lab's constructors
+    /// could reclaim (`reclaim_fills`). No question of its own: one reclaimed is read gone from its kept share
+    /// (`feature_kept`), and wrecks come through `feats_known`
+    pub map_feats: std::cell::RefCell<Vec<i32>>,
+    pub map_feats_read: std::cell::Cell<bool>,
     /// Wrecks we knew that a later look covering their place found gone (reclaimed, raised, burnt out): the only way a
     /// wreck opens ground. A site search that found none is kept until our base or this changes (`Brain::site`)
     pub wrecks_gone: std::cell::Cell<u64>,
@@ -1084,6 +1090,8 @@ impl Brain {
             cvs_cache: memo::Memo::new("cvs_cache", memo::Forget::News),
             cv_note: Default::default(),
             feats_known: Default::default(),
+            map_feats: Default::default(),
+            map_feats_read: Default::default(),
             wrecks_gone: Default::default(),
             feats_frame: Default::default(),
             cv_open: memo::Memo::new("cv_open", memo::Forget::Frame),

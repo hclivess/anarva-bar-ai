@@ -7212,6 +7212,30 @@ impl Brain {
         let feats = g.features_in(at, b.speed * h, |x| {
             self.world.own.values().any(|q| self.def(q.def).is_some_and(|d| q.pos.d2(&x) <= d.los))
         });
+        // the first look that covers the whole map is the map's rocks and trees (`map_feats`), kept for the game
+        if !self.map_feats_read.get() {
+            let (w, hm) = g.map_size();
+            let far = [(0.0, 0.0), (w, 0.0), (0.0, hm), (w, hm)]
+                .iter()
+                .map(|&(x, z)| at.d2(&Vec3::new(x, 0.0, z)))
+                .fold(0.0, f32::max);
+            if b.speed * h >= far {
+                self.map_feats_read.set(true);
+                let (mut m, mut e) = (0.0f32, 0.0f32);
+                for &x in &feats {
+                    if let Some((m1, e1, _, lk)) = g.feature_kept(x) {
+                        m += m1 * lk;
+                        e += e1 * lk;
+                    }
+                }
+                g.log(&format!(
+                    "[ANV-MAPFEATS] f={} features={} metal={m:.0} energy={e:.0} map={w:.0}x{hm:.0}",
+                    g.frame,
+                    feats.len()
+                ));
+                *self.map_feats.borrow_mut() = feats.clone();
+            }
+        }
         // kept for the lab's wreck workers: the widest look this update stands (a wider one round another builder replaces it)
         {
             let mut k = self.feats_known.borrow_mut();
@@ -7546,6 +7570,28 @@ impl Brain {
     /// spent, the next worker the rest. Wrecks still to come (the fights ahead) are not counted: a player builds one when
     /// there are wrecks to raise
     fn wreck_stream(&self, g: &Game, eco: &Eco, lab: Vec3, cv: &Def, build: f32, h: f32) -> Vec<f32> {
+        let fills = self.reclaim_fills(g, eco, lab, cv, build, h);
+        // the wreck workers we have (made or being made) fill their horizons first: the next one's gain is what is left
+        // after them (rez03: the first fill was read for each, 30 Lazarus made, their raises drew the energy store to 0
+        // from 12:00 to the end while metal filled)
+        let have = self
+            .world
+            .own
+            .values()
+            .filter(|q| self.def(q.def).is_some_and(|d| d.mobile && d.options.is_empty() && (d.can_resurrect || d.can_reclaim)))
+            .count();
+        fills.into_iter().skip(have).map(|x| x.0).collect()
+    }
+
+    /// The wrecks and rocks a worker of kind `cv` out of the lab at `lab` after `build` seconds would work, as one fill of
+    /// its horizon after another: (what a fill yields, the seconds it takes). The map's own rocks and trees (`map_feats`,
+    /// read at the start) and the wrecks the builders' last search was told of (`feats_known`), each one no builder of
+    /// ours has taken and no foe reaches first, raised (`rez_of`) or reclaimed, whichever pays more a second, the best
+    /// first, walked over the ground for its kind (`walk_len`: its climb and its terrain's pace). A reclaiming constructor
+    /// takes these fills as jobs beside its extractors (`constructor_value_now`), so a map strewn with reclaim weighs the
+    /// lab whose constructors work it best: valued by extractors and energy only, the Construction Bot's reclaim weighed
+    /// nothing in the lab choice (owner, 2026-12-09: "varied terrain with a lot of reclaim = bots")
+    fn reclaim_fills(&self, g: &Game, eco: &Eco, lab: Vec3, cv: &Def, build: f32, h: f32) -> Vec<(f32, f32)> {
         let _t = TimeOnDrop::new(self, "cv.wrecks");
         let h = h - build;
         if h <= 0.0 || cv.speed <= 0.0 {
@@ -7558,7 +7604,10 @@ impl Brain {
             .filter_map(|q| match q.job { Job::Reclaim(p) => Some((q.id, p)), _ => None })
             .flat_map(|(id, p)| std::iter::once(p).chain(self.reclaim_queue.get(&id).cloned().unwrap_or_default()))
             .collect();
-        let feats = self.feats_known.borrow().0.clone();
+        let mut feats = self.feats_known.borrow().0.clone();
+        feats.extend(self.map_feats.borrow().iter().copied());
+        feats.sort_unstable();
+        feats.dedup();
         let known = feats.len();
         let mut raised = 0;
         // why each wreck was left: taken by a builder of ours, past the horizon's walk, worth nothing to this worker, a foe first
@@ -7568,87 +7617,108 @@ impl Brain {
             d[i] += 1;
             drop.set(d);
         };
-        let mut jobs: Vec<(f32, f32, bool)> = feats
-            .into_iter()
-            .filter_map(|f| {
-                let (m1, e1, t1, lk) = g.feature_kept(f)?;
-                let p = g.feature_pos(f);
-                if taken.iter().any(|t| t.d2(&p) <= f32::EPSILON) {
-                    out(0);
-                    return None;
+        // a worker reclaims all it reaches from where it stands, as a player area-reclaims a field: the features fall into
+        // cells it reaches whole from the cell's middle (a square of side build distance x sqrt 2), one walk a cell. Walked
+        // to one by one from the lab, Canis River's 1,764 trees came to 189 fills of 2-3 trees each (v1a29 replayed, 1:30:
+        // `armch ... reclaim=1969/189`), and every tree was a walk read
+        let side = (cv.build_distance * std::f32::consts::SQRT_2).max(1.0);
+        // each cell: (value, work seconds, raised count, sum of places, count)
+        let mut cells: BTreeMap<(i32, i32), (f32, f32, usize, Vec3, f32)> = BTreeMap::new();
+        for f in feats {
+            let Some((m1, e1, t1, lk)) = g.feature_kept(f) else { continue };
+            let p = g.feature_pos(f);
+            if taken.iter().any(|t| t.d2(&p) <= f32::EPSILON) {
+                out(0);
+                continue;
+            }
+            if lab.d2(&p) > cv.speed * h {
+                out(1);
+                continue;
+            }
+            let reclaim = (cv.can_reclaim && cv.reclaim_speed > 0.0)
+                .then(|| ((m1 * eco.p_m + e1 * eco.p_e) * lk, t1 * lk / cv.reclaim_speed));
+            let raise = self.rez_of(g, eco, cv, f, lk);
+            // raised or reclaimed, whichever pays more a second of the work (the walk is the cell's, shared)
+            let Some((v, t, r)) = [reclaim.map(|(v, t)| (v, t, false)), raise.map(|(v, t)| (v, t, true))]
+                .into_iter()
+                .flatten()
+                .filter(|&(v, _, _)| v > 0.0)
+                .max_by(|a, b| (a.0 / a.1.max(f32::EPSILON)).total_cmp(&(b.0 / b.1.max(f32::EPSILON))))
+            else {
+                out(2);
+                continue;
+            };
+            let c = cells.entry(((p.x / side).floor() as i32, (p.z / side).floor() as i32)).or_insert((0.0, 0.0, 0, Vec3::new(0.0, 0.0, 0.0), 0.0));
+            c.0 += v;
+            c.1 += t;
+            c.2 += usize::from(r);
+            c.3 = Vec3::new(c.3.x + p.x, c.3.y + p.y, c.3.z + p.z);
+            c.4 += 1.0;
+        }
+        let mut jobs: Vec<(f32, f32, usize)> = Vec::new();
+        for (_, (v, t, r, sum, n)) in cells {
+            let p = Vec3::new(sum.x / n, sum.y / n, sum.z / n);
+            // over the ground for its kind where the ground knows it (a field it can't reach is none of its work)
+            let len = if cv.path_type >= 0 {
+                match super::start::walk_len_read(self, g, cv.path_type, p, lab, cv.build_distance) {
+                    Some(l) => l,
+                    None => {
+                        out(1);
+                        continue;
+                    }
                 }
-                if lab.d2(&p) > cv.speed * h {
-                    out(1);
-                    return None;
-                }
-                let walk = build + (lab.d2(&p) - cv.build_distance).max(0.0) / cv.speed;
-                let reclaim = (cv.can_reclaim && cv.reclaim_speed > 0.0)
-                    .then(|| ((m1 * eco.p_m + e1 * eco.p_e) * lk, t1 * lk / cv.reclaim_speed));
-                let raise = self.rez_of(g, eco, cv, f, lk);
-                let Some((v, t, r)) = [reclaim.map(|(v, t)| (v, t, false)), raise.map(|(v, t)| (v, t, true))]
-                    .into_iter()
-                    .flatten()
-                    .filter(|&(v, _, _)| v > 0.0)
-                    .max_by(|a, b| (a.0 / (walk + a.1)).total_cmp(&(b.0 / (walk + b.1))))
-                else {
-                    out(2);
-                    return None;
-                };
-                if walk + t > h + build {
-                    out(1);
-                    return None;
-                }
-                // a foe there before the work ends takes the worker, not the wreck, unless our fighters cover the wreck before
-                // it comes: it meets our guns first, as their builders do in the deny test (rez02: 262 of 270 wrecks out for
-                // a foe, the field our army held among them; 3 raises a game)
-                let foe = self.foe_reach(g, p);
-                if foe <= walk + t && self.our_guard_reach(p) >= foe {
-                    out(3);
-                    return None;
-                }
-                Some((v, walk - build + t, r))
-            })
-            .collect();
+            } else {
+                (lab.d2(&p) - cv.build_distance).max(0.0)
+            };
+            let walk = len / cv.speed;
+            // a cell it can't finish in the horizon yields the share it works
+            let work = t.min((h - walk).max(0.0));
+            if work <= 0.0 {
+                out(1);
+                continue;
+            }
+            // a foe there before the work ends takes the worker, not the wreck, unless our fighters cover the wreck before
+            // it comes: it meets our guns first, as their builders do in the deny test (rez02: 262 of 270 wrecks out for
+            // a foe, the field our army held among them; 3 raises a game)
+            let foe = self.foe_reach(g, p);
+            if foe <= build + walk + work && self.our_guard_reach(p) >= foe {
+                out(3);
+                continue;
+            }
+            jobs.push((v * work / t.max(f32::EPSILON), walk + work, r));
+        }
         jobs.sort_by(|a, b| (b.0 / b.1.max(f32::EPSILON)).total_cmp(&(a.0 / a.1.max(f32::EPSILON))));
         let worked = jobs.len();
         // each worker in turn fills its horizon with the best left
-        let mut stream = Vec::new();
+        let mut stream: Vec<(f32, f32)> = Vec::new();
         let (mut sum, mut used) = (0.0, 0.0);
         for (v, t, r) in jobs {
             if used + t > h && used > 0.0 {
-                stream.push(sum);
+                stream.push((sum, used));
                 (sum, used) = (0.0, 0.0);
             }
             if t <= h {
                 sum += v;
                 used += t;
-                raised += usize::from(r);
+                raised += r;
             }
         }
         if sum > 0.0 {
-            stream.push(sum);
+            stream.push((sum, used));
         }
-        // the wreck workers we have (made or being made) fill their horizons first: the next one's gain is what is left
-        // after them (rez03: the first fill was read for each, 30 Lazarus made, their raises drew the energy store to 0
-        // from 12:00 to the end while metal filled)
-        let have = self
-            .world
-            .own
-            .values()
-            .filter(|q| self.def(q.def).is_some_and(|d| d.mobile && d.options.is_empty() && (d.can_resurrect || d.can_reclaim)))
-            .count();
-        let stream: Vec<f32> = stream.into_iter().skip(have).collect();
-        self.cv_note.borrow_mut().insert(
-            (cv.id, eco.p_m == 1.0),
-            format!(
-                "[wrecks={known} worth={worked} raised={raised} h={h:.0} have={have} stream={} out=taken:{} far:{} naught:{} foe:{}]",
-                stream.iter().map(|v| format!("{v:.0}")).collect::<Vec<_>>().join("/"),
-                drop.get()[0],
-                drop.get()[1],
-                drop.get()[2],
-                drop.get()[3]
-            ),
-        );
+        if cv.options.is_empty() {
+            self.cv_note.borrow_mut().insert(
+                (cv.id, eco.p_m == 1.0),
+                format!(
+                    "[wrecks={known} worth={worked} raised={raised} h={h:.0} stream={} out=taken:{} far:{} naught:{} foe:{}]",
+                    stream.iter().map(|v| format!("{:.0}", v.0)).collect::<Vec<_>>().join("/"),
+                    drop.get()[0],
+                    drop.get()[1],
+                    drop.get()[2],
+                    drop.get()[3]
+                ),
+            );
+        }
         stream
     }
 
@@ -7865,6 +7935,17 @@ impl Brain {
             // (each second it waits is a second of its energy lost; it holds the builder for its walk and its build)
             let rate = (v + d.value(ev)).max(0.0) / left.max(f32::EPSILON);
             jobs.push((v, rate, tt - build + tb, shared(opt)));
+        }
+        // its reclaim, a fill of its horizon at a time (`reclaim_fills`), lost with it if it dies first; any of our builders
+        // that reclaims takes it too. Waiting loses none of a rock (it stays), a wreck a foe takes is out of the fills already
+        let fills = if cv.can_reclaim && cv.reclaim_speed > 0.0 {
+            self.reclaim_fills(g, eco, lab, cv, build, h)
+        } else {
+            Vec::new()
+        };
+        let reclaim: f32 = fills.iter().map(|x| x.0).sum();
+        for &(v, used) in &fills {
+            jobs.push((lives(build + used) * v, 0.0, used, true));
         }
         // the best spot worked out in this call, for the note: (value, spot, its hold, [travel, kept, left, metal, worth, lost])
         let mut seen: Option<(f32, usize, f32, [f32; 6])> = None;
@@ -8155,7 +8236,8 @@ impl Brain {
         self.cv_note.borrow_mut().insert(
             (cv.id, eco.p_m == 1.0),
             format!(
-                "[best={best:.0} jobs={top} frees={} spare={spare} power={power:.0} unspent={unspent:.0} want={want:.1} room={room:.0} life={life:.0} cost={:.0} spot={spot}]",
+                "[best={best:.0} jobs={top} reclaim={reclaim:.0}/{} frees={} spare={spare} power={power:.0} unspent={unspent:.0} want={want:.1} room={room:.0} life={life:.0} cost={:.0} spot={spot}]",
+                fills.len(),
                 frees.iter().map(|v| format!("{v:.0}")).collect::<Vec<_>>().join("/"),
                 cv.value(ev)
             ),

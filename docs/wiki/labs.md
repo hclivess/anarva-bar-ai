@@ -194,7 +194,7 @@ Only while no scout is out (`army.scout` is None).
 
 Unarmed builder options: `constructor_value` at a metal price of 1, over its cost.
 
-### Constructor value (`constructor_value`, econ.rs:4950; `constructor_value_now`, econ.rs:4972)
+### Constructor value (`constructor_value`, econ.rs:7522; `constructor_value_now`, econ.rs:7726)
 
 Cached per frame by a hash of the economy (rs108). What one more constructor adds over H:
 
@@ -210,6 +210,17 @@ Cached per frame by a hash of the economy (rs108). What one more constructor add
   made one Construction Bot at 0:42 and Peewees after (`armck=8.2` against `armpw=31`; sim dying1, metal 9/s at 3-6
   min). The inputs go on the lab line after the constructor (`[best= jobs= frees= spare= power= unspent= want= room=
   life= cost= spot=x,z:v= tt= kept=/ held= m= worth= lost=]`).
+- **The map's reclaim** (2026-12-09, `reclaim_fills`, econ.rs:7594; owner: "flat map with a lot of metal spots =
+  vehicles / varied terrain with a lot of reclaim = bots ... you need to read the map"): a constructor that can reclaim
+  gets the map's rocks and trees as jobs beside the spots. The features are read once, from the first reclaim look that
+  covers the whole map (`map_feats`, `[ANV-MAPFEATS] features= metal= energy=`), with the wrecks we know. They fall
+  into cells the constructor reclaims from one stand (side build distance x sqrt 2), one walk each over the ground for
+  its kind (`walk_len_read`; a cell it can't reach is out) at its speed, the work at its reclaim speed; cells fill its
+  horizon best value a second first, and each fill is a job (`reclaim=value/fills` on the lab line). So a fast, weak
+  reclaimer (Construction Vehicle 90, 54/s; Minelayer 40) and a slow, strong one (Construction Bot 80; Rez Bot 200)
+  are set against the same field by their own facts. Canis River (v1a29 replayed, 1,764 trees, 114,200 energy, 0
+  metal): `armch reclaim=1969/47` (one tree a walk: 189 fills); Bot Lab v=6680 against Vehicle Plant v=1121-1166.
+  Comet Catcher Remake 1.8 has no features (`n0`), so its labs are weighed on the spots alone, as before.
 - **Spare builders:** builders that come free within the constructor's build time, plus constructors being made; the
   new one gets the (spare + 1)-th best job (rs037, rs047).
 - **Life:** `(ages of the living + lifetimes of the dead) / deaths`; `lives(t) = exp(-t / life)` (rs047).

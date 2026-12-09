@@ -6,6 +6,27 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-09: the map read for the lab: its reclaim weighed by each constructor's own facts
+
+Owner: "flat map with a lot of metal spots = vehicles / varied terrain with a lot of reclaim = bots / you should
+mathematically evaluate every map's properties, then compare it to the units in the lab" / "you need to read the map".
+The labs already weighed the spots by each constructor's walk over the ground for its kind (`map_reach`) and its cost;
+the map's rocks and trees were weighed only for wreck workers. Now every constructor that can reclaim gets them as jobs
+(`reclaim_fills`): the map's features read once from the first reclaim look that covers it (`[ANV-MAPFEATS]`), grouped
+into cells reclaimed from one stand, each cell walked once over the ground for its kind, worked at the constructor's
+reclaim speed, filled into its horizon best value a second first. Nothing is a table: the Construction Vehicle's speed
+(54) against the Construction Bot's (36), their reclaim speeds (90, 80), their costs (135, 110) and the map's measured
+features decide it.
+
+- Canis River (v1a29 replayed with `decide`, 1,764 trees, 114,200 energy, 0 metal): `[ANV-MAPFEATS] features=1764`;
+  `armch reclaim=1969/47` (one walk per tree first gave 189 fills, each tree a walk read); Bot Lab v=6680 against
+  Vehicle Plant v=1121-1166 (the shipyard still first, a water start).
+- Comet Catcher Remake 1.8: no features, so nothing changes there.
+- Perf gate PASS, slowest frame 25 ms (v1a04). Found, older than this change: `reclaim.best` on Canis River takes
+  200-445 ms frames in the real v1a29 (224 ms replayed, f=8762, 1,728 walk reads in one pick). Open: it is the builder's
+  own reclaim pick, which walks every tree in reach; not a Comet Catcher cost.
+- The memory world has no rocks or trees (README, *play*), so a feature map's reclaim is judged on tapes only.
+
 ## 2026-12-09: v1a32 lost 25:43; the commander meets a raider at our buildings; lab and building sites kept by what changed
 
 **v1a32 (real, Armada vs BARb Cortex, Comet Catcher Remake 1.8): lost at 25:43** (`docs/spectator/v1a32.md`). Below
