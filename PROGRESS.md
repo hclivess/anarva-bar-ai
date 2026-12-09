@@ -6,6 +6,29 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-09: v1a24 lost 21:35; a 25 s start search and a commander route over the whole map
+
+v1a24 (Armada against BARb hard Cortex, Comet Catcher Remake 1.8): lost at 21:35, the commander killed at home by a
+Fiend and a raised Blitz. Below the same-map 1v1 winners on both from 5:00; the army under every winner from 1:00. Trade
+0.16 (4,450 metal killed against 28,367 lost). Spectator: [docs/spectator/v1a24.md](docs/spectator/v1a24.md).
+
+- **Start.** The search ran 25.3 s before frame 0 (`[ANV-START] ms start_route=25343`; v1a23 0.9 s), and the place it
+  chose had no extractor in the commander's reach: Solar 0:12, Hovercraft Platform 0:43, first extractor 1:17 (winners
+  3 extractors at 1:00). Cause: both model commanders toured the map for 30 minutes, since our constructor fleet model
+  left far places open to the horizon and nothing stopped a commander standing where their army would be. The winners'
+  commanders stay within 268-300 of home in the first minute and 406-1,066 all game (replays.db comm `from_start`:
+  57d1df6a, 18a2046b, ea25036b). Now a commander place counts only before their first fighter could stand there (their
+  lab up, its fastest fighter built, a straight walk), and their commander holds only what it builds before its lab
+  (30cee78). In memory (v1a23 tape): `start_route` 187 ms, extractor 0:15, extractor 1:07, Bot Lab 1:20.
+- **Lab kind.** At 0:12 the plan swapped the Bot Lab for the Hovercraft Platform on a dry map (`[ANV-PLAN] f=376 ...
+  other job armhp`): the lab's reckoned output `made=15189` against 13,658 for the Vehicle Plant and 8,949 for the Bot Lab.
+  Open.
+- **Army.** The mix acted (9 fighter kinds, none massed) but only 87 factory orders, a peak of 3,480 metal, a third of it
+  tier 2 (Advanced Vehicle Plant 9:34). The body was 1-5 units, the rest at posts; 11 of 13 raids were beaten at towers;
+  extractors 15 -> 7 and both labs lost at 16:00. BARb's Graverobber raised 29 of our wrecks (4,138 metal).
+- **Sight.** Their army read at 0.6-0.76x the truth and their income at 52-57 against 106-135; map coverage 9.1%.
+- The enemy budget we have not seen may now hold an advanced lab's fighters once they could have built one (30cee78).
+
 ## 2026-12-09: v1a23 lost 29:30; one massed answer to what was glimpsed, and a start valued as a race of two constructors
 
 v1a23 (Armada against BARb hard Cortex, Comet Catcher Remake 1.8): lost at 29:30. Below the same-map 1v1 winners on
