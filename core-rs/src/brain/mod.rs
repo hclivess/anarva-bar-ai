@@ -154,13 +154,14 @@ pub struct Brain {
     pub slope_w: usize,
     /// the facing chosen for each lab site (brain/site.rs)
     pub lab_facing: std::cell::RefCell<Vec<(Vec3, i32)>>,
-    /// A lab's site as `lab_site` chose it (def, radius, site, facing, note, the update it was last used), kept while it
-    /// lies within the search's radius of where it is asked about and no building of ours lands on its body or door lane
-    /// (`forget_ground`)
+    /// A lab's site as `lab_site` chose it (def, radius, site, facing, note, the update it was last used), one per kind,
+    /// kept while it lies within the search's radius of where it is asked about and no building of ours lands on its body
+    /// or door lane (`forget_ground`)
     pub lab_sites: std::cell::RefCell<Vec<(i32, f32, Vec3, i32, String, i32)>>,
     /// Where a lab search found no site (def, centre, radius, the update it was last used): no site within that disk
-    /// until a building goes (`forget_ground`); bounded by the searches in use
-    pub lab_none: std::cell::RefCell<Vec<(i32, Vec3, f32, i32)>>,
+    /// until a building goes (`forget_ground`); one per kind and radius, the wider standing for the narrower. The last
+    /// field: buildings of ours gone within it since (where, their footprint's half), searched about on the next ask
+    pub lab_none: std::cell::RefCell<Vec<(i32, Vec3, f32, i32, Vec<(Vec3, f32)>)>>,
     pub ctr: Counters,
     /// each unit's step to a firing place (`[ANV-STEP]`): the target, the place and the frame by which it must have fired
     /// (the walk there at its speed and one reload), and whether it has reached the place (from then, one reload more)
@@ -414,6 +415,9 @@ pub struct Brain {
     pub split_cache: memo::Memo<(i32, i32, i32, u32, u32, u32, u32), (f32, usize, usize, i32)>,
     /// Each lab's fighter beside each constructor kind, by the split's own measure (`split_value`), until the news
     pub split_fighter: memo::Memo<(i32, i32), i32>,
+    /// A lab kind's search radius about home: four build distances of the farthest-reaching builder kind that can put it
+    /// up (a def fact, read once a kind)
+    pub lab_reach: std::cell::RefCell<BTreeMap<i32, f32>>,
     /// the last lab split weighed (`lab_output_value`), for the lab's note
     pub split_note: std::cell::RefCell<String>,
     /// an extractor spot's hold this frame, the same from every lab site and lab: (spot x, z, extractor def) -> (held,
@@ -1088,6 +1092,7 @@ impl Brain {
             whole_force_cache: memo::Memo::new("whole_force_cache", memo::Forget::Frame),
             split_cache: memo::Memo::new("split_cache", memo::Forget::Frame),
             split_fighter: memo::Memo::new("split_fighter", memo::Forget::News),
+            lab_reach: Default::default(),
             split_note: Default::default(),
             spot_hold_cache: memo::Memo::new("spot_hold_cache", memo::Forget::SpotNews),
             cv_spot_cache: memo::Memo::new("cv_spot_cache", memo::Forget::SpotNews),
@@ -2919,8 +2924,15 @@ impl Brain {
         // besides the walk from each door, which a building off the lab moves alike for every facing
         let on = site::body(d, at, 0);
         if freed {
-            // a building gone can open a site where none was; one put up only closes ground
-            self.lab_none.borrow_mut().retain(|e| e.1.d2(&at) > e.2 + econ::footprint_half(d));
+            // a building gone can open a site where none was, only on its own ground: kept with the spot, the next ask
+            // searches about it alone (`lab_site`). Dropped whole, every building of ours destroyed near home sent each
+            // lab kind's full search again (v1a04 replayed, 38:00-41:00: 12-19 searches a minute, 14 ms of a 34 ms frame)
+            let h = econ::footprint_half(d);
+            for e in self.lab_none.borrow_mut().iter_mut().filter(|e| e.1.d2(&at) <= e.2 + h) {
+                if !e.4.iter().any(|(p, _)| p.x == at.x && p.z == at.z) {
+                    e.4.push((at, h));
+                }
+            }
         }
         self.lab_sites.borrow_mut().retain(|e| {
             self.def(e.0).is_none_or(|ld| {

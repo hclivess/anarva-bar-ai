@@ -66,9 +66,23 @@ impl Brain {
                     // `lab_site`). About each builder too, a new Construction Bot 900 from home searched five lab kinds
                     // beside itself, 2-4 ms each, in a 66 ms frame (gate23 replayed, f=10561: `lab.site=22/10`); a lab
                     // there is the corner lab of rs163, dead to the first raid
+                    // - within the lab kind's own radius, not the asking builder's: the place is home's, so every builder asks
+                    // the same disk and the site or none kept for one answers all. Asked at four build distances of each
+                    // builder, the Construction Bot's 448 beside the commander's 580 searched each lab kind again for the
+                    // disk inside the one already searched (v1a04 replayed, f=60946, 33:51: armlab, armvp at r=448, 18 ms
+                    // of a 35 ms frame). The four build distances are the reach the search had for the commander
+                    let reach = *self.lab_reach.borrow_mut().entry(opt).or_insert_with(|| {
+                        self.defs
+                            .all
+                            .iter()
+                            .filter(|x| x.builder && x.options.contains(&opt))
+                            .map(|x| x.build_distance)
+                            .fold(b.build_distance, f32::max)
+                            * 4.0
+                    });
                     for c in [at_home] {
                         let t_site = TimeOnDrop::new(self, "lab.site");
-                        let found = self.lab_site(g, opt, c, b.build_distance * 4.0);
+                        let found = self.lab_site(g, opt, c, reach);
                         drop(t_site);
                         let Some((p, facing, note)) = found else {
                             continue;

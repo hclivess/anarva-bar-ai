@@ -50,8 +50,11 @@ flowchart TD
   does not count that raider (rs183: three Construction Bots left frames 82-91% built for one Gator). rs173: any heading
   with a part toward the builder read as coming, and two Construction Bots left a Grunt 1400-2300 off 31 times.
 - **hp**: its health now (its def health if unknown).
-- **At ours** (`at_ours`, econ.rs:2872): an armed mobile enemy with a finished building or a constructor of ours in its
-  reach (its range plus what it moves between two shots), one the builder reaches before that building is down. It stands
+- **At ours** (`at_ours`, econ.rs:3139): an armed mobile enemy with finished buildings or constructors of ours in its
+  reach (its range plus what it moves between two shots), while the builder reaches it before their lives under its fire
+  (summed hp over its dps against each) run out. Asked only of what it fired on now, a Grunt chasing a constructor
+  out of reach read `on_ours=0` and the commander held 760 off while it took the extractors (v1a31 f=5505-7125, v1a32
+  f=13680-14760). It stands
   at what it fires on, so the fight comes to us at any speed and every weapon lands (rs203, rs204, rs205, rs214, rs215).
 - **Fire share** (`fire_share`, econ.rs:2983): a joiner busy at our buildings spreads its shots over what of ours stands
   in its reach (rs217: three Thuds razing our lab read `dps_in=656` against the 30 a second the commander lost).

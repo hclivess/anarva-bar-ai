@@ -34,6 +34,7 @@ impl Brain {
             // searched as far as the builder can walk and still finish it within the horizon: the value prices the
             // walk, so a far site is weighed, not hidden (rs116: from 7:46 `nosite=armfmkr,armmakr,armsolar,armtide,
             // armwin` with room=1470 energy and pM=7.15 - the old reach, the walk a build takes, held no free spot)
+            let t_site = crate::brain::econ::TimeOnDrop::new(self, "conv.site");
             let Some(pos) = self.site(
                 g,
                 opt,
@@ -43,7 +44,10 @@ impl Brain {
             ) else {
                 return Then::NextOption;
             };
+            drop(t_site);
+            let t_tt = crate::brain::econ::TimeOnDrop::new(self, "conv.tt");
             let tt = self.travel_secs(g, b, o.pos, pos);
+            drop(t_tt);
             let left = (h - tt - tb).max(0.0);
             let have: f32 = self
                 .world

@@ -2516,6 +2516,7 @@ impl Brain {
                         .filter(|q| !q.done && q.def == opt && !worked(q))
                         .map(|q| (q.pos, q.progress.clamp(0.0, 1.0)))
                         .collect();
+                    let _tf = TimeOnDrop::new(self, "opt.frames");
                     for (pos, done) in frames {
                         let tt = self.travel_secs(g, b, o.pos, pos);
                         if !tt.is_finite() {
@@ -3096,7 +3097,7 @@ impl Brain {
                     .max_by(|a, b| a.0.total_cmp(&b.0))
                     .map_or(-1, |x| x.1)
             });
-            for d in self.def(fighter) {
+            if let Some(d) = self.def(fighter) {
                 let (v, si, ti, r) = split_of(d);
                 if v > best {
                     best = v;
@@ -3144,18 +3145,27 @@ impl Brain {
                 .filter(|w| !w.manual && w.damages.iter().any(|d| *d > 0.0))
                 .map(|w| w.reload)
                 .fold(0.0f32, f32::max);
-            ed.is_armed()
-                && ed.mobile
-                && self.world.own.values().any(|b| {
-                    b.done
-                        && b.id != me
-                        && b.pos.d2(&e.pos) <= self.world.reach(e.id, ed) + ed.speed * between
-                        && self.def(b.def).is_some_and(|bd| {
-                            let hp = if b.hp > 0.0 { b.hp } else { bd.health };
-                            (!bd.mobile || bd.builder)
-                                && close <= hp / self.dps_vs(ed, &[(b.def, 1.0)]).max(f32::EPSILON)
-                        })
-                })
+            // at ours when we come: what it can walk to while we close is shot one after the other, so we come in time while
+            // their lives together outlast the walk. Asked also to be at one now (in its reach, between shots), a Grunt in our
+            // base 100 s chasing a fleeing Construction Vehicle 235-276 off read as at nothing, and the commander held 900 off
+            // (v1a32 f=13680-14760, `on_ours=0`: the radar, 4 extractors, a Solar, the Construction Turret lost). Read off
+            // the one under fire alone, an extractor dying before the walk ended read as nothing to walk to, and the
+            // commander held 700 off while one Grunt took the field one extractor at a time (v1a31 f=5505-7125:
+            // `hold t_kill=1.3 near=764 on_ours=0`; 0 extractors at 4:00 and 6:00, the same-map winners 7 and 15)
+            let reach = self.world.reach(e.id, ed);
+            let mut lives = 0.0f32;
+            if ed.is_armed() && ed.mobile {
+                for b in self.world.own.values().filter(|b| b.done && b.id != me) {
+                    let gap = b.pos.d2(&e.pos);
+                    if gap > reach + ed.speed * (between + close) {
+                        continue;
+                    }
+                    let Some(bd) = self.def(b.def).filter(|bd| !bd.mobile || bd.builder) else { continue };
+                    let hp = if b.hp > 0.0 { b.hp } else { bd.health };
+                    lives += hp / self.dps_vs(ed, &[(b.def, 1.0)]).max(f32::EPSILON);
+                }
+            }
+            close <= lives
         })
     }
 

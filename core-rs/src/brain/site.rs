@@ -324,6 +324,16 @@ fn dir(facing: i32) -> (f32, f32) {
 }
 
 /// The ground a building covers (an engine square is 8 elmos; turned east or west, its sides swap).
+/// The ground a site is tested against (`Brain::site_ground`)
+pub struct SiteGround {
+    pub lanes: Vec<Rect2>,
+    pub groups: Vec<usize>,
+    pub key: u64,
+    pub blocks: Vec<Rect2>,
+    pub widths: Vec<i32>,
+    pub walker: i32,
+}
+
 pub fn body(d: &Def, pos: Vec3, facing: i32) -> Rect2 {
     let (w, h) = if facing.rem_euclid(2) == 1 {
         (d.zsize, d.xsize)
@@ -646,13 +656,28 @@ impl Brain {
         // wall floods and the side searches after the engine's answer were 28 ms of a 37 ms frame for two Energy
         // Converter picks from home (v1a04 replayed, 12:00)
         let taken = (self.base_gen, self.wreck_gen, self.lab_sites.borrow().len());
-        if let Some(&(_, _, p)) = self
+        let kept = self
             .site_ok
             .borrow()
             .get(&def)
-            .filter(|(k, a, p)| *k == taken && a.x == at.x && a.z == at.z && p.d2(&at) <= radius)
-        {
-            return Some(p);
+            .filter(|(_, a, p)| a.x == at.x && a.z == at.z && p.d2(&at) <= radius)
+            .map(|e| (e.0 == taken, e.2));
+        if let Some((same, p)) = kept {
+            if same {
+                return Some(p);
+            }
+            // the ground moved since (a wreck anywhere, a building begun or gone): the kept site is still the place while it
+            // passes every test the search gave it, as a player keeps the place they chose while it stays free. Searched
+            // afresh at each new wreck on the map, one Energy Converter pick from home walked the base's rings for 21 ms
+            // of a 33 ms frame (v1a04 replayed, f=49531, 27:31: `convert=21/1 conv.site=21/1`). Ground opened nearer is
+            // left for the next time the site is taken
+            if let Some(d) = self.def(def) {
+                let sg = self.site_ground(g, def, d);
+                if self.site_fits(g, def, d, &sg, p) {
+                    self.site_ok.borrow_mut().insert(def, (taken, at, p));
+                    return Some(p);
+                }
+            }
         }
         let p = self.site_in(g, def, at, radius);
         if let Some(q) = p {
@@ -667,9 +692,9 @@ impl Brain {
         p
     }
 
-    fn site_in(&self, g: &Game, def: i32, at: Vec3, radius: f32) -> Option<Vec3> {
-        let d = self.def(def)?;
-        let gap = self.spacing() as f32 * 8.0;
+    /// The ground a site for `d` is tested against (`site_in` and the kept site's check, `site`): the lanes, builders,
+    /// lab sites and metal spots it must stay off, and our buildings with their wall groups, its walkers' widths
+    fn site_ground(&self, g: &Game, def: i32, d: &Def) -> SiteGround {
         let mut lanes = self.lanes(g);
         // and off our builders' own ground: the engine's search passes a square a mobile unit stands on (Recoil
         // `CGameHelper::ClosestBuildPos` tests the ground and the buildings), so a site searched from a builder lands under
@@ -710,6 +735,22 @@ impl Brain {
         // (joined at the widest width: a ring that shuts a narrower walker has gaps narrower than the widest too)
         let groups = wall_groups(&blocks, walker);
         let key = Self::grounds_key(&blocks);
+        SiteGround { lanes, groups, key, blocks, widths, walker }
+    }
+
+    /// whether `p` still passes every test the search gave the site for `d` (`site_in`'s `fits`): off the lanes and
+    /// grounds, taken by the engine's ground, and walling nothing in
+    fn site_fits(&self, g: &Game, def: i32, d: &Def, sg: &SiteGround, p: Vec3) -> bool {
+        let b = body(d, p, 0);
+        !sg.lanes.iter().any(|l| l.overlaps(&b))
+            && g.can_build_at(def, p, 0)
+            && !(may_wall(&sg.blocks, &sg.groups, b, sg.walker) && self.walls_kept(sg.key, &sg.blocks, b, &sg.widths))
+    }
+
+    fn site_in(&self, g: &Game, def: i32, at: Vec3, radius: f32) -> Option<Vec3> {
+        let d = self.def(def)?;
+        let gap = self.spacing() as f32 * 8.0;
+        let SiteGround { lanes, groups, key, blocks, widths, walker } = self.site_ground(g, def, d);
         let walls = |p: Vec3| {
             let b = body(d, p, 0);
             may_wall(&blocks, &groups, b, walker) && self.walls_kept(key, &blocks, b, &widths)
@@ -849,6 +890,7 @@ impl Brain {
                 e.5 = now;
                 return Some((e.2, e.3, e.4.clone()));
             }
+            drop(k);
             // none found within R of c is none within r of a whenever |a - c| + r <= R: the engine walks every square
             // up to its radius. Not kept, the search found nothing again at every pick (gate06 replayed: 8,112 of
             // 11,759 searches found none, `Map_findClosestBuildSite@lab.site` 2,012 a minute at 24:00). Ground opens
@@ -856,29 +898,100 @@ impl Brain {
             let mut z = self.lab_none.borrow_mut();
             if let Some(e) = z.iter_mut().find(|e| e.0 == def && e.1.d2(&at) + radius <= e.2) {
                 e.3 = now;
+                let freed = std::mem::take(&mut e.4);
+                let (c, r) = (e.1, e.2);
+                drop(z);
+                // buildings gone since: a site they opened has its body or its door lane on their ground, so its centre
+                // lies within the freed half, the lab's half and the lane's reach (1.5 depths, `lane`) of the spot.
+                // Searched there alone, kept in the disk asked about. A walk out opened through a gap farther off is not
+                // searched again: the full search comes back when a building lands near a kept site or the none is
+                // narrower than the ask
+                let d = self.def(def)?;
+                let reach = crate::brain::econ::footprint_half(d) + 1.5 * 8.0 * d.xsize.max(d.zsize) as f32;
+                // short of every freed spot's reach the disk still holds none: kept narrowed when one opened a site
+                let short = freed.iter().map(|(q, hq)| c.d2(q) - hq - reach).fold(r, f32::min);
+                for &(p, h) in &freed {
+                    let Some(found) = self.lab_site_search(g, def, p, h + reach).0 else { continue };
+                    if found.0.d2(&c) > r || found.0.d2(&at) > radius {
+                        continue;
+                    }
+                    g.log(&format!(
+                        "[ANV-LABSITE] f={} opened {} at ({:.0},{:.0}) by a building gone at ({:.0},{:.0})",
+                        g.frame, d.name, found.0.x, found.0.z, p.x, p.z
+                    ));
+                    {
+                        let mut z = self.lab_none.borrow_mut();
+                        z.retain(|e| !(e.0 == def && e.1 == c && e.2 == r));
+                        if short > 0.0 {
+                            z.push((def, c, short, now, Vec::new()));
+                        }
+                    }
+                    let mut k = self.lab_sites.borrow_mut();
+                    k.retain(|e| e.0 != def);
+                    k.push((def, radius, found.0, found.1, found.2.clone(), now));
+                    return Some(found);
+                }
                 return None;
             }
+            // and none for a lab kind no larger whose walkers climb no less, are no wider and walk the same ground: every
+            // site of this one holds that one's body, its door lane and its walk out. Let go at each building of ours
+            // destroyed near, the five lab kinds were each searched again in one pick, 14 ms of a 34 ms frame (v1a04
+            // replayed, 40:00: `lab.site=14/5 site=17/10`)
+            if let (Some(d), Some((slope, pt))) = (self.def(def), self.def(def).and_then(|d| self.lab_ground(d))) {
+                let wide = self.walker_widths_for(def).last().copied().unwrap_or(0);
+                let under = z.iter().any(|e| {
+                    e.0 != def
+                        && e.4.is_empty()
+                        && e.1.d2(&at) + radius <= e.2
+                        && self.def(e.0).is_some_and(|k| {
+                            k.xsize.min(k.zsize) <= d.xsize.min(d.zsize)
+                                && k.xsize.max(k.zsize) <= d.xsize.max(d.zsize)
+                                && self.lab_ground(k).is_some_and(|(ks, kp)| kp == pt && ks >= slope)
+                                && self.walker_widths_for(e.0).last().copied().unwrap_or(0) <= wide
+                        })
+                });
+                if under {
+                    return None;
+                }
+            }
         }
-        let found = self.lab_site_search(g, def, at, radius);
-        // kept while a builder of ours can still ask about it: one within the search's radius and its own build distance.
-        // Dropped after one unasked update (half a second), a site was searched again at the next pick of a builder
-        // standing beside it (gate06 replayed to 25:00: 3,540 sites found again)
-        let builders: Vec<(Vec3, f32)> = self
-            .world
-            .own
-            .values()
-            .filter(|o| o.done)
-            .filter_map(|o| self.def(o.def).filter(|d| d.builder && d.mobile).map(|d| (o.pos, d.build_distance)))
-            .collect();
-        let asked = |c: &Vec3, r: f32| builders.iter().any(|(p, bd)| p.d2(c) <= r + bd);
+        let (found, clear) = self.lab_site_search(g, def, at, radius);
+        // each search logged with what it found and what was kept of that kind: a search repeated for ground nothing changed
+        // shows here (`[ANV-LABSITE] search`)
+        g.log(&format!(
+            "[ANV-LABSITE] f={} search {} about ({:.0},{:.0}) r={radius:.0}: {} (kept {} sites, {} nones of it)",
+            g.frame,
+            self.def(def).map_or("?", |d| d.name.as_str()),
+            at.x,
+            at.z,
+            found.as_ref().map_or("none".to_string(), |(p, f, _)| format!("({:.0},{:.0}) face={f}", p.x, p.z)),
+            self.lab_sites.borrow().iter().filter(|e| e.0 == def).count(),
+            self.lab_none.borrow().iter().filter(|e| e.0 == def).count()
+        ));
+        // kept for the kind, about the place asked: every lab is searched about home (`job_lab`, `at_home`), so what is kept
+        // is one site per kind and one none per kind and radius, the wider none standing for the narrower. Kept only while
+        // a builder of ours stood within its radius, every search dropped the other kinds' while the builders were out in
+        // the field, and the five kinds searched each other out: 12 searches a minute from 38:00, 14 ms of a 34 ms frame
+        // (v1a04 replayed, 40:00: `armap about (1558,2596) r=520: none (kept 0 sites, 0 nones of it)`)
         if let Some((p, f, note)) = &found {
             let mut k = self.lab_sites.borrow_mut();
-            k.retain(|e| asked(&e.2, e.1));
+            k.retain(|e| e.0 != def);
             k.push((def, radius, *p, *f, note.clone(), now));
+            drop(k);
+            // and the disk nearer than every facing's spot holds none: asked with a shorter radius (another builder
+            // type's reach), each lab kind was searched again for a disk inside the one just searched (v1a04 replayed,
+            // f=60946, 33:51: armlab and armvp at r=448 beside their sites kept from r=580, 18 ms of a 35 ms frame)
+            // (no farther than the site found: the fallback `site` can find one where the engine's spots all walled)
+            let clear = clear.min(p.d2(&at));
+            if clear > 0.0 {
+                let mut z = self.lab_none.borrow_mut();
+                z.retain(|e| !(e.0 == def && e.1.d2(&at) + e.2 <= clear));
+                z.push((def, at, clear, now, Vec::new()));
+            }
         } else {
             let mut z = self.lab_none.borrow_mut();
-            z.retain(|e| asked(&e.1, e.2));
-            z.push((def, at, radius, now));
+            z.retain(|e| !(e.0 == def && e.1.d2(&at) + e.2 <= radius));
+            z.push((def, at, radius, now, Vec::new()));
         }
         found
     }
@@ -889,9 +1002,9 @@ impl Brain {
         def: i32,
         at: Vec3,
         radius: f32,
-    ) -> Option<(Vec3, i32, String)> {
-        let d = self.def(def)?;
-        let (max, pt) = self.lab_ground(d)?;
+    ) -> (Option<(Vec3, i32, String)>, f32) {
+        let Some(d) = self.def(def) else { return (None, 0.0) };
+        let Some((max, pt)) = self.lab_ground(d) else { return (None, 0.0) };
         let built: Vec<Rect2> = self
             .world
             .own
@@ -940,6 +1053,8 @@ impl Brain {
         // searched as any building is (`site`: the sides of our grounds, then their grid, each tested for walls), its
         // facings tried there
         // (against what stands, the other labs' held sites and the sites builders are on their way to: `own_bodies`)
+        // the engine gives each facing's nearest buildable spot: none lies nearer than the nearest of them
+        let clear = cands.iter().map(|(p, _)| p.d2(&at)).fold(radius, f32::min);
         let ours = self.own_bodies(g);
         let key = Self::grounds_key(&ours);
         cands.retain(|&(p, facing)| !self.walls_kept(key, &ours, body(d, p, facing), &widths));
@@ -981,7 +1096,7 @@ impl Brain {
                 best = Some((key, p, facing));
             }
         }
-        best.map(|(_, p, f)| (p, f, format!("face={f}{note}")))
+        (best.map(|(_, p, f)| (p, f, format!("face={f}{note}"))), clear)
     }
 
     /// The facing a building's order is given with: a lab's as chosen for its site, else the engine's default.

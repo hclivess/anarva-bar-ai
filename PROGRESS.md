@@ -6,6 +6,30 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-09: v1a32 lost 25:43; the commander meets a raider at our buildings; lab and building sites kept by what changed
+
+**v1a32 (real, Armada vs BARb Cortex, Comet Catcher Remake 1.8): lost at 25:43** (`docs/spectator/v1a32.md`). Below
+the 3 same-map winners on both economy and army from 6:00. Same-map winners, metal income / extractors / army metal:
+4:00 13.5/6/440 against 15.8/7/547; 8:00 27.2/11/1250 against 41.0/17/2843; 12:00 45.6/19/3236 against 54.8/25/3881;
+16:00 60.3/18/6331 against 54.8/25/4480. Our army led 16:00-19:00 and held at home: their army was read larger than it
+was (unseen income counted as army while they built defences and an Advanced Bot Lab). The second lab came at 19:18
+with the metal store full; the lab built Blitzes, not the split's fighter; raid parties of 1-5 went into defences (13
+of 15 beaten). Worst real frames 43 and 47 ms in builder picks (`options`/`after`/`lab.cv`).
+
+Changes:
+- **The commander walks to a raider at our buildings** (`at_ours`): while the lives of our buildings in its reach under
+  its fire outlast the commander's walk, not only when it fires on one now. In the v1a32 replay the Grunt chasing a
+  Construction Vehicle out of reach read `on_ours=0` (f=13680-14760).
+- **Lab sites searched again only for what changed** (`lab_site`): the radius is the lab kind's (`lab_reach`), not the
+  asking builder's, so every builder's ask hits the same kept answer; a building of ours destroyed near home no longer
+  drops every kind's none but is searched about alone (`[ANV-LABSITE] opened`, 8 sites found that way on v1a04); the
+  disk nearer than every facing's spot is kept as a none. v1a04 replayed to 41:00: 128 lab searches to 34; the 40:00
+  frame (`lab.site=14/5`, 34-35 ms) and the 34:00 one (`lab.site=18/4`) are gone.
+- **A found building site kept while it still fits** (`site`, `site_fits` over `site_ground`, the same tests the search
+  applies): searched afresh at each new wreck on the map, one Energy Converter pick walked the base's rings for 21 ms
+  (f=49531, `conv.site=21/1`). perf_check: PASS twice, slowest frame 30 ms at 29:00 (from 33-36 ms, FAIL in 3 of 4).
+- In memory (m33a, tape_0): won at 25:17.
+
 ## 2026-12-09: v1a31 lost 19:14; the lab's fighter chosen by the split's own measure
 
 **v1a31 (real, Armada vs BARb Cortex, Comet Catcher Remake 1.8): lost at 19:14**, the commander killed by Thugs at home;
