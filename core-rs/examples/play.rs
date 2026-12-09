@@ -51,7 +51,41 @@ fn main() {
     // the start script of the tape's game beside the logs, as a real game leaves it: the map's name for the tools that
     // compare with the same-map winners (`vs_winners`, `check_game`); without it every memory run was set against all
     // 110 1v1 winners (sim m1v1h: lab 81 s read 1.13 spreads late against all, inside the 3 Comet Catcher winners' 70-82 s)
-    let _ = std::fs::copy(std::path::Path::new(&tape_path).with_file_name("script.txt"), format!("{g00}/script.txt"));
+    // Every team that plays here is our Brain, so each `[aiN]` block of a playing team is named ours: the copy named the
+    // tape's opponent, and the page labelled the memory opponent "BARb" (sim page1)
+    if let Ok(sc) = std::fs::read_to_string(std::path::Path::new(&tape_path).with_file_name("script.txt")) {
+        let mut out: Vec<String> = Vec::new();
+        let mut block: Vec<String> = Vec::new();
+        let flush = |block: &mut Vec<String>, out: &mut Vec<String>| {
+            let ai = block.first().is_some_and(|l| l.trim().to_ascii_lowercase().starts_with("[ai"));
+            let team = block.iter().find_map(|l| l.trim().strip_prefix("team=").and_then(|v| v.trim_end_matches(';').parse::<usize>().ok()));
+            for l in block.drain(..) {
+                let k = l.trim().to_ascii_lowercase();
+                if ai && team.is_some_and(|t| t < teams) && (k.starts_with("shortname=") || k.starts_with("name=")) {
+                    let ind = &l[..l.len() - l.trim_start().len()];
+                    let key = l.trim().split('=').next().unwrap_or("shortname");
+                    // the AI's name, and each player its own name (`Anarva0`, `Anarva1`, as the real script has them)
+                    let who = if k.starts_with("name=") { format!("Anarva{}", team.unwrap_or(0)) } else { String::from("Anarva") };
+                    out.push(format!("{ind}{key}={who};"));
+                } else {
+                    out.push(l);
+                }
+            }
+        };
+        // a block is a section at the game's own level (`[game] { [ai1] { [options] {...} shortname=...; } }`)
+        let mut depth = 0i32;
+        for l in sc.lines() {
+            if l.trim().starts_with('[') && depth <= 1 {
+                flush(&mut block, &mut out);
+            }
+            depth += l.matches('{').count() as i32 - l.matches('}').count() as i32;
+            block.push(l.to_string());
+        }
+        flush(&mut block, &mut out);
+        let _ = std::fs::write(format!("{g00}/script.txt"), out.join("
+") + "
+");
+    }
     let mut logs: Logs = (0..teams)
         .map(|t| {
             let p = if t == 0 { format!("{g00}/infolog.txt") } else { format!("{g00}/infolog_t{t}.txt") };
@@ -124,6 +158,14 @@ fn main() {
     std::fs::create_dir_all(format!("{g00}/LuaUI/Config")).expect("series dir");
     let mut series =
         std::io::BufWriter::new(std::fs::File::create(format!("{g00}/LuaUI/Config/live_series.txt")).expect("series"));
+    // every unit every 5 game seconds, as the harness widget's `liveUnits` writes them (team, name, human name, x, z,
+    // health %, build %, 1 moves + 2 armed + 4 lab + 8 builder): the live page draws the map and plays its replay from
+    // `live_units_hist.txt` and shows the last block from `live_units.txt`; without them a memory game showed nothing
+    // there (owner, 2026-12-09: "in memory replay does nothing")
+    let mut uhist =
+        std::io::BufWriter::new(std::fs::File::create(format!("{g00}/LuaUI/Config/live_units_hist.txt")).expect("units"));
+    let mut started = false;
+    let mut last_units = String::new();
     let _ = writeln!(summary, "tape: {tape_path}");
     let _ = writeln!(summary, "teams: {teams} seed: {seed} minutes: {minutes} order delay: {order_delay}");
     let last = (minutes * 60.0 * 30.0) as i32;
@@ -208,6 +250,42 @@ fn main() {
             eprintln!("f={f}
 {}", w.borrow().describe());
         }
+        if !started {
+            // the start of each team, as the harness logs it at frame 0: the page marks the start boxes from it
+            let p = w.borrow();
+            for t in 0..teams {
+                if let Some(st) = p.teams[t].start {
+                    let com = p.units.values().find(|u| u.team == t as i32).map(|u| u.def);
+                    let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] start team={t} x={:.0} z={:.0} com={}", st[0], st[2], com.map_or(String::from("?"), |d| d.to_string()));
+                }
+            }
+            started = true;
+        }
+        if f % 150 == 0 {
+            let mut block = format!("{f}
+");
+            {
+                let mut p = w.borrow_mut();
+                let us: Vec<(i32, i32, [f32; 3], f32, f32, bool)> =
+                    p.units.values().map(|u| (u.team, u.def, u.pos, u.hp, u.progress, u.built)).collect();
+                for (t, d, pos, hp, prog, built) in us {
+                    let (mobile, armed, builder, health, opts) = {
+                        let df = p.def(d);
+                        (df.mobile, !df.weapons.is_empty(), df.builder, df.health, df.options.clone())
+                    };
+                    let lab = builder && !mobile && opts.iter().any(|&o| p.def(o).mobile);
+                    let kind = mobile as i32 + 2 * armed as i32 + 4 * lab as i32 + 8 * builder as i32;
+                    let hpc = (100.0 * hp / health.max(1.0)).floor() as i32;
+                    let bpc = if built { 100 } else { (100.0 * prog).floor() as i32 };
+                    let df = p.def(d);
+                    let human = if df.human.is_empty() { &df.name } else { &df.human };
+                    block += &format!("{t}	{}	{human}	{:.0}	{:.0}	{hpc}	{bpc}	{kind}
+", df.name, pos[0], pos[2]);
+                }
+            }
+            let _ = uhist.write_all(block.as_bytes());
+            last_units = block;
+        }
         if f % 150 == 0 {
             let mut p = w.borrow_mut();
             for t in 0..teams {
@@ -240,8 +318,8 @@ fn main() {
                     }
                     let tm = &p.teams[t as usize];
                     format!(
-                        "[t=00:00:00.000000][f={f:07}] [HARNESS] stats f={f} dead=false team={t} units={} army_m={army:.0}                          static_m={fixed:.0} m_inc={:.1} e_inc={:.0} m={:.0}/{:.0} e={:.0}/{:.0}",
-                        own.len(), tm.income[0], tm.income[1], tm.cur[0], sto[0], tm.cur[1], sto[1]
+                        "[t=00:00:00.000000][f={f:07}] [HARNESS] stats f={f} dead=false team={t} units={} army_m={army:.0} static_m={fixed:.0} m_inc={:.1} e_inc={:.0} m={:.0}/{:.0} e={:.0}/{:.0} killed_m={:.0} lost_m={:.0}",
+                        own.len(), tm.income[0], tm.income[1], tm.cur[0], sto[0], tm.cur[1], sto[1], tm.killed_m, tm.lost_m
                     )
                 })
                 .collect();
@@ -266,6 +344,8 @@ fn main() {
         f += 1;
     }
     eprintln!("stops: {stops} of {} frames; brain0/brain1/world/sec {why:?}; world {wwhy:?}; brain {bwhy:?}", last + 1);
+    let _ = uhist.flush();
+    let _ = std::fs::write(format!("{g00}/LuaUI/Config/live_units.txt"), &last_units);
     for l in &mut logs {
         let _ = l.flush();
     }

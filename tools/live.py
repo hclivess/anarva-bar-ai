@@ -56,7 +56,16 @@ def mapname(run):
     try:
         with open(os.path.join(ROOT, "runs", run, "g00", "infolog.txt"), encoding="utf-8", errors="replace") as fh:
             m = re.search(r'using map "([^"]+)"', fh.read(200000))
-        return m.group(1) if m else ""
+        if m:
+            return m.group(1)
+    except OSError:
+        pass
+    # a game played in memory has no engine to log it: its start script, copied from its tape's game, names the map
+    # (owner, 2026-12-09: "in memory replay doesnt show any units at all": no map, so nothing was drawn)
+    try:
+        with open(os.path.join(ROOT, "runs", run, "g00", "script.txt"), encoding="utf-8", errors="replace") as fh:
+            m = re.search(r"(?im)^\s*mapname\s*=\s*([^;\r\n]+);", fh.read())
+        return m.group(1).strip() if m else ""
     except OSError:
         return ""
 

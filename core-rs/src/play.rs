@@ -257,6 +257,10 @@ pub struct Def {
     /// `customParams.iscommander`: a team with none alive is out under the game's `deathmode=com`
     /// (`tools/run_match.py`; BAR `game_end.lua`)
     pub commander: bool,
+    /// what it builds (`UnitDef_getBuildOptions`) and its name as players read it: the page's unit snapshots mark a lab
+    /// (an immobile builder of mobile units, as `defs.rs` tells one) and name each unit
+    pub options: Vec<i32>,
+    pub human: String,
 }
 
 fn load_def(f: &Facts, d: i32) -> Def {
@@ -359,6 +363,12 @@ fn load_def(f: &Facts, d: i32) -> Def {
         weapons,
         conv: param("energyconv_capacity").zip(param("energyconv_efficiency")),
         commander: params.iter().any(|p| p.0 == "iscommander"),
+        options: f
+            .prefixed(&format!("UnitDef_getBuildOptions {d} "))
+            .filter_map(|(_, a)| fields(a).first().map(|x| arr_of(x)))
+            .max_by_key(|v| v.len())
+            .map_or(Vec::new(), |v| v.into_iter().map(|x| x as i32).collect()),
+        human: f.get(&format!("UnitDef_getHumanName {d}")).and_then(|a| fields(a).first().map(|s| s[1..].to_string())).unwrap_or_default(),
     }
 }
 
@@ -539,6 +549,10 @@ pub struct Team {
     pub mm_use: Option<f32>,
     /// the energy its shots have taken, all game (`Wpn::cost_e`)
     pub shot_e: f32,
+    /// the metal of its units killed by the enemy and of the enemy's it killed, all game: the harness's `lost_m` and
+    /// `killed_m`, which the page's charts and totals read from the stats line
+    pub lost_m: f32,
+    pub killed_m: f32,
 }
 
 pub struct Play {
@@ -2488,6 +2502,11 @@ impl Play {
                 let xp = self.units[&e].pos;
                 let name = self.defs.get(&ed).map_or_else(|| ed.to_string(), |d| d.name.clone());
                 self.truth.push(format!("dead {} {t} {e} {name} {:.0} {:.0} {bt}", self.frame, xp[0], xp[2]));
+                let cm = self.defs.get(&ed).map_or(0.0, |d| d.cost[0]);
+                self.teams[t as usize].lost_m += cm;
+                if bt >= 0 {
+                    self.teams[bt as usize].killed_m += cm;
+                }
                 self.sight_all[t as usize] = true;
                 if let Some(x) = self.units.remove(&e) {
                     self.corpses.push((x, self.frame + 1));
