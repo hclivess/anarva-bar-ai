@@ -14,6 +14,25 @@ FUCKING BARB" / "WRITE TO CLAUDE.MD : ALWAYS COMPARE YOURSELF TO PLAYERS, NOT BA
   measure. Its numbers appear only as the situation we faced.
 - A spectator brief says this too; a tool that still prints a BARb comparison is a bug, fixed at once.
 
+## LARGE ISSUES FIRST, AND NEVER ANSWER A LOSS WITH LESS
+
+Owner, 2026-12-09, after v1a34 (18 real losses in a row): "large issues like this were never addressed, only small
+details that had zero impact and the project was not moving anywhere" / "how did you have blitz vs t2" / "so you are
+going to allow yourself be infinitely bullied by a better micromanaged unit because you will consider it valuable and be
+even more passive?" / "save the rule to md too".
+
+- **After every game, rank the faults by metal lost and work the largest first.** From the deep capture: metal in
+  against metal killed per kind, who killed what of ours, what our units shot at. A detail waits while a whole-game
+  fault stands (v1a34: 39 Pawns made into Sumos, Arbiters and Sheldons; 4,001 posts that killed 4 of 31 Fiends; half the
+  army at posts of 1-3). The report to the owner lists the large faults still open, by size.
+- **Every forecast is closed with what happened in this game, by pairing.** What a kind of ours did is kept against
+  each kind of theirs (`Brain::did`), and weighed over what they field now; summed over all their kinds it is wrong (the
+  Pawn's Grunt kills read it as the best unit against Sumos).
+- **What beats us is answered with more, or with what kills it, never with less.** A raider or unit that wins against
+  our answer makes the next answer bigger (`post_need`) and turns the lab to the kinds that hurt it. Lowering a save, a
+  value or a stance because we lost is reverse thinking: it leaves the better-handled unit alone and makes us passive.
+- **A claim of mine the capture contradicts is corrected to the owner in plain words**, in the same report.
+
 ## ALWAYS READ THE LIVE PAGE'S API TO FIND WHAT IS WRONG
 
 Owner, 2026-12-08: "everything that is displayed on the web interface should be available through some api so you can
