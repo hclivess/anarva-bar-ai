@@ -22,9 +22,14 @@ features decide it.
   `armch reclaim=1969/47` (one walk per tree first gave 189 fills, each tree a walk read); Bot Lab v=6680 against
   Vehicle Plant v=1121-1166 (the shipyard still first, a water start).
 - Comet Catcher Remake 1.8: no features, so nothing changes there.
-- Perf gate PASS, slowest frame 25 ms (v1a04). Found, older than this change: `reclaim.best` on Canis River takes
-  200-445 ms frames in the real v1a29 (224 ms replayed, f=8762, 1,728 walk reads in one pick). Open: it is the builder's
-  own reclaim pick, which walks every tree in reach; not a Comet Catcher cost.
+- Perf gate PASS, slowest frame 25 ms (v1a04).
+- Found and fixed, older than this change: the commander's reclaim pick on Canis River took 200-445 ms frames in the
+  real v1a29 (224 ms replayed, f=8762). Three per-tree costs: a walk field rooted at every tree (1,682; now one field at
+  the builder, read for each tree: `travel_secs_out`), a course from every tree's field (1,732; now read back from the
+  builder's: `walk_way_back`), and the commander's risk priced per tree (1,687 calls, 79 ms; now once per stand, the
+  cell it reclaims from one place). v1a29 replayed: the worst reclaim frame 224 -> 28 ms. Gate PASS, 29 ms (db0402e).
+- Still open on Canis River (not on Comet Catcher): the building-site search, 50-66 ms frames (`site` under `options`,
+  v1a29 replayed 9:00-34:00).
 - The memory world has no rocks or trees (README, *play*), so a feature map's reclaim is judged on tapes only.
 
 ## 2026-12-09: v1a32 lost 25:43; the commander meets a raider at our buildings; lab and building sites kept by what changed
