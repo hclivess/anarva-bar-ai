@@ -6,6 +6,35 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-09: review after 16 real losses; the Brain's forecasts set against what happened
+
+Owner: "can you review the code and the approach? ... always losing to statically programmed barbarian" / "i think the
+memory game thinking projects into the real game, thats the real problem - ignoring reality" / "memory game shortcomings
+can be used to fix problems in approach to the real game".
+
+The review: every in-memory game against BARb is a win (bb28, bb30-33, m33a, m33b) and every real one a loss
+(v1a17-v1a32). The memory world is the Brain's own model played out, so it confirms the Brain's beliefs; where the two
+games differ is where a belief is wrong. v1a32 against m33b by 5:00: 411 metal lost against 31; by 9:00 2,438 lost for
+238 killed, with income level until then. Against the three winners on Comet Catcher: Rovers by 3:00 1 against 10-11,
+defences 0 against 170-1,700 a window, tier-1 army 6:00-10:00 1,893 against 4,718, builders at 9:00 4 against 10.
+
+Three beliefs found wrong in v1a32 and changed (all replayed with `decide` on its tape; gate PASS, 25 ms):
+
+- **A unit sent to a raider meets it.** Grunt #19409 (43 metal, speed 81) had a post on it from 6:31 to 8:49 and killed 4
+  extractors, a Radar, a Solar, a Construction Turret, a Construction Vehicle and a Blitz. The post was one unit of
+  speed 75 (54 before), sent back to the building it guarded whenever the Grunt was between two shots. Now a new post
+  takes the members faster than the raider first, and a post all faster than a raider in sight goes at it (`on=chase`);
+  the kept line logs `seen= pace=ours/theirs age=`.
+- **A raid party does what it was weighed at.** 15 parties, 13 beaten where they stood; the whole army of 3, then of 4,
+  sent at a Construction Turret by their start on `loss=122` and `loss=98`. Now each ended party goes into a book
+  (`[ANV-RAIDB]`: worth forecast and taken, loss forecast and lost) and the next forecast is weighed by it.
+- **A raiding unit costs nothing while away.** A party was sent on any `v > 0` (one unit for a worth of 16). Now it is
+  charged its members' worth in the body over the trip, as a post is. v1a32 replayed: 2 parties in place of 15.
+
+Still open from the review: the stance changing on a third of looks (decide on the estimate's measured error), the
+Advanced Vehicle Plant at 7:11 on 27 metal a second with raiders in the base, no defences, one Rover.
+
+
 ## 2026-12-09: the map read for the lab: its reclaim weighed by each constructor's own facts
 
 Owner: "flat map with a lot of metal spots = vehicles / varied terrain with a lot of reclaim = bots / you should

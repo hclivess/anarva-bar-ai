@@ -106,6 +106,12 @@ pub struct Army {
     pub raid: BTreeMap<i32, Vec3>,
     /// when the party was sent to its spot: the spot is done once looked at since with no building of theirs there
     pub raid_sent: i32,
+    /// the party out as it was sent: the worth and the loss it was weighed at, and each member with its value
+    pub raid_open: Option<(f32, f32, Vec<(i32, f32)>)>,
+    /// what the parties ended so far were weighed at against what they did: worth forecast, worth taken (the target
+    /// gone at the end), loss forecast, loss in truth (the members dead at the end). The next party's forecast is
+    /// weighed by them (`raid_party`)
+    pub raid_book: [f32; 4],
     /// what a weighing that sent no party read (free members, enemies known, their buildings known): weighed again only
     /// once one of them moved
     pub raid_key: Option<(usize, usize, usize)>,
@@ -1884,6 +1890,21 @@ impl Brain {
         }
     }
 
+    /// A party ended: what it was weighed at goes into the book against what it did.
+    fn raid_close(&mut self, g: &mut Game, taken: bool) {
+        let Some((worth, loss, sent)) = self.army.raid_open.take() else { return };
+        let dead: f32 = sent.iter().filter(|m| !self.world.own.contains_key(&m.0)).map(|m| m.1).sum();
+        let b = &mut self.army.raid_book;
+        b[0] += worth;
+        b[1] += if taken { worth } else { 0.0 };
+        b[2] += loss;
+        b[3] += dead;
+        g.log(&format!(
+            "[ANV-RAIDB] f={} party of {} weighed worth={worth:.0} loss={loss:.0}: took={:.0} lost={dead:.0}; all so far worth={:.0} took={:.0} loss={:.0} lost={:.0}",
+            g.frame, sent.len(), if taken { worth } else { 0.0 }, b[0], b[1], b[2], b[3]
+        ));
+    }
+
     fn raid_party(&mut self, g: &mut Game) {
         let f = g.frame;
         let ev = self.defs.e_per_m;
@@ -2023,6 +2044,7 @@ impl Brain {
                         spot.x,
                         spot.z
                     ));
+                    self.raid_close(g, !beaten);
                     self.army.raid.clear();
                     self.army.raid_key = None;
                     self.army.raid_leg = None;
@@ -2035,6 +2057,7 @@ impl Brain {
             }
         } else if !self.army.raid.is_empty() {
             g.log(&format!("[ANV-RAIDP] f={f} end: the party is dead"));
+            self.raid_close(g, false);
             self.army.raid.clear();
             self.army.raid_key = None;
             self.army.raid_leg = None;
@@ -2161,7 +2184,7 @@ impl Brain {
         spots.sort_by(|a, b| b.3.total_cmp(&a.3));
         // why no party went: extractors known, those no party of ours wins at, those whose worth is under the loss
         let (known, mut lost, mut dear) = (spots.len(), 0, 0);
-        let mut best: Option<(f32, Vec3, Vec<i32>, Vec<Vec3>, String)> = None;
+        let mut best: Option<(f32, Vec3, Vec<(i32, f32)>, (f32, f32), Vec<Vec3>, String)> = None;
         for (at, worth, rate, bound, md) in spots {
             let Some(mdef) = self.def(md) else { continue };
             if best.as_ref().is_some_and(|b| bound <= b.0) {
@@ -2233,7 +2256,20 @@ impl Brain {
             let (t, a, b, hit, path) = got;
             let party_m: f32 = cands[..hi].iter().map(|p| p.4).sum();
             let loss = party_m * (1.0 - (1.0 - (b / a).powi(2)).max(0.0).sqrt()) + hit;
-            let v = (worth - loss) / t.max(1.0 / FPS);
+            // the forecast weighed by what the parties before it did: this one's forecast is one more outcome beside
+            // theirs, so with none ended it stands as it is, and each party that took less or lost more than it was
+            // weighed at moves the next. Forecast alone, every party was weighed as if the last had done what it was
+            // sent for: 13 of 15 beaten where they stood, the whole army of 3 and then of 4 sent at a Construction
+            // Turret by their start on `loss=122` and `loss=98` and lost (v1a32 f=8077-12247; 2,438 metal lost for 238
+            // by 9:00)
+            let book = self.army.raid_book;
+            let (worth_f, loss_f) = (worth, loss);
+            let worth = worth * (book[1] + worth) / (book[0] + worth).max(f32::EPSILON);
+            let loss = (loss * (book[3] + loss) / (book[2] + loss).max(f32::EPSILON)).min(party_m.max(loss));
+            // and what its members are worth in the body meanwhile, as a post is charged (`in_body`): free, a party of
+            // one went out on `v=0.1` for a worth of 16 (v1a32 replayed f=12187), 51% of the army away at the mean
+            let held: f32 = cands[..hi].iter().filter_map(|p| self.def(p.2)).map(|d| self.in_body(d)).sum::<f32>() * t;
+            let v = (worth - loss - held) / t.max(1.0 / FPS);
             if v <= 0.0 {
                 dear += 1;
             }
@@ -2241,10 +2277,11 @@ impl Brain {
                 best = Some((
                     v,
                     at,
-                    cands[..hi].iter().map(|p| p.0).collect(),
+                    cands[..hi].iter().map(|p| (p.0, p.4)).collect::<Vec<(i32, f32)>>(),
+                    (worth_f, loss_f),
                     path.clone(),
                     format!(
-                        "{} worth={worth:.0} rate={rate:.2} t_c={:.0} loss={loss:.0} walk_fire={hit:.0} round={} t={t:.0} us={a:.0} them={b:.0}",
+                        "{} worth={worth:.0}/{worth_f:.0} rate={rate:.2} t_c={:.0} loss={loss:.0}/{loss_f:.0} held={held:.0} walk_fire={hit:.0} round={} t={t:.0} us={a:.0} them={b:.0}",
                         mdef.name,
                         t_c(at),
                         path.len() - 1
@@ -2253,7 +2290,7 @@ impl Brain {
             }
         }
         match best {
-            Some((v, at, party, path, note)) => {
+            Some((v, at, party, weighed, path, note)) => {
                 g.log(&format!(
                     "[ANV-RAIDP] f={f} sent n={} of {} to ({:.0},{:.0}) v={v:.1} {note}",
                     party.len(),
@@ -2266,12 +2303,13 @@ impl Brain {
                 // attack-move). Given the whole way queued, each walked it at its own speed and they came strung out
                 let mut legs: std::collections::VecDeque<Vec3> = path.iter().copied().collect();
                 let first = legs.pop_front();
-                for &u in &party {
+                for &(u, _) in &party {
                     if let Some(p) = first {
                         g.move_to(u, p, 0);
                     }
                     self.army.raid.insert(u, at);
                 }
+                self.army.raid_open = Some((weighed.0, weighed.1, party.clone()));
                 self.army.raid_leg = first;
                 self.army.raid_legs = legs;
                 self.army.raid_sent = f;
@@ -3850,7 +3888,21 @@ impl Brain {
                     // 10 Advanced Bot Lab frames in 13 s (sim self72 20:35-20:53, truth.txt: 169 armed units of ours within
                     // 600, `kept at (1480,4058) n=102 ... t_fight=0`). Whether it is worth meeting there is the same test
                     // below (`a <= gs` drops it): a superior force goes, an inferior one does not feed itself to it
-                    let at = match guarded.filter(|_| shot_at.is_none()) {
+                    // - and a raider in sight is met where it is by members faster than it: a place we see against a guess
+                    // of what it will hit next, and a faster unit walking at it closes on it whichever way it turns, while
+                    // a slower one can only wait where it may come. Sent back to the unit it guards whenever the raider
+                    // was between two shots, one Blitz walked between (688,1024) and the Grunt 1,500 away for 2:18 and
+                    // never met it: Grunt #19409 (43 metal) killed 4 extractors, a Radar, a Solar, a Construction Turret,
+                    // a Construction Vehicle and a Blitz in full sight (v1a32 f=11737-15967, `kept at (688,1024) ...
+                    // on=guard` between `kept at (2294,536)/(2135,851)/(1665,1847) ... on=hit`)
+                    let pace = group
+                        .iter()
+                        .filter_map(|u| self.world.own.get(u))
+                        .filter_map(|o| self.def(o.def))
+                        .map(|d| d.speed)
+                        .fold(f32::MAX, f32::min);
+                    let chase = seen && pace > rd.speed;
+                    let at = match guarded.filter(|_| shot_at.is_none() && !chase) {
                         Some(o) => match self.world.own.get(&o) {
                             Some(q) => q.pos,
                             None => {
@@ -4002,8 +4054,9 @@ impl Brain {
                     let freed = group.len() - keep.len();
                     let group = keep;
                     notes.push(format!(
-                        "[ANV-POST] f={f} #{rid} kept at ({:.0},{:.0}) n={} a={a:.0} gs={gs:.0} t_fight={t_fight:.0} t_raider={t_raider:.0} t_back={t_back:.0} on={} freed={freed}",
-                        at.x, at.z, group.len(), if shot_at.is_some() { "hit" } else if guarded.is_some() { "guard" } else { "hunt" }
+                        "[ANV-POST] f={f} #{rid} kept at ({:.0},{:.0}) n={} a={a:.0} gs={gs:.0} t_fight={t_fight:.0} t_raider={t_raider:.0} t_back={t_back:.0} on={} freed={freed} seen={} pace={pace:.0}/{:.0} age={:.0}",
+                        at.x, at.z, group.len(), if shot_at.is_some() { "hit" } else if chase { "chase" } else if guarded.is_some() { "guard" } else { "hunt" },
+                        if e.los { "los" } else if e.radar { "radar" } else { "no" }, rd.speed, (f - e.seen) as f32 / FPS
                     ));
                     for &u in &group {
                         posts.insert(u, at);
@@ -5356,7 +5409,15 @@ impl Brain {
                     })
                     .filter(|x| x.1 < t_kill)
                     .collect();
-                near.sort_by(|a, b| a.1.total_cmp(&b.1));
+                // those faster than the raider first, then by their walk: a slower one meets the raider only if it comes to
+                // where that one stands, a faster one meets it wherever it turns. Nearest first alone, the post on Grunt
+                // #19409 (speed 81) was a unit of speed 75 (54 before it) and trailed it for 2:18 without one meeting,
+                // with Blitzes (101) in the body (v1a32 replayed, `kept ... pace=75/81`, f=11737-15967)
+                let r_pace = raider.map_or(0.0, |rd| rd.speed);
+                let slow = |u: i32| {
+                    self.world.own.get(&u).and_then(|o| self.def(o.def)).is_none_or(|d| d.speed <= r_pace)
+                };
+                near.sort_by(|a, b| slow(a.0).cmp(&slow(b.0)).then(a.1.total_cmp(&b.1)));
                 let stand: Vec<(i32, f32, f32)> =
                     raider.map_or(Vec::new(), |rd| self.stand_at(at, rd));
                 let stand_names: String = stand

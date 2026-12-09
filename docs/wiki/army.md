@@ -218,7 +218,10 @@ each tick, a post came and went every tick). Each post ends, and says why:
   against self32: 1 drop against 125). `t_raider` = the raider's time into reach of the post. Dropped when `a <= gs` or
   `t_raider > H`: `[ANV-POST] f= #raider dropped at (x,z) n= a= gs= t_raider= t_back=` (army.rs:3664); else kept, the
   members stay posted and the raider is covered: `[ANV-POST] f= #raider kept at (x,z) n= a= gs= t_fight= t_raider= t_back=`
-  (army.rs:3588; rs089, rs191). The raiders that guard counted in full there (`fought_at`) are covered too, and their
+  (army.rs:3588; rs089, rs191). The line ends `on=hit|chase|guard|hunt seen=los|radar|no pace=<slowest member>/<raider> age=<s since seen>`:
+  a raider in sight is met where it is by members all faster than it (`chase`), a slower post waits at the unit it guards
+  (`guard`); and a new post takes the members faster than the raider first, then the nearest (v1a32: a unit of speed 75
+  trailed Grunt #19409, speed 81, for 2:18 while it killed 10 of ours). The raiders that guard counted in full there (`fought_at`) are covered too, and their
   own posts join this one: `[ANV-POST] f= #raider joined #raider at (x,z) n=` (gate07: one post per raider split the army
   at one spot into posts of one unit, 15,922 of 25,208 `n=1`).
 - **Still worth it** (vs106 f=21607: 30 units held at (4944,4466) on `a=6797` against `gs=6440`, while the body held
@@ -513,8 +516,17 @@ party = the fewest free members, fastest first, that beat what of theirs can bri
         shoots the extractor down, what meets them where they gather, and what meets them on the way at each tick's
         place along the walk, as the end check reads it there (found by halving; square law)
 loss  = the party's metal x (1 - sqrt(1 - (them/us)^2)) + the towers' fire on the walk
-v     = (worth - loss) / the slowest member's trip
+book  = the parties ended so far: worth forecast W, worth taken K (the target gone), loss forecast P, members dead L
+worth = worth x (K + worth) / (W + worth);  loss = loss x (L + loss) / (P + loss), at most the party's metal
+held  = sum of the members' worth a second in the body (`in_body`, as a post is charged) x the trip
+v     = (worth - loss - held) / the slowest member's trip
 ```
+
+The book is the forecast set against what happened: this party's forecast counts as one more outcome beside the ended
+parties', so with none ended it stands as it is. Each end logs `[ANV-RAIDB] f= party of n weighed worth= loss=: took= lost=;
+all so far worth= took= loss= lost=`, and the sent line shows both (`worth=weighed/forecast loss=weighed/forecast held=`).
+Before the book and `held`: 15 parties in v1a32, 13 beaten where they stood, 51% of the army away at the mean; replayed
+with them, 2 parties.
 
 Spots are taken in order of an upper bound (worth / the quickest trip) and the search stops once no spot left can beat
 the best found. The best spot with v > 0 gets the party: `[ANV-RAIDP] f= sent n= of <free> to (x,z) v=`; with none,

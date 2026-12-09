@@ -966,7 +966,7 @@ defend, intercept, raid, retreat; time in each; our army metal (harness), the en
 (`budget=`) and of it out of sight (`unknown_m=`), whether the decision changed stance or target (`stances.army`'s last
 column, 1) or kept them (0), and the harness truth. The log's `ours=`/`enemy=` are strength,
 sqrt(dps x hp), not metal: the API keeps both, the charts and flags use metal), every raid party with its size, target and how it ended
-(`[ANV-RAIDP]`), hunts (`[ANV-HUNT]`), the commander's states (`[ANV-SAFE]` fight/hold/leave, `[ANV-RESCUE]`,
+(`[ANV-RAIDP]`, and what each did against its forecast: `[ANV-RAIDB]`), hunts (`[ANV-HUNT]`), the commander's states (`[ANV-SAFE]` fight/hold/leave, `[ANV-RESCUE]`,
 `[ANV-CLOAK]`), builder retreats, guard posts (`[ANV-POST]`) and what the economy was short of (`[ANV-DECIDE]`). The
 live page draws the same as the *Stances* card under Decisions: army metal over a stance band, then one lane per part
 on one clock. Last it prints the decision tree as taken (every decision line as part > branch > outcome, with counts:
