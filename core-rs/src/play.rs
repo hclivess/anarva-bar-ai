@@ -67,6 +67,8 @@ pub struct Facts {
     last: std::collections::BTreeMap<String, String>,
     /// the feature defs by name, as the brain read them at load (`FeatureDef_getName`): a unit's wreck is found by its name
     feat_by_name: HashMap<String, i32>,
+    /// each taped unit's first answered position, in the tape's order (`Unit_getPos`: the engine's mid position)
+    first_pos: Vec<(i32, [f32; 3])>,
 }
 
 fn fields(a: &str) -> Vec<&str> {
@@ -102,6 +104,8 @@ impl Facts {
         let text = std::fs::read_to_string(path)?;
         let mut keys: HashMap<u32, String> = HashMap::default();
         let mut last: std::collections::BTreeMap<String, String> = Default::default();
+        let mut first_pos: Vec<(i32, [f32; 3])> = Vec::new();
+        let mut placed: std::collections::BTreeSet<i32> = Default::default();
         for l in text.lines() {
             if let Some(r) = l.strip_prefix("D ") {
                 if let Some((i, k)) = r.split_once(' ') {
@@ -113,6 +117,12 @@ impl Facts {
                 let mut w = r.splitn(3, ' ');
                 if let (Some(i), Some(_), Some(ans)) = (w.next(), w.next(), w.next()) {
                     if let Some(k) = i.parse().ok().and_then(|i: u32| keys.get(&i)) {
+                        if let Some(u) = k.strip_prefix("Unit_getPos ").and_then(|u| u.parse::<i32>().ok()) {
+                            let p = arr_of(ans);
+                            if p.len() == 3 && placed.insert(u) {
+                                first_pos.push((u, [p[0] as f32, p[1] as f32, p[2] as f32]));
+                            }
+                        }
                         last.insert(k.clone(), ans.to_string());
                     }
                 }
@@ -126,7 +136,7 @@ impl Facts {
                 Some((fields(a).first()?.get(1..)?.to_string(), fd))
             })
             .collect();
-        Ok(Facts { last, feat_by_name })
+        Ok(Facts { last, feat_by_name, first_pos })
     }
     pub fn get(&self, k: &str) -> Option<&String> {
         self.last.get(k)
@@ -636,6 +646,8 @@ pub struct Play {
     next_path: c_int,
     /// the commander def of each team (from the tape's first unit)
     com_def: i32,
+    /// each def's mid position from its base, as the tape shows it (`learn_mids`)
+    mid: HashMap<i32, [f32; 3]>,
     pub misses: BTreeMap<String, u32>,
     pub kills: Vec<(i32, i32, i32, i32)>,
     /// damage dealt by each unit type: (shooting team, shooter def) -> (hp taken off, no overkill; that hp in the hit unit's
@@ -782,6 +794,7 @@ impl Play {
             paths: HashMap::default(),
             next_path: 1,
             com_def,
+            mid: Default::default(),
             misses: BTreeMap::new(),
             kills: Vec::new(),
             dealt: BTreeMap::new(),
@@ -1267,6 +1280,39 @@ impl Play {
         self.defs.iter().find(|(_, d)| d.name == name).map(|(k, _)| *k)
     }
 
+    /// The engine answers a unit's place with its mid position (Recoil `skirmishAiCallback_Unit_getPos`: `midPos`), the
+    /// model's middle and not the ground under it: v1a42's Vehicle Plant on the site (1360,2448) answers (1360,241.9,2446)
+    /// over ground 236.9, its Solar on (1256,2664) answers y 253.1 over 237.1, and the commander started at
+    /// (1232.5,2537.5) answers (1232,260.1,2534) (v1a35-v1a42; v1a04 (1377.5,2682.5) -> (1377,260.1,2679); v2a03
+    /// (1957.5,1377.5) -> (1957,259.6,1374): the start in whole elmos and the mid 3 behind and 23 above). Answered
+    /// with the base, memory's commander read 3.5 further south, its Solar's nearer free side was the north one
+    /// (62.5 against 66.5) where the engine's was the south (the `twin` gate, v1a42 f=1: `armsolar@1240,2472` in
+    /// memory, `@1240,2600` in the game), and the order's first job was another. Each def's offset is read off the
+    /// tape: a building's from the site its first answer snaps to and the ground there, the commander's from the
+    /// start it was given. Unmodelled still: a mobile unit's offset other than the commander's (none on the tape to
+    /// read it from), and its turn with the unit's heading (the world keeps none)
+    fn learn_mids(&mut self, com: i32, start: [f32; 3]) {
+        let firsts = self.facts.first_pos.clone();
+        for (u, p) in firsts {
+            let Some(d) = self.facts.get(&format!("Unit_getDef {u}")).map(|a| num_of(fields(a).first().copied().unwrap_or("n-1")) as i32) else { continue };
+            if self.mid.contains_key(&d) || !self.defs.contains_key(&d) {
+                continue;
+            }
+            let base = if d == com {
+                start
+            } else if !self.def(d).mobile {
+                self.snap(d, p, 0)
+            } else {
+                continue;
+            };
+            let (dx, dz) = (p[0] - base[0], p[2] - base[2]);
+            // a start other than the tape's (another code's choice): only the height is read
+            let near = dx.abs() < SQ && dz.abs() < SQ;
+            let (bx, bz) = if near { (base[0], base[2]) } else { (p[0], p[2]) };
+            self.mid.insert(d, [p[0] - bx, p[1] - self.elevation(bx, bz), p[2] - bz]);
+        }
+    }
+
     pub fn spawn_commanders(&mut self, coms: &[i32]) {
         // BAR's `game_initial_spawn` at `GameStart` (choose in game): a team with no start of its own (BARb: its
         // `CanChooseStartPos` is false, it never sends one) gets `GuessStartSpot`'s, in team order, each one placed
@@ -1280,8 +1326,12 @@ impl Play {
         }
         for t in 0..self.teams.len() as i32 {
             let Some(p) = self.teams[t as usize].start else { continue };
-            let p = [p[0], self.elevation(p[0], p[2]), p[2]];
+            // the game starts a commander on whole elmos (the tapes above: 1232.5 -> 1232, 1377.5 -> 1377, 1957.5 -> 1957)
+            let p = [p[0].trunc(), self.elevation(p[0].trunc(), p[2].trunc()), p[2].trunc()];
             let d = coms.get(t as usize).copied().filter(|d| *d > 0).unwrap_or(self.com_def);
+            if t == 0 {
+                self.learn_mids(d, p);
+            }
             let c = self.new_unit(t, d, p, 0, true);
             // BAR's `game_initial_spawn` warps the commander in stunned: paralyze damage set to its health plus
             // 3 x 0.025 of it, which the engine takes off at health / paralyzeDeclineRate (40, `gamedata/modrules.lua`)
@@ -1582,7 +1632,13 @@ impl Play {
         need_e.sort_by_key(|n| n.0);
         let dem_e: f32 = need_e.iter().map(|n| n.1).sum();
         let mut fe: HashMap<i32, f32> = HashMap::default();
-        let cycled = cur[1] <= AT && dem_e > inc_e;
+        // the cycle is played as soon as the store cannot pay one frame's shortfall, with what is in it (`have = cur`):
+        // only at a store of nothing, the cycle's leftover (a tenth of an energy) paid every builder its whole step the
+        // next frame, the store was held at 0 from below and the cycle came back the frame after, energy made from nothing
+        // (v1a42's twin 0:30-0:45, the commander on an extractor and the Vehicle Plant on a Construction Vehicle at
+        // an income of 30: 39.2 energy and 3.4 metal a second used, the game 28.7-31.1 and 2.5-2.7; the extractor
+        // done 0:45 in memory, 0:56 in the game)
+        let cycled = dem_e > inc_e && cur[1] <= AT.max(dem_e - inc_e);
         if cycled {
             fe = self.cycle_paid(t, cur, &fl.make, &upkeep, &builders);
         } else {
@@ -2769,7 +2825,10 @@ impl Play {
         }
         let df = self.def(x.def).clone();
         Some(match name {
-            "Unit_getPos" => a(&x.pos.map(|v| v as f64)),
+            "Unit_getPos" => {
+                let m = self.mid.get(&x.def).copied().unwrap_or([0.0; 3]);
+                a(&[(x.pos[0] + m[0]) as f64, (x.pos[1] + m[1]) as f64, (x.pos[2] + m[2]) as f64])
+            }
             "Unit_getVel" => a(&x.vel.map(|v| v as f64)),
             "Unit_getDef" => n(if los { x.def as f64 } else { -1.0 }),
             "Unit_getTeam" => n(x.team as f64),
@@ -2857,8 +2916,18 @@ impl Play {
             // blocked when the map's (windMin+windMax)/2 is under 5, and an order for it refused
             "Team_getRulesParamString" if key.split(' ').nth(2).is_some_and(|w| w.starts_with("unitdef_blocked_")) => {
                 let d: i32 = key.split(' ').nth(2).and_then(|w| w["unitdef_blocked_".len()..].parse().ok()).unwrap_or(-1);
+                // the game's own answer where the tape holds it (the map's blocks are the same for every team): the
+                // rule alone knew the wind's reason and left every water def an option, 97 defs the game blocks on
+                // Comet Catcher (`terrain_water`: the Shipyard, the Tidal, the Floating Hovercraft Platform), so the
+                // in-memory commander weighed and searched sites for what the real one never saw (v1a42 f=1:
+                // `nosite=armfhp,armsy` in memory, none in the game; the `twin` gate)
+                let taped = self.facts.prefixed(&format!("Team_getRulesParamString 0 unitdef_blocked_{d} ")).next().map(|(_, a)| a.clone());
                 let calm = (self.wind.0 + self.wind.1) / 2.0 < 5.0;
-                if calm && self.def(d).wind > 0.0 { "sterrain_wind".to_string() } else { "s".to_string() }
+                match taped {
+                    Some(a) => a,
+                    None if calm && self.def(d).wind > 0.0 => "sterrain_wind".to_string(),
+                    None => "s".to_string(),
+                }
             }
             "Economy_getCurrent" => n(self.teams[t].cur[res().min(1)] as f64),
             "Economy_getIncome" => n(self.teams[t].income[res().min(1)] as f64),

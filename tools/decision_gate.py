@@ -418,6 +418,7 @@ def faults(path):
     SHAPE[path] = shape
     attrition(add, built, path)
     essentials(add, cover, sc_end, path)
+    twin(add, path)
     return out
 
 
@@ -742,6 +743,61 @@ def banked(add, stores):
                 add("banked", "a store filled minute after minute and stood over half full: made and not spent",
                     f"{len(r)} minutes, {r[0] - 1}:00 to {r[-1]}:00; the {name} store {stores[r[0] - 1][at]} -> {cur} of {cap}",
                     (r[0] - 1) * minute)
+
+
+GO = re.compile(r"\[ANV-GO\] f=(\d+) u=(\d+) (\S+)")
+TWIN_MIN = 3    # game minutes of the in-memory twin: the opening, before two games drift apart by themselves
+
+
+def firsts(log):
+    """the first builder's decisions in a game's first minutes, as (frame, what@where)"""
+    out, who = [], None
+    for line in open(log, encoding="utf-8", errors="replace"):
+        m = GO.search(line)
+        if not m:
+            continue
+        if int(m.group(1)) > TWIN_MIN * 60 * FPS:
+            break
+        who = who or m.group(2)
+        if m.group(2) == who:
+            out.append((int(m.group(1)), m.group(3)))
+    return out
+
+
+def twin(add, path):
+    """a real game and the in-memory game played from its own tape by the same code decide the same at the start: the
+    first decision the same thing at the same place, the next ones the same things in the same order. Where they
+    differ the in-memory world is not the engine's, and every change judged in memory was judged in a world the real
+    game never met (v1a41, v1a42: in memory `armsolar@1240,2472` then an extractor at 0:12, metal income 38 at 8:00;
+    in the engine `armvp@1360,2448` at 0:01, one extractor until 2:02, 22.7 at 8:00; the opening was reworked twice in
+    memory and neither change acted in a real game). Names no kind and no part."""
+    import subprocess
+    name, kind = run_of(path)
+    tape = os.path.join(os.path.dirname(path), "tape_0.txt")
+    if kind != "real" or not os.path.isfile(tape):
+        return
+    exes = [e for e in (os.path.join(ROOT, "core-rs", "target", t, "release", "examples", "play.exe")
+                        for t in ("tools3", ".")) if os.path.isfile(e)]
+    if not exes:
+        return
+    exe = max(exes, key=os.path.getmtime)
+    out = os.path.join(ROOT, "runs", "sim", "twin_" + name.replace("/", "_"))
+    log = os.path.join(out, "g00", "infolog.txt")
+    if not os.path.isfile(log) or os.path.getmtime(log) < max(os.path.getmtime(exe), os.path.getmtime(path)):
+        subprocess.run([exe, tape, out, "--teams", "2", "--minutes", str(TWIN_MIN)], capture_output=True)
+    if not os.path.isfile(log):
+        return
+    real, sim = firsts(path), firsts(log)
+    if not real or not sim:
+        return
+    kinds = lambda xs: [w.split("@")[0] for _, w in xs]
+    n = min(len(real), len(sim))
+    at = 0 if real[0][1] != sim[0][1] else next((i for i in range(n) if kinds(real)[i] != kinds(sim)[i]), None)
+    if at is None:
+        return
+    add("twin", "the in-memory game from this game's own tape decided otherwise at the start: the world model is not the engine",
+        f"decision {at + 1}: the game {real[at][1]} at {mm(real[at][0])}, in memory {sim[at][1]} at {mm(sim[at][0])}; "
+        f"the game: {', '.join(kinds(real)[:6])}; in memory: {', '.join(kinds(sim)[:6])}", real[at][0])
 
 
 def sign(f):

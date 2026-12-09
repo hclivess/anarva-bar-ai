@@ -209,6 +209,18 @@ self-destruct blast's own def (`UnitDef_getSelfDExplosion`) is not asked, as the
 
 ### Unmodelled in the in-memory world (2026-12-03, `core-rs/src/play.rs`)
 
+**The twin (2026-12-09, v1a42).** The same code opened differently in memory and in the game, so a change judged in
+memory never acted in the game. Three disagreements with the engine, found by playing the game's own tape and setting
+its first decisions against the game's (`twin` gate): the defs BAR's Build Blocking gadget forbids on the map
+(`unitdef_blocked_<id>` team rules params, 97 on Comet Catcher: water buildings were options in memory) are now read
+from the tape; `Unit_getPos` answers a unit's mid position, not its base (the commander read 3.5 elmos off and the
+first Solar's site flipped), learned per def from the tape's first answers, and the start is on whole elmos; at an
+empty energy store the cycle's leftover paid every builder in full every other frame (39.2 energy a second used at an
+income of 30; the game 28.7-31.1). After them the first six decisions agree. Still unmodelled: a mobile unit's mid
+offset other than the commander's and the offset's turn with heading; the 16 frames before the commander's first
+build step and 14 more on the first lab (it lands at 0:22.0 in memory, 0:23.0 in the game), which move the seventh
+decision.
+
 The world the brain plays in memory answers every question the brain asks (solo01, self01: no unanswered callback),
 but some of the game is not modelled, so a decision that rests on these can't be judged there: features (geothermal vents (a feature): a vent-only kind stands only where the tape's engine gave it a site (`Map_findClosestBuildSite`), none on Comet Catcher Remake 1.8; before 2026-12-06 Geothermals stood anywhere (self73: 92 of them); rocks and
 trees: `getFeaturesIn` gives the wrecks only (modelled since 2026-12-08: a death's wreck, its reclaim and its raise, the raise's

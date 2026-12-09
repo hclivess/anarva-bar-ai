@@ -6,6 +6,27 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-09: v1a42 lost 21:23; the in-memory world set against the game at the first frame; the twin gate
+
+- **v1a42 lost at 21:23** (Comet Catcher Remake 1.8, Armada against BARb hard, Cortex). Against the same-map 1v1
+  winners: army 440 / 110 / 895 at 7:00 / 9:00 / 12:00 against their 1,822 / 2,637 / 3,881; one extractor and 4.3
+  metal a second until 2:02, where they have three extractors and two energy buildings before a lab at 70-82 s.
+  Largest faults by metal (spectator, `docs/spectator/v1a42.md`): the base taken apart with almost no army at home
+  (13,893); tier 2 and 3 carried out on negative values (~5,050); army units sent singly as scouts (~3,427, 18 of 30
+  died); metal banked 1,000-2,181 from 7:00 to 12:30 under "energy short" with both stores full; Blitzes 2,310 lost
+  for 530 on losing forecasts; the lab-first opening.
+- **Correction.** The opening change of 1448605 looked right in memory and did not act in the game: the plant was
+  still first. The in-memory world disagreed with the engine at frame 1. In memory the 8:00 metal income read 38; the
+  game had 22.7.
+- **The `twin` gate** (`tools/decision_gate.py`): a real game's tape is played in memory by the same code and the
+  first builder's decisions of the first three minutes are set against the game's, thing and place, then the order
+  of kinds. A difference is the world model's, and is fixed there before any decision is tuned in memory.
+- **Three disagreements fixed in `play.rs`**: the map's blocked defs read from the tape; positions answered as the
+  unit's mid position with the start on whole elmos; the energy stall's cycle played whenever the store cannot pay
+  one frame's shortfall. The f=1 plan search is now the same to the digit in both, and the first six decisions
+  agree (`armvp, armmex, armsolar, armsolar, armsolar, armmex`); stall flows 2.6 / 30 in memory, 2.5-2.7 / 28.7-31.1
+  in the game. Open: the first lab lands 30 frames early in memory, which moves the seventh decision.
+
 ## 2026-12-09: v1a37 lost 30:08; a kind's record is its own exchange; a carried-out decision is not outbid; the install gate
 
 v1a37 (c4cdd02), Armada against BARb's Cortex on Comet Catcher Remake 1.8: LOSS at 30:08. Under the 3 same-map 1v1
