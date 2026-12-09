@@ -754,8 +754,27 @@ impl Brain {
             .iter()
             .filter_map(|&(t, w)| self.def(t).map(|d| w * d.cost_m))
             .sum();
-        let open: Vec<&Def> = self
-            .their_options()
+        // and an advanced lab we have not seen but cannot rule out: one their tier-1 constructor builds, paid for by the
+        // metal nothing seen accounts for (`unplaced`), and finished by now - their lab up, the constructor made, the lab
+        // built at that constructor's pace. A player does not need to see it to fear it (v1a23: BARb's tier 2 and 3 met
+        // 68 Hammers at 24:00, no advanced lab of theirs ever in sight)
+        let mut kinds = self.their_options();
+        if let Some(c) = com {
+            for l in c.options.iter().filter_map(|&o| self.def(o)).filter(|l| l.factory && l.build_speed > 0.0) {
+                let l_up = l.build_time / c.build_speed.max(f32::EPSILON);
+                for cv in l.options.iter().filter_map(|&o| self.def(o)).filter(|d| d.builder && d.mobile && d.build_speed > 0.0) {
+                    let cv_out = l_up + cv.build_time / l.build_speed;
+                    for a in cv.options.iter().filter_map(|&o| self.def(o)).filter(|a| a.factory && !c.options.contains(&a.id)) {
+                        if unplaced >= a.cost_m && self.now >= cv_out + a.build_time / cv.build_speed {
+                            kinds.extend(a.options.iter().copied());
+                        }
+                    }
+                }
+            }
+        }
+        kinds.sort_unstable();
+        kinds.dedup();
+        let open: Vec<&Def> = kinds
             .into_iter()
             .filter_map(|o| self.def(o))
             .filter(|d| self.is_fighter(d) && d.cost_m > 0.0 && (d.flies || self.reach.contains(&d.path_type)))

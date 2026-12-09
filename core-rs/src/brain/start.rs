@@ -254,7 +254,7 @@ impl Brain {
                 .filter(|s| rect.contains(&s.pos))
                 .map(|s| s.pos),
         );
-        let their_t = their_times(self, g, them, com, their, h);
+        let (their_t, their_f) = their_times(self, g, them, com, their, h);
         let ally_t = ally_times(self, g, allies, com, h);
         // each candidate's bound first (`value_why` with `bound`: no route searched), then the routes from the highest
         // bound down, until the best value found is at least the next bound: no candidate left can beat it. Every
@@ -263,7 +263,7 @@ impl Brain {
         let mut v: Vec<(f32, Vec3, String, usize)> = cands
             .into_iter()
             .enumerate()
-            .map(|(k, c)| (value_why(self, g, com, h, &their_t, &ally_t, &c, true).0, c, String::new(), k))
+            .map(|(k, c)| (value_why(self, g, com, h, &their_t, &their_f, &ally_t, &c, true).0, c, String::new(), k))
             .collect();
         v.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.3.cmp(&b.3)));
         let mut best = f32::MIN;
@@ -273,7 +273,7 @@ impl Brain {
                 e.2 = "bound".to_string();
                 continue;
             }
-            let (val, why) = value_why(self, g, com, h, &their_t, &ally_t, &e.1, false);
+            let (val, why) = value_why(self, g, com, h, &their_t, &their_f, &ally_t, &e.1, false);
             (e.0, e.2) = (val, why);
             best = best.max(val);
             searched += 1;
@@ -298,7 +298,8 @@ thread_local! {
 #[allow(clippy::too_many_arguments)]
 fn best_value(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, allies: &[Vec3], h: f32, c: &Vec3) -> f32 {
     let ally_t = ally_times(b, g, allies, com, h);
-    value_why(b, g, com, h, &their_times(b, g, them, com, their, h), &ally_t, c, false).0
+    let (their_t, their_f) = their_times(b, g, them, com, their, h);
+    value_why(b, g, com, h, &their_t, &their_f, &ally_t, c, false).0
 }
 
 /// When our side's other commanders hold each place (`places` of `com`): of the allies whose starts we have seen (their
@@ -310,7 +311,7 @@ fn best_value(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, allies: &
 fn ally_times(b: &Brain, g: &Game, allies: &[Vec3], com: &Def, h: f32) -> Vec<f32> {
     let mut t: Vec<f32> = Vec::new();
     for &q in allies {
-        let a = their_times(b, g, (None, Some(q)), com, com, h);
+        let a = their_times(b, g, (None, Some(q)), com, com, h).0;
         if t.is_empty() {
             t = a;
         } else {
@@ -333,6 +334,7 @@ fn value_why(
     com: &Def,
     h: f32,
     their_t: &[f32],
+    their_f: &[f32],
     ally_t: &[f32],
     c: &Vec3,
     bound: bool,
@@ -436,6 +438,16 @@ fn value_why(
             }
         })
         .collect();
+    // the commander's route ends where our constructors would be first: a place taken at or after `con_t` adds nothing
+    // (`gain` is then net(t) - net(con_t), a later build), so it is the constructors' job, not the commander's walk. With
+    // their constructors coming out one at a time (`fleet_times`), their side reaches most far places past the horizon,
+    // and a deadline of their side or the horizon alone let the route search weigh walks over the whole map: v1a24
+    // `start_route=25343/1340` ms before frame 0, against 841/1031 in v1a23
+    // and a commander stands at a far place only while no fighter of theirs can be there: in a game of two it is the
+    // game. The Comet Catcher 1v1 winners' commanders stay within 268-300 of their start for the first minute and never
+    // go past 406-1,066 in 14 minutes (runs/replays.db comm `from_start`: 57d1df6a, 18a2046b, ea25036b); ours, sent on a
+    // route to the far side, died out there (v1a22 3,400 south of home)
+    let lim: Vec<f32> = (0..n).map(|i| lim[i].min(con_t[i]).min(their_f[i])).collect();
     // the commander's route, planned whole as a player plans the first minute, not one greedy step at a time: taken one
     // step at a time, the richest step from the pocket's mouth was the corner (rs221 `cand (2530,1378) ... com(2976,32)@45
     // ... them(1528,984)@74`), after which the pond and the middle were theirs, and the corner start won. Every order of
@@ -744,7 +756,9 @@ fn value_why(
 /// When their side holds each place (`places` of our commander `com`): their commander's route from their start, or
 /// their first constructor, whichever is first. It does not depend on our start, so it is reckoned once for all our
 /// candidates: reckoned for each, it was half the start reasoning (rs264 decide: `start_their=14175/1905` of 27090 ms)
-fn their_times(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h: f32) -> Vec<f32> {
+/// When their side holds each place, and when a fighter of theirs could first stand at it (INFINITY while their start
+/// is not reasoned)
+fn their_times(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h: f32) -> (Vec<f32>, Vec<f32>) {
     let t_their = std::time::Instant::now();
     let (other, from) = them;
     let mex = com
@@ -764,6 +778,7 @@ fn their_times(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h: f32) 
         }
     };
     let net = |i: usize, t: f32| items[i].1 * worth(t) - items[i].3 * (-rate * t).exp();
+    let mut fight = vec![f32::INFINITY; items.len()];
     let t = // their side holds a place when their commander's route reaches it, or their first constructor does: one commander
     // walks one route. Timed from their start straight to each place on its own, their commander stood at every place
     // at once (rs222: from (218,1088) `them(32,1952)@26 them(1096,632)@29 them(1096,1272)@26 them(1976,1272)@49
@@ -773,8 +788,22 @@ fn their_times(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h: f32) 
         (Some(q), _) => {
             let mut t = vec![f32::INFINITY; items.len()];
             let (route, lab) = com_route(b, g, items, &net, their, q, h);
+            // their commander holds what it builds before its lab; after it, it stays at home as the winners' do (see
+            // `value_why`'s `lim`) and their constructors take the rest
             for &(i, ti) in &route {
-                t[i] = ti;
+                if ti <= lab {
+                    t[i] = ti;
+                }
+            }
+            // their first fighter at each place: out of the lab at its build time, at its speed in a straight line (no
+            // walk is shorter, so no fighter is there sooner)
+            for l in their.options.iter().filter_map(|&o| b.def(o)).filter(|l| l.factory && l.build_speed > 0.0) {
+                for d in l.options.iter().filter_map(|&o| b.def(o)).filter(|d| b.is_fighter(d) && d.speed > 0.0) {
+                    let out = lab + d.build_time / l.build_speed;
+                    for (k, it) in items.iter().enumerate() {
+                        fight[k] = fight[k].min(out + q.d2(&it.0) / d.speed);
+                    }
+                }
             }
             // their constructors stand from when their commander has built the lab after its first places; their lab
             // keeps making them (BARb's and the winners' labs make 2-3 before the army), so a place is theirs by the
@@ -789,7 +818,7 @@ fn their_times(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h: f32) 
                     .collect();
                 // (the places their commander builds before the lab are its; the rest of its route is no claim: it walked to
                 // 77 of the map's 80 places by the horizon, and those skipped left their constructors three)
-                let skip: Vec<bool> = t.iter().map(|&x| x <= lab).collect();
+                let skip: Vec<bool> = t.iter().map(|x| x.is_finite()).collect();
                 let f = fleet_times(u, items, &w0, ct, every, &skip, h);
                 for (ti, fi) in t.iter_mut().zip(f) {
                     *ti = ti.min(fi);
@@ -831,7 +860,7 @@ fn their_times(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h: f32) 
         (None, None) => vec![f32::INFINITY; items.len()],
     };
     spent(b, "start_their", t_their);
-    t
+    (t, fight)
 }
 
 /// `prefix` + `scope` as a name that lives for the game: made once per pair (bounded by the parts' names)
