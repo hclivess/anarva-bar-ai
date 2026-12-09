@@ -7009,27 +7009,14 @@ impl Brain {
         } else {
             g.reclaim_feature(bid, f, 0);
         }
-        let (mut from, mut spent, mut queued) = (p, busy, vec![p]);
-        let mut raises: Vec<(Vec3, i32)> = if raise { vec![(p, f)] } else { Vec::new() };
-        let mut left = None;
-        while let Some((f2, p2, v2, busy2, _, raise2)) = self.reclaim_best(g, eco, bid, from, spent, &queued) {
-            let r2 = v2 / busy2.max(f32::EPSILON);
-            if lead_rate.is_some_and(|(lr, _)| r2 <= lr) {
-                left = Some(r2);
-                break;
-            }
-            if raise2 {
-                raises.push((p2, f2));
-                g.resurrect_feature(bid, f2, crate::game::OPT_SHIFT);
-            } else {
-                g.reclaim_feature(bid, f2, crate::game::OPT_SHIFT);
-            }
-            (from, spent) = (p2, spent + busy2);
-            queued.push(p2);
-        }
-        if queued.len() > 1 {
-            g.log(&format!("[ANV-RECLAIM] f={} u={bid} {} more queued, {spent:.0} s busy", g.frame, queued.len() - 1));
-        }
+        let queued = vec![p];
+        let raises: Vec<(Vec3, i32)> = if raise { vec![(p, f)] } else { Vec::new() };
+        // one wreck at a time, and the next one's rate kept for the plan (`wreck_rate`): the builder's idle when this one is in
+        // is the event that weighs the next, on the wrecks as they are then. Queued all at once, the chain searched the
+        // whole field in one frame, each search against the ones queued before it: v1a29 10:02, 220 wrecks queued, 496 s
+        // of work planned, 445 ms in one frame (`reclaim.best` 431 ms over 222 calls)
+        let left = self.reclaim_best(g, eco, bid, p, busy, &queued).map(|x| x.2 / x.3.max(f32::EPSILON));
+        let spent = busy;
         self.reclaim_queue.insert(bid, queued);
         self.raising.insert(bid, raises);
         self.claims.retain(|c| c.2 != bid);

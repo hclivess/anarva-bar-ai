@@ -15,7 +15,7 @@ included, and each one's first fall under the median.
 After the game it runs the post-game assessment (postgame): tools/check_game.py (to <out>/check_game.txt), a crash's
 frames through tools/symbolize.py, and the deep capture with tools/game_view.py capture + blind (to <out>/blind.txt).
 
-usage: python tools/swing.py runs/<out> [--map "Canis River v1.4"] [--side0 Armada --side1 Cortex] [--minutes 20]
+usage: python tools/swing.py runs/<out> [--map "Comet Catcher Remake 1.8"] [--side0 Armada --side1 Cortex] [--minutes 20]
        [--no-capture] [--no-post]
 """
 import argparse
@@ -132,7 +132,7 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
-    ap.add_argument("--map", default="Canis River v1.4")
+    ap.add_argument("--map", default="Comet Catcher Remake 1.8")  # the 1v1 the goal is set on (v1a29 ran on Canis River by the old default)
     ap.add_argument("--side0", default="Armada")
     ap.add_argument("--side1", default="Cortex")
     ap.add_argument("--minutes", type=float, default=0.0,

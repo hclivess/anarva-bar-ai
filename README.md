@@ -733,7 +733,8 @@ and `wtiers`; `python -I tools/tiers.py <run>` prints the same as text, and `ove
 type* (owner, 2026-12-09: "add a new chart: total damage per unit type" / "barchart"): one bar panel a side on one shared
 scale, each unit type's damage dealt ranked, the types past the twelfth folded into "other", up to the replay cursor.
 Damage is counted in the metal of what was hit (hp taken off, no overkill, x the hit unit's metal per hp), with the hp in
-the tooltip. The harness widget sums it in `UnitDamaged` by the shooter's team and def, and the memory world sums it from
+the tooltip. The harness widget sums it in `UnitDamaged`: widgets get no attacker, so the shooter's type is the unit def that
+carries the weapon (read once from the defs) and its team the victim's one foe (v1a29, before this: no rows at all); and the memory world sums it from
 its own hits (`Play::dealt`). Both write `LuaUI/Config/live_dmg_hist.txt` every 5 s (blocks of `team name human hp
 metal`, each headed by its frame). `data.json` and `/api/view/dmg[?at=m:ss]` carry the rows that changed, [t, team,
 name, human name, hp, metal]; a type's total at a moment is its last row up to it. A run played in memory has no

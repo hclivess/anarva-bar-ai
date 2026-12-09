@@ -147,6 +147,14 @@ end
 -- the game; written as blocks into live_dmg_hist.txt every 5 s with the unit snapshots (tools/live.py: the `dmg` view).
 -- A hit whose shooter is gone or unknown (a death blast, a shooter the engine doesn't name) is credited to "-"
 local dmgBy = {}  -- team -> defID or "-" -> { hp, metal }
+-- each weapon def's unit def, once (the first that carries it): the shooter's type of a hit, as widgets get no attacker
+local weaponOwner = {}
+for udid, ud in pairs(UnitDefs) do
+	for _, w in ipairs(ud.weapons or {}) do
+		if w.weaponDef and weaponOwner[w.weaponDef] == nil then weaponOwner[w.weaponDef] = udid end
+	end
+end
+
 function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, weaponDefID, projectileID, attackerID, attackerDefID, attackerTeam)
 	if decided or paralyzer or damage <= 0 or unitTeam == gaia then return end
 	local ud = UnitDefs[unitDefID]
@@ -156,10 +164,14 @@ function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, weap
 	local m = took * ud.metalCost / ud.health  -- hp is after the hit; no overkill
 	local foes = foesOf(unitTeam)
 	if #foes == 0 then return end
-	if attackerTeam and attackerTeam ~= gaia and not Spring.AreTeamsAllied(attackerTeam, unitTeam) then
-		local bt = dmgBy[attackerTeam] or {}
-		dmgBy[attackerTeam] = bt
-		local k = attackerDefID or "-"
+	-- widgets get no attacker (v1a29: 0 rows in 271 blocks), but they get the weapon: the shooter's type is the unit def
+	-- that carries it (weaponOwner, once from the defs), its team the victim's one foe (a 1v1); more foes and no attacker:
+	-- not credited to a team
+	local at = attackerTeam or (#foes == 1 and foes[1]) or nil
+	if at and at ~= gaia and not Spring.AreTeamsAllied(at, unitTeam) then
+		local bt = dmgBy[at] or {}
+		dmgBy[at] = bt
+		local k = attackerDefID or (weaponDefID and weaponOwner[weaponDefID]) or "-"
 		local v = bt[k] or { 0, 0 }
 		bt[k] = v
 		v[1], v[2] = v[1] + took, v[2] + m

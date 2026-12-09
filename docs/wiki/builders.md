@@ -159,10 +159,10 @@ its job list (`pick_jobs`) and the plans already played (`plan_seen`) kept; othe
    (`Feature_getResurrectDef`, read once per wreck): left, it comes back as their army (vs106: 26 Graverobbers raised 113
    units, 107 of them our losses, while every wreck read `deny=0`). When its value per second beats
    the leading job's: `[ANV-RECLAIM] f= u= feature F at (x,z) v= t= rate= over <kind> rate=` (econ.rs:6471), a reclaim
-   order, job `Reclaim`. Then, like a player clearing a field, it queues (shift) the next wreck from where that one lies,
-   with the time already spent taken off the horizon and off every foe's time to reach it, while each beats the leading
-   job's rate: `[ANV-RECLAIM] f= u= N more queued, S s busy`. The queued wrecks (`reclaim_queue`) are taken for the other
-   builders and let go at the builder's next pick (gate02: 110 picks for reclaim, one wreck each). The order the pick searched is kept as the builder's plan, to begin when the wrecks are in (its forecast's clock held for the queue's seconds); a wreck worth more found while following a plan is reclaimed the same way, the plan kept. Thrown away, the same builder searched everything again after each wreck (gate06 24:00: four searches of 237-431 economy runs in 120 frames).
+   order, job `Reclaim`, one wreck at a time: the next wreck from where this one lies is weighed once for its rate (kept as
+   the plan's `wreck_rate`) and ordered at the builder's idle, on the wrecks as they are then. The whole field queued at once
+   searched it in one frame, each search against the ones queued before it (v1a29 10:02: 220 wrecks, 496 s of work, a 445 ms
+   frame). The wreck ordered (`reclaim_queue`) is taken for the other builders and let go at the builder's next pick. The order the pick searched is kept as the builder's plan, to begin when the wrecks are in (its forecast's clock held for the queue's seconds); a wreck worth more found while following a plan is reclaimed the same way, the plan kept. Thrown away, the same builder searched everything again after each wreck (gate06 24:00: four searches of 237-431 economy runs in 120 frames).
 6. A builder already on an order (helping, or a guard or walk of no job of ours) with no positive job keeps it; a helper's
    `job_frame` is reset (it waits its turn again), any other is marked `found_nothing` (econ.rs:6488-6498).
 7. **Log:** `[ANV-PICK] f= u= H= pM= pE= dem=m/e upkeep= mInc= mFull= spend= room= nosite= | what:name@x,z v= t= note`
