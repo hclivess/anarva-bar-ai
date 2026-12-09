@@ -66,6 +66,10 @@ limit it to labs"). They name no kind, no tag and no subsystem, so a fault nobod
   concept    a part that acts and does not do what it is for, by no name: any part most of whose lines say it did
              nothing (none, nothing, dropped, refused...), and any number in any line that cannot be (not a number,
              or ABSURD times its own key's usual size).
+             It feeds itself (`learned`): every game's shape is written to `runs/concept_book.json` (each part's lines
+             and how many said nothing, each number's usual size, each fault without its numbers) and the next game
+             is read against it: a part that wrote in each of the last REPEAT games and is silent now, a number whose
+             usual size left the range the games before kept, and how many games in a row each fault has stood.
 
 The ratchet (`tools/gate_baseline.json`): `decide` and `conflict` are 0, every other gate may not count more faults
 than the bar, and the bar only goes down. `tools/gate.py` runs the in-memory game, this gate and `perf_check` and
@@ -97,6 +101,8 @@ SHOWN = 6      # faults printed per generic gate (the count is whole)
 FPS = 30
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = os.path.join(ROOT, "tools", "gate_baseline.json")
+BOOK = os.path.join(ROOT, "runs", "concept_book.json")   # what every part did in every game: the gate feeds itself
+SHAPE = {}     # log path -> the shape of the game last read from it (`faults` fills it, `main` writes it to the book)
 GATE = {"decide": "decide", "orders": "orders", "conflict": "conflict", "scout": "scout", "army": "army"}
 TAG = re.compile(r"\[(ANV(?:-[A-Z]+)?)\] (.*)")
 FRAME = re.compile(r"\bf=\d+ ?")
@@ -393,6 +399,15 @@ def faults(path):
     generic(add, same, states, stats, tech, came, know, stances, path)
     tending(add, care, estore, force, stats, tech, stances)
     concept(add, null, total, first_null, nums)
+    end = max([f for f in stats] + [0])
+    shape = {"end": end, "tags": {t: [n, null[t]] for t, n in total.items()}, "keys": {}}
+    for (tag, k), vs in nums.items():
+        size = sorted(v[0] for v in vs if v[0] and v[0] != float("inf"))
+        if len(vs) >= LOOP and size:
+            shape["keys"][f"{tag} {k}"] = size[len(size) // 2]
+    learned(add, shape, path, out)
+    shape["faults"] = sorted({sign(f) for f in out})
+    SHAPE[path] = shape
     attrition(add, built, path)
     essentials(add, cover, sc_end, path)
     return out
@@ -640,6 +655,73 @@ def tending(add, care, estore, force, stats, tech, stances):
             add("stall", "the energy store stood empty", f"{len(r)} samples, {r[0]}:00 to {r[-1]}:00", r[0] * minute)
 
 
+def sign(f):
+    """a fault without its numbers: the same fault in another game reads the same"""
+    return f["gate"] + ": " + re.sub(r"[-#]?\d[\d.,:]*", "N", f["what"])
+
+
+def run_of(path):
+    """the run a log belongs to, and whether it was played in the engine or in memory"""
+    rel = os.path.relpath(os.path.abspath(path), os.path.join(ROOT, "runs")).replace(os.sep, "/")
+    parts = [x for x in rel.split("/") if x not in ("g00", "infolog.txt")]
+    return "/".join(parts), ("sim" if parts[:1] == ["sim"] else "real")
+
+
+def book_of(path):
+    """the games of the same kind in the book, oldest first, without this one"""
+    import json
+    run, kind = run_of(path)
+    try:
+        book = json.load(open(BOOK))
+    except (OSError, ValueError):
+        return []
+    return [g for _, g in sorted((g["at"], g) for r, g in book.items() if r != run and g["kind"] == kind)]
+
+
+def learned(add, shape, path, out):
+    """the gate feeds itself (owner, 2026-12-09: "we need a self feeding broken concept gate"): every game's shape goes
+    into the book (`runs/concept_book.json`: each part's lines and how many said nothing, each number's usual size,
+    each fault), and this game is read against it. Nothing here names a part, a key or a fault: a part that wrote in
+    every game before and is silent now, a number whose usual size left the range the games before it kept, and a
+    fault standing game after game are found from the book alone."""
+    past = book_of(path)
+    if len(past) < REPEAT:
+        return
+    last = past[-REPEAT:]
+    for tag in sorted(set.intersection(*(set(t for t, v in g["tags"].items() if v[0] >= LOOP) for g in last))):
+        if tag not in shape["tags"] and shape["end"] >= max(g["end"] for g in last) // 2:
+            add("concept", f"[{tag}] fell silent",
+                f"it wrote in each of the {REPEAT} games before ({', '.join(str(g['tags'][tag][0]) for g in last)} lines)", 0)
+    for key, usual in sorted(shape["keys"].items()):
+        was = sorted(g["keys"][key] for g in past if key in g["keys"])
+        if len(was) >= REPEAT and (usual > ABSURD * was[-1] or usual * ABSURD < was[0]):
+            add("concept", f"[{key.split()[0]}] {key.split()[1]}= changed its size",
+                f"usually {usual:g} in this game; {was[0]:g} to {was[-1]:g} in the {len(was)} games before", 0)
+    for f in out:
+        n = 0
+        for g in reversed(past):
+            if sign(f) not in g.get("faults", ()):
+                break
+            n += 1
+        f["standing"] = n
+        if n >= REPEAT:
+            f["evidence"] += f"; standing {n} games in a row before this one"
+
+
+def feed(path):
+    """write the game last read from `path` into the book"""
+    import json
+    if path not in SHAPE or not SHAPE[path]["end"]:
+        return
+    run, kind = run_of(path)
+    try:
+        book = json.load(open(BOOK))
+    except (OSError, ValueError):
+        book = {}
+    book[run] = dict(SHAPE[path], kind=kind, at=os.path.getmtime(path))
+    json.dump(book, open(BOOK, "w"), sort_keys=True)
+
+
 def concept(add, null, total, first_null, nums):
     """a broken concept (owner, 2026-12-09: "is there a 'broken concept' gate?"): a part that acts and does not do what
     it is for. Named by no subsystem: any part most of whose lines say it did nothing, and any number in any line
@@ -684,6 +766,12 @@ def main():
         print(f"{run}: decision gate, {len(fs)} faults  {got[run]}")
         for f in fs:
             print(f"  [{f['gate']:8}] {f['when']:>6}  {f['what']}: {f['evidence']}")
+        old = sorted(((f.get("standing", 0), sign(f)) for f in fs if f.get("standing", 0) >= REPEAT), reverse=True)
+        if old:
+            print("  standing longest (games in a row before this one): "
+                  + "; ".join(f"{n}: {w}" for w, n in
+                              sorted({w: n for n, w in old}.items(), key=lambda kv: -kv[1])[:SHOWN]))
+        feed(log_of(run))
         fail |= bool(fs)
     if model and len(args) == 2:
         real, sim = got[args[0]], got[args[1]]

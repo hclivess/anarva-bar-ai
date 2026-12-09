@@ -657,6 +657,15 @@ fault of these gates (each fault carries its `gate`; the full list with its evid
 | `wrecks` | three minutes or more in which metal died on the field (both sides, `[HARNESS] stats`) and no builder reclaimed or raised (`[ANV-CARE] reclaiming=`) |
 | `stall` | three samples or more running with the energy store under a twentieth full (`[HARNESS] stats e=`) |
 | `concept` | a broken concept, by no name: any part most of whose lines say it did nothing (none, nothing, dropped, refused, skipped...), and any number in any line that is not a number or 1,000 times its own key's usual size (v1a38: commander job values of -50,868,828 at `risk=27,704,844`, `army_d=NaN`, raid planning answering `none` 556 times of 569, the commander's rescue 290 of 292) |
+
+The gate feeds itself. Every game it reads is written into `runs/concept_book.json` (each part's lines and how many
+said nothing, each number's usual size, each fault without its numbers), and the next game is read against that book:
+a part that wrote in each of the last three games and is silent now, a number whose usual size left the range the games
+before kept (a field that changed its unit), and for every fault of every gate how many games in a row it has stood
+(`standing N games in a row`, and the line `standing longest` under the list). Nothing in it names a part, a key or a
+fault; a new subsystem or log field is in the book after its first game. Real games and in-memory games are kept
+apart. Seeded 2026-12-09 from v1a01-v1a38: standing 35 games in a row are income, extractors and army under the same-map
+winners, posts and plans dropped, and `defend` losing more than it kills.
 | `waste`, `tier`, `knowing` | metal thrown away; minutes they field a tier we field none of; most of what they made unplaced |
 | `winners` | income, army, extractors under the median of the players who won 1v1 on this map, two minutes running |
 | `blind` | a gate whose input the record lacks: never a pass |
