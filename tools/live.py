@@ -576,7 +576,7 @@ def data(run):
             for ln in lines[1:]:
                 c = ln.split("\t")
                 if len(c) == 8:
-                    units.append([int(c[0]), c[1], c[2], int(c[3]), int(c[4]), int(c[5]), int(c[6]), int(c[7])])
+                    units.append([int(c[0]), c[1], hum(c[1], c[2]), int(c[3]), int(c[4]), int(c[5]), int(c[6]), int(c[7])])
     starts = {int(t): (int(x), int(z)) for t, x, z in re.findall(r"\[HARNESS\] start team=(\d+) x=(\d+) z=(\d+)", text)}
     if of:  # Gaia and any team outside the two sides
         starts = {t: v for t, v in starts.items() if t in of}
@@ -664,6 +664,30 @@ def tiers(run, sd):
     return got
 
 
+_GN = {}
+
+
+def hum(code, human):
+    """A unit's in-game name. A game played in memory writes the def's code where the harness writes the in-game name
+    (the tapes answer `UnitDef_getHumanName` empty), so its rows are named from the newest real game's live_names.txt:
+    the names are the game's, the same in every run (owner, 2026-12-09: "memory run units dont have proper naming")."""
+    if human and human != code:
+        return human
+    got = sorted(glob.glob(os.path.join(ROOT, "runs", "*", "g00", "LuaUI", "Config", "live_names.txt")), key=os.path.getmtime)
+    if not got:
+        return human or code
+    stamp = (got[-1], os.path.getmtime(got[-1]))
+    if _GN.get("stamp") != stamp:
+        names = {}
+        with open(got[-1], encoding="utf-8", errors="replace") as fh:
+            for ln in fh:
+                c = ln.rstrip(chr(10)).split(chr(9))
+                if len(c) >= 2:
+                    names[c[0]] = c[1]
+        _GN.update(stamp=stamp, names=names)
+    return _GN["names"].get(code, human or code)
+
+
 def damage(run):
     """Damage dealt by each unit type (owner, 2026-12-09: "add a new chart: total damage per unit type" / "barchart"),
     from `live_dmg_hist.txt` (the harness widget's `UnitDamaged`, or the memory world's hits: every 5 s, each team's
@@ -691,7 +715,7 @@ def damage(run):
                     continue
                 if last.get(k) != v:
                     last[k] = v
-                    out.append([f / 30, k[0], c[1], c[2], round(v[0]), round(v[1], 1)])
+                    out.append([f / 30, k[0], c[1], hum(c[1], c[2]), round(v[0]), round(v[1], 1)])
     _FB[(run, "dmg")] = (stamp, out)
     return out
 
@@ -1298,7 +1322,7 @@ def history(run):
         k = (team, name)
         if k not in kid:
             kid[k] = len(kinds)
-            kinds.append([team, name, human, fl])
+            kinds.append([team, name, hum(name, human), fl])
         return kid[k]
 
     src = None
