@@ -40,7 +40,9 @@ select{font:inherit;padding:4px 8px;border-radius:8px;border:1px solid var(--lin
 .sw{color:var(--mut);font-size:13px;width:100%}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px;margin-bottom:12px}
 .tile,.card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
-.tile{padding:14px 16px}
+.tile{padding:14px 16px;min-width:0}
+/* each tile line stays one line (a long value or "our guess" would wrap and change the row's height every refresh); the full text is in the tooltip */
+.tile .k,.tile .v,.tile .d{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tile .k{color:var(--mut);font-size:12px;font-weight:500}
 .tile .v{font-size:26px;font-weight:700;letter-spacing:-.02em;margin-top:2px;font-variant-numeric:tabular-nums}
 .tile .v span{font-size:14px;color:var(--mut);font-weight:500}
@@ -448,7 +450,7 @@ function render(D){
  const P=D.pts||[],l=P[P.length-1];
  if(l){
   const tile=(k,a,b,extra)=>{const r=b?a/b:1,cls=r>=1.1?'up':r<0.9?'down':'even',lab=r>=1.1?'ahead':r<0.9?'behind':'even';
-   return `<div class=tile><div class=k>${k} · ${esc(NM.us)} / ${esc(NM.them)}</div><div class=v>${fmt(a,'')} <span>/ ${fmt(b,'')}</span></div><div class=d><span class=${cls}>${lab}${b?` ${r>=1?'+':''}${Math.round((r-1)*100)}%`:''}</span>${extra||''}</div></div>`};
+   return `<div class=tile><div class=k>${k} · ${esc(NM.us)} / ${esc(NM.them)}</div><div class=v>${fmt(a,'')} <span>/ ${fmt(b,'')}</span></div><div class=d title="${esc(String(lab))} ${esc(String(extra||'').replace(/<[^>]+>/g,''))}"><span class=${cls}>${lab}${b?` ${r>=1?'+':''}${Math.round((r-1)*100)}%`:''}</span>${extra||''}</div></div>`};
   // the tiles: the few that matter at a glance; buildings and the rest are in the stats groups below
   let gt='';if(l.guess!=null){const r=l.guess/Math.max(1,l.them.army);gt=` <span class=mut>· our guess ${fmt(l.guess,'')}</span> <span class=${Math.abs(r-1)<.25?'up':'down'}>(${r>=1?'+':''}${Math.round((r-1)*100)}%)</span>`}
   $('#tiles').innerHTML=`<div class=tile><div class=k>Game clock</div><div class=v>${mm(l.t)}</div><div class="d even">${esc(D.run)}${D.map?' · '+esc(D.map):''}</div></div>`+
