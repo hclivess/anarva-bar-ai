@@ -1398,6 +1398,10 @@ def decisions(text, cfg):
         plan["best"] = [int(st.group(6)), int(st.group(7))]
     if th:
         plan["theirs"] = [int(th.group(3)), int(th.group(4))]
+    # the start search's own clock, ms a part (`[ANV-START] ms start_all=209/416 ...`: ms / calls): it runs before frame 0
+    sm = re.search(r"\[ANV-START\] ms ([^\n]*)", text)
+    if sm:
+        plan["ms"] = {k: int(v.split("/")[0]) for k, v in re.findall(r"(start_\w+)=(\d+/\d+)", sm.group(1))}
     return {"names": names, "built": built, "fac": fac, "armyd": army, "picks": picks, "scouts": scouts,
             "flee": flee, "stand": stand, "think": think, "busy": busy, "checkrows": checks, "plan": plan,
             "rate": rate, "euse": euse, "wind": wind, "turbines": tb.group(1) if tb else None}
@@ -1522,6 +1526,15 @@ def flags(D):
                 out.append({"part": "builders", "what": "repaired nothing while build power stood unused",
                             "evidence": f"rep_hp=0, build power used {used:.0%}, {tt.get('lost_n', 0):.0f} units lost",
                             "when": mm(tt.get("t") or 0)})
+    # the start search's wall clock before frame 0: a tool setting, one second (v1a23 0.9 s; v1a24 25.3 s, `start_route`
+    # 25,343 ms, both model commanders routed over the whole map; 30cee78 bounded the route, 187 ms in memory)
+    ms = ((D.get("plan") or {}).get("ms") or {})
+    # (`start_all` holds the others)
+    if ms.get("start_all", 0) > 1000:
+        parts = {k: v for k, v in ms.items() if k != "start_all"}
+        top = max(parts, key=parts.get) if parts else "start_all"
+        out.append({"part": "start", "what": "the start search ran over a second before frame 0",
+                    "evidence": f"{ms['start_all'] / 1000:.1f} s in all, {top} {ms.get(top, 0)} ms", "when": "0:00"})
     A = S.get("army") or []
     # the army held back while it was the larger army (metal, from the harness), and what it reckoned they had
     held, lead, first, ratios = 0, [], None, []
