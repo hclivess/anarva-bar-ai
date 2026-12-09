@@ -2464,6 +2464,8 @@ impl Brain {
             }
             (format!("metal short (gap {gm:.0} against energy {ge:.0}, energy thrown {thrown_e:.0})"), v)
         } else if eco.spill_m > 0.0 || thrown_e > 0.0 {
+            let draw = opts.iter().map(|d| d.cost_m * b.build_speed / d.build_time.max(f32::EPSILON)).fold(0.0, f32::max);
+            let outspent = draw > eco.m_inc;
             (
                 format!("nothing short (gap {ge:.0} metal-eq and metal {gm:.0}), thrown away metal {:.0} energy {thrown_e:.0}: spending", eco.spill_m),
                 // and what pays the spending: the throw is forecast with nothing planned, so a spend makes the other
@@ -2478,7 +2480,15 @@ impl Brain {
                 // not what is lacked, and metal is then what the spending waits on (extractors, converters). With them
                 // in, the commander put up a Solar on `thrown away metal 0 energy 844` (v1a40 f=11176, m=0; 10 Solars
                 // and 2 extractors 5:00-11:00)
-                pick(&|d: &Def| if eco.spill_m > 0.0 { !d.is_mex() && !is_conv(d) } else { !is_energy(d) }),
+                // - but a store that this builder alone empties faster than metal comes in is no metal to spare: the
+                // throw is forecast with nothing planned, and the first thing built ends it. Metal is then what the
+                // spending waits on for the rest of the game, and the extractors are weighed with the rest (the plan
+                // search orders them). Left out, the commander's whole first plan held two labs and a Solar: the
+                // Vehicle Plant went up at f=1 with the energy store 1,000 -> 50, the one extractor after it took 32 s,
+                // and we had 1, 1, 2, 3 extractors at 1:00-4:00 (v1a38-v1a41, every game the same four orders; the
+                // same-map winners 57d1df, 18a204 and ea2503: 2-3 extractors by 0:31, 1-2 Solars, the Vehicle Plant at
+                // 1:09-1:21). The draw is the builder's own: the costliest second of metal among what it can put up
+                pick(&|d: &Def| if eco.spill_m > 0.0 { (!d.is_mex() || outspent) && !is_conv(d) } else { !is_energy(d) }),
             )
         } else {
             return None;
@@ -6773,7 +6783,12 @@ impl Brain {
                             .map(|(p, &m)| (p + 1, m))
                             .collect();
                         let mut at: Vec<(usize, usize)> = runs.clone();
-                        for &(_, m) in runs.iter().filter(|r| !order[..short.min(order.len())].contains(&r.1)) {
+                        // - and there for an energy job standing before it too: its copies went only right behind it, so a
+                        // plan short of energy late held every copy early, ahead of what makes the metal they are built
+                        // with (sim op1 f=361: `mex > lab > energy x7 > mex x40`, five Solars put up from 1:00 to 2:22 at
+                        // `v=435` with the metal store at 0 and 10,038 energy thrown away by 3:00, the second extractor
+                        // `v=42546` at 3:02; v1a41 f=3901: the fourth Solar with energy full and metal 0)
+                        for &(_, m) in runs.iter() {
                             if !at.contains(&(short, m)) {
                                 at.push((short, m));
                             }
@@ -6802,8 +6817,10 @@ impl Brain {
                                 // the same run winning round after round (vs104 replayed f=23821: 666 runs of the economy
                                 // in one search, 4 firsts, 16 jobs; frames of 40-60 ms of `plans`). It still ends only on a
                                 // round where no place gains
+                                // - grown there only while energy is still short by that place: once the shortage moved
+                                // on, the next copy belongs where it now is (the round above), not in this run
                                 let mut q = p;
-                                while cur.2.is_some() {
+                                while cur.2.is_some_and(|s| s <= q + 1) {
                                     let mut o = order.clone();
                                     o.insert(q + 1, m);
                                     *resume.borrow_mut() = Some((
