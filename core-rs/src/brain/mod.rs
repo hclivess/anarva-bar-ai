@@ -3129,6 +3129,38 @@ impl Brain {
         // engine ends its build order at the builder's next command update and only then calls it idle, which our slow
         // update met one look later (gate13: each Solar done at f=381/696/1011/1326/1641, the commander idle at +10, the
         // next ordered at +25 each time, 2 s of the commander's first minute stood still)
+        // one born in a lab stands in its yard, and the lab begins nothing more until it is out: its first order of work
+        // goes behind a move past the exit (`Game::leave`). The yard is the lab's ground (footprints are in 8-elmo squares,
+        // turned with the facing); the point out is past the edge the lab faces by the unit's own size
+        if d.mobile {
+            let at = g.unit_pos(u);
+            let labs: Vec<(i32, Vec3, f32, f32)> = self
+                .world
+                .own
+                .values()
+                .filter(|o| o.done)
+                .filter_map(|o| self.def(o.def).filter(|l| l.factory && !l.mobile).map(|l| (o.id, o.pos, l.xsize as f32 * 4.0, l.zsize as f32 * 4.0)))
+                .collect();
+            for (lid, lp, x, z) in labs {
+                let face = g.unit_facing(lid);
+                let (hx, hz) = if face % 2 == 0 { (x, z) } else { (z, x) };
+                if (at.x - lp.x).abs() > hx || (at.z - lp.z).abs() > hz {
+                    continue;
+                }
+                let own = 2.0 * econ::footprint_half(&d);
+                let (dx, dz) = match face {
+                    0 => (0.0, hz + own),
+                    1 => (hx + own, 0.0),
+                    2 => (0.0, -hz - own),
+                    _ => (-hx - own, 0.0),
+                };
+                let mut out = lp;
+                out.x += dx;
+                out.z += dz;
+                g.born_in(u, lp, hx, hz, out);
+                break;
+            }
+        }
         if !d.mobile {
             let at = g.unit_pos(u);
             let r = (d.xsize.max(d.zsize) * 8) as f32;

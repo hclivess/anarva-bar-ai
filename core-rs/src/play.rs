@@ -2222,6 +2222,20 @@ impl Play {
                     let fr = match self.units[&u].making {
                         Some(x) if self.units.contains_key(&x) => x,
                         _ => {
+                            // the engine's lab begins nothing while anything of the team stands in its yard (Recoil
+                            // `CFactory::StartBuild`: the yard must open): looked at again at the lab's next slow update.
+                            // Without it a builder working from the pad cost nothing in memory and five minutes of the
+                            // Vehicle Plant in v1a41 (8:32-13:35)
+                            let (xs, zs) = self.foot(d, self.units[&u].facing);
+                            let (hx, hz) = (xs as f32 * SQ / 2.0, zs as f32 * SQ / 2.0);
+                            let stood = self.units.values().any(|y| {
+                                y.id != u && y.team == t && y.built && (y.pos[0] - pos[0]).abs() <= hx && (y.pos[2] - pos[2]).abs() <= hz
+                                    && self.defs.get(&y.def).is_some_and(|yd| yd.mobile)
+                            });
+                            if stood {
+                                self.wake_by(u, f + UNIT_SLOW);
+                                return;
+                            }
                             let x = self.new_unit(t, def, pos, 0, false);
                             self.units.get_mut(&u).expect("lab").making = Some(x);
                             self.ev(t, vec![5.0, x as f64, u as f64]);
@@ -2232,9 +2246,14 @@ impl Play {
                         let (_, zs) = self.foot(d, self.units[&u].facing);
                         let out = [pos[0], 0.0, (pos[2] + zs as f32 * SQ / 2.0 + SQ * 2.0).min(self.map_h)];
                         let out = [out[0], self.elevation(out[0], out[2]), out[2]];
+                        // born on the pad, the engine's move out its one order (`CFactory::AssignBuildeeOrders`): an order
+                        // of ours without shift takes its place
+                        let pad = [pos[0], self.elevation(pos[0], pos[2]), pos[2]];
                         let nu = self.units.get_mut(&fr).expect("made");
-                        nu.pos = out;
-                        self.appear(fr, t, out);
+                        nu.pos = pad;
+                        nu.queue.push_back(Order::Move(out));
+                        nu.due = nu.due.min(f);
+                        self.appear(fr, t, pad);
                         self.units.get_mut(&u).expect("lab").making = None;
                         self.ev(t, vec![7.0, fr as f64]);
                         self.pop(u);

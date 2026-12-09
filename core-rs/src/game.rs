@@ -186,6 +186,9 @@ pub struct Game {
     /// each look at a builder's head, 11,340 of 11,344 a game minute were the answer already had (rs275 replayed with the
     /// finished orders told, 23:00: `Unit_getCurrentCommands@cv.head`)
     count_seen: std::cell::RefCell<crate::det::HashMap<c_int, i32>>,
+    /// A unit born in a lab and not yet ordered out: the lab's yard (centre, half width, half depth) and the point
+    /// past its exit (`born_in`, `leave`). Bounded by the units alive: taken at the unit's first order, or at its death
+    pads: std::cell::RefCell<crate::det::HashMap<c_int, (Vec3, f32, f32, Vec3)>>,
     /// The last full read of a queue waited for (`orders_sent`), let go at the update: the engine tells every change of a
     /// queue but our order's arrival (`orders_told`), and that changes its length (appended: one more; replacing: one), so
     /// the next update asks the length alone and reads it whole only when the length moved, or the queue held one order
@@ -289,6 +292,7 @@ impl Game {
             def_moves: Default::default(),
             orders_seen: Default::default(),
             count_seen: Default::default(),
+            pads: Default::default(),
             orders_last: Default::default(),
             mm_level: Default::default(),
             orders_told: Default::default(),
@@ -763,6 +767,7 @@ impl Game {
     /// A unit died or changed hands: its id may come back as another unit
     pub fn forget_unit(&self, u: c_int) {
         self.unit_seen.borrow_mut().remove(&u);
+        self.pads.borrow_mut().remove(&u);
         self.orders_sent.borrow_mut().remove(&u);
         self.last_sent.borrow_mut().remove(&u);
         self.orders_last.borrow_mut().remove(&u);
@@ -1394,12 +1399,34 @@ impl Game {
     }
 
     // ---- orders ------------------------------------------------------------------------------------------------
+    /// A unit finished inside a lab's yard: its first order is sent behind a move out of it (`leave`)
+    pub fn born_in(&self, u: c_int, yard: Vec3, hx: f32, hz: f32, exit: Vec3) {
+        self.pads.borrow_mut().insert(u, (yard, hx, hz, exit));
+    }
+    pub fn pad_gone(&self, u: c_int) {
+        self.pads.borrow_mut().remove(&u);
+    }
+    /// The option an order of work takes for a unit still standing in the yard of the lab that made it: the engine holds a
+    /// lab's next unit while anything stands in its yard, and gives the newborn two queued moves out, which an order sent
+    /// without shift replaces. A builder whose job was in its reach from the pad then never left: v1a41, Construction
+    /// Vehicle #18944 put up the Advanced Vehicle Plant 168 away from (1359,2477) inside Vehicle Plant #5112 from 8:32 to
+    /// 13:35, the plant's queued unit unbegun all that time, the metal store 362 -> 1,770 of 1,825 and 890 thrown away,
+    /// the army 1,320 -> 617 metal. So the move out goes first and the order behind it, as a player's rally point does
+    fn leave(&self, u: c_int) -> i16 {
+        let Some((yard, hx, hz, exit)) = self.pads.borrow_mut().remove(&u) else { return 0 };
+        let p = self.unit_pos(u);
+        if (p.x - yard.x).abs() > hx || (p.z - yard.z).abs() > hz {
+            return 0;
+        }
+        self.move_to(u, exit, 0);
+        OPT_SHIFT
+    }
     pub fn build(&self, u: c_int, def: c_int, p: Vec3, facing: i32, opt: i16) -> c_int {
         let mut a = p.arr();
         let mut c = SBuildUnitCommand {
             unitId: u,
             groupId: -1,
-            options: opt,
+            options: opt | self.leave(u),
             timeOut: NO_TIMEOUT,
             toBuildUnitDefId: def,
             buildPos_posF3: a.as_mut_ptr(),
@@ -1432,6 +1459,7 @@ impl Game {
         self.order(COMMAND_UNIT_STOP, &mut c, || format!("{u}"))
     }
     pub fn move_to(&self, u: c_int, p: Vec3, opt: i16) -> c_int {
+        self.pads.borrow_mut().remove(&u);
         let mut a = p.arr();
         let mut c = SMoveUnitCommand {
             unitId: u,
@@ -1457,6 +1485,7 @@ impl Game {
         r
     }
     pub fn fight_to(&self, u: c_int, p: Vec3, opt: i16) -> c_int {
+        self.pads.borrow_mut().remove(&u);
         let mut a = p.arr();
         let mut c = SFightUnitCommand {
             unitId: u,
@@ -1504,7 +1533,7 @@ impl Game {
         let mut c = SGuardUnitCommand {
             unitId: u,
             groupId: -1,
-            options: opt,
+            options: opt | self.leave(u),
             timeOut: NO_TIMEOUT,
             toGuardUnitId: target,
         };
@@ -1514,7 +1543,7 @@ impl Game {
         let mut c = SRepairUnitCommand {
             unitId: u,
             groupId: -1,
-            options: opt,
+            options: opt | self.leave(u),
             timeOut: NO_TIMEOUT,
             toRepairUnitId: target,
         };
@@ -1527,7 +1556,7 @@ impl Game {
         let mut c = SReclaimUnitUnitCommand {
             unitId: u,
             groupId: -1,
-            options: opt,
+            options: opt | self.leave(u),
             timeOut: NO_TIMEOUT,
             toReclaimUnitId: target,
         };
@@ -1537,7 +1566,7 @@ impl Game {
         let mut c = SReclaimFeatureUnitCommand {
             unitId: u,
             groupId: -1,
-            options: opt,
+            options: opt | self.leave(u),
             timeOut: NO_TIMEOUT,
             toReclaimFeatureId: f,
         };
@@ -1548,7 +1577,7 @@ impl Game {
         let mut c = SReclaimAreaUnitCommand {
             unitId: u,
             groupId: -1,
-            options: opt,
+            options: opt | self.leave(u),
             timeOut: NO_TIMEOUT,
             pos_posF3: a.as_mut_ptr(),
             radius: r,
@@ -1559,7 +1588,7 @@ impl Game {
         let mut c = SResurrectUnitCommand {
             unitId: u,
             groupId: -1,
-            options: opt,
+            options: opt | self.leave(u),
             timeOut: NO_TIMEOUT,
             toResurrectFeatureId: f,
         };
@@ -1570,7 +1599,7 @@ impl Game {
         let mut c = SResurrectAreaUnitCommand {
             unitId: u,
             groupId: -1,
-            options: opt,
+            options: opt | self.leave(u),
             timeOut: NO_TIMEOUT,
             pos_posF3: a.as_mut_ptr(),
             radius: r,

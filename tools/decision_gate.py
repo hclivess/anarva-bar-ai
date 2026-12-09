@@ -405,6 +405,7 @@ def faults(path):
     generic(add, same, states, stats, tech, came, know, stances, path)
     tending(add, care, estore, force, stats, tech, stances)
     starved(add, stores)
+    banked(add, stores)
     concept(add, null, total, first_null, nums)
     end = max([f for f in stats] + [0])
     shape = {"end": end, "tags": {t: [n, null[t]] for t, n in total.items()}, "keys": {}}
@@ -478,12 +479,12 @@ def attrition(add, built, path):
             one[(m[4], m[5])].append((int(m[1]) * 60 + int(m[2])) * FPS)
     # killer: one unit of theirs went on killing ours, minute after minute, and nothing of ours ended it
     long_ = sorted(((len(fs), k, i, fs) for (k, i), fs in one.items()
-                    if len(fs) >= 2 * REPEAT and fs[-1] - fs[0] >= WASTE * 60 * FPS), reverse=True)
+                    if len(fs) >= 2 * REPEAT and len({f // (60 * FPS) for f in fs}) >= REPEAT), reverse=True)
     for n, k, i, fs in long_[:SHOWN]:
         add("killer", f"one unit of theirs went on killing ours and was left alive: {k}#{i}",
             f"{n} of ours from {mm(fs[0])} to {mm(fs[-1])}", fs[0], gate="killer")
     if len(long_) > SHOWN:
-        add("killer", f"{len(long_) - SHOWN} more units of theirs that each killed {2 * REPEAT} or more of ours over {WASTE} minutes or more",
+        add("killer", f"{len(long_) - SHOWN} more units of theirs that each killed {2 * REPEAT} or more of ours in {REPEAT} minutes or more",
             f"{sum(e[0] for e in long_[SHOWN:])} of ours", long_[SHOWN][3][0], gate="killer")
     # turned: what killed ours was of a kind we make (our dead raised or taken by them, or our own fire)
     own = collections.Counter()
@@ -708,13 +709,39 @@ def starved(add, stores):
         elif ec and e * 20 < ec and dm > 0:
             bad.append(b)
             of[b] = ("energy", "metal", dm)
-    for r in [r for r in runs_of(bad) if len(r) >= STALL][:SHOWN]:
+    # a spell is of one store: the same store empty minute after minute (v1a41 16:00-18:00 read as one spell of the
+    # energy store, though it was the metal store at 17:00 and 18:00)
+    spells = []
+    for r in runs_of(bad):
+        for m in r:
+            if spells and spells[-1][-1] == m - 1 and of[spells[-1][-1]][0] == of[m][0]:
+                spells[-1].append(m)
+            else:
+                spells.append([m])
+    for r in [r for r in spells if len(r) >= STALL][:SHOWN]:
         thrown = collections.Counter()
         for m in r:
             thrown[of[m][1]] += of[m][2]
         add("starved", "one resource thrown away while the store of the other stood empty",
             f"{len(r)} minutes, {r[0]}:00 to {r[-1]}:00; the {of[r[0]][0]} store empty, thrown away "
             + ", ".join(f"{v} {k}" for k, v in thrown.items()), r[0] * minute)
+
+
+def banked(add, stores):
+    """a store that filled minute after minute and stood over half full: what was made was not spent, whatever held
+    the spending. Names no resource, no kind and no cause (v1a41 6:00-14:00: the metal store 144 -> 1,770 of 1,825
+    while a Construction Vehicle working from the Vehicle Plant's pad held the plant's next unit for five minutes and
+    the army fell from 1,320 to 617 metal; no gate named it, `waste` saw only the 890 thrown away at the end)."""
+    minute = 60 * FPS
+    ms = sorted(stores)
+    for name, at in (("metal", 0), ("energy", 2)):
+        up = [b for a, b in zip(ms, ms[1:]) if b == a + 1 and stores[b][at] > stores[a][at]]
+        for r in [r for r in runs_of(up) if len(r) >= STALL][:SHOWN]:
+            cur, cap = stores[r[-1]][at], stores[r[-1]][at + 1]
+            if cap and cur * 2 > cap:
+                add("banked", "a store filled minute after minute and stood over half full: made and not spent",
+                    f"{len(r)} minutes, {r[0] - 1}:00 to {r[-1]}:00; the {name} store {stores[r[0] - 1][at]} -> {cur} of {cap}",
+                    (r[0] - 1) * minute)
 
 
 def sign(f):

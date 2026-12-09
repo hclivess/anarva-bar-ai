@@ -653,12 +653,13 @@ fault of these gates (each fault carries its `gate`; the full list with its evid
 | `extractors` | our extractor count falling in minutes the army stood at home (`defend`, `intercept`, `retreat`); the count never passing an early peak again (`[ANV-CARE] mex=`, else `[HARNESS] tech`) |
 | `passive` | three minutes or more at home (`defend`, `intercept`, `retreat`) while our army held more metal than theirs, by the harness truth (`[HARNESS] stats army_m` of both teams); v1a38: 14:00 to 21:00 |
 | `turned` | our deaths to units of kinds we make: our dead raised or taken against us, or our own fire (the capture's `blind.txt`) |
-| `killer` | one unit of theirs that killed 6 or more of ours over 3 minutes or more and was left alive (the capture's `blind.txt`): what kills us goes on unanswered |
+| `killer` | one unit of theirs that killed 6 or more of ours, in 3 or more different minutes, and was left alive (v1a41: Banisher #16865 killed 15 of ours in 2:56 and the three-minute span missed it) (the capture's `blind.txt`): what kills us goes on unanswered |
 | `repair` | three minutes or more with things of ours left hurt (not hit for a minute) and no builder repairing (`[ANV-CARE] hurt= repairing=`) |
 | `idle` | three minutes or more with a builder standing with no job at the sample (`[ANV-CARE] idle=`) |
 | `wrecks` | three minutes or more in which metal died on the field (both sides, `[HARNESS] stats`) and no builder reclaimed or raised (`[ANV-CARE] reclaiming=`) |
 | `stall` | three samples or more running with the energy store under a twentieth full (`[HARNESS] stats e=`) |
 | `starved` | three minutes or more running with one store under a twentieth full while the other resource was thrown away in that minute (`[HARNESS] stats m= e= m_excess= e_excess=`): what was made too much of was made in place of what everything waited on |
+| `banked` | a store (either one) that rose minute over minute for three minutes or more and ended over half full (`[HARNESS] stats m= e=`): what was made was not spent, whatever held the spending (v1a41 6:00-13:00: metal 144 -> 1,770 of 1,825 while a Construction Vehicle working from the Vehicle Plant's pad held the plant's next unit for five minutes) |
 | `concept` | a broken concept, by no name: any part most of whose lines say it did nothing (none, nothing, dropped, refused, skipped...), and any number in any line that is not a number or 1,000 times its own key's usual size (v1a38: commander job values of -50,868,828 at `risk=27,704,844`, `army_d=NaN`, raid planning answering `none` 556 times of 569, the commander's rescue 290 of 292) |
 
 The gate feeds itself. Every game it reads is written into `runs/concept_book.json` (each part's lines and how many
