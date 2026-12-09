@@ -4146,7 +4146,7 @@ impl Brain {
                 // builds nothing standing either, and stood till dead for nothing; walked, the raider chases it off our
                 // buildings and help or another target may still save it (v1a20 replayed to 20:00: 399 of 711 stays had
                 // no job, 33 builders lost, 30 within 0.6 s of a stay; armck #5675 stood idle 11.4 s off its cover, f=5355)
-                let produces = matches!(o.job, Job::Build { .. } | Job::Assist(_) | Job::Reclaim(_));
+                let produces = matches!(o.job, Job::Build { .. } | Job::Assist(_) | Job::Repair(_) | Job::Reclaim(_));
                 if com.is_none() && produces && (t_go >= t_die || rate * 2.0 * t_go >= d.value(self.defs.e_per_m)) {
                     stay_why = format!(
                         " fire={fire:.0} hp={hp:.0} t_go={t_go:.1} work={:.0} worth={:.0} job={}",
@@ -4156,6 +4156,7 @@ impl Brain {
                             Job::None => "none",
                             Job::Build { .. } => "build",
                             Job::Assist(_) => "assist",
+                            Job::Repair(_) => "repair",
                             Job::Reclaim(_) => "reclaim",
                             Job::Move(_) => "move",
                             Job::Fight(_) => "fight",
@@ -4856,7 +4857,8 @@ impl Brain {
             .filter(|o| {
                 o.done
                     && (o.job == Job::None
-                        || matches!(o.job, Job::Assist(_)) && g.frame - o.job_frame >= SLOW
+                        // (a repairer as a helper: weighed again for a job that pays more than the health it gives back)
+                        || matches!(o.job, Job::Assist(_) | Job::Repair(_)) && g.frame - o.job_frame >= SLOW
                         // a reclaim order is held once the slowest order yet could have arrived (`order_delay`, measured)
                         || matches!(o.job, Job::Reclaim(_))
                             && g.unit_order_count(o.id) == 0
@@ -4897,9 +4899,9 @@ impl Brain {
         // kept while the builder lives and waits (a helper just weighed is out of `idle` for a slow update)
         let own = &self.world.own;
         self.weighed_on
-            .retain(|id, _| own.get(id).is_some_and(|o| matches!(o.job, Job::Assist(_) | Job::None)));
+            .retain(|id, _| own.get(id).is_some_and(|o| matches!(o.job, Job::Assist(_) | Job::Repair(_) | Job::None)));
         let waits = |o: &crate::world::Own| {
-            matches!(o.job, Job::Assist(_))
+            matches!(o.job, Job::Assist(_) | Job::Repair(_))
                 || o.job == Job::None && self.found_nothing.contains_key(&o.id)
         };
         let weighed = |o: &crate::world::Own| {
@@ -5157,7 +5159,7 @@ impl Brain {
             .world
             .own
             .get(&bid)
-            .is_some_and(|o| matches!(o.job, Job::Assist(_)))
+            .is_some_and(|o| matches!(o.job, Job::Assist(_) | Job::Repair(_)))
             || g.unit_order_count(bid) > 0;
         // the kept plan first, while nothing it rests on changed; a pick cut short is a full pick under way
         let fresh = self.pick_jobs.as_ref().is_none_or(|p| p.0 != bid);
@@ -5176,7 +5178,7 @@ impl Brain {
             .world
             .own
             .get(&bid)
-            .is_some_and(|o| matches!(o.job, Job::Assist(_)) || o.job == Job::None && found_none);
+            .is_some_and(|o| matches!(o.job, Job::Assist(_) | Job::Repair(_)) || o.job == Job::None && found_none);
         if fresh && waits {
             let eco = self.eco(g);
             let key = self.pick_key(g, &eco);
@@ -5190,7 +5192,7 @@ impl Brain {
             });
             if same {
                 if let Some(o) = self.world.own.get_mut(&bid) {
-                    if matches!(o.job, Job::Assist(_)) {
+                    if matches!(o.job, Job::Assist(_) | Job::Repair(_)) {
                         o.job_frame = g.frame;
                     }
                 }
@@ -6773,7 +6775,7 @@ impl Brain {
         }
         if helping && !jobs.iter().any(|j| j.value > 0.0) {
             if let Some(o) = self.world.own.get_mut(&bid) {
-                if matches!(o.job, Job::Assist(_)) {
+                if matches!(o.job, Job::Assist(_) | Job::Repair(_)) {
                     o.job_frame = g.frame;
                 } else {
                     // on an order that is no job of ours (a guard, a walk): weighed, and nothing came up
@@ -6865,6 +6867,11 @@ impl Brain {
                     o.job_frame = g.frame;
                 }
                 self.search_end(bid, "assist");
+                return;
+            }
+            // no job pays and no frame to help: a unit of ours that was hit is health to give back, for nothing
+            if self.repair_pick(g, bid) {
+                self.search_end(bid, "repair");
                 return;
             }
             self.found_nothing.insert(bid, g.frame);
@@ -8424,6 +8431,96 @@ impl Brain {
             room -= d.cost_m;
             self.eat(g, lid, lpos, &d, eco.p_m, again, h);
         }
+    }
+
+    /// A builder with nothing that pays to build or help repairs the unit of ours whose lost health it gives back
+    /// soonest for its time: the unit's worth times the share of health it lacks, over the walk and the repair (the
+    /// engine adds `repairSpeed / buildTime` of the unit's health a second, `repairSpeed` the builder's build power when
+    /// its def sets none; free in BAR, `modrules.lua` repair `energyCostFactor = 0`). Standing idle gives back nothing,
+    /// so the best repair is taken; a job that pays takes the builder back at its next weighing (`Job::Repair` waits as
+    /// a helper does). The engine repairs on its own only for a builder idle with the hurt unit in reach, and ours were
+    /// never idle there: `rep_hp` 0 in v1a22, 379 in v1a21, 1,312 in v1a20 while 63% of our build power stood unused
+    /// (`/api/view/totals`). The Comet Catcher 1v1 winners repair: ea25036b's commander its Solars at 2:00 and an
+    /// extractor at 4:00, towers and a Construction Turret at 14-15:00; 18a2046b's Construction Vehicles their Beamers in
+    /// the fight at 11-12:00 (runs/replays_deep.db `d_cmd` REPAIR on finished units, 53 and 25 orders). Event-based: a
+    /// unit enters `hurt` when hit, leaves at its most health or its death; weighed only when a builder found nothing
+    pub(crate) fn repair_pick(&mut self, g: &mut Game, bid: i32) -> bool {
+        let Some((bpos, d)) = self
+            .world
+            .own
+            .get(&bid)
+            .and_then(|o| self.def(o.def).filter(|d| d.can_repair && d.build_speed > 0.0).map(|d| (o.pos, d.clone())))
+        else {
+            return false;
+        };
+        let ev = self.defs.e_per_m;
+        // (rate bound, id, worth back, repair seconds, position, reach): the least walk bounds the rate from above
+        let mut cands: Vec<(f32, i32, f32, f32, Vec3, f32)> = Vec::new();
+        let hurt: Vec<i32> = self.hurt.iter().copied().collect();
+        for h in hurt {
+            let Some((hpos, hd)) = self
+                .world
+                .own
+                .get(&h)
+                .filter(|q| q.done && h != bid)
+                .and_then(|q| self.def(q.def).map(|hd| (q.pos, hd.clone())))
+            else {
+                self.hurt.remove(&h);
+                continue;
+            };
+            let hp = g.unit_health(h);
+            if hp <= 0.0 || hp >= hd.health {
+                self.hurt.remove(&h);
+                continue;
+            }
+            let miss = (hd.health - hp) / hd.health.max(f32::EPSILON);
+            let worth = hd.value(ev) * miss;
+            let secs = miss * hd.build_time / d.build_speed;
+            let reach = d.build_distance + hd.radius;
+            let least = (bpos.d2(&hpos) - reach).max(0.0) / d.speed.max(f32::EPSILON);
+            if !d.mobile && least > 0.0 {
+                continue;
+            }
+            cands.push((worth / (least + secs).max(f32::EPSILON), h, worth, secs, hpos, reach));
+        }
+        cands.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        // the engine's path asked only while a bound can still beat the best rate found
+        let mut best: Option<(f32, i32, f32, f32, f32)> = None;
+        for (bound, h, worth, secs, hpos, reach) in cands {
+            if best.is_some_and(|b| bound <= b.0) {
+                break;
+            }
+            let walk = if bpos.d2(&hpos) <= reach + 1.0 || !d.mobile {
+                0.0
+            } else {
+                let _t = TimeOnDrop::new(self, "repair.walk");
+                self.travel_secs(g, &d, bpos, hpos)
+            };
+            if !walk.is_finite() {
+                continue;
+            }
+            let rate = worth / (walk + secs).max(f32::EPSILON);
+            if best.is_none_or(|b| rate > b.0) {
+                best = Some((rate, h, worth, secs, walk));
+            }
+        }
+        let Some((rate, h, worth, secs, walk)) = best else {
+            return false;
+        };
+        g.repair(bid, h, 0);
+        if let Some(o) = self.world.own.get_mut(&bid) {
+            o.job = Job::Repair(h);
+            o.job_frame = g.frame;
+            o.spend = 0.0;
+        }
+        g.log(&format!(
+            "[ANV-REPAIR] f={} u={bid} {} repairs #{h} {} worth={worth:.0} in {secs:.0} s + walk {walk:.0} s rate={rate:.2} hurt={}",
+            g.frame,
+            d.name,
+            self.world.own.get(&h).and_then(|q| self.def(q.def)).map_or("?", |x| x.name.as_str()),
+            self.hurt.len()
+        ));
+        true
     }
 
     /// Eat an idle lab: none of its units is worth its cost (`factories`), so the lab is metal standing idle; reclaimed,

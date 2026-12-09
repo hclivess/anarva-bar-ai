@@ -168,7 +168,7 @@ its job list (`pick_jobs`) and the plans already played (`plan_seen`) kept; othe
 7. **Log:** `[ANV-PICK] f= u= H= pM= pE= dem=m/e upkeep= mInc= mFull= spend= room= nosite= | what:name@x,z v= t= note`
    (econ.rs:6539): the top three jobs, then the best of each other kind. `nosite=` names the options with no site found
    this pick (`site_miss`).
-8. A producing lab worth more than the lead job takes the builder (`assist_lab`, [Lab assist](#lab-assist-assist_lab-jobsnanors)). No positive job: the builder waits (`found_nothing`). Otherwise the first job is ordered (econ.rs:5529-5570): `g.build(builder, def,
+8. A producing lab worth more than the lead job takes the builder (`assist_lab`, [Lab assist](#lab-assist-assist_lab-jobsnanors)). No positive job and no lab to help: the builder repairs the hurt unit of ours that gives back the most worth a second (`repair_pick`: value x missing health share over the walk and the engine's repair time; free in BAR; `Job::Repair` then waits as a helper does), else it waits (`found_nothing`). Otherwise the first job is ordered (econ.rs:5529-5570): `g.build(builder, def,
    pos, facing)` (facing from `facing_for`, [labs.md](labs.md)); a non-zero return is logged `[ANV-ORDER] f= u= build
    <name> at (x,y,z) ret=` (econ.rs:6587). The builder's older watch and late entries are dropped, the new order goes on
    the [order watch](orders.md), the site is claimed, and the builder records `spend = cost / busy` and

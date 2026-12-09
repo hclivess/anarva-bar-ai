@@ -397,27 +397,31 @@ fn value_why(
     // 2:31: 1415ee6a TM_SlickLikeVik, armck at (2992,112)); the first constructor stands when the commander has built
     // the lab and the lab the constructor, the fastest pair among its options
     let t_left = std::time::Instant::now();
-    let first_con = first_con_of(b, com);
+    let n = items.len();
+    let lim: Vec<f32> = (0..n).map(|i| their_t[i].min(ally_t[i]).min(h)).collect();
+    // the commander first builds the places in its reach and the lab (`opening`): the first constructor stands after
+    // both, and the route walks from the start after the lab
+    let (near, lab) = opening(b, com, c, &items, &net, &|i| lim[i]);
+    let first_con = first_con_of(b, com).map(|(_, s, u)| (lab + s, u));
     // and in a game of two, what they hold counts against us as much as what we hold counts for us: a place the
     // commander leaves is the first constructor's if it is there first, else their income from when they stand on it
     // (the winners took the contested middle first and the safe corner last)
-    let n = items.len();
+    // our constructors stand from when the commander has built its first places and the lab, and the lab keeps making
+    // them, as theirs (`their_times`): a place is the constructors' by the first one's straight walk to it from the start
+    // (`walks_from`, made once per candidate). Walked as one route per candidate, the start search made 279,713 walk
+    // calls in its minute (perf_check on v1a04, 2026-12-09), and every place off the route read as theirs
+    let mut con_t = vec![f32::INFINITY; n];
+    if let Some((t, u)) = first_con {
+        let w0 = walks_from(b, g, u, c, &items);
+        for i in (0..n).filter(|i| !near.iter().any(|x| x.0 == *i)) {
+            con_t[i] = t + w0[i] + items[i].2 / u.build_speed.max(f32::EPSILON);
+        }
+    }
     let left_to: Vec<(f32, String)> = (0..n)
         .map(|i| {
             let theirs = their_t[i];
             let ally = ally_t[i];
-            // walked only when the walk can matter: no walk is shorter than its least (`least_s`), and a place done later
-            // is worth no more (`com_route`), so one the constructor can't reach first, or that earns nothing even reached
-            // at its least, is not asked of the engine (a path query each, for every place from every candidate start)
-            let ours = first_con.map_or(f32::INFINITY, |(t, u)| {
-                let build = items[i].2 / u.build_speed.max(f32::EPSILON);
-                let lb = t + least_s(u, c, &items[i].0) + build;
-                if lb >= theirs.min(ally).min(h) || net(i, lb) <= 0.0 {
-                    lb
-                } else {
-                    t + walks_from(b, g, u, c, &items)[i] + build
-                }
-            });
+            let ours = con_t[i];
             let (x, z) = (items[i].0.x, items[i].0.z);
             if ours < theirs && ours < ally && ours < h && net(i, ours) > 0.0 {
                 (net(i, ours), format!("con({x:.0},{z:.0})@{ours:.0}"))
@@ -466,9 +470,10 @@ fn value_why(
         step_memo.borrow_mut()[a * n + i] = Some(v);
         v
     };
-    let lim: Vec<f32> = (0..n).map(|i| their_t[i].min(ally_t[i]).min(h)).collect();
     // what taking a place adds over leaving it (to the constructor or to them)
     let gain = |i: usize, t: f32| net(i, t) - left_to[i].0;
+    // the places in reach, taken before the lab
+    let near_sum: f32 = near.iter().map(|&(i, t)| gain(i, t)).sum();
     // a route's worth from a point reached (the place it stands at, the clock, the worth so far), each place after it
     // done before their side and the horizon and adding something; None if one is not
     let go = |(mut at, mut clock, mut sum): (usize, f32, f32),
@@ -504,14 +509,15 @@ fn value_why(
         Out(usize),
         To(usize, usize),
     }
-    let mut best_route: (f32, Vec<usize>) = (0.0, Vec::new());
+    let mut best_route: (f32, Vec<usize>) = (near_sum, Vec::new());
     // only the places it can stand on before their side and the horizon: walked to first it is there soonest, and a
     // place it can't take first it can't take after another step (on Comet Catcher Remake most of the map's places)
     // (one whose least step from the start is past that already is not walked)
     let can: Vec<usize> = (0..n)
         .filter(|&i| {
-            items[i].2 / com.build_speed.max(f32::EPSILON) + least_s(com, c, &items[i].0) < lim[i]
-                && st(n, i) < lim[i]
+            !near.iter().any(|x| x.0 == i)
+                && lab + items[i].2 / com.build_speed.max(f32::EPSILON) + least_s(com, c, &items[i].0) < lim[i]
+                && lab + st(n, i) < lim[i]
         })
         .collect();
     if bound {
@@ -521,11 +527,11 @@ fn value_why(
         // any route adds is then the most gain whose build seconds fit there, a place's gain taken at its best moment in
         // its window (a cost paid later is worth less, so a dear place can gain more late) and the last place cut to
         // the time left. Every place's gain summed at once searched 450 of 476 candidates' routes (vs113 tape, 12:00)
-        let latest = can.iter().map(|&i| lim[i]).fold(0.0f32, f32::max);
+        let latest = can.iter().map(|&i| lim[i]).fold(lab, f32::max) - lab;
         let mut by: Vec<(f32, f32)> = can
             .iter()
             .map(|&i| {
-                let g = gain(i, st(n, i)).max(gain(i, lim[i])).max(0.0);
+                let g = gain(i, lab + st(n, i)).max(gain(i, lim[i])).max(0.0);
                 (g, items[i].2 / com.build_speed.max(f32::EPSILON))
             })
             .filter(|x| x.0 > 0.0)
@@ -558,7 +564,7 @@ fn value_why(
         sorted.sort_by(|a, b| a.total_cmp(b));
         // the clock at each step k: the k shortest steps after the first
         let mut slot_t = vec![0.0f32; sorted.len()];
-        let mut clock = 0.0f32;
+        let mut clock = lab;
         for (k, s) in sorted.iter().enumerate() {
             if k > 0 {
                 clock += s;
@@ -572,8 +578,8 @@ fn value_why(
         let mut weighed: Vec<(f32, usize)> = can
             .iter()
             .filter_map(|&i| {
-                let last = slot_t.iter().rposition(|&t| st(n, i).max(t) < lim[i])?;
-                let g = gain(i, st(n, i)).max(gain(i, lim[i]));
+                let last = slot_t.iter().rposition(|&t| (lab + st(n, i)).max(t) < lim[i])?;
+                let g = gain(i, lab + st(n, i)).max(gain(i, lim[i]));
                 (g > 0.0).then_some((g, last))
             })
             .collect();
@@ -588,7 +594,7 @@ fn value_why(
         }
         let most = most.min(slots);
         spent(b, "start_bound", t_route);
-        return (left + most, String::new());
+        return (left + near_sum + most, String::new());
     }
     // the moves taken from a route depend on that route alone, so two first places whose climbs meet at one route end
     // where the first ended: each route met is kept with the end its climb reached, and a climb that meets one stops
@@ -598,7 +604,7 @@ fn value_why(
     let mut ends: Vec<(f32, Vec<usize>)> = Vec::new();
     for start in std::iter::once(None).chain(can.iter().copied().map(Some)) {
         let mut route: Vec<usize> = start.into_iter().collect();
-        let Some(mut here) = go((n, 0.0, 0.0), &mut route.iter().copied()) else {
+        let Some(mut here) = go((n, lab, near_sum), &mut route.iter().copied()) else {
             continue;
         };
         let mut climbed: Vec<Vec<usize>> = Vec::new();
@@ -611,7 +617,7 @@ fn value_why(
             climbed.push(route.clone());
             let len = route.len();
             // the point after each first k steps
-            let mut pre = vec![(n, 0.0f32, 0.0f32)];
+            let mut pre = vec![(n, lab, near_sum)];
             for &i in &route {
                 let (at, clock, sum) = pre[pre.len() - 1];
                 let c = clock + st(at, i);
@@ -692,8 +698,8 @@ fn value_why(
         }
     }
     // the route that won, each place with when it is done
-    let mut best = (best_route.0, Vec::new());
-    let (mut at, mut clock) = (n, 0.0f32);
+    let mut best = (best_route.0, near.clone());
+    let (mut at, mut clock) = (n, lab);
     for &i in &best_route.1 {
         clock += st(at, i);
         best.1.push((i, clock));
@@ -754,10 +760,16 @@ fn their_times(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h: f32) 
     match (from, other) {
         (Some(q), _) => {
             let mut t = vec![f32::INFINITY; items.len()];
-            for (i, ti) in com_route(b, g, items, &net, their, q, h) {
+            let (route, lab) = com_route(b, g, items, &net, their, q, h);
+            for &(i, ti) in &route {
                 t[i] = ti;
             }
-            if let Some((ct, u)) = first_con_of(b, their) {
+            // their constructors stand from when their commander has built the lab after its first places; their lab
+            // keeps making them (BARb's and the winners' labs make 2-3 before the army), so a place is theirs by the
+            // first constructor's straight walk to it from the start, as if one went to each. Walked as one route, every
+            // place off it read as never theirs: each deadline went to the horizon and the route search grew to all 72
+            // places of the map, ~1 s a candidate (sim, v1a22 tape, 2026-12-09)
+            if let Some((ct, u)) = first_con_of(b, their).map(|(_, c, u)| (lab + c, u)) {
                 for (i, ti) in t.iter_mut().enumerate() {
                     *ti = ti.min(
                         ct + { let _t = super::econ::TimeOnDrop::new(b, "start.their_con"); walk(u, &q, &items[i].0) }
@@ -1249,11 +1261,33 @@ fn com_route(
     u: &Def,
     q: Vec3,
     h: f32,
+) -> (Vec<(usize, f32)>, f32) {
+    // the places in reach of the start and the lab first (`opening`), then the walk
+    let (out, lab) = opening(b, u, &q, items, net, &|_| h);
+    (walk_route(b, g, items, net, u, q, h, lab, out), lab)
+}
+
+/// One builder `u`'s walk from `q`, setting out at `t0` with the places `out` already its (item, when done): it takes
+/// next the place that earns the most per second of walk and build, while it pays. The commander's after its opening
+/// (`com_route`), and the first constructor's from the lab: one constructor walks one route. Timed from the start
+/// straight to each place on its own, the first constructor stood at every place at once (v1a22 `[ANV-START] cand
+/// (798,2392) ... con(2992,208)@159 con(1200,288)@131 con(880,608)@111 con(2256,496)@142 ...`), and the start's value
+/// was a race of that one constructor against theirs at dozens of places, decided by seconds
+#[allow(clippy::too_many_arguments)]
+fn walk_route(
+    b: &Brain,
+    g: &Game,
+    items: &[Item],
+    net: &dyn Fn(usize, f32) -> f32,
+    u: &Def,
+    q: Vec3,
+    h: f32,
+    t0: f32,
+    mut out: Vec<(usize, f32)>,
 ) -> Vec<(usize, f32)> {
-    let mut out = Vec::new();
-    let (mut at, mut clock) = (q, 0.0f32);
+    let (mut at, mut clock) = (q, t0);
     let mut from: Option<usize> = None;
-    let mut left: Vec<usize> = (0..items.len()).collect();
+    let mut left: Vec<usize> = (0..items.len()).filter(|i| !out.iter().any(|o| o.0 == *i)).collect();
     // the walk between two places: they are the map's spots and Tidal sites, a set the map bounds, so each walk is kept
     // for the game (`route_walks`); the first leg, from the start, is asked afresh. Asked again at each step for every
     // place (twice a comparison), their commander's route was ~9500 path queries on one frame each time their base was
@@ -1344,6 +1378,7 @@ impl Brain {
         };
         let net = |i: usize, t: f32| items[i].1 * worth(t) - items[i].3 * (-rate * t).exp();
         com_route(self, g, items, &net, their, q, h)
+            .0
             .into_iter()
             .map(|(i, t)| (items[i].0, t))
             .collect()
@@ -1366,9 +1401,9 @@ fn grid(r: Rect, step: f32) -> Vec<Vec3> {
     out
 }
 
-/// The first constructor a commander `com` stands up: (seconds until it stands, its def) - the commander builds the
-/// lab and the lab the constructor, the fastest pair among its options
-fn first_con_of<'a>(b: &'a Brain, com: &Def) -> Option<(f32, &'a Def)> {
+/// The first constructor a commander `com` stands up: (the commander's seconds on the lab, the lab's on the
+/// constructor, its def) - the commander builds the lab and the lab the constructor, the fastest pair among its options
+fn first_con_of<'a>(b: &'a Brain, com: &Def) -> Option<(f32, f32, &'a Def)> {
     com.options
         .iter()
         .filter_map(|&o| b.def(o))
@@ -1384,13 +1419,37 @@ fn first_con_of<'a>(b: &'a Brain, com: &Def) -> Option<(f32, &'a Def)> {
                             .iter()
                             .any(|&x| b.def(x).is_some_and(|x| x.is_mex()))
                 })
-                .map(move |u| {
-                    (
-                        l.build_time / com.build_speed.max(f32::EPSILON)
-                            + u.build_time / l.build_speed,
-                        u,
-                    )
-                })
+                .map(move |u| (l.build_time / com.build_speed.max(f32::EPSILON), u.build_time / l.build_speed, u))
         })
-        .min_by(|x, y| x.0.total_cmp(&y.0))
+        .min_by(|x, y| (x.0 + x.1).total_cmp(&(y.0 + y.1)))
+}
+
+/// A commander's first seconds from `q`: the places in its build reach (no walk), each while it is done before `lim`
+/// and earns, the quickest built first, then the lab. One commander can't build the lab at the start and walk to the
+/// middle at once: weighed so, every start read its first constructor at 0:40 whatever its route, and the start with a
+/// free walk to the middle won over the one beside two spots (v1a22 `[ANV-START] best=(1378,2682)` with
+/// `com(2608,2176)@39`, while (798,2392) beside (720,2416) and (944,2368) scored -1685 and left (944,2368) to the
+/// constructor at 1:02). The Comet Catcher 1v1 winners start beside two spots, build both by 0:16, and the lab by
+/// 1:09-1:21 (runs/replays.db 57d1df6a, ea25036b). Returns the places taken with when each is done, and the clock when
+/// the lab is done (the commander walks on from `q` then); with no lab among its options, the clock after the places
+fn opening(
+    b: &Brain,
+    u: &Def,
+    q: &Vec3,
+    items: &[Item],
+    net: &dyn Fn(usize, f32) -> f32,
+    lim: &dyn Fn(usize) -> f32,
+) -> (Vec<(usize, f32)>, f32) {
+    let build = |i: usize| items[i].2 / u.build_speed.max(f32::EPSILON);
+    let mut near: Vec<usize> = (0..items.len()).filter(|&i| least_s(u, q, &items[i].0) <= 0.0).collect();
+    near.sort_by(|&a, &c| build(a).total_cmp(&build(c)).then(a.cmp(&c)));
+    let (mut out, mut clock) = (Vec::new(), 0.0f32);
+    for i in near {
+        let t = clock + build(i);
+        if t < lim(i) && net(i, t) > 0.0 {
+            clock = t;
+            out.push((i, t));
+        }
+    }
+    (out, clock + first_con_of(b, u).map_or(0.0, |x| x.0))
 }

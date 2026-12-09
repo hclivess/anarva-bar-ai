@@ -14,6 +14,8 @@ pub enum Job {
         pos: Vec3,
     },
     Assist(i32),
+    /// repairing a finished unit of ours (`repair_pick`): free in BAR (`modrules.lua` repair `energyCostFactor = 0`)
+    Repair(i32),
     Reclaim(Vec3),
     Move(Vec3),
     Fight(Vec3),

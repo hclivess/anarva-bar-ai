@@ -6,6 +6,31 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-09: v1a22 lost 34:04; nothing repaired, and the start valued a commander who never builds at home
+
+v1a22 (Armada against BARb hard Cortex, Comet Catcher Remake 1.8): the commander died at 34:04, 3,400 south of home, to a
+Triton and a Blitz that BARb's Graverobbers had raised from our wrecks. Below the same-map 1v1 winners on both from 4:00
+(metal income 13.5 against 15.8, army 216 against 547). Trade 0.23 (killed 13,722, lost 58,599). Spectator:
+[docs/spectator/v1a22.md](docs/spectator/v1a22.md). The stuck re-read acted: the first far extractor was built at 1:24.
+`fire_at` acted too: 110 leaves in the first 14 minutes, against 542 in v1a21.
+
+- **We repaired nothing** (owner: "you repair 0 unlike barb"). `/api/view/totals`: `rep_hp` 0 with 63% of our build power
+  unused. The engine repairs only for a builder idle with the hurt unit in reach, and ours are never idle there. The
+  Comet Catcher winners repair: ea25036b's commander its Solars at 2:00, an extractor at 4:00, towers and a Construction
+  Turret at 14-15:00; 18a2046b's Construction Vehicles their Beamers in the fight at 11-12:00 (`d_cmd` REPAIR). Now, when a
+  builder's search finds no job that pays and no lab to help, `repair_pick` sends it to the hurt unit of ours that gives back
+  the most worth a second: value x missing health share, over the walk and the engine's repair time. Repair is free in BAR.
+  Our units enter `hurt` when hit (`on_damaged`) and leave when whole or dead. A repairer waits as a helper does, and a job
+  that pays takes it back. Logged as `[ANV-REPAIR]`. A live flag names a game that repaired nothing while build power stood unused.
+  In memory (v1a22 tape, 12 min): the commander repaired a Construction Turret and an extractor.
+- **The start valued every place as if the commander built nothing at home first.** The winners' commanders build the 2
+  extractors in reach (0:03, 0:10) and the lab by 0:50-1:03 (57d1df6a, 18a2046b, ea25036b), and walk out only after ~2:06.
+  `opening` now puts the places in build reach and the lab first, and our constructors and theirs stand only after it. Both
+  sides' later constructors reach a place by the first one's straight walk from the start, since the lab keeps making them.
+  A single route per candidate left every place off it as never taken, and made the start search take ~1 s a candidate
+  (279,713 walk calls). The start search is now 0.65 s, against 16 s in the real v1a22 game.
+- **Gate:** every count passes. Frame time 42 ms at most, on 2 frames (FAIL), while the owner's BAR ran.
+
 ## 2026-12-09: v1a21 lost 16:28; the stuck re-read never fired, and builders reckoned raiders as firing before they arrived
 
 v1a21 (Armada against BARb hard Cortex, Comet Catcher Remake 1.8): the commander died at home to a Thud at 16:28. Below

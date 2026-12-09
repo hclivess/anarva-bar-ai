@@ -486,6 +486,9 @@ pub struct Brain {
     pub pick_queue: std::collections::VecDeque<(i32, i32)>,
     /// builders whose last weighing found nothing to take or help, and the frame of it: they wait their turn as helpers do
     pub found_nothing: BTreeMap<i32, i32>,
+    /// Our units hit and not yet seen whole again (`on_damaged` puts them in; `repair_pick` takes them out once whole or
+    /// gone, so it holds no more than our units): what a builder with nothing to do can repair
+    pub hurt: std::collections::BTreeSet<i32>,
     /// the last `jobs` answered a decision (`Brain::decided`): its best job is taken whatever its value alone, the
     /// decision having said whether, the search only where
     pub decided_now: std::cell::Cell<bool>,
@@ -1041,6 +1044,7 @@ impl Brain {
             spacing_gen: 0,
             pick_queue: Default::default(),
             found_nothing: Default::default(),
+            hurt: Default::default(),
             decided_now: Default::default(),
             no_job: Default::default(),
             base_gen: 0,
@@ -3602,6 +3606,10 @@ impl Brain {
                 d.value(self.defs.e_per_m) / d.health.max(f32::EPSILON)
             });
         self.world.damaged(g, u, attacker, dmg * per_hp, dmg);
+        // a unit of ours hit is a repair to weigh (`repair_pick`); a moving army member walks on, and is its own
+        if self.world.own.contains_key(&u) && !self.army.has(u) {
+            self.hurt.insert(u);
+        }
         // unseen as World::damaged reads it: the engine names the attacker even out of our sight and radar (rs133: a
         // Guardian killed 15 Tidals 9:27-10:00 at 0% sight; a gate on `attacker < 0` heard none of it)
         // our own shots and blasts are not theirs (rs135: our Pawns' fire and our D-gun were 'heard', spectator note)

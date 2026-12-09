@@ -1512,6 +1512,16 @@ def flags(D):
                 best = (v, u)
         return best
 
+    # nothing repaired while build power stood unused: the Comet Catcher 1v1 winners repair their towers, Solars and
+    # constructors (ea25036b's commander, 18a2046b's Construction Vehicles in the fight at 11-12:00; runs/replays_deep.db
+    # `d_cmd` REPAIR); v1a22 repaired 0 hp with 63% of its build power unused (`repair_pick`, econ.rs)
+    for tt in D.get("totals") or []:
+        if tt.get("side") == "us" and tt.get("bp_s") and tt.get("rep_hp") is not None:
+            used = (tt.get("bp_used_s") or 0) / tt["bp_s"]
+            if tt["rep_hp"] <= 0 and used < 1 and (tt.get("lost_n") or 0) > 0:
+                out.append({"part": "builders", "what": "repaired nothing while build power stood unused",
+                            "evidence": f"rep_hp=0, build power used {used:.0%}, {tt.get('lost_n', 0):.0f} units lost",
+                            "when": mm(tt.get("t") or 0)})
     A = S.get("army") or []
     # the army held back while it was the larger army (metal, from the harness), and what it reckoned they had
     held, lead, first, ratios = 0, [], None, []
