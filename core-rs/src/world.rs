@@ -257,8 +257,15 @@ impl World {
             menders.iter().any(|&(b, p, walk)| {
                 p.d2(&at) <= walk
                     && match g.unit_orders(b).first() {
-                        Some((c, q)) if *c == crate::game::CMD_REPAIR && q.len() == 1 => q[0] as i32 == u,
-                        Some((c, _)) => *c == crate::game::CMD_REPAIR || *c == crate::game::CMD_GUARD,
+                        // one target: only that one mends. A guard helps its target alone (a lab's: its builds, Recoil
+                        // `CBuilderCAI::ExecuteGuard`); read as mending every hurt unit in its walk, the hurt buildings beside
+                        // a guarded lab were asked their health at every read (v1a04 replayed, 35:00:
+                        // `Unit_getHealth@w.refresh` 2,685 of 3,171 the answer it had)
+                        Some((c, q)) if (*c == crate::game::CMD_REPAIR || *c == crate::game::CMD_GUARD) && q.len() == 1 => {
+                            q[0] as i32 == u
+                        }
+                        // an area repair mends whatever is hurt in it
+                        Some((c, _)) => *c == crate::game::CMD_REPAIR,
                         None => false,
                     }
             })

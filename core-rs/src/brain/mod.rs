@@ -404,7 +404,7 @@ pub struct Brain {
     /// per frame: one more of a fighter def, at its own cost, against the army as seen this frame (`fighter_value`)
     pub fighter_vals: memo::Memo<i32, f32>,
     /// `lab_output_value`'s fighters of a metal and energy in a lab's kinds (lab def, metal, energy, metal price, store room)
-    pub fight_of_cache: memo::Memo<(i32, u32, u32, u32, u32), f32>,
+    pub fight_of_cache: memo::Memo<(i32, u32, u32, u32, u32), (f32, i32)>,
     /// a fighter kind's force value at a whole count, for the frame (`lab_output_value`)
     pub whole_force_cache: memo::Memo<(i32, i32), (f32, f32)>,
     /// `split_value` per (lab, constructor, fighter, metal, energy, span, jobs), for the frame

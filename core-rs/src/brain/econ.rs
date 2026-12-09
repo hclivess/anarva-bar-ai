@@ -687,6 +687,13 @@ impl Brain {
             {
                 continue;
             }
+            // ...but an order of ours still on its way is the job: the queue shows the one it replaces until it arrives,
+            // and read for it at every pick of the wait, 1,382 of 1,407 queue reads a game minute were the answer already
+            // had (v1a04 replayed, 30:00: `Unit_getCurrentCommands@pick`)
+            if g.order_on_way(o.id) {
+                jobs.insert(o.id, o.job.clone());
+                continue;
+            }
             let first = g.unit_orders(o.id).into_iter().next();
             let job = match first {
                 Some((c, p)) if c < 0 && p.len() >= 3 => Job::Build {
@@ -2952,8 +2959,8 @@ impl Brain {
         // 1v1 winners did, both on Supreme Isthmus) and units of spilled metal (p_m ~0) were worth nothing
         let _ = from;
         let early = 1.0;
-        // the fighters this metal and energy make in the lab's best kind for it
-        let fight_of = |metal: f32, energy: f32| -> f32 {
+        // the fighters this metal and energy make in the lab's best kind for it, and that kind
+        let fight_of = |metal: f32, energy: f32| -> (f32, i32) {
             lab.options
                 .iter()
                 .filter_map(|&o| self.def(o))
@@ -3009,15 +3016,16 @@ impl Brain {
                     // Grabens 7 bots, Comet Catcher 3 vehicles)
                     let (secs, reached) = super::start::map_reach(self, g, d);
                     let present = reached * lasts / (lasts + secs).max(f32::EPSILON);
-                    force * present + (used - ne * d.cost_m) * eco.p_m - kept
+                    (force * present + (used - ne * d.cost_m) * eco.p_m - kept, d.id)
                 })
-                .fold(f32::MIN, f32::max)
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+                .unwrap_or((f32::MIN, -1))
         };
         // kept for the frame: the fighters of a metal and energy hang on the lab's kinds and the frame's force and store
         // alone, not on where the lab stands, and a lab kind was valued with the same metal at each site and for each lab
         // of its kind, every stream step again: 22 valuations of 36 steps of every fighter in one 53 ms frame, `lab.out`
         // 12 ms (gate23 replayed f=10561, a Construction Bot weighing the labs and a turret at our two Bot Labs)
-        let fight_of = |metal: f32, energy: f32| -> f32 {
+        let fight_of = |metal: f32, energy: f32| -> (f32, i32) {
             let key = (lab.id, metal.to_bits(), energy.to_bits(), eco.p_m.to_bits(), (eco.m_sto - eco.m_cur).to_bits());
             if let Some(v) = self.kept(&self.fight_of_cache, &key) {
                 return v;
@@ -3026,14 +3034,17 @@ impl Brain {
             self.fight_of_cache.put(key, v);
             v
         };
-        let fight0 = fight_of(metal, energy);
+        let (fight0, best_d) = fight_of(metal, energy);
         // a lab makes constructors and fighters of the rest of the metal, not one or the other: as many constructors as
         // add more by their jobs (`constructor_stream`, each later one's gain) than the fighters their metal would have
         // made (rs228: the advanced lab's Advanced Construction Bot never counted beside its fighters; gate21: one counted,
         // so the upgrades it could do in parallel read as one at a time). The metal pays for at most what it buys
         let mut best = fight0;
         let mut split = String::new();
-        for (ci, stream) in self.constructor_streams(g, eco, lab, pos).iter() {
+        let t_streams = TimeOnDrop::new(self, "lab.streams");
+        let streams = self.constructor_streams(g, eco, lab, pos);
+        drop(t_streams);
+        for (ci, stream) in streams.iter() {
             let Some(c) = self.def(*ci) else { continue };
             let by_m = metal / c.cost_m.max(f32::EPSILON);
             let afford = if c.cost_e > 0.0 {
@@ -3051,8 +3062,11 @@ impl Brain {
                 }
                 js.push(js[i] + gain - e_cost);
             }
-            // the split against their best reply, for each fighter of this lab (`split_value`)
-            for d in lab.options.iter().filter_map(|&o| self.def(o)).filter(|d| d.mobile && self.is_fighter(d)) {
+            // the split against their best reply, for the fighter this metal makes best (`split_value`). Weighed for every
+            // fighter of the lab, each at every metal level a builder's pick asked, it ran 35,826 times a game minute
+            // (v1a04 replayed, 41:00, `lab.split`): the others already lost to it at this metal, and the constructors
+            // take the same metal from each
+            for d in self.def(best_d).filter(|d| d.mobile && self.is_fighter(d)) {
                 let key = (
                     lab.id,
                     c.id,
@@ -3065,6 +3079,7 @@ impl Brain {
                 let (v, si, ti, r) = match self.kept(&self.split_cache, &key) {
                     Some(v) => v,
                     None => {
+                        let _ts = TimeOnDrop::new(self, "lab.split");
                         let v = self.split_value(g, d, c, metal, energy, &js, span, lab.build_speed);
                         self.split_cache.put(key, v);
                         v

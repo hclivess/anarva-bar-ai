@@ -780,6 +780,11 @@ impl Game {
         }
         self.unit_seen.borrow().get(&u).is_some_and(|f| f.told < f0)
     }
+    /// Any order sent to the unit is still on its way (`orders_sent`): its queue shows the one it replaces until it
+    /// arrives, and is read again at every update of the wait
+    pub fn order_on_way(&self, u: c_int) -> bool {
+        self.orders_sent.borrow().contains_key(&u)
+    }
     /// A build sent to the unit is still on its way: an idle told now is the engine's for the order before it
     pub fn build_on_way(&self, u: c_int) -> bool {
         self.orders_sent.borrow().get(&u).is_some_and(|e| e.1.is_some())

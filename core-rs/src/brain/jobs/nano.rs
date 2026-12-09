@@ -28,24 +28,15 @@ impl Brain {
                 })
                 .map(|q| (q.def, q.pos))
                 .collect();
-            let mut best: Option<(f32, f32, Vec3, String, f32)> = None;
+            // each lab valued from where it stands (the turret goes up within its build range of it), and a site searched
+            // only at the best lab, then the next while none is found: searched at every lab first, a pick with five labs
+            // spent 10 ms on the turret alone (v1a04 replayed, 40:00: `nano=10/1`, `lab.site`, `walls`)
+            let mut cands: Vec<(f32, f32, String, i32, Vec3)> = Vec::new();
             for &(ld, lp) in &labs {
                 let Some(ldef) = self.def(ld) else { continue };
-                // the site every other building takes (`site`): off the labs' door lanes and never closing a pocket.
-                // Asked of the engine alone, a turret went up flush between the Cortex lab and its Solars and an extractor
-                // and shut 35 squares a commander stands on (sim self128 team 1, 1:20, cornanotc at (6600,3272))
-                let Some(pos) = self.site(g, opt, lp, d.build_distance) else {
-                    continue;
-                };
-                // in reach: its build range to the lab's footprint edge
-                if pos.d2(&lp)
-                    > d.build_distance + (ldef.xsize.max(ldef.zsize) * 8) as f32 / 2.0
-                {
-                    continue;
-                }
                 let (ldm, _) = self.lab_draw(ldef);
                 let dm = ldm * d.build_speed / ldef.build_speed;
-                let tt = self.travel_secs(g, b, o.pos, pos);
+                let tt = self.travel_secs(g, b, o.pos, lp);
                 if !tt.is_finite() {
                     continue;
                 }
@@ -119,11 +110,23 @@ impl Brain {
                     0.0
                 };
                 let v = made - kept - eco.cost(d) - e_bought;
-                if best.as_ref().is_none_or(|x| v > x.0) {
-                    best = Some((v, tt + tb, pos, format!("[lab={} bp={:.0}/{:.0} dm={dm:.1} free={free:.1} disp={disp:.1} eBought={e_bought:.0} made={made:.0} kept={kept:.0} left={left:.0}]", ldef.name, d.build_speed, ldef.build_speed), tt));
-                }
+                cands.push((v, tb, format!("[lab={} bp={:.0}/{:.0} dm={dm:.1} free={free:.1} disp={disp:.1} eBought={e_bought:.0} made={made:.0} kept={kept:.0} left={left:.0}]", ldef.name, d.build_speed, ldef.build_speed), ld, lp));
             }
-            if let Some((v, busy, pos, note, _)) = best {
+            cands.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let best = cands.into_iter().find_map(|(v, tb, note, ld, lp)| {
+                let ldef = self.def(ld)?;
+                // the site every other building takes (`site`): off the labs' door lanes and never closing a pocket.
+                // Asked of the engine alone, a turret went up flush between the Cortex lab and its Solars and an extractor
+                // and shut 35 squares a commander stands on (sim self128 team 1, 1:20, cornanotc at (6600,3272))
+                let pos = self.site(g, opt, lp, d.build_distance)?;
+                // in reach: its build range to the lab's footprint edge
+                if pos.d2(&lp) > d.build_distance + (ldef.xsize.max(ldef.zsize) * 8) as f32 / 2.0 {
+                    return None;
+                }
+                let tt = self.travel_secs(g, b, o.pos, pos);
+                tt.is_finite().then_some((v, tt + tb, pos, note))
+            });
+            if let Some((v, busy, pos, note)) = best {
                 // a site at one lab is the turret's site: `site` marks a miss at each lab it searched, and the pick line
                 // read `nosite=armnanotc` beside the turret it took at another lab (v2a03 team 1, 20-30 min: 79 picks,
                 // `nosite=...armnanotc | nano:armnanotc@1144,792 v=680`)

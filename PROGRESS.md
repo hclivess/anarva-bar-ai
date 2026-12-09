@@ -6,6 +6,28 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-09: the perf gate passes again before v1a31
+
+`perf_check runs/v1a04/g00:0 --to 41:00` failed after 092a323. The installed code a5df419 also failed (35 ms at 33:00).
+The fixes, each named by the gate:
+
+- **`lab.split` ran 35,826 times a game minute** (41:00): the split was weighed for every fighter of a lab at every metal
+  level a pick asked. It is now weighed only for the fighter that metal makes best (`fight_of` returns that kind). The
+  most-called part now runs 12,679 times a minute.
+- **Queue reads in a pick (`Unit_getCurrentCommands@pick`): 1,382 of 1,407 got the same answer again at 30:00.** The
+  economy model read each builder's queue while our order was still on its way. It now takes the job we sent
+  (`Game::order_on_way`).
+- **`Unit_getHealth@w.refresh`: 2,685 of 3,171 the same answer at 35:00.** A builder guarding a lab was counted as
+  mending every hurt unit within its walk. A guard now mends only its target, and an area repair whatever it covers.
+- **The turret option searched a site at every lab** (`nano=10/1` at 40:00). Each lab is now valued from where it stands,
+  and a site is searched at the best lab first, then the next.
+- **The army's front weighing (`army.mode=23/3` at 34:00, 322 units of ours)** searched our buildings for each enemy at
+  each front. Each enemy's front is now found once per weighing.
+
+The gate now passes on two runs: slowest frames 33 ms and 30 ms, every question count within its limit, and no part at
+13,000 calls. In memory, bb30 is a win at 20:30. The hosted BARb DLL faults while being shut down after the game ends
+(`FAULT ... hosted AI +0xfa2c0`); this happens only in the memory host, after the result.
+
 ## 2026-12-09: v1a25-v1a30 lost; the lab read from the map, and repair modelled in memory
 
 Six real games (Armada against BARb hard Cortex), all lost. The commander was killed in each:

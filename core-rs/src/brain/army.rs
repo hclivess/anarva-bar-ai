@@ -1410,12 +1410,14 @@ impl Brain {
             if d.cost_e > 0.0 { by_m.min(e / d.cost_e) } else { by_m }
         };
         let (secs_d, reach_d) = super::start::map_reach(self, g, d);
-        // a force of `n` of `a` against `b`: (dps, hp)
-        let duel = |a: &Def, b: &Def, n: f32| (n * self.dps_vs(a, &[(b.id, 1.0)]), n * a.health);
-        // the present strengths of n of ours against k of theirs (r)
-        let present = |r: &Def, n: f32, k: f32, secs_r: f32, reach_r: f32| -> (f32, f32) {
-            let (ud, uh) = duel(d, r, n);
-            let (td, th) = duel(r, d, k);
+        // one of ours against one `r` and back (dps): a fact of the two defs, read once per kind, the counts only scale it
+        // (asked in every cell of the split's table, `dps_vs` twice a cell made `lab.out` 13 ms over 28 calls on one frame,
+        // perf_check v1a04 39:00)
+        let pair = |r: &Def| (self.dps_vs(d, &[(r.id, 1.0)]), self.dps_vs(r, &[(d.id, 1.0)]));
+        // the present strengths of n of ours against k of theirs (r, its pair dps `pr`)
+        let present = |r: &Def, pr: (f32, f32), n: f32, k: f32, secs_r: f32, reach_r: f32| -> (f32, f32) {
+            let (ud, uh) = (n * pr.0, n * d.health);
+            let (td, th) = (k * pr.1, k * r.health);
             let (ud, uh) = (ud + ctx.ours.dps, uh + ctx.ours.hp);
             let (td, th) = (td + ctx.en.dps, th + ctx.en.hp);
             let lasts = (uh / td.max(f32::EPSILON)).min(th / ud.max(f32::EPSILON));
@@ -1425,20 +1427,17 @@ impl Brain {
         };
         // their reply: the fighter of theirs that holds most against `d` at the same metal
         let n0 = n_of(0);
-        let Some((r, secs_r, reach_r)) = self
+        let Some((_, r, pr, secs_r, reach_r)) = self
             .their_fighters()
             .into_iter()
             .filter_map(|i| self.def(i))
             .map(|r| {
                 let (sr, rr) = super::start::map_reach(self, g, r);
-                (r, sr, rr)
+                let pr = pair(r);
+                let f = present(r, pr, n0, n0 * d.cost_m / r.cost_m.max(f32::EPSILON), sr, rr);
+                (share(f.1, f.0), r, pr, sr, rr)
             })
-            .max_by(|a, b| {
-                let k = |x: &(&Def, f32, f32)| n0 * d.cost_m / x.0.cost_m.max(f32::EPSILON);
-                let fa = present(a.0, n0, k(a), a.1, a.2);
-                let fb = present(b.0, n0, k(b), b.1, b.2);
-                crate::brain::army::share(fb.0, fb.1).total_cmp(&crate::brain::army::share(fa.0, fa.1))
-            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))
         else {
             return (js.last().copied().unwrap_or(0.0), js.len().saturating_sub(1), 0, -1);
         };
@@ -1458,7 +1457,7 @@ impl Brain {
             let n = n_of(si);
             let mut worst = (f32::MAX, 0.0, 0);
             for (ti, &j_t) in js.iter().enumerate() {
-                let (fs, ft) = present(r, n, k_of(ti), secs_r, reach_r);
+                let (fs, ft) = present(r, pr, n, k_of(ti), secs_r, reach_r);
                 let held = share(fs, ft);
                 let kept = held * (j_s + j_t);
                 let lead = held * j_s - (1.0 - held) * j_t;
@@ -5137,6 +5136,17 @@ impl Brain {
                     .values()
                     .filter(|o| o.done && self.def(o.def).is_some_and(|d| d.factory))
                     .count() as f32;
+                // each enemy's front (`nearest` below: the front of our building nearest it) is the same at every front
+                // weighed: found once an enemy place, not once a front. Searched over our buildings for each enemy at
+                // each front, one weighing took 23 ms (v1a04 replayed, 34:00: `army.mode=23/3`, 322 units of ours)
+                let statics: Vec<Vec3> = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|o| self.def(o.def).is_some_and(|d| !d.mobile))
+                    .map(|o| o.pos)
+                    .collect();
+                let hit_front: std::cell::RefCell<crate::det::HashMap<(u32, u32), Option<Vec3>>> = Default::default();
                 let front = cand
                     .into_iter()
                     // the front our army can stand at: not inside an enemy tower's reach, where it is shot and can't answer
@@ -5222,15 +5232,19 @@ impl Brain {
                         };
                         let nearest_front = |q: Vec3| !fronts.iter().any(|r| r.d2(&q) < p.d2(&q));
                         let nearest = |q: Vec3| {
-                            let hit = self
-                                .world
-                                .own
-                                .values()
-                                .filter(|o| self.def(o.def).is_some_and(|d| !d.mobile))
-                                .map(|o| o.pos)
-                                .min_by(|a, b| a.d2(&q).total_cmp(&b.d2(&q)));
+                            let key = (q.x.to_bits(), q.z.to_bits());
+                            let known = hit_front.borrow().get(&key).copied();
+                            let hit = known.unwrap_or_else(|| {
+                                let h = statics
+                                    .iter()
+                                    .copied()
+                                    .min_by(|a, b| a.d2(&q).total_cmp(&b.d2(&q)))
+                                    .map(front_of);
+                                hit_front.borrow_mut().insert(key, h);
+                                h
+                            });
                             match hit {
-                                Some(b) => front_of(b).d2(&p) <= 0.0,
+                                Some(f) => f.d2(&p) <= 0.0,
                                 None => nearest_front(q),
                             }
                         };
