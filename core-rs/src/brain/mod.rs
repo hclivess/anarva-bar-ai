@@ -443,6 +443,9 @@ pub struct Brain {
     /// reasoning walks from one place to all it weighs, then moves on (see `walk_len`)
     pub coarse_fields: memo::Memo<(i32, u32), Option<std::rc::Rc<(Vec<u32>, Vec<f32>)>>>,
     pub enemy_cache: std::cell::RefCell<Option<(f32, std::rc::Rc<army::EnemyCtx>)>>,
+    /// their fighters' metal made so far, as reckoned: the pace (`rate` in `enemy_ctx`) summed look by look from their
+    /// lab's start, and the time it was summed to
+    pub their_made: std::cell::Cell<(f32, f32)>,
     pub force_cache: std::cell::RefCell<Option<(f32, std::rc::Rc<army::ForceCtx>)>>,
     /// their metal income as read from their extractors seen (at least ours), and its sum over the game
     pub their_m_inc: f32,
@@ -1073,6 +1076,7 @@ impl Brain {
             spot_hold_cache: memo::Memo::new("spot_hold_cache", memo::Forget::SpotNews),
             cv_spot_cache: memo::Memo::new("cv_spot_cache", memo::Forget::SpotNews),
             enemy_cache: Default::default(),
+            their_made: Default::default(),
             force_cache: Default::default(),
             met_cache: Default::default(),
             plan_lab: Default::default(),

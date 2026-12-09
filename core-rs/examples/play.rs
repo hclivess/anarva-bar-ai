@@ -137,6 +137,8 @@ fn main() {
                 .chain(std::path::Path::new(&tape_path).ancestors().find(|a| a.ends_with("runs")).map(|r| r.join("game_files")))
                 .collect();
             let cb = tape::open_world_all(id, shared.clone());
+            // BARb's worker threads read defs where no tape is open (`UnitDef_getHeight`, barb5 3:00)
+            tape::share_defs(id, w.borrow().def_facts());
             tape::world_frame(id, -1);
             let h = SkirmishAI::host::Hosted::load(id, &dir, std::path::Path::new(&format!("{g00}/barb")), data, opts.clone(), cb)
                 .unwrap_or_else(|e| panic!("{e}"));
@@ -234,6 +236,8 @@ fn main() {
     // there (owner, 2026-12-09: "in memory replay does nothing")
     let mut uhist =
         std::io::BufWriter::new(std::fs::File::create(format!("{g00}/LuaUI/Config/live_units_hist.txt")).expect("units"));
+    let mut dhist =
+        std::io::BufWriter::new(std::fs::File::create(format!("{g00}/LuaUI/Config/live_dmg_hist.txt")).expect("dmg"));
     let mut started = false;
     let mut last_units = String::new();
     let _ = writeln!(summary, "tape: {tape_path}");
@@ -359,6 +363,20 @@ fn main() {
         }
         if f % 150 == 0 {
             let mut p = w.borrow_mut();
+            // damage dealt by each unit type so far, as the harness widget writes `live_dmg_hist.txt` (team, name, human
+            // name, hp, metal): the live page's `dmg` bar chart
+            {
+                let mut block = format!("{f}
+");
+                let dealt: Vec<_> = p.dealt.iter().map(|(&k, &v)| (k, v)).collect();
+                for ((t, d), (hp, m)) in dealt {
+                    let df = p.def(d);
+                    let human = if df.human.is_empty() { &df.name } else { &df.human };
+                    block += &format!("{t}	{}	{human}	{hp:.0}	{m:.1}
+", df.name);
+                }
+                let _ = dhist.write_all(block.as_bytes());
+            }
             for t in 0..teams {
                 let sto = p.storage(t as i32);
                 let tm = &p.teams[t];

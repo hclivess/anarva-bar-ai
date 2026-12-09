@@ -731,14 +731,33 @@ impl Brain {
         } else {
             0.0
         };
+        // nothing of their army seen yet: our own pace at their income, never their lab's full output (the lab's first
+        // minutes go into constructors, theirs as ours: summed from their lab's start at its full output, the estimate
+        // read 1,998 at 2:43 against BARb's real 146 (memory bb6) and 2,857 against 258 at 3:06 (bb7), and the army
+        // held home while 4.2x the larger). The lab's output stays the ceiling: no lab turns out more
         let rate = if shown + dead > 0.0 {
             ((shown + dead) / (self.now - up).max(1.0 / FPS)).max(mirror)
         } else {
-            cap
+            mirror
+        }
+        .min(cap);
+        // what they have made: the pace summed look by look from their lab's start (the pace of each moment, so the early
+        // minutes count at the early pace), less what we killed. Their army out of sight is in it: read off the army in
+        // sight plus one crossing's output, the estimate stood 3-7x under the truth from 6:00 on (v1a28 12:00:
+        // `budget=2483` against 5,645 of BARb's army; memory bb1 against the real BARb DLL, 14:00: 1885 against 5,330;
+        // 877 and 512 looks reckoned 1.5x or more under), and the army held home while it was the larger. The pace taken
+        // over the elapsed time instead, at once, matched the truth through 20:00 (v1a28 10:00: 3,079 against 3,140)
+        // and ran over it later, today's pace counted for the opening too (28:00: 45,729 against 28,330)
+        let made_so_far = {
+            let (t0, acc) = self.their_made.get();
+            let from = t0.max(up);
+            let acc = acc + if self.now > from { rate * (self.now - from) } else { 0.0 };
+            self.their_made.set((self.now.max(t0), acc));
+            acc
         };
-        // the force we meet: what stands of what we saw, and what that pace adds while their fastest raider crosses -
+        // the army we meet: what stands of what they made, and what their pace adds while their fastest raider crosses -
         // the moment our own force is taken at (`our_force_met`, our labs' pace likewise)
-        let budget = (shown + rate * meet).min((made - dead).max(shown));
+        let budget = (made_so_far - dead).max(shown) + rate * meet;
         // what a look at them would show: what they earned that nothing seen accounts for - their buildings and labs,
         // their constructors (seen or killed), their army (seen or killed). Not a guess of where it went: the metal we
         // can't place (their store is in it too, and a look doesn't show it - a player can't tell it apart either)
@@ -842,7 +861,7 @@ impl Brain {
             })
             .collect();
         self.prior_note.replace(format!(
-            "[inc={:.1}(seen={:.1} com={:.1} floor={:.1}) earned={so_far:.0} static={seen_static:.0} builders={seen_b:.0} shown={shown:.0} dead={dead:.0} rate={rate:.2} mirror={mirror:.2} cap={cap:.2} up={up:.0} made={:.0} budget={budget:.0} unplaced={unplaced:.0} bound={bound_m:.0} fs={:.0} fe={:.0} mix={}]",
+            "[inc={:.1}(seen={:.1} com={:.1} floor={:.1}) earned={so_far:.0} static={seen_static:.0} builders={seen_b:.0} shown={shown:.0} dead={dead:.0} rate={rate:.2} sofar={made_so_far:.0} mirror={mirror:.2} cap={cap:.2} up={up:.0} made={:.0} budget={budget:.0} unplaced={unplaced:.0} bound={bound_m:.0} fs={:.0} fe={:.0} mix={}]",
             self.their_m_inc,
             self.their_inc_parts[0],
             self.their_inc_parts[1],

@@ -282,7 +282,15 @@ fn load_def(f: &Facts, d: i32) -> Def {
     let weapons = (0..mounts)
         .filter_map(|i| {
             let w = f.n(&format!("UnitDef_WeaponMount_getWeaponDef {d} {i}")) as i32;
-            let range = f.n(&format!("WeaponDef_getRange {w}")) as f32;
+            // a dropped weapon (a bomber's `AircraftBomb`, `WeaponDef_isDropped`) has its def range only as the
+            // distance the bomber starts its run from; the bomb hits where it falls, under the bomber, so its reach is
+            // the blast's (`WeaponDef_getAreaOfEffect`, the engine's damageAreaOfEffect). Read as a gun, the bombers
+            // parked at BARb's base struck our commander 1,263 away (bb2, 13:44)
+            let range = if f.n(&format!("WeaponDef_isDropped {w}")) != 0.0 {
+                f.n(&format!("WeaponDef_getAreaOfEffect {w}")) as f32
+            } else {
+                f.n(&format!("WeaponDef_getRange {w}")) as f32
+            };
             if range <= 0.0 {
                 return None;
             }
@@ -579,6 +587,8 @@ pub struct Play {
     /// each team's allyteam, from the tape's setup script (`[teamN] allyteam=K`): allies share sight and never fight,
     /// and a side loses when every team of its allyteam has lost its commander (the engine's `deathmode=com`)
     pub ally: Vec<i32>,
+    /// each allyteam's start box (the setup script's `startrect*`), for BAR's start guess (`guess_start`)
+    boxes: HashMap<i32, crate::setup::Rect>,
     pub teams: Vec<Team>,
     next_id: i32,
     /// events per team, given to its brain after the frame
@@ -622,6 +632,9 @@ pub struct Play {
     com_def: i32,
     pub misses: BTreeMap<String, u32>,
     pub kills: Vec<(i32, i32, i32, i32)>,
+    /// damage dealt by each unit type: (shooting team, shooter def) -> (hp taken off, no overkill; that hp in the hit unit's
+    /// metal), summed over the game, as the harness widget sums it into `live_dmg_hist.txt` (the live page's `dmg` view)
+    pub dealt: BTreeMap<(i32, i32), (f64, f64)>,
     /// the world's truth, as the deep capture holds a real game's: `done f team id def x z` for each unit finished and
     /// `dead f team id def x z by_team` for each killed (`<out>/g00/truth.txt`), so the tools that set a decision against
     /// what happened (`hold_check`) judge an in-memory game as they judge a real one (owner, 2026-12-06: "validate each
@@ -658,6 +671,11 @@ pub struct Play {
     /// what each team saw of each enemy at the last look (in sight, on radar): a change is an engine event
     sight: Vec<HashMap<i32, (bool, bool)>>,
 }
+
+/// BAR's sight grids' mip levels (`gamedata/modrules.lua` `los`), game facts
+const LOS_MIP: u32 = 3;
+const AIR_MIP: u32 = 4;
+const RADAR_MIP: u32 = 2;
 
 fn d2(a: &[f32; 3], b: &[f32; 3]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
@@ -730,6 +748,7 @@ impl Play {
             frame: -1,
             units: BTreeMap::new(),
             ally,
+            boxes: crate::setup::Setup::read(&setup, map_w, map_h).boxes,
             teams: vec![Team::default(); teams],
             next_id: 1000,
             events: vec![Vec::new(); teams],
@@ -759,6 +778,7 @@ impl Play {
             com_def,
             misses: BTreeMap::new(),
             kills: Vec::new(),
+            dealt: BTreeMap::new(),
             truth: Vec::new(),
             draw: BTreeMap::new(),
             corpses: Vec::new(),
@@ -1226,11 +1246,31 @@ impl Play {
     /// `coms`: each team's commander def, by its side in the setup (the engine's start unit; the brain reads the same rule,
     /// `brain::commander_of`)
     /// A def by its name (a hosted AI's commander: the side its start script gives it)
+    /// every def fact on the tape (`UnitDef_*`, `WeaponDef_*`, `FeatureDef_*`), as asked and answered: what a hosted AI's
+    /// own threads read (`tape::share_defs`)
+    pub fn def_facts(&self) -> Vec<(String, String)> {
+        ["UnitDef_", "WeaponDef_", "FeatureDef_"]
+            .iter()
+            .flat_map(|p| self.facts.last.range(p.to_string()..).take_while(move |(k, _)| k.starts_with(p)))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    }
+
     pub fn def_named(&self, name: &str) -> Option<i32> {
         self.defs.iter().find(|(_, d)| d.name == name).map(|(k, _)| *k)
     }
 
     pub fn spawn_commanders(&mut self, coms: &[i32]) {
+        // BAR's `game_initial_spawn` at `GameStart` (choose in game): a team with no start of its own (BARb: its
+        // `CanChooseStartPos` is false, it never sends one) gets `GuessStartSpot`'s, in team order, each one placed
+        // counted as claimed by the next
+        for t in 0..self.teams.len() {
+            if self.teams[t].start.is_none() {
+                let p = self.guess_start(t);
+                eprintln!("team {t}: no start of its own, BAR's guess {p:?}");
+                self.teams[t].start = p;
+            }
+        }
         for t in 0..self.teams.len() as i32 {
             let Some(p) = self.teams[t as usize].start else { continue };
             let p = [p[0], self.elevation(p[0], p[2]), p[2]];
@@ -1250,6 +1290,76 @@ impl Play {
             self.ev(t, vec![5.0, c as f64, -1.0]);
             self.ev(t, vec![6.0, c as f64]);
         }
+    }
+
+    /// BAR's start guess (`common/lib_startpoint_guesser.lua` `GuessOne`, the game's rule, its numbers the game's):
+    /// the free metal spots in the box (none within the claim radius and height of a start already set) each scored by
+    /// its neighbours, free ones in the box and the walkable ones outside it (10 within the claim cylinder, r^-1/2
+    /// beyond); the start is 120 elmos from the best toward its nearest free neighbour, or on the spot where that is
+    /// too steep. No free spot in the box: the box's point nearest the nearest walkable spot. None at all: the box's
+    /// middle (`MiddleOfStartbox`)
+    fn guess_start(&self, t: usize) -> Option<[f32; 3]> {
+        let b = *self.boxes.get(&self.ally[t])?;
+        let (claim, claim_h, walk) = (250.0 * 2.3f32, 300.0f32, 250.0 * 3.0f32);
+        let inside = |x: f32, z: f32| b.x0 < x && x < b.x1 && b.z0 < z && z < b.z1;
+        let nearest = |x: f32, z: f32| (x.clamp(b.x0, b.x1), z.clamp(b.z0, b.z1));
+        // the engine's walkable slope (`Movedefs.lua`: acos(1 - 0.41221) less 0.02), checked 5 elmos each way
+        let mtta = (1.0f32 - 0.41221).acos() - 0.02;
+        let steep = |x: f32, z: f32| {
+            let y = self.elevation(x, z);
+            [(5.0, 0.0), (0.0, 5.0), (-5.0, 0.0), (0.0, -5.0)].iter().any(|(dx, dz)| {
+                let dy = self.elevation(x + dx, z + dz) - y;
+                dy.abs() > 0.1 && (dy / 5.0f32).atan().abs() > mtta
+            })
+        };
+        let starts: Vec<[f32; 3]> = self.teams.iter().filter_map(|x| x.start).collect();
+        let (mut free, mut walkable) = (Vec::new(), Vec::new());
+        for s in &self.spots {
+            let (mx, mz) = (s[0], s[2]);
+            let my = self.elevation(mx, mz);
+            let taken = starts.iter().any(|p| {
+                (p[0] - mx).powi(2) + (p[2] - mz).powi(2) <= claim * claim && (my - self.elevation(p[0], p[2])).abs() <= claim_h
+            });
+            if taken {
+                continue;
+            }
+            let (nx, nz) = nearest(mx, mz);
+            if inside(mx, mz) {
+                free.push((mx, mz, my));
+            } else if (mx - nx).powi(2) + (mz - nz).powi(2) <= walk * walk {
+                walkable.push((mx, mz, my));
+            }
+        }
+        let at = |x: f32, z: f32| Some([x, self.elevation(x, z), z]);
+        if free.is_empty() {
+            // the Lua keeps the last walkable spot's box point that is not steep (its best distance never updates)
+            let p = walkable.iter().map(|(mx, mz, _)| nearest(*mx, *mz)).filter(|(x, z)| !steep(*x, *z)).last();
+            let c = b.center();
+            return p.map_or(at(c.x, c.z), |(x, z)| at(x, z));
+        }
+        let score = |i: usize| -> f32 {
+            let (ix, iz, iy) = free[i];
+            free.iter().chain(walkable.iter()).filter(|(jx, jz, _)| *jx != ix || *jz != iz).map(|(jx, jz, jy)| {
+                let r = ((ix - jx).powi(2) + (iz - jz).powi(2)).sqrt();
+                if r <= claim && (iy - jy).abs() <= claim_h { 10.0 } else { r.powf(-0.5) }
+            }).sum()
+        };
+        // the last of equal best (the Lua's `>=`)
+        let mut best = 0;
+        for i in 1..free.len() {
+            if score(i) >= score(best) {
+                best = i;
+            }
+        }
+        let (bx, bz, _) = free[best];
+        let near = free.iter().enumerate().filter(|(i, _)| *i != best)
+            .min_by(|a, c| ((bx - a.1 .0).powi(2) + (bz - a.1 .1).powi(2)).total_cmp(&((bx - c.1 .0).powi(2) + (bz - c.1 .1).powi(2))))
+            .map(|(_, p)| (p.0, p.1));
+        // no other free spot (or one on the same line): the Lua's fallback toward (bx + 1, bx + 1)
+        let (nx, nz) = near.filter(|(x, z)| *x != bx && *z != bz).unwrap_or((bx + 1.0, bx + 1.0));
+        let norm = ((bx - nx).powi(2) + (bz - nz).powi(2)).sqrt();
+        let (x, z) = (bx + 120.0 * (nx - bx) / norm, bz + 120.0 * (nz - bz) / norm);
+        if steep(x, z) { at(bx, bz) } else { at(x, z) }
     }
 
     /// The world to frame `to`, event to event: between two events every unit moves, builds and reclaims at a constant
@@ -2465,7 +2575,7 @@ impl Play {
             let bt = self.units.get(&by).map_or(-1, |x| x.team);
             // the flanking bonus, swinging the target's side to face this shooter (`crate::flank`, `CUnit::DoDamage`)
             let from = self.units.get(&by).map(|b| b.pos);
-            let (hp, dmg) = {
+            let (hp, dmg, took) = {
                 let fd = self.def(self.units[&e].def).flank;
                 let x = self.units.get_mut(&e).expect("hit");
                 let k = from.map_or(1.0, |b| {
@@ -2479,10 +2589,19 @@ impl Play {
                     };
                     x.flank.hit(&fd, adir, [[-front[2], 0.0, front[0]], [0.0, 1.0, 0.0], front])
                 });
+                let took = (dmg * k).min(x.hp.max(0.0));
                 x.hp -= dmg * k;
                 x.rest_from = self.frame;
-                (x.hp, dmg * k)
+                (x.hp, dmg * k, took)
             };
+            let (hp, dmg, took) = (hp, dmg, took);
+            if let (Some(bd), Some(hd)) = (self.units.get(&by).map(|b| b.def), self.units.get(&e).map(|x| x.def)) {
+                let hdf = self.def(hd);
+                let m = took as f64 * hdf.cost[0] as f64 / (hdf.health as f64).max(1.0);
+                let v = self.dealt.entry((bt, bd)).or_default();
+                v.0 += took as f64;
+                v.1 += m;
+            }
             // the engine names the attacker to the team hit only when it is in that team's sight or radar, and sends the
             // direction it fired from whether seen or not (`CEngineOutHandler::UnitDamaged`: `visibleAttackerUnitId`,
             // `attackeeDir = (attacker->GetErrorPos(allyteam) - damaged.pos).ANormalize()`). Named always, the brain heard
@@ -2633,6 +2752,16 @@ impl Play {
             "Unit_isActivated" => n(1.0),
             "Unit_isCloaked" | "Unit_isParalyzed" | "Unit_getStockpile" | "Unit_getStockpileQueued" => n(0.0),
             "Unit_getSpeed" => n(df.speed as f64),
+            // asked by a hosted BARb: nothing on the map is neutral or being captured here, and no gadget sets a unit's
+            // rules params, so each answers the default the AI gave (the engine's for an unset param)
+            "Unit_isNeutral" | "Unit_getCaptureProgress" => n(0.0),
+            "Unit_getRulesParamFloat" => n(args.last().copied().filter(|_| args.len() > 1).unwrap_or(0.0)),
+            "Unit_getMaxRange" => n(df.weapons.iter().map(|w| w.range).fold(0.0f32, f32::max) as f64),
+            // the mount carrying weapon def `args[1]` (Recoil `CUnit::GetWeapon` by def), -1 if none
+            "Unit_getWeapon" => {
+                let wd = *args.get(1)? as i32;
+                n(df.weapons.iter().position(|w| w.def == wd).map_or(-1.0, |i| i as f64))
+            }
             _ => return None,
         })
     }
@@ -2640,6 +2769,29 @@ impl Play {
     fn list(ids: Vec<i32>) -> String {
         let v: Vec<f64> = ids.iter().map(|x| *x as f64).collect();
         format!("{}\t{}", a(&v), n(v.len() as f64))
+    }
+
+    /// The engine's sight grid for `team`'s allyteam at mip level `mip` (Recoil `ILosType`: (mapx >> mip) x (mapy >> mip)
+    /// squares, each the count of the allied units whose `range` covers its middle), as `Map_getLosMap` and the like
+    /// answer. Each viewer stamps its own disk: the work is the covered squares, not the map times the units
+    fn sight_map(&self, team: i32, mip: u32, range: impl Fn(&Def) -> f32) -> String {
+        let (w, h) = ((self.facts.n("Map_getWidth") as usize) >> mip, (self.facts.n("Map_getHeight") as usize) >> mip);
+        let sq = SQ * (1u32 << mip) as f32;
+        let mut v = vec![0.0f64; w * h];
+        for x in self.units.values().filter(|x| !self.foe(x.team, team) && x.built) {
+            let Some(r) = self.defs.get(&x.def).map(|d| range(d)).filter(|r| *r > 0.0) else { continue };
+            let (x0, x1) = (((x.pos[0] - r) / sq).floor().max(0.0) as usize, (((x.pos[0] + r) / sq).ceil().max(0.0) as usize).min(w));
+            let (z0, z1) = (((x.pos[2] - r) / sq).floor().max(0.0) as usize, (((x.pos[2] + r) / sq).ceil().max(0.0) as usize).min(h));
+            for gz in z0..z1 {
+                for gx in x0..x1 {
+                    let (cx, cz) = ((gx as f32 + 0.5) * sq, (gz as f32 + 0.5) * sq);
+                    if (cx - x.pos[0]).powi(2) + (cz - x.pos[2]).powi(2) <= r * r {
+                        v[gz * w + gx] += 1.0;
+                    }
+                }
+            }
+        }
+        format!("{}	{}", a(&v), n(v.len() as f64))
     }
 
     pub fn answer_for(&mut self, team: i32, key: &str, name: &str) -> Option<String> {
@@ -2719,6 +2871,27 @@ impl Play {
                     .collect();
                 Self::list(ids)
             }
+            // the same, in a circle (`x y z r`): the engine's quad-field search, here the units within r
+            "getEnemyUnitsIn" | "getEnemyUnitsInRadarAndLosIn" | "getFriendlyUnitsIn" | "getNeutralUnitsIn" | "getTeamUnitsIn" => {
+                let (p, r) = ([args.first().copied().unwrap_or(0.0) as f32, 0.0, args.get(2).copied().unwrap_or(0.0) as f32], args.get(3).copied().unwrap_or(0.0) as f32);
+                let near = |x: &Unit| (x.pos[0] - p[0]).powi(2) + (x.pos[2] - p[2]).powi(2) <= r * r;
+                let ids = match name {
+                    "getFriendlyUnitsIn" => self.units.values().filter(|x| !self.foe(x.team, team) && near(x)).map(|x| x.id).collect(),
+                    "getTeamUnitsIn" => self.units.values().filter(|x| x.team == team && near(x)).map(|x| x.id).collect(),
+                    "getNeutralUnitsIn" => Vec::new(),
+                    _ => {
+                        let radar = name.contains("Radar");
+                        self.units.values().filter(|x| self.foe(x.team, team) && near(x)).filter(|e| {
+                            let (l, s) = self.visible(team, e);
+                            if radar { s } else { l }
+                        }).map(|x| x.id).collect()
+                    }
+                };
+                Self::list(ids)
+            }
+            "getEnemyTeams" => Self::list((0..self.teams.len() as i32).filter(|o| self.foe(*o, team)).collect()),
+            // no team gives another resources here
+            "Economy_getReceived" => n(0.0),
             "getTeamUnits" => Self::list(self.units.values().filter(|x| x.team == team).map(|x| x.id).collect()),
             // every unit of our allyteam, ours among them, as the engine gives it
             "getFriendlyUnits" => {
@@ -2745,6 +2918,47 @@ impl Play {
             }
             // a mount's cone, asked from 2026-12-08: a tape from before answers as the engine's default (`UnitDef.h`:
             // `maxMainDirAngleDif = -1`, all round; `mainDir` forward)
+            // the sight grids' resolution, game facts (BAR `gamedata/modrules.lua` `los`: losMipLevel 3, airMipLevel 4,
+            // radarMipLevel 2), asked by a hosted BARb, never by the core
+            "Mod_getLosMipLevel" => n(LOS_MIP as f64),
+            "Mod_getAirMipLevel" => n(AIR_MIP as f64),
+            "Mod_getRadarMipLevel" => n(RADAR_MIP as f64),
+            "Map_getLosMap" => self.sight_map(team, LOS_MIP, |d| d.los),
+            "Map_getAirLosMap" => self.sight_map(team, AIR_MIP, |d| d.los),
+            "Map_getRadarMap" => self.sight_map(team, RADAR_MIP, |d| d.radar),
+            // sonar, jamming and seismic ranges are not modelled: grids of the engine's size, none covered
+            "Map_getSonarMap" | "Map_getJammerMap" | "Map_getSeismicMap" => self.sight_map(team, RADAR_MIP, |_| 0.0),
+            // BAR's spot finder (`common/upgets/api_resource_spot_finder.lua` `setMexGameRules`) publishes each spot for
+            // the AIs as game rules: `mex_count`, then `mex_x<i>`, `mex_y<i>` (the ground), `mex_z<i>` and `mex_metal<i>`
+            // (the patch's metal). Unanswered, a hosted BARb fell back to its own metal-map analysis and took 8 extractors
+            // by 18:00 in memory where the real one held 22 at 17:00 (v1a28)
+            "Game_getRulesParamFloat" => {
+                let p = key.split(' ').nth(1).unwrap_or("");
+                let i = |pre: &str| p.strip_prefix(pre).and_then(|w| w.parse::<usize>().ok()).and_then(|i| i.checked_sub(1)).and_then(|i| self.spots.get(i));
+                if p == "mex_count" {
+                    n(self.spots.len() as f64)
+                } else if let Some(s) = i("mex_metal") {
+                    n(s[1] as f64)
+                } else if let Some(s) = i("mex_x") {
+                    n(s[0] as f64)
+                } else if let Some(s) = i("mex_y") {
+                    n(self.elevation(s[0], s[2]) as f64)
+                } else if let Some(s) = i("mex_z") {
+                    n(s[2] as f64)
+                } else {
+                    // a rule no gadget sets here: the default the AI gave, as the engine answers an unset param
+                    self.facts.get(key).cloned().unwrap_or_else(|| n(args.last().copied().unwrap_or(0.0)))
+                }
+            }
+            // the metal of the richest square (Recoil `CMetalMap::GetMaxMetal`, 255 x the map's scale): each spot's metal
+            // over its patch's raw sum is that scale
+            "Map_getMaxResource" => n(self
+                .spots
+                .iter()
+                .zip(&self.patches)
+                .filter_map(|(s, p)| p.as_ref().map(|p| s[1] / p.worth().max(f32::EPSILON)))
+                .fold(0.0f32, f32::max) as f64
+                * 255.0),
             "UnitDef_WeaponMount_getMaxAngleDif" => self.facts.get(key).cloned().unwrap_or_else(|| n(-1.0)),
             "UnitDef_WeaponMount_getMainDir" => self.facts.get(key).cloned().unwrap_or_else(|| a(&[0.0, 0.0, 1.0])),
             _ => {
@@ -2765,6 +2979,8 @@ impl Play {
                 };
                 match self.facts.get(&k).cloned().or_else(|| self.any_size(name, &k)) {
                     Some(a) => a,
+                    // a team rule no gadget sets here (Zero-K's `OD_*`, `extra*Pull`): the AI's default, as the engine gives
+                    None if name == "Team_getRulesParamFloat" => n(args.last().copied().unwrap_or(0.0)),
                     None => {
                         *self.misses.entry(name.to_string()).or_insert(0) += 1;
                         return None;
