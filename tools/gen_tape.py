@@ -36,9 +36,14 @@ def main():
            "use std::os::raw::{c_char, c_float, c_int, c_short, c_uint};",
            "use crate::ffi::callback::SSkirmishAICallback;",
            "use crate::tape::{self, Ans};", ""]
+    # every callback is wrapped; `install` puts in those the core calls, `install_all` every one: a hosted AI (BARb in a
+    # memory game, `examples/play.rs --barb`; recording it, `host=barb`) calls the whole interface, and a slot left empty
+    # is a null call (owner, 2026-12-09: "why do you not play against barb too in memory?")
     names = []
+    dump = []
+    skipped = []
     for name, args, ret in fields:
-        if name not in used:
+        if name in ("Engine_handleCommand", "Log_log", "Log_exception"):
             continue
         ret = (ret or "").strip()
         a = [tuple(x.strip() for x in p.split(":")) for p in args.replace("\n", " ").split(",") if p.strip()]
@@ -75,9 +80,14 @@ def main():
             else:
                 ok = False
         if not ok or (ret and ret not in SCALAR and ret != "*const c_char"):
-            print("not wrapped (wrap by hand in tape.rs):", name, args, ret)
+            if name in used:
+                print("not wrapped (wrap by hand in tape.rs):", name, args, ret)
+            else:
+                skipped.append(name)
             continue
         names.append(name)
+        if name.split("_")[0] in ("UnitDef", "WeaponDef", "FeatureDef"):
+            dump.append((name, [(n, " ".join(t.split())) for n, t in a]))
         sig = ", ".join(f"{n}: {' '.join(t.split())}" for n, t in a)
         call = ", ".join(["id"] + names_only)
         rty = f" -> {ret}" if ret else ""
@@ -111,10 +121,110 @@ def main():
         out += L + [""]
     out.append("/// Puts every wrapper into the table.")
     out.append("pub fn install(c: &mut SSkirmishAICallback) {")
+    out += [f"    c.{n} = Some(w_{n});" for n in names if n in used]
+    out.append("}")
+    out.append("")
+    out.append("/// Puts a wrapper for every callback of the interface into the table: a hosted AI's.")
+    out.append("pub fn install_all(c: &mut SSkirmishAICallback) {")
     out += [f"    c.{n} = Some(w_{n});" for n in names]
     out.append("}")
+    out += read_defs(dump)
     open(os.path.join(ROOT, "src/tape_gen.rs"), "w", encoding="utf-8", newline="\n").write("\n".join(out) + "\n")
-    print(f"wrapped {len(names)} callbacks")
+    print(f"wrapped {len(names)} callbacks ({len([n for n in names if n in used])} the core calls); not wrapped: {len(skipped)}")
+    for n in skipped:
+        print("  unwrapped (a hosted AI's call is a null):", n)
+
+
+
+# a def's own id, by the def kind; the other arguments a def fact may take: its weapon mounts, the resources
+DEF_ID = {"UnitDef": "unitDefId", "WeaponDef": "weaponDefId", "FeatureDef": "featureDefId"}
+LOOPS = {"weaponMountId": "0..mounts", "resourceId": "0..resources"}
+
+
+def read_defs(dump):
+    """`read_defs`: every static fact of every def asked once, live, through its wrapper, so the tape holds the whole set.
+
+    The core asks only the facts it uses; a hosted AI (BARb in memory, `examples/play.rs --barb`) asks all of them for all
+    574 unit defs (v1a27's tape: `UnitDef_getSpeed` for 201 defs unanswered, `UnitDef_getMaxWaterDepth` 530), and the
+    world can answer only what the tape holds. Facts of a def never change: read once, at the start, before frame 0."""
+    body = {k: [] for k in DEF_ID}
+    for name, args in dump:
+        kind = name.split("_")[0]
+        if not args or args[0][0] != DEF_ID[kind]:
+            continue
+        var = {"UnitDef": "u", "WeaponDef": "w", "FeatureDef": "f"}[kind]
+        names_only = [n for n, _ in args]
+        loops, pre, first, second, ok = [], [], [], [], True
+        for i, (n, t) in enumerate(args):
+            if i == 0:
+                first.append(var); second.append(var)
+            elif n in LOOPS:
+                loops.append(f"for {n} in {LOOPS[n]} {{")
+                first.append(n); second.append(n)
+            elif n.endswith("_sizeMax") and n[:-8] in names_only:
+                first.append("0"); second.append(f"c as c_int")
+            elif t in ("*mut c_float", "*mut c_int", "*mut c_short") and (n + "_sizeMax") in names_only:
+                ty = "f32" if "float" in t else "i16" if "short" in t else "i32"
+                pre.append(f"let mut b_{n} = vec![0{ty}; c];")
+                first.append("std::ptr::null_mut()"); second.append(f"b_{n}.as_mut_ptr()")
+            elif t == "*mut *const c_char":
+                pre.append(f"let mut b_{n} = vec![std::ptr::null::<c_char>(); c];")
+                first.append("std::ptr::null_mut()"); second.append(f"b_{n}.as_mut_ptr()")
+            elif t in ("*mut c_float", "*mut c_int") and n.endswith("_out"):
+                ty = "f32" if "float" in t else "i32"
+                pre.append(f"let mut b_{n} = [0{ty}; 3];")
+                first.append(f"b_{n}.as_mut_ptr()"); second.append(f"b_{n}.as_mut_ptr()")
+            else:
+                ok = False
+        if not ok:
+            continue
+        arrays = any(x.startswith("let mut b_") and "vec!" in x for x in pre)
+        L = []
+        if arrays:
+            # the count first (no buffer), then the buffer filled: both answers taped, as the core and a hosted AI ask
+            outs = [x for x in pre if "vec!" not in x]
+            L += outs
+            L.append(f"let c = w_{name}(id, {', '.join(first)}).max(0) as usize;")
+            L += [x for x in pre if "vec!" in x]
+            L.append(f"w_{name}(id, {', '.join(second)});")
+        else:
+            L += pre
+            L.append(f"w_{name}(id, {', '.join(first)});")
+        if name.startswith("UnitDef_MoveData_"):
+            loops.insert(0, "if moves {")
+        # an engine that leaves a callback unset (recoil_2026.09.03: `WeaponDef_isSoundTrigger`; v1a28 died on it at load)
+        # has no such fact to read: skipped, not called
+        L = [f"if tape::real().{name}.is_some() {{"] + L + ["}"]
+        for lp in reversed(loops):
+            L = [lp] + L + ["}"]
+        body[kind] += L
+    out = ["", "/// Live, once at the start of a recorded game: every static fact of every unit, weapon and feature def, asked",
+           "/// through its wrapper so the tape holds the whole set (a hosted AI asks them all; generated by tools/gen_tape.py)",
+           "pub unsafe fn read_defs(id: c_int) {",
+           "    let n = w_getUnitDefs(id, std::ptr::null_mut(), 0).max(0);",
+           "    let mut units = vec![0; n as usize];",
+           "    w_getUnitDefs(id, units.as_mut_ptr(), n);",
+           "    let resources = w_getResources(id).max(0);",
+           "    for &u in &units {",
+           "        let mounts = w_UnitDef_getWeaponMounts(id, u).max(0);",
+           "        let moves = w_UnitDef_isMoveDataAvailable(id, u);"]
+    out += ["        " + x for x in body["UnitDef"]]
+    out += ["    }", "    for w in 0..w_getWeaponDefs(id).max(0) {"]
+    out += ["        " + x for x in body["WeaponDef"]]
+    out += ["    }",
+            "    let n = w_getFeatureDefs(id, std::ptr::null_mut(), 0).max(0);",
+            "    let mut feats = vec![0; n as usize];",
+            "    w_getFeatureDefs(id, feats.as_mut_ptr(), n);",
+            "    for &f in &feats {",
+            # the engine's list ends with id 0, its empty slot: asking that def anything is an access violation
+            # (v1a28's second try died in FeatureDef_getName(0))
+            "        if f <= 0 { continue; }"]
+    out += ["        " + x for x in body["FeatureDef"]]
+    out += ["    }", "}"]
+    print(f"read_defs: {sum(1 for x in body['UnitDef'] if x.startswith('w_') or ' w_' in x)} unit, "
+          f"{sum(1 for x in body['WeaponDef'] if ' w_' in x or x.startswith('w_'))} weapon, "
+          f"{sum(1 for x in body['FeatureDef'] if ' w_' in x or x.startswith('w_'))} feature calls")
+    return out
 
 
 main()

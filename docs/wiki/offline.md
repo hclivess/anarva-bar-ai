@@ -159,6 +159,15 @@ brain's walk fields cost by, for tanks, bots, hovercraft and ships; checked by `
 Still unmodelled (features and their reclaim, pathing round the ground, terrain under fire, the commander's death blast):
 [SCRIPT_SIGHT.md](../../SCRIPT_SIGHT.md).
 
+### Against BARb's own DLL (`--barb`)
+
+`play` can load BARb's real `SkirmishAI.dll` as the other team (`core-rs/src/host.rs`): the same callback table the
+engine hands an AI, answered from the tape and the world model, with the data dirs, files, mod names and options
+answered by hand. BARb reads its configs from the game archive; `tools/game_files.py` extracts them from BAR's rapid
+store into `runs/game_files`. BARb asks every def fact of all ~574 defs, so tapes from 2026-12-09 read them all at load
+(`read_defs`; skipped where the engine leaves a callback unset, as recoil_2026.09.03 does `WeaponDef_isSoundTrigger`,
+which killed v1a28's first try). Older tapes lack them and BARb's init fails on them.
+
 ## What still needs a game
 
 - Recording a tape in the first place (one harness game).

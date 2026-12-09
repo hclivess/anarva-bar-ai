@@ -312,6 +312,17 @@ converter level off the game, for example, cut the energy error from 901 to 249 
 
 ### The world model: games in memory
 
+**BARb in memory** (`--barb <BARb's AI dir>`, `core-rs/src/host.rs`): the opponent team is BARb's own `SkirmishAI.dll`,
+loaded and called through the same callback table the engine gives (answered from the tape and the world model), so
+the in-memory opponent is the one we play in real games, not a copy of our brain. BARb reads its configs from the
+game archive (`game_config=1`): `python -I tools/game_files.py "<game version>" LuaRules/Configs/BARb runs/game_files`
+extracts them from BAR's rapid store (`versions.gz` -> `<md5>.sdp` -> `pool/`), and play looks there (or in
+`--game-files <dir>`). BARb asks every def fact of every def, more than our core asks, so a real game recorded from
+2026-12-09 on reads all of them once at load (`read_defs`, the tape's `# read_defs N ms` line; a callback the engine
+leaves unset is skipped). An array question asked at another size is answered from the tape's full answer (`any_size`;
+the centre heightmap from the corners, as `CReadMap::UpdateCenterHeightmap`). `ANV_ASKTRACE=<team>` prints every question
+and answer of one team; a fault inside the hosted AI prints `FAULT <code> at hosted AI +0x<offset>`.
+
 The real brain, one per team, plays against a world model instead of the engine: alone (`--teams 1`), against
 itself (`--teams 2`), or in alliances as the tape's setup sets them (`--teams 3` on a 2v1 tape: two allies against one; allies share sight, read each other as friendly and see the starts sent before theirs). The fixed facts (unit and weapon defs, the map, its ground and metal spots, the wind range, the
 converter level, the setup) are the engine's own answers on a recorded tape. The world plays out the rest by the
@@ -727,6 +738,13 @@ and the log lines is shown under its in-game name from the run's names list.
 A theme button in the header switches dark and light. The choice is kept in the browser (`localStorage`), Alt-click
 returns to the system's setting, and with no choice the page follows `prefers-color-scheme` (`?theme=dark|light` wins).
 `python tools/live.py 8791` serves a second page on another port, to try a change beside the running one.
+
+#### `game_files.py`: files from the game archive
+
+What does the game archive hold under a path? BARb reads its configs from it (`LuaRules/Configs/BARb/...`), and BARb
+in memory needs them on disk. `python -I tools/game_files.py "<game version>" <prefix> [out]` reads BAR's rapid store
+(`rapid/*/*/versions.gz` -> `packages/<md5>.sdp` -> `pool/xx/yyy.gz`) and writes every file under the prefix to
+`out` (default `runs/game_files`).
 
 #### `install.ps1`: install the AI into BAR
 Copies the built library and the AI's info into the one install, `AI/Skirmish/Anarva/stable`. Only while BAR is closed:

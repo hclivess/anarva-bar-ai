@@ -1225,6 +1225,11 @@ impl Play {
     /// The start sent: the commander is put there before frame 0 (created and finished, as the engine tells it)
     /// `coms`: each team's commander def, by its side in the setup (the engine's start unit; the brain reads the same rule,
     /// `brain::commander_of`)
+    /// A def by its name (a hosted AI's commander: the side its start script gives it)
+    pub fn def_named(&self, name: &str) -> Option<i32> {
+        self.defs.iter().find(|(_, d)| d.name == name).map(|(k, _)| *k)
+    }
+
     pub fn spawn_commanders(&mut self, coms: &[i32]) {
         for t in 0..self.teams.len() as i32 {
             let Some(p) = self.teams[t as usize].start else { continue };
@@ -2675,6 +2680,13 @@ impl Play {
                 std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("	")
             }
             "shared" => n(0.0),
+            // a hosted AI's start (BARb, `host.rs`): the callback, where ours sends `COMMAND_SEND_START_POS`
+            "Game_sendStartPosition" => {
+                if args.len() >= 4 {
+                    self.teams[t].start = Some([args[1] as f32, args[2] as f32, args[3] as f32]);
+                }
+                n(0.0)
+            }
             "Map_getStartPos" => a(&self.teams[t].start.unwrap_or([0.0; 3]).map(|v| v as f64)),
             "Map_getElevationAt" => n(self.elevation(args[0] as f32, args[1] as f32) as f64),
             "Map_isPossibleToBuildAt" => {
@@ -2751,8 +2763,8 @@ impl Play {
                 } else {
                     key.to_string()
                 };
-                match self.facts.get(&k) {
-                    Some(a) => a.clone(),
+                match self.facts.get(&k).cloned().or_else(|| self.any_size(name, &k)) {
+                    Some(a) => a,
                     None => {
                         *self.misses.entry(name.to_string()).or_insert(0) += 1;
                         return None;
@@ -2761,6 +2773,34 @@ impl Play {
             }
         };
         Some(r)
+    }
+
+    /// An array question asked with another buffer size than the tape's: the key holds (buffer given, size), and a
+    /// hosted AI asks `name 0 -1` for the count where the core asked `name 0 0`. The tape's filled answer for that name
+    /// serves any size (its count is the same). The centre heightmap, never asked by the core, is the engine's: each
+    /// square the mean of its four corners (Recoil `CReadMap::UpdateCenterHeightmap`), from the recorded corners.
+    fn any_size(&self, name: &str, key: &str) -> Option<String> {
+        // `name [args...] flag size`: the leading args (a weapon, a move class) stay, the flag and size go
+        let w: Vec<&str> = key.split(' ').collect();
+        if w.len() < 3 || !matches!(w[w.len() - 2], "0" | "1") {
+            return None;
+        }
+        if name == "Map_getHeightMap" {
+            let c = self.facts.arr_prefix("Map_getCornersHeightMap 1 ");
+            let (w, h) = (self.facts.n("Map_getWidth") as usize, self.facts.n("Map_getHeight") as usize);
+            if c.len() < (w + 1) * (h + 1) {
+                return None;
+            }
+            let mut v = Vec::with_capacity(w * h);
+            for y in 0..h {
+                for x in 0..w {
+                    let i = y * (w + 1) + x;
+                    v.push((c[i] + c[i + 1] + c[i + w + 1] + c[i + w + 2]) / 4.0);
+                }
+            }
+            return Some(format!("{}	{}", a(&v), n(v.len() as f64)));
+        }
+        self.facts.prefixed(&format!("{} 1 ", w[..w.len() - 2].join(" "))).last().map(|(_, a)| a.clone())
     }
 
     pub unsafe fn command_for(&mut self, team: i32, topic: c_int, data: *mut c_void) -> c_int {

@@ -24,6 +24,10 @@ fn main() {
     let minutes: f32 = opt("--minutes").and_then(|s| s.parse().ok()).unwrap_or(8.0);
     let seed: u64 = opt("--seed").and_then(|s| s.parse().ok()).unwrap_or(1);
     let trace: Option<i32> = opt("--trace").and_then(|s| s.parse().ok());
+    // `--barb <dir>`: the last team is BARb from its own library (`<dir>/SkirmishAI.dll`, e.g. BAR's
+    // `data/engine/<version>/AI/Skirmish/BARb/stable`), played behind the same world (`host.rs`): the opponent the real
+    // games face, in memory (owner, 2026-12-09: "why do you not play against barb too in memory?")
+    let barb_dir: Option<String> = opt("--barb");
     let g00 = format!("{out}/g00");
     std::fs::create_dir_all(&g00).expect("out dir");
 
@@ -61,7 +65,8 @@ fn main() {
             let team = block.iter().find_map(|l| l.trim().strip_prefix("team=").and_then(|v| v.trim_end_matches(';').parse::<usize>().ok()));
             for l in block.drain(..) {
                 let k = l.trim().to_ascii_lowercase();
-                if ai && team.is_some_and(|t| t < teams) && (k.starts_with("shortname=") || k.starts_with("name=")) {
+                let hosted = barb_dir.is_some() && team == Some(teams - 1);
+                if ai && !hosted && team.is_some_and(|t| t < teams) && (k.starts_with("shortname=") || k.starts_with("name=")) {
                     let ind = &l[..l.len() - l.trim_start().len()];
                     let key = l.trim().split('=').next().unwrap_or("shortname");
                     // the AI's name, and each player its own name (`Anarva0`, `Anarva1`, as the real script has them)
@@ -106,8 +111,50 @@ fn main() {
 
     // the start: every brain built and its start sent before frame 0, then the commanders put down
     let mut ais = Vec::new();
+    let mut barb: Option<SkirmishAI::host::Hosted> = None;
     for t in 0..teams {
         let id = t as i32;
+        if let (Some(dir), true) = (&barb_dir, t == teams - 1) {
+            // its options as the real games' start script gives them (`tools/run_match.py`: profile=hard), from the
+            // tape's script; the game's data dirs for the files it reads by the game's names
+            let sc = std::fs::read_to_string(std::path::Path::new(&tape_path).with_file_name("script.txt")).unwrap_or_default();
+            let opts: Vec<(String, String)> = sc
+                .split(&format!("[ai{t}]"))
+                .nth(1)
+                .and_then(|b| b.split("[options]").nth(1))
+                .and_then(|b| b.split('}').next())
+                .map(|b| {
+                    b.split(';')
+                        .filter_map(|kv| kv.trim().trim_start_matches('{').trim().split_once('='))
+                        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let dir = std::path::PathBuf::from(dir);
+            // the game archive's files it reads (`LuaRules/Configs/BARb/...` under `game_config=1`), extracted by
+            // `tools/game_files.py` into `runs/game_files`
+            let data: Vec<std::path::PathBuf> = opt("--game-files").map(std::path::PathBuf::from).into_iter()
+                .chain(std::path::Path::new(&tape_path).ancestors().find(|a| a.ends_with("runs")).map(|r| r.join("game_files")))
+                .collect();
+            let cb = tape::open_world_all(id, shared.clone());
+            tape::world_frame(id, -1);
+            let h = SkirmishAI::host::Hosted::load(id, &dir, std::path::Path::new(&format!("{g00}/barb")), data, opts.clone(), cb)
+                .unwrap_or_else(|e| panic!("{e}"));
+            let r = h.start();
+            eprintln!("BARb hosted as team {t}: init {r}, options {opts:?}");
+            // what its start asked that the world could not answer, and the files it read: why a start failed
+            let (m, first) = tape::misses(id);
+            eprintln!("BARb start: {} questions unanswered {:?}; first {:?}", m.values().sum::<u32>(), m, first);
+            for l in h.files() {
+                eprintln!("BARb file: {l}");
+            }
+            if r != 0 {
+                panic!("BARb's start failed ({r})");
+            }
+            emit(t, tape::take_log(), &mut logs);
+            barb = Some(h);
+            continue;
+        }
         let cb = tape::open_world(id, shared.clone());
         tape::world_frame(id, -1);
         let (g, b) = engine::start(id, cb);
@@ -124,13 +171,21 @@ fn main() {
             }
         }
     }
-    let coms: Vec<i32> = ais.iter().map(|(_, b)| b.our_com).collect();
+    let mut coms: Vec<i32> = ais.iter().map(|(_, b)| b.our_com).collect();
+    if barb.is_some() {
+        // its side's commander, as the start script gives the team's side (`side=Cortex` in the real games)
+        let sc = std::fs::read_to_string(std::path::Path::new(&tape_path).with_file_name("script.txt")).unwrap_or_default();
+        let side = sc.split(&format!("[team{}]", teams - 1)).nth(1).and_then(|b| b.split("side=").nth(1)).and_then(|v| v.split(';').next()).unwrap_or("Cortex").to_string();
+        let name = if side.eq_ignore_ascii_case("armada") { "armcom" } else if side.eq_ignore_ascii_case("legion") { "legcom" } else { "corcom" };
+        coms.push(w.borrow().def_named(name).unwrap_or(0));
+    }
     w.borrow_mut().spawn_commanders(&coms);
     let deliver = |ais: &mut Vec<(SkirmishAI::game::Game, SkirmishAI::brain::Brain)>,
                    logs: &mut Logs,
                    emit: &mut dyn FnMut(usize, Vec<String>, &mut Logs),
                    frame: Option<i32>,
-                   update: bool| {
+                   update: bool,
+                   barb: &Option<SkirmishAI::host::Hosted>| {
         // the engine's order in a frame (the tape: `F f`, `E 3 f`, then the frame's events): the AI's update reads the
         // world as the last sim left it, then the sim runs and tells what happened. Run the other way round, the update
         // read the frame's sim before its events: a unit killed in it answered as gone, at (0,0) (sim cvseq20)
@@ -149,8 +204,23 @@ fn main() {
             }
             emit(t, tape::take_log(), logs);
         }
+        if let Some(h) = barb {
+            let t = h.id as usize;
+            tape::world_frame(h.id, frame.unwrap_or(-1));
+            if update {
+                if let Some(f) = frame {
+                    h.update(f);
+                }
+            } else {
+                let evs = std::mem::take(&mut w.borrow_mut().events[t]);
+                for e in evs {
+                    h.event(&e);
+                }
+            }
+            emit(t, tape::take_log(), logs);
+        }
     };
-    deliver(&mut ais, &mut logs, &mut emit, None, false);
+    deliver(&mut ais, &mut logs, &mut emit, None, false, &barb);
 
     let mut summary = std::io::BufWriter::new(std::fs::File::create(format!("{g00}/play.txt")).expect("summary"));
     // the truth every 5 game seconds, as the harness widget's `LuaUI/Config/live_series.txt`: stores and what the store
@@ -192,7 +262,8 @@ fn main() {
         let sec = from + (-from).rem_euclid(30);
         let f_next = ais.iter().map(|(_, b)| b.due(from)).min().unwrap_or(i32::MAX).min(wd).min(sec).min(last).max(from);
         // `ANV_EVERY`: every frame an update, for checking that the jumps skip only updates that do nothing
-        let f_next = if every { from } else { f_next };
+        // BARb runs on every frame's update, as the engine calls it
+        let f_next = if every || barb.is_some() { from } else { f_next };
         f = f_next;
         stops += 1;
         {
@@ -205,11 +276,11 @@ fn main() {
         let t0 = std::time::Instant::now();
         w.borrow_mut().advance_to(f - 1);
         let t1 = std::time::Instant::now();
-        deliver(&mut ais, &mut logs, &mut emit, Some(f), true);
+        deliver(&mut ais, &mut logs, &mut emit, Some(f), true, &barb);
         let t2 = std::time::Instant::now();
         w.borrow_mut().advance_to(f);
         let t3 = std::time::Instant::now();
-        deliver(&mut ais, &mut logs, &mut emit, Some(f), false);
+        deliver(&mut ais, &mut logs, &mut emit, Some(f), false, &barb);
         t_step += (t1 - t0).as_secs_f64() + (t3 - t2).as_secs_f64();
         t_upd += (t2 - t1).as_secs_f64();
         t_ev += t3.elapsed().as_secs_f64();
@@ -389,6 +460,15 @@ fn main() {
     let _ = writeln!(summary, "team {t} misses: {m:?} first {first:?}");
     }
     eprintln!("units at the end: {built:?}");
+    if let Some(h) = &barb {
+        for l in h.files() {
+            let _ = writeln!(summary, "BARb file: {l}");
+        }
+        let (m, _) = tape::misses(h.id);
+        let mut v: Vec<_> = m.iter().collect();
+        v.sort_by(|a, b| b.1.cmp(a.1));
+        eprintln!("BARb unanswered (top): {:?}", v.iter().take(40).collect::<Vec<_>>());
+    }
     eprintln!("unanswered: {:?}", p.misses);
     eprintln!("PROF ms: other frames, slow frames, order watch, army own frame, picks, army run, follow_plan, jobs, weigh_builder, -, -, -: {:?}", SkirmishAI::brain::PROF.iter().map(|x| x.load(std::sync::atomic::Ordering::Relaxed)/1000).collect::<Vec<_>>());
     eprintln!("{last} frames in {:.1}s", wall.elapsed().as_secs_f64());

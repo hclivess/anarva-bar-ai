@@ -243,12 +243,21 @@ pub fn recording(id: c_int) -> bool {
 }
 
 fn table(engine: Option<&SSkirmishAICallback>) -> &'static SSkirmishAICallback {
+    table_with(engine, false)
+}
+
+/// `all`: every callback of the interface wrapped (a hosted AI's table, `host.rs`), not only those the core calls
+fn table_with(engine: Option<&SSkirmishAICallback>, all: bool) -> &'static SSkirmishAICallback {
     let mut c: SSkirmishAICallback = match engine {
         Some(e) => unsafe { std::ptr::read(e) },
         // every entry an Option of a function: all None is a valid table
         None => unsafe { std::mem::zeroed() },
     };
-    crate::tape_gen::install(&mut c);
+    if all {
+        crate::tape_gen::install_all(&mut c);
+    } else {
+        crate::tape_gen::install(&mut c);
+    }
     c.Engine_handleCommand = Some(w_command);
     c.Log_log = Some(w_log);
     Box::leak(Box::new(c))
@@ -285,6 +294,15 @@ pub fn start_record(
     };
     t.line("F -1");
     TAPES.with(|m| m.borrow_mut().insert(id, t));
+    // every def fact once, before frame 0: the tape then answers a hosted AI (BARb in memory) as the engine would, not
+    // only the facts the core asks (`tape_gen::read_defs`); live only, a replay never asks them
+    let s = std::time::Instant::now();
+    // SAFETY: the engine's table is set (`REAL`) and this AI's tape is open
+    unsafe { crate::tape_gen::read_defs(id) };
+    with(id, |t| {
+        t.spent.clear();
+        t.line(&format!("# read_defs {:.0} ms", s.elapsed().as_secs_f64() * 1e3));
+    });
     Some(table(Some(cb)))
 }
 
@@ -617,6 +635,15 @@ thread_local! {
 /// Offline: the AI `id` plays in `w`; the table it is given answers from it. The world is stepped by its driver between
 /// the brain's calls (never inside one: the world is borrowed while it answers)
 pub fn open_world(id: c_int, w: std::rc::Rc<RefCell<dyn World>>) -> &'static SSkirmishAICallback {
+    open_world_with(id, w, false)
+}
+
+/// Offline, in a world, for an AI from its own library (`host.rs`): every callback of the interface answers from the world
+pub fn open_world_all(id: c_int, w: std::rc::Rc<RefCell<dyn World>>) -> &'static SSkirmishAICallback {
+    open_world_with(id, w, true)
+}
+
+fn open_world_with(id: c_int, w: std::rc::Rc<RefCell<dyn World>>, all: bool) -> &'static SSkirmishAICallback {
     WORLD.with(|c| *c.borrow_mut() = Some(w));
     let t = Tape {
         offline: true,
@@ -627,7 +654,7 @@ pub fn open_world(id: c_int, w: std::rc::Rc<RefCell<dyn World>>) -> &'static SSk
         ..Default::default()
     };
     TAPES.with(|m| m.borrow_mut().insert(id, t));
-    table(None)
+    table_with(None, all)
 }
 
 /// Offline, in a world: the frame the AI's log lines carry
@@ -655,7 +682,17 @@ fn known(id: c_int, key: &str) -> bool {
 }
 
 pub fn answer(id: c_int, key: &str, name: &'static str) -> (Ans, usize) {
+    // `ANV_ASKTRACE=<id>`: every question of that AI to stderr as it is asked (a hosted AI that dies inside a call
+    // shows the last question it asked)
+    thread_local! { static TRACE: Option<c_int> = std::env::var("ANV_ASKTRACE").ok().and_then(|v| v.parse().ok()); }
+    let trace = TRACE.with(|t| *t == Some(id));
+    if trace {
+        eprintln!("ask {id} {key}");
+    }
     if let Some(a) = world_answer(id, key, name) {
+        if trace {
+            eprintln!("  = {}", a.as_deref().map_or("(none)".into(), |s| s.chars().take(160).collect::<String>()));
+        }
         // a question the world model answers is still one asked: counted for `[ANV-RATE] q=` (no engine time in memory)
         engine_add(0);
         return with(id, |t| {
