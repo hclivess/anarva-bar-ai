@@ -731,6 +731,37 @@ function tapeChart(D){
  const tb=`<table><tr><th>callback</th><th>calls</th><th>ms</th><th>µs a call</th></tr>`+T.top.slice(0,12).map(r=>`<tr><td>${esc(r[0])}</td><td>${r[1]}</td><td>${r[2]}</td><td>${(1000*r[2]/Math.max(1,r[1])).toFixed(1)}</td></tr>`).join('')+`</table>`;
  return `<div class=card style="grid-column:1/-1"><h2>Decision tape</h2><p>what the AI asked of the engine and what the engine told it, per ${T.bin} s, from <code>tape_0.txt</code> (${T.updates} updates, ${(T.size/1e6).toFixed(1)} MB; core-rs/src/tape.rs, replayed by <code>decide</code>)</p><div class=lg>calls by callback group: ${lgG}</div><div class=lg>events: ${lgE}</div><svg viewBox="0 0 ${W} ${yb+22}">${g}</svg><div class=tip></div><p>the callbacks that cost the engine most time, whole game</p>${tb}</div>`}
 
+// damage dealt by each unit type (owner, 2026-12-09: "add a new chart: total damage per unit type" / "barchart"): one
+// panel a side on one shared scale, its types ranked, the tail past the rows that fit folded into "other"; up to the
+// replay cursor (each type's last running total at or before it). Metal-weighted, as the damage stats: hp taken off x the
+// hit unit's metal per hp, so a Tick's 100 hp on a lab counts as the lab's metal, not as a scout's
+function dmgChart(D){
+ const R=D.dmg||[];if(!R.length)return `<div class=card style="grid-column:1/-1"><h2>Damage by unit type</h2><p>no live_dmg_hist.txt for this run (written by the harness widget and the memory world from 2026-12-09 on)</p></div>`;
+ const tc=RP?RP.t:Infinity,last={};
+ for(const r of R){if(r[0]>tc)break;last[r[1]+'	'+r[2]]=r}
+ const by={us:{},them:{}};
+ for(const r of Object.values(last)){const sd=(D.of||{})[r[1]];if(!by[sd])continue;
+  const k=r[2],o=by[sd][k]||(by[sd][k]={name:k,hum:r[3],hp:0,m:0});o.hp+=r[4];o.m+=r[5]}
+ const N=12,cols={};let xmax=1;
+ for(const sd of ['us','them']){const L=Object.values(by[sd]).sort((a,b)=>b.m-a.m),tot=L.reduce((a,o)=>a+o.m,0);
+  const top=L.slice(0,N),rest=L.slice(N);
+  if(rest.length)top.push({name:'',hum:`other (${rest.length} types)`,hp:rest.reduce((a,o)=>a+o.hp,0),m:rest.reduce((a,o)=>a+o.m,0),other:1});
+  cols[sd]={L:top,tot,hpt:L.reduce((a,o)=>a+o.hp,0)};xmax=Math.max(xmax,...top.map(o=>o.m))}
+ const xs=nice(xmax/5);xmax=Math.ceil(xmax/xs)*xs;const kt=Math.round(xmax/xs);
+ const W=1200,PW=590,LB=150,VR=64,BH=14,GAP=8,TOP=24,rows=Math.max(1,...Object.values(cols).map(c=>c.L.length)),H=TOP+rows*(BH+GAP)+24;
+ let g='';
+ ['us','them'].forEach((sd,j)=>{const x0=j*(PW+20),c=cols[sd],bw=PW-LB-VR,x=v=>x0+LB+bw*v/xmax;
+  g+=`<text class=ax x=${x0} y=14 style="font-size:12px;fill:var(--fg);font-weight:600">${esc(NM[sd]||sd)}</text><text class=ax x=${x0+PW} y=14 text-anchor=end>${TL(c.tot)} metal · ${TL(c.hpt)} hp</text>`;
+  for(let i=0,k=kt;i<=k;i++){const v=xmax*i/k;g+=`<line x1=${x(v)} x2=${x(v)} y1=${TOP-4} y2=${H-20} stroke="var(--grid)" /><text class=ax x=${x(v)} y=${H-6} text-anchor=middle>${TL(v)}</text>`}
+  if(!c.L.length)g+=`<text class=ax x=${x0+LB} y=${TOP+BH-2}>no damage dealt${RP?' by '+mm(tc):''}</text>`;
+  c.L.forEach((o,i)=>{const y=TOP+i*(BH+GAP),w=Math.max(1,x(o.m)-x(0)),nm=o.other?o.hum:(o.name==='-'?'unnamed shooter':(o.hum&&o.hum!==o.name?o.hum:nameOf(D,o.name)));
+   const tip=`data-u="<b>${esc(nm)}</b> (${esc(NM[sd]||sd)})<br>${TL(o.m)} metal of damage · ${TL(o.hp)} hp · ${c.tot?Math.round(100*o.m/c.tot):0}% of the side's${RP?' · by '+mm(tc):''}"`;
+   g+=`<text class=ax x=${x0+LB-8} y=${y+BH-3} text-anchor=end style="font-size:11.5px;fill:var(--fg)">${esc(nm.length>22?nm.slice(0,21)+'…':nm)}</text>`;
+   g+=`<path d="M${x(0)},${y}h${Math.max(0,w-4)}a4,4 0 0 1 4,4v${BH-8}a4,4 0 0 1 -4,4h${-Math.max(0,w-4)}z" fill="var(--${sd})" ${o.other?'opacity=.45':''} ${tip} />`;
+   g+=`<text class=ax x=${x(o.m)+6} y=${y+BH-3} style="font-size:11px">${TL(o.m)}</text>`;
+   g+=`<rect x=${x0} y=${y-GAP/2} width=${PW} height=${BH+GAP} fill=transparent ${tip} />`})});
+ return `<div class=card style="grid-column:1/-1"><h2>Damage by unit type</h2><p>damage each side's unit types dealt${RP?' up to '+mm(tc):' over the game'}, in the metal of what they hit (hp taken off × its metal per hp; no overkill) · both sides on one scale · hover a bar for its hp · <a href="/api/view/dmg?run=${encodeURIComponent(D.run)}">/api/view/dmg</a></p><svg viewBox="0 0 ${W} ${H}">${g}</svg><div class=tip></div></div>`}
+
 function tierChart(D){
  const T=D.tiers||{},[WT,which]=D.wtiers||[[],''];
  const lanes=[['us',NM.us,T.us||[],null,'var(--us)'],['them',NM.them,T.them||[],null,'var(--them)']].concat(
@@ -880,7 +911,7 @@ function dcharts(D){
  if(B.length)h+=lineChart('Busiest part','calls a game minute of the busiest part of our work (hover: which) · the limit is 13,000 (CLAUDE.md, lean and event-based)',[
   {n:'busiest part',c:'var(--us)',pts:B.map(b=>[b[0]-60,b[2]]),lab:B.map(b=>b[1])},
   {n:'limit',c:'var(--them)',pts:B.map(b=>[b[0]-60,13000]),dash:1}],'');
- h=flagCard(D)+stanceChart(D)+circuit(D)+tapeChart(D)+tierChart(D)+rateCharts(D)+h;
+ h=flagCard(D)+stanceChart(D)+circuit(D)+tapeChart(D)+tierChart(D)+dmgChart(D)+rateCharts(D)+h;
  $('#dcharts').innerHTML=h;
  for(const c of $('#dcharts').children)hoverTip(c,c.querySelector('.tip'));
 }

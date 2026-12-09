@@ -729,7 +729,14 @@ chart on tier advancement (t2, t3) and first unit popped of that type (same char
 on the same map (all 1v1 winners when the map has none), a square where the first lab of tech 2 or 3 stood finished and a
 circle at the first finished unit of that tech, from the unit history (to within its 5 s) x the defs' tech level; a
 winner's lane ends at the minute it won, from the `built` table of `runs/replays.db`. `data.json` carries it as `tiers`
-and `wtiers`; `python -I tools/tiers.py <run>` prints the same as text, and `overview.py` runs it. A run played in memory has no
+and `wtiers`; `python -I tools/tiers.py <run>` prints the same as text, and `overview.py` runs it. Below it *Damage by unit
+type* (owner, 2026-12-09: "add a new chart: total damage per unit type" / "barchart"): one bar panel a side on one shared
+scale, each unit type's damage dealt ranked, the types past the twelfth folded into "other", up to the replay cursor.
+Damage is counted in the metal of what was hit (hp taken off, no overkill, x the hit unit's metal per hp), with the hp in
+the tooltip. The harness widget sums it in `UnitDamaged` by the shooter's team and def, and the memory world sums it from
+its own hits (`Play::dealt`). Both write `LuaUI/Config/live_dmg_hist.txt` every 5 s (blocks of `team name human hp
+metal`, each headed by its frame). `data.json` and `/api/view/dmg[?at=m:ss]` carry the rows that changed, [t, team,
+name, human name, hp, metal]; a type's total at a moment is its last row up to it. A run played in memory has no
 map or harness stats; the page shows its decisions, and borrows unit names from the newest real run. The header's *Real
 games* / *In memory* tabs list the two apart (the in-memory runs are `runs/sim/<name>`, newest 40). Unit codes never
 show (owner: "unit codes suck make them real unit names"): every `armX`/`corX`/`legX` in the notes, the tool outputs

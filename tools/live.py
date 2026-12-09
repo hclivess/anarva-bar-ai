@@ -613,7 +613,7 @@ def data(run):
             result = rm.group(1).upper() + when
         status = result
     return {"run": run, "runs": names, "status": status, "result": result, "notes": notes(run), "swing": head, "pts": rows, "totals": totals, "statsrc": statsrc, "checks": checks, "army": army,
-            "units": units, "uframe": uframe, "starts": starts, "sides": sd, "of": of, "anarvas": n_anv, "hasmap": mapfile(run) is not None, "tiers": tiers(run, sd), "wtiers": winner_tiers(mapname(run)), "topics": topics(run), "stances": stances(run, text, dec["names"]), "tape": tape(run), "issues": issue_view(run, text, rows, result, sd),
+            "units": units, "uframe": uframe, "starts": starts, "sides": sd, "of": of, "anarvas": n_anv, "hasmap": mapfile(run) is not None, "tiers": tiers(run, sd), "dmg": damage(run), "wtiers": winner_tiers(mapname(run)), "topics": topics(run), "stances": stances(run, text, dec["names"]), "tape": tape(run), "issues": issue_view(run, text, rows, result, sd),
             "map": mapname(run), "maps": {r: mapname(r) for r in names},
             **dec}
 
@@ -662,6 +662,38 @@ def tiers(run, sd):
     if H["src"]:
         _FB[(run, "tiers")] = (stamp, got)
     return got
+
+
+def damage(run):
+    """Damage dealt by each unit type (owner, 2026-12-09: "add a new chart: total damage per unit type" / "barchart"),
+    from `live_dmg_hist.txt` (the harness widget's `UnitDamaged`, or the memory world's hits: every 5 s, each team's
+    running totals per shooter def). Returns the rows that changed from one block to the next, [t, team, name, human
+    name, hp, metal], so the totals at any moment are each (team, name)'s last row up to it (`/api/view/dmg?at=m:ss`).
+    hp is the health taken off (no overkill); metal is that hp in the hit unit's metal (hp x its metal / its health), as
+    the page's damage stats count it. A shooter the engine did not name is "-"."""
+    hp = os.path.join(ROOT, "runs", run, "g00", "LuaUI", "Config", "live_dmg_hist.txt")
+    if not os.path.exists(hp):
+        return []
+    stamp = os.path.getmtime(hp)
+    was = _FB.get((run, "dmg"))
+    if was and was[0] == stamp:
+        return was[1]
+    out, last, f = [], {}, None
+    with open(hp, encoding="utf-8", errors="replace") as fh:
+        for ln in fh:
+            c = ln.rstrip(chr(10)).split(chr(9))
+            if len(c) == 1 and c[0].strip().isdigit():
+                f = int(c[0])
+            elif len(c) == 5 and f is not None:
+                try:
+                    k, v = (int(c[0]), c[1]), (float(c[3]), float(c[4]))
+                except ValueError:
+                    continue
+                if last.get(k) != v:
+                    last[k] = v
+                    out.append([f / 30, k[0], c[1], c[2], round(v[0]), round(v[1], 1)])
+    _FB[(run, "dmg")] = (stamp, out)
+    return out
 
 
 _WT = {}

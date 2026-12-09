@@ -142,14 +142,28 @@ local function addTaken(team, unitDefID, m)
 		if c[i] then dt[c[i]] = (dt[c[i]] or 0) + m end
 	end
 end
-function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, weaponDefID)
+-- damage dealt by each unit type (owner, 2026-12-09: "add a new chart: total damage per unit type" / "barchart"): per
+-- shooting team and the shooter's def, the hp it took off (no overkill) and that hp in the hit unit's metal, summed over
+-- the game; written as blocks into live_dmg_hist.txt every 5 s with the unit snapshots (tools/live.py: the `dmg` view).
+-- A hit whose shooter is gone or unknown (a death blast, a shooter the engine doesn't name) is credited to "-"
+local dmgBy = {}  -- team -> defID or "-" -> { hp, metal }
+function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, weaponDefID, projectileID, attackerID, attackerDefID, attackerTeam)
 	if decided or paralyzer or damage <= 0 or unitTeam == gaia then return end
 	local ud = UnitDefs[unitDefID]
 	if not ud or (ud.health or 0) <= 0 then return end
 	local hp = Spring.GetUnitHealth(unitID) or 0
-	local m = math.min(damage, math.max(0, hp + damage)) * ud.metalCost / ud.health  -- hp is after the hit; no overkill
+	local took = math.min(damage, math.max(0, hp + damage))
+	local m = took * ud.metalCost / ud.health  -- hp is after the hit; no overkill
 	local foes = foesOf(unitTeam)
 	if #foes == 0 then return end
+	if attackerTeam and attackerTeam ~= gaia and not Spring.AreTeamsAllied(attackerTeam, unitTeam) then
+		local bt = dmgBy[attackerTeam] or {}
+		dmgBy[attackerTeam] = bt
+		local k = attackerDefID or "-"
+		local v = bt[k] or { 0, 0 }
+		bt[k] = v
+		v[1], v[2] = v[1] + took, v[2] + m
+	end
 	dmgInM[unitTeam] = (dmgInM[unitTeam] or 0) + m
 	addTaken(unitTeam, unitDefID, m)
 	for _, t in ipairs(foes) do dmgOutM[t] = (dmgOutM[t] or 0) + m / #foes end
@@ -437,6 +451,17 @@ local function liveUnits(n)
 	f:close()
 	if h then h:close() end
 	if decided then return end  -- the series ends where the game was decided, not in the blast after it
+	local d = io.open("LuaUI/Config/live_dmg_hist.txt", n == 150 and "w" or "a")
+	if d then
+		d:write(n, "\n")
+		for t, bt in pairs(dmgBy) do
+			for k, v in pairs(bt) do
+				local ud = UnitDefs[k]
+				d:write(string.format("%d\t%s\t%s\t%.0f\t%.1f\n", t, ud and ud.name or "-", ud and (ud.translatedHumanName or ud.humanName or ud.name) or "-", v[1], v[2]))
+			end
+		end
+		d:close()
+	end
 	local s = io.open("LuaUI/Config/live_series.txt", n == 150 and "w" or "a")
 	if not s then return end
 	for _, t in ipairs(Spring.GetTeamList()) do
