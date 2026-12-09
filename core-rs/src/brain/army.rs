@@ -23,6 +23,12 @@ pub struct ArmyRun {
 
 #[derive(Default)]
 pub struct Army {
+    /// Whether this look has weighed the army whole, before any post standing from the last look is kept: a post was
+    /// weighed against the body going out only when it was sent, and kept from then on before the attack was looked
+    /// at, so the attack was weighed for what the posts left (v1a38 14:00-21:00: our army 5,991 metal against their
+    /// 4,119 at 16:00, the body n=1-3, `[ANV-ATT] defend of 2`, 25 attack lines all game, `defend` 81% of it,
+    /// extractors 14 to 8). True from the start when no post stands
+    pub whole: std::cell::Cell<bool>,
     /// the attack's walk round their towers, with its target, when that walk was worth more than the shortest
     /// (`army_loop`): the body marches it leg by leg
     pub via: std::cell::RefCell<Option<(Vec3, Vec<Vec3>)>>,
@@ -3397,6 +3403,7 @@ impl Brain {
             ),
             None => {
                 let alive = self.army_start(g, &mut tp);
+                self.army.whole.set(!alive.iter().any(|u| self.army.post_rid.contains_key(u)));
                 (
                     alive,
                     BTreeSet::new(),
@@ -3483,6 +3490,17 @@ impl Brain {
     /// 29029 came on). Each frame takes its share of the passes (`army_share`); a run cut short is kept (`army_run`)
     /// and goes on next frame, the posts given only once it ends
     #[allow(clippy::too_many_arguments)]
+    /// The share of our dead they have fielded against us, by metal: their units of the kinds we lost over what we
+    /// lost of those kinds. 0 until one is seen; it cannot pass 1 (an id used again is counted again)
+    pub fn turned_share(&self) -> f32 {
+        let m = |k: &BTreeMap<i32, f32>| -> f32 {
+            k.iter()
+                .filter_map(|(&d, &n)| self.def(d).map(|d| n * d.value(self.defs.e_per_m)))
+                .sum()
+        };
+        (m(&self.world.turned_kinds) / m(&self.world.lost_kinds).max(f32::EPSILON)).min(1.0)
+    }
+
     fn army_loop(
         &mut self,
         g: &mut Game,
@@ -3918,7 +3936,7 @@ impl Brain {
             // f=14460-14760, `[ANV-POST] #8903 ... n=5`, none, `n=6`). One is dropped when its raider is gone from sight
             // (an unseen one is not where it was, rs089) or when what can meet the members there beats them
             self.time_part("army.setup", &mut tp);
-            if !carried {
+            if !carried && self.army.whole.get() {
                 carried = true;
                 let mut groups: BTreeMap<(i32, Option<i32>), Vec<i32>> = BTreeMap::new();
                 for &u in &alive {
@@ -4279,6 +4297,7 @@ impl Brain {
                     .sum();
                 est.max(seen)
             };
+            let turned = self.turned_share();
             let mut best: Option<(f32, Vec3, &'static str)> = None;
             // the chosen attack's inputs, for the log
             let mut why = String::new();
@@ -4773,6 +4792,11 @@ impl Brain {
                         // to a Twin Guard 9:40-10:01 on the way back; `game_view.py fights rs236`, column `after`)
                         let loss = army_m * (1.0 - keep.sqrt())
                             + army_m * (approach * (2.0 - razed) / ours.hp.max(f32::EPSILON)).min(1.0);
+                        // what dies where we do not hold the field afterwards is theirs to raise: the share of our dead
+                        // they have fielded so far comes back as their unit, to be killed again (v1a39 9:00-15:00: 52
+                        // Pawns and Blitz lost in parties of 8-16 at their towers, `loss=116-123` forecast; raised, they
+                        // made 81 of our 375 deaths)
+                        let loss = loss * (1.0 + turned * (1.0 - (t_hold / self.h.max(f32::EPSILON)).min(1.0)));
                         // what the fight buys besides the buildings: the part of their army that meets us there dies (we keep
                         // `keep` of ours, so we win it), by its hp's share of their whole army (rs115 7:40-9:10: `defend` with
                         // ours=4717 against enemy=2995 and `att=-46.1`, BARb's real army 815 against our 2325 - the fight was counted
@@ -5415,6 +5439,10 @@ impl Brain {
                 (self.home, "retreat")
             } else if let Some((_, p, m)) = best {
                 (p, m)
+            } else if !self.army.whole.get() {
+                // the army weighed whole found nothing worth going out for: the posts are kept and the rest finds its
+                // front, so none is worked out here (it was 23 ms of a 35 ms frame worked out twice, v1a04 replayed 34:00)
+                (self.home, "defend")
             } else {
                 // the front is what we hold and what our constructors are going to take: a player brings the army to the
                 // spot being claimed, not back to the extractors already standing (rs123: one extractor at our corner, the
@@ -5685,6 +5713,19 @@ impl Brain {
             // over the horizon, per second (a rate from the body's last decision read 0 on defend, and posted every unit);
             // the rest decide again without this raider
             self.time_part("army.mode", &mut tp);
+            // the army whole was weighed first: when going out is the best it can do, all of it goes and the posts end;
+            // else the posts standing are kept as they were sent and the rest decides again
+            if !self.army.whole.get() {
+                self.army.whole.set(true);
+                if !matches!(mode, "attack" | "raid") {
+                    continue;
+                }
+                carried = true;
+                notes.push(format!(
+                    "[ANV-POST] f={f} all let go n={}: the army whole goes out ({mode})",
+                    alive.iter().filter(|u| self.army.post_rid.contains_key(u)).count()
+                ));
+            }
             if sub && mode != "intercept" {
                 fresh = true;
                 continue;
@@ -6381,8 +6422,8 @@ impl Brain {
                 }
             }
             g.log(&format!(
-                "[ANV-CARE] f={} mex={mex} hurt={hurt:.0} hurt_n={hurt_n} builders={cons} repairing={rep} reclaiming={rec} idle={idle} rez={rez} stance={}",
-                g.frame, self.army.mode
+                "[ANV-CARE] f={} mex={mex} hurt={hurt:.0} hurt_n={hurt_n} builders={cons} repairing={rep} reclaiming={rec} idle={idle} rez={rez} turned={:.2} stance={}",
+                g.frame, self.turned_share(), self.army.mode
             ));
         }
         let n = self.army.members.len();

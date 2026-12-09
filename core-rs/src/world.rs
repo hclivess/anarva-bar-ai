@@ -146,6 +146,12 @@ pub struct World {
     /// ground (read and emptied by the brain after each refresh)
     pub first_seen: Vec<(i32, i32, Vec3)>,
     pub lost_m: f32,
+    /// the kinds of ours that died, how many of each: a unit of theirs of such a kind is one of our dead raised or
+    /// taken (v1a39: 81 of our 375 deaths were to Blitz, Pawns and Centurions of theirs, 27 extractors among them)
+    pub lost_kinds: BTreeMap<i32, f32>,
+    /// their units of a kind we lost, each counted once (bounded by what we lost), and how many of each kind
+    pub turned: std::collections::BTreeSet<i32>,
+    pub turned_kinds: BTreeMap<i32, f32>,
     /// hits from shooters we could neither see nor had on radar, all game: (where, frame, metal lost - the damage times
     /// the victim's cost per hp, and the damage)
     pub unseen_hits: Vec<(Vec3, i32, f32, f32)>,
@@ -560,6 +566,9 @@ impl World {
                 if d >= 0 {
                     if e.def != d {
                         self.first_seen.push((id, d, pos));
+                        if self.lost_kinds.contains_key(&d) && self.turned.insert(id) {
+                            *self.turned_kinds.entry(d).or_default() += 1.0;
+                        }
                     }
                     e.def = d;
                     e.by_speed = false;
@@ -679,6 +688,9 @@ impl World {
             if let Some(d) = defs.get(o.def) {
                 if o.done {
                     self.lost_m += d.value(defs.e_per_m);
+                    if d.mobile {
+                        *self.lost_kinds.entry(o.def).or_default() += 1.0;
+                    }
                     if d.builder && d.mobile && !d.commander {
                         self.builder_dead += 1;
                         self.builder_dead_s += (g.frame - o.born).max(0) as f32 / 30.0;

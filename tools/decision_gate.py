@@ -113,7 +113,7 @@ STAT = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=(\d) .*?army_m=(\d+)
 TECH = re.compile(r"\[HARNESS\] tech f=(\d+) team=(\d) .*?mex=(\d+)/(\d+).*?armyM=(\d+)/(\d+)/(\d+)")
 CAME = re.compile(r"<(\d+):(\d+)/(\d+)")
 CARE = re.compile(r"\[ANV-CARE\] f=(\d+) mex=(\d+) hurt=(\d+) hurt_n=(\d+) builders=(\d+) repairing=(\d+) "
-                  r"reclaiming=(\d+) idle=(\d+) rez=(\d+) stance=(\w+)")
+                  r"reclaiming=(\d+) idle=(\d+) rez=(\d+) (?:turned=\S+ )?stance=(\w+)")
 ESTORE = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 FORCE = re.compile(r"\[ANV-ARMY\] f=(\d+) (\w+) .*? ours=(\d+) enemy=(\d+)")
 HOME = ("defend", "intercept", "retreat")   # the stances in which the army stands at home
@@ -467,6 +467,16 @@ def attrition(add, built, path):
             died[m[3]] += 1
             by[m[3]][m[4]] += 1
             first.setdefault(m[3], (int(m[1]) * 60 + int(m[2])) * FPS)
+    # turned: what killed ours was of a kind we make (our dead raised or taken by them, or our own fire)
+    own = collections.Counter()
+    for k, c in by.items():
+        for x, n in c.items():
+            if x in built:
+                own[x] += n
+    if sum(own.values()) >= 2 * REPEAT:
+        add("turned", "our own kinds killed ours (our dead raised or taken against us, or our own fire)",
+            f"{sum(own.values())} of {sum(died.values())} deaths: " + ", ".join(f"{n} by {x}" for x, n in own.most_common(4)),
+            min(first.values()), gate="turned")
     bad = [(d, k) for k, d in died.items() if d >= 2 * REPEAT and 2 * d > built.get(k, 0)]
     for d, k in sorted(bad, reverse=True)[:SHOWN]:
         add("attrition", f"went on making what went on dying: {k}",
