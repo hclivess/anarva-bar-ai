@@ -527,7 +527,11 @@ impl Brain {
     /// once, their whole army stood at each: the corner extractor (600,872) read `raid=17.4 held=0.00` at 5:40 with all 15
     /// Cortex units 5,000+ away, and 61 of 62 buildings priced under 0.25 stood through their horizon (sim self75,
     /// hold_check); the same in self74 (45 of 46). Vritrasura (#145 thread): a site past the front is the one the front
-    /// can't back, whatever it is worth
+    /// can't back, whatever it is worth.
+    /// Behind the front the raid is what has come there: their raiders that hit ours on our side and live
+    /// (`Brain::raiders_hit`), for every reader at once (the extractor and its tower pair, the tower sites, the builder's
+    /// risk). With none forecast there, v1a32's Grunt #19409 hit 9 of ours 6:30-8:29 while every site by our start read
+    /// `bare=0 held=1.000` and the extractors `pair=` twice all game
     pub(crate) fn raid_aimed(
         &self,
         g: &Game,
@@ -539,7 +543,17 @@ impl Brain {
         if r.0.is_empty() || self.lead_at(g, at, ready, raider) >= self.front_lead(g, ready, raider) {
             r
         } else {
-            (Vec::new(), 0.0, r.2)
+            let mut hit: Vec<(i32, f32)> = Vec::new();
+            for (id, &k) in &self.raiders_hit {
+                if self.world.enemies.contains_key(id) {
+                    match hit.iter_mut().find(|x| x.0 == k) {
+                        Some(x) => x.1 += 1.0,
+                        None => hit.push((k, 1.0)),
+                    }
+                }
+            }
+            let hp = hit.iter().filter_map(|&(i, k)| self.def(i).map(|d| k * d.health)).sum();
+            (hit, hp, r.2)
         }
     }
 

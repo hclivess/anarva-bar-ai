@@ -250,6 +250,7 @@ impl Brain {
                     what: "mex",
                     note,
                     from: 0.0,
+                    pair: pair.as_ref().map(|p| (p.4.id, p.3, p.0)),
                 });
             }
             return Then::NextOption;

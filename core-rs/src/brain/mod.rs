@@ -531,6 +531,13 @@ pub struct Brain {
     /// bumped when a fighter of ours or the commander is lost (`engine::base_changed`): who reaches a tower site in time
     /// changed, not its raid or what stands behind it (`tower_site` is kept)
     pub tower_fgen: u64,
+    /// Their raiders that have hit a building or a constructor of ours on our side and live, by unit id -> def: what came
+    /// behind our front, whatever the forecast says of it (`raid_aimed`: none behind the front). v1a32: Grunt #19409 hit
+    /// 9 of ours 6:30-8:29 with every tower site at home weighed on `bare=0 held=1.000`
+    pub raiders_hit: std::collections::BTreeMap<i32, i32>,
+    /// (their raiders that hit ours on our side, those of them we killed): how often our units answer one, the share a
+    /// tower site's fighters are counted at (`job_tower`)
+    pub hit_book: (f32, f32),
     /// each tower site's raid and what stands behind it, by (tower kind, site): kept while our buildings (`tower_gen`)
     /// and their fighters seen (`enemy_mix`) are, so a fighter lost weighs the sites again without forecasting raids
     pub tower_site: std::cell::RefCell<crate::det::HashMap<(i32, u32, u32), std::rc::Rc<TowerSite>>>,
@@ -1076,6 +1083,8 @@ impl Brain {
             base_gen: 0,
             tower_gen: 0,
             tower_fgen: 0,
+            raiders_hit: Default::default(),
+            hit_book: (0.0, 0.0),
             tower_site: Default::default(),
             tower_site_inputs: Default::default(),
             weighed_on: Default::default(),
@@ -3647,6 +3656,22 @@ impl Brain {
         // site (`follow_plan`). Let go at every hit on a building, every builder's plan went at once, wherever the hit
         // (rs275 replayed to 25:00: 298 of 330 plans let go for a loss or a hit, 17 jobs followed)
         self.landed_hit(g, u, vd, attacker, dmg, weapon);
+        // a raider of theirs hitting what does not fight back, on our side: counted once, until it dies (`hit_book`)
+        if !self.raiders_hit.contains_key(&attacker) {
+            let ours = self.world.own.get(&u).filter(|o| o.pos.d2(&self.home) < o.pos.d2(&self.enemy_home)).and_then(|o| {
+                self.def(o.def).filter(|d| !d.commander && (!d.mobile || d.builder)).map(|d| (d.name.clone(), o.pos))
+            });
+            let theirs = self.world.enemies.get(&attacker).and_then(|e| self.def(e.def)).filter(|d| d.mobile && d.is_armed()).map(|d| (d.id, d.name.clone()));
+            if let (Some((victim, at)), Some((rd, rn))) = (ours, theirs) {
+                self.raiders_hit.insert(attacker, rd);
+                self.hit_book.0 += 1.0;
+                self.tower_gen += 1;
+                g.log(&format!(
+                    "[ANV-HITB] f={} {rn} #{attacker} hit {victim} at ({:.0},{:.0}): raiders that hit ours={:.0} killed={:.0} live={}",
+                    g.frame, at.x, at.z, self.hit_book.0, self.hit_book.1, self.raiders_hit.len()
+                ));
+            }
+        }
         self.range_grew(g, attacker);
         // the damage as metal: the victim's cost per hp of it
         let per_hp = self
@@ -4494,6 +4519,14 @@ impl Brain {
 
     pub fn on_enemy_destroyed(&mut self, g: &Game, e: i32) {
         self.wreck_gen += 1;
+        if self.raiders_hit.remove(&e).is_some() {
+            self.hit_book.1 += 1.0;
+            self.tower_gen += 1;
+            g.log(&format!(
+                "[ANV-HITB] f={} #{e} killed: raiders that hit ours={:.0} killed={:.0} live={}",
+                g.frame, self.hit_book.0, self.hit_book.1, self.raiders_hit.len()
+            ));
+        }
         // the raiding party's extractor destroyed: what the party is for, told with how near its nearest member stood
         // (a party's end said only that the extractor was gone from what we know, killed or not: sim raid01)
         if let Some(x) = self.world.enemies.get(&e).filter(|x| self.army.raid.values().any(|s| s.d2(&x.pos) <= 1.0)) {

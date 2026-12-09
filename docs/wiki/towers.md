@@ -60,12 +60,18 @@ have    = our towers behind it in reach, other frames of this tower in reach, ot
           (each fighter holds only the candidate it reaches first, rs137)
 guard   = with no fighter of ours but the commander: our lab's first fighters, if they arrive by raid arrival + t_kill
           (guards_by, econ.rs:1987; rs158, rs161, rs170)
-held    = share(have, raid against what stands there)         (rs138)
-gain    = max(share(have + this tower, raid against that plus the tower) - held, 0)   (rs185)
+raid    behind the front (raid_aimed: their army goes where it has the most lead, the other sites get none of it): the
+          living raiders that have hit a building or constructor of ours on our side (raiders_hit), by kind   (v1a32)
+q       = (raiders that hit ours and we killed + 1) / (raiders that hit ours + 1)   (hit_book; 1 before any hit)
+fixed   = have without the fighters: the towers and armed frames in reach only
+held    = q x share(have, raid) + (1 - q) x share(fixed, raid)        (rs138, v1a32)
+gain    = max(q x share(have + tower, raid) + (1 - q) x share(fixed + tower, raid) - held, 0)   (rs185, v1a32)
+          our fighters count at the share of such raiders we have caught: a fighter that never met a raider holds
+          nothing against the next one, a tower does
 cost    = tower value x (1 - progress of an own frame here)
 alt     = the lab's best fighters for the same metal (n = cost x displaced / fighter value, displaced = the part of the
           cost the metal store can't pay): out after their build at the lab's power plus the walk; if they are there by
-          max(raid arrival + t_kill, travel + build), what they would hold: max(worth x (share_alt - held) - cost x
+          max(raid arrival + t_kill, travel + build), what they would hold: max(worth x (q x share_alt + (1 - q) x share(fixed) - held) - cost x
           displaced, 0); else 0     (rs185: 37 towers while the lab stood short of metal)
 v       = worth x gain - cost - alt
 at the best point's site:
@@ -76,7 +82,12 @@ v, face = x price (the extractor's metal price, econ.rs:2376-2379)
 from    = raid arrival there: the tower holds nothing before a raid can come (rs151, rs153)
 ```
 
-**Note:** `[worth= have= with= en= bare= guard= covers= frame= enw= alt=/n/out/by at=x,z exp= lost= from=]`.
+Each hit and each such raider's death logs `[ANV-HITB] f= <raider> #id hit <ours> at (x,z): raiders that hit ours=
+killed= live=` (mod.rs, `on_damaged` / `on_enemy_destroyed`) and counts as spot news, so the sites are weighed again.
+v1a32 before: 1,121 tower sites weighed, 2 above 0 (`bare=0 held=1.000` behind the front while Grunt #19409 killed 4
+extractors, a Radar, a Solar and two constructors); replayed with this: 21 of 22 offers above 0.
+
+**Note:** `[worth= have= with= en= bare= q= fixed=held/won guard= covers= frame= enw= alt=/n/out/by at=x,z exp= lost= from=]`.
 **Citations:** rs060, rs062, rs087, rs092, rs137, rs138, rs140, rs151, rs153, rs156, rs158, rs161, rs170, rs185, rs186,
 rs214, rs265.
 

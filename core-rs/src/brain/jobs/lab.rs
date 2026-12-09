@@ -366,6 +366,7 @@ impl Brain {
                     what: "lab",
                     note,
                     from: 0.0,
+                    pair: None,
                 });
             }
         }

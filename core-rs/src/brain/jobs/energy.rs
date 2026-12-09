@@ -111,6 +111,7 @@ impl Brain {
                 what: "energy",
                 note: format!("[er={er:.1} short={short:.1}]"),
                 from: 0.0,
+                pair: None,
             });
             return Then::NextOption;
         }

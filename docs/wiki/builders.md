@@ -253,6 +253,13 @@ positive pair is kept and its tower's build added to `busy`. The share that foll
 
 Metal nothing will spend is worth nothing: the extractor's metal is capped by what our spenders, the best lab worth
 building included, draw beyond income, plus store room (rs112, rs138). Its cost is metal at the same price (rs112).
+The pair is an order, not only a price (`Pick.pair`, `pair_job`, econ.rs): the builder that takes the extractor has the
+tower as its next job, put on the side of the spot toward their start, within the tower's range of it, unless an armed
+building of ours already reaches the spot. `[ANV-PAIR] f= <tower>@x,z after mex@x,z v= t=`, or `... no site for ...`.
+Before, the extractor was valued as held by a Sentry nobody ordered (v1a30-32: `pair=armllt` chosen 8, 11 and 2 times,
+no Sentry built; the three Comet Catcher 1v1 winners in `runs/replays.db`, 18a2046b, 57d1df6a, ea25036b, have a Sentry
+within about 300 of nearly every extractor 1,100-3,400 from their start, 25, 13 and 10 of them by 10:00).
+
 **Note:** `[up= gm= kept=/left safe= held= back= won= met= tw= risk= arr= raid= pair= held_t=]` (jobs/mex.rs:232).
 **Citations:** rs038, rs057, rs066, rs070, rs073, rs075, rs107, rs111, rs112, rs138, rs159, rs171, rs172, rs179, rs182,
 rs249, rs262, rs268, rs269.

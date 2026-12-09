@@ -750,7 +750,9 @@ impl Brain {
     fn site_in(&self, g: &Game, def: i32, at: Vec3, radius: f32) -> Option<Vec3> {
         let d = self.def(def)?;
         let gap = self.spacing() as f32 * 8.0;
+        let t_g = super::econ::TimeOnDrop::new(self, "site.ground");
         let SiteGround { lanes, groups, key, blocks, widths, walker } = self.site_ground(g, def, d);
+        drop(t_g);
         let walls = |p: Vec3| {
             let b = body(d, p, 0);
             may_wall(&blocks, &groups, b, walker) && self.walls_kept(key, &blocks, b, &widths)
@@ -761,7 +763,9 @@ impl Brain {
         // the walls (a flood of the base's chain, ~0.3 ms in a grown base). vs104 replayed 28:00: 115 floods in one
         // frame's option search, 35 ms of 59
         let fits = |p: Vec3| open(p) && g.can_build_at(def, p, 0) && !walls(p);
+        let t_f = super::econ::TimeOnDrop::new(self, "site.first");
         let first = self.build_site(g, def, at, radius, 0)?;
+        drop(t_f);
         if clear(first) {
             return Some(first);
         }
@@ -793,6 +797,7 @@ impl Brain {
             .filter(|p| p.d2(&at) <= radius)
             .collect();
         sides.sort_by(|a, b| a.d2(&at).total_cmp(&b.d2(&at)));
+        let t_s = super::econ::TimeOnDrop::new(self, "site.sides");
         // each side's own square asked first (one test, `Map_isPossibleToBuildAt`): the nearest that the ground takes is
         // the site. The engine's search from each side cost ~1.8 ms (gate07 replayed 19:00, `site=93/52`, 190 ms in
         // one frame once builders and spots were ground too) and is left for when none passes
@@ -824,6 +829,8 @@ impl Brain {
         // of the first ring that has one taken: a site is found next to the crowded ground, and only a building the ground
         // takes nowhere walks out to the search's radius, never past the map (callers that ask "anywhere it can walk to"
         // pass 64,000: gate08 replayed, 1.69M squares in one search)
+        drop(t_s);
+        let _t_r = super::econ::TimeOnDrop::new(self, "site.rings");
         let (sx, sz) = (2.0 * hw, 2.0 * hh);
         let (mw, mh) = g.map_size();
         let (ci, cj) = ((at.x / sx).round() as i32, (at.z / sz).round() as i32);

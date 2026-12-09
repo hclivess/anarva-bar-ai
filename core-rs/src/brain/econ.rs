@@ -259,6 +259,9 @@ pub struct Pick {
     /// seconds from now before which the job holds nothing: a tower guards from when a raid can first reach its
     /// site, and standing earlier buys nothing more (0: from when it stands)
     pub from: f32,
+    /// the tower an extractor was valued with (`job_mex`'s pair): its def, its build seconds and what it adds to the
+    /// extractor's value. The builder's next job (`pair_job`)
+    pub pair: Option<(i32, f32, f32)>,
 }
 
 /// The job an assisting builder helps: its def, the frame's key (none for a lab's unit), where, and the helped unit's def
@@ -1493,12 +1496,61 @@ impl Brain {
         // which follows the demand against the income, not the store standing full. With both, the energy store crossing
         // full and back was 15 of a minute's 26 spot news (v1a02 replayed 19:00)
         let (foes, b) = if claims { (self.world.enemy_gen, b) } else { (self.world.armed_gen, 0) };
-        mix(mix(h, foes), (a as u64) << 8 | b as u64)
+        // and their raiders that hit ours behind the front: the raid every spot there is weighed against (`raid_aimed`)
+        let hit = (self.hit_book.0 as u64) << 32 | self.raiders_hit.len() as u64;
+        mix(mix(mix(h, foes), (a as u64) << 8 | b as u64), hit)
     }
 
     /// The builder's kept plan, followed when nothing it rests on changed: its next job is issued as a full pick would
     /// issue it, without weighing every job again. Returns false when there is no plan or it is stale (logged with the
     /// reason, `[ANV-PLAN] ... stale`), and the full pick runs
+    /// The tower an extractor was valued with (`Pick::pair`), as the builder's next job beside it. The extractor's value
+    /// counted the tower's hold (`kept_t`), its metal (`guard_m`) and its build (`guard_s`), and only the extractor was
+    /// ordered: v1a30-v1a32 chose `pair=armllt` 8, 11 and 2 times and built no Sentry all game, while the three Comet
+    /// Catcher 1v1 winners put one within 300 of nearly every far extractor (18a2046b 25 by 10:00, 57d1df6a 12, ea25036b
+    /// 10; `built` in runs/replays.db). None where an armed building of ours, standing, going up or ordered, reaches it
+    fn pair_job(&self, g: &Game, j: &mut Pick) -> Option<(Pick, bool)> {
+        let (t, secs, extra) = j.pair.take()?;
+        let td = self.def(t)?;
+        let armed = |d: &Def| !d.mobile && !d.is_mex() && d.is_armed();
+        let covered = self.world.own.values().any(|q| {
+            self.def(q.def).is_some_and(|d| armed(d) && q.pos.d2(&j.pos) <= d.range_ground)
+        }) || self.claims.iter().any(|c| self.def(c.0).is_some_and(|d| armed(d) && c.1.d2(&j.pos) <= d.range_ground));
+        if covered {
+            return None;
+        }
+        // beside the extractor on the side their raiders come from, clear of its ground (the extractor is not there yet,
+        // and the nearest free ground to its spot is the spot), where its weapon reaches the extractor
+        // (`footprint_half` is half a diagonal: a step of both along its longer side clears the two grounds at any angle)
+        let mine = self.def(j.def).map_or(0.0, footprint_half);
+        let off = mine + footprint_half(td);
+        let (dx, dz) = (self.enemy_home.x - j.pos.x, self.enemy_home.z - j.pos.z);
+        let to = dx.abs().max(dz.abs()).max(f32::EPSILON);
+        let by = Vec3::new(j.pos.x + dx / to * off, j.pos.y, j.pos.z + dz / to * off);
+        let found = self.site(g, t, by, td.range_ground);
+        let Some(pos) = found.filter(|p| p.d2(&j.pos) > mine && p.d2(&j.pos) <= td.range_ground) else {
+            g.log(&format!(
+                "[ANV-PAIR] f={} no site for {} by mex@{:.0},{:.0}: searched from ({:.0},{:.0}), found {}",
+                g.frame,
+                td.name,
+                j.pos.x,
+                j.pos.z,
+                by.x,
+                by.z,
+                found.map_or("none".to_string(), |p| format!("({:.0},{:.0}) {:.0} off", p.x, p.z, p.d2(&j.pos)))
+            ));
+            return None;
+        };
+        j.busy = (j.busy - secs).max(0.0);
+        let safe = self.foe_reach(g, pos) >= j.busy + secs;
+        g.log(&format!(
+            "[ANV-PAIR] f={} {}@{:.0},{:.0} after mex@{:.0},{:.0} v={extra:.0} t={secs:.0}",
+            g.frame, td.name, pos.x, pos.z, j.pos.x, j.pos.z
+        ));
+        let note = format!("[pair of mex@{:.0},{:.0}]", j.pos.x, j.pos.z);
+        Some((Pick { def: t, pos, value: extra, face: extra, busy: secs, what: "tower", note, from: 0.0, pair: None }, safe))
+    }
+
     fn follow_plan(&mut self, g: &mut Game, bid: i32) -> bool {
         // its last job's frame still standing unfinished: that job again, first (`Plan::issued`)
         if let Some((j, safe)) = self.plans.get(&bid).and_then(|p| p.issued.clone()) {
@@ -1790,6 +1842,12 @@ impl Brain {
             p.jobs.len()
         });
         self.plan_next.remove(&bid);
+        let mut j = j;
+        if let Some(tw) = self.pair_job(g, &mut j) {
+            if let Some(p) = self.plans.get_mut(&bid) {
+                p.jobs.push_front(tw);
+            }
+        }
         g.log(&format!(
             "[ANV-PLAN] f={} u={bid} next as planned: {}:{}@{:.0},{:.0} v={:.0} t={:.0}, {left} left",
             g.frame,
@@ -7012,6 +7070,12 @@ impl Brain {
                 pp.x,
                 pp.z
             ));
+        }
+        let mut j = j;
+        if let Some(tw) = self.pair_job(g, &mut j) {
+            let mut seq = new_plan.take().unwrap_or_default();
+            seq.push_front(tw);
+            new_plan = Some(seq);
         }
         if let Some(seq) = new_plan {
             self.keep_plan(g, &eco, bid, seq, new_path, wreck_rate, g.frame);

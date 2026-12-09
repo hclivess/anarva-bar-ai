@@ -330,6 +330,8 @@ impl Brain {
                 let (raid, en, vs_raid, stands) = (&site.raid, site.en, &site.vs_raid, &site.stands);
                 let (worth, hp, covered) = (site.worth, site.hp, site.covered);
                 let mut have = site.have;
+                // what stands armed there whether or not a unit of ours comes: the towers, built and begun
+                let mut fixed = site.have;
                 let kind_dps = std::cell::RefCell::new(site.kind_dps.clone());
                 let tower = |t: &Def| Force {
                     dps: *kind_dps
@@ -403,6 +405,10 @@ impl Brain {
                         dps: have.dps + f.dps,
                         hp: have.hp + f.hp,
                     };
+                    fixed = Force {
+                        dps: fixed.dps + f.dps,
+                        hp: fixed.hp + f.hp,
+                    };
                 }
                 for &(qd, qp) in &armed_up {
                     if qp.d2(&at) <= d.range_ground {
@@ -410,6 +416,10 @@ impl Brain {
                         have = Force {
                             dps: have.dps + t.dps,
                             hp: have.hp + t.hp,
+                        };
+                        fixed = Force {
+                            dps: fixed.dps + t.dps,
+                            hp: fixed.hp + t.hp,
                         };
                     }
                 }
@@ -438,7 +448,25 @@ impl Brain {
                 } else {
                     self.force_of(&raid, &vs).strength()
                 };
-                let held = crate::brain::army::share(have.strength(), en_bare);
+                // our fighters, the commander and the lab's next units are there as often as they have been: of their
+                // raiders that hit ours on our side, the share we killed (`hit_book`), this forecast counted as one more
+                // that is answered (with none yet, the forecast as it is). The rest of the time the site has its towers
+                // alone: an expectation over the two cases. v1a32: 5 raiders had hit ours by 8:00, none killed, and
+                // every site read our 239 of army as `have=3076-11765`
+                let q = (self.hit_book.1 + 1.0) / (self.hit_book.0 + 1.0);
+                let share = crate::brain::army::share;
+                let none = raid.is_empty();
+                let en_fixed = if stands.is_empty() { en } else { self.force_of(&raid, stands).strength() };
+                let held_fixed = if none { 1.0 } else { share(fixed.strength(), en_fixed) };
+                let mut vs_fixed = stands.clone();
+                vs_fixed.push((opt, 1.0));
+                let en_with_fixed = self.force_of(&raid, &merge_kinds(&vs_fixed)).strength();
+                let won_fixed = if none {
+                    1.0
+                } else {
+                    share(Force { dps: fixed.dps + f.dps, hp: fixed.hp + f.hp }.strength(), en_with_fixed)
+                };
+                let held = q * share(have.strength(), en_bare) + (1.0 - q) * held_fixed;
                 // with the tower the raid fights the tower and all that stood there before, as `held` reads it without:
                 // measured against the tower alone, the gain was mostly the change of yardstick (rs185 decide:
                 // `have=2683 with=3033` - the tower's +13% - against `bare=4210 en=2588`, v=10986, and 37 Light Laser
@@ -446,7 +474,7 @@ impl Brain {
                 let mut vs_with = vs.clone();
                 vs_with.push((opt, 1.0));
                 let en_with = self.force_of(&raid, &vs_with).strength();
-                let gain = (crate::brain::army::share(with.strength(), en_with) - held).max(0.0);
+                let gain = (q * share(with.strength(), en_with) + (1.0 - q) * won_fixed - held).max(0.0);
                 // at the price the forecast gives its metal and energy (`Eco::cost`), as every other job's: at its fixed
                 // value a tower paid in full from a store throwing metal away, and a side whose army and lab were gone
                 // built nothing at all (sim self93 team 1 14:00-30:00, `banked=2000/2000`, no tower offered)
@@ -475,11 +503,12 @@ impl Brain {
                         .strength(),
                         self.force_of(&raid, &vs_alt).strength(),
                     );
-                    (worth * (s_alt - held).max(0.0) - cost * displaced).max(0.0)
+                    // the lab's fighters in the tower's place are there as often as the rest of ours (`q`)
+                    (worth * (q * s_alt + (1.0 - q) * held_fixed - held).max(0.0) - cost * displaced).max(0.0)
                 });
                 let v = worth * gain - cost - alt;
                 if best.as_ref().is_none_or(|x| v > x.0) {
-                    best = Some((v, at, format!("[worth={worth:.0} have={:.0} with={:.0} en={en:.0} bare={en_bare:.0} guard={:.0} lab={lab_n:.1} covers={covered} frame={:.2} enw={en_with:.0} alt={alt:.0}/n{:.2}/out{:.0}/by{:.0} at={:.0},{:.0}", have.strength(), with.strength(), guard.map_or(-1.0, |x| x.1), own_frame.unwrap_or(-1.0), alt_in.0, alt_in.1, (raid_at + t_kill).max(tt + tb), at.x, at.z), worth * gain, held));
+                    best = Some((v, at, format!("[worth={worth:.0} have={:.0} with={:.0} en={en:.0} bare={en_bare:.0} q={q:.2} fixed={held_fixed:.2}/{won_fixed:.2} guard={:.0} lab={lab_n:.1} covers={covered} frame={:.2} enw={en_with:.0} alt={alt:.0}/n{:.2}/out{:.0}/by{:.0} at={:.0},{:.0}", have.strength(), with.strength(), guard.map_or(-1.0, |x| x.1), own_frame.unwrap_or(-1.0), alt_in.0, alt_in.1, (raid_at + t_kill).max(tt + tb), at.x, at.z), worth * gain, held));
                 }
             }
             drop(_tl);
@@ -536,6 +565,7 @@ impl Brain {
                 what: "tower",
                 note,
                 from,
+                pair: None,
             });
             return Then::NextOption;
         }

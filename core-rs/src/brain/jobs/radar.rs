@@ -146,7 +146,7 @@ impl Brain {
             let left = (h - tt - tb).max(0.0);
             let info = unseen_m * cover * left / h.max(f32::EPSILON);
             let v = lost / secs * left * answered + info - eco.cost(d);
-            out.push(Pick { def: opt, pos, value: v, face: v, busy: tt + tb, what: "radar", note: format!("[lost={lost:.0} secs={secs:.0} answered={answered:.2} unknown_m={unseen_m:.0} covered={covered:.0}/{way:.0} cover={cover:.2} info={info:.0}]"), from: 0.0 });
+            out.push(Pick { def: opt, pos, value: v, face: v, busy: tt + tb, what: "radar", note: format!("[lost={lost:.0} secs={secs:.0} answered={answered:.2} unknown_m={unseen_m:.0} covered={covered:.0}/{way:.0} cover={cover:.2} info={info:.0}]"), from: 0.0, pair: None });
             return Then::NextOption;
         }
         Then::NextKind

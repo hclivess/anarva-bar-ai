@@ -35,6 +35,28 @@ Still open from the review: the stance changing on a third of looks (decide on t
 Advanced Vehicle Plant at 7:11 on 27 metal a second with raiders in the base, no defences, one Rover.
 
 
+## 2026-12-09: two more beliefs: nothing comes behind the front; an extractor's Sentry builds itself
+
+Both read from v1a32 and the winners on the same map, changed, and replayed on its tape and in memory.
+
+- **Behind the front no raid comes.** `raid_aimed` sends their whole army to the building where it has the most lead and
+  gave every other site an empty raid, so a tower there read `bare=0 held=1.000`: 1,121 sites weighed, 2 above 0, while
+  one Grunt killed 4 extractors, a Radar, a Solar and two constructors. Now a raider that hits a building or constructor
+  of ours on our side is kept while it lives (`[ANV-HITB]`), and behind the front those are the raid. Our fighters count
+  there at the share of such raiders we have killed (`q`), the towers in full. Replayed: 21 of 22 tower offers above 0.
+- **An extractor valued with a Sentry has one.** `job_mex` priced the extractor as paired with a tower (`pair=armllt`,
+  8, 11 and 2 times in v1a30-32) and no tower was ordered. The three Comet Catcher 1v1 winners (18a2046b, 57d1df6a,
+  ea25036b) have a Sentry within about 300 of nearly every extractor 1,100-3,400 from their start: 25, 13 and 10 by
+  10:00. Now the tower is the builder's next job (`[ANV-PAIR]`), toward their start from the spot. v1a32 replayed to
+  12:00: 7 pair jobs, none without a site. In memory (pair01, 15 minutes): 10 Sentries and a Beamer, 8 pair jobs.
+
+The gate tape left the recorded game: v1a04 replayed, slowest frame 33-34 ms at 12:00 (PASS twice, FAIL twice), all of it
+one Energy Converter search whose 5,183 squares the tape had no answer for (`Map_isPossibleToBuildAt` unanswered 5,904
+to 12:30: a neutral "no", so the search walked to the map's edge). No part at 13,000 a minute (most 12,783). The site
+search now times its steps (`site.ground`, `site.first`, `site.sides`, `site.rings`). The next real game records the new
+gate tape.
+
+
 ## 2026-12-09: the map read for the lab: its reclaim weighed by each constructor's own facts
 
 Owner: "flat map with a lot of metal spots = vehicles / varied terrain with a lot of reclaim = bots / you should

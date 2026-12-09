@@ -140,6 +140,7 @@ impl Brain {
                     what: "nano",
                     note,
                     from: 0.0,
+                    pair: None,
                 });
             }
             return Then::NextOption;
