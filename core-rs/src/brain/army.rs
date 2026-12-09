@@ -704,8 +704,35 @@ impl Brain {
         // the pace they turn out fighters, as seen: their lab's time also goes into constructors, and what it made shows
         // the share (rs124: 43 metal of fighters by 7:00 from a lab that could make 2000). Nothing seen yet: the lab's
         // full pace, the most it can have sent
+        // - and no slower than our own pace at their income: what we see of them is what our sight covers (v1a24: 9.1% of
+        // the map), and a player who can't see the other army reckons it spends as they do, both facing the same choices
+        // (as `their_first` reads their lab off ours). Read off what we saw alone, v1a25's budget was half the truth from
+        // 10:00 (12:00: `budget=1805` against 3,513 of BARb's army, `shown=1662`), and the raid parties went into their
+        // base on `them=824` and were beaten where they stood (5 of 8)
+        let ours_made: f32 = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter_map(|o| self.def(o.def))
+            .chain(self.world.deaths.iter().filter_map(|d| self.def(d.0)))
+            .filter(|d| self.is_fighter(d))
+            .map(|d| d.cost_m)
+            .sum();
+        let ours_up = self
+            .world
+            .own
+            .values()
+            .filter(|o| self.def(o.def).is_some_and(|d| d.factory))
+            .map(|o| o.born as f32 / FPS)
+            .fold(f32::INFINITY, f32::min);
+        let mirror = if ours_up < self.now && self.m_inc > 0.0 {
+            ours_made / (self.now - ours_up).max(1.0 / FPS) * self.their_m_inc / self.m_inc
+        } else {
+            0.0
+        };
         let rate = if shown + dead > 0.0 {
-            (shown + dead) / (self.now - up).max(1.0 / FPS)
+            ((shown + dead) / (self.now - up).max(1.0 / FPS)).max(mirror)
         } else {
             cap
         };
@@ -815,7 +842,7 @@ impl Brain {
             })
             .collect();
         self.prior_note.replace(format!(
-            "[inc={:.1}(seen={:.1} com={:.1} floor={:.1}) earned={so_far:.0} static={seen_static:.0} builders={seen_b:.0} shown={shown:.0} dead={dead:.0} rate={rate:.2} cap={cap:.2} up={up:.0} made={:.0} budget={budget:.0} unplaced={unplaced:.0} bound={bound_m:.0} fs={:.0} fe={:.0} mix={}]",
+            "[inc={:.1}(seen={:.1} com={:.1} floor={:.1}) earned={so_far:.0} static={seen_static:.0} builders={seen_b:.0} shown={shown:.0} dead={dead:.0} rate={rate:.2} mirror={mirror:.2} cap={cap:.2} up={up:.0} made={:.0} budget={budget:.0} unplaced={unplaced:.0} bound={bound_m:.0} fs={:.0} fe={:.0} mix={}]",
             self.their_m_inc,
             self.their_inc_parts[0],
             self.their_inc_parts[1],
