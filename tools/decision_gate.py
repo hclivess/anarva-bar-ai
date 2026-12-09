@@ -115,6 +115,8 @@ CAME = re.compile(r"<(\d+):(\d+)/(\d+)")
 CARE = re.compile(r"\[ANV-CARE\] f=(\d+) mex=(\d+) hurt=(\d+) hurt_n=(\d+) builders=(\d+) repairing=(\d+) "
                   r"reclaiming=(\d+) idle=(\d+) rez=(\d+) (?:turned=\S+ )?stance=(\w+)")
 ESTORE = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
+# both stores and what was thrown away of each so far, team 0
+BOTH = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? m=(\d+)/(\d+) e=(\d+)/(\d+).*? m_excess=(\d+).*? e_excess=(\d+)")
 FORCE = re.compile(r"\[ANV-ARMY\] f=(\d+) (\w+) .*? ours=(\d+) enemy=(\d+)")
 HOME = ("defend", "intercept", "retreat")   # the stances in which the army stands at home
 KNOW = re.compile(r"\[ANV-ARMY\] f=(\d+) .*? made=(\d+) .*?unplaced=(\d+)")
@@ -196,6 +198,7 @@ def faults(path):
     sc_how = re.compile(r"\[ANV-SCOUT\] f=\d+ (end|dead)\b")
     null, total = collections.Counter(), collections.Counter()      # tag -> lines that say "nothing"; all its lines
     nums, first_null = collections.defaultdict(list), {}            # (tag, key) -> [(|value|, frame, value)]
+    stores = {}                                           # minute -> (m, its cap, e, its cap, m thrown, e thrown)
     care, estore, force = {}, {}, {}                      # minute -> the care line; the energy store; (stance, ours, enemy)
     with open(path, encoding="utf-8", errors="replace") as fh:
         for line in fh:
@@ -211,6 +214,9 @@ def faults(path):
                 m = ESTORE.search(line)
                 if m:
                     estore[int(m[1]) // (60 * FPS)] = (int(m[2]), int(m[3]))
+                m = BOTH.search(line)
+                if m and not int(m[1]) % (60 * FPS):
+                    stores[int(m[1]) // (60 * FPS)] = tuple(int(m[i]) for i in range(2, 8))
                 m = STAT.search(line)
                 if m:
                     stats.setdefault(int(m[1]), {})[int(m[2])] = (
@@ -398,6 +404,7 @@ def faults(path):
             fs[0])
     generic(add, same, states, stats, tech, came, know, stances, path)
     tending(add, care, estore, force, stats, tech, stances)
+    starved(add, stores)
     concept(add, null, total, first_null, nums)
     end = max([f for f in stats] + [0])
     shape = {"end": end, "tags": {t: [n, null[t]] for t, n in total.items()}, "keys": {}}
@@ -680,6 +687,34 @@ def tending(add, care, estore, force, stats, tech, stances):
         bad = sorted(m for m, (e, cap) in estore.items() if cap and e * 20 < cap)
         for r in [r for r in runs_of(bad) if len(r) >= STALL][:SHOWN]:
             add("stall", "the energy store stood empty", f"{len(r)} samples, {r[0]}:00 to {r[-1]}:00", r[0] * minute)
+
+
+def starved(add, stores):
+    """one resource thrown away while the store of the other stood empty: what we made too much of was made in place
+    of what everything waited on. Names no resource and no kind (v1a40 6:00-11:00: the metal store at 0 and 75,427
+    energy thrown away over the game, the builders putting up 10 Solars and 2 extractors)."""
+    minute = 60 * FPS
+    if len(stores) < 2:
+        add("blind", "starved: no `[HARNESS] stats` lines with both stores and what was thrown away", "", 0)
+        return
+    ms = sorted(stores)
+    bad, of = [], {}
+    for a, b in zip(ms, ms[1:]):
+        m, mc, e, ec, mx, ex = stores[b]
+        dm, de = mx - stores[a][4], ex - stores[a][5]
+        if mc and m * 20 < mc and de > 0:
+            bad.append(b)
+            of[b] = ("metal", "energy", de)
+        elif ec and e * 20 < ec and dm > 0:
+            bad.append(b)
+            of[b] = ("energy", "metal", dm)
+    for r in [r for r in runs_of(bad) if len(r) >= STALL][:SHOWN]:
+        thrown = collections.Counter()
+        for m in r:
+            thrown[of[m][1]] += of[m][2]
+        add("starved", "one resource thrown away while the store of the other stood empty",
+            f"{len(r)} minutes, {r[0]}:00 to {r[-1]}:00; the {of[r[0]][0]} store empty, thrown away "
+            + ", ".join(f"{v} {k}" for k, v in thrown.items()), r[0] * minute)
 
 
 def sign(f):

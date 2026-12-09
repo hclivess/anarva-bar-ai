@@ -1342,8 +1342,55 @@ impl Brain {
                 })
                 .fold(1.0f32, f32::min)
         };
-        let reach = (ready + pos.d2(&self.enemy_home) / raider.max(f32::EPSILON))
-            .min(self.foe_reach(g, pos));
+        // two raids, each met as what it is: the one not seen, from their base (`ready`, the way from there), as many
+        // as they can have sent by then (`raid_by`); and those in our sight or radar now, which are who they are. Read
+        // as one - the nearest seen unit's seconds with the unseen raid's numbers - one Rascal in our base at 4:39-7:52
+        // made every site off the home point `caught=1.00` against a raid the commander loses (`hold=0.04`), and the
+        // commander, which kills a Rascal alone, built only what the fallback carried out, 5:00-11:00 (v1a40 replayed
+        // f=8941: a Solar 280 from home `com_risk=5889 ... reach=3 caught=1.00`, every extractor `v=-60687` and
+        // below; the same-map winners' commanders put up 3-6 buildings a minute there, runs/replays.db)
+        let fastest = self
+            .their_options()
+            .into_iter()
+            .filter_map(|i| self.def(i))
+            .filter(|d| !d.flies)
+            .map(|d| d.speed)
+            .fold(0.0, f32::max);
+        // (kind, where, how far it shoots, its speed; a tower's speed is 0), as `foe_reach` reads them
+        let seen: Vec<(i32, Vec3, f32, f32)> = self
+            .world
+            .enemies
+            .values()
+            .filter(|e| e.los || e.radar || self.def(e.def).is_some_and(|d| !d.mobile))
+            .filter_map(|e| {
+                self.def(e.def)
+                    .filter(|d| d.is_armed() && (!d.mobile || !d.builder || d.commander))
+                    .map(|d| {
+                        (
+                            e.def,
+                            e.pos,
+                            self.world.reach(e.id, d) + if d.mobile { e.uncertainty(&self.defs, g.frame, fastest) } else { 0.0 },
+                            if d.mobile { d.speed } else { 0.0 },
+                        )
+                    })
+            })
+            .collect();
+        // those of them at `q` within `t` seconds
+        let seen_by = |q: &Vec3, t: f32| -> Vec<(i32, f32)> {
+            seen.iter().filter(|x| (x.1.d2(q) - x.2).max(0.0) <= x.3 * t).map(|x| (x.0, 1.0)).collect()
+        };
+        let mine = [(def, 1.0)];
+        let won_alone = |them: &[(i32, f32)]| {
+            if them.is_empty() {
+                1.0
+            } else {
+                super::army::share(self.force_of(&mine, them).strength(), self.force_of(them, &mine).strength())
+            }
+        };
+        let far_at = |q: &Vec3| ready + q.d2(&self.enemy_home) / raider.max(f32::EPSILON);
+        let near_at = |q: &Vec3| self.foe_reach(g, *q);
+        let (r_far, r_near) = (far_at(&pos), near_at(&pos));
+        let reach = r_far.min(r_near);
         let caught = caught_at(&pos, reach);
         // the way there too: the walk passes points nearer their side than the site, each reached `t` seconds in;
         // where a raider gets there first the commander is caught on the way. Priced at the site alone, the walk
@@ -1359,8 +1406,13 @@ impl Brain {
         for w in route.windows(2) {
             walked += w[0].d2(&w[1]);
             let t = walked / b.speed.max(f32::EPSILON);
-            let r = (ready + w[1].d2(&self.enemy_home) / raider.max(f32::EPSILON))
-                .min(self.foe_reach(g, w[1]));
+            // those in sight first: who they are is known, and what the commander wins alone against them is its own
+            let rn = near_at(&w[1]);
+            let xn = exposure(rn, t) * caught_at(&w[1], rn);
+            if xn > on_way {
+                on_way = on_way.max(xn * (1.0 - won_alone(&seen_by(&w[1], t))));
+            }
+            let r = far_at(&w[1]);
             let x = exposure(r, t) * caught_at(&w[1], r);
             if x <= on_way {
                 continue;
@@ -1368,12 +1420,7 @@ impl Brain {
             // - and on the way it fights alone: the army's share (`whole`, 0.96 with ours 2-4x theirs) is won where
             // the army stands, not on a path through their side (rs204: `com_risk=812` with way=1.00 at f=30555)
             let them = self.raid_by(g, w[1], t, self.their_first());
-            let mine = [(def, 1.0)];
-            let alone = super::army::share(
-                self.force_of(&mine, &them).strength(),
-                self.force_of(&them, &mine).strength(),
-            );
-            on_way = on_way.max(x * (1.0 - alone));
+            on_way = on_way.max(x * (1.0 - won_alone(&them)));
         }
         // - and at the site it stands with the army's share or its own against what can come there by the job's end,
         // the better of the two: any raid read as one it loses, one Rascal-class raider 1.4 s off kept it from a Sentry
@@ -1384,12 +1431,11 @@ impl Brain {
             walked / b.speed.max(f32::EPSILON) + busy,
             self.their_first(),
         );
-        let mine = [(def, 1.0)];
-        let alone = super::army::share(
-            self.force_of(&mine, &them).strength(),
-            self.force_of(&them, &mine).strength(),
-        );
-        let risk = stake * ((1.0 - hold.max(alone)) * exposure(reach, busy) * caught).max(on_way);
+        let alone = won_alone(&them);
+        let t_site = walked / b.speed.max(f32::EPSILON) + busy;
+        let at_site = ((1.0 - hold.max(alone)) * exposure(r_far, busy) * caught_at(&pos, r_far))
+            .max((1.0 - hold.max(won_alone(&seen_by(&pos, t_site)))) * exposure(r_near, busy) * caught_at(&pos, r_near));
+        let risk = stake * at_site.max(on_way);
         (risk, on_way, pts, reach, caught)
     }
 
@@ -2369,7 +2415,16 @@ impl Brain {
         // over the whole horizon the later shortage outweighs the one binding now: at 0:20 energy bound first (the lab's
         // 72 e/s against 30, the store empty) and metal from ~150 s on, read `metal short (gap 9747 against energy 40)`,
         // and the commander put up seven extractors with no energy to run them (sim t2f: 2.0 metal a second at 3:00)
-        let both = ge > 0.0 && gm > 0.0;
+        // - and metal the energy shortage hides: the forecast counts each second's shortage for the input that binds, so
+        // while energy stalls the jobs the metal sits unspent and reads as not short, though what we are committed to
+        // spend (`spend_m`, the labs and the jobs at full pace) empties the store within the horizon once energy is
+        // answered. Read as energy alone, every builder made energy and towers from 4:20 to 7:00 with the lab drawing
+        // 29.2 metal a second against 18.1 made (v1a40 f=7801: `energy short (gap 612 metal-eq against metal 0)`,
+        // m=583, three Advanced Solars and eight Solars, no extractor begun 3:40-7:12; extractors 7 at 5:00 and 7 at
+        // 7:00, the same-map winners 10 and 16, runs/replays.db; the store at 0 from 6:00 to 11:00 with 75,427
+        // energy thrown away)
+        let hidden_m = ge > 0.0 && (eco.spend_m - eco.m_full) * _h > eco.m_cur;
+        let both = ge > 0.0 && (gm > 0.0 || hidden_m);
         // with no lab of ours, done or under way, its labs too: a lab is how the builders that close any gap multiply.
         // Without it, short of both at 0:10, the commander planned 77 Solars and extractors and worked them alone to
         // 4:38, no lab before 5:00 (sim m1v1g), where the same-map winners' lab stood at 56-71 s. The plan search weighs
@@ -2419,7 +2474,11 @@ impl Brain {
                 // weighs the order. What pays it is energy: metal is what is thrown, so no extractor (with them in, the
                 // plan search put up extractor after extractor with the store full and no lab by 3:00, sim m1v1f) and no
                 // converter
-                pick(&|d: &Def| !d.is_mex() && !is_conv(d)),
+                // - and where energy is what is thrown and metal is not, no energy maker either: what is thrown away is
+                // not what is lacked, and metal is then what the spending waits on (extractors, converters). With them
+                // in, the commander put up a Solar on `thrown away metal 0 energy 844` (v1a40 f=11176, m=0; 10 Solars
+                // and 2 extractors 5:00-11:00)
+                pick(&|d: &Def| if eco.spill_m > 0.0 { !d.is_mex() && !is_conv(d) } else { !is_energy(d) }),
             )
         } else {
             return None;
@@ -2868,7 +2927,7 @@ impl Brain {
             let hold = self.com_hold();
             // every job, the extractors too (mex.rs keeps only the spot's record for the commander)
             for p in out.iter_mut() {
-                let (risk, on_way, pts, _, _, stay) = self.com_risk_rel(
+                let (risk, on_way, pts, reach, caught, stay) = self.com_risk_rel(
                     g,
                     b,
                     o.def,
@@ -2882,7 +2941,7 @@ impl Brain {
                 p.value -= risk;
                 p.face -= risk;
                 p.note
-                    .push_str(&format!("[com_risk={risk:.0} stay={stay:.0} way={on_way:.2} pts={pts}]"));
+                    .push_str(&format!("[com_risk={risk:.0} stay={stay:.0} way={on_way:.2} pts={pts} stake={stake:.0} hold={hold:.2} reach={reach:.0} caught={caught:.2}]"));
             }
         }
         // the way there: a builder walking through a tower's reach is shot for the time it is in it, and stands in it

@@ -658,6 +658,7 @@ fault of these gates (each fault carries its `gate`; the full list with its evid
 | `idle` | three minutes or more with a builder standing with no job at the sample (`[ANV-CARE] idle=`) |
 | `wrecks` | three minutes or more in which metal died on the field (both sides, `[HARNESS] stats`) and no builder reclaimed or raised (`[ANV-CARE] reclaiming=`) |
 | `stall` | three samples or more running with the energy store under a twentieth full (`[HARNESS] stats e=`) |
+| `starved` | three minutes or more running with one store under a twentieth full while the other resource was thrown away in that minute (`[HARNESS] stats m= e= m_excess= e_excess=`): what was made too much of was made in place of what everything waited on |
 | `concept` | a broken concept, by no name: any part most of whose lines say it did nothing (none, nothing, dropped, refused, skipped...), and any number in any line that is not a number or 1,000 times its own key's usual size (v1a38: commander job values of -50,868,828 at `risk=27,704,844`, `army_d=NaN`, raid planning answering `none` 556 times of 569, the commander's rescue 290 of 292) |
 
 The gate feeds itself. Every game it reads is written into `runs/concept_book.json` (each part's lines and how many

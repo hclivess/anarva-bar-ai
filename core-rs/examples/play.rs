@@ -407,8 +407,8 @@ fn main() {
                     }
                     let tm = &p.teams[t as usize];
                     format!(
-                        "[t=00:00:00.000000][f={f:07}] [HARNESS] stats f={f} dead=false team={t} units={} army_m={army:.0} static_m={fixed:.0} m_inc={:.1} e_inc={:.0} m={:.0}/{:.0} e={:.0}/{:.0} killed_m={:.0} lost_m={:.0}",
-                        own.len(), tm.income[0], tm.income[1], tm.cur[0], sto[0], tm.cur[1], sto[1], tm.killed_m, tm.lost_m
+                        "[t=00:00:00.000000][f={f:07}] [HARNESS] stats f={f} dead=false team={t} units={} army_m={army:.0} static_m={fixed:.0} m_inc={:.1} e_inc={:.0} m={:.0}/{:.0} e={:.0}/{:.0} killed_m={:.0} lost_m={:.0} m_excess={:.0} e_excess={:.0}",
+                        own.len(), tm.income[0], tm.income[1], tm.cur[0], sto[0], tm.cur[1], sto[1], tm.killed_m, tm.lost_m, tm.waste[0], tm.waste[1]
                     )
                 })
                 .collect();
