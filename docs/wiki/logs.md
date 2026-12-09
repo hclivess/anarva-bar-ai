@@ -137,6 +137,8 @@ flowchart LR
 | `[ANV-WEDGED]` | army.rs:2241, 1852 | `#u <name> at (x,z) moved d of D (speed x delay) from (x,z), N short of (x,z)`; `#u free` | [army.md](army.md) |
 | `[ANV-SCOUT] send` | army.rs:2510 | `<name>#id to (x,z) t= cost= guessed= seen= looked=` | [scouting.md](scouting.md) |
 | `[ANV-SCOUT] end` | army.rs:2264, 1405 | `#id at (x,z) d= los= seen= labs=[...]`; `#id dead at (x,z) on the way to (x,z) seen= trail=` | [scouting.md](scouting.md) |
+| `[ANV-COVER]` | army.rs (`check`) | each minute: `radar=lit/all radars= dark= look= theirs=`: the metal of our buildings inside a radar of ours over all of it, the radars standing, the buildings outside every radar, the seconds since a building of theirs was last in sight (-1: never) and how many of theirs we know. Read by `tools/decision_gate.py` (`scouting`, `radar`) |
+| `[ANV-GO]` | econ.rs (`issue_job_as`) | every job given: `u= <kind>@x,z v= [held]`. Read by `tools/decision_gate.py` (`decide`: a decision carried out and no job given for it) |
 | `[ANV-FOES]` | army.rs:5539 | each minute: `n= [name#id@x,z:seen L R ...]`, every enemy fighter we keep, with its last sighting and whether it is in sight (L) or on radar (R) | [army.md](army.md) |
 
 The army's `[ANV-FORM]`, `[ANV-POST]` and `[ANV-SKIP]` lines are collected during a run and written when it ends.

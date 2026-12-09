@@ -6,6 +6,66 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-09: v1a37 lost 30:08; a kind's record is its own exchange; a carried-out decision is not outbid; the install gate
+
+v1a37 (c4cdd02), Armada against BARb's Cortex on Comet Catcher Remake 1.8: LOSS at 30:08. Under the 3 same-map 1v1
+winners two minutes running from: energy income 1:00, army 2:00, metal income and extractors 3:00 (they won on tier 1
+by 10:06-18:00; our army at 6-10 min 1,450 against their 4,718). Metal lost 57,220, killed 10,272; 9,779 thrown away.
+Spectator: `docs/spectator/v1a37.md`.
+
+**Corrections to what I reported after v1a36** (the capture contradicts them):
+- "A decision made is carried out": in the log only. Of 281 `carried out`, 87 were followed by `[ANV-ASSIST] ... over
+  the lead v=0` and 85 by `[ANV-RECLAIM] ... over <kind> rate=0.0`: the carried-out job was given the least value
+  there is, and every wreck and every lab to help outbid it. The second lab was carried out 11 times at 25:11-26:02
+  and never begun. The gate counted 0 because it only knew the first door (`no job for it`).
+- "Tier 2 is answered": the Advanced Vehicle Plant stood at 17:27 (decided 9:50) and the labs went on making Januses,
+  51 of them, 50 dead (13 to Tzars, 9 to Banishers, 7 to Tigers, 7 to Karganeths), against Tzars and Shivas.
+
+**Faults by metal, largest first** (sizes overlap):
+1. The army never attacked and died piecemeal at home: 28,357 of fighters for 10,272 killed (`defend` 1,171 looks,
+   attack 0; every `[ANV-ATT]` target valued negative, 74 lines). Open.
+2. Tier 2 late and the wrong kinds: 20,490 of Januses and Turtles lost for 3,155 killed. Changed here (below).
+3. The economy at half the winners' from 3:00 (lab first at 0:22 with no extractor; 5 extractors 4:00-7:00 against
+   9-11). Open.
+4. 9,779 metal thrown away on one tier-1 lab all game. Changed here (the carried-out lab is now begun).
+5. Fighters sent singly as scouts: 45 dead, 7,909 metal, 16 sends to (7206,1232). Changed in part (a scout of the same
+   kind is not sent again where the last went with nothing more seen); open.
+6. Riders carried out as the decision: 106 radar and tower sites begun, 6,532 metal, all dead. Changed here.
+7. Builders: 25 lost. Open.
+
+**Changes:**
+- **A kind's record is its own exchange** (`did_rel`, army.rs). It was the kind's exchange over our whole army's, so
+  the Janus read `did=1.19` (the spectator: up to 2.06) while 50 of 51 died: the rest of the army lost worse. Now
+  `(destroyed + c) / (lost + c)` per pairing, weighed by what they field. Wiki *labs* updated.
+- **A decision carried out is not weighed again by its value**: neither a wreck nor a lab to help outbids it
+  (`carried_now`, econ.rs; the plan's wreck check too).
+- **A decision is carried out as what answers it**: the towers and radars that ride along in every decision
+  (`with_threat`) are built on their own value or not at all. v1a37 carried out Radar Tower 100, Sentry 51, Advanced
+  Radar Tower 28 against the lab 11.
+- **Every job given leaves a line** (`[ANV-GO]`), and **once a minute `[ANV-COVER]`**: the metal of our buildings inside
+  a radar of ours, the buildings outside every radar, the age of our last look at a building of theirs.
+- **The decision gate** (README *Tools*) now has, beside the v1a36 gates: `decide` by its second door (carried out, then
+  sent elsewhere: v1a37 reads 14 kinds, 235 times), and the gates that name no kind: `loop`, `reverse`, `site` (any
+  kind), `unbuilt`, `ledger`, `forecast`, `attrition` (v1a37: Janus made 51, died 50), `waste`, `tier`, `knowing`,
+  `winners`, `blind`, and the two essentials `scouting` and `radar` (v1a37: 103 of 306 losses to a killer neither in
+  sight nor on radar).
+- **The install gate** (`tools/gate.py`): build, 30 minutes in memory, the ratchet (`tools/gate_baseline.json`),
+  `perf_check`; `tools/install.ps1` refuses without its stamp newer than the code.
+
+- **No job where a frame of ours was just killed, while its killer lives and was not seen outside its reach of the
+  site** (`frame_killed`, mod.rs and `jobs_of`): the in-memory gate game ordered an Extractor at (1888,1760) five times
+  in seven seconds, each frame killed within a second by the same unit. `re-order` 4 -> 1 in memory.
+
+**The install gate refuses this code** (`python -I tools/gate.py`, 2026-12-09): `decide` 0 and `conflict` 0, but above
+the bar: `scouting` 1 and `radar` 1 (new gates, the bar had none), `flip` 1 (0), `re-order` 1 (0), `waste` 1 (0),
+`reverse` 6 (3), `scout` 6 (4), `site` 17 (14). Two in-memory games of this code, apart by the one site filter above,
+read `site` 14 and 17, `reverse` 3 and 6, `re-order` 4 and 1: one game moves these counts by itself. Not installed.
+
+In memory (`runs/sim/did3`, the v1a35 tape, both teams, 30 min): `decide` 0 (every carried-out decision followed by its
+`[ANV-GO]`); Advanced Bot Lab at 10:51, Gantry at 20:55; 3 Januses made. Still failing there: `scouting` (no building
+of theirs seen before 8:00), `radar` (up to 6 buildings outside every radar), `winners` from 3:00-4:00, `ledger`,
+`forecast`, `site`, `scout`.
+
 ## 2026-12-09: v1a36 lost 31:39; a decision made is carried out; the decision gate
 
 v1a36 (921561e), Armada against BARb's Cortex on Comet Catcher Remake 1.8: LOSS at 31:39, below the 3 same-map 1v1

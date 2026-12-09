@@ -1731,7 +1731,9 @@ def flags(D):
                             "evidence": f"ours {ov[-1]:g} against {min(wv):g}-{max(wv):g}", "when": f"{m}:00"})
                 break
     # the decision gate (tools/decision_gate.py): decisions made and dropped, orders given again and again, decisions
-    # that undo each other, scouts sent again for nothing, attacks begun to lose, the stance reversing
+    # that undo each other, scouts sent again for nothing, attacks begun to lose, the stance reversing, and the generic
+    # gates (loop, reverse, ledger, forecast, attrition, scouting, radar, waste, tier, knowing, winners); each fault
+    # carries its `gate`
     try:
         import decision_gate
         log = os.path.join(ROOT, "runs", D.get("run") or "-", "g00", "infolog.txt")

@@ -260,8 +260,11 @@ f=5550: the lab left the economy state 5700-6750 while the engine pulled 85 e/s 
 `on_destroyed`, events only). For each pairing (our kind, their kind) the Brain keeps the metal our kind destroyed of
 theirs (damage landed x the victim's metal per hp) and the metal of ours that kind killed. A fighter's return in the lab
 is `(did x force_value - cost) / cost`, where `did` is, over their kinds weighed by the metal they field of each now
-(`enemy_mix`): `(destroyed + c x rate) / (lost + c) / rate`, `rate` being all our kinds against all of theirs and `c`
-one unit of the kind (a pairing that never met reads 1). By pairing, not in all: the Pawn's kills of Grunts say nothing
+(`enemy_mix`): `(destroyed + c) / (lost + c)`, `c` being one unit of the kind (a pairing that never met reads 1: the
+forecast stands). The exchange itself, not the exchange over our whole army's (as it was until v1a37): over the army's,
+a kind read above 1 whenever the rest lost worse, and no record could say a whole tier loses (v1a37 27:45: `armjanus
+... did=1.19` with 50 of 51 Januses dead, the army at 10,272 destroyed for 57,220 lost, the unmet Bulldog at 1.00 beneath
+it). By pairing, not in all: the Pawn's kills of Grunts say nothing
 of it against a Sumo. v1a34: the lab made 39 Pawns at 25:00-30:00 into Sumos, Arbiters and Sheldons, which killed 57 of
 the 86 Pawns lost and lost none to them; replayed, the Pawn's `did` falls to 0.60-0.77 from 23:00 and the Mace and
 Rocketeer pass it.

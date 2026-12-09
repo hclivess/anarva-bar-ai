@@ -10,6 +10,10 @@ It reads the game's own `[ANV-*]` lines (real or in-memory: the same record) and
 
   dropped    a decision made and then dropped: `[ANV-DECIDE] below nothing: <kind>` followed by `no job for it`, the
              same kind REPEAT times or more (v1a36: the Advanced Vehicle Plant 270 times, 7:46 to 23:02)
+  outbid     a decision carried out (`carried out: <kind>@site`) and the same builder sent elsewhere before the job
+             was given (`[ANV-GO]`): to a lab to help, a wreck, a frame (`[ANV-ASSIST]`, `[ANV-RECLAIM]`), or to
+             nothing (decided again with no job given since; told only where the record has `[ANV-GO]`). Counted under
+             `decide`: it is the same fault by another door (v1a37: 172 of 281, the second lab 11 times, never begun)
   none-left  `no decision left`: every decision made at a pick was dropped, REPEAT times or more
   re-order   the same building ordered at the same site REPEAT times or more (an order that never becomes a building)
   site       a lab site chosen and then dropped (`[ANV-LABSITE] ... dropped`), and plans gone stale because their order
@@ -21,8 +25,47 @@ It reads the game's own `[ANV-*]` lines (real or in-memory: the same record) and
              REPEAT times or more
   flip       the army's stance going A -> B -> A over three looks, FLIPS times or more in one game minute
 
-REPEAT, WINDOW and FLIPS are tool settings (what counts as "again"), not decisions of the Brain. `faults(path)` returns
-the list for `tools/live.py` (`/api/flags`, the page's "What is wrong" card): each {part, what, evidence, when}.
+The generic gates (owner, 2026-12-09: "gates should be generic enough to be useful in unforseen situations" / "why
+limit it to labs"). They name no kind, no tag and no subsystem, so a fault nobody foresaw still trips one:
+
+  loop       ANY `[ANV-*]` line written again word for word (its frame aside) LOOP times or more: the same decision
+             on the same inputs, whoever made it
+  reverse    ANY subject (a `u=`/`#` id, else the subsystem) of ANY tag going A -> B -> A, FLIPS times in a minute
+  site       ANY line that says an order, a site or a job was dropped, for any kind of building or unit (`[ANV-DROP]`,
+             `... dropped`), grouped by subsystem and kind
+  unbuilt    a kind ordered REPEAT times or more and never built in the whole game
+  ledger     each stance's ledger closed by what happened: the metal we lost against the metal we killed in the
+             minutes the army held that stance; a stance that lost more than it killed
+  forecast   forecasts closed against what came (`came/all` by lead): a lead of which less than half came
+  waste      metal thrown away (`m_excess`, or the store full at the minute's sample where the record has none) in
+             WASTE minutes or more
+  tier       minutes in which they field an army of a tier we field none of (`[HARNESS] tech armyM`)
+  knowing    minutes past KNOW_FROM in which more than half of what they made is unplaced (`unplaced=`/`made=`)
+  winners    each of income, army and extractors: the first minute it stood under the median of the players who won
+             1v1 on this map two minutes running (never BARb; `swing.players`)
+  attrition  ANY kind of ours, unit or building, of which most that were made died while it went on being made: made n,
+             died d, and what killed it (the capture's `blind.txt`; v1a37: 51 Januses made, 50 dead, 13 to Tzars)
+  scouting   the core essential of knowing what they have (owner, 2026-12-09: "a lack of scouting gate ... core
+             essentials that will not change"): minutes past LOOK_FROM in which no building of theirs was in sight for
+             LOOK_AGE seconds or more (`[ANV-COVER] look=`), and scouts that died before they arrived more often than
+             they arrived (`[ANV-SCOUT] dead` against `end`)
+  radar      the core essential of seeing what comes: minutes past LOOK_FROM in which less than all the metal of our
+             buildings stood inside a radar of ours (`[ANV-COVER] radar=lit/all dark=n`), and, where the capture has
+             them, our losses to a killer neither in sight nor on radar when it hit (`blind.txt`)
+  blind      a gate whose input this record does not hold. Never a pass: a real game that lacks it has lost a log
+             line, an in-memory game that lacks it is a gap of the world model
+
+    python -I tools/decision_gate.py runs/sim/gate --ratchet        # no gate worse than at the last install
+    python -I tools/decision_gate.py runs/sim/gate --ratchet --set  # after a PASS: the new counts are the bar
+    python -I tools/decision_gate.py runs/<real> --model runs/sim/gate   # what the real game shows and memory does not
+
+The ratchet (`tools/gate_baseline.json`): `decide` and `conflict` are 0, every other gate may not count more faults
+than the bar, and the bar only goes down. `tools/gate.py` runs the in-memory game, this gate and `perf_check` and
+stamps the pass; `tools/install.ps1` refuses without a stamp newer than the code.
+
+REPEAT, WINDOW, FLIPS, LOOP, WASTE and KNOW_FROM are tool settings (what counts as "again"), not decisions of the
+Brain. `faults(path)` returns the list for `tools/live.py` (`/api/flags`, the page's "What is wrong" card): each
+{gate, part, what, evidence, when}.
 """
 import collections
 import os
@@ -32,7 +75,28 @@ import sys
 REPEAT = 3     # a thing done three times with nothing changed is a loop, not a retry
 WINDOW = 60    # seconds either side of a reclaim in which ordering the same kind contradicts it
 FLIPS = 10     # stance reversals in one game minute
+LOOP = 10      # one line written word for word this often
+WASTE = 3      # minutes throwing metal away
+LOOK_FROM = 5   # the minute from which no radar or no look is a fault (same-map winners: first radar 2:45-3:34, 2-3 by 5:00)
+LOOK_AGE = 120  # seconds without a building of theirs in sight that count as not scouting (a scout crosses this map in ~60)
+KNOW_FROM = 10  # the minute from which most of theirs unplaced is a fault (a winner's first scout is home by then)
+ZERO = ("decide", "conflict")   # gates the ratchet holds at 0
+SHOWN = 6      # faults printed per generic gate (the count is whole)
 FPS = 30
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE = os.path.join(ROOT, "tools", "gate_baseline.json")
+GATE = {"decide": "decide", "orders": "orders", "conflict": "conflict", "scout": "scout", "army": "army"}
+TAG = re.compile(r"\[(ANV(?:-[A-Z]+)?)\] (.*)")
+FRAME = re.compile(r"\bf=\d+ ?")
+SUBJ = re.compile(r"(?:u=|#)(\d+)")
+WORD = re.compile(r"[a-z][a-z-]+")
+STAT = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=(\d) .*?army_m=(\d+) static_m=(\d+) m_inc=([\d.]+) "
+                  r"e_inc=\d+ m=(\d+)/(\d+) e=\d+/\d+ killed_m=(\d+) lost_m=(\d+)(?:.*? m_excess=(\d+))?")
+TECH = re.compile(r"\[HARNESS\] tech f=(\d+) team=(\d) .*?mex=(\d+)/(\d+).*?armyM=(\d+)/(\d+)/(\d+)")
+CAME = re.compile(r"<(\d+):(\d+)/(\d+)")
+KNOW = re.compile(r"\[ANV-ARMY\] f=(\d+) .*? made=(\d+) .*?unplaced=(\d+)")
+BUILT = re.compile(r"\[ANV\] built (\w+)")
+DROPPED = re.compile(r"\[(ANV-[A-Z]+)\] f=(\d+) (.*)")
 
 
 def mm(f):
@@ -48,11 +112,40 @@ def log_of(run):
     raise SystemExit(f"no infolog under {run}")
 
 
+def winners(path):
+    """the same-map 1v1 winners' medians by minute (`swing.players`), or None when the library can't be read"""
+    import contextlib
+    import io
+    mapname = "Comet Catcher Remake 1.8"
+    script = os.path.join(os.path.dirname(path), "script.txt")
+    if os.path.isfile(script):
+        m = re.search(r"(?im)^\s*mapname\s*=\s*([^;\r\n]+)", open(script, encoding="utf-8", errors="replace").read())
+        if m:
+            mapname = m[1].strip()
+    here = os.getcwd()
+    try:
+        os.chdir(ROOT)
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import swing
+        with contextlib.redirect_stdout(io.StringIO()):
+            return swing.players(mapname)
+    except Exception:
+        return None
+    finally:
+        os.chdir(here)
+
+
 def faults(path):
     out = []
 
-    def add(part, what, evidence, f):
-        out.append({"part": part, "what": what, "evidence": evidence, "when": mm(f)})
+    def add(part, what, evidence, f, gate=None):
+        out.append({"gate": gate or part, "part": part, "what": what, "evidence": evidence, "when": mm(f)})
+
+    same = collections.defaultdict(list)        # (tag, the line without its frame) -> frames
+    states = collections.defaultdict(list)      # (tag, subject) -> [(frame, state)]
+    drops = collections.defaultdict(list)       # (tag, kind) -> [(frame, line)]
+    built, stats, tech, came, know = collections.Counter(), {}, {}, None, {}
+    frame_of = re.compile(r"\bf=(\d+)")
 
     dec = re.compile(r"\[ANV-DECIDE\] f=(\d+) u=(\d+) (.*)")
     order = re.compile(r"\[ANV-ORDER\] f=(\d+) u=(\d+) build (\w+) at \((-?\d+),(-?\d+)\)")
@@ -72,10 +165,52 @@ def faults(path):
     eats, wanted = [], collections.defaultdict(list)   # kind -> frames it was ordered or searched a site
     scouts, attacks, stances = [], [], []
     labs = set()
+    carried, outbid = {}, collections.defaultdict(list)   # builder -> (frame, kind); (kind, by) -> frames
+    cover, sc_end = {}, collections.Counter()             # minute -> (lit, all, radars, dark, look, theirs)
+    elsewhere = re.compile(r"\[(ANV-ASSIST|ANV-RECLAIM)\] f=(\d+) u=(\d+) (\w+)")
+    go, went = re.compile(r"\[ANV-GO\] f=(\d+) u=(\d+) (\w+)@"), False   # every job given (records from 2026-12-09 on)
+    cov = re.compile(r"\[ANV-COVER\] f=(\d+) radar=(\d+)/(\d+) radars=(\d+) dark=(\d+) look=(-?\d+) theirs=(\d+)")
+    sc_how = re.compile(r"\[ANV-SCOUT\] f=\d+ (end|dead)\b")
     with open(path, encoding="utf-8", errors="replace") as fh:
         for line in fh:
-            if "[ANV-" not in line:
+            if "[HARNESS]" in line:
+                m = STAT.search(line)
+                if m:
+                    stats.setdefault(int(m[1]), {})[int(m[2])] = (
+                        int(m[3]), float(m[5]), int(m[6]), int(m[7]), int(m[8]), int(m[9]), m[10] and int(m[10]))
+                m = TECH.search(line)
+                if m:
+                    tech.setdefault(int(m[1]), {})[int(m[2])] = (int(m[3]) + int(m[4]), int(m[5]), int(m[6]), int(m[7]))
                 continue
+            if "[ANV" not in line:
+                continue
+            m = TAG.search(line)
+            if m:
+                tag, text = m[1], m[2].rstrip()
+                fm = frame_of.search(text)
+                fr = int(fm[1]) if fm else 0
+                same[(tag, FRAME.sub("", text))].append(fr)
+                sm = SUBJ.search(text)
+                rest = FRAME.sub("", text)
+                rest = rest[sm.end() - (len(text) - len(rest)):] if sm and sm.end() > (len(text) - len(rest)) else rest
+                w = WORD.search(rest)
+                if w and fm:
+                    st = states[(tag, sm[1] if sm else "")]
+                    if not st or st[-1][1] != w[0]:
+                        st.append((fr, w[0]))
+                if tag == "ANV-DROP" or "dropped" in text:
+                    k = re.search(r"\b((?:arm|cor|leg)\w+)", text)
+                    drops[(tag, k[1] if k else "-")].append((fr, text))
+                if tag == "ANV":
+                    b = BUILT.search(line)
+                    if b:
+                        built[b[1]] += 1
+                elif tag == "ANV-SAFE" and "came/all" in text:
+                    came = (fr, [(int(a), int(b), int(c)) for a, b, c in CAME.findall(text)])
+                elif tag == "ANV-ARMY":
+                    k = KNOW.search(line)
+                    if k:
+                        know[int(k[1]) // (60 * FPS)] = (int(k[2]), int(k[3]))
             m = dec.search(line)
             if m:
                 f, u, rest = int(m[1]), m[2], m[3]
@@ -83,14 +218,38 @@ def faults(path):
                     below[u] = sorted(set(kind.findall(rest)))
                 elif rest.startswith("carried out:"):
                     below.pop(u, None)
+                    if u in carried and went:   # decided again with no job given since: carried out to nothing
+                        outbid[(carried[u][1], "nothing")].append(carried[u][0])
+                    k = re.search(r"carried out: (\w+)@", rest)
+                    carried[u] = (f, k[1] if k else "?")
                 elif rest.startswith("no job for it"):
                     for k in below.pop(u, ["(no site)"]):
                         dropped[k].append(f)
                 elif rest.startswith("no decision left"):
                     none_left.append(f)
                 continue
+            m = elsewhere.search(line)
+            if m:
+                if m[3] in carried:
+                    f0, k = carried.pop(m[3])
+                    outbid[(k, ("help at a " if m[1] == "ANV-ASSIST" else "reclaim of a ") + m[4])].append(f0)
+                continue
+            m = go.search(line)
+            if m:
+                went = True
+                if carried.get(m[2], (0, ""))[1] == m[3]:
+                    carried.pop(m[2])
+                continue
+            m = cov.search(line)
+            if m:
+                cover[int(m[1]) // (60 * FPS)] = tuple(int(x) for x in m.groups()[1:])
+                continue
+            m = sc_how.search(line)
+            if m:
+                sc_end[m[1]] += 1
             m = order.search(line)
             if m:
+                carried.pop(m[2], None)
                 orders[(m[3], m[4], m[5])].append(int(m[1]))
                 wanted[m[3]].append(int(m[1]))
                 continue
@@ -134,8 +293,15 @@ def faults(path):
         if len(fs) >= REPEAT:
             add("orders", f"ordered again and again: {k} at ({x},{z})",
                 f"{len(fs)} orders, {mm(fs[0])} to {mm(fs[-1])}", fs[0])
-    for f, k, x, z, why in sites:
-        add("orders", f"a lab site chosen and dropped: {k} at ({x},{z})", why, f)
+    for (tag, k), ds in sorted(drops.items(), key=lambda e: -len(e[1])):
+        add("orders", f"dropped ({tag}): {k}", f"{len(ds)} times, {mm(ds[0][0])} to {mm(ds[-1][0])}; first: {ds[0][1][:150]}",
+            ds[0][0], "site")
+    ordered = collections.Counter()
+    for (k, x, z), fs in orders.items():
+        ordered[k] += len(fs)
+    for k, n in ordered.most_common():
+        if n >= REPEAT and not built[k] and built:
+            add("orders", f"ordered and never built: {k}", f"{n} orders, 0 built", min(f for (k2, _, _), fs in orders.items() if k2 == k for f in fs), "unbuilt")
     for u, fs in sorted(stales.items(), key=lambda e: -len(e[1])):
         if len(fs) >= REPEAT:
             add("orders", f"builder #{u}'s order dropped under its plan",
@@ -172,19 +338,228 @@ def faults(path):
         worst = max(over, key=over.get)
         add("army", "the stance reversed back and forth",
             f"{over[worst]} reversals in minute {worst}; {len(over)} such minutes", min(over) * 60 * FPS)
+    for o in out:
+        if o["gate"] in ("orders", "army"):
+            o["gate"] = ("re-order" if "again and again" in o["what"] else "plan" if "under its plan" in o["what"]
+                         else "attack" if "forecast of losing" in o["what"] else "flip")
+    by_kind = collections.defaultdict(list)
+    for (k, by), fs in outbid.items():
+        by_kind[k].append((len(fs), by, fs))
+    for k, rows in sorted(by_kind.items(), key=lambda x: -sum(r[0] for r in x[1])):
+        fs = sorted(f for r in rows for f in r[2])
+        add("decide", f"carried out and then sent elsewhere: {k}",
+            f"{len(fs)} times, {mm(fs[0])} to {mm(fs[-1])}: " + ", ".join(f"{n} to {by}" for n, by, _ in sorted(rows, reverse=True)),
+            fs[0])
+    generic(add, same, states, stats, tech, came, know, stances, path)
+    attrition(add, built, path)
+    essentials(add, cover, sc_end, path)
     return out
+
+
+def essentials(add, cover, sc_end, path):
+    """scouting and radar coverage: what a player keeps at all times (`[ANV-COVER]`, once a minute)"""
+    if not cover:
+        add("blind", "scouting, radar: no `[ANV-COVER]` lines (a record from before them)", "", 0)
+    else:
+        late = sorted(m for m in cover if m >= LOOK_FROM)
+        unlooked = [m for m in late if cover[m][4] < 0 or cover[m][4] >= LOOK_AGE]
+        if unlooked:
+            worst = max(unlooked, key=lambda m: cover[m][4] if cover[m][4] >= 0 else 10 ** 9)
+            add("scouting", "no building of theirs in sight for two minutes or more",
+                f"{len(unlooked)} of {len(late)} minutes from {LOOK_FROM}:00, first {unlooked[0]}:00; at {worst}:00 the last look was "
+                + ("never" if cover[worst][4] < 0 else f"{cover[worst][4]} s old") + f", {cover[worst][5]} of their buildings known",
+                unlooked[0] * 60 * FPS)
+        none = [m for m in late if cover[m][2] == 0]
+        if none:
+            add("radar", "no radar of ours standing", f"{len(none)} of {len(late)} minutes from {LOOK_FROM}:00, first {none[0]}:00",
+                none[0] * 60 * FPS)
+        dark = [m for m in late if cover[m][1] > 0 and cover[m][0] < cover[m][1]]
+        if dark:
+            w = max(dark, key=lambda m: cover[m][1] - cover[m][0])
+            add("radar", "buildings of ours outside every radar",
+                f"{len(dark)} of {len(late)} minutes from {LOOK_FROM}:00, first {dark[0]}:00; at {w}:00 {cover[w][1] - cover[w][0]} of "
+                f"{cover[w][1]} metal in {cover[w][3]} buildings stood in the dark, {cover[w][2]} radars", dark[0] * 60 * FPS)
+    if sc_end["dead"] > sc_end["end"]:
+        add("scouting", "scouts died before they arrived more often than they arrived",
+            f"{sc_end['dead']} dead, {sc_end['end']} arrived", 0)
+    blind = os.path.join(os.path.dirname(os.path.dirname(path)), "blind.txt")
+    if os.path.isfile(blind):
+        n, unseen, first = 0, 0, None
+        for ln in open(blind, encoding="utf-8", errors="replace"):
+            m = re.match(r"\s*(\d+):(\d+) \w+\s+\w+#\d+\s+\S+\s+(\d+)%\s+(\d+)%", ln)
+            if m:
+                n += 1
+                if m[3] == "0" and m[4] == "0":
+                    unseen += 1
+                    first = first if first is not None else (int(m[1]) * 60 + int(m[2])) * FPS
+        if unseen >= REPEAT:
+            add("radar", "losses to a killer neither in sight nor on radar when it hit", f"{unseen} of {n} losses", first)
+
+
+def attrition(add, built, path):
+    """kinds that went on being made while most of them died (the losses and their killers: the capture's blind.txt)"""
+    blind = os.path.join(os.path.dirname(os.path.dirname(path)), "blind.txt")
+    if not os.path.isfile(blind):
+        add("blind", "attrition: no capture of our losses (blind.txt)", "", 0)
+        return
+    died, by = collections.Counter(), collections.defaultdict(collections.Counter)
+    first = {}
+    for ln in open(blind, encoding="utf-8", errors="replace"):
+        m = re.match(r"\s*(\d+):(\d+) (\w+)\s+(\w+)#", ln)
+        if m:
+            died[m[3]] += 1
+            by[m[3]][m[4]] += 1
+            first.setdefault(m[3], (int(m[1]) * 60 + int(m[2])) * FPS)
+    bad = [(d, k) for k, d in died.items() if d >= 2 * REPEAT and 2 * d > built.get(k, 0)]
+    for d, k in sorted(bad, reverse=True)[:SHOWN]:
+        add("attrition", f"went on making what went on dying: {k}",
+            f"made {built.get(k, 0)}, died {d}: " + ", ".join(f"{n} to {x}" for x, n in by[k].most_common(4)), first[k])
+    if len(bad) > SHOWN:
+        add("attrition", f"{len(bad) - SHOWN} more kinds of which most died", ", ".join(k for _, k in sorted(bad, reverse=True)[SHOWN:]), 0)
+
+
+def generic(add, same, states, stats, tech, came, know, stances, path):
+    """the gates that name no kind and no subsystem (the module's doc), and `blind` for any whose input is missing"""
+    minute = 60 * FPS
+    # loop: one line again and again, word for word
+    loops = sorted(((len(fs), tag, text, fs) for (tag, text), fs in same.items() if len(fs) >= LOOP), reverse=True)
+    for n, tag, text, fs in loops[:SHOWN]:
+        add("loop", f"[{tag}] the same line {n} times", f"{mm(fs[0])} to {mm(fs[-1])}: {text[:140]}", fs[0])
+    if len(loops) > SHOWN:
+        add("loop", f"{len(loops) - SHOWN} more lines written {LOOP} times or more", "", loops[SHOWN][3][0])
+    # reverse: any subject going A -> B -> A
+    worst = {}
+    for (tag, subj), st in states.items():
+        per = collections.Counter()
+        for i in range(2, len(st)):
+            if st[i][1] == st[i - 2][1]:
+                per[st[i][0] // minute] += 1
+        for m_, n in per.items():
+            if n >= FLIPS and n > worst.get(tag, (0,))[0]:
+                i = next(i for i in range(2, len(st)) if st[i][0] // minute == m_ and st[i][1] == st[i - 2][1])
+                worst[tag] = (n, m_, subj, st[i - 1][1], st[i][1])
+    for tag, (n, m_, subj, a, b) in sorted(worst.items(), key=lambda e: -e[1][0])[:SHOWN]:
+        add("reverse", f"[{tag}]{' #' + subj if subj else ''} went back and forth: {b} / {a}",
+            f"{n} reversals in minute {m_}", m_ * minute)
+    # ledger: what each stance lost and killed while it was held
+    ours = sorted((f, v[0]) for f, v in stats.items() if 0 in v)
+    if len(ours) < 2:
+        add("blind", "ledger, waste: no `[HARNESS] stats` lines for team 0", "", 0)
+    else:
+        by = collections.defaultdict(collections.Counter)
+        for f, s_ in stances:
+            by[f // minute][s_] += 1
+        led = collections.defaultdict(lambda: [0, 0, 0])
+        for (f0, a), (f1, b) in zip(ours, ours[1:]):
+            held = by.get(f0 // minute)
+            if not held:
+                continue
+            s_ = held.most_common(1)[0][0]
+            led[s_][0] += b[4] - a[4]
+            led[s_][1] += b[5] - a[5]
+            led[s_][2] += 1
+        for s_, (k, l, n) in sorted(led.items(), key=lambda e: e[1][0] - e[1][1]):
+            if l > k:
+                add("ledger", f"the stance `{s_}` lost more than it killed", f"lost {l}, killed {k} metal over {n} minutes held", 0)
+        # waste
+        wasted = []
+        for (f0, a), (f1, b) in zip(ours, ours[1:]):
+            if b[6] is not None and a[6] is not None:
+                if b[6] - a[6] > b[1]:          # more than one second's income thrown away in the minute
+                    wasted.append((f1, b[6] - a[6]))
+            elif b[3] and b[2] >= b[3]:
+                wasted.append((f1, 0))
+        if len(wasted) >= WASTE:
+            tot = sum(w for _, w in wasted)
+            add("waste", "metal thrown away", (f"{tot} metal in " if tot else "the store full at the sample in ")
+                + f"{len(wasted)} minutes, {mm(wasted[0][0])} to {mm(wasted[-1][0])}", wasted[0][0])
+    # forecast
+    if came is None:
+        add("blind", "forecast: no `came/all` line", "", 0)
+    else:
+        for lead, c, a in came[1]:
+            if a >= REPEAT and 2 * c < a:
+                add("forecast", f"forecasts made under {lead} s ahead mostly did not come", f"{c} of {a} came", came[0])
+    # tier
+    both = sorted((f, v) for f, v in tech.items() if 0 in v and 1 in v)
+    if not both:
+        add("blind", "tier, extractors: no `[HARNESS] tech` lines for both teams", "", 0)
+    else:
+        for t in (1, 2):
+            bad = [(f, v[1][t + 1]) for f, v in both if v[1][t + 1] > 0 and v[0][t + 1] == 0 and not f % minute]
+            if len(bad) >= REPEAT:
+                add("tier", f"they field tier {t + 1} and we field none",
+                    f"{len(bad)} minutes, {mm(bad[0][0])} to {mm(bad[-1][0])}; theirs up to {max(b for _, b in bad)} metal", bad[0][0])
+    # knowing
+    if not know:
+        add("blind", "knowing: no `made=`/`unplaced=` on `[ANV-ARMY]`", "", 0)
+    else:
+        dark = [(m_, u, md) for m_, (md, u) in sorted(know.items()) if m_ >= KNOW_FROM and md and 2 * u > md]
+        if len(dark) >= REPEAT:
+            m_, u, md = max(dark, key=lambda d: d[1] / d[2])
+            add("knowing", "most of what they made is unplaced",
+                f"{len(dark)} minutes from {dark[0][0]}:00; the worst at {m_}:00: {u} of {md} metal unplaced", dark[0][0] * minute)
+    # winners
+    win = winners(path) if len(ours) >= 2 else None
+    if win is None:
+        add("blind", "winners: no stats or no replay library (runs/replays.db)", "", 0)
+    else:
+        mex = {f: v[0][0] for f, v in both}
+        for name, get in (("metal income", lambda f, v: v[1]), ("army", lambda f, v: v[0]),
+                          ("extractors", lambda f, v: mex.get(f))):
+            run_ = 0
+            for f, v in ours:
+                m_ = f // minute
+                o = get(f, v)
+                if f % minute or m_ not in win or o is None or win[m_].get(name) is None:
+                    continue
+                run_ = run_ + 1 if o < win[m_][name] else 0
+                if run_ >= 2:
+                    add("winners", f"{name} under the same-map winners' median two minutes running",
+                        f"at {m_}:00 ours {o:.0f}, theirs {win[m_][name]:.0f} (n={win[m_]['n']}+{win[m_]['held']} as won)", f)
+                    break
+
+
+def counts(fs):
+    c = collections.Counter(f["gate"] for f in fs)
+    return dict(sorted(c.items()))
 
 
 def main():
     if len(sys.argv) < 2:
         raise SystemExit(__doc__)
+    import json
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    ratchet, setit, model = "--ratchet" in sys.argv, "--set" in sys.argv, "--model" in sys.argv
     fail = False
-    for run in sys.argv[1:]:
+    got = {}
+    for run in args:
         fs = faults(log_of(run))
-        print(f"{run}: decision gate, {len(fs)} faults")
+        got[run] = counts(fs)
+        print(f"{run}: decision gate, {len(fs)} faults  {got[run]}")
         for f in fs:
-            print(f"  [{f['part']:8}] {f['when']:>6}  {f['what']}: {f['evidence']}")
+            print(f"  [{f['gate']:8}] {f['when']:>6}  {f['what']}: {f['evidence']}")
         fail |= bool(fs)
+    if model and len(args) == 2:
+        real, sim = got[args[0]], got[args[1]]
+        gap = [g for g in real if g != "blind" and not sim.get(g)]
+        print(f"model: gates failing in {args[0]} and not in {args[1]}: {', '.join(gap) or 'none'}"
+              + (f"; blind in memory: {sim['blind']} gates" if sim.get("blind") else ""))
+        sys.exit(1 if gap else 0)
+    if ratchet:
+        c = got[args[0]]
+        bar = json.load(open(BASE)) if os.path.isfile(BASE) else None
+        worse = [f"{g}: {n} (0 allowed)" for g, n in c.items() if g in ZERO and n]
+        if bar is not None:
+            worse += [f"{g}: {n} (the bar is {bar.get(g, 0)})" for g, n in c.items() if g not in ZERO and n > bar.get(g, 0)]
+        for w in worse:
+            print("  worse than the bar: " + w)
+        if not worse and (setit or bar is None):
+            new = {g: min(n, bar.get(g, n)) if bar else n for g, n in c.items() if g not in ZERO}
+            json.dump(new, open(BASE, "w"), indent=1, sort_keys=True)
+            print(f"the bar is now {new}")
+        print("RATCHET FAIL" if worse else "RATCHET PASS")
+        sys.exit(1 if worse else 0)
     print("FAIL" if fail else "PASS")
     sys.exit(1 if fail else 0)
 

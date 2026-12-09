@@ -523,6 +523,8 @@ pub struct Brain {
     /// the last `jobs` answered a decision (`Brain::decided`): its best job is taken whatever its value alone, the
     /// decision having said whether, the search only where
     pub decided_now: std::cell::Cell<bool>,
+    /// the pick's only job is a decision carried out below nothing (`jobs`): nothing weighed against its value outbids it
+    pub carried_now: std::cell::Cell<bool>,
     /// buildings a decision named that found no job, with what they were weighed against (the enemies known: `enemy_gen`;
     /// our units: their count): not named again till either changes. Asked again with nothing changed, a tower where no
     /// raid reached was searched 1,936 times in 60 minutes and found nothing 1,980 times (sim dec60: tower 3.6 s of 4.8 s)
@@ -641,6 +643,11 @@ pub struct Brain {
     pub order_late: Vec<(i32, i32, i32, Vec3)>,
     /// (builder, def, site) the engine never took even when resent: not offered to that builder again
     pub refused: Vec<(i32, i32, Vec3)>,
+    /// (site, killer) of each frame of ours an enemy killed: no job there while that enemy is alive and not seen
+    /// outside its reach of the site (`jobs_of`). The frame went up again under it each time the builder picked
+    /// (the in-memory gate game, 20:56-21:03: an Extractor at (1888,1760) ordered five times in seven seconds, each
+    /// frame killed within a second by the same unit, `v=556..810`). Bounded by the enemies alive
+    pub frame_killed: Vec<(Vec3, i32)>,
     /// the frame of the latest order seen held
     pub order_heard: i32,
     /// the longest an order of ours has taken to reach its unit so far (frames)
@@ -1103,6 +1110,7 @@ impl Brain {
             found_nothing: Default::default(),
             hurt: Default::default(),
             decided_now: Default::default(),
+            carried_now: Default::default(),
             no_job: Default::default(),
             base_gen: 0,
             tower_gen: 0,
@@ -1204,6 +1212,7 @@ impl Brain {
             last_pass: 0,
             order_late: Vec::new(),
             refused: Vec::new(),
+            frame_killed: Vec::new(),
             order_heard: -1,
             order_delay: 0,
             army: army::Army::default(),
@@ -3328,6 +3337,13 @@ impl Brain {
         if attacker >= 0 && !self.world.own.contains_key(&attacker) {
             if let Some((at, def)) = self.world.own.get(&u).filter(|o| !o.done).map(|o| (o.pos, o.def)) {
                 let half = self.def(def).map_or(0.0, econ::footprint_half);
+                let alive: Vec<bool> =
+                    self.frame_killed.iter().map(|(_, k)| self.world.enemies.contains_key(k)).collect();
+                let mut alive = alive.into_iter();
+                self.frame_killed.retain(|_| alive.next().unwrap_or(false));
+                if !self.frame_killed.iter().any(|(s, k)| *k == attacker && s.d2(&at) <= half) {
+                    self.frame_killed.push((at, attacker));
+                }
                 let ordered: Vec<i32> = self
                     .world
                     .own

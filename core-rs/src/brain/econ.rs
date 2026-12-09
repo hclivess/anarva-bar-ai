@@ -1826,7 +1826,8 @@ impl Brain {
                 p.wreck_rate = r;
             }
         }
-        if self.plans.get(&bid).and_then(|p| p.wreck_rate).is_some_and(|r| r > rate) {
+        // a decision carried out (its value the least there is: `jobs`) is not outbid by a wreck
+        if j.value > f32::MIN_POSITIVE && self.plans.get(&bid).and_then(|p| p.wreck_rate).is_some_and(|r| r > rate) {
             // the wrecks go first and the plan waits for them: it was weighed without them, and they only add metal
             let at = self.world.own.get(&bid).map_or(Vec3::default(), |o| o.pos);
             if let Some(w) = self.reclaim_best(g, &eco, bid, at, 0.0, &[]).filter(|w| w.2 / w.3.max(f32::EPSILON) > rate) {
@@ -2443,6 +2444,7 @@ impl Brain {
         };
         let h = self.horizon(g);
         self.decided_now.set(false);
+        self.carried_now.set(false);
         // a decided building with no job for this builder (a tower where no raid reaches: the tower kind places one
         // only against a raid) is passed over for the next decision, each building at most once a pick
         let news = (self.world.enemy_gen, self.world.own.len());
@@ -2485,11 +2487,29 @@ impl Brain {
             // [frame_risk=456][up_risk=885 up=0.00]`), 12,020 metal thrown away. The extractor sent into their half
             // (v2a04 above) is not the best site of a decision that also holds a converter or one at home.
             // `tools/decision_gate.py` fails a game where a decision is dropped again
-            let best = out.iter().max_by(|a, b| a.value.total_cmp(&b.value)).cloned();
+            // and it is carried out as what answers it. The towers and the radar ride along in every decision
+            // (`with_threat`) to be weighed on their own value: they are not the answer to energy short or to their
+            // tier, and below nothing they are not built in its place. Taken as the least bad of all, the cheapest
+            // rider won every time: v1a37, of 281 carried out, Radar Tower 100, Sentry 51, Advanced Radar Tower 28,
+            // Beamer 13, Pit Bull 8 against the second lab 11, the Vehicle Plant 2 and no Gantry (`f=14461 energy
+            // short ... below nothing: armsolar@1288,2824 v=-6595`, `carried out: armrad@1856,2432 v=-708`); 106
+            // such sites begun, 6,532 metal, all dead by the end
+            let rider = |j: &Pick| {
+                self.def(j.def).is_some_and(|d| {
+                    !d.factory && !d.builder && !d.is_mex() && energy_rate(d, g) <= 0.0 && (d.is_armed() || d.radar > 0.0)
+                })
+            };
+            let best = out
+                .iter()
+                .filter(|j| !rider(j))
+                .max_by(|a, b| a.value.total_cmp(&b.value))
+                .or_else(|| out.iter().max_by(|a, b| a.value.total_cmp(&b.value)))
+                .cloned();
             out.retain(|j| j.value > 0.0 || j.face >= 0.0);
             if let (true, Some(mut j)) = (out.is_empty(), best) {
                 g.log(&format!("[ANV-DECIDE] f={} u={bid} carried out: {}@{:.0},{:.0} v={:.0}", g.frame, self.def(j.def).map_or("?", |d| d.name.as_str()), j.pos.x, j.pos.z, j.value));
                 j.value = j.value.max(f32::MIN_POSITIVE);
+                self.carried_now.set(true);
                 j.face = j.face.max(0.0);
                 out.push(j);
             }
@@ -2942,6 +2962,20 @@ impl Brain {
         }
         // a job at a site out of reach takes for ever (`travel_secs` infinite, see [ANV-STUCK]): it is no job
         out.retain(|p| p.busy.is_finite() && p.value.is_finite());
+        // nor is one where a frame of ours was just killed, while its killer lives and was not seen outside its reach
+        // of the site since (`frame_killed`): what happened there is the forecast
+        if !self.frame_killed.is_empty() {
+            out.retain(|p| {
+                let half = self.def(p.def).map_or(0.0, footprint_half);
+                !self.frame_killed.iter().any(|(s, k)| {
+                    s.d2(&p.pos) <= half
+                        && self.world.enemies.get(k).is_some_and(|e| {
+                            let reach = self.def(e.def).map_or(f32::INFINITY, |d| d.range_ground);
+                            !((e.los || e.radar) && e.pos.d2(s) > reach + half)
+                        })
+                })
+            });
+        }
         self.job_time("after", &mut tj);
         out
     }
@@ -7036,8 +7070,14 @@ impl Brain {
             .iter()
             .find(|j| j.value > 0.0)
             .map(|j| (j.value / j.busy.max(f32::EPSILON), j.what));
+        // a decision carried out is not weighed again by its value: the value said where, and reads nothing (it stood
+        // below nothing), so every wreck and every lab to help outbid it and the decision was dropped a second way.
+        // v1a37: 281 carried out, 85 followed by `[ANV-RECLAIM] ... over <kind> rate=0.0` and 87 by `[ANV-ASSIST] ...
+        // over the lead v=0`; the second lab carried out 11 times at 25:11-26:02 (`carried out: armlab@1328,2320
+        // v=-6603`, then `u=38 lab #24536 v=171 over the lead v=0`) and never begun, 9,779 metal thrown away
+        let carried = self.carried_now.get();
         let start = self.world.own.get(&bid).map(|o| o.pos);
-        let wreck = start.and_then(|at| self.reclaim_best(g, &eco, bid, at, 0.0, &[]));
+        let wreck = start.filter(|_| !carried).and_then(|at| self.reclaim_best(g, &eco, bid, at, 0.0, &[]));
         let wreck_rate = wreck.as_ref().map(|x| x.2 / x.3.max(f32::EPSILON));
         if let Some((f, p, v, busy, note, raise)) = wreck {
             let rate = v / busy.max(f32::EPSILON);
@@ -7101,7 +7141,7 @@ impl Brain {
         {
             let window = lead.map_or(self.horizon(g), |l| l.1);
             if let Some((lab, v, note)) = self.assist_lab(g, &eco, bid, window) {
-                if lead.is_none_or(|l| v > l.0) {
+                if !carried && lead.is_none_or(|l| v > l.0) {
                     g.log(&format!(
                         "[ANV-ASSIST] f={} u={bid} lab #{lab} v={v:.0} over the lead {} {note}",
                         g.frame,
@@ -7326,6 +7366,17 @@ impl Brain {
     fn issue_job_as(&mut self, g: &mut Game, bid: i32, j: Pick, held: bool) {
         let facing = self.facing_for(j.def, j.pos);
         let ret = if held { 0 } else { g.build(bid, j.def, j.pos, facing, 0) };
+        // every job given leaves its line: a decision carried out is followed to its order by it (`tools/decision_gate.py`
+        // outbid: v1a37, 58 of 281 carried out with nothing logged after, and no line could say whether an order went)
+        g.log(&format!(
+            "[ANV-GO] f={} u={bid} {}@{:.0},{:.0} v={:.0}{}",
+            g.frame,
+            self.def(j.def).map_or("?", |d| d.name.as_str()),
+            j.pos.x,
+            j.pos.z,
+            j.value,
+            if held { " held" } else { "" }
+        ));
         // what the engine said to the order, and whether the unit holds it at once (rs080: 106 orders gone at the
         // next slow update with can_build=true, the builder not moved)
         // (an AI's order reaches the unit through the net a frame or more later: whether it holds it is watched

@@ -1,5 +1,6 @@
 # Installs Anarva (the Rust core, core-rs) into the BAR data dir: the AI's info and options and its library.
-#   tools/install.ps1                 builds nothing; installs core-rs/target/release/SkirmishAI.dll
+#   tools/install.ps1                 builds nothing; installs core-rs/target/release/SkirmishAI.dll, and only after
+#                                     tools/gate.py stamped a pass on this code
 #   tools/install.ps1 -Dll <path>     installs another build of the library
 # One install only (owner, 2026-11-26): AI/Skirmish/Anarva/stable.
 param(
@@ -16,6 +17,13 @@ if (-not (Test-Path $Dll)) { throw "$Dll not found (cargo build --release in cor
 # commit had been built into target/tools3 only. Refused, nothing changed
 $newest = Get-ChildItem (Join-Path $root "core-rs\src") -Recurse -Filter *.rs | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if ((Get-Item $Dll).LastWriteTime -lt $newest.LastWriteTime) { throw "$Dll is older than $($newest.FullName): build it first (cargo build --release in core-rs); nothing was changed" }
+# No install without the gates passed on this code (owner, 2026-12-09: "only retroactive gates" keep the work grounded):
+# tools/gate.py plays 30 minutes in memory, runs the decision gate's ratchet and perf_check, and stamps a pass. A source
+# file changed after the stamp has not passed them. Refused, nothing changed
+$stamp = Join-Path $root "runs\gate_stamp.json"
+if (-not (Test-Path $stamp)) { throw "no gate stamp ($stamp): run python -I tools/gate.py first; nothing was changed" }
+if (-not ((Get-Content $stamp -Raw) -match '"pass":\s*true')) { throw "the gate stamp does not say pass: run python -I tools/gate.py; nothing was changed" }
+if ((Get-Item $stamp).LastWriteTime -lt $newest.LastWriteTime) { throw "$($newest.FullName) changed after the gates passed: run python -I tools/gate.py; nothing was changed" }
 
 # A running game (or the lobby) holds the installed library open: removing the folder then deletes everything except
 # the locked DLL and leaves a broken install (2026-11-25). Check the lock first and change nothing if it is held.

@@ -38,28 +38,29 @@ from a table. Anarvā removes them. Every choice is argued from the situation in
 *1v1 winners from top-player replays (blue: median, band: middle half) against one Anarvā game versus BARb hard
 (orange). Regenerate with `python tools/viz_replays.py --game runs/<batch>/gNN`.*
 
-**Anarvā does not beat BARb yet.** It has not won a full-length 1v1 against BARb hard. The best three-game set so far
-(Canis River, Armada against Cortex, 2026-11-26) traded 1.04 / 0.89 / 0.91 damage dealt per damage taken and kept the
-commander alive in two, but lost on points: BARb's buildings stood at ~30k against ours at ~1.5k.
+**Anarvā does not beat BARb yet** (2026-12-09). On Comet Catcher Remake 1.8, Armada against BARb hard's Cortex, the
+last 21 real 1v1s (v1a17 to v1a37) were all lost; the release gate is three wins in a row. Each game and its changes are
+in [PROGRESS.md](PROGRESS.md), each spectator's note in `docs/spectator/`.
 
-**Where it stood against the 1v1 winners** (2026-11-26, before the Rust core):
-- **Fights:** about even now (trade 0.6–1.2, from 0.3–0.85). Units fire at what is in reach, fights are priced by the
-  square law, and the army holds a position between fights (see [Armies](#armies-anarvā-against-the-1v1-winners)).
-- **The first six minutes:** about half the winners' income (~10 against 19 metal/s at 4:00) and a fraction of their
-  army (5–17 combat units at 6:00 against 14–22).
-- **Extractors:** 12–19 lost per game against the winners' ~2 by minute 12. Enemy buildings were never valued as ours
-  are, so the army rarely hits BARb's economy (issue #107).
+**Latest game** (v1a37, c4cdd02): lost at 30:08. Against the three players who won 1v1 on this map
+(`runs/replays.db`; they won on tier 1 by 10:06-18:00) it is under them two minutes running from: energy income 1:00,
+army 2:00, metal income and extractors 3:00. Extractors 5 from 4:00 to 7:00 against their 9-11 at 5:00; army at
+6:00-10:00 1,450 metal against their 4,718. Metal lost 57,220, killed 10,272, thrown away 9,779.
 
-**Latest game** (rs106, Comet Catcher Remake 1.8, Armada against Cortex, 2026-11-30): at 13:00 metal income
-50.7/s against BARb's 45.8, army 3,782 metal against 4,660, buildings 5,852 against 10,481. The army held at home: it
-put BARb's army at ~21,000 metal against 4,660 real. Each change and its games are in [PROGRESS.md](PROGRESS.md); what
-helped and what didn't is in [CLAUDE.md](CLAUDE.md).
+**The faults still open, by metal** (from the deep capture of v1a37):
+1. The army never attacks and dies piecemeal at home: 28,357 of fighters lost for 10,272 killed, every attack valued
+   under staying.
+2. Tier 2 late and the wrong kinds: 20,490 of Januses and Turtles lost for 3,155 killed. Changed since (a kind's record
+   is its own exchange; a decision carried out is given its job), shown in memory, not yet in a real game.
+3. The economy at half the winners' from 3:00: the lab first with no extractor.
+4. 9,779 metal thrown away on one tier-1 lab.
+5. Fighters sent one at a time as scouts: 45 dead, 7,909 metal.
+6. 103 of 306 losses to a killer neither in sight nor on radar.
 
-**Now: developed in memory** (owner, 2026-12-03; real games whenever needed since 2026-12-07). The real brain
-plays itself behind a world model ([The world model](#the-world-model-games-in-memory)), 8 game minutes in ~20 s. Latest (self09, All That Glitters,
-Armada mirror, 2026-12-04) against the 110 1v1 winners at 4:00: metal income 11.1/s against their median 19.1, energy
-126 against 220, army 390 against 602; at 5:00 the army is level (810 against 817). The top gap is the opening: the
-lab at 0:20 on 30 energy/s, where the winners make 3 extractors and 3 energy first and the lab at 1:03.
+**How a change gets in** (2026-12-09): worked out in memory (the real Brain behind a world model, both teams, 30 game
+minutes in ~40 s), then [the install gate](#the-install-gate-toolsgatepy): the decision gate's ratchet and
+`perf_check`. The code after v1a37 is refused by it today: `decide` and `conflict` are at 0, but the `scouting` and
+`radar` gates fail in memory and six counts are above their bar.
 
 **Goal:** first 100% of 1v1 games against BARb hard, then one Anarvā against six BARbs on every map type.
 
@@ -83,6 +84,8 @@ The page shows, for both sides:
 | Decision timeline | what each lab made, what was finished, the builders' choice, the army's action, scouts, retreats | `[ANV-FAC]`, `[ANV]`, `[ANV-PICK]`, `[ANV-ARMY]` |
 | Decision charts | the army's inputs (ours, BARb as we reckoned it, BARb real, budget), builders' choices and lab output per minute, compute time per part | `[ANV-ARMY]`, `[ANV-PICK]`, `[ANV-FAC]`, `[ANV-TIME]` |
 | Checks | each minute: stall or waste, stores, incomes, extractors, army ratio, movement, trades, idle builders and labs | `[ANV-CHECK]` |
+| Cover | each minute: the metal of our buildings inside a radar of ours over all of it, the buildings outside every radar, how long ago a building of theirs was in sight | `[ANV-COVER]` |
+| Jobs given | every job given to a builder, at the order (a decision carried out is followed to it) | `[ANV-GO]` |
 
 ## Install
 
@@ -242,7 +245,8 @@ flowchart TB
 ### Real games
 
 - Test one game at a time: `python tools/swing.py runs/<name> --map "Comet Catcher Remake 1.8" --minutes 60`. It plays
-  Anarvā (Armada) against BARb hard (Cortex), stops the game once we are behind on both economy and army, and then runs
+  Anarvā (Armada) against BARb hard (Cortex) to its end, marks where we first fell under the same-map 1v1 winners on
+  both economy and army (`--stop` brings the early stop back), and then runs
   the post-game assessment: `tools/check_game.py` against the 1v1 winners (`runs/<name>/check_game.txt`), a crash's
   frames resolved to Rust lines (`tools/symbolize.py`), and the deep capture with the blind view of our losses
   (`tools/game_view.py`, `runs/<name>/blind.txt`).
@@ -332,7 +336,7 @@ it (every 15 s the last vector pushed by (rand-0.5)*most and clamped to [least, 
 the def's speed, sight and radar, and combat (each weapon's damage to the target's armour class x salvo, per reload, at
 the unit's set target when in range (BAR's set-target, as the brain gives it), else at the nearest).
 It leaves the same record as a real game: team 0's log in `<out>/g00/infolog.txt` (team 1's in `infolog_t1.txt`) and a
-summary per minute in `play.txt`. 8 game minutes of self-play in ~20 s (self09: 25x real time; the brain's own work
+summary per minute in `play.txt`. 30 game minutes of self-play, both teams, in ~40 s (the gate game, 2026-12-09; self09 ran 8 minutes in ~20 s, 25x real time; the brain's own work
 is nearly all of it). With no engine in the loop every millisecond in `[ANV-TIME]` is ours, so the world shows where
 the AI's time goes: a site search for 3 Floating Converters took 19 s on land (self06), now answered at once when the
 map has no water deep enough (`closest_site`, the deepest point read once), and the rings of offsets it searches are
@@ -629,17 +633,41 @@ repo root (`python -I tools/<tool>.py ...`), the Rust examples from `core-rs/`.
 
 ### The decision gate (`tools/decision_gate.py`)
 
-Does the Brain carry out what it decides, and do its decisions agree with each other? It reads a game's own `[ANV-*]`
-lines (a real game or an in-memory one) and FAILs on: a decision made and dropped (`below nothing` then `no job for
-it`), every decision of a pick dropped, the same building ordered at the same site again and again, a lab site chosen
-and dropped, a building of ours reclaimed while the same kind is ordered, a scout sent again where nothing more was
-seen, attacks begun on a forecast of losing more than they kill, and the army's stance reversing back and forth. Run
-on an in-memory game before every install, with `perf_check`; its faults are also flags on the live page
-(`/api/flags`) and a step of `overview.py`.
+Does the Brain carry out what it decides, do its decisions agree with each other, and does it keep what a player
+always keeps? It reads a game's own `[ANV-*]` and `[HARNESS]` lines (a real game or an in-memory one) and FAILs on any
+fault of these gates (each fault carries its `gate`; the full list with its evidence is the tool's docstring):
 
-    cd core-rs && ./target/tools3/release/examples/play.exe ../runs/v1a35/g00/tape_0.txt ../runs/sim/gate --teams 2 --minutes 30
-    python -I tools/decision_gate.py runs/sim/gate      # before an install
-    python -I tools/decision_gate.py runs/<run>         # a real game
+| Gate | Fails on |
+|---|---|
+| `decide` | a decision made and dropped (`below nothing` then `no job for it`); every decision of a pick dropped; a decision carried out and the builder sent elsewhere before its job was given (`[ANV-GO]`): to help a lab, to a wreck, to nothing |
+| `re-order`, `site`, `plan`, `unbuilt` | a building ordered at one site again and again; any order, site or job dropped, for any kind; plans gone stale under a dropped order; a kind ordered and never built |
+| `conflict` | a building of ours reclaimed while the same kind is ordered; any lab of ours reclaimed |
+| `scout`, `attack`, `flip` | a scout sent again where nothing more was seen; attacks begun on a forecast of losing; the stance reversing |
+| `loop`, `reverse` | any line written again word for word; any subject of any subsystem going back and forth (they name no kind and no subsystem) |
+| `ledger`, `forecast` | a stance that lost more metal than it killed while held; forecasts of which under half came |
+| `attrition` | any kind of ours of which most that were made died while it went on being made, with what killed it (the capture's `blind.txt`) |
+| `scouting` | minutes from 5:00 with no building of theirs in sight for two minutes or more (`[ANV-COVER] look=`); scouts dead before arriving more often than arriving |
+| `radar` | minutes from 5:00 with no radar standing, or with buildings of ours outside every radar (`[ANV-COVER] radar=lit/all dark=`); losses to a killer neither in sight nor on radar (`blind.txt`) |
+| `waste`, `tier`, `knowing` | metal thrown away; minutes they field a tier we field none of; most of what they made unplaced |
+| `winners` | income, army, extractors under the median of the players who won 1v1 on this map, two minutes running |
+| `blind` | a gate whose input the record lacks: never a pass |
+
+Its faults are also flags on the live page (`/api/flags`) and a step of `overview.py`.
+
+    python -I tools/decision_gate.py runs/<run>                         # a real game
+    python -I tools/decision_gate.py runs/sim/gate --ratchet [--set]     # no gate worse than the bar (tools/gate_baseline.json)
+    python -I tools/decision_gate.py runs/<real> --model runs/sim/gate   # what the real game shows and memory does not
+
+### The install gate (`tools/gate.py`)
+
+Nothing is installed that has not passed every gate on this code. It builds the library and the in-memory game, plays
+30 minutes in memory (both teams, the v1a35 tape) to `runs/sim/gate`, runs the decision gate's ratchet (`decide` and
+`conflict` at 0, no other gate above its bar, the bar only goes down) and `perf_check` on the gate tape, and on a PASS
+writes `runs/gate_stamp.json`. `tools/install.ps1` refuses without a stamp that says pass and is newer than every
+source file of `core-rs`.
+
+    python -I tools/gate.py            # before every install
+    python -I tools/gate.py --set      # the same; on a PASS the in-memory game's counts become the new bar
 
 ### Playing games
 

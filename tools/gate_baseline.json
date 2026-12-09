@@ -1,0 +1,12 @@
+{
+ "attack": 1,
+ "blind": 2,
+ "forecast": 6,
+ "ledger": 3,
+ "loop": 7,
+ "plan": 2,
+ "reverse": 3,
+ "scout": 4,
+ "site": 14,
+ "winners": 2
+}

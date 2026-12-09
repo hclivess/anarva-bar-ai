@@ -164,7 +164,7 @@ on_frame
   factories()       each idle lab picks a unit  -> labs.md           [ANV-FAC]
   every 5 s:  [ANV-SIM] state + 30 s forecast   -> economy-sim.md
   every 30 s: [ANV-RAID] raid forecast at mid-map -> raid-model.md
-  every 60 s: check() self-assessment           [ANV-CHECK] [ANV-WALK] [ANV-FOES]; [ANV-TIME] (two lines)
+  every 60 s: check() self-assessment           [ANV-CHECK] [ANV-WALK] [ANV-FOES] [ANV-COVER]; [ANV-TIME] (two lines)
 
 army_tick (f % 30 == 7, army.rs:2942)          -> army.md, scouting.md
   army_start: members, wedged ones freed, group spacing          [ANV-WEDGED]

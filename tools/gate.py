@@ -1,0 +1,66 @@
+"""The install gate: nothing is installed that has not passed every gate on this code.
+
+Owner, 2026-12-09: "any other gates you would recommend? it is the only thing that keeps you grounded, instructions
+generally dont help, only retroactive gates" / "add them".
+
+    python -I tools/gate.py            # build, play 30 minutes in memory, the decision gate's ratchet, perf_check
+    python -I tools/gate.py --set      # the same, and on a PASS the in-memory game's counts become the new bar
+
+Steps, each stopping the run on a failure:
+  1. `cargo build --release` in core-rs (the library that is installed) and the in-memory game (`examples/play`)
+  2. a 30-minute in-memory game, both teams, on the tape of TAPE -> runs/sim/gate
+  3. `decision_gate.py runs/sim/gate --ratchet`: no dropped decision, no conflict, no gate worse than the bar
+  4. `perf_check.py` on the gate tape (CLAUDE.md: no frame over 33 ms, no part 13,000 times a minute)
+On a PASS it writes runs/gate_stamp.json. `tools/install.ps1` refuses to install unless that stamp says pass and is
+newer than every source file of core-rs: a change made after the gates ran has not passed them.
+
+TAPE, MINUTES and PERF are tool settings (which recorded game the gates run on).
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TAPE = os.path.join("runs", "v1a35", "g00", "tape_0.txt")
+MINUTES = "30"
+PERF = ["runs/v1a04/g00:0", "--to", "41:00"]
+STAMP = os.path.join(ROOT, "runs", "gate_stamp.json")
+
+
+def step(name, cmd, cwd=ROOT, env=None, show=12):
+    t = time.time()
+    r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    tail = [ln for ln in (r.stdout + r.stderr).splitlines() if ln.strip()][-show:]
+    print(f"== {name}: {'ok' if r.returncode == 0 else 'FAIL'} ({time.time() - t:.0f} s)")
+    for ln in tail:
+        print("   " + ln[:230])
+    return r.returncode == 0
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if os.path.exists(STAMP):
+        os.remove(STAMP)   # no stamp stands while the gates run or after one fails
+    core = os.path.join(ROOT, "core-rs")
+    env = dict(os.environ, CARGO_TARGET_DIR="target/tools3")
+    py = [sys.executable, "-I"]
+    ok = (step("build the library", ["cargo", "build", "-q", "--release"], core, show=6)
+          and step("build the in-memory game", ["cargo", "build", "-q", "--release", "--example", "play"], core, env, 6)
+          and step("30 minutes in memory", [os.path.join(core, "target", "tools3", "release", "examples", "play.exe"),
+                                             os.path.join("..", TAPE), os.path.join("..", "runs", "sim", "gate"),
+                                             "--teams", "2", "--minutes", MINUTES], core, show=1)
+          and step("decision gate (ratchet)", py + ["tools/decision_gate.py", "runs/sim/gate", "--ratchet"]
+                   + (["--set"] if "--set" in sys.argv else []), show=8)
+          and step("perf_check", py + ["tools/perf_check.py"] + PERF, show=6))
+    if ok:
+        json.dump({"pass": True, "at": time.strftime("%Y-%m-%d %H:%M:%S")}, open(STAMP, "w"))
+        print("GATE PASS: stamped, install may run")
+    else:
+        print("GATE FAIL: nothing stamped, install will refuse")
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()

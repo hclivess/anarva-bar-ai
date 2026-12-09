@@ -97,6 +97,9 @@ pub struct Army {
     pub scout_at: (Vec3, f32),
     /// where the scout out now stood when it was sent
     pub scout_from: Vec3,
+    /// the last scout sent: where, what of theirs was seen when it left (`their_eco_seen`), and its kind. A kind whose
+    /// trip to a place added nothing to what is seen is not sent there again: the next kind goes (`scout`)
+    pub scout_last: Option<(Vec3, f32, i32)>,
     /// members that stood still under a move order (its queue emptied without the unit moving): where they stand. They
     /// still get the body's orders but don't count in its strength or place until seen to move (rs213 f=26040-36000: a
     /// Centurion wedged by the Bot Lab at (2352,1343) was sent to scout and dropped its order 33 times; each time it came
@@ -1161,23 +1164,21 @@ impl Brain {
     }
 
     /// What a kind of ours has done against what they field now, in this game: for each of their kinds, its metal
-    /// destroyed per metal lost against that kind over the same for all our kinds against all of theirs, with one unit
-    /// of it at the army's rate as what is known before the two have met (a pairing that never met reads 1; one unit's
-    /// outcome moves it by half); the pairings weighed by the metal they hold of each kind (`enemy_mix`). 1 while
-    /// nothing is lost or nothing destroyed. The lab's forecast for the kind is weighed by it.
+    /// destroyed per metal lost against that kind, with one unit of it at an even exchange as what is known before the
+    /// two have met (a pairing that never met reads 1: the forecast stands; one unit's outcome moves it by half); the
+    /// pairings weighed by the metal they hold of each kind (`enemy_mix`). The lab's forecast for the kind is weighed
+    /// by it. The exchange itself, not the exchange over our whole army's: taken over the army's, a kind read above 1
+    /// whenever the rest lost worse, and no record could say a whole tier loses (v1a37 27:45: `armjanus ... did=1.19`
+    /// with 50 of 51 Januses dead, 13 to Tzars, 9 to Banishers, 7 to Tigers, 7 to Karganeths, the army at 10,272
+    /// destroyed for 57,220 lost; the unmet Bulldog and Starlight read 1.00 beneath it and the Janus was made 51 times)
     pub fn did_rel(&self, d: &Def) -> f32 {
-        let (all_d, all_l) = self.did.values().fold((0.0f32, 0.0f32), |a, v| (a.0 + v.0, a.1 + v.1));
-        if all_d <= 0.0 || all_l <= 0.0 {
-            return 1.0;
-        }
-        let rate = all_d / all_l;
         let c = d.value(self.defs.e_per_m);
         let (mut sum, mut w) = (0.0f32, 0.0f32);
         for (t, k) in self.enemy_mix() {
             let Some(td) = self.def(t) else { continue };
             let m = k * td.value(self.defs.e_per_m);
             let (kd, kl) = self.did.get(&(d.id, t)).copied().unwrap_or((0.0, 0.0));
-            sum += m * (kd + c * rate) / (kl + c) / rate;
+            sum += m * (kd + c) / (kl + c);
             w += m;
         }
         if w > 0.0 {
@@ -2792,6 +2793,16 @@ impl Brain {
             let Some((o, d)) = self.world.own.get(&u).and_then(|o| self.def(o.def).map(|d| (o, d))) else {
                 continue;
             };
+            // not the kind whose last trip to this place added nothing to what we see of theirs: it died or came back
+            // and `seen` stands where it stood when it left, so one more of it buys what the last bought. The next
+            // kind in the order goes (tougher, faster or seeing farther), and this kind again once something more is
+            // seen. 62 scouts sent and 53 dead for 7,473 metal, 49 of them one after another to (7200,816), `seen`
+            // at 5,973 through 18 trips (v1a36 22:34-26:20; `tools/decision_gate.py` scout)
+            if hunt.is_none()
+                && self.army.scout_last.is_some_and(|(p, s, k)| k == d.id && p.d2(&at) <= 0.0 && seen <= s)
+            {
+                continue;
+            }
             // not down a road a scout died on: it was killed by what it did not see within its sight of that point, and
             // this one sees no further. The road is the ground path: a death point is on it when going by it is no
             // longer than the way itself, give or take the sight on each side (rs123: the straight line missed the hook
@@ -2927,6 +2938,7 @@ impl Brain {
             return;
         }
         self.army.scout = Some((u, at, f));
+        self.army.scout_last = self.world.own.get(&u).map(|o| (at, seen, o.def));
         self.army.scout_from = self.world.own.get(&u).map_or(at, |o| o.pos);
         g.move_to(u, at, 0);
         let name = self
@@ -6301,6 +6313,39 @@ impl Brain {
                 .collect::<Vec<_>>()
                 .join(" ")
         ));
+        // what a player keeps at all times, set down once a minute for the gates (`tools/decision_gate.py` radar, scouting):
+        // the metal of our buildings inside a radar of ours over all of it, the buildings outside every radar, and how long
+        // ago a building of theirs was last in sight (owner, 2026-12-09: "a lack of scouting gate and a lack of radar
+        // coverage gate - these are core essentials that will not change"). v1a37: 103 of 306 losses to a killer neither
+        // in sight nor on radar, 94 of them after 21:00, and no line said how much of the base stood in the dark
+        {
+            let radars: Vec<(Vec3, f32)> = self
+                .world
+                .own
+                .values()
+                .filter(|o| o.done)
+                .filter_map(|o| self.def(o.def).filter(|d| d.radar > 0.0).map(|d| (o.pos, d.radar)))
+                .collect();
+            let (mut all, mut lit, mut dark) = (0.0f32, 0.0f32, 0);
+            for o in self.world.own.values().filter(|o| o.done) {
+                let Some(d) = self.def(o.def).filter(|d| !d.mobile) else { continue };
+                let m = d.value(self.defs.e_per_m);
+                all += m;
+                if radars.iter().any(|(p, r)| p.d2(&o.pos) <= *r) {
+                    lit += m;
+                } else {
+                    dark += 1;
+                }
+            }
+            let theirs = self.world.enemies.values().filter(|e| e.building && e.def >= 0);
+            let look = theirs.clone().map(|e| e.seen).max().map_or(-1, |f| (g.frame - f) / FPS as i32);
+            g.log(&format!(
+                "[ANV-COVER] f={} radar={lit:.0}/{all:.0} radars={} dark={dark} look={look} theirs={}",
+                g.frame,
+                radars.len(),
+                theirs.count()
+            ));
+        }
         let n = self.army.members.len();
         let (att, raid, def) = match self.army.mode {
             "attack" => (n, 0, 0),
