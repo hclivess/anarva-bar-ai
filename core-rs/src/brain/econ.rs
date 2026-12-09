@@ -1764,7 +1764,7 @@ impl Brain {
         if self.plans.get(&bid).and_then(|p| p.wreck_rate).is_some_and(|r| r > rate) {
             // the wrecks go first and the plan waits for them: it was weighed without them, and they only add metal
             let at = self.world.own.get(&bid).map_or(Vec3::default(), |o| o.pos);
-            if let Some(w) = self.reclaim_best(g, &eco, bid, at, 0.0, &[]) {
+            if let Some(w) = self.reclaim_best(g, &eco, bid, at, 0.0, &[]).filter(|w| w.2 / w.3.max(f32::EPSILON) > rate) {
                 let (spent, left) = self.reclaim_run(g, &eco, bid, w, Some((rate, j.what)));
                 if let Some(p) = self.plans.get_mut(&bid) {
                     // its forecast's clock stands still while the wrecks come in
@@ -2751,14 +2751,24 @@ impl Brain {
         if b.speed > 0.0 {
             let stake = self.at_stake(g, eco, b);
             let mine = self.priced(b, eco);
+            // the way to a site is weighed once for all the jobs there (a spot's extractor, its energy kinds, its towers share
+            // one route): only the seconds built there differ. And a job already worth nothing is never taken, so its way
+            // is not weighed (bb10 31:00: `route_fire` 44,898 times a game minute, one route per job)
+            let mut ways: Vec<(Vec3, (f32, f32, f32, f32, usize))> = Vec::new();
             for p in out.iter_mut() {
-                let (secs, dmg, n) = self.route_fire(
-                    g,
-                    b,
-                    o.pos,
-                    p.pos,
-                    p.busy - self.travel_secs(g, b, o.pos, p.pos),
-                );
+                if p.value <= 0.0 {
+                    continue;
+                }
+                let w = match ways.iter().find(|w| w.0.d2(&p.pos) <= f32::EPSILON) {
+                    Some(w) => w.1,
+                    None => {
+                        let w = self.route_fire(g, b, o.pos, p.pos);
+                        ways.push((p.pos, w));
+                        w
+                    }
+                };
+                let tb = (p.busy - self.travel_secs(g, b, o.pos, p.pos)).max(0.0);
+                let (secs, dmg, n) = (w.0 + tb * w.2, w.1 + tb * w.3, w.4);
                 if dmg <= 0.0 {
                     continue;
                 }
@@ -2820,14 +2830,9 @@ impl Brain {
     /// straight line when the engine gives none) at the builder's speed. Returns (seconds under fire, damage, route
     /// points used, 0 for the straight line). A tower is looked at only when the route can touch its reach: a path of
     /// length l from a to b has every point p with |a-p| + |p-b| <= l.
-    pub fn route_fire(
-        &self,
-        g: &Game,
-        b: &Def,
-        from: Vec3,
-        to: Vec3,
-        tb: f32,
-    ) -> (f32, f32, usize) {
+    /// The seconds built at `to` are the caller's: the result is (seconds under fire on the way, damage on the way, the
+    /// towers covering the site, their damage a second there, route points used).
+    pub fn route_fire(&self, g: &Game, b: &Def, from: Vec3, to: Vec3) -> (f32, f32, f32, f32, usize) {
         let towers: Vec<(Vec3, f32, f32)> = self
             .world
             .enemies
@@ -2840,7 +2845,7 @@ impl Brain {
             .filter(|t| t.2 > 0.0)
             .collect();
         if towers.is_empty() {
-            return (0.0, 0.0, 0);
+            return (0.0, 0.0, 0.0, 0.0, 0);
         }
         let l = if b.path_type < 0 {
             from.d2(&to)
@@ -2854,28 +2859,27 @@ impl Brain {
             .filter(|t| t.0.d2(&from) + t.0.d2(&to) - 2.0 * t.1 <= l)
             .collect();
         if near.is_empty() {
-            return (0.0, 0.0, 0);
+            return (0.0, 0.0, 0.0, 0.0, 0);
         }
         let route = self.walk_route(g, b.path_type, from, to, b.build_distance);
         let n = route.len();
         let route = if n >= 2 { route } else { vec![from, to] };
         let end = *route.last().unwrap_or(&to);
-        let (mut secs, mut dmg) = (0.0f32, 0.0f32);
+        let (mut secs, mut dmg, mut cover, mut cover_dps) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
         for t in near {
             let mut inside = 0.0;
             for w in route.windows(2) {
                 inside += chord(w[0], w[1], t.0, t.1);
             }
-            let s = inside / b.speed.max(f32::EPSILON)
-                + if end.d2(&t.0) <= t.1 {
-                    tb.max(0.0)
-                } else {
-                    0.0
-                };
+            let s = inside / b.speed.max(f32::EPSILON);
             secs += s;
             dmg += s * t.2;
+            if end.d2(&t.0) <= t.1 {
+                cover += 1.0;
+                cover_dps += t.2;
+            }
         }
-        (secs, dmg, n)
+        (secs, dmg, cover, cover_dps, n)
     }
 
     /// What a lab at `pos` is worth for the `metal` it turns into units while it works: the best of putting it all into
@@ -6990,7 +6994,7 @@ impl Brain {
     fn reclaim_run(
         &mut self,
         g: &mut Game,
-        eco: &Eco,
+        _eco: &Eco,
         bid: i32,
         first: (i32, Vec3, f32, f32, String, bool),
         lead_rate: Option<(f32, &'static str)>,
@@ -7011,11 +7015,12 @@ impl Brain {
         }
         let queued = vec![p];
         let raises: Vec<(Vec3, i32)> = if raise { vec![(p, f)] } else { Vec::new() };
-        // one wreck at a time, and the next one's rate kept for the plan (`wreck_rate`): the builder's idle when this one is in
-        // is the event that weighs the next, on the wrecks as they are then. Queued all at once, the chain searched the
-        // whole field in one frame, each search against the ones queued before it: v1a29 10:02, 220 wrecks queued, 496 s
-        // of work planned, 445 ms in one frame (`reclaim.best` 431 ms over 222 calls)
-        let left = self.reclaim_best(g, eco, bid, p, busy, &queued).map(|x| x.2 / x.3.max(f32::EPSILON));
+        // one wreck at a time: the builder's idle when this one is in is the event that weighs the next, on the wrecks as they
+        // are then, and that search is the check (`wreck_rate` keeps this one's rate until it). Queued all at once, the chain
+        // searched the whole field in one frame, each search against the ones queued before it: v1a29 10:02, 220 wrecks
+        // queued, 496 s of work planned, 445 ms in one frame (`reclaim.best` 431 ms over 222 calls); the next one searched
+        // here as well doubled the searches (bb11: `walk_len@reclaim.weigh` 20,799 calls a game minute)
+        let left = Some(rate);
         let spent = busy;
         self.reclaim_queue.insert(bid, queued);
         self.raising.insert(bid, raises);

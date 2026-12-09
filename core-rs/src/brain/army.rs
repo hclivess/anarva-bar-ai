@@ -699,6 +699,12 @@ impl Brain {
                     .map(|d| d.cost_m / d.build_time)
                     .fold(0.0, f32::max)
         });
+        // ...and no more than their income can pay, which is the ceiling a player reckons with: the labs we saw at their own
+        // power are a floor on what they can turn out, not a ceiling, as labs and nanos unseen assist them (v1a30
+        // 16:00-32:00: `cap=12.86`, one Vehicle Plant's pace, while they had a tier-2 plant from 12:15, an Experimental
+        // Gantry from 22:45 and 12-17 nanos; the budget read 0.49-0.65 of their army from 20:00 and we attacked into one
+        // 1.3-1.6x ours)
+        let cap = cap.max(self.their_m_inc);
         let up = lab.map_or(0.0, |(_, up)| up);
         let made = cap * (self.now + meet - up).max(0.0);
         // the pace they turn out fighters, as seen: their lab's time also goes into constructors, and what it made shows
