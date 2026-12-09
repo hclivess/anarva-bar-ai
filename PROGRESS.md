@@ -6,6 +6,28 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-09: v1a23 lost 29:30; one massed answer to what was glimpsed, and a start valued as a race of two constructors
+
+v1a23 (Armada against BARb hard Cortex, Comet Catcher Remake 1.8): lost at 29:30. Below the same-map 1v1 winners on
+both from 3:00 (metal income 10.0 against 13.5, army 255 against 341). Spectator:
+[docs/spectator/v1a23.md](docs/spectator/v1a23.md). New tool: `tools/composition.py` (metal by kind and window against the
+same-map winners; overview step, `/api/text/composition`).
+
+- **Composition.** The winners mass one raider from one Vehicle Plant and scout with it (18a2046b, ea25036b: Rovers x10-11
+  to 3:00, Flash x35 by 10:00; 57d1df6a, Cortex: its raider x50), defences 170 metal by 3:00. Ours: below them in every
+  kind to 14:00, no defence before 6:00, constructors half theirs. Then one massed answer at a time to what we had seen:
+  Skaters x3-7 to 6:00, Hammers x46-68 from 14:00 to 30:00, all tier 1, while BARb went to tier 2/3. Cause: `enemy_ctx`
+  spread the enemy budget we had not seen over the mix seen, so two Grunts in sight stood for the whole army. Now the
+  unseen budget is spread over every fighter their labs can make (owner: "build a balanced mix because you wont be able
+  to react fast enough if your scouting skill is trash"). In memory (v1a23 tape, 20 min) 14-18:00: Centurion 19, Hammer 11,
+  Rocketeer 10, Ambusher 7, Zeus 3.
+- **Start.** We started at (1378,4132), in the middle, no extractor in the commander's reach; the winners start at
+  (936,2562). The start search timed one constructor of each side walking to every place at once, so 15 middle places
+  reached 1-47 s apart decided the start (cand (942,2538) -7,621 against (1378,4132) 3,830). Now `fleet_times`: the lab
+  turns constructors out one after another, each takes the nearest place, then the next; their commander claims only what
+  it builds before its lab. In memory the best start is (1232,2538).
+- perf_check v1a04: every count passes; the slowest frame 36 ms with BAR open (the committed code 37 ms on the same run).
+
 ## 2026-12-09: v1a22 lost 34:04; nothing repaired, and the start valued a commander who never builds at home
 
 v1a22 (Armada against BARb hard Cortex, Comet Catcher Remake 1.8): the commander died at 34:04, 3,400 south of home, to a
