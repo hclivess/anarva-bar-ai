@@ -1108,7 +1108,10 @@ impl Brain {
             fight_of_cache: memo::Memo::new("fight_of_cache", memo::Forget::Frame),
             whole_force_cache: memo::Memo::new("whole_force_cache", memo::Forget::Frame),
             split_cache: memo::Memo::new("split_cache", memo::Forget::Frame),
-            split_fighter: memo::Memo::new("split_fighter", memo::Forget::News),
+            // not at a claim: a claim takes one spot from the constructors' stream and changes no fighter's trade against
+            // their reply. Forgotten at every claim, each builder's pick weighed every fighter of every lab again (v1a04
+            // replayed 32:00: `lab.fighter` 907 misses and `lab.split` 13,866 a game minute for 217 picks)
+            split_fighter: memo::Memo::new("split_fighter", memo::Forget::SpotNews),
             lab_reach: Default::default(),
             split_note: Default::default(),
             spot_hold_cache: memo::Memo::new("spot_hold_cache", memo::Forget::SpotNews),

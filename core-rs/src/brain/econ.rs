@@ -1495,7 +1495,13 @@ impl Brain {
         // its hold reads, and the metal's class: it reads energy only through its extractor's upkeep at the energy price,
         // which follows the demand against the income, not the store standing full. With both, the energy store crossing
         // full and back was 15 of a minute's 26 spot news (v1a02 replayed 19:00)
-        let (foes, b) = if claims { (self.world.enemy_gen, b) } else { (self.world.armed_gen, 0) };
+        // (a spot's metal class is the price's: whether metal binds over the jobs under way, `p_m` above 1, the one thing
+        // a spot's value reads of it and what its cache is keyed by (`cv_spot_cache`'s face). By the store's state this
+        // second, an empty store with demand twice the income read short and ok in turn as builders changed jobs: 10 of
+        // a minute's 30 spot news, each 12 lab and constructor keys over ~40 spots, `cv.spot` 14,206 (v1a04 replayed
+        // 39:00, m=0-20, income 144, demand 189-312))
+        let (foes, a, b) =
+            if claims { (self.world.enemy_gen, a, b) } else { (self.world.armed_gen, u8::from(eco.p_m > 1.0), 0) };
         // and their raiders that hit ours behind the front: the raid every spot there is weighed against (`raid_aimed`)
         let hit = (self.hit_book.0 as u64) << 32 | self.raiders_hit.len() as u64;
         mix(mix(mix(h, foes), (a as u64) << 8 | b as u64), hit)
@@ -2779,7 +2785,10 @@ impl Brain {
                 let own = if towered {
                     0.0
                 } else {
-                    self.spot_held(p.pos, b, &raid, en_raid, whole, None, None, None)
+                    // no frame and no builder of its own in it: the same answer for every builder of this kind at this
+                    // site, kept as the spots' is (v1a04 replayed 32:00: `held.def` 13,105 a game minute, 4,807 of them
+                    // through the cache)
+                    self.spot_held_memo(p.pos, b, &raid, en_raid, whole, None)
                 };
                 let risk = self.at_stake(g, eco, b) * (1.0 - own) * exposure(reach, p.busy);
                 p.value -= risk;

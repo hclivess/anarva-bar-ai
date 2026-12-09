@@ -836,6 +836,14 @@ pub fn answer(id: c_int, key: &str, name: &'static str) -> (Ans, usize) {
             let y = key.split(' ').nth(3).and_then(parse).unwrap_or(0.0);
             return (Ans(vec![F::A(vec![at[0] as f64, y, at[1] as f64])]), 0);
         }
+        // and a build test unanswered is a yes, as the search above is the place asked: the recorded game never asked
+        // of this square, and the empty answer read as "the ground takes it nowhere", so one search walked every ring
+        // to the map's edge (v1a04 replayed 12:00 with the extractors' Sentries ordered: one Energy Converter search,
+        // 5,183 squares refused, 28 ms of a 34 ms frame; 5,904 such unanswered to 12:30). The squares our own
+        // buildings, builders, spots and lab sites hold are refused in memory before the engine is asked (`site_in`)
+        if name == "Map_isPossibleToBuildAt" {
+            return (Ans(vec![F::N(1.0)]), 0);
+        }
         (Ans::default(), 0)
     })
 }

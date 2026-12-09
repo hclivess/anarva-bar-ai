@@ -50,11 +50,25 @@ Both read from v1a32 and the winners on the same map, changed, and replayed on i
   10:00. Now the tower is the builder's next job (`[ANV-PAIR]`), toward their start from the spot. v1a32 replayed to
   12:00: 7 pair jobs, none without a site. In memory (pair01, 15 minutes): 10 Sentries and a Beamer, 8 pair jobs.
 
-The gate tape left the recorded game: v1a04 replayed, slowest frame 33-34 ms at 12:00 (PASS twice, FAIL twice), all of it
-one Energy Converter search whose 5,183 squares the tape had no answer for (`Map_isPossibleToBuildAt` unanswered 5,904
-to 12:30: a neutral "no", so the search walked to the map's edge). No part at 13,000 a minute (most 12,783). The site
-search now times its steps (`site.ground`, `site.first`, `site.sides`, `site.rings`). The next real game records the new
-gate tape.
+The gate on v1a04 after it, four findings, each fixed (PASS: slowest frame 26 ms at 4:00, most-called part 12,802):
+
+- Slowest frame 33-34 ms at 12:00 (PASS twice, FAIL twice): one Energy Converter search, 5,183 squares refused. The tape
+  had no answer for them (`Map_isPossibleToBuildAt` unanswered 5,904 to 12:30) and gave "no", so the search walked to
+  the map's edge. A build test the recorded game never asked is now a yes in the replay, as an unrecorded site search
+  is the place asked (`tape.rs`). The site search times its steps (`site.ground`, `site.first`, `site.sides`,
+  `site.rings`).
+- `held.def` 13,105 a minute at 32:00, 4,807 through the cache: a builder's own hold at a building's site was worked
+  out per builder. It has no frame and no builder in it, so it is kept per kind and site (`spot_held_memo`).
+- `lab.split` 13,866 at 32:00: the lab's fighter for a split was chosen again at every claim (907 times for 217
+  picks). A claim changes no fighter's trade; it is kept until the spot news.
+- `cv.spot` 14,206 at 39:00: 10 of a minute's 30 spot news were the metal store read short and ok in turn (m=0-20,
+  income 144, demand 189-312). A spot's value reads the metal's price, so its news is whether metal binds over the jobs
+  under way (`p_m > 1`), not the store this second.
+
+The replay is no longer the recorded game (4,413 picks replayed against 1,755 recorded: the Sentries move what is built
+after them); the next real game records the new gate tape. Seen on the way and open: 340 plans thrown away on
+`economy (2, 0) ... where it foresaw (0, 0)`, the plan foreseeing 100-1,000 metal in a store that stood at 0 with
+demand twice the income (v1a04 replayed 37:00).
 
 
 ## 2026-12-09: the map read for the lab: its reclaim weighed by each constructor's own facts
