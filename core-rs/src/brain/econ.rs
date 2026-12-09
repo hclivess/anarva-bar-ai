@@ -8571,11 +8571,13 @@ impl Brain {
                 let batch =
                     |m: f32, t: f32| (m / d.cost_m.max(f32::EPSILON)).min(by_e(t)).max(1.0);
                 let (first, last) = (batch(m_first, meet), batch(m_last, self.h.max(meet)));
+                let did = self.did_rel(d);
                 let mut n = first;
                 let mut best = f32::MIN;
                 let mut best_n = n;
                 loop {
-                    let r = (self.force_value(d, n, n * cost) - n * cost) / (n * cost);
+                    // the forecast by what the kind has done in this game (`did_rel`)
+                    let r = (did * self.force_value(d, n, n * cost) - n * cost) / (n * cost);
                     if r > best {
                         best = r;
                         best_n = n;
@@ -8660,9 +8662,10 @@ impl Brain {
                     let rv = self.raid_value(d, k);
                     let fv = self.force_value(d, k, k * c) - rv;
                     format!(
-                        "{}={:.3}(n={k:.0} r={r:.2} dps={:.0} hp={:.0} c={c:.0} cost={:.0} fight={fv:.0} raid={rv:.0})",
+                        "{}={:.3}(n={k:.0} r={r:.2} did={:.2} dps={:.0} hp={:.0} c={c:.0} cost={:.0} fight={fv:.0} raid={rv:.0})",
                         d.name,
                         p.0,
+                        self.did_rel(d),
                         self.dps_vs(d, &them),
                         d.health,
                         eco.cost(d),

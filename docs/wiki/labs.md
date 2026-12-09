@@ -256,8 +256,18 @@ order is recorded in `fac_order` (frame, def, value + 1). It is cleared on the l
 really empty when the event is handled: the update of the same frame may already have given it the next unit (self05
 f=5550: the lab left the economy state 5700-6750 while the engine pulled 85 e/s more than the model).
 
+**The forecast weighed by what the kind has done** (`did_rel`, army.rs; `Brain::did`, fed by `on_enemy_damaged` and
+`on_destroyed`, events only). For each pairing (our kind, their kind) the Brain keeps the metal our kind destroyed of
+theirs (damage landed x the victim's metal per hp) and the metal of ours that kind killed. A fighter's return in the lab
+is `(did x force_value - cost) / cost`, where `did` is, over their kinds weighed by the metal they field of each now
+(`enemy_mix`): `(destroyed + c x rate) / (lost + c) / rate`, `rate` being all our kinds against all of theirs and `c`
+one unit of the kind (a pairing that never met reads 1). By pairing, not in all: the Pawn's kills of Grunts say nothing
+of it against a Sumo. v1a34: the lab made 39 Pawns at 25:00-30:00 into Sumos, Arbiters and Sheldons, which killed 57 of
+the 86 Pawns lost and lost none to them; replayed, the Pawn's `did` falls to 0.60-0.77 from 23:00 and the Mace and
+Rocketeer pass it.
+
 **Log:** `[ANV-FAC] f= execute <name> kind v= face= pM= useM= over= room= raid= meet= lives= dead= held= en= <prior_note> |`
-(econ.rs:8013), then the top 4 and every constructor and scout candidate `name=v(n= r= dps= hp= c= fight= raid=)`, and
+(econ.rs:8013), then the top 4 and every constructor and scout candidate `name=v(n= r= did= dps= hp= c= fight= raid=)`, and
 `scout=` (rs160, rs258). An idle lab logs `[ANV-FAC] f= idle <lab> #id pM= m=+/s e=+/s build_e= | picks scout=`
 (econ.rs:7986) once when it stops and again when its best pick changes (`fac_idle`, rs259).
 

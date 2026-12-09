@@ -368,6 +368,15 @@ hold (`fighter_value / H x t_kill`, summed as `held`).
   raider is covered, and so is every raider the post's guard counted in full there (one post for a group, not one each),
   the rest decide again. `[ANV-POST] f= #raider at (x,z) n= of N save= loss= held= gs= t_kill= react= stand=`
   (army.rs:5139).
+  - **A kind that beats the posts is answered with more** (`post_need`, `Brain::post_book`): the raider counts in `gs`
+    as `(raiders of its kind posted against + 1) / (those of them killed + 1)` of itself, so the post that goes is the
+    one that wins against what the kind has shown it takes, up to the whole body. Never less: weighing the save down
+    would leave the better-handled raider alone (owner, 2026-12-09). v1a34: 4,001 posts against 148 raiders, each
+    forecast a win, killed 4 of 31 Fiends, 0 of 6 Sumos, 0 of 3 Arbiters (49 of 55 Grunts); replayed, a post's mean
+    size at 20:00-35:00 goes from 3.5-4.0 to 5.1-8.9.
+  - **The attack is weighed once a look while posts are taken** (`sub`): a post is weighed against what the body it was
+    taken from could do by going out; when no post wins against that, the pass runs again for the body that is left.
+    Weighed afresh after every post it ran 421-922 times a minute (v1a34 `att.path` 19,410 at 34:00; replayed 6,607).
 - **Skip** when no member reaches in time or the save does not pay: the raider is covered (left to the base) and the body
   decides again (rs061, rs067). `[ANV-SKIP] f= #raider at (x,z) n= of N save= loss= held= gs= t_kill= react= stand=`
   (army.rs:5158).
@@ -421,8 +430,8 @@ Owner: "army moves one by one", "your formations are shit" (rs228: more members 
 - Logs: `[ANV-FORM] f= <mode> n= sent= why=new/tgt/form/go waiting= slowest=<s>s <name>#id@x,z d= was= wave=a/b wave_t=<s>s off_ground=[ out_of_reach=]` (army.rs:5358), then every tick,
   kept or changed (rs091): `[ANV-ARMY] f= <mode>[ kept] (x,z) n= spacing= ours= enemy= unseen= unknown_m= here= hit=
   <prior_note> meet= att= n_att= gs_min=<s>@x,z(g= way= more= t_fight= t=) <why>` (army.rs:5059). `why`: attack `[com= search= case= taken= killed=
-  loss= home_lost= raiders= home= raid_t= army_m= keep= approach= t= t_fight= reinf= razed= t_hold= field= hold= gs= guard= way= route=
-  ours= mob= base_t=dps/hp ws= other= walk=round|short] [via=(x,z)] second=` (`home_lost=` and `raiders=` are against the
+  loss= home_lost= raiders= home= raid_t= army_m= keep= approach= t= seen= t_fight= reinf= razed= t_hold= field= hold= gs= guard= way= route=
+  ours= mob= base_t=dps/hp ws= other= walk=round|short] [via=(x,z)] second=` (`seen=` is the walk's seconds before one of their sight or radar discs is entered, from when their units count as coming: v1a34; `home_lost=` and `raiders=` are against the
   body staying home, since v1a33), and when the target changes `[ANV-ATT] f= <mode> of <n>: <name>#id@(x,z) v= t= on_way=
   round|short taken= killed= loss= home_lost= raiders= | ...` (the eight best targets weighed), intercept `[raider= seen= v= save= t= t_kill= w= keep= second=]`, raid `[v= worth= share= since=
   t_c= loss= t=] second=`, defend `[front ...] [held ...] best_att=[...]`.

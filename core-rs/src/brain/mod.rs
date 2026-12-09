@@ -544,6 +544,16 @@ pub struct Brain {
     /// (their raiders that hit ours on our side, those of them we killed): how often our units answer one, the share a
     /// tower site's fighters are counted at (`job_tower`)
     pub hit_book: (f32, f32),
+    /// what each of our kinds has done against each of theirs in this game, by (ours, theirs): (the metal it destroyed,
+    /// as its damage landed times the victim's metal per hp; the metal of it that kind killed). The lab weighs a kind's
+    /// forecast by it over what they field now (`did_rel`): the forecast held Pawns first against Sumos, Arbiters and
+    /// Sheldons while 57 of 86 Pawns lost died to those three kinds and killed none of them (v1a34). By pairing, not
+    /// in all: a Pawn's kills of Grunts say nothing of it against a Sumo (in all it read 1.25, above every other kind)
+    pub did: BTreeMap<(i32, i32), (f32, f32)>,
+    /// their raiders by kind: (those a post was sent against, those of them killed). The force a post needs is set by it
+    /// (`post_need`): v1a34 sent posts against 31 Fiends and killed 4, 6 Sumos and 0, 3 Arbiters and 0 (55 Grunts
+    /// and 49), each of the 4,001 posts forecast as a win
+    pub post_book: std::cell::RefCell<BTreeMap<i32, (BTreeSet<i32>, f32)>>,
     /// each tower site's raid and what stands behind it, by (tower kind, site): kept while our buildings (`tower_gen`)
     /// and their fighters seen (`enemy_mix`) are, so a fighter lost weighs the sites again without forecasting raids
     pub tower_site: std::cell::RefCell<crate::det::HashMap<(i32, u32, u32), std::rc::Rc<TowerSite>>>,
@@ -1099,6 +1109,8 @@ impl Brain {
             tower_fgen: 0,
             raiders_hit: Default::default(),
             hit_book: (0.0, 0.0),
+            did: Default::default(),
+            post_book: Default::default(),
             tower_site: Default::default(),
             tower_site_inputs: Default::default(),
             weighed_on: Default::default(),
@@ -3359,6 +3371,18 @@ impl Brain {
         self.engaged.remove(&u);
         self.leave_claim.remove(&u);
         self.walk_best.remove(&u);
+        // a finished unit of ours killed by one of theirs: its kind's metal lost (`did`)
+        if let Some(by) = self.world.enemies.get(&attacker).map(|e| e.def) {
+            let lost = self
+                .world
+                .own
+                .get(&u)
+                .filter(|o| o.done)
+                .and_then(|o| self.def(o.def).map(|d| (o.def, d.value(self.defs.e_per_m))));
+            if let Some((k, m)) = lost {
+                self.did.entry((k, by)).or_default().1 += m;
+            }
+        }
         self.world.own_destroyed(g, &self.defs, u, attacker);
         self.army.leave(u);
         *self.force_cache.borrow_mut() = None;
@@ -3658,6 +3682,13 @@ impl Brain {
 
     pub fn on_enemy_damaged(&mut self, g: &mut Game, e: i32, attacker: i32, dmg: f32, weapon: i32) {
         let vd = self.world.enemies.get(&e).map_or(-1, |x| x.def);
+        // what the shooter's kind destroyed: the damage as metal, at the victim's metal per hp
+        let dealt = self
+            .def(vd)
+            .map(|v| dmg.min(v.health) * v.value(self.defs.e_per_m) / v.health.max(f32::EPSILON));
+        if let (Some(k), Some(m)) = (self.world.own.get(&attacker).map(|o| o.def), dealt) {
+            self.did.entry((k, vd)).or_default().0 += m;
+        }
         self.landed_hit(g, e, vd, attacker, dmg, weapon);
         self.range_grew(g, attacker);
         // its side swings toward our shooter, as the engine swings it (`World::flank_hit`)
@@ -4538,6 +4569,14 @@ impl Brain {
 
     pub fn on_enemy_destroyed(&mut self, g: &Game, e: i32) {
         self.wreck_gen += 1;
+        // a raider a post was sent against, killed (`post_book`)
+        if let Some(k) = self.world.enemies.get(&e).map(|x| x.def) {
+            if let Some(b) = self.post_book.borrow_mut().get_mut(&k) {
+                if b.0.contains(&e) {
+                    b.1 += 1.0;
+                }
+            }
+        }
         if self.raiders_hit.remove(&e).is_some() {
             self.hit_book.1 += 1.0;
             self.tower_gen += 1;

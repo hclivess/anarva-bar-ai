@@ -6,6 +6,47 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-09: v1a34 lost 36:50; each kind weighed by what it did against what they field; posts sized by what got away
+
+Owner, 2026-12-09: "you got fiended" / "address it with top priority and generalize the logic around it to the build...
+how did you have blitz vs t2" / "so you are going to allow yourself be infinitely bullied by a better micromanaged unit
+because you will consider it valuable and be even more passive?".
+
+**v1a34** (368ee2c, Armada against BARb's Cortex, Comet Catcher Remake 1.8): lost at 36:50. Note:
+`docs/spectator/v1a34.md`. Against the 1v1 winners on the map: extractors 10-12 from 9:00 to 19:00 (theirs 22-25),
+metal store full at 8:00-9:00, 23:00-26:00, 34:00-36:00. Stances: defend 1439, intercept 203, retreat 74, raid 58,
+attack 53 (none marched, the longest 13 s). Lost 52,844 metal, killed 11,548.
+
+From the deep capture (`ours-v1a34`):
+- Metal in against metal killed, by kind: Pawn 97 made, 86 lost, 5238 -> 1648; Blitz 65/56, 7150 -> 3632; Luger 19/12,
+  4940 -> 1475; Turtle 11/10, 8250 -> 693; Bulldog 6/3, 6000 -> 279; Beamer 6/5, 1140 -> 1026.
+- Fiends killed 60 of ours from 15:16: 19 extractors, 15 constructors, 8 energy buildings, 4 Pawns, 1 Blitz. Damage on
+  Fiends: Lugers 16,233, Sentries 5,291, Bulldogs 2,580, Beamers 2,114, Pawns 718, Blitz 487: the Pawns and Blitz almost
+  never shot one. (My first line, "a Fiend burns Pawns before they shoot", was wrong: they barely met.)
+- Pawns were killed by Sumos 28, Arbiters 21, Sheldons 8; none of those three kinds died to a Pawn. The tier 1 Bot Lab
+  still made 39 Pawns at 25:00-30:00 (`armpw=3.967` first of its options with Sumo 39% of their mix).
+- Posts: 4,001 sent against 148 raiders, each forecast a win; killed 49 of 55 Grunts, 4 of 31 Fiends, 0 of 6 Sumos, 0 of
+  3 Arbiters. From 10:00 half the army or more stood at posts; 28:00-30:00: 15-17 posts of 46-52 units, 7-9 in the body.
+- Leanness breach: `att.path`/`att.eval`/`att.guard`/`att.cover`/`army.route` 19,410 calls at 34:00, 16,305 at 35:00,
+  14,192 at 20:00: the attack weighed again after every post a look took.
+
+**Changes** (checked by `decide` on the v1a34 tape, 10:00-36:00):
+- `Brain::did`, by (our kind, their kind): metal destroyed and metal lost, from the damage and death events. The lab's
+  fighter return is weighed by `did_rel` over their mix now. Replayed: the Pawn reads 0.60-0.77 from 23:00 and the Mace
+  and Rocketeer pass it. A first version summed over all their kinds read the Pawn at 1.25 (its Grunt kills): wrong, by
+  pairing only.
+- `Brain::post_book` and `post_need`: a raider whose kind got away from the posts counts as more of itself, so the
+  post is bigger, up to the whole body. A first version weighed the save down instead, which answers the better raider
+  less: removed on the owner's remark. Replayed: mean post 5.1-8.9 at 20:00-35:00 (3.5-4.0 in the game).
+- The attack is weighed once a look while posts are taken (`sub`). Replayed: the busiest part 9,533 calls a minute,
+  `att.path` 6,607.
+- The attack's guard counts their units from when they can see us on the walk (`seen=` in the attack's why), over the
+  fight's length, not the arrival alone. No effect at 16:18 (their army stood in sight in front of ours).
+
+Still open from this game: defend 1,392 of 1,776 looks replayed (ours 4,285 against their 8,338 at 20:41: the economy is
+half the winners'), the full metal store, extractors stuck at 10-12, 23 of 37 scouts dead, `check_game`'s `enemy`/`ratio`
+column, the spectator's three new flags.
+
 ## 2026-12-09: the army finds the hole; a fight at home no longer picks the target
 
 Owner, 2026-12-09: "you build 60 blitz and never look for holes in the enemy defense but strike them head on like an

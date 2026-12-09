@@ -240,6 +240,42 @@ pub fn stakes_of(b: &Brain) -> f32 {
 }
 
 /// Ground distance from p to the segment a-b.
+/// How far a walk goes before anything of theirs can see it: the length walked to the first point inside one of their
+/// sight or radar discs (`sight`: centre and reach), the walk's whole length when it crosses none. A segment enters a
+/// disc at the smaller root of |a + s(b-a) - p|^2 = r^2, or stands in it from its start.
+fn unseen_len(walk: &[Vec3], sight: &[(Vec3, f32)]) -> f32 {
+    let mut gone = 0.0f32;
+    for w in walk.windows(2) {
+        let (dx, dz) = (w[1].x - w[0].x, w[1].z - w[0].z);
+        let len = (dx * dx + dz * dz).sqrt();
+        let mut first = f32::INFINITY;
+        for &(p, r) in sight {
+            let (fx, fz) = (w[0].x - p.x, w[0].z - p.z);
+            let cc = fx * fx + fz * fz - r * r;
+            if cc <= 0.0 {
+                return gone;
+            }
+            if len <= 0.0 {
+                continue;
+            }
+            // unit direction: s in world units along the segment
+            let b = (fx * dx + fz * dz) / len;
+            let disc = b * b - cc;
+            if disc >= 0.0 {
+                let s = -b - disc.sqrt();
+                if s >= 0.0 && s <= len {
+                    first = first.min(s);
+                }
+            }
+        }
+        if first.is_finite() {
+            return gone + first;
+        }
+        gone += len;
+    }
+    gone
+}
+
 fn seg_dist(p: Vec3, a: Vec3, b: Vec3) -> f32 {
     let (dx, dz) = (b.x - a.x, b.z - a.z);
     let l2 = dx * dx + dz * dz;
@@ -1122,6 +1158,45 @@ impl Brain {
         let idle = self.fighter_value(d).max(0.0) / self.h.max(1.0 / FPS);
         let (rate, m) = self.army.body_rate;
         idle.max(rate * d.value(self.defs.e_per_m) / m.max(f32::EPSILON))
+    }
+
+    /// What a kind of ours has done against what they field now, in this game: for each of their kinds, its metal
+    /// destroyed per metal lost against that kind over the same for all our kinds against all of theirs, with one unit
+    /// of it at the army's rate as what is known before the two have met (a pairing that never met reads 1; one unit's
+    /// outcome moves it by half); the pairings weighed by the metal they hold of each kind (`enemy_mix`). 1 while
+    /// nothing is lost or nothing destroyed. The lab's forecast for the kind is weighed by it.
+    pub fn did_rel(&self, d: &Def) -> f32 {
+        let (all_d, all_l) = self.did.values().fold((0.0f32, 0.0f32), |a, v| (a.0 + v.0, a.1 + v.1));
+        if all_d <= 0.0 || all_l <= 0.0 {
+            return 1.0;
+        }
+        let rate = all_d / all_l;
+        let c = d.value(self.defs.e_per_m);
+        let (mut sum, mut w) = (0.0f32, 0.0f32);
+        for (t, k) in self.enemy_mix() {
+            let Some(td) = self.def(t) else { continue };
+            let m = k * td.value(self.defs.e_per_m);
+            let (kd, kl) = self.did.get(&(d.id, t)).copied().unwrap_or((0.0, 0.0));
+            sum += m * (kd + c * rate) / (kl + c) / rate;
+            w += m;
+        }
+        if w > 0.0 {
+            sum / w
+        } else {
+            1.0
+        }
+    }
+
+    /// How many of itself a raider of this kind counts as against a post: the raiders of the kind posts were sent
+    /// against over those of them killed, one kill counted before any is known (the first reads 1; each that gets away
+    /// raises it). A kind that beats the posts sent is answered with more, never with less: the post must win against
+    /// what the kind has shown it takes (owner, 2026-12-09: "so you are going to allow yourself be infinitely bullied
+    /// by a better micromanaged unit ... and be even more passive?").
+    pub fn post_need(&self, kind: i32) -> f32 {
+        match self.post_book.borrow().get(&kind) {
+            Some((sent, killed)) if !sent.is_empty() => (sent.len() as f32 + 1.0) / (killed + 1.0),
+            _ => 1.0,
+        }
     }
 
     pub fn fighter_value(&self, d: &Def) -> f32 {
@@ -3440,6 +3515,8 @@ impl Brain {
         );
         type Memo = (Vec<i32>, Att, Vec<(f32, f32, Rd)>, Vec<(f32, Vec3, String)>);
         let mut memo: Option<Memo> = None;
+        // the pass that must weigh the attack for the body as it now is (`sub` below)
+        let mut fresh = false;
         // the frame's own: the groups read only their units and the clock, the same for every pass below
         let f = g.frame;
         let unknown = self
@@ -3554,6 +3631,16 @@ impl Brain {
                 .collect();
             let body = if body.is_empty() { alive.clone() } else { body };
             let same = memo.as_ref().is_some_and(|m| m.0 == body);
+            // the body less the posts this look has taken: a post is weighed against what the body it was taken from could
+            // do by going out, and the rest can do no more than that body. So while a post still wins against that, it is
+            // taken without weighing the attack again; when none does, the pass is run again for the body that is left.
+            // Weighed afresh after every post, the attack ran 421-922 times a minute over about 25 targets each (v1a34:
+            // `att.path` 19,410 at 34:00, 16,305 at 35:00, 14,192 at 20:00; 15-17 posts a look at 28:00-30:00). (A body
+            // that leaves units home loses less there, so the rest's attack can read above the whole body's: the pass run
+            // again is where that is weighed.)
+            let sub = !same && !fresh && memo.as_ref().is_some_and(|m| body.iter().all(|u| m.0.contains(u)));
+            fresh = false;
+            let same = same || sub;
             let pos: Vec<Vec3> = body
                 .iter()
                 .filter_map(|u| self.world.own.get(u))
@@ -4342,6 +4429,15 @@ impl Brain {
                     }
                 }
             };
+            // what of theirs can see a walk of ours coming: every unit and building we know, by its sight or its radar, the
+            // farther. Their army starts for the fight when one of these has us, not when we set out
+            let sight: Vec<(Vec3, f32)> = self
+                .world
+                .enemies
+                .values()
+                .filter(|_| !same)
+                .filter_map(|e| self.def(e.def).map(|d| (e.pos, d.los.max(d.radar))))
+                .collect();
             for &(at, def, unseen_com, eid) in if same { &[][..] } else { &cands[..] } {
                 let Some(d) = self.def(def) else { continue };
                 let is_com = def == self.their_com;
@@ -4501,7 +4597,19 @@ impl Brain {
                     }
                     let _tg = super::econ::TimeOnDrop::new(self, "att.guard");
                     let way = force_us(&on_way);
-                    let mut g = guard(at, t);
+                    // the guard is what can be at the target while we fight there, moving from the moment they can know we
+                    // come: the walk up to their first sight or radar is walked unseen, and the fight lasts the target's
+                    // own kill time past our arrival. Counted from the moment we set out, their whole army guarded every
+                    // target on the map - a lone constructor or extractor 73 s away read as held by all they had, each
+                    // attack a fair fight with everything of theirs, and none was taken (v1a34: `corck#12167 taken=155
+                    // keep=0.01 t=73 gs=6507` against ours 6548, f=29347; `cormex keep=0.03 gs=7036`, f=36157; 1439 defend
+                    // ticks against 53 attack, `[ANV-CHECK]` 15:00-19:00 ours 1.24-1.83 times theirs with attack=0 while
+                    // Fiends killed 19 extractors; owner, 2026-12-09: "you were on the defense the whole fucking game and
+                    // losing")
+                    let seen_at = unseen_len(&walk, &sight) / speed.max(f32::EPSILON);
+                    let react = seen_at.min(t);
+                    let t_fight = t + d.health / ours.dps.max(f32::EPSILON);
+                    let mut g = guard_react(at, t_fight, react, None);
                     // the commander we have not seen is not in the guard by itself: it stands there and fights
                     // - and where we have not looked, their base, stands what they built that we have not seen: the metal we
                     // can't place less their unseen army, armed in the share their buildings seen are, as strong a metal as
@@ -4521,7 +4629,7 @@ impl Brain {
                     // base, `home_lost=0`, while they killed 2318 metal of ours). So the attack is valued twice - their army
                     // home (the guard as it can gather, the rest raiding) and their army out (only what stands there now
                     // guards, all else raids) - and it is worth the lesser
-                    let g_army = guard_kind(at, t, None, true);
+                    let g_army = guard_in(at, t_fight, react, None, true, &|_| true, true);
                     let g_there = guard_kind(at, 0.0, None, true);
                     let less = |a: Force, b: Force| Force {
                         dps: (a.dps - b.dps).max(0.0),
@@ -4761,7 +4869,7 @@ impl Brain {
                         let v = (taken + killed + raiders - loss - home_lost + field) / t.max(1.0 / FPS);
                         let home_s = home_force.strength();
                         let rest_s = rest.strength();
-                        let why = format!("taken={taken:.0} killed={killed:.0} loss={loss:.0} home_lost={home_lost:.0} raiders={raiders:.0} home={home_s:.0}/{rest_s:.0} raid_t={raid_t:.0} army_m={army_m:.0} keep={keep:.2} approach={approach:.0} t={t:.0} t_fight={t_fight:.0} reinf={:.0} razed={razed:.2} t_hold={t_hold:.0} lab_m={our_lab_m:.1} field={field:.0} hold={hold:.2} gs={gs:.0} guard={:.0}/{:.0} way={:.0}/{:.0} route={} ours={:.0}/{:.0} mob={:.0} base_t={:.0}/{:.0}", more.strength(), g.dps, g.hp, way.dps, way.hp, if near.is_empty() { 0 } else { route.len() }, ours.dps, ours.hp, g_mob.hp, if unseen_com { base_unseen.dps } else { 0.0 }, if unseen_com { base_unseen.hp } else { 0.0 });
+                        let why = format!("taken={taken:.0} killed={killed:.0} loss={loss:.0} home_lost={home_lost:.0} raiders={raiders:.0} home={home_s:.0}/{rest_s:.0} raid_t={raid_t:.0} army_m={army_m:.0} keep={keep:.2} approach={approach:.0} t={t:.0} seen={react:.0} t_fight={t_fight:.0} reinf={:.0} razed={razed:.2} t_hold={t_hold:.0} lab_m={our_lab_m:.1} field={field:.0} hold={hold:.2} gs={gs:.0} guard={:.0}/{:.0} way={:.0}/{:.0} route={} ours={:.0}/{:.0} mob={:.0} base_t={:.0}/{:.0}", more.strength(), g.dps, g.hp, way.dps, way.hp, if near.is_empty() { 0 } else { route.len() }, ours.dps, ours.hp, g_mob.hp, if unseen_com { base_unseen.dps } else { 0.0 }, if unseen_com { base_unseen.hp } else { 0.0 });
                         ((gs, parts), Some((v, why)))
                     };
                     let ((gs, parts), home) = eval(g, g_army, less(fe_all, g_army));
@@ -5556,6 +5664,10 @@ impl Brain {
             // over the horizon, per second (a rate from the body's last decision read 0 on defend, and posted every unit);
             // the rest decide again without this raider
             self.time_part("army.mode", &mut tp);
+            if sub && mode != "intercept" {
+                fresh = true;
+                continue;
+            }
             if let (Some((rid, at, t_kill, save, guarded)), "intercept") = (icpt, mode) {
                 // against the body where it stands: their unseen army that reaches both meets our units either way (rs094:
                 // 6814 skips on `loss=inf`, one Grunt at an extractor read as `gs=1417` - ten Grunts - every member that
@@ -5566,6 +5678,10 @@ impl Brain {
                 // three Grunts last seen 35 s before, 2200-2300 off), so the Grunt was skipped and killed our Bot Lab alone in
                 // 32 s with the Pawn 480 away (rs174 f=6090-7050, `[ANV-SKIP] ... loss=inf gs=1815 t_kill=59`)
                 let raider = self.world.enemies.get(&rid).and_then(|e| self.def(e.def));
+                // the raider at what posts against its kind have shown it takes: each forecast a win, 4,001 posts went
+                // out against 148 raiders and killed 4 of 31 Fiends, 0 of 6 Sumos, 0 of 3 Arbiters (49 of 55 Grunts), two
+                // thirds of the army at posts of 1-3 from 18:00 (v1a34). The post that goes is the one that wins against that
+                let need = raider.map_or(1.0, |rd| self.post_need(rd.id));
                 // the raider itself fights the post whenever it gets there: it is what the post is for. The guard counts an
                 // enemy within its reach and the walk it makes once it knows of the fight, so a raider still walking in, its
                 // sight far from ours, read as none of itself: v1a02 12:00-19:00, `gs=2-126`, 526 of 1,076 posts sent one unit
@@ -5578,7 +5694,7 @@ impl Brain {
                     let u = e.uncertainty(&self.defs, f, unknown);
                     let near = rd.range_ground + rd.speed * (t_arrive - react).max(0.0);
                     let w = (1.0 - disc_within(e.pos.d2(&at), u, near)).max(0.0);
-                    let r = force_us(&[(rd.id, w)]);
+                    let r = force_us(&[(rd.id, w * need)]);
                     Force {
                         dps: g.dps + r.dps,
                         hp: g.hp + r.hp,
@@ -5702,6 +5818,9 @@ impl Brain {
                         (rid, guarded),
                         (f + (win_react * FPS) as i32, f + (win * FPS).ceil() as i32, save),
                     );
+                    if let Some(rd) = raider {
+                        self.post_book.borrow_mut().entry(rd.id).or_default().0.insert(rid);
+                    }
                     covered.insert(rid);
                     covered.extend(fought_at(at, win, win_react));
                     alive.retain(|u| !posts.contains_key(u));
