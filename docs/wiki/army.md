@@ -285,8 +285,19 @@ All are compared on one scale: metal per second of the trip. The first strictly 
      raiders  = their_army_m x rest hp share x raid_dead: the raid is a fight both ways; what stays home
                 kills them all in raid_t when stronger (min(raid_t x home dps / rest hp, 1)), else the square
                 law's share 1 - sqrt(1 - (home / rest)^2) before it falls                                  (v1a10)
+                both less what the same raid does with the body at home (`stay` = home_force + ours): the
+                attack owns only what its absence changes. As a lump the same for every target and divided
+                by t, the nearest target won whatever it was worth (v1a33 f=31657: a Guard at v=80 with
+                taken=0 killed=32 loss=449)                                                                 (v1a33)
      field    = wreck_share x (loss + killed) x (2 x hold - 1),  hold = min(t_hold / H, 1)                 (rs208)
      v        = (taken + killed + raiders - loss - home_lost + field) / t
+     walks    : with towers on the shortest walk, the target is weighed a second time by the walk of least
+                tower fire (`ground::Coarse::clear_field`: Dijkstra from the target on (fire, length);
+                `start::clear_way`, kept by move type, target and the set of towers seen), its own t, on_way
+                and approach; the better is the attack (`walk=round|short`), and a round walk is marched
+                leg by leg (`via=`: the farthest point reached in a straight line under no tower)          (v1a33)
+     t        : a unit of theirs runs once the body is within its sight (its def's los): the walk to there
+                at full speed, the rest at speed - its speed; not chased at all inside our range          (v1a33)
      ```
 
 `kill_worth` (army.rs) is what a unit's death takes from them, in metal: its cost, and what it makes until their income
@@ -411,7 +422,9 @@ Owner: "army moves one by one", "your formations are shit" (rs228: more members 
   kept or changed (rs091): `[ANV-ARMY] f= <mode>[ kept] (x,z) n= spacing= ours= enemy= unseen= unknown_m= here= hit=
   <prior_note> meet= att= n_att= gs_min=<s>@x,z(g= way= more= t_fight= t=) <why>` (army.rs:5059). `why`: attack `[com= search= case= taken= killed=
   loss= home_lost= raiders= home= raid_t= army_m= keep= approach= t= t_fight= reinf= razed= t_hold= field= hold= gs= guard= way= route=
-  ours= mob= base_t=dps/hp ws= other=] second=`, intercept `[raider= seen= v= save= t= t_kill= w= keep= second=]`, raid `[v= worth= share= since=
+  ours= mob= base_t=dps/hp ws= other= walk=round|short] [via=(x,z)] second=` (`home_lost=` and `raiders=` are against the
+  body staying home, since v1a33), and when the target changes `[ANV-ATT] f= <mode> of <n>: <name>#id@(x,z) v= t= on_way=
+  round|short taken= killed= loss= home_lost= raiders= | ...` (the eight best targets weighed), intercept `[raider= seen= v= save= t= t_kill= w= keep= second=]`, raid `[v= worth= share= since=
   t_c= loss= t=] second=`, defend `[front ...] [held ...] best_att=[...]`.
 
 ## The micro: each member to a clear shot (`micro`, mod.rs:3596)

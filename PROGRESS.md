@@ -6,6 +6,40 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-09: the army finds the hole; a fight at home no longer picks the target
+
+Owner, 2026-12-09: "you build 60 blitz and never look for holes in the enemy defense but strike them head on like an
+idiot" / "this has been requested 50 fucking times" / "in the last game there are 2 completely exposed builders you run
+to towers and the base front instead". Also opened: issue #146, terrain as firing cover (hull-down), not started.
+
+v1a33's log, 156 attacks: 38 at extractors, 36 at radars, 35 at their commander, 37 at Guards and Twin Guards, 8 at
+Dragon's Maws and Teeth, 2 at a constructor; one hunt of a constructor. Their constructors were heard on radar at
+(4852,2191), (4304,1763), (4235,2818), (4346,1892), f=20985-34275.
+
+- **The cause, read from a new line** (`[ANV-ATT]`, the eight best targets weighed, written when the target changes):
+  f=31657 `corllt#28296@(3744,800) v=80.0 t=28 taken=0 killed=32 loss=449 home_lost=3878 raiders=6803`. The attack was
+  credited the whole fight at our base (their raiders killed by what stays home, less what they raze), a lump the same
+  for every target, divided by the walk: the nearest target won, and the nearest is the tower line. Now both terms are
+  set against the same raid with the body at home; the attack owns only the difference.
+- **The walk round the towers** (`ground::Coarse::clear_field`, `start::clear_way`, army.rs): with towers on the
+  shortest walk the target is weighed again by the walk of least tower fire, and the better is taken (`walk=round`); it
+  is marched leg by leg (`via=`), since the engine walks a unit the shortest way to where it is sent. Fields are kept by
+  target and the set of towers seen.
+- **Constructors as prey**: the hunt took units of theirs on our half only and the raid party buildings only; a
+  constructor past the middle was nobody's. The hunt now takes an unarmed constructor wherever it is heard, towers on
+  the hunters' walk fought, its worth `kill_worth`. In the attack a unit of theirs runs from where it sees the body
+  (its los), not from the moment we set out.
+- v1a33's tape replayed (it follows the recorded game): attacks at towers and walls 45 -> 9; 10 round walks.
+- In memory (v1a33's tape, both teams, 20 min; hole01 against came01): attack looks 107 -> 434, 111 by the round walk,
+  107 marched by a leg, hunts 14 -> 79, kills by 20:00 159 -> 361. Both sides are the same Brain: this shows the
+  mechanism acting, not a result. `army.clear` at most 3,037 calls a game minute on the v1a33 tape.
+- The gate failed once on it (v1a04 replayed, 40:00: `att.eval` 16,966 a game minute): 5,441 round walks weighed for
+  targets whose short walk was a lost fight. A round walk is now weighed only when the fight is won with no tower on
+  the way, and only when the short walk's gains with nothing lost beat the best so far; one field a piece of ground
+  the target stands on. Gate PASS, the most `att.eval` 11,371.
+- Owner's T6 text, 2026-12-09 (effective shooters, hit an edge, oblique pass, never stop in range): read, not yet worked.
+- Open: 421 of the 434 attacks in memory are at their commander; the same-map winners' targets are not yet set beside it.
+
 ## 2026-12-09: review after 16 real losses; the Brain's forecasts set against what happened
 
 Owner: "can you review the code and the approach? ... always losing to statically programmed barbarian" / "i think the

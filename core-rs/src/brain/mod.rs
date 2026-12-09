@@ -364,6 +364,12 @@ pub struct Brain {
     pub route_cache: std::cell::RefCell<HashMap<(i32, i32, i32), Vec<(f32, Vec<Vec3>, i32)>>>,
     /// The frames the last army tick and this one began: a kept route no pass of either walked on is let go
     pub army_ticks: std::cell::Cell<(i32, i32)>,
+    /// each piece's tower fire for the army's walker, by move type and their towers seen (`start::clear_way`): made
+    /// again only when a tower of theirs is seen or dies
+    pub clear_fire: std::cell::RefCell<Option<(i32, u64, std::rc::Rc<Vec<f32>>)>>,
+    /// the fields of least tower fire by move type, target and their towers seen, each with the frame it was last
+    /// walked on: let go as the army's routes are, when no pass of this tick or the last used it
+    pub clear_fields: std::cell::RefCell<HashMap<(i32, i32, i32, u64), (Option<std::rc::Rc<ground::Clear>>, i32)>>,
     /// `metal_flow` this frame, by the frame and our units' count and finished count
     pub flow_seen: std::cell::Cell<Option<((i32, usize, usize), f32)>>,
     /// what a maker made when last read, the frame it was read, and whether it is settled (kept): see `metal_flow_read`
@@ -381,7 +387,7 @@ pub struct Brain {
     /// raid paths are, and cleared with them (`forget_ground`) and when a building finishes (its path joins the set).
     /// Asked afresh by every builder for every site, it took 25 s of the tower job's 38 s per game minute at 20:00 on
     /// rs265 (decide: `tower.behind=25270/585933`), with 310 units and 75 Sentries standing
-    pub behind_cache: memo::Memo<(u32, u32, u32, u32), std::rc::Rc<Vec<(i32, f32)>>>,
+    pub behind_cache: memo::Memo<(u32, u32, u32), std::rc::Rc<(f32, Vec<(i32, f32, f32)>)>>,
     /// the first raid that can stand at home (raid_first), set each update before the builders and the labs weigh
     /// fighters: what a fighter is worth against before any raider of theirs is seen on our side (Brain::raid_value)
     pub raid_home: Vec<(i32, f32)>,
@@ -572,6 +578,12 @@ pub struct Brain {
     pub raising: BTreeMap<i32, Vec<(Vec3, i32)>>,
     /// where a threatened unit was sent out of reach (`[ANV-SAFE] leave`): kept while it is still out of every foe's reach
     pub leave_to: BTreeMap<i32, (Vec3, i32)>,
+    /// A raider read as coming for a builder by its heading (`threat`), still to be shown right or wrong: by (builder,
+    /// raider), the frame by which it is to be in reach (the builder's walk to cover from then, the claim the leave rests
+    /// on), where the builder stood, the raider's reach, and the lead's class (whole powers of two of its seconds)
+    pub threat_fc: std::cell::RefCell<BTreeMap<(i32, i32), (i32, Vec3, f32, usize)>>,
+    /// those forecasts as they turned out, by lead class: (came into reach, all). What a leave on a forecast is weighed by
+    pub threat_hits: std::cell::RefCell<[(u32, u32); 16]>,
     /// bumped by what makes every builder's plan stale: a building or builder of ours lost or hit, a lab done
     /// builders whose plan a building lost made stale (`on_destroyed`): one with a job on its ground, and the nearest
     pub plan_lost: std::collections::BTreeSet<i32>,
@@ -1042,6 +1054,8 @@ impl Brain {
             raid_open: std::cell::Cell::new(true),
             route_cache: Default::default(),
             army_ticks: std::cell::Cell::new((0, 0)),
+            clear_fire: Default::default(),
+            clear_fields: Default::default(),
             flow_seen: std::cell::Cell::new(None),
             make_seen: Default::default(),
             mm_use_seen: std::cell::Cell::new((f32::NAN, i32::MIN / 2)),
@@ -1155,6 +1169,8 @@ impl Brain {
             reclaim_queue: BTreeMap::new(),
             raising: BTreeMap::new(),
             leave_to: BTreeMap::new(),
+            threat_fc: Default::default(),
+            threat_hits: Default::default(),
             plan_lost: Default::default(),
             labs_done: Vec::new(),
             wreck_gen: 0,

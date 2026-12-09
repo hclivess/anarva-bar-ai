@@ -370,6 +370,14 @@ pub fn cut_at(mut r: Vec<Vec3>, to: Vec3, goal: f32) -> Vec<Vec3> {
     r
 }
 
+/// A field of least tower fire (`Coarse::clear_field`): the seeds and the length to the target from each piece, the fire
+/// taken on that walk, and each piece's own fire
+pub struct Clear {
+    pub base: (Vec<u32>, Vec<f32>),
+    pub hit: Vec<f32>,
+    pub fire: Vec<f32>,
+}
+
 pub struct Coarse {
     /// the piece each square is in (`u32::MAX`: the mover can't stand on it)
     piece: Vec<u32>,
@@ -628,7 +636,8 @@ impl Coarse {
     /// nearest standing squares round `to` (all of that ring: a place on a ledge or in a footprint is reached from any
     /// side, as the fine field reaches it from its neighbours), each at its middle's distance to `to`. With `seeds`, the
     /// pieces it ends in
-    pub fn field(&self, w: usize, h: usize, to: Vec3) -> Option<(Vec<u32>, Vec<f32>)> {
+    /// The pieces a field to `to` starts at: those of the nearest ring of squares round it that has any
+    fn field_seeds(&self, w: usize, h: usize, to: Vec3) -> Option<Vec<u32>> {
         let (fx, fz) = self.sq(w, h, to);
         let mut seeds: Vec<u32> = Vec::new();
         for r in 0..w.max(h) as isize {
@@ -648,9 +657,12 @@ impl Coarse {
                 break;
             }
         }
-        if seeds.is_empty() {
-            return None;
-        }
+        (!seeds.is_empty()).then_some(seeds)
+    }
+
+    /// The field to `to`: each piece's walk there (see above)
+    pub fn field(&self, w: usize, h: usize, to: Vec3) -> Option<(Vec<u32>, Vec<f32>)> {
+        let seeds = self.field_seeds(w, h, to)?;
         let mut d = vec![f32::INFINITY; self.mid.len()];
         let mut q = BinaryHeap::new();
         for &t in &seeds {
@@ -710,6 +722,96 @@ impl Coarse {
                 // (the least of them is the field's own step here; a lower field makes every step progress)
                 .filter(|&&(n, _, _)| d[n as usize] < d[p as usize])
                 .min_by(|a, b| (d[a.0 as usize] + a.1).total_cmp(&(d[b.0 as usize] + b.1)))
+            else {
+                break;
+            };
+            p = n;
+        }
+        out.push(to);
+        Some(out)
+    }
+
+    /// Each piece's fire: the dps of the towers (place, reach, dps) whose reach covers its middle. A walk goes from
+    /// middle to middle, a step no longer than a piece's diagonal: a reach r cuts a step between two middles both
+    /// outside it only when they stand nearer than sqrt(r^2 + (diagonal/2)^2), so a middle counts as covered to there
+    pub fn fire(&self, towers: &[(Vec3, f32, f32)]) -> Vec<f32> {
+        let half = (2 * BLOCK) as f32 * SQ * std::f32::consts::SQRT_2 / 2.0;
+        self.mid
+            .iter()
+            .map(|m| {
+                towers
+                    .iter()
+                    .filter(|t| (t.0.x - m.0).powi(2) + (t.0.z - m.1).powi(2) <= t.1 * t.1 + half * half)
+                    .map(|t| t.2)
+                    .sum()
+            })
+            .collect()
+    }
+
+    /// The field to `to` that takes the least tower fire, and of the walks that take as little, the shortest: Dijkstra
+    /// from the target over the pieces on the pair (fire, length), compared in that order. A step's fire is the mean of
+    /// its two pieces' (`fire`) over the step's time. Returns the seeds, the length field and the fire field
+    pub fn clear_field(&self, w: usize, h: usize, to: Vec3, fire: &[f32]) -> Option<Clear> {
+        let seeds = self.field_seeds(w, h, to)?;
+        let mut len = vec![f32::INFINITY; self.mid.len()];
+        let mut hit = vec![f32::INFINITY; self.mid.len()];
+        let mut q = BinaryHeap::new();
+        for &t in &seeds {
+            let m = self.mid[t as usize];
+            let v = ((to.x - m.0).powi(2) + (to.z - m.1).powi(2)).sqrt();
+            len[t as usize] = v;
+            hit[t as usize] = 0.0;
+            // non-negative floats order as their bits
+            q.push(Reverse((0u32, v.to_bits(), t)));
+        }
+        while let Some(Reverse((kh, kl, i))) = q.pop() {
+            let (dh, dl) = (f32::from_bits(kh), f32::from_bits(kl));
+            let iu = i as usize;
+            if dh > hit[iu] || (dh == hit[iu] && dl > len[iu]) {
+                continue;
+            }
+            // the walker comes from n to i: the step's time back from n
+            for &(n, _, c) in &self.next[iu] {
+                let nu = n as usize;
+                let (nh, nl) = (dh + (fire[iu] + fire[nu]) / 2.0 * c, dl + c);
+                if nh < hit[nu] || (nh == hit[nu] && nl < len[nu]) {
+                    hit[nu] = nh;
+                    len[nu] = nl;
+                    q.push(Reverse((nh.to_bits(), nl.to_bits(), n)));
+                }
+            }
+        }
+        Some(Clear { base: (seeds, len), hit, fire: fire.to_vec() })
+    }
+
+    /// The walk from `from` to `to` over a clear field (`clear_field(to)`): as `route`, each step to the neighbour the
+    /// least fire and then the least length lead on from
+    pub fn clear_route(&self, w: usize, h: usize, f: &Clear, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {
+        let (len, hit) = (&f.base.1, &f.hit);
+        let (mut p, _) = self.entry(w, h, &f.base, from)?;
+        let mut out = vec![from];
+        // each step lowers the pair: at most every piece once
+        for _ in 0..self.mid.len() {
+            if f.base.0.contains(&p) {
+                break;
+            }
+            let m = self.mid[p as usize];
+            out.push(Vec3::new(m.0, from.y, m.1));
+            let pu = p as usize;
+            let Some(&(n, _, _)) = self.next[pu]
+                .iter()
+                .filter(|&&(n, _, _)| {
+                    let nu = n as usize;
+                    hit[nu] < hit[pu] || (hit[nu] == hit[pu] && len[nu] < len[pu])
+                })
+                .min_by(|a, b| {
+                    let k = |x: &(u32, f32, f32)| {
+                        let nu = x.0 as usize;
+                        (hit[nu] + (f.fire[nu] + f.fire[pu]) / 2.0 * x.1, len[nu] + x.1)
+                    };
+                    let (ka, kb) = (k(a), k(b));
+                    ka.0.total_cmp(&kb.0).then(ka.1.total_cmp(&kb.1))
+                })
             else {
                 break;
             };

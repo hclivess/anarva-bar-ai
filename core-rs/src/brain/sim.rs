@@ -182,6 +182,10 @@ pub struct Out {
     /// winners' opening thrown away)
     pub m_cap: Vec<f32>,
     pub e_cap: Vec<f32>,
+    /// `m_waste` and `e_waste` as they stood at each whole second: what a plan threw away while it had jobs, apart from
+    /// what came in after its last one (econ.rs order search)
+    pub m_lost: Vec<f32>,
+    pub e_lost: Vec<f32>,
     /// at each whole second, what one more of each would have bought: energy/s the jobs and the upkeep wanted beyond
     /// what came, only while energy held them back more than metal did (`e_gap`); metal/s likewise (`m_gap`). Recorded
     /// only for a state that asks (`State::gaps`): the plan search's runs read none of them. The one count every price and
@@ -627,6 +631,8 @@ impl State {
             out.e_path.push(s.e);
             out.m_cap.push(s.m_sto);
             out.e_cap.push(s.e_sto);
+            out.m_lost.push(out.m_waste);
+            out.e_lost.push(out.e_waste);
             if s.gaps {
                 out.e_gap.push(e_gap);
                 out.m_gap.push(m_gap);
@@ -665,6 +671,9 @@ impl State {
                 out.m_missing += (out.m_missing - mm0) * n;
                 out.e_missing += (out.e_missing - em0) * n;
                 out.m_spent += (out.m_spent - ms0) * n;
+                let (mw1, ew1, dmw, dew) = (out.m_waste, out.e_waste, out.m_waste - mw0, out.e_waste - ew0);
+                out.m_lost.extend((1..=n as usize).map(|j| mw1 + dmw * j as f32));
+                out.e_lost.extend((1..=n as usize).map(|j| ew1 + dew * j as f32));
                 out.m_waste += (out.m_waste - mw0) * n;
                 out.e_waste += (out.e_waste - ew0) * n;
                 // what stands of a lab's metal falls with the time left: the sum over the steps at t, t+1, ... t+n-1
@@ -756,6 +765,9 @@ impl State {
                     out.m_missing += (out.m_missing - mm0) * k;
                     out.e_missing += (out.e_missing - em0) * k;
                     out.m_spent += (out.m_spent - ms0) * k;
+                    let (mw1, ew1, dmw, dew) = (out.m_waste, out.e_waste, out.m_waste - mw0, out.e_waste - ew0);
+                    out.m_lost.extend((1..=k as usize).map(|j| mw1 + dmw * j as f32));
+                    out.e_lost.extend((1..=k as usize).map(|j| ew1 + dew * j as f32));
                     out.m_waste += (out.m_waste - mw0) * k;
                     out.e_waste += (out.e_waste - ew0) * k;
                     let share = k - (k * (t + STEP / 2.0) + k * (k - 1.0) / 2.0 * STEP) / secs.max(f32::EPSILON);

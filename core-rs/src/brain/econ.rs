@@ -3340,6 +3340,61 @@ impl Brain {
     /// rs173 two Construction Bots 1400-2300 from a Grunt in BARb's half (blip #18578, read by its speed) left it 31
     /// times, each leave cut by the next job pick, and no extractor stood until 9:00 (`mex=0` at every ANV-CHECK).
     /// The third is the seconds before the first of that fire lands: 0 for fire taken, the walk of the nearest coming.
+    /// The lead class of a forecast `t` seconds ahead: whole powers of two of its seconds (0-1, 1-3, 3-7, ...), each
+    /// twice as far ahead as the last, as far as the counts kept
+    fn lead_class(t: f32) -> usize {
+        ((t.max(0.0) + 1.0).log2() as usize).min(15)
+    }
+
+    /// How often a raider read as coming for a builder `t` seconds ahead did come, measured this game (`threat_hits`): the
+    /// forecast itself counts as one that came, so it is believed whole until one is seen to fail
+    pub fn threat_came(&self, t: f32) -> f32 {
+        let (hit, n) = self.threat_hits.borrow()[Self::lead_class(t)];
+        (hit + 1) as f32 / (n + 1) as f32
+    }
+
+    /// The forecasts whose time has come are set against what the raider did: in reach of where the builder stood, or of
+    /// the builder where it is now (one that fled and was followed), by the frame the leave counted on. A raider out of
+    /// sight and radar then shows nothing either way and is not counted
+    fn threat_settle(&self, g: &mut Game) {
+        let mut fc = self.threat_fc.borrow_mut();
+        if fc.is_empty() {
+            return;
+        }
+        let mut hits = self.threat_hits.borrow_mut();
+        let was = *hits;
+        fc.retain(|&(b, e), &mut (due, at, reach, class)| {
+            let seen = self.world.enemies.get(&e).filter(|x| x.los || x.radar);
+            let came = seen.is_some_and(|x| {
+                x.pos.d2(&at) <= reach || self.world.own.get(&b).is_some_and(|o| x.pos.d2(&o.pos) <= reach)
+            });
+            if came {
+                hits[class].0 += 1;
+                hits[class].1 += 1;
+                return false;
+            }
+            if g.frame < due {
+                return true;
+            }
+            if seen.is_some() {
+                hits[class].1 += 1;
+            }
+            false
+        });
+        if *hits != was {
+            g.log(&format!(
+                "[ANV-SAFE] f={} forecasts came/all by lead (s, doubling): {}",
+                g.frame,
+                hits.iter()
+                    .enumerate()
+                    .filter(|(_, x)| x.1 > 0)
+                    .map(|(i, x)| format!("<{}:{}/{}", (1u32 << (i + 1)) - 1, x.0, x.1))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ));
+        }
+    }
+
     pub fn threat(&self, g: &Game, o: &crate::world::Own, army: &[Vec3]) -> (f32, Vec<i32>, f32) {
         let (mut dps_in, mut who) = self.fire_on(g, o);
         if dps_in > 0.0 {
@@ -3384,6 +3439,13 @@ impl Brain {
             let t_arrive =
                 (along - (reach * reach - off2).sqrt()).max(0.0) / ed.speed.max(f32::EPSILON);
             if t_arrive <= t_safe && finish.is_none_or(|f| f >= t_arrive) {
+                // the claim, kept to be checked (`threat_settle`): in reach by the time the walk to cover would take
+                self.threat_fc.borrow_mut().entry((o.id, e.id)).or_insert((
+                    g.frame + (t_safe * FPS).ceil() as i32,
+                    o.pos,
+                    reach,
+                    Self::lead_class(t_arrive),
+                ));
                 dps_in += hit;
                 who.push(e.id);
                 first = first.min(t_arrive);
@@ -3422,6 +3484,7 @@ impl Brain {
                 army.push(o.pos);
             }
         }
+        self.threat_settle(g);
         // cloak: who leaves under it this tick; the rest that wear it stop paying for it
         let mut hide: Vec<i32> = Vec::new();
         let mut left: Vec<(i32, Option<(Vec3, i32)>)> = Vec::new();
@@ -4292,9 +4355,17 @@ impl Brain {
                 // buildings and help or another target may still save it (v1a20 replayed to 20:00: 399 of 711 stays had
                 // no job, 33 builders lost, 30 within 0.6 s of a stay; armck #5675 stood idle 11.4 s off its cover, f=5355)
                 let produces = matches!(o.job, Job::Build { .. } | Job::Assist(_) | Job::Repair(_) | Job::Reclaim(_));
-                if com.is_none() && produces && (t_go >= t_die || rate * 2.0 * t_go >= d.value(self.defs.e_per_m)) {
+                // a raider not yet firing is a forecast (its heading held `fire_at` seconds), and the builder is lost
+                // only as often as such forecasts came true this game (`threat_came`, by how far ahead): the work given
+                // up is certain, the loss it saves is not. Believed whole, 266 of 346 leaves began on a forecast, the
+                // raider a median 746 off, and the builders walked while the metal store stood full from 11:00 to 27:00:
+                // our jobs were to draw 54.8 metal a second and drew 38.4 (v1a33: 2,956 leave orders, 541 in minute 18;
+                // `[ANV-SIM] now flows=` against `use=`)
+                let came = if fire_at > 0.0 { self.threat_came(fire_at) } else { 1.0 };
+                let at_risk = came * d.value(self.defs.e_per_m);
+                if com.is_none() && produces && (t_go >= t_die || rate * 2.0 * t_go >= at_risk) {
                     stay_why = format!(
-                        " fire={fire:.0} hp={hp:.0} t_go={t_go:.1} work={:.0} worth={:.0} job={}",
+                        " fire={fire:.0} hp={hp:.0} t_go={t_go:.1} work={:.0} worth={:.0} came={came:.2} job={}",
                         rate * 2.0 * t_go,
                         d.value(self.defs.e_per_m),
                         match &o.job {
@@ -6255,7 +6326,21 @@ impl Brain {
                     // scored full while the store spilt for want of energy to spend it, and no energy job could show its
                     // worth (sim self26: the lab fifth and one Solar after it, the store full 0:40-12:00 with energy
                     // empty, `wasteM=251..556` a 30 s)
-                    let spill = out.m_waste * eco.p_m + out.e_waste * eco.e_floor;
+                    // Metal sunk into a copy is thrown away as well: a second of the same is worth what it lets the rest
+                    // do (0 above), which the others' times and the lab's spending show. Uncharged, each copy read as
+                    // its own cost saved from the spill, at pM: 36 Solars in a row (`spill=9715`, the last done at
+                    // 1,294 s) over four extractors done by 146 s (`made=97697 spill=216612`, 9,530 metal at pM 22.7),
+                    // and the commander built Solars from 1:16 to 3:54 with one extractor standing (v1a33 f=2296;
+                    // same-map winners hold 7 at 4:00)
+                    let sunk: f32 = order
+                        .iter()
+                        .enumerate()
+                        .filter(|&(step, m)| order[..step].contains(m) && out.done[k0 + step] <= h)
+                        .filter_map(|(_, &m)| self.def(def_of(m)))
+                        .filter(|d| !d.factory)
+                        .map(|d| d.cost_m)
+                        .sum();
+                    let spill = (out.m_waste + sunk) * eco.p_m + out.e_waste * eco.e_floor;
                     // the plan's terms apart, logged with it: what its jobs make kept from the raid (`v=`), its lab's
                     // constructors' spots (`x=`) and what it spills, so a lab's place shows which term moved it (vs113
                     // f=196 in memory: the lab 8th after six Solars at 525648, first at 452800, `x` 34993 against 17413)
@@ -7423,6 +7508,10 @@ impl Brain {
         drop(_tc);
         let stand = (b.build_distance * std::f32::consts::SQRT_2).max(1.0);
         let mut risks: BTreeMap<(i32, i32), (f32, f32, f32)> = BTreeMap::new();
+        // when a foe is at a stand, and our guns: one answer a stand as the risk is, its wrecks reclaimed from one place.
+        // Asked for every wreck, each went through every enemy known: 13,624 a game minute against 126 of theirs (v1a04
+        // replayed, 32:00, `reclaim.foe`)
+        let mut reaches: BTreeMap<(i32, i32), (f32, f32)> = BTreeMap::new();
         for (bound, f, p0, line, trk) in cand {
             if bound <= best_rate {
                 break;
@@ -7431,9 +7520,13 @@ impl Brain {
             // without the path. Walked first, every wreck on the field was walked and then dropped for the foe at each
             // builder's pick (v1a04 replayed, 36:00: `walk_len@reclaim.weigh` 33,176 calls a game minute)
             // ...unless our fighters cover it before the foe comes (a foe meets our guns first): then the foe is no limit
-            let _tf = TimeOnDrop::new(self, "reclaim.foe");
-            let reach0 = self.foe_reach(g, p0) - spent;
-            let reach0 = if reach0 <= line && self.our_guard_reach(p0) < reach0 + spent { f32::INFINITY } else { reach0 };
+            let cell0 = ((p0.x / stand).floor() as i32, (p0.z / stand).floor() as i32);
+            let (foe, guard) = *reaches.entry(cell0).or_insert_with(|| {
+                let _tf = TimeOnDrop::new(self, "reclaim.foe");
+                (self.foe_reach(g, p0), self.our_guard_reach(p0))
+            });
+            let reach0 = foe - spent;
+            let reach0 = if reach0 <= line && guard < reach0 + spent { f32::INFINITY } else { reach0 };
             if reach0 <= line {
                 continue;
             }
@@ -7441,7 +7534,6 @@ impl Brain {
             // and a wreck whose walk alone outlasts the horizon, or that a foe reaches before the walk ends, is out whatever
             // its share is now. Asking every weighed wreck's share first was 18,027 questions in one minute with 17,989 of
             // them the answer they had (rs275 replayed, minute 34, `Feature_getReclaimLeft@reclaim_best`)
-            drop(_tf);
             let _tw0 = TimeOnDrop::new(self, "reclaim.walk");
             let tt0 = self.travel_secs_out(g, b, at, p0);
             drop(_tw0);
@@ -9028,6 +9120,19 @@ pub struct RaidWay {
 impl RaidWay {
     /// A tower at `at` reaching `range` stands in the raid's way to this building: its stand, or the walk up to it, is
     /// in reach
+    /// How near a tower at `at` stands to this building's raid way (its stand and the walk up to it), when within
+    /// `range`: a tower of any kind reaching that far or farther stands in the way (`behind`), so one answer a site
+    /// serves every tower kind weighed there
+    pub fn near(&self, at: Vec3, range: f32) -> Option<f32> {
+        let dx = (self.lo.0 - at.x).max(at.x - self.hi.0).max(0.0);
+        let dz = (self.lo.1 - at.z).max(at.z - self.hi.1).max(0.0);
+        if (dx * dx + dz * dz).sqrt() > range + 1.0 {
+            return None;
+        }
+        let d = self.walk.iter().map(|x| x.d2(&at)).fold(self.stand.d2(&at), f32::min);
+        (d <= range).then_some(d)
+    }
+
     pub fn behind(&self, at: Vec3, range: f32) -> bool {
         // the box first: nothing in it is nearer than the box. One elmo more than the reach guards the box's rounding;
         // the points themselves are tested exactly

@@ -1203,6 +1203,60 @@ fn tree(b: &Brain, root: i32) -> Vec<i32> {
     seen
 }
 
+/// The walk from `from` to `to` that takes the least fire of their towers (place, reach, dps; `key` names the set), and
+/// of those the shortest (`Coarse::clear_field`): the way round a defence, where the shortest walk goes through it. The
+/// fire by piece is made once a set of towers, the field once a target and set; both are read again until a tower is
+/// seen or dies. `made` is set when a field was searched for this call
+pub fn clear_way(
+    b: &Brain,
+    g: &Game,
+    pt: i32,
+    from: Vec3,
+    to: Vec3,
+    goal: f32,
+    towers: &[(Vec3, f32, f32)],
+    key: u64,
+    made: &mut bool,
+) -> Option<Vec<Vec3>> {
+    let (co, _) = walk_field(b, g, pt, to)?;
+    let ground = ground_of(b, g);
+    let pt = ground.canon(pt);
+    let (w, h) = (ground.w, ground.h);
+    let (prev, _) = b.army_ticks.get();
+    // one field a piece of ground the target stands on: a unit of theirs walking made a field a step (v1a04 replayed,
+    // 40:00: `clear_field` 2,259 a game minute)
+    let side = (2 * super::ground::BLOCK) as f32 * super::ground::SQ;
+    let k = (pt, (to.x / side) as i32, (to.z / side) as i32, key);
+    let kept = {
+        let mut c = b.clear_fields.borrow_mut();
+        c.retain(|_, v| v.1 >= prev);
+        c.get_mut(&k).map(|v| {
+            v.1 = g.frame;
+            v.0.clone()
+        })
+    };
+    let f = match kept {
+        Some(f) => f,
+        None => {
+            let fire = {
+                let have = b.clear_fire.borrow().as_ref().filter(|x| x.0 == pt && x.1 == key).map(|x| x.2.clone());
+                have.unwrap_or_else(|| {
+                    let v = std::rc::Rc::new(co.fire(towers));
+                    *b.clear_fire.borrow_mut() = Some((pt, key, v.clone()));
+                    v
+                })
+            };
+            let t = std::time::Instant::now();
+            let f = co.clear_field(w, h, to, &fire).map(std::rc::Rc::new);
+            spent(b, "clear_field", t);
+            *made = true;
+            b.clear_fields.borrow_mut().insert(k, (f.clone(), g.frame));
+            f
+        }
+    }?;
+    co.clear_route(w, h, &f, from, to).map(|r| super::ground::cut_at(r, to, goal))
+}
+
 /// The pieces of move type `pt` and the field over them to `to`: read once and kept (`walk_len`)
 fn walk_field(
     b: &Brain,

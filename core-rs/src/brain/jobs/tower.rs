@@ -258,30 +258,31 @@ impl Brain {
                     let mut covered = 0;
                     let mut stands: Vec<(i32, f32)> = Vec::new();
                     let _tb = TimeOnDrop::new(self, "tower.behind");
-                    let key = (
-                        at.x.to_bits(),
-                        at.z.to_bits(),
-                        d.range_ground.to_bits(),
-                        r_raid.to_bits(),
-                    );
-                    let cached = self.behind_cache.peek(&key);
+                    // one answer a site for every tower kind: each way's distance, kept out to the longest reach asked
+                    // there, and a kind reaching no farther reads it. Kept by the kind's reach too, every kind weighed at a
+                    // site scanned every building's way again: 243 scans in one frame once a building finished and the
+                    // answers were let go, 17 ms of a 34 ms frame (v1a33 f=26431, `tower.behind_miss=17/243`)
+                    let key = (at.x.to_bits(), at.z.to_bits(), r_raid.to_bits());
+                    let cached = self.behind_cache.peek(&key).filter(|c| c.0 >= d.range_ground);
                     // with each one the metal of the spot it stands on (an extractor's; none for the rest): the same spot
                     // every time, found once instead of at every site for every builder
                     let ids = cached.unwrap_or_else(|| {
                         let _tm = TimeOnDrop::new(self, "tower.behind_miss");
                         let ways = self.raid_ways(r_raid, &path_of);
-                        let ids: std::rc::Rc<Vec<(i32, f32)>> = std::rc::Rc::new(
+                        let ids: std::rc::Rc<(f32, Vec<(i32, f32, f32)>)> = std::rc::Rc::new((
+                            d.range_ground,
                             ways.iter()
-                                .filter(|w| w.behind(at, d.range_ground))
-                                .map(|w| (w.id, w.spot))
+                                .filter_map(|w| w.near(at, d.range_ground).map(|near| (w.id, w.spot, near)))
                                 .collect(),
-                        );
+                        ));
                         self.behind_cache.put(key, ids.clone());
                         ids
                     });
                     for (q, spot) in ids
+                        .1
                         .iter()
-                        .filter_map(|(i, m)| self.world.own.get(i).map(|q| (q, *m)))
+                        .filter(|x| x.2 <= d.range_ground)
+                        .filter_map(|(i, m, _)| self.world.own.get(i).map(|q| (q, *m)))
                         .filter(|(q, _)| q.done)
                     {
                         let Some(qd) = self.def(q.def).filter(|qd| !qd.mobile) else {

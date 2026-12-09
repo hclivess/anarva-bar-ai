@@ -793,6 +793,11 @@ impl Brain {
         // the detours walked this look, by their ends: the paths through one gap share their steps there (spliced from
         // one trunk), and one walk round a building serves them all
         let mut ways: std::collections::BTreeMap<((i32, i32), (i32, i32)), (Vec<Vec3>, bool)> = Default::default();
+        // the steps a way round came back empty from, this look: the engine answers none only when the start's own node
+        // is shut (`trunk_walk`), so every other way from that step is none too, whatever its end. Asked for each end,
+        // one step under a new building was walked from 7 times in one frame, each empty and each followed by the walk
+        // from the trunk (v1a33 f=33961: (3328,2304) to seven buildings, `raid_paths.tail=21/21` of a 49 ms frame)
+        let mut shut_from: std::collections::BTreeSet<(i32, i32)> = Default::default();
         for o in self
             .world
             .own
@@ -841,7 +846,7 @@ impl Brain {
                                 why.1 += 1;
                                 let _t = TimeOnDrop::new(self, "raid_paths.miss");
                                 let _t2 = TimeOnDrop::new(self, "raid_paths.tail");
-                                let w = g.path_points(pt, from, to, 0.0);
+                                let w = if shut_from.contains(&k2.0) { Vec::new() } else { g.path_points(pt, from, to, 0.0) };
                                 // a way round that comes back empty is no proof there is none: the step it starts from can
                                 // stand on ground the engine blocks (a building's yard, a wreck) that our footprints don't
                                 // cover. Read as none, it emptied every path through it, and the next building lost walked
@@ -852,6 +857,7 @@ impl Brain {
                                 let r = if w.len() >= 2 {
                                     (w, false)
                                 } else {
+                                    shut_from.insert(k2.0);
                                     let t = self.trunk_walk(g, pt, to, &trunk_free);
                                     g.log(&format!(
                                         "[ANV-RPATH] f={} detour empty from ({:.0},{:.0}) to ({:.0},{:.0}): from the trunk {} steps",
