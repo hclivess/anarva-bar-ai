@@ -506,6 +506,12 @@ pub struct Unit {
     /// the nanoframe it adds build power to, and the unit it reclaims, between the frames it is looked at
     build_on: Option<i32>,
     reclaim_on: Option<i32>,
+    /// the finished unit of its team it repairs: health back at `build_speed / buildTime` of the unit's health a second
+    /// (Recoil `CBuilder::Update`, repairSpeed = workerTime when the def sets none; free in BAR, `modrules.lua` repair
+    /// `energyCostFactor = 0`). Unmodelled, the order was dropped at once and the builder stood idle: weighed again at every
+    /// slow update, the lab and extractor valuations ran 13,067 and 16,350 times a game minute (sim bb27 25:00-26:00, a
+    /// Construction Vehicle picked 47 times in 33 s, each time `repairs #4990 armadvsol`)
+    repair_on: Option<i32>,
     /// the wreck it works (true: raising it)
     wreck_on: Option<(i32, bool)>,
     /// the frame its stun ends: until then it neither acts on its orders nor makes (Recoil `CUnit::SlowUpdate` returns
@@ -1226,6 +1232,7 @@ impl Play {
                 due: if built { self.frame + 1 } else { i32::MAX },
                 build_on: None,
                 reclaim_on: None,
+                repair_on: None,
                 wreck_on: None,
                 stun: i32::MIN,
             },
@@ -1766,6 +1773,13 @@ impl Play {
             x.hp = (x.hp + fd.health * share).min(fd.health);
             x.rest_from = f0 + dt;
         }
+        let rep: Vec<(i32, i32)> = self.units.values().filter_map(|b| b.repair_on.map(|e| (b.id, e))).collect();
+        for (b, e) in rep {
+            let bp = self.units.get(&b).and_then(|x| self.defs.get(&x.def)).map_or(0.0, |d| d.build_speed);
+            let Some(ed) = self.units.get(&e).filter(|x| x.built).and_then(|x| self.defs.get(&x.def)).cloned() else { continue };
+            let x = self.units.get_mut(&e).expect("repaired");
+            x.hp = (x.hp + ed.health * bp / ed.build_time.max(f32::EPSILON) / FPS * k).min(ed.health);
+        }
         let recl: Vec<(i32, i32)> = self.units.values().filter_map(|b| b.reclaim_on.map(|e| (b.id, e))).collect();
         for (b, e) in recl {
             let rs = self.units.get(&b).and_then(|x| self.defs.get(&x.def)).map_or(0.0, |d| d.reclaim_speed);
@@ -2020,10 +2034,12 @@ impl Play {
         for x in self.units.values_mut() {
             let at = x.build_on == Some(e)
                 || x.reclaim_on == Some(e)
+                || x.repair_on == Some(e)
                 || matches!(x.queue.front(), Some(Order::Attack(r) | Order::Guard(r) | Order::Repair(r) | Order::Reclaim(r)) if *r == e);
             if at {
                 x.build_on = x.build_on.filter(|b| *b != e);
                 x.reclaim_on = x.reclaim_on.filter(|b| *b != e);
+                x.repair_on = x.repair_on.filter(|b| *b != e);
                 x.due = x.due.min(frame + 1);
             }
         }
@@ -2043,6 +2059,7 @@ impl Play {
         x.trip = None;
         x.build_on = None;
         x.reclaim_on = None;
+        x.repair_on = None;
         x.wreck_on = None;
         x.due = x.due.min(self.frame + 1);
         let (t, empty) = (x.team, x.queue.is_empty());
@@ -2304,7 +2321,18 @@ impl Play {
                     }
                     None => {
                         if matches!(o, Order::Repair(_)) {
-                            self.pop(u);
+                            // a finished unit short of health: walked to, then health back each frame (`integrate`) until
+                            // whole, the order done then
+                            let (hp, full) = (gx.hp, self.def(gx.def).health);
+                            let rate = df.build_speed / self.def(gx.def).build_time.max(f32::EPSILON) * full / FPS;
+                            if hp >= full || gx.team != t || rate <= 0.0 {
+                                self.pop(u);
+                            } else if self.walk(u, gx.pos, reach) {
+                                self.units.get_mut(&u).expect("u").repair_on = Some(g);
+                                self.wake_by(u, f + ((full - hp) / rate).ceil().max(1.0) as i32);
+                            } else {
+                                self.units.get_mut(&u).expect("u").repair_on = None;
+                            }
                         } else {
                             self.walk(u, gx.pos, reach);
                             // what it guards takes up a job: seen at its command AI's slow update

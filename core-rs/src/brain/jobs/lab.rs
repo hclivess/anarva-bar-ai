@@ -342,7 +342,7 @@ impl Brain {
                         planned_e = (dm, de);
                     }
                 }
-                let note = format!("[{lab_note} frame={done_part:.2} alt={alt:.0} tur={turret:.2} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} eBought={e_bought:.0} made={made:.0} stakes={:.0} us={:.0} en={:.0}]", b.build_speed + spare, crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
+                let note = format!("[{lab_note} frame={done_part:.2} alt={alt:.0} tur={turret:.2} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} eBought={e_bought:.0} made={made:.0} split={} stakes={:.0} us={:.0} en={:.0}]", b.build_speed + spare, self.split_note.borrow(), crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
                 out.push(Pick {
                     def: opt,
                     pos,

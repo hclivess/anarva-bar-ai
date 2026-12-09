@@ -6,6 +6,69 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-09: v1a25-v1a30 lost; the lab read from the map, and repair modelled in memory
+
+Six real games (Armada against BARb hard Cortex), all lost. The commander was killed in each:
+
+| Game | Map | Lost at | Killed by |
+|---|---|---|---|
+| v1a25 | Comet Catcher | 15:49 | Thugs and raised Armada units |
+| v1a26 | Comet Catcher | 44:40 | a Behemoth |
+| v1a27 | Comet Catcher | 25:31 | Goliaths |
+| v1a28 | Comet Catcher | 28:27 | Goliaths and a Karganeth |
+| v1a29 | Canis River | 22:39 | Tzars |
+| v1a30 | Comet Catcher | 32:21 | Tzars |
+
+In v1a28-v1a30 we were below the same-map winners on both the economy and the army from 3:00-5:00. Spectator notes:
+`docs/spectator/v1a25.md` to `v1a30.md`.
+
+Owner, 2026-12-09: "flat map with a lot of metal spots = vehicles / varied terrain with a lot of reclaim = bots / you
+should mathematically evaluate every map's properties, then compare it to the units in the lab".
+
+- **The map read once (`map_reach`, start.rs, `[ANV-MAPREACH]`).** For each mobile kind: the mean walk from our start to
+  the map's spots over its slopes and ground (seconds), and the share of spots it can reach.
+- **The lab's split played as a game (`split_value`, army.rs).** We put `s` constructors first, then fighter `d`. They
+  put `t` constructors first, then the fighter that best answers `d`, paid from their own income
+  (`min(their_m_inc, its lab draw) x span`).
+  - Each side's fighters count by `sqrt(dps x hp)`, weighted by the share of their life they spend fighting:
+    `reach x lasts / (lasts + secs)`.
+  - We take the `s` whose worst `t` leaves us the most. The lab line logs it as `split=`.
+  - Wiki: [docs/wiki/labs.md](docs/wiki/labs.md).
+- **Fixed along the way:**
+  - Their reply never built a constructor (bb18).
+  - Scored on our lead alone, our `s` fell to 0 and the opening went to the lab first (bb20).
+  - Their fighters were paid from our lab's metal, so the lab's worth was flat in what it made and the lab came before
+    any extractor (bb24, bb25). Paid from their own budget since bb26.
+- **Memory games** (vs the BARb tape, 60 min):
+
+  | Run | Result |
+  |---|---|
+  | bb18 | lost 29:05 |
+  | bb19 | won 21:43 |
+  | bb20 | lost 46:44 |
+  | bb21 | won 20:33 |
+  | bb22 | won 21:58 |
+  | bb23 | won 42:59 |
+  | bb24 | won 24:56 |
+  | bb25 | lost 34:44 |
+  | bb26 | won 32:45 |
+  | bb27 | no result at 60:00 |
+  | bb28 | won 14:21 |
+
+  - bb28 against the 3 same-map winners: the Vehicle Plant at 101 s (theirs 77 s). Before it 2 extractors and 5 energy
+    (theirs 3 and 2). Army 1,001 at 5:00 (theirs 772).
+- **Leanness.**
+  - Scout road checks were 23,839-34,141 a minute (bb18, bb21). Now a death point off the straight line is ruled out,
+    and members standing together share one verdict (`scout_shared`).
+  - bb27 ran in 795 s with `lab.out` at 13,067 and `mex.walk` at 16,350 a minute. The memory world dropped a repair
+    order on a finished unit at once (play.rs), so the repairing builder went idle and was weighed in full every slow
+    update: a Construction Vehicle picked 47 times in 33 s, and bb27 logged 2,075 repairs.
+  - Repair is now modelled by the engine's rule: `build_speed / buildTime` of the unit's health a second, free, the
+    order done when whole. bb28 ran in 41 s, every part under 5,000 a minute.
+  - SCRIPT_SIGHT.md lists repair as modelled.
+- **Open.** The opening's extra Solars: the first search puts energy over the lab, with every candidate throwing away
+  about 52,900 over its horizon (`spill=`).
+
 ## 2026-12-09: v1a24 lost 21:35; a 25 s start search and a commander route over the whole map
 
 v1a24 (Armada against BARb hard Cortex, Comet Catcher Remake 1.8): lost at 21:35, the commander killed at home by a

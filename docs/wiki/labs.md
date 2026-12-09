@@ -147,6 +147,27 @@ winners built one):
 A lab with both is worth its best fighter plus its constructor when that is above 0 (rs228, 1272835: the best of the two
 priced a Bot Lab as only an army and left its constructors out); with one kind only, that kind.
 
+**The split, read from the map (`split_value`, army.rs; 2026-12-09).** Since bb18 a lab with constructors and fighters
+is worth the best split of its metal, played as a game against the enemy's best reply.
+
+- **Our side.** We put `s` constructors first, then fighter `d` with the rest. Each constructor's gains are the jobs'
+  schedule less its energy (`js`).
+- **Their side.** They put `t` constructors first, then their reply `r` with the rest. `r` is the fighter among
+  theirs that holds the most against `d` at equal metal. Their metal is their own: `min(their_m_inc, r's draw) x span`.
+  Mirrored from our lab's metal, the lab's worth did not grow with what it made, and the opening went to the lab
+  before any extractor (bb24, bb25).
+- **The map.** Each side's strength is `sqrt(dps x hp)` (the square law), counted by the share of its life it spends
+  fighting: `reach x lasts / (lasts + secs)`.
+  - `secs` and `reach` come from `map_reach` (start.rs, `[ANV-MAPREACH]`): the mean walk from our start to the map's
+    spots, over its slopes and ground.
+  - A fast kind on a wide map loses little to the walk. A slow kind loses more on a big map.
+- **The value.** For each `(s, t)`, `held` is our share of the fight and `kept = held x (js + jt)`.
+  - We take the `s` whose worst `t` (by our lead, `held x js - (1 - held) x jt`) leaves the most.
+  - The lab is worth that `kept`.
+- **The log.** The lab line carries the split: `split=armvp 2xarmcv +armflash | them 1 +corgator`.
+- **What it picks.** On Comet Catcher it picks the Vehicle Plant at about 1:08 after 4 Solars and an extractor
+  (bb26, bb27). The same-map winners put up 3 extractors and 2 energy, then the lab at 70-82 s.
+
 At the army's fronts a lab of ours yields `income / our labs x H`, the army it makes, beside its cost (army.rs:4897;
 rs240: at its cost alone the only lab read `w=516` against the middle extractor's 8000+, the army stood 600 out while one
 Incisor killed it at 3:30-3:40) ([army.md](army.md)).

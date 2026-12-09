@@ -83,6 +83,13 @@ pub struct Army {
     /// stays within half its sight and the start found is not ruled out (a look only takes starts away, so none found
     /// stays none)
     pub scout_alts: BTreeMap<i32, (Vec3, Option<Vec3>)>,
+    /// The verdicts above shared by place: (move type, sight, where it was weighed, the spot, its road held, the other
+    /// start if weighed). A member of the same move type and sight within half that sight of a place weighed takes its
+    /// verdict, by the same bound as its own (a move of d shifts both sides of the test by at most d). Members stand in
+    /// one body, so the walks grow with the places the army stands, not with its members (bb21 18:00: 34,141
+    /// `scout.road` a minute, every member weighing its own roads after a death cleared them). Cleared with
+    /// `scout_roads`, kept only near a member
+    pub scout_shared: Vec<(i32, u32, Vec3, Vec3, bool, Option<Option<Vec3>>)>,
     /// where the scout out now was last seen alive, and its sight
     pub scout_at: (Vec3, f32),
     /// where the scout out now stood when it was sent
@@ -1124,6 +1131,12 @@ impl Brain {
     /// player does - with what it sees: the metal goes into whichever of its tier-1 fighters does most against our
     /// army with the new units in it (a bomber is met by anti-air, not by the mix that cannot shoot it).
     pub fn force_value(&self, d: &Def, n: f32, their_metal: f32) -> f32 {
+        self.force_value_t(d, n, their_metal).0
+    }
+
+    /// `force_value`, and how long the fight it weighs lasts: until the weaker side is gone, our army with the `n` added
+    /// living `hp / their dps`, theirs `hp / our dps` (the square law's fight ends with the first side down)
+    pub fn force_value_t(&self, d: &Def, n: f32, their_metal: f32) -> (f32, f32) {
         let c = self.force_ctx();
         let with = Force {
             dps: c.ours.dps + n * self.dps_vs(d, &c.them),
@@ -1195,9 +1208,13 @@ impl Brain {
                 0.0
             }
         });
-        stakes_of(self)
-            * (share(with.strength(), met.strength()) - share(c.ours.strength(), base.strength()))
-            + self.raid_value_in(&c, d, n)
+        let lasts = (with.hp / met.dps.max(f32::EPSILON)).min(met.hp / with.dps.max(f32::EPSILON));
+        (
+            stakes_of(self)
+                * (share(with.strength(), met.strength()) - share(c.ours.strength(), base.strength()))
+                + self.raid_value_in(&c, d, n),
+            lasts,
+        )
     }
 
     /// What `force_value` and `raid_value` read that does not depend on the unit valued: both armies' mixes, our force
@@ -1360,6 +1377,102 @@ impl Brain {
     }
 
     /// Their labs' options that fight (`their_options`).
+    /// A lab's metal split between constructors and fighters, as a game against their best reply on this map. With `s`
+    /// constructors of kind `c` we get the jobs `js[s]` (the constructor stream's first `s` gains) and fighters `d` of the
+    /// rest of `metal`; they, on the same map and facing the same choices (the mirror `enemy_ctx` reads their pace by),
+    /// take `t` constructors' jobs `js[t]` and put the rest into the kind of theirs that does most against `d`. The fights
+    /// decide who keeps the jobs: our share of both sides' jobs is the square law's share of the forces as they stand at
+    /// the fights, each kind there `lasts / (lasts + secs)` of its time (the fight's length against the walk to the next
+    /// fight over this map's ground, `start::map_reach`) - the same stakes as `stakes_of`, both economies. The lab is worth
+    /// the split that does best against their best reply: max over s of min over t. Without it a lab's worth was its
+    /// constructor stream summed out to 18-25 constructors and its fighters near nothing (memory bb16 f=1: armlab
+    /// `fight0=81 best=166071`, armvp 85/163343, armhp 69/159298), so every lab read the same and cheap slow constructors
+    /// won on the tail, while the 1v1 winners make 2-3 constructors and then fighters. Their metal over the `span` is
+    /// their own (`their_m_inc`), at most what a lab of `lab_bp` draws making their kind: paid from ours (the mirror),
+    /// it rose with every metal our lab got, the share stood still, and the lab's worth did not grow with what it made
+    /// (bb24 f=361: the extractor first with no energy beside it, its lab starved, `e+0 lab2 v=27970`; no energy copy
+    /// could pay). Returns (value, s, t, their kind)
+    pub fn split_value(
+        &self,
+        g: &Game,
+        d: &Def,
+        c: &Def,
+        metal: f32,
+        energy: f32,
+        js: &[f32],
+        span: f32,
+        lab_bp: f32,
+    ) -> (f32, usize, usize, i32) {
+        let ctx = self.force_ctx();
+        let n_of = |k: usize| -> f32 {
+            let (m, e) = ((metal - k as f32 * c.cost_m).max(0.0), (energy - k as f32 * c.cost_e).max(0.0));
+            let by_m = m / d.cost_m.max(f32::EPSILON);
+            if d.cost_e > 0.0 { by_m.min(e / d.cost_e) } else { by_m }
+        };
+        let (secs_d, reach_d) = super::start::map_reach(self, g, d);
+        // a force of `n` of `a` against `b`: (dps, hp)
+        let duel = |a: &Def, b: &Def, n: f32| (n * self.dps_vs(a, &[(b.id, 1.0)]), n * a.health);
+        // the present strengths of n of ours against k of theirs (r)
+        let present = |r: &Def, n: f32, k: f32, secs_r: f32, reach_r: f32| -> (f32, f32) {
+            let (ud, uh) = duel(d, r, n);
+            let (td, th) = duel(r, d, k);
+            let (ud, uh) = (ud + ctx.ours.dps, uh + ctx.ours.hp);
+            let (td, th) = (td + ctx.en.dps, th + ctx.en.hp);
+            let lasts = (uh / td.max(f32::EPSILON)).min(th / ud.max(f32::EPSILON));
+            let p_us = reach_d * lasts / (lasts + secs_d).max(f32::EPSILON);
+            let p_them = reach_r * lasts / (lasts + secs_r).max(f32::EPSILON);
+            ((ud * uh).max(0.0).sqrt() * p_us, (td * th).max(0.0).sqrt() * p_them)
+        };
+        // their reply: the fighter of theirs that holds most against `d` at the same metal
+        let n0 = n_of(0);
+        let Some((r, secs_r, reach_r)) = self
+            .their_fighters()
+            .into_iter()
+            .filter_map(|i| self.def(i))
+            .map(|r| {
+                let (sr, rr) = super::start::map_reach(self, g, r);
+                (r, sr, rr)
+            })
+            .max_by(|a, b| {
+                let k = |x: &(&Def, f32, f32)| n0 * d.cost_m / x.0.cost_m.max(f32::EPSILON);
+                let fa = present(a.0, n0, k(a), a.1, a.2);
+                let fb = present(b.0, n0, k(b), b.1, b.2);
+                crate::brain::army::share(fb.0, fb.1).total_cmp(&crate::brain::army::share(fa.0, fa.1))
+            })
+        else {
+            return (js.last().copied().unwrap_or(0.0), js.len().saturating_sub(1), 0, -1);
+        };
+        // their fighters of the metal their t constructors leave (their constructors priced as ours: the mirror)
+        let draw = r.cost_m * lab_bp / r.build_time.max(f32::EPSILON);
+        let theirs = self.their_m_inc.min(draw) * span.max(0.0);
+        let k_of = |t: usize| (theirs - t as f32 * c.cost_m).max(0.0) / r.cost_m.max(f32::EPSILON);
+        // each side keeps its own jobs as far as its force holds them, and plays for the lead: what it keeps less what
+        // the other keeps. (Both sides' jobs as one pot made their constructors ours to win: their reply never made one,
+        // `them 0` on every look of bb18/bb19; the lead on that pot made a losing force shrink it, 0 constructors of
+        // ours, bb20.) The lab is worth the share of both sides' jobs its force holds, ours kept and theirs taken (the
+        // stakes of `stakes_of`, both economies): what we keep alone stops growing once our own are held, and a fighter
+        // more read as worth nothing (bb22 f=361: the plan's lab worth `v=23297` against bb13's 98568, the extractor
+        // first behind the lab and the first extractor at 2:16; the 3 same-map winners: 3 extractors before the lab)
+        let mut best = (f32::MIN, 0.0, 0, 0);
+        for (si, &j_s) in js.iter().enumerate() {
+            let n = n_of(si);
+            let mut worst = (f32::MAX, 0.0, 0);
+            for (ti, &j_t) in js.iter().enumerate() {
+                let (fs, ft) = present(r, n, k_of(ti), secs_r, reach_r);
+                let held = share(fs, ft);
+                let kept = held * (j_s + j_t);
+                let lead = held * j_s - (1.0 - held) * j_t;
+                if lead < worst.0 {
+                    worst = (lead, kept, ti);
+                }
+            }
+            if worst.0 > best.0 {
+                best = (worst.0, worst.1, si, worst.2);
+            }
+        }
+        (best.1, best.2, best.3, r.id)
+    }
+
     fn their_fighters(&self) -> Vec<i32> {
         self.their_options()
             .into_iter()
@@ -2314,9 +2427,16 @@ impl Brain {
         if self.army.scout_roads.0 != self.army.scout_dead {
             self.army.scout_roads = (self.army.scout_dead.clone(), BTreeMap::new());
             self.army.scout_alts.clear();
+            self.army.scout_shared.clear();
         }
         let members = &self.army.members;
         self.army.scout_roads.1.retain(|u, _| members.contains(u));
+        let near: Vec<(Vec3, f32)> = members
+            .iter()
+            .filter_map(|u| self.world.own.get(u))
+            .filter_map(|o| self.def(o.def).map(|d| (o.pos, d.los / 2.0)))
+            .collect();
+        self.army.scout_shared.retain(|e| near.iter().any(|(q, r)| q.d2(&e.2) <= *r));
         if let Some((u, at, sent)) = self.army.scout {
             let Some(o) = self.world.own.get(&u) else {
                 // dead on the way: what it saw is the trail it walked (kept below as it went), not the spot it was sent to
@@ -2529,12 +2649,22 @@ impl Brain {
                     .get(&u)
                     .filter(|r| r.0.d2(&at) <= f32::EPSILON && r.1.d2(&o.pos) <= d.los / 2.0)
                     .map(|r| r.2);
-                let blocked = kept.unwrap_or_else(|| {
+                let pt = d.path_type;
+                let los_b = d.los.to_bits();
+                let shared = self
+                    .army
+                    .scout_shared
+                    .iter()
+                    .position(|e| e.0 == pt && e.1 == los_b && e.3.d2(&at) <= f32::EPSILON && e.2.d2(&o.pos) <= d.los / 2.0);
+                let blocked = kept.or_else(|| shared.map(|i| self.army.scout_shared[i].4)).unwrap_or_else(|| {
+                    // a ground path is never shorter than the straight line, so a death point whose straight detour is
+                    // already longer than the way is off the road without a walk (bb18 28:00: 23,839 walks a minute, one
+                    // per death point per member, about 80 deaths by then)
                     let way = len(o.pos, at);
-                    self.army
-                        .scout_dead
-                        .iter()
-                        .any(|&(p, _)| len(o.pos, p) + len(p, at) <= way + 2.0 * d.los)
+                    let room = way + 2.0 * d.los;
+                    self.army.scout_dead.iter().any(|&(p, _)| {
+                        o.pos.d2(&p) + p.d2(&at) <= room && len(o.pos, p) + len(p, at) <= room
+                    })
                 });
                 // the likeliest start's road is held, not every start's: of the starts left, the best by the same
                 // gain per second whose road no death point lies on. v1a05: one Tick dead at (3975,3136) at 2:24 held
@@ -2551,7 +2681,12 @@ impl Brain {
                         .filter(|(from, p)| {
                             from.d2(&o.pos) <= d.los / 2.0 && p.is_none_or(|p| left.iter().any(|(_, q)| q.d2(&p) <= f32::EPSILON))
                         })
-                        .map(|x| x.1);
+                        .map(|x| x.1)
+                        .or_else(|| {
+                            shared
+                                .and_then(|i| self.army.scout_shared[i].5)
+                                .filter(|p| p.is_none_or(|p| left.iter().any(|(_, q)| q.d2(&p) <= f32::EPSILON)))
+                        });
                     let alt = kept_a.unwrap_or_else(|| {
                         let mut ranked: Vec<(f32, Vec3)> = gains
                             .borrow()
@@ -2563,8 +2698,9 @@ impl Brain {
                             })
                             .unwrap_or_default();
                         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
-                        let to_dead: Vec<(Vec3, f32)> =
-                            self.army.scout_dead.iter().map(|&(q, _)| (q, len(o.pos, q))).collect();
+                        // each death point's walk from here, walked only when its straight detour could be on a road
+                        let mut to_dead: Vec<(Vec3, Option<f32>)> =
+                            self.army.scout_dead.iter().map(|&(q, _)| (q, None)).collect();
                         let mut held: Vec<Vec3> = vec![at];
                         let mut found = None;
                         for (_, p) in ranked {
@@ -2572,7 +2708,15 @@ impl Brain {
                                 continue;
                             }
                             let way = len(o.pos, p);
-                            if to_dead.iter().any(|&(q, l)| l + len(q, p) <= way + 2.0 * d.los) {
+                            let room = way + 2.0 * d.los;
+                            let on_road = to_dead.iter_mut().any(|(q, l)| {
+                                if o.pos.d2(q) + q.d2(&p) > room {
+                                    return false;
+                                }
+                                let l = *l.get_or_insert_with(|| len(o.pos, *q));
+                                l + len(*q, p) <= room
+                            });
+                            if on_road {
                                 held.push(p);
                                 continue;
                             }
@@ -2585,6 +2729,15 @@ impl Brain {
                 });
                 if kept.is_none() {
                     self.army.scout_roads.1.insert(u, (at, pos, blocked));
+                }
+                let alt_now = alt.map(|x| x.1);
+                match shared {
+                    Some(i) => {
+                        if alt.is_some_and(|x| x.0) {
+                            self.army.scout_shared[i].5 = alt_now;
+                        }
+                    }
+                    None => self.army.scout_shared.push((pt, los_b, pos, at, blocked, alt_now)),
                 }
                 if blocked {
                     let Some((fresh, alt)) = alt else {

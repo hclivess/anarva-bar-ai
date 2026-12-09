@@ -2950,7 +2950,7 @@ impl Brain {
         // kinds equal, so the lab that spends fastest won (gate23 sim f=16200: `armhp` 2557 metal -> 612 against
         // `armlab` 2245 -> 73, a Hovercraft Platform on a land map where 0 of 3 same-map winners built one and 2 of 110
         // 1v1 winners did, both on Supreme Isthmus) and units of spilled metal (p_m ~0) were worth nothing
-        let _ = (from, span);
+        let _ = from;
         let early = 1.0;
         // the fighters this metal and energy make in the lab's best kind for it
         let fight_of = |metal: f32, energy: f32| -> f32 {
@@ -2977,26 +2977,39 @@ impl Brain {
                     // unit between two counts read on the line between them. Valued at every metal level the stream
                     // steps through, each a new count, 19 lab valuations took 25 of a 45 ms frame (v1a01 replayed 25:00,
                     // `lab.out=25/19`) for counts that repeat from one level and one site to the next
-                    let whole = |k: i32| -> f32 {
+                    let whole = |k: i32| -> (f32, f32) {
                         if k <= 0 {
-                            return 0.0;
+                            return (0.0, 0.0);
                         }
                         let key = (d.id, k);
                         if let Some(v) = self.kept(&self.whole_force_cache, &key) {
                             return v;
                         }
-                        let v = self.force_value(d, k as f32, k as f32 * d.value(ev));
+                        let v = self.force_value_t(d, k as f32, k as f32 * d.value(ev));
                         self.whole_force_cache.put(key, v);
                         v
                     };
-                    let force = if ne > 0.0 {
+                    let (force, lasts) = if ne > 0.0 {
                         let k = ne.floor();
-                        let lo = whole(k as i32);
-                        lo + (ne - k) * (whole(k as i32 + 1) - lo)
+                        let (lo, _) = whole(k as i32);
+                        let (hi, t) = whole(k as i32 + 1);
+                        (lo + (ne - k) * (hi - lo), t)
                     } else {
-                        0.0
+                        (0.0, 0.0)
                     };
-                    force + (used - ne * d.cost_m) * eco.p_m - kept
+                    // ...and only while it is where the fights are. A fight lasts `lasts` (`force_value_t`: until the
+                    // weaker side is gone); then the next is at another spot, `secs` away at the kind's speed over the
+                    // map's ground (`map_reach`: the mean walk from our start to the map's spots, its climb and terrain
+                    // pace in it), `reached` the share of spots it gets to at all. Walking and fighting in turn, it fights
+                    // lasts / (lasts + secs) of its life: a big map takes more from a slow kind, a short fight more from
+                    // every kind, a hill shuts out the kinds that can't climb it. Without it the labs' units weighed as if the map
+                    // had no size: armlab/armvp/armhp within 5% at the first look (bb11 f=1, 159k/156k/152k) and the
+                    // Hovercraft Platform first in v1a28-v1a30 on Comet Catcher, where the 3 same-map winners built a
+                    // Vehicle Plant (1v1 winners' first lab, runs/replays.db: Feast of Hades 11 vehicles 4 bots, Gasbag
+                    // Grabens 7 bots, Comet Catcher 3 vehicles)
+                    let (secs, reached) = super::start::map_reach(self, g, d);
+                    let present = reached * lasts / (lasts + secs).max(f32::EPSILON);
+                    force * present + (used - ne * d.cost_m) * eco.p_m - kept
                 })
                 .fold(f32::MIN, f32::max)
         };
@@ -3019,9 +3032,9 @@ impl Brain {
         // made (rs228: the advanced lab's Advanced Construction Bot never counted beside its fighters; gate21: one counted,
         // so the upgrades it could do in parallel read as one at a time). The metal pays for at most what it buys
         let mut best = fight0;
+        let mut split = String::new();
         for (ci, stream) in self.constructor_streams(g, eco, lab, pos).iter() {
             let Some(c) = self.def(*ci) else { continue };
-            let stream = stream.clone();
             let by_m = metal / c.cost_m.max(f32::EPSILON);
             let afford = if c.cost_e > 0.0 {
                 by_m.min(energy / c.cost_e)
@@ -3030,24 +3043,47 @@ impl Brain {
             };
             // its energy at the converter's rate (its metal is paid out of the fighters' metal)
             let e_cost = c.cost_e / ev;
-            let mut jobs = 0.0;
+            // the jobs of the first s constructors, s up to what the metal pays for and while each adds
+            let mut js = vec![0.0f32];
             for (i, &gain) in stream.iter().enumerate() {
-                let part = (afford - i as f32).min(1.0);
-                if part <= 0.0 {
+                if i as f32 + 1.0 > afford || gain - e_cost <= 0.0 {
                     break;
                 }
-                jobs += (gain - e_cost) * part;
-                let k = i as f32 + part;
-                let rest = fight_of(
-                    (metal - k * c.cost_m).max(0.0),
-                    (energy - k * c.cost_e).max(0.0),
-                );
-                let total = jobs + if rest > f32::MIN { rest } else { 0.0 };
-                if total <= best {
-                    break;
-                }
-                best = total;
+                js.push(js[i] + gain - e_cost);
             }
+            // the split against their best reply, for each fighter of this lab (`split_value`)
+            for d in lab.options.iter().filter_map(|&o| self.def(o)).filter(|d| d.mobile && self.is_fighter(d)) {
+                let key = (
+                    lab.id,
+                    c.id,
+                    d.id,
+                    metal.to_bits(),
+                    energy.to_bits(),
+                    span.to_bits(),
+                    js.last().copied().unwrap_or(0.0).to_bits(),
+                );
+                let (v, si, ti, r) = match self.kept(&self.split_cache, &key) {
+                    Some(v) => v,
+                    None => {
+                        let v = self.split_value(g, d, c, metal, energy, &js, span, lab.build_speed);
+                        self.split_cache.put(key, v);
+                        v
+                    }
+                };
+                if v > best {
+                    best = v;
+                    split = format!(
+                        "{} {si}x{} +{} | them {ti} +{}",
+                        lab.name,
+                        c.name,
+                        d.name,
+                        self.def(r).map_or("-", |x| x.name.as_str())
+                    );
+                }
+            }
+        }
+        if !split.is_empty() {
+            *self.split_note.borrow_mut() = split;
         }
         // a lab with constructors and no job for them makes nothing worth its metal: nothing, not f32::MIN
         if best == f32::MIN

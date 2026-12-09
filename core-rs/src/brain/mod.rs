@@ -406,7 +406,11 @@ pub struct Brain {
     /// `lab_output_value`'s fighters of a metal and energy in a lab's kinds (lab def, metal, energy, metal price, store room)
     pub fight_of_cache: memo::Memo<(i32, u32, u32, u32, u32), f32>,
     /// a fighter kind's force value at a whole count, for the frame (`lab_output_value`)
-    pub whole_force_cache: memo::Memo<(i32, i32), f32>,
+    pub whole_force_cache: memo::Memo<(i32, i32), (f32, f32)>,
+    /// `split_value` per (lab, constructor, fighter, metal, energy, span, jobs), for the frame
+    pub split_cache: memo::Memo<(i32, i32, i32, u32, u32, u32, u32), (f32, usize, usize, i32)>,
+    /// the last lab split weighed (`lab_output_value`), for the lab's note
+    pub split_note: std::cell::RefCell<String>,
     /// an extractor spot's hold this frame, the same from every lab site and lab: (spot x, z, extractor def) -> (held,
     /// towered, back, won, its life). Worked out again for every site, the lab pick took 40 ms a call on Comet Catcher
     /// Remake (rs264 4:24 `lab=32349/750`), the game at a third of real time
@@ -432,6 +436,9 @@ pub struct Brain {
     /// the start's walks from each candidate to its places, by builder kind (`start::walks_from`): bounded by the
     /// candidates of the boxes
     pub start_walks: memo::Memo<(i32, i32, i32, i32), std::rc::Rc<Vec<f32>>>,
+    /// how far the map is for a unit kind (`start::map_reach`): the mean seconds from our start to the metal spots and the
+    /// share of them it reaches, a fact of the map and the kind, kept for the game
+    pub map_reach: memo::Memo<i32, (f32, f32)>,
     /// what each commander kind builds on the way in the start model (`start::places`), made once from fixed facts: one
     /// entry a commander kind
     pub places_kept: memo::Memo<i32, std::rc::Rc<(Vec<start::Item>, f32)>>,
@@ -1073,6 +1080,8 @@ impl Brain {
             fighter_vals: memo::Memo::new("fighter_vals", memo::Forget::Frame),
             fight_of_cache: memo::Memo::new("fight_of_cache", memo::Forget::Frame),
             whole_force_cache: memo::Memo::new("whole_force_cache", memo::Forget::Frame),
+            split_cache: memo::Memo::new("split_cache", memo::Forget::Frame),
+            split_note: Default::default(),
             spot_hold_cache: memo::Memo::new("spot_hold_cache", memo::Forget::SpotNews),
             cv_spot_cache: memo::Memo::new("cv_spot_cache", memo::Forget::SpotNews),
             enemy_cache: Default::default(),
@@ -1085,6 +1094,7 @@ impl Brain {
             their_route: Default::default(),
             route_walks: memo::Memo::new("route_walks", memo::Forget::Never),
             start_walks: memo::Memo::new("start_walks", memo::Forget::Never),
+            map_reach: memo::Memo::new("map_reach", memo::Forget::Never),
             places_kept: memo::Memo::new("places_kept", memo::Forget::Never),
             ground: Default::default(),
             coarse: memo::Memo::new("coarse", memo::Forget::Never),

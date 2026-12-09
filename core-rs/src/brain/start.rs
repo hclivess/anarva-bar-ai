@@ -1039,6 +1039,45 @@ pub(super) fn walk_len(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, goal:
 
 /// `walk_len` over the ground model, not counted on its own: a read of the field kept to `to` at `from` (~0.24 us,
 /// v1a02's start: 287,877 in 69 ms), for a part that counts the reads it makes as one (`walks_from`)
+/// How far this map is for a unit kind: the mean seconds `d` takes from our start to the map's metal spots over the ground
+/// read once (its climb limit and its terrain's pace, `ground::speed_mod`), and the share of the spots it reaches at all.
+/// The fights of a 1v1 are for the spots (raids on extractors, holding them): a kind that takes long to cross the map is
+/// at fewer of them for its metal, one that can't climb to some is at none of those. A fact of the map and the kind, worked
+/// out once for the game: one field to our start per move type, every spot read from it
+pub(super) fn map_reach(b: &Brain, g: &Game, d: &Def) -> (f32, f32) {
+    if let Some(v) = b.map_reach.peek(&d.id) {
+        return v;
+    }
+    let n = b.spots.len();
+    let v = if n == 0 || d.speed <= 0.0 {
+        (0.0, 1.0)
+    } else {
+        let walk = |p: Vec3| -> Option<f32> {
+            if d.path_type < 0 || !ground_of(b, g).knows(d.path_type) {
+                Some(p.d2(&b.home))
+            } else {
+                walk_len_in(b, g, d.path_type, p, b.home, 0.0)
+            }
+        };
+        let lens: Vec<f32> = b.spots.iter().filter_map(|s| walk(s.pos)).collect();
+        let secs = lens.iter().sum::<f32>() / lens.len().max(1) as f32 / d.speed;
+        (secs, lens.len() as f32 / n as f32)
+    };
+    // against the straight line at full speed: what the ground (climb, terrain) adds for this kind
+    let line = b.spots.iter().map(|s| s.pos.d2(&b.home)).sum::<f32>() / n.max(1) as f32 / d.speed.max(f32::EPSILON);
+    g.log(&format!(
+        "[ANV-MAPREACH] {} speed={:.0} climb={:.3} spots={n} reached={:.2} secs={:.1} line={line:.1} ground={}",
+        d.name,
+        d.speed,
+        d.max_slope,
+        v.1,
+        v.0,
+        d.path_type >= 0 && ground_of(b, g).knows(d.path_type)
+    ));
+    b.map_reach.put(d.id, v);
+    v
+}
+
 fn walk_len_in(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, goal: f32) -> Option<f32> {
     let (co, f) = walk_field(b, g, pt, to)?;
     let (w, h) = (ground_of(b, g).w, ground_of(b, g).h);
