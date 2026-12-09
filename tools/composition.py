@@ -66,7 +66,16 @@ def ours(run):
     try:
         with urllib.request.urlopen(f"http://localhost:8790/api/view/built?run={name}", timeout=60) as r:
             return [(int(s), u) for s, u in json.load(r)["value"]]
-    except OSError:
+    except (OSError, KeyError, ValueError, TypeError):
+        # an in-memory game (runs/sim/<name>): the world's `done` lines, team 0 (ours)
+        truth = Path(run) / "g00" / "truth.txt"
+        if truth.exists():
+            rows = []
+            for line in open(truth, encoding="utf-8", errors="replace"):
+                p = line.split()
+                if len(p) >= 5 and p[0] == "done" and p[2] == "0":
+                    rows.append((int(p[1]) // 30, p[4]))
+            return rows
         # without the server: the harness's built lines in the infolog
         rows = []
         for line in open(Path(run) / "g00" / "infolog.txt", encoding="utf-8", errors="replace"):

@@ -402,7 +402,7 @@ fn value_why(
     // the commander first builds the places in its reach and the lab (`opening`): the first constructor stands after
     // both, and the route walks from the start after the lab
     let (near, lab) = opening(b, com, c, &items, &net, &|i| lim[i]);
-    let first_con = first_con_of(b, com).map(|(_, s, u)| (lab + s, u));
+    let first_con = first_con_of(b, com).map(|(_, s, u)| (lab + s, u, s));
     // and in a game of two, what they hold counts against us as much as what we hold counts for us: a place the
     // commander leaves is the first constructor's if it is there first, else their income from when they stand on it
     // (the winners took the contested middle first and the safe corner last)
@@ -410,13 +410,14 @@ fn value_why(
     // them, as theirs (`their_times`): a place is the constructors' by the first one's straight walk to it from the start
     // (`walks_from`, made once per candidate). Walked as one route per candidate, the start search made 279,713 walk
     // calls in its minute (perf_check on v1a04, 2026-12-09), and every place off the route read as theirs
-    let mut con_t = vec![f32::INFINITY; n];
-    if let Some((t, u)) = first_con {
-        let w0 = walks_from(b, g, u, c, &items);
-        for i in (0..n).filter(|i| !near.iter().any(|x| x.0 == *i)) {
-            con_t[i] = t + w0[i] + items[i].2 / u.build_speed.max(f32::EPSILON);
+    let con_t = match first_con {
+        Some((t, u, every)) => {
+            let w0 = walks_from(b, g, u, c, &items);
+            let skip: Vec<bool> = (0..n).map(|i| near.iter().any(|x| x.0 == i)).collect();
+            fleet_times(u, &items, &w0, t, every, &skip, h)
         }
-    }
+        None => vec![f32::INFINITY; n],
+    };
     let left_to: Vec<(f32, String)> = (0..n)
         .map(|i| {
             let theirs = their_t[i];
@@ -424,12 +425,12 @@ fn value_why(
             let ours = con_t[i];
             let (x, z) = (items[i].0.x, items[i].0.z);
             if ours < theirs && ours < ally && ours < h && net(i, ours) > 0.0 {
-                (net(i, ours), format!("con({x:.0},{z:.0})@{ours:.0}"))
+                (net(i, ours) - net(i, theirs.min(h)), format!("con({x:.0},{z:.0})@{ours:.0}"))
             } else if ally < theirs && ally < h {
                 // our side's either way: the same for every start of ours
                 (0.0, format!("ally({x:.0},{z:.0})@{ally:.0}"))
             } else if theirs < h && net(i, theirs) > 0.0 {
-                (-net(i, theirs), format!("them({x:.0},{z:.0})@{theirs:.0}"))
+                (-(net(i, theirs) - net(i, ours.min(h))), format!("them({x:.0},{z:.0})@{theirs:.0}"))
             } else {
                 (0.0, String::new())
             }
@@ -470,8 +471,16 @@ fn value_why(
         step_memo.borrow_mut()[a * n + i] = Some(v);
         v
     };
-    // what taking a place adds over leaving it (to the constructor or to them)
-    let gain = |i: usize, t: f32| net(i, t) - left_to[i].0;
+    // what taking a place adds over leaving it (to the constructor or to them): a place both sides reach is worth to the
+    // start what the first side's lead earns, from when the first side builds it to when the other side could stand on
+    // it. Past that it is fought over by the armies whichever start was taken, so no start buys it. Counted as held to the
+    // horizon by whoever is there first, the race of the first constructors to the middle was decided by seconds and
+    // worth more than the start's own spots. v1a23: `cand (942,2538) v=-7621 near=3006 left-=-35285` against `(1378,4132)
+    // v=3830 near=-0 left-=-29437`. The places that flipped were the middle's, by 1-47 s (`them(3824,4272)@151` against
+    // `con(3824,4272)@127`). The commander was sent where no extractor was in its build reach: first extractor 1:20,
+    // metal income 2.0 at 1:00. The Comet Catcher 1v1 winners start at (936,2562) and (957,2517), extractors at 0:09 and
+    // 0:16, income 8.9 at 1:00 (runs/replays.db 18a2046b, 57d1df6a)
+    let gain = |i: usize, t: f32| net(i, t) - net(i, their_t[i].min(h)) - left_to[i].0;
     // the places in reach, taken before the lab
     let near_sum: f32 = near.iter().map(|&(i, t)| gain(i, t)).sum();
     // a route's worth from a point reached (the place it stands at, the clock, the worth so far), each place after it
@@ -772,12 +781,18 @@ fn their_times(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h: f32) 
             // first constructor's straight walk to it from the start, as if one went to each. Walked as one route, every
             // place off it read as never theirs: each deadline went to the horizon and the route search grew to all 72
             // places of the map, ~1 s a candidate (sim, v1a22 tape, 2026-12-09)
-            if let Some((ct, u)) = first_con_of(b, their).map(|(_, c, u)| (lab + c, u)) {
-                for (i, ti) in t.iter_mut().enumerate() {
-                    *ti = ti.min(
-                        ct + { let _t = super::econ::TimeOnDrop::new(b, "start.their_con"); walk(u, &q, &items[i].0) }
-                            + items[i].2 / u.build_speed.max(f32::EPSILON),
-                    );
+            // (their constructors as ours: `fleet_times`, from their start after their commander's opening)
+            if let Some((ct, every, u)) = first_con_of(b, their).map(|(_, c, u)| (lab + c, c, u)) {
+                let w0: Vec<f32> = items
+                    .iter()
+                    .map(|it| { let _t = super::econ::TimeOnDrop::new(b, "start.their_con"); walk(u, &q, &it.0) })
+                    .collect();
+                // (the places their commander builds before the lab are its; the rest of its route is no claim: it walked to
+                // 77 of the map's 80 places by the horizon, and those skipped left their constructors three)
+                let skip: Vec<bool> = t.iter().map(|&x| x <= lab).collect();
+                let f = fleet_times(u, items, &w0, ct, every, &skip, h);
+                for (ti, fi) in t.iter_mut().zip(f) {
+                    *ti = ti.min(fi);
                 }
             }
             t
@@ -1151,6 +1166,40 @@ pub(super) fn walk_kept(b: &Brain, pt: i32, to: Vec3) -> bool {
     let pt = b.ground.get().map_or(pt, |gr| gr.canon(pt));
     let key = (pt, ((to.z / super::ground::SQ) as u32) << 16 | (to.x / super::ground::SQ) as u32);
     b.coarse.has(&pt) && b.coarse_fields.has(&key)
+}
+
+/// When a side's constructors stand on each place: the lab turns them out one after another (the first at `first`, then
+/// one each `every` seconds), and each takes one place at a time, the nearest first, as the winners' first constructors
+/// claim the spots nearest their base before the far ones. A constructor sets out from the start (`w0`, the walk along
+/// the engine's path) and from a place it built walks the straight line to the next (`least_s`: no engine question).
+/// One constructor standing at every place at once (a straight walk to each from the start) made the start's value a
+/// race of two constructors to dozens of places, decided by seconds: v1a23 `cand (942,2538)` lost 13,000 of value
+/// against `(1378,4132)` on fifteen middle places reached 1-47 s apart. `skip`: places another builder takes first.
+/// Bounded by the places: a constructor is added only while one is needed and out before the horizon
+#[allow(clippy::too_many_arguments)]
+fn fleet_times(u: &Def, items: &[Item], w0: &[f32], first: f32, every: f32, skip: &[bool], h: f32) -> Vec<f32> {
+    let n = items.len();
+    let build = |i: usize| items[i].2 / u.build_speed.max(f32::EPSILON);
+    let mut order: Vec<usize> = (0..n).filter(|&i| !skip[i] && w0[i].is_finite()).collect();
+    order.sort_by(|&a, &c| w0[a].total_cmp(&w0[c]).then(a.cmp(&c)));
+    // (free at, where: None for the start)
+    let mut cons: Vec<(f32, Option<usize>)> = Vec::new();
+    let mut t = vec![f32::INFINITY; n];
+    for i in order {
+        let at = |c: &(f32, Option<usize>)| c.0 + c.1.map_or(w0[i], |j| least_s(u, &items[j].0, &items[i].0)) + build(i);
+        let mut best = cons.iter().enumerate().map(|(k, c)| (at(c), k)).min_by(|a, b| a.0.total_cmp(&b.0));
+        let next = first + cons.len() as f32 * every.max(1.0 / super::FPS);
+        if next < h && best.is_none_or(|b| at(&(next, None)) < b.0) {
+            cons.push((next, None));
+            best = Some((at(&(next, None)), cons.len() - 1));
+        }
+        let Some((ti, k)) = best else { continue };
+        if ti < h {
+            t[i] = ti;
+            cons[k] = (ti, Some(i));
+        }
+    }
+    t
 }
 
 /// The least seconds `walk_s` can give: the straight line less the reach at each end (the engine's path stops within

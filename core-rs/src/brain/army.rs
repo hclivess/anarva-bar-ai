@@ -744,14 +744,41 @@ impl Brain {
         // army at 2:00), the bound never acted, and the commander built the middle's Floating Converters at 1:43-3:31 on
         // `com_risk=3-205`. What we have seen is already off `unplaced`; what is left we can't rule out, whatever we saw
         let bound_m = budget.max((unplaced + shown).min((made - dead).max(shown)));
-        let n: f32 = them.iter().map(|p| p.1).sum();
-        let mean_cost = them
+        // the army we meet: what we see of it, unit for unit, and the rest of the budget - metal we know they have and
+        // have not seen - spread over every fighter their labs can make, by metal, as no look has ruled any of them out.
+        // Spread over the mix seen instead, the two Grunts in sight stood for the whole army, the labs massed their answer
+        // and met what we had not seen with it (v1a23: Skaters x3-7 to 6:00, Hammers x46-68 from 14:00 to 30:00 while
+        // BARb went to tier 2; owner, 2026-12-09: "think about building a balanced mix because you wont be able to react
+        // fast enough if your scouting skill is trash"). The more we look, the more of it is what we saw
+        let seen_now: f32 = seen
             .iter()
             .filter_map(|&(t, w)| self.def(t).map(|d| w * d.cost_m))
-            .sum::<f32>()
-            / n.max(f32::EPSILON);
-        let k = budget / mean_cost.max(f32::EPSILON) / n.max(f32::EPSILON);
-        let scaled: Vec<(i32, f32)> = them.iter().map(|&(t, w)| (t, w * k)).collect();
+            .sum();
+        let open: Vec<&Def> = self
+            .their_options()
+            .into_iter()
+            .filter_map(|o| self.def(o))
+            .filter(|d| self.is_fighter(d) && d.cost_m > 0.0 && (d.flies || self.reach.contains(&d.path_type)))
+            .collect();
+        let rest = (budget - seen_now).max(0.0);
+        let mut mix: std::collections::BTreeMap<i32, f32> = seen.iter().copied().collect();
+        if open.is_empty() {
+            // nothing they can make is known: the mix seen (or the fallback `them`) stands for it, as before
+            let n: f32 = them.iter().map(|p| p.1).sum();
+            let mean_cost = them
+                .iter()
+                .filter_map(|&(t, w)| self.def(t).map(|d| w * d.cost_m))
+                .sum::<f32>()
+                / n.max(f32::EPSILON);
+            let k = budget / mean_cost.max(f32::EPSILON) / n.max(f32::EPSILON);
+            mix = them.iter().map(|&(t, w)| (t, w * k)).collect();
+        } else {
+            let each = rest / open.len() as f32;
+            for d in &open {
+                *mix.entry(d.id).or_default() += each / d.cost_m;
+            }
+        }
+        let scaled: Vec<(i32, f32)> = mix.into_iter().filter(|p| p.1 > 0.0).collect();
         let fe = self.force_on(&scaled, &base, &us);
         // the mix the budget is spread over, each kind with its count, its dps on us and its hp: what makes the force
         // (rs091:  from , and the log could not say which units made it)
