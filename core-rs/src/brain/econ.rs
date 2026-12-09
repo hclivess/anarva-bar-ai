@@ -3034,7 +3034,7 @@ impl Brain {
             self.fight_of_cache.put(key, v);
             v
         };
-        let (fight0, best_d) = fight_of(metal, energy);
+        let (fight0, _) = fight_of(metal, energy);
         // a lab makes constructors and fighters of the rest of the metal, not one or the other: as many constructors as
         // add more by their jobs (`constructor_stream`, each later one's gain) than the fighters their metal would have
         // made (rs228: the advanced lab's Advanced Construction Bot never counted beside its fighters; gate21: one counted,
@@ -3062,11 +3062,14 @@ impl Brain {
                 }
                 js.push(js[i] + gain - e_cost);
             }
-            // the split against their best reply, for the fighter this metal makes best (`split_value`). Weighed for every
-            // fighter of the lab, each at every metal level a builder's pick asked, it ran 35,826 times a game minute
-            // (v1a04 replayed, 41:00, `lab.split`): the others already lost to it at this metal, and the constructors
-            // take the same metal from each
-            for d in self.def(best_d).filter(|d| d.mobile && self.is_fighter(d)) {
+            // the split against their best reply (`split_value`), for the lab's fighter by that same measure: chosen once
+            // until the news, every fighter weighed at the metal of the first look, and the one kept for the other metal
+            // levels. Weighed for every fighter at every metal level a builder's pick asked, it ran 35,826 times a game
+            // minute (v1a04 replayed, 41:00, `lab.split`); weighed only for the fighter `fight_of` ranks first (its
+            // whole-game force, not the split against their reply), the Vehicle Plant read with a Pincer, the Bot Lab
+            // with a Centurion and the Hovercraft Platform first at 0:36 (v1a31 f=1: `split=armvp 3xarmbeaver +armpincer`;
+            // the 3 same-map winners: a Vehicle Plant, Rovers)
+            let split_of = |d: &Def| -> (f32, usize, usize, i32) {
                 let key = (
                     lab.id,
                     c.id,
@@ -3076,15 +3079,25 @@ impl Brain {
                     span.to_bits(),
                     js.last().copied().unwrap_or(0.0).to_bits(),
                 );
-                let (v, si, ti, r) = match self.kept(&self.split_cache, &key) {
-                    Some(v) => v,
-                    None => {
-                        let _ts = TimeOnDrop::new(self, "lab.split");
-                        let v = self.split_value(g, d, c, metal, energy, &js, span, lab.build_speed);
-                        self.split_cache.put(key, v);
-                        v
-                    }
-                };
+                if let Some(v) = self.kept(&self.split_cache, &key) {
+                    return v;
+                }
+                let _ts = TimeOnDrop::new(self, "lab.split");
+                let v = self.split_value(g, d, c, metal, energy, &js, span, lab.build_speed);
+                self.split_cache.put(key, v);
+                v
+            };
+            let fighter = self.memo(&self.split_fighter, (lab.id, c.id), "lab.fighter", -1, || {
+                lab.options
+                    .iter()
+                    .filter_map(|&o| self.def(o))
+                    .filter(|d| d.mobile && self.is_fighter(d))
+                    .map(|d| (split_of(d).0, d.id))
+                    .max_by(|a, b| a.0.total_cmp(&b.0))
+                    .map_or(-1, |x| x.1)
+            });
+            for d in self.def(fighter) {
+                let (v, si, ti, r) = split_of(d);
                 if v > best {
                     best = v;
                     split = format!(

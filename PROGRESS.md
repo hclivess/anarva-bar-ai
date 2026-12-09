@@ -6,6 +6,35 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-09: v1a31 lost 19:14; the lab's fighter chosen by the split's own measure
+
+**v1a31 (real, Armada vs BARb Cortex, Comet Catcher Remake 1.8): lost at 19:14**, the commander killed by Thugs at home;
+17.8k metal lost, 2.3k killed. Below the 3 same-map winners on both economy and army from 3:00
+(`docs/spectator/v1a31.md`).
+- The first lab was a Hovercraft Platform at 0:36, before any extractor or energy (income 2.0 / 30 at 1:00; winners 8.9 / 70,
+  their Vehicle Plant at 70-82 s after 3 extractors and 2 energy). At f=1 the Hovercraft Platform scored v=6844, the Vehicle
+  Plant 4370: `split=armvp 3xarmbeaver +armpincer`, `split=armhp 3xarmch +armsh`. The split was weighed only for the fighter
+  `fight_of` ranks first by its whole-game force, which for the Vehicle Plant was the amphibious Pincer, not what the split
+  against their reply would field (the winners: 10-11 Rovers by 3:00).
+- One Grunt from 3:03 took the extractors while the commander held 760 away (`[ANV-SAFE] hold t_kill=1.3 reach=false`):
+  0 extractors at 4:00 and 6:00 (winners 7 and 15). Metal store full 13:00-15:00 with one lab.
+- Same-map winners, metal income / extractors / army metal: 4:00 4.3/0/270 against 15.8/7/547; 8:00 11.5/4/0 against
+  41.0/17/2843; 12:00 43.0/17/1250 against 54.8/25/3881. Worst frame 31 ms, no part near 13,000 calls.
+
+Changes:
+- **The lab's fighter is chosen by the split's own measure** (`lab_output_value`): every fighter of the lab weighed by
+  `split_value` against their best reply once until the news (`split_fighter`, `Forget::News`), the best kept for the
+  other metal levels. In memory (bb31, tape_0): the Vehicle Plant first at 101 s after 2 extractors and 5 energy, weighed
+  `4xarmcv +armsam`; metal income 13.5 at 3:00 and 22.7 at 5:00 (winners 13.5 and 22.7), army 1251 at 5:00 (winners
+  772); won at 15:32.
+- **A found site is kept on unchanged ground** (`Brain::site`, `site_ok`): the same def from the same place with nothing
+  begun, no wreck come and the lab sites unchanged is that site again at any radius that reaches it. Worked out afresh,
+  two Energy Converter picks from home took 28 ms of a 37 ms frame (v1a04 replayed, 12:00).
+- `perf_check` prints the worst frame's 20 heaviest parts, not 10.
+- Gate: `perf_check runs/v1a04/g00:0 --to 41:00` PASS at 31 and 32 ms, FAIL once at 38 ms, every time on the same frame
+  (37:00, one builder's pick: `lab` 15 ms, `after` 12 ms). The base commit read 33 and 30. Still open there: each lab's
+  constructor streams are worked out at two prices on each piece of news (`lab.cv` 32 calls, 10 ms).
+
 ## 2026-12-09: the perf gate passes again before v1a31
 
 `perf_check runs/v1a04/g00:0 --to 41:00` failed after 092a323. The installed code a5df419 also failed (35 ms at 33:00).

@@ -289,7 +289,7 @@ def main():
         for f, total, own, en, w, over in bad:
             print(f"  {f / FPS / 60:5.0f}:00  total={total / 1000:6.1f} s  worst={w:4d} ms  over={over:4d} frames "
                   f"(> {FRAME_MS:.1f} ms)  own={own} enemies={en}")
-            jobs = worst_jobs.get(f, "").split(",")[:10]
+            jobs = worst_jobs.get(f, "").split(",")[:20]
             if jobs and jobs[0]:
                 print(f"         worst frame: {' '.join(jobs)}")
         top = parts.get(heavy[0], [])[:12]

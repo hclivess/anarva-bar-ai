@@ -196,6 +196,9 @@ pub struct Brain {
     /// and how far. Asked again on the same ground, as near and no farther, it finds nothing again (vs103 replayed,
     /// 15:00: an Advanced Solar searched in every pick with no site, 100 wall checks and 29 ms on one frame)
     pub site_fail: std::cell::RefCell<BTreeMap<i32, ((u64, u64), Vec3, f32)>>,
+    /// def -> the site found last, from where, on what ground (`base_gen`, a wreck come, the lab sites held): one from
+    /// the same place on the same ground is that site again at any radius that reaches it (`Brain::site`)
+    pub site_ok: std::cell::RefCell<BTreeMap<i32, ((u64, u64, usize), Vec3, Vec3)>>,
     /// `walls_any`'s answers (`walls_kept`): the hash of our grounds (`own_bodies`) last seen and those grounds, and per
     /// walker widths and footprint the answer with the ground it read. A pocket is a fact of those grounds and the
     /// footprint alone, so it is asked again only when a ground within its reach came or went; the same Construction
@@ -409,6 +412,8 @@ pub struct Brain {
     pub whole_force_cache: memo::Memo<(i32, i32), (f32, f32)>,
     /// `split_value` per (lab, constructor, fighter, metal, energy, span, jobs), for the frame
     pub split_cache: memo::Memo<(i32, i32, i32, u32, u32, u32, u32), (f32, usize, usize, i32)>,
+    /// Each lab's fighter beside each constructor kind, by the split's own measure (`split_value`), until the news
+    pub split_fighter: memo::Memo<(i32, i32), i32>,
     /// the last lab split weighed (`lab_output_value`), for the lab's note
     pub split_note: std::cell::RefCell<String>,
     /// an extractor spot's hold this frame, the same from every lab site and lab: (spot x, z, extractor def) -> (held,
@@ -1004,6 +1009,7 @@ impl Brain {
             static_gone: 0,
             site_miss: Default::default(),
             site_fail: Default::default(),
+            site_ok: Default::default(),
             wall_seen: Default::default(),
             path_cache: memo::Memo::new("path_cache", memo::Forget::Unused),
             ground_walks: memo::Memo::new("ground_walks", memo::Forget::Unused),
@@ -1081,6 +1087,7 @@ impl Brain {
             fight_of_cache: memo::Memo::new("fight_of_cache", memo::Forget::Frame),
             whole_force_cache: memo::Memo::new("whole_force_cache", memo::Forget::Frame),
             split_cache: memo::Memo::new("split_cache", memo::Forget::Frame),
+            split_fighter: memo::Memo::new("split_fighter", memo::Forget::News),
             split_note: Default::default(),
             spot_hold_cache: memo::Memo::new("spot_hold_cache", memo::Forget::SpotNews),
             cv_spot_cache: memo::Memo::new("cv_spot_cache", memo::Forget::SpotNews),

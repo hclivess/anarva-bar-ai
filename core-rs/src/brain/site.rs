@@ -641,7 +641,23 @@ impl Brain {
             self.site_miss.borrow_mut().insert(def);
             return None;
         }
+        // a site found from here on this ground is found again at any radius that reaches it: what takes ground (a building
+        // of ours begun, a wreck come, a lab's site held) is in the key. Worked out afresh at each pick, the lanes, the
+        // wall floods and the side searches after the engine's answer were 28 ms of a 37 ms frame for two Energy
+        // Converter picks from home (v1a04 replayed, 12:00)
+        let taken = (self.base_gen, self.wreck_gen, self.lab_sites.borrow().len());
+        if let Some(&(_, _, p)) = self
+            .site_ok
+            .borrow()
+            .get(&def)
+            .filter(|(k, a, p)| *k == taken && a.x == at.x && a.z == at.z && p.d2(&at) <= radius)
+        {
+            return Some(p);
+        }
         let p = self.site_in(g, def, at, radius);
+        if let Some(q) = p {
+            self.site_ok.borrow_mut().insert(def, (taken, at, q));
+        }
         if p.is_none() {
             self.site_miss.borrow_mut().insert(def);
             self.site_fail.borrow_mut().insert(def, (ground, at, radius));
