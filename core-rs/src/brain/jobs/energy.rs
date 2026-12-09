@@ -45,7 +45,10 @@ impl Brain {
                     // was searched for nothing. The horizon's whole walk (8,051) walked the void between Comet Catcher's
                     // asteroids ring by ring for an Advanced Solar that paid nowhere at pE 0.017: 3,690 squares asked of the
                     // engine, 20.6 ms of a 37 ms frame (v1a04 replayed, f=34201)
-                    let tb = self.build_secs(eco, b.build_speed, d);
+                    // built with every spare builder's help and the turrets' at home, as `job_lab` weighs a lab: at the
+                    // builder's own pace a Fusion took longer than the horizon and was never weighed (sim fixA 17:00-40:00:
+                    // `energy and metal short: armfus,...` with 23 Advanced Constructors, 27 turrets, 0 Fusions, 67 Solars)
+                    let tb = self.build_secs(eco, b.build_speed + self.spare_bp(bid, self.home, d), d);
                     let ratio = if eco.dem_e > 0.0 { eco.dem_m / eco.dem_e } else { 0.0 };
                     let need = |cost: f32, price: f32| if er * price > 0.0 { cost / (er * price) } else { f32::INFINITY };
                     let left = need(eco.cost(d), eco.p_e.max(eco.e_floor)).min(need(d.value(ev), ratio.max(eco.e_floor)));
@@ -53,7 +56,12 @@ impl Brain {
                     if !(walk >= 0.0) {
                         return Then::NextOption;
                     }
-                    (self.home, b.build_distance + b.speed * walk)
+                    // the help stands at home, so the search reaches only as far as the builder pays walking alone: at the
+                    // helpers' pace the radius grew and the engine's site search with its square (v1a04 replayed, 13:00:
+                    // one search 36 ms, 27 of them the energy kind's). A build that pays only with help is sought at home,
+                    // within the builder's reach and its own footprint
+                    let alone = (h - self.build_secs(eco, b.build_speed, d) - left).max(0.0);
+                    (self.home, b.build_distance + (d.xsize.max(d.zsize) * 8) as f32 + b.speed * alone)
                 }
             };
             // a stand in the water is the site: the engine took the whole footprint there (`can_build_at` above). Its
@@ -77,7 +85,7 @@ impl Brain {
                 return Then::NextOption;
             };
             let tt = self.travel_secs(g, b, o.pos, pos);
-            let tb = self.build_secs(eco, b.build_speed, d);
+            let tb = self.build_secs(eco, b.build_speed + self.spare_bp(bid, pos, d), d);
             // energy lets our spending run only for the part of the shortage still open (the demand less the income,
             // what is being built and the stock spread over the time left); beyond it, it is worth what a converter
             // makes of it

@@ -368,7 +368,7 @@ pub struct Brain {
     /// worked out from it (`metal_flow_read`)
     pub mm_use_seen: std::cell::Cell<(f32, i32)>,
     /// the team's metal income when the extractors' makes were last asked in a stall (`metal_flow_read`)
-    pub stall_inc_seen: std::cell::Cell<(u32, i32)>,
+    pub stall_inc_seen: std::cell::Cell<(u32, i32, i8)>,
     /// the least energy in store over a team update: (the update, its least so far, the last update's least)
     pub e_low: std::cell::Cell<(i32, f32, f32)>,
     /// The tower job's buildings behind a site (its `behind`), by site, the tower's reach and the raid's reach (their bits):
@@ -1012,7 +1012,7 @@ impl Brain {
             flow_seen: std::cell::Cell::new(None),
             make_seen: Default::default(),
             mm_use_seen: std::cell::Cell::new((f32::NAN, i32::MIN / 2)),
-            stall_inc_seen: std::cell::Cell::new((u32::MAX, i32::MIN / 2)),
+            stall_inc_seen: std::cell::Cell::new((u32::MAX, i32::MIN / 2, 0)),
             e_low: std::cell::Cell::new((-1, 0.0, 0.0)),
             raid_first_cache: memo::Memo::new("raid_first_cache", memo::Forget::Update),
             front_cache: std::cell::Cell::new((-1, f32::NEG_INFINITY)),
@@ -1337,14 +1337,24 @@ impl Brain {
         // `UseResources` paid it at every slow update. Tested on the whole team's pull instead, every extractor was asked
         // again at each move of the income: 1,431 of 1,476 makes the answer they had (sim q19, team 0, 19:00)
         let low = { let (_, a, b) = self.e_low.get(); a.min(b) };
-        let flipped = if g.current(g.res_e) < g.pull(g.res_e) * crate::game::TEAM_UPDATE as f32 / 30.0 {
-            let now = g.income(g.res_m).to_bits();
-            let (was, at) = self.stall_inc_seen.get();
-            let at = if now != was { g.frame } else { at };
-            self.stall_inc_seen.set((now, at));
-            at
+        // and which way it moved: the engine pays the upkeep oldest first (`activeUnits` in creation order), so the paid
+        // extractors are the oldest ones and a stall moves the line between them. Income up, the line moved to younger
+        // ones: an extractor kept making still makes, only one kept at 0 can have come on; income down, the reverse.
+        // Asked again on every move whichever way, the stalled extractors' makes were 1,889 of 2,089 the answer they had
+        // (v1a04 replayed, 25:00, the Fusions raised with the helpers' build power drawing the store empty)
+        let (flipped, up) = if g.current(g.res_e) < g.pull(g.res_e) * crate::game::TEAM_UPDATE as f32 / 30.0 {
+            let inc_m = g.income(g.res_m);
+            let now = inc_m.to_bits();
+            let (was, at, dir) = self.stall_inc_seen.get();
+            let (at, dir) = if now != was {
+                (g.frame, if was == u32::MAX { 0 } else if inc_m > f32::from_bits(was) { 1 } else { -1 })
+            } else {
+                (at, dir)
+            };
+            self.stall_inc_seen.set((now, at, dir));
+            (at, dir)
         } else {
-            i32::MIN
+            (i32::MIN, 0)
         };
         // the converters' metal, worked out from the team's use the gadget publishes (`mmUse`, read once a team update):
         // the gadget spreads that use over the converters by efficiency, the best first, each to its capacity
@@ -1441,7 +1451,8 @@ impl Brain {
                 };
                 let last = kept.get(&u).copied();
                 if let Some((v, at, sure)) = last {
-                    if (sure && fixed && (paid || at >= flipped)) || g.frame - at < crate::game::TEAM_UPDATE {
+                    let unmoved = (up > 0 && v > 0.0) || (up < 0 && v <= 0.0);
+                    if (sure && fixed && (paid || at >= flipped || unmoved)) || g.frame - at < crate::game::TEAM_UPDATE {
                         return full(v, sure);
                     }
                 }

@@ -94,34 +94,7 @@ impl Brain {
                 // building (help), as a player puts every spare constructor on the advanced lab (rs078:
                 // `lab:armalab@2712,2664 ... left=11` at one builder's pace with metal banked 1596-2349 at 11-13 min and
                 // 26 builders; BARb's advanced lab at 13:39)
-                let spare: f32 = self
-                    .world
-                    .own
-                    .values()
-                    .filter(|q| {
-                        q.done
-                            && q.id != bid
-                            && !self.army.has(q.id)
-                            && matches!(q.job, Job::None | Job::Assist(_))
-                    })
-                    .filter_map(|q| self.def(q.def).filter(|qd| qd.builder && qd.mobile))
-                    .map(|qd| qd.build_speed)
-                    .sum::<f32>()
-                    // - and every construction turret whose reach covers the site: it helps any build in reach, as a
-                    // player puts the advanced lab beside the turrets. Left out, the Advanced Bot Lab was weighed at one
-                    // Construction Bot's 80 (`bp=80 t=421 left=143`) beside 22 turrets and never built (self40)
-                    + self
-                        .world
-                        .own
-                        .values()
-                        .filter(|q| q.done && q.id != bid)
-                        .filter_map(|q| {
-                            self.def(q.def)
-                                .filter(|qd| qd.builder && !qd.mobile && !qd.factory)
-                                .filter(|qd| q.pos.d2(&pos) <= qd.build_distance + (d.xsize.max(d.zsize) * 8) as f32 / 2.0)
-                        })
-                        .map(|qd| qd.build_speed)
-                        .sum::<f32>();
+                let spare = self.spare_bp(bid, pos, d);
                 let tb = self.build_secs(eco, b.build_speed + spare, d) * (1.0 - done_part);
                 let left = (h - tt - tb).max(0.0);
                 let inc = eco
@@ -433,5 +406,30 @@ impl Brain {
         } else {
             (made_free, e_free, 0.0)
         }
+    }
+}
+
+impl Brain {
+    /// The build power that helps a build of `d` at `pos` besides the builder `bid`'s own: every builder of ours with no job
+    /// of its own (they help the nearest unfinished building, as a player puts every spare constructor on the advanced lab;
+    /// rs078: `lab:armalab@2712,2664 ... left=11` at one builder's pace with metal banked 1596-2349 at 11-13 min and 26
+    /// builders) and every construction turret whose reach covers the site (left out, the Advanced Bot Lab was weighed at one
+    /// Construction Bot's 80, `bp=80 t=421 left=143`, beside 22 turrets and never built: self40)
+    pub(crate) fn spare_bp(&self, bid: i32, pos: crate::game::Vec3, d: &Def) -> f32 {
+        let _t = TimeOnDrop::new(self, "spare_bp");
+        self.world
+            .own
+            .values()
+            .filter(|q| q.done && q.id != bid)
+            .filter_map(|q| self.def(q.def).filter(|qd| qd.builder && !qd.factory).map(|qd| (q, qd)))
+            .filter(|(q, qd)| {
+                if qd.mobile {
+                    !self.army.has(q.id) && matches!(q.job, Job::None | Job::Assist(_))
+                } else {
+                    q.pos.d2(&pos) <= qd.build_distance + (d.xsize.max(d.zsize) * 8) as f32 / 2.0
+                }
+            })
+            .map(|(_, qd)| qd.build_speed)
+            .sum()
     }
 }

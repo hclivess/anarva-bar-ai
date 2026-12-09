@@ -5317,7 +5317,11 @@ impl Brain {
                 ("attack" | "raid", Some((v, _, _))) => (v.max(0.0), army_m),
                 // over the horizon, their walk here first (`base_loss`): at the bare dps every member read worth more
                 // home than any post while their army stood across the map
-                ("defend" | "intercept", _) => (base_loss(self.h) / self.h.max(1.0 / FPS), army_m),
+                // a retreat falls back to hold the base too: at 0 there a member's worth in the body was its idle worth
+                // alone, which against their whole army reads ~0 by the square law, so every unit went to a post, the body
+                // shrank, read weaker still and retreated again (v1a26 39:23: 136 units at six posts, 50 at one point,
+                // against `n=1` in the body on retreat; 43,498 metal lost in the next minute)
+                ("defend" | "intercept" | "retreat", _) => (base_loss(self.h) / self.h.max(1.0 / FPS), army_m),
                 _ => (0.0, army_m),
             };
             // a retreat runs, each as fast as it can; a fight is taken in formation, every member at its place when the

@@ -5186,8 +5186,15 @@ impl Brain {
             // go. A helper too: weighed with no job worth taking, it keeps helping whom it helps (the "helping" end of the
             // pick), so a new job of another's can't move it (gate14 replayed: 107 of 438 weighings again were a claim
             // alone, one of 300 more)
+            // one that found no job at all waits for something that could give it one: our buildings, wrecks, claims or the
+            // economy. An enemy seen or lost only makes jobs riskier, and in a fight at our base it changes every update:
+            // read too, the builders with nothing were weighed again at every turn, each pick walking every open spot for
+            // each extractor kind (v1a26 40:00-41:00: 138 of 221 searches found nothing, `mex.walk` 21,139 and `route_fire`
+            // 22,962 a minute against `CALLS_MAX`; 61 logged `weighed again: wrecks+base+enemies`)
+            let jobless = self.world.own.get(&bid).is_some_and(|o| o.job == Job::None);
             let same = self.weighed_on.get(&bid).is_some_and(|(was, saw)| {
-                (was.0, was.1, was.2, was.4) == (key.0, key.1, key.2, key.4)
+                (was.0, was.1, was.4) == (key.0, key.1, key.4)
+                    && (jobless || was.2 == key.2)
                     && (was.3 == key.3 || saw.iter().all(|c| self.claims.contains(c)))
             });
             if same {
@@ -6839,6 +6846,41 @@ impl Brain {
         // nearest site, as a player sent for an extractor takes the closest open spot: its best value then was a far
         // spot that kept nothing (`kept=0`, v=0, 148 s from our start at their base, sim dec12c)
         let decided = self.decided_now.get();
+        // a decided kind with no job paying is still a shortage to answer, and a frame of ours already going up that makes
+        // more of it per metal answers it better than one more of the kinds this builder can start: a player puts the
+        // tier-1 constructors on the Fusion going up, not on Solars beside it (v1a26 25:00-30:00: 91 Solar picks, 253
+        // of the game's 413 at `v<0` taken by the decision, `mInc=169` and the Advanced Solars and Fusions going up at
+        // home). The yield per metal from the defs, both in metal-equivalent: its energy at the energy's price and its metal
+        if decided && !jobs.iter().any(|j| j.value > 0.0) {
+            let _t = TimeOnDrop::new(self, "assist.frame");
+            let ev = self.defs.e_per_m.max(f32::EPSILON);
+            let per_m = |d: &Def| (energy_rate(d, g).max(0.0) / ev + d.make_m.max(0.0)) / d.cost_m.max(f32::EPSILON);
+            let best_job = jobs.iter().filter_map(|j| self.def(j.def)).map(|d| per_m(d)).fold(0.0f32, f32::max);
+            let frame = self.world.own.get(&bid).and_then(|o| self.def(o.def).map(|b| (o.pos, b))).and_then(|(at, b)| {
+                self.world
+                    .own
+                    .values()
+                    .filter(|q| !q.done)
+                    .filter(|q| self.def(q.def).is_some_and(|qd| !qd.mobile && qd.extracts <= 0.0 && per_m(qd) > best_job))
+                    .map(|q| (q.id, self.travel_secs(g, b, at, q.pos)))
+                    .filter(|x| x.1.is_finite())
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+            });
+            drop(_t);
+            if let Some((fr, tt)) = frame {
+                g.log(&format!(
+                    "[ANV-ASSIST] f={} u={bid} frame #{fr} t={tt:.0}: the decided kind yields less per metal ({best_job:.4})",
+                    g.frame
+                ));
+                g.repair(bid, fr, 0);
+                if let Some(o) = self.world.own.get_mut(&bid) {
+                    o.job = Job::Assist(fr);
+                    o.job_frame = g.frame;
+                }
+                self.search_end(bid, "assist");
+                return;
+            }
+        }
         let jobs = if decided && !jobs.iter().any(|j| j.value > 0.0) {
             jobs.into_iter().min_by(|a, b| a.busy.total_cmp(&b.busy)).into_iter().collect()
         } else {
