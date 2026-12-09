@@ -337,6 +337,48 @@ Against ours:
 
 ---
 
+## 7. Watched in memory: what the stock DLL asks and decides (2026-12-09)
+
+Since 3bc92d6 the in-memory world (`core-rs/src/play.rs`, `examples/play.rs --barb <dir>`) hosts BARb's own stock DLL
+(`AI/Skirmish/BARb/stable` of engine recoil_2026.09.03) as the opponent, with no engine. Every question it asks goes to
+the world, and an unanswered one is counted (`BARb unanswered (top)` at the end of the run). These are its reads and its
+choices as seen there. Each was checked against the upstream source (f4a6ca3a) or a real game.
+
+**Its start: it doesn't pick one.** Stock BARb's `CanChooseStartPos` is false. In a real game BAR's
+`game_initial_spawn.lua` places it at game start with `GuessStartSpot` (`common/lib_startpoint_guesser.lua` `GuessOne`):
+the free metal spot in its box nearest the most others. The world now does the same (`World::guess_start`), and it lands
+where the engine put the real BARb in v1a28 (6899, 684). A player picks a start from what the map gives; BARb takes the
+gadget's guess.
+
+**Its map: it reads what BAR's gadgets publish, not the ground.**
+- *Extractor spots* come from the game rules BAR's spot finder sets (`api_resource_spot_finder.lua` `setMexGameRules`:
+  `mex_count`, `mex_x/y/z/metal<i>`; read in `MetalManager.cpp:145-205`). Without them it falls back to its own analysis
+  of the metal map (`AnalyzeMap`, which needs `Map_getMaxResource`). Until the world answered them, the in-memory BARb
+  held 8 extractors at 18:00, while the real one in v1a28 held 22 at 17:00.
+- *Start boxes* come from Zero-K rules (`startbox_max_n`, `start_box_id`), unset in BAR, so it falls back to the setup
+  script's rectangles.
+- *Sight* comes from the engine's grids, which it reads whole: `Map_getLosMap`, `getRadarMap`, `getSonarMap` and the
+  mip levels (BAR `gamedata/modrules.lua`: los 3, air 4, radar 2). Left unanswered, it read an empty grid as full size
+  and crashed at about 5:00.
+- It asks for Zero-K's overdrive rules every economy step (`OD_energyIncome`, `OD_energyChange`, `extraMetalPull`,
+  `extraEnergyPull`): about 2,000 asks in 12 minutes for params BAR never sets. Its economy code was written for
+  another game.
+- Its heaviest question by far is `Unit_isNeutral`: 1.09 million asks in a 28-minute game (the first full run, before it was
+  answered), followed by `getFriendlyUnitsIn` (151,100) and `Unit_getCaptureProgress` (114,338). It asks the same
+  thing of the same units again and again, which Anarvā's own rules call querytardation.
+
+**Its opening lab is a weighted die.** `CFactoryData::GetFactoryToBuild` (`unit/FactoryData.cpp:86-105`) scores each
+factory `rand()·lenOffset + minOffset + importance·(map share + speed share)` and takes the best. The same game can
+open bots (v1a28, real) or aircraft (barb3, memory: an air plant at once, Shadows and air constructors; we shot down 36
+air constructors by 20:00 and it ended with no extractor alive). A player chooses the lab from what they see of the map
+and the enemy; BARb rolls for it. Any one game against it measures that roll as much as us, so memory games against it
+run in sets.
+
+**Its game is not reproducible.** The DLL's `rand()` and its worker threads make two runs from the same tape differ. The
+same holds in real games.
+
+---
+
 ## What Anarvā should adopt (as structure, not as numbers)
 
 Ranked by how much querytardation and per-tick work each removes. No number comes with them: every cadence, radius and

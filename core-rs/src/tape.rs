@@ -681,7 +681,34 @@ fn known(id: c_int, key: &str) -> bool {
     with(id, |t| t.keys.contains_key(key))
 }
 
+/// The def facts the world has answered, by AI and question, for a hosted AI's own threads: BARb asks some from its
+/// worker threads (`UnitDef_getHeight`, barb5 3:00), where no tape is open. The engine answers a def from any thread
+/// (a def never changes); here the tape's def facts, shared at the AI's start (`share_defs`), and any the world answered
+/// since. Bounded by the defs
+static DEF_FACTS: std::sync::OnceLock<std::sync::RwLock<HashMap<(c_int, String), String>>> = std::sync::OnceLock::new();
+
+/// The def facts for AI `id`'s own threads, all at once at its start (the world's tape holds every def fact: `read_defs`)
+pub fn share_defs(id: c_int, facts: Vec<(String, String)>) {
+    if let Ok(mut m) = DEF_FACTS.get_or_init(Default::default).write() {
+        for (k, v) in facts {
+            m.insert((id, k), v);
+        }
+    }
+}
+
+fn def_fact(name: &str) -> bool {
+    name.starts_with("UnitDef_") || name.starts_with("WeaponDef_") || name.starts_with("FeatureDef_")
+}
+
 pub fn answer(id: c_int, key: &str, name: &'static str) -> (Ans, usize) {
+    // a hosted AI's own thread: no tape here, a def fact read back from what the main thread was answered
+    if !TAPES.with(|t| t.borrow().contains_key(&id)) {
+        let a = DEF_FACTS.get().and_then(|m| m.read().ok()?.get(&(id, key.to_string())).cloned());
+        if a.is_none() {
+            eprintln!("tape: AI {id} asked {key} from a thread of its own, no answer there");
+        }
+        return (a.map_or(Ans::default(), |a| Ans::decode(&a)), 0);
+    }
     // `ANV_ASKTRACE=<id>`: every question of that AI to stderr as it is asked (a hosted AI that dies inside a call
     // shows the last question it asked)
     thread_local! { static TRACE: Option<c_int> = std::env::var("ANV_ASKTRACE").ok().and_then(|v| v.parse().ok()); }
@@ -702,6 +729,11 @@ pub fn answer(id: c_int, key: &str, name: &'static str) -> (Ans, usize) {
             e.0 += 1;
             match a {
                 Some(a) => {
+                    if def_fact(name) {
+                        if let Ok(mut m) = DEF_FACTS.get_or_init(Default::default).write() {
+                            m.entry((id, key.to_string())).or_insert_with(|| a.clone());
+                        }
+                    }
                     let again = !name.starts_with("command") && t.given_w.get(key) == Some(&a);
                     e.1 += u64::from(again);
                     let ans = Ans::decode(&a);

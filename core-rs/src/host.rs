@@ -131,6 +131,9 @@ unsafe extern "C" fn h_locate(
             }
         }
         let ok = writeable || p.exists();
+        if std::env::var("ANV_ASKTRACE").is_ok_and(|t| t == id.to_string()) {
+            eprintln!("locate {rel:?} w={writeable} create={create} dir={dir} common={common} -> {} {ok}", p.display());
+        }
         unsafe { put_path(path, max, &p) && ok }
     })
     .unwrap_or(false)
@@ -198,6 +201,9 @@ unsafe extern "C" fn h_file_size(id: c_int, name: *const c_char) -> c_int {
     let n = unsafe { cstr(name) }.to_string();
     with(id, |i| {
         let f = find(i, &n);
+        if std::env::var("ANV_ASKTRACE").is_ok_and(|t| t == id.to_string()) {
+            eprintln!("file {n:?} -> {f:?}");
+        }
         i.files.push(format!("{n} -> {}", f.as_ref().map_or("missing".into(), |p| p.display().to_string())));
         f.and_then(|p| std::fs::metadata(p).ok()).map_or(-1, |m| m.len() as c_int)
     })
