@@ -36,6 +36,25 @@ impl Brain {
         (l - b.build_distance).max(0.0) / b.speed
     }
 
+    /// `travel_secs` for a part that walks from one place to many (a builder's reclaim pick, every tree in reach): the
+    /// field rooted at `from`, the walk's start, and each end read off it (the ground's steps go both ways). Rooted at each
+    /// end, as `travel_secs` roots it, every tree was a field: Canis River's reclaim pick 1,682 fields in one 224 ms frame
+    /// (v1a29 replayed, f=8762, `walk_field@reclaim.weigh`; 445 ms in the real game at 19:40). Not kept per end: one read
+    /// of the field (~0.24 us) each
+    pub(crate) fn travel_secs_out(&self, g: &Game, b: &Def, from: Vec3, to: Vec3) -> f32 {
+        if b.speed <= 0.0 || b.path_type < 0 || !crate::brain::start::ground_of(self, g).knows(b.path_type) {
+            return self.travel_secs(g, b, from, to);
+        }
+        if self.no_reach.iter().any(|(pt, p)| *pt == b.path_type && p.d2(&to) <= b.build_distance) {
+            return f32::INFINITY;
+        }
+        if !crate::brain::start::walk_kept(self, b.path_type, from) && !self.may_miss(crate::brain::FIELD) {
+            return (from.d2(&to) - b.build_distance).max(0.0) / b.speed;
+        }
+        let l = crate::brain::start::walk_len_read(self, g, b.path_type, to, from, b.build_distance).unwrap_or(from.d2(&to));
+        (l - b.build_distance).max(0.0) / b.speed
+    }
+
     /// `travel_secs` along the straight line: never longer than the path, so never more than `travel_secs` (no engine
     /// query; a builder that doesn't move, a flyer and a site it walked at and never reached read as there)
     pub(crate) fn travel_line_secs(&self, b: &Def, from: Vec3, to: Vec3) -> f32 {
@@ -117,10 +136,16 @@ impl Brain {
         // the course over the ground read once, as its length (`start::walk_way`): no engine question; a field not kept is
         // the pick's work as for a length (`FIELD`)
         if crate::brain::start::ground_of(self, g).knows(pt) {
-            if !crate::brain::start::walk_kept(self, pt, to) && !self.may_miss(crate::brain::FIELD) {
-                return Vec::new();
-            }
-            let r = crate::brain::start::walk_way(self, g, pt, from, to, goal).unwrap_or_default();
+            // no field at its end but one at its start (a pick walking from where it stands to many places): read back
+            // from that one, not a field made for each end
+            let r = if !crate::brain::start::walk_kept(self, pt, to) && crate::brain::start::walk_kept(self, pt, from) {
+                crate::brain::start::walk_way_back(self, g, pt, from, to, goal).unwrap_or_default()
+            } else {
+                if !crate::brain::start::walk_kept(self, pt, to) && !self.may_miss(crate::brain::FIELD) {
+                    return Vec::new();
+                }
+                crate::brain::start::walk_way(self, g, pt, from, to, goal).unwrap_or_default()
+            };
             self.walk_routes.put(key, r.clone());
             return r;
         }

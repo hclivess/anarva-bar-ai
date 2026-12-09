@@ -1112,6 +1112,31 @@ pub(super) fn walk_way(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, goal:
     Some(r)
 }
 
+/// `walk_way` read off the field kept at its start `from` when none is kept at its end: the course from `to` back, turned
+/// round (the ground's steps go both ways), then cut where it comes within `goal` of `to`. A part walking from one place
+/// to many (the commander's reclaim pick pricing its walk to every tree) made a field at every end: 1,732 courses in one
+/// 222 ms frame (v1a29 replayed, f=8762, `walk_way`/`walk_field` under `reclaim.weigh`)
+pub(super) fn walk_way_back(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, goal: f32) -> Option<Vec<Vec3>> {
+    if !ground_of(b, g).knows(pt) {
+        return None;
+    }
+    let (co, f) = walk_field(b, g, pt, from)?;
+    let (w, h) = (ground_of(b, g).w, ground_of(b, g).h);
+    let t_way = std::time::Instant::now();
+    let mut r = co.route(w, h, &f, to, from)?;
+    r.reverse();
+    // it begins where the walker stands, as the course from `from` does
+    if let Some(p) = r.first_mut() {
+        *p = from;
+    }
+    if r.last().is_none_or(|l| l.d2(&to) > f32::EPSILON) {
+        r.push(to);
+    }
+    let r = super::ground::cut_at(r, to, goal);
+    spent(b, "walk_way", t_way);
+    Some(r)
+}
+
 /// Every move type's pieces, before frame 0: the ground is a fact of the map, and built at the first walk of a mover in
 /// the game, each took a frame past 33 ms (rs275 replayed: `walk_pieces` 36, 37 and 31 ms at the first scout walks of
 /// 3:00, 4:00 and 10:00, `perf_check`)

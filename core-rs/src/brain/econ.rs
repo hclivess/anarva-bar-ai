@@ -7348,6 +7348,8 @@ impl Brain {
             (self.at_stake(g, eco, b), self.com_hold(), raider, ready)
         });
         drop(_tc);
+        let stand = (b.build_distance * std::f32::consts::SQRT_2).max(1.0);
+        let mut risks: BTreeMap<(i32, i32), (f32, f32, f32)> = BTreeMap::new();
         for (bound, f, p0, line, trk) in cand {
             if bound <= best_rate {
                 break;
@@ -7356,6 +7358,7 @@ impl Brain {
             // without the path. Walked first, every wreck on the field was walked and then dropped for the foe at each
             // builder's pick (v1a04 replayed, 36:00: `walk_len@reclaim.weigh` 33,176 calls a game minute)
             // ...unless our fighters cover it before the foe comes (a foe meets our guns first): then the foe is no limit
+            let _tf = TimeOnDrop::new(self, "reclaim.foe");
             let reach0 = self.foe_reach(g, p0) - spent;
             let reach0 = if reach0 <= line && self.our_guard_reach(p0) < reach0 + spent { f32::INFINITY } else { reach0 };
             if reach0 <= line {
@@ -7365,7 +7368,10 @@ impl Brain {
             // and a wreck whose walk alone outlasts the horizon, or that a foe reaches before the walk ends, is out whatever
             // its share is now. Asking every weighed wreck's share first was 18,027 questions in one minute with 17,989 of
             // them the answer they had (rs275 replayed, minute 34, `Feature_getReclaimLeft@reclaim_best`)
-            let tt0 = self.travel_secs(g, b, at, p0);
+            drop(_tf);
+            let _tw0 = TimeOnDrop::new(self, "reclaim.walk");
+            let tt0 = self.travel_secs_out(g, b, at, p0);
+            drop(_tw0);
             if !tt0.is_finite() || tt0 > h {
                 continue;
             }
@@ -7402,6 +7408,7 @@ impl Brain {
             // our store)
             // ...unless our fighters get there first: a wreck their builder walks to under our guns is not theirs (rs209:
             // all 50 picks read `deny` at full metal, 41 of them in our base, `t_them=14-42` from theirs)
+            let _tt = TimeOnDrop::new(self, "reclaim.them");
             let t_them = self.their_builder_reach(p);
             let t_ours = self.our_guard_reach(p);
             let deny_m = if t_them <= h && t_them < t_ours {
@@ -7423,6 +7430,7 @@ impl Brain {
             // the risk is never below none: a wreck that can't beat the best without it is out before its walk is risk-priced
             // (gate14 21:00 replayed: 525 `com_risk` in one frame, 18 of its 29 ms, the queue's 11 picks each pricing every
             // wreck again)
+            drop(_tt);
             let v0 = (keep_m + deny_m) * eco.p_m + keep_e * eco.p_e;
             // raised, the wreck is the unit (less the raise's energy) and denied to them all the same; taken where it pays
             // more a second than its reclaim, and only where no foe reaches it before the raise ends
@@ -7435,20 +7443,31 @@ impl Brain {
             if v0 / busy.max(f32::EPSILON) <= best_rate {
                 continue;
             }
-            let (risk, army_d) = com.map_or((0.0, f32::NAN), |(stake, hold, raider, ready)| {
-                let army_d = self
-                    .army
-                    .members
-                    .iter()
-                    .filter_map(|u| self.world.own.get(u))
-                    .map(|q| q.pos.d2(&p))
-                    .fold(f32::INFINITY, f32::min);
-                (
-                    self.com_risk_rel(g, b, o.def, at, p, busy, stake, hold, (ready, raider))
-                        .0,
-                    army_d,
-                )
-            });
+            let _tr = TimeOnDrop::new(self, "reclaim.risk");
+            // the commander's walk priced once a stand: the wrecks and trees it reclaims from one stand (a square of side
+            // build distance x sqrt 2, as `reclaim_fills` groups them) are one walk to one place, so one risk. Priced for
+            // each tree, Canis River's pick priced 1,687 walks of the commander in one frame, 79 of its 82 ms (v1a29
+            // replayed, f=8762, `reclaim.risk`). A risk priced for a longer stay is kept for a shorter one (never less
+            // than the stay's own: the risk only grows with the time out); a longer one is priced again
+            let cell = ((p.x / stand).floor() as i32, (p.z / stand).floor() as i32);
+            let (risk, army_d) = match com {
+                None => (0.0, f32::NAN),
+                Some((stake, hold, raider, ready)) => match risks.get(&cell) {
+                    Some(&(r, a, long)) if busy <= long => (r, a),
+                    _ => {
+                        let army_d = self
+                            .army
+                            .members
+                            .iter()
+                            .filter_map(|u| self.world.own.get(u))
+                            .map(|q| q.pos.d2(&p))
+                            .fold(f32::INFINITY, f32::min);
+                        let r = self.com_risk_rel(g, b, o.def, at, p, busy, stake, hold, (ready, raider)).0;
+                        risks.insert(cell, (r, army_d, busy));
+                        (r, army_d)
+                    }
+                },
+            };
             let v = v0 - risk;
             let rate = v / busy.max(f32::EPSILON);
             if rate > best_rate {
