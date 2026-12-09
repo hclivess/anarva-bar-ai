@@ -86,6 +86,7 @@ The page shows, for both sides:
 | Decision charts | the army's inputs (ours, BARb as we reckoned it, BARb real, budget), builders' choices and lab output per minute, compute time per part | `[ANV-ARMY]`, `[ANV-PICK]`, `[ANV-FAC]`, `[ANV-TIME]` |
 | Checks | each minute: stall or waste, stores, incomes, extractors, army ratio, movement, trades, idle builders and labs | `[ANV-CHECK]` |
 | Cover | each minute: the metal of our buildings inside a radar of ours over all of it, the buildings outside every radar, how long ago a building of theirs was in sight | `[ANV-COVER]` |
+| Care | each minute: our extractors standing, the metal of hit points missing on what was not hit for a minute, our builders and how many repair, reclaim or stand idle, our resurrectors, the stance | `[ANV-CARE]` |
 | Jobs given | every job given to a builder, at the order (a decision carried out is followed to it) | `[ANV-GO]` |
 
 ## Install
@@ -649,6 +650,13 @@ fault of these gates (each fault carries its `gate`; the full list with its evid
 | `attrition` | any kind of ours of which most that were made died while it went on being made, with what killed it (the capture's `blind.txt`) |
 | `scouting` | minutes from 5:00 with no building of theirs in sight for two minutes or more (`[ANV-COVER] look=`); scouts dead before arriving more often than arriving |
 | `radar` | minutes from 5:00 with no radar standing, or with buildings of ours outside every radar (`[ANV-COVER] radar=lit/all dark=`); losses to a killer neither in sight nor on radar (`blind.txt`) |
+| `extractors` | our extractor count falling in minutes the army stood at home (`defend`, `intercept`, `retreat`); the count never passing an early peak again (`[ANV-CARE] mex=`, else `[HARNESS] tech`) |
+| `passive` | three minutes or more at home while every `[ANV-ARMY]` line of them reads `ours` above `enemy` |
+| `repair` | three minutes or more with things of ours left hurt (not hit for a minute) and no builder repairing (`[ANV-CARE] hurt= repairing=`) |
+| `idle` | three minutes or more with a builder standing with no job at the sample (`[ANV-CARE] idle=`) |
+| `wrecks` | three minutes or more in which metal died on the field (both sides, `[HARNESS] stats`) and no builder reclaimed or raised (`[ANV-CARE] reclaiming=`) |
+| `stall` | three samples or more running with the energy store under a twentieth full (`[HARNESS] stats e=`) |
+| `concept` | a broken concept, by no name: any part most of whose lines say it did nothing (none, nothing, dropped, refused, skipped...), and any number in any line that is not a number or 1,000 times its own key's usual size (v1a38: commander job values of -50,868,828 at `risk=27,704,844`, `army_d=NaN`, raid planning answering `none` 556 times of 569, the commander's rescue 290 of 292) |
 | `waste`, `tier`, `knowing` | metal thrown away; minutes they field a tier we field none of; most of what they made unplaced |
 | `winners` | income, army, extractors under the median of the players who won 1v1 on this map, two minutes running |
 | `blind` | a gate whose input the record lacks: never a pass |

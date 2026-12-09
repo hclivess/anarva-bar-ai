@@ -55,6 +55,9 @@ Anything the previous note or PROGRESS.md claims that this game contradicts.
 - A decision can be replayed with its inputs: from `core-rs`,
   `./target/tools2/release/examples/decide.exe ../runs/<run>/g00 --team 0 --grep "ANV-PICK,ANV-DECIDE" --from m:ss --to m:ss`
   (only after the game has ended; no cargo build while a game runs).
+- The decision gate runs on every game (`python -I tools/decision_gate.py runs/<run>`, also `/api/flags`): the note
+  lists every gate that fired with its count, among them what we left untended (`extractors`, `passive`, `repair`,
+  `idle`, `wrecks`, `stall`, from `[ANV-CARE]`), and every pattern seen that no gate names.
 
 ## Rules
 

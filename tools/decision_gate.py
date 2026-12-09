@@ -59,6 +59,14 @@ limit it to labs"). They name no kind, no tag and no subsystem, so a fault nobod
     python -I tools/decision_gate.py runs/sim/gate --ratchet --set  # after a PASS: the new counts are the bar
     python -I tools/decision_gate.py runs/<real> --model runs/sim/gate   # what the real game shows and memory does not
 
+  extractors, passive, repair, idle, wrecks, stall
+             what we own and leave untended (`tending`): extractors lost while the army stood at home; the army at
+             home while the stronger; things left hurt with nobody repairing; builders with no job; metal dead on the
+             field and nobody reclaiming or raising it (`[ANV-CARE]`, once a minute); the energy store standing empty.
+  concept    a part that acts and does not do what it is for, by no name: any part most of whose lines say it did
+             nothing (none, nothing, dropped, refused...), and any number in any line that cannot be (not a number,
+             or ABSURD times its own key's usual size).
+
 The ratchet (`tools/gate_baseline.json`): `decide` and `conflict` are 0, every other gate may not count more faults
 than the bar, and the bar only goes down. `tools/gate.py` runs the in-memory game, this gate and `perf_check` and
 stamps the pass; `tools/install.ps1` refuses without a stamp newer than the code.
@@ -80,6 +88,10 @@ WASTE = 3      # minutes throwing metal away
 LOOK_FROM = 5   # the minute from which no radar or no look is a fault (same-map winners: first radar 2:45-3:34, 2-3 by 5:00)
 LOOK_AGE = 120  # seconds without a building of theirs in sight that count as not scouting (a scout crosses this map in ~60)
 KNOW_FROM = 10  # the minute from which most of theirs unplaced is a fault (a winner's first scout is home by then)
+STALL = 3      # minutes the energy store stood empty at the sample
+ABSURD = 1000  # a number this many times its own key's usual size cannot be a weighed value
+NULL = re.compile(r"\b(none|nothing|dropped|refused|gave up|no path|unreachable|skipped)\b(?!=)")
+NUM = re.compile(r"\b([a-z_]+)=(-?(?:\d+\.?\d*|inf|nan|NaN))(?![\d/,:])")
 ZERO = ("decide", "conflict")   # gates the ratchet holds at 0
 SHOWN = 6      # faults printed per generic gate (the count is whole)
 FPS = 30
@@ -94,6 +106,11 @@ STAT = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=(\d) .*?army_m=(\d+)
                   r"e_inc=\d+ m=(\d+)/(\d+) e=\d+/\d+ killed_m=(\d+) lost_m=(\d+)(?:.*? m_excess=(\d+))?")
 TECH = re.compile(r"\[HARNESS\] tech f=(\d+) team=(\d) .*?mex=(\d+)/(\d+).*?armyM=(\d+)/(\d+)/(\d+)")
 CAME = re.compile(r"<(\d+):(\d+)/(\d+)")
+CARE = re.compile(r"\[ANV-CARE\] f=(\d+) mex=(\d+) hurt=(\d+) hurt_n=(\d+) builders=(\d+) repairing=(\d+) "
+                  r"reclaiming=(\d+) idle=(\d+) rez=(\d+) stance=(\w+)")
+ESTORE = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
+FORCE = re.compile(r"\[ANV-ARMY\] f=(\d+) (\w+) .*? ours=(\d+) enemy=(\d+)")
+HOME = ("defend", "intercept", "retreat")   # the stances in which the army stands at home
 KNOW = re.compile(r"\[ANV-ARMY\] f=(\d+) .*? made=(\d+) .*?unplaced=(\d+)")
 BUILT = re.compile(r"\[ANV\] built (\w+)")
 DROPPED = re.compile(r"\[(ANV-[A-Z]+)\] f=(\d+) (.*)")
@@ -171,9 +188,23 @@ def faults(path):
     go, went = re.compile(r"\[ANV-GO\] f=(\d+) u=(\d+) (\w+)@"), False   # every job given (records from 2026-12-09 on)
     cov = re.compile(r"\[ANV-COVER\] f=(\d+) radar=(\d+)/(\d+) radars=(\d+) dark=(\d+) look=(-?\d+) theirs=(\d+)")
     sc_how = re.compile(r"\[ANV-SCOUT\] f=\d+ (end|dead)\b")
+    null, total = collections.Counter(), collections.Counter()      # tag -> lines that say "nothing"; all its lines
+    nums, first_null = collections.defaultdict(list), {}            # (tag, key) -> [(|value|, frame, value)]
+    care, estore, force = {}, {}, {}                      # minute -> the care line; the energy store; (stance, ours, enemy)
     with open(path, encoding="utf-8", errors="replace") as fh:
         for line in fh:
+            if "[ANV-CARE]" in line:
+                m = CARE.search(line)
+                if m:
+                    care[int(m[1]) // (60 * FPS)] = tuple(int(m[i]) for i in range(2, 10)) + (m[10],)
+            elif "[ANV-ARMY]" in line:
+                m = FORCE.search(line)
+                if m:
+                    force.setdefault(int(m[1]) // (60 * FPS), []).append((m[2], int(m[3]), int(m[4])))
             if "[HARNESS]" in line:
+                m = ESTORE.search(line)
+                if m:
+                    estore[int(m[1]) // (60 * FPS)] = (int(m[2]), int(m[3]))
                 m = STAT.search(line)
                 if m:
                     stats.setdefault(int(m[1]), {})[int(m[2])] = (
@@ -190,6 +221,15 @@ def faults(path):
                 fm = frame_of.search(text)
                 fr = int(fm[1]) if fm else 0
                 same[(tag, FRAME.sub("", text))].append(fr)
+                total[tag] += 1
+                if NULL.search(text):
+                    null[tag] += 1
+                    first_null.setdefault(tag, (fr, text[:150]))
+                for k, v in NUM.findall(text):
+                    if k not in ("f", "u", "t"):
+                        x = float(v)
+                        if abs(x) != float("inf"):      # inf is written for "never": a word, not a weighed value
+                            nums[(tag, k)].append((abs(x) if x == x else float("inf"), fr, v))
                 sm = SUBJ.search(text)
                 rest = FRAME.sub("", text)
                 rest = rest[sm.end() - (len(text) - len(rest)):] if sm and sm.end() > (len(text) - len(rest)) else rest
@@ -351,6 +391,8 @@ def faults(path):
             f"{len(fs)} times, {mm(fs[0])} to {mm(fs[-1])}: " + ", ".join(f"{n} to {by}" for n, by, _ in sorted(rows, reverse=True)),
             fs[0])
     generic(add, same, states, stats, tech, came, know, stances, path)
+    tending(add, care, estore, force, stats, tech, stances)
+    concept(add, null, total, first_null, nums)
     attrition(add, built, path)
     essentials(add, cover, sc_end, path)
     return out
@@ -518,6 +560,109 @@ def generic(add, same, states, stats, tech, came, know, stances, path):
                     add("winners", f"{name} under the same-map winners' median two minutes running",
                         f"at {m_}:00 ours {o:.0f}, theirs {win[m_][name]:.0f} (n={win[m_]['n']}+{win[m_]['held']} as won)", f)
                     break
+
+
+def runs_of(minutes):
+    """the stretches of consecutive minutes in a sorted list"""
+    out = []
+    for m in minutes:
+        if out and m == out[-1][-1] + 1:
+            out[-1].append(m)
+        else:
+            out.append([m])
+    return out
+
+
+def tending(add, care, estore, force, stats, tech, stances):
+    """what we own and leave untended (owner, 2026-12-09: "a gate for extractors lost while the army defends, ... for
+    not repairing, not resurrecting, etc"): each names no kind. From `[ANV-CARE]` (once a minute), `[ANV-ARMY]` and the
+    harness; `blind` where a record has none of them."""
+    minute = 60 * FPS
+    # extractors: the count falling in minutes the army stood at home
+    mex = {m: c[0] for m, c in care.items()} or {f // minute: v[0][0] for f, v in tech.items() if 0 in v and not f % minute}
+    by = collections.defaultdict(collections.Counter)
+    for f, s_ in stances:
+        by[f // minute][s_] += 1
+    if len(mex) < 2 or not by:
+        add("blind", "extractors: no `[ANV-CARE]` or `[HARNESS] tech` lines, or no stance", "", 0)
+    else:
+        ms = sorted(mex)
+        lost = [(b, mex[a] - mex[b]) for a, b in zip(ms, ms[1:])
+                if mex[b] < mex[a] and by.get(a) and by[a].most_common(1)[0][0] in HOME]
+        if lost:
+            add("extractors", "extractors lost while the army stood at home",
+                f"{sum(n for _, n in lost)} lost in {len(lost)} minutes, {lost[0][0]}:00 to {lost[-1][0]}:00; "
+                f"the most we had {max(mex.values())}, at the end {mex[ms[-1]]}", lost[0][0] * minute)
+        top = max(mex.values())
+        peak = min(m for m in ms if mex[m] == top)
+        if ms[-1] - peak >= REPEAT and mex[ms[-1]] < top:
+            add("extractors", "the extractors never passed an early count again",
+                f"{top} at {peak}:00, {mex[ms[-1]]} at {ms[-1]}:00", peak * minute)
+    # passive: at home while the stronger
+    home = sorted(m for m, v in force.items()
+                  if all(s_ in HOME for s_, _, _ in v) and all(o > e > 0 for _, o, e in v))
+    for r in [r for r in runs_of(home) if len(r) >= REPEAT][:SHOWN]:
+        o, e = force[r[0]][0][1:]
+        add("passive", "the army stood at home while the stronger", f"{len(r)} minutes, {r[0]}:00 to {r[-1]}:00; "
+            f"strength ours={o} enemy={e} at the start", r[0] * minute)
+    if not care:
+        add("blind", "repair, idle, wrecks: no `[ANV-CARE]` lines (a record from before them)", "", 0)
+    else:
+        # repair: things left hurt a minute and more with nobody repairing
+        bad = sorted(m for m, c in care.items() if c[2] and not c[4])
+        for r in [r for r in runs_of(bad) if len(r) >= REPEAT][:SHOWN]:
+            c = care[r[-1]]
+            add("repair", "things of ours left hurt and nobody repairing",
+                f"{len(r)} minutes, {r[0]}:00 to {r[-1]}:00; at the end {c[2]} things short {c[1]} metal of hit points, "
+                f"{c[3]} builders, {c[6]} of them idle", r[0] * minute)
+        # idle: builders standing with no job at the sample
+        bad = sorted(m for m, c in care.items() if c[6])
+        for r in [r for r in runs_of(bad) if len(r) >= REPEAT][:SHOWN]:
+            add("idle", "builders standing with no job", f"{len(r)} minutes, {r[0]}:00 to {r[-1]}:00; "
+                f"up to {max(care[m][6] for m in r)} of {max(care[m][3] for m in r)}", r[0] * minute)
+        # wrecks: metal died on the field and nobody reclaimed or raised it
+        ours = {f // minute: v[0] for f, v in stats.items() if 0 in v and not f % minute}
+        if len(ours) < 2:
+            add("blind", "wrecks: no `[HARNESS] stats` lines for team 0", "", 0)
+        else:
+            died = {b: ours[b][4] + ours[b][5] - ours[a][4] - ours[a][5] for a, b in zip(sorted(ours), sorted(ours)[1:])}
+            bad = sorted(m for m, d in died.items() if d > 0 and m in care and not care[m][5])
+            for r in [r for r in runs_of(bad) if len(r) >= REPEAT][:SHOWN]:
+                add("wrecks", "metal died on the field and nobody reclaimed or raised it",
+                    f"{len(r)} minutes, {r[0]}:00 to {r[-1]}:00; {sum(died[m] for m in r)} metal of both sides' dead, "
+                    f"resurrectors of ours at the end: {care[r[-1]][7]}", r[0] * minute)
+    # stall: the energy store empty at the sample
+    if not estore:
+        add("blind", "stall: no `[HARNESS] stats` lines for team 0", "", 0)
+    else:
+        bad = sorted(m for m, (e, cap) in estore.items() if cap and e * 20 < cap)
+        for r in [r for r in runs_of(bad) if len(r) >= STALL][:SHOWN]:
+            add("stall", "the energy store stood empty", f"{len(r)} samples, {r[0]}:00 to {r[-1]}:00", r[0] * minute)
+
+
+def concept(add, null, total, first_null, nums):
+    """a broken concept (owner, 2026-12-09: "is there a 'broken concept' gate?"): a part that acts and does not do what
+    it is for. Named by no subsystem: any part most of whose lines say it did nothing, and any number in any line
+    that cannot be (not a number, or ABSURD times its own key's usual size)."""
+    for tag, n in sorted(null.items(), key=lambda kv: -kv[1]):
+        if total[tag] >= LOOP and 2 * n > total[tag]:
+            f, text = first_null[tag]
+            add("concept", f"[{tag}] mostly answers nothing", f"{n} of {total[tag]} lines; the first: {text}", f)
+    out = []
+    for (tag, k), vs in nums.items():
+        if len(vs) < LOOP:
+            continue
+        size = sorted(v[0] for v in vs if v[0])
+        if not size:
+            continue
+        usual = size[len(size) // 2]
+        bad = [v for v in vs if v[0] == float("inf") or v[0] >= ABSURD * usual]
+        if bad:
+            worst = max(bad)
+            out.append((len(bad), tag, k, usual, worst))
+    for n, tag, k, usual, worst in sorted(out, reverse=True)[:SHOWN * 2]:
+        add("concept", f"[{tag}] {k}= cannot be", f"{n} values not a number or {ABSURD} times the usual {usual:g}; "
+            f"the worst {k}={worst[2]}", worst[1])
 
 
 def counts(fs):

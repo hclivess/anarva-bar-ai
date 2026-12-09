@@ -2976,6 +2976,22 @@ impl Brain {
                 })
             });
         }
+        // what this builder's list holds is what the lab's forecast may hand it: a builder with no extractor among its
+        // jobs takes no open spot, whatever the forecast gave it. Counted as a taker, the commander at base stood
+        // before every open spot in the lab's schedule, and the lab made one constructor in five minutes (v1a38
+        // f=4861: the commander's jobs `energy:armsolar v=2 | radar:armrad v=7` while the lab read `armcv=0.041
+        // [best=385 jobs=44 frees=114/7 spot=1216,3408:v=749]`; one Construction Vehicle and 6 extractors at 5:00,
+        // the three same-map winners 2 by 3:00, 4-7 by 6:00 and 13-18 extractors, runs/replays.db 57d1df/18a204/ea2503)
+        if only.is_none() {
+            let has = out.iter().any(|p| self.def(p.def).is_some_and(|d| d.extracts > 0.0));
+            let mut ns = self.no_spot.borrow_mut();
+            ns.retain(|u| self.world.own.contains_key(u));
+            if has {
+                ns.remove(&bid);
+            } else {
+                ns.insert(bid);
+            }
+        }
         self.job_time("after", &mut tj);
         out
     }
@@ -8131,13 +8147,15 @@ impl Brain {
         let mut jobs: Vec<(f32, f32, f32, bool)> = Vec::new();
         // when each builder of ours is free for the next of them: now for one standing spare or helping, at its job's
         // end for one building, at the lab's build time for one being made (the shared jobs go to the first free)
-        let frees: Vec<f32> = self
+        // (those whose own job list holds no extractor first: the open spots are not theirs, `no_spot`)
+        let no_spot = self.no_spot.borrow();
+        let mut frees: Vec<(bool, f32)> = self
             .world
             .own
             .values()
             .filter(|o| o.done && !self.army.has(o.id))
             .filter(|o| self.def(o.def).is_some_and(|d| d.builder && d.mobile))
-            .map(|o| match o.job {
+            .map(|o| (no_spot.contains(&o.id), match o.job {
                 Job::Build { def, .. } => self.def(def).map_or(0.0, |b| {
                     if o.spend > 0.0 {
                         (b.cost_m / o.spend - seconds(g.frame - o.job_frame)).max(0.0)
@@ -8146,7 +8164,7 @@ impl Brain {
                     }
                 }),
                 _ => 0.0,
-            })
+            }))
             .chain(
                 self.fac_order
                     .iter()
@@ -8154,9 +8172,13 @@ impl Brain {
                         self.lab_queued(g, lab)
                             && self.def(u).is_some_and(|d| d.builder && d.mobile)
                     })
-                    .map(|_| build),
+                    .map(|_| (false, build)),
             )
             .collect();
+        drop(no_spot);
+        frees.sort_by_key(|x| !x.0);
+        let not_spot = frees.iter().filter(|x| x.0).count();
+        let frees: Vec<f32> = frees.into_iter().map(|x| x.1).collect();
         let straight =
             |p: Vec3| (lab.d2(&p) - cv.build_distance).max(0.0) / cv.speed.max(f32::EPSILON);
         drop(t_head);
@@ -8286,6 +8308,7 @@ impl Brain {
         let mut at: Vec<usize> = kinds.iter().flat_map(|k| k.4.iter().map(|&(si, _)| si)).collect();
         at.sort_unstable();
         at.dedup();
+        let spots_from = jobs.len();
         for &si in at.iter().filter(|_| take) {
             // (the spot's best job of any kind; the spot's work counted once, whatever kinds it weighs: `cv.spot`)
             let mut best: Option<(f32, f32, f32, bool)> = None;
@@ -8438,6 +8461,8 @@ impl Brain {
         // our builders take the jobs best first, each the next free builder's, begun later by its wait; the constructor
         // is worth what the jobs come to with it against without it (the jobs only it can build are its own). The
         // horizon bounds the wait: a job begun past it is worth nothing
+        let mut jobs: Vec<(f32, f32, f32, bool, bool)> =
+            jobs.into_iter().enumerate().map(|(i, j)| (j.0, j.1, j.2, j.3, i >= spots_from)).collect();
         jobs.sort_by(|a, b| b.0.total_cmp(&a.0));
         // `k` new constructors from this lab, one a lab build time after another (as the lab makes them): the jobs only
         // they can build go to the first of them free. Counted as one constructor, the advanced lab's Advanced
@@ -8450,8 +8475,8 @@ impl Brain {
             let ns = free.len();
             free.extend((0..k).map(|i| i as f32 * build));
             let mut sum = 0.0;
-            for &(v, rate, dur, sh) in &jobs {
-                let from = if sh { 0 } else { ns };
+            for &(v, rate, dur, sh, spot) in &jobs {
+                let from = if !sh { ns } else if spot { not_spot } else { 0 };
                 let Some((i, _)) = free
                     .iter()
                     .enumerate()

@@ -6337,13 +6337,52 @@ impl Brain {
                     dark += 1;
                 }
             }
-            let theirs = self.world.enemies.values().filter(|e| e.building && e.def >= 0);
+            // their buildings by their def: `Enemy::building` is "being built" (v1a38: `theirs=0 look=-1` at 10:00 with
+            // 2,400 metal of their buildings seen by the scouts)
+            let theirs = self.world.enemies.values().filter(|e| self.def(e.def).is_some_and(|d| !d.mobile));
             let look = theirs.clone().map(|e| e.seen).max().map_or(-1, |f| (g.frame - f) / FPS as i32);
             g.log(&format!(
                 "[ANV-COVER] f={} radar={lit:.0}/{all:.0} radars={} dark={dark} look={look} theirs={}",
                 g.frame,
                 radars.len(),
                 theirs.count()
+            ));
+        }
+        // and what we own and leave untended, for the gates that name no subsystem (`decision_gate.py` extractors,
+        // repair, wrecks, idle; owner, 2026-12-09: "a gate for extractors lost while the army defends ... for not
+        // repairing, not resurrecting"): the extractors standing, the metal of hit points missing on what was not hit
+        // for a minute (a thing left hurt, not a fight), and what our builders are at. From the world we hold: no
+        // engine question, one pass over our units a minute
+        {
+            let minute = (60.0 * FPS) as i32;
+            let ev = self.defs.e_per_m;
+            let (mut mex, mut hurt, mut hurt_n) = (0, 0.0f32, 0);
+            let (mut cons, mut rep, mut rec, mut idle, mut rez) = (0, 0, 0, 0, 0);
+            for o in self.world.own.values().filter(|o| o.done) {
+                let Some(d) = self.def(o.def) else { continue };
+                if d.extracts > 0.0 {
+                    mex += 1;
+                }
+                if o.hp < d.health && g.frame - o.hit >= minute {
+                    hurt += d.value(ev) * (1.0 - o.hp / d.health.max(f32::EPSILON));
+                    hurt_n += 1;
+                }
+                if d.can_resurrect {
+                    rez += 1;
+                }
+                if d.builder && d.mobile && !self.army.has(o.id) {
+                    cons += 1;
+                    match o.job {
+                        crate::world::Job::Repair(_) => rep += 1,
+                        crate::world::Job::Reclaim(_) => rec += 1,
+                        crate::world::Job::None => idle += 1,
+                        _ => {}
+                    }
+                }
+            }
+            g.log(&format!(
+                "[ANV-CARE] f={} mex={mex} hurt={hurt:.0} hurt_n={hurt_n} builders={cons} repairing={rep} reclaiming={rec} idle={idle} rez={rez} stance={}",
+                g.frame, self.army.mode
             ));
         }
         let n = self.army.members.len();

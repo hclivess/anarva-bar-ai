@@ -369,6 +369,11 @@ is a decision nobody made.
     back and forth, any kind made while it dies, any site dropped).
   - **Scouting and radar coverage are gated always** (owner, 2026-12-09: "a lack of scouting gate and a lack of radar
     coverage gate - these are core essentials that will not change"): `[ANV-COVER]`, the `scouting` and `radar` gates.
+  - **What we own is tended, and that is gated** (owner, 2026-12-09: "add a gate for extractors lost while the army
+    defends, add a gate for not repairing, not resurrecting, etc"): `[ANV-CARE]`, the `extractors`, `passive`,
+    `repair`, `idle`, `wrecks` and `stall` gates.
+  - **A broken concept is gated** (owner, 2026-12-09: "is there a 'broken concept' gate?"): `concept` names any part
+    that mostly answers nothing and any number that cannot be, in any line of any subsystem.
 - **No frame over 33 ms** (owner, 2026-12-02: "after you resolve it we need a performance test so it never crawls back"):
   `python -I tools/perf_check.py runs/v1a04/g00:0 --to 41:00` must PASS before every install (v1a04, recorded 2026-12-08 by 402a8db, a 41:10 real 1v1, its first gate tape of the 1v1s; v2a03 left its tape at 6:00 once the commander's warp-in came in; before it v2a03, recorded 2026-12-08 by 0851f39, a 35:22 real 2v1, the first gate tape of three teams; before it vs109, recorded 2026-12-07 by 51903ca, a 39:14 game; before it vs108, recorded by 32d71f6, a 38:02 game; before it vs107, recorded by 8e4a802, a 38:09 game; before it vs106, recorded by fd503ea, a 33:42 game; before it vs104, recorded by 4ad379a, a 30:49 game: every question answered from its tape; vs102 and vs103 left their tapes from 4ad379a on, 18-25k build checks unanswered). Work is spread over frames
   by count (a share of the last update's), never by the clock: the same game decides the same on any machine (owner:

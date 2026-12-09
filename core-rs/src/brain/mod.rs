@@ -400,6 +400,9 @@ pub struct Brain {
     /// the inputs of the last constructor value worked out, per (constructor def, at face): the lab line prints them (a
     /// constructor read `armck=8.199` with nothing behind it, dying1 1:06, while the lab made Peewees on one Construction Bot)
     pub cv_note: std::cell::RefCell<std::collections::BTreeMap<(i32, bool), String>>,
+    /// the builders of ours whose last job list held no extractor: the lab's forecast does not hand them the open
+    /// spots (`cv_value`); kept by `jobs_of`, bounded by the builders alive
+    pub no_spot: std::cell::RefCell<BTreeSet<i32>>,
     /// the wrecks and rocks the builders' last wreck search was told of (`reclaim_best`), with the place it asked round and
     /// how far: a wreck worker the lab weighs (`wreck_stream`) reads these, no question of its own. Bounded by the engine's
     /// feature ids in that answer
@@ -1132,6 +1135,7 @@ impl Brain {
             cv_cache: memo::Memo::new("cv_cache", memo::Forget::News),
             cvs_cache: memo::Memo::new("cvs_cache", memo::Forget::News),
             cv_note: Default::default(),
+            no_spot: Default::default(),
             feats_known: Default::default(),
             map_feats: Default::default(),
             map_feats_read: Default::default(),
