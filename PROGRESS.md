@@ -6,6 +6,28 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-09: v1a35 lost 23:11; a building's death costs what it cost us, a builder only the risk a job adds; radar weighed in every decision
+
+Owner, 2026-12-09: "you dont scout, you dont know, you are just a stupid reactive loser. that is your number one
+problem" / "and you dont build radars either" / "we only care about it not being WASTED".
+
+v1a35 (8c71b52), faults by metal: 20,834 metal thrown away, the store full every minute from 13:00, no lab standing
+from 13:15 to the end; 14,753 lost against 3,566 killed; 0 radars and 0 scouts at 5:00 (same-map winners 2-3 and 2-8),
+first radar 9:06; energy store 0 from 0:30 to 5:00.
+
+- **No lab with the store full.** Replayed (`decide`, f=23701): every lab was offered and read below nothing
+  (`armvp v=-672 made=409 [up_risk=495 up=0.20][b_risk=168]`, thrown away 2,611). `up_risk` charged the lab's face
+  value on its death though `Eco::cost` already prices thrown-away metal at nothing; `b_risk` charged the builder's
+  whole risk for a job beside it at home. Now the death costs `eco.cost`, and a job bears only the risk over the
+  builder's own place. In memory (`runs/sim/op3`, 25 min): 2 Bot Labs, a Vehicle Plant and an Advanced Bot Lab stand,
+  metal waste check ok.
+- **Radar.** It was weighed only in the "spending" decision (first at 5:06) and in plain metal against costs at
+  `p_m`. Now a radar is among the options of every decision and its value is at `p_m`. In memory first radar 4:37,
+  8 by 25:00 (winners 2:45-3:34: still late).
+- `[ANV-DECIDE] ... below nothing: <kind>@x,z v= face= <note>` names what a decision dropped and why.
+- Open, by size: scouting is one Pawn at a time on guessed spots (in memory first sight of their base 5:07); no wall
+  is ever built; the opener takes 5 Solars and 2 extractors before the lab (winners 2 and 3).
+
 ## 2026-12-09: v1a34 lost 36:50; each kind weighed by what it did against what they field; posts sized by what got away
 
 Owner, 2026-12-09: "you got fiended" / "address it with top priority and generalize the logic around it to the build...

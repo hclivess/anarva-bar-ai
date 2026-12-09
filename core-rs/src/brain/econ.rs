@@ -2210,6 +2210,18 @@ impl Brain {
                 let add: Vec<i32> = opts.iter().filter(|d| d.is_armed() && !v.contains(&d.id)).map(|d| d.id).collect();
                 v.extend(add);
             }
+            // and what shows us the map, in every decision: knowing is not an economy's shortage either, and it does
+            // not wait for a full store. Left to the spending branch, no radar was weighed before 5:06 and the first
+            // stood at 9:06 (v1a35: 0 radars at 5:00, their army reckoned at half its truth 9:00-11:00; the three
+            // same-map 1v1 winners' first radar at 2:45-3:34, 2-3 standing by 5:00, runs/replays.db `built`). The
+            // radar job weighs what it shows against its cost (jobs/radar.rs)
+            let add: Vec<i32> = opts
+                .iter()
+                .filter(|d| d.radar > 0.0 && d.weapons.is_empty() && !d.factory && !d.builder && !d.is_mex())
+                .filter(|d| energy_rate(d, g) <= 0.0 && !v.contains(&d.id))
+                .map(|d| d.id)
+                .collect();
+            v.extend(add);
             v
         };
         // the tier first: a lower tier against a higher one loses (owner, 2026-12-07: "you can assume that t1 vs t2 will
@@ -2452,6 +2464,16 @@ impl Brain {
             // over (v2a04 team 0, f=28366: `armmex@7456,800 v=-55112 kept=63 risk=55251`, 573 picks below zero);
             // dropped at the pick instead, the builder stood idle and was weighed again at every building (m1v1k:
             // picks 443 -> 1705), where here the decision passes to the next
+            // what the decision found and what it dropped, logged: "no job for it" alone did not say whether the kind had
+            // no site or a site valued below nothing (v1a35 13:15-23:11: no lab stood, the store full, 94 such lines)
+            let below: Vec<String> = out
+                .iter()
+                .filter(|j| !(j.value > 0.0 || j.face >= 0.0))
+                .map(|j| format!("{}@{:.0},{:.0} v={:.0} face={:.0} {}", self.def(j.def).map_or("?", |d| d.name.as_str()), j.pos.x, j.pos.z, j.value, j.face, j.note))
+                .collect();
+            if !below.is_empty() {
+                g.log(&format!("[ANV-DECIDE] f={} u={bid} below nothing: {}", g.frame, below.join(" ; ")));
+            }
             out.retain(|j| j.value > 0.0 || j.face >= 0.0);
             self.decided_now.set(!out.is_empty());
             if !out.is_empty() || self.budget.cut() {
@@ -2769,8 +2791,11 @@ impl Brain {
                 } else {
                     self.lab_held(g, p.pos, pd, &raid, en_raid, whole, reach)
                 };
-                let lost_up =
-                    (pd.value(self.defs.e_per_m) + p.value.max(0.0) * gone).max(0.0) * (1.0 - up);
+                // what its death costs us is what it cost us: metal the store was throwing away is no loss when the
+                // building made of it dies. At its face value, with the store full and no lab standing, every lab
+                // read below nothing and none was built for ten minutes, 20,834 metal thrown away (v1a35 f=23701:
+                // `armvp v=-672 made=409 [up_risk=495 up=0.20]`, thrown away 2,611)
+                let lost_up = (eco.cost(pd) + p.value.max(0.0) * gone).max(0.0) * (1.0 - up);
                 p.value -= lost_up;
                 p.face -= lost_up;
                 p.note
@@ -2790,7 +2815,10 @@ impl Brain {
                     // through the cache)
                     self.spot_held_memo(p.pos, b, &raid, en_raid, whole, None)
                 };
-                let risk = self.at_stake(g, eco, b) * (1.0 - own) * exposure(reach, p.busy);
+                // only the risk the job adds: a builder that declines it stands where it is, at that place's risk.
+                // Charged whole, a job at home beside the builder cost it `b_risk=168` it bore either way (v1a35
+                // f=23701, every option), and doing nothing read as the safe choice while the metal was thrown away
+                let risk = self.at_stake(g, eco, b) * (self.spot_held_memo(o.pos, b, &raid, en_raid, whole, None) - own).max(0.0) * exposure(reach, p.busy);
                 p.value -= risk;
                 p.face -= risk;
                 p.note

@@ -145,7 +145,11 @@ impl Brain {
             let tb = self.build_secs(eco, b.build_speed, d);
             let left = (h - tt - tb).max(0.0);
             let info = unseen_m * cover * left / h.max(f32::EPSILON);
-            let v = lost / secs * left * answered + info - eco.cost(d);
+            // what it saves is metal of ours (the army not thrown at what it could not place, the buildings answered
+            // in time), so it is priced as our metal is, like its cost: in plain metal against a cost at `p_m`, a
+            // radar was worth less than its 60 metal whenever metal was short (v1a35 f=9180: `v=1456` beside an
+            // extractor's 68885 at pM 22.7)
+            let v = (lost / secs * left * answered + info) * eco.p_m - eco.cost(d);
             out.push(Pick { def: opt, pos, value: v, face: v, busy: tt + tb, what: "radar", note: format!("[lost={lost:.0} secs={secs:.0} answered={answered:.2} unknown_m={unseen_m:.0} covered={covered:.0}/{way:.0} cover={cover:.2} info={info:.0}]"), from: 0.0, pair: None });
             return Then::NextOption;
         }
