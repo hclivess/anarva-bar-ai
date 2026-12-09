@@ -549,11 +549,16 @@ def main():
     if ratchet:
         c = got[args[0]]
         bar = json.load(open(BASE)) if os.path.isfile(BASE) else None
+        # only the gates that are 0 by construction refuse (owner, 2026-12-09: "follow your recommendations"): one
+        # in-memory game moves the other counts by itself (the same code: site 14 and 17, reverse 3 and 6, re-order 4
+        # and 1), so above their bar they are printed as work, the largest excess first, and do not refuse
         worse = [f"{g}: {n} (0 allowed)" for g, n in c.items() if g in ZERO and n]
-        if bar is not None:
-            worse += [f"{g}: {n} (the bar is {bar.get(g, 0)})" for g, n in c.items() if g not in ZERO and n > bar.get(g, 0)]
         for w in worse:
-            print("  worse than the bar: " + w)
+            print("  refused: " + w)
+        over = sorted(((n - (bar or {}).get(g, 0), g, n) for g, n in c.items()
+                       if g not in ZERO and n > (bar or {}).get(g, 0)), reverse=True)
+        for d, g, n in over:
+            print(f"  work, above the bar: {g}: {n} (the bar is {(bar or {}).get(g, 0)})")
         if not worse and (setit or bar is None):
             new = {g: min(n, bar.get(g, n)) if bar else n for g, n in c.items() if g not in ZERO}
             json.dump(new, open(BASE, "w"), indent=1, sort_keys=True)

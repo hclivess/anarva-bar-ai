@@ -9,7 +9,7 @@ generally dont help, only retroactive gates" / "add them".
 Steps, each stopping the run on a failure:
   1. `cargo build --release` in core-rs (the library that is installed) and the in-memory game (`examples/play`)
   2. a 30-minute in-memory game, both teams, on the tape of TAPE -> runs/sim/gate
-  3. `decision_gate.py runs/sim/gate --ratchet`: no dropped decision, no conflict, no gate worse than the bar
+  3. `decision_gate.py runs/sim/gate --ratchet`: no dropped decision and no conflict (they refuse); the other gates above their bar are printed as work
   4. `perf_check.py` on the gate tape (CLAUDE.md: no frame over 33 ms, no part 13,000 times a minute)
 On a PASS it writes runs/gate_stamp.json. `tools/install.ps1` refuses to install unless that stamp says pass and is
 newer than every source file of core-rs: a change made after the gates ran has not passed them.

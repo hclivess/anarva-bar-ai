@@ -59,8 +59,9 @@ army 2:00, metal income and extractors 3:00. Extractors 5 from 4:00 to 7:00 agai
 
 **How a change gets in** (2026-12-09): worked out in memory (the real Brain behind a world model, both teams, 30 game
 minutes in ~40 s), then [the install gate](#the-install-gate-toolsgatepy): the decision gate's ratchet and
-`perf_check`. The code after v1a37 is refused by it today: `decide` and `conflict` are at 0, but the `scouting` and
-`radar` gates fail in memory and six counts are above their bar.
+`perf_check`. It refuses on `decide`, `conflict` and `perf_check`; the
+other gates above their bar are printed as work (today: `scouting` and `radar` fail in memory, six counts above the
+bar). The decision gate also runs on every real game, in `overview.py` and on the live page.
 
 **Goal:** first 100% of 1v1 games against BARb hard, then one Anarvā against six BARbs on every map type.
 
@@ -655,14 +656,14 @@ fault of these gates (each fault carries its `gate`; the full list with its evid
 Its faults are also flags on the live page (`/api/flags`) and a step of `overview.py`.
 
     python -I tools/decision_gate.py runs/<run>                         # a real game
-    python -I tools/decision_gate.py runs/sim/gate --ratchet [--set]     # no gate worse than the bar (tools/gate_baseline.json)
+    python -I tools/decision_gate.py runs/sim/gate --ratchet [--set]     # decide and conflict at 0; the rest against the bar, as work
     python -I tools/decision_gate.py runs/<real> --model runs/sim/gate   # what the real game shows and memory does not
 
 ### The install gate (`tools/gate.py`)
 
 Nothing is installed that has not passed every gate on this code. It builds the library and the in-memory game, plays
 30 minutes in memory (both teams, the v1a35 tape) to `runs/sim/gate`, runs the decision gate's ratchet (`decide` and
-`conflict` at 0, no other gate above its bar, the bar only goes down) and `perf_check` on the gate tape, and on a PASS
+`conflict` at 0 refuse; every other gate above its bar in `tools/gate_baseline.json` is printed as work, largest first, since one in-memory game moves those counts by itself) and `perf_check` on the gate tape, and on a PASS
 writes `runs/gate_stamp.json`. `tools/install.ps1` refuses without a stamp that says pass and is newer than every
 source file of `core-rs`.
 

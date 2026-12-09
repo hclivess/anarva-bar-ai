@@ -361,8 +361,8 @@ is a decision nobody made.
   install, and on every real game. A decision made is carried out (the job's value says where, never whether); a fault
   it prints is fixed before a detail is. A failure seen in a game that no gate names becomes a gate in the same step.
   - **No install without the gates** (owner, 2026-12-09: "add them"): `python -I tools/gate.py` builds, plays the
-    in-memory game, runs the decision gate's ratchet (`decide` and `conflict` at 0, no gate above its bar in
-    `tools/gate_baseline.json`, the bar only goes down) and `perf_check`, and stamps the pass; `tools/install.ps1`
+    in-memory game, runs the decision gate's ratchet (`decide` and `conflict` at 0 refuse; a gate above its bar in
+    `tools/gate_baseline.json` is printed as work, largest first: owner, 2026-12-09, "follow your recommendations") and `perf_check`, and stamps the pass; `tools/install.ps1`
     refuses without a stamp newer than the code.
   - **Gates are generic** (owner, 2026-12-09: "gates should be generic enough to be useful in unforseen situations" /
     "why limit it to labs"): a gate names no kind and no subsystem where it can (any line repeated, any subject going
