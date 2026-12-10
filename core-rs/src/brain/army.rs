@@ -185,14 +185,17 @@ pub struct Army {
 }
 
 impl Army {
+    /// Takes unit `u` into the army's body: its members are what the army's passes command.
     pub fn join(&mut self, u: i32) {
         self.members.insert(u);
     }
+    /// Lets unit `u` go from the army: out of the members, and off any chase (`hunt`) or raid party it was on.
     pub fn leave(&mut self, u: i32) {
         self.members.remove(&u);
         self.hunt.remove(&u);
         self.raid.remove(&u);
     }
+    /// Whether unit `u` is one of the army's members.
     pub fn has(&self, u: i32) -> bool {
         self.members.contains(&u)
     }
@@ -276,6 +279,8 @@ pub struct Force {
 }
 
 impl Force {
+    /// The force's square-law strength: the square root of its damage a second times its hit points (0 for a
+    /// negative product), the number `share` sets against the other side's.
     pub fn strength(&self) -> f32 {
         (self.dps * self.hp).max(0.0).sqrt()
     }
@@ -351,6 +356,8 @@ fn unseen_len(walk: &[Vec3], sight: &[(Vec3, f32)]) -> f32 {
     gone
 }
 
+/// The ground distance (x and z only) from `p` to the nearest point of the segment `a`-`b`: whether a walk or a
+/// line between two places passes within a reach of something standing beside it.
 fn seg_dist(p: Vec3, a: Vec3, b: Vec3) -> f32 {
     let (dx, dz) = (b.x - a.x, b.z - a.z);
     let l2 = dx * dx + dz * dz;
@@ -364,12 +371,11 @@ fn seg_dist(p: Vec3, a: Vec3, b: Vec3) -> f32 {
 }
 
 impl Brain {
+    /// Whether a unit def is a fighter: it moves, is armed, and is neither a builder nor a commander.
     pub fn is_fighter(&self, d: &Def) -> bool {
         d.mobile && !d.builder && !d.commander && d.is_armed()
     }
 
-    /// Weighted mix (def, count) of the enemy's fighting units we know of; before any is seen, each fighter their
-    /// faction can field in tier 1 once (we know their faction from the lobby, not which they chose).
     /// What their labs make: the labs seen, once the scout has seen one - a player who sees a Vehicle Plant expects
     /// vehicles, not bots, at a Gator's speed (rs187: the scout saw their base at 2:01, the mix stayed every unit of their
     /// tier 1 and the raid forecast flat at 1.0/26 while a Gator burnt our base 2:59-3:51); before that, all of tier 1
@@ -391,6 +397,9 @@ impl Brain {
         }
     }
 
+    /// The enemy's fighting mix as (def, count): their armed mobile non-builders we know of (towers stand where they
+    /// are and are counted there, not here); none known, one of each fighter of `their_options` that is ground our
+    /// walkers reach or flies.
     pub fn enemy_mix(&self) -> Vec<(i32, f32)> {
         let mut m: std::collections::BTreeMap<i32, f32> = std::collections::BTreeMap::new();
         for e in self.world.enemies.values() {
@@ -630,6 +639,8 @@ impl Brain {
         at
     }
 
+    /// The widest area of effect among the weapons of the armed enemies we know of (0 when none): how far apart our
+    /// fighters stand so that one shell hits one of them.
     fn their_blast(&self) -> f32 {
         self.world
             .enemies
@@ -768,6 +779,8 @@ impl Brain {
         (owned_mex - seen_mex).max(0.0) + if lab1.is_finite() { lab1 } else { 0.0 }
     }
 
+    /// What one unit of def `d` brings in square-law strength for its metal: the root of its damage a second
+    /// against the enemy's mix times its health, over its value in metal.
     pub fn strength_per_metal(&self, d: &Def) -> f32 {
         let mix = self.enemy_mix();
         (self.dps_vs(d, &mix) * d.health).sqrt() / d.value(self.defs.e_per_m).max(f32::EPSILON)
@@ -1188,6 +1201,7 @@ impl Brain {
         self.home.d2(&self.enemy_home) / raid
     }
 
+    /// Our army as it stands: the force of the army's living members, their damage taken against the enemy's mix.
     pub fn our_force(&self) -> Force {
         let them = self.enemy_mix();
         let us: Vec<(i32, f32)> = self
@@ -1219,6 +1233,9 @@ impl Brain {
         f
     }
 
+    /// `our_force_met` worked out afresh: the army now plus what our labs add by the time the armies meet, at the
+    /// rate fighter metal has come out since our first lab (bounded by our metal income), over the time their fastest
+    /// ground fighter takes from their home to ours.
     fn our_force_met_now(&self) -> Force {
         let them = self.enemy_mix();
         let now = self.our_force();
@@ -1386,6 +1403,8 @@ impl Brain {
         }
     }
 
+    /// What one more unit of fighter `d` is worth to our army against the enemy's answer of its own value in metal
+    /// (`force_value` with n=1), kept for the frame by def in `fighter_vals`.
     pub fn fighter_value(&self, d: &Def) -> f32 {
         // the same all frame (the force context is taken once a frame): each lab's constructor value picked its best fighter
         // over every option again (rs266 38:00 replayed: `cv.head=3849/25156` ms/calls a game minute)
@@ -1551,6 +1570,9 @@ impl Brain {
         self.raid_value_in(&self.force_ctx(), d, n)
     }
 
+    /// `raid_value` on a force context already taken: the stake the raid threatens times the gain in our share of
+    /// the fight against the raiders (square law) once `n` of `d` join what we have against them; 0 when no raid is
+    /// seen or forecast.
     fn raid_value_in(&self, c: &ForceCtx, d: &Def, n: f32) -> f32 {
         let Some(r) = &c.raid else {
             return 0.0;
@@ -1744,6 +1766,7 @@ impl Brain {
         (best.1, best.2, best.3, r.id)
     }
 
+    /// The fighters the enemy can make: the defs of `their_options` that are fighters (`is_fighter`).
     fn their_fighters(&self) -> Vec<i32> {
         self.their_options()
             .into_iter()
@@ -2219,6 +2242,10 @@ impl Brain {
         ));
     }
 
+    /// Sends a raid party at their buildings, or keeps the one out: weighs each extractor and unarmed building of
+    /// theirs we know by what its death takes from them against what the party loses on the walk there (their armed
+    /// units and towers in reach, a walk past each tower's reach), picks the free members that win it, and logs why
+    /// no party went when none does. A party out is kept while its target holds and it still beats what stands there.
     fn raid_party(&mut self, g: &mut Game) {
         let f = g.frame;
         let mut t_setup = std::time::Instant::now();
@@ -2867,6 +2894,9 @@ impl Brain {
         best
     }
 
+    /// Sends a scout to look at where their economy may stand, or follows the one out: clears the spots looked at
+    /// once a new lab of theirs is seen and every base of theirs found, holds the roads where scouts died until one of
+    /// ours sees the place and lives, ends a scout dead or arrived, and logs each send and end (`[ANV-SCOUT]`).
     fn scout(&mut self, g: &mut Game) {
         let f = g.frame;
         let ev = self.defs.e_per_m;
@@ -3698,6 +3728,9 @@ impl Brain {
         seen + self.def(self.their_com).map_or(0.0, |c| c.build_speed)
     }
 
+    /// The army's tick: goes on with a run of passes cut short last frame (`army_run`, its members still alive and
+    /// home), or starts a new one (`army_start`: hunts, raid party, scout) with the raiders already hunted counted as
+    /// covered; then runs this frame's passes (`army_loop`).
     pub fn army_tick(&mut self, g: &mut Game) {
         let mut tp = std::time::Instant::now();
         // a tick's passes are spread over the frames to the next tick (`ArmyRun`): a run not done goes on from here
@@ -3825,11 +3858,6 @@ impl Brain {
         alive.into_iter().filter(|u| !self.army.away(u)).collect()
     }
 
-    /// The tick's passes: an intercept takes the members it needs, nearest first, and the rest decide again (one raider
-    /// took the whole army - rs059: 168 of 170 decisions were intercepts, n=105 on one Incisor, while their army of
-    /// 29029 came on). Each frame takes its share of the passes (`army_share`); a run cut short is kept (`army_run`)
-    /// and goes on next frame, the posts given only once it ends
-    #[allow(clippy::too_many_arguments)]
     /// The share of our dead they have fielded against us, by metal: their units of the kinds we lost over what we
     /// lost of those kinds. 0 until one is seen; it cannot pass 1 (an id used again is counted again)
     pub fn turned_share(&self) -> f32 {
@@ -3841,6 +3869,11 @@ impl Brain {
         (m(&self.world.turned_kinds) / m(&self.world.lost_kinds).max(f32::EPSILON)).min(1.0)
     }
 
+    /// The tick's passes: an intercept takes the members it needs, nearest first, and the rest decide again (one raider
+    /// took the whole army - rs059: 168 of 170 decisions were intercepts, n=105 on one Incisor, while their army of
+    /// 29029 came on). Each frame takes its share of the passes (`army_share`); a run cut short is kept (`army_run`)
+    /// and goes on next frame, the posts given only once it ends
+    #[allow(clippy::too_many_arguments)]
     fn army_loop(
         &mut self,
         g: &mut Game,
@@ -7283,6 +7316,8 @@ fn disc_within(d: f32, u: f32, reach: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     #[test]
+    /// Checks `disc_within`: a disc wholly inside the reach counts 1, wholly out 0, a grazing one a sliver, one on
+    /// the reach's edge about half.
     fn disc_within_is_the_lens_share() {
         use super::disc_within;
         assert_eq!(disc_within(10.0, 0.0, 20.0), 1.0);
@@ -7299,6 +7334,7 @@ mod tests {
 
     use super::*;
     #[test]
+    /// Checks `share`: equal forces split even, twice the strength takes 0.8, two empty forces 0.5.
     fn square_law_share() {
         assert_eq!(share(1.0, 1.0), 0.5);
         assert!((share(2.0, 1.0) - 0.8).abs() < 1e-6);

@@ -25,6 +25,7 @@ impl Rect2 {
         self.x0 == o.x0 && self.x1 == o.x1 && self.z0 == o.z0 && self.z1 == o.z1
     }
 
+    /// Whether the two rectangles share ground (edges that only touch do not).
     pub fn overlaps(&self, o: &Rect2) -> bool {
         self.x0 < o.x1 && o.x0 < self.x1 && self.z0 < o.z1 && o.z0 < self.z1
     }
@@ -44,6 +45,7 @@ impl Rect2 {
 pub fn wall_groups(blocks: &[Rect2], w: i32) -> Vec<usize> {
     let wf = w as f32 * 8.0;
     let mut up: Vec<usize> = (0..blocks.len()).collect();
+    /// The group a building belongs to: follows the union-find links to the root, halving the path as it goes.
     fn top(up: &mut [usize], mut i: usize) -> usize {
         while up[i] != i {
             up[i] = up[up[i]];
@@ -241,6 +243,7 @@ pub fn walls_any(blocks: &[Rect2], new: Rect2, ws: &[i32]) -> bool {
         // to open ground (or to the edge, where a corner lies on it), was reached then and is cut off now
         let n = open.len();
         let mut up: Vec<usize> = (0..n + r.len()).collect();
+        /// The region a node belongs to: follows the union-find links to the root, halving the path as it goes.
         fn top(up: &mut [usize], mut i: usize) -> usize {
             while up[i] != i {
                 up[i] = up[up[i]];
@@ -339,6 +342,8 @@ pub struct SiteGround {
     pub walker: i32,
 }
 
+/// The ground a building of def `d` covers at `pos` in `facing`: its footprint (8 elmos a square), x and z
+/// sizes traded in an odd facing.
 pub fn body(d: &Def, pos: Vec3, facing: i32) -> Rect2 {
     let (w, h) = if facing.rem_euclid(2) == 1 {
         (d.zsize, d.xsize)
@@ -639,6 +644,9 @@ impl Brain {
         })
     }
 
+    /// The site for a building of `def` within `radius` of `at`, or none. A search that found none is not asked again
+    /// while no ground has opened there; a site found is kept while it still passes the search's tests; otherwise
+    /// `site_in` searches afresh, and the result (found or none) is kept for the next ask.
     pub fn site(&self, g: &Game, def: i32, at: Vec3, radius: f32) -> Option<Vec3> {
         // the player's place for the building decided now: its site about there, not about the builder (sim lab6: the
         // second Solar 357 and the lab 272 from where the player's stood, searched about the commander)
@@ -752,6 +760,9 @@ impl Brain {
             && !(may_wall(&sg.blocks, &sg.groups, b, sg.walker) && self.walls_kept(sg.key, &sg.blocks, b, &sg.widths))
     }
 
+    /// Searches a site for `def` about `at`: the engine's nearest buildable spot if it is off the lanes and walls
+    /// nothing in, else the spots just outside each side of the grounds it overlaps, each tested the same (`fits`);
+    /// none for a vent-only building the engine had no clear spot for.
     fn site_in(&self, g: &Game, def: i32, at: Vec3, radius: f32) -> Option<Vec3> {
         let d = self.def(def)?;
         let gap = self.spacing() as f32 * 8.0;
@@ -1008,6 +1019,10 @@ impl Brain {
         found
     }
 
+    /// Searches a lab's site about `at` within `radius`: each facing's nearest buildable spot (one for a square lab or
+    /// one whose units fly), weighed by its door lane and its units' walk out, with a facing that walls ground in left
+    /// out. Returns the best (site, facing, note) and how far from `at` the disk holds no site (the nearest spot found,
+    /// at most `radius`), which keeps a none for a narrower ask.
     fn lab_site_search(
         &self,
         g: &Game,
@@ -1254,6 +1269,7 @@ mod walls_tests {
         assert!(walled > 0);
     }
 
+    /// A rectangle from its edges (test helper).
     fn r(x0: f32, x1: f32, z0: f32, z1: f32) -> Rect2 {
         Rect2 { x0, x1, z0, z1 }
     }
@@ -1272,6 +1288,7 @@ mod walls_tests {
         assert!(walls_flood(&[c, d, e, lab], a, 6));
     }
 
+    /// A square of half side `half` about (x, z) (test helper).
     fn sq(x: f32, z: f32, half: f32) -> Rect2 {
         Rect2 { x0: x - half, x1: x + half, z0: z - half, z1: z + half }
     }

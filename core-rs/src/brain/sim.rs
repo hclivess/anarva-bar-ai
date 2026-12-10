@@ -249,6 +249,8 @@ pub const STEP: f32 = 1.0;
 const FPS: f32 = 30.0;
 
 impl State {
+    /// Play this state forward `secs` seconds, its planned jobs queued as its own `after` holds, and return the stores,
+    /// when each flow was done, what each lab made and what was short or thrown away (`Out`)
     pub fn run(&self, secs: f32) -> Out {
         self.go(secs, &self.after, None)
     }
@@ -329,11 +331,16 @@ impl State {
         (out, new)
     }
 
+    /// The run every entry but the resumed ones share: set the state up for `after` and `crew` (`init`) and step it from
+    /// second 0 to `secs` (`turn`), no record kept
     fn go(&self, secs: f32, after: &[Option<(usize, f32)>], crew: Option<&Crew>) -> Out {
         let (s, hands, out) = self.init(after, crew);
         Self::turn(s, hands, 0, 0.0, out, 0.0, secs, after, crew, None)
     }
 
+    /// A run's start: a copy of the state whose crew pool jobs and queued (`after`) jobs wait unstarted (start infinite)
+    /// until a builder takes them or the job before is done, one free builder (the commander), and an `Out` with no flow
+    /// done and nothing made
     fn init(&self, after: &[Option<(usize, f32)>], crew: Option<&Crew>) -> (State, Vec<Hand>, Out) {
         let mut s = self.clone();
         let hands = vec![Hand {
@@ -362,6 +369,13 @@ impl State {
         (s, hands, out)
     }
 
+    /// The model's loop: from second `t` to `secs`, a step a second. Each step free builders take the next pool jobs (with
+    /// their walk; a constructor at its power and speed), the running flows draw in the engine's rounds of whole steps,
+    /// oldest builder first, the upkeep cut with them; finished jobs add their income, storage and metal back, a finished
+    /// lab starts producing, and the lab's spend becomes constructors while a pool job waits (army after); converters run
+    /// on the stock above their level and what the stores can't hold is lost. Steps that repeat themselves are added at
+    /// once up to the next event. `rec`, when given, keeps the run at each pool position for `resume_crew`. Returns the
+    /// `Out` with its per-second paths
     #[allow(clippy::too_many_arguments)]
     fn turn(
         mut s: State,
@@ -898,6 +912,8 @@ impl State {
         )
     }
 
+    /// The state read back from an `[ANV-SIM]` line (`line`), older lines' shorter flows and missing fields taken as the
+    /// model then had them; `None` when a field is missing or a flow has a field count no version wrote
     pub fn parse(s: &str) -> Option<State> {
         let get = |k: &str| {
             s.split_whitespace()
@@ -978,6 +994,8 @@ impl State {
 mod tests {
     use super::*;
 
+    /// The tests' economy: 100 metal and energy in 1000-stores, 2 metal/s and 25 energy/s made, no upkeep, no
+    /// converters, no flows; gap paths recorded
     fn base() -> State {
         State {
             gaps: true,
@@ -997,6 +1015,8 @@ mod tests {
         }
     }
 
+    /// `resume_crew` from a recorded run of an order sharing the first positions gives exactly the `Out` of running the
+    /// new order from the start
     #[test]
     fn a_run_resumed_from_a_shared_prefix_is_the_run_from_the_start() {
         // order A = jobs 0..5; order B = A with a copy of job 1 after it: the same first two positions
@@ -1045,6 +1065,7 @@ mod tests {
         }
     }
 
+    /// An energy shortage slows a job (and its metal draw) to the pace energy covers rather than stopping it
     #[test]
     fn a_stall_slows_every_job_by_the_same_share() {
         // a job drawing 10 m/s and 50 e/s on 25 e/s made, metal plenty: the energy stock goes first, then every
@@ -1077,6 +1098,7 @@ mod tests {
         );
     }
 
+    /// A producer starting at 2 s and needing 5 s is done at 7 s and adds its energy income from then on
     #[test]
     fn a_producer_adds_its_income_once_it_stands() {
         let mut s = State {
@@ -1099,6 +1121,7 @@ mod tests {
         assert!(o.e > 100.0 + 25.0 * 20.0 + 80.0 * 12.0, "{}", o.e);
     }
 
+    /// A finished lab's production (`made`) is bounded by the energy banked and made, not by its full draw
     #[test]
     fn a_lab_makes_what_its_energy_lets_it() {
         // a lab up in 5 s, producing at 2 m/s and 40 e/s on 25 e/s made: from then it runs on the 125 energy banked
@@ -1127,6 +1150,8 @@ mod tests {
         );
     }
 
+    /// `stood` weighs a lab's metal by the share of the run it stands after it is made: half of `made` for a lab
+    /// running all along, far less for one up only halfway
     #[test]
     fn a_lab_s_units_count_for_the_share_of_the_run_they_stand() {
         // a lab standing from the start, 2 m/s with metal and energy plenty: made evenly over 40 s, each metal stands on
@@ -1172,6 +1197,8 @@ mod tests {
         );
     }
 
+    /// A job queued with `run_after` starts once the job before it is done plus its walk (done at 5 s, walk 4 s, 3 s of
+    /// work: done near 12 s)
     #[test]
     fn a_queued_job_starts_after_the_one_before_and_its_walk() {
         let mut s = State {
@@ -1208,6 +1235,8 @@ mod tests {
         );
     }
 
+    /// In a crew run the lab's constructor takes the job left waiting while the commander builds another, and the lab
+    /// turns to the army once no job waits
     #[test]
     fn a_lab_s_constructor_takes_the_job_the_commander_would_reach_last() {
         // the commander puts up a lab (5 s), then a 20 s job; the lab makes a constructor for the 10 metal it spends in 5 s
@@ -1261,6 +1290,7 @@ mod tests {
         assert!(o.made[0] > 2.0 * 20.0, "{:?}", o.made);
     }
 
+    /// A state written by `line` parses back with its flow, an infinite `left` (a lab producing) kept infinite
     #[test]
     fn the_line_reads_back() {
         let mut s = base();

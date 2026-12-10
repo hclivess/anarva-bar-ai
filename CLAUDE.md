@@ -85,6 +85,12 @@ DOWN IN CLAUDE.MD".
   replay that showed it, as the rest of the code does. A part with no comment gets reworked from scratch each time it
   is met: that is the circle.
 - A change to a decision changes its comment in the same step; a comment that no longer says what the code does is stale.
+- **Fix every misleading or overcome comment on sight** (owner, 2026-12-10: "ALSO ADD TO CLAUDE MD TO FIX ANY MISLEADING
+  OR OVERCAME COMMENTS"). A comment above the wrong function, one that describes code since changed or removed, one
+  that cites a reason a later game disproved, or one that says what the code does not do is fixed or deleted the moment
+  it is met, in the same step as whatever work met it: a wrong comment sends the next reading in a circle faster than
+  a missing one (army.rs, 2026-12-10: `army_loop`'s comment sat above `turned_share`, and `enemy_mix`'s above
+  `their_options`).
 - Gated: `python -I tools/comment_gate.py` (in `gate.py`) fails on any function of the Brain without a comment above
   it, and on any decision branch of a job (`return Then::...`) without one.
 

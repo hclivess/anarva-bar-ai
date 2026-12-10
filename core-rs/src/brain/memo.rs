@@ -58,6 +58,7 @@ pub struct Memo<K, V> {
 }
 
 impl<K: Hash + Eq, V> Memo<K, V> {
+    /// An empty memo named `name` (for the logs and checks that count it), letting its answers go by `forget`
     pub fn new(name: &'static str, forget: Forget) -> Self {
         Memo {
             name,
@@ -94,6 +95,7 @@ impl<K: Hash + Eq, V> Memo<K, V> {
         i.stamp = stamp;
     }
 
+    /// Bring the memo to `stamp` as `turn_keeping` does, with nothing held back from an `Unused` trim
     pub fn turn(&self, stamp: i64) {
         self.turn_keeping(stamp, || |_: &K| false);
     }
@@ -137,14 +139,17 @@ impl<K: Hash + Eq, V> Memo<K, V> {
         self.m.borrow_mut().map.retain(|k, v| f(k, &v.0));
     }
 
+    /// Let go of every kept answer at once, whatever the memo's `Forget` (its stamp and trim base stay)
     pub fn clear(&self) {
         self.m.borrow_mut().map.clear();
     }
 
+    /// How many answers are kept (no stamp turned, no use marked)
     pub fn len(&self) -> usize {
         self.m.borrow().map.len()
     }
 
+    /// Whether no answer is kept
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -170,6 +175,7 @@ pub struct Gen<S> {
 }
 
 impl<S: Copy + PartialEq + Default> Default for Gen<S> {
+    /// Generation 0 at the stamp's default value: a first `of` with that value is 0, any other is 1
     fn default() -> Self {
         Gen {
             last: std::cell::Cell::new((S::default(), 0)),
@@ -193,6 +199,7 @@ impl<S: Copy + PartialEq> Gen<S> {
 mod tests {
     use super::*;
 
+    /// An `Update` memo keeps an answer within its stamp and holds nothing once the stamp moves
     #[test]
     fn stamp_forgets_at_a_new_stamp() {
         let m: Memo<i32, i32> = Memo::new("t", Forget::Update);
@@ -203,6 +210,7 @@ mod tests {
         assert!(m.is_empty());
     }
 
+    /// `Gen::of` moves on only when the stamp differs from the last one seen, including a move back to an earlier value
     #[test]
     fn gen_counts_changes() {
         let g: Gen<(u32, u32)> = Gen::default();
@@ -212,6 +220,7 @@ mod tests {
         assert_eq!(g.of((0, 0)), 2);
     }
 
+    /// A `Never` memo keeps its answer whatever stamp it is asked at
     #[test]
     fn never_keeps_across_stamps() {
         let m: Memo<i32, i32> = Memo::new("t", Forget::Never);
@@ -220,6 +229,8 @@ mod tests {
         assert_eq!(m.get(9, &1), Some(10));
     }
 
+    /// An `Unused` memo trims only once it holds more than twice its base, and then keeps what the stamp before was asked
+    /// or given
     #[test]
     fn unused_trims_when_doubled() {
         let m: Memo<i32, i32> = Memo::new("t", Forget::Unused);
@@ -239,6 +250,7 @@ mod tests {
         assert_eq!(m.get(3, &1), None);
     }
 
+    /// An `Unused` trim keeps an entry `keep` holds even when no stamp used it
     #[test]
     fn unused_keeps_what_keep_holds() {
         let m: Memo<i32, i32> = Memo::new("t", Forget::Unused);

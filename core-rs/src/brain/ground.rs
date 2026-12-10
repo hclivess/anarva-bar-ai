@@ -192,16 +192,20 @@ impl Ground {
         if s > 0.0 { 1.0 / s } else { f32::INFINITY }
     }
 
+    /// Whether the ground is loaded and has the move type `pt`'s mover, so walks of that type can be answered.
     pub fn knows(&self, pt: i32) -> bool {
         self.w > 0 && self.movers.contains_key(&pt)
     }
 
+    /// The index of the fine square holding `p`, clamped to the map's edge.
     fn sq(&self, p: Vec3) -> usize {
         let x = ((p.x / SQ) as isize).clamp(0, self.w as isize - 1) as usize;
         let z = ((p.z / SQ) as isize).clamp(0, self.h as isize - 1) as usize;
         z * self.w + x
     }
 
+    /// Whether mover `m` can stand on square `i`: not blocked by a building, no steeper than its slope limit, and
+    /// water depth within what it can go in.
     fn stands(&self, m: &Mover, i: usize, blocked: &[bool]) -> bool {
         let d = self.depth[i];
         !blocked[i] && self.slope[i] <= m.max_slope && d <= m.max_depth && d >= m.min_water
@@ -427,6 +431,7 @@ pub struct Coarse {
 
 impl std::ops::Deref for Coarse {
     type Target = CoarseCore;
+    /// A `Coarse` reads as its shared core (pieces, parts, steps).
     fn deref(&self) -> &CoarseCore {
         &self.core
     }
@@ -598,6 +603,7 @@ impl Ground {
         }
                 // the parts: pieces joined by any step
         let mut up: Vec<u32> = (0..mid.len() as u32).collect();
+        /// The part a piece belongs to: follows the union-find links to the root, halving the path as it goes.
         fn root(up: &mut [u32], mut i: u32) -> u32 {
             while up[i as usize] != i {
                 up[i as usize] = up[up[i as usize] as usize];
@@ -635,6 +641,8 @@ impl Ground {
 }
 
 impl Coarse {
+    /// How many parts the ground has for this move type: groups of pieces joined by any step (none can walk between
+    /// two parts).
     pub fn parts(&self) -> usize {
         let mut p = self.part.clone();
         p.sort_unstable();
@@ -642,10 +650,12 @@ impl Coarse {
         p.len()
     }
 
+    /// How many pieces the coarse ground has.
     pub fn pieces(&self) -> usize {
         self.mid.len()
     }
 
+    /// The (x, z) square holding `p` on a `w` by `h` grid, clamped to the map's edge.
     fn sq(&self, w: usize, h: usize, p: Vec3) -> (isize, isize) {
         (((p.x / SQ) as isize).clamp(0, w as isize - 1), ((p.z / SQ) as isize).clamp(0, h as isize - 1))
     }
