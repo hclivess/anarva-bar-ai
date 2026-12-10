@@ -4583,6 +4583,7 @@ impl Brain {
                 by_speed: false,
                 team: -1,
                 read: f,
+                at: pos,
             },
         );
         if !known {

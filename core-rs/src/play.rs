@@ -674,7 +674,7 @@ pub struct Play {
     /// builders whose building stands, their build order still queued until their slow update ends it (Recoil
     /// `CBuilderCAI`: the order is finished at the builder's next command update, and only then idle; gate13 f=381 done,
     /// idle at 391; gate14 f=286 done, idle at 301): the brain's next order meets that late idle, as in the engine
-    ending: std::collections::BTreeSet<i32>,
+    ending: std::collections::BTreeMap<i32, i32>,
     /// the brain's orders of this frame: an AI's command goes out as a net message and the engine applies it at a later
     /// sim frame, after the frame's slow updates (gate14 f=301: the Bot Lab ordered in the update, the builder's idle for
     /// the Solar done at 286 told the same frame); applied at the start of the sim frame after the update's own (the
@@ -2228,14 +2228,16 @@ impl Play {
             self.wake_by(u, stun);
             return;
         }
-        if self.ending.contains(&u) {
-            // its build order ends at its own slow update
+        if let Some(&fin) = self.ending.get(&u) {
+            // its build order ends at its own slow update, never the one in the frame after the finish (v1a42, 40 of the
+            // commander's builds: the idle 2 to 16 frames after the building's finish, none at 1; the Vehicle Plant done
+            // at 675 with the slow update at 676, idle at 691)
             let r = (f + u).rem_euclid(UNIT_SLOW);
-            if r == 0 {
+            if r == 0 && f > fin + 1 {
                 self.ending.remove(&u);
                 self.pop(u);
             } else {
-                self.wake_by(u, f + UNIT_SLOW - r);
+                self.wake_by(u, f + if r == 0 { UNIT_SLOW } else { UNIT_SLOW - r });
             }
             return;
         }
@@ -2320,6 +2322,15 @@ impl Play {
                 }
                 let r = df.build_dist + self.def(def).radius;
                 if !self.walk(u, site, r) {
+                    return;
+                }
+                // in reach, its command AI begins the build at its own slow update (Recoil `CBuilderCAI::ExecuteBuildCmd`
+                // runs in `SlowUpdate`): v1a42, the commander's first seven frames were born at 106, 796, 1726, 2011, 2311,
+                // 2985 and 3705, each on its slot of 15; begun the frame it arrived, the Vehicle Plant stood 16 frames early
+                // in memory and every whole-second decision after it 30
+                let slot = (f + u).rem_euclid(UNIT_SLOW);
+                if slot != 0 && self.units[&u].build_on.is_none() {
+                    self.wake_by(u, f + UNIT_SLOW - slot);
                     return;
                 }
                 let sq = self.squares(def, site, facing, 0);
@@ -2467,7 +2478,8 @@ impl Play {
             })
             .map(|x| x.id)
             .collect();
-        self.ending.extend(on);
+        let frame = self.frame;
+        self.ending.extend(on.into_iter().map(|u| (u, frame)));
     }
 
     fn sight_events(&mut self) {

@@ -36,7 +36,7 @@ pub struct Flow {
     /// minute, each replan a Solar before the lab)
     pub sto_m: f32,
     pub sto_e: f32,
-    /// when its builder was made (frame; `NEW` for one made after now): the engine takes the builders' steps oldest first,
+    /// when its builder was made (frame; `NEW` for one made after now): the engine takes the builders' steps in that order, a round at a time,
     /// each a whole step or none (Recoil `CUnitHandler::AddUnit` `activeUnits.push_back`, `UpdateUnits` in that order;
     /// `CUnit::AddBuildPower`: `HaveResources` or only `resPull`), so a shortage stops the youngest, not every job a share
     pub rank: f32,
@@ -245,6 +245,8 @@ impl Rec {
 /// One engine second is 30 frames; a second's step keeps the error under a frame's draw for anything we build (the
 /// shortest job, a Solar by the commander, takes ~10 s).
 pub const STEP: f32 = 1.0;
+/// frames a game second (the engine's `GAME_SPEED`)
+const FPS: f32 = 30.0;
 
 impl State {
     pub fn run(&self, secs: f32) -> Out {
@@ -377,6 +379,7 @@ impl State {
         let mut live: Vec<usize> = Vec::with_capacity(s.flows.len());
         let mut lab_spent: Vec<(usize, f32)> = Vec::new();
         let mut paces: Vec<f32> = Vec::with_capacity(s.flows.len());
+        let mut sel: Vec<usize> = Vec::with_capacity(s.flows.len());
         // the running set changes only when a flow starts (its start passed, or set by a builder or `after`) or finishes:
         // found again then, not by every flow at every step
         let mut rebuild = true;
@@ -452,6 +455,9 @@ impl State {
                     .filter(|f| f.left > 0.0 && f.start > t)
                     .map(|f| f.start)
                     .fold(f32::INFINITY, f32::min);
+                // in age order, for the shortage's rounds below: put in order when the set changes, not at every step
+                // (v1a42's tape, f=1: 131 runs of the opening search 18 ms, a 41 ms frame; a job's rank is set as it is taken)
+                live.sort_by(|&a, &b| s.flows[a].rank.total_cmp(&s.flows[b].rank).then(a.cmp(&b)));
                 rebuild = false;
             }
             let (wm, we) = live.iter().fold((0.0, 0.0), |a, &i| {
@@ -477,20 +483,79 @@ impl State {
             } else {
                 1.0
             };
-            // each running job a whole step or none, oldest builder first, while what is held covers both of its inputs
-            // (`CUnit::AddBuildPower`); the one where it runs out takes the share left, as it would on some frames of the
-            // second. Totals are one shared pace's where every job draws both inputs alike; which job finishes is not
-            live.sort_by(|&a, &b| s.flows[a].rank.total_cmp(&s.flows[b].rank).then(a.cmp(&b)));
+            // each running job a whole step or none every frame, oldest builder first, while what is held covers both of
+            // its inputs (`CUnit::AddBuildPower`), and the income comes in at its makers' slow updates, a lump each half
+            // second (`CUnit::SlowUpdate`): out of a lump every builder that can pay steps, frame after frame, until it
+            // cannot, so a shortage is shared in rounds and only the rest of a round goes by age. Read as one smooth
+            // income to the oldest first, the commander's extractor took all 30 energy a second and the Vehicle Plant
+            // none (v1a42 0:25: 224 metal forecast 30 s on, 429 in the game; the game paid the commander 18% of its
+            // steps and the plant 19%, the extractor done in 33 s where the forecast had 17). The rounds are counted, not
+            // played: as many as what is held covers for all that step, then again for those that still can
             paces.clear();
             paces.resize(s.flows.len(), 0.0);
-            let (mut m_left, mut e_left) = (m_avail.max(0.0), e_avail.max(0.0));
-            for &i in &live {
-                let f = &s.flows[i];
-                let (nm, ne) = (f.m * dt, f.e * dt);
-                let p = (if nm > 0.0 { m_left / nm } else { 1.0 }).min(if ne > 0.0 { e_left / ne } else { 1.0 }).clamp(0.0, 1.0);
-                m_left -= nm * p;
-                e_left -= ne * p;
-                paces[i] = p;
+            let frames = dt * FPS;
+            let (inc_m, inc_e) = (m_avail - s.m, e_avail - s.e);
+            let (mut m_left, mut e_left) = (s.m.max(0.0), s.e.max(0.0));
+            let mut played = 0.0f32;
+            // nothing short: what is held pays every job the whole step, and no round is counted (most steps of most
+            // plans; counted every step, a late search's runs cost 0.63 ms each: gate, v1a04 34:00, `plans.sim=48/76`,
+            // a 57 ms frame)
+            let (all_m, all_e): (f32, f32) = (wm / dt.max(f32::EPSILON), we / dt.max(f32::EPSILON));
+            if all_m * dt <= m_left + inc_m.min(0.0) && all_e * dt <= e_left + inc_e.min(0.0) {
+                for &i in &live {
+                    paces[i] = 1.0;
+                }
+                m_left = (m_left + inc_m - all_m * dt).max(0.0);
+                e_left = (e_left + inc_e - all_e * dt).max(0.0);
+                played = frames;
+            }
+            // a step's half-second lumps are alike while the store stays empty, so its rounds are counted once out of
+            // the step's whole lump (counted per lump, `sim_check` 30 s ahead read the same: metal |err| 108/88/202/84
+            // against 108/89/201/84 on v1a42/41/37/35, at twice the passes; gate, v1a04 13:00, 354 runs in one search)
+            while played < frames {
+                let cyc = frames - played;
+                played += cyc;
+                m_left = (m_left + inc_m * cyc / frames).max(0.0);
+                e_left = (e_left + inc_e * cyc / frames).max(0.0);
+                let mut room = cyc;
+                while room > 0.0 {
+                    // those that step this frame, in age order, and what one round of them draws: found once a round
+                    // and kept (found again to pay it, a late search's runs cost twice the passes: gate, v1a04 26:00,
+                    // `plans.sim=32/178`)
+                    let (mut rm, mut re) = (0.0f32, 0.0f32);
+                    sel.clear();
+                    for &i in &live {
+                        let f = &s.flows[i];
+                        let (nm, ne) = (f.m / FPS, f.e / FPS);
+                        if m_left - rm >= nm && e_left - re >= ne {
+                            rm += nm;
+                            re += ne;
+                            sel.push(i);
+                        }
+                    }
+                    if sel.is_empty() {
+                        break;
+                    }
+                    // whole rounds; but when every running job steps in the round, what is left under one round is
+                    // carried into the next lump and shared there the same way, so the last round counts by its part:
+                    // the short store ends at nothing, and a step that repeats itself is seen to (`steady` below; left
+                    // as a remainder that differed step by step, no step repeated and every second of 1,641 was
+                    // stepped: v1a42's tape, f=1, 131 runs 18 ms against 91 in 6 ms before the rounds, a 41 ms frame)
+                    let all = sel.len() == live.len();
+                    let whole = |x: f32| if all { x } else { x.floor().max(1.0) };
+                    let k = (if rm > 0.0 { whole(m_left / rm) } else { room })
+                        .min(if re > 0.0 { whole(e_left / re) } else { room })
+                        .min(room);
+                    if k <= 0.0 {
+                        break;
+                    }
+                    for &i in &sel {
+                        paces[i] += k / frames;
+                    }
+                    m_left = (m_left - rm * k).max(0.0);
+                    e_left = (e_left - re * k).max(0.0);
+                    room -= k;
+                }
             }
             // which input holds the jobs back: energy only where its pace is below what metal alone would allow (the
             // upkeep paid, so the extractors make their metal). Energy short with metal shorter buys nothing: read as
@@ -1215,10 +1280,11 @@ mod tests {
         assert!(p.flows[0].left.is_infinite());
     }
 
-    /// The engine's build step (`CUnit::AddBuildPower`): a builder takes a whole step or none, oldest first. With metal
-    /// for one job's draw, the older builder's job runs at full and the younger one's waits, not both at half
+    /// The engine's build step (`CUnit::AddBuildPower`): a builder takes a whole step or none each frame, in creation order, round after round,
+    /// out of income that lands in lumps. With metal for one job's draw, both jobs step in rounds (v1a42 0:25-0:55: the
+    /// commander 18%, the Vehicle Plant 19%) and the older one takes the round's rest: it ends first, neither at full
     #[test]
-    fn a_shortage_stops_the_youngest_builder_not_every_job() {
+    fn a_shortage_is_shared_in_rounds_the_rest_to_the_oldest() {
         let mut s = base();
         s.m = 0.0;
         s.m_make = 5.0;
@@ -1227,8 +1293,8 @@ mod tests {
         let job = |rank: f32| Flow { m: 5.0, e: 0.0, left: 10.0, rank, ..Default::default() };
         s.flows = vec![job(900.0), job(30.0)];
         let o = s.run(30.0);
-        assert!((o.done[1] - 10.0).abs() < 1.0, "the older builder's job at full: {:?}", o.done);
-        assert!((o.done[0] - 20.0).abs() < 1.0, "the younger one's after it: {:?}", o.done);
+        assert!(o.done[1] > 15.0 && o.done[1] < 20.5, "the older builder's job at about half: {:?}", o.done);
+        assert!(o.done[0] >= o.done[1] && o.done[0] < 24.0, "the younger one's no sooner, and not after a whole job: {:?}", o.done);
         let p = State::parse(&s.line()).unwrap();
         assert_eq!(p.flows[0].rank, 900.0);
     }

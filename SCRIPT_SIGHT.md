@@ -236,7 +236,7 @@ new extractor's make at once, where the engine answers the last two slow updates
 half, and only once BAR activates it. The two-update sum is modelled now (`play.rs` `made_hist`, sim op119 reproduced vs112's
 opening); the activation's delay is still unmodelled. The orders' net delay is modelled at its floor of one frame
 (gate14); the engine's measured delay is still to come. Since the world runs on events (2026-12-07): a build or a stall is paid as a share of the
-span's flow where the engine pays each builder's step whole or not at all (one frame's drift under a shortage; at an empty energy store the engine's slow-update cycle is played through since 2026-12-08, `cycle_paid`, sim t2h; the decision model `sim.rs` still reads it as the oldest first, to be set against the world by `sim_check`), and a
+span's flow where the engine pays each builder's step whole or not at all (one frame's drift under a shortage; at an empty energy store the engine's slow-update cycle is played through since 2026-12-08, `cycle_paid`, sim t2h; the decision model `sim.rs` shares it in rounds since 2026-12-10, each running builder one step a round in creation order and the last round by its part, set against v1a42 by `sim_check`), and a
 walk is planned at its order along a straight line, so a target that moves is followed only at the walker's next look. Each is listed in the README (*play*) and closes when the world models it, checked with
 `play_check.py` against a recorded game.
 

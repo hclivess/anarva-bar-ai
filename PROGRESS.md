@@ -6,6 +6,34 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-10: the shortage shared in rounds; the first frame and the enemy's places made lean; the gate tape can't judge the opening
+
+- **No game played: the gate does not pass.** `tools/gate.py` passes everything but one line of `perf_check` on the
+  v1a04 tape: `FROZE: no pick in minutes [2]`. The tape (recorded 2026-12-08 by 402a8db) has no answer for what the
+  code now asks at the start, so on it the opening holds no energy job, the plant leads, and the commander is told
+  the plant again at each of the recorded game's idles; no builder decides anew in minute 2. The committed code passed
+  that minute only through a replay artefact (`[ANV-STUCK]` at f=4140). On the v1a42 tape (recorded 2026-12-09 by
+  ed74505, 21 minutes) the same code passes every check of `perf_check`, the freeze test included (slowest frame 27
+  ms). Which tape the gate reads is the owner's to say; nothing was changed in the gate, and nothing was installed.
+- **Corrections.** The shortage rule of c3700bd (the oldest builder takes all) came from reading the engine's code and
+  v1a42 contradicts it: at 0:25-0:55, the store empty with one producer, the commander got 18% of its steps and the
+  Vehicle Plant 19%. `sim.rs` now shares a shortage in rounds, one step a running job in creation order, the last round
+  by its part (`sim_check` 30 s ahead, metal |err| before/after: v1a42 117/108, v1a41 92/88, v1a37 242/199, v1a35
+  91/84; energy 421/368, 326/303, 414/393, 173/162). My account of the `w.refresh` count (anti-air reach) was wrong:
+  no count moved with it. The opener change of 1448605 acted in memory and not in the game (v1a42: the plant first).
+- **The first frame**: 34 ms replayed on v1a42 -> 27. The economy run kept its `steady` jump (the last round's part
+  ends the short store at exactly 0: 0.137 ms a run -> 0.076), and the commander's walk fields to its extractor stands
+  are made before frame 0 (`pieces_ahead`, `mex_stand`: 80 fields, off the first frame). Reading those walks off the
+  fields to the spots' middles moved the opening (near walks a piece of ground apart), and was not kept.
+- **The firsts of the plan search**: each building's best job by the builder's own time is run first too, beside the
+  order search's (a one-move climb whose end turned on walks under a second apart: `got=392234` for the extractor 10 s
+  off against `427706` for the one 3 s off).
+- **A moving enemy's place** is carried on along its motion while it can't have come within reach of ours, or ours of
+  it, since its last read (`World::refresh`, `Enemy::at`): `Unit_getPos@w.enemies` 5,071 -> 1,472 a game minute at
+  13:00 on v1a42, questions a unit in use 63.3 -> 42.8 (the first half's busiest 48.3).
+- **In memory on the v1a42 tape**: extractor 0:00, extractor 0:12, Solar 0:23, Bot Lab begun 0:33, three Solars,
+  Radar 1:21, third extractor 1:29. The same-map winners' lab comes after three extractors, at 70-82 s: still open.
+
 ## 2026-12-09: v1a42 lost 21:23; the in-memory world set against the game at the first frame; the twin gate
 
 - **v1a42 lost at 21:23** (Comet Catcher Remake 1.8, Armada against BARb hard, Cortex). Against the same-map 1v1

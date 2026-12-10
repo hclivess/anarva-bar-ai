@@ -85,6 +85,8 @@ pub struct Enemy {
     pub team: i32,
     /// the frame its place was last asked: one standing in sight is kept unasked while it can't have reached us (`refresh`)
     pub read: i32,
+    /// where it was then: between reads its place is that plus its motion (`refresh`)
+    pub at: Vec3,
 }
 
 impl Enemy {
@@ -299,18 +301,27 @@ impl World {
         // Asked at every read, the army walking was 15,044 of minute 34's 31,208 questions, 14,343 of them a new place
         // (v1a04 replayed: 119 of 126 mobile units moving at each of the 120 reads)
         let dt2 = 2.0 * dt;
-        let foes: Vec<(Vec3, f32)> = self
+        // A foe's reach is that of the weapons that can fire on the one asked about: its reach on the ground for ours on
+        // the ground, in the air for ours that fly (unit facts): an anti-air tower holds no ground unit in its reach.
+        // (No count moved by it on v1a04 replayed, minute 34: 8,437 of 11,677 places asked for one near a foe before
+        // and after; their anti-air there stood inside their ground weapons' reach.)
+        let foes: Vec<(Vec3, f32, f32)> = self
             .enemies
             .values()
             .filter(|e| defs.get(e.def).is_none_or(|d| d.is_armed()))
             .map(|e| {
-                let (reach, speed) = defs
-                    .get(e.def)
-                    .map_or((0.0, e.top), |d| (d.range_ground.max(d.range_air).max(d.radius), d.speed.max(e.top)));
-                (e.pos, reach + if e.building { 0.0 } else { speed * dt2 })
+                let (ground, air, speed) = defs.get(e.def).map_or((0.0, 0.0, e.top), |d| {
+                    let on = |r: f32| if r > 0.0 { r.max(d.radius) } else { 0.0 };
+                    (on(d.range_ground), on(d.range_air), d.speed.max(e.top))
+                });
+                let came = if e.building { 0.0 } else { speed * dt2 };
+                // one of an unknown kind may be anything: it is near where it can have come
+                let known = defs.get(e.def).is_some();
+                let at = |r: f32| if r > 0.0 || !known { r + came } else { -1.0 };
+                (e.pos, at(ground), at(air))
             })
             .collect();
-        let fside = (foes.iter().map(|x| x.1).fold(0.0, f32::max)
+        let fside = (foes.iter().map(|x| x.1.max(x.2)).fold(0.0, f32::max)
             + self.own.values().filter_map(|o| defs.get(o.def)).filter(|d| d.mobile)
                 .map(|d| d.radius + d.speed * dt2).fold(0.0, f32::max))
             .max(1.0);
@@ -319,10 +330,15 @@ impl World {
         for (i, x) in foes.iter().enumerate() {
             fgrid.entry(fsq(x.0)).or_default().push(i);
         }
-        let near_foe = |at: Vec3, own: f32| {
+        let near_foe = |at: Vec3, own: f32, flies: bool| {
             let (cx, cz) = fsq(at);
             (-1..=1).flat_map(|x| (-1..=1).map(move |z| (cx + x, cz + z))).any(|c| {
-                fgrid.get(&c).is_some_and(|v| v.iter().any(|&i| foes[i].0.d2(&at) <= foes[i].1 + own))
+                fgrid.get(&c).is_some_and(|v| {
+                    v.iter().any(|&i| {
+                        let reach = if flies { foes[i].2 } else { foes[i].1 };
+                        reach >= 0.0 && foes[i].0.d2(&at) <= reach + own
+                    })
+                })
             })
         };
         for o in self.own.values_mut() {
@@ -331,6 +347,11 @@ impl World {
                 continue;
             };
             if !d.mobile {
+                continue;
+            }
+            // one still being built stands where it was begun, in its lab's yard, until it is done (read at its making):
+            // asked at every read, the labs' frames were 487 of minute 34's 11,677 places (v1a04 replayed)
+            if !o.done {
                 continue;
             }
             if o.done
@@ -347,7 +368,7 @@ impl World {
                 && o.read == since
                 && since > prev
                 && o.hit < prev
-                && !near_foe(o.pos, d.radius + d.speed * dt2)
+                && !near_foe(o.pos, d.radius + d.speed * dt2, d.flies)
             {
                 // (it may have walked into one at rest of ours: counted as moving its walk over both reads)
                 movers.push((o.pos, d.radius + d.speed * dt2, false));
@@ -500,7 +521,14 @@ impl World {
             // by its speed): its speed bounds it as a unit's in sight does, and the radar's error on its place is no
             // motion of it. Parked only in sight, standing blips were 1,535 of the 1,745 enemy places asked again for the
             // answer they had (vs105 replayed, minute 18; Cortex units on radar beside their base)
-            let parked = before.filter(|k| k.def >= 0 && k.vel == Vec3::default() && still.is_none()).and_then(|k| {
+            //
+            // One moving too, on the same bound, its place carried on along its motion until then (as a player follows
+            // a column across the map with a glance now and then, and reads it closely once it is near): from where it
+            // was read it can't have come within anyone's reach before the next read, whatever way it turned. Their army
+            // walking into sight was asked unit by unit at every read (v1a42 replayed: `Unit_getPos@w.enemies` 369,
+            // 1,081, 4,148, 5,071 a game minute at 9:00, 10:00, 12:00, 13:00, of 3,417 to 10,880 questions, 63 a unit
+            // in use at 13:00 where the first half's busiest minute had 50)
+            let parked = before.filter(|k| k.def >= 0 && still.is_none()).and_then(|k| {
                 let d = defs.get(k.def)?;
                 let far = d.speed * (f - k.read) as f32 / 30.0;
                 let gap = self
@@ -508,17 +536,21 @@ impl World {
                     .values()
                     .map(|o| {
                         let ours = defs.get(o.def).map_or(0.0, |od| self.reach(o.id, od));
-                        o.pos.d2(&k.pos) - self.reach(k.id, d).max(ours)
+                        o.pos.d2(&k.at) - self.reach(k.id, d).max(ours)
                     })
                     .fold(f32::INFINITY, f32::min);
                 (far < gap).then(|| k.clone())
             });
             let (pos, vel) = match (still.or(parked.as_ref()), before) {
-                (Some(e), _) => (e.pos, e.vel),
-                (None, Some(k)) if f > since => {
+                (Some(e), _) => {
+                    let dt = (f - e.read) as f32;
+                    (Vec3 { x: e.at.x + e.vel.x * dt, y: e.at.y, z: e.at.z + e.vel.z * dt }, e.vel)
+                }
+                // its motion since it was last read, over the frames since then (a look ago, or more for one left unasked)
+                (None, Some(k)) if f > k.read => {
                     let p = g.unit_pos(id);
-                    let dt = (f - since) as f32;
-                    (p, Vec3 { x: (p.x - k.pos.x) / dt, y: (p.y - k.pos.y) / dt, z: (p.z - k.pos.z) / dt })
+                    let dt = (f - k.read) as f32;
+                    (p, Vec3 { x: (p.x - k.at.x) / dt, y: (p.y - k.at.y) / dt, z: (p.z - k.at.z) / dt })
                 }
                 _ => (g.unit_pos(id), g.unit_vel(id)),
             };
@@ -543,9 +575,11 @@ impl World {
                 by_speed: false,
                 team: -1,
                 read: f,
+                at: pos,
             });
             if still.is_none() && parked.is_none() {
                 e.read = f;
+                e.at = pos;
             }
             e.pos = pos;
             e.vel = vel;

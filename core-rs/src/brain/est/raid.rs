@@ -207,6 +207,46 @@ impl Brain {
             .map_or(0.0, |x| x.1)
     }
 
+    /// The fighter `their_unit_secs` times: their quickest ground fighter to build, their first raid.
+    pub(crate) fn their_first_def(&self) -> Option<&Def> {
+        let c = self.def(self.their_com).or_else(|| self.def(self.our_com))?;
+        c.options
+            .iter()
+            .filter_map(|&l| self.def(l))
+            .filter(|l| l.factory && l.build_speed > 0.0)
+            .flat_map(|l| {
+                self.their_t1
+                    .iter()
+                    .filter_map(|&i| self.def(i))
+                    .filter(move |d| self.is_fighter(d) && !d.flies && l.options.contains(&d.id))
+                    .map(move |d| (d.build_time / l.build_speed.max(f32::EPSILON), d))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|x| x.1)
+    }
+
+    /// Every ground fighter the labs their commander builds can make: what their first raids are made of.
+    pub(crate) fn their_first_labs(&self) -> Vec<&Def> {
+        let Some(c) = self.def(self.their_com).or_else(|| self.def(self.our_com)) else {
+            return Vec::new();
+        };
+        let mut v: Vec<&Def> = c
+            .options
+            .iter()
+            .filter_map(|&l| self.def(l))
+            .filter(|l| l.factory && l.build_speed > 0.0)
+            .flat_map(|l| {
+                self.their_t1
+                    .iter()
+                    .filter_map(|&i| self.def(i))
+                    .filter(move |d| self.is_fighter(d) && !d.flies && l.options.contains(&d.id))
+            })
+            .collect();
+        v.sort_by_key(|d| d.id);
+        v.dedup_by_key(|d| d.id);
+        v
+    }
+
     /// Their quickest ground fighter's build time at their quickest lab.
     pub(crate) fn their_unit_secs(&self) -> f32 {
         let Some(c) = self.def(self.their_com).or_else(|| self.def(self.our_com)) else {

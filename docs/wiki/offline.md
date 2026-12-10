@@ -31,7 +31,7 @@ There are two simulators, at two depths.
 rules:
 
 - A job starts when its builder reaches the site, and draws build power × cost / build time.
-- A shortage stops the youngest builders' jobs, not every job a share: the engine steps builders oldest first, each a whole step or none (Recoil `CUnit::AddBuildPower`, `activeUnits` in creation order); the upkeep is cut by its share, and an extractor's unpaid upkeep costs its metal (`CUnit::SlowUpdate`).
+- A shortage is shared in turns, not given to the oldest: the income comes in a lump each half second (the slow update), and frame after frame every builder that can pay a whole step takes one, in creation order, until the lump is gone (Recoil `CUnit::AddBuildPower`, a whole step or none; v1a42 0:25-0:55, the store empty with one producer: the commander got 18% of its steps and the Vehicle Plant 19%, where oldest-first gave the commander all and forecast its extractor in 17 s; it took 33); the upkeep is cut by its share, and an extractor's unpaid upkeep costs its metal (`CUnit::SlowUpdate`).
 - A finished producer adds its income, and a finished lab starts producing.
 - Converters run above the team's converter level (`mmLevel`). The stores cap; a finished building adds its storage.
 
@@ -133,7 +133,7 @@ FROZEN. 8 game minutes of
 self-play take ~20 s (self09). With no engine in the loop every millisecond in `[ANV-TIME]` is the AI's or the
 world's: self06's first minute spent 19 s in the world's site search for 3 Floating Converters on a map with no water
 (fixed: the deepest point read once, the offset rings kept per radius), and 1.4 s before frame 0 on fields for move
-types no unit of either commander's build tree has (`pieces_ahead` now walks only the two trees).
+types no unit of either commander's build tree has (`pieces_ahead` now walks only the two trees). Since 2026-12-10 it also makes the commander's fields to where its extractor stands on each spot from the chosen start (`mex_stand`, the patch's edge nearest it): left to the first look they were 80 fields on frame 1 (v1a42: `walk_field=7/91`, the frame 34 ms replayed -> 27).
 
 **On events** (2026-12-07): the world does not step frames. `Play::advance_to` integrates each span's constant flows
 (stores, builds, reclaims) at once and stops at the next event: a store at empty, full or the converters' level, a build

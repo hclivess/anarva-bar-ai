@@ -85,7 +85,12 @@ waits on; rs145). So candidate plans are played forward from `sim_state` (every 
   gains (rs146, rs150). Only the best job of each building is tried first (its first in the order): two jobs of one
   building differ by place, value and walk, which the order search has weighed, and what a run adds (the draw, the make,
   the lab it feeds) is the building's (gate11 1:00: 484 runs and a 157 ms frame, 19 of 38 jobs extractors -> 94 runs,
-  26 ms; the opening in memory unchanged, 2:00-5:00 metal income 8.9/13.5/18.1/18.1).
+  26 ms; the opening in memory unchanged, 2:00-5:00 metal income 8.9/13.5/18.1/18.1). Each building's best job by value
+  per second of the builder's own time (the order before the walks between jobs were taken in) is run first too, where
+  it is another job: the order search is a one-move climb, and which of two orders it ends on turned on walks under a
+  second apart (v1a42's start in memory, 2026-12-10, a trial reading each walk off the field to the spot's middle: the
+  extractor at 800,2432 first, a 10 s walk, `got=392234`; the one at 1024,2416, 3 s off, `got=427706` and the lab 12 s
+  sooner). No run more when the two are the same job.
 - **Energy copies:** on each first job's plan, climbed only while its economy run lacked what energy buys (energy, or metal with converters standing: `starved`; with neither a copy only delays the jobs after it). Bounded by the same plan with energy free (every job done no later, the converters full: no copies beat it; 4,124 of 4,125 climbs on gate06): when that run doesn't beat the best plan so far, the first isn't climbed. The firsts are climbed best first, each starting from the copies the best plan so far took when they beat none (gate06 24:00: 489 runs a search came down to 131-175). A round whose best copy gains grows that same run a copy at a time while each copy gains, before every place is tried again: the climb added one Solar a round and tried every energy run each time, the same run winning round after round (vs104 replayed f=23821: 666 runs in one search, 4 firsts, 16 jobs, frames of 40-60 ms of `plans`; after: 166 at most to 21:00, the same jobs chosen in 1,268 of 1,269 `[ANV-PLAN]` lines). A copy of an energy job is inserted after it while the plan gains, the best
   copy kept, tried once per run of the same job (rs151: the winner's second Tidal at 1:12, five by 5:00; rs264, rs266).
   A copy is also tried where the run first fell short of energy (`sim::Out::short_at`): before the first job done after

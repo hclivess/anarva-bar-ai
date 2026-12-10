@@ -75,7 +75,11 @@ offline:
   at rest answers the same velocity).
 - An own unit at rest (built, not hit since, its order queue empty or a build, no mover near) and an enemy parked (seen
   standing, or a blip of a known kind on radar standing, too far to reach any unit of ours in the time since) keep their
-  place without a read (vs105 18:00: 1,535 of 1,745 enemy places asked again). A builder sent away from danger keeps that
+  place without a read (vs105 18:00: 1,535 of 1,745 enemy places asked again). A moving enemy on the same bound too
+  (2026-12-10): while it can't have come within reach of a unit of ours, or ours of it, since its last read, its place is
+  that read carried on along its motion (`Enemy::at`, `read`, `vel`), and its motion at the next read is over the frames
+  since the last one (v1a42 replayed: `Unit_getPos@w.enemies` 369 / 1,081 / 4,148 / 5,071 a game minute at 9:00 / 10:00 /
+  12:00 / 13:00 -> 75 / 72 / 447 / 1,472; questions a unit in use at 13:00 63.3 -> 42.8). A builder sent away from danger keeps that
   order while it is in flight (`Game::last_sent_at` within the slowest arrival) instead of reading its queue for it each look.
 - `decide` also prints `units=` on each `[ANV-ASK]` line: the units in use that minute (ours and the enemy's we know,
   the mean over its updates), what the questions are set against.

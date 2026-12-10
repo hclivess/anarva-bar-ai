@@ -58,7 +58,7 @@ impl Brain {
             "[ANV-START] box=({:.0},{:.0})-({:.0},{:.0}) cands={} H={:.0} best=({:.0},{:.0}) v={:.0} default=({:.0},{:.0}) v={:.0}",
             rect.x0, rect.z0, rect.x1, rect.z1, cands, h, p.x, p.z, best.0, fallback.x, fallback.z, best.2
         ));
-        pieces_ahead(self, g);
+        pieces_ahead(self, g, p);
         // the path lengths the values rest on, against the straight line: a `-` is a query the engine did not answer
         let paths: Vec<String> = self
             .spots
@@ -1140,7 +1140,7 @@ pub(super) fn walk_way_back(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, 
 /// Every move type's pieces, before frame 0: the ground is a fact of the map, and built at the first walk of a mover in
 /// the game, each took a frame past 33 ms (rs275 replayed: `walk_pieces` 36, 37 and 31 ms at the first scout walks of
 /// 3:00, 4:00 and 10:00, `perf_check`)
-fn pieces_ahead(b: &Brain, g: &Game) {
+fn pieces_ahead(b: &Brain, g: &Game, start: Vec3) {
     let t = std::time::Instant::now();
     // only what can walk in this game: the units our commander's tree and theirs can make. Every def's move type was
     // read, 26 of them, and a field from each of 15 builder move types to each of 152 spots, 1520 fields before frame 0
@@ -1178,8 +1178,26 @@ fn pieces_ahead(b: &Brain, g: &Game) {
             }
         }
     }
+    // and the commander's to where its extractor stands on each spot from the start: the patch's edge nearest it
+    // (`mex_stand`), 80-93 elmos off the middle on Comet Catcher, a fact of the map, the footprint and the start chosen
+    // above. Left to the first look, 80 fields were made on frame 1 (v1a42, live and replayed: `walk_field=7/91`
+    // ms/fields under `mex.walk`, a frame of 31-41 ms). Read off the fields to the middles instead, the near walks
+    // came out a piece of ground apart and the opening moved (in memory: the first extractor at 800,2432 for the
+    // one at 1024,2416, the lab 12 s later)
+    let mut stands = 0;
+    if let Some(com) = b.def(b.our_com).filter(|d| d.path_type >= 0) {
+        for d in com.options.iter().filter_map(|&o| b.def(o)).filter(|d| d.is_mex()) {
+            for s in &b.spots {
+                if let Some((x, z)) = b.mex_stand(g, s, d, start) {
+                    if walk_field(b, g, com.path_type, Vec3::new(x, s.pos.y, z)).is_some() {
+                        stands += 1;
+                    }
+                }
+            }
+        }
+    }
     g.log(&format!(
-        "[ANV-START] fields to {} spots for {} builder move types: {fields} in {:.0} ms",
+        "[ANV-START] fields to {} spots for {} builder move types: {fields}, to the commander's stands: {stands}, in {:.0} ms",
         spots.len(),
         pts.len(),
         t.elapsed().as_secs_f64() * 1e3

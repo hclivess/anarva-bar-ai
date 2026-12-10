@@ -44,9 +44,13 @@ flowchart TD
   - what it draws itself from then on (`then_m`, `then_e`: a lab we build starts producing; rs122).
 - **Rules** (engine, Spring/Recoil):
   - a job draws build power x cost / build time;
-  - short of a resource, the builders take their steps oldest first, each a whole step or none, while what is held
-    covers both of its inputs (Recoil `CUnit::AddBuildPower`: `HaveResources` or only `resPull`; `CUnitHandler`
-    walks `activeUnits` in creation order): a stall stops the youngest builders' jobs. Each flow carries its builder's
+  - short of a resource, the builders take their steps in rounds: the income arrives in a lump each half second (the
+    slow update) and every frame each builder that can pay a whole step of both its inputs takes one, in creation
+    order, until the lump is spent (Recoil `CUnit::AddBuildPower`: `HaveResources` or only `resPull`; `CUnitHandler`
+    walks `activeUnits` in creation order). A stall is shared by the count of steps, the remainder going to the
+    oldest; it does not stop the youngest outright (read so until 2026-12-10: v1a42 0:25, 224 metal forecast 30 s on
+    against 429 in the game; with rounds 429. `sim_check` 30 s ahead, metal |err| before/after: v1a42 117/108, v1a41
+    92/88, v1a37 242/202, v1a35 91/84; energy 421/369, 326/300, 414/395, 173/161). When every running job is in the last round, that round is counted by its part, so the short store ends at exactly 0 and a stall that does not change is one jump to the horizon (the `steady` shortcut; whole rounds left a remainder that moved each step: 0.137 ms a run, 0.076 with the part; `sim_check` after: metal 108/88/199/84, energy 368/303/393/162). Each flow carries its builder's
     age (`Flow::rank`, the unit's `born` frame; `new` for a builder made after the state, the 11th field of
     `[ANV-SIM] flows=`);
   - upkeep asks beside the builders, not first (Recoil `CUnit::SlowUpdate`): a shortage cuts it by the same share, and

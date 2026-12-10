@@ -285,14 +285,19 @@ pub fn walls_in(blocks: &[Rect2], new: Rect2, w: i32) -> bool {
 }
 
 impl Brain {
+    /// The grid point of `mex_place` before the engine is asked whether an extractor may stand there: the map, the
+    /// footprint and `from` alone, so it is known before frame 0 for a builder whose place is (`pieces_ahead`)
+    pub(crate) fn mex_stand(&self, g: &Game, s: &crate::brain::Spot, d: &crate::defs::Def, from: Vec3) -> Option<(f32, f32)> {
+        let grid = |x: f32, z: f32| (snap(x, d.xsize), snap(z, d.zsize));
+        s.patch.as_ref()?.near_edge((from.x, from.z), g.extractor_radius(), &grid)
+    }
+
     /// Where an extractor stands on a spot, as a player stands it: the place nearest `from` that still takes the spot's
     /// whole patch (`metal::Patch::near_edge`), on the build grid and where the engine lets it stand; the patch's middle
     /// otherwise.
     /// One answer per grid point of a patch's edge, so `can_build_at` asks at most a patch's rim, kept by its cache.
     pub(crate) fn mex_place(&self, g: &Game, s: &crate::brain::Spot, d: &crate::defs::Def, from: Vec3) -> Vec3 {
-        let Some(p) = &s.patch else { return s.pos };
-        let grid = |x: f32, z: f32| (snap(x, d.xsize), snap(z, d.zsize));
-        match p.near_edge((from.x, from.z), g.extractor_radius(), &grid) {
+        match self.mex_stand(g, s, d, from) {
             Some((x, z)) if (x - s.pos.x).abs() + (z - s.pos.z).abs() > 0.0 => {
                 let at = Vec3::new(x, g.elevation(x, z), z);
                 if g.can_build_at(d.id, at, 0) { at } else { s.pos }

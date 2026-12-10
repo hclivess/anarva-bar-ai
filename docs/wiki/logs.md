@@ -35,7 +35,7 @@ flowchart LR
 | `[ANV-SLOPE]` | mod.rs:1132 | `squares=WxH max= sloped= labs' least climb:` | [init.md](init.md) |
 | `[ANV-INIT]` | mod.rs:1140 | `core-rs <ver> defs= spots= map=WxH ourCom= theirCom= theirT1= ePerM= start= ourLabs=` | [init.md](init.md) |
 | `[ANV-THEIRSTART]` | mod.rs:1216, 784 | `likeliest: (x,z)=v ...` (top 8); `box centre (x,z) assumed start (x,z) v= cands=` | [start.md](start.md) |
-| `[ANV-START]` | start.rs:58, 68, 73, 85 | `box=... cands= H= best=(x,z) v= default=(x,z) v=`; `cand (x,z) v= <why>`; `path/straight from best:`; `ms ...` the search's time | [start.md](start.md) |
+| `[ANV-START]` | start.rs:58, 68, 73, 85 | `box=... cands= H= best=(x,z) v= default=(x,z) v=`; `cand (x,z) v= <why>`; `path/straight from best:`; `ms ...` the search's time; `fields to N spots for M builder move types: F, to the commander's stands: S, in T ms` (the walk fields made before frame 0: every spot's middle, and where the commander stands to build each extractor from the chosen start) | [start.md](start.md) |
 | `[ANV-START] sent` | engine.rs:64 | `(x,z) r=`: the start sent to the engine, and its return | [start.md](start.md) |
 | `[ANV-INIT] f= startMetal= startEnergy=` | mod.rs:1684 | the starting store, read on the first frame | [init.md](init.md) |
 
@@ -44,7 +44,7 @@ flowchart LR
 | Tag | Writer | Fields | Page |
 |---|---|---|---|
 | `[ANV-PICK]` | econ.rs:6539 | `f= u= H= pM= pE= dem=m/e upkeep= mInc= mFull= spend= room= nosite= \| top 3 jobs with their notes` | [builders.md](builders.md) |
-| `[ANV-ORDER] ... sim` | econ.rs:4745 | `u= sim h= army_from= raid_at= <plan:got=[...]> -> <first> \| from <state>` | [order-search.md](order-search.md) |
+| `[ANV-ORDER] ... sim` | econ.rs:4745 | `u= sim h= army_from= raid_at= com=<the metal the commander's cover keeps>[ours dps= hp= \| the raider dps= hp= m=] turn_at=<the second the army turns the first raid> asked=<plans run>/<jobs open> <plan:got=[e+<energy buildings added> <lab> lab<its place> b<its builders> ...]> -> <first> \| from <state>` | [order-search.md](order-search.md) |
 | `[ANV-ORDER] ... labsteps` | econ.rs | `u= labsteps after <first>: step:got/made= ...` (the lab at each step after the best other first) | [order-search.md](order-search.md) |
 | `[ANV-ORDER] ... order` | econ.rs:4777 | `u= n= best= ratio_first= order a@x,z(v= b= w=) > ... \| shadowed: <lab> v= t= under <kept> v= <note>` (labs whose site another job holds) | [order-search.md](order-search.md) |
 | `[ANV-ORDER] ... next as planned` | econ.rs:6374 | `u= what@x,z next as planned`: the plan's next job sent, not the search's lead | [order-search.md](order-search.md) |
