@@ -6,6 +6,32 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-10: v1a46 LOST at 36:02 (streak 0), by my own change; the half turn; a building stands; the `notrigger` gate
+
+- **v1a46** (d6e3220, Armada against BARb hard Cortex, Comet Catcher Remake 1.8): lost at 36:02. Spectator:
+  docs/spectator/v1a46.md. Against the same-map 1v1 winners: below on both from 6:00 (income 22.7 against 34.1, army
+  918 against 942); extractors 7/13/13 at 5/10/15 minutes against 10/24/25; income 33.8 at 10:00 against 54.8;
+  builders 4 at 8:00 against 9; the army above theirs 14:00-18:00 (7,163 against 3,735 at 18:00) and on defend.
+- **Correction, in plain words: d6e3220 lost this opening.** Its `gives` term closed a range gap at the speed
+  difference from the first elmo. A Pawn (87, range 180) on a Grunt (81, range 215) took 5.8 s for 35 elmos, longer
+  than a Pawn lives, so the army's strength read `ours=0` with 3 to 16 units from 2:43 to 5:23 (`gs_min` and
+  `t_fight` in the billions). No raid, no attack: their losses by 6:00 were 43 metal; v1a44 (the tag) took 1,766.
+  Set against the tag's code first, as the rule says: the tag had no `gives`.
+- **The half turn** (`reach_parts`): what out-ranges must turn about before it gives ground; for `180 / turn_rate`
+  seconds the gap closes at our speed, the rest at the difference. In memory (v1a35's tape, both teams): team 0 wins
+  at 23:08, no army look with units and `ours=0` in 1,009.
+- **A building stands** (`world.rs`): a blip read as a Construction Bot by its speed and then seen as an extractor
+  kept that speed, was parked (speed 0 can reach no one) and walked off the map: `cormex#17555@(-10660,20438)`, the
+  army's one target from 19:44 to 26:50. What cannot move is kept where it was read.
+- **Gates.** `notrigger` (owner: "rules that dont trigger but should"): every log line the code can write against
+  what the game wrote, with the book's last games of the same kind and of the other kind. `concept` also names a
+  number of a part's own that fell to nothing and came back (it prints `[ANV-ARMY] ours=` on v1a46).
+- **Open, by metal (v1a46's capture):** the army at home while larger, then dead there (19,382 lost 20:00-25:00,
+  Mammoths killed 9,004 and none of 10 died); the lab after their tier 2 made Maces, Stouts and Platypuses (12,840,
+  all dead) on one Mammoth believed where ten stood; 44 extractors made and 44 lost to Fiends and Grunts, posts
+  dropped 165 times; 5,528 killed by our own dead raised against us, our Lazaruses raised nothing; 9,632 metal
+  thrown away, build power used 40%; 1,854 lost to our own fire; the defend place still alternating look by look.
+
 ## 2026-12-10: v1a45 LOST at 28:37 (streak 0); the reach of a group, losses to unseen killers, the defend front's stake
 
 - **v1a45** (60a6ccf, Armada against BARb hard Cortex, Comet Catcher Remake 1.8): lost at 28:37, the commander killed

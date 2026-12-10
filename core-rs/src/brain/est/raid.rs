@@ -978,27 +978,41 @@ impl Brain {
         // paths came back empty at every building lost and were walked again at the next (v2a05 replayed 22:00-23:00,
         // `walks new=15 gone=1` 11 times, the slowest frame 49 ms). The step is marked and the walk leaves from the next
         // nearest open one: each walk with no path marks one step, so they are bounded by the trunk's steps
-        loop {
-            let i = {
-                let blocked = self.raid_step_blocked.borrow();
-                (0..trunk.len())
-                    .filter(|&k| free.get(k).copied().unwrap_or(true) && !blocked.contains(&k))
-                    .min_by(|&a, &b| trunk[a].d2(&to).total_cmp(&trunk[b].d2(&to)))
-            };
-            // no open step left: none to it from their base either, as the trunk is their raider's own ground
-            let Some(i) = i else { return Vec::new() };
-            let tail = g.path_points(pt, trunk[i], to, 0.0);
-            if tail.len() >= 2 {
-                let mut p = trunk[..=i].to_vec();
-                p.extend(tail.into_iter().skip(1));
-                return p;
-            }
-            self.raid_step_blocked.borrow_mut().insert(i);
-            g.log(&format!(
-                "[ANV-RPATH] f={} step {i} ({:.0},{:.0}) blocked: no path from it to ({:.0},{:.0}); {} of {} steps blocked",
-                g.frame, trunk[i].x, trunk[i].z, to.x, to.z, self.raid_step_blocked.borrow().len(), trunk.len()
-            ));
+        //
+        // Whether it is the step is asked once, from the trunk's own start: the trunk was walked from there, so that
+        // node is open, and a walk from it is the whole path. Empty from there too, the fault is not the step (the
+        // building has no way to it, or the world has no answer) and no step is marked: two questions. Marked step by
+        // step, one building walked to from every step of the trunk, 154 questions in one frame, each empty, and 17
+        // buildings asked after it (v1a42 replayed f=37231, a 34 ms frame, `raid_paths.miss=18/17`; the real games
+        // marked 3 steps in a frame at most)
+        let i = {
+            let blocked = self.raid_step_blocked.borrow();
+            (0..trunk.len())
+                .filter(|&k| free.get(k).copied().unwrap_or(true) && !blocked.contains(&k))
+                .min_by(|&a, &b| trunk[a].d2(&to).total_cmp(&trunk[b].d2(&to)))
+        };
+        // no open step left: none to it from their base either, as the trunk is their raider's own ground
+        let Some(i) = i else { return Vec::new() };
+        let tail = g.path_points(pt, trunk[i], to, 0.0);
+        if tail.len() >= 2 {
+            let mut p = trunk[..=i].to_vec();
+            p.extend(tail.into_iter().skip(1));
+            return p;
         }
+        let whole = if i > 0 { g.path_points(pt, trunk[0], to, 0.0) } else { Vec::new() };
+        if whole.len() < 2 {
+            g.log(&format!(
+                "[ANV-RPATH] f={} no way to ({:.0},{:.0}): none from step {i} ({:.0},{:.0}) nor from the trunk's start",
+                g.frame, to.x, to.z, trunk[i].x, trunk[i].z
+            ));
+            return Vec::new();
+        }
+        self.raid_step_blocked.borrow_mut().insert(i);
+        g.log(&format!(
+            "[ANV-RPATH] f={} step {i} ({:.0},{:.0}) blocked: no path from it to ({:.0},{:.0}); {} of {} steps blocked",
+            g.frame, trunk[i].x, trunk[i].z, to.x, to.z, self.raid_step_blocked.borrow().len(), trunk.len()
+        ));
+        whole
     }
 
     /// Their `them` against our mix: the strength a spot's hold sets ours against, once a frame per raid (`en_cache`)

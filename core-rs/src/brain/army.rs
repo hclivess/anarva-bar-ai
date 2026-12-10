@@ -501,11 +501,25 @@ impl Brain {
         // its Tzars off a Welder, and one as fast or faster is never reached at all. A tower stands (speed 0). Closed
         // at `a`'s own speed, every slow short-ranged kind read as if their line stood still for it. One that does
         // not give ground (`dps_vs_g`) is closed on at `a`'s own speed
-        let over = if gives { a.speed - t.speed } else { a.speed };
+        //
+        // It gives ground only once it has turned about, and `a` closes at its full speed for that half turn (the
+        // unit's own turn rate). Closed at the difference from the first step, a gap of 35 took a Pawn (87) 5.8 s on a
+        // Grunt (81) that turns about in under a second, longer than one Pawn lives under it: `ours=0` for an army of
+        // 3 to 16 from 2:43, no raid and no attack in the minutes v1a44 won by (their losses by 6:00: 1,766 in v1a44,
+        // 43 in v1a46, lost at 36:02). A Tzar's half turn leaves a Welder most of the gap still to close at 9 a second
+        if !gives || t.speed <= 0.0 {
+            return Err((a.health / incoming, gap / a.speed.max(f32::EPSILON)));
+        }
+        let turn = if t.turn_rate > 0.0 { 180.0 / t.turn_rate } else { 0.0 };
+        let left = gap - a.speed * turn;
+        if left <= 0.0 {
+            return Err((a.health / incoming, gap / a.speed.max(f32::EPSILON)));
+        }
+        let over = a.speed - t.speed;
         if over <= 0.0 {
             return Ok(0.0);
         }
-        Err((a.health / incoming, gap / over))
+        Err((a.health / incoming, turn + left / over))
     }
 
     /// The share of its life a walker fires: its life alone times the walkers that share the fire, less the walk

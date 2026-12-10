@@ -544,6 +544,11 @@ impl World {
                 (far < gap).then(|| k.clone())
             });
             let (pos, vel) = match (still.or(parked.as_ref()), before) {
+                // what cannot move stands where it was read, whatever motion its id had before its kind was known: a blip
+                // read as a Construction Bot by its speed and then seen as an extractor kept that speed, was never read
+                // again (speed 0: it can't come within anyone's reach) and walked off the map, `cormex#17555@(-10660,
+                // 20438)`, the army's one target for 7 minutes (v1a46 19:44-26:50)
+                (Some(e), _) if defs.get(e.def).is_some_and(|d| d.speed <= 0.0) => (e.at, Vec3 { x: 0.0, y: 0.0, z: 0.0 }),
                 (Some(e), _) => {
                     let dt = (f - e.read) as f32;
                     (Vec3 { x: e.at.x + e.vel.x * dt, y: e.at.y, z: e.at.z + e.vel.z * dt }, e.vel)

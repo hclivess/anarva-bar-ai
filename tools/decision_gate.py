@@ -52,6 +52,13 @@ limit it to labs"). They name no kind, no tag and no subsystem, so a fault nobod
   radar      the core essential of seeing what comes: minutes past LOOK_FROM in which less than all the metal of our
              buildings stood inside a radar of ours (`[ANV-COVER] radar=lit/all dark=n`), and, where the capture has
              them, our losses to a killer neither in sight nor on radar when it hit (`blind.txt`)
+  notrigger  a rule that does not trigger and should (owner, 2026-12-10: "add a no-trigger gate (rules that dont
+             trigger but should)"). A rule that never fires writes no line, so it is read from the source: every
+             `"[ANV-TAG] ..."` line the code under `core-rs/src` can write is one rule (`rules`), and each line of the
+             game is given to the most exact rule it fits. Named by no rule: one that fired in each of the last REPEAT
+             games of this kind and not in this one (stopped); one that fires in every real game and never in memory,
+             or the other way round (the world model and the engine disagree on whether its case arises); one no game
+             in the book has ever fired (dead, or its condition cannot hold)
   blind      a gate whose input this record does not hold. Never a pass: a real game that lacks it has lost a log
              line, an in-memory game that lacks it is a gap of the world model
 
@@ -65,7 +72,9 @@ limit it to labs"). They name no kind, no tag and no subsystem, so a fault nobod
              field and nobody reclaiming or raising it (`[ANV-CARE]`, once a minute); the energy store standing empty.
   concept    a part that acts and does not do what it is for, by no name: any part most of whose lines say it did
              nothing (none, nothing, dropped, refused...), and any number in any line that cannot be (not a number,
-             or ABSURD times its own key's usual size).
+             or ABSURD times its own key's usual size), and any number a part writes of itself (a line with no unit
+             in it) that is usually something, fell to nothing for WINDOW seconds and LOOP lines or more and came back, the most lines first (v1a46: the
+             army's `ours=0` with 3 to 16 units in it, 2:43 to 5:23: no raid and no attack in those minutes).
              It feeds itself (`learned`): every game's shape is written to `runs/concept_book.json` (each part's lines
              and how many said nothing, each number's usual size, each fault without its numbers) and the next game
              is read against it: a part that wrote in each of the last REPEAT games and is silent now, a number whose
@@ -102,6 +111,10 @@ FPS = 30
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = os.path.join(ROOT, "tools", "gate_baseline.json")
 BOOK = os.path.join(ROOT, "runs", "concept_book.json")   # what every part did in every game: the gate feeds itself
+SRC = os.path.join(ROOT, "core-rs", "src")
+LIT = re.compile(r'"(\[ANV(?:-[A-Z]+)?\]) ((?:[^"\\]|\\.)*)"', re.S)   # a line the code can write: its tag, its text
+HOLE = re.compile(r"\{[^{}]*\}")                                         # a value written into it
+RULES = None   # tag -> [(pattern, the rule as written)], the most exact first (`rules`)
 SHAPE = {}     # log path -> the shape of the game last read from it (`faults` fills it, `main` writes it to the book)
 GATE = {"decide": "decide", "orders": "orders", "conflict": "conflict", "scout": "scout", "army": "army"}
 TAG = re.compile(r"\[(ANV(?:-[A-Z]+)?)\] (.*)")
@@ -198,6 +211,8 @@ def faults(path):
     cov = re.compile(r"\[ANV-COVER\] f=(\d+) radar=(\d+)/(\d+) radars=(\d+) dark=(\d+) look=(-?\d+) theirs=(\d+)")
     sc_how = re.compile(r"\[ANV-SCOUT\] f=\d+ (end|dead)\b")
     null, total = collections.Counter(), collections.Counter()      # tag -> lines that say "nothing"; all its lines
+    whole = collections.defaultdict(list)                           # (tag, key) -> [(frame, value)] of the lines with no unit in them
+    known, fired = rules(), collections.Counter()                   # the lines the code can write; those this game wrote
     nums, first_null = collections.defaultdict(list), {}            # (tag, key) -> [(|value|, frame, value)]
     stores = {}                                           # minute -> (m, its cap, e, its cap, m thrown, e thrown)
     care, estore, force = {}, {}, {}                      # minute -> the care line; the energy store; (stance, ours, enemy)
@@ -235,12 +250,19 @@ def faults(path):
                 fr = int(fm[1]) if fm else 0
                 same[(tag, FRAME.sub("", text))].append(fr)
                 total[tag] += 1
+                for rx, rule in known.get(tag, ()):
+                    if rx.match(text):
+                        fired[rule] += 1
+                        break
                 if NULL.search(text):
                     null[tag] += 1
                     first_null.setdefault(tag, (fr, text[:150]))
+                own = not SUBJ.search(text)
                 for k, v in NUM.findall(text):
                     if k not in ("f", "u", "t"):
                         x = float(v)
+                        if own and fr:
+                            whole[(tag, k)].append((fr, x))
                         if abs(x) != float("inf"):      # inf is written for "never": a word, not a weighed value
                             nums[(tag, k)].append((abs(x) if x == x else float("inf"), fr, v))
                 sm = SUBJ.search(text)
@@ -408,13 +430,15 @@ def faults(path):
     tending(add, care, estore, force, stats, tech, stances)
     starved(add, stores)
     banked(add, stores)
-    concept(add, null, total, first_null, nums)
+    concept(add, null, total, first_null, nums, whole)
     end = max([f for f in stats] + [0])
     shape = {"end": end, "tags": {t: [n, null[t]] for t, n in total.items()}, "keys": {}}
     for (tag, k), vs in nums.items():
         size = sorted(v[0] for v in vs if v[0] and v[0] != float("inf"))
         if len(vs) >= LOOP and size:
             shape["keys"][f"{tag} {k}"] = size[len(size) // 2]
+    shape["rules"] = dict(fired)
+    notrigger(add, known, shape, path)
     learned(add, shape, path, out)
     shape["faults"] = sorted({sign(f) for f in out})
     SHAPE[path] = shape
@@ -859,6 +883,74 @@ def twin(add, path):
     diverge(add, real, sim, path, log, at)
 
 
+def rules():
+    """every line the code can write, read from the source: tag -> [(pattern, rule)], the most exact first. A rule is
+    the line as written, its values left as `{}`; its pattern is the fixed text with anything between."""
+    global RULES
+    if RULES is not None:
+        return RULES
+    found = {}
+    for d, _, names in os.walk(SRC):
+        for n in names:
+            if not n.endswith(".rs"):
+                continue
+            try:
+                text = open(os.path.join(d, n), encoding="utf-8").read()
+            except OSError:
+                continue
+            for tag, body in LIT.findall(text):
+                body = re.sub(r"\\\r?\n\s*", "", body).replace('\\"', '"').replace("{{", "\x00").replace("}}", "\x01")
+                parts = [x.replace("\x00", "{").replace("\x01", "}") for x in HOLE.split(body)]
+                fixed = sum(len(x.strip()) for x in parts)
+                rule = f"{tag} " + re.sub(r"\s+", " ", "{}".join(parts))[:70].rstrip()
+                rx = re.compile(".*?".join(re.escape(x) for x in parts), re.S)
+                if rule not in found or fixed > found[rule][0]:
+                    found[rule] = (fixed, tag[1:-1], rx)
+    RULES = collections.defaultdict(list)
+    for rule, (fixed, tag, rx) in sorted(found.items(), key=lambda kv: -kv[1][0]):
+        RULES[tag].append((rx, rule))
+    return RULES
+
+
+def notrigger(add, known, shape, path):
+    """rules that do not trigger and should (owner, 2026-12-10). Nothing here names a rule: what should have fired is
+    what the games in the book fired (`rules` in each game's shape), of this kind and of the other."""
+    import json
+    run, kind = run_of(path)
+    try:
+        book = json.load(open(BOOK))
+    except (OSError, ValueError):
+        book = {}
+    games = sorted((g["at"], g) for r, g in book.items() if r != run and "rules" in g)
+    same = [g for _, g in games if g["kind"] == kind]
+    other = [g for _, g in games if g["kind"] != kind]
+    now = shape["rules"]
+    every = [rule for rs in known.values() for _, rule in rs]
+    whole = lambda gs: shape["end"] >= max(g["end"] for g in gs) // 2     # a game cut short fires less by itself
+
+    def tell(rows, what, why):
+        for n, rule in rows[:SHOWN]:
+            add("notrigger", f"{rule}: {what}", why(n), 0)
+        if len(rows) > SHOWN:
+            add("notrigger", f"{len(rows) - SHOWN} more rules: {what}", "; ".join(r for _, r in rows[SHOWN:])[:400], 0)
+
+    if len(same) >= REPEAT and whole(same[-REPEAT:]):
+        last = same[-REPEAT:]
+        tell(sorted(((min(g["rules"][r] for g in last), r) for r in every
+                     if r not in now and all(r in g["rules"] for g in last)), reverse=True),
+             "stopped triggering", lambda n: f"it fired in each of the {REPEAT} games before, {n} times or more")
+    if len(other) >= REPEAT and whole(other[-REPEAT:]):
+        last = other[-REPEAT:]
+        here, there = ("in memory", "real game") if kind == "sim" else ("in the engine", "in-memory game")
+        tell(sorted(((min(g["rules"][r] for g in last), r) for r in every
+                     if r not in now and all(r in g["rules"] for g in last)
+                     and not any(r in g["rules"] for g in same[-REPEAT:])), reverse=True),
+             f"never {here}", lambda n: f"it fires in each of the last {REPEAT} {there}s, {n} times or more")
+    if len(games) >= REPEAT:
+        tell(sorted((0, r) for r in every if r not in now and not any(r in g["rules"] for _, g in games)),
+             "never triggered", lambda n: f"no game of the {len(games)} in the book fired it, nor this one")
+
+
 def sign(f):
     """a fault without its numbers: the same fault in another game reads the same"""
     return f["gate"] + ": " + re.sub(r"[-#]?\d[\d.,:]*", "N", f["what"])
@@ -926,7 +1018,7 @@ def feed(path):
     json.dump(book, open(BOOK, "w"), sort_keys=True)
 
 
-def concept(add, null, total, first_null, nums):
+def concept(add, null, total, first_null, nums, whole=None):
     """a broken concept (owner, 2026-12-09: "is there a 'broken concept' gate?"): a part that acts and does not do what
     it is for. Named by no subsystem: any part most of whose lines say it did nothing, and any number in any line
     that cannot be (not a number, or ABSURD times its own key's usual size)."""
@@ -949,6 +1041,29 @@ def concept(add, null, total, first_null, nums):
     for n, tag, k, usual, worst in sorted(out, reverse=True)[:SHOWN * 2]:
         add("concept", f"[{tag}] {k}= cannot be", f"{n} values not a number or {ABSURD} times the usual {usual:g}; "
             f"the worst {k}={worst[2]}", worst[1])
+    gone = []
+    for (tag, k), vs in (whole or {}).items():
+        some = [abs(x) for _, x in vs if x]
+        if len(vs) < LOOP or 2 * len(some) <= len(vs):      # mostly nothing is this number's usual state, not a fall
+            continue
+        usual = sorted(some)[len(some) // 2]
+        i = 1
+        while i < len(vs):
+            if vs[i][1] or not vs[i - 1][1]:
+                i += 1
+                continue
+            j = i
+            while j < len(vs) and not vs[j][1]:
+                j += 1
+            if j < len(vs) and vs[j][0] - vs[i][0] >= WINDOW * FPS and j - i >= LOOP:
+                gone.append((j - i, tag, k, vs[i][0], vs[j][0], j - i, vs[i - 1][1], vs[j][1], usual))
+            i = j + 1
+    for d, tag, k, a, b, n, was, then, usual in sorted(gone, reverse=True)[:SHOWN]:
+        add("concept", f"[{tag}] {k}= fell to nothing and came back",
+            f"{k}=0 in {n} lines, {mm(a)} to {mm(b)}; {was:g} before, {then:g} after, usually {usual:g}", a)
+    if len(gone) > SHOWN:
+        add("concept", f"{len(gone) - SHOWN} more numbers that fell to nothing and came back",
+            ", ".join(sorted({f"[{g[1]}] {g[2]}=" for g in sorted(gone, reverse=True)[SHOWN:]}))[:400], 0)
 
 
 def counts(fs):
