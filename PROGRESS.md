@@ -6,6 +6,32 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-10: v1a48 LOST at 29:31 (streak 0); the commander holds its own extractor; a front we lose is not walked to
+
+Faults by metal (spectator `docs/spectator/v1a48.md`, `tools/local_mix.py`):
+1. Brutes and Pounders in our base from 12:23 unanswered, 14,954: `[ANV-SKIP]` 93% `loss=inf`, `unmet` 47. A plain
+   correction: deaaf27's post price (the front paid for the post's time away) did not get these raiders answered. Still open.
+2. Metal banked and thrown with no lab, 10,494; the tier-2 lab not rebuilt after 17:39. Open.
+3. Tzars, Banishers and Tigers, 8,721, answered with Januses and Maces. Open.
+4. Opening: 3 extractors at 4:00 (same-map winners 7). Cause found: the commander's hold counted only *other* units at
+   the site, so it read caught by one Incisor and every extractor about -40,000 (f=4561 `armmex@1184,1856
+   risk=42791`). **Fixed**: the commander counts as a defender of its own site (`jobs/mex.rs`). Replayed, it builds 6
+   extractors 1:55-3:37 instead of radars and LLTs.
+
+Also in this step:
+- the stance retreats only when home is safer than where the army stands (`army.rs`);
+- a front where what meets us outweighs us is valued 0, since the retreat would leave it at once (16 defend/retreat
+  turns a minute in the gate's game);
+- a post where another stands joins it instead of opening a second (at / joined, 10 a minute);
+- a ghost tower is never placed on a cell where a known tower of its kind stands (`corllt / gone`, 14 a minute);
+- the order line logs its spill to the order's last job (`wm= ws= we= to=`). It changed no choice: the order still
+  prefers a converter over the extractor at v1a48 f=4861. Open.
+- `local_mix.py`: army composition in its local context, in `overview.py` and the README.
+
+In memory (gate's game, 30 min): team 0 ends with 26 extractors, 10 advanced extractors, 6 Fusions and 21 Pincers;
+RATCHET PASS. perf_check: the frame-1 opening search (81 jobs, 131 plans) measured 28-39 ms across runs on the same
+code. That is right at the 33 ms bar, so it is open work: the opening search must get leaner.
+
 ## 2026-12-10: v1a47 LOST at 32:37 (streak 0); a post priced by its time away; a tier's lab paid from its share; the `unmet` gate
 
 - **v1a47** (c2cd918, Armada against BARb hard Cortex, Comet Catcher Remake 1.8): lost at 32:37. Spectator:

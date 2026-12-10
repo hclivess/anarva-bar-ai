@@ -4537,6 +4537,14 @@ impl Brain {
         }
         let f = g.frame;
         let eyes = self.eyes();
+        // a cell a known one of that kind stands on (within its footprint) holds that one, not a second in the dark: kept
+        // as a place, the next look read the known one there as the ghost found and took it away, and the next hit placed
+        // it again, `corllt at (6295,832) cells=66 / #-1000000 gone` 14 times in minute 23 (the gate's game in memory,
+        // f=42063-42527; `update_ghosts`' own test)
+        let step_k = (size * 8) as f32;
+        let taken: Vec<Vec3> =
+            self.world.enemies.values().filter(|e| e.id >= 0 && e.def == def).map(|e| e.pos).collect();
+        let free = |c: &Vec3| !taken.iter().any(|t| t.d2(c) <= step_k);
         let i = match self
             .world
             .ghosts
@@ -4544,7 +4552,7 @@ impl Brain {
             .position(|h| h.weapon == weapon && h.cells.iter().any(|c| c.d2(&q) <= range))
         {
             Some(i) => {
-                self.world.ghosts[i].cells.retain(|c| c.d2(&q) <= range);
+                self.world.ghosts[i].cells.retain(|c| c.d2(&q) <= range && free(c));
                 i
             }
             None => {
@@ -4556,10 +4564,14 @@ impl Brain {
                 for ix in -n..=n {
                     for iz in -n..=n {
                         let c = Vec3::new(q.x + ix as f32 * step, 0.0, q.z + iz as f32 * step);
-                        if c.d2(&q) <= range && !eyes.iter().any(|(p, los)| p.d2(&c) <= *los) {
+                        if c.d2(&q) <= range && free(&c) && !eyes.iter().any(|(p, los)| p.d2(&c) <= *los) {
                             cells.push(c);
                         }
                     }
+                }
+                if cells.is_empty() {
+                    // nowhere left for a second one to stand: the known one fired
+                    return;
                 }
                 let id = -1_000_000 - self.world.ghosts.len() as i32;
                 self.world.ghosts.push(crate::world::Ghost {

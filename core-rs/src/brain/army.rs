@@ -5645,8 +5645,14 @@ impl Brain {
                 hp: g_here.hp + hidden.hp,
             }
             .strength();
-            let (target, mode) = if here > ours.strength() {
+            // a retreat goes where it is safer: home, while what stands at home is less than what stands here. Where
+            // the fight is at home too, going home escapes nothing and the army stands there as at any defence (the
+            // gate's game in memory, 23:00: `retreat (1232,2534)` and `defend (1232,2534)` by turns, 15 reversals in a
+            // minute, the same place under both names while their army stood in our base)
+            let (target, mode) = if here > ours.strength() && guard(self.home, 0.0).strength() < here {
                 (self.home, "retreat")
+            } else if here > ours.strength() {
+                (self.home, "defend")
             } else if let Some((_, p, m)) = best {
                 (p, m)
             } else if !self.army.whole.get() {
@@ -5957,7 +5963,12 @@ impl Brain {
                             "{:.0},{:.0}:w={worth:.0}({}={:.0})/g={gain:.2}/c={cost:.0}/m={met:.0}/o={onward:.0}/k={killable:.0}/s={stay:.2}",
                             p.x, p.z, top.1, top.0
                         ));
-                        (p, stake * gain * stay - cost, stake, threat.strength(), st.dps, st.hp)
+                        // a front where what meets us outweighs us is one the retreat leaves as soon as we stand there
+                        // (`here > ours`): picked on its stake, the body walked to (5088,432) and (1952,816), read
+                        // `here=3859` against `ours=442` and walked home, 16 times in a minute (the gate's game in memory,
+                        // f=47017-47917, `defend` / `retreat`); that front is answered by the whole army or not at all
+                        let v = if met >= with.strength() { 0.0 } else { stake * gain * stay - cost };
+                        (p, v, stake, threat.strength(), st.dps, st.hp)
                     })
                     .collect::<Vec<_>>()
                     .into_iter()
@@ -6223,6 +6234,25 @@ impl Brain {
                 if back_in_time {
                     for u in alive.iter() {
                         posts.remove(u);
+                    }
+                    covered.insert(rid);
+                    continue;
+                }
+                // a post where another already stands is that post's fight: one force at one place, as a kept post takes
+                // the raiders it fights. Sent as its own, three one-unit posts on three Storms at (1984,816) were joined
+                // into one the next look, cut back to the one its raider needs, and the two freed sent again, at / joined
+                // by turns (the gate's game in memory, f=45667-46657, #7042, 10 reversals in a minute)
+                let other = post_rid
+                    .iter()
+                    .find(|(u, k)| **k != (rid, guarded) && posts.get(*u).is_some_and(|p| p.d2(&at) <= f32::EPSILON))
+                    .map(|(_, k)| *k);
+                if let Some(key) = other.filter(|_| loss.is_finite() && save > loss + held) {
+                    notes.push(format!("[ANV-POST] f={f} #{rid} joined #{} at ({:.0},{:.0}) n=0", key.0, at.x, at.z));
+                    for u in alive.iter() {
+                        if post_rid.get(u) == Some(&(rid, guarded)) {
+                            posts.remove(u);
+                            post_rid.remove(u);
+                        }
                     }
                     covered.insert(rid);
                     continue;

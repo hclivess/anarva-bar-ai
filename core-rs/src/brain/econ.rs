@@ -6727,7 +6727,23 @@ impl Brain {
                         .filter(|d| !d.factory)
                         .map(|d| d.cost_m)
                         .sum();
-                    let spill = (out.m_waste + sunk) * eco.p_m + out.e_waste * eco.e_floor;
+                    // thrown away only while this builder and every other still hold a job (`run_plan`, the first chain of
+                    // the others to end, as `spill_m_plan`): past that, the forecast
+                    // keeps it idle while we give it its next job, and what overflows then is the blind tail every
+                    // order shares, not a cost of this one (`sim::Out::m_lost`, written for this and read by nothing).
+                    // Counted to the horizon, more income read as more spilt: at v1a48 f=4861 an extractor 0 s away
+                    // `spill=27374 wm=5807` lost to a converter `spill=20019 wm=4225` with 57 spots open, and the
+                    // same-map winners held 7 extractors at 4:00 against our 3
+                    let end = (0..order.len())
+                        .filter_map(|step| out.done.get(k0 + step).copied())
+                        .fold(0.0_f32, f32::max)
+                        .min(eco.run_plan.max(1.0))
+                        .min(h);
+                    let upto = |v: &Vec<f32>, all: f32| {
+                        if v.is_empty() { all } else { v[(end.ceil() as usize).min(v.len()) .saturating_sub(1)].min(all) }
+                    };
+                    let (lost_m, lost_e) = (upto(&out.m_lost, out.m_waste), upto(&out.e_lost, out.e_waste));
+                    let spill = (lost_m + sunk) * eco.p_m + lost_e * eco.e_floor;
                     // the plan's terms apart, logged with it: what its jobs make kept from the raid (`v=`), its lab's
                     // constructors' spots (`x=`) and what it spills, so a lab's place shows which term moved it (vs113
                     // f=196 in memory: the lab 8th after six Solars at 525648, first at 452800, `x` 34993 against 17413)
@@ -6753,8 +6769,8 @@ impl Brain {
                     Some((
                         held,
                         format!(
-                            "lab{lab_at} b{} made={made:.0} v={base:.0} x={expand:.0} spill={spill:.0} wm={:.0} ws={sunk:.0} we={:.0} ",
-                            out.builders, out.m_waste, out.e_waste
+                            "lab{lab_at} b{} made={made:.0} v={base:.0} x={expand:.0} spill={spill:.0} wm={lost_m:.0} ws={sunk:.0} we={lost_e:.0} to={end:.0} ",
+                            out.builders
                         ) + &out.done[k0..]
                             .iter()
                             .map(|d| {

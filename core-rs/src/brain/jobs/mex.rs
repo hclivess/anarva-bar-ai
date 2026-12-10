@@ -194,7 +194,12 @@ impl Brain {
                         .sum();
                     // (asked once per spot, raid and news like the other builders' holds: worked out per pick it was
                     // 3,793 of the 13,386 holds a minute, v1a02 replayed, 19:00)
-                    self.spot_held_memo(s.pos, b, &late, late_hp, 1.0, None)
+                    // and the commander fights for itself there: it stands at the site while it builds (the hold's
+                    // `guard`, a unit by the spot). Left out, the hold counted only what else of ours comes, and the
+                    // commander alone read `caught=1.00` and every extractor about -40,000 against one Incisor (65 dps,
+                    // 820 hp) that it kills alone (305 dps, 3,700 hp): v1a48 f=4561, `armmex@1184,1856 risk=42791`,
+                    // the commander's plan dropped for a radar; 3 extractors at 4:00, the same-map winners 7
+                    self.spot_held_memo(s.pos, b, &late, late_hp, 1.0, Some(b))
                 } else {
                     own
                 };
