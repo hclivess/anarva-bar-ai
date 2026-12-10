@@ -75,6 +75,19 @@ basic requirement" / "event-based wherever possible".
   any part at `CALLS_MAX` or more (v1a12, 17:00: `hunt.force` 14,239 a minute while the v1a04 gate tape passed: the gate
   tape never met an army of 38 at home against theirs). A breach found in a game is fixed before the next game.
 
+## EVERY PART OF THE DECISION TREE HAS A COMMENT
+
+Owner, 2026-12-10: "EVERY PART OF THE DECISION TREE MUST HAVE A COMMENT OTHERWISE YOU WILL RUN IN CIRCLES" / "NOTE THAT
+DOWN IN CLAUDE.MD".
+
+- Every function of the Brain (`core-rs/src/brain/**`) and every decision in it (a job's value, a branch that skips or
+  takes a job, a plan's staleness reason) carries a comment saying what it decides, from what, and why: the game or
+  replay that showed it, as the rest of the code does. A part with no comment gets reworked from scratch each time it
+  is met: that is the circle.
+- A change to a decision changes its comment in the same step; a comment that no longer says what the code does is stale.
+- Gated: `python -I tools/comment_gate.py` (in `gate.py`) fails on any function of the Brain without a comment above
+  it, and on any decision branch of a job (`return Then::...`) without one.
+
 ## EVERY PART FEEDS BACK, NOTHING STALE
 
 Owner, 2026-12-03: "EVERY PART OF THE SYSTEM MUST FEED BACK INTO THE RELEVANT PARTS, LEAVING NOTHING STALE".

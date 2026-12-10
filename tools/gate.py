@@ -55,7 +55,10 @@ def main():
     core = os.path.join(ROOT, "core-rs")
     env = dict(os.environ, CARGO_TARGET_DIR="target/tools3")
     py = [sys.executable, "-I"]
-    ok = (step("build the library", ["cargo", "build", "-q", "--release"], core, show=6)
+    # every part of the decision tree carries a comment (owner, 2026-12-10: "EVERY PART OF THE DECISION TREE MUST HAVE
+    # A COMMENT OTHERWISE YOU WILL RUN IN CIRCLES")
+    ok = (step("comment gate (every part of the decision tree commented)", py + ["tools/comment_gate.py"], show=12)
+          and step("build the library", ["cargo", "build", "-q", "--release"], core, show=6)
           and step("build the in-memory game", ["cargo", "build", "-q", "--release", "--example", "play"], core, env, 6)
           and step("30 minutes in memory", [os.path.join(core, "target", "tools3", "release", "examples", "play.exe"),
                                              os.path.join("..", TAPE), os.path.join("..", "runs", "sim", "gate"),
