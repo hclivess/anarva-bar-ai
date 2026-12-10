@@ -690,6 +690,10 @@ function rateCharts(D){
  if(ek.length)h+=barChart('Events a minute','what woke the AI each game minute (x: game minute), by kind · the 30 game ticks a second are not counted',
   R.map(r=>{const c={};for(const [k,v] of Object.entries(r[3]))if(k!=='update'){const q=top.includes(k)?k:'other';c[q]=(c[q]||0)+v}
    return {t:Math.round(r[0]/60)-1,c}}),keys,k=>EVN[k]||k);
+ const O=R.filter(r=>r[4]!=null);
+ if(O.length)h+=lineChart('Decisions a minute',"orders given to units each game minute, against what was seen: the engine's events (a minute with more orders than events fails the gate; fewer than 50 events an order is a warning)",
+  [{n:'orders',c:'var(--us)',pts:O.map(r=>[r[0],r[4]])},{n:'events ÷ 50 (warning above)',c:'var(--c3)',pts:O.map(r=>[r[0],r[5]/50])},
+   {n:'events (error above)',c:'var(--them)',pts:O.map(r=>[r[0],r[5]])}],'');
  const E=D.euse||[],org=['com','con','nano','lab','raise','upkeep','conv','unaccounted'];
  const lab={com:'commander',con:'constructors',nano:'turrets',lab:'labs',raise:'resurrection',upkeep:'standing upkeep (radar…)',conv:'converters',unaccounted:'measured, not in the model (shots…)'};
  if(E.length){const m={};for(const e of E){const t=Math.max(0,Math.floor((e[0]-1e-6)/60));(m[t]=m[t]||[]).push(e)}
@@ -908,9 +912,12 @@ function dcharts(D){
  h+=barChart('Thinking time','seconds of computer time per game minute, by part · above 60 the game waits on us',
   T.map(r=>({t:Math.round(r[0]/60)-1,c:Object.fromEntries(parts.map((p,i)=>[p,r[i+1]/1000]))})),parts);
  const B=D.busy||[];
- if(B.length)h+=lineChart('Busiest part','calls a game minute of the busiest part of our work (hover: which) · the limit is 13,000 (CLAUDE.md, lean and event-based)',[
+ if(B.length)h+=lineChart('Busiest part','calls a game minute of the busiest part of our work, the engine's questions too (hover: which) · the limit is once a frame, 1,800 (CLAUDE.md, lean and event-based)',[
   {n:'busiest part',c:'var(--us)',pts:B.map(b=>[b[0]-60,b[2]]),lab:B.map(b=>b[1])},
-  {n:'limit',c:'var(--them)',pts:B.map(b=>[b[0]-60,13000]),dash:1}],'');
+  {n:'limit',c:'var(--them)',pts:B.map(b=>[b[0]-60,1800]),dash:1}],'');
+ if(B.some(b=>b.length>4))h+=lineChart('All parts','calls a game minute of all parts of our work together, a nested part under each name · the limit is 250 a second, 15,000 (CLAUDE.md, lean and event-based)',[
+  {n:'all parts',c:'var(--us)',pts:B.filter(b=>b.length>4).map(b=>[b[0]-60,b[4]])},
+  {n:'limit',c:'var(--them)',pts:B.filter(b=>b.length>4).map(b=>[b[0]-60,15000]),dash:1}],'');
  h=flagCard(D)+stanceChart(D)+circuit(D)+tapeChart(D)+tierChart(D)+dmgChart(D)+rateCharts(D)+h;
  $('#dcharts').innerHTML=h;
  for(const c of $('#dcharts').children)hoverTip(c,c.querySelector('.tip'));

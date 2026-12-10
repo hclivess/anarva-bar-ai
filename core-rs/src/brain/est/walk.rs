@@ -3,6 +3,10 @@
 
 use crate::brain::econ::{footprint_half, path_near, seg_d};
 use crate::brain::{Brain, FIELD, WALK};
+
+/// frames between two engine walks: a system setting of how work is spread (owner, 2026-12-10: "1 walk per 10 frames
+/// max"), not a decision; a walk refused waits for the next slot
+pub const WALK_FRAMES: i32 = 10;
 use crate::defs::Def;
 use crate::game::{Game, Vec3};
 
@@ -155,9 +159,21 @@ impl Brain {
         if !self.may_miss(WALK) {
             return Vec::new();
         }
-        let r = g.path_points(pt, from, to, goal);
+        let Some(r) = self.engine_walk(g, pt, from, to, goal) else { return Vec::new() };
         self.walk_routes.put(key, r.clone());
         r
+    }
+
+    /// An engine walk (`path_points`), at most one per `WALK_FRAMES`; none when the slot is taken (the asker waits for the
+    /// next, keeping nothing). Each searches the ground the mover reaches, all of it when it answers none (5 ms each, 4-10
+    /// a frame: g8v8b t0 replayed 21:00-22:00); unbounded, an event's walks all fell in its frame, 26 at their base moving
+    /// (151 ms). Owner, 2026-12-10: "1 walk per 10 frames max"
+    pub fn engine_walk(&self, g: &Game, pt: i32, from: Vec3, to: Vec3, goal: f32) -> Option<Vec<Vec3>> {
+        if g.frame - self.walk_last.get() < WALK_FRAMES {
+            return None;
+        }
+        self.walk_last.set(g.frame);
+        Some(g.path_points(pt, from, to, goal))
     }
 
     /// The largest half-diagonal of a building any side can put up (`footprint_half`): how near another footprint a
@@ -258,7 +274,10 @@ impl Brain {
         let r = if known {
             crate::brain::start::walk_way(self, g, pt, from, to, goal).unwrap_or_default()
         } else {
-            g.path_points(pt, from, to, goal)
+            match self.engine_walk(g, pt, from, to, goal) {
+                Some(r) => r,
+                None => return Vec::new(),
+            }
         };
         self.asked("route", t.elapsed().as_secs_f64() * 1000.0);
         // charged to the army's frame in passes (`army_share`): a field made at what a field costs (`LOOK_MS[FIELD]`), a

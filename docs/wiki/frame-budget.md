@@ -156,7 +156,7 @@ replay that froze: a minute in which the live game picked and the replay neither
 search (`[ANV-SEARCH] total=`: a helper that weighed and kept helping decided too), and any part (`[ANV-TIME] jobs`
 `name=ms/calls`) called 13,000 times or more in one game minute (`CALLS_MAX`, owner 2026-12-08: "nothing is allowed to
 run 13k a minute"; a kept answer read again is a map lookup and is not a part, the work is its miss: `cv.hold_miss`, not
-the read). The default set is rs266,
+the read); any part called more than once a frame on the minute (`PART_MAX`, 1,800) and all parts together over 250 calls a game second (`ALL_MAX`, 15,000 a minute; owner, 2026-12-10); engine walks are one per 10 frames (`engine_walk`, `WALK_FRAMES`). The default set is rs266,
 both teams (the game that froze). It is run before every install that touches the brain.
 
 Result on 800fce3 (PROGRESS.md, 2026-12-02): PASS, slowest frame 31 ms at 1:00, heaviest minute 7.1 s of AI at 36:00

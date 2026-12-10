@@ -1964,6 +1964,14 @@ impl Brain {
     }
 
     pub(crate) fn foe_reach(&self, g: &Game, p: Vec3) -> f32 {
+        Self::reach_in(&self.foes_reaching(g), p)
+    }
+
+    /// The armed of theirs `foe_reach` counts, each as (where, the gap it closes at once: its reach and what we don't know
+    /// of where it is, its speed; 0 for a tower): read once for many places. Read again for each, a lab's wreck fills
+    /// went through all 1,127 of theirs for each of 240 cells, 25,655 times a minute, 22 ms of 50-60 ms frames (g8v8b t0
+    /// replayed, 19:00-22:00, `cv.foe`)
+    pub(crate) fn foes_reaching(&self, g: &Game) -> Vec<(Vec3, f32, f32)> {
         let fastest = self
             .their_options()
             .into_iter()
@@ -1991,17 +1999,36 @@ impl Brain {
                 // a tower never comes, but where it reaches it is there already: a wreck under its guns read as safe
                 // while only the mobile were counted
                 if !d.mobile {
-                    return if e.pos.d2(&p) <= self.world.reach(e.id, d) { 0.0 } else { f32::INFINITY };
+                    return (e.pos, self.world.reach(e.id, d), 0.0);
                 }
-                (e.pos.d2(&p) - self.world.reach(e.id, d) - e.uncertainty(&self.defs, g.frame, fastest))
-                    .max(0.0)
-                    / d.speed.max(f32::EPSILON)
+                (e.pos, self.world.reach(e.id, d) + e.uncertainty(&self.defs, g.frame, fastest), d.speed.max(f32::EPSILON))
+            })
+            .collect()
+    }
+
+    /// Seconds until the first of `foes` (`foes_reaching`, `our_guards`) has `p` in reach
+    pub(crate) fn reach_in(foes: &[(Vec3, f32, f32)], p: Vec3) -> f32 {
+        foes.iter()
+            .map(|&(at, reach, speed)| {
+                let gap = at.d2(&p) - reach;
+                if gap <= 0.0 {
+                    0.0
+                } else if speed > 0.0 {
+                    gap / speed
+                } else {
+                    f32::INFINITY
+                }
             })
             .fold(f32::INFINITY, f32::min)
     }
 
     /// Seconds until a fighter of ours (mobile or a tower, by its reach) covers `p`.
     fn our_guard_reach(&self, p: Vec3) -> f32 {
+        Self::reach_in(&self.our_guards(), p)
+    }
+
+    /// Our fighters as `our_guard_reach` counts them (as `foes_reaching`), read once for many places
+    fn our_guards(&self) -> Vec<(Vec3, f32, f32)> {
         self.world
             .own
             .values()
@@ -2011,17 +2038,8 @@ impl Brain {
                     .filter(|d| d.is_armed() && (!d.builder || d.commander))
                     .map(|d| (o.pos, d))
             })
-            .map(|(at, d)| {
-                let gap = (at.d2(&p) - d.range_ground).max(0.0);
-                if gap <= 0.0 {
-                    0.0
-                } else if d.mobile {
-                    gap / d.speed.max(f32::EPSILON)
-                } else {
-                    f32::INFINITY
-                }
-            })
-            .fold(f32::INFINITY, f32::min)
+            .map(|(at, d)| (at, d.range_ground, if d.mobile { d.speed.max(f32::EPSILON) } else { 0.0 }))
+            .collect()
     }
 
     /// Seconds until a builder of theirs (a constructor or the commander) can reclaim at `p`: from where it stands if in
@@ -4202,14 +4220,23 @@ impl Brain {
             // stays till the building is down, so it is walked to like the others on ours (rs197 f=6825-7080: `hold
             // t_kill=4.7 t_die=39.5` while Incisor #3073 killed 5 Solars ~460 off; engaged later it killed 5 Incisors for
             // 73 hp. rs195 f=4200: Grunt #27508 killed the Tidal 415-720 off the holding commander)
+            // Faster by its kind, not by its motion this look: a Gator standing 800 off read as slower, was walked at, turned
+            // on the commander (held), stood again (walked at): hold / fight 15 times in a minute (the gate's game in
+            // memory, f=16545-17220, Gators #1624 #1673). Its motion counts too, for a blip whose kind we don't know
             let outpaces = first.is_some_and(|e| {
                 !on_ours.contains(&e.id)
-                    && (e.vel.x * e.vel.x + e.vel.z * e.vel.z).sqrt() * FPS > d.speed
+                    && (self.def(e.def).is_some_and(|ed| ed.speed > d.speed)
+                        || (e.vel.x * e.vel.x + e.vel.z * e.vel.z).sqrt() * FPS > d.speed)
             });
+            // A fight under way is not stopped to stand: its order fires at what comes into reach on the walk, and stopped
+            // it walked again as the foe stepped back out. A Gator strafing our Solars and turning on the commander, in and
+            // out of its reach, read `fight` / `hold` 15 times in minute 9 of the gate game in memory (f=16545-17655,
+            // Gators #1673 #1953). Only a faster foe running off ends it: the fight is its choice, the walk can't force one
+            let fighting = matches!(o.job, Job::Fight(_));
             if wins
                 && near.is_some()
                 && outranging.is_empty()
-                && (in_reach || fleeing || coming || outpaces)
+                && (if fighting { fleeing && outpaces } else { in_reach || fleeing || coming || outpaces })
             {
                 // an earlier fight order would walk it on: idle, it stops where it is
                 if matches!(o.job, Job::None | Job::Fight(_)) {
@@ -8352,6 +8379,7 @@ impl Brain {
         let side = (cv.build_distance * std::f32::consts::SQRT_2).max(1.0);
         // each cell: (value, work seconds, raised count, sum of places, count)
         let mut cells: BTreeMap<(i32, i32), (f32, f32, usize, Vec3, f32)> = BTreeMap::new();
+        let t_feats = TimeOnDrop::new(self, "cv.feats");
         for f in feats {
             let Some((m1, e1, t1, lk)) = g.feature_kept(f) else { continue };
             let p = g.feature_pos(f);
@@ -8383,6 +8411,10 @@ impl Brain {
             c.3 = Vec3::new(c.3.x + p.x, c.3.y + p.y, c.3.z + p.z);
             c.4 += 1.0;
         }
+        std::mem::drop(t_feats);
+        let _t_cells = TimeOnDrop::new(self, "cv.cells");
+        let n_cells = cells.len();
+        let (foes, guards) = (self.foes_reaching(g), self.our_guards());
         let mut jobs: Vec<(f32, f32, usize)> = Vec::new();
         for (_, (v, t, r, sum, n)) in cells {
             let p = Vec3::new(sum.x / n, sum.y / n, sum.z / n);
@@ -8408,8 +8440,8 @@ impl Brain {
             // a foe there before the work ends takes the worker, not the wreck, unless our fighters cover the wreck before
             // it comes: it meets our guns first, as their builders do in the deny test (rez02: 262 of 270 wrecks out for
             // a foe, the field our army held among them; 3 raises a game)
-            let foe = self.foe_reach(g, p);
-            if foe <= build + walk + work && self.our_guard_reach(p) >= foe {
+            let foe = Self::reach_in(&foes, p);
+            if foe <= build + walk + work && Self::reach_in(&guards, p) >= foe {
                 out(3);
                 continue;
             }
@@ -8438,7 +8470,7 @@ impl Brain {
             self.cv_note.borrow_mut().insert(
                 (cv.id, eco.p_m == 1.0),
                 format!(
-                    "[wrecks={known} worth={worked} raised={raised} h={h:.0} stream={} out=taken:{} far:{} naught:{} foe:{}]",
+                    "[wrecks={known} cells={n_cells} worth={worked} raised={raised} h={h:.0} stream={} out=taken:{} far:{} naught:{} foe:{}]",
                     stream.iter().map(|v| format!("{:.0}", v.0)).collect::<Vec<_>>().join("/"),
                     drop.get()[0],
                     drop.get()[1],

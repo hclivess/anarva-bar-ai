@@ -1571,16 +1571,21 @@ def decisions(text, cfg):
     # is a requirement (owner, 2026-12-08: "nothing is allowed to run 13k a minute"; v1a16 21:00 `tower.raid` 19,729)
     busy = []
     for m in re.finditer(r"\[ANV-TIME\] f=(\d+) jobs ms/calls: ([^\n]*)", text):
-        ps = [(int(c), k, int(ms)) for k, ms, c in re.findall(r"(\S+?)=(\d+)/(\d+)", m.group(2)) if not k.startswith("q:")]
+        # every part, the engine's questions (`q:`) too, as perf_check counts them; with all parts' calls summed (a nested
+        # part under each name it carries: perf_check's `ALL_MAX`)
+        ps = [(int(c), k, int(ms)) for k, ms, c in re.findall(r"(\S+?)=(\d+)/(\d+)", m.group(2))]
         if ps:
             c, k, ms = max(ps)
-            busy.append([int(m.group(1)) / 30, k, c, ms])
+            busy.append([int(m.group(1)) / 30, k, c, ms, sum(x[0] for x in ps)])
     # queries and events a game minute (owner, 2026-12-08: "the most important chart should be queries per minute" /
     # "another chart: events per minute"): `[ANV-RATE]`; before it was logged, the offline `[ANV-ASK]` count of a sim
     rate = []
-    for m in re.finditer(r"\[ANV-RATE\] f=(\d+) q=(\d+) q_ms=(\d+) ev=\d+ by=(\S*)", text):
-        by = {k: int(v) for k, v in (x.split(":") for x in m.group(4).split(",") if ":" in x)}
-        rate.append([int(m.group(1)) / 30, int(m.group(2)), int(m.group(3)), by])
+    # and the decisions (orders given) against those events: the decision gate's `rate` (owner, 2026-12-10: "1 DECISION
+    # FOR EVERY 50 OBSERVATIONS"), the fifth field (None before `orders=` was logged)
+    for m in re.finditer(r"\[ANV-RATE\] f=(\d+) q=(\d+) q_ms=(\d+) ev=(\d+)(?: orders=(\d+))? by=(\S*)", text):
+        by = {k: int(v) for k, v in (x.split(":") for x in m.group(6).split(",") if ":" in x)}
+        rate.append([int(m.group(1)) / 30, int(m.group(2)), int(m.group(3)), by,
+                     int(m.group(5)) if m.group(5) else None, int(m.group(4))])
     if not rate:
         rate = [[(int(mm) + 1) * 60, int(n), 0, {}] for mm, n in re.findall(r"\[ANV-ASK\] m=(\d+) asked=(\d+)", text)]
     # the energy in use by origin, every 5 s (owner: "an energy draw chart on the web interface split by origin")
@@ -1699,8 +1704,10 @@ def loglines(run, tag):
         return {"lines": [ln.rstrip("\n") for ln in fh if key in ln]}
 
 
-# perf_check's limit on calls a game minute of any one part (tools/perf_check.py CALLS_MAX)
-CALLS_MAX = 13000
+# perf_check's limits on calls a game minute (tools/perf_check.py): any one part at most once a frame (`PART_MAX`), all
+# parts together 250 a game second (`ALL_MAX`; owner, 2026-12-10)
+PART_MAX = 60 * 30
+ALL_MAX = 250 * 60
 
 def flags(D):
     """What is wrong in this game, read off the page's own views (owner, 2026-12-08: "everything that is displayed on the web
@@ -1847,14 +1854,20 @@ def flags(D):
                     "evidence": "[ANV-POST] kept/at n= summed per look against [ANV-ARMY] n=; "
                                 + ", ".join(f"{mm(h[0])} {h[1]}:{h[2]}" for h in ph[:6]),
                     "when": mm(ph[0][0])})
-    # a part of our work run CALLS_MAX times a game minute or more (tools/perf_check.py's limit): a breach found in a game
-    # is fixed before the next game (CLAUDE.md, "Lean and event-based")
-    over = [b for b in D.get("busy") or [] if b[2] >= CALLS_MAX]
+    # a part of our work run more than once a frame, or all parts over 250 a second (tools/perf_check.py's limits): a
+    # breach found in a game is fixed before the next game (CLAUDE.md, "Lean and event-based")
+    over = [b for b in D.get("busy") or [] if b[2] > PART_MAX]
     if over:
         w = max(over, key=lambda b: b[2])
-        out.append({"part": "leanness", "what": f"{w[1]} ran {w[2]:,} times a game minute (limit {CALLS_MAX:,})",
-                    "evidence": f"{len(over)} minute(s) at the limit or over: "
+        out.append({"part": "leanness", "what": f"{w[1]} ran {w[2]:,} times a game minute (limit {PART_MAX:,}, once a frame)",
+                    "evidence": f"{len(over)} minute(s) over: "
                                 + ", ".join(f"{mm(b[0] - 60)} {b[1]} {b[2]:,}" for b in over[:6]),
+                    "when": mm(w[0] - 60)})
+    over = [b for b in D.get("busy") or [] if len(b) > 4 and b[4] > ALL_MAX]
+    if over:
+        w = max(over, key=lambda b: b[4])
+        out.append({"part": "leanness", "what": f"all parts ran {w[4]:,} times a game minute (limit {ALL_MAX:,}, 250 a second)",
+                    "evidence": f"{len(over)} minute(s) over: " + ", ".join(f"{mm(b[0] - 60)} {b[4]:,}" for b in over[:6]),
                     "when": mm(w[0] - 60)})
     for key, iss, title, *_ in T.get("defs") or []:
         us = (T.get("us") or {}).get(key)

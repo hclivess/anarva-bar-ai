@@ -99,8 +99,16 @@ fn main() {
         .collect();
     let wall = std::time::Instant::now();
     eprintln!("tape read: {:.2} s", t_load.elapsed().as_secs_f64());
+    // every order given, with the part that gave it (`tape::note_order`), one file a team: what the decision gate's
+    // `rate` counts, read order by order (owner, 2026-12-10: "Brain gave 999 orders but did achieve nothing")
+    let mut ords: Vec<std::io::BufWriter<std::fs::File>> = (0..teams)
+        .map(|t| std::io::BufWriter::new(std::fs::File::create(format!("{g00}/orders_t{t}.txt")).expect("orders")))
+        .collect();
     let mut emit = |t: usize, lines: Vec<String>, logs: &mut Logs| {
         let s = wall.elapsed().as_secs_f64();
+        for o in tape::take_orders() {
+            let _ = writeln!(ords[t], "{o}");
+        }
         for l in lines {
             // "[f=0000123] msg" as the engine writes it
             let (f, msg) = l.split_once("] ").unwrap_or(("[f=-000001", l.as_str()));

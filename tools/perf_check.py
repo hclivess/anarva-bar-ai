@@ -38,6 +38,11 @@ FPS = 30  # engine fact: frames per game second
 FRAME_MS = 1000.0 / FPS
 # the owner's bound on any part's calls a game minute (2026-12-08); a tool setting, not a decision
 CALLS_MAX = 13000
+# no part more than once a frame on the minute (owner, 2026-12-10: "NOTHING EVER UNDER 1 PER FRAME"), and all parts
+# together at most 250 calls a game second (owner, 2026-12-10: "NOT MORE THAN 250 WHATEVER PER SECOND"); nested parts
+# (`mex.walk`, `walk_len@mex.walk`) count under each name they carry. Tool settings, not decisions
+PART_MAX = 60 * FPS
+ALL_MAX = 250 * 60
 
 # the largest recorded games, by units at their end: rs266 is the game that froze (both teams are Anarvā)
 DEFAULT = ["runs/rs266/g00:1", "runs/rs266/g00:0"]
@@ -311,6 +316,23 @@ def main():
                 f"{k}={n}" for n, k in sorted(((max(n for f2, ps2 in parts.items() for _, n, k2 in ps2 if k2 == k), k)
                                                 for k in {k for ps in parts.values() for _, _, k in ps}), reverse=True)[:3]) + ")")
         failed |= bool(many)
+        # more than once a frame (`PART_MAX`) and more than 250 a second in all (`ALL_MAX`), by minute
+        often = {}
+        for f, ps in parts.items():
+            for ms, n, k in ps:
+                if n > PART_MAX and n > often.get(k, (0, 0, 0))[0]:
+                    often[k] = (n, f, sum(1 for f2, ps2 in parts.items() for _, n2, k2 in ps2 if k2 == k and n2 > PART_MAX))
+        if often:
+            print(f"{game}: parts over once a frame ({PART_MAX} a minute), {len(often)}: " + " ".join(
+                f"{k}={n}@{f / FPS / 60:.0f}:00({c} min)" for k, (n, f, c) in sorted(often.items(), key=lambda x: -x[1][0])))
+        else:
+            print(f"{game}: no part over once a frame ({PART_MAX} a minute)")
+        alls = sorted(((sum(n for _, n, _ in ps), f) for f, ps in parts.items()), reverse=True)
+        over_all = [(n, f) for n, f in alls if n > ALL_MAX]
+        print(f"{game}: calls of all parts a minute, most {alls[0][0] if alls else 0} (bound {ALL_MAX}, 250 a second)"
+              + (f"; OVER in {len(over_all)} minutes: " + " ".join(f"{f / FPS / 60:.0f}:00={n}" for n, f in sorted(over_all, key=lambda x: x[1]))
+                 if over_all else ""))
+        failed |= bool(often) or bool(over_all)
     # a pass on a tape without the engine's time is not a pass: the game is recorded again
     print("FAIL" if failed else ("UNMEASURED (no engine time on " + ", ".join(unmeasured) + ")") if unmeasured else "PASS")
     sys.exit(1 if failed or unmeasured else 0)

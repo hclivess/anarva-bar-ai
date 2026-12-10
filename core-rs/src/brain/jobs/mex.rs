@@ -86,12 +86,17 @@ impl Brain {
                 // share held, the raider's speed or the time it can come has moved (its inputs), not at each update: read
                 // afresh each update, `held.def` ran 14,818 times a game minute (v1a01 replayed, 18:00), 7,468 of them
                 // the same spots' holds missed again for the next update
+                // - but not when the whole army's share moved: that share is the answer only where nothing of theirs comes
+                // or stands (`spot_held`, `retake`), so the facts are worked out with it unknown (NaN) and it is read in
+                // below. Keyed by it, every unit built or lost on either side worked every spot out again: 11,900 of
+                // 12,100 misses were the share alone (v1a42 replayed to 21:00), `held.*` 7,328 calls a game minute
+                let whole = held;
                 let f = {
-                    let key = (si, b.id, d.id, held.to_bits(), raider.to_bits(), ready.to_bits());
+                    let key = (si, b.id, d.id, raider.to_bits(), ready.to_bits());
                     match self.kept(&self.mex_facts, &key) {
                         Some(f) => f,
                         None => {
-                            let f = std::rc::Rc::new(self.mex_facts_at(g, s.pos, b, d, ready, raider, held));
+                            let f = std::rc::Rc::new(self.mex_facts_at(g, s.pos, b, d, ready, raider, f32::NAN));
                             self.keep(&self.mex_facts, key, f.clone());
                             f
                         }
@@ -105,27 +110,52 @@ impl Brain {
                         .clamp(0.0, left)
                 };
                 let (raid_s, arrive) = (&f.raid, f.arrive);
-                let held = f.held;
-                let (back, won) = if towered { (left, 0.0) } else { (f.back, f.won) };
+                let or_whole = |v: f32| if v.is_nan() { whole } else { v };
+                let held = or_whole(f.held);
+                let (back, won) = if towered { (left, 0.0) } else { (f.back, or_whole(f.won)) };
                 let again = (left - safe - back - tb).max(0.0);
                 let (spot_kept, spot_met) = Self::spot_odds(f.life, tb, left);
                 let kept =
                     (safe + (left - safe) * held + (1.0 - held) * won * again).min(spot_kept);
                 // or with a tower of ours beside it (the pair: see `mex_facts_at`)
                 let mut pair: Option<(f32, f32, f32, f32, &Def, f32)> = None;
-                for &(tid, held_t) in &f.towers {
-                    let Some(t) = self.def(tid) else { continue };
-                    let tb_t = self.build_secs(eco, b.build_speed, t);
-                    let first = (tb_t - safe).clamp(0.0, (left - safe).max(0.0));
-                    let kept_t = (safe
-                        + first * held
-                        + (left - safe - first).max(0.0) * held_t
-                        + (1.0 - held_t) * won * again)
-                        .min(spot_kept);
+                let kept_at = |first: f32, held_t: f32| {
+                    (safe + first * held + (left - safe - first).max(0.0) * held_t + (1.0 - held_t) * won * again)
+                        .min(spot_kept)
+                };
+                // the most each tower can add, whatever the share it holds at: what it keeps is linear in that share under
+                // a ceiling, so its extremes are at none and all, and its cost is its value at the least. Weighed from the
+                // most it can add down, and none once that can't beat the best pair found: each was a hold worked out at
+                // every spot news, 5 of every 7 holds a spot's facts asked (v1a42 replayed to 21:00, `held.*` 6,179 calls
+                // a game minute against 1,800)
+                let mut can: Vec<(f32, usize, &Def, f32, f32)> = f
+                    .towers
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, &tid)| {
+                        let t = self.def(tid)?;
+                        let tb_t = self.build_secs(eco, b.build_speed, t);
+                        let first = (tb_t - safe).clamp(0.0, (left - safe).max(0.0));
+                        let (k0, k1) = (kept_at(first, 0.0), kept_at(first, 1.0));
+                        let most = if gain >= 0.0 { k0.max(k1) } else { k0.min(k1) };
+                        let v_t = t.value(ev);
+                        Some((gain * (most - kept) - v_t.min(2.0 * v_t), i, t, tb_t, first))
+                    })
+                    .collect();
+                can.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)));
+                let mut best_i = usize::MAX;
+                for (most, i, t, tb_t, first) in can {
+                    if most <= pair.as_ref().map_or(0.0, |p| p.0) {
+                        break;
+                    }
+                    let held_t = self.spot_held_memo(s.pos, d, &f.raid, f.raid_hp, held, Some(t));
+                    let kept_t = kept_at(first, held_t);
                     let cost = t.value(ev) * (1.0 + (1.0 - held_t));
                     let extra = gain * (kept_t - kept) - cost;
-                    if extra > 0.0 && pair.as_ref().is_none_or(|p| extra > p.0) {
+                    // the first in the builder's options among equals, as when they were weighed in that order
+                    if extra > 0.0 && pair.as_ref().is_none_or(|p| extra > p.0 || (extra == p.0 && i < best_i)) {
                         pair = Some((extra, kept_t, cost, tb_t, t, held_t));
+                        best_i = i;
                     }
                 }
                 let (kept, guard_m, guard_s, guard_note) = match &pair {
@@ -173,7 +203,7 @@ impl Brain {
                     0.0
                 };
                 // the builder is at risk too (when a raider can first be there, and its own hold: `mex_facts_at`)
-                let (reach, own) = (f.reach, f.own);
+                let (reach, own) = (f.reach, or_whole(f.own));
                 // and the commander is the one unit their whole army comes for: where its death ends the game, a raid
                 // the spot's guard beats is not the fight it meets - the share it is held at is the whole army's
                 // (rs075: armcom at (3636,2891), 2100 out, `held=1.00 ... risk=72` against the raid mix, killed by

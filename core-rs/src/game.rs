@@ -181,6 +181,10 @@ pub struct Game {
     sent_at: std::cell::RefCell<crate::det::HashMap<c_int, i32>>,
     /// The frame of the last order sent to each unit of ours, kept while it lives (`order_came_after`)
     last_sent: std::cell::RefCell<crate::det::HashMap<c_int, i32>>,
+    /// orders given to units since the rate line last took them (`[ANV-RATE] orders=`)
+    orders_n: std::cell::Cell<u32>,
+    /// the same orders by the part that gave them (`tape::scope`), for `[ANV-RATE] orders_by=`
+    orders_by: std::cell::RefCell<std::collections::BTreeMap<&'static str, u32>>,
     pub order_delay: std::cell::Cell<i32>,
     /// A queue's length alone, for a unit whose orders were not read (`unit_order_count`), let go with them. Asked anew at
     /// each look at a builder's head, 11,340 of 11,344 a game minute were the answer already had (rs275 replayed with the
@@ -299,6 +303,8 @@ impl Game {
             orders_sent: Default::default(),
             sent_at: Default::default(),
             last_sent: Default::default(),
+            orders_n: Default::default(),
+            orders_by: Default::default(),
             order_delay: Default::default(),
             fdef_seen: Default::default(),
             fres_seen: Default::default(),
@@ -330,7 +336,26 @@ impl Game {
         self.command(COMMAND_TO_ID_ENGINE, COMMAND_SEND_TEXT_MESSAGE, &mut c);
     }
 
+    /// The orders given to units since the last call (`[ANV-RATE] orders=`), and the count begun again
+    pub fn orders_take(&self) -> u32 {
+        self.orders_n.replace(0)
+    }
+
+    /// The orders by the part that gave them since the last call, most first (`[ANV-RATE] orders_by=`)
+    pub fn orders_by_take(&self) -> Vec<(&'static str, u32)> {
+        let mut v: Vec<_> = std::mem::take(&mut *self.orders_by.borrow_mut()).into_iter().collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        v
+    }
+
     pub fn command<T>(&self, to: c_int, topic: c_int, data: &mut T) -> c_int {
+        // every order a unit is given is one decision carried to the engine: counted for `[ANV-RATE] orders=`, the
+        // decisions against the observations (owner, 2026-12-10: "1 DECISION FOR EVERY 50 OBSERVATIONS ... NEVER MORE
+        // THAN 1 DECISION PER ONE OBSERVATION")
+        if (COMMAND_UNIT_BUILD..=COMMAND_UNIT_CUSTOM).contains(&topic) || topic == COMMAND_UNIT_RECLAIM_FEATURE {
+            self.orders_n.set(self.orders_n.get() + 1);
+            *self.orders_by.borrow_mut().entry(crate::tape::scope()).or_insert(0) += 1;
+        }
         // an order changes one unit's queue: only that unit's kept queue goes. Every unit command's struct starts with the
         // unit's id (src/ffi/commands.rs, `S*UnitCommand`); the unit topics are 35..=78 and 82 (79-81: cheats, trace,
         // pause). Cleared for all on every order, the queues of every builder were asked again after each order given
@@ -393,8 +418,12 @@ impl Game {
     }
 
     /// An order to the engine, its content named (`what`) for the replay's order trail (`tape::note_order`)
+    #[track_caller]
     fn order<T>(&self, topic: c_int, data: &mut T, what: impl FnOnce() -> String) -> c_int {
-        crate::tape::note_order(self.id, || format!("{topic} {}", what()));
+        // the line of the Brain that gave it (`#[track_caller]` through every order of Game): an order flood names its
+        // sender's line, not only its part (gate, 15:00: 584 moves of `army.tick` from ten call sites)
+        let at = std::panic::Location::caller();
+        crate::tape::note_order(self.id, || format!("{topic} {} ~{}:{}", what(), at.file().rsplit(['/', '\\']).next().unwrap_or(""), at.line()));
         self.command(COMMAND_TO_ID_ENGINE, topic, data)
     }
 
@@ -1426,6 +1455,7 @@ impl Game {
         self.move_to(u, exit, 0);
         OPT_SHIFT
     }
+    #[track_caller]
     pub fn build(&self, u: c_int, def: c_int, p: Vec3, facing: i32, opt: i16) -> c_int {
         let mut a = p.arr();
         let mut c = SBuildUnitCommand {
@@ -1441,6 +1471,7 @@ impl Game {
     }
     /// A factory's order to make one unit: at the factory's own position and with no facing, as the engine's factory
     /// AI takes it (a made-up position made the order a no-op: rs010/rs011 labs ordered every 4 s built nothing).
+    #[track_caller]
     pub fn produce(&self, lab: c_int, def: c_int, opt: i16) -> c_int {
         let mut a = self.unit_pos(lab).arr();
         let mut c = SBuildUnitCommand {
@@ -1454,6 +1485,7 @@ impl Game {
         };
         self.order(COMMAND_UNIT_BUILD, &mut c, || format!("{lab} {def} {opt}"))
     }
+    #[track_caller]
     pub fn stop(&self, u: c_int) -> c_int {
         let mut c = SStopUnitCommand {
             unitId: u,
@@ -1463,6 +1495,7 @@ impl Game {
         };
         self.order(COMMAND_UNIT_STOP, &mut c, || format!("{u}"))
     }
+    #[track_caller]
     pub fn move_to(&self, u: c_int, p: Vec3, opt: i16) -> c_int {
         self.pads.borrow_mut().remove(&u);
         let mut a = p.arr();
@@ -1489,6 +1522,7 @@ impl Game {
         }
         r
     }
+    #[track_caller]
     pub fn fight_to(&self, u: c_int, p: Vec3, opt: i16) -> c_int {
         self.pads.borrow_mut().remove(&u);
         let mut a = p.arr();
@@ -1501,6 +1535,7 @@ impl Game {
         };
         self.order(COMMAND_UNIT_FIGHT, &mut c, || format!("{u} {p:?} {opt}"))
     }
+    #[track_caller]
     pub fn patrol_to(&self, u: c_int, p: Vec3, opt: i16) -> c_int {
         let mut a = p.arr();
         let mut c = SPatrolUnitCommand {
@@ -1512,6 +1547,7 @@ impl Game {
         };
         self.order(COMMAND_UNIT_PATROL, &mut c, || format!("{u} {p:?} {opt}"))
     }
+    #[track_caller]
     pub fn attack(&self, u: c_int, target: c_int, opt: i16) -> c_int {
         let mut c = SAttackUnitCommand {
             unitId: u,
@@ -1522,6 +1558,7 @@ impl Game {
         };
         self.order(COMMAND_UNIT_ATTACK, &mut c, || format!("{u} {target} {opt}"))
     }
+    #[track_caller]
     pub fn attack_area(&self, u: c_int, p: Vec3, r: f32, opt: i16) -> c_int {
         let mut a = p.arr();
         let mut c = SAttackAreaUnitCommand {
@@ -1534,6 +1571,7 @@ impl Game {
         };
         self.order(COMMAND_UNIT_ATTACK_AREA, &mut c, || format!("{u} {p:?} {r} {opt}"))
     }
+    #[track_caller]
     pub fn guard(&self, u: c_int, target: c_int, opt: i16) -> c_int {
         let mut c = SGuardUnitCommand {
             unitId: u,
@@ -1544,6 +1582,7 @@ impl Game {
         };
         self.order(COMMAND_UNIT_GUARD, &mut c, || format!("{u} {target} {opt}"))
     }
+    #[track_caller]
     pub fn repair(&self, u: c_int, target: c_int, opt: i16) -> c_int {
         let mut c = SRepairUnitCommand {
             unitId: u,
@@ -1554,6 +1593,7 @@ impl Game {
         };
         self.order(COMMAND_UNIT_REPAIR, &mut c, || format!("{u} {target} {opt}"))
     }
+    #[track_caller]
     pub fn reclaim_unit(&self, u: c_int, target: c_int, opt: i16) -> c_int {
         // reclaim takes health with no hit event: its kept health goes now, and is asked once a frame till it is gone
         self.forget_hp(target, false);
@@ -1567,6 +1607,7 @@ impl Game {
         };
         self.order(COMMAND_UNIT_RECLAIM_UNIT, &mut c, || format!("{u} {target} {opt}"))
     }
+    #[track_caller]
     pub fn reclaim_feature(&self, u: c_int, f: c_int, opt: i16) -> c_int {
         let mut c = SReclaimFeatureUnitCommand {
             unitId: u,
@@ -1577,6 +1618,7 @@ impl Game {
         };
         self.order(COMMAND_UNIT_RECLAIM_FEATURE, &mut c, || format!("{u} {f} {opt}"))
     }
+    #[track_caller]
     pub fn reclaim_area(&self, u: c_int, p: Vec3, r: f32, opt: i16) -> c_int {
         let mut a = p.arr();
         let mut c = SReclaimAreaUnitCommand {
@@ -1589,6 +1631,7 @@ impl Game {
         };
         self.order(COMMAND_UNIT_RECLAIM_AREA, &mut c, || format!("{u} {p:?} {r} {opt}"))
     }
+    #[track_caller]
     pub fn resurrect_feature(&self, u: c_int, f: c_int, opt: i16) -> c_int {
         let mut c = SResurrectUnitCommand {
             unitId: u,
@@ -1599,6 +1642,7 @@ impl Game {
         };
         self.order(COMMAND_UNIT_RESURRECT, &mut c, || format!("{u} {f} {opt}"))
     }
+    #[track_caller]
     pub fn resurrect_area(&self, u: c_int, p: Vec3, r: f32, opt: i16) -> c_int {
         let mut a = p.arr();
         let mut c = SResurrectAreaUnitCommand {
@@ -1611,6 +1655,7 @@ impl Game {
         };
         self.order(COMMAND_UNIT_RESURRECT_AREA, &mut c, || format!("{u} {p:?} {r} {opt}"))
     }
+    #[track_caller]
     pub fn dgun(&self, u: c_int, target: c_int) -> c_int {
         let mut c = SDGunUnitCommand {
             unitId: u,
@@ -1621,6 +1666,7 @@ impl Game {
         };
         self.order(COMMAND_UNIT_D_GUN, &mut c, || format!("{u} {target}"))
     }
+    #[track_caller]
     pub fn dgun_pos(&self, u: c_int, p: Vec3) -> c_int {
         let mut a = p.arr();
         let mut c = SDGunPosUnitCommand {
@@ -1632,6 +1678,7 @@ impl Game {
         };
         self.order(COMMAND_UNIT_D_GUN_POS, &mut c, || format!("{u} {p:?}"))
     }
+    #[track_caller]
     pub fn fire_state(&self, u: c_int, s: i32) -> c_int {
         let mut c = SSetFireStateUnitCommand {
             unitId: u,
@@ -1642,6 +1689,7 @@ impl Game {
         };
         self.order(COMMAND_UNIT_SET_FIRE_STATE, &mut c, || format!("{u} {s}"))
     }
+    #[track_caller]
     pub fn move_state(&self, u: c_int, s: i32) -> c_int {
         let mut c = SSetMoveStateUnitCommand {
             unitId: u,
@@ -1672,6 +1720,7 @@ impl Game {
         // BAR's personal cloak toggle (the engine's CLOAK command is not wired in BAR)
         self.custom(u, CMD_WANT_CLOAK, &[if on { 1.0 } else { 0.0 }], 0)
     }
+    #[track_caller]
     pub fn on_off(&self, u: c_int, on: bool) -> c_int {
         let mut c = SSetOnOffUnitCommand {
             unitId: u,
@@ -1683,6 +1732,7 @@ impl Game {
         self.order(COMMAND_UNIT_SET_ON_OFF, &mut c, || format!("{u} {on}"))
     }
     /// A game command by id with parameters (stockpile, trajectory, ... the commands without a struct of their own).
+    #[track_caller]
     pub fn custom(&self, u: c_int, cmd: i32, params: &[f32], opt: i16) -> c_int {
         let mut p: Vec<c_float> = params.to_vec();
         let mut c = SCustomUnitCommand {
@@ -1696,6 +1746,7 @@ impl Game {
         };
         self.order(COMMAND_UNIT_CUSTOM, &mut c, || format!("{u} {cmd} {params:?} {opt}"))
     }
+    #[track_caller]
     pub fn send_start(&self, p: Vec3) -> c_int {
         let mut a = p.arr();
         let mut c = SSendStartPosCommand {

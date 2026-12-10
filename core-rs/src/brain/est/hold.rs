@@ -23,27 +23,46 @@ impl Brain {
         whole: f32,
         guard: Option<&Def>,
     ) -> f32 {
+        // the raid as what it is, each kind once with its count, by kind: `spot_held` reads it as one force (`force_of`,
+        // `raid_strength`, `raid_reach`), never by its order. As raid_by lists it, a unit at a time in the order their
+        // ids fall, the same raid came as a new question whenever another unit's walk crossed the time asked:
+        // 20,300 of 41,600 misses were a new list of kinds at the same spot (v1a42 replayed to 21:00)
+        let mut by_kind: Vec<(i32, f32)> = Vec::with_capacity(raid.len());
+        for &(k, w) in raid {
+            match by_kind.iter_mut().find(|x| x.0 == k) {
+                Some(x) => x.1 += w,
+                None => by_kind.push((k, w)),
+            }
+        }
+        by_kind.sort_by_key(|x| x.0);
+        let raid = &by_kind[..];
         let key: crate::brain::HeldKey = (
             at.x.to_bits(),
             at.z.to_bits(),
             mex.id,
             raid.iter().map(|&(k, w)| (k, w.to_bits())).collect(),
             raid_hp.to_bits(),
-            guard.map_or(-1, |t| t.id),
         );
         // `whole` is the answer only where nothing of theirs comes or stands there, so it is no key: kept as NaN for
         // "no fight" and read as `whole` here. Keyed by it, every unit built or lost moved the share and every spot's
         // hold was worked out again (v1a01 replayed, 18:00: `held.def` 14,427 a game minute, `memo.held_miss` 7,324)
-        let v = self.memo(&self.held_cache, key, "memo.held_miss", 0.0, || {
-            self.spot_held(at, mex, raid, raid_hp, f32::NAN, None, None, guard)
+        // and the tower beside it is no key either: it adds its force to ours and nothing else, so each tower a builder
+        // can put up is a sum on the one working-out of the spot's hold. Keyed by it, every tower was the hold worked out
+        // again, 2,098 of 3,879 misses a game minute (v1a42 replayed, 13:00)
+        let p = self.memo(&self.held_cache, key, "memo.held_miss", None, || {
+            self.spot_held_parts(at, mex, raid, raid_hp, None, None).map(std::rc::Rc::new)
         });
-        if v.is_nan() { whole } else { v }
+        match p {
+            Some(p) => p.with(self, guard),
+            None => whole,
+        }
     }
 
     /// What a spot holds for an extractor `d` put up by a builder of kind `b` this update, whoever the builder is: the
     /// towers over it, their defenders there, the raid that first comes, the share held, won back, its record, the
     /// builder's own hold, when the first raider can be there and the hold with each tower `b` can put beside it.
-    /// `whole`: the share held without it (`spot_hold`)
+    /// `whole`: the share held without it (`spot_hold`); NaN to keep it unknown, so `held`, `won` and `own` are NaN where it
+    /// is the answer (no fight there) and the reader puts the share in (`job_mex`, whose facts outlive the share)
     #[allow(clippy::too_many_arguments)]
     pub fn mex_facts_at(
         &self,
@@ -107,7 +126,7 @@ impl Brain {
             for t in b.options.iter().filter_map(|&i| self.def(i)).filter(|t| {
                 !t.mobile && !t.factory && !t.builder && !t.is_mex() && t.is_armed() && t.range_ground > 0.0
             }) {
-                towers.push((t.id, self.spot_held_memo(at, d, &raid, raid_hp, held, Some(t))));
+                towers.push(t.id);
             }
         }
         drop(_m4);
@@ -195,6 +214,25 @@ impl Brain {
         builder: Option<i32>,
         guard: Option<&Def>,
     ) -> f32 {
+        match self.spot_held_parts(at, mex, raid, raid_hp, frame, builder) {
+            Some(p) => p.with(self, guard),
+            None => whole,
+        }
+    }
+
+    /// `spot_held` without the tower we would put beside it: what of ours gets there in time, their raid's strength and
+    /// the raid with what of theirs stands there; None where there is nothing to fight. A tower adds its own force to
+    /// ours and nothing else (it stands at the spot from the start), so the holds with each tower a builder can put up
+    /// are one working-out and a sum each (`HeldParts::with`)
+    pub(crate) fn spot_held_parts(
+        &self,
+        at: Vec3,
+        mex: &Def,
+        raid: &[(i32, f32)],
+        raid_hp: f32,
+        frame: Option<(f32, f32)>,
+        builder: Option<i32>,
+    ) -> Option<crate::brain::HeldParts> {
         let me = [(mex.id, 1.0)];
         // the raid and, wherever it stands, what of theirs is there already: an extractor under their tower or by their
         // commander dies to it however soon our fighters come
@@ -202,7 +240,7 @@ impl Brain {
         let there = self.defenders(at, 0.0);
         drop(_h1);
         if (raid.is_empty() || raid_hp <= 0.0) && there.is_empty() {
-            return whole;
+            return None;
         }
         let mut them = if raid_hp > 0.0 {
             raid.to_vec()
@@ -246,13 +284,6 @@ impl Brain {
                 hp: have.hp + f.hp,
             };
         }
-        // a tower we would put up beside it: it stands by the spot, so whatever reaches the spot is in its reach
-        if let Some(t) = guard {
-            have = Force {
-                dps: have.dps + self.dps_vs(t, &them),
-                hp: have.hp + t.health,
-            };
-        }
         let _h3 = TimeOnDrop::new(self, "held.towers");
         let stand = self.raider_stand(at, self.raid_reach(&them), None);
         for &(qpos, qd) in &self.own_lists().towers {
@@ -269,12 +300,7 @@ impl Brain {
         let _h4 = TimeOnDrop::new(self, "held.en");
         let en = self.raid_strength(&them);
         drop(_h4);
-        // the spot is kept at our share of the fight over it: what of ours gets there before the raid has killed it
-        // against the raid. Their whole army coming is a threat to every building alike (a solar, a tower, the lab),
-        // and it is the army's fight; capping the extractor alone by it made every spot, the ones at home too, worth
-        // less than a solar while our army was behind (rs069: extractors stuck at 6 from 7:00, near spots at
-        // v=-290, builders on solars and Dragon's Claws, metal stalled 3:00-12:00)
-        crate::brain::army::share(have.strength(), en)
+        Some(crate::brain::HeldParts { have, en, them: them.into() })
     }
 
     /// The share of a raid on a standing lab at `at` that we win: what of ours is there before the raid has killed it -
