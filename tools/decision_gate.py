@@ -67,6 +67,10 @@ limit it to labs"). They name no kind, no tag and no subsystem, so a fault nobod
              (`[ANV-HITB] ... #id hit`), a refusal naming it (`[ANV-SKIP] ... #id`) with no answer sent (`[ANV-POST]
              ... #id`) in between. v1a47: Grunt #7706 hit an extractor at 2:43 and was refused six times on
              `save=1525 loss=30 held=2142` while it killed it; 53 of 55 refusals in minutes 3 and 4 were so
+  rate       more decisions than observations: a minute with more orders given to units than engine events seen
+             (`[ANV-RATE] orders= ev=`); refuses (owner, 2026-12-10: "NEVER MORE THAN 1 DECISION PER ONE OBSERVATION")
+  rate-warn  fewer than OBS_PER_ORDER (50; `--obs N`) events an order in a minute: decisions taken again where nothing
+             was seen to change (owner, 2026-12-10: "1 DECISION FOR EVERY 50 OBSERVATIONS (WARNING), ADJUSTABLE")
   blind      a gate whose input this record does not hold. Never a pass: a real game that lacks it has lost a log
              line, an in-memory game that lacks it is a gap of the world model
 
@@ -101,6 +105,8 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 REPEAT = 3     # a thing done three times with nothing changed is a loop, not a retry
 WINDOW = 60    # seconds either side of a reclaim in which ordering the same kind contradicts it
 KIND = re.compile(r"((?:arm|cor|leg)[a-z0-9_]+)")
@@ -114,7 +120,12 @@ STALL = 3      # minutes the energy store stood empty at the sample
 ABSURD = 1000  # a number this many times its own key's usual size cannot be a weighed value
 NULL = re.compile(r"\b(none|nothing|dropped|refused|gave up|no path|unreachable|skipped)\b(?!=)")
 NUM = re.compile(r"\b([a-z_]+)=(-?(?:\d+\.?\d*|inf|nan|NaN))(?![\d/,:])")
-ZERO = ("decide", "conflict", "flip", "reverse", "swing")   # gates the ratchet holds at 0 (flip, reverse: the owner, 2026-12-10, "fix it": the army going back and forth refuses an install)
+ZERO = ("decide", "conflict", "flip", "reverse", "swing", "rate", "opening", "stall", "t2", "t3", "comp", "commander", "start", "boost")   # gates the ratchet holds at 0 (flip, reverse: the owner, 2026-12-10, "fix it": the army going back and forth refuses an install)
+# the decision rate (owner, 2026-12-10: "1 DECISION FOR EVERY 50 OBSERVATIONS (WARNING), ADJUSTABLE BUT NEVER MORE THAN
+# 1 DECISION PER ONE OBSERVATION (ERROR)"): orders given to units a minute against the engine's events that minute
+# (`[ANV-RATE] orders= ev=`); fewer than OBS_PER_ORDER events an order is the warning (`rate-warn`, work), fewer than one
+# is the error (`rate`, refuses). A tool setting: `--obs N`
+OBS_PER_ORDER = 50
 SHOWN = 6      # faults printed per generic gate (the count is whole)
 FPS = 30
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -181,6 +192,27 @@ def winners(path):
         return None
     finally:
         os.chdir(here)
+
+
+def rate(add, path):
+    """The decision rate: each minute's orders against its observations (the engine's events, the update excluded)."""
+    rows = []
+    for line in open(path, encoding="utf-8", errors="replace"):
+        m = re.search(r"\[ANV-RATE\] f=(\d+) q=\d+ q_ms=\d+ ev=(\d+) orders=(\d+)(?: by=\S*)?(?: orders_by=(\S+))?", line)
+        if m:
+            rows.append((int(m.group(1)), int(m.group(2)), int(m.group(3)), (m.group(4) or "-").split(",")[:4]))
+    if not rows:
+        add("blind", "rate: no `[ANV-RATE] orders=` lines (a record from before them)", "", 0)
+        return
+    for f, ev, n, who in rows:
+        if n > ev:
+            add("rate", "more decisions than observations",
+                f"the minute to {mm(f)}: {n} orders against {ev} events ({n / max(ev, 1):.1f} an event; at most 1); "
+                f"by {' '.join(who)}", f)
+        elif n * OBS_PER_ORDER > ev:
+            add("rate-warn", f"more than one decision per {OBS_PER_ORDER} observations",
+                f"the minute to {mm(f)}: {n} orders against {ev} events ({ev / max(n, 1):.1f} events an order; "
+                f"at least {OBS_PER_ORDER}); by {' '.join(who)}", f)
 
 
 def faults(path):
@@ -288,6 +320,20 @@ def faults(path):
                 sm = SUBJ.search(text)
                 rest = FRAME.sub("", text)
                 rest = rest[sm.end() - (len(text) - len(rest)):] if sm and sm.end() > (len(text) - len(rest)) else rest
+                # a line with no `#id` that begins with a unit kind is about that kind, not the subsystem's state: the
+                # shots of one kind on another (`[ANV-LAND] armcroc_armcl_missile on corraid`, then `corraid_... on armkam`)
+                # read as one subject turning back 14 times a minute while two units fought (sim gate 18:00)
+                lead = None if sm else re.match(r"\s*((?:arm|cor|leg)[a-z0-9]+)[a-z0-9_]*\s", rest)
+                if lead:
+                    rest = rest[lead.end():]
+                # where the subject stands (`#1000 at (1022,2274) to (1384,2336) move`) is a reading, not its decision: the
+                # word after it is. Read as the state, the commander's rescue went `at` / `done` 10 times in minute 20 of
+                # the gate game in memory (f=36975-37185) where its refusals (`at (..) none: ...`) and its moves were both
+                # `at`, the place its own position
+                if sm:
+                    here = re.match(r"\s*at \(-?[0-9.]+,-?[0-9.]+\)", rest)
+                    if here:
+                        rest = rest[here.end():]
                 w = WORD.search(rest)
                 if w and fm:
                     # one subject's lines in one frame are one decision, its reading and then its result: the state is
@@ -295,7 +341,7 @@ def faults(path):
                     # builder's `nothing short` / `carried out` read as a turn back at every pick (the gate game in
                     # memory, 23:00: #2582 6 picks, 12 "reversals"; its jobs radar, radar, solar, radar: owner,
                     # 2026-12-10, approved: "count a decision by the job it carried out")
-                    st = states[(tag, sm[1] if sm else "")]
+                    st = states[(tag, sm[1] if sm else (lead[1] if lead else ""))]
                     head = rest[w.end():].split("=", 1)[0]
                     kd = KIND.search(head)
                     word = f"{w[0]} {kd[1]}" if kd else w[0]
@@ -467,6 +513,15 @@ def faults(path):
     banked(add, stores)
     concept(add, null, total, first_null, nums, whole)
     swing(add, swings)
+    # the owner's stop gates (tools/stop_gates.py): each alone refuses, as it stops a live game alone
+    import stop_gates
+    for x in stop_gates.check(path):
+        add(x["gate"], x["what"], x["evidence"], x["secs"] * FPS)
+    # a gate for every GitHub issue (tools/issue_gates.py): work, and `blind` for an issue whose input no line holds
+    import issue_gates
+    for x in issue_gates.faults(path):
+        add(x["gate"], x["what"], x["evidence"], x["secs"] * FPS)
+    rate(add, path)
     end = max([f for f in stats] + [0])
     shape = {"end": end, "tags": {t: [n, null[t]] for t, n in total.items()}, "keys": {}}
     for (tag, k), vs in nums.items():
@@ -1186,6 +1241,10 @@ def main():
     if len(sys.argv) < 2:
         raise SystemExit(__doc__)
     import json
+    global OBS_PER_ORDER
+    if "--obs" in sys.argv:
+        OBS_PER_ORDER = int(sys.argv[sys.argv.index("--obs") + 1])
+        sys.argv[sys.argv.index("--obs"):sys.argv.index("--obs") + 2] = []
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     ratchet, setit, model = "--ratchet" in sys.argv, "--set" in sys.argv, "--model" in sys.argv
     fail = False

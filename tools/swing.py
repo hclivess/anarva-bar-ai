@@ -173,6 +173,9 @@ def main():
     mex = {}  # frame -> {team: extractors} (the tech line)
     behind = {s: 0 for s in STATS + ["energy income"]}
     swing = None
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import stop_gates
+    watch, stopped = stop_gates.Watch(a.map), False
     while swing is None or a.no_stop:
         # one more pass after the game ends: rs105's last minutes reached the log after the process had gone, and the loop
         # had already stopped reading (behind on income and army at 12:00 and 13:00, "no swing" printed)
@@ -191,6 +194,15 @@ def main():
         cut = len(raw) if ended else raw.rfind(b"\n") + 1
         chunk = raw[:cut].decode("utf-8", errors="replace")
         seen += cut
+        # the owner's stop gates (tools/stop_gates.py; owner, 2026-12-10: "NOT FAILING TOGETHER, EACH ONE OF THEM STOPS
+        # THE GAME"): the first that fails stops the game through the harness, whatever the swing says
+        watch.feed(chunk)
+        if watch.fails and not stopped:
+            stopped = True
+            for x in sorted(watch.fails.values(), key=lambda x: x["secs"]):
+                print(f"GATE FAIL [{x['gate']}] at {x['when']}: {x['what']}: {x['evidence']}", flush=True)
+            if not ended:
+                open(os.path.join(a.out, "g00", "LuaUI", "STOP"), "w").close()
         for m in STAT.finditer(chunk):
             fr, team = int(m.group(1)), int(m.group(2))
             samples.setdefault(fr, {})[team] = values(m.groups())

@@ -59,6 +59,12 @@ basic requirement" / "event-based wherever possible".
 
 - **Leanness is a requirement of every change, not an optimisation done later.** No part runs `CALLS_MAX` (13,000) times
   a game minute or more. A change that breaks this is not done, however well it plays.
+- **Hard rates, gated** (owner, 2026-12-10: "1 walk per 10 frames max" / "NOTHING EVER UNDER 1 PER FRAME" / "NOT
+  MORE THAN 250 WHATEVER PER SECOND"; a second is 30 frames). One engine walk per 10 frames at most, all askers
+  together (`engine_walk`, `WALK_FRAMES`): a walk refused waits for the next slot, the work it was for resumes there.
+  No part runs more than once a frame (1,800 calls a game minute), and all parts together at most 250 calls a game
+  second (15,000 a minute): `perf_check` fails on either. An event's work is spread over slots, never done all in its
+  frame (g8v8b: 26 walks at one base move, 151 ms).
 - **Event-based wherever possible.** A decision is taken again when an event says its inputs changed: a unit created,
   finished, idle, damaged or destroyed, an enemy entering or leaving sight or radar, an order done, a building landing
   near a path. It is not taken again because a timer fired. Where no event exists, re-decide only on a named change
@@ -371,6 +377,18 @@ is a decision nobody made.
   - **Gates are generic** (owner, 2026-12-09: "gates should be generic enough to be useful in unforseen situations" /
     "why limit it to labs"): a gate names no kind and no subsystem where it can (any line repeated, any subject going
     back and forth, any kind made while it dies, any site dropped).
+  - **The decision rate is gated** (owner, 2026-12-10: "1 DECISION FOR EVERY 50 OBSERVATIONS (WARNING), ADJUSTABLE BUT
+    NEVER MORE THAN 1 DECISION PER ONE OBSERVATION (ERROR)"): each minute's orders against its engine events
+    (`[ANV-RATE] orders= ev=`); `rate` refuses, `rate-warn` (`--obs N`, 50) is work. Every gate is listed in the README
+    (*Every gate*; owner: "LIST ALL THE GATES IN THE FUCKING README"), and a new gate goes there in the same step.
+  - **The stop gates** (owner, 2026-12-10: "NOT FAILING TOGETHER, EACH ONE OF THEM STOPS THE GAME"; "AND YOU WILL NOT
+    HARDCODE ANY OF THESE DECISIONS YOU WILL SIMPLY JUST FIND OUT WHY"): `tools/stop_gates.py` - more than 3 extractors
+    before three other buildings, an energy stall at any moment, no T2 lab by 25:00, no T3 by 45:00, an army
+    composition outside every same-map winner's in a stage, our commander unrecognised, our start refused, the first
+    constructor not boosted by the commander. Each alone refuses the install and stops a live game (`swing.py`). A
+    failure is answered by finding why the decision went wrong, never by a rule that forces the gate's answer.
+  - **Every GitHub issue has a gate** (owner, 2026-12-10): `tools/issue_gates.py` (`ISSUES`); an issue whose input no
+    line logs is `blind` until it is logged.
   - **Scouting and radar coverage are gated always** (owner, 2026-12-09: "a lack of scouting gate and a lack of radar
     coverage gate - these are core essentials that will not change"): `[ANV-COVER]`, the `scouting` and `radar` gates.
   - **What we own is tended, and that is gated** (owner, 2026-12-09: "add a gate for extractors lost while the army

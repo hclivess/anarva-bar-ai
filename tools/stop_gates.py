@@ -1,0 +1,210 @@
+"""The owner's stop gates: each one alone fails the game and stops it at once (owner, 2026-12-10: "NOT FAILING
+TOGETHER, EACH ONE OF THEM STOPS THE GAME").
+
+    opening  "BUILD MORE THAN 3 MEXES THE FIRST THREE BUILDINGS = GATE FAIL, INSTANT GAME STOP": a 4th extractor of
+             ours finished before three buildings of another kind stand (the commander's own opening of 10 extractors
+             and no lab while the metal ran over, the owner's game of 2026-12-10)
+    stall    "STALL ENERGY AT ANY POINT DURING THE GAME - GATE FAIL, INSTANT GAME STOP": an `[ANV-STALL] ... energy
+             begins` line (the engine paid less energy than was pulled: `Brain::on_frame_in`)
+    t2       "NOT BUILDING T2 BEFORE 25 MINUTES - GATE FAIL, STOPS THE GAME": the game reaches 25:00 with no lab of tier
+             2 or more of ours finished
+    t3       "NOT BUILDING T3 BEFORE 45 MINUTES - GATE FAIL, STOPS THE GAME": the game reaches 45:00 with no lab of tier 3
+    commander  our commander not recognised at the start (`[ANV-INIT] ... ourCom=-`), the opening built blind
+               (the owner, 2026-12-10: "NO YOU DIDNT FIX THE BUUILD ERROR IT RESURFACED 4 TIMES THIS WEEK")
+    start    our start position refused or sent as (0,0) (`[ANV-START] ... REFUSED`; issue #97)
+    boost    "not boosting the first constructor with the commander - GATE FAILURE": our first constructor finished
+             with no `[ANV-ASSIST]` of the commander to a lab before it
+    comp     "WRONG ARMY COMPOSITION FOR EACH STAGE OF THE GAME - GATE FAIL": in a stage (composition.py's windows) that
+             has ended, our army's metal by tier and air outside every same-map 1v1 winner's share in that stage (the
+             winners' lowest to highest; all 1v1 winners when the map has none). The winners are the yardstick only
+
+Ours is read from our `[ANV] built <kind> t=<s>s` lines, the facts of a kind (tier, lab, static, armed, air, metal)
+from the winners' own `built` rows in runs/replays.db (as composition.py). A kind no player ever built is unknown and
+counted nowhere. `Watch` reads a live log as it grows (swing.py); `check(path)` a whole one (decision_gate.py).
+
+    python -I tools/stop_gates.py runs/<run> [--map NAME]
+"""
+import os
+import re
+import sqlite3
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import composition  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DB = os.path.join(ROOT, "runs", "replays.db")
+MAP = "Comet Catcher Remake 1.8"
+BUILT = re.compile(r"\[ANV\] built (\w+) t=(\d+)s")
+STALL = re.compile(r"\]\[f=0*(\d+)\] .*?\[ANV-STALL\] f=(\d+) energy begins (.*)")
+FRAME = re.compile(r"\]\[f=0*(\d+)\]")
+MEXES = 3        # the owner's number: extractors allowed among the first buildings
+FIRST = 3        # the owner's number: the first buildings of another kind
+T2_AT = 25 * 60  # the owner's clock for tier 2
+T3_AT = 45 * 60  # the owner's clock for tier 3
+ORDER = re.compile(r"\[ANV-ORDER\] f=(\d+) u=\d+ (?:build (\w+) at \((-?\d+),-?\d+\)|(\w+)@(-?\d+),-?\d+ first)")
+INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
+START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
+ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
+FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost")
+
+
+def clock(s):
+    return f"{int(s) // 60}:{int(s) % 60:02d}"
+
+
+def extractor(u):
+    return "mex" in u or "moho" in u
+
+
+def winners(c, mapname):
+    q = ("select r.id, t.team, r.minutes from replays r join teams t on t.replay_id=r.id "
+         "where r.format='1v1' and t.won=1 and r.status='done'")
+    games = list(c.execute(q + " and r.map=?", (mapname,))) or list(c.execute(q))
+    return [(mins, [(fr // 30, u) for fr, u in c.execute("select frame, unit from built where replay_id=? and team=?", (rid, team))])
+            for rid, team, mins in games]
+
+
+def shares(rows, f, a, b):
+    by, _ = composition.tally(rows, f, a, b)
+    army = {k: v for k, v in by.items() if k.startswith("army")}
+    total = sum(army.values())
+    return {k: v / total for k, v in army.items()} if total else {}
+
+
+class Watch:
+    """Each gate fails once, at the first moment it is seen; `fails` holds them in the order they fell."""
+
+    def __init__(self, mapname=MAP):
+        c = sqlite3.connect(DB)
+        self.f = composition.facts(c)
+        self.win = winners(c, mapname)
+        self.rows = []          # (seconds, kind) built of ours
+        self.now = 0            # the latest game second read
+        self.fails = {}         # gate -> {gate, when, what, evidence}
+        self.judged = set()     # composition windows judged
+        self.other = 0          # buildings of another kind than an extractor so far
+        self.mex = 0
+        self.first = []         # the opening's buildings, in the order begun
+        self.sites = set()      # (kind, place) ordered
+        self.com = None         # our commander's unit id (the first unit ordered)
+        self.boosted = None     # when the commander first assisted a lab
+        self.con = None         # when our first constructor was done
+        self.ordered = False    # the log has our build orders: the opening is read from them, not from what finished
+
+    def opening(self, u, s):
+        if extractor(u):
+            self.mex += 1
+            self.first.append(u)
+            if self.mex > MEXES and self.other < FIRST:
+                self.fail("opening", s, f"extractor {self.mex} before {FIRST} other buildings",
+                          f"{u} at {clock(s)}; first buildings {', '.join(self.first)}"[:240])
+        elif self.other < FIRST:
+            self.other += 1
+            self.first.append(u)
+
+    def fail(self, gate, secs, what, evidence):
+        if gate not in self.fails:
+            self.fails[gate] = dict(gate=gate, when=clock(secs), secs=secs, what=what, evidence=evidence)
+
+    def feed(self, text):
+        for line in text.splitlines():
+            fm = FRAME.search(line)
+            if fm:
+                self.now = max(self.now, int(fm.group(1)) // 30)
+            m = BUILT.search(line)
+            if m:
+                u, s = m.group(1), int(m.group(2))
+                self.rows.append((s, u))
+                d = self.f.get(u)
+                if d and d["builder"] and not d["static"] and not u.endswith("com") and self.con is None:
+                    self.con = s
+                    if self.boosted is None or self.boosted > s:
+                        self.fail("boost", s, "the commander did not boost our first constructor",
+                                  f"{u} done at {clock(s)}; the commander's first assist to a lab "
+                                  + (clock(self.boosted) if self.boosted is not None else "none before it"))
+                if d and d["static"] and not u.endswith("com") and not self.ordered:
+                    self.opening(u, s)
+                if d and d.get("fac") and d["static"] and d["tl"] >= 2:
+                    self.t2_at = min(getattr(self, "t2_at", s), s)
+                if d and d.get("fac") and d["static"] and d["tl"] >= 3:
+                    self.t3_at = min(getattr(self, "t3_at", s), s)
+            m = ORDER.search(line)
+            if m:
+                # a building's first order is when it began, whether or not it is ever finished (the owner's game:
+                # extractors ordered one after another, three finished in the first minute)
+                site = (m.group(2) or m.group(4), m.group(3) or m.group(5))
+                if site not in self.sites:
+                    self.sites.add(site)
+                    self.ordered = True
+                    self.opening(site[0], int(m.group(1)) // 30)
+            if self.com is None:
+                m = FIRSTU.search(line)
+                if m:
+                    self.com = m.group(1)   # our first order goes to the commander: it is our only unit
+            m = ASSIST.search(line)
+            if m and m.group(2) == self.com and self.boosted is None:
+                self.boosted = int(m.group(1)) // 30
+            m = INIT.search(line)
+            if m and m.group(1) == "-":
+                # our commander not known at the start: every plan built on it is blind (the owner's game of
+                # 2026-12-10, "IT RESURFACED 4 TIMES THIS WEEK": 10 extractors, no lab, the metal running over)
+                self.fail("commander", 0, "our commander not recognised at the start", m.group(0)[:200])
+            m = START.search(line)
+            if m:
+                self.fail("start", self.now, "our start not taken", m.group(1)[:200])
+            m = STALL.search(line)
+            if m:
+                s = int(m.group(2)) // 30
+                self.fail("stall", s, "energy stalled", m.group(3)[:160])
+        self.judge()
+
+    def judge(self):
+        if self.now >= T2_AT and getattr(self, "t2_at", T2_AT + 1) > T2_AT:
+            self.fail("t2", T2_AT, "no tier 2 lab by 25:00", f"labs: {self.labs()}")
+        if self.now >= T3_AT and getattr(self, "t3_at", T3_AT + 1) > T3_AT:
+            self.fail("t3", T3_AT, "no tier 3 lab by 45:00", f"labs: {self.labs()}")
+        for a, b in composition.WINDOWS:
+            if (a, b) in self.judged or self.now < b * 60:
+                continue
+            self.judged.add((a, b))
+            held = [rows for mins, rows in self.win if mins >= b]
+            if len(held) < 2:
+                continue
+            ours = shares(self.rows, self.f, a, b)
+            theirs = [shares(rows, self.f, a, b) for rows in held]
+            off = []
+            for k in sorted(set(ours).union(*theirs)):
+                lo, hi = min(t.get(k, 0) for t in theirs), max(t.get(k, 0) for t in theirs)
+                o = ours.get(k, 0)
+                if o < lo - 1e-9 or o > hi + 1e-9:
+                    off.append(f"{k} {o:.0%} (winners {lo:.0%}-{hi:.0%})")
+            if off:
+                self.fail("comp", b * 60, f"army composition {a}:00-{b}:00 outside every winner's", "; ".join(off))
+
+    def labs(self):
+        return ", ".join(f"{u} {clock(s)}" for s, u in self.rows if self.f.get(u, {}).get("fac") and self.f[u]["static"]) or "none"
+
+
+def check(path, mapname=MAP):
+    w = Watch(mapname)
+    w.feed(open(path, encoding="utf-8", errors="replace").read())
+    return sorted(w.fails.values(), key=lambda x: x["secs"])
+
+
+def main():
+    if len(sys.argv) < 2:
+        raise SystemExit(__doc__)
+    mapname = sys.argv[sys.argv.index("--map") + 1] if "--map" in sys.argv else MAP
+    run = sys.argv[1]
+    path = run if os.path.isfile(run) else os.path.join(run, "g00", "infolog.txt")
+    fs = check(path, mapname)
+    for x in fs:
+        print(f"  STOP [{x['gate']:7}] {x['when']:>6}  {x['what']}: {x['evidence']}")
+    print("FAIL" if fs else "PASS")
+    sys.exit(1 if fs else 0)
+
+
+if __name__ == "__main__":
+    main()

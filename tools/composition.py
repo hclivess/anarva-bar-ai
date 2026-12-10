@@ -25,10 +25,10 @@ WINDOWS = [(0, 3), (3, 6), (6, 10), (10, 14), (14, 18), (18, 24), (24, 30), (30,
 
 def facts(c):
     f = {}
-    for u, m, tl, air, st, b, a in c.execute(
-        "select unit, max(metal), max(tl), max(air), max(static), max(builder), max(armed) from built group by unit"
+    for u, m, tl, air, st, b, a, fac in c.execute(
+        "select unit, max(metal), max(tl), max(air), max(static), max(builder), max(armed), max(fac) from built group by unit"
     ):
-        f[u] = dict(metal=m or 0, tl=tl or 1, air=air, static=st, builder=b, armed=a)
+        f[u] = dict(metal=m or 0, tl=tl or 1, air=air, static=st, builder=b, armed=a, fac=fac)
     return f
 
 

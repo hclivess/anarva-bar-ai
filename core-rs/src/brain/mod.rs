@@ -21,7 +21,31 @@ pub type Timed = (f64, u32);
 /// A build-site query: def, anchor x and z, radius, facing.
 pub type SiteKey = (i32, i32, i32, i32);
 /// `spot_held`'s inputs as bits: the spot, the extractor, the raid, its hp, the share held without it, the tower by it
-pub type HeldKey = (u32, u32, i32, Vec<(i32, u32)>, u32, i32);
+pub type HeldKey = (u32, u32, i32, Vec<(i32, u32)>, u32);
+/// a spot's hold before the tower we would put beside it (`spot_held_parts`): what of ours gets there in time, their
+/// strength, and what of theirs comes or stands there
+#[derive(Debug, Clone)]
+pub struct HeldParts {
+    pub have: army::Force,
+    pub en: f32,
+    pub them: std::rc::Rc<[(i32, f32)]>,
+}
+
+impl HeldParts {
+    /// the share held, with tower `guard` of ours beside the spot: it stands there, so whatever reaches the spot is in its
+    /// reach. The spot is kept at our share of the fight over it: what of ours gets there before the raid has killed it
+    /// against the raid. Their whole army coming is a threat to every building alike (a solar, a tower, the lab), and it
+    /// is the army's fight; capping the extractor alone by it made every spot, the ones at home too, worth less than a
+    /// solar while our army was behind (rs069: extractors stuck at 6 from 7:00, near spots at v=-290, builders on solars
+    /// and Dragon's Claws, metal stalled 3:00-12:00)
+    pub fn with(&self, b: &Brain, guard: Option<&crate::defs::Def>) -> f32 {
+        let mut have = self.have;
+        if let Some(t) = guard {
+            have = army::Force { dps: have.dps + b.dps_vs(t, &self.them), hp: have.hp + t.health };
+        }
+        army::share(have.strength(), self.en)
+    }
+}
 /// a spot's win-back inputs as bits: the spot, when their first raider is ready, its speed, the share held
 pub type BackKey = (u32, u32, u32, u32, u32);
 /// what a spot holds for an extractor of one kind put up by a builder of one kind this update, whoever the builder is
@@ -38,8 +62,9 @@ pub struct MexFacts {
     pub life: Option<f32>,
     pub own: f32,
     pub reach: f32,
-    /// each tower the builder can put beside it, and the share held with it
-    pub towers: Vec<(i32, f32)>,
+    /// each tower the builder can put beside it; the share held with it is asked by the pick only for a tower that can
+    /// beat the best pair so far (`job_mex`)
+    pub towers: Vec<i32>,
 }
 /// a raid against our mix, with the prices its dps reads (`Defs::dps_n`: their energy income and store, the spacing)
 pub type EnKey = (Vec<(i32, u32)>, Vec<(i32, u32)>, u32, u32, u32);
@@ -145,6 +170,8 @@ pub struct Brain {
     pub their_com: i32,
     /// defs the enemy's faction can make in tier 1 (its commander's options and their labs' options)
     pub their_t1: Vec<i32>,
+    /// every starting commander of the game, read once (`their_coms`: their first lab while their faction is unknown)
+    pub start_coms: Vec<i32>,
     /// The energy each side starts with (ours at the start: the game gives both the same), what a commander's first
     /// buildings run on before any energy building stands
     pub start_e: f32,
@@ -248,7 +275,7 @@ pub struct Brain {
     /// `Brain::front_lead`: the frame it was worked out on and their largest lead over our fighters at any building of ours
     pub front_cache: std::cell::Cell<(i32, f32)>,
     /// `spot_held` by its inputs (`spot_held_memo`): the same spot, raid and extractor for every builder, until a spot news
-    pub held_cache: memo::Memo<HeldKey, f32>,
+    pub held_cache: memo::Memo<HeldKey, Option<std::rc::Rc<HeldParts>>>,
     /// the frame's share of looks and the pick's charge (`budget::Budget`)
     pub budget: budget::Budget,
     /// `spot_hold` at the frame a pick weighs (`pick_clock`)
@@ -308,7 +335,7 @@ pub struct Brain {
     /// `mex=7272/2596` ms/picks a game minute over 226,676 spots). Bounded by the spots and the kinds
     /// and the share held, the raider's speed and when it can come (their bits), kept until a spot news (as the
     /// constructor's spot holds are, `spot_hold_cache`)
-    pub mex_facts: memo::Memo<(usize, i32, i32, u32, u32, u32), std::rc::Rc<MexFacts>>,
+    pub mex_facts: memo::Memo<(usize, i32, i32, u32, u32), std::rc::Rc<MexFacts>>,
     /// `raid_by`'s part that doesn't read the time asked, by place for the frame: each known armed enemy's walk there (in
     /// the world's order), the fighter metal known, the kinds seen, whether their commander is known. Walked over every
     /// enemy at each call, the commander's round trip at every spot alone was `mex.r.com=421/123239` ms a game minute
@@ -346,6 +373,18 @@ pub struct Brain {
     /// raid paths whose way round one of our buildings is shut (no way round, nor from the trunk): their course kept,
     /// walked again only when a building gone opens the way (`raid_paths`)
     pub raid_shut: std::cell::RefCell<std::collections::BTreeSet<(i32, i32)>>,
+    /// their base moved: where their raider leaves from, walked toward it at one slot, for the trunk walked at the next
+    /// (`raid_paths`; one engine walk per `WALK_FRAMES`)
+    pub raid_from_next: std::cell::Cell<Option<((i32, i32, i32), Vec3)>>,
+    /// the tail from a trunk step to a building found none (to x, z and the step): the walk from the trunk's start is
+    /// the next slot's, the tail not asked again (`trunk_walk`)
+    pub raid_tail_none: std::cell::Cell<Option<(i32, i32, usize)>>,
+    /// the steps a way round came back empty from: every other way from that step is none too (`raid_paths`); kept
+    /// across looks, as a detour may wait a slot for the walk from the trunk, and let go when the trunk is walked again
+    /// or a building gone opens ground
+    pub raid_shut_steps: std::cell::RefCell<std::collections::BTreeSet<(i32, i32)>>,
+    /// the frame of the last engine walk (`engine_walk`): one per `WALK_FRAMES`
+    pub walk_last: std::cell::Cell<i32>,
         pub raid_path_cache: std::cell::RefCell<((i32, i32, i32), HashMap<(i32, i32), (Vec<Vec3>, Option<(usize, usize)>)>)>,
     /// half the diagonal of the raider the raid paths are found for (`raid_paths`): how near a building must stand to
     /// a path to have turned it (`forget_ground`)
@@ -382,6 +421,9 @@ pub struct Brain {
     pub mm_use_seen: std::cell::Cell<(f32, i32)>,
     /// the team's metal income when the extractors' makes were last asked in a stall (`metal_flow_read`)
     pub stall_inc_seen: std::cell::Cell<(u32, i32, i8)>,
+    /// the frame our energy began to stall (the engine paid less than was pulled), for `[ANV-STALL]` (the owner's gate,
+    /// 2026-12-10: "STALL ENERGY AT ANY POINT DURING THE GAME - GATE FAIL, INSTANT GAME STOP")
+    pub e_stall: Option<i32>,
     /// the least energy in store over a team update: (the update, its least so far, the last update's least)
     pub e_low: std::cell::Cell<(i32, f32, f32)>,
     /// The tower job's buildings behind a site (its `behind`), by site, the tower's reach and the raid's reach (their bits):
@@ -991,8 +1033,25 @@ impl Brain {
             .find(|(_, &a)| a != g.ally)
             .map(|(&t, _)| t)
             .unwrap_or(-1);
-        let their_com = commander_of(&defs, &side(enemy_team));
-        let their_t1 = t1_of(&defs, their_com);
+        // their faction as ours is read: a lobby's `Random` names none in the script, so the engine's side for them is
+        // asked; still none (a side it will not tell), their first lab is any starting commander's: the soonest of them
+        // is the soonest their raid can be, and their tier 1 every faction's. Left at none, their first fighter read
+        // 3.4e38 s, no raid ever came and the plan built 88 extractors and no lab while the metal ran over (the owner's
+        // game, 2026-12-10, f=1: `their first fighter at 340282346638528859811704183484516925440 s`, `theirCom=-`)
+        let their_side = match side(enemy_team) {
+            s if (s.is_empty() || s.eq_ignore_ascii_case("random")) && enemy_team >= 0 => g.team_side(enemy_team),
+            s => s,
+        };
+        let start_coms = starting_commanders(&defs.all);
+        let their_com = commander_of(&defs, &their_side);
+        let their_t1 = if defs.get(their_com).is_some() {
+            t1_of(&defs, their_com)
+        } else {
+            let mut t: Vec<i32> = start_coms.iter().flat_map(|&c| t1_of(&defs, c)).collect();
+            t.sort();
+            t.dedup();
+            t
+        };
         let their_box = setup
             .boxes
             .iter()
@@ -1051,6 +1110,7 @@ impl Brain {
             our_com,
             their_com,
             their_t1,
+            start_coms,
             start_e: g.current(g.res_e),
             reach,
             slope,
@@ -1085,6 +1145,10 @@ impl Brain {
             raid_path_cache: Default::default(),
             raid_freed: Default::default(),
             raid_shut: Default::default(),
+            raid_from_next: Default::default(),
+            raid_tail_none: Default::default(),
+            raid_shut_steps: Default::default(),
+            walk_last: std::cell::Cell::new(i32::MIN / 2),
             raid_half: std::cell::Cell::new(0.0),
             raid_from: Default::default(),
             raid_trunk: Default::default(),
@@ -1098,6 +1162,7 @@ impl Brain {
             make_seen: Default::default(),
             mm_use_seen: std::cell::Cell::new((f32::NAN, i32::MIN / 2)),
             stall_inc_seen: std::cell::Cell::new((u32::MAX, i32::MIN / 2, 0)),
+            e_stall: None,
             e_low: std::cell::Cell::new((-1, 0.0, 0.0)),
             raid_first_cache: memo::Memo::new("raid_first_cache", memo::Forget::Update),
             front_cache: std::cell::Cell::new((-1, f32::NEG_INFINITY)),
@@ -1865,6 +1930,31 @@ impl Brain {
                 self.start_m,
                 g.current(g.res_e)
             ));
+        }
+        // the energy stall, by the engine's own word: what it paid out (usage) short of what was pulled, read where the
+        // team's flows move (the frame after each 15th: `team_flow`), written when it begins and when it ends (an event,
+        // not a sample: the harness's once a minute missed every stall between its samples)
+        if f % 15 == 1 && f > 1 {
+            let (pull, used) = (g.pull(g.res_e), g.usage(g.res_e));
+            let short = used + f32::EPSILON.sqrt() * pull.max(1.0) < pull;
+            match (self.e_stall, short) {
+                (None, true) => {
+                    self.e_stall = Some(f);
+                    g.log(&format!(
+                        "[ANV-STALL] f={f} energy begins e={:.0}/{:.0} inc={:.1} pull={:.1} paid={:.1}",
+                        g.current(g.res_e),
+                        g.storage(g.res_e),
+                        g.income(g.res_e),
+                        pull,
+                        used
+                    ));
+                }
+                (Some(f0), false) => {
+                    self.e_stall = None;
+                    g.log(&format!("[ANV-STALL] f={f} energy ends secs={:.1}", (f - f0) as f32 / FPS as f32));
+                }
+                _ => {}
+            }
         }
         // each build order is watched until the unit holds it and lets it go. An AI's orders reach the units through
         // the net, in the order given, 15-62 frames later in a fast headless game (rs080: 35 of 36 orders read as
@@ -2781,10 +2871,15 @@ impl Brain {
                 .collect();
             let ev: u32 = self.ev_n.iter().enumerate().filter(|(t, _)| *t as i32 != EVENT_UPDATE).map(|(_, n)| n).sum();
             g.log(&format!(
-                "[ANV-RATE] f={f} q={} q_ms={:.0} ev={ev} by={}",
+                "[ANV-RATE] f={f} q={} q_ms={:.0} ev={ev} orders={} by={} orders_by={}",
                 self.q_n,
                 self.q_ns as f64 / 1e6,
-                if by.is_empty() { "-".to_string() } else { by.join(",") }
+                g.orders_take(),
+                if by.is_empty() { "-".to_string() } else { by.join(",") },
+                {
+                    let ob: Vec<String> = g.orders_by_take().iter().map(|(k, n)| format!("{k}:{n}")).collect();
+                    if ob.is_empty() { "-".to_string() } else { ob.join(",") }
+                }
             ));
             self.ev_n = [0; 32];
             self.q_n = 0;

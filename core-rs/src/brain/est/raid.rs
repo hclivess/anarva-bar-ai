@@ -189,11 +189,9 @@ impl Brain {
     /// it at 1:31 (vs110 replayed, sim op113 f=196: `army_from=91`, their first fighter at 63 s; in truth a Grunt at our
     /// extractor at 2:02)
     pub(crate) fn their_first_speed(&self) -> f32 {
-        let Some(c) = self.def(self.their_com).or_else(|| self.def(self.our_com)) else {
-            return 0.0;
-        };
-        c.options
-            .iter()
+        self.their_coms()
+            .into_iter()
+            .flat_map(|c| c.options.iter())
             .filter_map(|&l| self.def(l))
             .filter(|l| l.factory && l.build_speed > 0.0)
             .flat_map(|l| {
@@ -209,9 +207,9 @@ impl Brain {
 
     /// The fighter `their_unit_secs` times: their quickest ground fighter to build, their first raid.
     pub(crate) fn their_first_def(&self) -> Option<&Def> {
-        let c = self.def(self.their_com).or_else(|| self.def(self.our_com))?;
-        c.options
-            .iter()
+        self.their_coms()
+            .into_iter()
+            .flat_map(|c| c.options.iter())
             .filter_map(|&l| self.def(l))
             .filter(|l| l.factory && l.build_speed > 0.0)
             .flat_map(|l| {
@@ -227,12 +225,10 @@ impl Brain {
 
     /// Every ground fighter the labs their commander builds can make: what their first raids are made of.
     pub(crate) fn their_first_labs(&self) -> Vec<&Def> {
-        let Some(c) = self.def(self.their_com).or_else(|| self.def(self.our_com)) else {
-            return Vec::new();
-        };
-        let mut v: Vec<&Def> = c
-            .options
-            .iter()
+        let mut v: Vec<&Def> = self
+            .their_coms()
+            .into_iter()
+            .flat_map(|c| c.options.iter())
             .filter_map(|&l| self.def(l))
             .filter(|l| l.factory && l.build_speed > 0.0)
             .flat_map(|l| {
@@ -249,11 +245,12 @@ impl Brain {
 
     /// Their quickest ground fighter's build time at their quickest lab.
     pub(crate) fn their_unit_secs(&self) -> f32 {
-        let Some(c) = self.def(self.their_com).or_else(|| self.def(self.our_com)) else {
+        let coms = self.their_coms();
+        if coms.is_empty() {
             return 0.0;
-        };
-        c.options
-            .iter()
+        }
+        coms.into_iter()
+            .flat_map(|c| c.options.iter())
             .filter_map(|&l| self.def(l))
             .filter(|l| l.factory && l.build_speed > 0.0)
             .flat_map(|l| {
@@ -280,22 +277,34 @@ impl Brain {
                 .min_by(|a, b| a.0.total_cmp(&b.0))
                 .unwrap_or((f32::MAX, 0.0))
         };
-        self.def(self.their_com)
-            .or_else(|| self.def(self.our_com))
-            .map(|c| {
+        let coms = self.their_coms();
+        if coms.is_empty() {
+            return 0.0;
+        }
+        coms.into_iter()
+            .flat_map(|c| {
                 c.options
                     .iter()
                     .filter_map(|&l| self.def(l))
                     .filter(|l| l.factory && l.build_speed > 0.0)
-                    .map(|l| {
-                        let (secs, unit_e) = unit(l);
-                        let built = l.build_time / c.build_speed.max(f32::EPSILON) + secs;
-                        let paid = (l.cost_e + unit_e - self.start_e).max(0.0) / c.make_e.max(f32::EPSILON);
-                        built.max(paid)
-                    })
-                    .fold(f32::MAX, f32::min)
+                    .map(move |l| (c, l))
             })
-            .unwrap_or(0.0)
+            .map(|(c, l)| {
+                let (secs, unit_e) = unit(l);
+                let built = l.build_time / c.build_speed.max(f32::EPSILON) + secs;
+                let paid = (l.cost_e + unit_e - self.start_e).max(0.0) / c.make_e.max(f32::EPSILON);
+                built.max(paid)
+            })
+            .fold(f32::MAX, f32::min)
+    }
+
+    /// The commanders their first lab can come from: theirs once known (the setup, the engine's side, or seen), else
+    /// every starting commander of the game, their raid as soon as any of them can make it (`Brain::new`)
+    pub(crate) fn their_coms(&self) -> Vec<&Def> {
+        match self.def(self.their_com) {
+            Some(c) => vec![c],
+            None => self.start_coms.iter().filter_map(|&c| self.def(c)).collect(),
+        }
     }
 
     /// The raid that can stand at `at` within `t` seconds: every fighter of theirs that can be there by then, and what
@@ -496,6 +505,11 @@ impl Brain {
             } else {
                 unit_m + (left * rate_m).max((left - blind_from).max(0.0) * blind_rate)
             };
+            // a lab makes whole fighters: one not finished stands nowhere. Counted as the metal made so far, the raid grew
+            // by a fraction of a fighter every frame and at every builder's arrival time, so every spot's hold was asked
+            // as a new question: `held.*` 6,853 calls a game minute for 11 minutes, 41k of 65k misses on keys never seen
+            // (v1a42 replayed; the gate game in memory, 20 minutes). Whole, the raid changes when one more is out
+            let made_m = (made_m / unit_m).floor() * unit_m;
             let unseen = (made_m - known_m - self.world.killed_army_m).max(0.0) / unit_m;
             for (d, w) in &mix {
                 if unseen * w > 0.0 {
@@ -750,14 +764,28 @@ impl Brain {
                 .filter(|d| !d.mobile && d.factory)
                 .map(footprint_half)
                 .fold(0.0f32, f32::max);
-            let out = g.path_points(pt, self.home, self.enemy_home, lab_half + half);
-            let from = out
-                .last()
-                .copied()
-                .filter(|p| out.len() >= 2 && p.d2(&self.enemy_home) < p.d2(&self.home))
-                .unwrap_or(self.enemy_home);
+            // two engine walks, one a slot (`engine_walk`): till both are in, the paths kept are read as they stand
+            let kept = |c: &(_, crate::det::HashMap<(i32, i32), (Vec<Vec3>, Option<(usize, usize)>)>)| -> Vec<(i32, Vec<Vec3>)> {
+                c.1.iter().filter(|(k, x)| k.0 == pt && !x.0.is_empty()).map(|(k, x)| (k.1, x.0.clone())).collect()
+            };
+            let from = match self.raid_from_next.get() {
+                Some((k, f)) if k == key => f,
+                _ => {
+                    let Some(out) = self.engine_walk(g, pt, self.home, self.enemy_home, lab_half + half) else { return kept(&c) };
+                    let from = out
+                        .last()
+                        .copied()
+                        .filter(|p| out.len() >= 2 && p.d2(&self.enemy_home) < p.d2(&self.home))
+                        .unwrap_or(self.enemy_home);
+                    self.raid_from_next.set(Some((key, from)));
+                    return kept(&c);
+                }
+            };
+            let Some(trunk) = self.engine_walk(g, pt, from, self.home, 0.0) else { return kept(&c) };
+            self.raid_from_next.set(None);
+            self.raid_tail_none.set(None);
+            self.raid_shut_steps.borrow_mut().clear();
             self.raid_from.set(from);
-            let trunk = g.path_points(pt, from, self.home, 0.0);
             // no way from there to our base: none to any building of ours either, as each stands on ground our builders
             // reached from it. Each asked anyway came back empty (the 3,255 above)
             self.raid_open.set(trunk.len() >= 2);
@@ -768,6 +796,14 @@ impl Brain {
                 let reach = self.pt_half(pt);
                 let old: Vec<((i32, i32), (Vec<Vec3>, Option<(usize, usize)>))> = c.1.drain().collect();
                 for (k, (p, cut)) in old {
+                    // no way from their base to ours now: no path is read while it is shut, and each kept is joined to the
+                    // trunk when it opens, as at any move. Dropped here, every one was walked again whole when it opened:
+                    // g8v8b t0 replayed, their base on ground apart from ours at f=25531 and back at f=26206, 26 walks in
+                    // one frame, 151 ms (`raid_paths.miss`)
+                    if trunk.len() < 2 {
+                        c.1.insert(k, (p, cut));
+                        continue;
+                    }
                     // a building none was found to from a trunk that joined our base stands on ground that doesn't: wherever
                     // their base moves, none is found to it (only a building of ours gone opens it, `raid_freed`). Walked
                     // again, each empty walk searched all the ground the raider reaches before answering none: g8v8b t0
@@ -775,6 +811,14 @@ impl Brain {
                     // (`raid_paths.miss`)
                     if k.0 == pt && p.is_empty() && cut.is_none() {
                         c.1.insert(k, (p, None));
+                        continue;
+                    }
+                    // a building shut in its gap (no way round it, nor from the trunk to the gap's end) is one none was found
+                    // to from the trunk too: kept as none, as above. Walked whole at the move, 25 of 55 in one frame, all of
+                    // them empty again, 148 ms (g8v8b t0 replayed f=26206, `moved=25`)
+                    if k.0 == pt && cut.is_some() && self.raid_shut.borrow().contains(&k) {
+                        self.raid_shut.borrow_mut().remove(&k);
+                        c.1.insert(k, (Vec::new(), None));
                         continue;
                     }
                     // (one with a detour still to walk is walked whole: its marks are for the old course's steps)
@@ -821,19 +865,38 @@ impl Brain {
                 .any(|(id, r)| *id != but && p.x > r.x0 - half && p.x < r.x1 + half && p.z > r.z0 - half && p.z < r.z1 + half)
         };
         let trunk_free: Vec<bool> = self.raid_trunk.borrow().iter().map(|&p| !covered_but(p, -1)).collect();
-        let gone: Vec<Vec3> = std::mem::take(&mut *self.raid_freed.borrow_mut());
+        // the ground freed is walked to one place a look, the rest kept for the next slot (`engine_walk`): walked all at
+        // once, 15 buildings lost together were 15 walks in one frame, each none, 72 ms (g8v8b t0 replayed f=31489,
+        // `gone=15`). Only a path found none waits on it
+        let gone: Vec<Vec3> = {
+            let mut fr = self.raid_freed.borrow_mut();
+            fr.dedup_by(|a, b| a.x == b.x && a.z == b.z);
+            if self.raid_open.get() && (c.1.values().any(|x| x.0.is_empty()) || !self.raid_shut.borrow().is_empty()) {
+                fr.pop().into_iter().collect()
+            } else {
+                fr.clear();
+                Vec::new()
+            }
+        };
         let mut opened = 0usize;
-        if self.raid_open.get() && (c.1.values().any(|x| x.0.is_empty()) || !self.raid_shut.borrow().is_empty()) {
+        {
             for f in gone {
-                opened += 1;
                 let _t = TimeOnDrop::new(self, "raid_paths.miss");
-                if self.trunk_walk(g, pt, f, &trunk_free).len() >= 2 {
+                let Some(w) = self.trunk_walk(g, pt, f, &trunk_free) else {
+                    self.raid_freed.borrow_mut().push(f);
+                    break;
+                };
+                opened += 1;
+                if w.len() >= 2 {
                     // a shut path walks again only its way round, one walk for every path through the gap
                     self.raid_shut.borrow_mut().clear();
                     // a path with no way round has no length to bound where freed ground can open it: any building gone
                     // on the ring that closed it can (vs105 replayed f=9376: a path kept as blocked in its gap was found
                     // again in the game, `new=1 empty=0`). Its cause is cut at the detour's ends instead (below)
+                    // each found none is walked again, one a slot (`engine_walk`): all at once, most of an 8v8 base's paths
+                    // were empty and every one was walked in the frame, 24 walks, 94 ms (g8v8b t0 replayed, 18:00)
                     c.1.retain(|_, x| !x.0.is_empty());
+                    self.raid_shut_steps.borrow_mut().clear();
                     break;
                 }
             }
@@ -846,7 +909,7 @@ impl Brain {
         // is shut (`trunk_walk`), so every other way from that step is none too, whatever its end. Asked for each end,
         // one step under a new building was walked from 7 times in one frame, each empty and each followed by the walk
         // from the trunk (v1a33 f=33961: (3328,2304) to seven buildings, `raid_paths.tail=21/21` of a 49 ms frame)
-        let mut shut_from: std::collections::BTreeSet<(i32, i32)> = Default::default();
+        // (kept across looks: `raid_shut_steps`)
         for o in self
             .world
             .own
@@ -897,7 +960,14 @@ impl Brain {
                                 why.1 += 1;
                                 let _t = TimeOnDrop::new(self, "raid_paths.miss");
                                 let _t2 = TimeOnDrop::new(self, "raid_paths.tail");
-                                let w = if shut_from.contains(&k2.0) { Vec::new() } else { g.path_points(pt, from, to, 0.0) };
+                                let w = if self.raid_shut_steps.borrow().contains(&k2.0) {
+                                    Vec::new()
+                                } else {
+                                    match self.engine_walk(g, pt, from, to, 0.0) {
+                                        Some(w) => w,
+                                        None => continue,
+                                    }
+                                };
                                 // a way round that comes back empty is no proof there is none: the step it starts from can
                                 // stand on ground the engine blocks (a building's yard, a wreck) that our footprints don't
                                 // cover. Read as none, it emptied every path through it, and the next building lost walked
@@ -908,8 +978,8 @@ impl Brain {
                                 let r = if w.len() >= 2 {
                                     (w, false)
                                 } else {
-                                    shut_from.insert(k2.0);
-                                    let t = self.trunk_walk(g, pt, to, &trunk_free);
+                                    self.raid_shut_steps.borrow_mut().insert(k2.0);
+                                    let Some(t) = self.trunk_walk(g, pt, to, &trunk_free) else { continue };
                                     g.log(&format!(
                                         "[ANV-RPATH] f={} detour empty from ({:.0},{:.0}) to ({:.0},{:.0}): from the trunk {} steps",
                                         g.frame, from.x, from.z, to.x, to.z, t.len()
@@ -949,7 +1019,10 @@ impl Brain {
                         }
                         if was == now { why.0 += 1 } else { why.2 += 1 }
                         let _t = TimeOnDrop::new(self, "raid_paths.miss");
-                        self.trunk_walk(g, pt, o.pos, &trunk_free)
+                        match self.trunk_walk(g, pt, o.pos, &trunk_free) {
+                            Some(p) => p,
+                            None => continue,
+                        }
                     };
                     c.1.insert((pt, o.id), (p.clone(), None));
                     p
@@ -974,10 +1047,11 @@ impl Brain {
     /// the trunk up to there; the short walk finds the rest. Walked whole from their base, each new building was a walk
     /// across the map: 87 in one frame when the way opened, 41-42 when the tower job weighed new buildings (vs102
     /// replayed, f=29881, 27511, 52411; `raid_paths.miss` 38-49 ms a frame)
-    fn trunk_walk(&self, g: &Game, pt: i32, to: Vec3, free: &[bool]) -> Vec<Vec3> {
+    /// None: the walk's slot is taken (`engine_walk`), asked again at the next
+    fn trunk_walk(&self, g: &Game, pt: i32, to: Vec3, free: &[bool]) -> Option<Vec<Vec3>> {
         let trunk = self.raid_trunk.borrow();
         if trunk.len() < 2 {
-            return g.path_points(pt, self.raid_from.get(), to, 0.0);
+            return self.engine_walk(g, pt, self.raid_from.get(), to, 0.0);
         }
         // (the steps up to it are the walk's head: one on our ground is passed through by a head that met it before it
         // stood, and the tail leaves from the nearest step still open)
@@ -1003,27 +1077,36 @@ impl Brain {
                 .min_by(|&a, &b| trunk[a].d2(&to).total_cmp(&trunk[b].d2(&to)))
         };
         // no open step left: none to it from their base either, as the trunk is their raider's own ground
-        let Some(i) = i else { return Vec::new() };
-        let tail = g.path_points(pt, trunk[i], to, 0.0);
-        if tail.len() >= 2 {
-            let mut p = trunk[..=i].to_vec();
-            p.extend(tail.into_iter().skip(1));
-            return p;
+        let Some(i) = i else { return Some(Vec::new()) };
+        // the tail found none: the walk from the trunk's start is the next slot's, the tail not asked again
+        let tkey = (to.x as i32, to.z as i32, i);
+        if self.raid_tail_none.get() != Some(tkey) {
+            let tail = self.engine_walk(g, pt, trunk[i], to, 0.0)?;
+            if tail.len() >= 2 {
+                let mut p = trunk[..=i].to_vec();
+                p.extend(tail.into_iter().skip(1));
+                return Some(p);
+            }
+            if i > 0 {
+                self.raid_tail_none.set(Some(tkey));
+                return None;
+            }
         }
-        let whole = if i > 0 { g.path_points(pt, trunk[0], to, 0.0) } else { Vec::new() };
+        let whole = if i > 0 { self.engine_walk(g, pt, trunk[0], to, 0.0)? } else { Vec::new() };
+        self.raid_tail_none.set(None);
         if whole.len() < 2 {
             g.log(&format!(
                 "[ANV-RPATH] f={} no way to ({:.0},{:.0}): none from step {i} ({:.0},{:.0}) nor from the trunk's start",
                 g.frame, to.x, to.z, trunk[i].x, trunk[i].z
             ));
-            return Vec::new();
+            return Some(Vec::new());
         }
         self.raid_step_blocked.borrow_mut().insert(i);
         g.log(&format!(
             "[ANV-RPATH] f={} step {i} ({:.0},{:.0}) blocked: no path from it to ({:.0},{:.0}); {} of {} steps blocked",
             g.frame, trunk[i].x, trunk[i].z, to.x, to.z, self.raid_step_blocked.borrow().len(), trunk.len()
         ));
-        whole
+        Some(whole)
     }
 
     /// Their `them` against our mix: the strength a spot's hold sets ours against, once a frame per raid (`en_cache`)

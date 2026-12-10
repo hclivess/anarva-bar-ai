@@ -17,7 +17,7 @@ Two things in one repository:
 4. [How it is developed](#how-it-is-developed): games in memory, real games
 5. [Models, each checked against the engine](#models-each-checked-against-the-engine): economy, world, engine parity, decision replay
 6. [Replays: the yardstick](#replays-the-yardstick): the analyzer, what the winners do, armies
-7. [Tools](#tools): every tool, one section each
+7. [Tools](#tools): [every gate](#every-gate), every tool, one section each
 8. [Documentation](#documentation): every other document and wiki page
 9. [Background](#background): where the core came from, questions and answers
 
@@ -648,6 +648,62 @@ lines: `[REPLAY] SQUAD`, `[REPLAY] ARMY` (analyzer), `[ANV-SQUAD]` (Anarvā).
 Every tool in `tools/` and `core-rs/examples/`, one section each, grouped by what it's for. Python tools run from the
 repo root (`python -I tools/<tool>.py ...`), the Rust examples from `core-rs/`.
 
+### Every gate
+
+Every gate the code must pass, in one place. **Refuses** stops the install (`tools/install.ps1` needs a passing
+`tools/gate.py` stamp newer than every source file of `core-rs`); **work** is printed above its bar
+(`tools/gate_baseline.json`), largest first, and worked before any detail; **real** runs on every real game too.
+
+| Gate | Tool | Fails on | Kind |
+|---|---|---|---|
+| build | `gate.py` | the library or the in-memory game does not build | refuses |
+| in-memory game | `gate.py` | the 30-minute in-memory game (both teams, `runs/sim/gate`) does not finish | refuses |
+| `decide` | `decision_gate.py` | a decision made and dropped; a decision carried out and the builder sent elsewhere | refuses, real |
+| `conflict` | `decision_gate.py` | a building of ours reclaimed while its kind is ordered; any lab of ours reclaimed | refuses, real |
+| `flip` | `decision_gate.py` | the army's stance reversing | refuses, real |
+| `reverse` | `decision_gate.py` | any subject of any subsystem going back and forth | refuses, real |
+| `swing` | `decision_gate.py` | any weighed `key=value` crossing zero and back 10 times or more in a minute | refuses, real |
+| `rate` | `decision_gate.py` | a minute with more decisions (orders given) than observations (engine events): `[ANV-RATE] orders= ev=` | refuses, real |
+| `opening` | `stop_gates.py` | a 4th extractor begun before three buildings of another kind (owner: "BUILD MORE THAN 3 MEXES THE FIRST THREE BUILDINGS = GATE FAIL") | refuses, **stops the game** |
+| `stall` | `stop_gates.py` | our energy stalling at any moment: `[ANV-STALL] ... energy begins` (the engine paid less than was pulled) | refuses, **stops the game** |
+| `t2`, `t3` | `stop_gates.py` | no lab of tier 2 finished by 25:00; of tier 3 by 45:00 | refuses, **stops the game** |
+| `comp` | `stop_gates.py` | a stage (composition.py's windows) whose army metal by tier and air lies outside every same-map 1v1 winner's | refuses, **stops the game** |
+| `commander` | `stop_gates.py` | our commander not recognised at the start (`[ANV-INIT] ... ourCom=-`) | refuses, **stops the game** |
+| `start` | `stop_gates.py` | our start refused or sent as (0,0) (`[ANV-START]`) | refuses, **stops the game** |
+| `boost` | `stop_gates.py` | our first constructor finished with no assist of the commander to a lab before it (`[ANV-ASSIST]`) | refuses, **stops the game** |
+| `converter`, `lab2`, `offmap`, `upgrade`, `raid`, `mono`, `fed`, `spam` | `issue_gates.py` | the GitHub issues' gates: a converter while energy was short; a second identical lab while the metal was spent; a lab no player built on this map in a tier they played there; no extractor upgrade two minutes after our tier 2 constructor; no kill two minutes after our first armed unit; one kind over every winner's largest share; they reclaimed more than we did; over 15,000 log lines a minute | work, real |
+| issue `blind` | `issue_gates.py` | every issue whose input no line logs yet (`ISSUES`, each mapped to its gate): never a pass until the AI logs it | work, real |
+| `rate-warn` | `decision_gate.py` | a minute with fewer than 50 observations a decision (adjustable: `--obs N`) | work, real |
+| `dropped`, `outbid`, `none-left`, `re-order`, `site`, `plan`, `unbuilt` | `decision_gate.py` | decisions, orders, sites or plans dropped; one site ordered again and again; a kind ordered and never built | work, real |
+| `scout`, `attack` | `decision_gate.py` | a scout sent again where nothing more was seen; attacks begun on a forecast of losing | work, real |
+| `loop` | `decision_gate.py` | any line written again word for word | work, real |
+| `ledger`, `forecast` | `decision_gate.py` | a stance that lost more metal than it killed; forecasts of which under half came | work, real |
+| `waste`, `banked`, `starved`, `stall` | `decision_gate.py` | metal thrown away; a store rising three minutes and over half full; one store empty while the other overflows; the energy store empty | work, real |
+| `tier`, `knowing`, `winners` | `decision_gate.py` | minutes they field a tier we field none of; most of what they made unplaced; income, army or extractors under the same-map winners' median two minutes running | work, real |
+| `attrition`, `turned`, `killer`, `unmet` | `decision_gate.py` | a kind dying while still made; our dead raised against us; one unit of theirs killing 6+ of ours and left alive; a hit left unanswered | work, real |
+| `scouting`, `radar` | `decision_gate.py` | two minutes from 5:00 with no building of theirs in sight; minutes with no radar or buildings outside every radar; losses to unseen killers | work, real |
+| `extractors`, `passive`, `repair`, `idle`, `wrecks` | `decision_gate.py` | what we own left untended: extractors lost while the army stood home; home while the stronger; hurt left unrepaired; builders with no job; wrecks left on the field | work, real |
+| `concept`, `notrigger` | `decision_gate.py` | a part mostly answering nothing, an impossible number, a value fallen to nothing; a rule that stopped or never triggers (against `runs/concept_book.json`) | work, real |
+| `twin`, `diverge` | `decision_gate.py` | a real game's first decisions differing from the in-memory game played from its own tape, and the inputs behind it | real |
+| `blind` | `decision_gate.py` | a gate whose input the record lacks: never a pass | real |
+| frame | `perf_check.py` | any frame over 33 ms on the gate tapes (`runs/v1a42/g00:0 --to 21:00`, `runs/g8v8b/g00:0 --to 22:00`) | refuses |
+| picks | `perf_check.py` | a minute picked live and not in the replay (the replay left the game) | refuses |
+| fixed facts | `perf_check.py` | a fixed fact (a def, the ground, the map) asked twice | refuses |
+| growth | `perf_check.py` | questions, or questions asked again, a unit in use above the first half's busiest minutes | refuses |
+| `CALLS_MAX` | `perf_check.py` | any part at 13,000 calls a game minute | refuses |
+| once a frame | `perf_check.py` | any part over 1,800 calls a game minute (`PART_MAX`) | refuses |
+| 250 a second | `perf_check.py` | all parts together over 15,000 calls a game minute (`ALL_MAX`) | refuses |
+| engine time | `perf_check.py` | a tape without the engine's time (`UNMEASURED`) | refuses |
+| walk rate | the Brain (`engine_walk`) | more than one engine walk per 10 frames, all askers together (`WALK_FRAMES`): refused in the code, the walk waits for the next slot | built in |
+| sim speed | `examples/play.rs` | 60 in-memory minutes slower than 0.6 s: no real game until it passes | before a real game |
+| committed | `swing.py` | a real game on uncommitted `core-rs` code (the hash goes to `runs/<run>/code.json`; a win is tagged `win-<run>`) | before a real game |
+
+    python -I tools/gate.py                                    # every refusing gate, before every install
+    python -I tools/decision_gate.py runs/<run> [--obs 50]      # the decision gates on any game
+    python -I tools/stop_gates.py runs/<run>                    # the stop gates alone (swing.py stops a live game on the first)
+    python -I tools/issue_gates.py runs/<run>                   # a gate for every GitHub issue
+    python -I tools/perf_check.py runs/v1a42/g00:0 --to 21:00   # the performance gates
+
 ### The decision gate (`tools/decision_gate.py`)
 
 Does the Brain carry out what it decides, do its decisions agree with each other, and does it keep what a player
@@ -659,7 +715,7 @@ fault of these gates (each fault carries its `gate`; the full list with its evid
 | `decide` | a decision made and dropped (`[ANV-BELOW] below nothing` then `no job for it`); every decision of a pick dropped; a decision carried out and the builder sent elsewhere before its job was given (`[ANV-GO]`): to help a lab, to a wreck, to nothing |
 | `re-order`, `site`, `plan`, `unbuilt` | a building ordered at one site again and again; any order, site or job dropped, for any kind; plans gone stale under a dropped order; a kind ordered and never built |
 | `conflict` | a building of ours reclaimed while the same kind is ordered; any lab of ours reclaimed |
-| *(refusing)* | `decide`, `conflict`, `flip`, `reverse` and `swing` are held at 0 by the ratchet: one fault of any refuses the install (`flip` and `reverse` since 2026-12-10, the owner: the army going back and forth; `swing` since 2026-12-10, the owner: "we need an anti-swing gate") |
+| *(refusing)* | `decide`, `conflict`, `flip`, `reverse`, `swing` and `rate` are held at 0 by the ratchet: one fault of any refuses the install (`flip` and `reverse` since 2026-12-10, the owner: the army going back and forth; `swing` since 2026-12-10, the owner: "we need an anti-swing gate") |
 | `swing` | any weighed number (`key=value`) of any subject of any tag crossing zero and back 10 times or more in a game minute: a value that hangs on a sliver of its inputs (the first of a key in a line only) |
 | `scout`, `attack`, `flip` | a scout sent again where nothing more was seen; attacks begun on a forecast of losing; the stance reversing |
 | `loop`, `reverse` | any line written again word for word; any subject of any subsystem going back and forth (one subject's lines in one frame are one decision, its state the last line's word and the kind it names, so `carried armrad` / `carried armsolar` counts and a pick's reading and result do not; they name no kind and no subsystem; a subject that reached the place it was sent to and was sent on to another, `to P` / `at P` / `to Q`, is not going back) |
@@ -681,6 +737,13 @@ fault of these gates (each fault carries its `gate`; the full list with its evid
 | `banked` | a store (either one) that rose minute over minute for three minutes or more and ended over half full (`[HARNESS] stats m= e=`): what was made was not spent, whatever held the spending (v1a41 6:00-13:00: metal 144 -> 1,770 of 1,825 while a Construction Vehicle working from the Vehicle Plant's pad held the plant's next unit for five minutes) |
 | `concept` | a broken concept, by no name: any part most of whose lines say it did nothing (none, nothing, dropped, refused, skipped...), and any number in any line that is not a number or 1,000 times its own key's usual size, and any number a part writes of itself (a line with no unit in it) that is usually something, fell to nothing for 30 lines over a minute or more and came back (v1a46: the army's `ours=0` with 3 to 16 units in it, 2:43 to 5:23) (v1a38: commander job values of -50,868,828 at `risk=27,704,844`, `army_d=NaN`, raid planning answering `none` 556 times of 569, the commander's rescue 290 of 292) |
 
+| `waste`, `tier`, `knowing` | metal thrown away; minutes they field a tier we field none of; most of what they made unplaced |
+| `winners` | income, army, extractors under the median of the players who won 1v1 on this map, two minutes running |
+| `unmet` | anything of theirs that hit ours and was then refused an answer, by no kind: its hit (`[ANV-HITB]`), then a refusal naming it (`[ANV-SKIP]`) before any answer sent (`[ANV-POST]`). v1a47: Grunt #7706 refused six times on `held=2142` while it killed the extractor it had hit |
+| `notrigger` | a rule that should trigger and does not, by no name: every `[ANV-TAG] ...` line the code can write (read from `core-rs/src`, 164 rules over 80 tags) against what this game wrote. *Stopped triggering*: it fired in each of the last 3 games of this kind and not in this one. *Never in memory* / *never in the engine*: it fires in each of the last 3 games of the other kind and never here (the world model lacks what sets it off, or the engine never shows it). *Never triggered*: no game in the book fired it |
+| `rate`, `rate-warn` | the decision rate, each minute's orders given to units against the engine events seen that minute (`[ANV-RATE] orders= ev=`): more orders than events refuses (`rate`); fewer than 50 events an order (`--obs N`) is work (`rate-warn`) |
+| `blind` | a gate whose input the record lacks: never a pass |
+
 The gate feeds itself. Every game it reads is written into `runs/concept_book.json` (each part's lines and how many
 said nothing, each number's usual size, each fault without its numbers), and the next game is read against that book:
 a part that wrote in each of the last three games and is silent now, a number whose usual size left the range the games
@@ -689,11 +752,6 @@ before kept (a field that changed its unit), and for every fault of every gate h
 fault; a new subsystem or log field is in the book after its first game. Real games and in-memory games are kept
 apart. Seeded 2026-12-09 from v1a01-v1a38: standing 35 games in a row are income, extractors and army under the same-map
 winners, posts and plans dropped, and `defend` losing more than it kills.
-| `waste`, `tier`, `knowing` | metal thrown away; minutes they field a tier we field none of; most of what they made unplaced |
-| `winners` | income, army, extractors under the median of the players who won 1v1 on this map, two minutes running |
-| `unmet` | anything of theirs that hit ours and was then refused an answer, by no kind: its hit (`[ANV-HITB]`), then a refusal naming it (`[ANV-SKIP]`) before any answer sent (`[ANV-POST]`). v1a47: Grunt #7706 refused six times on `held=2142` while it killed the extractor it had hit |
-| `notrigger` | a rule that should trigger and does not, by no name: every `[ANV-TAG] ...` line the code can write (read from `core-rs/src`, 164 rules over 80 tags) against what this game wrote. *Stopped triggering*: it fired in each of the last 3 games of this kind and not in this one. *Never in memory* / *never in the engine*: it fires in each of the last 3 games of the other kind and never here (the world model lacks what sets it off, or the engine never shows it). *Never triggered*: no game in the book fired it |
-| `blind` | a gate whose input the record lacks: never a pass |
 
 Its faults are also flags on the live page (`/api/flags`) and a step of `overview.py`.
 
@@ -704,8 +762,8 @@ Its faults are also flags on the live page (`/api/flags`) and a step of `overvie
 ### The install gate (`tools/gate.py`)
 
 Nothing is installed that has not passed every gate on this code. It builds the library and the in-memory game, plays
-30 minutes in memory (both teams, the v1a35 tape) to `runs/sim/gate`, runs the decision gate's ratchet (`decide` and
-`conflict` at 0 refuse; every other gate above its bar in `tools/gate_baseline.json` is printed as work, largest first, since one in-memory game moves those counts by itself) and `perf_check` on the gate tape, and on a PASS
+30 minutes in memory (both teams, the v1a35 tape) to `runs/sim/gate`, runs the decision gate's ratchet (`decide`,
+`conflict`, `flip`, `reverse`, `swing` and `rate` at 0 refuse; every other gate above its bar in `tools/gate_baseline.json` is printed as work, largest first, since one in-memory game moves those counts by itself) and `perf_check` on the gate tape, and on a PASS
 writes `runs/gate_stamp.json`. `tools/install.ps1` refuses without a stamp that says pass and is newer than every
 source file of `core-rs`.
 
@@ -807,7 +865,7 @@ and `totals`. The in-memory runs (`play.rs`) don't write these fields yet.
 *Decisions* opens with four charts (owner, 2026-12-08: "the most important chart should be queries per minute" /
 "another chart: events per minute" / "an energy draw chart on the web interface split by origin" / "the wind blow chart
 should probably also be there"): *Queries a minute* (`[ANV-RATE] q=`, the offline `[ANV-ASK] asked=` for a run without
-it), *Events a minute* by kind (`[ANV-RATE] by=`, the game ticks not counted), *Energy draw by origin* (`[ANV-EUSE]`, a
+it), *Events a minute* by kind (`[ANV-RATE] by=`, the game ticks not counted), *Decisions a minute* (`[ANV-RATE] orders=` against the events and the events ÷ 50: the decision gate's `rate`; `/api/view/rate`, the fifth field), *Energy draw by origin* (`[ANV-EUSE]`, a
 bar per minute of who draws it as the model counts it, a line across it at the engine's measured use) and *Wind* (the
 engine's wind from `[ANV-SIM]`, captioned when the game blocks wind turbines on the map). Above them *Tier advancement* (owner, 2026-12-08: "make a
 chart on tier advancement (t2, t3) and first unit popped of that type (same chart)"): a lane per side and per 1v1 winner
@@ -966,7 +1024,7 @@ fixed fact asked twice, questions (and questions asked again) a unit in use abov
 times or more in a game minute (`CALLS_MAX`; owner, 2026-12-08: "nothing is allowed to run 13k a minute"): a count
 that high is work done again for what nothing changed, or done per item where one decision covers them, and it prints
 every part over it with its minute (v1a02's fight at our base, 18:00-19:00, had `walk_len` 37,317, `cv.line` and
-`cv.hold` 20,868, `cv.full` 15,041 before the spot loop was made one job per spot and the ground walks were kept). `--cost` measures what one look of each kind costs
+`cv.hold` 20,868, `cv.full` 15,041 before the spot loop was made one job per spot and the ground walks were kept). It also fails on any part called more than once a frame on the minute (`PART_MAX`, 1,800 a game minute; owner, 2026-12-10: "NOTHING EVER UNDER 1 PER FRAME") and on all parts together over 250 calls a game second (`ALL_MAX`, 15,000 a minute, a nested part counted under each name it carries; owner, 2026-12-10). Engine walks are one per 10 frames at most, all askers together (`engine_walk`, `WALK_FRAMES`; owner, 2026-12-10: "1 walk per 10 frames max"). `--cost` measures what one look of each kind costs
 (its 99th percentile) and fails when it is above `LOOK_MS`. Must pass before every install.
 Each frame is timed by the replaying thread's own CPU cycles (`core-rs/src/clock.rs`, `decide --wall` for the wall
 clock), so it can run while BAR is open: on the wall clock the owner's game made the same frames up to 7x slower (rs275
@@ -1052,8 +1110,8 @@ landed is set against what `Defs::dps_reach` assumes. `python tools/firing_range
 (harness army metal), its reckoning of the enemy army (`budget=`) against the truth, the most units and buildings lost
 in one minute (harness `lost_m`), raid parties beaten, builder retreat orders a minute, time short of
 metal or energy, any minute the army decided anew (stance or target, an `[ANV-ARMY]` line not `kept`) on a third of
-its looks or more (stance thrash), any look whose guard posts held more units than the body (`stances.post_hold`), nothing repaired while build power stood unused (`totals.rep_hp` 0, `bp_used_s` under `bp_s`), the start search over a second before frame 0 (`plan.ms`, from `[ANV-START] ms`; `start_all` holds the other parts), any part of our work at 13,000 calls a game minute or more (`busy`, from `[ANV-TIME] jobs`; drawn as
-*Busiest part*), and every issue topic below every same-map 1v1 winner at 5, 10 or 15 minutes), `/api/view/<key>`
+its looks or more (stance thrash), any look whose guard posts held more units than the body (`stances.post_hold`), nothing repaired while build power stood unused (`totals.rep_hp` 0, `bp_used_s` under `bp_s`), the start search over a second before frame 0 (`plan.ms`, from `[ANV-START] ms`; `start_all` holds the other parts), any part of our work more than once a frame (1,800 calls a game minute) and all parts together over 250 a second (15,000 a minute) (`busy`: minute, busiest part, its calls, its ms, all parts' calls; from `[ANV-TIME] jobs`, the engine's questions too; drawn as
+*Busiest part* and *All parts*), and every issue topic below every same-map 1v1 winner at 5, 10 or 15 minutes), `/api/view/<key>`
 (one key of `data.json`, dotted to reach inside one: `stances.raids`; `?at=m:ss` cuts its time rows there), `/api/text/<tool>` (an overview tool's kept text;
 `?fresh=1` runs a Python one again) and `/api/log/<TAG>`. The page shows the flags as *What is wrong*. Every answer carries `outcomes` (each listed run's result, `win`/`loss`/`draw` or null while it plays,
 from the harness's `RESULT` line): the green, red or white dot before each run in the page's game list.
