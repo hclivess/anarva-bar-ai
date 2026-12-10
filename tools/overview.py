@@ -66,6 +66,9 @@ def steps(run):
          "against the same-map 1v1 winners' (needs the deep capture; ours is team 0)",
          PY + [t("army_moves.py"), "--ours", f"ours-{run}:0", "--until", "30"] + (["--map", mapname(g).split(" ")[0]] if mapname(g) else []),
          ROOT, None),
+        ("local_mix", "army composition where it fought: each group of ours against the group of theirs it met, both sides' "
+         "kinds, reach and the metal each lost there; then by pairing (needs the deep capture; ours is team 0)",
+         PY + [t("local_mix.py"), f"ours-{run}", "--team", "0", "--rows", "24"], ROOT, None),
         ("raid_check", "the raid forecast against the enemy's armed units that came",
          PY + [t("raid_check.py"), run], ROOT, None),
         ("hold_check", "each spot's survival price against what happened to the building: the first raid on it, or none came",

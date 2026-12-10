@@ -6753,8 +6753,8 @@ impl Brain {
                     Some((
                         held,
                         format!(
-                            "lab{lab_at} b{} made={made:.0} v={base:.0} x={expand:.0} spill={spill:.0} ",
-                            out.builders
+                            "lab{lab_at} b{} made={made:.0} v={base:.0} x={expand:.0} spill={spill:.0} wm={:.0} ws={sunk:.0} we={:.0} ",
+                            out.builders, out.m_waste, out.e_waste
                         ) + &out.done[k0..]
                             .iter()
                             .map(|d| {

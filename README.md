@@ -1163,6 +1163,14 @@ player kind.
 From the deep capture: fighters linked when within weapon range of each other, the group sizes and whether they stand
 on the enemy's half, per minute, for winners and losers.
 
+#### `local_mix.py`: army composition in its local context
+From the deep capture: every 10 s each side's armed units are linked into groups (within the longer of two weapon
+ranges); a group of ours and one of theirs that come within range *meet*. Each meeting shows both groups' kinds, metal and
+reach (longest / metal-weighted mean range) and the metal each side lost there in the next 10 s; then the sums by pairing
+(our leading kind against theirs) and by the make of their group. v1a48: Janus groups against Bulls lost 3,561 metal
+for 1,180, out-ranged in all 24 meetings. `python -I tools/local_mix.py ours-v1a48 --team 0`; a winner's replay id with
+its team reads the same way.
+
 #### `army_moves.py`: where an army stands and where it fights
 From the deep capture: each minute the army's metal, its place on the line from its start to the enemy's (centre and
 leading group), its groups, and where its damage landed; the medians for winners, losers and our games, and when each
