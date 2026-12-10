@@ -8857,6 +8857,7 @@ unsafe extern "C" fn w_Debug_GraphDrawer_isEnabled(id: c_int) -> bool {
 pub fn install(c: &mut SSkirmishAICallback) {
     c.Game_getMyTeam = Some(w_Game_getMyTeam);
     c.Game_getMyAllyTeam = Some(w_Game_getMyAllyTeam);
+    c.Game_getTeamSide = Some(w_Game_getTeamSide);
     c.Game_getTeamResourceIncome = Some(w_Game_getTeamResourceIncome);
     c.Game_getSetupScript = Some(w_Game_getSetupScript);
     c.Game_getCategoryFlag = Some(w_Game_getCategoryFlag);
@@ -8968,6 +8969,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.Team_getRulesParamFloat = Some(w_Team_getRulesParamFloat);
     c.Team_getRulesParamString = Some(w_Team_getRulesParamString);
     c.Mod_getResurrectEnergyCostFactor = Some(w_Mod_getResurrectEnergyCostFactor);
+    c.Mod_getRadarMipLevel = Some(w_Mod_getRadarMipLevel);
     c.Map_getStartPos = Some(w_Map_getStartPos);
     c.Map_getWidth = Some(w_Map_getWidth);
     c.Map_getHeight = Some(w_Map_getHeight);

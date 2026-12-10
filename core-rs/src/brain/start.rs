@@ -1361,7 +1361,9 @@ fn walk_field(
         None => {
                 // a walk end no piece stands near is kept as none as well: its search went over the whole map
                 let t_field = std::time::Instant::now();
-                let f = co.field(w, h, to).map(std::rc::Rc::new);
+                // a spot's field is the process's, made once for every AI on this ground (`CoarseCore::spot_field`)
+                let at_spot = b.spots.iter().any(|s| s.pos.x == to.x && s.pos.z == to.z);
+                let f = if at_spot { co.spot_field(w, h, to) } else { co.field(w, h, to).map(std::rc::Rc::new) };
                 spent(b, "walk_field", t_field);
                 b.asked("walk_field", t_field.elapsed().as_secs_f64() * 1000.0);
             b.coarse_fields.put(key, f.clone());

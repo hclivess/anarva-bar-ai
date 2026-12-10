@@ -148,6 +148,7 @@ Examples of what that means in practice:
 | Faction | from the commander that actually spawned: a random side resolves only then. Before frame 0 (the start), a lobby's `Random` side is read as the engine drew it (`Game::team_side`), not from the script: the script still says `Random`, and the start was sent to (0,0) with no commander known (the owner's 7v7 on All That Glitters, 2026-12-10) |
 | Seeing them | an eye is a unit made to see (it moves and sees, no gun, builds nothing: its def's facts), sent each time it is made or stops to the point of their side looked at least lately per second of its flight (`[ANV-EYE]`); the Air Plant searches one facing (its units fly, so it has no door) |
 | The Juno's pulse | a building whose hand-fired, stockpiled blast kills what the game marks killable by it (`customparams.juno_kill` or `mine`): a shot is worth the metal it kills of theirs, and for a radar or jammer the sight of our army it gave them, less ours in the blast; fired when one is worth its shot's energy (`[ANV-PULSE]`), built when its blasts over the horizon beat its cost (job kind `pulse`) |
+| A jammer's cost to us | a jammer of theirs we know (its position and its def's radius) is charged with each loss of ours to a killer we neither see nor hear standing within its radius plus the killer's reach (`[ANV-JAM] f= <kind>#<id>@(x,z) hid <ours> killed by unseen #<id>: hid= known= worth= again=`); the attack, the raid and the Juno's pulse value it at that metal per second known, over the time they would take to put it back |
 | The opening | no fixed opening (owner, 2026-12-08: "remove static openings"): the start from the value of the spots it reaches (`choose_start`), a start our allies sent before us left to them, and every building the same live decision as later on (`decided`) |
 | The enemy's tier | their tier is the floor of the `techlevel` of what we have seen of theirs; we go up when theirs is above ours, or when what they could have spent unseen reaches their next-tier lab's cost: their unseen buildings less what their income shows they own (extractors, the energy to turn it into that lab, a tier-1 lab), plus their income over the time ours takes beyond theirs, every builder of ours on it (owner: "enemy going t2 and t3 are your greatest worries"; details in [builders.md](docs/wiki/builders.md)) |
 
@@ -830,6 +831,12 @@ and the log lines is shown under its in-game name from the run's names list.
 A theme button in the header switches dark and light. The choice is kept in the browser (`localStorage`), Alt-click
 returns to the system's setting, and with no choice the page follows `prefers-color-scheme` (`?theme=dark|light` wins).
 `python tools/live.py 8791` serves a second page on another port, to try a change beside the running one.
+
+Every route answers from one working-out of the run (`memo()`): it is done again only when one of the run's files, its
+notes, the replay databases or the list of runs changed (`stamp()`), requests arriving together wait for that one, and it
+is kept in `runs/<run>/overview/live_data.pkl` for the next start of the server. v1a52: a route took 1-3 minutes (each
+request worked the run out afresh, and the decision gate's line patterns backtracked: 61 s of a 67 s flags call); now the
+first view of a changed run takes about 14 s and every request after it under 2 s.
 
 #### `game_files.py`: files from the game archive
 

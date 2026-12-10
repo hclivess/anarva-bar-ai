@@ -2691,6 +2691,8 @@ impl Brain {
                 "tower"
             } else if d.param("energyconv_capacity").is_some() {
                 "convert"
+            } else if d.jammer >= self.defs.radar_cell {
+                "jammer"
             } else if d.radar > 0.0 {
                 "radar"
             } else {
@@ -9048,6 +9050,20 @@ impl Brain {
                 let v = self.constructor_value(g, &face, lab, lpos, d) / cost;
                 faces.insert(o, v);
                 picks.push((v, o, "constructor"));
+            } else if super::eyes::is_jam(d, self.defs.radar_cell) {
+                // a jammer that walks with the army (`Brain::jam_follow`): what their radar alone aimed at our moving units
+                // (`World::aimed_hits`) since our newest jammer unit came out, at that rate over its life in the horizon,
+                // against its cost (owner, 2026-12-10: "you never build or place jammers ... including units"; v1a52: 73 of
+                // our losses, 13,349 metal, to fire past the shooter's sight, mostly on the army)
+                self.world.aimed_keep.set(self.world.aimed_keep.get().max((self.h * FPS) as i32));
+                let from = self.army.jam_since.max(g.frame - self.world.aimed_keep.get());
+                let lost: f32 = self.world.aimed_hits.iter().filter(|x| x.3 && x.1 >= from).map(|x| x.2).sum();
+                let secs = ((g.frame - from).max(1) as f32 / FPS).max(1.0 / FPS);
+                let life = (self.h - d.build_time / lab.build_speed.max(f32::EPSILON)).max(0.0);
+                let c = d.value(self.defs.e_per_m).max(f32::EPSILON);
+                let v = (lost / secs * life - c) / c;
+                faces.insert(o, v);
+                picks.push((v, o, "jammer"));
             } else if self.is_fighter(d) {
                 // the enemy puts the same metal into its own mix meanwhile: the fighter is worth what it moves
                 // beyond that (a constructor's income is weighed against the enemy's the same way)

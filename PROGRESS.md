@@ -6,6 +6,31 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-10: the jammer's circle (v1a52 measured, no game yet)
+
+Owner: "you can see the fucking red circle and know exactly where the jammer stands based on the size of the radius".
+Measured on v1a52's deep capture (`ours-v1a52`), our losses under our radar to a killer we neither saw nor heard:
+
+| killer stood | losses | metal |
+|---|---|---|
+| inside a jammer circle we had seen | 68 | 11,946 |
+| outside every jammer | 27 | 6,610 |
+
+- One Castro (#28536, 105 metal, done 22:07, seen 22:33, alive to the end) hid 81 losses worth 14,310 metal (4,984 by
+  23:59, 12,640 by 28:59); 65 of the 68 victims stood outside the circle, a median 660 elmos from their killer (Goliath
+  27, Banisher 19, Diplomat 13, Reaper 6). It was in our sight about 50 times in 10 minutes and weighed as a target once
+  (`defend of 1: coreter#28536 v=-287`): the attack had no term for what a jammer hides (the pulse's prior: ~200 metal).
+- Bounding an unseen foe's whereabouts by a known circle (the other reading of the remark) fits 8 kills (1,610 metal):
+  a detail beside the 14,310.
+- Change: each loss to an unseen killer within a known jammer's radius plus the killer's reach is charged to that
+  jammer (`World::jam_hid`, kept until it dies; `[ANV-JAM]`); the attack, the raid and the pulse value it at that metal
+  per second known over the time they need to rebuild it (`hid_worth`). A circle under one radar cell
+  (`Defs::radar_cell`, from `Mod_getRadarMipLevel`) jams nothing and is not charged. Replayed on v1a52: the Castros
+  reach worth 2,900-4,500 by 28:30. At 24:55 the attack lists Castro #9089 (taken=7,359, v=45), where the old code did
+  not list it; it still chose an Extractor and an HLLT ahead of it, because the towers by the Castro make the loss
+  large. A Castro is a vehicle, so it moves with their army. Whether the army now goes for it is for the next game. v1a52's tape
+  has no mip answer, so its replay still charges a Dragon's Maw (radius 8); real games and the sim answer 32.
+
 ## 2026-12-10: v1a52 LOST at 32:44 (streak 0); eyes and the Juno; the owner's 7v7 lag (team games share the map's work)
 
 **v1a52** (code 8061a7b, spectator note `docs/spectator/v1a52.md`): lost at 32:44, commander killed by a Tzar. Metal

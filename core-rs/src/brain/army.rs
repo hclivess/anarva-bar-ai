@@ -45,6 +45,9 @@ pub struct Army {
     /// to its raid spot while the whole read `intercept`, and every raider coming into sight let it go (the gate game
     /// in memory, 14:00: `raid` / `intercept` 13 times in a minute, the same body, the whole's `v=` steady)
     pub held: std::cell::Cell<[Option<(u64, u64, usize, &'static str, Vec3, f32, f32)>; 2]>,
+    /// the raider each body's held intercept set out on (0: none): the intercept stands while it is known, on sight or
+    /// radar, and ends when it dies or is lost, as a player keeps after the raider they sent the army to
+    pub held_raider: std::cell::Cell<[i32; 2]>,
     /// the front the body holds, as the last look weighed it: what is at stake there, the strength of what comes, and
     /// the towers' damage and health there. A post prices each member it takes at what the body's hold loses without
     /// it. Priced at its fighter value alone, every unit of their army in our base was a raider with its own post and
@@ -163,6 +166,11 @@ pub struct Army {
     /// the pulses (`eyes::pulse_weapon`): the frame each one's stock is ready, and the count of killable units of
     /// theirs known when the ready ones last found nothing worth a shot (they wait for it to change)
     pub pulses: BTreeMap<i32, i32>,
+    /// the jammers that walk (`eyes::is_jam`): each with the member it guards and the frame it was told, and the frame
+    /// our newest one came out (the lab weighs another on the radar-aimed hits since)
+    pub jams: BTreeSet<i32>,
+    pub jam_to: BTreeMap<i32, (i32, i32)>,
+    pub jam_since: i32,
     pub pulse_key: Option<usize>,
 }
 
@@ -1067,11 +1075,12 @@ impl Brain {
             })
             .collect();
         self.prior_note.replace(format!(
-            "[inc={:.1}(seen={:.1} com={:.1} floor={:.1}) earned={so_far:.0} static={seen_static:.0} builders={seen_b:.0} shown={shown:.0} dead={dead:.0} rate={rate:.2} sofar={made_so_far:.0} mirror={mirror:.2} cap={cap:.2} up={up:.0} made={:.0} budget={budget:.0} unplaced={unplaced:.0} bound={bound_m:.0} fs={:.0} fe={:.0} mix={}]",
+            "[inc={:.1}(seen={:.1} com={:.1} floor={:.1} share={:.2}) earned={so_far:.0} static={seen_static:.0} builders={seen_b:.0} shown={shown:.0} dead={dead:.0} rate={rate:.2} sofar={made_so_far:.0} mirror={mirror:.2} cap={cap:.2} up={up:.0} made={:.0} budget={budget:.0} unplaced={unplaced:.0} bound={bound_m:.0} fs={:.0} fe={:.0} mix={}]",
             self.their_m_inc,
             self.their_inc_parts[0],
             self.their_inc_parts[1],
             self.their_inc_parts[2],
+            self.their_inc_parts[3],
             made.min(1e9),
             fs.strength(),
             fe.strength(),
@@ -2471,7 +2480,7 @@ impl Brain {
         spots.extend(built.iter().filter(|b| b.2.is_none()).filter_map(|b| {
             let e = self.world.enemies.get(&b.0)?;
             let d = self.def(e.def).filter(|d| !d.is_armed() && !d.factory)?;
-            let worth = self.kill_worth(g, d, b.1, their_bp);
+            let worth = self.kill_worth(g, d, b.1, their_bp) + self.hid_worth(e, d, g.frame);
             let rate = (worth - b.3) / (b.3 / self.their_m_inc.max(f32::EPSILON)).min(self.h).max(1.0 / FPS);
             let t_min = free.iter().map(|m| m.1.d2(&b.1) / m.3.max(f32::EPSILON)).fold(f32::MAX, f32::min);
             (worth > 0.0).then(|| (b.1, worth, rate, worth / t_min.max(1.0 / FPS), d.id))
@@ -2491,10 +2500,22 @@ impl Brain {
         // why no party went: extractors known, those no party of ours wins at, those whose worth is under the loss
         let (known, mut lost, mut dear) = (spots.len(), 0, 0);
         let mut best: Option<(f32, Vec3, Vec<(i32, f32)>, (f32, f32), Vec<Vec3>, String)> = None;
+        // the least any party is charged for its time away: its cheapest member in the body (`in_body`) over the
+        // straight trip. A spot whose worth, weighed by the book as below at the most, is under that is passed before any
+        // party is weighed there: none can win it. Weighed whole, 273 of 289 spots went through the halving each search,
+        // every one `worth under loss`, 60 searches a minute up to 108 ms each (g8v8a, the 8v8, t3 at 18:00-28:00)
+        let least_body = free.iter().filter_map(|m| self.def(m.2)).map(|d| self.in_body(d)).fold(f32::MAX, f32::min);
+        let book = self.army.raid_book;
+        let us_all = super::econ::merge_kinds(&free.iter().map(|p| (p.2, 1.0)).collect::<Vec<_>>());
         for (at, worth, rate, bound, md) in spots {
             let Some(mdef) = self.def(md) else { continue };
             if best.as_ref().is_some_and(|b| bound <= b.0) {
                 break;
+            }
+            let worth_up = worth * ((book[1] + worth) / (book[0] + worth).max(f32::EPSILON)).max(1.0);
+            if worth_up <= least_body * worth / bound.max(f32::EPSILON) {
+                dear += 1;
+                continue;
             }
             // fastest first: they get there before an answer and back out of it
             let mut cands = free.clone();
@@ -2543,6 +2564,16 @@ impl Brain {
                 let them = them_in(&at_ticks);
                 (t + t_down, self.force_of(&us, &them).strength(), self.force_of(&them, &us).strength(), hit, path)
             };
+            // what stands at the spot itself meets any party there (every walk's ticks end with it, and a tick only adds to
+            // what meets it): all of them beaten by that alone are beaten by the walk too, and no route is asked. Weighed
+            // with the route and every tick of the walk, 293 of 319 spots were `lost at` each search, 20-60 ms a search,
+            // 60 a minute (g8v8a replayed, t0 at 21:00-22:00)
+            let dps_all: f32 = free.iter().filter_map(|p| self.def(p.2)).map(|d| self.defs.dps(d, mdef)).sum();
+            let there = them_at(at, mdef.health / dps_all.max(f32::EPSILON));
+            if !there.is_empty() && self.force_of(&us_all, &there).strength() <= self.force_of(&there, &us_all).strength() {
+                lost += 1;
+                continue;
+            }
             // the fewest that win there, halving: none if all of them would not
             let all = weigh(cands.len());
             if all.1 <= all.2 {
@@ -2568,7 +2599,6 @@ impl Brain {
             // sent for: 13 of 15 beaten where they stood, the whole army of 3 and then of 4 sent at a Construction
             // Turret by their start on `loss=122` and `loss=98` and lost (v1a32 f=8077-12247; 2,438 metal lost for 238
             // by 9:00)
-            let book = self.army.raid_book;
             let (worth_f, loss_f) = (worth, loss);
             let worth = worth * (book[1] + worth) / (book[0] + worth).max(f32::EPSILON);
             let loss = (loss * (book[3] + loss) / (book[2] + loss).max(f32::EPSILON)).min(party_m.max(loss));
@@ -4592,7 +4622,9 @@ impl Brain {
                 .enemies
                 .values()
                 .filter(|_| !same)
-                .filter_map(|e| self.def(e.def).map(|d| (e.id, self.kill_worth(g, d, e.pos, their_bp))))
+                // a jammer's at what it was measured to cost us while it stood (`hid_worth`): v1a52's Castro hid the
+                // shooters of 14,310 metal of ours and was weighed as a target once, at `taken=0`
+                .filter_map(|e| self.def(e.def).map(|d| (e.id, self.kill_worth(g, d, e.pos, their_bp) + self.hid_worth(e, d, g.frame))))
                 .collect();
             cands.sort_by(|a, b| {
                 let v = |x: &(Vec3, i32, bool, i32)| worth.get(&x.3).copied().unwrap_or(0.0);
@@ -4712,6 +4744,14 @@ impl Brain {
                 .filter(|_| !same)
                 .filter_map(|e| self.def(e.def).map(|d| (e.pos, d.los.max(d.radar))))
                 .collect();
+            // their armed buildings as the guard weighs them (by group, each group's share of its spread in reach): what
+            // stands over a target whatever the walk or the time, the least any guard there holds
+            let tower_groups: Vec<(i32, Vec3, f32, f32, f32)> = groups
+                .iter()
+                .filter(|_| !same)
+                .filter_map(|e| self.def(e.def).filter(|d| !d.mobile).map(|d| (e.def, e.pos, e.u, e.n, d.range_ground)))
+                .collect();
+            let ours_s = ours.strength();
             for &(at, def, unseen_com, eid) in if same { &[][..] } else { &cands[..] } {
                 let Some(d) = self.def(def) else { continue };
                 let is_com = def == self.their_com;
@@ -4774,6 +4814,20 @@ impl Brain {
                 // ... way=0/0` along z=1250, the walk went by z=860-940 under Guards #62 (1232,752), seen at 4:46, and #73;
                 // 5 Pawns and a Centurion lost). A path of length l keeps every point p with |c-p| + |p-at| <= l, so only
                 // towers whose reach touches that ellipse can be on it, and the path is asked for only when one does.
+                // the towers over the target alone are in every guard of it (the guard at our arrival holds them and more),
+                // so a fight they win is lost by any walk, and its path is not asked. Each target was walked first, 26,046
+                // targets a game minute, 434 a look (g8v8a replayed, t0 at 23:00, `att.path`)
+                let over: Vec<(i32, f32)> = tower_groups
+                    .iter()
+                    .map(|&(k, p, u, n, r)| (k, n * disc_within(p.d2(&at), u, r)))
+                    .filter(|x| x.1 > 0.0)
+                    .collect();
+                if !over.is_empty() {
+                    let bare = force_us(&over).strength();
+                    if us.len() as f32 * (1.0 - (bare / ours_s.max(f32::EPSILON)).powi(2)).max(0.0).sqrt() < 1.0 {
+                        continue;
+                    }
+                }
                 let towers: Vec<(i32, Vec3, f32)> = armed_static
                     .iter()
                     .filter(|t| t.1.d2(&at) > t.2)
@@ -4822,7 +4876,31 @@ impl Brain {
                 // or stay home (v1a33: 156 attacks, every one `way=0/0` or straight in; 37 at Guards and Twin Guards
                 // themselves; owner, 2026-12-09: "you build 60 blitz and never look for holes in the enemy defense but
                 // strike them head on like an idiot")
-                let mut walks: Vec<(f32, Vec<(i32, f32)>, Vec<Vec3>, bool)> = vec![(t, on_way.clone(), vec![c, at], false)];
+                drop(_tp);
+                // the round walk is weighed only where it can win: later than the short one, it is worth no more than the
+                // short walk with nothing lost on it. Weighed for every target with a tower on its way, the pass's work
+                // doubled (v1a04 replayed, 40:00: `att.eval` 16,966 calls a game minute)
+                let worst_loss = std::cell::Cell::new(0.0f32);
+                let mut short: Option<(f32, f32)> = None;
+                let bare_lost = std::cell::Cell::new(false);
+                let short_walk = (t, on_way.clone(), vec![c, at], false);
+                for k in 0..2 {
+                // ...and its way round the towers is searched only then: searched for every target with a tower on its
+                // short walk before that walk was weighed, `army.clear` ran 29,681 times a minute, 1.8 s of it (g8v8a, the
+                // 8v8, t6 at 19:00), for round walks that could not win
+                let (t, on_way, walk, clear) = if k == 0 {
+                    short_walk.clone()
+                } else {
+                    if bare_lost.get() {
+                        break;
+                    }
+                    if let Some((sv, st)) = short {
+                        let gain = sv * st + worst_loss.get();
+                        if gain <= 0.0 || best.as_ref().map_or(false, |b| gain / st.max(1.0 / FPS) <= b.0) {
+                            break;
+                        }
+                    }
+                    let mut walks: Vec<(f32, Vec<(i32, f32)>, Vec<Vec3>, bool)> = Vec::new();
                 if let (false, Some(pt)) = (on_way.is_empty(), walker) {
                     let _t = super::econ::TimeOnDrop::new(self, "army.clear");
                     let goal = super::econ::footprint_half(d) + walker_half;
@@ -4846,14 +4924,11 @@ impl Brain {
                         }
                     }
                 }
-                drop(_tp);
-                // the round walk is weighed only where it can win: later than the short one, it is worth no more than the
-                // short walk with nothing lost on it. Weighed for every target with a tower on its way, the pass's work
-                // doubled (v1a04 replayed, 40:00: `att.eval` 16,966 calls a game minute)
-                let worst_loss = std::cell::Cell::new(0.0f32);
-                let mut short: Option<(f32, f32)> = None;
-                let bare_lost = std::cell::Cell::new(false);
-                for (t, on_way, walk, clear) in walks {
+                    match walks.pop() {
+                        Some(w) => w,
+                        None => break,
+                    }
+                };
                     if let (true, Some((sv, st))) = (clear, short) {
                         // the short walk's gains with nothing lost, over the short time when they are a gain and over
                         // the round one when they are a cost (a cost spread over a longer walk is less a second)
@@ -6050,7 +6125,14 @@ impl Brain {
             let stands = match held[pass] {
                 Some(k)
                     if matches!(k.3, "attack" | "raid" | "intercept")
-                        && (k.0, k.1) == gens
+                        // nothing of theirs seen or gone since it set out; or, for an intercept called home to a bare defend,
+                        // its raider still known: under a raid of 5,800 against our 830 something was seen or lost on
+                        // every look, and the intercept went home and out again after each raider (corgator#1484,
+                        // corak#1526), 12 reversals in minute 7 of the gate game in memory (f=12877-13777; HEAD's code
+                        // flipped there too, under the bar). A player keeps after the raider until it dies or is lost
+                        && ((k.0, k.1) == gens
+                            || (k.3 == "intercept" && mode == "defend"
+                                && self.world.enemies.contains_key(&self.army.held_raider.get()[pass])))
                         && n_all >= k.2
                         // and no more of ours lost than the square law gave it at set-out: a count alone was kept up by
                         // the labs while the intercept at (896,688) lost 23,916 in 60 s, 3.1x the body, every look of it
@@ -6087,6 +6169,11 @@ impl Brain {
                 _ => (lost, expect),
             };
             held[pass] = matches!(mode, "attack" | "raid" | "intercept").then_some((gens.0, gens.1, n_all, mode, target, lost, expect));
+            if !hold_on {
+                let mut hr = self.army.held_raider.get();
+                hr[pass] = icpt.filter(|_| mode == "intercept").map_or(0, |i| i.0);
+                self.army.held_raider.set(hr);
+            }
             self.army.held.set(held);
             // the army whole was weighed first; the posts standing are then kept as they were sent and the rest decides
             // again. When the whole would go out and the rest, less the posts kept, would not, the posts are what keeps

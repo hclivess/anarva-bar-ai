@@ -204,6 +204,7 @@ def faults(path):
     scout = re.compile(r"\[ANV-SCOUT\] f=(\d+) send (\w+)#\d+ to \((-?\d+),(-?\d+)\).* seen=(-?[\d.]+)")
     att = re.compile(r"\[ANV-ATT\] f=(\d+) attack of (\d+): (\S+).*? killed=(-?[\d.]+) loss=(-?[\d.]+)")
     army = re.compile(r"\[ANV-ARMY\] f=(\d+) (\w+) \(")
+    jam = re.compile(r"\[ANV-JAM\] f=(\d+) (\w+)#(-?\d+)@\S+ hid \w+ killed by unseen #-?\d+: hid=(-?[\d.]+)")
     kind = re.compile(r"(\w+)@-?\d+,-?\d+ v=")
 
     below = {}                                  # builder -> kinds its last decision found below nothing
@@ -212,6 +213,7 @@ def faults(path):
     stales = collections.defaultdict(list)
     eats, wanted = [], collections.defaultdict(list)   # kind -> frames it was ordered or searched a site
     scouts, attacks, stances = [], [], []
+    hides = collections.defaultdict(list)       # (kind, id) of a jammer of theirs -> [(frame, metal it had hidden)]
     labs = set()
     carried, outbid = {}, collections.defaultdict(list)   # builder -> (frame, kind); (kind, by) -> frames
     cover, sc_end = {}, collections.Counter()             # minute -> (lit, all, radars, dark, look, theirs)
@@ -384,6 +386,10 @@ def faults(path):
             if m:
                 attacks.append((int(m[1]), int(m[2]), m[3], float(m[4]), float(m[5])))
                 continue
+            m = jam.search(line)
+            if m:
+                hides[(m[2], m[3])].append((int(m[1]), float(m[4])))
+                continue
             m = army.search(line)
             if m:
                 stances.append((int(m[1]), m[2]))
@@ -473,6 +479,17 @@ def faults(path):
     shape["faults"] = sorted({sign(f) for f in out})
     SHAPE[path] = shape
     attrition(add, built, path)
+    # hider: a jammer of theirs we knew went on hiding the killers of ours, minute after minute, and was left standing
+    # (`[ANV-JAM]`, each of our losses to a killer we neither saw nor heard within its circle and the killer's reach;
+    # v1a52: one Castro hid 81 losses worth 14,310 metal over ten minutes)
+    long_ = sorted(((fs[-1][1], k, i, fs) for (k, i), fs in hides.items()
+                    if len(fs) >= 2 * REPEAT and len({f // (60 * FPS) for f, _ in fs}) >= REPEAT), reverse=True)
+    for m_, k, i, fs in long_[:SHOWN]:
+        add("hider", f"a jammer of theirs we knew hid the killers of ours and was left standing: {k}#{i}",
+            f"{len(fs)} of ours, {m_:.0f} metal, from {mm(fs[0][0])} to {mm(fs[-1][0])}", fs[0][0], gate="hider")
+    if len(long_) > SHOWN:
+        add("hider", f"{len(long_) - SHOWN} more jammers of theirs that each hid the killers of {2 * REPEAT} or more of ours",
+            f"{sum(e[0] for e in long_[SHOWN:]):.0f} metal", long_[SHOWN][3][0][0], gate="hider")
     essentials(add, cover, sc_end, path)
     unmet(add, path)
     twin(add, path)
@@ -955,6 +972,28 @@ def twin(add, path):
     diverge(add, real, sim, path, log, at)
 
 
+class Parts:
+    """A line as the code writes it: its fixed parts in order, anything between. `match` finds each part at its first
+    place after the last, the first part at the start: the same answer as the pattern of the parts joined by `.*?`, in
+    one pass. That pattern backtracked over every way to split the holes on a line it did not fit: 61 s of the 67 s the
+    live page spent on a game's flags (v1a52, 75,090 lines)."""
+    __slots__ = ("parts",)
+
+    def __init__(self, parts):
+        self.parts = [x for x in parts]
+
+    def match(self, text):
+        if not text.startswith(self.parts[0]):
+            return False
+        at = len(self.parts[0])
+        for x in self.parts[1:]:
+            i = text.find(x, at)
+            if i < 0:
+                return False
+            at = i + len(x)
+        return True
+
+
 def rules():
     """every line the code can write, read from the source: tag -> [(pattern, rule)], the most exact first. A rule is
     the line as written, its values left as `{}`; its pattern is the fixed text with anything between."""
@@ -975,7 +1014,7 @@ def rules():
                 parts = [x.replace("\x00", "{").replace("\x01", "}") for x in HOLE.split(body)]
                 fixed = sum(len(x.strip()) for x in parts)
                 rule = f"{tag} " + re.sub(r"\s+", " ", "{}".join(parts))[:70].rstrip()
-                rx = re.compile(".*?".join(re.escape(x) for x in parts), re.S)
+                rx = Parts(parts)
                 if rule not in found or fixed > found[rule][0]:
                     found[rule] = (fixed, tag[1:-1], rx)
     RULES = collections.defaultdict(list)

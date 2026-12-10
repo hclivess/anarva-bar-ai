@@ -28,6 +28,9 @@ import re
 import time
 import urllib.parse
 import sys
+# this folder on the import path: run with -I (the script's folder left off) `import decision_gate` in flags() worked only
+# after an /api request had added it, and the first /api/flags of a fresh server came back without the gate's faults
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 PORT = 8790
@@ -522,7 +525,76 @@ def sims():
     return ["sim/" + os.path.basename(os.path.dirname(os.path.dirname(p))) for p in logs[:40]]
 
 
+_MEMO = {}            # run -> (stamp, data, flags): what every route of the page and the API answers from
+_LOCKS = {}           # run -> its lock: requests arriving together wait for one working-out, never start their own
+_LOCK = __import__("threading").Lock()
+
+
+def stamp(run):
+    """What a run's views are worked out from, as (path, mtime, size): its files, its notes, the replay databases and the
+    run lists. A view is worked out again only when one of these changed (a live game's log grows: once per change,
+    however many requests come; a finished game's: never again). Before this every request worked the whole run out
+    afresh, 20 s each (v1a52), and the page asks a dozen at once: 1-3 minutes a route (owner, 2026-12-10: "the web
+    interface takes ten thousand hours to load")."""
+    out = []
+    paths = [os.path.join(ROOT, "PROGRESS.md"), os.path.join(ROOT, "docs", "spectator", (run or "-") + ".md"),
+             os.path.join(ROOT, "runs", "replays.db"), os.path.join(ROOT, "runs", "replays_deep.db")]
+    # the run lists by their folders' names, not the folders' times: the decision gate rewrites runs/concept_book.json
+    # on every flags call, which moved the folder's time and worked every run out again on the next request
+    for top in (os.path.join(ROOT, "runs"), os.path.join(ROOT, "runs", "sim")):
+        try:
+            out.append((top, tuple(sorted(e.name for e in os.scandir(top) if e.is_dir()))))
+        except OSError:
+            pass
+    for top, _dirs, files in os.walk(os.path.join(ROOT, "runs", run or "-")):
+        paths += [os.path.join(top, f) for f in files if f != "live_data.pkl"]
+    for q in paths:
+        try:
+            st = os.stat(q)
+            out.append((q, st.st_mtime_ns, st.st_size))
+        except OSError:
+            pass
+    return tuple(out)
+
+
+def memo(run):
+    """(data, flags) of a run, worked out once per change of its inputs (stamp()); kept in memory and, for the next
+    start of the server, in runs/<run>/overview/live_data.pkl beside the run's other overview output."""
+    import pickle
+    run = run or ((runs() + sims()) or [None])[0]
+    with _LOCK:
+        lk = _LOCKS.setdefault(run, __import__("threading").Lock())
+    with lk:
+        st = stamp(run)
+        got = _MEMO.get(run)
+        if got and got[0] == st:
+            return got[1], got[2]
+        kept = os.path.join(ROOT, "runs", run or "-", "overview", "live_data.pkl")
+        try:
+            with open(kept, "rb") as fh:
+                got = pickle.load(fh)
+        except (OSError, EOFError, pickle.UnpicklingError, AttributeError, ValueError):
+            got = None
+        if not (got and got[0] == st):
+            d = _data(run)
+            got = (st, d, flags(d))
+            if run and os.path.isdir(os.path.join(ROOT, "runs", run)):
+                try:
+                    os.makedirs(os.path.dirname(kept), exist_ok=True)
+                    with open(kept + ".tmp", "wb") as fh:
+                        pickle.dump(got, fh, protocol=pickle.HIGHEST_PROTOCOL)
+                    os.replace(kept + ".tmp", kept)
+                except OSError:
+                    pass
+        _MEMO[run] = got
+        return got[1], got[2]
+
+
 def data(run):
+    return memo(run)[0]
+
+
+def _data(run):
     names = runs() + sims()
     run = run or (names[0] if names else None)
     if run and run not in names:  # an older run asked for by name stays in the list
@@ -1798,8 +1870,8 @@ def api(path, q):
                 "log": "/api/log/<TAG>?run=%s (TAG e.g. ARMY, RAIDP)" % r,
                 "tags": sorted(e["tag"] for e in overview(r)["subsystems"])}
     if parts[0] == "flags":
-        D = data(run)
-        return {"run": D.get("run"), "result": D.get("result"), "flags": flags(D)}
+        D, F = memo(run)
+        return {"run": D.get("run"), "result": D.get("result"), "flags": F}
     if parts[0] == "view" and len(parts) > 1:
         D = data(run)
         v = D  # a dotted key reaches inside a view: stances.raids, topics.us.mex_up
@@ -1857,8 +1929,8 @@ class H(http.server.BaseHTTPRequestHandler):
             elif u.path.endswith("history.json"):
                 out, kind = json.dumps(history(run or (runs() or [None])[0]), separators=(",", ":")).encode(), "application/json"
             elif u.path.endswith("data.json"):
-                d = data(run)
-                out, kind = json.dumps(dict(d, flags=flags(d))).encode(), "application/json"
+                d, F = memo(run)
+                out, kind = json.dumps(dict(d, flags=F)).encode(), "application/json"
             else:
                 out, kind = PAGE().encode("utf-8"), "text/html; charset=utf-8"
         except Exception as e:  # a file mid-write: the page keeps its last view and asks again

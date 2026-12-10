@@ -32,7 +32,13 @@ pub(crate) fn pulse_kills(d: &Def) -> bool {
 
 /// A unit made to see: it moves and sees, with no gun and no build power. No step of the army or the builders orders it.
 pub(crate) fn is_eye(d: &Def) -> bool {
-    d.mobile && !d.builder && !d.commander && !d.is_armed() && d.los > 0.0 && d.speed > 0.0
+    d.mobile && !d.builder && !d.commander && !d.is_armed() && d.los > 0.0 && d.speed > 0.0 && d.jammer <= 0.0
+}
+
+/// A jammer that walks: it moves and jams more than one radar cell (`cell`, `Defs::radar_cell`), with no gun and no
+/// build power. It goes with the army (`Brain::jam_follow`), not to look.
+pub(crate) fn is_jam(d: &Def, cell: f32) -> bool {
+    d.mobile && !d.builder && !d.commander && !d.is_armed() && d.speed > 0.0 && d.jammer >= cell
 }
 
 impl Brain {
@@ -77,21 +83,39 @@ impl Brain {
         (v.max(0.0), format!(" eyes={}:unseen={unseen:.0}:{v:.0}", eye.name))
     }
 
+    /// How long until they have a unit of kind `d` standing at `pos` again: its build time at their commander's build
+    /// power after its walk from their base (the builder they surely have); `h` when that is unknown.
+    pub(crate) fn again_s(&self, d: &Def, pos: Vec3, h: f32) -> f32 {
+        let (bp, sp) = self.def(self.their_com).map_or((0.0, 0.0), |c| (c.build_speed, c.speed));
+        if bp > 0.0 && sp > 0.0 { d.build_time / bp + self.enemy_home.d2(&pos) / sp } else { h }
+    }
+
+    /// What a jammer of theirs costs us while it stands, measured in this game: the metal of ours that died to shooters
+    /// we could not see in its circle (`World::jam_hid`, charged at each such death) a second since we first knew it,
+    /// over the time they take to stand one there again (`again_s`, within the horizon) and never past the time it was
+    /// measured over: what was seen to happen in that time, projected no further than that. Nothing for one that hid
+    /// nothing yet: the evidence of this game, never a forecast of what a jammer may hide.
+    pub(crate) fn hid_worth(&self, e: &crate::world::Enemy, d: &Def, frame: i32) -> f32 {
+        let Some(&(hid, from)) = self.world.jam_hid.get(&e.id) else {
+            return 0.0;
+        };
+        let known = ((frame - from).max(0) as f32 / FPS).max(1.0 / FPS);
+        hid * (self.again_s(d, e.pos, self.h).min(self.h) / known).min(1.0)
+    }
+
     /// What killing enemy unit `e` (its def, where it stands) is worth to us, in metal over horizon `h`: its cost, for a
     /// jammer the sight of their army it gives back to our radar, and for a radar or a scout the metal of our army in its reach, which it places for them until they build it again (its build
     /// time at their commander's build power after its walk from their base; the radar job prices our own radar's sight the same way).
-    pub(crate) fn pulse_worth(&self, d: &Def, pos: Vec3, h: f32, unseen: f32, side: f32) -> f32 {
+    pub(crate) fn pulse_worth(&self, d: &Def, pos: Vec3, h: f32, unseen: f32, side: f32, hid: f32) -> f32 {
         let mut v = d.value(self.defs.e_per_m);
         // (owner, 2026-12-10: "JUNO + RADAR HELPS YOU SEE ... SEEING HELPS YOU EVAL AND PLAN") a jammer hides their army
         // from our radar: killed, what we can't place of their army comes back on radar in the ground it covered (its
         // share of their side), priced as our radar's sight is (`unseen_m`), until they build it again
-        let again = |d: &Def| {
-            let (bp, sp) = self.def(self.their_com).map_or((0.0, 0.0), |c| (c.build_speed, c.speed));
-            if bp > 0.0 && sp > 0.0 { d.build_time / bp + self.enemy_home.d2(&pos) / sp } else { h }
-        };
+        let again = |d: &Def| self.again_s(d, pos, h);
         if d.jammer > 0.0 && h > 0.0 && side > 0.0 {
             let cover = (std::f32::consts::PI * d.jammer * d.jammer / side).min(1.0);
-            v += unseen * cover * (again(d) / h).min(1.0);
+            // or, once it has hidden shooters that killed ours in this game, what it was measured to cost us (`hid_worth`)
+            v += (unseen * cover * (again(d) / h).min(1.0)).max(hid);
         }
         // the sight it gave them of our army: a radar's reach, a scout's eyes (the Juno is "Anti Radar / Jammer /
         // Minefield / ScoutSpam Weapon", its description in `language/en/units.json`)
@@ -134,7 +158,7 @@ impl Brain {
             .values()
             .filter_map(|e| self.def(e.def).map(|d| (e, d)))
             .filter(|(e, d)| pulse_kills(d) && (!d.mobile || e.los || e.radar))
-            .map(|(e, d)| (e.pos, self.pulse_worth(d, e.pos, h, unseen, side)))
+            .map(|(e, d)| (e.pos, self.pulse_worth(d, e.pos, h, unseen, side, self.hid_worth(e, d, g.frame))))
             .collect();
         let ours: Vec<(Vec3, f32)> = self
             .world
@@ -161,7 +185,11 @@ impl Brain {
 
     /// A unit just finished: an eye is sent to look, a pulse starts its first stock.
     pub(crate) fn eyes_done(&mut self, g: &mut Game, u: i32, d: &Def) {
-        if is_eye(d) {
+        if is_jam(d, self.defs.radar_cell) {
+            self.army.jams.insert(u);
+            self.army.jam_since = g.frame;
+            self.jam_follow(g, u);
+        } else if is_eye(d) {
             self.army.eyes.insert(u);
             self.eye_send(g, u);
         } else if let Some(w) = pulse_weapon(d) {
@@ -325,6 +353,11 @@ impl Brain {
 
     /// An eye that stopped (there, or its order ended) looks where it stands and goes on.
     pub(crate) fn eye_idle(&mut self, g: &mut Game, u: i32) {
+        // a jammer that stopped: the member it walked with is gone, or it had none
+        if self.army.jams.contains(&u) && self.army.jam_to.get(&u).map_or(true, |t| t.1 != g.frame) {
+            self.jam_follow(g, u);
+            return;
+        }
         // (sent this frame already: the idle that follows a finished unit's first order is no new stop)
         if !self.army.eyes.contains(&u) || self.army.eye_to.get(&u).is_some_and(|t| t.1 == g.frame) {
             return;
@@ -345,6 +378,33 @@ impl Brain {
             self.army.eye_to.remove(&u);
         }
         self.army.pulses.remove(&u);
+        self.army.jams.remove(&u);
+        self.army.jam_to.remove(&u);
+    }
+
+    /// Jammer `u` walks with the army: it guards the member nearest the army's middle (the body, where their radar
+    /// aims), so it goes where the army goes. Given again only when it stops (the member died) or an army forms where
+    /// there was none (`jams_join`).
+    pub(crate) fn jam_follow(&mut self, g: &mut Game, u: i32) {
+        let pts: Vec<(i32, Vec3)> = self.army.members.iter().filter_map(|m| self.world.own.get(m).map(|o| (*m, o.pos))).collect();
+        if pts.is_empty() {
+            self.army.jam_to.remove(&u);
+            return;
+        }
+        let n = pts.len() as f32;
+        let mid = Vec3 { x: pts.iter().map(|p| p.1.x).sum::<f32>() / n, y: 0.0, z: pts.iter().map(|p| p.1.z).sum::<f32>() / n };
+        let Some(&(m, _)) = pts.iter().min_by(|a, b| a.1.d2(&mid).total_cmp(&b.1.d2(&mid)).then(a.0.cmp(&b.0))) else { return };
+        g.guard(u, m, 0);
+        self.army.jam_to.insert(u, (m, g.frame));
+        g.log(&format!("[ANV-JAMMER] f={} #{u} walks with #{m} of {} (middle {:.0},{:.0})", g.frame, pts.len(), mid.x, mid.z));
+    }
+
+    /// An army member joined: a jammer of ours that walks with no one goes with it.
+    pub(crate) fn jams_join(&mut self, g: &mut Game) {
+        let idle: Vec<i32> = self.army.jams.iter().filter(|j| !self.army.jam_to.contains_key(j)).copied().collect();
+        for j in idle {
+            self.jam_follow(g, j);
+        }
     }
 
     /// Each look: the eyes mark the ground they pass (each time one has moved a sight past its last mark), and a pulse

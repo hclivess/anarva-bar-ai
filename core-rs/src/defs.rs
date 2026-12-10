@@ -203,6 +203,10 @@ pub struct Defs {
     /// the energy a resurrection draws, as a share of the raised unit's energy cost (the game's mod rules, Recoil
     /// `CBuilder` pays `energy x resurrectEnergyCostFactor` over the raise): read once. 0 on a tape from before it was read
     pub rez_e: f32,
+    /// the side of one radar cell in elmos: 8 (a heightmap square, engine fact) x 2^radarMipLevel (the game's mod rules,
+    /// BAR 2). A jammer whose radius is under one cell jams nothing (BAR `unit_jammed_fix.lua`: "Jammers under one cell
+    /// in radius, like claws and maws, have no coverage at all"). Read once; 8 on a tape from before it was read
+    pub radar_cell: f32,
     /// the ground one unit of a moving group takes, measured live (the median nearest-neighbour distance among the
     /// mobile units of each side, squared); 0 until measured, when a group is read as packed footprint to footprint
     pub spacing: f32,
@@ -776,6 +780,7 @@ impl Defs {
             cat_under,
             e_per_m,
             rez_e: cb!(g, Mod_getResurrectEnergyCostFactor),
+            radar_cell: 8.0 * (1u32 << cb!(g, Mod_getRadarMipLevel).clamp(0, 6)) as f32,
             spacing: 0.0,
             spacing_of: Default::default(),
             e_inc: 0.0,
@@ -1140,6 +1145,7 @@ mod tests {
             cat_under: 0,
             e_per_m: 1.0,
             rez_e: 0.0,
+            radar_cell: 8.0,
             spacing: 0.0,
             spacing_of: Default::default(),
             e_inc: 0.0,
@@ -1191,6 +1197,7 @@ mod tests {
             cat_under: 0,
             e_per_m: 1.0,
             rez_e: 0.0,
+            radar_cell: 8.0,
             spacing: 0.0,
             spacing_of: Default::default(),
             e_inc: 150.0,
@@ -1255,6 +1262,7 @@ mod tests {
             cat_under: 0,
             e_per_m: 1.0,
             rez_e: 0.0,
+            radar_cell: 8.0,
             spacing: 0.0,
             spacing_of: Default::default(),
             e_inc: 0.0,

@@ -13,6 +13,8 @@ Per minute:
 The summary is the mean absolute error of each, the number every change to scouting or to the enemy model is judged by.
 
   python -I tools/belief.py <run> [--team 0]
+  python -I tools/belief.py --replay <deep replay id> --team <winner's team>   (a player's game: the sight columns only,
+      the yardstick for ours: what part of their opponent's army the same-map winners held in sight or radar)
 """
 import argparse
 import bisect
@@ -44,10 +46,11 @@ def logs(run, team):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("run")
+    ap.add_argument("run", nargs="?")
     ap.add_argument("--team", type=int, default=0)
+    ap.add_argument("--replay", help="a deep-captured player game: sight only, no belief")
     a = ap.parse_args()
-    r = rl.Replay("ours-" + a.run)
+    r = rl.Replay(a.replay if a.replay else "ours-" + a.run)
     db = r.db
     defs = {n: (c or 0.0, bool(x), bool(st), bool(b)) for n, c, x, st, b in
             db.execute("SELECT name, cost_m, armed, static, builder FROM unitdefs")}
@@ -71,8 +74,11 @@ def main():
             res[f] += inc or 0.0
     res_f = sorted(res)
 
-    lines = logs(a.run, a.team)
+    lines = logs(a.run, a.team) if not a.replay else []
     foes = [(f, t) for f, tag, t in lines if tag == "ANV-FOES"]
+    if a.replay:
+        end = max((died or done for _, _, _, done, died in theirs), default=0)
+        foes = [(m * 60 * rl.FPS, "") for m in range(1, int(end / (60 * rl.FPS)) + 1)]
     arm = [(f, t) for f, tag, t in lines if tag == "ANV-ARMY"]
     arm_f = [f for f, _ in arm]
     last = max((died or done for _, _, _, done, died in theirs), default=0)

@@ -408,6 +408,11 @@ pub struct CoarseCore {
     part: Vec<u32>,
     /// each part's squares (by the part's id) and their bounds (x0, z0, x1, z1 in squares)
     part_sq: crate::det::HashMap<u32, (Vec<u32>, (isize, isize, isize, isize))>,
+    /// the fields to the map's spots, by the spot's exact place: a field reads the pieces alone (`field`), so every AI of
+    /// the process on this ground walks to a spot by the same field. Each AI made its own, the start's places from the
+    /// same box in a team game: 8 Anarvas, `walk_s` 33,887 and `walk_len` 21,100 each at 1:00 (g8v8a, the 8v8 on All
+    /// That Glitters). Bounded by the spots (only those are put here)
+    spot_fields: std::cell::RefCell<crate::det::HashMap<(u32, u32), Option<std::rc::Rc<(Vec<u32>, Vec<f32>)>>>>,
 }
 
 /// A move type's pieces, shared (`core`), and this AI's own record of the squares it walked from
@@ -619,7 +624,7 @@ impl Ground {
             e.0.push(i as u32);
             e.1 = (e.1 .0.min(x), e.1 .1.min(z), e.1 .2.max(x), e.1 .3.max(z));
         }
-        let core = std::rc::Rc::new(CoarseCore { piece, mid, next, part, part_sq });
+        let core = std::rc::Rc::new(CoarseCore { piece, mid, next, part, part_sq, spot_fields: Default::default() });
         SHARED.with(|s| {
             let mut s = s.borrow_mut();
             s.retain(|_, w| w.strong_count() > 0);
@@ -724,6 +729,18 @@ impl Coarse {
             }
         }
         (!seeds.is_empty()).then_some(seeds)
+    }
+
+    /// The field to the spot at `to`, made by any AI of the process on this ground (`spot_fields`); made here and kept
+    /// for the others when none has
+    pub fn spot_field(&self, w: usize, h: usize, to: Vec3) -> Option<std::rc::Rc<(Vec<u32>, Vec<f32>)>> {
+        let key = (to.x.to_bits(), to.z.to_bits());
+        if let Some(f) = self.spot_fields.borrow().get(&key) {
+            return f.clone();
+        }
+        let f = self.field(w, h, to).map(std::rc::Rc::new);
+        self.spot_fields.borrow_mut().insert(key, f.clone());
+        f
     }
 
     /// The field to `to`: each piece's walk there (see above)

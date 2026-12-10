@@ -87,6 +87,8 @@ pub struct Enemy {
     pub read: i32,
     /// where it was then: between reads its place is that plus its motion (`refresh`)
     pub at: Vec3,
+    /// the frame it was first known: it existed from then at least (their income's walkers, `Brain::step` com_chain)
+    pub since: i32,
 }
 
 impl Enemy {
@@ -118,6 +120,12 @@ pub struct World {
     /// while it stands (`Brain::own_lists`)
     pub own_gen: u64,
     pub enemies: BTreeMap<i32, Enemy>,
+    /// each jammer of theirs that hid a shooter: the metal of ours that died to a shooter we could not see standing within
+    /// its jamming radius (`own_destroyed`), as a player sees its red circle and the shots come out of it, and the frame it
+    /// was first known. Kept while it lives, through being forgotten and seen again (only its death ends it), so bounded by
+    /// their jammers alive. v1a52: one Castro, seen at 22:33 and never attacked, hid the shooters of 81 of our losses,
+    /// 14,310 metal, 22:00-32:00 (the deep capture: killer dark, inside its 450 circle)
+    pub jam_hid: BTreeMap<i32, (f32, i32)>,
     /// bumped when an enemy is first known or is gone (killed, or a ghost let go): a builder's pick weighs the foes it
     /// knows, and one weighed before is weighed again only when this or another of its inputs changed (`Brain::pick_key`)
     pub enemy_gen: u64,
@@ -159,6 +167,13 @@ pub struct World {
     pub unseen_hits: Vec<(Vec3, i32, f32, f32)>,
     /// the longest window, in frames, a reader has asked of `unseen_hits`: older hits are dropped as new ones come
     pub unseen_keep: std::cell::Cell<i32>,
+    /// hits aimed by their radar: the shooter known, standing beyond its own sight of ours, and no unit of theirs we
+    /// know within its sight of ours (`damaged`): (where, frame, metal lost, the victim moves). What a jammer of ours over
+    /// it would have taken from their aim. v1a52 (the deep capture): 73 of our losses, 13,349 metal, from 23:34, to
+    /// Diplomats, Goliaths and Banishers firing past their sight, while we built no jammer
+    pub aimed_hits: Vec<(Vec3, i32, f32, bool)>,
+    /// the longest window, in frames, a reader has asked of `aimed_hits` (as `unseen_keep`)
+    pub aimed_keep: std::cell::Cell<i32>,
     /// buildings of theirs known only by their shots (Brain::hear_shot)
     pub ghosts: Vec<Ghost>,
     /// the farthest each enemy has hit one of ours from: its reach as the game measured it (height adds to a weapon's
@@ -583,6 +598,7 @@ impl World {
                 team: -1,
                 read: f,
                 at: pos,
+                since: f,
             });
             if still.is_none() && parked.is_none() {
                 e.read = f;
@@ -704,6 +720,7 @@ impl World {
         self.range_now.remove(&id);
         self.flank.remove(&id);
         self.hit_reach.remove(&id);
+        self.jam_hid.remove(&id);
         if let Some(e) = self.enemies.remove(&id) {
             self.enemy_gen += 1;
             if defs.get(e.def).is_none_or(|d| d.is_armed() && !d.mobile) {
@@ -722,7 +739,9 @@ impl World {
         }
     }
 
-    pub fn own_destroyed(&mut self, g: &Game, defs: &Defs, id: i32, attacker: i32) {
+    /// Returns the jammer of theirs the loss was charged to, if any (`Enemy::hid`).
+    pub fn own_destroyed(&mut self, g: &Game, defs: &Defs, id: i32, attacker: i32) -> Option<i32> {
+        let mut charged = None;
         self.range_now.remove(&id);
         self.own_gen += 1;
         if let Some(o) = self.own.remove(&id) {
@@ -743,12 +762,58 @@ impl World {
             } else {
                 -1
             };
+            // killed by a shooter we could not see: charged to the jammer of theirs known nearest it whose circle holds a
+            // place it could have fired from, its reach (its kind's when known, else the farthest of the kinds of theirs we
+            // know) from where ours died. One death, one look over what we know of them: an event, a few hundred a game
+            let unseen = !self.enemies.get(&attacker).is_some_and(|e| e.los || e.radar);
+            if o.done && unseen {
+                let reach = defs.get(kd).map(|d| d.range_ground).filter(|r| *r > 0.0).unwrap_or_else(|| {
+                    self.enemies
+                        .values()
+                        .filter_map(|e| defs.get(e.def))
+                        .filter(|d| d.is_armed())
+                        .map(|d| d.range_ground)
+                        .fold(0.0, f32::max)
+                });
+                let lost = defs.get(o.def).map_or(0.0, |d| d.value(defs.e_per_m));
+                let jam = self
+                    .enemies
+                    .values()
+                    .filter_map(|e| defs.get(e.def).filter(|d| d.jammer >= defs.radar_cell).map(|d| (e.id, e.pos.d2(&o.pos), d.jammer)))
+                    .filter(|&(_, dd, r)| dd <= r + reach)
+                    .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+                    .map(|j| j.0);
+                if let Some(e) = jam.and_then(|j| self.enemies.get(&j)) {
+                    let h = self.jam_hid.entry(e.id).or_insert((0.0, e.since));
+                    h.0 += lost;
+                    h.1 = h.1.min(e.since);
+                    charged = Some(e.id);
+                }
+            }
             self.deaths.push((o.def, o.pos, g.frame, kd, o.born));
         }
+        charged
     }
 
-    pub fn damaged(&mut self, g: &Game, id: i32, attacker: i32, metal: f32, dmg: f32) {
+    pub fn damaged(&mut self, g: &Game, defs: &Defs, id: i32, attacker: i32, metal: f32, dmg: f32) {
         let f = g.frame;
+        // aimed by their radar: the shooter stands beyond its own sight of ours (a long shot, the only case looked into
+        // further: one hit, one comparison) and no unit of theirs we know sees ours
+        let aimed = self.own.get(&id).and_then(|o| {
+            let e = self.enemies.get(&attacker)?;
+            let ed = defs.get(e.def)?;
+            (ed.los > 0.0 && e.pos.d2(&o.pos) > ed.los
+                && !self.enemies.values().any(|s| defs.get(s.def).is_some_and(|sd| s.pos.d2(&o.pos) <= sd.los)))
+            .then(|| (o.pos, defs.get(o.def).is_some_and(|d| d.mobile)))
+        });
+        if let Some((pos, mobile)) = aimed {
+            let keep = self.aimed_keep.get();
+            if keep > 0 {
+                let old = self.aimed_hits.iter().take_while(|h| f - h.1 > keep).count();
+                self.aimed_hits.drain(..old);
+            }
+            self.aimed_hits.push((pos, f, metal, mobile));
+        }
         if let Some(o) = self.own.get_mut(&id) {
             o.hit = f;
             o.hits.push((f, dmg, attacker));

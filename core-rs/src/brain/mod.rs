@@ -488,7 +488,9 @@ pub struct Brain {
     pub their_m_inc: f32,
     /// what `their_m_inc` was the most of: their extractors seen, their commander's chain of extractors, our own peak
     /// (capped by the spots free to them); logged as `inc=x(seen= com= floor=)`
-    pub their_inc_parts: [f32; 3],
+    pub their_inc_parts: [f32; 4],
+    /// the share of their known build time that went to extractors (`share=` in the income bracket)
+    pub their_claim_share: std::cell::Cell<f32>,
     pub their_income_total: f32,
     /// A wreck's metal over its unit's cost, the most of the armed units that move (def facts, `Def::wreck_m`, read at
     /// load; measured from wrecks seen at our deaths before: 0.59-0.60, gate03). 0 when the defs name no wrecks
@@ -1188,7 +1190,8 @@ impl Brain {
             coarse: memo::Memo::new("coarse", memo::Forget::Never),
             coarse_fields: memo::Memo::new("coarse_fields", memo::Forget::Unused),
             their_m_inc: 0.0,
-            their_inc_parts: [0.0; 3],
+            their_inc_parts: [0.0; 4],
+            their_claim_share: std::cell::Cell::new(1.0),
             their_income_total: 0.0,
             wreck_share,
             our_peak_inc: 0.0,
@@ -2332,6 +2335,11 @@ impl Brain {
                     .filter(|d| d.is_mex())
                     .map(|d| (o.pos, (d.xsize.max(d.zsize) * 8) as f32))
             })
+            // ...and our allies' extractors: a spot an ally holds is no more theirs than one we hold (g8v8a, 8v8 on All That
+            // Glitters Extended: 40 allied extractors at 5:00 read as spots their chain could claim)
+            .chain(self.world.ally_bld.values().filter_map(|&(def, pos)| {
+                self.defs.get(def).filter(|d| d.is_mex()).map(|d| (pos, (d.xsize.max(d.zsize) * 8) as f32))
+            }))
             .collect();
         // ...and not the spots we have watched stand empty: one seen empty more recently than their quickest constructor can
         // raise their extractor yields nothing for them yet - a player who sees a spot empty knows it isn't theirs
@@ -2405,20 +2413,41 @@ impl Brain {
             // `mex=43/12 con=27`); their army read 7,718 against 13,485 and ours walked into four Tzars
             let con_m = t1().filter(|d| d.mobile && d.builder && d.build_speed > 0.0 && d.id != self.their_com)
                 .map(|d| d.cost_m).fold(f32::INFINITY, f32::min);
-            let cons = self.world.enemies.values()
+            // ...each from when it was first known, not from the start: it existed from then at least. Every constructor
+            // known read as walking since 0:00, 34 of them in an 8v8 at 5:00 claimed what 42 builders had not (g8v8a:
+            // `com=537.9` against 112 true). In the chain's clock (from their lab up), sorted
+            let mut starts: Vec<f32> = self.world.enemies.values()
                 .filter(|e| self.defs.get(e.def).is_some_and(|d| d.mobile && d.builder && !d.commander))
-                .count() as f32
-                + if con_m.is_finite() { self.world.killed_builder_m / con_m.max(f32::EPSILON) } else { 0.0 };
-            let walkers = 1.0 + cons;
+                .map(|e| e.since as f32 / FPS - lab_s)
+                .collect();
+            starts.sort_by(|a, b| a.total_cmp(b));
+            let killed = if con_m.is_finite() { self.world.killed_builder_m / con_m.max(f32::EPSILON) } else { 0.0 };
+            let walkers = |clock: f32| 1.0 + killed + starts.partition_point(|&s| s <= clock) as f32;
+            // ...and a builder of theirs is not only claiming: it raises their energy, labs and towers too. The share of
+            // their build time that went to extractors is read from the buildings of theirs we know (standing or killed),
+            // and a walker claims at that share of its pace; the extractor and the energy for its upkeep stay the least a
+            // claim takes. Every walker read as claiming non-stop, their income read 538 at 5:00 against 112 true, 704 at
+            // 7:00 against 132 (g8v8a: 8 commanders and 34 constructors had 52 extractors); the whole team stood on defend
+            let (bt_mex, bt_all) = self.world.enemies.values().map(|e| (e.def, 1.0))
+                .chain(self.world.killed_kinds.iter().map(|(&d, &n)| (d, n)))
+                .filter_map(|(d, n)| self.defs.get(d).filter(|d| !d.mobile && d.build_time > 0.0).map(|d| (d, n)))
+                .fold((0.0f32, 0.0f32), |(m, a), (d, n)| (m + if d.is_mex() { d.build_time * n } else { 0.0 }, a + d.build_time * n));
+            let share = if bt_mex > 0.0 { bt_mex / bt_all } else { 1.0 };
+            self.their_claim_share.set(share);
+            let mex_only = self.their_t1.iter().filter_map(|&i| self.defs.get(i)).filter(|d| d.is_mex())
+                .map(|d| d.build_time).fold(f32::MAX, f32::min) / c.build_speed.max(f32::EPSILON);
             let (mut at, mut clock, mut sum) = (self.enemy_home, 0.0f32, 0.0f32);
             let mut claimed: Vec<&Spot> = Vec::new();
             while !left.is_empty() {
-                let step = |s: &Spot| s.pos.d2(&at).max(0.0) / c.speed.max(f32::EPSILON) + build;
+                let step = |s: &Spot| {
+                    let walk = s.pos.d2(&at).max(0.0) / c.speed.max(f32::EPSILON);
+                    (walk + build).max((walk + mex_only) / share)
+                };
                 let k = (0..left.len())
                     .min_by(|&x, &y| step(left[x]).total_cmp(&step(left[y])))
                     .unwrap_or(0);
                 let s = left.swap_remove(k);
-                clock += step(s) / walkers;
+                clock += step(s) / walkers(clock);
                 if clock > now {
                     break;
                 }
@@ -2494,7 +2523,7 @@ impl Brain {
         });
         // (no extractor known for them yet: no cap to read)
         let floor = if ext > 0.0 { self.our_peak_inc.min(free) } else { self.our_peak_inc };
-        self.their_inc_parts = [seen_inc, com_chain, floor];
+        self.their_inc_parts = [seen_inc, com_chain, floor, self.their_claim_share.get()];
         self.their_m_inc = seen_inc.max(com_chain).max(floor);
         self.their_income_total += self.their_m_inc * dt;
         self.m_inc = self.metal_flow(g, mi);
@@ -3340,6 +3369,7 @@ impl Brain {
             // picks for it (rs126: the commander joined the army at 0:00 and built nothing in 3 minutes)
             self.army.join(u);
             *self.force_cache.borrow_mut() = None;
+            self.jams_join(g);
         }
         // an eye is sent to look, a pulse starts its stock: neither joins the army nor builds
         self.eyes_done(g, u, &d);
@@ -3538,7 +3568,25 @@ impl Brain {
             }
         }
         self.eye_dead(g, u);
-        self.world.own_destroyed(g, &self.defs, u, attacker);
+        let lost = self.world.own.get(&u).and_then(|o| self.def(o.def)).map(|d| d.name.clone());
+        if let Some(j) = self.world.own_destroyed(g, &self.defs, u, attacker) {
+            // the feedback of `hid_worth`: what a jammer of theirs hid, and what killing it is now worth
+            if let Some((e, d)) = self.world.enemies.get(&j).and_then(|e| self.def(e.def).map(|d| (e, d))) {
+                g.log(&format!(
+                    "[ANV-JAM] f={} {}#{}@({:.0},{:.0}) hid {} killed by unseen #{attacker}: hid={:.0} known={} worth={:.0} again={:.0}",
+                    g.frame,
+                    d.name,
+                    e.id,
+                    e.pos.x,
+                    e.pos.z,
+                    lost.as_deref().unwrap_or("-"),
+                    self.world.jam_hid.get(&j).map_or(0.0, |h| h.0),
+                    self.world.jam_hid.get(&j).map_or(0, |h| h.1),
+                    self.hid_worth(e, d, g.frame),
+                    self.again_s(d, e.pos, self.h)
+                ));
+            }
+        }
         self.army.leave(u);
         *self.force_cache.borrow_mut() = None;
         self.claims.retain(|c| c.2 != u);
@@ -3764,7 +3812,7 @@ impl Brain {
                 at.z,
                 p - was
             ));
-            self.world.damaged(g, id, by, dmg * per_hp, dmg);
+            self.world.damaged(g, &self.defs, id, by, dmg * per_hp, dmg);
         }
     }
 
@@ -3887,7 +3935,7 @@ impl Brain {
             .map_or(0.0, |d| {
                 d.value(self.defs.e_per_m) / d.health.max(f32::EPSILON)
             });
-        self.world.damaged(g, u, attacker, dmg * per_hp, dmg);
+        self.world.damaged(g, &self.defs, u, attacker, dmg * per_hp, dmg);
         // a unit of ours hit is a repair to weigh (`repair_pick`); a moving army member walks on, and is its own
         if self.world.own.contains_key(&u) && !self.army.has(u) {
             self.hurt.insert(u);
@@ -4689,6 +4737,7 @@ impl Brain {
             self.world.enemy_gen += 1;
             self.world.armed_gen += 1;
         }
+        let since = self.world.enemies.get(&id).map_or(f, |e| e.since);
         self.world.enemies.insert(
             id,
             crate::world::Enemy {
@@ -4706,6 +4755,7 @@ impl Brain {
                 team: -1,
                 read: f,
                 at: pos,
+                since,
             },
         );
         if !known {
