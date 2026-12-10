@@ -58,6 +58,8 @@ def steps(run):
          PY + [t("tiers.py"), run], ROOT, None),
         ("blind", "each of our losses: was its killer seen, heard, targeted (needs the deep capture)",
          PY + [t("game_view.py"), "blind", run], ROOT, None),
+        ("belief", "what we believed of the enemy (army, income, places) against the truth, minute by minute (needs the deep capture)",
+         PY + [t("belief.py"), run], ROOT, None),
         ("fights", "each attack: the forecast at its start against what happened (needs the deep capture)",
          PY + [t("game_view.py"), "fights", run], ROOT, None),
         ("timeline", "the truth and our decisions, frame by frame (needs the deep capture)",

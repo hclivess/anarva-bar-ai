@@ -888,6 +888,13 @@ Joins one of our games' deep capture (what happened) with Anarvā's log (what it
 of our losses with whether its killer was seen, heard or targeted; `timeline` shows truth and decisions frame by frame;
 `capture` puts the run's demo into the deep database first. `python tools/game_view.py blind rs167`
 
+#### `belief.py`: how wrong our picture of the enemy was
+Minute by minute, their mobile army metal as it was (deep capture) against what we held (`[ANV-FOES]` remembered plus
+`[ANV-ARMY] unknown_m`), the part of it in our sight or radar that second and ever seen, how far each remembered
+enemy's place was from its true one, and their income as it was against `inc=`. The summary's mean errors are the
+number every change to scouting or to the enemy model is judged by (v1a52: army 32%, income 38%, only 30% of their
+army in sight or radar). `python -I tools/belief.py v1a52`
+
 #### `analyst.py`: which of our states predict losing ground
 A gradient-boosted model over every logged game-minute: which of our measured states predict our share of the game
 falling in the next minute, ranked by permutation importance. A diagnostic for where to work; the AI never reads it.
