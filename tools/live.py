@@ -557,11 +557,45 @@ def stamp(run):
     return tuple(out)
 
 
+_BUSY = set()   # runs being worked out again in the background
+
+
 def memo(run):
     """(data, flags) of a run, worked out once per change of its inputs (stamp()); kept in memory and, for the next
-    start of the server, in runs/<run>/overview/live_data.pkl beside the run's other overview output."""
-    import pickle
+    start of the server, in runs/<run>/overview/live_data.pkl beside the run's other overview output.
+    A run already worked out whose files changed (a live game: every second) answers at once with what it had, and is
+    worked out again in the background, one at a time: g8v8b at 6:00 (a 63 MB log) took 70 s, every poll began it
+    again, and the page waited forever and never played (owner, 2026-12-10: "live replay loads 10 hours and doesnt even
+    play")."""
     run = run or ((runs() + sims()) or [None])[0]
+    got = _MEMO.get(run)
+    if not got:  # a server just started: the copy kept on disk answers first, however old, and is refreshed below
+        import pickle
+        try:
+            with open(os.path.join(ROOT, "runs", run or "-", "overview", "live_data.pkl"), "rb") as fh:
+                got = _MEMO[run] = pickle.load(fh)
+        except (OSError, EOFError, pickle.UnpicklingError, AttributeError, ValueError):
+            got = None
+    if got and got[0] == stamp(run):
+        return got[1], got[2]
+    if got:
+        with _LOCK:
+            start = run not in _BUSY
+            _BUSY.add(run)
+        if start:
+            def again():
+                try:
+                    _memo(run)
+                finally:
+                    with _LOCK:
+                        _BUSY.discard(run)
+            __import__("threading").Thread(target=again, daemon=True).start()
+        return got[1], got[2]
+    return _memo(run)
+
+
+def _memo(run):
+    import pickle
     with _LOCK:
         lk = _LOCKS.setdefault(run, __import__("threading").Lock())
     with lk:
