@@ -97,6 +97,22 @@ pub struct Ground {
     fields: RefCell<HashMap<(i32, u32), (std::rc::Rc<Vec<f32>>, i32)>>,
     /// fields made so far (each one counted as the frame's `GROUND` work)
     pub made: std::cell::Cell<i64>,
+    /// the ground's own facts folded to one number (slope, depth, rise, water damage): what a move type's pieces rest on
+    /// beside where it stands, so another AI of the process on the same map takes them as made (`SHARED`)
+    print: std::cell::Cell<Option<u64>>,
+}
+
+/// One fold step of a fingerprint (FNV-1a over 64-bit words)
+fn fold(h: u64, x: u64) -> u64 {
+    (h ^ x).wrapping_mul(0x0000_0100_0000_01b3)
+}
+
+thread_local! {
+    /// Every move type's pieces made in this process, by what they rest on (`Ground::coarse`): the pieces are a fact of
+    /// the map, the same for every AI on it. Each AI made its own, the owner's 7v7 on All That Glitters (2026-12-10):
+    /// 14 Anarvas x 0.94 s on frame 1 (`walk_pieces=941/6`), and 14 copies of every move type's squares held. Weak: an
+    /// entry lasts while an AI holds it
+    static SHARED: RefCell<std::collections::HashMap<u64, std::rc::Weak<CoarseCore>>> = RefCell::new(Default::default());
 }
 
 impl Ground {
@@ -154,6 +170,7 @@ impl Ground {
             canon,
             fields: Default::default(),
             made: Default::default(),
+            print: Default::default(),
         }
     }
 
@@ -378,7 +395,8 @@ pub struct Clear {
     pub fire: Vec<f32>,
 }
 
-pub struct Coarse {
+/// A move type's pieces: what every AI on the map shares (`SHARED`)
+pub struct CoarseCore {
     /// the piece each square is in (`u32::MAX`: the mover can't stand on it)
     piece: Vec<u32>,
     /// each piece's middle: its square nearest the mean of its squares (x, z in elmos)
@@ -390,11 +408,23 @@ pub struct Coarse {
     part: Vec<u32>,
     /// each part's squares (by the part's id) and their bounds (x0, z0, x1, z1 in squares)
     part_sq: crate::det::HashMap<u32, (Vec<u32>, (isize, isize, isize, isize))>,
+}
+
+/// A move type's pieces, shared (`core`), and this AI's own record of the squares it walked from
+pub struct Coarse {
+    core: std::rc::Rc<CoarseCore>,
     /// each square a walk was asked from, by part: the nearest piece of that part, the step there and its ring. Kept:
     /// the start asks every candidate and box point once for each place, and a point whose nearest piece is in another
     /// part (across water, a cliff band) rang outward for every place (rs277 replayed: 749,327 of 1,853,883 walks,
     /// `start_len` 179 s). Bounded by the squares walked from and the parts walked to
     near: std::cell::RefCell<crate::det::HashMap<((isize, isize), u32), Option<(u32, f32, isize)>>>,
+}
+
+impl std::ops::Deref for Coarse {
+    type Target = CoarseCore;
+    fn deref(&self) -> &CoarseCore {
+        &self.core
+    }
 }
 
 impl Ground {
@@ -405,6 +435,36 @@ impl Ground {
         let blocked = self.blocked.borrow();
         let ok: Vec<bool> = (0..w * h).map(|i| self.stands(&m, i, &blocked)).collect();
         drop(blocked);
+        // what the pieces rest on: where the mover stands, the ground's facts, its pace (class, slope and depth answers)
+        let print = match self.print.get() {
+            Some(p) => p,
+            None => {
+                let mut p = fold(0xcbf2_9ce4_8422_2325, (w as u64) << 32 | h as u64);
+                for i in 0..w * h {
+                    p = fold(p, (self.slope[i].to_bits() as u64) << 32 | self.depth[i].to_bits() as u64);
+                    p = fold(p, (self.grad[i].0.to_bits() as u64) << 32 | self.grad[i].1.to_bits() as u64);
+                }
+                p = fold(p, self.water_dmg.to_bits() as u64);
+                self.print.set(Some(p));
+                p
+            }
+        };
+        let mut key = fold(print, bs as u64);
+        for x in [m.max_slope, m.max_depth, m.min_water, m.slope_mod].into_iter().chain(m.depth_mod.iter().copied()) {
+            key = fold(key, x.to_bits() as u64);
+        }
+        key = fold(key, m.class as u32 as u64);
+        if let Some(t) = self.terrain.get(&m.class) {
+            for x in t {
+                key = fold(key, x.to_bits() as u64);
+            }
+        }
+        for c in ok.chunks(64) {
+            key = fold(key, c.iter().enumerate().fold(0u64, |a, (j, &b)| a | (b as u64) << j));
+        }
+        if let Some(core) = SHARED.with(|s| s.borrow().get(&key).and_then(|w| w.upgrade())) {
+            return Some(Coarse { core, near: Default::default() });
+        }
         // a step between two squares the mover stands on, diagonals only past two standing corners (as `make`)
         let step = |x: isize, z: isize, dx: isize, dz: isize| -> Option<usize> {
             let (nx, nz) = (x + dx, z + dz);
@@ -559,7 +619,13 @@ impl Ground {
             e.0.push(i as u32);
             e.1 = (e.1 .0.min(x), e.1 .1.min(z), e.1 .2.max(x), e.1 .3.max(z));
         }
-        Some(Coarse { piece, mid, next, part, part_sq, near: Default::default() })
+        let core = std::rc::Rc::new(CoarseCore { piece, mid, next, part, part_sq });
+        SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            s.retain(|_, w| w.strong_count() > 0);
+            s.insert(key, std::rc::Rc::downgrade(&core));
+        });
+        Some(Coarse { core, near: Default::default() })
     }
 }
 

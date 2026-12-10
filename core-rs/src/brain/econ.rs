@@ -8997,7 +8997,8 @@ impl Brain {
         // cheapest unit. Worth the look's value beyond its cost (#133: 1v1 winners make a Rover or a Tick by ~2.8 min,
         // 312 Rovers and 180 Ticks before 6:00 in 107 games, runs/replays.db `built`; rs100 sent Pawns, the one that
         // reached their base dead at (6983,1287) having seen 50 metal)
-        let look = if self.army.scout.is_none() {
+        // (an eye in the air is that look already: `Army::eyes`)
+        let look = if self.army.scout.is_none() && self.army.eyes.is_empty() {
             self.look_value()
         } else {
             0.0

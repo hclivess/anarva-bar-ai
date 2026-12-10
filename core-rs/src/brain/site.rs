@@ -1016,7 +1016,15 @@ impl Brain {
         radius: f32,
     ) -> (Option<(Vec3, i32, String)>, f32) {
         let Some(d) = self.def(def) else { return (None, 0.0) };
-        let Some((max, pt)) = self.lab_ground(d) else { return (None, 0.0) };
+        // a lab whose units all fly has no ground for them to walk: its units lift off the pad, so no door lane and no
+        // walk to their base weigh its facings (v1a52: the Air Plant's search found no ground at f=1, `none` all game,
+        // and no eye of ours was ever made)
+        let air = !d.options.is_empty() && d.options.iter().filter_map(|&o| self.def(o)).all(|u| u.flies);
+        let ground = self.lab_ground(d);
+        if ground.is_none() && !air {
+            return (None, 0.0);
+        }
+        let (max, pt) = ground.unwrap_or((f32::MAX, -1));
         let built: Vec<Rect2> = self
             .world
             .own
@@ -1049,7 +1057,9 @@ impl Brain {
         let square = d.xsize == d.zsize;
         let mut first: Option<Option<Vec3>> = None;
         let mut cands: Vec<(Vec3, i32)> = Vec::with_capacity(4);
-        for facing in 0..4 {
+        // a lab whose units fly has no door: every facing serves it alike, so one is searched (gate perf 2026-12-10, the
+        // Air Plant's four facings at 1:00 of v1a42's tape: `lab.site=4/4` against 1/4 before it had a site)
+        for facing in 0..if air { 1 } else { 4 } {
             let p = match first {
                 Some(p) if square => p,
                 _ => self.build_site(g, def, at, radius, facing),
@@ -1072,7 +1082,7 @@ impl Brain {
         cands.retain(|&(p, facing)| !self.walls_kept(key, &ours, body(d, p, facing), &widths));
         if cands.is_empty() {
             if let Some(p) = self.site(g, def, at, radius) {
-                cands.extend((0..4).filter(|&f| !self.walls_kept(key, &ours, body(d, p, f), &widths)).map(|f| (p, f)));
+                cands.extend((0..if air { 1 } else { 4 }).filter(|&f| !self.walls_kept(key, &ours, body(d, p, f), &widths)).map(|f| (p, f)));
             }
         }
         for (p, facing) in cands {
@@ -1080,6 +1090,13 @@ impl Brain {
             // a facing whose lab closes a pocket among our buildings (`walls_in`) counts as a door lane blocked: the units
             // it walls in are as stuck as the lab's own behind a blocked door (sim self129: the Advanced Bot Lab at
             // (1512,3800), the Vehicle Plant at (6264,3288), set by this search alone, each shut ground beside it)
+            if air {
+                note.push_str(&format!(" f{facing}:air"));
+                if best.is_none() {
+                    best = Some(((0, 0.0), p, facing));
+                }
+                continue;
+            }
             let blocked = self.steep(&l, max)
                 + built.iter().filter(|r| r.overlaps(&l)).count();
             let (dx, dz) = dir(facing);

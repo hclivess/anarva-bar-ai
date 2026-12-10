@@ -6,6 +6,39 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-10: v1a52 LOST at 32:44 (streak 0); eyes and the Juno; the owner's 7v7 lag (team games share the map's work)
+
+**v1a52** (code 8061a7b, spectator note `docs/spectator/v1a52.md`): lost at 32:44, commander killed by a Tzar. Metal
+lost 104,822 against 12,079 killed. Faults by metal: their heavies took 76,000 of ours (21:00-32:44); a held intercept
+lost 21,649 in one minute (30:00); no army 6:00-12:00 while metal banked; 1 extractor before the lab, 26 lost while
+the army stood at home. Knowing: `bases=0/1` all game, `guessed=46459 seen=9713` at 26:00: every scout was an army
+member walking the road.
+
+**Eyes and the pulse** (owner: "stop fucking estimating and start scouting ... you havent built a single juno yet";
+"JUNO + RADAR HELPS YOU SEE"):
+- The Air Plant had no site (its units fly, so it has no ground: `[ANV-LABSITE] search armap ... none`), so no Blink
+  could exist. It now searches one facing (gate perf: four facings were 4 ms at 1:00 of v1a42's tape).
+- An eye (moves, sees, no gun, builds nothing) is sent, when made and each time it stops, to the point of their side
+  looked at least lately per second of its flight (`[ANV-EYE]`).
+- The Juno: its gun is fired by hand, so it read as unarmed and no job weighed it. Job kind `pulse` now weighs it,
+  and the pulse fires when a blast is worth its shot (`[ANV-PULSE]`). Open: on v1a52's tape no known target of theirs
+  was worth the 207 floor (`[no aim worth its cost ... best=...]` now logs the best blast): their radars and jammers
+  must be seen first, so the eyes come first.
+
+**The owner's 7v7 on All That Glitters lagged at once.** Three causes, all ours:
+1. A lobby's `Random` side: the script still says `Random` before frame 0, so no commander was known (`ourCom=-`), the
+   start was sent to (0,0) and the ground was read on frame 1. Fixed: `Game::team_side` reads the side the engine drew.
+2. Each of the 14 Anarvas built every move type's pieces of the map itself (`walk_pieces=941/6` each on frame 1).
+   The engine loads the library once per process, so the pieces are now made once and shared by every AI on the map
+   (`ground.rs` `SHARED`, kept by what they rest on).
+3. With the commander known (fix 1), a headless 7v7 (`runs/g7v7a`) showed the first AI of each side spend 35 s before
+   frame 0 reasoning where the other side starts: from their box, their side was their commander alone (no fighters,
+   no constructors), so ~190 places read as ours and every candidate's route search weighed them
+   (`[ANV-THEIRSTART] ms: theirs=34850 ... start_route=33460/690`). The box now has their fighters and constructors
+   from its nearest point, as a known start has: `theirs=1081`, the same guess (the same seven starts, the same start
+   sent), and the 1v1 on v1a42's tape unchanged.
+The perf gate checked only a 1v1 on Comet Catcher; a team game on a big map is now recorded to be checked too.
+
 ## 2026-12-10: v1a51 LOST at 36:15 (streak 0); a party pays for its time away; a hold ends past its forecast loss
 
 v1a51 (73fdf3c, Armada against Cortex, Comet Catcher Remake 1.8) lost at 36:15 after 27:16 in v1a50. We killed 22,611 and lost 107,089.

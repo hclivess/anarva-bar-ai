@@ -826,16 +826,54 @@ fn their_times(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h: f32) 
             }
             t
         }
-        // their start not yet reasoned (reasoning it, from their box): the fastest box point for each place
-        // Exact, by bounds: no walk is shorter than its least (`least_s`), so the box points are walked nearest first and
-        // stop once the next one's least can't beat the best walk found; a place their side can't build before the horizon
-        // even at its least counts as never (as `lim` and `left_to` read it: past `h` is the same as never). Every box point
-        // to every place was 1,296 path questions a place on Supreme Isthmus (rs276)
+        // their start not yet reasoned (reasoning it, from their box): the fastest box point for each place (`box_walks`),
+        // and their fighters and constructors as from a known start (`Some(q)` above), each from the box's nearest point
+        // to the place, out of a lab the commander builds alone at once: the soonest any start of the box has them
+        // there, as the commander's walk is read. With the commander alone, every place their commander did not walk to
+        // first read as ours for the horizon: the owner's 7v7 on All That Glitters weighed ~190 places a route and 35 s
+        // before frame 0 (g7v7a replayed: `start_route=33460/690`), where from a known start it weighs under 40
         (None, Some(r)) => {
-            let pts: Vec<Vec3> = grid(r, their.build_distance)
-                .iter()
-                .map(|q| Vec3::new(q.x, g.elevation(q.x, q.z), q.z))
-                .collect();
+            let nearest = |p: &Vec3| Vec3::new(p.x.clamp(r.x0, r.x1), 0.0, p.z.clamp(r.z0, r.z1));
+            if let Some((lab, every, u)) = first_con_of(b, their) {
+                for l in their.options.iter().filter_map(|&o| b.def(o)).filter(|l| l.factory && l.build_speed > 0.0) {
+                    let lab = l.build_time / their.build_speed.max(f32::EPSILON);
+                    for d in l.options.iter().filter_map(|&o| b.def(o)).filter(|d| b.is_fighter(d) && d.speed > 0.0) {
+                        let out = lab + d.build_time / l.build_speed;
+                        for (k, it) in items.iter().enumerate() {
+                            fight[k] = fight[k].min(out + nearest(&it.0).d2(&it.0) / d.speed);
+                        }
+                    }
+                }
+                let w0: Vec<f32> = items.iter().map(|it| least_s(u, &nearest(&it.0), &it.0)).collect();
+                let cons = fleet_times(u, items, &w0, lab + every, every, &vec![false; items.len()], h);
+                let pts: Vec<Vec3> = grid(r, their.build_distance)
+                    .iter()
+                    .map(|q| Vec3::new(q.x, g.elevation(q.x, q.z), q.z))
+                    .collect();
+                let walked = box_walks(b, g, their, &pts, items, h, &walk);
+                walked.into_iter().zip(cons).map(|(a, c)| a.min(c)).collect()
+            } else {
+                let pts: Vec<Vec3> = grid(r, their.build_distance)
+                    .iter()
+                    .map(|q| Vec3::new(q.x, g.elevation(q.x, q.z), q.z))
+                    .collect();
+                box_walks(b, g, their, &pts, items, h, &walk)
+            }
+        }
+        (None, None) => vec![f32::INFINITY; items.len()],
+    };
+    spent(b, "start_their", t_their);
+    (t, fight)
+}
+
+/// Each place's soonest by their commander from the box points `pts`: the fastest box point for each place
+/// Exact, by bounds: no walk is shorter than its least (`least_s`), so the box points are walked nearest first and
+/// stop once the next one's least can't beat the best walk found; a place their side can't build before the horizon
+/// even at its least counts as never (as `lim` and `left_to` read it: past `h` is the same as never). Every box point
+/// to every place was 1,296 path questions a place on Supreme Isthmus (rs276)
+fn box_walks(b: &Brain, _g: &Game, their: &Def, pts: &[Vec3], items: &[Item], h: f32, walk: &dyn Fn(&Def, &Vec3, &Vec3) -> f32) -> Vec<f32> {
+    {
+        {
             let build_s = |it: &Item| it.2 / their.build_speed.max(f32::EPSILON);
             items
                 .iter()
@@ -857,10 +895,7 @@ fn their_times(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h: f32) 
                 })
                 .collect()
         }
-        (None, None) => vec![f32::INFINITY; items.len()],
-    };
-    spent(b, "start_their", t_their);
-    (t, fight)
+    }
 }
 
 /// `prefix` + `scope` as a name that lives for the game: made once per pair (bounded by the parts' names)

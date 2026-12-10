@@ -232,7 +232,10 @@ impl Brain {
                 // meet was force while the new lab's later share was metal at pM, and the delay itself read as a gain
                 // (rs206 f=3660: a second Bot Lab at pM=14.04, `free=0.0 disp=7.3 made=70854 kept=62389`, while the
                 // first one's metal at 4/s already went to Construction Bots; the winners add build power there)
-                let v = made - kept - cost_left - e_bought;
+                // - and what its eyes show, if no lab of ours makes one yet (`eye_info`: v1a52 never saw their base, 26
+                // minutes of `bases=0/1`)
+                let (eyes_v, eyes_note) = self.eye_info(d, left, h, eco.p_m);
+                let v = made + eyes_v - kept - cost_left - e_bought;
                 // - and a lab like one we have is one way to put that metal into the same units: build power at the one we
                 // have is the other, a construction turret any builder of ours can put beside it (the same draw a unit of
                 // build power, `lab_draw` scaled as `job_nano`). Of two ways to the same output the cheaper is the one
@@ -290,7 +293,7 @@ impl Brain {
                 } else {
                     f32::INFINITY
                 };
-                let v = v.min(alt - cost_left - e_bought);
+                let v = v.min(alt + eyes_v - cost_left - e_bought);
                 // at face, metal at 1: the job's record prices pM (`worth / drawn` of the jobs under way), so a lab valued
                 // at pM fed pM itself (rs085: `pM=10.56` at 23:00 with metal stalled and 183 energy/s wasted, extractors
                 // at v=36404 and a converter at 154)
@@ -332,7 +335,7 @@ impl Brain {
                     } else {
                         0.0
                     };
-                    (made_f - kept_f - cost_left).min(alt - cost_left)
+                    (made_f + eyes_v - kept_f - cost_left).min(alt + eyes_v - cost_left)
                 } else {
                     v
                 };
@@ -356,7 +359,7 @@ impl Brain {
                         planned_e = (dm, de);
                     }
                 }
-                let note = format!("[{lab_note} frame={done_part:.2} alt={alt:.0} tur={turret:.2} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} eBought={e_bought:.0} made={made:.0} split={} stakes={:.0} us={:.0} en={:.0}]", b.build_speed + spare, self.split_note.borrow(), crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
+                let note = format!("[{lab_note} frame={done_part:.2} alt={alt:.0} tur={turret:.2} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} eBought={e_bought:.0} made={made:.0} split={} stakes={:.0} us={:.0} en={:.0}{eyes_note}]", b.build_speed + spare, self.split_note.borrow(), crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
                 out.push(Pick {
                     def: opt,
                     pos,

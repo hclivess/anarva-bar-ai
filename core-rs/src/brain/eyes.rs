@@ -1,0 +1,399 @@
+//! Eyes and the pulse: what we see of them, by looking, and what they see of us, taken away.
+//!
+//! Owner, 2026-12-10: "stop fucking estimating and start scouting ... you havent built a single juno yet". v1a52 ended
+//! with `bases=0/1` all game and `guessed=46459 seen=9713` at 26:00: every scout was an army member walking the road,
+//! dead on the way, and the unarmed flying scout an Air Plant makes could not exist. The Air Plant had no site (its
+//! units fly, so it has no ground to walk: `lab_ground` None, `[ANV-LABSITE] search armap ... none` at f=1, kept), and
+//! a unit with no gun and no build power joined nothing that gives orders. BARb stood up to 14 Radar Towers from 3:45
+//! and 4 jammers from 19:40 (v1a52's unit history), each a unit the Juno's pulse kills, and no job kind weighed the
+//! Juno: its weapon is fired by hand (`commandfire`), read as unarmed, so it was neither a tower nor a radar.
+//!
+//! - An eye is a unit made to see: it moves, it sees, it carries no gun and builds nothing (its def's facts). It is
+//!   sent, as it is made and each time it stops, to the point of their side we have looked at least lately per second
+//!   of its flight; the ground it passes is looked at (`Army::looked`), as the walking scout's is.
+//! - The pulse is a weapon fired by hand from a stockpile whose blast kills what the game marks killable by it
+//!   (`customparams.juno_kill` or `mine`; `luarules/gadgets/unit_juno_damage.lua`, which knows the weapon by its name
+//!   `<unit>_juno_pulse`). A shot is worth the units of theirs it kills less ours in the blast: their metal, and for a
+//!   radar the sight of our army it gave them until they build it again.
+
+use crate::brain::{Brain, FPS};
+use crate::defs::{Def, Weapon};
+use crate::game::{Game, Vec3, CMD_STOCKPILE};
+
+/// The hand-fired, stockpiled blast the game's Juno gadget recognises by its weapon name.
+pub(crate) fn pulse_weapon(d: &Def) -> Option<&Weapon> {
+    d.weapons.iter().find(|w| w.manual && w.stockpile && w.name.ends_with("juno_pulse"))
+}
+
+/// A unit the pulse kills (the gadget's own test: `customparams.juno_kill` or `customparams.mine`).
+pub(crate) fn pulse_kills(d: &Def) -> bool {
+    d.param("juno_kill").is_some() || d.param("mine").is_some()
+}
+
+/// A unit made to see: it moves and sees, with no gun and no build power. No step of the army or the builders orders it.
+pub(crate) fn is_eye(d: &Def) -> bool {
+    d.mobile && !d.builder && !d.commander && !d.is_armed() && d.los > 0.0 && d.speed > 0.0
+}
+
+impl Brain {
+    /// The metal of their army we can't place now: what they earned that nothing seen accounts for, up to what their
+    /// labs could have made, less what stands in our sight or radar this moment (the radar job's `unseen_m`).
+    pub(crate) fn unseen_m(&self) -> f32 {
+        let ctx = self.enemy_ctx();
+        let now_m: f32 = self
+            .world
+            .enemies
+            .values()
+            .filter(|e| e.los || e.radar)
+            .filter_map(|e| self.def(e.def))
+            .filter(|d| d.is_armed() && !d.builder && d.mobile)
+            .map(|d| d.cost_m)
+            .sum();
+        (ctx.bound_m - now_m).max(ctx.unknown_m)
+    }
+
+    /// What lab `lab` is worth for the eyes it makes, in metal priced as ours, over the `left` of horizon `h` it stands:
+    /// none if no lab of ours (standing, a frame, or claimed) makes an eye already; else what we can't place of their
+    /// army, seen over its whole side (an eye flies over their base, where a radar never reaches), less its cheapest
+    /// eye. The note says why.
+    pub(crate) fn eye_info(&self, lab: &Def, left: f32, h: f32, p_m: f32) -> (f32, String) {
+        let makes_eye = |l: &Def| l.options.iter().filter_map(|&o| self.def(o)).any(is_eye);
+        let Some(eye) = lab
+            .options
+            .iter()
+            .filter_map(|&o| self.def(o))
+            .filter(|u| is_eye(u))
+            .min_by(|a, b| a.value(self.defs.e_per_m).total_cmp(&b.value(self.defs.e_per_m)))
+        else {
+            return (0.0, String::new());
+        };
+        let have = self.world.own.values().any(|q| self.def(q.def).is_some_and(|qd| qd.factory && makes_eye(qd)))
+            || self.claims.iter().any(|c| self.def(c.0).is_some_and(makes_eye));
+        if have {
+            return (0.0, " eyes=have".into());
+        }
+        let unseen = self.unseen_m();
+        let v = (unseen * left / h.max(f32::EPSILON) - eye.value(self.defs.e_per_m)) * p_m;
+        (v.max(0.0), format!(" eyes={}:unseen={unseen:.0}:{v:.0}", eye.name))
+    }
+
+    /// What killing enemy unit `e` (its def, where it stands) is worth to us, in metal over horizon `h`: its cost, for a
+    /// jammer the sight of their army it gives back to our radar, and for a radar or a scout the metal of our army in its reach, which it places for them until they build it again (its build
+    /// time at their commander's build power after its walk from their base; the radar job prices our own radar's sight the same way).
+    pub(crate) fn pulse_worth(&self, d: &Def, pos: Vec3, h: f32, unseen: f32, side: f32) -> f32 {
+        let mut v = d.value(self.defs.e_per_m);
+        // (owner, 2026-12-10: "JUNO + RADAR HELPS YOU SEE ... SEEING HELPS YOU EVAL AND PLAN") a jammer hides their army
+        // from our radar: killed, what we can't place of their army comes back on radar in the ground it covered (its
+        // share of their side), priced as our radar's sight is (`unseen_m`), until they build it again
+        let again = |d: &Def| {
+            let (bp, sp) = self.def(self.their_com).map_or((0.0, 0.0), |c| (c.build_speed, c.speed));
+            if bp > 0.0 && sp > 0.0 { d.build_time / bp + self.enemy_home.d2(&pos) / sp } else { h }
+        };
+        if d.jammer > 0.0 && h > 0.0 && side > 0.0 {
+            let cover = (std::f32::consts::PI * d.jammer * d.jammer / side).min(1.0);
+            v += unseen * cover * (again(d) / h).min(1.0);
+        }
+        // the sight it gave them of our army: a radar's reach, a scout's eyes (the Juno is "Anti Radar / Jammer /
+        // Minefield / ScoutSpam Weapon", its description in `language/en/units.json`)
+        let sees = d.radar.max(d.los);
+        if sees > 0.0 && h > 0.0 {
+            // again once a builder of theirs walks there from their base and builds it (their commander's speed and
+            // build power: the builder they surely have)
+            let again = again(d);
+            let army: f32 = self
+                .army
+                .members
+                .iter()
+                .filter_map(|u| self.world.own.get(u))
+                .filter(|o| o.pos.d2(&pos) <= sees)
+                .filter_map(|o| self.def(o.def))
+                .map(|q| q.value(self.defs.e_per_m))
+                .sum();
+            v += army * (again / h).min(1.0);
+        }
+        v
+    }
+
+    /// The best `n` blasts of radius `r` at what we know of theirs, taken one after another (each kills what it covers,
+    /// the next aims at what is left), each worth more than `floor`: where, and what it is worth (`pulse_worth` of
+    /// theirs less the same of ours inside it). A unit of theirs only on radar or remembered where it stood counts if it
+    /// stands still; a mobile one only while it is in sight or on radar.
+    pub(crate) fn pulse_aims(&self, g: &Game, r: f32, n: usize, floor: f32, h: f32) -> Vec<(Vec3, f32)> {
+        let unseen = self.unseen_m();
+        // their side: their start box, else the map shared among the teams
+        let side = self
+            .setup
+            .boxes
+            .iter()
+            .find(|(&a, _)| a != g.ally)
+            .map(|(_, b)| (b.x1 - b.x0) * (b.z1 - b.z0))
+            .unwrap_or(self.map.0 * self.map.1 / 2.0);
+        let mut theirs: Vec<(Vec3, f32)> = self
+            .world
+            .enemies
+            .values()
+            .filter_map(|e| self.def(e.def).map(|d| (e, d)))
+            .filter(|(e, d)| pulse_kills(d) && (!d.mobile || e.los || e.radar))
+            .map(|(e, d)| (e.pos, self.pulse_worth(d, e.pos, h, unseen, side)))
+            .collect();
+        let ours: Vec<(Vec3, f32)> = self
+            .world
+            .own
+            .values()
+            .filter_map(|o| self.def(o.def).filter(|d| pulse_kills(d)).map(|d| (o.pos, d.value(self.defs.e_per_m))))
+            .collect();
+        let mut out = Vec::new();
+        while out.len() < n && !theirs.is_empty() {
+            let best = theirs
+                .iter()
+                .map(|&(c, _)| {
+                    let got: f32 = theirs.iter().filter(|t| t.0.d2(&c) <= r).map(|t| t.1).sum();
+                    let lost: f32 = ours.iter().filter(|t| t.0.d2(&c) <= r).map(|t| t.1).sum();
+                    (got - lost, c)
+                })
+                .max_by(|a, b| a.0.total_cmp(&b.0));
+            let Some((v, c)) = best.filter(|b| b.0 > floor) else { break };
+            out.push((c, v));
+            theirs.retain(|t| t.0.d2(&c) > r);
+        }
+        out
+    }
+
+    /// A unit just finished: an eye is sent to look, a pulse starts its first stock.
+    pub(crate) fn eyes_done(&mut self, g: &mut Game, u: i32, d: &Def) {
+        if is_eye(d) {
+            self.army.eyes.insert(u);
+            self.eye_send(g, u);
+        } else if let Some(w) = pulse_weapon(d) {
+            let stock = (w.reload * FPS) as i32;
+            g.custom(u, CMD_STOCKPILE, &[], 0);
+            self.army.pulses.insert(u, g.frame + stock);
+            g.log(&format!("[ANV-PULSE] f={} #{u} up: first stock ready f={}", g.frame, g.frame + stock));
+        }
+    }
+
+    /// Send eye `u` to the point of theirs we have looked at least lately per second of its flight: their labs seen,
+    /// their starts, where fighters of theirs were last seen, and their box on a grid of its sight. Not within the air
+    /// reach of a gun of theirs we know of, nor within its sight of where an eye died after the last look there.
+    pub(crate) fn eye_send(&mut self, g: &mut Game, u: i32) {
+        let f = g.frame;
+        let Some(o) = self.world.own.get(&u) else { return };
+        let Some(d) = self.def(o.def) else { return };
+        let (from, los, speed, name) = (o.pos, d.los, d.speed, d.name.clone());
+        let mut cands: Vec<Vec3> = Vec::new();
+        cands.push(self.enemy_home);
+        cands.extend(self.their_starts.iter().map(|s| s.1));
+        for e in self.world.enemies.values() {
+            if let Some(ed) = self.def(e.def) {
+                if (!ed.mobile && ed.factory) || (ed.mobile && ed.is_armed() && !e.los) {
+                    cands.push(e.pos);
+                }
+            }
+        }
+        if let Some(r) = self.setup.boxes.iter().find(|(&a, _)| a != g.ally).map(|(_, r)| *r) {
+            let step = (2.0 * los).max(f32::EPSILON);
+            let mut x = r.x0 + los;
+            while x < r.x1 {
+                let mut z = r.z0 + los;
+                while z < r.z1 {
+                    cands.push(Vec3::new(x, 0.0, z));
+                    z += step;
+                }
+                x += step;
+            }
+        }
+        // every known gun that can hurt this eye (its target categories and its damage against the eye's armour: a
+        // Grunt's beam hits a Blink for 7 a shot, `can_hit`), where it stands, its reach against the eye and its dps.
+        // Only the guns made for air were weighed (`range_air`): gate sim 2026-12-10, four Blinks in a row flew straight
+        // from home to their start over 47 Grunts and Aggravators and died mid-map, the first at (3626,1769)
+        let hp = d.health;
+        let guns: Vec<(Vec3, f32, f32)> = self
+            .world
+            .enemies
+            .values()
+            .filter_map(|e| {
+                let ed = self.def(e.def)?;
+                let dps = self.defs.dps(ed, d);
+                (dps > 0.0).then(|| (e.pos, self.defs.range_vs(ed, d), dps))
+            })
+            .collect();
+        // where an eye died and nothing has looked since stands as a gun it could not live through, out to its sight
+        // (what killed it stood where it saw): the next one flies round it, as a player's second scout takes the edge
+        let mut guns = guns;
+        for (q, df) in &self.army.eye_dead {
+            let looked = self.army.looked.iter().filter(|(l, r, _)| l.d2(q) < *r).map(|l| l.2).max().unwrap_or(i32::MIN);
+            if *df > looked {
+                guns.push((*q, los, hp * speed / los.max(f32::EPSILON)));
+            }
+        }
+        // the damage taken flying the leg a..b: each gun's chord through its reach, flown at the eye's speed
+        let leg = |a: &Vec3, b: &Vec3| -> f32 {
+            let (dx, dz) = (b.x - a.x, b.z - a.z);
+            let l2 = dx * dx + dz * dz;
+            guns.iter()
+                .map(|(q, r, dps)| {
+                    let t = if l2 > 0.0 { (((q.x - a.x) * dx + (q.z - a.z) * dz) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                    let (cx, cz) = (a.x + t * dx - q.x, a.z + t * dz - q.z);
+                    let h2 = r * r - (cx * cx + cz * cz);
+                    if h2 <= 0.0 {
+                        return 0.0;
+                    }
+                    // the chord's length, cut to the leg's own
+                    let l = l2.sqrt();
+                    let along = (t * l - h2.sqrt()).max(0.0);
+                    let till = (t * l + h2.sqrt()).min(l);
+                    (till - along).max(0.0) / speed.max(f32::EPSILON) * dps
+                })
+                .sum()
+        };
+        // the ways there: straight, or by a turn at one of the map's corners or the two corners of the box the trip spans
+        // (a player flies a scout round an army, along the edge); the way taken is the quickest it lives through
+        let (mw, mh) = g.map_size();
+        let turns = |p: &Vec3| -> Vec<Vec3> {
+            let mut v = vec![Vec3::new(p.x, 0.0, from.z), Vec3::new(from.x, 0.0, p.z)];
+            for (x, z) in [(los, los), (mw - los, los), (los, mh - los), (mw - los, mh - los)] {
+                v.push(Vec3::new(x, 0.0, z));
+            }
+            v
+        };
+        let way = |p: &Vec3| -> Option<(f32, Option<Vec3>, f32)> {
+            let mut best: Option<(f32, Option<Vec3>, f32)> = None;
+            let straight = leg(&from, p);
+            if straight < hp {
+                best = Some((from.d2(p), None, straight));
+            }
+            for w in turns(p) {
+                let dmg = leg(&from, &w) + leg(&w, p);
+                let dist = from.d2(&w) + w.d2(p);
+                if dmg < hp && best.as_ref().is_none_or(|b| dist < b.0) {
+                    best = Some((dist, Some(w), dmg));
+                }
+            }
+            best
+        };
+        let last_look = |p: &Vec3| {
+            self.army
+                .looked
+                .iter()
+                .filter(|(l, r, _)| l.d2(p) < *r)
+                .map(|l| l.2)
+                .max()
+        };
+        let best = cands
+            .into_iter()
+            .filter(|p| !guns.iter().any(|(q, r, _)| q.d2(p) <= *r))
+            .filter(|p| {
+                let lf = last_look(p).unwrap_or(i32::MIN);
+                !self.army.eye_dead.iter().any(|(q, df)| *df > lf && q.d2(p) <= los)
+            })
+            .filter_map(|p| {
+                let (dist, via, dmg) = way(&p)?;
+                let age = (f - last_look(&p).unwrap_or(0)) as f32 / FPS;
+                let fly = (dist / speed.max(f32::EPSILON)).max(1.0 / FPS);
+                Some((age / fly, p, via, dmg))
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((score, at, via, dmg)) = best else {
+            g.log(&format!(
+                "[ANV-EYE] f={f} #{u} nowhere to look: every point of theirs within a gun's reach, where an eye died, or past guns it can't live through (guns={})",
+                guns.len()
+            ));
+            return;
+        };
+        let at = Vec3::new(at.x, g.elevation(at.x, at.z), at.z);
+        match via {
+            Some(w) => {
+                g.move_to(u, Vec3::new(w.x, g.elevation(w.x, w.z), w.z), 0);
+                g.move_to(u, at, crate::game::OPT_SHIFT);
+            }
+            None => {
+                g.move_to(u, at, 0);
+            }
+        }
+        self.army.eye_to.insert(u, (at, f));
+        g.log(&format!(
+            "[ANV-EYE] f={f} #{u} {} to ({:.0},{:.0}) via={} d={:.0} age/s={score:.2} dmg={dmg:.0}/{hp:.0} guns={} looked={}",
+            name,
+            at.x,
+            at.z,
+            via.map_or("-".to_string(), |w| format!("({:.0},{:.0})", w.x, w.z)),
+            from.d2(&at),
+            guns.len(),
+            self.army.looked.len()
+        ));
+    }
+
+    /// An eye that stopped (there, or its order ended) looks where it stands and goes on.
+    pub(crate) fn eye_idle(&mut self, g: &mut Game, u: i32) {
+        // (sent this frame already: the idle that follows a finished unit's first order is no new stop)
+        if !self.army.eyes.contains(&u) || self.army.eye_to.get(&u).is_some_and(|t| t.1 == g.frame) {
+            return;
+        }
+        if let Some((o, los)) = self.world.own.get(&u).and_then(|o| self.def(o.def).map(|d| (o.pos, d.los))) {
+            Self::look_at(&mut self.army.looked, o, los, g.frame);
+        }
+        self.eye_send(g, u);
+    }
+
+    /// An eye died: where it died holds the points within its sight until a look there is newer.
+    pub(crate) fn eye_dead(&mut self, g: &Game, u: i32) {
+        if self.army.eyes.remove(&u) {
+            if let Some(o) = self.world.own.get(&u) {
+                self.army.eye_dead.push((o.pos, g.frame));
+                g.log(&format!("[ANV-EYE] f={} #{u} dead at ({:.0},{:.0})", g.frame, o.pos.x, o.pos.z));
+            }
+            self.army.eye_to.remove(&u);
+        }
+        self.army.pulses.remove(&u);
+    }
+
+    /// Each look: the eyes mark the ground they pass (each time one has moved a sight past its last mark), and a pulse
+    /// whose stock is ready fires at the best blast worth its shot, then stocks the next. A ready pulse with nothing
+    /// worth its shot waits for what it can kill to change (the count of killable units of theirs we know).
+    pub(crate) fn eyes_step(&mut self, g: &mut Game) {
+        let f = g.frame;
+        let eyes: Vec<(Vec3, f32)> = self
+            .army
+            .eyes
+            .iter()
+            .filter_map(|u| self.world.own.get(u))
+            .filter_map(|o| self.def(o.def).map(|d| (o.pos, d.los)))
+            .collect();
+        for (pos, los) in eyes {
+            if !self.army.looked.iter().any(|(l, r, _)| l.d2(&pos) < r.min(los) / 2.0) {
+                Self::look_at(&mut self.army.looked, pos, los, f);
+            }
+        }
+        let ready: Vec<i32> = self.army.pulses.iter().filter(|(_, &t)| f >= t).map(|(&u, _)| u).collect();
+        if ready.is_empty() {
+            return;
+        }
+        let known = self
+            .world
+            .enemies
+            .values()
+            .filter(|e| self.def(e.def).is_some_and(pulse_kills))
+            .count();
+        if self.army.pulse_key == Some(known) {
+            return;
+        }
+        let h = self.horizon(g);
+        for u in ready {
+            let Some(w) = self.world.own.get(&u).and_then(|o| self.def(o.def)).and_then(pulse_weapon).cloned() else {
+                self.army.pulses.remove(&u);
+                continue;
+            };
+            let shot = w.cost_e / self.defs.e_per_m.max(f32::EPSILON);
+            let Some(&(at, v)) = self.pulse_aims(g, w.aoe, 1, shot, h).first() else {
+                g.log(&format!("[ANV-PULSE] f={f} #{u} holds: nothing of theirs worth a shot ({shot:.0}) in a blast of {:.0}, {known} killable known", w.aoe));
+                self.army.pulse_key = Some(known);
+                continue;
+            };
+            g.dgun_pos(u, at);
+            g.custom(u, CMD_STOCKPILE, &[], 0);
+            self.army.pulses.insert(u, f + (w.reload * FPS) as i32);
+            self.army.pulse_key = None;
+            g.log(&format!("[ANV-PULSE] f={f} #{u} fires at ({:.0},{:.0}) worth={v:.0} shot={shot:.0} r={:.0} known={known}", at.x, at.z, w.aoe));
+        }
+    }
+}

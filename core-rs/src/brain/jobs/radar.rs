@@ -88,17 +88,7 @@ impl Brain {
             //   three 1v1 winners on Comet Catcher Remake 1.8 had one by 2:45-3:34). What a look shows is the metal they
             //   earned that nothing seen accounts for, up to what their labs could have made (`bound_m`), less what
             //   stands in our sight or radar now
-            let ctx = self.enemy_ctx();
-            let now_m: f32 = self
-                .world
-                .enemies
-                .values()
-                .filter(|e| e.los || e.radar)
-                .filter_map(|e| self.def(e.def))
-                .filter(|d| d.is_armed() && !d.builder && d.mobile)
-                .map(|d| d.cost_m)
-                .sum();
-            let unseen_m = (ctx.bound_m - now_m).max(ctx.unknown_m);
+            let unseen_m = self.unseen_m();
             let way = self.home.d2(&self.enemy_home).max(f32::EPSILON);
             let front = self
                 .world

@@ -272,8 +272,10 @@ fn weapon(g: &Game, wd: i32) -> Weapon {
     }
     let stockpile = cb!(g, WeaponDef_isStockpileable, wd);
     let reload = cb!(g, WeaponDef_getReload, wd);
+    // the stock time comes in frames (Recoil `WeaponDef::stockpileTime`, read as `stockpiletime x GAME_SPEED`), the
+    // reload in seconds: compared raw, the Juno's 75 s stock read as 2,250 s and no shot fitted any horizon
     let reload = if stockpile {
-        reload.max(cb!(g, WeaponDef_getStockpileTime, wd))
+        reload.max(cb!(g, WeaponDef_getStockpileTime, wd) / 30.0)
     } else {
         reload
     };

@@ -234,6 +234,11 @@ pub struct Def {
     pub slope_mod: f32,
     pub speed_class: i32,
     pub depth_mod: Vec<f32>,
+    /// killed by a pulse (`customparams.juno_kill` or `mine`: BAR's `unit_juno_damage.lua`)
+    pub pulse_kill: bool,
+    /// a hand-fired, stockpiled pulse (a weapon named `*juno_pulse`, as the gadget knows it): its blast radius (the
+    /// engine's damage area) and the seconds one stock takes
+    pub pulse: Option<(f32, f32)>,
     pub make: [f32; 2],
     pub upkeep: [f32; 2],
     pub extracts: f32,
@@ -318,7 +323,19 @@ fn load_def(f: &Facts, d: i32) -> Def {
             })
         })
         .collect();
+    let pulse = (0..mounts).find_map(|i| {
+        let w = f.n(&format!("UnitDef_WeaponMount_getWeaponDef {d} {i}")) as i32;
+        let name = f.get(&format!("WeaponDef_getName {w}")).and_then(|a| fields(a).first().map(|s| s.get(1..).unwrap_or("").to_string())).unwrap_or_default();
+        let manual = f.n(&format!("WeaponDef_isManualFire {w}")) != 0.0;
+        let stock = f.n(&format!("WeaponDef_isStockpileable {w}")) != 0.0;
+        (manual && stock && name.ends_with("juno_pulse")).then(|| {
+            let t = (f.n(&format!("WeaponDef_getReload {w}")) as f32).max(f.n(&format!("WeaponDef_getStockpileTime {w}")) as f32 / FPS);
+            (f.n(&format!("WeaponDef_getAreaOfEffect {w}")) as f32, t)
+        })
+    });
     Def {
+        pulse_kill: params.iter().any(|p| p.0 == "juno_kill" || p.0 == "mine"),
+        pulse,
         name: f.get(&format!("UnitDef_getName {d}")).and_then(|a| fields(a).first().map(|s| s[1..].to_string())).unwrap_or_default(),
         cost: [r("getCost", 0), r("getCost", 1)],
         power: {
@@ -650,6 +667,11 @@ pub struct Play {
     mid: HashMap<i32, [f32; 3]>,
     pub misses: BTreeMap<String, u32>,
     pub kills: Vec<(i32, i32, i32, i32)>,
+    /// each pulse's next stock (frame), from its first stockpile order; and the kills its blasts made, taken as hits by
+    /// the next combat step (BAR's `unit_juno_damage.lua` destroys what the blast reaches; the shot's metal and energy
+    /// draw is not modelled)
+    pub pulse_ready: BTreeMap<i32, i32>,
+    pub pulse_hits: Vec<(i32, i32, f32, i32)>,
     /// damage dealt by each unit type: (shooting team, shooter def) -> (hp taken off, no overkill; that hp in the hit unit's
     /// metal), summed over the game, as the harness widget sums it into `live_dmg_hist.txt` (the live page's `dmg` view)
     pub dealt: BTreeMap<(i32, i32), (f64, f64)>,
@@ -797,6 +819,8 @@ impl Play {
             mid: Default::default(),
             misses: BTreeMap::new(),
             kills: Vec::new(),
+            pulse_ready: BTreeMap::new(),
+            pulse_hits: Vec::new(),
             dealt: BTreeMap::new(),
             truth: Vec::new(),
             draw: BTreeMap::new(),
@@ -2599,7 +2623,7 @@ impl Play {
         if ids.is_empty() {
             return;
         }
-        let mut hits: Vec<(i32, i32, f32, i32)> = Vec::new();
+        let mut hits: Vec<(i32, i32, f32, i32)> = std::mem::take(&mut self.pulse_hits);
 
         for u in ids {
             if self.calm.get(&u).is_some_and(|&c| c > f) {
@@ -3248,7 +3272,33 @@ impl Play {
             COMMAND_UNIT_CUSTOM => {
                 let c = &*(data as *const SCustomUnitCommand);
                 // BAR's set-target on one unit: replaces the unit's target, leaves its orders (others: nothing modelled)
-                if c.cmdId == crate::game::CMD_UNIT_SET_TARGET && c.params_size == 1 {
+                let pulse = self.units.get(&c.unitId).filter(|x| x.team == team && x.built).map(|x| x.def);
+                let pulse = pulse.and_then(|d| self.def(d).pulse);
+                if let (Some((_, t)), true) = (pulse, c.cmdId == crate::game::CMD_STOCKPILE) {
+                    let f = self.frame;
+                    self.pulse_ready.entry(c.unitId).or_insert(f + (t * FPS) as i32);
+                } else if let (Some((r, t)), true) = (pulse, c.cmdId == crate::game::CMD_MANUALFIRE && c.params_size == 3) {
+                    let f = self.frame;
+                    if self.pulse_ready.get(&c.unitId).is_some_and(|&at| f >= at) {
+                        let p = std::slice::from_raw_parts(c.params, 3);
+                        let at = [p[0], p[1], p[2]];
+                        let near: Vec<(i32, i32, f32)> = self
+                            .units
+                            .values()
+                            .filter(|x| self.foe(team, x.team) && d2(&x.pos, &at) <= r)
+                            .map(|x| (x.id, x.def, x.hp + 1.0))
+                            .collect();
+                        let mut kill: Vec<(i32, f32)> = Vec::new();
+                        for (e, d, hp) in near {
+                            if self.def(d).pulse_kill {
+                                kill.push((e, hp));
+                            }
+                        }
+                        self.truth.push(format!("pulse {f} {team} {} {:.0} {:.0} {}", c.unitId, at[0], at[2], kill.len()));
+                        self.pulse_hits.extend(kill.into_iter().map(|(e, hp)| (e, c.unitId, hp, -1)));
+                        self.pulse_ready.insert(c.unitId, f + (t * FPS) as i32);
+                    }
+                } else if c.cmdId == crate::game::CMD_UNIT_SET_TARGET && c.params_size == 1 {
                     let t = *c.params as i32;
                     if let Some(x) = self.units.get_mut(&c.unitId).filter(|x| x.team == team) {
                         x.aim = Some(t);

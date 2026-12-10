@@ -155,6 +155,15 @@ pub struct Army {
     /// of, so the waiting is ours
     pub raid_leg: Option<Vec3>,
     pub raid_legs: std::collections::VecDeque<Vec3>,
+    /// the eyes: units made to see (`eyes::is_eye`), each sent where we have looked least lately per second of its
+    /// flight (`Brain::eye_send`), with where and when it was sent, and where eyes died and when
+    pub eyes: BTreeSet<i32>,
+    pub eye_to: BTreeMap<i32, (Vec3, i32)>,
+    pub eye_dead: Vec<(Vec3, i32)>,
+    /// the pulses (`eyes::pulse_weapon`): the frame each one's stock is ready, and the count of killable units of
+    /// theirs known when the ready ones last found nothing worth a shot (they wait for it to change)
+    pub pulses: BTreeMap<i32, i32>,
+    pub pulse_key: Option<usize>,
 }
 
 impl Army {
@@ -263,6 +272,19 @@ pub fn share(ours: f32, theirs: f32) -> f32 {
     } else {
         a / (a + b)
     }
+}
+
+/// Our force at a post against what it fights there: the guard (their mix) and the raider (its own kind). Our damage
+/// is what it deals over the time it takes to kill both, each at our rate against it: weighed against the whole mix
+/// alone, a post of 12 read `a=2269` against `gs=2212` and was kept on a Poison Arrow it needed 563 s to kill
+/// (`t_fight=563`), counted as covering it while it killed two labs, nine Construction Bots and the Solars round them
+/// (v1a52 f=53767-55500, 29:50-30:35), and the body walked 3,000 away to Negotiators
+pub fn facing(mix: Force, rd: Force, g_hp: f32, r_hp: f32) -> Force {
+    let t = g_hp / mix.dps.max(f32::EPSILON) + r_hp / rd.dps.max(f32::EPSILON);
+    if g_hp + r_hp <= 0.0 {
+        return mix;
+    }
+    Force { dps: (g_hp + r_hp) / t.max(f32::EPSILON), hp: mix.hp }
 }
 
 /// What the armies fight over: both economies' income over the horizon (the value an extractor is built for), theirs
@@ -3655,6 +3677,8 @@ impl Brain {
         self.time_part("army.raidp", tp);
         self.scout(g);
         self.time_part("army.scout", tp);
+        self.eyes_step(g);
+        self.time_part("army.eyes", tp);
         alive.into_iter().filter(|u| !self.army.away(u)).collect()
     }
 
@@ -4001,14 +4025,9 @@ impl Brain {
             // remember and the ones we have not seen alike (rs258 f=4080: Grunt #955 last seen 1828 off at their side, its
             // disc grazing the reach, counted as a second Grunt at our middle extractor - `gs=274` - and our one Pawn never
             // went for the one Grunt that killed it)
-            let guard_in = |p: Vec3,
-                            t_arrive: f32,
-                            react: f32,
-                            from: Option<Vec3>,
-                            army: bool,
-                            mine: &dyn Fn(Vec3) -> bool,
-                            unseen_here: bool|
-             -> Force {
+            // the kinds of theirs at p by then, each by how much of it is there: what the guard is made of, and so what a
+            // post there fights (`facing`)
+            let guard_kinds = |p: Vec3, t_arrive: f32, react: f32, army: bool, mine: &dyn Fn(Vec3) -> bool| -> Vec<(i32, f32)> {
                 let mut m: Vec<(i32, f32)> = Vec::new();
                 for e in &groups {
                     if !mine(e.pos) {
@@ -4036,7 +4055,17 @@ impl Brain {
                         m.push((e.def, w));
                     }
                 }
-                let mut fg = force_us(&m);
+                m
+            };
+            let guard_in = |p: Vec3,
+                            t_arrive: f32,
+                            react: f32,
+                            from: Option<Vec3>,
+                            army: bool,
+                            mine: &dyn Fn(Vec3) -> bool,
+                            unseen_here: bool|
+             -> Force {
+                let mut fg = force_us(&guard_kinds(p, t_arrive, react, army, mine));
                 // what of their army we have not seen stands where it comes from, their base, and defends what it reaches
                 // before we do (rs033: every raid read here=0 from seen units alone; the army went in 1-14 at a time and
                 // lost 2103 metal for 89)
@@ -4079,6 +4108,12 @@ impl Brain {
             let guard = |p: Vec3, t_arrive: f32| guard_from(p, t_arrive, None);
             let guard_react = |p: Vec3, t_arrive: f32, react: f32, from: Option<Vec3>| {
                 guard_in(p, t_arrive, react, from, false, &|_| true, true)
+            };
+            // what a post at p fights besides its raider: the kinds there by then, or their whole mix where none is seen
+            // (what comes unseen comes from all they have)
+            let local = |p: Vec3, t_arrive: f32, react: f32| -> Vec<(i32, f32)> {
+                let k = guard_kinds(p, t_arrive, react, false, &|_| true);
+                if k.is_empty() { self.enemy_mix() } else { k }
             };
             // the raider itself at a post, at what posts against its kind have shown it takes (`post_need`): the part of
             // it the guard leaves out, a raider still walking in. One sum for the rule that sends a post and the one that
@@ -4315,7 +4350,6 @@ impl Brain {
                     };
                     let t_raider =
                         (e_pos.d2(&at) - rd.range_ground - u).max(0.0) / rd.speed.max(f32::EPSILON);
-                    let a = self.force_of(&picked, &mix).strength();
                     // the fight is when both are there: the later of our members' arrival and the raider's, then the fight.
                     // Counted to our arrival alone, a raider 46 s off read as met by one Pawn while its group came with it
                     // (gate07 f=30007: `kept ... n=1 gs=35-40 t_fight=9 t_raider=39-46`)
@@ -4327,10 +4361,10 @@ impl Brain {
                         ),
                         None => (0.0, t_u.max(t_raider) + t_fight, f32::INFINITY),
                     };
-                    let gs = {
-                        let (g0, r) = (guard_react(at, t_meet, react.max(0.0), Some(c)), raider_at(rid, at, t_meet, react.max(0.0)));
-                        Force { dps: g0.dps + r.dps, hp: g0.hp + r.hp }.strength()
-                    };
+                    let (g0, r) = (guard_react(at, t_meet, react.max(0.0), Some(c)), raider_at(rid, at, t_meet, react.max(0.0)));
+                    let gs = Force { dps: g0.dps + r.dps, hp: g0.hp + r.hp }.strength();
+                    // weighed on what it fights there (`facing`), as the posting rule sends it
+                    let a = facing(self.force_of(&picked, &local(at, t_meet, react.max(0.0))), self.force_of(&picked, &[(rd.id, 1.0)]), g0.hp, r.hp).strength();
                     let t_back = c_body.d2(&at) / slowest.max(f32::EPSILON);
                     if meet && (chase || shot_at.is_some()) && guarded.is_some() && a <= gs {
                         chase = false;
@@ -4391,7 +4425,8 @@ impl Brain {
                     let rd_mix = [(rd.id, 1.0)];
                     let stand = self.stand_at(at, rd);
                     let stand_p: Vec<(i32, f32)> = stand.iter().map(|s| (s.0, s.1)).collect();
-                    let (mut f_mix, mut f_rd) = (self.force_of(&stand_p, &mix), self.force_of(&stand_p, &rd_mix));
+                    let at_mix = local(at, t_meet, react.max(0.0));
+                    let (mut f_mix, mut f_rd) = (self.force_of(&stand_p, &at_mix), self.force_of(&stand_p, &rd_mix));
                     let (mut m_k, mut loss_k) = (stand_m, f32::INFINITY);
                     let mut order: Vec<(i32, i32, f32)> = group
                         .iter()
@@ -4403,7 +4438,7 @@ impl Brain {
                     for (u, def, t_ui) in order {
                         let Some(d) = self.def(def) else { continue };
                         let one = [(def, 1.0)];
-                        let (um_mix, um_rd) = (self.force_of(&one, &mix), self.force_of(&one, &rd_mix));
+                        let (um_mix, um_rd) = (self.force_of(&one, &at_mix), self.force_of(&one, &rd_mix));
                         let w_mix = Force { dps: f_mix.dps + um_mix.dps, hp: f_mix.hp + um_mix.hp };
                         let w_rd = Force { dps: f_rd.dps + um_rd.dps, hp: f_rd.hp + um_rd.hp };
                         let t_f = rd.health / w_rd.dps.max(f32::EPSILON);
@@ -4411,11 +4446,9 @@ impl Brain {
                         if let Some(end) = end_at {
                             t_m = t_m.min((end - f) as f32 / FPS);
                         }
-                        let a_k = w_mix.strength();
-                        let gs_k = {
-                            let (g0, r) = (guard_react(at, t_m, react.max(0.0), Some(c)), raider_at(rid, at, t_m, react.max(0.0)));
-                            Force { dps: g0.dps + r.dps, hp: g0.hp + r.hp }.strength()
-                        };
+                        let (g0, r) = (guard_react(at, t_m, react.max(0.0), Some(c)), raider_at(rid, at, t_m, react.max(0.0)));
+                        let gs_k = Force { dps: g0.dps + r.dps, hp: g0.hp + r.hp }.strength();
+                        let a_k = facing(w_mix, w_rd, g0.hp, r.hp).strength();
                         let um = d.value(self.defs.e_per_m);
                         let l = if a_k > gs_k {
                             (m_k + um) * (1.0 - (1.0 - (gs_k / a_k).powi(2)).max(0.0).sqrt())
@@ -6110,13 +6143,12 @@ impl Brain {
                 // sight far from ours, read as none of itself: v1a02 12:00-19:00, `gs=2-126`, 526 of 1,076 posts sent one unit
                 // (`f=26737 #27664 at (1392,2720) n=1 of 20 save=25763 held=195 gs=39` against an 820-hp Gator), 27
                 // extractors lost, Gator #3575 alive 4:27 to the end with 12 kills. The part of it the guard left out is added
-                let with_raider = |g: Force, t_arrive: f32, react: f32| -> Force {
-                    let r = raider_at(rid, at, t_arrive, react);
-                    Force {
-                        dps: g.dps + r.dps,
-                        hp: g.hp + r.hp,
-                    }
+                // the guard and the raider at the post, each kept apart: what they deal is summed, and what we deal is
+                // weighed on each (`facing`)
+                let with_raider = |g: Force, t_arrive: f32, react: f32| -> (Force, Force) {
+                    (g, raider_at(rid, at, t_arrive, react))
                 };
+                let sum = |(g, r): (Force, Force)| Force { dps: g.dps + r.dps, hp: g.hp + r.hp };
                 let mut gs = 0.0f32;
                 let mut near: Vec<(i32, f32, f32, f32)> = alive
                     .iter()
@@ -6166,13 +6198,17 @@ impl Brain {
                 // grew with the square of the army (rs266 57:00 replayed: `army.icpt=5681/1919` ms a game minute)
                 let mix = self.enemy_mix();
                 let rd_mix: Vec<(i32, f32)> = raider.map_or(Vec::new(), |rd| vec![(rd.id, 1.0)]);
-                let mut f_mix = self.force_of(&picked, &mix);
+                // the post is weighed on what it fights at `at` over the longest it may stand there (`local`), the body
+                // on their whole mix
+                let at_mix = local(at, t_kill, 0.0);
+                let mut f_mix = self.force_of(&picked, &at_mix);
                 let mut f_rd = self.force_of(&picked, &rd_mix);
                 if !picked.is_empty() {
-                    let a = f_mix.strength();
                     let t_fight = raider.map_or(0.0, |rd| rd.health / f_rd.dps.max(f32::EPSILON));
                     win = (t_raider + t_fight).min(t_kill);
-                    gs = with_raider(guard_from(at, win, Some(c)), win, 0.0).strength();
+                    let gr = with_raider(guard_from(at, win, Some(c)), win, 0.0);
+                    gs = sum(gr).strength();
+                    let a = facing(f_mix, f_rd, gr.0.hp, gr.1.hp).strength();
                     if a > gs {
                         loss = m * (1.0 - (1.0 - (gs / a).powi(2)).sqrt());
                     }
@@ -6221,8 +6257,7 @@ impl Brain {
                     let left = self.force_of(&rest_left, &mix);
                     let price_whole = if f_thr > 0.0 { f_w * (holds(body) - holds(left)).max(0.0) } else { 0.0 };
                     picked.push((def, 1.0));
-                    let (with_mix, with_rd) = (self.force_of(&picked, &mix), self.force_of(&picked, &rd_mix));
-                    let a = with_mix.strength();
+                    let (with_mix, with_rd) = (self.force_of(&picked, &at_mix), self.force_of(&picked, &rd_mix));
                     let t_fight =
                         raider.map_or(0.0, |rd| rd.health / with_rd.dps.max(f32::EPSILON));
                     let t_meet = (t_u.max(t_raider) + t_fight).min(t_kill);
@@ -6238,7 +6273,9 @@ impl Brain {
                     // whole time to kill, two Catapults (range 1350) read `held=79205` against `save=18462 loss=787` at
                     // `t_kill=162` and were skipped 696 times; they killed 24,611 and took 69 damage (v1a51 26:56-34:00)
                     let away = (t_meet + t_u).min(t_kill);
-                    let gs_new = with_raider(guard_react(at, t_meet, react, Some(c)), t_meet, react).strength();
+                    let gr = with_raider(guard_react(at, t_meet, react, Some(c)), t_meet, react);
+                    let gs_new = sum(gr).strength();
+                    let a = facing(with_mix, with_rd, gr.0.hp, gr.1.hp).strength();
                     let l = if a > gs_new {
                         (m + um) * (1.0 - (1.0 - (gs_new / a).powi(2)).sqrt())
                     } else {

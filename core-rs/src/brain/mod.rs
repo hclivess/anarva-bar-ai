@@ -5,6 +5,7 @@ pub mod army;
 pub mod budget;
 pub mod econ;
 pub mod est;
+pub mod eyes;
 pub mod ground;
 pub mod jobs;
 pub mod memo;
@@ -868,7 +869,14 @@ impl Brain {
         let map = g.map_size();
         let setup = Setup::read(&g.setup_script(), map.0, map.1);
         let side = |t: i32| setup.sides.get(&t).cloned().unwrap_or_default();
-        let our_com = commander_of(&defs, &side(g.team));
+        // a lobby's `Random` faction names no commander in the script: the side the engine drew for us is asked then (the
+        // owner's 7v7 on All That Glitters, 2026-12-10: every Anarva `ourCom=-`, the start sent at (0,0) and the ground
+        // read on frame 1, 0.9 s each)
+        let our_side = match side(g.team) {
+            s if s.is_empty() || s.eq_ignore_ascii_case("random") => g.team_side(g.team),
+            s => s,
+        };
+        let our_com = commander_of(&defs, &our_side);
         // the engine's spot is the metal's centre; where an extractor does not fit there (the map's edge), a player puts
         // it where it fits and still reaches the metal - the nearest buildable site inside the extractor's reach
         // (rs109, Hooked 1.1.1: the corner spot by our start at (3024,48) was never offered, all game; players build it
@@ -1299,7 +1307,9 @@ impl Brain {
             // a player's reasoning about the other start: their best start against ours anywhere in our box, then ours
             // against that, then theirs against ours - each a best reply to the other's single start (a start valued
             // against every point of the other box at once put each side's commander on every spot first, rs131)
+            let t0 = std::time::Instant::now();
             let first = b.best_start(g, theirs, (ours, None), tc, oc, &[]).0 .1;
+            let t_first = t0.elapsed().as_secs_f64() * 1e3;
             let first = Vec3::new(first.x, g.elevation(first.x, first.z), first.z);
             let mine = ours
                 .map(|r| {
@@ -1308,7 +1318,9 @@ impl Brain {
                          .1
                 })
                 .map(|m| Vec3::new(m.x, g.elevation(m.x, m.z), m.z));
+            let t_mine = t0.elapsed().as_secs_f64() * 1e3 - t_first;
             let starts = b.start_values(g, theirs, (ours, mine), tc, oc);
+            let t_values = t0.elapsed().as_secs_f64() * 1e3 - t_first - t_mine;
             let n = starts.len();
             let (v, p) = starts
                 .first()
@@ -1338,6 +1350,12 @@ impl Brain {
                     .map(|(v, p)| (v, Vec3::new(p.x, g.elevation(p.x, p.z), p.z)))
                     .collect()
             };
+            // what each step of the guess cost (the owner's 7v7 on All That Glitters, 2026-12-10: 37 s before frame 0)
+            g.log(&format!(
+                "[ANV-THEIRSTART] ms: theirs={t_first:.0} ours={t_mine:.0} values={t_values:.0} players={:.0} n_their={n_their} parts {}",
+                t0.elapsed().as_secs_f64() * 1e3 - t_first - t_mine - t_values,
+                b.job_ms.borrow().iter().filter(|(k, _)| k.starts_with("start_") || k.starts_with("walk") || **k == "path").map(|(k, (t, c))| format!("{k}={t:.0}/{c}")).collect::<Vec<_>>().join(" ")
+            ));
             // a value below zero is a start too: what the other side holds counts against it (start.rs), so any weighed
             // candidate stands (rs128: v=-182 left the assumed start at the box centre)
             // (the first the game allows: a start it refuses is not where they stand)
@@ -3323,9 +3341,13 @@ impl Brain {
             self.army.join(u);
             *self.force_cache.borrow_mut() = None;
         }
+        // an eye is sent to look, a pulse starts its stock: neither joins the army nor builds
+        self.eyes_done(g, u, &d);
     }
 
     pub fn on_idle(&mut self, g: &mut Game, u: i32) {
+        // an eye that stopped looks where it stands and goes on
+        self.eye_idle(g, u);
         // a party member at its leg: the party walks on once all are there
         if self.army.raid.contains_key(&u) {
             self.raid_gather(g);
@@ -3515,6 +3537,7 @@ impl Brain {
                 self.did.entry((k, by)).or_default().1 += m;
             }
         }
+        self.eye_dead(g, u);
         self.world.own_destroyed(g, &self.defs, u, attacker);
         self.army.leave(u);
         *self.force_cache.borrow_mut() = None;

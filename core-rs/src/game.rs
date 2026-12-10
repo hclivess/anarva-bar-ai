@@ -1306,6 +1306,11 @@ impl Game {
         cstr(cb!(self, Game_getSetupScript))
     }
 
+    /// The faction the engine gave team `t` (a lobby's `Random` side is drawn by then: the script still says `Random`)
+    pub fn team_side(&self, t: c_int) -> String {
+        cstr(cb!(self, Game_getTeamSide, t))
+    }
+
     // ---- features ----------------------------------------------------------------------------------------------
     /// The feature's facts, read once while it lasts (def, place, share left); None for one gone (def -1)
     pub fn feature_facts(&self, f: c_int) -> Option<FeatFacts> {

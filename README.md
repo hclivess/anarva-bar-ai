@@ -145,7 +145,9 @@ Examples of what that means in practice:
 | Strength | each known enemy unit counted once, on the same Lanchester measure as ours: sqrt(dps × health). A commander's D-gun counts at most the target's health per shot, no faster than its reload or than the energy income pays for the shot (rs124: BARb's commander D-gunned our attack while it read as one tenth of its force) |
 | When to tech | the upgrades' return over the producer life measured in this game (each upgrade earns from when it stands, at all our build power) must beat what the same metal buys as army |
 | Reclaiming our own plants | only when a plant we can build now (not vent-bound) makes more energy per metal, and energy stays in surplus without it |
-| Faction | from the commander that actually spawned: a random side resolves only then |
+| Faction | from the commander that actually spawned: a random side resolves only then. Before frame 0 (the start), a lobby's `Random` side is read as the engine drew it (`Game::team_side`), not from the script: the script still says `Random`, and the start was sent to (0,0) with no commander known (the owner's 7v7 on All That Glitters, 2026-12-10) |
+| Seeing them | an eye is a unit made to see (it moves and sees, no gun, builds nothing: its def's facts), sent each time it is made or stops to the point of their side looked at least lately per second of its flight (`[ANV-EYE]`); the Air Plant searches one facing (its units fly, so it has no door) |
+| The Juno's pulse | a building whose hand-fired, stockpiled blast kills what the game marks killable by it (`customparams.juno_kill` or `mine`): a shot is worth the metal it kills of theirs, and for a radar or jammer the sight of our army it gave them, less ours in the blast; fired when one is worth its shot's energy (`[ANV-PULSE]`), built when its blasts over the horizon beat its cost (job kind `pulse`) |
 | The opening | no fixed opening (owner, 2026-12-08: "remove static openings"): the start from the value of the spots it reaches (`choose_start`), a start our allies sent before us left to them, and every building the same live decision as later on (`decided`) |
 | The enemy's tier | their tier is the floor of the `techlevel` of what we have seen of theirs; we go up when theirs is above ours, or when what they could have spent unseen reaches their next-tier lab's cost: their unseen buildings less what their income shows they own (extractors, the energy to turn it into that lab, a tier-1 lab), plus their income over the time ours takes beyond theirs, every builder of ours on it (owner: "enemy going t2 and t3 are your greatest worries"; details in [builders.md](docs/wiki/builders.md)) |
 
@@ -153,6 +155,17 @@ Every builder choice is logged with its alternatives (`[ANV-PICK]` lines: the jo
 of each other type, in seconds), so each economic decision can be read from the log.
 
 Every decision, page by page: [docs/wiki/index.md](docs/wiki/index.md) (see [The decision tree](#documentation)).
+
+### Team games: what one process shares
+
+The engine loads the library once per process: every Anarvā of a game runs on one thread in one copy of it. A fact of
+the map is made once and shared by all of them: a move type's pieces (`Ground::coarse`, kept by what they rest on:
+the ground's facts, the mover and where it stands, `SHARED`), and the start searches (`START_SEEN`). Each AI made its own
+pieces in the owner's 7v7 on All That Glitters (2026-12-10): 14 x 0.94 s on frame 1. The first AI of a side reasons
+where the other side starts from their box (`[ANV-THEIRSTART] ms`, each step's time); the box's reading had their
+commander alone (no fighters, no constructors), every place it did not walk to read as ours, and the search took 35 s
+before frame 0 (g7v7a replayed); with their fighters and constructors from the box's nearest point, 1.1 s, the same
+guess.
 
 ### Engine questions: what the AI asks, and when
 
