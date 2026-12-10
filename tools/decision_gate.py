@@ -30,7 +30,7 @@ limit it to labs"). They name no kind, no tag and no subsystem, so a fault nobod
 
   loop       ANY `[ANV-*]` line written again word for word (its frame aside) LOOP times or more: the same decision
              on the same inputs, whoever made it
-  reverse    ANY subject (a `u=`/`#` id, else the subsystem) of ANY tag going A -> B -> A, FLIPS times in a minute
+  reverse    ANY subject (a `u=`/`#` id, else the subsystem) of ANY tag going A -> B -> A, FLIPS times in a minute (not `to P` / `at P` / `to Q`: it reached P and went on)
   site       ANY line that says an order, a site or a job was dropped, for any kind of building or unit (`[ANV-DROP]`,
              `... dropped`), grouped by subsystem and kind
   unbuilt    a kind ordered REPEAT times or more and never built in the whole game
@@ -108,6 +108,7 @@ TAG = re.compile(r"\[(ANV(?:-[A-Z]+)?)\] (.*)")
 FRAME = re.compile(r"\bf=\d+ ?")
 SUBJ = re.compile(r"(?:u=|#)(\d+)")
 WORD = re.compile(r"[a-z][a-z-]+")
+PLACE = re.compile(r"\s*@?\(?(-?\d+),\s*(-?\d+)\)?")   # the place written straight after a subject's state word
 STAT = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=(\d) .*?army_m=(\d+) static_m=(\d+) m_inc=([\d.]+) "
                   r"e_inc=\d+ m=(\d+)/(\d+) e=\d+/\d+ killed_m=(\d+) lost_m=(\d+)(?:.*? m_excess=(\d+))?")
 TECH = re.compile(r"\[HARNESS\] tech f=(\d+) team=(\d) .*?mex=(\d+)/(\d+).*?armyM=(\d+)/(\d+)/(\d+)")
@@ -249,7 +250,8 @@ def faults(path):
                 if w and fm:
                     st = states[(tag, sm[1] if sm else "")]
                     if not st or st[-1][1] != w[0]:
-                        st.append((fr, w[0]))
+                        pl = PLACE.match(rest, w.end())
+                        st.append((fr, w[0], (pl[1], pl[2]) if pl else None))
                 if tag == "ANV-DROP" or "dropped" in text:
                     k = re.search(r"\b((?:arm|cor|leg)\w+)", text)
                     drops[(tag, k[1] if k else "-")].append((fr, text))
@@ -514,16 +516,23 @@ def generic(add, same, states, stats, tech, came, know, stances, path):
         add("loop", f"[{tag}] the same line {n} times", f"{mm(fs[0])} to {mm(fs[-1])}: {text[:140]}", fs[0])
     if len(loops) > SHOWN:
         add("loop", f"{len(loops) - SHOWN} more lines written {LOOP} times or more", "", loops[SHOWN][3][0])
-    # reverse: any subject going A -> B -> A
+    # reverse: any subject going A -> B -> A. Not a subject that reached the place it was sent to and was sent on to
+    # another (the state words written with their places: `to P` / `at P` / `to Q` is a walk onward, not a turn back;
+    # v1a44 8:00, a scout going cell to cell read as 12 reversals; owner, 2026-12-10: "yes, fix the reverse gate").
+    # A place that differs alone excuses nothing: `attack P` / `defend Q` / `attack R` still counts
+    def onward(st, i):
+        a, b, c = st[i - 2][2], st[i - 1][2], st[i][2]
+        return a is not None and c is not None and a == b and c != a
     worst = {}
     for (tag, subj), st in states.items():
         per = collections.Counter()
         for i in range(2, len(st)):
-            if st[i][1] == st[i - 2][1]:
+            if st[i][1] == st[i - 2][1] and not onward(st, i):
                 per[st[i][0] // minute] += 1
         for m_, n in per.items():
             if n >= FLIPS and n > worst.get(tag, (0,))[0]:
-                i = next(i for i in range(2, len(st)) if st[i][0] // minute == m_ and st[i][1] == st[i - 2][1])
+                i = next(i for i in range(2, len(st))
+                         if st[i][0] // minute == m_ and st[i][1] == st[i - 2][1] and not onward(st, i))
                 worst[tag] = (n, m_, subj, st[i - 1][1], st[i][1])
     for tag, (n, m_, subj, a, b) in sorted(worst.items(), key=lambda e: -e[1][0])[:SHOWN]:
         add("reverse", f"[{tag}]{' #' + subj if subj else ''} went back and forth: {b} / {a}",

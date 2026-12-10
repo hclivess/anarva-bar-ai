@@ -647,7 +647,7 @@ fault of these gates (each fault carries its `gate`; the full list with its evid
 | `conflict` | a building of ours reclaimed while the same kind is ordered; any lab of ours reclaimed |
 | *(refusing)* | `decide`, `conflict`, `flip` and `reverse` are held at 0 by the ratchet: one fault of any refuses the install (`flip` and `reverse` since 2026-12-10, the owner: the army going back and forth) |
 | `scout`, `attack`, `flip` | a scout sent again where nothing more was seen; attacks begun on a forecast of losing; the stance reversing |
-| `loop`, `reverse` | any line written again word for word; any subject of any subsystem going back and forth (they name no kind and no subsystem) |
+| `loop`, `reverse` | any line written again word for word; any subject of any subsystem going back and forth (they name no kind and no subsystem; a subject that reached the place it was sent to and was sent on to another, `to P` / `at P` / `to Q`, is not going back) |
 | `ledger`, `forecast` | a stance that lost more metal than it killed while held; forecasts of which under half came |
 | `attrition` | any kind of ours of which most that were made died while it went on being made, with what killed it (the capture's `blind.txt`) |
 | `scouting` | minutes from 5:00 with no building of theirs in sight for two minutes or more (`[ANV-COVER] look=`); scouts dead before arriving more often than arriving |
