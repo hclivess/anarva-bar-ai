@@ -423,6 +423,22 @@ fn main() {
             for l in stats {
                 let _ = writeln!(logs[0], "{l}");
             }
+            // the harness's tech line beside it, the extractors (T1/T2) and builders as the engine's widget counts them: the
+            // stop gates' comparison with the players read our extractors as `-` without it (sim gate, 2026-12-10)
+            for t in 0..teams as i32 {
+                let mut p = w.borrow_mut();
+                let (mut m1, mut m2, mut con) = (0, 0, 0);
+                let own: Vec<i32> = p.units.values().filter(|u| u.team == t && u.built).map(|u| u.def).collect();
+                for d in own {
+                    let df = p.def(d);
+                    if df.extracts > 0.0 {
+                        if df.name.contains("moho") { m2 += 1 } else { m1 += 1 }
+                    } else if df.mobile && df.build_speed > 0.0 {
+                        con += 1;
+                    }
+                }
+                let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] tech f={f} team={t} mex={m1}/{m2} con={con}");
+            }
             let p = w.borrow();
             let mut line = format!("{:>2}:00", f / 1800);
             for t in 0..teams {

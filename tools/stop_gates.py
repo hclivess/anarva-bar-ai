@@ -19,7 +19,10 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              reaches 2:00 with no radar tower of ours finished
     spill    "ADD A STRICT GATE ON WASTING METAL: INSTANT GAME OVER, STOPPING GAME" (the owner, 2026-12-10): any metal of ours
              thrown away, the engine's `m_excess` (our team's `[HARNESS] stats`) rising at all
-    flee     "LOGIC GATE FAIL WHEN BUILDERS START RUNNING FROM TWO GRUNTS" (the owner, 2026-12-10, his Comet Catcher game:
+    compare  "EACH TIME YOU FAIL ANY OF THE GATES AND DO NOT COMPARE THE REPLAY UP TO THAT POINT TO A REAL PLAYER, YOU ARE
+             FIRED" (the owner, 2026-12-10): every failure carries our game up to its second against each same-map 1v1
+             winner's (stats minute by minute, both build orders); a failure without it fails here
+    flee     "LOGIC GATE FAIL WHEN BUILDERS START RUNNING FROM TWO GRUNTS" (the owner, 2026-12-10, their Comet Catcher game:
              every builder and the commander ran while two Grunts took the base): any builder of ours ordered away
              from foes (`[ANV-SAFE] ... leave`); a raider is answered where it stands (a tower, the army), never by running
     comp     "WRONG ARMY COMPOSITION FOR EACH STAGE OF THE GAME - GATE FAIL": in a stage (composition.py's windows) that
@@ -55,7 +58,7 @@ INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "compare")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 EXCESS = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? m=(\d+)/(\d+).*? m_excess=(\d+)")
 RADAR = re.compile(r"^(arm|cor|leg)a?rad$")   # the radar towers
@@ -77,6 +80,28 @@ def winners(c, mapname):
     games = list(c.execute(q + " and r.map=?", (mapname,))) or list(c.execute(q))
     return [(mins, [(fr // 30, u) for fr, u in c.execute("select frame, unit from built where replay_id=? and team=?", (rid, team))])
             for rid, team, mins in games]
+
+
+STATS = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*?army_m=(\d+) .*?m_inc=([0-9.]+) e_inc=([0-9.]+) "
+                   r"m=(\d+)/\d+ e=(\d+)/\d+")
+TECHL = re.compile(r"\[HARNESS\] tech f=(\d+) team=0 .*?mex=(\d+)/(\d+)")
+SHOW = 40   # build-order entries shown a side: a log setting, not a decision
+
+
+def players(c, mapname):
+    """The real players held against us: the 1v1 winners on this map (every 1v1 winner when the map has none), with
+    their per-minute stats and their build order (CLAUDE.md: ALWAYS COMPARE YOURSELF TO PLAYERS, NOT BARB)"""
+    q = ("select r.id, t.team, r.minutes, r.file from replays r join teams t on t.replay_id=r.id "
+         "where r.format='1v1' and t.won=1 and r.status='done'")
+    games = list(c.execute(q + " and r.map=?", (mapname,))) or list(c.execute(q))
+    out = []
+    for rid, team, mins, file in games:
+        st = {m: dict(m_inc=mi, e_inc=ei, army=ar, m=mc, e=ec, mex=mx) for m, mi, ei, ar, mc, ec, mx in c.execute(
+            "select minute, m_inc, e_inc, army, m_cur, e_cur, mex from stats where replay_id=? and team=?", (rid, team))}
+        b = [(fr // 30, u) for fr, u in c.execute(
+            "select frame, unit from built where replay_id=? and team=? order by frame", (rid, team))]
+        out.append(dict(name=os.path.basename(file)[:23], mins=mins, stats=st, built=b))
+    return out
 
 
 def shares(rows, f, a, b):
@@ -105,6 +130,9 @@ class Watch:
         self.boosted = None     # when the commander first assisted a lab
         self.con = None         # when our first constructor was done
         self.ordered = False    # the log has our build orders: the opening is read from them, not from what finished
+        self.players = players(c, mapname)
+        self.stats = {}         # second -> our stats then (the harness's truth)
+        self.mexn = {}          # second -> our extractors then
 
     def opening(self, u, s):
         if extractor(u):
@@ -119,7 +147,52 @@ class Watch:
 
     def fail(self, gate, secs, what, evidence):
         if gate not in self.fails:
-            self.fails[gate] = dict(gate=gate, when=clock(secs), secs=secs, what=what, evidence=evidence)
+            self.fails[gate] = dict(gate=gate, when=clock(secs), secs=secs, what=what, evidence=evidence,
+                                    compare=self.against(secs))
+            # the ultimate gate (owner, 2026-12-10: "EACH TIME YOU FAIL ANY OF THE GATES AND DO NOT COMPARE THE REPLAY UP
+            # TO THAT POINT TO A REAL PLAYER, YOU ARE FIRED"): a failure that can't be set against a real player's game
+            # up to the same moment fails on its own
+            if gate != "compare" and not self.fails[gate]["compare"][1]:
+                self.fail("compare", secs, f"the {gate} failure has no real player's game to compare with",
+                          self.fails[gate]["compare"][0][0] if self.fails[gate]["compare"][0] else "no lines")
+
+    def against(self, secs):
+        """Our game up to `secs` against each same-map winner's up to the same second: the economy and army minute by
+        minute, then both build orders. Returns (lines, compared): compared is false when either side is missing."""
+        lines, ok = [], bool(self.players) and bool(self.stats)
+        if not self.players:
+            lines.append("no real player's replay on this map or any 1v1 in runs/replays.db")
+        if not self.stats:
+            lines.append("none of our [HARNESS] stats up to this moment")
+        if not ok:
+            return lines, False
+        keys = ("m_inc", "e_inc", "army", "m", "e", "mex")
+        lines.append(f"up to {clock(secs)}, ours against the {len(self.players)} real player(s) who won 1v1 here "
+                     "(" + ", ".join(p["name"] for p in self.players) + ")")
+        lines.append("  min   " + " ".join(f"{k:>18}" for k in keys) + "   (ours | players min-median-max; * players at the minute before)")
+        # each whole minute, then the failing second itself against the players at its minute's start (labelled)
+        marks = [(m * 60, m) for m in range(1, secs // 60 + 1)] + ([(secs, secs // 60)] if secs % 60 else [])
+        for at, m in marks:
+            have = [s for s in self.stats if s <= at]
+            if not have:
+                continue
+            o = dict(self.stats[max(have)])
+            mx = [s for s in self.mexn if s <= at]
+            o["mex"] = self.mexn[max(mx)] if mx else None
+            row = []
+            for k in keys:
+                w = sorted(p["stats"][m][k] for p in self.players if m in p["stats"] and p["stats"][m].get(k) is not None)
+                ws = f"{w[0]:.0f}-{w[len(w) // 2]:.0f}-{w[-1]:.0f}" if w else "-"
+                ov = "-" if o.get(k) is None else f"{o[k]:.0f}"
+                row.append(f"{ov:>6} | {ws:>9}")
+            lines.append(f"  {clock(at):>5}" + ("*" if at % 60 else " ") + " ".join(f"{r:>18}" for r in row))
+        cut = lambda b: ", ".join(f"{u} {clock(t)}" for t, u in b if t <= secs and not u.endswith("com"))
+        ours = [(t, u) for t, u in sorted(self.rows) if t <= secs]
+        lines.append(f"  ours built ({len(ours)}): " + (cut(ours[:SHOW]) or "nothing"))
+        for p in self.players:
+            b = [(t, u) for t, u in p["built"] if t <= secs and not u.endswith("com")]
+            lines.append(f"  {p['name']} built ({len(b)}): " + (cut(b[:SHOW]) or "nothing"))
+        return lines, True
 
     def feed(self, text):
         for line in text.splitlines():
@@ -166,6 +239,13 @@ class Watch:
                 # our commander not known at the start: every plan built on it is blind (the owner's game of
                 # 2026-12-10, "IT RESURFACED 4 TIMES THIS WEEK": 10 extractors, no lab, the metal running over)
                 self.fail("commander", 0, "our commander not recognised at the start", m.group(0)[:200])
+            m = STATS.search(line)
+            if m:
+                self.stats[int(m.group(1)) // 30] = dict(army=float(m.group(2)), m_inc=float(m.group(3)),
+                                                         e_inc=float(m.group(4)), m=float(m.group(5)), e=float(m.group(6)))
+            m = TECHL.search(line)
+            if m:
+                self.mexn[int(m.group(1)) // 30] = int(m.group(2)) + int(m.group(3))
             m = ESTALL.search(line)
             if m and int(m.group(2)) == 0 and int(m.group(1)) > 0:
                 self.fail("stall", int(m.group(1)) // 30, "energy store empty (the engine's stats)", f"e=0/{m.group(3)}")
@@ -233,6 +313,8 @@ def main():
     fs = check(path, mapname)
     for x in fs:
         print(f"  STOP [{x['gate']:7}] {x['when']:>6}  {x['what']}: {x['evidence']}")
+        for ln in x["compare"][0]:
+            print("    " + ln)
     print("FAIL" if fs else "PASS")
     sys.exit(1 if fs else 0)
 

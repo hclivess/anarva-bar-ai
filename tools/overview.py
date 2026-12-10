@@ -40,6 +40,10 @@ def steps(run):
         ("decision_gate", "the decision gate: decisions made and dropped or outbid, orders given again, decisions that undo "
          "each other, kinds made while they die, no scouting, no radar cover, waste, tiers, the same-map winners",
          PY + [t("decision_gate.py"), g], ROOT, None),
+        ("stop_gates", "the owner's stop gates, each alone stopping the game, every failure set against the same-map "
+         "winners' games up to the same moment (economy, army, both build orders)",
+         PY + [t("stop_gates.py"), os.path.join(g, "infolog.txt")] + (["--map", mapname(g)] if mapname(g) else []),
+         ROOT, None),
         ("check_game", "the checklist: waste, stalls, army use, micro, the winners' curves, where it went wrong",
          PY + [t("check_game.py"), g], ROOT, None),
         ("vs_winners", "ours against the 1v1 winners on this game's map (players, not BARb), minute by minute to 15:00 "

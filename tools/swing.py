@@ -201,6 +201,8 @@ def main():
             stopped = True
             for x in sorted(watch.fails.values(), key=lambda x: x["secs"]):
                 print(f"GATE FAIL [{x['gate']}] at {x['when']}: {x['what']}: {x['evidence']}", flush=True)
+                for ln in x["compare"][0]:   # the ultimate gate: every failure against the players up to it
+                    print("    " + ln, flush=True)
             if not ended:
                 open(os.path.join(a.out, "g00", "LuaUI", "STOP"), "w").close()
         for m in STAT.finditer(chunk):

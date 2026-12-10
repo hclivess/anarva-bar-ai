@@ -9,7 +9,9 @@ generally dont help, only retroactive gates" / "add them".
 Steps, each stopping the run on a failure:
   1. `cargo build --release` in core-rs (the library that is installed) and the in-memory game (`examples/play`)
   2. a 30-minute in-memory game, both teams, on the tape of TAPE -> runs/sim/gate
-  3. `decision_gate.py runs/sim/gate --ratchet`: no dropped decision, no conflict, no flip and no reverse (they refuse); the other gates above their bar are printed as work
+  3. `stop_gates.py runs/sim/gate`: each of the owner's stop gates alone refuses, every failure set against the same-map
+     1v1 winners' games up to the same moment (the economy, the army and both build orders; `compare` fails without them)
+  3b. `decision_gate.py runs/sim/gate --ratchet`: no dropped decision, no conflict, no flip and no reverse (they refuse); the other gates above their bar are printed as work
   4. `perf_check.py` on the gate tape and on the 8v8 tape (CLAUDE.md: no frame over 33 ms, no part 13,000 times a
      minute)
 On a PASS it writes runs/gate_stamp.json. `tools/install.ps1` refuses to install unless that stamp says pass and is
@@ -58,6 +60,11 @@ def main():
           and step("30 minutes in memory", [os.path.join(core, "target", "tools3", "release", "examples", "play.exe"),
                                              os.path.join("..", TAPE), os.path.join("..", "runs", "sim", "gate"),
                                              "--teams", "2", "--minutes", MINUTES], core, show=1)
+          # the owner's stop gates on the in-memory game, each alone refusing (CLAUDE.md: "Each alone refuses the install"),
+          # every failure printed against the real players' games up to the same moment (owner, 2026-12-10: "EACH TIME YOU
+          # FAIL ANY OF THE GATES AND DO NOT COMPARE THE REPLAY UP TO THAT POINT TO A REAL PLAYER, YOU ARE FIRED")
+          and step("stop gates (each alone stops; compared with the players)",
+                   py + ["tools/stop_gates.py", "runs/sim/gate"], show=200)
           and step("decision gate (ratchet)", py + ["tools/decision_gate.py", "runs/sim/gate", "--ratchet"]
                    + (["--set"] if "--set" in sys.argv else []), show=8)
           and step("perf_check", py + ["tools/perf_check.py"] + PERF, show=6)

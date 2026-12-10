@@ -31,6 +31,27 @@ impl Brain {
             if m * eco.p_m * (h - tb).max(0.0) - eco.cost(d) <= 0.0 {
                 return Then::NextOption;
             }
+            // its own build draws energy (`cost_e` over `tb`): a converter turns only energy nothing else would use, so
+            // its build must come out of that too. Played into the forecast beside our jobs: if energy runs short anywhere
+            // it did not, the converter takes energy our builders and labs need, and it is no job. Priced at the energy
+            // floor alone, its build read free: an Energy Converter at 1:07 on 90 e/s income (`over=2.0 m=0.03` at
+            // `pM=35`), the store empty from 1:35 (sim gate); 1v1 players build their first at 8:00 median, at 525 e/s
+            // income (91 player-games in runs/replays.db; the one on Comet Catcher at 2:57, 120 e/s)
+            let with = eco.gap_e_with(
+                crate::brain::sim::Flow {
+                    start: 0.0,
+                    m: d.cost_m / tb.max(f32::EPSILON),
+                    e: d.cost_e / tb.max(f32::EPSILON),
+                    left: tb,
+                    rank: crate::brain::sim::NEW,
+                    ..Default::default()
+                },
+                h,
+            );
+            let more: f32 = with.iter().sum::<f32>() - eco.gap_e.iter().sum::<f32>();
+            if more > f32::EPSILON.sqrt() * d.cost_e.max(1.0) {
+                return Then::NextOption;
+            }
             // searched as far as the builder can walk and still finish it within the horizon: the value prices the
             // walk, so a far site is weighed, not hidden (rs116: from 7:46 `nosite=armfmkr,armmakr,armsolar,armtide,
             // armwin` with room=1470 energy and pM=7.15 - the old reach, the walk a build takes, held no free spot)
@@ -74,7 +95,7 @@ impl Brain {
             // 15:00-30:00 with the metal store full (self47 f=40000s `room=4 convert:armmakr v=59 have=980`)
             let v = m * eco.p_m * left - eco.cost(d);
             let face = m * left - d.value(ev);
-            out.push(Pick { def: opt, pos, value: v, face, busy: tt + tb, what: "convert", note: format!("[over={over:.1} spill={spill:.1} have={have:.0} cap={cap:.0} m={m:.2}]"), from: 0.0, pair: None });
+            out.push(Pick { def: opt, pos, value: v, face, busy: tt + tb, what: "convert", note: format!("[over={over:.1} spill={spill:.1} have={have:.0} cap={cap:.0} m={m:.2} cost={:.0}m/{:.0}e tb={tb:.0}]", d.cost_m, d.cost_e), from: 0.0, pair: None });
             return Then::NextOption;
         }
         Then::NextKind
