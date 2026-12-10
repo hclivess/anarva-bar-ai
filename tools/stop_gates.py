@@ -14,6 +14,13 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
     start    our start position refused or sent as (0,0) (`[ANV-START] ... REFUSED`; issue #97)
     boost    "not boosting the first constructor with the commander - GATE FAILURE": our first constructor finished
              with no `[ANV-ASSIST]` of the commander to a lab before it
+    noradar  "RADAR NOT BUILT AFTER 2 MINUTES: FAILURE AND INSTANT END TO THE GAME" (the owner, 2026-12-10): the game
+             reaches 2:00 with no radar tower of ours finished
+    spill    "ADD A STRICT GATE ON WASTING METAL: INSTANT GAME OVER, STOPPING GAME" (the owner, 2026-12-10): any metal of ours
+             thrown away, the engine's `m_excess` (our team's `[HARNESS] stats`) rising at all
+    flee     "LOGIC GATE FAIL WHEN BUILDERS START RUNNING FROM TWO GRUNTS" (the owner, 2026-12-10, his Comet Catcher game:
+             every builder and the commander ran while two Grunts took the base): any builder of ours ordered away
+             from foes (`[ANV-SAFE] ... leave`); a raider is answered where it stands (a tower, the army), never by running
     comp     "WRONG ARMY COMPOSITION FOR EACH STAGE OF THE GAME - GATE FAIL": in a stage (composition.py's windows) that
              has ended, our army's metal by tier and air outside every same-map 1v1 winner's share in that stage (the
              winners' lowest to highest; all 1v1 winners when the map has none). The winners are the yardstick only
@@ -47,7 +54,11 @@ INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill")
+EXCESS = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? m=(\d+)/(\d+).*? m_excess=(\d+)")
+RADAR = re.compile(r"^(arm|cor|leg)a?rad$")   # the radar towers
+RADAR_AT = 2 * 60   # the owner's clock for the first radar
+FLEE = re.compile(r"\[ANV-SAFE\] f=(\d+) (\S+) #(\d+) leave at (.*)")
 
 
 def clock(s):
@@ -117,6 +128,8 @@ class Watch:
             if m:
                 u, s = m.group(1), int(m.group(2))
                 self.rows.append((s, u))
+                if RADAR.match(u) and getattr(self, "radar_at", None) is None:
+                    self.radar_at = s
                 d = self.f.get(u)
                 if d and d["builder"] and not d["static"] and not u.endswith("com") and self.con is None:
                     self.con = s
@@ -151,6 +164,17 @@ class Watch:
                 # our commander not known at the start: every plan built on it is blind (the owner's game of
                 # 2026-12-10, "IT RESURFACED 4 TIMES THIS WEEK": 10 extractors, no lab, the metal running over)
                 self.fail("commander", 0, "our commander not recognised at the start", m.group(0)[:200])
+            m = EXCESS.search(line)
+            if m:
+                x = int(m.group(4))
+                if x > getattr(self, "excess", 0):
+                    self.fail("spill", int(m.group(1)) // 30, f"{x - getattr(self, 'excess', 0)} metal thrown away",
+                              f"m={m.group(2)}/{m.group(3)} m_excess={x}")
+                self.excess = x
+            m = FLEE.search(line)
+            if m:
+                self.fail("flee", int(m.group(1)) // 30, f"{m.group(2)} #{m.group(3)} ran from foes",
+                          m.group(0)[:200])
             m = START.search(line)
             if m:
                 self.fail("start", self.now, "our start not taken", m.group(1)[:200])
@@ -161,6 +185,8 @@ class Watch:
         self.judge()
 
     def judge(self):
+        if self.now >= RADAR_AT and getattr(self, "radar_at", RADAR_AT + 1) > RADAR_AT:
+            self.fail("noradar", RADAR_AT, "no radar by 2:00", f"first radar: {getattr(self, 'radar_at', None)}")
         if self.now >= T2_AT and getattr(self, "t2_at", T2_AT + 1) > T2_AT:
             self.fail("t2", T2_AT, "no tier 2 lab by 25:00", f"labs: {self.labs()}")
         if self.now >= T3_AT and getattr(self, "t3_at", T3_AT + 1) > T3_AT:

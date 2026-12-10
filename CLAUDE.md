@@ -385,7 +385,7 @@ is a decision nobody made.
     HARDCODE ANY OF THESE DECISIONS YOU WILL SIMPLY JUST FIND OUT WHY"): `tools/stop_gates.py` - more than 3 extractors
     before three other buildings, an energy stall at any moment, no T2 lab by 25:00, no T3 by 45:00, an army
     composition outside every same-map winner's in a stage, our commander unrecognised, our start refused, the first
-    constructor not boosted by the commander. Each alone refuses the install and stops a live game (`swing.py`). A
+    constructor not boosted by the commander, a builder running from foes, no radar by 2:00, any metal thrown away. Each alone refuses the install and stops a live game (`swing.py`). A
     failure is answered by finding why the decision went wrong, never by a rule that forces the gate's answer.
   - **Every GitHub issue has a gate** (owner, 2026-12-10): `tools/issue_gates.py` (`ISSUES`); an issue whose input no
     line logs is `blind` until it is logged.

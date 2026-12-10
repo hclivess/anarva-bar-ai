@@ -4633,7 +4633,11 @@ impl Brain {
                     );
                     ("stay", o.pos)
                 } else {
-                    ("leave", to)
+                    // no unit of ours walks away from a fight (owner, 2026-12-10, his game on Comet Catcher: two Grunts
+                    // took the base while every builder and the commander ran, 282 `[ANV-SAFE]` lines in 6 minutes, "WHY
+                    // DONT THEY REACT WITH AN LLT AND INSTEAD EVERYONE RUNS. COMPLETELY FUCKING REMOVE THAT FLEEING
+                    // MECHANIC"): it stays at its work, and what answers the raider is the pick (a tower, the army)
+                    ("stay", o.pos)
                 }
             };
             if what == "stay" {
@@ -5171,7 +5175,14 @@ impl Brain {
             // only a raider that cannot open our reach over the walk and the fight is ours to kill, and only then does
             // its raid end: a faster one sees us coming and leaves to raid elsewhere (rs218 f=10380: a 29 s walk to an
             // Incisor, 85 against the commander's 37.5, at an outer extractor; rs176 the Rover at 146)
-            let stays = |ed: &Def| (ed.speed - d.speed).max(0.0) * (t_go + t) <= d.range_ground;
+            // a raider stays in the fight when it can't outrun us, or when it must come inside our reach to hit what
+            // we stand at (its range no longer than ours): faster, it still either razes inside our reach or leaves the
+            // base alone. Read as speed alone, every Ak left (81 against the commander's 37.5), its raid and its kill
+            // were 0 and every building `worth=0`: the owner's Comet Catcher game of 2026-12-10, two Grunts razed the
+            // base while the commander built extractors 1,600 away ("YOU JUST HAD 2 FUCKING GRUNTS OBLITERATE YOUR BASE")
+            let stays = |ed: &Def| {
+                ed.range_ground <= d.range_ground || (ed.speed - d.speed).max(0.0) * (t_go + t) <= d.range_ground
+            };
             let on_all: f32 = foes
                 .iter()
                 .filter(|(_, ed)| stays(ed))
@@ -8274,6 +8285,11 @@ impl Brain {
     /// A constructor's worth from a lab at `lab`, asked once a frame per (lab, site, constructor, prices): a lab option
     /// asks it for what it makes, for what each of our labs keeps, at face and for the plan - each a walk over every
     /// spot (rs108: `lab=72068/1848` ms/calls at 12:00, 86-96% of the builders' time, 84-91 s of real time a game minute)
+    /// one constructor's gross gain over the horizon: its first job's, before its cost (the assist's constructor sooner)
+    pub(crate) fn constructor_gain(&self, g: &Game, eco: &Eco, lab_def: &Def, lab: Vec3, cv: &Def) -> f32 {
+        self.constructor_stream(g, eco, lab_def, lab, cv).first().copied().unwrap_or(0.0).max(0.0)
+    }
+
     fn constructor_value(&self, g: &Game, eco: &Eco, lab_def: &Def, lab: Vec3, cv: &Def) -> f32 {
         // one constructor: its first job's gain less its cost (the factory's pick of the next unit)
         self.constructor_stream(g, eco, lab_def, lab, cv)

@@ -182,7 +182,17 @@ pub fn dispatch(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
         _ => "ev.other",
     });
     let (q0, ns0) = crate::tape::engine_so_far();
+    let t0 = std::time::Instant::now();
     dispatch_in(g, b, topic, n);
+    let took = t0.elapsed().as_nanos() as u64;
+    if (topic as usize) < b.ev_ns.len() {
+        b.ev_ns[topic as usize] += took;
+        b.ev_max[topic as usize] = b.ev_max[topic as usize].max(took);
+    }
+    // one call over a frame's time (33 ms) is named at once with its frame: a freeze is found where it happened
+    if took > 33_000_000 {
+        g.log(&format!("[ANV-SLOW] f={} topic={topic} ms={:.0} unit={}", g.frame, took as f64 / 1e6, n.first().copied().unwrap_or(-1.0)));
+    }
     let (q1, ns1) = crate::tape::engine_so_far();
     b.q_n += q1 - q0;
     b.q_ns += ns1 - ns0;

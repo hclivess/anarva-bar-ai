@@ -671,6 +671,9 @@ Every gate the code must pass, in one place. **Refuses** stops the install (`too
 | `commander` | `stop_gates.py` | our commander not recognised at the start (`[ANV-INIT] ... ourCom=-`) | refuses, **stops the game** |
 | `start` | `stop_gates.py` | our start refused or sent as (0,0) (`[ANV-START]`) | refuses, **stops the game** |
 | `boost` | `stop_gates.py` | our first constructor finished with no assist of the commander to a lab before it (`[ANV-ASSIST]`) | refuses, **stops the game** |
+| `flee` | `stop_gates.py` | a builder of ours ordered away from foes (`[ANV-SAFE] ... leave`): raiders are answered where they stand, never by running (owner, 2026-12-10) | refuses, **stops the game** |
+| `noradar` | `stop_gates.py` | the game reaches 2:00 with no radar tower of ours finished (owner, 2026-12-10) | refuses, **stops the game** |
+| `spill` | `stop_gates.py` | any metal of ours thrown away: the engine's `m_excess` rising at all (owner, 2026-12-10) | refuses, **stops the game** |
 | `converter`, `lab2`, `offmap`, `upgrade`, `raid`, `mono`, `fed`, `spam` | `issue_gates.py` | the GitHub issues' gates: a converter while energy was short; a second identical lab while the metal was spent; a lab no player built on this map in a tier they played there; no extractor upgrade two minutes after our tier 2 constructor; no kill two minutes after our first armed unit; one kind over every winner's largest share; they reclaimed more than we did; over 15,000 log lines a minute | work, real |
 | issue `blind` | `issue_gates.py` | every issue whose input no line logs yet (`ISSUES`, each mapped to its gate): never a pass until the AI logs it | work, real |
 | `rate-warn` | `decision_gate.py` | a minute with fewer than 50 observations a decision (adjustable: `--obs N`) | work, real |

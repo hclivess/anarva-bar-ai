@@ -714,6 +714,11 @@ pub struct Brain {
     /// handling them and the updates (`tape::engine_so_far`): `[ANV-RATE]`, the live page's queries and events a minute
     /// (owner, 2026-12-08: "the most important chart should be queries per minute ... another chart: events per minute")
     pub ev_n: [u32; 32],
+    /// each event kind's wall time this minute and its longest single call (ns): what the engine waits on us for, where
+    /// `q_ns` counts only the questions (the owner's Comet Catcher game, 2026-12-10: 1-4 s freezes every 150 frames from
+    /// 3:43 while `[ANV-TIME]` showed 23 ms at worst)
+    pub ev_ns: [u64; 32],
+    pub ev_max: [u64; 32],
     pub q_n: u64,
     pub q_ns: u64,
     /// their candidate starts with the value each has for them, best first (start.rs `start_values`)
@@ -920,7 +925,14 @@ impl Brain {
             s if s.is_empty() || s.eq_ignore_ascii_case("random") => g.team_side(g.team),
             s => s,
         };
-        let our_com = commander_of(&defs, &our_side);
+        // BAR picks the faction in game (the pregame faction window): its spawn gadget publishes the commander each team
+        // will get as the team rules param `startUnit`, to the team and its allies (game_initial_spawn.lua:282, 333). The
+        // script's side is only the lobby's first answer; read empty or `Random`, the owner's games on Comet Catcher
+        // (2026-12-10) began `ourCom=- theirCom=-`, the start sent at (0,0) and REFUSED, every building rescued at worth=0
+        let our_com = match g.team_param("startUnit", -1.0) as i32 {
+            d if defs.get(d).is_some_and(|c| c.commander) => d,
+            _ => commander_of(&defs, &our_side),
+        };
         // the engine's spot is the metal's centre; where an extractor does not fit there (the map's edge), a player puts
         // it where it fits and still reaches the metal - the nearest buildable site inside the extractor's reach
         // (rs109, Hooked 1.1.1: the corner spot by our start at (3024,48) was never offered, all game; players build it
@@ -1309,6 +1321,8 @@ impl Brain {
             army: army::Army::default(),
             last_check: 0,
             ev_n: [0; 32],
+            ev_ns: [0; 32],
+            ev_max: [0; 32],
             q_n: 0,
             q_ns: 0,
             their_starts: Vec::new(),
@@ -2867,7 +2881,10 @@ impl Brain {
             let by: Vec<String> = names
                 .iter()
                 .filter(|(t, _)| self.ev_n[*t as usize] > 0)
-                .map(|(t, n)| format!("{n}:{}", self.ev_n[*t as usize]))
+                .map(|(t, n)| {
+                    let k = *t as usize;
+                    format!("{n}:{}/{:.0}ms/{:.0}ms", self.ev_n[k], self.ev_ns[k] as f64 / 1e6, self.ev_max[k] as f64 / 1e6)
+                })
                 .collect();
             let ev: u32 = self.ev_n.iter().enumerate().filter(|(t, _)| *t as i32 != EVENT_UPDATE).map(|(_, n)| n).sum();
             g.log(&format!(
@@ -2882,6 +2899,8 @@ impl Brain {
                 }
             ));
             self.ev_n = [0; 32];
+            self.ev_ns = [0; 32];
+            self.ev_max = [0; 32];
             self.q_n = 0;
             self.q_ns = 0;
         }

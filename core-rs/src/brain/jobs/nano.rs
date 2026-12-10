@@ -183,20 +183,55 @@ impl Brain {
             }
             let (ldm, _) = self.lab_draw(ldef);
             let dm = ldm * b.build_speed / ldef.build_speed;
-            let free = (eco.m_inc + (eco.m_cur - owed) / left - eco.spend_m)
+            // the metal this builder draws now moves to the lab with it: what it spends is free to the assist (read as
+            // spent by others, the commander's own job left no metal for the lab, `flow<=0`, and it never assisted)
+            let free = (eco.m_inc + (eco.m_cur - owed) / left - (eco.spend_m - o.spend).max(0.0))
                 .max(0.0)
                 .max(eco.spill_m / left);
             let flow = dm.min(free);
             let e_free = (eco.e_inc + eco.e_cur / left - eco.dem_e).max(0.0).max(eco.spill_e / left);
-            if flow <= 0.0 {
+            // a constructor on the lab comes out sooner, and works sooner: its first job's gain over the horizon, a
+            // second of it for each second saved. A player boosts the first constructor with the commander (the owner,
+            // 2026-12-10: "not boosting the first constructor with the commander - GATE FAILURE"); valued as fighters
+            // only, the lab's constructor was worth nothing to the assist (v1a42: the lab began the Construction
+            // Vehicle at 0:23, the commander went to an extractor and three solars, the vehicle done at 1:26 alone)
+            let mut saved = 0.0f32;
+            let cv_v = self
+                .world
+                .own
+                .values()
+                .filter(|u| !u.done && u.pos.d2(&q.pos) <= ldef.radius.max(f32::EPSILON))
+                .filter_map(|u| self.def(u.def).filter(|ud| ud.mobile && ud.builder).map(|ud| (u, ud)))
+                .map(|(u, ud)| {
+                    let work = ud.build_time * (1.0 - u.progress.clamp(0.0, 1.0));
+                    let alone = work / ldef.build_speed;
+                    let rest = work - ldef.build_speed * tt;
+                    if rest <= 0.0 {
+                        return 0.0;
+                    }
+                    let share = if dm > 0.0 { (free / dm).min(1.0) } else { 0.0 };
+                    let with = rest / (ldef.build_speed + b.build_speed * share);
+                    let s = ((alone - tt) - with).clamp(0.0, left);
+                    let gain = self.constructor_gain(g, eco, ldef, q.pos, ud);
+                    let h = self.horizon(g).max(f32::EPSILON);
+                    saved = saved.max(s);
+                    gain / h * s
+                })
+                .fold(0.0f32, f32::max);
+            if flow <= 0.0 && cv_v <= 0.0 {
                 continue;
             }
-            let v = self.lab_output_value(g, eco, ldef, q.pos, flow * left, e_free * left, tt, left);
+            let v = if flow > 0.0 {
+                self.lab_output_value(g, eco, ldef, q.pos, flow * left, e_free * left, tt, left)
+            } else {
+                0.0
+            }
+            .max(cv_v);
             if best.as_ref().is_none_or(|x| v > x.1) {
                 best = Some((
                     q.id,
                     v,
-                    format!("[lab={}#{} bp={:.0}/{:.0} dm={dm:.1} free={free:.1} eFree={e_free:.1} t={tt:.0}+{left:.0}]", ldef.name, q.id, b.build_speed, ldef.build_speed),
+                    format!("[lab={}#{} bp={:.0}/{:.0} dm={dm:.1} free={free:.1} eFree={e_free:.1} t={tt:.0}+{left:.0} cv={cv_v:.0} saved={saved:.1}]", ldef.name, q.id, b.build_speed, ldef.build_speed),
                 ));
             }
         }
