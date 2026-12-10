@@ -446,7 +446,7 @@ function render(D){
  const isSim=r=>r.startsWith('sim/'),simTab=TAB??isSim(D.run||'');
  $('#tabreal').classList.toggle('on',!simTab);$('#tabsim').classList.toggle('on',simTab);
  $('#tabreal').setAttribute('aria-selected',!simTab);$('#tabsim').setAttribute('aria-selected',simTab);
- $('#run').innerHTML=D.runs.filter(r=>isSim(r)===simTab).map(r=>`<option value="${esc(r)}" ${r===D.run?'selected':''}>${esc(r)}${(D.maps||{})[r]?' · '+esc(D.maps[r]):''}</option>`).join('');
+ $('#run').innerHTML=D.runs.filter(r=>isSim(r)===simTab).map(r=>`<option value="${esc(r)}" ${r===D.run?'selected':''}>${{win:'\u{1F7E2} ',loss:'\u{1F534} ',draw:'\u26AA '}[(D.outcomes||{})[r]]||''}${esc(r)}${(D.maps||{})[r]?' · '+esc(D.maps[r]):''}</option>`).join('');
  const P=D.pts||[],l=P[P.length-1];
  if(l){
   const tile=(k,a,b,extra)=>{const r=b?a/b:1,cls=r>=1.1?'up':r<0.9?'down':'even',lab=r>=1.1?'ahead':r<0.9?'behind':'even';

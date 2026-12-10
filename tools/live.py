@@ -51,6 +51,38 @@ def runs():
     return [os.path.basename(os.path.dirname(os.path.dirname(p))) for p in logs[:25]]
 
 
+_OUTCOME = {}
+
+
+def outcome(run):
+    """A run's result for the run list: "win", "loss", "draw", or None while it plays or has none (owner, 2026-12-10: "in
+    the match selection drop down menu add a little dot - green for win, red for loss"). From the harness's RESULT line
+    in the infolog's tail, team 0's ally team as ours (as `data()`); kept per infolog size, so a finished game is read
+    once. On the page: the dot before each run in the game list; in the API: `outcomes` in every `/api` answer."""
+    log = os.path.join(ROOT, "runs", run, "g00", "infolog.txt")
+    try:
+        size = os.path.getsize(log)
+    except OSError:
+        return None
+    hit = _OUTCOME.get(run)
+    if hit and hit[0] == size:
+        return hit[1]
+    res = None
+    try:
+        with open(log, "rb") as fh:
+            fh.seek(max(0, size - 262144))
+            tail = fh.read().decode("utf-8", "replace")
+        m = re.search(r"\[HARNESS\] RESULT winners=([\d,]*)", tail)
+        if m:
+            won = [x for x in m.group(1).split(",") if x]
+            mine = str(setup(run).get(0, {}).get("ally", 0))
+            res = "win" if mine in won else ("draw" if not won else "loss")
+    except OSError:
+        pass
+    _OUTCOME[run] = (size, res)
+    return res
+
+
 def mapname(run):
     """The map a run played, from the engine's own line near the top of its log ('using map "Hooked 1.1.1"')."""
     try:
@@ -497,7 +529,7 @@ def data(run):
         names.append(run)
     log = os.path.join(ROOT, "runs", run or "-", "g00", "infolog.txt")
     if not run or not os.path.exists(log):
-        return {"run": run, "runs": names, "maps": {r: mapname(r) for r in names}, "status": "no log", "pts": [], "units": []}
+        return {"run": run, "runs": names, "maps": {r: mapname(r) for r in names}, "outcomes": {r: outcome(r) for r in names}, "status": "no log", "pts": [], "units": []}
     with open(log, encoding="utf-8", errors="replace") as fh:
         text = fh.read()
     cfg = os.path.join(ROOT, "runs", run, "g00", "LuaUI", "Config")
@@ -614,7 +646,7 @@ def data(run):
         status = result
     return {"run": run, "runs": names, "status": status, "result": result, "notes": notes(run), "swing": head, "pts": rows, "totals": totals, "statsrc": statsrc, "checks": checks, "army": army,
             "units": units, "uframe": uframe, "starts": starts, "sides": sd, "of": of, "anarvas": n_anv, "hasmap": mapfile(run) is not None, "tiers": tiers(run, sd), "dmg": damage(run), "wtiers": winner_tiers(mapname(run)), "topics": topics(run), "stances": stances(run, text, dec["names"]), "tape": tape(run), "issues": issue_view(run, text, rows, result, sd),
-            "map": mapname(run), "maps": {r: mapname(r) for r in names},
+            "map": mapname(run), "maps": {r: mapname(r) for r in names}, "outcomes": {r: outcome(r) for r in names},
             **dec}
 
 

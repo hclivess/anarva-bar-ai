@@ -1028,7 +1028,8 @@ metal or energy, any minute the army decided anew (stance or target, an `[ANV-AR
 its looks or more (stance thrash), any look whose guard posts held more units than the body (`stances.post_hold`), nothing repaired while build power stood unused (`totals.rep_hp` 0, `bp_used_s` under `bp_s`), the start search over a second before frame 0 (`plan.ms`, from `[ANV-START] ms`; `start_all` holds the other parts), any part of our work at 13,000 calls a game minute or more (`busy`, from `[ANV-TIME] jobs`; drawn as
 *Busiest part*), and every issue topic below every same-map 1v1 winner at 5, 10 or 15 minutes), `/api/view/<key>`
 (one key of `data.json`, dotted to reach inside one: `stances.raids`; `?at=m:ss` cuts its time rows there), `/api/text/<tool>` (an overview tool's kept text;
-`?fresh=1` runs a Python one again) and `/api/log/<TAG>`. The page shows the flags as *What is wrong*.
+`?fresh=1` runs a Python one again) and `/api/log/<TAG>`. The page shows the flags as *What is wrong*. Every answer carries `outcomes` (each listed run's result, `win`/`loss`/`draw` or null while it plays,
+from the harness's `RESULT` line): the green, red or white dot before each run in the page's game list.
 
 #### `stances.py`: what each part of the AI was set to do
 
