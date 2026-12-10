@@ -44,7 +44,7 @@ pub struct Army {
     /// One for the army weighed whole and one for the rest after the posts: shared, the rest's `raid` held the whole
     /// to its raid spot while the whole read `intercept`, and every raider coming into sight let it go (the gate game
     /// in memory, 14:00: `raid` / `intercept` 13 times in a minute, the same body, the whole's `v=` steady)
-    pub held: std::cell::Cell<[Option<(u64, u64, usize, &'static str, Vec3)>; 2]>,
+    pub held: std::cell::Cell<[Option<(u64, u64, usize, &'static str, Vec3, f32, f32)>; 2]>,
     /// the front the body holds, as the last look weighed it: what is at stake there, the strength of what comes, and
     /// the towers' damage and health there. A post prices each member it takes at what the body's hold loses without
     /// it. Priced at its fighter value alone, every unit of their army in our base was a raider with its own post and
@@ -6004,6 +6004,14 @@ impl Brain {
             // a body on its way out keeps its choice until something happens (`Army::held`)
             let n_all = alive.len() + posts.len();
             let gens = (self.world.enemy_gen, self.world.armed_gen);
+            let lost = self.world.lost_m;
+            // what the body expects to lose where it goes: its metal x (1 - sqrt(1 - (theirs/ours)^2)), all of it when
+            // theirs is the stronger
+            let expect = {
+                let (o, e) = (ours.strength(), self.enemy_force().strength());
+                let body_m: f32 = alive.iter().chain(posts.keys()).filter_map(|u| self.world.own.get(u)).filter_map(|o| self.def(o.def)).map(|d| d.value(self.defs.e_per_m)).sum();
+                body_m * (1.0 - (1.0 - (e / o.max(f32::EPSILON)).powi(2).min(1.0)).sqrt())
+            };
             let pass = usize::from(self.army.whole.get());
             let mut held = self.army.held.get();
             let stands = match held[pass] {
@@ -6011,6 +6019,11 @@ impl Brain {
                     if matches!(k.3, "attack" | "raid" | "intercept")
                         && (k.0, k.1) == gens
                         && n_all >= k.2
+                        // and no more of ours lost than the square law gave it at set-out: a count alone was kept up by
+                        // the labs while the intercept at (896,688) lost 23,916 in 60 s, 3.1x the body, every look of it
+                        // read `held` (v1a51 33:40-34:40). Ended on any loss, every fight's expected losses called it home
+                        // and out again, 11 reversals in minute 11 of the gate game in memory (f=20017-20137)
+                        && lost - k.5 <= k.6
                         && k.4.d2(&c) > our_range
                         // an intercept is no news either: its raider was known when the body set out (a new one is an
                         // enemy event and ends the hold). Let go to `intercept` on the same raiders, the whole army went
@@ -6035,7 +6048,12 @@ impl Brain {
                 }
                 None => (target, mode),
             };
-            held[pass] = matches!(mode, "attack" | "raid" | "intercept").then_some((gens.0, gens.1, n_all, mode, target));
+            // a hold kept counts its losses from the set-out, against that look's forecast
+            let (lost, expect) = match held[pass] {
+                Some(k) if hold_on => (k.5, k.6),
+                _ => (lost, expect),
+            };
+            held[pass] = matches!(mode, "attack" | "raid" | "intercept").then_some((gens.0, gens.1, n_all, mode, target, lost, expect));
             self.army.held.set(held);
             // the army whole was weighed first; the posts standing are then kept as they were sent and the rest decides
             // again. When the whole would go out and the rest, less the posts kept, would not, the posts are what keeps
@@ -6216,13 +6234,17 @@ impl Brain {
                     // minutes 3 and 4, in sight and hitting: two extractors, a radar and a Construction Bot (v1a47
                     // f=4897-8797)
                     let price = price_whole * ((t_meet + t_u) / self.h.max(1.0 / FPS)).min(1.0);
+                    // and the member's own worth in the body likewise, for the time it is away: charged over the raider's
+                    // whole time to kill, two Catapults (range 1350) read `held=79205` against `save=18462 loss=787` at
+                    // `t_kill=162` and were skipped 696 times; they killed 24,611 and took 69 damage (v1a51 26:56-34:00)
+                    let away = (t_meet + t_u).min(t_kill);
                     let gs_new = with_raider(guard_react(at, t_meet, react, Some(c)), t_meet, react).strength();
                     let l = if a > gs_new {
                         (m + um) * (1.0 - (1.0 - (gs_new / a).powi(2)).sqrt())
                     } else {
                         f32::INFINITY
                     };
-                    if loss.is_finite() && loss - l <= per_s * t_kill + price {
+                    if loss.is_finite() && loss - l <= per_s * away + price {
                         picked.pop();
                         break;
                     }
@@ -6233,7 +6255,7 @@ impl Brain {
                     loss = l;
                     (f_mix, f_rd) = (with_mix, with_rd);
                     m += um;
-                    held += per_s * t_kill + price;
+                    held += per_s * away + price;
                     posts.insert(u, at);
                     post_rid.insert(u, (rid, guarded));
                 }

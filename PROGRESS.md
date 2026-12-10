@@ -6,6 +6,29 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-10: v1a51 LOST at 36:15 (streak 0); a party pays for its time away; a hold ends past its forecast loss
+
+v1a51 (73fdf3c, Armada against Cortex, Comet Catcher Remake 1.8) lost at 36:15 after 27:16 in v1a50. We killed 22,611 and lost 107,089.
+Under the 3 same-map winners on economy and army 2:00-11:00, level 12:00-14:00, then our income held at 55-90 to 34:00.
+
+Faults by metal lost (the spectator's capture, docs/spectator/v1a51.md):
+1. **Their heavies unanswered: 72.2k.** Catapult 24,611, Tzar 22,450, Cataphract 8,310, Banisher 7,474, Shiva 5,207, Karganeth 4,154.
+   The two Catapults were on our radar (`blind`: 89-100%) and read as `corcat` by their weapon from f=48460. The hunt
+   weighed them 696 times and skipped every one: `[ANV-SKIP] #17949 ... n=2 of 28 save=15962 loss=756 held=82092 t_kill=168`.
+   Each member's worth in the body was charged over the raider's whole time to kill (`per_s * t_kill`), 160 s for
+   an artillery piece, while the other price was charged only for the time away (v1a47). **Fix:** both are charged
+   for the time the member is away (`away = (t_meet + t_u).min(t_kill)`). The decision replay of v1a51 (leaves the tape at
+   13:12, approximate past it) sends posts on the Catapults: `#17949 at (1216,1856) n=3 of 15 save=65403 loss=88 held=60401`.
+2. **Intercepts into far larger forces, kept by the hold: 23,916 in 60 s at 33:40** (`intercept (896,688) n=28
+   ours=9635 enemy=54571`). Each look read `held: ... none of ours lost`: the hold compared only the count of units, which
+   the labs kept up. **Fix:** the hold keeps our lost metal at set-out (`World::lost_m`) and the loss the square law forecast then (the body's metal x (1 - sqrt(1 - (theirs/ours)^2))), and ends once more is lost. Ended on any loss, the gate game in memory reversed 11 times in minute 11.
+3. Extractors lost while the army stood home: 9,170 (open).
+4. Rocketeers 90 made (10,800) for 1,875 killed, `did=0.20` and still made (open).
+5. Labs and the Fusion lost: 13,850 (open); no second Fusion weighed (`nosite=armfus` from f=34576).
+
+Change 1 of v1a50 (their income) acted: 24:00 read 162.6 against the truth 249.3 (v1a50: 70.8 against 210.8); 7:00-13:00
+now reads 2-3x high from `com=` (open).
+
 ## 2026-12-10: v1a50 LOST at 27:16 (streak 0); their income counts every constructor and the extractors they upgrade
 
 v1a50 (Armada against BARb hard Cortex, Comet Catcher Remake): the commander was killed by a Tzar at (1230,2528), 27:16.
