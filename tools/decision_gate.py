@@ -120,7 +120,7 @@ STALL = 3      # minutes the energy store stood empty at the sample
 ABSURD = 1000  # a number this many times its own key's usual size cannot be a weighed value
 NULL = re.compile(r"\b(none|nothing|dropped|refused|gave up|no path|unreachable|skipped)\b(?!=)")
 NUM = re.compile(r"\b([a-z_]+)=(-?(?:\d+\.?\d*|inf|nan|NaN))(?![\d/,:])")
-ZERO = ("decide", "conflict", "flip", "reverse", "swing", "rate", "opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill")   # gates the ratchet holds at 0 (flip, reverse: the owner, 2026-12-10, "fix it": the army going back and forth refuses an install)
+ZERO = ("decide", "conflict", "flip", "reverse", "swing", "rate", "opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab")   # gates the ratchet holds at 0 (flip, reverse: the owner, 2026-12-10, "fix it": the army going back and forth refuses an install)
 # the decision rate (owner, 2026-12-10: "1 DECISION FOR EVERY 50 OBSERVATIONS (WARNING), ADJUSTABLE BUT NEVER MORE THAN
 # 1 DECISION PER ONE OBSERVATION (ERROR)"): orders given to units a minute against the engine's events that minute
 # (`[ANV-RATE] orders= ev=`); fewer than OBS_PER_ORDER events an order is the warning (`rate-warn`, work), fewer than one

@@ -385,7 +385,7 @@ is a decision nobody made.
     HARDCODE ANY OF THESE DECISIONS YOU WILL SIMPLY JUST FIND OUT WHY"): `tools/stop_gates.py` - more than 3 extractors
     before three other buildings, an energy stall at any moment, no T2 lab by 25:00, no T3 by 45:00, an army
     composition outside every same-map winner's in a stage, our commander unrecognised, our start refused, the first
-    constructor not boosted by the commander, a builder running from foes, no radar by 2:00, any metal thrown away. **Every failure is compared with a real player** (owner, 2026-12-10: "EACH TIME YOU FAIL ANY OF THE GATES AND DO
+    constructor not boosted by the commander, a builder running from foes, no radar by 2:00, any metal thrown away, a second lab of one kind before 40:00. **Every failure is compared with a real player** (owner, 2026-12-10: "EACH TIME YOU FAIL ANY OF THE GATES AND DO
     NOT COMPARE THE REPLAY UP TO THAT POINT TO A REAL PLAYER, YOU ARE FIRED"): `stop_gates.py` prints each failure against the
     same-map winners' games up to the same second (economy, army, both build orders); `compare` fails when it can't, and
     the report to the owner of any failure carries that comparison. Each alone refuses the install and stops a live game (`swing.py`). A

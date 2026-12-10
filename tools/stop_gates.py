@@ -19,6 +19,8 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              reaches 2:00 with no radar tower of ours finished
     spill    "ADD A STRICT GATE ON WASTING METAL: INSTANT GAME OVER, STOPPING GAME" (the owner, 2026-12-10): any metal of ours
              thrown away, the engine's `m_excess` (our team's `[HARNESS] stats`) rising at all
+    duplab   "DUPLICATE LAB: INSTANT GAME ENDING GATE TRIGGER UNLESS IT IS MINUTE 40 OR MORE" (the owner, 2026-12-10): a
+             second lab of a kind we already have, begun (its first build order) or finished before 40:00
     compare  "EACH TIME YOU FAIL ANY OF THE GATES AND DO NOT COMPARE THE REPLAY UP TO THAT POINT TO A REAL PLAYER, YOU ARE
              FIRED" (the owner, 2026-12-10): every failure carries our game up to its second against each same-map 1v1
              winner's (stats minute by minute, both build orders); a failure without it fails here
@@ -58,11 +60,12 @@ INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "compare")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "compare")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 EXCESS = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? m=(\d+)/(\d+).*? m_excess=(\d+)")
 RADAR = re.compile(r"^(arm|cor|leg)a?rad$")   # the radar towers
 RADAR_AT = 2 * 60   # the owner's clock for the first radar
+DUPLAB_AT = 40 * 60   # the owner's clock: a second lab of one kind is allowed from minute 40
 FLEE = re.compile(r"\[ANV-SAFE\] f=(\d+) (\S+) #(\d+) leave at (.*)")
 
 
@@ -145,6 +148,16 @@ class Watch:
             self.other += 1
             self.first.append(u)
 
+    def lab(self, u, s, place):
+        """a lab of ours begun or finished: a second of the same kind before 40:00 fails `duplab`"""
+        d = self.f.get(u)
+        if not (d and d.get("fac") and d["static"]):
+            return
+        seen = self.__dict__.setdefault("labsat", {})
+        first = seen.setdefault(u, place)
+        if first != place and place is not None and s < DUPLAB_AT:
+            self.fail("duplab", s, f"a second {u} before 40:00", f"{u} at {place} ({clock(s)}); the first at {first}")
+
     def fail(self, gate, secs, what, evidence):
         if gate not in self.fails:
             self.fails[gate] = dict(gate=gate, when=clock(secs), secs=secs, what=what, evidence=evidence,
@@ -214,6 +227,13 @@ class Watch:
                                   + (clock(self.boosted) if self.boosted is not None else "none before it"))
                 if d and d["static"] and not u.endswith("com") and not self.ordered:
                     self.opening(u, s)
+                if d and d.get("fac") and d["static"]:
+                    # every finished lab counts too: a second lab begun by an order no line names was missed (v1a52's four
+                    # Bot Labs, v1a40's two Vehicle Plants)
+                    done = self.__dict__.setdefault("labsdone", {})
+                    done[u] = done.get(u, 0) + 1
+                    if done[u] > 1 and s < DUPLAB_AT:
+                        self.fail("duplab", s, f"a second {u} before 40:00", f"{u} number {done[u]} done at {clock(s)}")
                 if d and d.get("fac") and d["static"] and d["tl"] >= 2:
                     self.t2_at = min(getattr(self, "t2_at", s), s)
                 if d and d.get("fac") and d["static"] and d["tl"] >= 3:
@@ -226,6 +246,7 @@ class Watch:
                 if site not in self.sites:
                     self.sites.add(site)
                     self.ordered = True
+                    self.lab(site[0], int(m.group(1)) // 30, site[1])
                     self.opening(site[0], int(m.group(1)) // 30)
             if self.com is None:
                 m = FIRSTU.search(line)

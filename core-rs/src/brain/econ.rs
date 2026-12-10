@@ -7335,6 +7335,38 @@ impl Brain {
                         }
                     }
                 }
+                // the best order's head, each job up to one past the lab's place moved to each earlier place while a move
+                // gains (the first gain taken, then again from the front): every first was given its own rest of the order,
+                // so the winner rested on rests the others never had (sim gate f=346: the Solar first won at `got=131070`
+                // with `e+14 lab4`, the extractor first at `got=122211` with only `e+7 lab8`; the Comet Catcher winners:
+                // extractor, extractor, then energy, the plant at 1:09-1:21 on 9 metal a second, ours at 1:06 on 4).
+                // Neighbour swaps alone never moved the extractor past the lab before it. One run a move
+                if let Some((mut bv, mut bo)) = full.clone() {
+                    let end = lab_m.and_then(|l| bo.iter().position(|&m| m == l)).map_or(0, |p| (p + 1).min(bo.len().saturating_sub(1)));
+                    'moves: loop {
+                        for p in 1..=end {
+                            for q in 0..p {
+                                if bo[q] == bo[p] || bo[..p].contains(&bo[p]) {
+                                    continue;
+                                }
+                                let mut o = bo.clone();
+                                let m = o.remove(p);
+                                o.insert(q, m);
+                                *resume.borrow_mut() = None;
+                                rec_out.borrow_mut().take();
+                                if let Some(r) = eval(&o).filter(|r| r.0 < bv) {
+                                    bv = r.0;
+                                    bo = o;
+                                    let extra = bo.len() - bo.iter().enumerate().filter(|(i, m)| !bo[..*i].contains(m)).count();
+                                    tried.push((bo[0], bv, format!("e+{extra} (moved {p} to {q}) ") + &r.1));
+                                    continue 'moves;
+                                }
+                            }
+                        }
+                        break;
+                    }
+                    full = Some((bv, bo));
+                }
                 // cut short: the plans played so far are kept, the search goes on next frame
                 if self.budget.cut() {
                     self.search_end(bid, "cut.plans");
