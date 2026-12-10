@@ -25,7 +25,9 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TAPE = os.path.join("runs", "v1a35", "g00", "tape_0.txt")
 MINUTES = "30"
-PERF = ["runs/v1a04/g00:0", "--to", "41:00"]
+# v1a42 since 2026-12-10 (the owner's choice): v1a04's tape has no answer for what the opening asks now, so its replay
+# left the recorded game in minute 2. It covers 21 minutes where v1a04 covered 41: the next longer real game replaces it.
+PERF = ["runs/v1a42/g00:0", "--to", "21:00"]
 STAMP = os.path.join(ROOT, "runs", "gate_stamp.json")
 
 

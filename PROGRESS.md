@@ -14,7 +14,7 @@ and [TACTICS.md](TACTICS.md).
   the plant again at each of the recorded game's idles; no builder decides anew in minute 2. The committed code passed
   that minute only through a replay artefact (`[ANV-STUCK]` at f=4140). On the v1a42 tape (recorded 2026-12-09 by
   ed74505, 21 minutes) the same code passes every check of `perf_check`, the freeze test included (slowest frame 27
-  ms). Which tape the gate reads is the owner's to say; nothing was changed in the gate, and nothing was installed.
+  ms). Asked, the owner chose v1a42 as the gate's perf tape (2026-12-10), to be replaced by v1a43's if that game runs longer: minutes 21-41 are unchecked by the gate until then (v1a04 by hand on this code: slowest frame 32 ms at 34:00, no part at 13,000, the most `Unit_getPos@w.refresh` 12,326).
 - **Corrections.** The shortage rule of c3700bd (the oldest builder takes all) came from reading the engine's code and
   v1a42 contradicts it: at 0:25-0:55, the store empty with one producer, the commander got 18% of its steps and the
   Vehicle Plant 19%. `sim.rs` now shares a shortage in rounds, one step a running job in creation order, the last round
