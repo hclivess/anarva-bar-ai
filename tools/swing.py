@@ -149,6 +149,18 @@ def main():
     ap.add_argument("--no-post", action="store_true", help="skip the post-game assessment (check_game, symbolize, capture)")
     ap.add_argument("--no-capture", action="store_true", help="assess, but leave the deep capture to a later run")
     a = ap.parse_args()
+    # the code that plays is a commit, kept with the game (owner, 2026-12-10: "every time you win a game, tag that code
+    # in git so you can go back to it" / "store git hash with every replay"): no game on code that is not committed
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    git = lambda *c: subprocess.run(["git", *c], cwd=root, capture_output=True, text=True).stdout.strip()
+    dirty = git("status", "--porcelain", "--untracked-files=no", "--", "core-rs")
+    if dirty:
+        sys.exit("REFUSED: the code under core-rs is not committed, so the game would have no commit to go back to:" + chr(10) + dirty)
+    commit = git("rev-parse", "HEAD")
+    os.makedirs(a.out, exist_ok=True)
+    with open(os.path.join(a.out, "code.json"), "w", encoding="utf-8") as fh:
+        fh.write('{"commit": "%s", "at": "%s"}' % (commit, time.strftime("%Y-%m-%d %H:%M:%S")))
+    print(f"code: {commit}")
     a.no_stop = not a.stop
     win = players(a.map)
     cmd = [sys.executable, "tools/batch.py", a.out, "--games", "1", "--par", "1", "--me", "Anarva:anarva", "--opp", a.opp, "--n1", str(a.n1),
@@ -255,6 +267,12 @@ def main():
                 won = [int(x) for x in res.group(1).split(",") if x]
                 verdict = "WIN" if 0 in won else ("DRAW" if not won else "LOSS")
                 print(f"RESULT: {verdict}{when} (winners={res.group(1) or '-'}); {fell}")
+                if verdict == "WIN":
+                    # a won game's code is tagged, and the tag pushed: the way back to it
+                    tag = "win-" + os.path.basename(os.path.normpath(a.out))
+                    git("tag", "-a", tag, commit, "-m", f"won {tag[4:]}{when} against {a.opp} on {a.map}")
+                    git("push", "origin", tag)
+                    print(f"tagged {tag} at {commit[:7]}" if git("tag", "-l", tag) else f"NOT TAGGED: {tag}")
             if samples:
                 print("   minute by minute, ours against the players' median (n = their games still running):")
                 fall, run = {}, {}

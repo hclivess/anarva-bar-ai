@@ -6,6 +6,32 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-10: v1a44 WON at 18:37 (streak 1, tag `win-v1a44` = cbca0eb); a march keeps its choice; every game keeps its commit
+
+- **v1a44** (cbca0eb, Armada against BARb hard Cortex, Comet Catcher Remake 1.8): won at 18:37, their commander killed by
+  a Centurion. Against the same-map winners: under them on metal income and army from 4:00 (11.2 against 15.8, 432
+  against 547; extractors 7 against 15 at 6:00); one of them had won at 10:06. Their economy was dead at 5:54 and the
+  game took 12:43 more. Spectator: docs/spectator/v1a44.md.
+- Faults by metal (spectator, capture): (1) about 10,350 never mined against the same-map winners 3:00-15:00: the first
+  Construction Bot built an Advanced Solar for 130 s, own-half extractors `below nothing` at risk=1156 with their army
+  reckoned 573 against a true 86; (2) 7,191 lost in 36 attacks into Guards and their commander, 49 of 90 begun on a
+  forecast of losing more than they kill (`taken=10609` where their side had made about 3,000); (3) 3,026 thrown away at a
+  full store, 361 `nothing short` lines; (4) 13 builders (1,550) kept at work until killed, repair 0; (5) 1,120 to raids,
+  the seven Grunts at 18:00 with no post.
+- Not tested: v1a43's largest fault (Catapults and Tzars unanswered). They stayed tier 1.
+- Owner: "i bet you never had any t3 either". The record says otherwise for v1a43 (Experimental Gantry at 19:20, 48
+  Marauders, 3 Razorbacks), and it is no better for it: the Marauder is the gantry's cheapest unit and nothing heavier
+  was made, against Catapults and Tzars. v1a44 had none and needed none.
+- Changed: a ghost goes only when its kind is seen where it can stand (`update_ghosts`: `corllt at / gone` 14 times in
+  minute 8); no raid party to a building already under our guns (`sent / end` 11 times in minute 17); **a body on its way
+  out keeps its choice until something happens** (`Army::held`: the gate tape in memory flipped attack/defend 14 times
+  in minute 17 on a fight read won at keep=0.02 and lost by turns with nothing seen; v1a44 12:00 attack/raid 11 times);
+  held 111 times in the in-memory game, flip 0, ratchet PASS.
+- New gate (owner): `tools/swing.py` refuses a game on uncommitted code, writes `runs/<run>/code.json`, tags a win
+  `win-<run>` and pushes it.
+- Open: the `reverse` gate reads the scout's `end ... at` / `send ... to` from cell to cell as a reversal (v1a44 8:00); it is a
+  walk onward, not a turn back. The gate is not changed without the owner's word.
+
 ## 2026-12-10: v1a43 lost 41:16; the posts stay on their raiders; `flip` and `reverse` refuse an install
 
 v1a43 (ed74505+22d0ef3, Armada against BARb hard Cortex, Comet Catcher Remake 1.8): lost at 41:16. Against the same-map

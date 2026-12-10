@@ -35,6 +35,13 @@ pub struct Army {
     /// while one Incisor after another took the extractors (v1a43 19:51-20:34: #1566 four extractors, `n=2 of 33
     /// save=8374 loss=35` then `all let go n=2` 21 times; 23 extractors to single Incisors all game)
     pub out: std::cell::Cell<bool>,
+    /// What stood when the body last chose to go out (`attack` or `raid`): the generations of their units known and
+    /// of their armed ones, and how many of ours the army had. While none of them has changed - nothing of theirs
+    /// seen or gone, none of ours lost - and the body is still on its way, the choice stands: only the reckoning of
+    /// what we do not see has moved, and a march turned on that turns again at the next look (the gate tape in memory,
+    /// 17:00: `attack (5088,1696)` / `defend (2912,240)` 14 times in a minute, the fight there read won at keep=0.02
+    /// and lost by turns with `seen=0`; v1a44 12:00: `attack` / `raid` 11 times, the body walking north and east by turns)
+    pub held: std::cell::Cell<Option<(u64, u64, usize)>>,
     /// the attack's walk round their towers, with its target, when that walk was worth more than the shortest
     /// (`army_loop`): the body marches it leg by leg
     pub via: std::cell::RefCell<Option<(Vec3, Vec<Vec3>)>>,
@@ -2320,6 +2327,17 @@ impl Brain {
             let t_min = free.iter().map(|m| m.1.d2(&b.1) / m.3.max(f32::EPSILON)).fold(f32::MAX, f32::min);
             (worth > 0.0).then(|| (b.1, worth, rate, worth / t_min.max(1.0 / FPS), d.id))
         }));
+        // ...none that already stands under our guns: it dies to what reaches it, sooner than a party walks there. With
+        // the army in their base a party of one was sent 2,600 off to a Solar the army killed a second later, ended,
+        // and sent to the next: `sent / end: the target is gone` 11 times in minute 17 (v1a44, f=30487-30637)
+        let guns: Vec<(Vec3, f32)> = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter_map(|o| self.def(o.def).filter(|d| d.range_ground > 0.0 && !d.builder).map(|d| (o.pos, d.range_ground)))
+            .collect();
+        spots.retain(|s| !guns.iter().any(|(p, r)| p.d2(&s.0) <= *r));
         spots.sort_by(|a, b| b.3.total_cmp(&a.3));
         // why no party went: extractors known, those no party of ours wins at, those whose worth is under the loss
         let (known, mut lost, mut dear) = (spots.len(), 0, 0);
@@ -5731,6 +5749,31 @@ impl Brain {
             // over the horizon, per second (a rate from the body's last decision read 0 on defend, and posted every unit);
             // the rest decide again without this raider
             self.time_part("army.mode", &mut tp);
+            // a body on its way out keeps its choice until something happens (`Army::held`)
+            let n_all = alive.len() + posts.len();
+            let gens = (self.world.enemy_gen, self.world.armed_gen);
+            let was = self.army.mode;
+            let stands = match (self.army.held.get(), self.army.target) {
+                (Some(k), Some(a))
+                    if matches!(was, "attack" | "raid")
+                        && (k.0, k.1) == gens
+                        && n_all >= k.2
+                        && a.d2(&c) > our_range
+                        && (mode == "defend" || (matches!(mode, "attack" | "raid") && mode != was)) =>
+                {
+                    Some(a)
+                }
+                _ => None,
+            };
+            let hold_on = stands.is_some();
+            let (target, mode) = match stands {
+                Some(a) => {
+                    why.push_str(" held: nothing of theirs seen or gone and none of ours lost since it set out");
+                    (a, was)
+                }
+                None => (target, mode),
+            };
+            self.army.held.set(matches!(mode, "attack" | "raid").then_some((gens.0, gens.1, n_all)));
             // the army whole was weighed first; the posts standing are then kept as they were sent and the rest decides
             // again. When the whole would go out and the rest, less the posts kept, would not, the posts are what keeps
             // it home (v1a38): they end and all of it goes. While the rest still goes out, the posts stay on their
@@ -6025,7 +6068,9 @@ impl Brain {
             // metal a second (`base_loss`'s rate). At 0 there, posts weighed a member at its idle worth alone and held
             // 13-39 units at extractors against a body of 4-15 from 14:00, and the Cortex tier-2 push took the base on
             // 24:30 (v1a18 f=37327: five posts 39 of 49 units; lost 58,500 metal to 6,944 killed)
+            // (a choice that stands keeps the rate it was made at)
             self.army.body_rate = match (mode, best) {
+                _ if hold_on => self.army.body_rate,
                 ("attack" | "raid", Some((v, _, _))) => (v.max(0.0), army_m),
                 // over the horizon, their walk here first (`base_loss`): at the bare dps every member read worth more
                 // home than any post while their army stood across the map

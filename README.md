@@ -236,6 +236,7 @@ flowchart TB
 |---|---|---|
 | In-memory games (self-play, world model) | running: every change | `core-rs/examples/play.rs`, `runs/sim/<name>/` |
 | 1v1 lane (swing-stop, spectator, logs) | a real game whenever needed | `tools/swing.py`, spectator agent notes in `docs/spectator/` |
+| A game's code | every game keeps its commit; a win is tagged | `tools/swing.py` refuses to play code under `core-rs` that is not committed, writes `runs/<run>/code.json` (`commit`, `at`), and on a WIN tags that commit `win-<run>` and pushes the tag: `git checkout win-v1a44` is the code that won v1a44 |
 | 2v1 lane (two Anarvā against one BARb) | running since v2a01 (2026-12-07) | `swing.py --n0 2`; each AI's lines end ` @t<team>`, split after the game into `infolog.txt` / `infolog_t1.txt` (`split_log`, `infolog_all.txt` kept whole) |
 | 1vN lane | available, not yet run | `swing.py --n1 N` |
 | Owner's games | running | `docs/owner_feedback/`, GitHub issues |

@@ -4606,8 +4606,14 @@ impl Brain {
         for h in self.world.ghosts.iter_mut() {
             h.cells
                 .retain(|c| !eyes.iter().any(|(p, los)| p.d2(c) <= *los));
+            // one of that kind known where the ghost can stand (a cell's own footprint off, the grid the cells were laid
+            // on) is the ghost seen for what it is. Read as one within the weapon's range of any cell, a known tower up to
+            // twice its range from the hit, which cannot have fired it, took the ghost away, and the next hit placed it
+            // again: `corllt at ... / #-1000001 gone` 14 times in minute 8 (v1a44, the hit's own test in `hear_shot` is
+            // the range from the hit)
+            let step = self.defs.get(h.def).map_or(0.0, |d| (d.xsize.max(1) * 8) as f32);
             let found = self.world.enemies.values().any(|e| {
-                e.id >= 0 && e.def == h.def && h.cells.iter().any(|c| c.d2(&e.pos) <= h.range)
+                e.id >= 0 && e.def == h.def && h.cells.iter().any(|c| c.d2(&e.pos) <= step)
             });
             match ghost_pos(&h.cells).filter(|_| !found) {
                 Some(p) => {

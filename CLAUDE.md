@@ -355,6 +355,10 @@ is a decision nobody made.
   (`tools/replay_db.py run`). No replay is played twice.
 - Results and findings go into [PROGRESS.md](PROGRESS.md) and the issues. [FEATURES.md](FEATURES.md) is
   written by hand.
+- **Every game keeps its commit, and a win is tagged** (owner, 2026-12-10: "new gate - every time you win a game, tag that
+  code in git so you can go back to it" / "store git hash with every replay"): `tools/swing.py` refuses a game on code
+  under `core-rs` that is not committed, writes the hash to `runs/<run>/code.json`, and tags a won game's commit
+  `win-<run>` and pushes it. A change that loses where the tag won is set against the tag's code first.
 - **The decision gate** (owner, 2026-12-09: "HOW DO YOU MAKE A DECISION AND THEN DROP IT" / "add more gates - dropping
   orders repeatedly, conflicting decisions, etc - with instant priority" / "instructions generally dont help, only
   retroactive gates"): `python -I tools/decision_gate.py runs/sim/<name>` on a 30-minute in-memory game before every
