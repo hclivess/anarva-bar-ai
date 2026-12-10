@@ -235,7 +235,16 @@ pub struct Defs {
     /// beam lands over several frames: rs205 f=10470-10620, BARb's commander's laser (75 a hit, 187.5 a second by the
     /// def) did 190 to ours in 5 s, and ours did 732 to it in 7 s against `dps=47-62` - the duel read `t_die=8.6
     /// t_kill=172` and our commander left it at 0.34 hp in our base
-    pub landed: HashMap<(i32, usize), (f32, f32)>,
+    /// and the third, the sum of `dodge` over those shots: the armour's victims ran some and stood some, so the share is
+    /// read as a standing target's (divided by their mean dodge) before it is set to the kind asked about
+    pub landed: HashMap<(i32, usize), (f32, f32, f32)>,
+    /// the same, by the victim's kind: (weapon id, def id) -> (sum of landed / the def's damage, shots). One armour type
+    /// holds the Flea, the Pawn and the Bulldog, and a slow shell lands on the one that stands and misses the one that
+    /// runs: shots on the target a unit aimed at, 352 recorded games (`runs/replays_deep.db` d_shot/d_dmg/d_pos,
+    /// 2026-12-10), landed 0.46-0.54 a shot while it moved under ~30 elmos in the shell's flight, 0.20-0.25 past 48; the
+    /// Instigator's light cannon 0.27 -> 0.07, the Stumpy's 0.34 -> 0.16. Read by armour alone, the lab and the square law
+    /// gave slow guns their whole damage on raiders (owner, 2026-12-10: "it absolutely fucking does")
+    pub landed_def: HashMap<(i32, i32), (f32, f32)>,
     /// shots measured into `landed` so far: what a cache of the damage it shapes is stamped with
     pub landed_n: u64,
     /// every weapon by its id, once (a hit names its weapon)
@@ -788,16 +797,23 @@ impl Defs {
             e_sto_theirs: 0.0,
             e_sto_ours: 0.0,
             landed: HashMap::default(),
+            landed_def: HashMap::default(),
             landed_n: 0,
         }
     }
 
     /// The share of a weapon's def damage its shots land on an armour type, as measured so far; the def's own until then
-    pub fn landed_share(&self, weapon: i32, armor: usize) -> f32 {
-        self.landed
-            .get(&(weapon, armor))
-            .filter(|l| l.1 > 0.0)
-            .map_or(1.0, |l| l.0 / l.1)
+    pub fn landed_share(&self, w: &Weapon, t: &Def) -> f32 {
+        // measured on this kind: what it lands is what it lands
+        if let Some(l) = self.landed_def.get(&(w.id, t.id)).filter(|l| l.1 > 0.0) {
+            return l.0 / l.1;
+        }
+        let stood = self
+            .landed
+            .get(&(w.id, t.armor))
+            .filter(|l| l.1 > 0.0 && l.2 > 0.0)
+            .map_or(1.0, |l| l.0 / l.2);
+        stood * dodge(w, t)
     }
 
     /// One shot measured: `dmg` landed by `weapon` on a unit of def `victim`. Returns the shots measured for that pair
@@ -805,16 +821,17 @@ impl Defs {
     pub fn land(&mut self, weapon: i32, victim: i32, dmg: f32) -> Option<(f32, f32)> {
         let t = self.get(victim)?;
         let armor = t.armor;
-        let hit = self
-            .weapon
-            .get(&weapon)
-            .filter(|w| !w.manual)
-            // a shot is the whole salvo: each of its projectiles lands as its own hit within the reload
-            .and_then(|w| w.damages.get(armor).map(|h| h * w.salvo.max(1.0)))
-            .filter(|h| *h > 0.0)?;
-        let l = self.landed.entry((weapon, armor)).or_insert((0.0, 0.0));
+        let w = self.weapon.get(&weapon).filter(|w| !w.manual)?;
+        // a shot is the whole salvo: each of its projectiles lands as its own hit within the reload
+        let hit = w.damages.get(armor).map(|h| h * w.salvo.max(1.0)).filter(|h| *h > 0.0)?;
+        let ran = dodge(w, t);
+        let d = self.landed_def.entry((weapon, victim)).or_insert((0.0, 0.0));
+        d.0 += dmg / hit;
+        d.1 += 1.0;
+        let l = self.landed.entry((weapon, armor)).or_insert((0.0, 0.0, 0.0));
         l.0 += dmg / hit;
         l.1 += 1.0;
+        l.2 += ran;
         self.landed_n += 1;
         Some((l.1, l.0 / l.1))
     }
@@ -895,7 +912,7 @@ impl Defs {
             })
             .map(|w| {
                 let hit = w.damages.get(t.armor).copied().unwrap_or(0.0)
-                    * self.landed_share(w.id, t.armor);
+                    * self.landed_share(w, t);
                 if a.kamikaze {
                     // a unit that destroys itself to hit fires once a life: its damage spread over the fight it lives
                     // through under the fire of the n it meets, never per reload (rs233 f=23250: the Tumbleweed's one
@@ -912,7 +929,7 @@ impl Defs {
                         })
                         .map(|v| {
                             v.damages.get(a.armor).copied().unwrap_or(0.0)
-                                * self.landed_share(v.id, a.armor)
+                                * self.landed_share(v, a)
                                 * v.salvo
                                 / v.reload.max(1.0 / 30.0)
                         })
@@ -952,7 +969,7 @@ impl Defs {
                         })
                         .map(|v| {
                             v.damages.get(a.armor).copied().unwrap_or(0.0)
-                                * self.landed_share(v.id, a.armor)
+                                * self.landed_share(v, a)
                                 * v.salvo
                                 / v.reload.max(1.0 / 30.0)
                         })
@@ -1043,6 +1060,19 @@ pub fn underwater_gun(a: &Def, w: &Weapon, t: &Def) -> bool {
         && a.weapons
             .iter()
             .any(|o| !o.submersed && !o.shield && (o.only_target & t.category) != 0)
+}
+
+/// The share of a shot that lands on a unit of `t` that runs, before any is measured on its kind: a shell that neither
+/// hits at once nor tracks flies `range / speed` seconds, the target walks `t.speed` times that meanwhile, and the shell
+/// lands only on the part of that drift its body's radius and the blast cover. A building, a beam, a tracking missile or
+/// a target whose drift the blast covers takes it all. The engine's rule (projectile speed, unit speed), no number of ours;
+/// measured on the kind, `landed_def` replaces it
+pub fn dodge(w: &Weapon, t: &Def) -> f32 {
+    if w.always_hits || !t.mobile || w.speed <= 0.0 || t.speed <= 0.0 {
+        return 1.0;
+    }
+    let drift = t.speed * w.range / w.speed;
+    ((t.radius + w.aoe) / drift.max(f32::EPSILON)).min(1.0)
 }
 
 pub fn hits_where(w: &Weapon, t: &Def) -> bool {
@@ -1153,6 +1183,7 @@ mod tests {
             e_sto_theirs: 0.0,
             e_sto_ours: 0.0,
             landed: Default::default(),
+            landed_def: Default::default(),
             landed_n: 0,
             weapon: Default::default(),
         };
@@ -1205,6 +1236,7 @@ mod tests {
             e_sto_theirs: 500.0,
             e_sto_ours: 0.0,
             landed: Default::default(),
+            landed_def: Default::default(),
             landed_n: 0,
             weapon: Default::default(),
         };
@@ -1270,6 +1302,7 @@ mod tests {
             e_sto_theirs: 0.0,
             e_sto_ours: 0.0,
             landed: Default::default(),
+            landed_def: Default::default(),
             landed_n: 0,
             weapon: Default::default(),
         };

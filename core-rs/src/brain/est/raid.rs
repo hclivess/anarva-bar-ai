@@ -768,6 +768,15 @@ impl Brain {
                 let reach = self.pt_half(pt);
                 let old: Vec<((i32, i32), (Vec<Vec3>, Option<(usize, usize)>))> = c.1.drain().collect();
                 for (k, (p, cut)) in old {
+                    // a building none was found to from a trunk that joined our base stands on ground that doesn't: wherever
+                    // their base moves, none is found to it (only a building of ours gone opens it, `raid_freed`). Walked
+                    // again, each empty walk searched all the ground the raider reaches before answering none: g8v8b t0
+                    // replayed, their base moved at 14:33 and 19:18, 37 and 41 of 55-60 paths empty, frames of 194-216 ms
+                    // (`raid_paths.miss`)
+                    if k.0 == pt && p.is_empty() && cut.is_none() {
+                        c.1.insert(k, (p, None));
+                        continue;
+                    }
                     // (one with a detour still to walk is walked whole: its marks are for the old course's steps)
                     if k.0 != pt || p.len() < 2 || trunk.len() < 2 || cut.is_some() {
                         continue;
@@ -854,8 +863,10 @@ impl Brain {
             let p = match c.1.get(&(pt, o.id)) {
                 Some((p, None)) => p.clone(),
                 kept => {
+                    // (no way from their base to ours: none to this building either, but kept as none it would read as walked
+                    // and found shut. Not kept, it is walked once the trunk opens: g8v8b t0 replayed, their base on ground
+                    // apart from ours at 14:11, 55 paths put in as none and walked again at 14:33, 216 ms)
                     if !self.raid_open.get() {
-                        c.1.insert((pt, o.id), (Vec::new(), None));
                         continue;
                     }
                     // a course a building came near: the way round it from the last step before to the first past it

@@ -10,7 +10,8 @@ Steps, each stopping the run on a failure:
   1. `cargo build --release` in core-rs (the library that is installed) and the in-memory game (`examples/play`)
   2. a 30-minute in-memory game, both teams, on the tape of TAPE -> runs/sim/gate
   3. `decision_gate.py runs/sim/gate --ratchet`: no dropped decision, no conflict, no flip and no reverse (they refuse); the other gates above their bar are printed as work
-  4. `perf_check.py` on the gate tape (CLAUDE.md: no frame over 33 ms, no part 13,000 times a minute)
+  4. `perf_check.py` on the gate tape and on the 8v8 tape (CLAUDE.md: no frame over 33 ms, no part 13,000 times a
+     minute)
 On a PASS it writes runs/gate_stamp.json. `tools/install.ps1` refuses to install unless that stamp says pass and is
 newer than every source file of core-rs: a change made after the gates ran has not passed them.
 
@@ -28,6 +29,10 @@ MINUTES = "30"
 # v1a42 since 2026-12-10 (the owner's choice): v1a04's tape has no answer for what the opening asks now, so its replay
 # left the recorded game in minute 2. It covers 21 minutes where v1a04 covered 41: the next longer real game replaces it.
 PERF = ["runs/v1a42/g00:0", "--to", "21:00"]
+# and a team game: the 1v1 tape alone passed while the 8v8 g8v8b crawled live (owner, 2026-12-10: "you dont mind that the
+# "running" game is completely fucked? despite your stupid smartass perf gate"). 1,127 of theirs and 153 of ours by 22:00:
+# what grows with the units on the map shows here and not on a 1v1
+PERF_TEAM = ["runs/g8v8b/g00:0", "--to", "22:00"]
 STAMP = os.path.join(ROOT, "runs", "gate_stamp.json")
 
 
@@ -55,7 +60,8 @@ def main():
                                              "--teams", "2", "--minutes", MINUTES], core, show=1)
           and step("decision gate (ratchet)", py + ["tools/decision_gate.py", "runs/sim/gate", "--ratchet"]
                    + (["--set"] if "--set" in sys.argv else []), show=8)
-          and step("perf_check", py + ["tools/perf_check.py"] + PERF, show=6))
+          and step("perf_check", py + ["tools/perf_check.py"] + PERF, show=6)
+          and step("perf_check (8v8)", py + ["tools/perf_check.py"] + PERF_TEAM, show=6))
     if ok:
         json.dump({"pass": True, "at": time.strftime("%Y-%m-%d %H:%M:%S")}, open(STAMP, "w"))
         print("GATE PASS: stamped, install may run")

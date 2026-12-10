@@ -3512,6 +3512,9 @@ impl Brain {
                 if !self.frame_killed.iter().any(|(s, k)| *k == attacker && s.d2(&at) <= half) {
                     self.frame_killed.push((at, attacker));
                 }
+                // and the lab site kept there is searched again: the site search passes over that ground now
+                // (`killed_site`), and the job on the kept site was dropped, so the decided lab had no job
+                self.lab_sites.borrow_mut().retain(|e| !(e.0 == def && e.2.d2(&at) <= half));
                 let ordered: Vec<i32> = self
                     .world
                     .own

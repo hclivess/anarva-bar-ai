@@ -148,9 +148,19 @@ pub struct Army {
     /// gone at the end), loss forecast, loss in truth (the members dead at the end). The next party's forecast is
     /// weighed by them (`raid_party`)
     pub raid_book: [f32; 4],
-    /// what a weighing that sent no party read (free members, enemies known, their buildings known): weighed again only
-    /// once one of them moved
-    pub raid_key: Option<(usize, usize, usize)>,
+    /// the search that found no party, by what it read: the free members (summed ids), their buildings known (summed ids)
+    /// and their armed units known. Asked again only when a member is freed or taken, a building of theirs is seen or
+    /// gone, or an armed one of theirs is gone: one more of theirs seen makes no party win that did not
+    pub raid_key: Option<(u64, u64, usize)>,
+    /// the buildings of theirs that search weighed, sorted: while the free members are the same and no armed one of
+    /// theirs is gone, a building newly seen adds its own target alone, and only it is weighed (the key already reads
+    /// their armed units by count, not where they stand). Searched whole on each new building, an 8v8 seat weighed
+    /// 504 targets a second, 314 of them `lost at` against 1,041 enemies, 147-206 ms a search (g8v8b t0 replayed,
+    /// 19:00-22:00, the game stalled at 22:00)
+    pub raid_weighed: Vec<i32>,
+    /// the free members that search had, sorted: members taken since make no party win that all of them did not, so
+    /// only a member freed asks it again in full
+    pub raid_free: Vec<i32>,
     /// the party's way, walked together (`raid_gather`): the leg every member walks to now, and those after it. A player
     /// sends a party with a gather wait at each waypoint (the "P" mode: the 1v1 winners' Gators and Flashes, 37 gather
     /// waits in 17 deep-captured replays) so it arrives as one body, as the square law it was weighed by assumes; the
@@ -2258,7 +2268,7 @@ impl Brain {
         // a building of theirs known at a spot
         let at_spot = |p: Vec3| built.iter().find(|b| b.1.d2(&p) <= footprint).copied();
         // their armed units: def, place, reach, speed, how far an unseen one may be from its place
-        let armed: Vec<(i32, Vec3, f32, f32, f32)> = self
+        let mut armed: Vec<(i32, Vec3, f32, f32, f32)> = self
             .world
             .enemies
             .values()
@@ -2272,27 +2282,46 @@ impl Brain {
                 (d.id, e.pos, d.range_ground, d.speed, u)
             })
             .collect();
+        // by kind (stable: each kind's in the order they came), so what meets a walk is summed per kind in one pass. Summed
+        // through a map, the 530 armed of theirs cost 18 of the 33 us a party is weighed in, 1,248 weighs a search
+        // (g8v8b t0 replayed, 22:00)
+        armed.sort_by_key(|a| a.0);
         // what of theirs is at `p` within `t`: every armed enemy whose reach plus its run covers it, an unseen one for the
         // share of the disc it may have crossed that does (as the hunt reads it)
         // (each enemy once, at the most of it any of the places `at` sees)
-        let them_in = |at: &[(Vec3, f32)]| -> Vec<(i32, f32)> {
-            let v: Vec<(i32, f32)> = armed
-                .iter()
-                .filter_map(|&(id, pos, reach, speed, u)| {
+        // a tick of the army's (two slow updates)
+        let tick = (2 * SLOW) as f32 / FPS;
+        let them_in = |at: &[(Vec3, f32)], legs: &[(Vec3, Vec3)]| -> Vec<(i32, f32)> {
+            let mut out: Vec<(i32, f32)> = Vec::new();
+            // the walk's box: one whose reach doesn't come within it meets no leg (each leg lies inside it)
+            let bx = legs.iter().flat_map(|&(a, b)| [a, b]).fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |q, p| {
+                (q.0.min(p.x), q.1.min(p.z), q.2.max(p.x), q.3.max(p.z))
+            });
+            for (id, w) in armed.iter().filter_map(|&(id, pos, reach, speed, u)| {
+                    let w = |near: f32| if u > near { (near / u).powi(2) } else { 1.0 };
+                    let on_legs = {
+                        let near = reach + speed * tick;
+                        let r = near + u;
+                        let in_box = pos.x >= bx.0 - r && pos.x <= bx.2 + r && pos.z >= bx.1 - r && pos.z <= bx.3 + r;
+                        (in_box && legs.iter().any(|&(a, b)| seg_dist(pos, a, b) <= r)).then(|| w(near))
+                    };
                     at.iter()
                         .filter_map(|&(p, t)| {
                             let near = reach + speed * t;
-                            (pos.d2(&p) <= near + u).then(|| if u > near { (near / u).powi(2) } else { 1.0 })
+                            (pos.d2(&p) <= near + u).then(|| w(near))
                         })
+                        .chain(on_legs)
                         .reduce(f32::max)
                         .map(|w| (id, w))
-                })
-                .collect();
-            super::econ::merge_kinds(&v)
+            }) {
+                match out.last_mut() {
+                    Some(l) if l.0 == id => l.1 += w,
+                    _ => out.push((id, w)),
+                }
+            }
+            out
         };
-        let them_at = |p: Vec3, t: f32| them_in(&[(p, t)]);
-        // a tick of the army's (two slow updates)
-        let tick = (2 * SLOW) as f32 / FPS;
+        let them_at = |p: Vec3, t: f32| them_in(&[(p, t)], &[]);
         // the party out: kept while its spot holds something of theirs or is unlooked since it was sent, and while it beats
         // what stands there; weighed again from where it stands otherwise
         if !alive.is_empty() {
@@ -2391,10 +2420,17 @@ impl Brain {
             return;
         }
         let t_c = |p: Vec3| p.d2(&enemy_home) / con_speed.max(f32::EPSILON) + mex_bt / con_bp.max(f32::EPSILON);
-        let key = (free.len(), self.world.enemies.len(), built.len());
-        if self.army.raid_key == Some(key) {
+        // keyed by what it reads (`raid_key`): keyed by every enemy known, any one seen anywhere asked it again, and an 8v8
+        // seat searched 74 times a minute, 3,927 of 4,447 answering `none`, up to 1.2 s a search (g8v8b t12 21:00-22:00)
+        let sig = |ids: &mut dyn Iterator<Item = i32>| ids.fold(0u64, |s, i| s.wrapping_add((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)));
+        let key = (sig(&mut free.iter().map(|m| m.0)), sig(&mut built.iter().map(|b| b.0)), armed.len());
+        let mut free_ids: Vec<i32> = free.iter().map(|m| m.0).collect();
+        free_ids.sort_unstable();
+        let none_freed = free_ids.iter().all(|u| self.army.raid_free.binary_search(u).is_ok());
+        if self.army.raid_key.is_some_and(|k| (k.0 == key.0 || none_freed) && k.1 == key.1 && key.2 >= k.2) {
             return;
         }
+        let only_new = self.army.raid_key.is_some_and(|k| (k.0 == key.0 || none_freed) && key.2 >= k.2);
         // their towers known: place, reach, def. A player walks round a sentry's reach to the extractor nobody guards
         // (owner, 2026-12-07: "YOU STILL DONT SEEM TO AVOID SENTRIES WHEN RAIDING, THERE ARE A LOT OF OPEN SPOTS")
         let towers: Vec<(Vec3, f32, i32)> = self
@@ -2457,7 +2493,7 @@ impl Brain {
         // party gets there sooner): taken best bound first, a spot whose bound is under the best found is passed. Only one
         // seen: a spot guessed held by the share of theirs we hold (`present`) sent 46 of 48 parties to ground with
         // nothing on it (vs104 `present=0.02-0.24`)
-        let mut spots: Vec<(Vec3, f32, f32, f32, i32)> = built
+        let mut spots: Vec<(Vec3, f32, f32, f32, i32, i32)> = built
             .iter()
             .filter_map(|b| {
                 let x = b.2?;
@@ -2469,7 +2505,7 @@ impl Brain {
                 let rate = sp.metal * x;
                 let worth = b.3 + rate * t_c(b.1);
                 let t_min = free.iter().map(|m| m.1.d2(&b.1) / m.3.max(f32::EPSILON)).fold(f32::MAX, f32::min);
-                (worth > 0.0).then(|| (b.1, worth, rate, worth / t_min.max(1.0 / FPS), md))
+                (worth > 0.0).then(|| (b.1, worth, rate, worth / t_min.max(1.0 / FPS), md, b.0))
             })
             .collect();
         // and every other unarmed building of theirs, at what its death takes from them (`kill_worth`): a Construction
@@ -2483,7 +2519,7 @@ impl Brain {
             let worth = self.kill_worth(g, d, b.1, their_bp) + self.hid_worth(e, d, g.frame);
             let rate = (worth - b.3) / (b.3 / self.their_m_inc.max(f32::EPSILON)).min(self.h).max(1.0 / FPS);
             let t_min = free.iter().map(|m| m.1.d2(&b.1) / m.3.max(f32::EPSILON)).fold(f32::MAX, f32::min);
-            (worth > 0.0).then(|| (b.1, worth, rate, worth / t_min.max(1.0 / FPS), d.id))
+            (worth > 0.0).then(|| (b.1, worth, rate, worth / t_min.max(1.0 / FPS), d.id, b.0))
         }));
         // ...none that already stands under our guns: it dies to what reaches it, sooner than a party walks there. With
         // the army in their base a party of one was sent 2,600 off to a Solar the army killed a second later, ended,
@@ -2496,6 +2532,10 @@ impl Brain {
             .filter_map(|o| self.def(o.def).filter(|d| d.range_ground > 0.0 && !d.builder).map(|d| (o.pos, d.range_ground)))
             .collect();
         spots.retain(|s| !guns.iter().any(|(p, r)| p.d2(&s.0) <= *r));
+        if only_new {
+            let seen = &self.army.raid_weighed;
+            spots.retain(|s| seen.binary_search(&s.5).is_err());
+        }
         spots.sort_by(|a, b| b.3.total_cmp(&a.3));
         // why no party went: extractors known, those no party of ours wins at, those whose worth is under the loss
         let (known, mut lost, mut dear) = (spots.len(), 0, 0);
@@ -2507,7 +2547,7 @@ impl Brain {
         let least_body = free.iter().filter_map(|m| self.def(m.2)).map(|d| self.in_body(d)).fold(f32::MAX, f32::min);
         let book = self.army.raid_book;
         let us_all = super::econ::merge_kinds(&free.iter().map(|p| (p.2, 1.0)).collect::<Vec<_>>());
-        for (at, worth, rate, bound, md) in spots {
+        for (at, worth, rate, bound, md, _) in spots {
             let Some(mdef) = self.def(md) else { continue };
             if best.as_ref().is_some_and(|b| bound <= b.0) {
                 break;
@@ -2547,30 +2587,38 @@ impl Brain {
                 // ... and on the way, where it stands at each tick, as the end check reads it there: one sent from where
                 // it gathered was beaten 1-6 s out by their raid in our base it walked through (v1a11 replayed f=17467-
                 // 17857, single units to (5664,768) ended at (2400-2600,2550), 30 of 32 parties so)
-                let mut at_ticks = vec![(at, t_down), (c, tick)];
-                let step = hs * tick;
-                if step > 0.0 {
-                    let mut a = c;
-                    for &b in &path {
-                        let len = a.d2(&b);
-                        let n = (len / step) as usize;
-                        for i in 1..=n {
-                            let k = i as f32 * step / len;
-                            at_ticks.push((Vec3::new(a.x + (b.x - a.x) * k, b.y, a.z + (b.z - a.z) * k), tick));
-                        }
-                        a = b;
-                    }
-                }
-                let them = them_in(&at_ticks);
+                // (a tick's reach about every point of the walk: the legs themselves, one test a leg, where each point a
+                // tick apart was read against every armed one of theirs, 150-200 points a walk on an 8v8 map, 1.1 s a
+                // minute; g8v8b t0 replayed, 20:00-22:00. One of theirs weighs the same wherever it meets the walk)
+                let legs: Vec<(Vec3, Vec3)> = if hs * tick > 0.0 {
+                    std::iter::once(c).chain(path.iter().copied()).zip(path.iter().copied()).collect()
+                } else {
+                    Vec::new()
+                };
+                let them = them_in(&[(at, t_down), (c, tick)], &legs);
                 (t + t_down, self.force_of(&us, &them).strength(), self.force_of(&them, &us).strength(), hit, path)
             };
             // what stands at the spot itself meets any party there (every walk's ticks end with it, and a tick only adds to
             // what meets it): all of them beaten by that alone are beaten by the walk too, and no route is asked. Weighed
             // with the route and every tick of the walk, 293 of 319 spots were `lost at` each search, 20-60 ms a search,
             // 60 a minute (g8v8a replayed, t0 at 21:00-22:00)
+            let mut tq = std::time::Instant::now();
             let dps_all: f32 = free.iter().filter_map(|p| self.def(p.2)).map(|d| self.defs.dps(d, mdef)).sum();
             let there = them_at(at, mdef.health / dps_all.max(f32::EPSILON));
-            if !there.is_empty() && self.force_of(&us_all, &there).strength() <= self.force_of(&there, &us_all).strength() {
+            self.time_part("raidp.them", &mut tq);
+            // the most any party makes of it a second: its worth by the book over its quickest straight trip (no party's
+            // gather and walk at its slowest member's pace is shorter) and the time all of them take to shoot it down
+            // (fewer take longer), less the least its time away costs. One at no more than nothing, or than the best
+            // found, is passed unweighed: 184 of 512 won with all and went through 7 weighs each, every one coming out
+            // under nothing, 44 ms of a 53 ms search (g8v8b t0 replayed, 22:00)
+            let t_least = worth / bound.max(f32::EPSILON) + mdef.health / dps_all.max(f32::EPSILON);
+            if worth_up / t_least.max(1.0 / FPS) - least_body <= best.as_ref().map_or(0.0, |b| b.0) {
+                dear += 1;
+                continue;
+            }
+            let lost_there = !there.is_empty() && self.force_of(&us_all, &there).strength() <= self.force_of(&there, &us_all).strength();
+            self.time_part("raidp.force", &mut tq);
+            if lost_there {
                 lost += 1;
                 continue;
             }
@@ -2590,6 +2638,7 @@ impl Brain {
                     lo = mid + 1;
                 }
             }
+            self.time_part("raidp.halve", &mut tq);
             let (t, a, b, hit, path) = got;
             let party_m: f32 = cands[..hi].iter().map(|p| p.4).sum();
             let loss = party_m * (1.0 - (1.0 - (b / a).powi(2)).max(0.0).sqrt()) + hit;
@@ -2660,6 +2709,11 @@ impl Brain {
                     built.iter().filter(|b| b.2.is_some()).count()
                 ));
                 self.army.raid_key = Some(key);
+                // every building known now is weighed: the new ones just now, the rest before (bounded by what is known)
+                let mut ids: Vec<i32> = built.iter().map(|b| b.0).collect();
+                ids.sort_unstable();
+                self.army.raid_weighed = ids;
+                self.army.raid_free = free_ids;
             }
         }
     }

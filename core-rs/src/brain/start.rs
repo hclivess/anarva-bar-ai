@@ -291,6 +291,8 @@ type StartSeen = std::collections::HashMap<String, (Vec<(f32, Vec3, String)>, f3
 thread_local! {
     /// the start searches made in this process, by their inputs (`start_values_why`)
     static START_SEEN: std::cell::RefCell<StartSeen> = Default::default();
+    /// a side's times worked out in this process, by their inputs (`their_times`)
+    static THEIR_SEEN: std::cell::RefCell<std::collections::HashMap<String, (Vec<f32>, Vec<f32>)>> = Default::default();
 }
 
 /// The metal a commander starting at `c` and the constructors after it hold before the other side, less what the other
@@ -759,6 +761,29 @@ fn value_why(
 /// When their side holds each place, and when a fighter of theirs could first stand at it (INFINITY while their start
 /// is not reasoned)
 fn their_times(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h: f32) -> (Vec<f32>, Vec<f32>) {
+    // a side's times are the map's and its start's: worked out once for their inputs and kept for the process, as the
+    // start searches are (`START_SEEN`). Each ally's marker set down began the search again, and every ally's times were
+    // worked out anew in it: an 8v8 AI walked 16,606 constructor walks from their starts and 33,887 in all before its
+    // first minute (g8v8b t0 replayed)
+    let key = format!(
+        "{:?} {:?} {} {} {} {} {}",
+        them.0.map(|r| (r.x0, r.z0, r.x1, r.z1)),
+        them.1.map(|p| (p.x, p.z)),
+        com.id,
+        their.id,
+        h,
+        b.defs.e_per_m,
+        b.spots.len()
+    );
+    if let Some(v) = THEIR_SEEN.with(|c| c.borrow().get(&key).cloned()) {
+        return v;
+    }
+    let v = their_times_search(b, g, them, com, their, h);
+    THEIR_SEEN.with(|c| c.borrow_mut().insert(key, v.clone()));
+    v
+}
+
+fn their_times_search(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h: f32) -> (Vec<f32>, Vec<f32>) {
     let t_their = std::time::Instant::now();
     let (other, from) = them;
     let mex = com
@@ -767,7 +792,8 @@ fn their_times(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h: f32) 
         .filter_map(|&o| b.def(o))
         .find(|d| d.is_mex());
     let extract = mex.map(|d| d.extracts).unwrap_or(0.0);
-    let walk = |u: &Def, from: &Vec3, to: &Vec3| walk_s(b, g, u, from, to);
+    // (each walk read off the field and not kept: the times themselves are kept, `THEIR_SEEN`, so none is asked twice)
+    let walk = |u: &Def, from: &Vec3, to: &Vec3| walk_s_read(b, g, u, from, to);
     let kept = places(b, com, mex, extract);
     let (items, rate) = (&kept.0, kept.1);
     let worth = |t: f32| -> f32 {
@@ -922,6 +948,12 @@ pub type Item = (Vec3, f32, f32, f32);
 /// runs/replays_deep.db f644ae6a): from the corner, where rs127 started, the middle spot (1976,1272) is 59 s away
 /// (`[ANV-PICK] f=405 mex:armmex@1976,1272 t=59`) against 27 s in a straight line, and the winners who start at the
 /// pocket's mouth walk straight to the middle in 25 s (f2b2c46a thompha (2458,1473) to (1628,1183) by 0:30)
+/// `walk_s` read off the field and not kept (`walk_len_read`), for a part whose results are kept whole
+fn walk_s_read(b: &Brain, g: &Game, u: &Def, from: &Vec3, to: &Vec3) -> f32 {
+    let l = if u.path_type < 0 { from.d2(to) } else { walk_len_read(b, g, u.path_type, *from, *to, u.build_distance).unwrap_or(from.d2(to)) };
+    (l - u.build_distance).max(0.0) / u.speed.max(f32::EPSILON)
+}
+
 fn walk_s(b: &Brain, g: &Game, u: &Def, from: &Vec3, to: &Vec3) -> f32 {
     let l = if u.path_type < 0 {
         from.d2(to)

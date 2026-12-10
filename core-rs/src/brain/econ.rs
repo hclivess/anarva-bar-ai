@@ -1053,6 +1053,21 @@ impl Brain {
     /// Seconds a builder of build power `bp` needs to finish `d`. Short of a resource, the engine feeds every consumer
     /// from the same income: the job joins the demand with its own draw and progresses at the share income (plus the
     /// stock, spread over the job) covers of the whole - a stall slows it, it does not stop it.
+    /// Whether `pos` lies within `half` of a frame of ours the enemy killed, while its killer lives and was not seen
+    /// outside its reach of the site since (`frame_killed`): what happened there is the forecast. One test for the job
+    /// and for the site search: the lab's site was kept on the ground its frame died on and the job there dropped, so
+    /// the decided lab had no job at all and a radar was built in its place (the gate's game in memory, f=28171:
+    /// `armavp sites=1`, the site dropped here, `no job for it`)
+    pub fn killed_site(&self, pos: Vec3, half: f32) -> bool {
+        self.frame_killed.iter().any(|(s, k)| {
+            s.d2(&pos) <= half
+                && self.world.enemies.get(k).is_some_and(|e| {
+                    let reach = self.def(e.def).map_or(f32::INFINITY, |d| d.range_ground);
+                    !((e.los || e.radar) && e.pos.d2(s) > reach + half)
+                })
+        })
+    }
+
     pub fn build_secs(&self, eco: &Eco, bp: f32, d: &Def) -> f32 {
         let t = d.build_time / bp.max(f32::EPSILON);
         let pace = |inc: f32, cur: f32, dem: f32, cost: f32| -> f32 {
@@ -2396,7 +2411,25 @@ impl Brain {
             // and about 7,600 metal in a frame that made nothing while Mammoths took the base
             let lab_draw = our_lab / one.max(f32::EPSILON);
             let lab_share = lab_draw / (lab_draw + eco.dem_m.max(0.0)).max(f32::EPSILON);
-            let paid_in = (our_lab - eco.m_cur).max(0.0) / (eco.m_inc * lab_share).max(f32::EPSILON);
+            let paid_m = (our_lab - eco.m_cur).max(0.0) / (eco.m_inc * lab_share).max(f32::EPSILON);
+            // - and its energy the same way, as the lab's own job paces it (`build_secs`, the slower of the two): paid by
+            // metal alone, the Advanced Aircraft Plant was decided on `paid in 25 s, one builder stands it in 107 s` and
+            // its job found it done in 735 s, past the horizon, so no job came of it; the decision carried out a Radar
+            // Tower in its place, every second (the gate's game in memory, f=26897-27016; g8v8b, 500 radars)
+            let our_lab_e = up
+                .iter()
+                .filter_map(|&i| self.def(i))
+                .filter(|d| tier(d) == next && d.cost_m == our_lab)
+                .map(|d| d.cost_e)
+                .fold(0.0, f32::max);
+            let draw_e = our_lab_e / one.max(f32::EPSILON);
+            let share_e = draw_e / (draw_e + eco.dem_e.max(0.0)).max(f32::EPSILON);
+            let paid_e = if our_lab_e > 0.0 {
+                (our_lab_e - eco.e_cur).max(0.0) / (eco.e_inc * share_e).max(f32::EPSILON)
+            } else {
+                0.0
+            };
+            let paid_in = paid_m.max(paid_e);
             if paid_in > one {
                 held = (up.clone(), format!("; tier-{next:.0} labs held: paid in {paid_in:.0} s, one builder stands it in {one:.0} s"));
             }
@@ -2559,7 +2592,7 @@ impl Brain {
             // no site or a site valued below nothing (v1a35 13:15-23:11: no lab stood, the store full, 94 such lines)
             let below: Vec<String> = out
                 .iter()
-                .filter(|j| !(j.value > 0.0 || j.face >= 0.0))
+                .filter(|j| !(j.value > 0.0 || j.face > 0.0))
                 .map(|j| format!("{}@{:.0},{:.0} v={:.0} face={:.0} {}", self.def(j.def).map_or("?", |d| d.name.as_str()), j.pos.x, j.pos.z, j.value, j.face, j.note))
                 .collect();
             if !below.is_empty() {
@@ -2588,13 +2621,18 @@ impl Brain {
                     !d.factory && !d.builder && !d.is_mex() && energy_rate(d, g) <= 0.0 && (d.is_armed() || d.radar > 0.0)
                 })
             };
+            // (a decision whose answer has no site left carries out no rider in its place either: with every spot near
+            // taken in an 8v8, "metal short" held riders alone, and the fallback to the best of all built a radar each
+            // time, 405 of team 4's 414 radar orders, 92 Radar Towers side by side; g8v8b; owner, 2026-12-10: "WHY DID
+            // YOU BUID 200 RADAR TOWERS NEXT TO ONE ANOHTER")
             let best = out
                 .iter()
                 .filter(|j| !rider(j))
                 .max_by(|a, b| a.value.total_cmp(&b.value))
-                .or_else(|| out.iter().max_by(|a, b| a.value.total_cmp(&b.value)))
                 .cloned();
-            out.retain(|j| j.value > 0.0 || j.face >= 0.0);
+            // and a job worth nothing at face is not a job: priced at nothing while metal spills, a radar that showed
+            // nothing new read `v=0` and passed `face >= 0` (g8v8b team 8, `cover=0.00 info=0 lost=0`)
+            out.retain(|j| j.value > 0.0 || j.face > 0.0);
             if let (true, Some(mut j)) = (out.is_empty(), best) {
                 g.log(&format!("[ANV-DECIDE] f={} u={bid} carried out: {}@{:.0},{:.0} v={:.0}", g.frame, self.def(j.def).map_or("?", |d| d.name.as_str()), j.pos.x, j.pos.z, j.value));
                 j.value = j.value.max(f32::MIN_POSITIVE);
@@ -3056,16 +3094,7 @@ impl Brain {
         // nor is one where a frame of ours was just killed, while its killer lives and was not seen outside its reach
         // of the site since (`frame_killed`): what happened there is the forecast
         if !self.frame_killed.is_empty() {
-            out.retain(|p| {
-                let half = self.def(p.def).map_or(0.0, footprint_half);
-                !self.frame_killed.iter().any(|(s, k)| {
-                    s.d2(&p.pos) <= half
-                        && self.world.enemies.get(k).is_some_and(|e| {
-                            let reach = self.def(e.def).map_or(f32::INFINITY, |d| d.range_ground);
-                            !((e.los || e.radar) && e.pos.d2(s) > reach + half)
-                        })
-                })
-            });
+            out.retain(|p| !self.killed_site(p.pos, self.def(p.def).map_or(0.0, footprint_half)));
         }
         // what this builder's list holds is what the lab's forecast may hand it: a builder with no extractor among its
         // jobs takes no open spot, whatever the forecast gave it. Counted as a taker, the commander at base stood
@@ -4778,7 +4807,11 @@ impl Brain {
         let reached = |o: &crate::world::Own| -> Option<(String, f32, f32, f32)> {
             let d = self.def(o.def)?;
             let cover = army.iter().chain(std::iter::once(&self.home)).map(|p| p.d2(&o.pos)).fold(f32::INFINITY, f32::min);
-            let t_safe = cover / d.speed.max(f32::EPSILON);
+            // (at least until the next look: a decision taken now stands that long. At cover the walk to it is 0 and only
+            // one of theirs in reach that instant kept the cloak: the commander at the army's point uncloaked with a
+            // Salamander 360 and a Gator 339 off, cloaked again for the next walk, 11 times in minute 18; the gate's game
+            // in memory, f=32775-33930, `on ... to (1232,2534)` / `off ... near=-`)
+            let t_safe = (cover / d.speed.max(f32::EPSILON)).max(look);
             self.world
                 .enemies
                 .values()

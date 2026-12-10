@@ -1085,7 +1085,13 @@ impl Brain {
                 cands.extend((0..if air { 1 } else { 4 }).filter(|&f| !self.walls_kept(key, &ours, body(d, p, f), &widths)).map(|f| (p, f)));
             }
         }
+        let half = crate::brain::econ::footprint_half(d);
         for (p, facing) in cands {
+            // ground where a frame of ours died to a killer still there is no site (`killed_site`): kept there, the job
+            // on it was dropped and the decided lab had none
+            if self.killed_site(p, half) {
+                continue;
+            }
             let l = lane(d, p, facing);
             // a facing whose lab closes a pocket among our buildings (`walls_in`) counts as a door lane blocked: the units
             // it walls in are as stuck as the lab's own behind a blocked door (sim self129: the Advanced Bot Lab at

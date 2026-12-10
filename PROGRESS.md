@@ -6,6 +6,26 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-10: the 8v8 crawl, and the perf gate that missed it (g8v8b, no winner, stopped at 22:51)
+
+Owner: "you dont mind that the \"running\" game is completely fucked? despite your stupid smartass perf gate". The gate
+replayed only the 1v1 tape (`runs/v1a42/g00:0`). g8v8b crawled live, and its own tape shows why (t0 replayed, to 22:00):
+- before: worst frames 100-255 ms; `army.raidp` 1.3-3.6 s of AI a minute; 33,887 start walks in minute 1.
+- `raid_party` weighed every leg of a raid by tick points against every armed foe. Now each foe is first tested
+  against the box of the legs, then by its distance to the segments (`seg_dist`). A party is skipped when even its
+  ceiling (`worth / (time to walk + time to shoot it down)` less its least body) can't beat the best found:
+  `army.raidp` 3.6 s -> 0.3 s a minute.
+- `raid_paths`: an empty walk kept after their base moved, and a shut trunk's paths, were walked again on every move
+  (14:33, 19:18: 37-41 of 55-60 empty, frames of 194-216 ms). Both are now kept until a building lands near them.
+- `their_times` (the start search's view of each side) was worked out again for each ally's marker: it is now kept per
+  input for the process (`THEIR_SEEN`), as the start search is, and read off the walk field without filling the walk
+  cache. Minute 1 now has no part at 13,000 calls.
+- After: the slowest frame is 158 ms at 15:00 (26 new raid path walks under the tower job). The other worst frames are
+  42-64 ms (`tower` raid paths, `lab.cv`/`cv.wrecks`, `army.raidp`). Still over the 33 ms line.
+- **The gate now replays the 8v8 too** (`tools/gate.py`: `perf_check runs/g8v8b/g00:0 --to 22:00`), so no install
+  passes until those frames are under the line.
+
+
 ## 2026-12-10: the jammer's circle (v1a52 measured, no game yet)
 
 Owner: "you can see the fucking red circle and know exactly where the jammer stands based on the size of the radius".
