@@ -5,7 +5,8 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              ours finished before three buildings of another kind stand (the commander's own opening of 10 extractors
              and no lab while the metal ran over, the owner's game of 2026-12-10)
     stall    "STALL ENERGY AT ANY POINT DURING THE GAME - GATE FAIL, INSTANT GAME STOP": an `[ANV-STALL] ... energy
-             begins` line (the engine paid less energy than was pulled: `Brain::on_frame_in`)
+             begins` line (the engine paid less energy than was pulled: `Brain::on_frame_in`; owner, 2026-12-10: "IT IS NOT ALLOWED TO BE
+             STALLING ON ENERGY AT ALL"), or the engine's stats reading our energy store at 0
     t2       "NOT BUILDING T2 BEFORE 25 MINUTES - GATE FAIL, STOPS THE GAME": the game reaches 25:00 with no lab of tier
              2 or more of ours finished
     t3       "NOT BUILDING T3 BEFORE 45 MINUTES - GATE FAIL, STOPS THE GAME": the game reaches 45:00 with no lab of tier 3
@@ -55,6 +56,7 @@ START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
 GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill")
+ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 EXCESS = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? m=(\d+)/(\d+).*? m_excess=(\d+)")
 RADAR = re.compile(r"^(arm|cor|leg)a?rad$")   # the radar towers
 RADAR_AT = 2 * 60   # the owner's clock for the first radar
@@ -164,6 +166,9 @@ class Watch:
                 # our commander not known at the start: every plan built on it is blind (the owner's game of
                 # 2026-12-10, "IT RESURFACED 4 TIMES THIS WEEK": 10 extractors, no lab, the metal running over)
                 self.fail("commander", 0, "our commander not recognised at the start", m.group(0)[:200])
+            m = ESTALL.search(line)
+            if m and int(m.group(2)) == 0 and int(m.group(1)) > 0:
+                self.fail("stall", int(m.group(1)) // 30, "energy store empty (the engine's stats)", f"e=0/{m.group(3)}")
             m = EXCESS.search(line)
             if m:
                 x = int(m.group(4))

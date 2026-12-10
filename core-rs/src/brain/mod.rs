@@ -657,6 +657,11 @@ pub struct Brain {
     pub plan_lost: std::collections::BTreeSet<i32>,
     /// labs done (unit, frame), kept while a plan made before them stands (`Plan::labs_due`)
     pub labs_done: Vec<(i32, i32)>,
+    /// constructors a lab of ours began (unit, lab, frame), kept while a plan made before them stands: the lab's
+    /// constructor out sooner is a job no plan made before it weighed (`assist_lab`; the owner, 2026-12-10: "not boosting
+    /// the first constructor with the commander - GATE FAILURE"; sim gate: the Construction Vehicle begun at 1:25, the
+    /// commander's plan `next as planned` to an extractor at 1:28, the vehicle done alone at 2:11)
+    pub cons_begun: Vec<(i32, i32, i32)>,
     /// bumped when a wreck can have appeared (a unit of ours or theirs died): a plan followed then looks at wrecks again
     pub wreck_gen: u64,
     /// builder -> the extractor site it was building when safety walked it out (econ::safety): still the spot it is
@@ -1296,6 +1301,7 @@ impl Brain {
             threat_hits: Default::default(),
             plan_lost: Default::default(),
             labs_done: Vec::new(),
+            cons_begun: Vec::new(),
             wreck_gen: 0,
             leave_claim: BTreeMap::new(),
             walk_best: BTreeMap::new(),
@@ -1955,12 +1961,13 @@ impl Brain {
                 (None, true) => {
                     self.e_stall = Some(f);
                     g.log(&format!(
-                        "[ANV-STALL] f={f} energy begins e={:.0}/{:.0} inc={:.1} pull={:.1} paid={:.1}",
+                        "[ANV-STALL] f={f} energy begins e={:.0}/{:.0} inc={:.1} pull={:.1} paid={:.1} m={:.0}",
                         g.current(g.res_e),
                         g.storage(g.res_e),
                         g.income(g.res_e),
                         pull,
-                        used
+                        used,
+                        g.current(g.res_m)
                     ));
                 }
                 (Some(f0), false) => {
@@ -3093,6 +3100,13 @@ impl Brain {
             if let Some(p) = self.plans.get_mut(&builder) {
                 p.labs_due.push(u);
             }
+        }
+        if self.def(g.unit_def(u)).is_some_and(|d| d.mobile && d.builder)
+            && self.world.own.get(&builder).and_then(|o| self.def(o.def)).is_some_and(|d| d.factory && !d.mobile)
+        {
+            let oldest = self.plans.values().map(|p| p.frame).min().unwrap_or(g.frame);
+            self.cons_begun.retain(|&(_, _, f)| f > oldest);
+            self.cons_begun.push((u, builder, g.frame));
         }
         if let Some(d) = self.def(g.unit_def(u)).filter(|d| !d.mobile) {
             let at = self.world.own.get(&u).map_or_else(|| g.unit_pos(u), |o| o.pos);

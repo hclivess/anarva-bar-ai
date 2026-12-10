@@ -1798,6 +1798,8 @@ impl Brain {
             Some("a building lost on its ground or nearest it".to_string())
         } else if let Some((l, _)) = lab_new {
             Some(format!("a lab done it did not foresee (#{l})"))
+        } else if let Some((c, l, _)) = self.cons_begun.iter().find(|(_, _, f)| *f > plan.frame) {
+            Some(format!("a constructor begun at a lab it did not foresee (#{c} at #{l})"))
         } else if plan.blind {
             Some(format!(
                 "their clock set by its own lab: their first fighter at {:.0} s, weighed against the soonest {:.0} s",
