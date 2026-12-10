@@ -958,7 +958,12 @@ impl Defs {
                     });
                     hit.min(t.health) * w.salvo * rate * splash(w, t, n, self.spacing_for(t))
                 } else {
-                    hit * w.salvo / w.reload.max(1.0 / 30.0) * splash(w, t, n, self.spacing_for(t))
+                    // a shot kills at most what it hits: the rest of a heavy shot is lost in a small target, and the
+                    // gun waits out its reload all the same. Counted in full, a slow heavy gun read its whole shot
+                    // into every Pawn, and the cheap many that soak one shot a reload read as losing to it (owner,
+                    // 2026-12-10: "banishers have a high reload time and the most effective method against them is spam")
+                    let landed = if t.health > 0.0 { hit.min(t.health) } else { hit };
+                    landed * w.salvo / w.reload.max(1.0 / 30.0) * splash(w, t, n, self.spacing_for(t))
                 }
             })
             .sum()

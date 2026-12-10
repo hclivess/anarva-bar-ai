@@ -63,8 +63,21 @@ flowchart TD
   its health, times `in_reach`.
 - `in_reach(a, t)` (army.rs:377): the share of its life `a` fires at `t`: an outranged unit walks the range gap under
   fire first (rs064: Pawns ranked over Hammers and Warriors and about 30 died to Pounders and Brutes).
+  `in_reach_n(a, t, shooters, walkers)` is the same for a group: every `t` fires the whole walk and the walkers share
+  it (`dps_vs_k(a, k, mix)` passes the counts; `force_of`, `force_on`, `force_value_t` and the `MixSum`s use it), and
+  the gap closes at `a.speed - t.speed`, as what out-ranges gives ground while it fires: a kind as fast or faster is
+  never reached (0), a tower stands. v1a45: one against one at its own speed, the Welder (range 280) read `r=0.93`
+  and was made 20 times into Tzars (650), Tigers, a Banisher and Negotiators; all 20 died for 5,500 damage on the
+  Tzars. `decide` on v1a45 with the counts and the speed: no Welder after 16:40, the lab makes Rocketeers,
+  Recluses, Sharpshooters and Hounds. The count is also why many cheap units answer a few slow-firing ones: sixty
+  walkers take a sixtieth each, and a shot kills at most what it hits (`defs::dps_reach`, overkill).
 - `group_spacing` (army.rs:437): the median distance from each mobile unit to its nearest mobile neighbour, ours and theirs
   in sight, squared (rs180); area damage over a group uses it (`defs.spacing`).
+  A kind's spacing is kept from the look that saw the most of it (`Brain::spacing_kept`, set in `army_start`): a
+  look takes its place when it sees as many of the kind, or all of it we still know of. Read from each look alone, a
+  kind out of sight took the overall median and came back with whatever two of it showed: the same 23 of ours read dps
+  1,057-1,408 on seven looks running, and the attack on their commander was begun and called off 13 times in a minute
+  (the gate's game in memory, f=22177-22747).
 
 ### The two mixes
 
@@ -199,6 +212,12 @@ waves into their base read it absent (sim self118 f=9007 `corcom#-1 meet=47`, 5 
 The posts already out are judged first, each on the members at it and what stands there (rs191: re-picked from the body
 each tick, a post came and went every tick). Each post ends, and says why:
 
+- While posts stand, the army is first weighed whole (`[ANV-WHOLE] f= <mode> n= body= dps= hp= ours= att= n_att=
+  here=`), then the posts are kept and the rest decides.
+- Sending a post and keeping it read one place for the raider (`raider_at`): where it is seen, else where it was last
+  seen, carried on by its speed for the time unseen.
+- Unseen fire on ours is kept for the look's span plus the shooter's reload (`world.unseen_keep`): a slow-reloading
+  shooter is still there between its shots.
 - `[ANV-POST] f= #raider ended n= raider gone` (army.rs:3509), `raider unseen` (army.rs:3561; one unseen that hit ours
   within 2 slow updates inside its disc plus reach is where it hit, rs218; a post at a unit of ours is not ended
   unseen but judged on the raider's disc about that unit, as the posting rule sends it: ended, it was sent again the
@@ -353,7 +372,18 @@ stands for the place), once a pass for every unit of theirs.
    gain   = share(our army + our towers there, threat) - share(our towers there, threat)
    front  = the largest worth x gain above 0, else home
    ```
-   Logs `[front ours= x,z:all(army= seen=) ...]` and `[held x,z:w=worth(top building=v)/g=gain ...]`.
+   Logs `[front ours= x,z:all(army= seen=) ...]` and `[held x,z:w=worth(top building=v)/g=gain/c=cost/m=met/o=onward/k=killable/s=stay ...]`.
+   The cost of a front is the share of the army lost against what meets it there (`m=`: the guard at that front by the
+   time we walk to it, never less than the threat shared out to it), by the square law. Priced against its share of
+   the threat alone, the army walked to a front and retreated from all that reached it, 11 times in a minute (the
+   gate's game in memory, 20:00).
+   A front's stake is its own worth, or with it what those there go on to (`o`: every other front's worth, less by the
+   walk to it at their slowest's pace over the horizon), up to what they can kill while the body walks its span (`k`:
+   their dps x the walk from home to the farthest front x our metal per hp): v1a45 26:40, their 12,300 army at the
+   labs read `w=1986`, level with a corner extractor and one raider, and the place changed with every look. `s` is the
+   share of the horizon left after the body's walk there. `Army::front` keeps the chosen front's stake and threat, and
+   a post prices each member it takes by what the body holds less of that front without it (`[ANV-POST] held=`), so
+   the posts no longer drain the body to 1 (v1a45: n=29, 12, 26, 5, 18, 7).
 
 ### Detachments: post or skip (army.rs:5001-5133)
 

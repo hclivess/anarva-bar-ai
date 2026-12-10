@@ -261,7 +261,10 @@ f=5550: the lab left the economy state 5700-6750 while the engine pulled 85 e/s 
 theirs (damage landed x the victim's metal per hp) and the metal of ours that kind killed. A fighter's return in the lab
 is `(did x force_value - cost) / cost`, where `did` is, over their kinds weighed by the metal they field of each now
 (`enemy_mix`): `(destroyed + c) / (lost + c)`, `c` being one unit of the kind (a pairing that never met reads 1: the
-forecast stands). The exchange itself, not the exchange over our whole army's (as it was until v1a37): over the army's,
+forecast stands). Those of the kind lost to a killer never seen (every one lost, `World::lost_kinds`, less those a
+known kind killed) are booked to their kinds that out-range it, by the metal they field of each, or to the whole mix
+when none does: a shell from past our sight was never booked, so the kinds that killed most left no record (v1a45:
+`armzeus ... did=1.03` to `1.09` with 20 of 20 Welders dead). The exchange itself, not the exchange over our whole army's (as it was until v1a37): over the army's,
 a kind read above 1 whenever the rest lost worse, and no record could say a whole tier loses (v1a37 27:45: `armjanus
 ... did=1.19` with 50 of 51 Januses dead, the army at 10,272 destroyed for 57,220 lost, the unmet Bulldog at 1.00 beneath
 it). By pairing, not in all: the Pawn's kills of Grunts say nothing

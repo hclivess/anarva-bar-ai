@@ -6,6 +6,40 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-10: v1a45 LOST at 28:37 (streak 0); the reach of a group, losses to unseen killers, the defend front's stake
+
+- **v1a45** (60a6ccf, Armada against BARb hard Cortex, Comet Catcher Remake 1.8): lost at 28:37, the commander killed
+  by a Tzar. Spectator: docs/spectator/v1a45.md. Against the same-map 1v1 winners: below on both from 4:00; no winner
+  went past tier 1, they had won by 18:00.
+- **The faults by metal.** (1) 43,082 lost from 17:00 to Tzars (15,423), a Shiva, Negotiators and a Banisher while the
+  lab made 20 Welders (range 280) that killed nothing. (2) The army at home for 28 minutes. (3) Pounders 7,742.
+  (4) Raiders on every extractor. (5) Metal banked, the advanced lab at 17:38.
+- **Fault 1, fixed in the maths.** The reach share was a duel (one walker, one shooter, the target standing): now
+  their shooters over our walkers, closing at the speed we have over them (`in_reach_n`). A loss to a killer never
+  seen is booked to what out-ranges the kind (`did_rel`). A shot kills at most what it hits (`dps_reach`). `decide`
+  on v1a45's tape: Welders after 16:40 from 17 to 0; Rocketeers 20, Recluses 16, Sharpshooters 4, Hounds 4.
+- **Fault 2, the defend place and the body.** A front's stake counts what those there go on to and can kill
+  (`o=`, `k=`, `s=` in the held log); a post prices the member it takes from the body (`Army::front`); a kept post
+  meets its raider at the guarded building; a cloak stays for the whole walk; a walk out begun is walked.
+- **In memory** (gate tape v1a35, 30 minutes, both teams): decision gate 35 faults (62 before), ratchet PASS, the
+  army attacks from 5:11.
+- **A claim corrected.** I had said the lab's record by pairing (`Brain::did`) would turn it from a kind that loses.
+  It could not: it booked a loss only when the killer was a unit we knew, and the Tzars fired from past our sight.
+- **Back and forth, each found by the ratchet on the in-memory game and fixed at its cause** (no gate loosened):
+  - the commander between safety and the rescue on one Sumo (10 turns, 21:00): the verdict of a walk out is kept
+    while the foes it left stand unhurt (`Brain::left_foes`);
+  - the army between a front and home (11 turns, 20:00): a front costs what meets us there (`m=` in the held log),
+    not its share of the threat;
+  - the stance between attack and defend (13 turns, 12:00): the same 23 of ours read dps 1,057-1,408 look to look as
+    a kind of theirs went in and out of sight and its spacing with it; a kind's spacing is kept from the look that saw
+    the most of it (`Brain::spacing_kept`). `[ANV-WHOLE]` prints the army weighed whole while posts stand;
+  - a Spy's cloak on and off (17 turns, 17:00): kept while one of theirs can have it in range before it reaches
+    cover, the horizon the threat reads; the `off` line prints why.
+  Also: the post's raider read at one place by send and keep (`raider_at`); unseen fire kept for the shooter's reload.
+- **The gate** (`tools/gate.py`, 2026-12-10): ratchet PASS (work above the bar: concept 13, wrecks 4, banked 4,
+  extractors 2, waste, stall, repair, radar, idle 1 each); perf PASS on v1a42, slowest frame 33 ms at 21:00, no part
+  at 13,000 (the most 8,922). In that game we lose at 24:01 to our own brain on the other side.
+
 ## 2026-12-10: v1a44 WON at 18:37 (streak 1, tag `win-v1a44` = cbca0eb); a march keeps its choice; every game keeps its commit
 
 - **v1a44** (cbca0eb, Armada against BARb hard Cortex, Comet Catcher Remake 1.8): won at 18:37, their commander killed by

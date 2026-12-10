@@ -88,7 +88,7 @@ flowchart LR
 | `[ANV-SAFE] fight/leave` | econ.rs:4044 | `<name> #id fight\|leave at (x,z) to (x,z) hp= dps_in= t_die= t_kill= taken= fin= e_free= dps= foes= [name#id:dps ...] line=[...] <cover>` | [safety-retreat.md](safety-retreat.md) |
 | `[ANV-SAFE] stay` | econ.rs (`safety`) | `<name> #id stay at (x,z) dps_in= t_die= fire_at= foes= fire= hp= t_go= work= worth= job= <cover>`: a builder (never the commander) with work where it stands (`job=` build, assist or reclaim; one with none leaves) kept at its job, its walk to the best cover longer than its time to die or costing more work there and back than it is worth | [safety-retreat.md](safety-retreat.md) |
 | `[ANV-SAFE] fight over` | econ.rs:3182 | the fight ended | [safety-retreat.md](safety-retreat.md) |
-| `[ANV-CLOAK]` | econ.rs:3981, 5003 | `on at (x,z) to (x,z) t_go= need_e= e= worth= cost=`; `#id off at (x,z)` | [safety-retreat.md](safety-retreat.md) |
+| `[ANV-CLOAK]` | econ.rs:3981, 5003 | `on at (x,z) to (x,z) t_go= need_e= e= worth= cost=`; `#id off at (x,z) near=<name@dist/reach came=>\|- e=`: why it came off, the nearest of theirs that can have it in range before it reaches cover (`-`: none), the chance and the energy store | [safety-retreat.md](safety-retreat.md) |
 | `[ANV-DGUN]` | mod.rs:3311 | `at <name>#id v= gain= ours= cost=` | [commander.md](commander.md) |
 
 ## Sight and measured facts
@@ -120,6 +120,7 @@ flowchart LR
 | Tag | Writer | Fields | Page |
 |---|---|---|---|
 | `[ANV-ARMY]` | army.rs:4558 | `<mode>[ kept] (x,z) n= spacing= ours= enemy= unseen= unknown_m= here= hit= <prior_note> meet= att= n_att= gs_min=v@x,z(g= way= more= t_fight= t=) [why] second=` (the least guarded target's parts: guard, the way's, more coming, fight time, travel); an attack's `why` ends `mob=` (their army's hp in the guard, the only part `killed` counts) and `base_t=dps/hp` (their unseen buildings as towers, at their unseen commander's start) | [army.md](army.md) |
+| `[ANV-WHOLE]` | army.rs (`army_loop`) | `<mode> n= body=<kind x n,...> dps= hp= ours= att= n_att= here=`: the army weighed whole while posts stand, before the posts and the rest decide (`army.out` is set from its mode) | [army.md](army.md) |
 | `[ANV-FORM]` | army.rs:4666 | `<mode> n= sent= why=newA/tgtB/formC/goD waiting= slowest=Ns <who> wave=a/b wave_t=Ns off_ground= rows= spread= behind=[ out_of_reach=]`: the formation's orders this tick, each by its cause: a member with no place yet, the target moved, its place in the line moved, released from holding; `slowest` = when the fight can start (holders wait for it), `wave_t` = the wave's last arrival, `out_of_reach` = holders stepped out of their towers' reach (shown only when above 0) | [army.md](army.md) |
 | `[ANV-POST]` | army.rs:5139 | `<note> at (x,z) n= of N save= loss= held= gs= t_kill= stand=`: a post sent (`gs` holds the raider at `post_need` of itself) | [army.md](army.md) |
 | `[ANV-HITB]` | mod.rs (`on_damaged`, `on_enemy_destroyed`) | `<raider> #id hit <ours> at (x,z): raiders that hit ours= killed= live=`; `#id killed: ...`: the book the tower's `q` reads | [towers.md](towers.md) |

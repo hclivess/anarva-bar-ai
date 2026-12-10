@@ -157,6 +157,8 @@ pub struct World {
     /// hits from shooters we could neither see nor had on radar, all game: (where, frame, metal lost - the damage times
     /// the victim's cost per hp, and the damage)
     pub unseen_hits: Vec<(Vec3, i32, f32, f32)>,
+    /// the longest window, in frames, a reader has asked of `unseen_hits`: older hits are dropped as new ones come
+    pub unseen_keep: std::cell::Cell<i32>,
     /// buildings of theirs known only by their shots (Brain::hear_shot)
     pub ghosts: Vec<Ghost>,
     /// the farthest each enemy has hit one of ours from: its reach as the game measured it (height adds to a weapon's
@@ -751,6 +753,14 @@ impl World {
                     .get(&attacker)
                     .is_some_and(|e| e.los || e.radar)
             {
+                // bounded by what is read of it: the longest window a reader asked (`unseen_keep`), in frame order
+                let keep = self.unseen_keep.get();
+                if keep > 0 {
+                    let old = self.unseen_hits.iter().take_while(|h| f - h.1 > keep).count();
+                    if old > 0 {
+                        self.unseen_hits.drain(..old);
+                    }
+                }
                 self.unseen_hits.push((o.pos, f, metal, dmg));
             }
         }

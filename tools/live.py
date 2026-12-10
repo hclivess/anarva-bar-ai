@@ -1231,8 +1231,11 @@ def stances(run, text, unames=None):
             com.append([int(m.group(1)) // 30, m.group(2), f"hp {num(m.group(4), 'hp') or 0:.0f}, taking {num(m.group(4), 'dps_in') or 0:.0f}/s"])
     for f, x, z, what in re.findall(r"\[ANV-RESCUE\] f=(\d+) armcom #\d+ at \([^)]*\) to \((-?\d+),(-?\d+)\)[^\[]*\[save=(\S+)", text):
         com.append([int(f) // 30, "rescue", f"to save {hn(what.split('@')[0])}"])
-    for f, onoff in re.findall(r"\[ANV-CLOAK\] f=(\d+) armcom #\d+ (on|off)", text):
-        com.append([int(f) // 30, "cloak " + onoff, ""])
+    # the `off` line carries no name: the commander's id is read from its `on` lines
+    com_ids = set(re.findall(r"\[ANV-CLOAK\] f=\d+ armcom #(\d+) on", text))
+    for f, u, onoff, why in re.findall(r"\[ANV-CLOAK\] f=(\d+) (?:\S+ )?#(\d+) (on|off)([^\n]*)", text):
+        if u in com_ids:
+            com.append([int(f) // 30, "cloak " + onoff, (re.search(r"near=\S+", why) or [""])[0] if onoff == "off" else ""])
     com.sort(key=lambda c: c[0])
     flee = [[int(f) // 30, hn(d)] for f, d in re.findall(r"\[ANV-SAFE\] f=(\d+) (\S+) #\d+ leave", text) if d != "armcom" and "com" not in d]
     # builders kept at their job under fire: the walk out would not get them clear (`t_go` past `t_die`) or would cost more

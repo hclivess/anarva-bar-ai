@@ -4216,7 +4216,15 @@ impl Brain {
                 cover_why = format!(" chose={kill:.0}/{give:.0}");
                 kill > give
             };
-            let (what, to) = if wins && pays && near.is_some() && (!kited || chased) {
+            // a walk out begun is walked: it turns back to fight only where the walk itself costs more than the fight
+            // (`chased`), not because one of those firing on it left sight for a look. Judged afresh each look, the
+            // commander turned `leave` / `fight` 12 times in a minute as `taken` read 5850, 3692, 6011 of its 3700 hp
+            // with four, then five of the same foes counted (the gate tape in memory, f=52605-52635)
+            let walking_out = self
+                .leave_to
+                .get(&id)
+                .is_some_and(|l| l.0.d2(&o.pos) > d.speed * SLOW as f32 / FPS);
+            let (what, to) = if wins && pays && near.is_some() && (!kited || chased) && (!walking_out || chased) {
                 let target = foes
                     .iter()
                     .filter(|e| {
@@ -4569,11 +4577,30 @@ impl Brain {
                         g.frame, d.name, id, o.pos.x, o.pos.z, foes.len()
                     ));
                 }
-                // a walk out it was on ends here: the pick gives it its work again instead of the move it carried
+                // a walk out it was on ends here: the pick gives it its work again instead of the move it carried. Only
+                // the walk is stopped: a job it holds is not the walk's order
                 if self.leave_to.contains_key(&id) {
-                    g.stop(id);
+                    if o.job == Job::None {
+                        g.stop(id);
+                    }
                     left.push((id, None));
                 }
+                // a cloak it wears is kept where it stands while what it hides from is still there: the weighing that
+                // put it on, at the standing cost over the time the stand would last seen (`t_die`). Taken off at
+                // each walk's end, a Spy among their army in our base was seen on arrival and left again, cloaked and
+                // uncloaked 17 times in a minute (the gate's game in memory, 17:00: `#3429 on ... to (3135,2300)` /
+                // `off at (3157,2304)` / `on` 0.5 s later, 15 of theirs in reach)
+                if d.can_cloak && o.cloaked && t_die.is_finite() {
+                    let need = d.cloak_cost * t_die;
+                    let seen_by = foes.iter().any(|e| e.pos.d2(&o.pos) <= d.decloak_dist);
+                    let came = if fire_at > 0.0 { self.threat_came(fire_at) } else { 1.0 };
+                    let worth = came * if ends && d.commander { everything } else { d.value(self.defs.e_per_m) };
+                    if !seen_by && eco.e_cur >= need && worth > need * eco.p_e {
+                        hide.push(id);
+                    }
+                }
+                // and the fight it walked out of is one it now stands in: that verdict is over
+                self.left_foes.remove(&id);
                 continue;
             }
             // a player cloaks the commander to walk out of a fight it can't win (owner, 2026-11-30: "also use the fucking
@@ -4658,6 +4685,10 @@ impl Brain {
                 }
             }
             let took: Vec<(i32, f32)> = foes.iter().map(|e| (e.id, e.pos.d2(&pos))).collect();
+            let left_hp: Vec<(i32, f32)> = foes
+                .iter()
+                .filter_map(|e| self.def(e.def).map(|ed| (e.id, self.world.enemy_hp(g, e, ed))))
+                .collect();
             // the frame it stands at, seconds left at its build power: a coming foe that gets there later is not counted
             // (threat); logged so a leave from a frame shows what it weighed (rs184 spectator: the leave could not be read)
             let fin = self
@@ -4672,8 +4703,13 @@ impl Brain {
             ));
             if what == "fight" {
                 self.engaged.insert(id, took);
+                self.left_foes.remove(&id);
             } else {
                 self.engaged.remove(&id);
+                // the foes it walks out of, as they stood: the verdict the rescue keeps to (`rescue_target`)
+                if what == "leave" {
+                    self.left_foes.insert(id, left_hp);
+                }
             }
             // the extractor it walks away from is still the one it is taking (rs187 f=6000-6150: constructor 7562's claim
             // at (1096,1272) came and went with each leave from one Gator, and the army's front flipped with it)
@@ -4707,16 +4743,76 @@ impl Brain {
                 g.stop(id);
             }
         }
+        // a cloak put on for a walk out stays on until that walk is done: the energy was weighed for the whole of it. Taken
+        // off at each look with no shot coming, a Spy cloaked and uncloaked five times in a minute on one walk, seen
+        // again each time (the gate tape in memory, 26:00: `#6551 on ... t_go=15.6` / `off` 5 s later / `on ... t_go=12.0`)
+        let walking: Vec<i32> = self
+            .leave_to
+            .iter()
+            .filter(|(id, l)| {
+                self.world.own.get(id).is_some_and(|o| {
+                    o.cloaked && self.def(o.def).is_some_and(|d| o.pos.d2(&l.0) > d.speed * SLOW as f32 / FPS)
+                })
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        // and it stays on while one of theirs can have it in range before it could walk to cover: the time the threat
+        // itself looks ahead (`threat`: the army or home), whichever way that one is heading now. It is weighed at the
+        // standing cost of one look against the unit, as often as a forecast that far ahead came true this game
+        // (`threat_came`). The threat counts who is heading for it, and their army in our base headed for it on one
+        // look and past it on the next: the Spy uncloaked in their sight on each quiet look and cloaked again on the
+        // next (the gate's game in memory, 17:00: `#3429 on` / `off` 17 times in the minute, the nearest of theirs
+        // 457-555 off each time it came off)
+        let look = (SLOW + self.order_delay) as f32 / FPS;
+        // (the unit, the nearest of theirs that can: its name, how far, how far it reaches by then, the chance)
+        let reached = |o: &crate::world::Own| -> Option<(String, f32, f32, f32)> {
+            let d = self.def(o.def)?;
+            let cover = army.iter().chain(std::iter::once(&self.home)).map(|p| p.d2(&o.pos)).fold(f32::INFINITY, f32::min);
+            let t_safe = cover / d.speed.max(f32::EPSILON);
+            self.world
+                .enemies
+                .values()
+                .filter(|e| e.los || e.radar)
+                .filter_map(|e| {
+                    let ed = self.def(e.def).filter(|ed| ed.mobile && ed.is_armed() && !ed.flies)?;
+                    let (dd, reach) = (e.pos.d2(&o.pos), self.defs.range_vs(ed, d));
+                    (self.defs.dps(ed, d) > 0.0 && dd <= reach + ed.speed * t_safe).then(|| {
+                        let t = (dd - reach).max(0.0) / ed.speed.max(f32::EPSILON);
+                        (ed.name.clone(), dd, reach + ed.speed * t_safe, self.threat_came(t))
+                    })
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+        };
+        let hiding: Vec<i32> = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.cloaked && !hide.contains(&o.id) && !walking.contains(&o.id))
+            .filter(|o| {
+                let Some(d) = self.def(o.def) else { return false };
+                let need = d.cloak_cost * look;
+                eco.e_cur >= need && reached(o).is_some_and(|r| r.3 * d.value(self.defs.e_per_m) > need * eco.p_e)
+            })
+            .map(|o| o.id)
+            .collect();
+        // why a cloak comes off: none of theirs can reach it (`near=-`), or the chance and the store beside the one that can
+        let off: Vec<(i32, String)> = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.cloaked && !(hide.contains(&o.id) || walking.contains(&o.id) || hiding.contains(&o.id)))
+            .map(|o| {
+                let near = reached(o).map_or("-".to_string(), |(n, dd, r, c)| format!("{n}@{dd:.0}/{r:.0} came={c:.2}"));
+                (o.id, format!("near={near} e={:.0}", eco.e_cur))
+            })
+            .collect();
+        for (id, why) in &off {
+            let Some(o) = self.world.own.get(id) else { continue };
+            g.cloak(*id, false);
+            g.log(&format!("[ANV-CLOAK] f={} #{id} off at ({:.0},{:.0}) {why}", g.frame, o.pos.x, o.pos.z));
+        }
         for o in self.world.own.values_mut() {
-            let on = hide.contains(&o.id);
-            if o.cloaked && !on {
-                g.cloak(o.id, false);
-                g.log(&format!(
-                    "[ANV-CLOAK] f={} #{} off at ({:.0},{:.0})",
-                    g.frame, o.id, o.pos.x, o.pos.z
-                ));
-            }
-            o.cloaked = on;
+            o.cloaked = hide.contains(&o.id) || walking.contains(&o.id) || hiding.contains(&o.id);
         }
         // old hits drop out once past the window
         let f = g.frame;
@@ -4825,6 +4921,19 @@ impl Brain {
             });
         let m_per_hp = standing_m / standing_hp.max(f32::EPSILON);
         let horizon = self.horizon(g);
+        // the fight safety walked it out of is not walked back into while it stands as it did: every one of those foes
+        // alive and unhurt since. The two forecast one fight apart (safety pays the D-gun from one store for the whole
+        // of it and counts who joins; here each foe is killed in its turn), and out of the foe's reach the unit's own
+        // threat reads none: the commander left a Sumo on `t_die=5.1 t_kill=12.5` and was sent back at it 15 frames on,
+        // `t_fight=1.0`, ten times in a minute (the gate's game in memory, f=37800-38130)
+        let left: &[(i32, f32)] = self.left_foes.get(&o.id).map_or(&[], |l| l.as_slice());
+        let left_stands = !left.is_empty()
+            && left.iter().all(|(e, hp0)| {
+                self.world
+                    .enemies
+                    .get(e)
+                    .is_some_and(|x| self.def(x.def).is_some_and(|ed| self.world.enemy_hp(g, x, ed) >= *hp0))
+            });
         // a frame too, for the share of it already built (rs179 2:54-3:00: a Grunt killed a Bot Lab frame and an
         // extractor frame while the commander stood 100-330 off; with finished buildings only, neither was a candidate)
         for b in self.world.own.values() {
@@ -4840,7 +4949,13 @@ impl Brain {
                 continue;
             }
             let (_, mut who) = self.fire_on(g, b);
-            if let Some((_, had)) = on.as_ref().filter(|x| x.0.d2(&b.pos) <= f32::EPSILON) {
+            {
+                // every armed enemy seen in reach of it fires on it, whether its shot has landed yet or not, in the
+                // first weighing as in every one after: counted only once the rescue was on, the walk was begun
+                // against the one that had fired and let go a look later against all in reach (the gate's game
+                // f=47085-47145: a Gantry 78 s off `worth=8900` against one Mangonel, `worth=0` against those in
+                // reach, three times in a minute)
+                let had: &[i32] = on.as_ref().filter(|x| x.0.d2(&b.pos) <= f32::EPSILON).map_or(&[], |x| &x.1);
                 // the raiders it came for stay until killed or seen gone (in sight or radar, out of their reach of it);
                 // a raider shooting from the dark leaves no mark between hits (rs174 f=6180-6510: the Bot Lab's
                 // Grunt out of sight, the rescue let go for 11 s), and one in sight in reach of it counts too
@@ -4877,6 +4992,12 @@ impl Brain {
                 .collect();
             if foes.is_empty() {
                 continue;
+            }
+            if left_stands {
+                if let Some((e, ed)) = foes.iter().find(|(e, _)| left.iter().any(|x| x.0 == e.id)) {
+                    why.push(format!("{}#{} left {}#{}: the fight it walked out of stands", bd.name, b.id, ed.name, e.id));
+                    continue;
+                }
             }
             let on_b: f32 = foes.iter().map(|(_, ed)| self.defs.dps(ed, bd)).sum();
             let b_hp = if b.hp > 0.0 { b.hp } else { bd.health };
@@ -5256,9 +5377,26 @@ impl Brain {
                         || matches!(o.job, Job::Reclaim(_))
                             && g.unit_order_count(o.id) == 0
                             && g.frame - o.job_frame > self.order_delay
+                        // (and a build only once the slowest order yet could have arrived: the watch of a frame that
+                        // already stands ends at once, and its order still on its way read as dropped - the commander
+                        // picked for at +15 and +30 frames for the Solar frame it had just been sent to, the gate's
+                        // game f=51751-51781, orders taking 30)
                         || matches!(o.job, Job::Build { .. })
                             && g.unit_order_count(o.id) == 0
+                            && g.frame - o.job_frame > self.order_delay
                             && !self.in_flight(o.id))
+            })
+            // one on its walk out is carrying a decision: it is picked for again when the walk ends (its idle, or
+            // safety's `stay`). Taken as jobless at each slow update, the commander was given a solar a second and sent
+            // off it a second later, 28 times in a minute, each pick a full search (`[ANV-DECIDE] #1000 energy /
+            // carried`, the gate's game 25:00, six Aggravators on it); and a constructor's new job read as work to stay
+            // for, the stay stopped it, jobless it left again (`[ANV-SAFE] #5949 stay / leave`, 11 in minute 24)
+            // (its move in its queue, or sent no longer ago than the slowest order yet takes to arrive)
+            .filter(|o| {
+                !self
+                    .leave_to
+                    .get(&o.id)
+                    .is_some_and(|l| g.frame - l.1 <= self.order_delay || g.unit_order_count(o.id) > 0)
             })
             .filter(|o| {
                 self.def(o.def)
@@ -5626,6 +5764,7 @@ impl Brain {
         self.reclaim_queue.retain(|u, _| own.contains_key(u));
         self.raising.retain(|u, _| own.contains_key(u));
         self.leave_to.retain(|u, _| own.contains_key(u));
+        self.left_foes.retain(|u, _| own.contains_key(u));
         // a pick cut short goes on with the jobs it drew (`pick_jobs`): drawn again, their sites moved and none of the
         // plans it had played was met again (rs266 replayed: the first search done only at f=59, 364 plans on that frame)
         let (eco, mut jobs) = match self.pick_jobs.take().filter(|p| p.0 == bid) {
@@ -9000,9 +9139,10 @@ impl Brain {
                         return format!("{}={:.3}", d.name, p.0);
                     }
                     let n: f32 = them.iter().map(|t| t.1).sum::<f32>().max(f32::EPSILON);
+                    let mine = self.force_ctx().us().iter().find(|p| p.0 == d.id).map_or(0.0, |p| p.1) + 1.0;
                     let r: f32 = them
                         .iter()
-                        .filter_map(|&(t, k)| self.def(t).map(|td| self.in_reach(d, td) * k))
+                        .filter_map(|&(t, k)| self.def(t).map(|td| self.in_reach_n(d, td, k, mine) * k))
                         .sum::<f32>()
                         / n;
                     // the value's two parts for the batch: the fight with their army as it answers, and the raid on our side

@@ -320,11 +320,13 @@ pub struct Brain {
     /// `dps_vs` by (shooter, mix), under the stamp of everything else it reads (their energy income and store, the
     /// group spacing, the shots measured): emptied when the stamp moves. Every spot's retake asked each kind's dps
     /// against the same raid again (rs266 31:00 replayed: `rt.force=19/381` ms of a 45 ms frame)
-    pub dps_cache: memo::Memo<(i32, Vec<(i32, u32)>), f32>,
+    pub dps_cache: memo::Memo<(i32, bool, Vec<(i32, u32)>), (f32, f32, std::rc::Rc<[(f32, f32, f32)]>)>,
     /// the stamp `dps_cache` turns by: their energy income and store, the group spacing (bits), the shots measured
     pub dps_gen: memo::Gen<(u32, u32, u32, u64)>,
     /// bumped when any side's spacing moves (`group_spacing`): the dps cache's stamp
     pub spacing_gen: u32,
+    /// each kind's spacing from the look that saw the most of it, with how many it saw (`army_start`); one entry a kind
+    pub spacing_kept: BTreeMap<i32, (f32, usize)>,
     /// How a raid comes to each of our buildings, by the raid's reach (`raid_ways`), kept as the behind cache is
     pub raid_way_cache: memo::Memo<u32, std::rc::Rc<Vec<econ::RaidWay>>>,
     /// `raid_paths` by (path type, building id), for their base it was found from (the key, with the path type last asked
@@ -593,6 +595,9 @@ pub struct Brain {
     pub raising: BTreeMap<i32, Vec<(Vec3, i32)>>,
     /// where a threatened unit was sent out of reach (`[ANV-SAFE] leave`): kept while it is still out of every foe's reach
     pub leave_to: BTreeMap<i32, (Vec3, i32)>,
+    /// the foes a unit of ours last walked out of, each with its hp then: the rescue does not send the unit back at
+    /// one of them while all still live unhurt (`rescue_target`); ended by a fight or a stay of safety's, or the unit gone
+    pub left_foes: BTreeMap<i32, Vec<(i32, f32)>>,
     /// A raider read as coming for a builder by its heading (`threat`), still to be shown right or wrong: by (builder,
     /// raider), the frame by which it is to be in reach (the builder's walk to cover from then, the claim the leave rests
     /// on), where the builder stood, the raider's reach, and the lead's class (whole powers of two of its seconds)
@@ -1109,6 +1114,7 @@ impl Brain {
             dps_cache: memo::Memo::new("dps_cache", memo::Forget::Stamp),
             dps_gen: Default::default(),
             spacing_gen: 0,
+            spacing_kept: BTreeMap::new(),
             pick_queue: Default::default(),
             found_nothing: Default::default(),
             hurt: Default::default(),
@@ -1193,6 +1199,7 @@ impl Brain {
             reclaim_queue: BTreeMap::new(),
             raising: BTreeMap::new(),
             leave_to: BTreeMap::new(),
+            left_foes: BTreeMap::new(),
             threat_fc: Default::default(),
             threat_hits: Default::default(),
             plan_lost: Default::default(),
@@ -3287,6 +3294,8 @@ impl Brain {
                 o.spend = 0.0;
                 o.vpm = 1.0;
                 o.job_frame = g.frame;
+                // a walk out ends with its move
+                self.leave_to.remove(&u);
             }
         }
         // a lab's idle is its queue gone empty, read when the event is handled: the update of the same frame may already

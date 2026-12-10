@@ -157,7 +157,7 @@ The best positive net is taken: `attack #id` on the first foe in kill order when
 
 ## Cloak on a leave (econ.rs:3961)
 
-Only for a unit that can cloak (the commander), when leaving (owner, 2026-11-30: "also use the fucking cloak"; rs144:
+Only for a unit that can cloak (the commander, a Spy), when leaving (owner, 2026-11-30: "also use the fucking cloak"; rs144:
 the commander left at hp=424 with three Grunts on it, faster than it, and died 2 s later).
 
 ```
@@ -169,7 +169,29 @@ cost  = need x p_e
 cloak when: no attacker within its decloak distance, the energy store holds `need`, and worth > cost
 ```
 
-Every unit cloaked last tick and not chosen this tick is decloaked.
+A cloak put on is kept (`safety`, the end of the pass):
+
+- for the walk it was weighed for, until the unit is within one look's walk of where it was going;
+- at a stand (`stay`), while the same weighing holds at the standing cost: `cloak_cost x t_die` in the store and worth
+  less than the unit as often as a forecast that far ahead came true (`threat_came`);
+- on a look where nothing is heading for it, while one of theirs (armed, mobile, on the ground, in sight or on radar,
+  with damage on it) can have it in range before it could walk to cover: `distance <= reach + its speed x t_safe`,
+  `t_safe` the walk to the army or home, the horizon `threat` itself reads. Weighed at one look's standing cost
+  (`cloak_cost x (SLOW + order_delay)`) against the unit's value x `threat_came(time that one needs)`.
+
+The threat counts who is heading for the unit, and an army passing through our base heads for it on one look and past
+it on the next: taken off at each quiet look and at each walk's end, a Spy cloaked and uncloaked 17 times in a minute in
+their sight (the gate's game in memory, 17:00, `#3429`). The `off` line says why: `near=-` (none of theirs can reach it
+before cover), else the one that can, how far it is against how far it reaches, the chance, and the store.
+
+## The verdict of a walk out is kept by the rescue
+
+`safety` and the rescue (`rescue_target`) each forecast the same fight. When safety sends an armed builder out of a
+fight (`leave`), the foes it left are kept with their health then (`Brain::left_foes`); while every one of them still
+stands with no less health, the rescue does not send the builder back to a building those foes are on
+(`[ANV-RESCUE] none: ... left ...: the fight it walked out of stands`). The entry ends on a `fight` or a `stay` (a
+verdict of safety's own), or when one of them dies or is hurt. Before it, the commander walked out of one Sumo and back
+to the building under it ten times in a minute (the gate's game in memory, 21:00).
 
 ## Logs
 

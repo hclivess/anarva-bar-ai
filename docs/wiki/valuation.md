@@ -131,7 +131,9 @@ The fight model used by every decision that weighs a fight:
 - `share(a, b) = a^2 / (a^2 + b^2)` (army.rs:204): the share of the fight `a` wins. It is `0.5` when both are 0.
 - Survivors of a won fight: `1 - sqrt(1 - (b/a)^2)` of the winner is lost.
 - `dps_vs` (army.rs:335, cached per update) weighs each weapon's damage by the target mix's hp, and by `in_reach`
-  (army.rs:377). When outranged, a unit fires for the share of its life left after closing: `(life - close) / life`.
+  (army.rs:377). When outranged, a unit fires for the share of its life left after closing: `(life - close) / life`,
+  with `life` under all of their shooters' fire shared by ours walking in, and `close` at the speed it has over the
+  target (`in_reach_n`; 0 against one as fast that out-ranges it).
 - `stakes_of = 2 x max(metal income, commander's make) x H` (army.rs:215): what a fight decides, both sides' income
   over H.
 
