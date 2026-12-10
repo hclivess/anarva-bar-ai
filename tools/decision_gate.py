@@ -8,7 +8,7 @@ repeatedly, conflicting decisions, etc - with instant priority".
 
 It reads the game's own `[ANV-*]` lines (real or in-memory: the same record) and FAILs on any of:
 
-  dropped    a decision made and then dropped: `[ANV-DECIDE] below nothing: <kind>` followed by `no job for it`, the
+  dropped    a decision made and then dropped: `[ANV-BELOW] below nothing: <kind>` followed by `no job for it`, the
              same kind REPEAT times or more (v1a36: the Advanced Vehicle Plant 270 times, 7:46 to 23:02)
   outbid     a decision carried out (`carried out: <kind>@site`) and the same builder sent elsewhere before the job
              was given (`[ANV-GO]`): to a lab to help, a wreck, a frame (`[ANV-ASSIST]`, `[ANV-RECLAIM]`), or to
@@ -96,7 +96,7 @@ STALL = 3      # minutes the energy store stood empty at the sample
 ABSURD = 1000  # a number this many times its own key's usual size cannot be a weighed value
 NULL = re.compile(r"\b(none|nothing|dropped|refused|gave up|no path|unreachable|skipped)\b(?!=)")
 NUM = re.compile(r"\b([a-z_]+)=(-?(?:\d+\.?\d*|inf|nan|NaN))(?![\d/,:])")
-ZERO = ("decide", "conflict")   # gates the ratchet holds at 0
+ZERO = ("decide", "conflict", "flip", "reverse")   # gates the ratchet holds at 0 (flip, reverse: the owner, 2026-12-10, "fix it": the army going back and forth refuses an install)
 SHOWN = 6      # faults printed per generic gate (the count is whole)
 FPS = 30
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -172,7 +172,7 @@ def faults(path):
     built, stats, tech, came, know = collections.Counter(), {}, {}, None, {}
     frame_of = re.compile(r"\bf=(\d+)")
 
-    dec = re.compile(r"\[ANV-DECIDE\] f=(\d+) u=(\d+) (.*)")
+    dec = re.compile(r"\[ANV-(?:DECIDE|BELOW)\] f=(\d+) u=(\d+) (.*)")
     order = re.compile(r"\[ANV-ORDER\] f=(\d+) u=(\d+) build (\w+) at \((-?\d+),(-?\d+)\)")
     site = re.compile(r"\[ANV-LABSITE\] f=(\d+) (\w+) site \((-?\d+),(-?\d+)\) (.*dropped.*)")
     search = re.compile(r"\[ANV-LABSITE\] f=(\d+) search (\w+)")
@@ -760,8 +760,57 @@ def firsts(log):
             break
         who = who or m.group(2)
         if m.group(2) == who:
-            out.append((int(m.group(1)), m.group(3)))
+            out.append((int(m.group(1)), m.group(3), who))
     return out
+
+
+FIELD = re.compile(r"([A-Za-z_]+)=(-?\d[\d.]*|inf|-inf|NaN)")
+
+
+def inputs(log, frame, who):
+    """every number a builder's lines carried at one frame, as {subsystem: {field: value}} (the first of each)"""
+    out, mark = {}, f" f={frame} u={who} "
+    for line in open(log, encoding="utf-8", errors="replace"):
+        if mark not in line:
+            continue
+        tag = re.search(r"\[(ANV-[A-Z-]+)\]", line)
+        if not tag:
+            continue
+        head = line.split(" | from ")[0].split(":got=")[0]      # what the decision was made from, not what it chose
+        state = line.split(" | from ")[1] if " | from " in line else ""
+        for part, text in ((tag.group(1), head), (tag.group(1) + " from", state)):
+            d = out.setdefault(part, {})
+            for k, v in FIELD.findall(text):
+                if k not in ("f", "u"):
+                    d.setdefault(k, float(v))
+    return out
+
+
+def diverge(add, real, sim, path, log, at):
+    """where a real game and its in-memory twin part, the inputs of that decision are set side by side: an input that
+    differs is the part of the world model that is not the engine's (or a figure read at another moment than the game
+    reads it), and it is named, with both values, so the fault is worked there and not in the decision (v1a43: both
+    planned the same at frame 1 and parted at the second decision, the plan's horizon 1,086 s in the game and 1,670 in
+    memory from the same stores and the same producers). Names no kind and no part."""
+    a, b = inputs(path, real[at][0], real[at][2]), inputs(log, sim[at][0], sim[at][2])
+    off = []
+    for part in a:
+        for k, x in a[part].items():
+            y = b.get(part, {}).get(k)
+            if y is None or x == y or (x != x and y != y):
+                continue
+            size = abs(x - y) / max(abs(x), abs(y)) if max(abs(x), abs(y)) not in (0.0, float("inf")) else 1.0
+            off.append((size, f"{part} {k}= {x:g} in the game, {y:g} in memory"))
+    off.sort(reverse=True)
+    lone = sorted(set(a) ^ set(b))
+    if not off and not lone:
+        add("diverge", "a real game and its in-memory twin parted on a decision whose logged inputs are the same: an input is not logged",
+            f"decision {at + 1}: the game at {mm(real[at][0])}, in memory at {mm(sim[at][0])}", real[at][0])
+        return
+    add("diverge", "a real game and its in-memory twin made a decision from different inputs",
+        f"decision {at + 1} ({mm(real[at][0])} in the game, {mm(sim[at][0])} in memory), the farthest apart first: "
+        + "; ".join(t for _, t in off[:8])
+        + (f"; written by one only: {', '.join(lone)}" if lone else ""), real[at][0])
 
 
 def twin(add, path):
@@ -790,7 +839,7 @@ def twin(add, path):
     real, sim = firsts(path), firsts(log)
     if not real or not sim:
         return
-    kinds = lambda xs: [w.split("@")[0] for _, w in xs]
+    kinds = lambda xs: [x[1].split("@")[0] for x in xs]
     n = min(len(real), len(sim))
     at = 0 if real[0][1] != sim[0][1] else next((i for i in range(n) if kinds(real)[i] != kinds(sim)[i]), None)
     if at is None:
@@ -798,6 +847,7 @@ def twin(add, path):
     add("twin", "the in-memory game from this game's own tape decided otherwise at the start: the world model is not the engine",
         f"decision {at + 1}: the game {real[at][1]} at {mm(real[at][0])}, in memory {sim[at][1]} at {mm(sim[at][0])}; "
         f"the game: {', '.join(kinds(real)[:6])}; in memory: {', '.join(kinds(sim)[:6])}", real[at][0])
+    diverge(add, real, sim, path, log, at)
 
 
 def sign(f):

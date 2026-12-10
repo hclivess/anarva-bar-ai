@@ -2423,7 +2423,19 @@ impl Brain {
         // m=583, three Advanced Solars and eight Solars, no extractor begun 3:40-7:12; extractors 7 at 5:00 and 7 at
         // 7:00, the same-map winners 10 and 16, runs/replays.db; the store at 0 from 6:00 to 11:00 with 75,427
         // energy thrown away)
-        let hidden_m = ge > 0.0 && (eco.spend_m - eco.m_full) * _h > eco.m_cur;
+        // - and what this builder will draw itself: it is asked between two jobs, when the engine's measure of what is
+        // drawn (`spend_m`) holds whatever part of its last team update the finished job filled, and the same store and
+        // the same producers read short or not by the frame the builder fell idle (v1a43 0:13: `spend=4.4`, energy
+        // alone, a Solar then the lab and the second extractor at 0:43; the in-memory game from the same tape, asked 45
+        // frames earlier: `spend=8.3`, both, the extractor at 0:11). Whatever it builds next of what answers either
+        // shortage, it draws no less than the slowest-drawing of them at its own build power
+        let own_m = opts
+            .iter()
+            .filter(|d| is_energy(d) || d.is_mex())
+            .map(|d| d.cost_m * b.build_speed / d.build_time.max(f32::EPSILON))
+            .fold(f32::INFINITY, f32::min);
+        let spend = if own_m.is_finite() { eco.spend_m.max(own_m) } else { eco.spend_m };
+        let hidden_m = ge > 0.0 && (spend - eco.m_full) * _h > eco.m_cur;
         let both = ge > 0.0 && (gm > 0.0 || hidden_m);
         // with no lab of ours, done or under way, its labs too: a lab is how the builders that close any gap multiply.
         // Without it, short of both at 0:10, the commander planned 77 Solars and extractors and worked them alone to
@@ -2543,7 +2555,7 @@ impl Brain {
                 .map(|j| format!("{}@{:.0},{:.0} v={:.0} face={:.0} {}", self.def(j.def).map_or("?", |d| d.name.as_str()), j.pos.x, j.pos.z, j.value, j.face, j.note))
                 .collect();
             if !below.is_empty() {
-                g.log(&format!("[ANV-DECIDE] f={} u={bid} below nothing: {}", g.frame, below.join(" ; ")));
+                g.log(&format!("[ANV-BELOW] f={} u={bid} below nothing: {}", g.frame, below.join(" ; ")));
             }
             // a decision made is carried out (owner, 2026-12-09: "how do you make a decision and then drop it"). The
             // decision says whether: something is short, thrown away, or their tier is above ours. The job's value says

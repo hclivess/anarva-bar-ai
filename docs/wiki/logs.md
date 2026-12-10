@@ -126,6 +126,8 @@ flowchart LR
 | `[ANV-PAIR]` | econ.rs (`pair_job`) | `<tower>@x,z after mex@x,z v= t=`, or `no site for <tower> by mex@x,z`: the extractor's tower ordered as the builder's next job | [builders.md](builders.md) |
 | `[ANV-POST] ended` | army.rs:3509, 2287, 2304, 2314 | the raider gone, unseen, home, or the guarded unit gone | [army.md](army.md) |
 | `[ANV-POST] dropped/kept` | army.rs:3025, 2368 | `a= gs= t_raider= t_back=`; `a= gs= t_fight= t_raider= t_back= on= freed=` (members past the fewest that win sent back to the body) | [army.md](army.md) |
+| `[ANV-POST] all let go` | army.rs (`Army::out`) | `n=`: the army whole goes out and the rest, less the posts kept, would not: the posts end. While the rest still goes out the posts stay on their raiders (v1a43: 21 let-go and re-send pairs while single Incisors took 23 extractors). A guard is not sent where the keeping rule would let it go (the walk-back test), and a chase that loses where the raider stands is judged where the post was sent | [army.md](army.md) |
+| `[ANV-BELOW]` | econ.rs (`jobs`) | `u= below nothing: <kind>@x,z v= face= <note>`: what a decision found below nothing (was a second `[ANV-DECIDE]` line) | [builders.md](builders.md) |
 | `[ANV-POST] dropped ... not worth it` | army.rs | `save= loss= held= a= gs=`: a kept post whose save no longer pays for its loss and the members' time | [army.md](army.md) |
 | `[ANV-SKIP]` | army.rs:5158 | the post's fields with `react=` and `stand=`: a post not sent | [army.md](army.md) |
 | `[ANV-HUNT]` | army.rs:1588 | `<name> #raider at (x,z) n= saved= loss= t= us= them= stayed=` | [army.md](army.md) |

@@ -29,6 +29,12 @@ pub struct Army {
     /// 4,119 at 16:00, the body n=1-3, `[ANV-ATT] defend of 2`, 25 attack lines all game, `defend` 81% of it,
     /// extractors 14 to 8). True from the start when no post stands
     pub whole: std::cell::Cell<bool>,
+    /// Whether the army weighed whole would go out this look (`whole` just set): the posts standing are then kept
+    /// while the rest still goes out without them, and end only when it does not. Ended whenever the whole went out,
+    /// a post of 2 of 33 on a raider came and went every tick, its members turning between the raider and the body,
+    /// while one Incisor after another took the extractors (v1a43 19:51-20:34: #1566 four extractors, `n=2 of 33
+    /// save=8374 loss=35` then `all let go n=2` 21 times; 23 extractors to single Incisors all game)
+    pub out: std::cell::Cell<bool>,
     /// the attack's walk round their towers, with its target, when that walk was worth more than the shortest
     /// (`army_loop`): the body marches it leg by leg
     pub via: std::cell::RefCell<Option<(Vec3, Vec<Vec3>)>>,
@@ -3404,6 +3410,7 @@ impl Brain {
             None => {
                 let alive = self.army_start(g, &mut tp);
                 self.army.whole.set(!alive.iter().any(|u| self.army.post_rid.contains_key(u)));
+                self.army.out.set(false);
                 (
                     alive,
                     BTreeSet::new(),
@@ -3961,7 +3968,7 @@ impl Brain {
                 let mut kept_any = false;
                 // a raider a kept post fights (`fought_at`): its own post joins that one, as one force at one place
                 let mut joins: BTreeMap<i32, (Vec3, (i32, Option<i32>))> = BTreeMap::new();
-                for ((rid, guarded), group) in groups {
+                'post: for ((rid, guarded), group) in groups {
                     if let Some(&(at, key)) = joins.get(&rid) {
                         notes.push(format!(
                             "[ANV-POST] f={f} #{rid} joined #{} at ({:.0},{:.0}) n={}",
@@ -4069,7 +4076,12 @@ impl Brain {
                         .filter_map(|o| self.def(o.def))
                         .map(|d| d.speed)
                         .fold(f32::MAX, f32::min);
-                    let chase = seen && pace > rd.speed;
+                    // - and chased only while the chase wins where the raider stands: a guard post whose raider walked back
+                    // into its army was judged there (`dropped at (4319,4345) n=3 a=534 gs=3385`) and sent again the same
+                    // tick to the building it guards (`at (1312,3696) n=2 of 35 save=1776 loss=186`), 60 times in a minute
+                    // (gate tape v1a35 in memory, 23:00, #3801): where the chase loses, the post is judged where it was sent
+                    let mut chase = seen && pace > rd.speed;
+                    let (at, members, t_fight, t_raider, a, react, t_meet, save, gs, t_back) = loop {
                     let at = match guarded.filter(|_| shot_at.is_none() && !chase) {
                         Some(o) => match self.world.own.get(&o) {
                             Some(q) => q.pos,
@@ -4078,7 +4090,7 @@ impl Brain {
                                     "[ANV-POST] f={f} #{rid} ended n={} guarded #{o} gone",
                                     group.len()
                                 ));
-                                continue;
+                                continue 'post;
                             }
                         },
                         None => e_pos,
@@ -4132,6 +4144,12 @@ impl Brain {
                     };
                     let gs = guard_react(at, t_meet, react.max(0.0), Some(c)).strength();
                     let t_back = c_body.d2(&at) / slowest.max(f32::EPSILON);
+                    if chase && guarded.is_some() && shot_at.is_none() && a <= gs {
+                        chase = false;
+                        continue;
+                    }
+                    break (at, members, t_fight, t_raider, a, react, t_meet, save, gs, t_back);
+                    };
                     // a guard post is let go once the body could walk back before the raider is even there, with room for the
                     // posting rule to send it again in time: the body's step away and the raider's step in over the tick
                     // before the next look, then that rule's two (4 ticks). Kept to the horizon, 8 posts held 37 fighters at
@@ -5713,18 +5731,27 @@ impl Brain {
             // over the horizon, per second (a rate from the body's last decision read 0 on defend, and posted every unit);
             // the rest decide again without this raider
             self.time_part("army.mode", &mut tp);
-            // the army whole was weighed first: when going out is the best it can do, all of it goes and the posts end;
-            // else the posts standing are kept as they were sent and the rest decides again
+            // the army whole was weighed first; the posts standing are then kept as they were sent and the rest decides
+            // again. When the whole would go out and the rest, less the posts kept, would not, the posts are what keeps
+            // it home (v1a38): they end and all of it goes. While the rest still goes out, the posts stay on their
+            // raiders (v1a43, `Army::out`)
             if !self.army.whole.get() {
                 self.army.whole.set(true);
-                if !matches!(mode, "attack" | "raid") {
-                    continue;
-                }
-                carried = true;
+                self.army.out.set(matches!(mode, "attack" | "raid"));
+                continue;
+            }
+            if self.army.out.replace(false) && !matches!(mode, "attack" | "raid") && !posts.is_empty() {
                 notes.push(format!(
-                    "[ANV-POST] f={f} all let go n={}: the army whole goes out ({mode})",
-                    alive.iter().filter(|u| self.army.post_rid.contains_key(u)).count()
+                    "[ANV-POST] f={f} all let go n={}: the army whole goes out, the rest alone would not ({mode})",
+                    posts.len()
                 ));
+                alive.extend(posts.keys().copied());
+                alive.sort_unstable();
+                posts.clear();
+                post_rid.clear();
+                covered.clear();
+                fresh = true;
+                continue;
             }
             if sub && mode != "intercept" {
                 fresh = true;
@@ -5874,6 +5901,32 @@ impl Brain {
                     post_rid.insert(u, (rid, guarded));
                 }
                 let n = picked.len() - stand.len();
+                // and a guard is not sent where the keeping rule lets it go the next tick (`let go ... the body comes back
+                // in time`): the same test, on the body the members would leave. Sent on the save alone and let go on the
+                // walk back, #2793's post of 2 came and went 12 times in a minute, its raider 44-47 s away and the body
+                // 21-29 s (the gate tape v1a35 in memory, f=29257-29407)
+                let mine = |u: &i32| post_rid.get(u) == Some(&(rid, guarded)) && posts.contains_key(u);
+                let back_in_time = guarded.is_some() && loss.is_finite() && n < alive.len() && {
+                    let rest: Vec<Vec3> = alive.iter().filter(|u| !mine(u)).filter_map(|u| self.world.own.get(u)).map(|o| o.pos).collect();
+                    let c_rest = if rest.is_empty() { c } else { rest.iter().fold(Vec3::default(), |a, p| a.add(p)).scale(1.0 / rest.len() as f32) };
+                    let slowest = alive
+                        .iter()
+                        .filter(|u| mine(u))
+                        .filter_map(|u| self.world.own.get(u))
+                        .filter_map(|o| self.def(o.def))
+                        .map(|d| d.speed)
+                        .fold(f32::MAX, f32::min);
+                    let tick = (2 * super::SLOW) as f32 / FPS;
+                    c_rest.d2(&at) / slowest.max(f32::EPSILON) + 4.0 * tick < t_raider
+                        && !self.world.own.values().any(|o| o.hits.iter().rev().any(|h| h.2 == rid && f - h.0 <= 2 * super::SLOW))
+                };
+                if back_in_time {
+                    for u in alive.iter() {
+                        posts.remove(u);
+                    }
+                    covered.insert(rid);
+                    continue;
+                }
                 if loss.is_finite() && save > loss + held && n < alive.len() {
                     notes.push(format!("[ANV-POST] f={f} #{rid} at ({:.0},{:.0}) n={n} of {} save={save:.0} loss={loss:.0} held={held:.0} gs={gs:.0} t_kill={t_kill:.0} react={win_react:.0} stand={stand_names}", at.x, at.z, alive.len()));
                     self.army.post_when.borrow_mut().insert(

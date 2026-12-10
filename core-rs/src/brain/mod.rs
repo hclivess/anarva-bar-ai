@@ -4519,6 +4519,13 @@ impl Brain {
             .map(|w| w.range)
             .fold(0.0, f32::max);
         let (def, hp, size) = (d.id, d.health, d.xsize.max(1));
+        // a carrier of it we already know within its reach of the hit is the one that fired: no second building stands in
+        // the dark for it. Placed anyway, it was called gone at the next look (`update_ghosts`: one of that kind known in
+        // reach) and placed again at the next hit, `corexp at ... / #-1000000 gone` 20 times in a minute, the enemy list
+        // changed each time (the gate tape v1a35 in memory, 10:00: Exploiter #1729 seen at f=18052)
+        if self.world.enemies.values().any(|e| e.id >= 0 && carriers.iter().any(|c| c.id == e.def) && e.pos.d2(&q) <= range) {
+            return;
+        }
         let f = g.frame;
         let eyes = self.eyes();
         let i = match self

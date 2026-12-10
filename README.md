@@ -641,9 +641,10 @@ fault of these gates (each fault carries its `gate`; the full list with its evid
 
 | Gate | Fails on |
 |---|---|
-| `decide` | a decision made and dropped (`below nothing` then `no job for it`); every decision of a pick dropped; a decision carried out and the builder sent elsewhere before its job was given (`[ANV-GO]`): to help a lab, to a wreck, to nothing |
+| `decide` | a decision made and dropped (`[ANV-BELOW] below nothing` then `no job for it`); every decision of a pick dropped; a decision carried out and the builder sent elsewhere before its job was given (`[ANV-GO]`): to help a lab, to a wreck, to nothing |
 | `re-order`, `site`, `plan`, `unbuilt` | a building ordered at one site again and again; any order, site or job dropped, for any kind; plans gone stale under a dropped order; a kind ordered and never built |
 | `conflict` | a building of ours reclaimed while the same kind is ordered; any lab of ours reclaimed |
+| *(refusing)* | `decide`, `conflict`, `flip` and `reverse` are held at 0 by the ratchet: one fault of any refuses the install (`flip` and `reverse` since 2026-12-10, the owner: the army going back and forth) |
 | `scout`, `attack`, `flip` | a scout sent again where nothing more was seen; attacks begun on a forecast of losing; the stance reversing |
 | `loop`, `reverse` | any line written again word for word; any subject of any subsystem going back and forth (they name no kind and no subsystem) |
 | `ledger`, `forecast` | a stance that lost more metal than it killed while held; forecasts of which under half came |
@@ -660,6 +661,7 @@ fault of these gates (each fault carries its `gate`; the full list with its evid
 | `stall` | three samples or more running with the energy store under a twentieth full (`[HARNESS] stats e=`) |
 | `starved` | three minutes or more running with one store under a twentieth full while the other resource was thrown away in that minute (`[HARNESS] stats m= e= m_excess= e_excess=`): what was made too much of was made in place of what everything waited on |
 | `twin` | a real game's first decisions set against the in-memory game played from its own tape by the same code (`play.exe`, the first 3 minutes, into `runs/sim/twin_<run>`): the first decision differs in thing or place, or the next ones in order. The world model is then not the engine at the start, and what was judged in memory was judged in a world the game never met (v1a42: the game `armvp@1360,2448` at 0:01, in memory `armsolar@1240,2472`) |
+| `diverge` | where the twin differs, the inputs behind it: every `k=number` the first builder's lines logged at the differing decision, in the game and in memory, the fields farthest apart first (v1a43, decision 2: `spend` 4.4 against 8.3, `h` 1086 against 1670); logged inputs all the same means an input is not logged |
 | `banked` | a store (either one) that rose minute over minute for three minutes or more and ended over half full (`[HARNESS] stats m= e=`): what was made was not spent, whatever held the spending (v1a41 6:00-13:00: metal 144 -> 1,770 of 1,825 while a Construction Vehicle working from the Vehicle Plant's pad held the plant's next unit for five minutes) |
 | `concept` | a broken concept, by no name: any part most of whose lines say it did nothing (none, nothing, dropped, refused, skipped...), and any number in any line that is not a number or 1,000 times its own key's usual size (v1a38: commander job values of -50,868,828 at `risk=27,704,844`, `army_d=NaN`, raid planning answering `none` 556 times of 569, the commander's rescue 290 of 292) |
 

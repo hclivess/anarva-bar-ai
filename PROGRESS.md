@@ -6,6 +6,30 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-10: v1a43 lost 41:16; the posts stay on their raiders; `flip` and `reverse` refuse an install
+
+v1a43 (ed74505+22d0ef3, Armada against BARb hard Cortex, Comet Catcher Remake 1.8): lost at 41:16. Against the same-map
+winners' median: level at 3:00 and 4:00 (income 13.5/15.8, extractors 5/7), below on both from 8:00 (32.8 against 41.0,
+army 1,212 against 2,843). Faults by metal, from the capture (docs/spectator/v1a43.md):
+
+1. Five Catapults and eight Tzars never answered: 124,509 lost to them, 208 hit points dealt to the Catapults. **Open.**
+2. Attacks on forecasts that did not come: 96,059 lost for 15,450 killed (68 of 144 begun with `loss` above `killed`). **Open.**
+3. Kinds made that killed nothing: about 49,000 (Centurions, anti-air with no aircraft, 138 hovercraft builds). **Open.**
+4. Buildings: 68 of 75 extractors; 23 to single Incisors (the owner: "you let 2 bots raid your southern metal extractors").
+   The post of 2 of 33 on Incisor #1566 was let go 21 times (`all let go: the army whole goes out`) and sent again the
+   next tick while it took four extractors 19:51-20:34. **Fixed:** the posts stay while the rest still goes out
+   (`Army::out`); a guard is not sent where the keeping rule lets it go; a chase that loses is judged where it was sent.
+
+- The `conflict` gate did not catch the attack/defend alternation: it names only a building of ours reclaimed while one
+  is ordered. `flip` and `reverse` did, and were printed as work only. Both now refuse an install with `decide` and
+  `conflict` (the owner, 2026-12-10). In memory on the gate tape they stood at 1 and 4; at 0 after the post changes, a
+  heard building no longer placed where a known one explains the hit, and `[ANV-BELOW]` as its own tag.
+- The `diverge` gate: where a game and its in-memory twin differ, the logged inputs set side by side. v1a43, decision 2:
+  the game `spend=4.4`, a Solar at 0:13; in memory `spend=8.3`, the second extractor at 0:11. The engine's measure of
+  what is drawn holds whatever part of its last update the finished job filled. **Fixed:** the builder's own draw on its
+  next job is counted (`decided`, `own_m`); replayed on v1a43's tape, f=391 now goes to the extractor at (1344,2736).
+  My earlier word that the horizon alone was the cause was incomplete: the committed spending was the deciding input.
+
 ## 2026-12-10: the shortage shared in rounds; the first frame and the enemy's places made lean; the gate tape can't judge the opening
 
 - **No game played: the gate does not pass.** `tools/gate.py` passes everything but one line of `perf_check` on the

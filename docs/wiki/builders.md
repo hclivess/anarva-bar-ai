@@ -397,7 +397,7 @@ worth doing waits. **Log:** `[ANV-ASSIST] f= u= lab #id v= over the lead v= t=|n
 **A decided job that doesn't pay even at face is no job.** The decision names a kind (an extractor, energy); with no
 site paying at the live prices, its nearest site is taken, as a player sent for an extractor takes the closest open
 spot. A site whose value at face (`face`: its own metal against its cost, the builder's risk counted) is below zero is
-now dropped there, and the decision passes to the next (`[ANV-DECIDE] ... no job for it: the next`). What it dropped is named first (`[ANV-DECIDE] ... below nothing: <kind>@x,z v= face= <note>`); a building's death is charged at what it cost us (`Eco::cost`: thrown-away metal costs nothing) and a builder only the risk a job adds over its own place (v1a35: no lab for ten minutes with the store full). With every near
+now dropped there, and the decision passes to the next (`[ANV-DECIDE] ... no job for it: the next`). What it dropped is named first (`[ANV-BELOW] ... below nothing: <kind>@x,z v= face= <note>`, its own tag since 2026-12-10: a decision's second line under `[ANV-DECIDE]` read as the builder going back and forth); a building's death is charged at what it cost us (`Eco::cost`: thrown-away metal costs nothing) and a builder only the risk a job adds over its own place (v1a35: no lab for ten minutes with the store full). With every near
 spot taken, the nearest left was in BARb's half: v2a04 team 0's Construction Vehicle took `armmex@7456,800 v=-55112
 kept=63 risk=55251` (573 picks below zero) and the commander died out there at 23:27. Dropped at the pick instead, the
 builder stood idle and was weighed again at every building (m1v1k: picks 443 -> 1705); in the decision, 776 (m1v1l).
