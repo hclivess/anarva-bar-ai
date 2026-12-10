@@ -43,6 +43,7 @@ impl Brain {
             .map(|h| (h.0, h.2))
             .collect();
         if hits.is_empty() {
+            // no radar-aimed hit outside a jammer of ours: nothing for one to hide, no job
             return Then::NextOption;
         }
         // where: by the building of ours with the most of those hits in its circle
@@ -55,9 +56,11 @@ impl Brain {
             .filter(|x| x.0 > 0.0)
             .max_by(|x, y| x.0.total_cmp(&y.0).then(x.1.x.total_cmp(&y.1.x)))
         else {
+            // no building of ours has any of those hits within the jammer's circle: nothing it would cover
             return Then::NextOption;
         };
         let Some(pos) = self.site(g, opt, at, d.jammer / 2.0) else {
+            // no buildable site within half its circle of that building: no job
             return Then::NextOption;
         };
         // counted from where it will stand

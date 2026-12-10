@@ -611,6 +611,8 @@ impl Brain {
         }
     }
 
+    /// `raid_first` kept by its inputs (the site, `ready`, `raider`) in `raid_first_cache`: the same site asked again for
+    /// the same raid is answered from the memo (a miss counted in `memo.raid_miss`)
     pub fn raid_first_memo(
         &self,
         g: &Game,
@@ -1154,6 +1156,8 @@ impl Brain {
         (cover - self.raid_reach(them)).max(0.0) / fast
     }
 
+    /// Our fighters that can be within their ground reach of `at` in `t` seconds (straight line less reach, at their
+    /// speed) and hold it against `them` (`holds_spot`), weighed as one group against `them` (`force_of`)
     pub fn fighters_in_time(&self, at: Vec3, t: f32, them: &[(i32, f32)]) -> Force {
         let have: Force;
         // the fighters in time, weighed as the one group they are (`force_of`), each kind once

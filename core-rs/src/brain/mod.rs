@@ -86,6 +86,7 @@ pub static WHY: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::
 pub static PROF: [std::sync::atomic::AtomicU64; 12] = [const { std::sync::atomic::AtomicU64::new(0) }; 12];
 pub(crate) struct ProfOnDrop(pub usize, pub std::time::Instant);
 impl Drop for ProfOnDrop { fn drop(&mut self) { prof(self.0, self.1) } }
+/// Adds the microseconds since `t` to profile slot `i` (`PROF`)
 pub(crate) fn prof(i: usize, t: std::time::Instant) { PROF[i].fetch_add(t.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed); }
 /// What a builder's pick reads that can change while it waits: the wrecks (`wreck_gen`), our base (`base_gen`), the foes
 /// known (`World::enemy_gen`), the sites other builders claim, and the economy's class (a store full or running empty)
@@ -861,6 +862,9 @@ impl Brain {
         }
     }
 
+    /// The Brain at the AI's start: the unit defs read once (`Defs::load`) and the fighters' facts logged; the setup,
+    /// both commanders, the metal spots (each on its metal) and the Tidal stands read; and their start reasoned
+    /// (`[ANV-THEIRSTART]`) before anything is seen
     pub fn new(g: &mut Game) -> Brain {
         let defs = Defs::load(g);
         let wreck_share = defs
@@ -1465,6 +1469,7 @@ impl Brain {
         b
     }
 
+    /// The unit def `id`, from the defs read once at the start; `None` for an unknown id
     pub fn def(&self, id: i32) -> Option<&Def> {
         self.defs.get(id)
     }
@@ -1521,6 +1526,9 @@ impl Brain {
         v
     }
 
+    /// The metal flow read from our units' makes (what `metal_flow` keeps): each extractor's make kept and asked again
+    /// only when it can have changed (its upkeep deniable in a stall and the income moved its way), converters asked at
+    /// every read, builders by their def's make. Returns the team's income `inc` when no unit's make was read
     fn metal_flow_read(&self, g: &Game, inc: f32) -> f32 {
         let mut any = false;
         // An extractor's make changes while it stands only when its energy upkeep can't be paid (the engine scales it
@@ -1675,6 +1683,9 @@ impl Brain {
         }
     }
 
+    /// The planning horizon in seconds: what we own (at least the commander's value) over the metal income, plus the
+    /// map's diagonal at the speed of their fastest ground raider (or our commander's). Sets the wind forecast's reach
+    /// (`wind_h`) to it
     pub fn horizon(&self, g: &Game) -> f32 {
         let com = self.def(self.our_com);
         let owned: f32 = self
@@ -1928,6 +1939,7 @@ impl Brain {
         }
     }
 
+    /// The engine's update: runs `on_frame_in` and adds its time to the profile, slow-update frames apart from the rest
     pub fn on_frame(&mut self, g: &mut Game) {
         let t = std::time::Instant::now();
         let slow = g.frame % SLOW == 0;
@@ -1935,6 +1947,9 @@ impl Brain {
         let us = t.elapsed().as_micros() as u64;
         PROF[slow as usize].fetch_add(us, std::sync::atomic::Ordering::Relaxed);
     }
+    /// One update's work: the start store read at the first, the energy stall's begin and end logged, the order watch,
+    /// then on the frames due the economy's and the army's passes, our units' targets (`micro`), the enemy memory (units
+    /// gone, ghosts) and their income as we read it, and the minute's `[ANV-TIME]` lines; sets the next wake (`next_wake`)
     fn on_frame_in(&mut self, g: &mut Game) {
         let t0 = std::time::Instant::now();
         // the frame's own time (`frame_cost`): in a replay the thread's cycles, not what the machine gave elsewhere
@@ -2934,6 +2949,8 @@ impl Brain {
         d.min(at(a, 2 * SLOW, SLOW / 2))
     }
 
+    /// Why `due(from)` is due, as a name for the log: the start, the army's run or a pick going on, the order watch
+    /// (dirty or its wake), the slow pass (dirty, or the wake's reason `wake_why`), or the army's own pass
     pub fn due_why(&self, from: i32) -> &'static str {
         if self.start_m < 0.0 { return "start"; }
         if self.army_run.is_some() { return "army_run"; }
@@ -2944,12 +2961,6 @@ impl Brain {
         if self.army_dirty { "army-dirty" } else { "army-wake" }
     }
 
-    /// The next frame a pass is due with no event to tell it: the earliest of
-    /// - a store reaching full or empty at the flows measured now (an overflow or a stall changes what pays);
-    /// - an order's wait running out (`watch_wake`);
-    /// - the log lines' cadence (the 5 s `[ANV-SIM]`, the 30 s raid forecast, the minute's `[ANV-TIME]`);
-    /// - a mobile enemy in sight or on radar: it moves, and where it is decides what the army and the builders do, so a
-    ///   player watches it at every update while it is there.
     /// An enemy in sight or on radar that walked out of what the army's last decision weighed: farther from where it
     /// stood then than its own reach (the ground it threatens no longer the ground weighed) or one tick's walk, whichever
     /// is more. Returns the first, how far it walked and its allowance
@@ -2961,6 +2972,12 @@ impl Brain {
         })
     }
 
+    /// The next frame a pass is due with no event to tell it: the earliest of
+    /// - a store reaching full or empty at the flows measured now (an overflow or a stall changes what pays);
+    /// - an order's wait running out (`watch_wake`);
+    /// - the log lines' cadence (the 5 s `[ANV-SIM]`, the 30 s raid forecast, the minute's `[ANV-TIME]`);
+    /// - a mobile enemy in sight or on radar: it moves, and where it is decides what the army and the builders do, so a
+    ///   player watches it at every update while it is there.
     fn next_wake(&mut self, g: &Game, f: i32) -> i32 {
         let next = |n: i32| (f / n + 1) * n;
         let mut w = next(5 * FPS as i32);
@@ -3093,6 +3110,8 @@ impl Brain {
         }
     }
 
+    /// A unit of ours begun by `builder`: added to our units; a lab begun is noted in the builder's plan, a constructor
+    /// begun at a lab is noted (`cons_begun`); a building's ground and sites near it are asked again
     pub fn on_created(&mut self, g: &mut Game, u: i32, builder: i32) {
         self.world.add_own(g, u, false);
         // the lab a plan's own job starts is one its economy run played to the finish
@@ -3363,6 +3382,9 @@ impl Brain {
         self.raid_way_cache.clear();
     }
 
+    /// A unit of ours finished: marked done and logged (`[ANV] built`); the builder whose building it is goes on to its
+    /// next job, one born in a lab is moved out of its yard first, a lab done makes the plans stale, an eye or a pulse
+    /// goes to its part (`eyes_done`); a building clears the raid caches that read our base
     pub fn on_finished(&mut self, g: &mut Game, u: i32) {
         if !self.def(g.unit_def(u)).is_some_and(|d| d.mobile) {
             self.behind_cache.clear();
@@ -3503,6 +3525,8 @@ impl Brain {
         self.eyes_done(g, u, &d);
     }
 
+    /// A unit of ours with nothing to do: an eye looks and goes on, a raid party member at its leg lets the party walk
+    /// on, a build order given up by the engine is logged, and a lab with no orders left is no longer counted as making
     pub fn on_idle(&mut self, g: &mut Game, u: i32) {
         // an eye that stopped looks where it stands and goes on
         self.eye_idle(g, u);
@@ -3558,6 +3582,9 @@ impl Brain {
         }
     }
 
+    /// A unit of ours lost to `attacker` (negative: none): its plan records let go, a raid party waiting on it gathered, a building killed by the
+    /// enemy weighed again as a job (one we ate, one replaced by a stronger extractor or a frame left to decay is no
+    /// loss), its builders' orders on a killed frame dropped, and its metal counted against the killer's kind (`did`)
     pub fn on_destroyed(&mut self, g: &mut Game, u: i32, attacker: i32) {
         // a party member lost: the rest may be standing at the leg waiting for it (asked after it leaves our units)
         let gather = self.army.raid.contains_key(&u);
@@ -4014,6 +4041,8 @@ impl Brain {
         }
     }
 
+    /// An enemy `e` hit by our `attacker`: the damage as metal counted for our kind against theirs (`did`), the hit
+    /// recorded (`landed_hit`), the shooter's reach checked (`range_grew`) and the enemy's flank turned toward it
     pub fn on_enemy_damaged(&mut self, g: &mut Game, e: i32, attacker: i32, dmg: f32, weapon: i32) {
         let vd = self.world.enemies.get(&e).map_or(-1, |x| x.def);
         // what the shooter's kind destroyed: the damage as metal, at the victim's metal per hp
@@ -4034,6 +4063,8 @@ impl Brain {
         }
     }
 
+    /// A unit of ours `u` hit by `attacker`: the hit recorded (`landed_hit`), a raider hitting a non-fighting unit on our
+    /// side counted once (`hit_book`), the shooter's reach checked, and the damage as metal counted; the plans stand
     pub fn on_damaged(&mut self, g: &mut Game, u: i32, attacker: i32, dmg: f32, weapon: i32, dir: Option<Vec3>) {
         let vd = self.world.own.get(&u).map_or(-1, |o| o.def);
         // a hit leaves the plans standing: each planned job is weighed at its turn against the fighters that can reach its
@@ -4233,6 +4264,9 @@ impl Brain {
         }
     }
 
+    /// Each slow update, every army unit's target chosen by us: the enemy in reach whose threat to our army (damage a
+    /// second, a resurrector's raised value a second) over the seconds to kill it is highest, fire already given counted;
+    /// a target is sent only when the pick changes, and the unit's steps (strafing, out of reach) are set
     fn micro(&mut self, g: &mut Game) {
         let dt = SLOW as f32 / FPS;
         let mut steps: Vec<(i32, Vec3, String)> = Vec::new();
@@ -4929,6 +4963,8 @@ impl Brain {
         }
     }
 
+    /// An enemy `e` killed: wrecks changed (`wreck_gen`), a raider a post was sent against or one that hit ours counted
+    /// killed (`post_book`, `hit_book`), and a raid party's target extractor killed is logged with its nearest member
     pub fn on_enemy_destroyed(&mut self, g: &Game, e: i32) {
         self.wreck_gen += 1;
         // a raider a post was sent against, killed (`post_book`)

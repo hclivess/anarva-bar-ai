@@ -6,6 +6,10 @@ use crate::game::{Game, Vec3};
 use crate::setup::Rect;
 
 impl Brain {
+    /// Our start, chosen in the box as a player chooses it: when the start type lets us choose (2), every candidate of
+    /// our box weighed against their side (`start_values_why`), and the best one the game does not refuse (`refused`:
+    /// too close to an ally, out of the box...) taken. Otherwise, or with no box or no commander def, the engine's start.
+    /// Logs the candidates, the chosen value against the engine's default, the path lengths from it and the search's time
     pub fn choose_start(&self, g: &mut Game) -> Vec3 {
         let fallback = g.start_pos();
         // 2: chosen in game; any other start type is the engine's (fixed or random) and ours is already set
@@ -221,6 +225,10 @@ impl Brain {
         out
     }
 
+    /// The search behind `start_values_why`, made once per set of inputs: every candidate (the box on a grid of the
+    /// commander's build reach, every spot inside it and `extra`) valued against their side over the horizon `h` (the
+    /// commander's value over its make, plus the map's diagonal at their commander's speed). Returns the candidates with
+    /// value and their steps, best first, and `h`
     #[allow(clippy::too_many_arguments)]
     fn start_values_search(
         &self,
@@ -783,6 +791,9 @@ fn their_times(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h: f32) 
     v
 }
 
+/// The search behind `their_times`, made once per set of inputs: for each place (`places`), when their commander's
+/// route or their first constructor first holds it, and when a fighter of theirs can first stand at it, each by the
+/// discounted worth of the places on the way
 fn their_times_search(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h: f32) -> (Vec<f32>, Vec<f32>) {
     let t_their = std::time::Instant::now();
     let (other, from) = them;
@@ -954,6 +965,8 @@ fn walk_s_read(b: &Brain, g: &Game, u: &Def, from: &Vec3, to: &Vec3) -> f32 {
     (l - u.build_distance).max(0.0) / u.speed.max(f32::EPSILON)
 }
 
+/// The seconds `u` walks from `from` until `to` is within its build reach: the engine's walk (`walk_len`, timed as
+/// `walk_s`; straight for a flyer or where no path is given) less the reach, over its speed
 fn walk_s(b: &Brain, g: &Game, u: &Def, from: &Vec3, to: &Vec3) -> f32 {
     let l = if u.path_type < 0 {
         from.d2(to)
@@ -1155,6 +1168,8 @@ pub(super) fn walk_len_read(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, 
     walk_len_in(b, g, pt, from, to, goal)
 }
 
+/// The walk's length for move type `pt` from `from` to within `goal` of `to`, read off the ground model's field to
+/// `to` (`walk_field`), never shorter than the straight line; `None` when the field has no way
 fn walk_len_in(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, goal: f32) -> Option<f32> {
     let (co, f) = walk_field(b, g, pt, to)?;
     let (w, h) = (ground_of(b, g).w, ground_of(b, g).h);
@@ -1465,6 +1480,9 @@ fn places(b: &Brain, com: &Def, mex: Option<&Def>, extract: f32) -> std::rc::Rc<
     p
 }
 
+/// What `places` keeps, worked out: every spot as a place (its metal a second with `mex`, the extractor's build time
+/// and value), the water's Tidal stands merged into one place per square the commander builds from one stand, and
+/// the rate the metal is discounted at (the payback rate of the energy the commander can build again and again)
 fn places_of(b: &Brain, com: &Def, mex: Option<&Def>, extract: f32) -> (Vec<Item>, f32) {
     let ev0 = b.defs.e_per_m.max(f32::EPSILON);
     let mut items: Vec<Item> = b

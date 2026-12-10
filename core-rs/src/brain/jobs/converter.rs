@@ -29,6 +29,7 @@ impl Brain {
             let m = (over.min(cap) * eff - spill).max(0.0);
             let tb = self.build_secs(eco, b.build_speed, d);
             if m * eco.p_m * (h - tb).max(0.0) - eco.cost(d) <= 0.0 {
+                // the metal it makes of thrown-away energy over the horizon left after its build does not pay its cost
                 return Then::NextOption;
             }
             // its own build draws energy (`cost_e` over `tb`): a converter turns only energy nothing else would use, so
@@ -50,6 +51,7 @@ impl Brain {
             );
             let more: f32 = with.iter().sum::<f32>() - eco.gap_e.iter().sum::<f32>();
             if more > f32::EPSILON.sqrt() * d.cost_e.max(1.0) {
+                // its own build opens or widens an energy gap in the forecast: it takes energy our spending needs
                 return Then::NextOption;
             }
             // searched as far as the builder can walk and still finish it within the horizon: the value prices the
@@ -63,6 +65,7 @@ impl Brain {
                 b.build_distance
                     .max(b.speed * (h - self.build_secs(eco, b.build_speed, d)).max(0.0)),
             ) else {
+                // no buildable site within that walk: no job
                 return Then::NextOption;
             };
             drop(t_site);

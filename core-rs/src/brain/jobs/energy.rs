@@ -35,6 +35,7 @@ impl Brain {
                             pts.len()
                         ));
                         self.site_miss.borrow_mut().insert(opt);
+                        // no stand in the water can take it now: marked a site miss, no job
                         return Then::NextOption;
                     }
                 },
@@ -54,6 +55,8 @@ impl Brain {
                     let left = need(eco.cost(d), eco.p_e.max(eco.e_floor)).min(need(d.value(ev), ratio.max(eco.e_floor)));
                     let walk = h - tb - left;
                     if !(walk >= 0.0) {
+                        // no time left to walk: even built here it would not pay its cost within the horizon, so no
+                        // site is searched
                         return Then::NextOption;
                     }
                     // the help stands at home, so the search reaches only as far as the builder pays walking alone: at the
@@ -82,6 +85,7 @@ impl Brain {
                         g.frame, d.name, at.x, at.z
                     ));
                 }
+                // no buildable site near the stand: no job
                 return Then::NextOption;
             };
             let tt = self.travel_secs(g, b, o.pos, pos);
@@ -113,6 +117,7 @@ impl Brain {
                 from: 0.0,
                 pair: None,
             });
+            // an energy building is weighed by this kind alone: priced (whatever its sign), the option is done with
             return Then::NextOption;
         }
         Then::NextKind

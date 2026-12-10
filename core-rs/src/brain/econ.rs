@@ -137,11 +137,6 @@ pub struct Eco {
 }
 
 impl Eco {
-    /// Energy/s still missing over the `left` seconds that begin `after` seconds from now (a producer's life once it is
-    /// up), read off the baseline forecast: its mean energy gap there. The forecast plays the stores, the upkeep, the
-    /// producers being built and the pace metal lets the jobs run, so one count holds every case the hand formulas it
-    /// replaces each patched (rs038 stock, rs052 upkeep, rs118 producers coming, rs119 stock spent first, rs132 the
-    /// pace metal sets; sim ord1 energy read short with metal at 0; gate15 9:14 read not short with energy at 0)
     /// What a thing costs us now, in metal: its metal and its energy each at the price the forecast gives it. The engine
     /// trades neither for the other (a build step takes both or nothing, Recoil `CUnit::AddBuildPower`, Unit.cpp:2012);
     /// only a converter we own does. At a fixed exchange (`Def::value`, energy at the converter's rate) a Pawn's 900
@@ -151,6 +146,11 @@ impl Eco {
         (d.cost_m - self.spill_m).max(0.0) * self.p_m + d.cost_e * self.p_e.min(self.e_make)
     }
 
+    /// Energy/s still missing over the `left` seconds that begin `after` seconds from now (a producer's life once it is
+    /// up), read off the baseline forecast: its mean energy gap there. The forecast plays the stores, the upkeep, the
+    /// producers being built and the pace metal lets the jobs run, so one count holds every case the hand formulas it
+    /// replaces each patched (rs038 stock, rs052 upkeep, rs118 producers coming, rs119 stock spent first, rs132 the
+    /// pace metal sets; sim ord1 energy read short with metal at 0; gate15 9:14 read not short with energy at 0)
     pub fn e_short(&self, after: f32, left: f32) -> f32 {
         mean(&self.gap_e, after, left)
     }
@@ -285,6 +285,7 @@ impl Brain {
         (lab.build_speed * m, lab.build_speed * e)
     }
 
+    /// The economy as this frame reads it (`eco_read`), read once a frame and kept for every asker in it
     pub fn eco(&self, g: &Game) -> Eco {
         if let Some((f, e)) = self.eco_at.borrow().as_ref().filter(|x| x.0 == g.frame) {
             let _ = f;
@@ -295,6 +296,9 @@ impl Brain {
         e
     }
 
+    /// Reads the economy from the engine and our units: income, stores, what our builders and labs draw (the engine's
+    /// measured draw and the builders still walking to their sites), and the baseline forecast with the prices it
+    /// gives metal and energy
     fn eco_read(&self, g: &Game) -> Eco {
         let mut dem_m = 0.0;
         let mut dem_e = 0.0;
@@ -673,6 +677,8 @@ impl Brain {
         }
     }
 
+    /// The economy forecast's starting state filled from the live game (`sim_state`), with each builder's index in its
+    /// flows: what every builder and lab works on, read from the engine's order queues first, else the job we recorded
     fn sim_state_ix(&self, g: &Game, eco: &Eco) -> (super::sim::State, BTreeMap<i32, usize>) {
         // each builder's own flow (its build or its assist), for its plan's jobs to follow
         let mut ix: BTreeMap<i32, usize> = BTreeMap::new();
@@ -1068,6 +1074,8 @@ impl Brain {
         })
     }
 
+    /// Seconds to build `d` at build power `bp`: its build time at full supply, slowed by the scarcer of metal and energy
+    /// (income and the store spread over the build, against what is already drawn plus this build's draw)
     pub fn build_secs(&self, eco: &Eco, bp: f32, d: &Def) -> f32 {
         let t = d.build_time / bp.max(f32::EPSILON);
         let pace = |inc: f32, cur: f32, dem: f32, cost: f32| -> f32 {
@@ -1141,6 +1149,7 @@ impl Brain {
             && g.can_build_at(mex, s.pos, 0)
     }
 
+    /// The engine facing a building at `p` takes to face the enemy's base, along the larger of the two axes
     pub(crate) fn facing_to(&self, p: Vec3) -> i32 {
         // the engine's facings: 0 south (+z), 1 east (+x), 2 north, 3 west; a lab's exit faces the enemy
         let d = self.enemy_home.sub(&p);
@@ -1618,6 +1627,9 @@ impl Brain {
         Some((Pick { def: t, pos, value: extra, face: extra, busy: secs, what: "tower", note, from: 0.0, pair: None }, safe))
     }
 
+    /// Gives builder `bid` the next job of its kept plan while nothing the plan rests on changed: its unfinished frame
+    /// first, jobs another builder took skipped, the site moved to where the builder stands when the ground takes it.
+    /// False when the plan is done or dropped (the builder is then weighed afresh), true when the plan gave the job
     fn follow_plan(&mut self, g: &mut Game, bid: i32) -> bool {
         // its last job's frame still standing unfinished: that job again, first (`Plan::issued`)
         if let Some((j, safe)) = self.plans.get(&bid).and_then(|p| p.issued.clone()) {
@@ -1965,6 +1977,7 @@ impl Brain {
         Some((u.cost_e * self.defs.rez_e / secs, secs, p, d.build_distance + u.radius))
     }
 
+    /// Seconds until an armed unit of theirs can fire on `p` (`reach_in` over `foes_reaching`)
     pub(crate) fn foe_reach(&self, g: &Game, p: Vec3) -> f32 {
         Self::reach_in(&self.foes_reaching(g), p)
     }
@@ -2068,6 +2081,8 @@ impl Brain {
         t.min(from_base)
     }
 
+    /// Seconds until a builder of theirs can reach `p` with its build distance: the nearest seen or on radar from where
+    /// it stands, the rest by their fastest builder walking from their start
     fn their_builder_reach(&self, p: Vec3) -> f32 {
         // those in sight or on radar from where they stand; one seen long ago may be anywhere in a disc that soon covers
         // the map (rs208 replayed: `t_them=0` on every wreck), so the rest walk from their base, where builders return to
@@ -3242,6 +3257,10 @@ impl Brain {
         if fits { from } else { own }
     }
 
+    /// What a lab of kind `lab` at `pos` is worth over `span` seconds from `from`, fed `metal` and `energy`: the force of
+    /// the best fighter it makes of them (as many as the scarcer of the two pays for, whole units), with the metal it
+    /// leaves in the store worth itself while there is room, and the split with the first constructors' jobs where
+    /// those add to it
     pub(crate) fn lab_output_value(
         &self,
         g: &Game,
@@ -3538,6 +3557,7 @@ impl Brain {
             .sum()
     }
 
+    /// Whether our unit `o` takes fire now: any damage per second from the hits it took recently (`fire_on`)
     pub fn under_fire(&self, g: &Game, o: &crate::world::Own) -> bool {
         self.fire_on(g, o).0 > 0.0
     }
@@ -3631,6 +3651,10 @@ impl Brain {
         }
     }
 
+    /// The threat to our builder `o`, as (dps on it, the enemy ids, seconds until the first fires): the fire it takes
+    /// now if any; else each armed ground unit of theirs seen or on radar whose line of travel brings the builder into
+    /// its reach before the builder could walk to cover (the nearest army group, or home) and before its frame is done.
+    /// Each such claim is kept to be checked later (`threat_settle`)
     pub fn threat(&self, g: &Game, o: &crate::world::Own, army: &[Vec3]) -> (f32, Vec<i32>, f32) {
         let (mut dps_in, mut who) = self.fire_on(g, o);
         if dps_in > 0.0 {
@@ -5307,6 +5331,9 @@ impl Brain {
         self.order_watch.iter().any(|w| w.0 == u && !w.4)
     }
 
+    /// The builders' slow update: drops the job of a builder whose walk no longer gets nearer its site, releases claims
+    /// no builder works on, and queues the builders to be weighed (`pick_next`), those with nothing to do first, then
+    /// the one helper longest unweighed; those under fire or with a raider coming are left to `safety`
     pub fn builders(&mut self, g: &mut Game) {
         // a walk that does not get there: a builder that came no closer to its site than its best for as long as walking
         // the rest from there takes (and its order to arrive) is blocked - a player sees a unit that should have arrived
@@ -5721,6 +5748,9 @@ impl Brain {
         }
     }
 
+    /// Weighs builder `bid` for its next job: a build order the engine dropped is cleared with its claim, the kept plan
+    /// is followed while it holds (`follow_plan`), and a waiting builder is weighed again only when something its pick
+    /// reads changed (`PickKey`); else a full job search
     fn weigh_builder(&mut self, g: &mut Game, bid: i32) {
         let _pw = super::ProfOnDrop(8, std::time::Instant::now());
         // weighed now: found nothing again only if `help` finds nothing either
@@ -8324,6 +8354,7 @@ impl Brain {
         self.constructor_stream(g, eco, lab_def, lab, cv).first().copied().unwrap_or(0.0).max(0.0)
     }
 
+    /// One constructor of kind `cv` from the lab at `lab`, net: its first job's gain less its cost
     fn constructor_value(&self, g: &Game, eco: &Eco, lab_def: &Def, lab: Vec3, cv: &Def) -> f32 {
         // one constructor: its first job's gain less its cost (the factory's pick of the next unit)
         self.constructor_stream(g, eco, lab_def, lab, cv)
@@ -9252,6 +9283,9 @@ impl Brain {
         (picks, faces, batches, scout_note)
     }
 
+    /// The labs' update: each finished lab picks the unit worth most over its cost (none when every pick is worth less,
+    /// and an idle lab says why), and labs and construction turrets left with nothing to do are eaten back into metal
+    /// when that metal has a use, it binds, and our builders could put them up again in time
     pub fn factories(&mut self, g: &mut Game) {
         let labs: Vec<(i32, i32, Vec3)> = self
             .world
@@ -9686,6 +9720,8 @@ pub fn path_first_cross(pts: &[Vec3], p: Vec3, r: f32) -> Option<usize> {
     pts.windows(2).position(|w| seg_d(p, w[0], w[1]) <= r)
 }
 
+/// The first step of path `pts` that passes within `r` of `p`, give or take that step's own length (a shorter way
+/// through ground freed at `p` can leave the path anywhere along a step that near)
 pub fn path_first_near(pts: &[Vec3], p: Vec3, r: f32) -> Option<usize> {
     if pts.first().is_some_and(|a| a.d2(&p) <= r) {
         return Some(0);
@@ -9699,6 +9735,7 @@ pub fn path_first_near(pts: &[Vec3], p: Vec3, r: f32) -> Option<usize> {
     })
 }
 
+/// How near path `pts` passes to `p`, and the length of the step that passes nearest
 pub fn path_near(pts: &[Vec3], p: Vec3) -> (f32, f32) {
     let mut best = pts.first().map_or(f32::MAX, |a| a.d2(&p));
     let mut step = 0.0f32;
@@ -9721,6 +9758,7 @@ pub fn path_near(pts: &[Vec3], p: Vec3) -> (f32, f32) {
     (best, step)
 }
 
+/// Game frames in game seconds
 pub fn seconds(frames: i32) -> f32 {
     frames as f32 / FPS
 }
@@ -9747,6 +9785,7 @@ impl<'a> TimeOnDrop<'a> {
 }
 
 impl Drop for TimeOnDrop<'_> {
+    /// Leaves the part's scope and adds its wall time, its call and the engine calls it asked to its counts
     fn drop(&mut self) {
         {
             let mut s = self.0.scope.borrow_mut();
@@ -9786,8 +9825,6 @@ pub struct RaidWay {
 }
 
 impl RaidWay {
-    /// A tower at `at` reaching `range` stands in the raid's way to this building: its stand, or the walk up to it, is
-    /// in reach
     /// How near a tower at `at` stands to this building's raid way (its stand and the walk up to it), when within
     /// `range`: a tower of any kind reaching that far or farther stands in the way (`behind`), so one answer a site
     /// serves every tower kind weighed there
@@ -9801,6 +9838,8 @@ impl RaidWay {
         (d <= range).then_some(d)
     }
 
+    /// A tower at `at` reaching `range` stands in the raid's way to this building: its stand, or the walk up to it, is
+    /// in reach
     pub fn behind(&self, at: Vec3, range: f32) -> bool {
         // the box first: nothing in it is nearer than the box. One elmo more than the reach guards the box's rounding;
         // the points themselves are tested exactly

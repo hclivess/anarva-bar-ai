@@ -85,6 +85,8 @@ pub struct Budget {
 }
 
 impl Default for Budget {
+    /// A budget with nothing taken yet: every kind's looks unbounded (`i64::MAX`), no frame ceiling (`f64::INFINITY`),
+    /// no period begun (`miss_period` -1) and every count at zero
     fn default() -> Self {
         Budget {
             miss_left: std::array::from_fn(|_| Cell::new(i64::MAX)),

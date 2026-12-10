@@ -521,6 +521,7 @@ impl Brain {
             };
             let _tsite = TimeOnDrop::new(self, "tower.site");
             let Some((v, at, note, guards, held)) = best else {
+                // no candidate place came through to a value (above): nowhere to put it, no job
                 return Then::NextOption;
             };
             // worth nothing before its site, it is worth less after: the site only takes off what it guards while it goes
@@ -536,6 +537,7 @@ impl Brain {
             } else {
                 self.site(g, opt, at, d.range_ground / 2.0)
             }) else {
+                // no buildable site within half its reach of the chosen place: no job
                 return Then::NextOption;
             };
             let tt = self.travel_secs(g, b, o.pos, pos);
@@ -568,6 +570,7 @@ impl Brain {
                 from,
                 pair: None,
             });
+            // an armed option with ground reach is weighed by this kind alone: its best place priced, the option is done with
             return Then::NextOption;
         }
         Then::NextKind

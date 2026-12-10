@@ -143,6 +143,7 @@ impl Brain {
                     pair: None,
                 });
             }
+            // a construction turret is weighed by this kind alone: at its best lab or at none, the option is done with
             return Then::NextOption;
         }
         Then::NextKind

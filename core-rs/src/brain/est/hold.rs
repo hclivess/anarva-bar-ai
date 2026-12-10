@@ -366,6 +366,9 @@ impl Brain {
         crate::brain::army::share(have.strength(), en)
     }
 
+    /// `spot_hold_now` read once per pick clock (`pick_clock`): (our share held at the spots, their fastest ground
+    /// fighter's speed, the seconds until their first fighter can be out). Kept for this frame and for the frame the pick
+    /// under way began on, so a pick cut short and taken up again reads the same answer
     pub fn spot_hold(&self, g: &Game) -> (f32, f32, f32) {
         // read once a frame, and a pick cut short keeps the one it began with (`pick_clock`): read anew at each attempt,
         // the enemies seen between moved the share, every spot's held memo missed again and the pick never ended
@@ -384,6 +387,10 @@ impl Brain {
         v
     }
 
+    /// What the spots are worth to us against their raids, worked out now: our share of the fight between the army at home
+    /// (the commander with it) and theirs (`army::share`), the speed of their fastest non-flying fighter they can make,
+    /// and the seconds before their first fighter can be out (0 once an armed enemy mobile is seen; else their quickest
+    /// lab and fighter (`their_first`) less the clock at the pick's start)
     pub(crate) fn spot_hold_now(&self, g: &Game) -> (f32, f32, f32) {
         // what the armies fight over is kept in our share once the enemy's raiders can be there: a spot is safe for as
         // long as their fastest ground fighter needs from their base, then holds our share of its income

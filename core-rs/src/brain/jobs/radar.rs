@@ -106,12 +106,15 @@ impl Brain {
             let covered = span_union(spans.clone());
             let (_, at) = match best.filter(|b| b.0 > 0.0) {
                 Some(b) => b,
+                // no building with an unseen hit in reach: the building of ours nearest their base, the front edge of
+                // the way between the bases; with no building of ours standing, nothing to put it by
                 None => match front {
                     Some(f) => (0.0, f),
                     None => return Then::NextOption,
                 },
             };
             let Some(pos) = self.site(g, opt, at, d.radar / 2.0) else {
+                // no buildable site within half its reach of that building: no job
                 return Then::NextOption;
             };
             // the unseen hits it shows are those in its reach from where it will stand, not from the building it was

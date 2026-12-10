@@ -288,6 +288,7 @@ impl Brain {
                     pair: pair.as_ref().map(|p| (p.4.id, p.3, p.0)),
                 });
             }
+            // an extractor is weighed by this kind alone: its spots priced, the option is done with
             return Then::NextOption;
         }
         Then::NextKind

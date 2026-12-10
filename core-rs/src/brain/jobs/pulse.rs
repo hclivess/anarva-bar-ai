@@ -21,6 +21,7 @@ impl Brain {
         let JobCtx { bid, o, b, h, .. } = *cx;
         let Some(w) = pulse_weapon(d) else { return Then::NextKind };
         if d.mobile || w.reload <= 0.0 {
+            // not a standing pulse that fires on a stock time: another kind weighs this option
             return Then::NextKind;
         }
         let have = self.world.own.values().filter(|q| q.def == opt).count()
@@ -52,9 +53,11 @@ impl Brain {
                 from: 0.0,
                 pair: None,
             });
+            // even at its most it does not pay its cost: logged at that value where the builder stands, no site sought
             return Then::NextOption;
         }
         let Some(pos) = self.site(g, opt, o.pos, b.build_distance) else {
+            // no buildable site within the builder's build distance: no job
             return Then::NextOption;
         };
         let tt = self.travel_secs(g, b, o.pos, pos);

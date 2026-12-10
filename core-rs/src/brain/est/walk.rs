@@ -11,6 +11,9 @@ use crate::defs::Def;
 use crate::game::{Game, Vec3};
 
 impl Brain {
+    /// The seconds builder kind `b` needs from `from` until `to` is within its build reach: the walk's length
+    /// (`path_len`; straight for a flyer or where the engine gives no path) less the reach, over its speed. INFINITY for
+    /// one that can't move and stands out of reach, or for a site this move type was seen never to reach (`no_reach`)
     pub(crate) fn travel_secs(&self, g: &Game, b: &Def, from: Vec3, to: Vec3) -> f32 {
         if b.speed <= 0.0 {
             return if from.d2(&to) <= b.build_distance {
