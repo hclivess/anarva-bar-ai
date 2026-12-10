@@ -6,6 +6,30 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-10: v1a50 LOST at 27:16 (streak 0); their income counts every constructor and the extractors they upgrade
+
+v1a50 (Armada against BARb hard Cortex, Comet Catcher Remake): the commander was killed by a Tzar at (1230,2528), 27:16.
+We lost 45,952 metal and killed 5,326; at the end their army was 29,875 against ours at 2,810 and their income 272 against 66.
+Faults by metal lost (spectator `docs/spectator/v1a50.md`):
+
+1. **Tier-2/3 vehicles met with tier 1: ~35.7k** (Tzar 19.6k, Tiger 5.4k, Banisher 5.1k, Shiva 4.4k). The cause is in
+   their income: `inc=70.8(seen=47.9 com=70.8)` at 24:00 against 210.8 true (harness `mex=43/12 con=27 fus=3`). The
+   claim chain walked their commander alone and stopped at the last tier-1 spot. Their army read 7,718 against 13,485.
+   **Fixed:** the chain walks at the pace of every constructor of theirs known (seen or killed), and, from the first
+   thing out of their advanced lab seen or heard (`Brain::their_t2_at`), goes on upgrading the spots it claimed to
+   their best extractor. Replayed (`decide`), their army read vs the truth: 9:00 1,502 / 1,630; 12:00 2,798 / 3,020;
+   24:00 12,355 / 13,485; 26:00 15,934 / 22,285. Before the fix it was 7,718 at 24:00. Their income still reads 126 against 211 at 24:00
+   (their three Fusions and converters are not counted).
+2. **35 Crocodiles (9,450) stuck by the Hovercraft Platform**; open.
+3. **Metal banked at 4,000-5,244 from 20:00.** Correction of my reading in chat: it was not a missing lab. Energy bound
+   (`pE=0.079`, labs 508 e/s, constructors 454), and the Fusion was weighed at home and refused: `short=0.0` in its own
+   value while the same builders' DECIDE read an energy gap of 3,328. These two views of energy disagree; open, next.
+4. Raiders ~7.6k (36 extractors); their towers ~3.5k; the commander's `leave` to the home point inside the Tzars' reach; open.
+
+The gate game in memory then flipped intercept / defend 10 times in minute 15 (the rest, n=11, at (2816,2928), nothing
+new between looks). **Fixed:** `Army::held` keeps an intercept set out against a bare defend until an enemy event; it may
+still turn to attack or raid.
+
 ## 2026-12-10: v1a49 LOST at 28:54 (streak 0); a group weighed whole; the anti-swing gate
 
 Faults by metal (spectator `docs/spectator/v1a49.md`):

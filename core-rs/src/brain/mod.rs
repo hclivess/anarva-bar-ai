@@ -479,6 +479,9 @@ pub struct Brain {
     /// their fighters' metal made so far, as reckoned: the pace (`rate` in `enemy_ctx`) summed look by look from their
     /// lab's start, and the time it was summed to
     pub their_made: std::cell::Cell<(f32, f32)>,
+    /// when anything out of their advanced lab (or the lab) was first seen or heard (seconds; infinite until then): from
+    /// it their income counts their extractors upgraded
+    pub their_t2_at: std::cell::Cell<f32>,
     pub force_cache: std::cell::RefCell<Option<(f32, std::rc::Rc<army::ForceCtx>)>>,
     /// their metal income as read from their extractors seen (at least ours), and its sum over the game
     pub their_m_inc: f32,
@@ -1162,6 +1165,7 @@ impl Brain {
             cv_spot_cache: memo::Memo::new("cv_spot_cache", memo::Forget::SpotNews),
             enemy_cache: Default::default(),
             their_made: Default::default(),
+            their_t2_at: std::cell::Cell::new(f32::INFINITY),
             force_cache: Default::default(),
             met_cache: Default::default(),
             plan_lab: Default::default(),
@@ -2377,14 +2381,26 @@ impl Brain {
                 .iter()
                 .filter(|s| !mex_r.iter().any(|(p, r)| p.d2(&s.pos) <= *r) && !empty(s))
                 .collect();
+            // ...and not their commander alone: every constructor of theirs we know of (in sight now or killed) claims
+            // spots beside it, the chain walked at their joint pace. One walker read their income 70.8 at 24:00 against
+            // 210.8 true, 43 tier-1 extractors and 27 constructors (v1a50: `inc=70.8(seen=47.9 com=70.8`, harness
+            // `mex=43/12 con=27`); their army read 7,718 against 13,485 and ours walked into four Tzars
+            let con_m = t1().filter(|d| d.mobile && d.builder && d.build_speed > 0.0 && d.id != self.their_com)
+                .map(|d| d.cost_m).fold(f32::INFINITY, f32::min);
+            let cons = self.world.enemies.values()
+                .filter(|e| self.defs.get(e.def).is_some_and(|d| d.mobile && d.builder && !d.commander))
+                .count() as f32
+                + if con_m.is_finite() { self.world.killed_builder_m / con_m.max(f32::EPSILON) } else { 0.0 };
+            let walkers = 1.0 + cons;
             let (mut at, mut clock, mut sum) = (self.enemy_home, 0.0f32, 0.0f32);
+            let mut claimed: Vec<&Spot> = Vec::new();
             while !left.is_empty() {
                 let step = |s: &Spot| s.pos.d2(&at).max(0.0) / c.speed.max(f32::EPSILON) + build;
                 let k = (0..left.len())
                     .min_by(|&x, &y| step(left[x]).total_cmp(&step(left[y])))
                     .unwrap_or(0);
                 let s = left.swap_remove(k);
-                clock += step(s);
+                clock += step(s) / walkers;
                 if clock > now {
                     break;
                 }
@@ -2400,6 +2416,61 @@ impl Brain {
                 }
                 sum += s.metal * ext;
                 at = s.pos;
+                claimed.push(s);
+            }
+            // ...and a player's chain does not stop at the last free spot: once their advanced constructor can stand (their
+            // lab, its constructor, the advanced lab it raises, the first advanced constructor out of it), it walks the
+            // spots claimed and upgrades each to their best extractor, one after another at its pace. Without it their
+            // income stopped at the tier-1 spots, 77.7 at 24:00 against 210.8 true with 12 of their 55 extractors
+            // upgraded (v1a50, harness `mex=43/12`). It starts from their tier 2 shown, not from the bare build times: read from
+            // those (lab, constructor, advanced lab, its constructor at full pace, ~5 min) their income was 107.6 at 12:00
+            // against 46.2 true, their advanced lab up at ~15:00 (v1a50). A player counts the upgrades once anything out
+            // of the advanced lab is seen or heard
+            let mut up2: Option<(f32, f32, f32)> = None; // (when the first advanced constructor is out, its job's seconds, rate)
+            for l in c.options.iter().filter_map(|&o| self.defs.get(o)).filter(|l| l.factory && l.build_speed > 0.0) {
+                let l_up = l.build_time / c.build_speed.max(f32::EPSILON);
+                for cv in l.options.iter().filter_map(|&o| self.defs.get(o)).filter(|d| d.builder && d.mobile && d.build_speed > 0.0) {
+                    let cv_out = l_up + cv.build_time / l.build_speed;
+                    for a in cv.options.iter().filter_map(|&o| self.defs.get(o)).filter(|a| a.factory && a.build_speed > 0.0 && !c.options.contains(&a.id)) {
+                        let a_up = cv_out + a.build_time / cv.build_speed;
+                        if !self.their_t2_at.get().is_finite()
+                            && self.world.enemies.values().any(|e| e.def == a.id || a.options.contains(&e.def))
+                        {
+                            self.their_t2_at.set(f as f32 / FPS);
+                        }
+                        let shown = self.their_t2_at.get();
+                        if !shown.is_finite() {
+                            continue;
+                        }
+                        for cv2 in a.options.iter().filter_map(|&o| self.defs.get(o)).filter(|d| d.builder && d.mobile && d.build_speed > 0.0) {
+                            let out = (a_up + cv2.build_time / a.build_speed).max(shown + lab_s);
+                            for m2 in cv2.options.iter().filter_map(|&o| self.defs.get(o)).filter(|d| d.is_mex() && d.extracts > ext) {
+                                let job = m2.build_time / cv2.build_speed;
+                                if up2.is_none_or(|u| (out, job) < (u.0, u.1)) {
+                                    up2 = Some((out, job, m2.extracts));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some((out, job, ext2)) = up2 {
+                let adv = 1.0 + self.world.enemies.values()
+                    .filter(|e| self.defs.get(e.def).is_some_and(|d| d.mobile && d.builder && !d.commander && d.extracts == 0.0
+                        && d.options.iter().any(|&o| self.defs.get(o).is_some_and(|m| m.is_mex() && m.extracts > ext))))
+                    .count() as f32;
+                let mut t = out - lab_s;
+                let mut at = self.enemy_home;
+                while !claimed.is_empty() {
+                    let k = (0..claimed.len()).min_by(|&x, &y| claimed[x].pos.d2(&at).total_cmp(&claimed[y].pos.d2(&at))).unwrap_or(0);
+                    let s = claimed.swap_remove(k);
+                    t += (s.pos.d2(&at).max(0.0) / c.speed.max(f32::EPSILON) + job) / adv;
+                    if t > now {
+                        break;
+                    }
+                    sum += s.metal * (ext2 - ext);
+                    at = s.pos;
+                }
             }
             sum + c.make_m
         });

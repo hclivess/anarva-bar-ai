@@ -6008,7 +6008,7 @@ impl Brain {
             let mut held = self.army.held.get();
             let stands = match held[pass] {
                 Some(k)
-                    if matches!(k.3, "attack" | "raid")
+                    if matches!(k.3, "attack" | "raid" | "intercept")
                         && (k.0, k.1) == gens
                         && n_all >= k.2
                         && k.4.d2(&c) > our_range
@@ -6016,7 +6016,12 @@ impl Brain {
                         // enemy event and ends the hold). Let go to `intercept` on the same raiders, the whole army went
                         // attack / intercept 10 times in minute 8 of the gate game in memory, on a commander's kill
                         // forecast at a 3% margin (`keep` 0.06 / 0.02, `att=` +78 / -22, the guard's guess moved 2%)
-                        && (matches!(mode, "defend" | "intercept") || (matches!(mode, "attack" | "raid") && mode != k.3)) =>
+                        && (matches!(mode, "defend" | "intercept") || (matches!(mode, "attack" | "raid") && mode != k.3))
+                        // and an intercept set out is not called home on the next look with nothing new: the rest went
+                        // intercept / defend at (2816,2928) look after look, 10 reversals in minute 15 of the gate game in
+                        // memory (f=28567-28777, n=11), once their army was read nearer its truth. It may still turn to
+                        // attack or raid: that is more, not less
+                        && (k.3 != "intercept" || mode == "defend") =>
                 {
                     Some((k.4, k.3))
                 }
@@ -6030,7 +6035,7 @@ impl Brain {
                 }
                 None => (target, mode),
             };
-            held[pass] = matches!(mode, "attack" | "raid").then_some((gens.0, gens.1, n_all, mode, target));
+            held[pass] = matches!(mode, "attack" | "raid" | "intercept").then_some((gens.0, gens.1, n_all, mode, target));
             self.army.held.set(held);
             // the army whole was weighed first; the posts standing are then kept as they were sent and the rest decides
             // again. When the whole would go out and the rest, less the posts kept, would not, the posts are what keeps
