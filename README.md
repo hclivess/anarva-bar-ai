@@ -676,6 +676,7 @@ apart. Seeded 2026-12-09 from v1a01-v1a38: standing 35 games in a row are income
 winners, posts and plans dropped, and `defend` losing more than it kills.
 | `waste`, `tier`, `knowing` | metal thrown away; minutes they field a tier we field none of; most of what they made unplaced |
 | `winners` | income, army, extractors under the median of the players who won 1v1 on this map, two minutes running |
+| `unmet` | anything of theirs that hit ours and was then refused an answer, by no kind: its hit (`[ANV-HITB]`), then a refusal naming it (`[ANV-SKIP]`) before any answer sent (`[ANV-POST]`). v1a47: Grunt #7706 refused six times on `held=2142` while it killed the extractor it had hit |
 | `notrigger` | a rule that should trigger and does not, by no name: every `[ANV-TAG] ...` line the code can write (read from `core-rs/src`, 164 rules over 80 tags) against what this game wrote. *Stopped triggering*: it fired in each of the last 3 games of this kind and not in this one. *Never in memory* / *never in the engine*: it fires in each of the last 3 games of the other kind and never here (the world model lacks what sets it off, or the engine never shows it). *Never triggered*: no game in the book fired it |
 | `blind` | a gate whose input the record lacks: never a pass |
 

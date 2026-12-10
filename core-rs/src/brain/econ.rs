@@ -2368,7 +2368,6 @@ impl Brain {
                 .filter(|d| tier(d) == next)
                 .map(|d| d.cost_m)
                 .fold(f32::INFINITY, f32::min);
-            let paid_in = (our_lab - eco.m_cur).max(0.0) / eco.m_inc.max(f32::EPSILON);
             // paid against the lab's build time at our strongest one builder's power (the commander, as a player puts
             // it on the lab), not at every builder's: with 30 builders `stands` read 18-23 s, which no income pays (55
             // metal a second pays 2,600 in 47 s), and tier 2 was held for good. The 41 1v1 winners' first tier-2 lab
@@ -2389,6 +2388,15 @@ impl Brain {
                 .filter(|d| tier(d) == next)
                 .map(|d| d.build_time / one_bp.max(f32::EPSILON))
                 .fold(f32::INFINITY, f32::min);
+            // paid from the store and from the lab's share of the income: a shortage is shared among all that draws
+            // (the economy model's rule, `sim.rs`), so the lab gets what its own draw at that builder is of the whole
+            // demand with it, not all we make. At the whole income the tier-2 lab read `paid in 46 s` and took 5:19
+            // (v1a47 7:39-12:58), and the Experimental Gantry `paid in 194 s, one builder stands it in 207 s` at 37.6
+            // metal a second: begun at 19:16, at 96% when the game ended at 32:37, the store at 0 from 19:35 to 24:00
+            // and about 7,600 metal in a frame that made nothing while Mammoths took the base
+            let lab_draw = our_lab / one.max(f32::EPSILON);
+            let lab_share = lab_draw / (lab_draw + eco.dem_m.max(0.0)).max(f32::EPSILON);
+            let paid_in = (our_lab - eco.m_cur).max(0.0) / (eco.m_inc * lab_share).max(f32::EPSILON);
             if paid_in > one {
                 held = (up.clone(), format!("; tier-{next:.0} labs held: paid in {paid_in:.0} s, one builder stands it in {one:.0} s"));
             }
@@ -5809,10 +5817,23 @@ impl Brain {
         // pond, the corner extractor by a Construction Bot at 2:31)
         let mut new_plan = None;
         let mut new_path: Option<std::rc::Rc<(Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>)>> = None;
+        // a builder at a lab whose help there is worth more than every job on offer, each over that job's own seconds,
+        // stays whichever job would lead: the order among the jobs answers nothing, and is not searched. Searched, the
+        // helper weighed again as buildings landed and enemies came played the same two jobs through the economy six
+        // times in 18 s and went back to the lab each time (the gate tape in memory, f=40126-40652: `u=6075 n=2 ...
+        // order convert@904,2824(v=454) > radar@5248,352(v=251)`, then `lab #1287 v=506 over the lead v=454`)
+        let stays = !self.carried_now.get()
+            && self.world.own.get(&bid).is_some_and(|o| matches!(o.job, Job::Assist(_)))
+            && jobs.iter().any(|j| j.value > 0.0)
+            && jobs
+                .iter()
+                .filter(|j| j.value > 0.0)
+                .all(|j| self.assist_lab(g, &eco, bid, j.busy).is_some_and(|x| x.1 > j.value));
         if let Some((bd, cur)) = self
             .world
             .own
             .get(&bid)
+            .filter(|_| !stays)
             .and_then(|o| self.def(o.def).map(|d| (d, o.pos)))
         {
             // every job against every other: a running contest against the leader alone is not an order - the corner

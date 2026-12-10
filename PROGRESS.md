@@ -6,6 +6,35 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-10: v1a47 LOST at 32:37 (streak 0); a post priced by its time away; a tier's lab paid from its share; the `unmet` gate
+
+- **v1a47** (c2cd918, Armada against BARb hard Cortex, Comet Catcher Remake 1.8): lost at 32:37. Spectator:
+  docs/spectator/v1a47.md. Against the 3 same-map 1v1 winners: level at 3:00; at 5:00 income 15.8 against 22.7,
+  extractors 6 against 10, builders 2 against 6; at 10:00 income 27.2 against 54.8, extractors 11 against 24, army 723
+  against 3,001.
+- **The faults, by metal** (the deep capture): (1) Mammoths, 10,270 metal of ours in 47 kills; the lab's mix read them
+  at 0 for 5:40 after the first stood (buildings of theirs seen 2,465 of 18,373 at 15:00; 28 scouts sent, 17 dead), and
+  after their tier 2 the labs made 39 Pawns, 6 Welders, 5 Sprinters, 5 Maces. (2) The Experimental Gantry, about 7,600
+  metal, begun 19:16 on `paid in 194 s`, 96% at the end, the store at 0 from 19:35 to 24:00. (3) Raiders on extractors:
+  Fiends 6,398, Thugs 2,373, Grunts 1,893; 31 extractors made, all lost; 381 posts sent, 156 dropped. (4) Metal banked
+  at 602-1,724 from 6:00 to 13:00 with 2 builders. (5) Out-ranged: Sheldons 3,800 (33 made, 2 died), an Arbiter 2,700.
+  (6) The raised dead killed 2,728. (7) Thrown away: 8,203 metal, 148,315 energy, two converters all game.
+- **Corrected, in plain words.** I wrote that the Gantry was built "against a tier 3 lab they never had": the Gantry
+  *is* the tier 3 lab, ours, ordered on a guess that they could have one. And I called the raider skips a matter of the
+  defend place: 53 of 55 refusals in minutes 3 and 4 were the front's whole price (`held=2142` against `save=1525`),
+  charged to a party of one that was out raiding.
+- **Fixed, this step.** (a) A post pays the front for the time it is away (`price_whole x (t_meet + t_u) / h`), never
+  for the whole horizon, and no front is priced while the stance is attack or raid. (b) A new tier's lab is forecast
+  paid from its share of the income (`lab_draw / (lab_draw + dem_m)`), not from all of it: the Gantry's 194 s was the
+  whole income of 37.6 a second while the labs and builders drew theirs. (c) A lab helper whose help outbids every job
+  skips the order search (the gate tape in memory, #6075: `sim`/`best` ten times a minute, refused by `reverse`).
+  (d) The `unmet` gate: anything of theirs that hit ours and was then refused an answer, by no kind; v1a47 shows 5,
+  the in-memory game 10 (there the fight itself reads as lost, `loss=inf`): work, listed.
+- **Still open, by size**: the lab's mix blind to what is not scouted and Pawns made into tier 2; the Sheldon ball
+  (massed, their accuracy stops mattering: the owner's point, for theirs and for a ball of our own); posts dropped and
+  sent again in the same frame; metal banked with 2 builders; converters while energy spills; Lazaruses; the cloak
+  emptying the store; the defend place alternating (244 changes in 1,221 looks).
+
 ## 2026-12-10: v1a46 LOST at 36:02 (streak 0), by my own change; the half turn; a building stands; the `notrigger` gate
 
 - **v1a46** (d6e3220, Armada against BARb hard Cortex, Comet Catcher Remake 1.8): lost at 36:02. Spectator:

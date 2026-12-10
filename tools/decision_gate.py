@@ -59,6 +59,10 @@ limit it to labs"). They name no kind, no tag and no subsystem, so a fault nobod
              games of this kind and not in this one (stopped); one that fires in every real game and never in memory,
              or the other way round (the world model and the engine disagree on whether its case arises); one no game
              in the book has ever fired (dead, or its condition cannot hold)
+  unmet      anything of theirs that hit ours and was then refused an answer, by no kind: after its hit
+             (`[ANV-HITB] ... #id hit`), a refusal naming it (`[ANV-SKIP] ... #id`) with no answer sent (`[ANV-POST]
+             ... #id`) in between. v1a47: Grunt #7706 hit an extractor at 2:43 and was refused six times on
+             `save=1525 loss=30 held=2142` while it killed it; 53 of 55 refusals in minutes 3 and 4 were so
   blind      a gate whose input this record does not hold. Never a pass: a real game that lacks it has lost a log
              line, an in-memory game that lacks it is a gap of the world model
 
@@ -444,8 +448,33 @@ def faults(path):
     SHAPE[path] = shape
     attrition(add, built, path)
     essentials(add, cover, sc_end, path)
+    unmet(add, path)
     twin(add, path)
     return out
+
+
+def unmet(add, path):
+    """what hit ours and was refused an answer after it (`[ANV-HITB]`, then `[ANV-SKIP]` before any `[ANV-POST]`)"""
+    hit, sent, rows = {}, set(), collections.defaultdict(list)
+    line = re.compile(r"\[ANV-(HITB|SKIP|POST)\] f=(\d+) (?:(\w+) )?#(\d+) (.*)")
+    with open(log_of(path), encoding="utf-8", errors="replace") as fh:
+        for l in fh:
+            m = line.search(l)
+            if not m:
+                continue
+            tag, f, kind, who, rest = m.group(1), int(m.group(2)), m.group(3), m.group(4), m.group(5)
+            if tag == "HITB":
+                hit.setdefault(who, (f, kind or "?", rest.split(":")[0]))
+            elif tag == "POST" and who in hit:
+                sent.add(who)
+            elif tag == "SKIP" and who in hit and who not in sent:
+                rows[who].append((f, rest.strip()[:150]))
+    if not hit and not rows:
+        return
+    for who, rs in sorted(rows.items(), key=lambda kv: kv[1][0][0]):
+        f, kind, what = hit[who]
+        add("unmet", f"{kind} #{who} {what} at {mm(f)} and was refused an answer {len(rs)} times after it",
+            f"{mm(rs[0][0])} to {mm(rs[-1][0])}, first: {rs[0][1]}", rs[0][0])
 
 
 def essentials(add, cover, sc_end, path):

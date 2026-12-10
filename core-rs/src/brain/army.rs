@@ -6158,7 +6158,7 @@ impl Brain {
                     let def = self.world.own.get(&u).map_or(-1, |o| o.def);
                     let one = self.force_of(&[(def, 1.0)], &mix);
                     let left = Force { dps: (body.dps - one.dps).max(0.0), hp: (body.hp - one.hp).max(0.0) };
-                    let price = if f_thr > 0.0 { f_w * (holds(body) - holds(left)).max(0.0) } else { 0.0 };
+                    let price_whole = if f_thr > 0.0 { f_w * (holds(body) - holds(left)).max(0.0) } else { 0.0 };
                     picked.push((def, 1.0));
                     let add = |f: Force, against: &[(i32, f32)]| {
                         let u = self.force_of(&[(def, 1.0)], against);
@@ -6172,6 +6172,14 @@ impl Brain {
                     let t_fight =
                         raider.map_or(0.0, |rd| rd.health / with_rd.dps.max(f32::EPSILON));
                     let t_meet = (t_u.max(t_raider) + t_fight).min(t_kill);
+                    // the hold is lost only while the member is away: out, the fight, and the walk back, as a share of
+                    // the horizon the front's stake is weighed over (`stay` charges the body's own walk the same way).
+                    // Charged whole, as if the member never came back, one Pawn of three read `held=2824` against
+                    // `save=2003 loss=31`, the front an extractor site on their half with everything behind it as its
+                    // stake (`5664,2336:w=1388 o=12950 k=21009`), and Grunts #7706 and #7869 were skipped 53 times in
+                    // minutes 3 and 4, in sight and hitting: two extractors, a radar and a Construction Bot (v1a47
+                    // f=4897-8797)
+                    let price = price_whole * ((t_meet + t_u) / self.h.max(1.0 / FPS)).min(1.0);
                     let gs_new = with_raider(guard_react(at, t_meet, react, Some(c)), t_meet, react).strength();
                     let l = if a > gs_new {
                         (m + um) * (1.0 - (1.0 - (gs_new / a).powi(2)).sqrt())
@@ -6318,6 +6326,12 @@ impl Brain {
             // 13-39 units at extractors against a body of 4-15 from 14:00, and the Cortex tier-2 push took the base on
             // 24:30 (v1a18 f=37327: five posts 39 of 49 units; lost 58,500 metal to 6,944 killed)
             // (a choice that stands keeps the rate it was made at)
+            // a body that goes out holds no front: its members are charged their share of that decision (`body_rate`).
+            // The stake stood from the last time the fronts were weighed, and a party of one out raiding paid 2,142
+            // for a front it was not at (v1a47 f=4897, `raid (5664,768) n=1`, `[ANV-SKIP] ... n=1 of 1 save=1525 held=2142`)
+            if matches!(mode, "attack" | "raid") {
+                self.army.front.set((0.0, 0.0, 0.0, 0.0));
+            }
             self.army.body_rate = match (mode, best) {
                 _ if hold_on => self.army.body_rate,
                 ("attack" | "raid", Some((v, _, _))) => (v.max(0.0), army_m),
