@@ -1061,24 +1061,19 @@ impl Brain {
     }
 
     pub fn fighters_in_time(&self, at: Vec3, t: f32, them: &[(i32, f32)]) -> Force {
-        let mut have = Force::default();
-        // each kind's force against them once, not once per unit
-        let mut per_kind: crate::det::HashMap<i32, Force> = Default::default();
+        let have: Force;
+        // the fighters in time, weighed as the one group they are (`force_of`), each kind once
+        let mut units: Vec<(i32, f32)> = Vec::new();
         let lists = self.own_lists();
         for &(pos, ud) in &lists.fighters {
             let Some(ud) = self.def(ud) else { continue };
             if (pos.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON) <= t
                 && self.holds_spot(pos, ud, at, them)
             {
-                let f = *per_kind
-                    .entry(ud.id)
-                    .or_insert_with(|| self.force_of(&[(ud.id, 1.0)], them));
-                have = Force {
-                    dps: have.dps + f.dps,
-                    hp: have.hp + f.hp,
-                };
+                units.push((ud.id, 1.0));
             }
         }
+        have = self.force_of(&units, them);
         have
     }
 }

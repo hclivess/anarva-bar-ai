@@ -167,18 +167,10 @@ impl Brain {
             return (0.0, whole);
         }
         let _r3 = TimeOnDrop::new(self, "rt.force");
-        let mut have = Force::default();
-        // each kind's force against them once, not once per unit (rs266 31:00 replayed: `mex.held=9381/11981` ms)
-        let mut per_kind: crate::det::HashMap<i32, Force> = Default::default();
-        for ud in holding {
-            let f = *per_kind
-                .entry(ud.id)
-                .or_insert_with(|| self.force_of(&[(ud.id, 1.0)], &them));
-            have = Force {
-                dps: have.dps + f.dps,
-                hp: have.hp + f.hp,
-            };
-        }
+        // the holders weighed as the one group they are, each kind once (`force_of`): summed a unit at a time, every
+        // one read as a lone walker under the whole raid's fire (v1a49: 35 Pawns read 642 against 13 Grunts)
+        let units: Vec<(i32, f32)> = holding.iter().map(|ud| (ud.id, 1.0)).collect();
+        let have = self.force_of(&units, &them);
         drop(_r3);
         let _r4 = TimeOnDrop::new(self, "rt.str");
         let en = self.raid_strength(&them);
@@ -312,24 +304,18 @@ impl Brain {
         them.extend(there);
         let t_kill = lab.health / self.force_of(&them, &[(lab.id, 1.0)]).dps.max(f32::EPSILON)
             + self.warning(at, lab.los, &them);
-        let mut have = Force::default();
         let mut fighter = false;
-        // each kind's force against them once, not once per unit
-        let mut per_kind: crate::det::HashMap<i32, Force> = Default::default();
+        // the fighters in time, weighed as one group (`force_of`)
+        let mut units: Vec<(i32, f32)> = Vec::new();
         for &(pos, ud) in &self.own_lists().fighters {
             let Some(ud) = self.def(ud) else { continue };
             let from = if ud.commander { self.home } else { pos };
             if (from.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON) <= t_kill {
-                let f = *per_kind
-                    .entry(ud.id)
-                    .or_insert_with(|| self.force_of(&[(ud.id, 1.0)], &them));
-                have = Force {
-                    dps: have.dps + f.dps,
-                    hp: have.hp + f.hp,
-                };
+                units.push((ud.id, 1.0));
                 fighter |= !ud.commander;
             }
         }
+        let mut have = self.force_of(&units, &them);
         if !fighter {
             if let Some((gd, k)) = self.guards_by(g, at, reach + t_kill) {
                 let f = self.force_of(&[(gd, k)], &them);

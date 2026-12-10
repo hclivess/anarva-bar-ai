@@ -31,6 +31,10 @@ limit it to labs"). They name no kind, no tag and no subsystem, so a fault nobod
   loop       ANY `[ANV-*]` line written again word for word (its frame aside) LOOP times or more: the same decision
              on the same inputs, whoever made it
   reverse    ANY subject (a `u=`/`#` id, else the subsystem) of ANY tag going A -> B -> A, FLIPS times in a minute (not `to P` / `at P` / `to Q`: it reached P and went on)
+  swing      ANY weighed number (`key=value`) of ANY subject of ANY tag crossing zero and back, FLIPS times in a game
+             minute: a value that says yes, no, yes on the next looks is weighing its noise, and what it decides goes
+             back and forth with it (owner, 2026-12-10: "we need an anti-swing gate"; the in-memory gate game 8:00,
+             the whole army's `att=` -11, +53, -55, -22, +50 on one body, the stance `intercept` / `attack` 10 times)
   site       ANY line that says an order, a site or a job was dropped, for any kind of building or unit (`[ANV-DROP]`,
              `... dropped`), grouped by subsystem and kind
   unbuilt    a kind ordered REPEAT times or more and never built in the whole game
@@ -99,6 +103,7 @@ import sys
 
 REPEAT = 3     # a thing done three times with nothing changed is a loop, not a retry
 WINDOW = 60    # seconds either side of a reclaim in which ordering the same kind contradicts it
+KIND = re.compile(r"((?:arm|cor|leg)[a-z0-9_]+)")
 FLIPS = 10     # stance reversals in one game minute
 LOOP = 10      # one line written word for word this often
 WASTE = 3      # minutes throwing metal away
@@ -109,7 +114,7 @@ STALL = 3      # minutes the energy store stood empty at the sample
 ABSURD = 1000  # a number this many times its own key's usual size cannot be a weighed value
 NULL = re.compile(r"\b(none|nothing|dropped|refused|gave up|no path|unreachable|skipped)\b(?!=)")
 NUM = re.compile(r"\b([a-z_]+)=(-?(?:\d+\.?\d*|inf|nan|NaN))(?![\d/,:])")
-ZERO = ("decide", "conflict", "flip", "reverse")   # gates the ratchet holds at 0 (flip, reverse: the owner, 2026-12-10, "fix it": the army going back and forth refuses an install)
+ZERO = ("decide", "conflict", "flip", "reverse", "swing")   # gates the ratchet holds at 0 (flip, reverse: the owner, 2026-12-10, "fix it": the army going back and forth refuses an install)
 SHOWN = 6      # faults printed per generic gate (the count is whole)
 FPS = 30
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -216,6 +221,7 @@ def faults(path):
     sc_how = re.compile(r"\[ANV-SCOUT\] f=\d+ (end|dead)\b")
     null, total = collections.Counter(), collections.Counter()      # tag -> lines that say "nothing"; all its lines
     whole = collections.defaultdict(list)                           # (tag, key) -> [(frame, value)] of the lines with no unit in them
+    swings = collections.defaultdict(list)                          # (tag, subject, key) -> [(frame, sign)], kept only when the sign changes
     known, fired = rules(), collections.Counter()                   # the lines the code can write; those this game wrote
     nums, first_null = collections.defaultdict(list), {}            # (tag, key) -> [(|value|, frame, value)]
     stores = {}                                           # minute -> (m, its cap, e, its cap, m thrown, e thrown)
@@ -262,9 +268,17 @@ def faults(path):
                     null[tag] += 1
                     first_null.setdefault(tag, (fr, text[:150]))
                 own = not SUBJ.search(text)
+                s_m = SUBJ.search(text)
+                keyed = set()       # a key written twice in one line is two things (the job's  value, then its facing)
                 for k, v in NUM.findall(text):
                     if k not in ("f", "u", "t"):
                         x = float(v)
+                        first, _ = k not in keyed, keyed.add(k)
+                        if first and x == x and abs(x) != float("inf") and x != 0.0:
+                            sw = swings[(tag, s_m[1] if s_m else "", k)]
+                            sg = x > 0.0
+                            if not sw or sw[-1][1] != sg:
+                                sw.append((fr, sg))
                         if own and fr:
                             whole[(tag, k)].append((fr, x))
                         if abs(x) != float("inf"):      # inf is written for "never": a word, not a weighed value
@@ -274,10 +288,21 @@ def faults(path):
                 rest = rest[sm.end() - (len(text) - len(rest)):] if sm and sm.end() > (len(text) - len(rest)) else rest
                 w = WORD.search(rest)
                 if w and fm:
+                    # one subject's lines in one frame are one decision, its reading and then its result: the state is
+                    # the last of them, its word and the kind it names before any weighed value. Each line a state, a
+                    # builder's `nothing short` / `carried out` read as a turn back at every pick (the gate game in
+                    # memory, 23:00: #2582 6 picks, 12 "reversals"; its jobs radar, radar, solar, radar: owner,
+                    # 2026-12-10, approved: "count a decision by the job it carried out")
                     st = states[(tag, sm[1] if sm else "")]
-                    if not st or st[-1][1] != w[0]:
-                        pl = PLACE.match(rest, w.end())
-                        st.append((fr, w[0], (pl[1], pl[2]) if pl else None))
+                    head = rest[w.end():].split("=", 1)[0]
+                    kd = KIND.search(head)
+                    word = f"{w[0]} {kd[1]}" if kd else w[0]
+                    pl = PLACE.match(rest, w.end())
+                    now = (fr, word, (pl[1], pl[2]) if pl else None)
+                    if st and st[-1][0] == fr:
+                        st.pop()
+                    if not st or st[-1][1] != word:
+                        st.append(now)
                 if tag == "ANV-DROP" or "dropped" in text:
                     k = re.search(r"\b((?:arm|cor|leg)\w+)", text)
                     drops[(tag, k[1] if k else "-")].append((fr, text))
@@ -435,6 +460,7 @@ def faults(path):
     starved(add, stores)
     banked(add, stores)
     concept(add, null, total, first_null, nums, whole)
+    swing(add, swings)
     end = max([f for f in stats] + [0])
     shape = {"end": end, "tags": {t: [n, null[t]] for t, n in total.items()}, "keys": {}}
     for (tag, k), vs in nums.items():
@@ -667,6 +693,23 @@ def generic(add, same, states, stats, tech, came, know, stances, path):
                     add("winners", f"{name} under the same-map winners' median two minutes running",
                         f"at {m_}:00 ours {o:.0f}, theirs {win[m_][name]:.0f} (n={win[m_]['n']}+{win[m_]['held']} as won)", f)
                     break
+
+
+def swing(add, swings):
+    """ANY weighed number crossing zero and back FLIPS times in one game minute (the module's doc): only the changes of
+    sign are kept, so every one past the second is a turn back. The worst minute of each tag and key is named"""
+    minute = 60 * FPS
+    worst = {}
+    for (tag, subj, k), sw in swings.items():
+        per = collections.Counter(sw[i][0] // minute for i in range(2, len(sw)))
+        for m_, n in per.items():
+            if n >= FLIPS and n > worst.get((tag, k), (0,))[0]:
+                worst[(tag, k)] = (n, m_, subj)
+    for (tag, k), (n, m_, subj) in sorted(worst.items(), key=lambda e: -e[1][0])[:SHOWN]:
+        add("swing", f"[{tag}]{' #' + subj if subj else ''} `{k}=` crossed zero and back",
+            f"{n} turns in minute {m_}", m_ * minute)
+    if len(worst) > SHOWN:
+        add("swing", f"{len(worst) - SHOWN} more numbers crossing zero and back", "", 0)
 
 
 def runs_of(minutes):

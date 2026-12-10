@@ -6,6 +6,23 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-10: v1a49 LOST at 28:54 (streak 0); a group weighed whole; the anti-swing gate
+
+Faults by metal (spectator `docs/spectator/v1a49.md`):
+1. Their tier-2 push, 11,809: the mix read Sumo and Arbiter as 0, and our Advanced Bot Lab made only Welders (open).
+2. Pyros, 10,552: 132 Pawns made, every one died (open, needs a gate).
+3. Raids unmet, 7,125: every member was weighed as a lone walker against the fire, 35 Pawns read 642 (`force_of`
+   now groups by kind and counts every member as a walker sharing the fire; replayed, ours=5661 against enemy=3762).
+4. Our wrecks raised by them, 4,803 (open, needs a gate). 5. The second lab blocked while metal was banked, 5,597 (open).
+6. The commander ordered to `leave` and not moving (open). The ghost-tower fix of v1a48 did not hold in this game: the
+   ghost Guard's hits still landed past its range (open).
+
+The army weighed whole and the rest after the posts now hold their choices apart (`Army::held`, one each): shared, the
+rest's `raid` held the whole while it read `intercept`, 13 turns in a minute (the gate game in memory, 14:00). An
+intercept on raiders already known no longer ends an attack under way (8:00, 10 turns on a 3% kill margin).
+New gate `swing` (owner: "we need an anti-swing gate"), held at 0. The `reverse` gate reads one decision per subject
+and frame (owner approved: a builder's `nothing short` / `carried out` was two states).
+
 ## 2026-12-10: v1a48 LOST at 29:31 (streak 0); the commander holds its own extractor; a front we lose is not walked to
 
 Faults by metal (spectator `docs/spectator/v1a48.md`, `tools/local_mix.py`):

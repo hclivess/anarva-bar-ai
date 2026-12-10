@@ -41,7 +41,10 @@ pub struct Army {
     /// what we do not see has moved, and a march turned on that turns again at the next look (the gate tape in memory,
     /// 17:00: `attack (5088,1696)` / `defend (2912,240)` 14 times in a minute, the fight there read won at keep=0.02
     /// and lost by turns with `seen=0`; v1a44 12:00: `attack` / `raid` 11 times, the body walking north and east by turns)
-    pub held: std::cell::Cell<Option<(u64, u64, usize)>>,
+    /// One for the army weighed whole and one for the rest after the posts: shared, the rest's `raid` held the whole
+    /// to its raid spot while the whole read `intercept`, and every raider coming into sight let it go (the gate game
+    /// in memory, 14:00: `raid` / `intercept` 13 times in a minute, the same body, the whole's `v=` steady)
+    pub held: std::cell::Cell<[Option<(u64, u64, usize, &'static str, Vec3)>; 2]>,
     /// the front the body holds, as the last look weighed it: what is at stake there, the strength of what comes, and
     /// the towers' damage and health there. A post prices each member it takes at what the body's hold loses without
     /// it. Priced at its fighter value alone, every unit of their army in our base was a raider with its own post and
@@ -664,13 +667,26 @@ impl Brain {
         )
     }
 
+    /// The group's force on `against`. Every member walks the gap to what out-ranges it together, so the fire on the
+    /// walk is shared by the whole group, not by each entry alone: given one entry a unit, every Pawn read as one Pawn
+    /// under the fire of 13 Grunts (0.4 s to live, a gap of 35 to close) and fired nothing; 35 Pawns read 642 against
+    /// their 3,854, and 84% of the raids they met were refused at `loss=inf` (v1a49 8:53, 7,125 metal raided unmet).
+    /// The kinds are summed first, so a kind is weighed once however many of it there are
     pub fn force_of(&self, units: &[(i32, f32)], against: &[(i32, f32)]) -> Force {
-        let mut f = Force::default();
+        let mut kinds: Vec<(&Def, f32)> = Vec::new();
         for &(u, w) in units {
             if let Some(d) = self.def(u) {
-                f.dps += w * self.dps_vs_k(d, w, against);
-                f.hp += w * d.health;
+                match kinds.iter_mut().find(|k| k.0.id == d.id) {
+                    Some(k) => k.1 += w,
+                    None => kinds.push((d, w)),
+                }
             }
+        }
+        let walkers: f32 = kinds.iter().map(|k| k.1).sum();
+        let mut f = Force::default();
+        for &(d, w) in &kinds {
+            f.dps += w * self.dps_vs_k(d, walkers, against);
+            f.hp += w * d.health;
         }
         f
     }
@@ -5988,28 +6004,34 @@ impl Brain {
             // a body on its way out keeps its choice until something happens (`Army::held`)
             let n_all = alive.len() + posts.len();
             let gens = (self.world.enemy_gen, self.world.armed_gen);
-            let was = self.army.mode;
-            let stands = match (self.army.held.get(), self.army.target) {
-                (Some(k), Some(a))
-                    if matches!(was, "attack" | "raid")
+            let pass = usize::from(self.army.whole.get());
+            let mut held = self.army.held.get();
+            let stands = match held[pass] {
+                Some(k)
+                    if matches!(k.3, "attack" | "raid")
                         && (k.0, k.1) == gens
                         && n_all >= k.2
-                        && a.d2(&c) > our_range
-                        && (mode == "defend" || (matches!(mode, "attack" | "raid") && mode != was)) =>
+                        && k.4.d2(&c) > our_range
+                        // an intercept is no news either: its raider was known when the body set out (a new one is an
+                        // enemy event and ends the hold). Let go to `intercept` on the same raiders, the whole army went
+                        // attack / intercept 10 times in minute 8 of the gate game in memory, on a commander's kill
+                        // forecast at a 3% margin (`keep` 0.06 / 0.02, `att=` +78 / -22, the guard's guess moved 2%)
+                        && (matches!(mode, "defend" | "intercept") || (matches!(mode, "attack" | "raid") && mode != k.3)) =>
                 {
-                    Some(a)
+                    Some((k.4, k.3))
                 }
                 _ => None,
             };
             let hold_on = stands.is_some();
             let (target, mode) = match stands {
-                Some(a) => {
+                Some((a, was)) => {
                     why.push_str(" held: nothing of theirs seen or gone and none of ours lost since it set out");
                     (a, was)
                 }
                 None => (target, mode),
             };
-            self.army.held.set(matches!(mode, "attack" | "raid").then_some((gens.0, gens.1, n_all)));
+            held[pass] = matches!(mode, "attack" | "raid").then_some((gens.0, gens.1, n_all, mode, target));
+            self.army.held.set(held);
             // the army whole was weighed first; the posts standing are then kept as they were sent and the rest decides
             // again. When the whole would go out and the rest, less the posts kept, would not, the posts are what keeps
             // it home (v1a38): they end and all of it goes. While the rest still goes out, the posts stay on their
@@ -6153,7 +6175,7 @@ impl Brain {
                 // times the share of it the body holds with that member less the share without, as the body stands
                 // after those already posted
                 let (f_w, f_thr, f_sd, f_sh) = self.army.front.get();
-                let rest: Vec<(i32, f32)> = alive
+                let mut rest: Vec<(i32, f32)> = alive
                     .iter()
                     .filter(|u| !posts.contains_key(u))
                     .filter_map(|u| self.world.own.get(u))
@@ -6167,18 +6189,16 @@ impl Brain {
                 };
                 for (u, t_u, um, per_s) in near {
                     let def = self.world.own.get(&u).map_or(-1, |o| o.def);
-                    let one = self.force_of(&[(def, 1.0)], &mix);
-                    let left = Force { dps: (body.dps - one.dps).max(0.0), hp: (body.hp - one.hp).max(0.0) };
+                    // the body without this member and the party with it, each weighed as the group it is: summed a
+                    // member at a time, every member read as one walker under the whole mix's fire (`force_of`)
+                    let mut rest_left = rest.clone();
+                    if let Some(i) = rest_left.iter().position(|r| r.0 == def) {
+                        rest_left.swap_remove(i);
+                    }
+                    let left = self.force_of(&rest_left, &mix);
                     let price_whole = if f_thr > 0.0 { f_w * (holds(body) - holds(left)).max(0.0) } else { 0.0 };
                     picked.push((def, 1.0));
-                    let add = |f: Force, against: &[(i32, f32)]| {
-                        let u = self.force_of(&[(def, 1.0)], against);
-                        Force {
-                            dps: f.dps + u.dps,
-                            hp: f.hp + u.hp,
-                        }
-                    };
-                    let (with_mix, with_rd) = (add(f_mix, &mix), add(f_rd, &rd_mix));
+                    let (with_mix, with_rd) = (self.force_of(&picked, &mix), self.force_of(&picked, &rd_mix));
                     let a = with_mix.strength();
                     let t_fight =
                         raider.map_or(0.0, |rd| rd.health / with_rd.dps.max(f32::EPSILON));
@@ -6202,6 +6222,7 @@ impl Brain {
                         break;
                     }
                     body = left;
+                    rest = rest_left;
                     gs = gs_new;
                     (win, win_react) = (t_meet, react);
                     loss = l;
