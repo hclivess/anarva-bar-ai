@@ -3191,18 +3191,45 @@ impl Brain {
                 .filter(|q| q.done && self.def(q.def).is_some_and(|qd| qd.factory))
                 .map(|q| (q.id, q.pos))
                 .collect();
-            let turrets: Vec<(i32, Vec3)> = self
+            let mut turrets: Vec<(i32, Vec3, f32)> = self
                 .world
                 .own
                 .values()
                 .filter(|q| q.done && !self.eating.contains_key(&q.id))
-                .filter(|q| {
+                .filter_map(|q| {
                     self.def(q.def)
-                        .is_some_and(|qd| qd.builder && !qd.mobile && !qd.factory && q.pos.d2(&at) <= qd.build_distance + half)
+                        .filter(|qd| qd.builder && !qd.mobile && !qd.factory && q.pos.d2(&at) <= qd.build_distance + half)
+                        .map(|qd| (q.id, q.pos, qd.build_speed))
                 })
-                .map(|q| (q.id, q.pos))
                 .collect();
-            for (t, tp) in turrets {
+            // each turret's help is a draw on top of the builder's: the frame's energy at their joint power, against the
+            // forecast's store (`e_unpaid_draw`), the nearest first; a turret whose help would empty it keeps its lab
+            turrets.sort_by(|a, b| a.1.d2(&at).total_cmp(&b.1.d2(&at)));
+            let (fd_e, fd_t) = self.def(g.unit_def(u)).map_or((0.0, 0.0), |d| (d.cost_e, d.build_time));
+            let own_p = self.world.own.get(&builder).and_then(|o| self.def(o.def)).map_or(0.0, |d| d.build_speed);
+            let eco = self.eco(g);
+            let by = self.answer_by();
+            let mut help = 0.0;
+            let mut held = Vec::new();
+            turrets.retain(|&(t, _, p)| {
+                let all = own_p + help + p;
+                let secs = fd_t / all.max(f32::EPSILON);
+                match self.e_unpaid_draw(g, &eco, &by, secs, fd_e * (help + p) / all.max(f32::EPSILON), 0.0) {
+                    Some((at_s, short)) => {
+                        held.push(format!("#{t}@{at_s}s:{short:.0}"));
+                        false
+                    }
+                    None => {
+                        help += p;
+                        true
+                    }
+                }
+            });
+            drop(by);
+            if !held.is_empty() {
+                g.log(&format!("[ANV-EWAIT] f={} lab frame #{u} {name} turrets held: {}", g.frame, held.join(" ")));
+            }
+            for (t, tp, _) in turrets {
                 // the frame is the turret's task only over one worth less another part holds it for (`take`), and its
                 // job says so, so the frame's finish frees it (`on_finished`)
                 if !self.take(g, t, "nano", worth) {

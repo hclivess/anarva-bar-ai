@@ -106,7 +106,7 @@ pub struct Eco {
     pub gap_e: std::rc::Rc<Vec<f32>>,
     pub gap_m: std::rc::Rc<Vec<f32>>,
     /// the baseline forecast's energy store at each whole second (`sim::Out::e_path`): what a new job's draw is set
-    /// against (`e_unpaid`)
+    /// against (`e_unpaid_draw`)
     pub e_path: std::rc::Rc<Vec<f32>>,
     /// the baseline forecast's energy/s thrown away (or burned into a full metal store) at each whole second
     /// (`sim::Out::e_spill`): what a new converter would turn into metal
@@ -805,10 +805,15 @@ impl Brain {
         // model's draw was 8.9 m/s against an engine pull of 47.9 (rs262 10:25: the commander, two Construction Bots and a
         // Construction Turret on the lab's Hammer) and over whole games it read 43% (rs262) and 46% (rs259) of the metal
         // pull, half the energy pull (scratchpad comp: `[ANV-SIM] now flows` against `d_res` pull)
+        let mut help: BTreeMap<i32, f32> = BTreeMap::new();
         for o in self.world.own.values().filter(|o| o.done) {
             let (Some(Job::Assist(t)), Some(d)) = (jobs.get(&o.id), self.def(o.def)) else {
                 continue;
             };
+            // a guard on a standing lab is its help whether it has a queue or not: the lab's pick is made with it empty
+            if self.world.own.get(t).is_some_and(|h| h.done && self.def(h.def).is_some_and(|hd| hd.factory)) {
+                *help.entry(*t).or_default() += d.build_speed;
+            }
             let Some((b, key, pos, hd)) = helps(*t).filter(|x| x.0.build_time > 0.0) else {
                 continue;
             };
@@ -1003,6 +1008,7 @@ impl Brain {
         let e_make = if g.income(g.res_e) > 0.0 { g.income(g.res_e) } else { e_full };
         (super::sim::State {
             gaps: false,
+            help,
             m: eco.m_cur,
             e: eco.e_cur,
             m_sto: eco.m_sto,
@@ -2849,7 +2855,15 @@ impl Brain {
         // together drew 350 e/s and emptied the store they were to fill (sim stall3 f=18901, 10:30)
         let make = energy_rate(d, g).max(0.0);
         let secs = d.build_time / b.build_speed.max(f32::EPSILON);
-        let rate = d.cost_e / secs.max(f32::EPSILON);
+        self.e_unpaid_draw(g, eco, by, secs, d.cost_e, make)
+    }
+
+    /// The same check for any draw: `total` energy over `secs`, then `make` a second from then on (`e_unpaid_by`). Also
+    /// a helper's share of a frame: a Construction Turret sent to a lab's frame draws at its own build power on top of
+    /// the builder's, and every turret in reach went with nothing checked: two on the Advanced Aircraft Plant at 181 e/s
+    /// each took the store 3,575 -> 19 in 60 s (sim es9 f=21064-21750, the stall stop gate at 12:05)
+    pub fn e_unpaid_draw(&self, g: &Game, eco: &Eco, by: &[&Def], secs: f32, total: f32, make: f32) -> Option<(usize, f32)> {
+        let rate = total / secs.max(f32::EPSILON);
         // what it drew is gone from the store for the rest of the run, not only while it is built (sim stall1 f=7200: the
         // commander's extractor, 83 e/s for 6 s, set against the store only while it stood, on a baseline already
         // drawing 226 e/s on 191 income: 1,035 -> 497 in 5 s, empty at 4:15)
@@ -2875,22 +2889,28 @@ impl Brain {
         // and that answer counts: from the second it could stand, its make is in the store. Without it the Advanced Bot
         // Lab waited on 16 energy short at 41 s with 1,500-2,000 in store, the Air Plant took the surplus instead and its
         // Banshees broke the composition gate (sim stall9 f=10036, 10:00 T1 air 13%, the same-map winners 0%)
+        // and what the store throws away meanwhile is the job's first (`Eco::e_thrown`): the path is capped at the
+        // store's size, so a full store read every new draw as taken from it. Both stores full at 5:30, the path at
+        // 1,700 to the end, the Advanced Solar waited on 947 short and the Advanced Bot Lab on 849, and metal was thrown
+        // from 6:00 (sim es8 f=10201-10681, the spill stop gate)
         let mut drawn = 0.0;
+        let mut thrown = 0.0;
         for (t, e) in eco.e_path.iter().enumerate() {
             if t as f32 > window {
                 break;
             }
-            drawn = if (t as f32) < secs { (drawn + rate).min(d.cost_e) } else { drawn - make };
+            thrown += eco.e_thrown.get(t).copied().unwrap_or(0.0);
+            drawn = if (t as f32) < secs { (drawn + rate).min(total) } else { drawn - make };
             let answered = answers.iter().map(|&(a, r)| r * (t as f32 + 1.0 - a).max(0.0)).fold(0.0, f32::max);
-            if e + answered - drawn < 0.0 {
-                return Some((t, drawn - e));
+            if e + thrown + answered - drawn < 0.0 {
+                return Some((t, drawn - e - thrown - answered));
             }
         }
         None
     }
 
     /// The jobs of the options given (every option: None), each at its sites, priced and ordered; an option whose draw
-    /// would empty the energy store before an energy producer could answer it waits (`e_unpaid`, `[ANV-EWAIT]`)
+    /// would empty the energy store before an energy producer could answer it waits (`e_unpaid_by`, `[ANV-EWAIT]`)
     pub fn jobs_of(&self, g: &Game, eco: &Eco, bid: i32, only: Option<&[i32]>) -> Vec<Pick> {
         let mut tj = std::time::Instant::now();
         self.site_miss.borrow_mut().clear();
@@ -9670,7 +9690,7 @@ impl Brain {
             if !d.mobile {
                 continue;
             }
-            // a unit that would empty the energy store while the lab makes it is not started (`e_unpaid`: its draw
+            // a unit that would empty the energy store while the lab makes it is not started (`e_unpaid_draw`: its draw
             // against the forecast's store each second, every other job counted): the lab draws its full rate whatever
             // comes in, and the shortage is shared by every draw (Recoil AddBuildPower) - the builders' energy jobs too,
             // which would end it (sim bs2: energy at 0 from 5:30 with three plants drawing). Set against the draw of
@@ -9679,7 +9699,12 @@ impl Brain {
             // pick of now (`lid`): the plan asks a planned lab what it would make (`Crew::lab`) and steps its energy
             // itself; asked against the store of now, its constructors were refused, the plan read the lab as making
             // none, and put it first at 0:19 (sim es3, stall at 2:11)
-            if let Some((at, short)) = lid.and_then(|_| self.e_unpaid_by(g, eco, lab, &answer_by, d)) {
+            // Made at the lab's power and its helpers' (`State::help`): the Bot Lab's Maces checked at its own 110 e/s
+            // drew 700 with four turrets guarding it, and the store ran out at 12:46 (sim es10 f=22500)
+            if let Some((at, short)) = lid.and_then(|l| {
+                let secs = d.build_time / (lab.build_speed + eco.base.help.get(&l).copied().unwrap_or(0.0)).max(f32::EPSILON);
+                self.e_unpaid_draw(g, eco, &answer_by, secs, d.cost_e, energy_rate(d, g).max(0.0))
+            }) {
                 scout_note += &format!("{}@{at}s:{short:.0},", d.name);
                 continue;
             }

@@ -66,6 +66,9 @@ pub struct State {
     /// the plan search's hundreds of runs a pick don't (gate15 replayed, 20:00: 265 runs in one search, 0.13 -> 0.16 ms
     /// a run with them recorded)
     pub gaps: bool,
+    /// the build power assisting each producing lab of ours, by the lab's id (`Brain::sim_state`, from the engine's
+    /// orders): not run, read by the lab's pick for what its next unit draws (`Brain::lab_picks`)
+    pub help: std::collections::BTreeMap<i32, f32>,
     pub m: f32,
     pub e: f32,
     pub m_sto: f32,
@@ -973,6 +976,7 @@ impl State {
         };
         Some(State {
             gaps: false,
+            help: Default::default(),
             m,
             e,
             m_sto,
@@ -999,6 +1003,7 @@ mod tests {
     fn base() -> State {
         State {
             gaps: true,
+            help: Default::default(),
             m: 100.0,
             e: 100.0,
             m_sto: 1000.0,
