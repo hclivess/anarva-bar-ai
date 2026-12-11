@@ -91,11 +91,15 @@ dm        = the lab's metal draw (`lab_draw`, econ.rs:250)
 disp      = 0 for a twin (a lab of the same name we have, built or under way)
             else min(max(dm - free, 0), spend, income + store / left)   (metal moved from what we spend now, rs080)
 flow      = min(dm, free + disp)
-e_free    = max(e_inc + e_store / left - dem_e, 0) + disp x (dem_e / dem_m)
+e_free    = max(e_inc + e_store / left - dem_e - e_walk, 0) + disp x (dem_e / dem_m)
 made      = lab_output_value(lab, flow x left, e_free x left, travel + build, left)
 kept      = what the moved metal makes in our best finished lab now (rs081, rs206), 0 when nothing is moved
 v         = made - kept - cost_left
 ```
+
+`e_walk` (`Eco::e_walk`) is the energy our builders still walking to their sites draw once there. Left out, two
+builders one frame apart began an Advanced Vehicle Plant and an Advanced Aircraft Plant on `eFree=374` and `417`, and
+the energy store ran from 3,647 to 45 in 31 s (sim gateS f=17056-18031; gateT: no stall in 30 min).
 
 - **A twin is paid from unspent metal only.** Its metal would come from a lab like it that already makes the same
   units: crediting it the spending of the moment put up a second Bot Lab (rs242 f=8955 `free=2.9 disp=4.4`) and a
@@ -245,7 +249,7 @@ Cached per frame by a hash of the economy (rs108). What one more constructor add
 ### Fighter batch (rs081, rs082, rs087, rs092, rs093, rs202)
 
 For each armed option: energy free over time `e_free(t)`, less the energy this lab's and the other labs' last orders
-draw (from `fac_order`, rs202), limits how many can be made (`by_e`); `batch = min(metal / cost, by_e)`, at least 1. `n`
+draw (from `fac_order`, rs202) and the builders walking to their sites (`e_walk`), limits how many can be made (`by_e`); `batch = min(metal / cost, by_e)`, at least 1. `n`
 is doubled from the first batch to the last; for each `n` the return is
 `(force_value(d, n, n x cost) - n x cost) / (n x cost)`, the best kept.
 

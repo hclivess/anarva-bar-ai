@@ -130,6 +130,11 @@ pub struct Eco {
     pub e_upkeep: f32,
     /// energy/s our builders and labs draw fully supplied (dem_e less the upkeep)
     pub e_build: f32,
+    /// energy/s our builders still walking to their sites will draw once there (each at its build power x its job's
+    /// energy per build second): spent ahead, as their metal is (`walking`). Left out, a builder given an Advanced
+    /// Vehicle Plant read `eFree=374` and the next, one frame later, an Advanced Aircraft Plant on `eFree=417`: both
+    /// began with the turrets on them, the energy store ran from 3,647 to 45 in 31 s (sim gateS f=17056-18031)
+    pub e_walk: f32,
     /// metal/s we make with every upkeep paid: what stands makes, extractors at their spots' yield
     pub m_full: f32,
     /// of `m_full`, what is made only while its upkeep is paid (the extractors')
@@ -307,6 +312,7 @@ impl Brain {
         // `spend=57.8` on an income of 45.6 with the store overflowing 9:00-11:00 (rs104: banked=2347/2350, a lab at
         // v=-1920 on `free=0.0`, 16 builders mostly walking 162-170 s to far extractors) - metal thrown away as spent
         let mut walking = 0.0;
+        let mut e_walk = 0.0;
         // what the metal our consumers draw turns into, weighted by their draw
         let (mut worth, mut drawn) = (0.0, 0.0);
         // the youngest consumer drawing (made at, its value per metal): the job a shortage stops first, as the engine steps
@@ -394,8 +400,11 @@ impl Brain {
                 };
                 // on the way, it will draw: what it owes once there counts as spent ahead (at the site, the engine's
                 // measure below has it)
-                if self.def(def).is_some_and(|b| !at(b)) {
+                if let Some(b) = self.def(def).filter(|b| !at(b)) {
                     walking += o.spend;
+                    if b.build_time > 0.0 {
+                        e_walk += d.build_speed * b.cost_e / b.build_time;
+                    }
                 }
                 if let Some(b) = self.def(def).filter(|b| b.build_time > 0.0 && at(b)) {
                     let m = d.build_speed * b.cost_m / b.build_time;
@@ -530,7 +539,7 @@ impl Brain {
         let mut eco = Eco {
             m_inc, e_inc, m_cur, e_cur: g.current(g.res_e),
             m_sto: g.storage(g.res_m), e_sto: g.storage(g.res_e), dem_m, dem_e, p_e: floor, p_m: 1.0, p_plan: 1.0, use_m, spend_m,
-            e_floor: floor, e_upkeep, e_build: (dem_e - e_upkeep).max(e_build), m_full, m_upkept,
+            e_floor: floor, e_upkeep, e_build: (dem_e - e_upkeep).max(e_build), e_walk, m_full, m_upkept,
             ..Default::default()
         };
         // which input holds our spending back, and by how much, is one count: the economy as it stands played forward
@@ -9488,13 +9497,13 @@ impl Brain {
                 // (rs202 5:00-9:59: two labs each read the whole 84/s as free and drew 110/s apiece, `[ANV-SIM] f=9000
                 // flows=0.0:9.64:110.71:inf;...;0.0:9.64:110.71:inf missE=146`; energy at 0 for five minutes, a Mace
                 // took 78 s and the Advanced Solar 4.5 min). This lab's own draw, if its last order is still counted
-                // in the building draw, is not another's
+                // in the building draw, is not another's; the builders still walking to their sites draw theirs once there (`Eco::e_walk`)
                 let own_e = lid
                     .and_then(|l| self.fac_order.get(&l))
                     .and_then(|&(_, u, _)| self.def(u))
                     .filter(|u| u.build_time > 0.0)
                     .map_or(0.0, |u| lab.build_speed * u.cost_e / u.build_time);
-                let others_e = (eco.e_build - own_e).max(0.0);
+                let others_e = (eco.e_build + eco.e_walk - own_e).max(0.0);
                 let e_free =
                     |t: f32| eco.e_cur + (eco.e_inc - eco.e_upkeep - others_e).max(0.0) * t;
                 let by_e = |t: f32| {

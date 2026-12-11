@@ -200,7 +200,8 @@ impl Brain {
                 } else {
                     0.0
                 };
-                let e_free = ((eco.e_inc + eco.e_cur / left - eco.dem_e).max(0.0) + disp * e_ratio)
+                // (the builders still walking to their sites draw theirs once there: `Eco::e_walk`)
+                let e_free = ((eco.e_inc + eco.e_cur / left - eco.dem_e - eco.e_walk).max(0.0) + disp * e_ratio)
                     // - and never less than the energy the forecast throws away while its jobs run (`Eco::spill_e`, a total,
                     // over the lab's time left): counted from what the jobs want (`dem_e`), the lab read `eFree=0.0 made=0`
                     // with energy thrown away at 27.8/s and priced at pE=0.017 (self44 f=9781); spread as a rate over the
