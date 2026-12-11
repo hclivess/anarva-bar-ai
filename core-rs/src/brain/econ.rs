@@ -6524,8 +6524,16 @@ impl Brain {
                     let w = self.def(ld).map_or(eco.use_m, |d| {
                         let (dm, de) = self.lab_draw(d);
                         let m = dm * h;
+                        // the next metal's worth: what the full draw makes beyond half of it, over the half. Read as the
+                        // average (output / metal), the first constructors' jobs - which the plan counts as the lab's
+                        // expansion (`x`) and its crew (`builders`) - counted again in every metal it spent: `w=17.50`
+                        // for the Bot Lab at f=1, and the plans with the lab second beat the extractors first on it
+                        // (sim mr1 on the v1a35 tape: Solar first 217,505, an extractor first 214,596; the first
+                        // extractor at 1:32, the same-map winners' two by 0:16). As `lab_rate`, the jobs' price
                         if m > 0.0 {
-                            (self.lab_output_value(g, &eco, d, at, m, de * h, 0.0, h) / m).max(0.0)
+                            let full = self.lab_output_value(g, &eco, d, at, m, de * h, 0.0, h);
+                            let half = self.lab_output_value(g, &eco, d, at, m / 2.0, de * h / 2.0, 0.0, h);
+                            ((full - half) / (m / 2.0)).max(0.0)
                         } else {
                             eco.use_m
                         }
@@ -6595,8 +6603,11 @@ impl Brain {
                 // search, not again in every plan that holds the pair (gate14 replayed, f=1: 12,825 `job_flow` in 152 plans)
                 let flows_kept: std::cell::RefCell<crate::det::HashMap<(usize, Option<usize>), crate::brain::sim::Flow>> =
                     Default::default();
-                // whether the plan's lab would make a constructor first, by the lab's own valuation (`lab_picks`), once
-                // a search for each lab job: the crew made one for every waiting job while the lab made Fleas (self27)
+                // whether the plan's lab would make constructors, by the lab's own valuation (`lab_picks`: any constructor
+                // it values above nothing), once a search for each lab job: the crew made one for every waiting job while
+                // the lab made Fleas (self27). Asked as the lab's first pick, a Pawn ranked first (`armpw=24.3 armflea=15.9
+                // armck=12.1`) left every plan without constructors (`b0`) and the commander built alone to the horizon,
+                // where the lab's first unit was a Construction Bot (sim clock1 f=961; v1a53's at 1:17)
                 let lab_cv: std::cell::RefCell<crate::det::HashMap<(usize, i32), bool>> = Default::default();
                 // when the plan's lab turns to the army: their first raid at our home (Crew::army_from), one picture for
                 // the frame
@@ -6787,8 +6798,8 @@ impl Brain {
                                 self.def(md).is_some_and(|ld| {
                                     self.lab_picks(g, &eco, ld, jobs[m].pos, None)
                                         .0
-                                        .first()
-                                        .is_some_and(|p| p.2 == "constructor")
+                                        .iter()
+                                        .any(|p| p.2 == "constructor" && p.0 > 0.0)
                                 })
                             })
                         }),

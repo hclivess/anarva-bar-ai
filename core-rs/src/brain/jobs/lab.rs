@@ -211,8 +211,18 @@ impl Brain {
                 let (made, e_free, e_bought) = self.fed_output(g, eco, d, pos, flow, e_free, tt + tb, left);
                 // this lab's own split, read before our other labs are valued below (`kept`, `alt`) and write theirs
                 let split_own = self.split_note.borrow().clone();
-                if free < dm && flow * left > 0.0 {
-                    lab_rate = lab_rate.max((made + flow * left) / (flow * left));
+                // what the next metal makes: what the lab makes more fed its full draw than the flow it has, over the metal
+                // between the two. Read as the flow's average (`made / flow`), the first constructors' jobs - bought
+                // once, out of the first metal - counted again for every metal an extractor brought: at f=1 the Bot
+                // Lab's 6 Construction Bots made 96,962 of 2.6 metal/s and every extractor's metal read 24, against
+                // the 2.6 the plan's lab got for its own (sim sp1 on the v1a35 tape), so the plan was the extractors'
+                // values and nothing else
+                if free < dm && left > 0.0 {
+                    let (full, _, _) = self.fed_output(g, eco, d, pos, dm, e_free, tt + tb, left);
+                    let more = (dm - flow) * left;
+                    if more > 0.0 {
+                        lab_rate = lab_rate.max(1.0 + (full - made).max(0.0) / more);
+                    }
                 }
                 // the moved metal no longer makes what our labs make of it now: the best of them, with that metal and
                 // its energy over the same time (rs081: the moved metal valued at pM=1.00, as if our Bot Lab made
