@@ -58,7 +58,10 @@ MEXES = 3        # the owner's number: extractors allowed among the first buildi
 FIRST = 3        # the owner's number: the first buildings of another kind
 T2_AT = 25 * 60  # the owner's clock for tier 2
 T3_AT = 45 * 60  # the owner's clock for tier 3
-ORDER = re.compile(r"\[ANV-ORDER\] f=(\d+) u=\d+ (?:build (\w+) at \((-?\d+),-?\d+\)|(\w+)@(-?\d+),-?\d+ first)")
+# a building's order: `build <def> at (x,z)`, or the plan's head `<job>@x,z first` (the first order of a game has no
+# `build` line); both name one place, so a place is one building whichever line names it first (sim gateC: `mex@1008,2432
+# first` and `build armmex at (1008,2432)` counted as two, and two extractors by 0:45 read as a fourth)
+ORDER = re.compile(r"\[ANV-ORDER\] f=(\d+) u=\d+ (?:build (\w+) at \((-?\d+),(-?\d+)\)|(\w+)@(-?\d+),(-?\d+) first)")
 INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
@@ -131,7 +134,7 @@ class Watch:
         self.other = 0          # buildings of another kind than an extractor so far
         self.mex = 0
         self.first = []         # the opening's buildings, in the order begun
-        self.sites = set()      # (kind, place) ordered
+        self.sites = set()      # places (x, z) ordered: one building a place
         self.com = None         # our commander's unit id (the first unit ordered)
         self.boosted = None     # when the commander first assisted a lab
         self.con = None         # when our first constructor was done
@@ -257,9 +260,10 @@ class Watch:
             if m:
                 # a building's first order is when it began, whether or not it is ever finished (the owner's game:
                 # extractors ordered one after another, three finished in the first minute)
-                site = (m.group(2) or m.group(4), m.group(3) or m.group(5))
-                if site not in self.sites:
-                    self.sites.add(site)
+                site = (m.group(2) or m.group(5), m.group(3) or m.group(6))
+                place = (site[1], m.group(4) or m.group(7))
+                if place not in self.sites:
+                    self.sites.add(place)
                     self.ordered = True
                     self.lab(site[0], int(m.group(1)) // 30, site[1])
                     self.opening(site[0], int(m.group(1)) // 30)

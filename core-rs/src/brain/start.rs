@@ -413,7 +413,9 @@ fn value_why(
     let lim: Vec<f32> = (0..n).map(|i| their_t[i].min(ally_t[i]).min(h)).collect();
     // the commander first builds the places in its reach and the lab (`opening`): the first constructor stands after
     // both, and the route walks from the start after the lab
-    let (near, lab) = opening(b, com, c, &items, &net, &|i| lim[i]);
+    // (the energy we start with: the same store for their commander, the start rules being one for all)
+    let e0 = g.current(g.res_e);
+    let (near, lab) = opening(b, com, c, &items, &net, &|i| lim[i], e0);
     let first_con = first_con_of(b, com).map(|(_, s, u)| (lab + s, u, s));
     // and in a game of two, what they hold counts against us as much as what we hold counts for us: a place the
     // commander leaves is the first constructor's if it is there first, else their income from when they stand on it
@@ -1577,7 +1579,7 @@ fn com_route(
     h: f32,
 ) -> (Vec<(usize, f32)>, f32) {
     // the places in reach of the start and the lab first (`opening`), then the walk
-    let (out, lab) = opening(b, u, &q, items, net, &|_| h);
+    let (out, lab) = opening(b, u, &q, items, net, &|_| h, g.current(g.res_e));
     (walk_route(b, g, items, net, u, q, h, lab, out), lab)
 }
 
@@ -1745,7 +1747,18 @@ fn first_con_of<'a>(b: &'a Brain, com: &Def) -> Option<(f32, f32, &'a Def)> {
 /// `com(2608,2176)@39`, while (798,2392) beside (720,2416) and (944,2368) scored -1685 and left (944,2368) to the
 /// constructor at 1:02). The Comet Catcher 1v1 winners start beside two spots, build both by 0:16, and the lab by
 /// 1:09-1:21 (runs/replays.db 57d1df6a, ea25036b). Returns the places taken with when each is done, and the clock when
-/// the lab is done (the commander walks on from `q` then); with no lab among its options, the clock after the places
+/// the lab is done (the commander walks on from `q` then); with no lab among its options, the clock after the places.
+/// Before the lab the commander also walks to the extractor spots nearest by step (walk and build) while the energy
+/// it starts with (`e_store`) pays for them: an extractor costs 500 energy and the lab 950 against a store of 1,000, so
+/// the store buys two extractors or the lab, and our own order search takes the extractors (sim gateB f=1, from
+/// (1232,2538) with no spot in reach: `mex@1024,2416:got=2405197` first against `lab@1360,2448:got=1738177`; the
+/// players' commanders build two or three extractors and a Solar before the lab, at 0:37-0:52, runs/replays.db
+/// 18a2046b, ea25036b). Read with the lab at 0:00 wherever the commander stood, a start with nothing in reach looked as
+/// quick as one beside two spots, and gateB started 241 from its first extractor, walked to it with the store full and
+/// threw metal away by 1:00 (the `spill` stop), where every same-map player threw none. The walk is from where the
+/// commander stands, which is the start until it walks, then the edge of the last place's reach: the build distance
+/// and the extractor's half footprint (the engine builds from there, `least_s`'s two reaches are a walk between stands)
+#[allow(clippy::too_many_arguments)]
 fn opening(
     b: &Brain,
     u: &Def,
@@ -1753,17 +1766,40 @@ fn opening(
     items: &[Item],
     net: &dyn Fn(usize, f32) -> f32,
     lim: &dyn Fn(usize) -> f32,
+    e_store: f32,
 ) -> (Vec<(usize, f32)>, f32) {
     let build = |i: usize| items[i].2 / u.build_speed.max(f32::EPSILON);
-    let mut near: Vec<usize> = (0..items.len()).filter(|&i| least_s(u, q, &items[i].0) <= 0.0).collect();
-    near.sort_by(|&a, &c| build(a).total_cmp(&build(c)).then(a.cmp(&c)));
-    let (mut out, mut clock) = (Vec::new(), 0.0f32);
-    for i in near {
-        let t = clock + build(i);
-        if t < lim(i) && net(i, t) > 0.0 {
-            clock = t;
-            out.push((i, t));
+    let mex = u.options.iter().filter_map(|&o| b.def(o)).find(|d| d.is_mex());
+    let e_mex = mex.map_or(f32::INFINITY, |d| d.cost_e);
+    let reach = u.build_distance + mex.map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32 / 2.0);
+    // (the places are the spots first, then the water: only a spot's energy is known here, so water is taken in reach)
+    let n_spots = b.spots.len().min(items.len());
+    let (mut out, mut clock, mut e_left, mut at) = (Vec::new(), 0.0f32, e_store, *q);
+    let mut left: Vec<usize> = (0..items.len()).collect();
+    loop {
+        let walk = |at: &Vec3, i: usize| (at.d2(&items[i].0) - reach).max(0.0) / u.speed.max(f32::EPSILON);
+        // the next place: the least step from where it stands, among those it reaches without a walk and the spots the
+        // store still pays for, each done before `lim` and earning
+        let next = left
+            .iter()
+            .copied()
+            .map(|i| (i, walk(&at, i)))
+            .filter(|&(i, w)| w <= 0.0 || (i < n_spots && e_mex <= e_left))
+            .filter(|&(i, w)| clock + w + build(i) < lim(i) && net(i, clock + w + build(i)) > 0.0)
+            .min_by(|a, c| (a.1 + build(a.0)).total_cmp(&(c.1 + build(c.0))).then(a.0.cmp(&c.0)));
+        let Some((i, w)) = next else { break };
+        left.retain(|&j| j != i);
+        if i < n_spots {
+            e_left -= e_mex;
         }
+        let p = items[i].0;
+        let d = at.d2(&p);
+        if d > reach {
+            let k = reach / d;
+            at = Vec3::new(p.x + (at.x - p.x) * k, at.y, p.z + (at.z - p.z) * k);
+        }
+        clock += w + build(i);
+        out.push((i, clock));
     }
     (out, clock + first_con_of(b, u).map_or(0.0, |x| x.0))
 }
