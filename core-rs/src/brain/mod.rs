@@ -3519,6 +3519,19 @@ impl Brain {
                 break;
             }
         }
+        // a lab standing is news to the plan's army forecast (`plan_held`): the plan made before it put its turn to the
+        // army after the constructors it planned for it (`crew.turn`), and once the lab stands, which it makes first is
+        // its own pick's decision, weighed there against the army itself. Kept as planned, the lab's first pick read
+        // every spot its constructor could take unheld (sim es11/exp1 f=3000: the 0:12 plan's `plan_held=0`, `held=0
+        // won=0`, `armck=-0.89 jobs=3 spot=-`, a Pawn first), and the commander's replan 300 frames later read the same
+        // spot at 0.97 (`armck=23.8 best=3418`); the constructor came after the Pawns, the boost stop gate at 2:29, while
+        // the same-map winners' labs make their constructor first. From the lab's finish, at the plan's own pace
+        if d.factory && !d.mobile {
+            let now = g.frame as f32 / FPS;
+            if let Some((from, pace, stand, set)) = self.plan_army.get().filter(|p| p.0 > now) {
+                self.plan_army.set(Some((now.min(from), pace, stand, set)));
+            }
+        }
         if !d.mobile {
             let at = g.unit_pos(u);
             let r = (d.xsize.max(d.zsize) * 8) as f32;
