@@ -117,9 +117,9 @@ fn main() {
             }
             match b.defs.all.iter().find(|d| d.name == n) {
                 Some(d) => println!(
-                    "{} category={} flies={} m={} e={} value={:.0} bt={} bp={} extracts={} make_m={} make_e={} upkeep_e={} upkeep_m={} hp={} speed={} options={}",
+                    "{} category={} flies={} m={} e={} value={:.0} bt={} bp={} extracts={} make_m={} make_e={} upkeep_e={} upkeep_m={} hp={} speed={} turn={:.0} options={}",
                     d.name, d.category, d.flies, d.cost_m, d.cost_e, d.value(b.defs.e_per_m), d.build_time, d.build_speed, d.extracts,
-                    d.make_m, d.make_e, d.upkeep_e, d.upkeep_m, d.health, d.speed,
+                    d.make_m, d.make_e, d.upkeep_e, d.upkeep_m, d.health, d.speed, d.turn_rate,
                     d.options.iter().filter_map(|&o| b.defs.all.iter().find(|x| x.id == o)).map(|x| x.name.as_str()).collect::<Vec<_>>().join(",")
                 ),
                 None => println!("{n}: no such def"),
@@ -158,6 +158,7 @@ fn main() {
     // constructors and the store). Answers "why this lab" from the tape, without a game
     if let Some(names) = opt("--labs") {
         let metal: f32 = opt("--metal").and_then(|s| s.parse().ok()).unwrap_or(1000.0);
+        let secs: f32 = opt("--secs").and_then(|s| s.parse().ok()).unwrap_or(600.0);
         let ev = b.defs.e_per_m;
         let c = b.force_ctx();
         let name = |i: i32| b.defs.all.iter().find(|x| x.id == i).map_or("?".to_string(), |x| x.name.clone());
@@ -167,12 +168,29 @@ fn main() {
                 println!("{n}: no such def");
                 continue;
             };
-            println!("{} m={} e={} bt={} bp={}", lab.name, lab.cost_m, lab.cost_e, lab.build_time, lab.build_speed);
+            // and the lab's worth as the plan and the lab job read it (`lab_output_value`, `--secs` of work on `--metal`),
+            // with what each fighter's count rests on: how many the metal pays for and how many the lab builds in the time
+            // (per minute), its turn to face a fight, its walk between fights and the share of spots it reaches
+            let eco = b.eco(&g);
+            let (dm, de) = b.lab_draw(lab);
+            println!(
+                "{} m={} e={} bt={} bp={} draw={dm:.1}m/s worth={:.0} ({:.2}/metal over {secs} s)",
+                lab.name, lab.cost_m, lab.cost_e, lab.build_time, lab.build_speed,
+                b.lab_output_value(&g, &eco, lab, b.home, metal, de / dm.max(f32::EPSILON) * metal, 0.0, secs),
+                b.lab_output_value(&g, &eco, lab, b.home, metal, de / dm.max(f32::EPSILON) * metal, 0.0, secs) / metal.max(f32::EPSILON)
+            );
             for d in lab.options.iter().filter_map(|&o| b.defs.all.iter().find(|x| x.id == o)).filter(|d| d.mobile && b.is_fighter(d)) {
                 let k = metal / d.cost_m.max(f32::EPSILON);
+                let per_min = 60.0 * lab.build_speed / d.build_time.max(f32::EPSILON);
+                let n = k.min(secs * per_min / 60.0);
+                let (walk, reached) = SkirmishAI::brain::start::map_reach(&b, &g, d);
+                let (force, lasts) = b.force_value_t(d, n, n * d.value(ev));
+                let turn = if d.turn_rate > 0.0 { 90.0 / d.turn_rate } else { 0.0 };
+                let stand = ((secs - walk - turn) / secs.max(f32::EPSILON)).max(0.0);
+                let present = reached * stand * stand;
                 println!(
-                    "  {:<10} m={:<5} e={:<6} hp={:<6} n={k:<6.1} dps_vs={:<7.2} force={:.0}",
-                    d.name, d.cost_m, d.cost_e, d.health, b.dps_vs(d, c.them()), b.force_value(d, k, k * d.value(ev))
+                    "  {:<10} m={:<5} e={:<6} hp={:<6} speed={:<5.0} turn={:<4.0} per_min={per_min:<5.1} n_metal={k:<6.1} n={n:<6.1} walk={walk:<5.0} reached={reached:.2} lasts={lasts:<5.1} present={present:.3} dps_vs={:<7.2} force={force:.0} worth={:.0}",
+                    d.name, d.cost_m, d.cost_e, d.health, d.speed, d.turn_rate, b.dps_vs(d, c.them()), force * present
                 );
             }
         }

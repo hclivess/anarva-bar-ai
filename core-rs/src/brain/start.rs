@@ -1126,7 +1126,7 @@ pub(super) fn walk_len(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, goal:
 /// The fights of a 1v1 are for the spots (raids on extractors, holding them): a kind that takes long to cross the map is
 /// at fewer of them for its metal, one that can't climb to some is at none of those. A fact of the map and the kind, worked
 /// out once for the game: one field to our start per move type, every spot read from it
-pub(super) fn map_reach(b: &Brain, g: &Game, d: &Def) -> (f32, f32) {
+pub fn map_reach(b: &Brain, g: &Game, d: &Def) -> (f32, f32) {
     if let Some(v) = b.map_reach.peek(&d.id) {
         return v;
     }

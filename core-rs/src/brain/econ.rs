@@ -3326,11 +3326,20 @@ impl Brain {
         if fits { from } else { own }
     }
 
+    /// The enemy kinds the army weighs against (`force_ctx().them()`), as one number: a lab kind chosen against them is
+    /// kept while it is the same (`lab_kind`). Their weights move with every metal they spend and are left out: what
+    /// can change the lab a player opens is a kind of theirs not seen before, not one more of a kind already weighed
+    pub(crate) fn their_kinds_sig(&self) -> u64 {
+        let mut k: Vec<i32> = self.force_ctx().them().iter().map(|&(i, _)| i).collect();
+        k.sort_unstable();
+        k.iter().fold(0xcbf29ce484222325u64, |h, &i| (h ^ i as u32 as u64).wrapping_mul(0x100000001b3))
+    }
+
     /// What a lab of kind `lab` at `pos` is worth over `span` seconds from `from`, fed `metal` and `energy`: the force of
     /// the best fighter it makes of them (as many as the scarcer of the two pays for, whole units), with the metal it
     /// leaves in the store worth itself while there is room, and the split with the first constructors' jobs where
     /// those add to it
-    pub(crate) fn lab_output_value(
+    pub fn lab_output_value(
         &self,
         g: &Game,
         eco: &Eco,
@@ -3362,11 +3371,18 @@ impl Brain {
                     // itself while there is room - the lab is worth the force it makes of it beyond that. A unit takes its
                     // metal and its energy: as many are made as the scarcer of the two pays for
                     let by_m = metal / d.cost_m.max(f32::EPSILON);
+                    // and no more than the lab builds in the span: one every build time / build power seconds. Counted by
+                    // the metal alone, a lab made as many Halberds as its metal paid for, however long each took (owner,
+                    // 2026-12-11: "YOU WILL PICK HALBERDS AGAIN ... DONT EVEN KNOW HOW MANY YOUD BUILD PER MINUTE": the
+                    // Hovercraft Platform first at f=361 in sim gateC; a Halberd's 3000 build time at 150 build power is
+                    // 20 s, three a minute)
+                    let by_t = span * lab.build_speed / d.build_time.max(f32::EPSILON);
                     let n = if d.cost_e > 0.0 {
                         by_m.min(energy / d.cost_e)
                     } else {
                         by_m
-                    };
+                    }
+                    .min(by_t);
                     let used = n * d.cost_m;
                     // only as much as the store has room for would keep: the rest overflows, worth nothing unspent
                     let kept = used.min((eco.m_sto - eco.m_cur).max(0.0));
@@ -3396,18 +3412,28 @@ impl Brain {
                     } else {
                         (0.0, 0.0)
                     };
-                    // ...and only while it is where the fights are. A fight lasts `lasts` (`force_value_t`: until the
-                    // weaker side is gone); then the next is at another spot, `secs` away at the kind's speed over the
-                    // map's ground (`map_reach`: the mean walk from our start to the map's spots, its climb and terrain
-                    // pace in it), `reached` the share of spots it gets to at all. Walking and fighting in turn, it fights
-                    // lasts / (lasts + secs) of its life: a big map takes more from a slow kind, a short fight more from
-                    // every kind, a hill shuts out the kinds that can't climb it. Without it the labs' units weighed as if the map
-                    // had no size: armlab/armvp/armhp within 5% at the first look (bb11 f=1, 159k/156k/152k) and the
-                    // Hovercraft Platform first in v1a28-v1a30 on Comet Catcher, where the 3 same-map winners built a
-                    // Vehicle Plant (1v1 winners' first lab, runs/replays.db: Feast of Hades 11 vehicles 4 bots, Gasbag
-                    // Grabens 7 bots, Comet Catcher 3 vehicles)
+                    // ...and only from when it is where the fights are. `force` is what the units win in a fight
+                    // (`force_value_t`, the square law), a stock the army holds while it lives, not a rate earned while
+                    // it shoots: the walk delays it, it does not divide it. Read as a duty cycle (lasts / (lasts + walk)),
+                    // every fighter kept 2-14% of its force (decide --labs on v1a42 f=3541: Pawn 0.038, Blitz 0.041,
+                    // Halberd 0.103) and the constructors a lab makes chose the lab: the Hovercraft Platform for 12
+                    // Construction Hovercraft (`split=armhp 12xarmch`) where the 3 same-map winners on Comet Catcher built
+                    // a Vehicle Plant. A unit is of use from its walk to the fights (`map_reach`: the mean walk from our
+                    // start to the map's spots at the kind's speed over the ground, `reached` the share of spots it gets
+                    // to at all) and its turn to face them, `arrive`, until the span ends; made evenly over the span, the
+                    // army stands at the fights for ((span - arrive) / span)^2 of what it would if it stood there the
+                    // moment it was made (the integral of span - t - arrive over the units' birth times t, against that of
+                    // span - t). A big map takes more from a slow kind, a hill shuts out the kinds that can't climb it
                     let (secs, reached) = super::start::map_reach(self, g, d);
-                    let present = reached * lasts / (lasts + secs).max(f32::EPSILON);
+                    // and turning to face a fight from any side, half a turn off on the mean: 90 degrees at the kind's
+                    // turn rate. A vehicle turns 2-4 times slower than a bot (Stumpy 56, Janus 45 deg/s; Pawn 200, Hammer
+                    // 207) (owner, 2026-11-24: "are you aware of the unit turning rates and how they negatively impact
+                    // vehicle macro?"; 2026-12-11: "VEHICLES COST A LOT OF METAL PER UNIT AND ARE MORE MOBILE BUT LESS
+                    // MANEUVERABLE")
+                    let turn = if d.turn_rate > 0.0 { 90.0 / d.turn_rate } else { 0.0 };
+                    let _ = lasts;
+                    let stand = ((span - secs - turn) / span.max(f32::EPSILON)).max(0.0);
+                    let present = reached * stand * stand;
                     (force * present + (used - ne * d.cost_m) * eco.p_m - kept, d.id)
                 })
                 .max_by(|a, b| a.0.total_cmp(&b.0))
@@ -3418,7 +3444,7 @@ impl Brain {
         // of its kind, every stream step again: 22 valuations of 36 steps of every fighter in one 53 ms frame, `lab.out`
         // 12 ms (gate23 replayed f=10561, a Construction Bot weighing the labs and a turret at our two Bot Labs)
         let fight_of = |metal: f32, energy: f32| -> (f32, i32) {
-            let key = (lab.id, metal.to_bits(), energy.to_bits(), eco.p_m.to_bits(), (eco.m_sto - eco.m_cur).to_bits());
+            let key = (lab.id, metal.to_bits(), energy.to_bits(), eco.p_m.to_bits(), (eco.m_sto - eco.m_cur).to_bits(), span.to_bits());
             if let Some(v) = self.kept(&self.fight_of_cache, &key) {
                 return v;
             }
@@ -6332,6 +6358,31 @@ impl Brain {
                         _ => jobs[live[m]].def,
                     }
                 };
+                // what a metal a lab of kind `ld` at `at` spends is worth: what its units are worth (`lab_output_value`: the
+                // fighters it builds of its full draw over the horizon, as many as its build power makes in that time, for
+                // the share of their life they reach the fights and turn to them) over that metal. Valued at `use_m`, every
+                // kind's metal was worth the same - 1.0 at the start, where nothing draws yet - so the lab that spent soonest
+                // won and the kinds tied: sim gateC f=1 `armvp:1931006 armlab:1912040` (1% apart), the Hovercraft
+                // Platform first at f=361 (owner, 2026-12-11: "I GAVE YOU CLEAR RULES ON HOW TO PICK THE MOTHERFUCKING
+                // LAB... VEHICLES COST A LOT OF METAL PER UNIT AND ARE MORE MOBILE BUT LESS MANEUREAVABLE"). Once a kind a
+                // search, at the site the plan has it
+                let lab_w_memo: std::cell::RefCell<BTreeMap<i32, f32>> = Default::default();
+                let lab_w = |ld: i32, at: Vec3| -> f32 {
+                    if let Some(&w) = lab_w_memo.borrow().get(&ld) {
+                        return w;
+                    }
+                    let w = self.def(ld).map_or(eco.use_m, |d| {
+                        let (dm, de) = self.lab_draw(d);
+                        let m = dm * h;
+                        if m > 0.0 {
+                            (self.lab_output_value(g, &eco, d, at, m, de * h, 0.0, h) / m).max(0.0)
+                        } else {
+                            eco.use_m
+                        }
+                    });
+                    lab_w_memo.borrow_mut().insert(ld, w);
+                    w
+                };
                 let lab_m = best
                     .iter()
                     .copied()
@@ -6652,7 +6703,7 @@ impl Brain {
                         .iter()
                         .enumerate()
                         .filter(|(_, &m)| self.def(def_of(m)).is_some_and(|d| d.factory))
-                        .map(|(step, _)| out.stood[k0 + step] * eco.use_m)
+                        .map(|(step, &m)| out.stood[k0 + step] * lab_w(def_of(m), jobs[live[m]].pos))
                         .sum::<f32>()
                         + mine;
                     // what their raid leaves standing: from `raid_at` on, a building keeps our share (the square law,
@@ -6707,8 +6758,8 @@ impl Brain {
                             let i = k0 + step;
                             if self.def(def_of(m)).is_some_and(|d| d.factory) {
                                 // each metal of fighters for the share of the horizon it stands, as every job (sim
-                                // Out::stood)
-                                out.stood[i] * eco.use_m
+                                // Out::stood), at what that kind's units make of a metal (`lab_w`)
+                                out.stood[i] * lab_w(def_of(m), jobs[live[m]].pos)
                             } else if order[..step].contains(&m) {
                                 // a second of the same, built beside the first: worth what it lets the rest do, which
                                 // the times of the others show
@@ -7357,8 +7408,20 @@ impl Brain {
                 // at 1:09-1:21 after 2-3 extractors). A few runs a lab of the site
                 if let (Some(l), Some((bv0, bo0))) = (lab_m, full.clone()) {
                     if bo0[0] != l {
-                        let kinds: Vec<Option<usize>> =
+                        let mut kinds: Vec<Option<usize>> =
                             std::iter::once(None).chain(alts.iter().filter(|a| a.0 == live[l]).map(|a| Some(a.1))).collect();
+                        // the kind chosen at an earlier look is carried out while their kinds are the ones it was chosen
+                        // against: only its step is climbed again. Tried afresh each look, the plans' near ties flipped
+                        // it - sim gateM: Vehicle Plant at f=1, Hovercraft Platform at f=361, Bot Lab at f=3541 and
+                        // built at 2:40 (owner, 2026-12-11: "I GAVE YOU CLEAR RULES ON HOW TO PICK THE MOTHERFUCKING
+                        // LAB"; CLAUDE.md: a decision tree keeps its branch until something happens that it did not
+                        // expect). A kind of theirs not seen before is that: the trial runs again
+                        let sig = self.their_kinds_sig();
+                        let kind_def = |k: &Option<usize>| k.map_or(jobs[live[l]].def, |out| jobs[out].def);
+                        let kept_kind = self.lab_kind.get().filter(|&(kd, ks)| ks == sig && kinds.iter().any(|k| kind_def(k) == kd));
+                        if let Some((kd, _)) = kept_kind {
+                            kinds.retain(|k| kind_def(k) == kd);
+                        }
                         let mut won: Option<(f32, Vec<usize>, Option<usize>)> = None;
                         // each kind's result, logged once the trial ends (below)
                         let mut kind_log: Vec<String> = Vec::new();
@@ -7426,10 +7489,11 @@ impl Brain {
                             // the kind that won, and why the Bot Lab took the Vehicle Plant's site (sim gateB f=346, after
                             // the paralyzer left `dps_reach`) could not be read (owner, 2026-12-01: "always have feedback")
                             kind_log.push(format!(
-                                "{}:{:.0}@{}[{}]",
+                                "{}:{:.0}@{} w={:.2}[{}]",
                                 self.def(kind.map_or(jobs[live[l]].def, |out| jobs[out].def)).map_or("?", |d| d.name.as_str()),
                                 -bv,
                                 bo.iter().position(|&m| m == l).unwrap_or(0),
+                                lab_w(kind.map_or(jobs[live[l]].def, |out| jobs[out].def), jobs[live[l]].pos),
                                 if bn.is_empty() { *resume.borrow_mut() = None; rec_out.borrow_mut().take(); let t = eval(&bo).map_or("kept".to_string(), |r| r.1.split(' ').filter(|w| ["made=", "v=", "x=", "spill=", "b"].iter().any(|k| w.starts_with(k))).collect::<Vec<_>>().join(" ")); *resume.borrow_mut() = None; rec_out.borrow_mut().take(); flows_kept.borrow_mut().clear(); t } else { bn.split(' ').filter(|w| ["made=", "v=", "x=", "spill=", "b"].iter().any(|k| w.starts_with(k))).collect::<Vec<_>>().join(" ") }
                             ));
                             if let Some(out) = kind.filter(|_| bv < bv0) {
@@ -7442,8 +7506,15 @@ impl Brain {
                                 won = Some((bv, bo, kind));
                             }
                         }
-                        g.log(&format!("[ANV-ORDER] f={} u={bid} lab kinds: {}", g.frame, kind_log.join(" ")));
+                        g.log(&format!(
+                            "[ANV-ORDER] f={} u={bid} lab kinds{}: {}",
+                            g.frame,
+                            if kept_kind.is_some() { " (kept)" } else { "" },
+                            kind_log.join(" ")
+                        ));
                         if let Some((bv, bo, kind)) = won {
+                            // the kind decided, kept for the next looks (above)
+                            self.lab_kind.set(Some((kind_def(&kind), sig)));
                             lab_swap = kind.map(|out| (l, out));
                             if bv < bv0 {
                                 full = Some((bv, bo));

@@ -468,8 +468,13 @@ pub struct Brain {
     pub cv_open: memo::Memo<i32, std::rc::Rc<Vec<(usize, f32)>>>,
     /// per frame: one more of a fighter def, at its own cost, against the army as seen this frame (`fighter_value`)
     pub fighter_vals: memo::Memo<i32, f32>,
-    /// `lab_output_value`'s fighters of a metal and energy in a lab's kinds (lab def, metal, energy, metal price, store room)
-    pub fight_of_cache: memo::Memo<(i32, u32, u32, u32, u32), (f32, i32)>,
+    /// `lab_output_value`'s fighters of a metal and energy in a lab's kinds (lab def, metal, energy, metal price, store room, span:
+    /// the lab builds no more than the span lets it)
+    pub fight_of_cache: memo::Memo<(i32, u32, u32, u32, u32, u32), (f32, i32)>,
+    /// the lab kind the plan chose for the first lab site (its def) and the enemy kinds it was chosen against
+    /// (`their_kinds_sig`): kept until a kind of theirs is seen that was not, so the kind is decided once and carried out
+    /// (`plan_jobs`' lab-kind trial, `job_lab`)
+    pub lab_kind: std::cell::Cell<Option<(i32, u64)>>,
     /// a fighter kind's force value at a whole count, for the frame (`lab_output_value`)
     pub whole_force_cache: memo::Memo<(i32, i32), (f32, f32)>,
     /// `split_value` per (lab, constructor, fighter, metal, energy, span, jobs), for the frame
@@ -1254,6 +1259,7 @@ impl Brain {
             cv_open: memo::Memo::new("cv_open", memo::Forget::Frame),
             fighter_vals: memo::Memo::new("fighter_vals", memo::Forget::Frame),
             fight_of_cache: memo::Memo::new("fight_of_cache", memo::Forget::Frame),
+            lab_kind: Default::default(),
             whole_force_cache: memo::Memo::new("whole_force_cache", memo::Forget::Frame),
             split_cache: memo::Memo::new("split_cache", memo::Forget::Frame),
             // not at a claim: a claim takes one spot from the constructors' stream and changes no fighter's trade against

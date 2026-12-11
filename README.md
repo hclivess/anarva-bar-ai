@@ -1009,6 +1009,13 @@ Replays a game's decision tape through the brain: every pick, order, lab and ret
 code. See [The decision replay](#the-decision-replay).
 `cargo run --release --example decide -- ../runs/rs167/g00 --to 3:00 --grep ANV-ORDER`
 
+`--def <names>` prints the unit facts (speed, turn rate, pairwise dps); `--labs armlab,armvp,armhp [--metal M] [--secs S]` prints
+what each lab is worth as the plan and the lab job read it (`lab_output_value`), and for every fighter it makes: units per
+minute (build power / build time), the count the metal and the time allow, its walk to the fights (`map_reach`), turn rate,
+the share of the span it stands at the fights (`((S - walk - turn) / S)^2`), its square-law force and its worth (v1a42
+f=3541, 2800 metal over 385 s: Vehicle Plant 5193, Bot Lab 4730, Hovercraft Platform 3111).
+`cargo run --release --example decide -- ../runs/v1a42/g00 --to 3541 --labs armlab,armvp,armhp --metal 2800 --secs 385`
+
 #### `play` (`core-rs/examples/play.rs`, `core-rs/src/play.rs`): games played in memory, no engine
 The real brain against itself (`--teams 2`), alone (`--teams 1`) or in the tape's alliances (`--teams 3` on a 2v1 tape) behind the world model, from a tape; what the world plays by and what it leaves out: [The world model](#the-world-model-games-in-memory). Each minute line counts the orders `given/same/cut/build-cut` per team; `ANV_ORDERS=1` lists each order given over another ([offline.md](docs/wiki/offline.md)); the game ends as a real one does (`deathmode=com`: a team with no commander alive is out; the harness's `RESULT winners=` line is written and `play.txt` says `game over at m:ss`); `ANV_DRAW=<frame>` prints, 30 s after that frame, every builder's draw over those 30 s (`DRAW f= #id builder on frame e/s= steps=ok/tried`, energy; metal with `ANV_DRAW_M=1`), to set the forecast's flows against what the world's builders spent (self113 27:00: 249.6 metal/s against the forecast's 268.5).
 It leaves the record the live page reads from a real game: `[HARNESS] start` and once-a-minute `[HARNESS] stats` lines (with `killed_m`/`lost_m`, the metal each team killed and lost) in the infolog, every unit every 5 game seconds in `LuaUI/Config/live_units_hist.txt` (the last block in `live_units.txt`) for the map and the replay, and the tape's start script with every playing team named ours; the page takes the map from that script's `mapname=` (before 2026-12-09 a memory run's page had no map, units or charts).

@@ -13,6 +13,23 @@ impl Brain {
         let JobCtx { bid, o, b, h, ev, .. } = *cx;
         let out = &mut cx.out;
         let (mut planned, mut planned_e, mut lab_rate) = (cx.planned, cx.planned_e, cx.lab_rate);
+        // the lab kind the plan decided (`lab_kind`), while their kinds are the ones it was decided against, is the one
+        // this builder's tier of lab is: another kind it could build instead is not weighed again here on another scale
+        // (owner, 2026-12-11: "I GAVE YOU CLEAR RULES ON HOW TO PICK THE MOTHERFUCKING LAB"; the plan and this job chose
+        // the lab apart, the plan's choice undone at the next pick)
+        if d.factory {
+            if let Some((kd, ks)) = self.lab_kind.get() {
+                // ...until it stands: a second lab of another kind is a decision of its own
+                if kd != opt
+                    && b.options.contains(&kd)
+                    && !self.world.own.values().any(|q| q.def == kd && q.done)
+                    && ks == self.their_kinds_sig()
+                {
+                    // not this kind: the plan's kind is the lab, its value says where and when
+                    return Then::NextOption;
+                }
+            }
+        }
         if d.factory {
             // a lab is worth what it makes: the net value per metal of its best product, times the metal it turns
             // into products while it works - its draw, up to the income nobody else spends plus the stock it drains
