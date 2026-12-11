@@ -672,7 +672,7 @@ Every gate the code must pass, in one place. **Refuses** stops the install (`too
 | `start` | `stop_gates.py` | our start refused or sent as (0,0) (`[ANV-START]`) | refuses, **stops the game** |
 | `boost` | `stop_gates.py` | our first constructor finished with no assist of the commander to a lab before it (`[ANV-ASSIST]`) | refuses, **stops the game** |
 | `flee` | `stop_gates.py` | a builder of ours ordered away from foes (`[ANV-SAFE] ... leave`): raiders are answered where they stand, never by running (owner, 2026-12-10) | refuses, **stops the game** |
-| `noradar` | `stop_gates.py` | the game reaches 2:00 with no radar tower of ours finished (owner, 2026-12-10) | refuses, **stops the game** |
+| `noradar` | `stop_gates.py` | the game reaches 2:30 with no radar tower of ours finished (owner, 2026-12-10; 2:30 since 2026-12-11) | refuses, **stops the game** |
 | `spill` | `stop_gates.py` | any metal of ours thrown away: the engine's `m_excess` rising at all (owner, 2026-12-10) | refuses, **stops the game** |
 | `comments` | `comment_gate.py` | any function of the Brain (`core-rs/src/brain/**`) without a comment above it, or any job branch (`return Then::...`) without one (owner, 2026-12-10: "EVERY PART OF THE DECISION TREE MUST HAVE A COMMENT OTHERWISE YOU WILL RUN IN CIRCLES"); run first in `gate.py` | refuses |
 | `duplab` | `stop_gates.py` | a second lab of a kind we already have, begun or finished before 40:00 (owner, 2026-12-10: "DUPLICATE LAB: INSTANT GAME ENDING GATE TRIGGER UNLESS IT IS MINUTE 40 OR MORE"; fires on v1a40 7:13, v1a52 13:24, v1a43, v1a49) | refuses, **stops the game** |

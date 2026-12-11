@@ -15,8 +15,9 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
     start    our start position refused or sent as (0,0) (`[ANV-START] ... REFUSED`; issue #97)
     boost    "not boosting the first constructor with the commander - GATE FAILURE": our first constructor finished
              with no `[ANV-ASSIST]` of the commander to a lab before it
-    noradar  "RADAR NOT BUILT AFTER 2 MINUTES: FAILURE AND INSTANT END TO THE GAME" (the owner, 2026-12-10): the game
-             reaches 2:00 with no radar tower of ours finished
+    noradar  "RADAR NOT BUILT AFTER 2 MINUTES: FAILURE AND INSTANT END TO THE GAME" (the owner, 2026-12-10;
+             moved to 2:30 by the owner, 2026-12-11: "change radar gate to no radar by 2:30"): the game reaches 2:30
+             with no radar tower of ours finished
     spill    "ADD A STRICT GATE ON WASTING METAL: INSTANT GAME OVER, STOPPING GAME" (the owner, 2026-12-10): any metal of ours
              thrown away, the engine's `m_excess` (our team's `[HARNESS] stats`) rising at all
     duplab   "DUPLICATE LAB: INSTANT GAME ENDING GATE TRIGGER UNLESS IT IS MINUTE 40 OR MORE" (the owner, 2026-12-10): a
@@ -70,7 +71,7 @@ GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", 
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 EXCESS = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? m=(\d+)/(\d+).*? m_excess=(\d+)")
 RADAR = re.compile(r"^(arm|cor|leg)a?rad$")   # the radar towers
-RADAR_AT = 2 * 60   # the owner's clock for the first radar
+RADAR_AT = 2 * 60 + 30   # the owner's clock for the first radar (2:00 on 2026-12-10, 2:30 on 2026-12-11)
 DUPLAB_AT = 40 * 60   # the owner's clock: a second lab of one kind is allowed from minute 40
 FLEE = re.compile(r"\[ANV-SAFE\] f=(\d+) (\S+) #(\d+) leave at (.*)")
 
@@ -311,7 +312,7 @@ class Watch:
 
     def judge(self):
         if self.now >= RADAR_AT and getattr(self, "radar_at", RADAR_AT + 1) > RADAR_AT:
-            self.fail("noradar", RADAR_AT, "no radar by 2:00", f"first radar: {getattr(self, 'radar_at', None)}")
+            self.fail("noradar", RADAR_AT, f"no radar by {RADAR_AT // 60}:{RADAR_AT % 60:02d}", f"first radar: {getattr(self, 'radar_at', None)}")
         if self.now >= T2_AT and getattr(self, "t2_at", T2_AT + 1) > T2_AT:
             self.fail("t2", T2_AT, "no tier 2 lab by 25:00", f"labs: {self.labs()}")
         if self.now >= T3_AT and getattr(self, "t3_at", T3_AT + 1) > T3_AT:
