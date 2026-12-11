@@ -2824,6 +2824,15 @@ impl Brain {
     /// oldest job is paid first in a shortage (`sim::Flow::rank`), so its cost fell on the younger jobs, which the pick
     /// never counted. The same-map 1v1 winners held 754-1,046 energy at 6:00 on 260-290 income (runs/replays.db)
     pub fn e_unpaid(&self, g: &Game, eco: &Eco, b: &Def, d: &Def) -> Option<(usize, f32)> {
+        self.e_unpaid_by(g, eco, b, std::slice::from_ref(&b), d)
+    }
+
+    /// `e_unpaid` for a job built by `b` whose shortage is answered by the quickest energy producer any of `by` puts up:
+    /// a lab builds no producer, our builders do. Answered by nothing, a lab's Construction Bot was refused on every
+    /// pick from 1:20 to 4:48 for 22 energy short 18 s ahead, which the commander's next Solar covered (sim es5
+    /// f=2775-5085 `armck@18s:22`; the first constructor at 4:48, income 25 at 8:00; the same-map winners' first
+    /// constructors 1:31-1:46)
+    pub fn e_unpaid_by(&self, g: &Game, eco: &Eco, b: &Def, by: &[&Def], d: &Def) -> Option<(usize, f32)> {
         // a producer pays back what it drew once it stands (its make, from then on); exempt, seven Advanced Solars begun
         // together drew 350 e/s and emptied the store they were to fill (sim stall3 f=18901, 10:30)
         let make = energy_rate(d, g).max(0.0);
@@ -2835,12 +2844,15 @@ impl Brain {
         // within the time it can still answer: the job, then the quickest energy producer this builder puts up. A store
         // empty past that is answered by the producer built in the meantime; read over the whole forecast, every
         // extractor waited on a lab's draw minutes ahead (sim stall2: 4.3 metal/s at 1:00, was 8.9; lost at 16:28)
-        let (answer, answer_make) = b
-            .options
+        let (answer, answer_make) = by
             .iter()
-            .filter_map(|&o| self.def(o))
-            .filter(|p| energy_rate(p, g) > 0.0 && p.weapons.is_empty() && !p.factory && !p.is_mex())
-            .map(|p| (p.build_time / b.build_speed.max(f32::EPSILON), energy_rate(p, g)))
+            .flat_map(|ab| {
+                ab.options
+                    .iter()
+                    .filter_map(|&o| self.def(o))
+                    .filter(|p| energy_rate(p, g) > 0.0 && p.weapons.is_empty() && !p.factory && !p.is_mex())
+                    .map(|p| (p.build_time / ab.build_speed.max(f32::EPSILON), energy_rate(p, g)))
+            })
             .fold((f32::INFINITY, 0.0), |a, x| if x.0 < a.0 { x } else { a });
         let window = secs + if answer.is_finite() { answer } else { 0.0 };
         // and that answer counts: from the second it could stand, its make is in the store. Without it the Advanced Bot
@@ -9606,9 +9618,58 @@ impl Brain {
                 picks.push(((look - sc) / sc, so, "scout"));
             }
         }
+        // a lab makes only what the energy free for building pays for, and only the energy the other spenders leave: the other labs and our builders draw the same income
+        // (rs202 5:00-9:59: two labs each read the whole 84/s as free and drew 110/s apiece, `[ANV-SIM] f=9000
+        // flows=0.0:9.64:110.71:inf;...;0.0:9.64:110.71:inf missE=146`; energy at 0 for five minutes, a Mace
+        // took 78 s and the Advanced Solar 4.5 min). This lab's own draw, if its last order is still counted
+        // in the building draw, is not another's; the builders still walking to their sites draw theirs once there (`Eco::e_walk`)
+        let own_e = lid
+            .and_then(|l| self.fac_order.get(&l))
+            .and_then(|&(_, u, _)| self.def(u))
+            .filter(|u| u.build_time > 0.0)
+            .map_or(0.0, |u| lab.build_speed * u.cost_e / u.build_time);
+        let others_e = (eco.e_build + eco.e_walk - own_e).max(0.0);
+        let e_free =
+            |t: f32| eco.e_cur + (eco.e_inc - eco.e_upkeep - others_e) * t;
+        // (the net is the store's: when the others draw more than comes in, they drain what this lab would spend.
+        // Floored at nothing, the third plant read the whole store as its own while the two before it drew 222 of 214
+        // coming in, and every plant started its next unit: energy at 0 from 5:30 (sim bs2, `[ANV-EUSE] f=9900
+        // lab=254.7`; the stall stop gate; the 3 same-map 1v1 winners ran one plant to 6:40-10:10))
+        // (the energy terms, and every kind the energy refused, on the lab's line: which kinds a lab could not start
+        // is a decision's input)
+        scout_note += &format!(
+            " e_net={:.1}(in={:.1} upkeep={:.1} build={:.1} walk={:.1} own={own_e:.1}) unpaid=",
+            eco.e_inc - eco.e_upkeep - others_e,
+            eco.e_inc,
+            eco.e_upkeep,
+            eco.e_build,
+            eco.e_walk
+        );
+        // our builders' kinds: who answers a shortage the lab's unit would make (`e_unpaid_by`)
+        let mut answer_by: Vec<&Def> = Vec::new();
+        for o in self.world.own.values().filter(|o| o.done) {
+            if let Some(bd) = self.def(o.def).filter(|bd| bd.builder && bd.mobile) {
+                if !answer_by.iter().any(|x| x.id == bd.id) {
+                    answer_by.push(bd);
+                }
+            }
+        }
         for &o in &lab.options {
             let Some(d) = self.def(o) else { continue };
             if !d.mobile {
+                continue;
+            }
+            // a unit that would empty the energy store while the lab makes it is not started (`e_unpaid`: its draw
+            // against the forecast's store each second, every other job counted): the lab draws its full rate whatever
+            // comes in, and the shortage is shared by every draw (Recoil AddBuildPower) - the builders' energy jobs too,
+            // which would end it (sim bs2: energy at 0 from 5:30 with three plants drawing). Set against the draw of
+            // now held for the unit's whole build, the commander's 82-166 e/s for a Solar refused the first
+            // Construction Bot until 3:58 (sim es1; bs2 1:56, the same-map winners 1:31-1:46). Only a standing lab's
+            // pick of now (`lid`): the plan asks a planned lab what it would make (`Crew::lab`) and steps its energy
+            // itself; asked against the store of now, its constructors were refused, the plan read the lab as making
+            // none, and put it first at 0:19 (sim es3, stall at 2:11)
+            if let Some((at, short)) = lid.and_then(|_| self.e_unpaid_by(g, eco, lab, &answer_by, d)) {
+                scout_note += &format!("{}@{at}s:{short:.0},", d.name);
                 continue;
             }
             let cost = eco.cost(d).max(f32::EPSILON);
@@ -9658,19 +9719,6 @@ impl Brain {
                 // comes in by then is made in a smaller batch (rs093: four Blitz, 900 energy each, on ~25 energy a
                 // second; the plant made two by 2:09 and stalled the base on energy from 1:31 to the stop at 4:00 -
                 // the commander's wind turbine stood unfinished 81 s, no extractor 1:08-4:07)
-                // - and only the energy the other spenders leave: the other labs and our builders draw the same income
-                // (rs202 5:00-9:59: two labs each read the whole 84/s as free and drew 110/s apiece, `[ANV-SIM] f=9000
-                // flows=0.0:9.64:110.71:inf;...;0.0:9.64:110.71:inf missE=146`; energy at 0 for five minutes, a Mace
-                // took 78 s and the Advanced Solar 4.5 min). This lab's own draw, if its last order is still counted
-                // in the building draw, is not another's; the builders still walking to their sites draw theirs once there (`Eco::e_walk`)
-                let own_e = lid
-                    .and_then(|l| self.fac_order.get(&l))
-                    .and_then(|&(_, u, _)| self.def(u))
-                    .filter(|u| u.build_time > 0.0)
-                    .map_or(0.0, |u| lab.build_speed * u.cost_e / u.build_time);
-                let others_e = (eco.e_build + eco.e_walk - own_e).max(0.0);
-                let e_free =
-                    |t: f32| eco.e_cur + (eco.e_inc - eco.e_upkeep - others_e).max(0.0) * t;
                 let by_e = |t: f32| {
                     if d.cost_e > 0.0 {
                         e_free(t) / d.cost_e
