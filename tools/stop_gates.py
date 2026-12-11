@@ -72,6 +72,10 @@ ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
 GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "compare")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
+# the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
+# v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
+# installed then wrote no `[ANV-STALL]`). Empty is less than one frame's income in store (what is left inside a frame)
+SIMSTALL = re.compile(r"\[ANV-SIM\] f=(\d+) m=[\d.]+/\d+ e=([\d.]+)/(\d+) make=[\d.]+/([\d.]+)")
 EXCESS = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? m=(\d+)/(\d+).*? m_excess=(\d+)")
 RADAR = re.compile(r"^(arm|cor|leg)a?rad$")   # the radar towers
 RADAR_AT = 2 * 60 + 30   # the owner's clock for the first radar (2:00 on 2026-12-10, 2:30 on 2026-12-11)
@@ -294,6 +298,10 @@ class Watch:
             m = ESTALL.search(line)
             if m and int(m.group(2)) == 0 and int(m.group(1)) > 0:
                 self.fail("stall", int(m.group(1)) // 30, "energy store empty (the engine's stats)", f"e=0/{m.group(3)}")
+            m = SIMSTALL.search(line)
+            if m and int(m.group(1)) > 0 and float(m.group(2)) < float(m.group(4)) / 30.0:
+                self.fail("stall", int(m.group(1)) // 30, "energy store empty (the Brain's measured store)",
+                          f"e={m.group(2)}/{m.group(3)} income={m.group(4)}")
             m = EXCESS.search(line)
             if m:
                 x = int(m.group(4))
