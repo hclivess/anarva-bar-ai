@@ -88,6 +88,8 @@ The page shows, for both sides:
 | Cover | each minute: the metal of our buildings inside a radar of ours over all of it, the buildings outside every radar, how long ago a building of theirs was in sight | `[ANV-COVER]` |
 | Care | each minute: our extractors standing, the metal of hit points missing on what was not hit for a minute, our builders and how many repair, reclaim or stand idle, our resurrectors, the share of our dead they have fielded against us (`turned=`, which an attack's loss is charged with where we do not hold the field after), the stance | `[ANV-CARE]` |
 | Jobs given | every job given to a builder, at the order (a decision carried out is followed to it) | `[ANV-GO]` |
+| Yards kept clear | a build order whose builder would stop inside one of our labs' yards, sent behind a move to a point in reach outside it (`Brain::build_order`, the one place every build order goes through) | `[ANV-YARD]` |
+| What each draws (in memory) | the world model's truth every 5 s: each builder and lab, its position, what it builds and its metal/energy draw; one holding orders and drawing nothing, its first order and what stands in its yard (`id:name!order[yard=...]`), to set the forecast's flows against | `[HARNESS] draws` |
 
 ## Install
 

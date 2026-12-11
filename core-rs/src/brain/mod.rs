@@ -309,6 +309,8 @@ pub struct Brain {
     pub searches: std::cell::RefCell<BTreeMap<i32, u32>>,
     /// how they ended (`search_end`): a job given, help, reclaim, nothing while helping, or cut by the frame's share
     pub search_ends: std::cell::RefCell<BTreeMap<(i32, &'static str), u32>>,
+    /// each finished lab's yard, read once (its facing is fixed from its birth): (centre, half x, half z). See `build_order`
+    pub yards: std::cell::RefCell<BTreeMap<i32, (Vec3, f32, f32)>>,
     pub plan_paths: std::cell::RefCell<crate::det::HashMap<Vec<(i32, u32, u32)>, std::rc::Rc<(Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>)>>>,
     /// the tower sites a pick cut short already walked, by tower kind: its best site and the frames standing (cleared when
     /// the pick ends or another begins)
@@ -1219,6 +1221,7 @@ impl Brain {
             pick_order: Default::default(),
             searches: Default::default(),
             search_ends: Default::default(),
+            yards: Default::default(),
             tower_seen: Default::default(),
             tower_inputs: Default::default(),
             own_lists_cache: std::cell::RefCell::new((u64::MAX, Default::default())),
@@ -2138,8 +2141,7 @@ impl Brain {
                     Job::Build { def: d2, pos: p2 } => Some((d2, p2)),
                     _ => None,
                 };
-                let facing = self.facing_for(def, pos);
-                g.build(u, def, pos, facing, 0);
+                self.build_order(g, u, def, pos);
                 g.log(&format!(
                     "[ANV-ORDER] f={f} u={u} build {} at ({:.0},{:.0}) taken back",
                     self.def(def).map_or("?", |d| d.name.as_str()),
@@ -2167,8 +2169,7 @@ impl Brain {
                 .iter_mut()
                 .filter(|w| !w.4 && w.5 == 0 && (w.1 < heard || delay > 0) && f - w.1 > delay)
             {
-                let facing = self.facing_for(w.2, w.3);
-                g.build(w.0, w.2, w.3, facing, 0);
+                self.build_order(g, w.0, w.2, w.3);
                 g.log(&format!("[ANV-ORDER] f={f} u={} build {} resent: {} frames, the slowest order took {delay}", w.0, self.def(w.2).map_or("?", |d| d.name.as_str()), f - w.1));
                 w.5 = f;
             }

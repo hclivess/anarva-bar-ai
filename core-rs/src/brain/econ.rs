@@ -8160,8 +8160,7 @@ impl Brain {
 
     /// `held`: the engine already holds the build (queued ahead behind the job before): no order is sent
     fn issue_job_as(&mut self, g: &mut Game, bid: i32, j: Pick, held: bool) {
-        let facing = self.facing_for(j.def, j.pos);
-        let ret = if held { 0 } else { g.build(bid, j.def, j.pos, facing, 0) };
+        let ret = if held { 0 } else { self.build_order(g, bid, j.def, j.pos) };
         // every job given leaves its line: a decision carried out is followed to its order by it (`tools/decision_gate.py`
         // outbid: v1a37, 58 of 281 carried out with nothing logged after, and no line could say whether an order went)
         g.log(&format!(

@@ -395,6 +395,46 @@ fn main() {
                 );
             }
         }
+        if f % 150 == 0 {
+            // what each builder and lab of ours draws in truth, at the cadence of the forecast's own state (`[ANV-SIM]`,
+            // every 5 s): its id, kind, the frame it puts up and the metal and energy a second at its build power. Without
+            // it the forecast's flows could be set against the world's only in sum: sim gateT 8:00, `now flows=63.7/796`
+            // against `use=29.9/300` and no line to say which flow drew what the world did not
+            let p = w.borrow();
+            for t in 0..teams as i32 {
+                let mut parts: Vec<String> = p
+                    .units
+                    .values()
+                    .filter(|u| u.team == t && u.built)
+                    .filter_map(|u| {
+                        // a lab or builder holding orders that draws nothing: its first order, `!` before it
+                        let Some(fr) = u.build_on.or(u.making).and_then(|b| p.units.get(&b)).filter(|y| !y.built) else {
+                            let bd = p.def_loaded(u.def)?;
+                            // ... and for a lab, what of ours stands in its yard (Recoil `CFactory::StartBuild` waits for it)
+                            let h = bd.xs.max(bd.zs) as f32 * 4.0;
+                            let yard: Vec<String> = if bd.mobile {
+                                vec![]
+                            } else {
+                                p.units
+                                    .values()
+                                    .filter(|y| y.id != u.id && y.team == t && y.built)
+                                    .filter(|y| (y.pos[0] - u.pos[0]).abs() <= h && (y.pos[2] - u.pos[2]).abs() <= h)
+                                    .filter_map(|y| p.def_loaded(y.def).filter(|yd| yd.mobile).map(|yd| format!("{}#{}@{:.0},{:.0}", yd.name, y.id, y.pos[0], y.pos[2])))
+                                    .collect()
+                            };
+                            return (bd.build_speed > 0.0)
+                                .then(|| u.queue.front().map(|o| format!("{}:{}!{}{}", u.id, bd.name, format!("{o:?}").split_whitespace().collect::<String>(), if yard.is_empty() { String::new() } else { format!("[yard={}]", yard.join(",")) })))
+                                .flatten();
+                        };
+                        let (bd, fd) = (p.def_loaded(u.def)?, p.def_loaded(fr.def)?);
+                        let r = bd.build_speed / fd.build_time.max(f32::EPSILON);
+                        Some(format!("{}:{}@{:.0},{:.0}>{}:{:.2}:{:.1}", u.id, bd.name, u.pos[0], u.pos[2], fd.name, r * fd.cost[0], r * fd.cost[1]))
+                    })
+                    .collect();
+                parts.sort();
+                let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] draws f={f} team={t} {}", parts.join(" "));
+            }
+        }
         if f % 1800 == 0 {
             // the harness's truth line, as the engine's widget writes it into the infolog once a minute for both
             // teams: `sim_check` sets the economy forecast against it and `check_game` reads the army and income

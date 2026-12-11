@@ -1182,6 +1182,87 @@ impl Brain {
         (best.map(|(_, p, f)| (p, f, format!("face={f}{note}"))), clear)
     }
 
+    /// Every builder's build order, sent from here alone so that where it will stand is decided once for all of them. A
+    /// builder walks straight at its site and stops at its reach (build distance + the building's radius); where that
+    /// point lies in the yard of a lab of ours, the lab begins nothing while it stands there (Recoil `CFactory`: the yard
+    /// must open). sim gateT 7:10-8:15: Construction Vehicle #1126 put up an Advanced Solar at (1232,2800) from
+    /// (1333,2678), inside Vehicle Plant #1084's yard, the plant's queued unit unbegun and its three guarding
+    /// Construction Turrets idle with it, while the forecast counted all four drawing (63.7 m/s against 29.9 spent) and
+    /// 341 metal ran over the store; v1a41 the same in the engine, 8:32-13:35. So the stand point is moved out first: of
+    /// the points in reach of the site, the nearest to where it would have stopped that lies outside every yard, found
+    /// by turning about the site one builder's width at a time; the build follows behind the move (shift)
+    pub fn build_order(&self, g: &mut Game, u: i32, def: i32, pos: Vec3) -> i32 {
+        let facing = self.facing_for(def, pos);
+        let opt = self.stand_clear(g, u, def, pos);
+        g.build(u, def, pos, facing, opt)
+    }
+
+    /// The move that keeps a builder out of our labs' yards on its way to `pos` (see `build_order`): sends it and answers
+    /// shift, or answers 0 when the point it would stop at is clear (or nothing in reach is)
+    fn stand_clear(&self, g: &mut Game, u: i32, def: i32, pos: Vec3) -> i16 {
+        let (Some(bd), Some(sd)) = (self.world.own.get(&u).and_then(|o| self.def(o.def)), self.def(def)) else {
+            return 0;
+        };
+        if !bd.mobile {
+            return 0;
+        }
+        // the yards: a lab's facing is fixed at its birth, so each is read once and kept while the lab stands
+        let labs: Vec<(i32, Vec3, f32, f32)> = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter_map(|o| self.def(o.def).filter(|l| l.factory && !l.mobile).map(|l| (o.id, o.pos, l.xsize as f32 * 4.0, l.zsize as f32 * 4.0)))
+            .collect();
+        if labs.is_empty() {
+            return 0;
+        }
+        let yards: Vec<(Vec3, f32, f32)> = {
+            let mut c = self.yards.borrow_mut();
+            c.retain(|id, _| labs.iter().any(|l| l.0 == *id));
+            labs.iter()
+                .map(|&(id, lp, x, z)| {
+                    *c.entry(id).or_insert_with(|| if g.unit_facing(id) % 2 == 0 { (lp, x, z) } else { (lp, z, x) })
+                })
+                .collect()
+        };
+        let own = super::econ::footprint_half(bd);
+        let inside = |p: (f32, f32)| yards.iter().any(|(c, hx, hz)| (p.0 - c.x).abs() <= hx + own && (p.1 - c.z).abs() <= hz + own);
+        let at = g.unit_pos(u);
+        let (dx, dz) = (at.x - pos.x, at.z - pos.z);
+        let d = (dx * dx + dz * dz).sqrt();
+        // in reach with the builder's own size to spare, so the point moved to is still a place it builds from
+        let r = (bd.build_distance + sd.radius - own).max(0.0);
+        let stop = if d <= r { (at.x, at.z) } else { (pos.x + dx * r / d.max(f32::EPSILON), pos.z + dz * r / d.max(f32::EPSILON)) };
+        if !inside(stop) || r <= 0.0 {
+            return 0;
+        }
+        let (w, h) = g.map_size();
+        let a0 = dz.atan2(dx);
+        let step = (2.0 * own / r).max(f32::EPSILON);
+        let n = (std::f32::consts::PI / step).ceil() as i32;
+        for k in 1..=n {
+            for s in [1.0, -1.0] {
+                let a = a0 + s * k as f32 * step;
+                let p = (pos.x + r * a.cos(), pos.z + r * a.sin());
+                if p.0 < 0.0 || p.1 < 0.0 || p.0 > w || p.1 > h || inside(p) {
+                    continue;
+                }
+                let mut to = at;
+                to.x = p.0;
+                to.z = p.1;
+                to.y = g.elevation(p.0, p.1);
+                g.move_to(u, to, 0);
+                g.log(&format!(
+                    "[ANV-YARD] f={} u={u} {} stands at {:.0},{:.0} out of a lab's yard (would stop at {:.0},{:.0})",
+                    g.frame, sd.name, p.0, p.1, stop.0, stop.1
+                ));
+                return crate::game::OPT_SHIFT;
+            }
+        }
+        0
+    }
+
     /// The facing a building's order is given with: a lab's as chosen for its site, else the engine's default.
     pub fn facing_for(&self, def: i32, pos: Vec3) -> i32 {
         if !self.def(def).is_some_and(|d| d.factory) {

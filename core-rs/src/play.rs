@@ -470,7 +470,7 @@ fn load_def(f: &Facts, d: i32) -> Def {
 // ---- the world ----------------------------------------------------------------------------------------------------
 
 #[derive(Clone, Debug)]
-enum Order {
+pub enum Order {
     Build { def: i32, pos: [f32; 3], facing: i32 },
     Move([f32; 3]),
     Fight([f32; 3]),
@@ -564,10 +564,10 @@ pub struct Unit {
     /// 0..1 while built; the commander, spawned whole, reads 0 as in the engine
     pub progress: f32,
     pub built: bool,
-    queue: VecDeque<Order>,
+    pub queue: VecDeque<Order>,
     facing: i32,
     /// a lab's unit in the making
-    making: Option<i32>,
+    pub making: Option<i32>,
     reload: Vec<i32>,
     /// the side it takes hits on (`crate::flank`)
     flank: crate::flank::Flank,
@@ -591,7 +591,7 @@ pub struct Unit {
     /// the next frame its orders are looked at (arrival, a square crossed, a wait over); i32::MAX: only an event wakes it
     due: i32,
     /// the nanoframe it adds build power to, and the unit it reclaims, between the frames it is looked at
-    build_on: Option<i32>,
+    pub build_on: Option<i32>,
     reclaim_on: Option<i32>,
     /// the finished unit of its team it repairs: health back at `build_speed / buildTime` of the unit's health a second
     /// (Recoil `CBuilder::Update`, repairSpeed = workerTime when the def sets none; free in BAR, `modrules.lua` repair
@@ -951,6 +951,10 @@ impl Play {
         alive
     }
 
+    /// a def already loaded (every standing unit's is, at its birth): for readers that hold the world shared
+    pub fn def_loaded(&self, d: i32) -> Option<&Def> {
+        self.defs.get(&d).map(|x| &**x)
+    }
     pub fn def(&mut self, d: i32) -> &Def {
         if !self.defs.contains_key(&d) {
             let x = load_def(&self.facts, d);
