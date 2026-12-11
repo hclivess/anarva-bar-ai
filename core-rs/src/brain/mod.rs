@@ -258,6 +258,9 @@ pub struct Brain {
     /// the economy read this frame, its baseline forecast run once (`eco`): every decision of the frame reads the same
     /// count, none runs it again
     pub eco_at: std::cell::RefCell<Option<(i32, econ::Eco)>>,
+    /// each builder's own energy path this frame, without its kept plan (`eco_for`): (frame, builder, e_path, e_spill)
+    #[allow(clippy::type_complexity)]
+    pub eco_own: std::cell::RefCell<Vec<(i32, i32, std::rc::Rc<Vec<f32>>, std::rc::Rc<Vec<f32>>)>>,
     /// the immobile units we knew of at the last world read (ours, and the enemy's buildings), each with its def and place,
     /// and the frame one of them was last found gone: a removal can free a nearer square within its reach, so the sites
     /// kept whose search could reach its ground are searched again
@@ -1161,6 +1164,7 @@ impl Brain {
             slope_w,
             lab_facing: Default::default(),
             eco_at: Default::default(),
+            eco_own: Default::default(),
             lab_sites: Default::default(),
             lab_none: Default::default(),
             ctr: Counters::default(),
@@ -2793,7 +2797,7 @@ impl Brain {
         }
         if f % (5 * FPS as i32) == 0 {
             let eco = self.eco(g);
-            let st = self.sim_state_planned(g, &eco);
+            let st = self.sim_state_planned(g, &eco, None);
             let o = st.run(30.0);
             // and what the engine measures drawn now against the flows' own sum: a flow that draws nothing in truth (a lab
             // between orders, a builder blocked) shows as model > use (rs122 4:30: 366 energy/s of flows, the store full)

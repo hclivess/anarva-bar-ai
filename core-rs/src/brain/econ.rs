@@ -111,6 +111,9 @@ pub struct Eco {
     /// the baseline forecast's energy/s thrown away (or burned into a full metal store) at each whole second
     /// (`sim::Out::e_spill`): what a new converter would turn into metal
     pub e_thrown: std::rc::Rc<Vec<f32>>,
+    /// the builders whose kept plans the baseline forecast counts (`sim_state_planned`): a pick by one reads its energy
+    /// without its own (`eco_for`), whether or not the plan is still kept when it picks
+    pub planned: std::rc::Rc<Vec<i32>>,
     /// seconds the jobs under way run (the metal they still owe over what they draw, one at least): the energy the
     /// forecast throws away while they run is energy nothing of ours was going to draw
     pub run_now: f32,
@@ -301,6 +304,35 @@ impl Brain {
         }
         let e = self.eco_read(g);
         *self.eco_at.borrow_mut() = Some((g.frame, e.clone()));
+        e
+    }
+
+    /// The frame's economy as builder `bid`'s own pick reads its energy: the store's path and what it throws away without
+    /// the jobs `bid`'s kept plan holds, the ones this pick chooses again (the order search's base leaves them out too,
+    /// `sim_state_planned`). Read with them, a job of the plan was weighed against a path already drawing for it: the
+    /// commander's radar, the plan's next job at 2:00, waited on 87 energy short at 2 s, the path at 0 by 2:10 with the
+    /// converter and the radar itself in it, while the store never fell below 1,047; the plan was dropped for a Solar and
+    /// the radar came at 3:29 (sim es12 f=3601 `waits: armrad@2s:87`, `path=573,0,154`; sim_check 2:05 e_sim 617 against
+    /// 1,088; the noradar stop gate). Run again only for a builder whose plan the forecast counted, once a frame each:
+    /// the plan is often dropped as stale just before the pick, after the frame's forecast was read with it (es13 f=3601)
+    pub fn eco_for(&self, g: &Game, eco: &Eco, bid: i32) -> Eco {
+        if !eco.planned.contains(&bid) {
+            return eco.clone();
+        }
+        let mut kept = self.eco_own.borrow_mut();
+        kept.retain(|k| k.0 == g.frame);
+        let (path, thrown) = match kept.iter().find(|k| k.1 == bid) {
+            Some(k) => (k.2.clone(), k.3.clone()),
+            None => {
+                let out = self.sim_state_planned(g, eco, Some(bid)).run(self.horizon(g));
+                let v = (std::rc::Rc::new(out.e_path), std::rc::Rc::new(out.e_spill));
+                kept.push((g.frame, bid, v.0.clone(), v.1.clone()));
+                v
+            }
+        };
+        let mut e = eco.clone();
+        e.e_path = path;
+        e.e_thrown = thrown;
         e
     }
 
@@ -551,7 +583,8 @@ impl Brain {
         // m_cover, `fed`, e_short's run and coming terms) and each got a case wrong: pE=2.14 with metal at 0 and energy
         // full (sim ord1 1:35), pE=0.017 with both stores empty (gate15 9:14)
         eco.e_make = self.energy_make_price(g, self.horizon(g)).max(floor);
-        let mut base = self.sim_state_planned(g, &eco);
+        let mut base = self.sim_state_planned(g, &eco, None);
+        eco.planned = std::rc::Rc::new(self.plans.iter().filter(|p| !p.1.jobs.is_empty()).map(|p| *p.0).collect());
         base.gaps = true;
         let out = base.run(self.horizon(g));
         // the planned producers are counted in the price as in the gaps: read without them, every Solar of an 80-job
@@ -670,10 +703,11 @@ impl Brain {
     /// their next jobs; stopped at their current ones, the forecast read the energy store 75-230 above the world's at
     /// 3:00-9:00 and a Solar `short=0.0` with the store at 0 (sim self68 f=7351: income 111 e/s against a pull of 205). The
     /// order search's own base leaves them out: it is choosing them
-    pub fn sim_state_planned(&self, g: &Game, eco: &Eco) -> super::sim::State {
+    /// `without`: a builder whose plan is left out, for its own pick (`eco_for`)
+    pub fn sim_state_planned(&self, g: &Game, eco: &Eco, without: Option<i32>) -> super::sim::State {
         let (mut st, ix) = self.sim_state_ix(g, eco);
         let mut after: Vec<Option<(usize, f32)>> = vec![None; st.flows.len()];
-        for (bid, plan) in &self.plans {
+        for (bid, plan) in self.plans.iter().filter(|p| Some(*p.0) != without) {
             let Some(o) = self.world.own.get(bid).filter(|o| o.done) else { continue };
             let Some(d) = self.def(o.def).filter(|d| d.build_speed > 0.0 && d.speed > 0.0) else { continue };
             // from its current job's site (or where it stands), the plan's jobs one after another
@@ -2956,9 +2990,10 @@ impl Brain {
         // each one held logged with the second the store would empty and by how much
         let mut wait = Vec::new();
         let by = self.answer_by();
+        let eco_own = self.eco_for(g, eco, bid);
         let opts: Vec<i32> = opts
             .into_iter()
-            .filter(|&o| match self.def(o).and_then(|d| self.e_unpaid_by(g, eco, b, &by, d).map(|w| (d, w))) {
+            .filter(|&o| match self.def(o).and_then(|d| self.e_unpaid_by(g, &eco_own, b, &by, d).map(|w| (d, w))) {
                 Some((d, (t, short))) => {
                     wait.push(format!("{}@{t}s:{short:.0}", d.name));
                     false
@@ -2971,7 +3006,7 @@ impl Brain {
                 "[ANV-EWAIT] f={} u={bid} e={:.0} path={} waits: {}",
                 g.frame,
                 eco.e_cur,
-                eco.e_path.iter().step_by(10).take(8).map(|e| format!("{e:.0}")).collect::<Vec<_>>().join(","),
+                eco_own.e_path.iter().step_by(10).take(8).map(|e| format!("{e:.0}")).collect::<Vec<_>>().join(","),
                 wait.join(" ")
             ));
         }
