@@ -29,6 +29,9 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
     flee     "LOGIC GATE FAIL WHEN BUILDERS START RUNNING FROM TWO GRUNTS" (the owner, 2026-12-10, their Comet Catcher game:
              every builder and the commander ran while two Grunts took the base): any builder of ours ordered away
              from foes (`[ANV-SAFE] ... leave`); a raider is answered where it stands (a tower, the army), never by running
+    insub    "ADD A NEW GATE: ANY 1 INSUBORDINANCE INSTANTLY ENDS A RUNNING GAME OR A SIMULATION" (the owner,
+             2026-12-11): any `[ANV-INSUB]` line, an order from a part of the Brain that is not the unit's commander
+             (`Brain::chain`, refused and never sent); the sim ends itself on it (`[HARNESS] STOP insub`)
     comp     "WRONG ARMY COMPOSITION FOR EACH STAGE OF THE GAME - GATE FAIL": in a stage (composition.py's windows) that
              has ended, our army's metal by tier and air outside every same-map 1v1 winner's share in that stage (the
              winners' lowest to highest; all 1v1 winners when the map has none). The winners are the yardstick only
@@ -67,12 +70,13 @@ INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "compare")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "compare")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 EXCESS = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? m=(\d+)/(\d+).*? m_excess=(\d+)")
 RADAR = re.compile(r"^(arm|cor|leg)a?rad$")   # the radar towers
 RADAR_AT = 2 * 60 + 30   # the owner's clock for the first radar (2:00 on 2026-12-10, 2:30 on 2026-12-11)
 DUPLAB_AT = 40 * 60   # the owner's clock: a second lab of one kind is allowed from minute 40
+INSUB = re.compile(r"\[ANV-INSUB\] f=(\d+) (.*)")
 FLEE = re.compile(r"\[ANV-SAFE\] f=(\d+) (\S+) #(\d+) leave at (.*)")
 
 
@@ -297,6 +301,10 @@ class Watch:
                     self.fail("spill", int(m.group(1)) // 30, f"{x - getattr(self, 'excess', 0)} metal thrown away",
                               f"m={m.group(2)}/{m.group(3)} m_excess={x}")
                 self.excess = x
+            m = INSUB.search(line)
+            if m:
+                self.fail("insub", int(m.group(1)) // 30, "insubordination: an order from outside the chain of command",
+                          m.group(2)[:200])
             m = FLEE.search(line)
             if m:
                 self.fail("flee", int(m.group(1)) // 30, f"{m.group(2)} #{m.group(3)} ran from foes",

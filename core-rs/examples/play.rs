@@ -303,6 +303,15 @@ fn main() {
             u.0 += (b.world.own.len() + b.world.enemies.len()) as f64 * span;
             u.1 += span;
         }
+        // any order refused ends the game at once (owner, 2026-12-11: "ANY 1 INSUBORDINANCE INSTANTLY ENDS A RUNNING GAME
+        // OR A SIMULATION"; `Brain::chain` logs it as `[ANV-INSUB]`, `tools/stop_gates.py` insub)
+        if let Some(t) = ais.iter().position(|(_, b)| b.insub.get() > 0) {
+            let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] STOP insub f={f} team={t}");
+            let end = format!("stopped at {}:{:02} (f={f}): insubordination, team {t}", f / 1800, f / 30 % 60);
+            println!("{end}");
+            let _ = writeln!(summary, "{end}");
+            break;
+        }
         // the game's end under `deathmode=com` (every real game's setup, `tools/run_match.py`), checked once a second:
         // the harness's lines as its widget writes them (`decided ... dead=true`, `RESULT winners=`), which `swing`
         // and `batch` read for the result (self114: the copy's commander died at 25:23 and the game ran on to 30:00)

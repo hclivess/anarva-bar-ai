@@ -30,7 +30,8 @@ you unable to track things???" / "one brain, one decision tree, no competing" / 
 - **A chain of command** (owner: "DO YOU KNOW THE CONCEPT OF THE CHAIN OF COMMAND????"): command decides the plan and
   gives every unit to one branch (economy, production, army, scouting) with its share; a branch orders only its own
   units; units report up. Never a lock or a bid between peers. Design: [decision-chain.md](docs/wiki/decision-chain.md);
-  measured by `[ANV-CHAIN]` (`side`, `clash`), both to reach 0.
+  an order from any part but the unit's commander is refused, never sent (owner: "do you know what happens to
+  subordinates who do not obey orders in the army?"); `[ANV-CHAIN] refused` counts the tries, to reach 0.
 - A unit never decides for itself. It reports what happened (an event); the round decides what changes and gives the
   orders.
 - What one branch takes, every other branch sees in the same round. Two choices that need the same resource are
@@ -257,6 +258,7 @@ WHY".
   - no radar by 2:30;
   - any metal thrown away;
   - a second lab of one kind before 40:00.
+  - any order from a part that is not the unit's commander (`insub`; the sim ends on it too).
 
   A failure is answered by finding why, never by forcing the answer.
 - **Every failure is compared with a real player** (owner: "OR YOU ARE FIRED"). `stop_gates.py` prints the same-map

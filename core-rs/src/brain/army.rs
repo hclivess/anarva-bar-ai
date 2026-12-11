@@ -2194,7 +2194,10 @@ impl Brain {
         // `command fight@army.tick` was 4,136 orders a game minute at 19:00 (rs275 replayed)
         let tick = (2 * super::SLOW) as f32 / FPS;
         let hunt_at = std::mem::take(&mut self.army.hunt_at);
-        let hunts: Vec<(i32, i32)> = self.army.hunt.iter().map(|(u, e)| (*u, *e)).collect();
+        // the hunters the chase commands now: one in contact is micro's till it ends (`Brain::commander`; sim chain6
+        // f=13447: a Rover moved by the chase while micro held it)
+        let hunts: Vec<(i32, i32)> =
+            self.army.hunt.iter().map(|(u, e)| (*u, *e)).filter(|&(u, _)| self.commander(u) == "hunt").collect();
         for (u, e) in hunts {
             let Some(e) = self.world.enemies.get(&e).cloned() else { continue };
             let pace = self.world.own.get(&u).and_then(|o| self.def(o.def)).map_or(0.0, |d| d.speed);
@@ -2205,8 +2208,9 @@ impl Brain {
                     // 2026-12-04: "army should not use attack move, thats very noob")
                     self.army_move(g, u, e.pos, "hunt");
                     if self.aim.get(&u) != Some(&e.id) {
-                        self.chain(u, "hunt");
-                        g.set_target(u, e.id);
+                        if self.chain(g, u, "hunt") {
+                            g.set_target(u, e.id);
+                        }
                         self.aim.insert(u, e.id);
                     }
                     e.pos
@@ -2248,7 +2252,9 @@ impl Brain {
         ));
         self.army.raid_leg = next;
         if let Some(p) = next {
-            for &u in &party {
+            // the members the raid commands now: one in contact is micro's till it ends (`Brain::commander`)
+            let own: Vec<i32> = party.iter().copied().filter(|&u| self.commander(u) == "raid").collect();
+            for u in own {
                 self.army_move(g, u, p, "raid");
             }
         }
@@ -2407,12 +2413,15 @@ impl Brain {
                 None => {
                     self.army.raid = alive;
                     // at a building of theirs: each member fires on it; on the way, walked (never an attack-move)
-                    for &(u, p, _, reach) in &party {
+                    // the members the raid commands now: one in contact is micro's till it ends (`Brain::commander`)
+                    let own: Vec<_> = party.iter().copied().filter(|m| self.commander(m.0) == "raid").collect();
+                    for (u, p, _, reach) in own {
                         match target {
                             Some((id, ..)) if p.d2(&spot) <= reach + footprint => {
                                 if self.aim.get(&u) != Some(&id) {
-                                    self.chain(u, "raid");
-                                    g.set_target(u, id);
+                                    if self.chain(g, u, "raid") {
+                                        g.set_target(u, id);
+                                    }
                                     self.aim.insert(u, id);
                                 }
                             }
@@ -2798,11 +2807,13 @@ impl Brain {
                 // attack-move). Given the whole way queued, each walked it at its own speed and they came strung out
                 let mut legs: std::collections::VecDeque<Vec3> = path.iter().copied().collect();
                 let first = legs.pop_front();
+                // the army hands each member to the raid before the raid orders it (`Brain::chain`; sim chain6 f=8077: a
+                // Rover ordered by the raid while the army still held it)
                 for &(u, _) in &party {
+                    self.army.raid.insert(u, at);
                     if let Some(p) = first {
                         self.army_move(g, u, p, "raid");
                     }
-                    self.army.raid.insert(u, at);
                 }
                 self.army.raid_open = Some((weighed.0, weighed.1, party.clone()));
                 self.army.raid_leg = first;
@@ -3041,8 +3052,9 @@ impl Brain {
                 self.world.enemies.values().filter_map(|e| self.def(e.def)).filter(|d| !d.mobile).map(|d| d.name.as_str()).collect::<Vec<_>>().join(" ")
             ));
             self.army.scout = None;
+            // back under the army: its order
             if let Some(t) = self.army.target {
-                self.army_move(g, u, t, "scout");
+                self.army_move(g, u, t, "army");
             }
             return;
         }
@@ -3140,8 +3152,10 @@ impl Brain {
         // look, 44-48 ms a frame (gate17 replayed 21:00-23:00, `army.scout`, 269-308 units)
         let mut by_los: crate::det::HashMap<u32, Option<Vec3>> = Default::default();
         let _ts = super::econ::TimeOnDrop::new(self, "scout.spot");
+        // the scout is one the army commands now and hands over: one in contact is micro's (`Brain::commander`; sim chain6
+        // f=22447: a Stout in a fight sent to scout)
         for &u in self.army.members.iter().filter(|u| {
-            !self.army.away(u)
+            self.commander(**u) == "army"
                 && !self.army.post.contains_key(u)
                 && !self.army.stuck.contains_key(u)
         }) {
@@ -6914,8 +6928,11 @@ impl Brain {
                     // fight order our Hammers on the move fired in 52 of 555 contacts with a clear shot, however old the order
                     // (rs248 13:00-18:00); the players' Hammers, moved with MOVE (2825 of 2884 orders to Hammers and Maces in
                     // the library's 1v1s), fired in 258 of 330 (deep capture d_cmd/d_pos/d_dmg)
-                    self.army_move(g, u, at, "army");
-                    self.army.slot.insert(u, at);
+                    // the members the army commands now; one in contact is micro's (`Brain::commander`)
+                    if self.commander(u) == "army" {
+                        self.army_move(g, u, at, "army");
+                        self.army.slot.insert(u, at);
+                    }
                     sent += 1;
                 }
                 waiting += i32::from(wait);
@@ -6950,7 +6967,7 @@ impl Brain {
                 for &u in &alive {
                     let Some(o) = self.world.own.get(&u) else { continue };
                     let step = self.def(o.def).map_or(0.0, |d| d.speed) * tick;
-                    if o.pos.d2(&target) > step && g.unit_order_count(u) == 0 {
+                    if o.pos.d2(&target) > step && g.unit_order_count(u) == 0 && self.commander(u) == "army" {
                         self.army_move(g, u, target, "army");
                     }
                 }
@@ -7008,7 +7025,7 @@ impl Brain {
             let sent = self.army.post.get(&u).copied();
             let off = sent.is_none_or(|p| p.d2(&at) > step);
             let short = sent.is_some() && o.pos.d2(&at) > step && g.unit_order_count(u) == 0;
-            if off || short {
+            if (off || short) && self.commander(u) == "army" {
                 self.army_move(g, u, at, "army");
                 kept.insert(u, at);
             } else if let Some(p) = sent {
@@ -7022,7 +7039,7 @@ impl Brain {
         let left: Vec<i32> = self.army.post.keys().filter(|u| !posts.contains_key(u)).copied().collect();
         for u in left {
             if let Some(t) =
-                target.filter(|_| self.world.own.contains_key(&u) && !self.army.away(&u))
+                target.filter(|_| self.world.own.contains_key(&u) && self.commander(u) == "army")
             {
                 let on = g.unit_orders(u).first().is_some_and(|o| {
                     o.0 == crate::game::CMD_MOVE

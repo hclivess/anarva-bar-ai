@@ -1206,7 +1206,10 @@ impl Brain {
     pub fn build_order(&self, g: &mut Game, u: i32, def: i32, pos: Vec3) -> i32 {
         let facing = self.facing_for(def, pos);
         let opt = self.stand_clear(g, u, def, pos);
-        self.chain(u, "job");
+        // the economy's order: refused if the builder was handed to another part (`chain`)
+        if !self.chain(g, u, "job") {
+            return -1;
+        }
         g.build(u, def, pos, facing, opt)
     }
 
@@ -1265,7 +1268,7 @@ impl Brain {
                 to.x = p.0;
                 to.z = p.1;
                 to.y = g.elevation(p.0, p.1);
-                self.chain(u, "yard");
+                self.chain(g, u, "yard");
                 g.move_to(u, to, 0);
                 g.log(&format!(
                     "[ANV-YARD] f={} u={u} {} stands at {:.0},{:.0} out of a lab's yard (would stop at {:.0},{:.0})",

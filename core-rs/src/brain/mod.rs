@@ -314,12 +314,10 @@ pub struct Brain {
     /// how they ended (`search_end`): a job given, help, reclaim, nothing while helping, or cut by the frame's share
     pub search_ends: std::cell::RefCell<BTreeMap<(i32, &'static str), u32>>,
     /// each finished lab's yard, read once (its facing is fixed from its birth): (centre, half x, half z). See `build_order`
-    /// unit -> the part of the Brain that gave it its last order, until the unit reports back (idle): a second part
-    /// ordering it before that is a clash (`chain`). Bounded by our units: removed when one dies
-    pub chain_by: std::cell::RefCell<BTreeMap<i32, &'static str>>,
-    /// the minute's orders from outside a unit's branch (`side`: part, branch) and clashes (part, part before), for
-    /// `[ANV-CHAIN]`: the measure the chain of command is moved over by (docs/wiki/decision-chain.md)
-    pub chain_n: std::cell::RefCell<BTreeMap<(&'static str, &'static str, bool), u32>>,
+    /// the minute's orders refused (part, the unit's commander), for `[ANV-CHAIN]` (`chain`)
+    pub chain_n: std::cell::RefCell<BTreeMap<(&'static str, &'static str), u32>>,
+    /// orders refused this game: any one ends it (`chain`; the sim's loop reads it)
+    pub insub: std::cell::Cell<u32>,
     pub yards: std::cell::RefCell<BTreeMap<i32, (Vec3, f32, f32)>>,
     pub plan_paths: std::cell::RefCell<crate::det::HashMap<Vec<(i32, u32, u32)>, std::rc::Rc<(Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>)>>>,
     /// the tower sites a pick cut short already walked, by tower kind: its best site and the frames standing (cleared when
@@ -1233,8 +1231,8 @@ impl Brain {
             searches: Default::default(),
             search_ends: Default::default(),
             yards: Default::default(),
-            chain_by: Default::default(),
             chain_n: Default::default(),
+            insub: Default::default(),
             tower_seen: Default::default(),
             tower_inputs: Default::default(),
             own_lists_cache: std::cell::RefCell::new((u64::MAX, Default::default())),
@@ -2954,15 +2952,13 @@ impl Brain {
                     if ob.is_empty() { "-".to_string() } else { ob.join(",") }
                 }
             ));
-            // the minute's orders from outside the chain of command and clashes (`chain`)
+            // the minute's orders refused by the chain of command (`chain`)
             {
                 let mut n = self.chain_n.borrow_mut();
-                let side: Vec<String> = n.iter().filter(|(k, _)| !k.2).map(|(k, c)| format!("{}>{}:{c}", k.0, k.1)).collect();
-                let clash: Vec<String> = n.iter().filter(|(k, _)| k.2).map(|(k, c)| format!("{}/{}:{c}", k.0, k.1)).collect();
+                let refused: Vec<String> = n.iter().map(|(k, c)| format!("{}>{}:{c}", k.0, k.1)).collect();
                 g.log(&format!(
-                    "[ANV-CHAIN] f={f} side={} clash={}",
-                    if side.is_empty() { "-".to_string() } else { side.join(",") },
-                    if clash.is_empty() { "-".to_string() } else { clash.join(",") }
+                    "[ANV-CHAIN] f={f} refused={}",
+                    if refused.is_empty() { "-".to_string() } else { refused.join(",") }
                 ));
                 n.clear();
             }
@@ -3215,12 +3211,14 @@ impl Brain {
                 if let Some(o) = self.world.own.get_mut(&t) {
                     o.job = Job::Assist(u);
                 }
-                self.chain(t, "nano");
-                g.repair(t, u, 0);
+                if self.chain(g, t, "nano") {
+                    g.repair(t, u, 0);
+                }
                 let back = labs.iter().min_by(|a, b| a.1.d2(&tp).total_cmp(&b.1.d2(&tp))).map(|l| l.0);
                 if let Some(l) = back {
-                    self.chain(t, "nano");
-                    g.guard(t, l, crate::game::OPT_SHIFT);
+                    if self.chain(g, t, "nano") {
+                        g.guard(t, l, crate::game::OPT_SHIFT);
+                    }
                 }
                 if let Some(o) = self.world.own.get_mut(&t) {
                     o.job_frame = g.frame;
@@ -3563,13 +3561,15 @@ impl Brain {
                 })
                 .map(|q| q.id);
             if let Some(fr) = frame {
-                self.chain(u, "nano");
-                g.repair(u, fr, 0);
+                if self.chain(g, u, "job") {
+                    g.repair(u, fr, 0);
+                }
                 g.log(&format!("[ANV-NANO] f={} #{u} builds lab frame #{fr}, then the lab it guards", g.frame));
             }
             if let Some((l, lp)) = lab {
-                self.chain(u, "nano");
-                g.guard(u, l, if frame.is_some() { crate::game::OPT_SHIFT } else { 0 });
+                if self.chain(g, u, "job") {
+                    g.guard(u, l, if frame.is_some() { crate::game::OPT_SHIFT } else { 0 });
+                }
                 // the frame its guard was given: it lands `order_delay` later, and till then the turret has no order and
                 // is not idle (`factories`, the idle turrets eaten)
                 if let Some(o) = self.world.own.get_mut(&u) {
@@ -3612,35 +3612,68 @@ impl Brain {
         }
     }
 
-    /// Every order of the Brain is tagged here with the part that gives it, before it goes out. Counted for
-    /// `[ANV-CHAIN]`: `side`, the part is not the unit's branch (an order from outside the chain of command); `clash`, a
-    /// second part orders the unit before it reported back on the first's order (owner, 2026-12-11: "A USER DOESNT HAVE
-    /// INDEPENDENT 10 DECISION CHAINS"; micro and the army loop moved the same members, safety and eat replaced builders'
-    /// orders). The measure the old parts are moved into the chain by, until both are 0
-    pub fn chain(&self, u: i32, from: &'static str) {
-        let owner = self.world.own.get(&u).map_or(Branch::None, |o| o.branch);
-        let mut n = self.chain_n.borrow_mut();
-        if Branch::of(from) != owner {
-            *n.entry((from, branch_name(owner), false)).or_insert(0) += 1;
+    /// The part that commands unit `u` now: the one part whose orders it obeys (chain of command, owner 2026-12-11: "do
+    /// you know what happens to subordinates who do not obey orders in the army?"). Set by command alone: its branch's
+    /// head (`assign`), or the part command handed it to (`take`: rescue, safety, eating a lab, a lab frame's turrets, the
+    /// D-gun), or within the army the part the army's pass gave it to (a chase, a raid party, the scout, and in contact
+    /// micro: `close`)
+    pub fn commander(&self, u: i32) -> &'static str {
+        let Some(o) = self.world.own.get(&u) else { return "" };
+        if !o.by.is_empty() && o.by != "job" {
+            return if o.by == "rescue" { "safe" } else { o.by };
         }
-        let mut by = self.chain_by.borrow_mut();
-        if let Some(was) = by.insert(u, from).filter(|w| *w != from) {
-            *n.entry((from, was, true)).or_insert(0) += 1;
+        match o.branch {
+            Branch::Economy => "job",
+            Branch::Production => "lab",
+            Branch::Scouting => "eyes",
+            Branch::Army if self.close.contains(&u) => "micro",
+            Branch::Army if self.army.hunt.contains_key(&u) => "hunt",
+            Branch::Army if self.army.raid.contains_key(&u) => "raid",
+            Branch::Army if self.army.scout.is_some_and(|s| s.0 == u) => "scout",
+            Branch::Army => "army",
+            Branch::None => "",
         }
     }
 
-    /// Every move of the army branch goes out here, one order per unit (chain of command, docs/wiki/decision-chain.md).
-    /// The army's pass gives the place (formation, chase, raid, scout); a unit in contact fights there, so while micro
-    /// placed it at its last look (`close`: kite, strafe, step from the fire on its place now) the other parts' moves
-    /// wait, and it is sent back when contact ends. A pull back (`army.mode` retreat) is the army's own order and goes
-    /// first: micro steps none while it lasts. Sim chain1 14:00: micro and the army loop moved the same units 89 and 74
-    /// times a minute, each undoing the other's
+    /// Every order of the Brain passes here with the part that gives it, and goes out only from the unit's commander
+    /// (`commander`); any other part's is refused, never sent, and counted for `[ANV-CHAIN]` (part > commander). Two
+    /// parts under one commander act through it: the economy's yard keeping a builder out of a lab's yard (its own
+    /// build order's step), and the army's fire (micro's aim) on any unit of the army's, whichever of its parts moves it:
+    /// the part moving it says where, fire says at what (sim chain4: 276 aims refused on chasing units, lost at 23:14). Sim chain1 14:00,
+    /// before: micro and the army loop moved the same units 89 and 74 times a minute, safety ordered builders 43
+    /// A refusal is insubordination, a part ordering a unit not under it, and ends the game at once (owner,
+    /// 2026-12-11: "ANY 1 INSUBORDINANCE INSTANTLY ENDS A RUNNING GAME OR A SIMULATION"): logged here as
+    /// `[ANV-INSUB]` (`tools/stop_gates.py` insub stops a real game; the sim ends on `insub`)
+    pub fn chain(&self, g: &Game, u: i32, from: &'static str) -> bool {
+        let cmd = self.commander(u);
+        let ok = from == cmd
+            || (from == "yard" && cmd == "job")
+            || (from == "aim" && matches!(cmd, "army" | "micro" | "hunt" | "raid" | "scout"));
+        if !ok {
+            *self.chain_n.borrow_mut().entry((from, cmd)).or_insert(0) += 1;
+            self.insub.set(self.insub.get() + 1);
+            g.log(&format!(
+                "[ANV-INSUB] f={} #{u} {} ordered by {from}, its commander is {}",
+                g.frame,
+                self.world.own.get(&u).and_then(|o| self.def(o.def)).map_or("?", |d| d.name.as_str()),
+                if cmd.is_empty() { "none" } else { cmd }
+            ));
+        }
+        ok
+    }
+
+    /// Every move of the army branch goes out here, from the unit's commander only (`chain`): the army's pass gives the
+    /// place (formation), or the part it handed the unit to (a chase, a raid party, the scout); a unit in contact is
+    /// micro's (`close`: kite, strafe, step from the fire on its place now) and is given back when contact ends. A pull
+    /// back (`army.mode` retreat) hands no unit to micro: micro steps none while it lasts. Sim chain1 14:00: micro and
+    /// the army loop moved the same units 89 and 74 times a minute, each undoing the other's
     pub fn army_move(&mut self, g: &mut Game, u: i32, to: Vec3, from: &'static str) {
-        if from != "micro" && self.close.contains(&u) && self.army.mode != "retreat" {
+        // refused when another part commands it: its place is forgotten, so the army sends it again once the unit is
+        // back under it
+        if !self.chain(g, u, from) {
             self.army.slot.remove(&u);
             return;
         }
-        self.chain(u, from);
         g.move_to(u, to, 0);
     }
 
@@ -3727,8 +3760,6 @@ impl Brain {
                 o.job_frame = g.frame;
                 // idle, its task is over: free for any part of the tree (`take`)
                 o.by = "";
-                // and it reported back: the next order is no clash (`chain`)
-                self.chain_by.borrow_mut().remove(&u);
                 o.task_v = 0.0;
                 // a walk out ends with its move
                 self.leave_to.remove(&u);
@@ -3855,8 +3886,9 @@ impl Brain {
                         at.x,
                         at.z
                     ));
-                    self.chain(b, "job");
-                    g.stop(b);
+                    if self.chain(g, b, "job") {
+                        g.stop(b);
+                    }
                     self.plan_lost.insert(b);
                     if let Some(o) = self.world.own.get_mut(&b) {
                         o.job = Job::None;
@@ -3917,7 +3949,6 @@ impl Brain {
             }
         }
         self.army.leave(u);
-        self.chain_by.borrow_mut().remove(&u);
         *self.force_cache.borrow_mut() = None;
         self.claims.retain(|c| c.2 != u);
         self.fac_order.remove(&u);
@@ -4057,8 +4088,9 @@ impl Brain {
             if !self.take(g, cid, "dgun", v) {
                 return;
             }
-            self.chain(cid, "dgun");
-            g.manual_fire(cid, id);
+            if self.chain(g, cid, "dgun") {
+                g.manual_fire(cid, id);
+            }
             self.dgun_at = f;
             let name = self
                 .world
@@ -4883,8 +4915,9 @@ impl Brain {
         // each unit's target, sent only when its pick changed: BAR's set-target holds through move and fight orders and
         // is dropped by the game only when the target dies or leaves sight and radar (`unit_target_on_the_move.lua`)
         for (u, e, note) in aims {
-            self.chain(u, "micro");
-            g.set_target(u, e);
+            if self.chain(g, u, "aim") {
+                g.set_target(u, e);
+            }
             self.aim.insert(u, e);
             self.ctr.aimed += 1;
             g.log(&note);
