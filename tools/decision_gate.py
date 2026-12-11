@@ -249,7 +249,9 @@ def faults(path):
     labs = set()
     carried, outbid = {}, collections.defaultdict(list)   # builder -> (frame, kind); (kind, by) -> frames
     cover, sc_end = {}, collections.Counter()             # minute -> (lit, all, radars, dark, look, theirs)
-    elsewhere = re.compile(r"\[(ANV-ASSIST|ANV-RECLAIM)\] f=(\d+) u=(\d+) (\w+)")
+    # (a help taken, `over the lead`: the line `under the lead ... (carried)` logs one refused, and read as sent, the
+    # builder that went to its carried-out Solar counted as sent to the lab, 11 times at 9:42-10:04 in sim es17)
+    elsewhere = re.compile(r"\[(ANV-ASSIST|ANV-RECLAIM)\] f=(\d+) u=(\d+) (\w+)(?!.* under the lead )")
     go, went = re.compile(r"\[ANV-GO\] f=(\d+) u=(\d+) (\w+)@"), False   # every job given (records from 2026-12-09 on)
     cov = re.compile(r"\[ANV-COVER\] f=(\d+) radar=(\d+)/(\d+) radars=(\d+) dark=(\d+) look=(-?\d+) theirs=(\d+)")
     sc_how = re.compile(r"\[ANV-SCOUT\] f=\d+ (end|dead)\b")

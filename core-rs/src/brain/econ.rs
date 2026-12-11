@@ -2433,7 +2433,7 @@ impl Brain {
     /// - an armed enemy known adds the armed buildings to any of these: a raid is not an economy's shortage.
     ///
     /// None: every option (nothing binds and nothing is thrown away, or no option answers)
-    pub fn decided(&self, g: &Game, eco: &Eco, b: &Def, _h: f32, skip: &[i32]) -> Option<(String, Vec<i32>)> {
+    pub fn decided(&self, g: &Game, eco: &Eco, bid: i32, b: &Def, _h: f32, skip: &[i32]) -> Option<(String, Vec<i32>)> {
         // nothing thrown is answered until the spending branch says so
         self.thrown_now.set(0.0);
         let opts: Vec<&Def> =
@@ -2593,28 +2593,27 @@ impl Brain {
             let lab_draw = our_lab / one.max(f32::EPSILON);
             let lab_share = lab_draw / (lab_draw + eco.dem_m.max(0.0)).max(f32::EPSILON);
             let paid_m = (our_lab - eco.m_cur).max(0.0) / (eco.m_inc * lab_share).max(f32::EPSILON);
-            // - and its energy the same way, as the lab's own job paces it (`build_secs`, the slower of the two): paid by
-            // metal alone, the Advanced Aircraft Plant was decided on `paid in 25 s, one builder stands it in 107 s` and
-            // its job found it done in 735 s, past the horizon, so no job came of it; the decision carried out a Radar
-            // Tower in its place, every second (the gate's game in memory, f=26897-27016; g8v8b, 500 radars)
-            let our_lab_e = up
-                .iter()
-                .filter_map(|&i| self.def(i))
-                .filter(|d| tier(d) == next && d.cost_m == our_lab)
-                .map(|d| d.cost_e)
-                .fold(0.0, f32::max);
-            let draw_e = our_lab_e / one.max(f32::EPSILON);
-            let share_e = draw_e / (draw_e + eco.dem_e.max(0.0)).max(f32::EPSILON);
-            let paid_e = if our_lab_e > 0.0 {
-                (our_lab_e - eco.e_cur).max(0.0) / (eco.e_inc * share_e).max(f32::EPSILON)
-            } else {
-                0.0
-            };
-            let paid_in = paid_m.max(paid_e);
+            let paid_in = paid_m;
             if paid_in > one {
                 held = (up.clone(), format!("; tier-{next:.0} labs held: paid in {paid_in:.0} s, one builder stands it in {one:.0} s"));
             }
-            if (theirs >= next || could >= their_lab) && paid_in <= one {
+            // - and its energy by the check the builder's own job meets (`e_unpaid_by` on the builder's forecast,
+            // `eco_for`), one reading for both: the decision and the job read energy apart and clashed. Paid by metal
+            // alone, the Advanced Aircraft Plant was decided on `paid in 25 s, one builder stands it in 107 s` and its job
+            // found it done in 735 s, past the horizon, so no job came of it; the decision carried out a Radar Tower in
+            // its place, every second (the gate's game in memory, f=26897-27016; g8v8b, 500 radars). Then paid at today's
+            // energy income alone, the Advanced Bot Lab read `paid in 83 s` with the forecast's store emptying in 40 s
+            // under 325 e/s of demand, and the job held it at once (`waits: armalab@26s:11`): decided and dropped 3
+            // times, 6:45-6:50 (the gate's game in memory, f=12166, the decision gate's `decide`)
+            let lab_e = up
+                .iter()
+                .filter_map(|&i| self.def(i))
+                .filter(|d| tier(d) == next && d.cost_m == our_lab)
+                .find_map(|d| self.e_unpaid_by(g, &self.eco_for(g, eco, bid), b, &self.answer_by(), d));
+            if let Some((t, short)) = lab_e {
+                held = (up.clone(), format!("; tier-{next:.0} labs held: energy {short:.0} short at {t} s"));
+            }
+            if (theirs >= next || could >= their_lab) && paid_in <= one && lab_e.is_none() {
                 let v: Vec<i32> = up.iter().copied().filter(|&i| self.def(i).is_some_and(|d| tier(d) == next)).collect();
                 return Some((
                     format!(
@@ -2768,7 +2767,7 @@ impl Brain {
         let mut skip: Vec<i32> =
             self.no_job.borrow().iter().filter(|(k, v)| k.0 == b.id && **v == news).map(|(k, _)| k.1).collect();
         let known = skip.len();
-        while let Some((why, only)) = self.decided(g, eco, b, h, &skip) {
+        while let Some((why, only)) = self.decided(g, eco, bid, b, h, &skip) {
             let names: Vec<&str> = only.iter().filter_map(|&o| self.def(o)).map(|d| d.name.as_str()).collect();
             g.log(&format!("[ANV-DECIDE] f={} u={bid} {why}: {}", g.frame, names.join(",")));
             let mut out = self.jobs_of(g, eco, bid, Some(&only));
@@ -2924,14 +2923,14 @@ impl Brain {
         // is the one that has answered most by then. The quickest alone over all our builders was a wind turbine making
         // nearly nothing on a calm map, and the Advanced Bot Lab's wait grew from 57 to 712 energy short (sim es7; Comet
         // Catcher's wind 1-4)
-        let answers: Vec<(f32, f32)> = by
+        let answers: Vec<(f32, f32, f32)> = by
             .iter()
             .flat_map(|ab| {
                 ab.options
                     .iter()
                     .filter_map(|&o| self.def(o))
                     .filter(|p| energy_rate(p, g) > 0.0 && p.weapons.is_empty() && !p.factory && !p.is_mex())
-                    .map(|p| (p.build_time / ab.build_speed.max(f32::EPSILON), energy_rate(p, g)))
+                    .map(|p| (p.build_time / ab.build_speed.max(f32::EPSILON), energy_rate(p, g), p.cost_e))
             })
             .collect();
         let answer = answers.iter().map(|x| x.0).fold(f32::INFINITY, f32::min);
@@ -2953,7 +2952,14 @@ impl Brain {
             // and what the converters burn above their level into metal kept: they burn less, the store does not fall
             thrown += eco.e_conv.get(t).copied().unwrap_or(0.0);
             drawn = if (t as f32) < secs { (drawn + rate).min(total) } else { drawn - make };
-            let answered = answers.iter().map(|&(a, r)| r * (t as f32 + 1.0 - a).max(0.0)).fold(0.0, f32::max);
+            // net of its own price: the producer draws its energy while it is built, like the job. Counted at its make
+            // alone, an Advanced Solar (5,000 energy) answered the Recluse's draw while the builders' own check refused
+            // that same Advanced Solar (`armadvsol@6s:43`); the Bot Lab began it on 746 in store and 672 income, and
+            // the store was empty 48 s later (sim es17 f=17655-17941, the stall stop gate at 9:58)
+            let answered = answers
+                .iter()
+                .map(|&(a, r, c)| r * (t as f32 + 1.0 - a).max(0.0) - c * ((t as f32 + 1.0) / a.max(1.0)).min(1.0))
+                .fold(0.0, f32::max);
             if e + thrown + answered - drawn < 0.0 {
                 return Some((t, drawn - e - thrown - answered));
             }
@@ -10021,6 +10027,12 @@ impl Brain {
                         faces.get(&def).copied().unwrap_or(v).max(0.0) + 1.0,
                     ),
                 );
+                // the unit begun is news to the frame's forecast: the next lab in this round reads its draw (`eco_read`
+                // counts a lab whose order is on its way). Read from the frame's one forecast, the Vehicle Plant's
+                // Janus and the Bot Lab's Recluse were each checked without the other at f=17655, each fit alone, and
+                // the energy store ran out 48 s later (sim es17, the stall stop gate at 9:58)
+                *self.eco_at.borrow_mut() = None;
+                self.eco_own.borrow_mut().clear();
                 g.log(&format!(
                     "[ANV-FAC] f={} execute {} {} v={:.3} face={:.3} pM={:.2} useM={:.2} over={:.1} room={:.0} raid={:.0} meet={:.0} lives={} dead={} held={:.2} en={:.0} {} | {}{}",
                     g.frame, self.def(def).map(|d| d.name.as_str()).unwrap_or("?"), what, v, faces.get(&def).copied().unwrap_or(v), eco.p_m, eco.use_m,
