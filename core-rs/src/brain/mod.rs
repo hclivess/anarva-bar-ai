@@ -3638,7 +3638,7 @@ impl Brain {
     /// Every order of the Brain passes here with the part that gives it, and goes out only from the unit's commander
     /// (`commander`); any other part's is refused, never sent, and counted for `[ANV-CHAIN]` (part > commander). Two
     /// parts under one commander act through it: the economy's yard keeping a builder out of a lab's yard (its own
-    /// build order's step), and the army's fire (micro's aim) on any unit of the army's, whichever of its parts moves it:
+    /// build order's step), safety's cloak on any unit (it changes no order its commander gave), and the army's fire (micro's aim) on any unit of the army's, whichever of its parts moves it:
     /// the part moving it says where, fire says at what (sim chain4: 276 aims refused on chasing units, lost at 23:14). Sim chain1 14:00,
     /// before: micro and the army loop moved the same units 89 and 74 times a minute, safety ordered builders 43
     /// A refusal is insubordination, a part ordering a unit not under it, and ends the game at once (owner,
@@ -3648,6 +3648,7 @@ impl Brain {
         let cmd = self.commander(u);
         let ok = from == cmd
             || (from == "yard" && cmd == "job")
+            || from == "cloak"
             || (from == "aim" && matches!(cmd, "army" | "micro" | "hunt" | "raid" | "scout"));
         if !ok {
             *self.chain_n.borrow_mut().entry((from, cmd)).or_insert(0) += 1;

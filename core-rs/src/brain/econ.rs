@@ -105,6 +105,9 @@ pub struct Eco {
     pub base: std::rc::Rc<super::sim::State>,
     pub gap_e: std::rc::Rc<Vec<f32>>,
     pub gap_m: std::rc::Rc<Vec<f32>>,
+    /// the baseline forecast's energy store at each whole second (`sim::Out::e_path`): what a new job's draw is set
+    /// against (`e_unpaid`)
+    pub e_path: std::rc::Rc<Vec<f32>>,
     /// the baseline forecast's energy/s thrown away (or burned into a full metal store) at each whole second
     /// (`sim::Out::e_spill`): what a new converter would turn into metal
     pub e_thrown: std::rc::Rc<Vec<f32>>,
@@ -648,6 +651,7 @@ impl Brain {
         eco.run_plan = planned;
         eco.spill_e = mean(&out.e_spill, 0.0, now) * now;
         eco.base = std::rc::Rc::new(base);
+        eco.e_path = std::rc::Rc::new(out.e_path.clone());
         eco.gap_e = std::rc::Rc::new(out.e_gap);
         eco.e_thrown = std::rc::Rc::new(out.e_spill.clone());
         eco.run_now = now;
@@ -2811,7 +2815,49 @@ impl Brain {
         g.unit_order_count(lab) > 0 || g.build_on_way(lab)
     }
 
-    /// The jobs of the options given (every option: None), each at its sites, priced and ordered
+    /// The energy a job would leave unpaid: begun now by builder `b`, it draws its energy at `b`'s build power until it
+    /// stands, against the baseline forecast's store at each second (`Eco::e_path`, every other job and producer
+    /// counted); the first second the store would go below nothing, and by how much. A producer counts its make from
+    /// the second it stands. The stop gate's own condition (an energy stall), checked before the job is begun, not after: sim chain3 f=11356 the commander began a Light Laser Tower under "nothing short", the
+    /// price of energy read at its floor (pE=0.017) from a forecast without it; its 85 e/s on top of 351 for the
+    /// builds already going took the store 681 -> 0 by f=11851 while the forecast at 6:20 showed it empty at 6:35. The
+    /// oldest job is paid first in a shortage (`sim::Flow::rank`), so its cost fell on the younger jobs, which the pick
+    /// never counted. The same-map 1v1 winners held 754-1,046 energy at 6:00 on 260-290 income (runs/replays.db)
+    pub fn e_unpaid(&self, g: &Game, eco: &Eco, b: &Def, d: &Def) -> Option<(usize, f32)> {
+        // a producer pays back what it drew once it stands (its make, from then on); exempt, seven Advanced Solars begun
+        // together drew 350 e/s and emptied the store they were to fill (sim stall3 f=18901, 10:30)
+        let make = energy_rate(d, g).max(0.0);
+        let secs = d.build_time / b.build_speed.max(f32::EPSILON);
+        let rate = d.cost_e / secs.max(f32::EPSILON);
+        // what it drew is gone from the store for the rest of the run, not only while it is built (sim stall1 f=7200: the
+        // commander's extractor, 83 e/s for 6 s, set against the store only while it stood, on a baseline already
+        // drawing 226 e/s on 191 income: 1,035 -> 497 in 5 s, empty at 4:15)
+        // within the time it can still answer: the job, then the quickest energy producer this builder puts up. A store
+        // empty past that is answered by the producer built in the meantime; read over the whole forecast, every
+        // extractor waited on a lab's draw minutes ahead (sim stall2: 4.3 metal/s at 1:00, was 8.9; lost at 16:28)
+        let answer = b
+            .options
+            .iter()
+            .filter_map(|&o| self.def(o))
+            .filter(|p| energy_rate(p, g) > 0.0 && p.weapons.is_empty() && !p.factory && !p.is_mex())
+            .map(|p| p.build_time / b.build_speed.max(f32::EPSILON))
+            .fold(f32::INFINITY, f32::min);
+        let window = secs + if answer.is_finite() { answer } else { 0.0 };
+        let mut drawn = 0.0;
+        for (t, e) in eco.e_path.iter().enumerate() {
+            if t as f32 > window {
+                break;
+            }
+            drawn = if (t as f32) < secs { (drawn + rate).min(d.cost_e) } else { drawn - make };
+            if e - drawn < 0.0 {
+                return Some((t, drawn - e));
+            }
+        }
+        None
+    }
+
+    /// The jobs of the options given (every option: None), each at its sites, priced and ordered; an option whose draw
+    /// would empty the energy store before an energy producer could answer it waits (`e_unpaid`, `[ANV-EWAIT]`)
     pub fn jobs_of(&self, g: &Game, eco: &Eco, bid: i32, only: Option<&[i32]>) -> Vec<Pick> {
         let mut tj = std::time::Instant::now();
         self.site_miss.borrow_mut().clear();
@@ -2853,6 +2899,28 @@ impl Brain {
             .chain(b.options.iter().copied().filter(|&o| self.def(o).is_none_or(|d| !d.factory)))
             .filter(|o| only.is_none_or(|v| v.contains(o)))
             .collect();
+        // the economy's energy share: a job whose draw would empty the store waits, its option not weighed (`e_unpaid`);
+        // each one held logged with the second the store would empty and by how much
+        let mut wait = Vec::new();
+        let opts: Vec<i32> = opts
+            .into_iter()
+            .filter(|&o| match self.def(o).and_then(|d| self.e_unpaid(g, eco, b, d).map(|w| (d, w))) {
+                Some((d, (t, short))) => {
+                    wait.push(format!("{}@{t}s:{short:.0}", d.name));
+                    false
+                }
+                None => true,
+            })
+            .collect();
+        if !wait.is_empty() {
+            g.log(&format!(
+                "[ANV-EWAIT] f={} u={bid} e={:.0} path={} waits: {}",
+                g.frame,
+                eco.e_cur,
+                eco.e_path.iter().step_by(10).take(8).map(|e| format!("{e:.0}")).collect::<Vec<_>>().join(","),
+                wait.join(" ")
+            ));
+        }
         for &opt in &opts {
             // the pick is cut for this frame (`may_miss`): its finds are kept, the rest is looked at next frame
             if self.budget.cut() {
@@ -4415,8 +4483,10 @@ impl Brain {
                 && outranging.is_empty()
                 && (if fighting { fleeing && outpaces } else { in_reach || fleeing || coming || outpaces })
             {
-                // an earlier fight order would walk it on: idle, it stops where it is
-                if matches!(o.job, Job::None | Job::Fight(_)) {
+                // an earlier fight order would walk it on: idle, it stops where it is. Only a unit safety commands (its
+                // fight): an idle builder is the economy's, which gives its next order (sim stall2 f=7530: the commander,
+                // idle under the economy, stopped by safety)
+                if matches!(o.job, Job::None | Job::Fight(_)) && self.commander(id) == "safe" {
                     if self.chain(g, id, "safe") {
                         g.stop(id);
                     }
@@ -4829,7 +4899,7 @@ impl Brain {
                 // a walk out it was on ends here: the pick gives it its work again instead of the move it carried. Only
                 // the walk is stopped: a job it holds is not the walk's order
                 if self.leave_to.contains_key(&id) {
-                    if o.job == Job::None {
+                    if o.job == Job::None && self.commander(id) == "safe" {
                         if self.chain(g, id, "safe") {
                             g.stop(id);
                         }
@@ -4873,7 +4943,7 @@ impl Brain {
                 if !seen_by && eco.e_cur >= need && worth > cost {
                     hide.push(id);
                     if !o.cloaked {
-                        if self.chain(g, id, "safe") {
+                        if self.chain(g, id, "cloak") {
                             g.cloak(id, true);
                         }
                         g.log(&format!(
@@ -5083,7 +5153,7 @@ impl Brain {
             .collect();
         for (id, why) in &off {
             let Some(o) = self.world.own.get(id) else { continue };
-            if self.chain(g, *id, "safe") {
+            if self.chain(g, *id, "cloak") {
                 g.cloak(*id, false);
             }
             g.log(&format!("[ANV-CLOAK] f={} #{id} off at ({:.0},{:.0}) {why}", g.frame, o.pos.x, o.pos.z));
