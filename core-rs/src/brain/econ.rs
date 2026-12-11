@@ -111,6 +111,8 @@ pub struct Eco {
     /// the baseline forecast's energy/s thrown away (or burned into a full metal store) at each whole second
     /// (`sim::Out::e_spill`): what a new converter would turn into metal
     pub e_thrown: std::rc::Rc<Vec<f32>>,
+    /// the baseline forecast's energy/s burned by the converters into metal kept, at each whole second (`sim::Out::e_conv`)
+    pub e_conv: std::rc::Rc<Vec<f32>>,
     /// the builders whose kept plans the baseline forecast counts (`sim_state_planned`): a pick by one reads its energy
     /// without its own (`eco_for`), whether or not the plan is still kept when it picks
     pub planned: std::rc::Rc<Vec<i32>>,
@@ -321,18 +323,23 @@ impl Brain {
         }
         let mut kept = self.eco_own.borrow_mut();
         kept.retain(|k| k.0 == g.frame);
-        let (path, thrown) = match kept.iter().find(|k| k.1 == bid) {
-            Some(k) => (k.2.clone(), k.3.clone()),
+        let (path, thrown, conv) = match kept.iter().find(|k| k.1 == bid) {
+            Some(k) => (k.2.clone(), k.3.clone(), k.4.clone()),
             None => {
-                let out = self.sim_state_planned(g, eco, Some(bid)).run(self.horizon(g));
-                let v = (std::rc::Rc::new(out.e_path), std::rc::Rc::new(out.e_spill));
-                kept.push((g.frame, bid, v.0.clone(), v.1.clone()));
+                // with its gaps: the thrown and converted energy are recorded only then (`State::gaps`), and run without,
+                // every builder holding a plan read none thrown
+                let mut st = self.sim_state_planned(g, eco, Some(bid));
+                st.gaps = true;
+                let out = st.run(self.horizon(g));
+                let v = (std::rc::Rc::new(out.e_path), std::rc::Rc::new(out.e_spill), std::rc::Rc::new(out.e_conv));
+                kept.push((g.frame, bid, v.0.clone(), v.1.clone(), v.2.clone()));
                 v
             }
         };
         let mut e = eco.clone();
         e.e_path = path;
         e.e_thrown = thrown;
+        e.e_conv = conv;
         e
     }
 
@@ -687,6 +694,7 @@ impl Brain {
         eco.e_path = std::rc::Rc::new(out.e_path.clone());
         eco.gap_e = std::rc::Rc::new(out.e_gap);
         eco.e_thrown = std::rc::Rc::new(out.e_spill.clone());
+        eco.e_conv = std::rc::Rc::new(out.e_conv.clone());
         eco.run_now = now;
         eco.gap_m = std::rc::Rc::new(out.m_gap);
         eco
@@ -2942,6 +2950,8 @@ impl Brain {
                 break;
             }
             thrown += eco.e_thrown.get(t).copied().unwrap_or(0.0);
+            // and what the converters burn above their level into metal kept: they burn less, the store does not fall
+            thrown += eco.e_conv.get(t).copied().unwrap_or(0.0);
             drawn = if (t as f32) < secs { (drawn + rate).min(total) } else { drawn - make };
             let answered = answers.iter().map(|&(a, r)| r * (t as f32 + 1.0 - a).max(0.0)).fold(0.0, f32::max);
             if e + thrown + answered - drawn < 0.0 {

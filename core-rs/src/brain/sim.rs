@@ -203,6 +203,11 @@ pub struct Out {
     /// the store threw away. A converter runs only on the stock above its level, so any new draw takes this first
     /// (self45 20:00: 34 converters on 2170 e/s into a full metal store while the advanced lab read `eFree=32.4`)
     pub e_spill: Vec<f32>,
+    /// energy/s at each second the converters turned into metal the store kept (`e_spill` holds the rest): burned only
+    /// above their level, so a new draw takes it before the store falls (econ.rs `e_unpaid_draw`). Uncounted, the
+    /// Advanced Solar waited 29 short at 40 s on a forecast that never fell below the converters' level of 1,388 with
+    /// the store full (sim es14 f=10861), and the metal piled to the cap by 7:00 (the spill stop gate)
+    pub e_conv: Vec<f32>,
 }
 
 /// A builder of a crew run: the pool job it is busy with, the pool job it last stood at, whether a constructor
@@ -702,9 +707,9 @@ impl State {
             out.m_waste += (m - s.m_sto).max(0.0);
             out.e_waste += (e - s.e_sto).max(0.0);
             let spill = (m - s.m_sto).max(0.0) / dt.max(f32::EPSILON);
-            let e_spill = ((e - s.e_sto).max(0.0)
-                + if s.conv_m_per_e > 0.0 { conv.min((m - s.m_sto).max(0.0) / s.conv_m_per_e) } else { 0.0 })
-                / dt.max(f32::EPSILON);
+            let conv_thrown = if s.conv_m_per_e > 0.0 { conv.min((m - s.m_sto).max(0.0) / s.conv_m_per_e) } else { 0.0 };
+            let e_spill = ((e - s.e_sto).max(0.0) + conv_thrown) / dt.max(f32::EPSILON);
+            let e_conv = (conv - conv_thrown).max(0.0) / dt.max(f32::EPSILON);
             s.m = m.clamp(0.0, s.m_sto);
             s.e = e.clamp(0.0, s.e_sto);
             rebuild |= moved;
@@ -720,6 +725,7 @@ impl State {
                 out.m_gap.push(m_gap);
                 out.m_spill.push(spill);
                 out.e_spill.push(e_spill);
+                out.e_conv.push(e_conv);
             }
             // a steady step: the stores where they were, no builder taken on or made, and either nothing moving at all (a
             // stall with nothing coming in: pace 0, every job stands as it is) or no job left to start, run or finish.
@@ -774,6 +780,7 @@ impl State {
                     out.m_gap.extend(std::iter::repeat_n(m_gap, n as usize));
                     out.m_spill.extend(std::iter::repeat_n(spill, n as usize));
                     out.e_spill.extend(std::iter::repeat_n(e_spill, n as usize));
+                    out.e_conv.extend(std::iter::repeat_n(e_conv, n as usize));
                 }
                 t += STEP * n;
             } else if let Some(ks) = (dt == STEP
@@ -879,6 +886,7 @@ impl State {
                         out.m_gap.extend(std::iter::repeat_n(m_gap, k as usize));
                         out.m_spill.extend(std::iter::repeat_n(spill, k as usize));
                     out.e_spill.extend(std::iter::repeat_n(e_spill, k as usize));
+                    out.e_conv.extend(std::iter::repeat_n(e_conv, k as usize));
                     }
                     t += STEP * k;
                 }

@@ -258,9 +258,9 @@ pub struct Brain {
     /// the economy read this frame, its baseline forecast run once (`eco`): every decision of the frame reads the same
     /// count, none runs it again
     pub eco_at: std::cell::RefCell<Option<(i32, econ::Eco)>>,
-    /// each builder's own energy path this frame, without its kept plan (`eco_for`): (frame, builder, e_path, e_spill)
+    /// each builder's own energy path this frame, without its kept plan (`eco_for`): (frame, builder, e_path, e_spill, e_conv)
     #[allow(clippy::type_complexity)]
-    pub eco_own: std::cell::RefCell<Vec<(i32, i32, std::rc::Rc<Vec<f32>>, std::rc::Rc<Vec<f32>>)>>,
+    pub eco_own: std::cell::RefCell<Vec<(i32, i32, std::rc::Rc<Vec<f32>>, std::rc::Rc<Vec<f32>>, std::rc::Rc<Vec<f32>>)>>,
     /// the immobile units we knew of at the last world read (ours, and the enemy's buildings), each with its def and place,
     /// and the frame one of them was last found gone: a removal can free a nearer square within its reach, so the sites
     /// kept whose search could reach its ground are searched again
