@@ -1441,8 +1441,20 @@ impl Brain {
     pub fn force_value_t(&self, d: &Def, n: f32, their_metal: f32) -> (f32, f32) {
         let c = self.force_ctx();
         let w_old = c.us.iter().find(|p| p.0 == d.id).map_or(0.0, |p| p.1);
+        let adds = self.dps_vs_k(d, w_old + n, &c.them);
+        // a unit that hurts nothing they field, nor any fighter their metal could answer with, adds no force: they need
+        // not shoot it, so its health shields nothing of ours. Counted by the square law, its health alone read as
+        // force: a Fighter `dps=0 fight=2425` against Cortex ground with no air, and Fighters and Construction
+        // Aircraft put up an Air Plant whose Banshees broke the composition gate (sim stall10 f=10561 `split=armap
+        // 2xarmca +armfig`, 10:00 army T1 air 17%; the 3 same-map 1v1 winners 0%)
+        if !c.them.is_empty()
+            && adds <= 0.0
+            && c.answer.iter().all(|&(i, _)| self.def(i).is_none_or(|r| self.dps_vs_k(d, n, &[(r.id, 1.0)]) <= 0.0))
+        {
+            return (self.raid_value_in(&c, d, n), 0.0);
+        }
         let with = Force {
-            dps: c.ours.dps + n * self.dps_vs_k(d, w_old + n, &c.them),
+            dps: c.ours.dps + n * adds,
             hp: c.ours.hp + n * d.health,
         };
         // what they already have hits the army with the new units in it: area damage takes more of a bigger clump

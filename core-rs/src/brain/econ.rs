@@ -3998,7 +3998,9 @@ impl Brain {
                         g.frame, d.name, o.pos.x, o.pos.z
                     ));
                     self.engaged.remove(&id);
-                    if self.chain(g, id, "safe") {
+                    // stopped only while safety still commands it: a unit the economy has already taken back is on
+                    // its job (sim comp1 f=23295: the commander stopped by safety under the economy, insubordination)
+                    if self.commander(id) == "safe" && self.chain(g, id, "safe") {
                         g.stop(id);
                     }
                     if let Some(o) = self.world.own.get_mut(&id) {
