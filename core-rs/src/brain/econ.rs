@@ -4644,7 +4644,12 @@ impl Brain {
                 let stake = self.at_stake(g, &eco, d);
                 let give = (taken / hp.max(f32::EPSILON)).min(1.0) * stake;
                 cover_why = format!(" chose={kill:.0}/{give:.0}");
-                kill > give
+                // ... set against staying, not against nothing: no unit walks off (the stay below), and a standing weapon
+                // never leaves, so staying under it gives the whole stake. Weighed as if staying cost nothing, the
+                // commander refused to fight one Exploiter (`chose=273/43516`), stood at its extractor under it for 15 s
+                // and the game was lost at 8:29 (sim es20 f=14803-15270)
+                let standing = foes.iter().all(|e| self.def(e.def).is_some_and(|ed| !ed.mobile));
+                standing || kill > give
             };
             // a walk out begun is walked: it turns back to fight only where the walk itself costs more than the fight
             // (`chased`), not because one of those firing on it left sight for a look. Judged afresh each look, the
@@ -5007,7 +5012,7 @@ impl Brain {
             if what == "stay" {
                 if g.frame - o.job_frame >= SLOW {
                     g.log(&format!(
-                        "[ANV-SAFE] f={} {} #{} stay at ({:.0},{:.0}) dps_in={dps_in:.0} t_die={t_die:.1} fire_at={fire_at:.1} foes={}{stay_why}{cover_why}",
+                        "[ANV-SAFE] f={} {} #{} stay at ({:.0},{:.0}) dps_in={dps_in:.0} t_die={t_die:.1} fire_at={fire_at:.1} t_kill={t_kill:.1} hp={hp:.0} wins={wins} kited={kited} chased={chased} pays={pays} foes={}{stay_why}{cover_why}",
                         g.frame, d.name, id, o.pos.x, o.pos.z, foes.len()
                     ));
                 }
@@ -5834,6 +5839,27 @@ impl Brain {
             .filter_map(|u| self.world.own.get(u))
             .map(|o| o.pos)
             .collect();
+        // a builder under a threat it has not been weighed under is news to its job, whatever it is doing: no unit of ours
+        // walks off (safety stays or fights), so the pick is what answers a foe that would kill it at its site, with the
+        // foe in the sites' risk (`exposure`). Left to safety, the commander built on at an extractor in their half for
+        // 18 s while their commander walked at it (`fire_at=18.3 wins=false` f=15630), and the game was lost at 9:11
+        // (sim es22). Once per new set of foes: the same set changes nothing the pick reads
+        let threats: BTreeMap<i32, Vec<i32>> = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done && !self.army.has(o.id) && !self.engaged.contains_key(&o.id))
+            .filter(|o| self.def(o.def).is_some_and(|d| d.builder && !d.factory && d.mobile))
+            .filter_map(|o| {
+                let (dps, mut who, _) = self.threat(g, o, &army);
+                who.sort_unstable();
+                (dps > 0.0).then_some((o.id, who))
+            })
+            .collect();
+        self.threat_weighed.retain(|id, _| threats.contains_key(id));
+        let new_threat = |o: &crate::world::Own| {
+            threats.get(&o.id).is_some_and(|w| self.threat_weighed.get(&o.id) != Some(w))
+        };
         let idle: Vec<i32> = self
             .world
             .own
@@ -5846,6 +5872,7 @@ impl Brain {
             .filter(|o| {
                 o.done
                     && (o.job == Job::None
+                        || new_threat(o)
                         // (a repairer as a helper: weighed again for a job that pays more than the health it gives back)
                         || matches!(o.job, Job::Assist(_) | Job::Repair(_)) && g.frame - o.job_frame >= SLOW
                         // a reclaim order is held once the slowest order yet could have arrived (`order_delay`, measured)
@@ -5878,16 +5905,21 @@ impl Brain {
                     .is_some_and(|d| d.builder && !d.factory && d.mobile)
             })
             .filter(|o| !self.army.has(o.id))
-            // one under fire, or with a raider coming at it, is the safety check's: it fights back or leaves, and picks
-            // again once the threat passes. Under fire alone, one that left a raider still on its way was idle at once
-            // and sent back out by the next pick, 15 frames later (rs173: 31 leaves from blip #18578, `mex=0` to 9:00)
-            .filter(|o| self.threat(g, o, &army).0 <= 0.0)
+            // one under fire, or with a raider coming at it, is weighed once for that threat (`new_threat`), then held to
+            // the job that answer gave until the foes change: weighed at every look, one that left a raider still on its
+            // way was sent back out by the next pick, 15 frames later (rs173: 31 leaves from blip #18578, `mex=0` to 9:00)
+            .filter(|o| !threats.contains_key(&o.id) || new_threat(o))
             // nor one in a fight it took on: the engine calls it idle when its fight order reaches the spot, which clears
             // the job, and the pick sent it off with the foe still there (rs183 f=5190: `fight` on a Gator at 387 at
             // f=5175, `energy:armtide@1560,1032` picked 15 frames later, and the Gator killed three Solars behind it)
             .filter(|o| !self.engaged.contains_key(&o.id))
             .map(|o| o.id)
             .collect();
+        for id in &idle {
+            if let Some(w) = threats.get(id) {
+                self.threat_weighed.insert(*id, w.clone());
+            }
+        }
         // the builders with nothing to do first, then the helpers, the longest unweighed first. A helper is building
         // already: weighing it again only asks whether a better job came up, so one helper is weighed a tick, the one
         // longest unweighed (a weighed helper's job_frame is reset, so they take turns). Weighed every slow update, 40

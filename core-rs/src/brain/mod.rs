@@ -682,6 +682,8 @@ pub struct Brain {
     /// bumped by what makes every builder's plan stale: a building or builder of ours lost or hit, a lab done
     /// builders whose plan a building lost made stale (`on_destroyed`): one with a job on its ground, and the nearest
     pub plan_lost: std::collections::BTreeSet<i32>,
+    /// builders weighed again for a threat, with the foes it was (`pick_all`): a new set is news to its job, the same is not
+    pub threat_weighed: BTreeMap<i32, Vec<i32>>,
     /// labs done (unit, frame), kept while a plan made before them stands (`Plan::labs_due`)
     pub labs_done: Vec<(i32, i32)>,
     /// constructors a lab of ours began (unit, lab, frame), kept while a plan made before them stands: the lab's
@@ -1338,6 +1340,7 @@ impl Brain {
             threat_fc: Default::default(),
             threat_hits: Default::default(),
             plan_lost: Default::default(),
+            threat_weighed: Default::default(),
             labs_done: Vec::new(),
             cons_begun: Vec::new(),
             wreck_gen: 0,
