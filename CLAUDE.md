@@ -27,6 +27,10 @@ you unable to track things???" / "one brain, one decision tree, no competing" / 
     - the tier choice spending what the builders count;
     - a builder parked in a lab's yard while the forecast counts the lab drawing (sim gateT 8:00: 63.7 m/s forecast
       against 29.9 spent).
+- **A chain of command** (owner: "DO YOU KNOW THE CONCEPT OF THE CHAIN OF COMMAND????"): command decides the plan and
+  gives every unit to one branch (economy, production, army, scouting) with its share; a branch orders only its own
+  units; units report up. Never a lock or a bid between peers. Design: [decision-chain.md](docs/wiki/decision-chain.md);
+  measured by `[ANV-CHAIN]` (`side`, `clash`), both to reach 0.
 - A unit never decides for itself. It reports what happened (an event); the round decides what changes and gives the
   orders.
 - What one branch takes, every other branch sees in the same round. Two choices that need the same resource are

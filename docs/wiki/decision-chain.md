@@ -1,0 +1,64 @@
+# The chain of command
+
+Owner, 2026-12-11: "ONE DECISION CHAIN" / "A USER DOESNT HAVE INDEPENDENT 10 DECISION CHAINS" / "DO YOU KNOW THE CONCEPT
+OF THE CHAIN OF COMMAND????"
+
+Orders go down one line and reports come up the same line. Nobody gives orders sideways. A clash between two below is
+decided by the one above them, never by the two between themselves.
+
+## The ranks
+
+**1. Command (`Brain::command`): one decision for the whole side, made like a player.**
+- It reads the reports: the economy, the scouting, the fights and what each pairing did (`Brain::did`).
+- It decides the plan: how the income splits between expanding, the army and tech; whether the army attacks, holds or
+  defends, and where; which lab kind; when to move up a tier.
+- It hands each branch below **what it has**:
+  - its units, so every unit of ours belongs to exactly one branch;
+  - its share of metal, energy and build power;
+  - its goal.
+- It runs when a report changes the picture (an event), never on a timer.
+
+**2. The branches: each one works only inside what command gave it.**
+- **Economy**: the builders and construction turrets command gave it, and the build share. It decides what each builds,
+  in one pass over all of them, against its share. It never touches a unit of another branch.
+- **Production**: the labs and the production share. It decides what each lab makes, in one pass over all labs.
+- **Army**: the fighters and the goal (attack, hold or defend there). It decides each unit's move and target together,
+  one decision per unit. Micro is part of this decision, not a second one.
+- **Commander**: our commander is given to one branch at a time (economy, army or defence) by command. The D-gun is
+  the army's or the defence's call while it is theirs.
+
+**3. Units: they carry out orders and report.**
+- A unit never decides. Idle, finished, hit, seen, died: each is a report up the line.
+- Danger is a report too. A builder under fire reports it. Its branch may move it within its own work. Taking it out of
+  its branch (to fight, to rescue) is command's decision, which moves the unit to the other branch.
+
+## The rules that keep it one chain
+
+- Every unit has one branch at a time, set only by command. A branch orders only its own units.
+- Every order goes out through one place (`Brain::order`), which refuses a branch ordering a unit that is not its own.
+  That is the gate: an order from outside the chain is a bug and is logged as one.
+- What a branch spends comes from its share. Command sets the shares from the forecast (`sim::State::run`), so the
+  branches cannot over-commit the same metal or energy between them.
+- Events only update state and mark who must decide again: command, or a branch.
+
+## What it replaces
+
+| Was | Becomes |
+|---|---|
+| `pick_next` (one builder per frame, each against a stale budget) | Economy: one pass over its builders, against its share |
+| `factories` (labs alone on a cached `Eco`) | Production: one pass over its labs, against its share |
+| `micro` and `army_loop` both moving the same members | Army: one decision per unit, the move and target together |
+| `safety`, `rescue`, `dgun`, `eat`, turret retasks in event handlers | reports up; command moves units between branches; the owning branch orders |
+| the tier choice and the plan each spending alone | command: the split and the tier |
+| `Brain::take` (c50cb09, a lock between peers) | removed: command assigns, nobody takes |
+
+## Moving over
+
+1. Command with unit ownership and shares, and `Brain::order` refusing orders from outside a unit's branch (logged).
+   At first the old parts run behind it, so every sideways order shows in the log.
+2. Economy and Production in one pass each, against their shares.
+3. Army with micro folded in.
+4. Safety, rescue, D-gun and eat turned into reports up, and command's reassignments.
+5. `take` and every leftover sideways order removed. A gate fails any order from outside the chain.
+
+An in-memory game is checked after every step.

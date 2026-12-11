@@ -2202,8 +2202,10 @@ impl Brain {
                 _ => {
                     // walked, and the raider given as its target: an attack-move lets the engine pick on the way (owner,
                     // 2026-12-04: "army should not use attack move, thats very noob")
+                    self.chain(u, "hunt");
                     g.move_to(u, e.pos, 0);
                     if self.aim.get(&u) != Some(&e.id) {
+                        self.chain(u, "hunt");
                         g.set_target(u, e.id);
                         self.aim.insert(u, e.id);
                     }
@@ -2247,6 +2249,7 @@ impl Brain {
         self.army.raid_leg = next;
         if let Some(p) = next {
             for &u in &party {
+                self.chain(u, "raid");
                 g.move_to(u, p, 0);
             }
         }
@@ -2409,11 +2412,13 @@ impl Brain {
                         match target {
                             Some((id, ..)) if p.d2(&spot) <= reach + footprint => {
                                 if self.aim.get(&u) != Some(&id) {
+                                    self.chain(u, "raid");
                                     g.set_target(u, id);
                                     self.aim.insert(u, id);
                                 }
                             }
                             _ if self.army.raid_leg.is_none() && g.unit_order_count(u) == 0 && p.d2(&spot) > reach => {
+                                self.chain(u, "raid");
                                 g.move_to(u, spot, 0);
                             }
                             _ => {}
@@ -2797,6 +2802,7 @@ impl Brain {
                 let first = legs.pop_front();
                 for &(u, _) in &party {
                     if let Some(p) = first {
+                        self.chain(u, "raid");
                         g.move_to(u, p, 0);
                     }
                     self.army.raid.insert(u, at);
@@ -3039,6 +3045,7 @@ impl Brain {
             ));
             self.army.scout = None;
             if let Some(t) = self.army.target {
+                self.chain(u, "scout");
                 g.move_to(u, t, 0);
             }
             return;
@@ -3313,6 +3320,7 @@ impl Brain {
         self.army.scout = Some((u, at, f));
         self.army.scout_last = self.world.own.get(&u).map(|o| (at, seen, o.def));
         self.army.scout_from = self.world.own.get(&u).map_or(at, |o| o.pos);
+        self.chain(u, "scout");
         g.move_to(u, at, 0);
         let name = self
             .world
@@ -6911,6 +6919,7 @@ impl Brain {
                     // fight order our Hammers on the move fired in 52 of 555 contacts with a clear shot, however old the order
                     // (rs248 13:00-18:00); the players' Hammers, moved with MOVE (2825 of 2884 orders to Hammers and Maces in
                     // the library's 1v1s), fired in 258 of 330 (deep capture d_cmd/d_pos/d_dmg)
+                    self.chain(u, "army");
                     g.move_to(u, at, 0);
                     self.army.slot.insert(u, at);
                     sent += 1;
@@ -6948,6 +6957,7 @@ impl Brain {
                     let Some(o) = self.world.own.get(&u) else { continue };
                     let step = self.def(o.def).map_or(0.0, |d| d.speed) * tick;
                     if o.pos.d2(&target) > step && g.unit_order_count(u) == 0 {
+                        self.chain(u, "army");
                         g.move_to(u, target, 0);
                     }
                 }
@@ -7006,6 +7016,7 @@ impl Brain {
             let off = sent.is_none_or(|p| p.d2(&at) > step);
             let short = sent.is_some() && o.pos.d2(&at) > step && g.unit_order_count(u) == 0;
             if off || short {
+                self.chain(u, "army");
                 g.move_to(u, at, 0);
                 kept.insert(u, at);
             } else if let Some(p) = sent {
@@ -7026,6 +7037,7 @@ impl Brain {
                         && Vec3 { x: o.1[0], y: o.1[1], z: o.1[2] }.d2(&t) == 0.0
                 });
                 if !on {
+                    self.chain(u, "army");
                     g.move_to(u, t, 0);
                 }
             }

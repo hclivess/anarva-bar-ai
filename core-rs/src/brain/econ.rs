@@ -3926,6 +3926,7 @@ impl Brain {
                         g.frame, d.name, o.pos.x, o.pos.z
                     ));
                     self.engaged.remove(&id);
+                    self.chain(id, "safe");
                     g.stop(id);
                     if let Some(o) = self.world.own.get_mut(&id) {
                         if matches!(o.job, Job::Fight(_)) && !self.rescue.contains_key(&id) {
@@ -3986,12 +3987,14 @@ impl Brain {
                                 let how = match first {
                                     Some(f) => {
                                         if !again {
+                                            self.chain(id, "safe");
                                             g.attack(id, f, 0);
                                         }
                                         format!("attack #{f}")
                                     }
                                     None => {
                                         if !again {
+                                            self.chain(id, "safe");
                                             g.move_to(id, to, 0);
                                         }
                                         "move".to_string()
@@ -4020,6 +4023,7 @@ impl Brain {
                                     "[ANV-RESCUE] f={} {} #{id} done at ({:.0},{:.0})",
                                     g.frame, name, pos.x, pos.z
                                 ));
+                                self.chain(id, "safe");
                                 g.stop(id);
                                 if let Some(o) = self.world.own.get_mut(&id) {
                                     o.job = Job::None;
@@ -4409,6 +4413,7 @@ impl Brain {
             {
                 // an earlier fight order would walk it on: idle, it stops where it is
                 if matches!(o.job, Job::None | Job::Fight(_)) {
+                    self.chain(id, "safe");
                     g.stop(id);
                 }
                 if g.frame - o.job_frame >= SLOW {
@@ -4820,6 +4825,7 @@ impl Brain {
                 // the walk is stopped: a job it holds is not the walk's order
                 if self.leave_to.contains_key(&id) {
                     if o.job == Job::None {
+                        self.chain(id, "safe");
                         g.stop(id);
                     }
                     left.push((id, None));
@@ -4861,6 +4867,7 @@ impl Brain {
                 if !seen_by && eco.e_cur >= need && worth > cost {
                     hide.push(id);
                     if !o.cloaked {
+                        self.chain(id, "safe");
                         g.cloak(id, true);
                         g.log(&format!(
                             "[ANV-CLOAK] f={} {} #{id} on at ({:.0},{:.0}) to ({:.0},{:.0}) t_go={t_go:.1} need_e={need:.0} e={:.0} worth={worth:.0} cost={cost:.0}",
@@ -4906,6 +4913,7 @@ impl Brain {
                     q.0 == crate::game::CMD_MOVE && q.1.len() >= 3 && Vec3 { x: q.1[0], y: q.1[1], z: q.1[2] }.d2(&to) == 0.0
                 });
             let at = if on { was.unwrap_or(g.frame) } else {
+                self.chain(id, "safe");
                 g.move_to(id, to, 0);
                 g.frame
             };
@@ -4919,6 +4927,7 @@ impl Brain {
                     .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
                     .map(|x| x.0);
                 if let Some(t) = best.filter(|t| self.aim.get(&id) != Some(t)) {
+                    self.chain(id, "safe");
                     g.set_target(id, t);
                     aimed.push((id, t));
                 }
@@ -4984,6 +4993,7 @@ impl Brain {
         // a Rover for 70 s after safety took over, as `hold` gives no order (rs176 f=4100-6185, STOP only at the end)
         for id in threatened {
             if self.rescue.remove(&id).is_some() {
+                self.chain(id, "safe");
                 g.stop(id);
             }
         }
@@ -5056,6 +5066,7 @@ impl Brain {
             .collect();
         for (id, why) in &off {
             let Some(o) = self.world.own.get(id) else { continue };
+            self.chain(*id, "safe");
             g.cloak(*id, false);
             g.log(&format!("[ANV-CLOAK] f={} #{id} off at ({:.0},{:.0}) {why}", g.frame, o.pos.x, o.pos.z));
         }
@@ -5605,6 +5616,7 @@ impl Brain {
             self.no_reach.push((pt, pos));
             self.walk_best.remove(&u);
             self.claims.retain(|c| c.2 != u);
+            self.chain(u, "job");
             g.stop(u);
             if let Some(o) = self.world.own.get_mut(&u) {
                 o.job = Job::None;
@@ -7954,6 +7966,7 @@ impl Brain {
                     if !self.take(g, bid, "job", v) {
                         return;
                     }
+                    self.chain(bid, "job");
                     g.guard(bid, lab, 0);
                     if let Some(o) = self.world.own.get_mut(&bid) {
                         o.job = Job::Assist(lab);
@@ -8009,6 +8022,7 @@ impl Brain {
                 if !self.take(g, bid, "job", 0.0) {
                     return;
                 }
+                self.chain(bid, "job");
                 g.repair(bid, fr, 0);
                 if let Some(o) = self.world.own.get_mut(&bid) {
                     o.job = Job::Assist(fr);
@@ -8044,6 +8058,7 @@ impl Brain {
                 if !self.take(g, bid, "job", 0.0) {
                     return;
                 }
+                self.chain(bid, "job");
                 g.repair(bid, fr, 0);
                 if let Some(o) = self.world.own.get_mut(&bid) {
                     o.job = Job::Assist(fr);
@@ -8156,8 +8171,10 @@ impl Brain {
             lead_rate.map_or("nothing pays".to_string(), |(lr, w)| format!("{w} rate={lr:.1}"))
         ));
         if raise {
+            self.chain(bid, "job");
             g.resurrect_feature(bid, f, 0);
         } else {
+            self.chain(bid, "job");
             g.reclaim_feature(bid, f, 0);
         }
         let queued = vec![p];
@@ -9745,6 +9762,7 @@ impl Brain {
                 idle_now.push((lid, None));
             }
             if let Some(&(v, def, what)) = picks.first().filter(|p| p.0 > 0.0) {
+                self.chain(lid, "lab");
                 g.produce(lid, def, 0);
                 self.fac_order.insert(
                     lid,
@@ -9931,6 +9949,7 @@ impl Brain {
         if !self.take(g, bid, "job", worth) {
             return false;
         }
+        self.chain(bid, "job");
         g.repair(bid, h, 0);
         if let Some(o) = self.world.own.get_mut(&bid) {
             o.job = Job::Repair(h);
@@ -10009,8 +10028,10 @@ impl Brain {
                 .filter(|(c, _)| *c == crate::game::CMD_GUARD)
                 .and_then(|(_, p)| p.first().map(|&t| t as i32))
                 .filter(|&t| t != lid);
+            self.chain(b, "eat");
             g.reclaim_unit(b, lid, 0);
             if let Some(t) = kept {
+                self.chain(b, "eat");
                 g.guard(b, t, crate::game::OPT_SHIFT);
             }
             if let Some(o) = self.world.own.get_mut(&b) {
@@ -10019,6 +10040,7 @@ impl Brain {
             self.eaters.insert(b);
         }
         if let Some((w, _)) = walker {
+            self.chain(w, "eat");
             g.reclaim_unit(w, lid, 0);
             self.claims.retain(|c| c.2 != w);
             self.plan_next.remove(&w);

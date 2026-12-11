@@ -212,6 +212,7 @@ impl Brain {
             self.eye_send(g, u);
         } else if let Some(w) = pulse_weapon(d) {
             let stock = (w.reload * FPS) as i32;
+            self.chain(u, "eyes");
             g.custom(u, CMD_STOCKPILE, &[], 0);
             self.army.pulses.insert(u, g.frame + stock);
             g.log(&format!("[ANV-PULSE] f={} #{u} up: first stock ready f={}", g.frame, g.frame + stock));
@@ -349,10 +350,13 @@ impl Brain {
         let at = Vec3::new(at.x, g.elevation(at.x, at.z), at.z);
         match via {
             Some(w) => {
+                self.chain(u, "eyes");
                 g.move_to(u, Vec3::new(w.x, g.elevation(w.x, w.z), w.z), 0);
+                self.chain(u, "eyes");
                 g.move_to(u, at, crate::game::OPT_SHIFT);
             }
             None => {
+                self.chain(u, "eyes");
                 g.move_to(u, at, 0);
             }
         }
@@ -412,6 +416,7 @@ impl Brain {
         let n = pts.len() as f32;
         let mid = Vec3 { x: pts.iter().map(|p| p.1.x).sum::<f32>() / n, y: 0.0, z: pts.iter().map(|p| p.1.z).sum::<f32>() / n };
         let Some(&(m, _)) = pts.iter().min_by(|a, b| a.1.d2(&mid).total_cmp(&b.1.d2(&mid)).then(a.0.cmp(&b.0))) else { return };
+        self.chain(u, "eyes");
         g.guard(u, m, 0);
         self.army.jam_to.insert(u, (m, g.frame));
         g.log(&format!("[ANV-JAMMER] f={} #{u} walks with #{m} of {} (middle {:.0},{:.0})", g.frame, pts.len(), mid.x, mid.z));
@@ -468,6 +473,7 @@ impl Brain {
                 continue;
             };
             g.dgun_pos(u, at);
+            self.chain(u, "eyes");
             g.custom(u, CMD_STOCKPILE, &[], 0);
             self.army.pulses.insert(u, f + (w.reload * FPS) as i32);
             self.army.pulse_key = None;

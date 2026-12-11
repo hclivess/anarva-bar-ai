@@ -589,6 +589,14 @@ impl Brain {
         v
     }
 
+    /// The ground the buildings claimed (`claims`) take, as a key: what each is and where, not who builds it (a builder
+    /// swapped on a claim moves no ground). Bounded by the builders: one claim each
+    pub fn claims_ground(&self) -> u64 {
+        self.claims.iter().fold(0u64, |h, c| {
+            h.wrapping_mul(1_000_003) ^ (c.0 as u32 as u64) << 32 ^ c.1.x.to_bits() as u64 ^ (c.1.z.to_bits() as u64).rotate_left(16)
+        })
+    }
+
     /// The key `walls_kept` keeps its answers under: our grounds as they stand (`own_bodies`)
     pub fn grounds_key(blocks: &[Rect2]) -> u64 {
         use std::hash::{Hash, Hasher};
@@ -663,7 +671,7 @@ impl Brain {
         // gone (`wrecks_gone`). A wreck come or an enemy seen only takes ground; keyed by every death and every enemy seen
         // (`wreck_gen`, `enemy_gen`), a search that had found no Advanced Solar site out to 8,051 was walked again ring by
         // ring at each pick, 20.6 ms of a 37 ms frame (v1a04 replayed, f=34201)
-        let ground = (self.base_gen, self.wrecks_gone.get());
+        let ground = (self.base_gen, self.wrecks_gone.get(), self.claims_ground());
         let failed = self
             .site_fail
             .borrow()
@@ -677,7 +685,11 @@ impl Brain {
         // of ours begun, a wreck come, a lab's site held) is in the key. Worked out afresh at each pick, the lanes, the
         // wall floods and the side searches after the engine's answer were 28 ms of a 37 ms frame for two Energy
         // Converter picks from home (v1a04 replayed, 12:00)
-        let taken = (self.base_gen, self.wreck_gen, self.lab_sites.borrow().len());
+        // and the buildings other builders are on their way to put up (`claims_ground`): they take ground as `own_bodies`
+        // counts it. Left out of the key, the site kept for the first builder's Solar was given to the next three in the
+        // frames after its claim, four builders and the commander walking ~1,000 to one Solar at (904,3080) while the metal
+        // store filled (sim gateU f=20821-20836, 2,266 metal thrown 11:30-13:00)
+        let taken = (self.base_gen, self.wreck_gen, self.lab_sites.borrow().len(), self.claims_ground());
         let kept = self
             .site_ok
             .borrow()
@@ -1194,6 +1206,7 @@ impl Brain {
     pub fn build_order(&self, g: &mut Game, u: i32, def: i32, pos: Vec3) -> i32 {
         let facing = self.facing_for(def, pos);
         let opt = self.stand_clear(g, u, def, pos);
+        self.chain(u, "job");
         g.build(u, def, pos, facing, opt)
     }
 
@@ -1252,6 +1265,7 @@ impl Brain {
                 to.x = p.0;
                 to.z = p.1;
                 to.y = g.elevation(p.0, p.1);
+                self.chain(u, "yard");
                 g.move_to(u, to, 0);
                 g.log(&format!(
                     "[ANV-YARD] f={} u={u} {} stands at {:.0},{:.0} out of a lab's yard (would stop at {:.0},{:.0})",

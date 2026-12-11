@@ -66,6 +66,38 @@ pub struct Own {
     pub by: &'static str,
     /// what the holder's task is worth, in metal-equivalent: another part takes the unit only with more
     pub task_v: f32,
+    /// the branch of the chain of command the unit belongs to (`Brain::assign`): only that branch orders it
+    pub branch: Branch,
+}
+
+/// The branches of the chain of command (docs/wiki/decision-chain.md): command gives every unit of ours to one of them,
+/// and only that branch orders it. `None`: not given (a building with nothing to order, or not finished)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum Branch {
+    #[default]
+    None,
+    /// builders and construction turrets: what is built, repaired, reclaimed
+    Economy,
+    /// the labs: what is made
+    Production,
+    /// the fighters: where they go and what they shoot
+    Army,
+    /// radar planes, scouts, jammers and stockpilers: where they look
+    Scouting,
+}
+
+impl Branch {
+    /// The branch a part of the Brain orders for (the `from` an order is tagged with, `Brain::chain`). A part that is no
+    /// branch (safety, rescue, the D-gun) is `None`: every order it gives is from outside the chain
+    pub fn of(from: &str) -> Branch {
+        match from {
+            "job" | "eat" | "nano" | "yard" => Branch::Economy,
+            "lab" => Branch::Production,
+            "army" | "micro" | "hunt" | "raid" | "scout" => Branch::Army,
+            "eyes" => Branch::Scouting,
+            _ => Branch::None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -241,6 +273,7 @@ impl World {
             capture: 0.0,
             by: "",
             task_v: 0.0,
+            branch: Branch::None,
         });
         if done {
             if let Some(o) = self.own.get_mut(&id) {

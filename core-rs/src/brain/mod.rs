@@ -77,7 +77,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::defs::{Def, Defs};
 use crate::game::{Game, Vec3};
 use crate::setup::Setup;
-use crate::world::{Job, World};
+use crate::world::{Branch, Job, World};
 
 /// The engine's unit slow-update period (UNIT_SLOWUPDATE_RATE, frames): orders given faster than this act no sooner.
 pub const SLOW: i32 = 15;
@@ -222,13 +222,13 @@ pub struct Brain {
     /// that is absent from the line was either never valued or had nowhere to go (rs114: the Converter missing from
     /// every pick after 3:40 with energy wasted, and the log could not say which)
     pub site_miss: std::cell::RefCell<std::collections::BTreeSet<i32>>,
-    /// a site search that found nothing, per def: the ground it was asked on (our base, and the wrecks gone: what can open ground), where
+    /// a site search that found nothing, per def: the ground it was asked on (our base, the wrecks gone and the claimed ground: what can open ground), where
     /// and how far. Asked again on the same ground, as near and no farther, it finds nothing again (vs103 replayed,
     /// 15:00: an Advanced Solar searched in every pick with no site, 100 wall checks and 29 ms on one frame)
-    pub site_fail: std::cell::RefCell<BTreeMap<i32, ((u64, u64), Vec3, f32)>>,
-    /// def -> the site found last, from where, on what ground (`base_gen`, a wreck come, the lab sites held): one from
+    pub site_fail: std::cell::RefCell<BTreeMap<i32, ((u64, u64, u64), Vec3, f32)>>,
+    /// def -> the site found last, from where, on what ground (`base_gen`, a wreck come, the lab sites held, the claimed ground): one from
     /// the same place on the same ground is that site again at any radius that reaches it (`Brain::site`)
-    pub site_ok: std::cell::RefCell<BTreeMap<i32, ((u64, u64, usize), Vec3, Vec3)>>,
+    pub site_ok: std::cell::RefCell<BTreeMap<i32, ((u64, u64, usize, u64), Vec3, Vec3)>>,
     /// `walls_any`'s answers (`walls_kept`): the hash of our grounds (`own_bodies`) last seen and those grounds, and per
     /// walker widths and footprint the answer with the ground it read. A pocket is a fact of those grounds and the
     /// footprint alone, so it is asked again only when a ground within its reach came or went; the same Construction
@@ -310,6 +310,12 @@ pub struct Brain {
     /// how they ended (`search_end`): a job given, help, reclaim, nothing while helping, or cut by the frame's share
     pub search_ends: std::cell::RefCell<BTreeMap<(i32, &'static str), u32>>,
     /// each finished lab's yard, read once (its facing is fixed from its birth): (centre, half x, half z). See `build_order`
+    /// unit -> the part of the Brain that gave it its last order, until the unit reports back (idle): a second part
+    /// ordering it before that is a clash (`chain`). Bounded by our units: removed when one dies
+    pub chain_by: std::cell::RefCell<BTreeMap<i32, &'static str>>,
+    /// the minute's orders from outside a unit's branch (`side`: part, branch) and clashes (part, part before), for
+    /// `[ANV-CHAIN]`: the measure the chain of command is moved over by (docs/wiki/decision-chain.md)
+    pub chain_n: std::cell::RefCell<BTreeMap<(&'static str, &'static str, bool), u32>>,
     pub yards: std::cell::RefCell<BTreeMap<i32, (Vec3, f32, f32)>>,
     pub plan_paths: std::cell::RefCell<crate::det::HashMap<Vec<(i32, u32, u32)>, std::rc::Rc<(Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>)>>>,
     /// the tower sites a pick cut short already walked, by tower kind: its best site and the frames standing (cleared when
@@ -1222,6 +1228,8 @@ impl Brain {
             searches: Default::default(),
             search_ends: Default::default(),
             yards: Default::default(),
+            chain_by: Default::default(),
+            chain_n: Default::default(),
             tower_seen: Default::default(),
             tower_inputs: Default::default(),
             own_lists_cache: std::cell::RefCell::new((u64::MAX, Default::default())),
@@ -2941,6 +2949,18 @@ impl Brain {
                     if ob.is_empty() { "-".to_string() } else { ob.join(",") }
                 }
             ));
+            // the minute's orders from outside the chain of command and clashes (`chain`)
+            {
+                let mut n = self.chain_n.borrow_mut();
+                let side: Vec<String> = n.iter().filter(|(k, _)| !k.2).map(|(k, c)| format!("{}>{}:{c}", k.0, k.1)).collect();
+                let clash: Vec<String> = n.iter().filter(|(k, _)| k.2).map(|(k, c)| format!("{}/{}:{c}", k.0, k.1)).collect();
+                g.log(&format!(
+                    "[ANV-CHAIN] f={f} side={} clash={}",
+                    if side.is_empty() { "-".to_string() } else { side.join(",") },
+                    if clash.is_empty() { "-".to_string() } else { clash.join(",") }
+                ));
+                n.clear();
+            }
             self.ev_n = [0; 32];
             self.ev_ns = [0; 32];
             self.ev_max = [0; 32];
@@ -3190,9 +3210,11 @@ impl Brain {
                 if let Some(o) = self.world.own.get_mut(&t) {
                     o.job = Job::Assist(u);
                 }
+                self.chain(t, "nano");
                 g.repair(t, u, 0);
                 let back = labs.iter().min_by(|a, b| a.1.d2(&tp).total_cmp(&b.1.d2(&tp))).map(|l| l.0);
                 if let Some(l) = back {
+                    self.chain(t, "nano");
                     g.guard(t, l, crate::game::OPT_SHIFT);
                 }
                 if let Some(o) = self.world.own.get_mut(&t) {
@@ -3424,6 +3446,8 @@ impl Brain {
         let Some(d) = self.def(def).cloned() else {
             return;
         };
+        // command gives it to its branch: only that branch orders it (`chain`)
+        self.assign(u, &d);
         g.log(&format!(
             "[ANV] built {} t={}s",
             d.name,
@@ -3534,10 +3558,12 @@ impl Brain {
                 })
                 .map(|q| q.id);
             if let Some(fr) = frame {
+                self.chain(u, "nano");
                 g.repair(u, fr, 0);
                 g.log(&format!("[ANV-NANO] f={} #{u} builds lab frame #{fr}, then the lab it guards", g.frame));
             }
             if let Some((l, lp)) = lab {
+                self.chain(u, "nano");
                 g.guard(u, l, if frame.is_some() { crate::game::OPT_SHIFT } else { 0 });
                 // the frame its guard was given: it lands `order_delay` later, and till then the turret has no order and
                 // is not idle (`factories`, the idle turrets eaten)
@@ -3559,6 +3585,43 @@ impl Brain {
         }
         // an eye is sent to look, a pulse starts its stock: neither joins the army nor builds
         self.eyes_done(g, u, &d);
+    }
+
+    /// Command gives a finished unit to its branch, from what it is (docs/wiki/decision-chain.md): a lab to production,
+    /// a builder (the commander too: it builds first, rs126) to the economy, a radar plane, scout, jammer or stockpiler
+    /// to scouting, any other armed mobile unit to the army. A building with nothing to order stays with none
+    pub fn assign(&mut self, u: i32, d: &Def) {
+        let b = if d.factory {
+            Branch::Production
+        } else if d.builder {
+            Branch::Economy
+        } else if eyes::is_eye(d) || eyes::is_jam(d, self.defs.radar_cell) || eyes::pulse_weapon(d).is_some() {
+            Branch::Scouting
+        } else if d.mobile && d.is_armed() {
+            Branch::Army
+        } else {
+            Branch::None
+        };
+        if let Some(o) = self.world.own.get_mut(&u) {
+            o.branch = b;
+        }
+    }
+
+    /// Every order of the Brain is tagged here with the part that gives it, before it goes out. Counted for
+    /// `[ANV-CHAIN]`: `side`, the part is not the unit's branch (an order from outside the chain of command); `clash`, a
+    /// second part orders the unit before it reported back on the first's order (owner, 2026-12-11: "A USER DOESNT HAVE
+    /// INDEPENDENT 10 DECISION CHAINS"; micro and the army loop moved the same members, safety and eat replaced builders'
+    /// orders). The measure the old parts are moved into the chain by, until both are 0
+    pub fn chain(&self, u: i32, from: &'static str) {
+        let owner = self.world.own.get(&u).map_or(Branch::None, |o| o.branch);
+        let mut n = self.chain_n.borrow_mut();
+        if Branch::of(from) != owner {
+            *n.entry((from, branch_name(owner), false)).or_insert(0) += 1;
+        }
+        let mut by = self.chain_by.borrow_mut();
+        if let Some(was) = by.insert(u, from).filter(|w| *w != from) {
+            *n.entry((from, was, true)).or_insert(0) += 1;
+        }
     }
 
     /// One holder per unit, one decision tree (owner, 2026-12-11: "one brain, one decision tree, no competing"). A part
@@ -3644,6 +3707,8 @@ impl Brain {
                 o.job_frame = g.frame;
                 // idle, its task is over: free for any part of the tree (`take`)
                 o.by = "";
+                // and it reported back: the next order is no clash (`chain`)
+                self.chain_by.borrow_mut().remove(&u);
                 o.task_v = 0.0;
                 // a walk out ends with its move
                 self.leave_to.remove(&u);
@@ -3770,6 +3835,7 @@ impl Brain {
                         at.x,
                         at.z
                     ));
+                    self.chain(b, "job");
                     g.stop(b);
                     self.plan_lost.insert(b);
                     if let Some(o) = self.world.own.get_mut(&b) {
@@ -3831,6 +3897,7 @@ impl Brain {
             }
         }
         self.army.leave(u);
+        self.chain_by.borrow_mut().remove(&u);
         *self.force_cache.borrow_mut() = None;
         self.claims.retain(|c| c.2 != u);
         self.fac_order.remove(&u);
@@ -3970,6 +4037,7 @@ impl Brain {
             if !self.take(g, cid, "dgun", v) {
                 return;
             }
+            self.chain(cid, "dgun");
             g.manual_fire(cid, id);
             self.dgun_at = f;
             let name = self
@@ -4795,6 +4863,7 @@ impl Brain {
         // each unit's target, sent only when its pick changed: BAR's set-target holds through move and fight orders and
         // is dropped by the game only when the target dies or leaves sight and radar (`unit_target_on_the_move.lua`)
         for (u, e, note) in aims {
+            self.chain(u, "micro");
             g.set_target(u, e);
             self.aim.insert(u, e);
             self.ctr.aimed += 1;
@@ -4805,6 +4874,7 @@ impl Brain {
         self.aim.retain(|u, e| own.contains_key(u) && enemies.get(e).is_some_and(|x| x.los || x.radar));
         for (u, to, note) in steps {
             // walked, as the army's places are (a fight order keeps a moving unit from firing: army.rs form-up)
+            self.chain(u, "micro");
             g.move_to(u, to, 0);
             self.ctr.stepped += 1;
             g.log(&note);
@@ -5127,4 +5197,15 @@ fn ghost_pos(cells: &[Vec3]) -> Option<Vec3> {
         .iter()
         .min_by(|a, b| a.d2(&m).total_cmp(&b.d2(&m)))
         .copied()
+}
+
+/// The name a branch is logged by (`[ANV-CHAIN]`)
+pub fn branch_name(b: Branch) -> &'static str {
+    match b {
+        Branch::None => "none",
+        Branch::Economy => "economy",
+        Branch::Production => "production",
+        Branch::Army => "army",
+        Branch::Scouting => "scouting",
+    }
 }
