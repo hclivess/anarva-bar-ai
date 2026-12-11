@@ -20,7 +20,8 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
     spill    "ADD A STRICT GATE ON WASTING METAL: INSTANT GAME OVER, STOPPING GAME" (the owner, 2026-12-10): any metal of ours
              thrown away, the engine's `m_excess` (our team's `[HARNESS] stats`) rising at all
     duplab   "DUPLICATE LAB: INSTANT GAME ENDING GATE TRIGGER UNLESS IT IS MINUTE 40 OR MORE" (the owner, 2026-12-10): a
-             second lab of a kind we already have, begun (its first build order) or finished before 40:00
+             second lab of a kind we already have standing, begun (its first build order) or finished before 40:00 (a rebuild after
+             the first was lost, `[ANV] lost`, is none)
     compare  "EACH TIME YOU FAIL ANY OF THE GATES AND DO NOT COMPARE THE REPLAY UP TO THAT POINT TO A REAL PLAYER, YOU ARE
              FIRED" (the owner, 2026-12-10): every failure carries our game up to its second against each same-map 1v1
              winner's (stats minute by minute, both build orders); a failure without it fails here
@@ -49,6 +50,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB = os.path.join(ROOT, "runs", "replays.db")
 MAP = "Comet Catcher Remake 1.8"
 BUILT = re.compile(r"\[ANV\] built (\w+) t=(\d+)s")
+LOST = re.compile(r"\[ANV\] lost (\w+) t=(\d+)s")   # a finished unit of ours lost (`Brain::on_destroyed`)
+LOST_FRAME = re.compile(r"\[ANV\] lost frame (\w+) t=(\d+)s")   # a frame of ours lost unfinished (`Brain::on_destroyed`)
 STALL = re.compile(r"\]\[f=0*(\d+)\] .*?\[ANV-STALL\] f=(\d+) energy begins (.*)")
 FRAME = re.compile(r"\]\[f=0*(\d+)\]")
 MEXES = 3        # the owner's number: extractors allowed among the first buildings
@@ -212,6 +215,16 @@ class Watch:
             fm = FRAME.search(line)
             if fm:
                 self.now = max(self.now, int(fm.group(1)) // 30)
+            m = LOST.search(line)
+            if m and m.group(1) in self.__dict__.get("labsdone", {}):
+                self.labsdone[m.group(1)] -= 1
+                if self.labsdone[m.group(1)] <= 0:
+                    self.__dict__.get("labsat", {}).pop(m.group(1), None)   # none standing: the next begun is a first
+            # a lab frame lost unfinished with none of its kind finished standing: the next begun is a first (sim gate
+            # 2026-12-11: the Advanced Bot Lab's frame died at 13:42, the one begun at 13:48 read as a second)
+            m = LOST_FRAME.search(line)
+            if m and self.__dict__.get("labsdone", {}).get(m.group(1), 0) <= 0:
+                self.__dict__.get("labsat", {}).pop(m.group(1), None)
             m = BUILT.search(line)
             if m:
                 u, s = m.group(1), int(m.group(2))
@@ -230,10 +243,12 @@ class Watch:
                 if d and d.get("fac") and d["static"]:
                     # every finished lab counts too: a second lab begun by an order no line names was missed (v1a52's four
                     # Bot Labs, v1a40's two Vehicle Plants)
+                    # standing ones only: a lab rebuilt after the first was lost (`[ANV] lost`) is not a second (sim gate:
+                    # the Aircraft Plant killed by raiders at 5:36, its rebuild done at 8:23)
                     done = self.__dict__.setdefault("labsdone", {})
                     done[u] = done.get(u, 0) + 1
                     if done[u] > 1 and s < DUPLAB_AT:
-                        self.fail("duplab", s, f"a second {u} before 40:00", f"{u} number {done[u]} done at {clock(s)}")
+                        self.fail("duplab", s, f"a second {u} before 40:00", f"{u} number {done[u]} standing at {clock(s)}")
                 if d and d.get("fac") and d["static"] and d["tl"] >= 2:
                     self.t2_at = min(getattr(self, "t2_at", s), s)
                 if d and d.get("fac") and d["static"] and d["tl"] >= 3:

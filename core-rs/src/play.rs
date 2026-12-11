@@ -208,7 +208,35 @@ pub struct Wpn {
     /// `CWeapon::UpdateFire` fires only when the team has it (`HaveResources`) and then takes it (`UseResources`).
     /// Left out, every shot was free in memory (owner, 2026-12-08: "some armada units draw energy firing")
     pub cost_e: f32,
+    /// the target categories the mount may fire on (`UnitDef_WeaponMount_getOnlyTargetCategory`, the def's
+    /// `onlytargetcategory`), against a target def's `category`: Recoil `CWeapon::TestTarget` refuses a unit whose
+    /// category shares no bit with it. Unread, every gun hit every unit: Bladewings (`only_target=128`) and Pawns shot
+    /// Banshees (category 5242, the air bit 4096 not in 128) and about 70 Banshees died over the base 13:00-27:00 (sim
+    /// gate, 2026-12-11). A tape without it: every category (-1)
+    pub only: i32,
+    /// a paralyzer's stun time, seconds (`WeaponDef_Damage_getParalyzeDamageTime`, when `WeaponDef_isParalyzer`): its
+    /// damage stuns and never kills (`CUnit::DoDamage`). 0: a weapon that hurts. Read as damage, the Bladewing's 600-point
+    /// lyzer killed what it only stuns (sim gate, 2026-12-11)
+    pub para: f32,
+    /// seconds a shot flies to its def range (`WeaponDef_getRange` / `WeaponDef_getProjectileSpeed`), and the blast it
+    /// lands with (`WeaponDef_getAreaOfEffect`): a target moving at its speed drifts that far while the shot flies, and
+    /// the shot lands in the share of that drift its body and the blast cover (the Brain's `defs::dodge`, the same rule).
+    /// 0: a weapon that always lands (a beam, lightning, a rifle, a tracking missile, as `defs::weapon` reads them).
+    /// Without it every shot hit at once: 30 Shadows (`corshad`, bombs at 234 a second from a 1,280 run) killed 131 of
+    /// ours, constructors, Rovers and Pawns on the move among them, where the same-map winners' Shadows killed buildings
+    /// (`runs/replays.db` dmg: 21 games, the largest victims Nano Turrets, fusions, the Gantry, winds; sim gate 2026-12-11)
+    pub flight: f32,
+    pub aoe: f32,
+    /// a dropped weapon (`WeaponDef_isDropped`, a bomber's bomb): Recoil's `CBombDropper::TestTarget` takes no target
+    /// in the air. Left to its category mask (NOTSUB, which fliers carry too), 30 Shadows bombed 76 of our Banshees in
+    /// flight (sim gate 2026-12-11)
+    pub dropped: bool,
 }
+
+/// The game's `paralyzeDeclineRate` (BAR `gamedata/modrules.lua`, 40): a unit's paralyze damage falls by its health / 40 a
+/// second (Recoil `CUnit::SlowUpdate`), and a paralyzer's stun piles up to its damage time past the health
+/// (`CUnit::DoDamage`: at most health x (1 + time / 40))
+const PARA_DECLINE: f32 = 40.0;
 
 #[derive(Clone, Default, Debug)]
 pub struct Def {
@@ -244,6 +272,8 @@ pub struct Def {
     pub extracts: f32,
     pub storage: [f32; 2],
     pub health: f32,
+    /// it flies (`UnitDef_isAbleToFly`): a bomb is never dropped on it (`Wpn::dropped`)
+    pub flies: bool,
     /// health regained at each slow update, and on top once `idle_time` frames passed unhit and unbuilt (the engine's
     /// `autoHeal`, `idleAutoHeal`: per slow update as the callback gives them)
     pub heal: [f32; 2],
@@ -266,6 +296,8 @@ pub struct Def {
     pub need_geo: bool,
     pub floater: bool,
     pub armor: usize,
+    /// the def's category bits (`UnitDef_getCategory`), against a weapon's `only`; a tape without it: every bit (-1)
+    pub category: i32,
     pub weapons: Vec<Wpn>,
     /// BAR converter: energy a second taken, metal per energy given
     pub conv: Option<(f32, f32)>,
@@ -297,11 +329,16 @@ fn load_def(f: &Facts, d: i32) -> Def {
     let weapons = (0..mounts)
         .filter_map(|i| {
             let w = f.n(&format!("UnitDef_WeaponMount_getWeaponDef {d} {i}")) as i32;
+            let kind = f.get(&format!("WeaponDef_getType {w}")).and_then(|a| fields(a).first().map(|s| s.get(1..).unwrap_or("").to_string())).unwrap_or_default();
+            // the tapes hold no `WeaponDef_isDropped` (v1a35): a dropped weapon is told by its type, `AircraftBomb`
+            // (Recoil `CBombDropper`); read by the missing callback alone, no bomb was ever dropped in memory and the
+            // Shadows bombed from 1,280 away (sim gate 2026-12-11)
+            let dropped = kind == "AircraftBomb" || f.n(&format!("WeaponDef_isDropped {w}")) != 0.0;
             // a dropped weapon (a bomber's `AircraftBomb`, `WeaponDef_isDropped`) has its def range only as the
             // distance the bomber starts its run from; the bomb hits where it falls, under the bomber, so its reach is
             // the blast's (`WeaponDef_getAreaOfEffect`, the engine's damageAreaOfEffect). Read as a gun, the bombers
             // parked at BARb's base struck our commander 1,263 away (bb2, 13:44)
-            let range = if f.n(&format!("WeaponDef_isDropped {w}")) != 0.0 {
+            let range = if dropped {
                 f.n(&format!("WeaponDef_getAreaOfEffect {w}")) as f32
             } else {
                 f.n(&format!("WeaponDef_getRange {w}")) as f32
@@ -320,6 +357,24 @@ fn load_def(f: &Facts, d: i32) -> Def {
                     f.get(&k).map(|_| f.n(&k) as f32).unwrap_or(1.0)
                 },
                 cost_e: f.n(&format!("WeaponDef_getCost {w} 1")) as f32,
+                only: {
+                    let k = format!("UnitDef_WeaponMount_getOnlyTargetCategory {d} {i}");
+                    f.get(&k).map_or(-1, |_| f.n(&k) as i32)
+                },
+                para: if f.n(&format!("WeaponDef_isParalyzer {w}")) != 0.0 {
+                    f.n(&format!("WeaponDef_Damage_getParalyzeDamageTime {w}")) as f32
+                } else {
+                    0.0
+                },
+                flight: {
+                    let tracks = f.n(&format!("WeaponDef_isTracks {w}")) != 0.0;
+                    let always = matches!(kind.as_str(), "BeamLaser" | "LightningCannon" | "Rifle")
+                        || (tracks && matches!(kind.as_str(), "MissileLauncher" | "StarburstLauncher" | "TorpedoLauncher"));
+                    let speed = f.n(&format!("WeaponDef_getProjectileSpeed {w}")) as f32 * FPS;
+                    if always || speed <= 0.0 { 0.0 } else { f.n(&format!("WeaponDef_getRange {w}")) as f32 / speed }
+                },
+                aoe: f.n(&format!("WeaponDef_getAreaOfEffect {w}")) as f32,
+                dropped,
             })
         })
         .collect();
@@ -369,6 +424,7 @@ fn load_def(f: &Facts, d: i32) -> Def {
         extracts: r("getExtractsResource", 0),
         storage: [r("getStorage", 0), r("getStorage", 1)],
         health: g("getHealth").max(1.0),
+        flies: f.n(&format!("UnitDef_isAbleToFly {d}")) != 0.0,
         heal: [g("getAutoHeal"), g("getIdleAutoHeal")],
         idle_time: g("getIdleTime") as i32,
         xs: (g("getXSize") as i32).max(1),
@@ -395,6 +451,10 @@ fn load_def(f: &Facts, d: i32) -> Def {
         floater: g("isFloater") != 0.0,
         radar: g("getRadarRadius"),
         armor: g("getArmorType").max(0.0) as usize,
+        category: {
+            let k = format!("UnitDef_getCategory {d}");
+            f.get(&k).map_or(-1, |_| f.n(&k) as i32)
+        },
         weapons,
         conv: param("energyconv_capacity").zip(param("energyconv_efficiency")),
         commander: params.iter().any(|p| p.0 == "iscommander"),
@@ -542,8 +602,12 @@ pub struct Unit {
     /// the wreck it works (true: raising it)
     wreck_on: Option<(i32, bool)>,
     /// the frame its stun ends: until then it neither acts on its orders nor makes (Recoil `CUnit::SlowUpdate` returns
-    /// before `UpdateResources` while stunned). Only the start commander has one (`spawn_commanders`)
+    /// before `UpdateResources` while stunned): the start commander's warp-in (`spawn_commanders`) and a paralyzer's hits
+    /// (`combat`)
     stun: i32,
+    /// its paralyze damage at the frame `para_at`, falling by health / `PARA_DECLINE` a second from then
+    para: f32,
+    para_at: i32,
 }
 
 /// A team's flows between two events, per frame: what is made, used and asked, and the share of its need each builder
@@ -1272,6 +1336,8 @@ impl Play {
                 repair_on: None,
                 wreck_on: None,
                 stun: i32::MIN,
+                para: 0.0,
+                para_at: 0,
             },
         );
         self.place(id);
@@ -1363,7 +1429,7 @@ impl Play {
             // game's `Game` table), the same frame. Unmodelled, memory's
             // commander began its first build at f=32 where the engine's began at f=106-120 (v2a03, vs115), made
             // 3 s of metal it never had (v2a03 t1 f=300: 11.6 made, memory 17.9) and planned its opening on it
-            let warp = 3.0 * 0.025 * 40.0 * FPS;
+            let warp = 3.0 * 0.025 * PARA_DECLINE * FPS;
             if let Some(x) = self.units.get_mut(&c) {
                 x.stun = warp as i32;
                 x.due = x.stun;
@@ -2586,6 +2652,12 @@ impl Play {
     /// `(dist * proximityPriority + range * 0.4 + 100) * (its damage a second + target hp) / (damage on target * power)`.
     /// Read as the nearest, two Banishers razing our base were never on the commander (gate03 f=44940). Not here: the
     /// engine keeps a target up to 65 frames between picks, a bad-target category, Lua target weights, the angle faced
+    /// whether mount `w` may fire on `e` at all: its target categories share a bit with `e`'s (Recoil
+    /// `CWeapon::TestTarget`, `onlyTargetCategory`), so a ground gun never shoots a flier nor an anti-air missile a Pawn
+    fn can_hit(&self, w: &Wpn, e: &Unit) -> bool {
+        self.defs.get(&e.def).is_some_and(|d| w.only & d.category != 0 && !(w.dropped && d.flies))
+    }
+
     fn pick_value(&self, w: &Wpn, from: &[f32; 3], e: &Unit) -> f32 {
         // every unit's def is loaded when it is made
         let Some(ed) = self.defs.get(&e.def) else { return f32::INFINITY };
@@ -2606,7 +2678,9 @@ impl Play {
         }
         self.units
             .values()
-            .filter(|e| self.foe(e.team, x.team) && d2(&e.pos, &x.pos) <= r)
+            .filter(|e| {
+                self.foe(e.team, x.team) && df.weapons.iter().any(|w| d2(&e.pos, &x.pos) <= w.range && self.can_hit(w, e))
+            })
             .min_by(|a, b| d2(&a.pos, &x.pos).total_cmp(&d2(&b.pos, &x.pos)).then(a.id.cmp(&b.id)))
             .map(|e| e.id)
     }
@@ -2617,7 +2691,10 @@ impl Play {
         let ids: Vec<i32> = self
             .units
             .values()
-            .filter(|x| x.built && self.calm.get(&x.id).is_none_or(|&c| c <= f) && x.reload.iter().any(|&r| r <= f))
+            // a stunned unit fires nothing till its stun ends (Recoil `CWeapon::Update`: `owner->IsStunned()`)
+            .filter(|x| {
+                x.built && x.stun <= f && self.calm.get(&x.id).is_none_or(|&c| c <= f) && x.reload.iter().any(|&r| r <= f)
+            })
             .map(|x| x.id)
             .collect();
         if ids.is_empty() {
@@ -2650,7 +2727,9 @@ impl Play {
             let mu = self.moving(&x);
             let mut calm = i32::MAX / 4;
             let mut inside = false;
-            for e in self.units.values().filter(|e| self.foe(e.team, x.team)) {
+            // only the foes some mount of it may fire on: a Pawn under a Banshee would look again each frame for a shot
+            // it can never take
+            for e in self.units.values().filter(|e| self.foe(e.team, x.team) && df.weapons.iter().any(|w| self.can_hit(w, e))) {
                 let gap = d2(&e.pos, &x.pos) - maxr;
                 if gap <= 0.0 {
                     inside = true;
@@ -2674,12 +2753,12 @@ impl Play {
                 let set = x
                     .aim
                     .and_then(|t| self.units.get(&t))
-                    .filter(|e| self.foe(e.team, x.team) && d2(&e.pos, &x.pos) <= w.range)
+                    .filter(|e| self.foe(e.team, x.team) && d2(&e.pos, &x.pos) <= w.range && self.can_hit(w, e))
                     .map(|e| (e.id, e.def));
                 let tgt = set.or_else(|| {
                     self.units
                         .values()
-                        .filter(|e| self.foe(e.team, x.team) && d2(&e.pos, &x.pos) <= w.range)
+                        .filter(|e| self.foe(e.team, x.team) && d2(&e.pos, &x.pos) <= w.range && self.can_hit(w, e))
                         .map(|e| (self.pick_value(w, &x.pos, e), e))
                         .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.id.cmp(&b.1.id)))
                         .map(|(_, e)| (e.id, e.def))
@@ -2697,7 +2776,16 @@ impl Play {
                     tm.shot_e += w.cost_e;
                 }
                 let armor = self.def(ed).armor;
-                let dmg = w.dmg.get(armor).or(w.dmg.first()).copied().unwrap_or(0.0) as f32 * w.salvo;
+                // a target on the move drifts while the shot flies: the shot lands its share (`Wpn::flight`), as an
+                // expected hurt, no dice; one standing still (building, waiting, at a post) takes the whole
+                let landed = match self.units.get(&e) {
+                    Some(t) if w.flight > 0.0 && self.moving(t) > 0.0 => {
+                        let td = self.def(ed);
+                        ((td.radius + w.aoe) / (td.speed * w.flight).max(f32::EPSILON)).min(1.0)
+                    }
+                    _ => 1.0,
+                };
+                let dmg = w.dmg.get(armor).or(w.dmg.first()).copied().unwrap_or(0.0) as f32 * w.salvo * landed;
                 hits.push((e, u, dmg, w.def));
                 if let Some(r) = self.units.get_mut(&u).and_then(|x| x.reload.get_mut(i)) {
                     *r = self.frame + w.reload;
@@ -2714,6 +2802,35 @@ impl Play {
             let bt = self.units.get(&by).map_or(-1, |x| x.team);
             // the flanking bonus, swinging the target's side to face this shooter (`crate::flank`, `CUnit::DoDamage`)
             let from = self.units.get(&by).map(|b| b.pos);
+            // a paralyzer's hit adds to the paralyze damage, not to the hurt: past the unit's health it is stunned, for as
+            // long as the excess takes to fall at health / 40 a second, the pile capped at its damage time past the
+            // health (Recoil `CUnit::DoDamage`, `SlowUpdate`). It fires, moves and makes nothing meanwhile; its orders
+            // wait and it walks on after (`stun`, `halt`)
+            let para = self
+                .units
+                .get(&by)
+                .and_then(|b| self.defs.get(&b.def))
+                .and_then(|d| d.weapons.iter().find(|w| w.def == wd))
+                .map_or(0.0, |w| w.para);
+            if para > 0.0 {
+                let h = self.def(self.units[&e].def).health.max(1.0);
+                let fr = self.frame;
+                let x = self.units.get_mut(&e).expect("hit");
+                let fall = h / PARA_DECLINE * (fr - x.para_at).max(0) as f32 / FPS;
+                x.para = ((x.para - fall).max(0.0) + dmg).min(h * (1.0 + para / PARA_DECLINE));
+                x.para_at = fr;
+                let stunned = x.para > h;
+                if stunned {
+                    x.stun = x.stun.max(fr + ((x.para - h) / (h / PARA_DECLINE) * FPS).ceil() as i32);
+                    x.due = x.due.min(x.stun);
+                }
+                let seen = self.units.get(&by).is_some_and(|b| self.visible(t, b).1);
+                self.ev(t, vec![9.0, e as f64, if seen { by as f64 } else { -1.0 }, dmg as f64, wd as f64, 0.0, 0.0, 0.0]);
+                if stunned {
+                    self.halt(e);
+                }
+                continue;
+            }
             let (hp, dmg, took) = {
                 let fd = self.def(self.units[&e].def).flank;
                 let x = self.units.get_mut(&e).expect("hit");
@@ -2764,7 +2881,11 @@ impl Play {
                 self.kills.push((self.frame, e, ed, by));
                 let xp = self.units[&e].pos;
                 let name = self.defs.get(&ed).map_or_else(|| ed.to_string(), |d| d.name.clone());
-                self.truth.push(format!("dead {} {t} {e} {name} {:.0} {:.0} {bt}", self.frame, xp[0], xp[2]));
+                // and what killed it (id and kind, after the killer's team): what killed our metal is the first ranking of
+                // every game (CLAUDE.md, large issues first), and without it Shadows razing four labs at 13:21-15:11 read
+                // only as deaths (sim gateB, 2026-12-11)
+                let by_name = self.units.get(&by).and_then(|b| self.defs.get(&b.def)).map_or("-", |d| d.name.as_str()).to_string();
+                self.truth.push(format!("dead {} {t} {e} {name} {:.0} {:.0} {bt} {by} {by_name}", self.frame, xp[0], xp[2]));
                 let cm = self.defs.get(&ed).map_or(0.0, |d| d.cost[0]);
                 self.teams[t as usize].lost_m += cm;
                 if bt >= 0 {

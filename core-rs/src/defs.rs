@@ -902,8 +902,15 @@ impl Defs {
         a.weapons
             .iter()
             .chain(a.dgun.iter().filter(|_| a.commander))
+            // a paralyzer kills nothing: its damage stuns while it stays above the target's health and wears off at
+            // health/40 a second (Recoil `paralyzeDeclineRate`); the target lives. Counted as killing damage, the
+            // Bladewing's 600 every 1.2 s read 500 dps and nine of them their best reply to every lab of ours, so both
+            // sides of the in-memory game built an Aircraft Plant by 5:00 (us: three Banshees, 20% air at 6:00-10:00,
+            // outside every same-map winner's army; sim gate 2026-12-11, `split=armvp 2xarmcv +armfav | them 9 +corbw`).
+            // What the stun lends their killers is not weighed here (README, *Not modelled*)
             .filter(|w| {
                 !w.shield
+                    && !w.paralyzer
                     && (!w.manual || a.commander)
                     && (w.only_target & t.category) != 0
                     && hits_where(w, t)

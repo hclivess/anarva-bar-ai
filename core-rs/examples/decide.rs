@@ -106,15 +106,31 @@ fn main() {
     if let Some(names) = opt("--def") {
         println!("e_per_m={:.2}", b.defs.e_per_m);
         for n in names.split(',') {
+            // and each weapon: what it does to a target (paralyzer, manual, its damage to the default armour)
+            if let Some(d) = b.defs.all.iter().find(|d| d.name == n) {
+                for w in &d.weapons {
+                    println!(
+                        "  weapon {} range={} reload={} salvo={} dmg0={} paralyzer={} manual={} only_target={} bogus={}",
+                        w.name, w.range, w.reload, w.salvo, w.damages.first().copied().unwrap_or(0.0), w.paralyzer, w.manual, w.only_target, w.bogus
+                    );
+                }
+            }
             match b.defs.all.iter().find(|d| d.name == n) {
                 Some(d) => println!(
-                    "{} m={} e={} value={:.0} bt={} bp={} extracts={} make_m={} make_e={} upkeep_e={} upkeep_m={} hp={} speed={} options={}",
-                    d.name, d.cost_m, d.cost_e, d.value(b.defs.e_per_m), d.build_time, d.build_speed, d.extracts,
+                    "{} category={} flies={} m={} e={} value={:.0} bt={} bp={} extracts={} make_m={} make_e={} upkeep_e={} upkeep_m={} hp={} speed={} options={}",
+                    d.name, d.category, d.flies, d.cost_m, d.cost_e, d.value(b.defs.e_per_m), d.build_time, d.build_speed, d.extracts,
                     d.make_m, d.make_e, d.upkeep_e, d.upkeep_m, d.health, d.speed,
                     d.options.iter().filter_map(|&o| b.defs.all.iter().find(|x| x.id == o)).map(|x| x.name.as_str()).collect::<Vec<_>>().join(",")
                 ),
                 None => println!("{n}: no such def"),
             }
+        }
+        // and each pair among them: the dps the AI weighs one against the other (its armour's damage, the share it
+        // lands), so a pairing read wrong shows here before a game (sim gate 2026-12-11: Shadows killed 131 of ours)
+        let ds: Vec<&SkirmishAI::defs::Def> = names.split(',').filter_map(|n| b.defs.all.iter().find(|d| d.name == n)).collect();
+        for a in &ds {
+            let row: Vec<String> = ds.iter().map(|t| format!("{}={:.1}", t.name, b.defs.dps_n(a, t, 1.0))).collect();
+            println!("dps {} vs {}", a.name, row.join(" "));
         }
         return;
     }

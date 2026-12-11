@@ -577,6 +577,10 @@ pub struct Brain {
     /// the last `jobs` answered a decision (`Brain::decided`): its best job is taken whatever its value alone, the
     /// decision having said whether, the search only where
     pub decided_now: std::cell::Cell<bool>,
+    /// what the decision being searched answers by spending, in metal-eq: the metal and energy the forecast throws away
+    /// (`Brain::decided`'s spending branch); 0 for a shortage or their tier. A spend that loses more than this is no
+    /// answer to it (`Brain::jobs`)
+    pub thrown_now: std::cell::Cell<f32>,
     /// the pick's only job is a decision carried out below nothing (`jobs`): nothing weighed against its value outbids it
     pub carried_now: std::cell::Cell<bool>,
     /// buildings a decision named that found no job, with what they were weighed against (the enemies known: `enemy_gen`;
@@ -1218,6 +1222,7 @@ impl Brain {
             found_nothing: Default::default(),
             hurt: Default::default(),
             decided_now: Default::default(),
+            thrown_now: Default::default(),
             carried_now: Default::default(),
             no_job: Default::default(),
             base_gen: 0,
@@ -1971,7 +1976,11 @@ impl Brain {
         // not a sample: the harness's once a minute missed every stall between its samples)
         if f % 15 == 1 && f > 1 {
             let (pull, used) = (g.pull(g.res_e), g.usage(g.res_e));
-            let short = used + f32::EPSILON.sqrt() * pull.max(1.0) < pull;
+            // short of energy only while the store cannot cover the pull over the 15 frames till the next read: paid
+            // under the pull with energy in store is metal holding the builders back (sim gate 3:54: `e=1089/1450 ...
+            // paid=110.8 m=0` read as an energy stall, a metal store at 0 stopping the steps that draw both)
+            let short = used + f32::EPSILON.sqrt() * pull.max(1.0) < pull
+                && g.current(g.res_e) < pull * 15.0 / FPS as f32;
             match (self.e_stall, short) {
                 (None, true) => {
                     self.e_stall = Some(f);
@@ -3586,6 +3595,15 @@ impl Brain {
     /// enemy weighed again as a job (one we ate, one replaced by a stronger extractor or a frame left to decay is no
     /// loss), its builders' orders on a killed frame dropped, and its metal counted against the killer's kind (`did`)
     pub fn on_destroyed(&mut self, g: &mut Game, u: i32, attacker: i32) {
+        // a finished unit of ours lost, said as its `built` line is: what we still have is read from both (the stop
+        // gates' `duplab`: an Aircraft Plant rebuilt after raiders killed the first read as a second one, sim gate 8:23)
+        if let Some(name) = self.world.own.get(&u).filter(|o| o.done).and_then(|o| self.def(o.def)).map(|d| d.name.clone()) {
+            g.log(&format!("[ANV] lost {} t={}s", name, g.frame / FPS as i32));
+        } else if let Some(name) = self.world.own.get(&u).and_then(|o| self.def(o.def)).map(|d| d.name.clone()) {
+            // and a frame lost unfinished, said apart: the `duplab` gate read the Advanced Bot Lab begun at 13:48 as a
+            // second while the first, a frame, died at 13:42 (sim gate 2026-12-11)
+            g.log(&format!("[ANV] lost frame {} t={}s", name, g.frame / FPS as i32));
+        }
         // a party member lost: the rest may be standing at the leg waiting for it (asked after it leaves our units)
         let gather = self.army.raid.contains_key(&u);
         self.plan_was.remove(&u);

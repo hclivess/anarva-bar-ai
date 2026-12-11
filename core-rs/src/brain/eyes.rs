@@ -59,9 +59,10 @@ impl Brain {
     }
 
     /// What lab `lab` is worth for the eyes it makes, in metal priced as ours, over the `left` of horizon `h` it stands:
-    /// none if no lab of ours (standing, a frame, or claimed) makes an eye already; else what we can't place of their
-    /// army, seen over its whole side (an eye flies over their base, where a radar never reaches), less its cheapest
-    /// eye. The note says why.
+    /// none if no lab of ours (standing, a frame, or claimed) makes an eye already, or if one makes a walker our scouting
+    /// sends (`Army::scout`) and no road of it is held (`scout_dead` empty: every scout got where it was sent); else
+    /// what we can't place of their army, seen over its whole side (an eye flies over their base, where a radar never
+    /// reaches and a held road stops a walker), less its cheapest eye. The note says why.
     pub(crate) fn eye_info(&self, lab: &Def, left: f32, h: f32, p_m: f32) -> (f32, String) {
         let makes_eye = |l: &Def| l.options.iter().filter_map(|&o| self.def(o)).any(is_eye);
         let Some(eye) = lab
@@ -77,6 +78,23 @@ impl Brain {
             || self.claims.iter().any(|c| self.def(c.0).is_some_and(makes_eye));
         if have {
             return (0.0, " eyes=have".into());
+        }
+        // a walker of ours already looks over their side while its roads are open: the flying eye adds only where a
+        // scout of ours died on the way (v1a52: every scout dead on the road, `bases=0/1` for 26 minutes). Counted
+        // without it, the whole unseen army was the Aircraft Plant's while our Rovers reached every spot they were sent
+        // to: an Aircraft Plant at 4:29 on `eyes=armpeep:unseen=1207:1027` (`v=178`, 1,027 of it eyes), done at 8:15,
+        // its first unit a Banshee, the army 9% tier-1 air at 6:00-10:00 (sim gate, the `comp` stop); the 3 Comet
+        // Catcher winners scout with 18-54 Rovers from 1.1-1.9 min and build no air before 10:00 (runs/replays.db)
+        let walks = |l: &Def| {
+            l.options
+                .iter()
+                .filter_map(|&o| self.def(o))
+                .any(|u| u.mobile && !u.flies && !u.builder && !u.commander && u.los > 0.0 && u.speed > 0.0)
+        };
+        let walker = self.world.own.values().any(|q| self.def(q.def).is_some_and(|qd| qd.factory && walks(qd)))
+            || self.claims.iter().any(|c| self.def(c.0).is_some_and(walks));
+        if walker && self.army.scout_dead.is_empty() {
+            return (0.0, " eyes=walk".into());
         }
         let unseen = self.unseen_m();
         let v = (unseen * left / h.max(f32::EPSILON) - eye.value(self.defs.e_per_m)) * p_m;

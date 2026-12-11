@@ -414,9 +414,21 @@ impl Brain {
             }
         }
         if m.is_empty() {
+            // what we have that they would shoot at: our kinds standing, each once
+            let mut ours: Vec<i32> = self.world.own.values().map(|o| o.def).collect();
+            ours.sort_unstable();
+            ours.dedup();
+            // a kind that kills nothing of ours is no reply of theirs: none seen, the mix is what they could send against
+            // us, and a unit that can't hurt what we field is not sent. Kept in it, the Bladewing (a paralyzer only,
+            // `dps_reach`) stood in the unseen mix as metal free to kill, every lab with a gun that reaches air read
+            // as earning it, and the opening plan swapped its Vehicle Plant for a Bot Lab (sim gate 2026-12-11 f=346:
+            // `armlab ... (lab kind)` over `lab@1360,2448 armvp`; the 3 same-map winners opened with a Vehicle Plant)
+            let hurts = |d: &Def| {
+                ours.iter().filter_map(|&i| self.def(i)).any(|t| self.defs.dps_n(d, t, 1.0) > 0.0)
+            };
             for o in self.their_options() {
                 if self.def(o).is_some_and(|d| {
-                    self.is_fighter(d) && (d.flies || self.reach.contains(&d.path_type))
+                    self.is_fighter(d) && (d.flies || self.reach.contains(&d.path_type)) && hurts(d)
                 }) {
                     m.insert(o, 1.0);
                 }
