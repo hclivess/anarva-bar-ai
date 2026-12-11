@@ -2835,21 +2835,25 @@ impl Brain {
         // within the time it can still answer: the job, then the quickest energy producer this builder puts up. A store
         // empty past that is answered by the producer built in the meantime; read over the whole forecast, every
         // extractor waited on a lab's draw minutes ahead (sim stall2: 4.3 metal/s at 1:00, was 8.9; lost at 16:28)
-        let answer = b
+        let (answer, answer_make) = b
             .options
             .iter()
             .filter_map(|&o| self.def(o))
             .filter(|p| energy_rate(p, g) > 0.0 && p.weapons.is_empty() && !p.factory && !p.is_mex())
-            .map(|p| p.build_time / b.build_speed.max(f32::EPSILON))
-            .fold(f32::INFINITY, f32::min);
+            .map(|p| (p.build_time / b.build_speed.max(f32::EPSILON), energy_rate(p, g)))
+            .fold((f32::INFINITY, 0.0), |a, x| if x.0 < a.0 { x } else { a });
         let window = secs + if answer.is_finite() { answer } else { 0.0 };
+        // and that answer counts: from the second it could stand, its make is in the store. Without it the Advanced Bot
+        // Lab waited on 16 energy short at 41 s with 1,500-2,000 in store, the Air Plant took the surplus instead and its
+        // Banshees broke the composition gate (sim stall9 f=10036, 10:00 T1 air 13%, the same-map winners 0%)
         let mut drawn = 0.0;
         for (t, e) in eco.e_path.iter().enumerate() {
             if t as f32 > window {
                 break;
             }
             drawn = if (t as f32) < secs { (drawn + rate).min(d.cost_e) } else { drawn - make };
-            if e - drawn < 0.0 {
+            let answered = if answer.is_finite() { answer_make * (t as f32 + 1.0 - answer).max(0.0) } else { 0.0 };
+            if e + answered - drawn < 0.0 {
                 return Some((t, drawn - e));
             }
         }
