@@ -182,15 +182,27 @@ impl Brain {
             if !tt.is_finite() || left <= 0.0 {
                 continue;
             }
-            let (ldm, _) = self.lab_draw(ldef);
+            let (ldm, lde) = self.lab_draw(ldef);
             let dm = ldm * b.build_speed / ldef.build_speed;
+            let de = lde * b.build_speed / ldef.build_speed;
             // the metal this builder draws now moves to the lab with it: what it spends is free to the assist (read as
             // spent by others, the commander's own job left no metal for the lab, `flow<=0`, and it never assisted)
+            // - and in a shortage the engine shares the income among all that draw, by their draw (Recoil
+            // `AddBuildPower`, as `sim::State::run` steps it): the builder's power at the lab gets its share there as it
+            // would at any job. Read as nothing left over, the commander's help at 1:36 was worth 0 against a Solar
+            // `v=480` with metal at 0 (20.6 drawn on 8.9) and the first Construction Bot was done alone at 1:56 (sim
+            // sp2, the boost stop gate; the same-map winners' commanders on the plant for their first, done 1:31-1:46)
+            let share_m = eco.m_inc * dm / ((eco.spend_m - o.spend).max(0.0) + dm).max(f32::EPSILON);
             let free = (eco.m_inc + (eco.m_cur - owed) / left - (eco.spend_m - o.spend).max(0.0))
                 .max(0.0)
-                .max(eco.spill_m / left);
+                .max(eco.spill_m / left)
+                .max(share_m.min(dm));
             let flow = dm.min(free);
-            let e_free = (eco.e_inc + eco.e_cur / left - eco.dem_e).max(0.0).max(eco.spill_e / left);
+            let share_e = (eco.e_inc - eco.e_upkeep).max(0.0) * de / (eco.e_build + de).max(f32::EPSILON);
+            let e_free = (eco.e_inc + eco.e_cur / left - eco.dem_e)
+                .max(0.0)
+                .max(eco.spill_e / left)
+                .max(share_e.min(de));
             // a constructor on the lab comes out sooner, and works sooner: its first job's gain over the horizon, a
             // second of it for each second saved. A player boosts the first constructor with the commander (the owner,
             // 2026-12-10: "not boosting the first constructor with the commander - GATE FAILURE"); valued as fighters
@@ -229,8 +241,15 @@ impl Brain {
             if flow <= 0.0 && cv_v <= 0.0 {
                 continue;
             }
+            // what the help adds: the lab fed its own draw and this builder's flow, less fed its own draw alone. The
+            // lab's value holds its first constructors' jobs, bought once; valued alone on the helper's flow, 133 metal
+            // read `v=86767` and the commander stood at the plants from 6:00 to 13:00 while income at 8:00 fell to 25
+            // (sim bs1; sp2 43, the same-map winners' median 41) - the average where the next metal's worth is asked,
+            // as `lab_rate` was (ee5739e)
             let v = if flow > 0.0 {
-                self.lab_output_value(g, eco, ldef, q.pos, flow * left, e_free * left, tt, left)
+                let own = self.lab_output_value(g, eco, ldef, q.pos, ldm * left, lde * left, tt, left);
+                (self.lab_output_value(g, eco, ldef, q.pos, (ldm + flow) * left, (lde + e_free) * left, tt, left) - own)
+                    .max(0.0)
             } else {
                 0.0
             }
