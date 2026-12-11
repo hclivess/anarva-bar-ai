@@ -299,11 +299,20 @@ impl Brain {
     /// whole patch (`metal::Patch::near_edge`), on the build grid and where the engine lets it stand; the patch's middle
     /// otherwise.
     /// One answer per grid point of a patch's edge, so `can_build_at` asks at most a patch's rim, kept by its cache.
+    /// Off the ground a kept lab site holds (its body and door lane, `lab_sites`), as any building is (`site_ground`): the
+    /// lab is searched off the patch's middle, and the edge nearest the commander lay under the Vehicle Plant's site at
+    /// (1360,2720), so the order kept the lab and dropped the commander's nearest and most valued extractor (1328,2752),
+    /// the commander walking 1,000 elmos to another (sim gateR, 0:12-1:12). A player stands it on the patch's free side:
+    /// the same-map winner's at (1328,2752) beside the plant at (1344,2672) (2026-11-23_20-29-12-133, 1:17)
     pub(crate) fn mex_place(&self, g: &Game, s: &crate::brain::Spot, d: &crate::defs::Def, from: Vec3) -> Vec3 {
         match self.mex_stand(g, s, d, from) {
             Some((x, z)) if (x - s.pos.x).abs() + (z - s.pos.z).abs() > 0.0 => {
                 let at = Vec3::new(x, g.elevation(x, z), z);
-                if g.can_build_at(d.id, at, 0) { at } else { s.pos }
+                let b = body(d, at, 0);
+                let held = self.lab_sites.borrow().iter().any(|e| {
+                    self.def(e.0).is_some_and(|ld| body(ld, e.2, e.3).overlaps(&b) || lane(ld, e.2, e.3).overlaps(&b))
+                });
+                if !held && g.can_build_at(d.id, at, 0) { at } else { s.pos }
             }
             _ => s.pos,
         }
@@ -1094,10 +1103,34 @@ impl Brain {
         let clear = cands.iter().map(|(p, _)| p.d2(&at)).fold(radius, f32::min);
         let ours = self.own_bodies(g);
         let key = Self::grounds_key(&ours);
-        cands.retain(|&(p, facing)| !self.walls_kept(key, &ours, body(d, p, facing), &widths));
+        // and a facing whose body covers a metal spot is no site, as for any building (`site_ground`): the engine's nearest
+        // place passes a spot's ground, and the Vehicle Plant at (1360,2720) covered the spot at (1328,2752), the
+        // commander's nearest and most valued extractor, so the commander walked to one 1,000 elmos off and the plant went
+        // up at 2:04 (sim gateR; the same-map winner's plant stands at (1344,2672) beside its extractor at (1328,2752),
+        // 2026-11-23_20-29-12-133, 1:17). The ground is the largest extractor's footprint about the spot, the upgrade's too
+        let spot_ground: Vec<Rect2> = self
+            .defs
+            .all
+            .iter()
+            .filter(|x| x.is_mex())
+            .max_by_key(|x| x.xsize.max(x.zsize))
+            .map(|mx| self.spots.iter().map(|s| body(mx, s.pos, 0)).collect())
+            .unwrap_or_default();
+        cands.retain(|&(p, facing)| {
+            let b = body(d, p, facing);
+            !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.walls_kept(key, &ours, b, &widths)
+        });
         if cands.is_empty() {
             if let Some(p) = self.site(g, def, at, radius) {
-                cands.extend((0..if air { 1 } else { 4 }).filter(|&f| !self.walls_kept(key, &ours, body(d, p, f), &widths)).map(|f| (p, f)));
+                // (each facing off the spots too: `site` tested the body facing 0 alone)
+                cands.extend(
+                    (0..if air { 1 } else { 4 })
+                        .filter(|&f| {
+                            let b = body(d, p, f);
+                            !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.walls_kept(key, &ours, b, &widths)
+                        })
+                        .map(|f| (p, f)),
+                );
             }
         }
         let half = crate::brain::econ::footprint_half(d);

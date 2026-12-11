@@ -259,6 +259,11 @@ building of ours already reaches the spot. `[ANV-PAIR] f= <tower>@x,z after mex@
 Before, the extractor was valued as held by a Sentry nobody ordered (v1a30-32: `pair=armllt` chosen 8, 11 and 2 times,
 no Sentry built; the three Comet Catcher 1v1 winners in `runs/replays.db`, 18a2046b, 57d1df6a, ea25036b, have a Sentry
 within about 300 of nearly every extractor 1,100-3,400 from their start, 25, 13 and 10 of them by 10:00).
+The pair is checked again when the builder comes to it (`pair_job`): a tower whose hold no longer adds (`held_t`
+carried on `Pick.pair`) is not built. The hold an extractor is valued at is the larger of the spot's remembered hold
+and the army plan's (`plan_held`, est/hold.rs): an army going to the spot holds it as a tower would. The pick's spot
+news (`spot_news_key`) mixes in every builder's kept plan, and the labs' pick reads the same news (`read_news`) before
+weighing a constructor, so the plant no longer values one on a stream kept from before the commander's plan.
 
 **Note:** `[up= gm= kept=/left safe= held= back= won= met= tw= risk= arr= raid= pair= held_t=]` (jobs/mex.rs:232).
 **Citations:** rs038, rs057, rs066, rs070, rs073, rs075, rs107, rs111, rs112, rs138, rs159, rs171, rs172, rs179, rs182,
@@ -331,6 +336,9 @@ chain ends: past it the forecast holds that builder idle, and its overflow is th
 f=3391: up to the last chain's end, `free=27.1` against 11.2 income; the turret came at 2:34 and both stores ran empty
 at 4:10). A lab does not take this floor: on it a Vehicle Plant
 and a second Bot Lab went up at 2:31-3:55 and the extractors fell from 13 to 8 (self89).
+**Assisting a lab** (`assist_lab`, jobs/nano.rs) is valued by what the builder adds to the lab's own output
+(`constructor_gain_own`), as far as the energy free for building pays its share; a refused assist logs
+`[ANV-ASSIST] ... under the lead v=` with the lead job it lost to.
 **In the forecast** a planned turret, once up, draws the nearest lab in its reach at its own build power
 (`job_flow`'s `then_m/then_e` = lab draw x turret bp / lab bp, as the world model's `Order::Guard`). Left out, every
 next turret saw the same free metal: 274 turrets in 30 min (self90), about 45 with it (self91).

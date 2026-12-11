@@ -89,7 +89,16 @@ impl Brain {
         // the raid as it stands when it can first be there (raid_by)
         let (raid, raid_hp, arrive) =
             self.raid_aimed(g, at, ready, raider, self.raid_first_memo(g, at, ready, raider));
-        let held = if towered { 0.0 } else { self.spot_held_memo(at, d, &raid, raid_hp, whole, None) };
+        // held too by the army our plan's labs make by the time the raid comes (`plan_held`), as the constructor's stream
+        // reads it: without it the commander's own extractor 95 s from their first raider read `held=0.00` against one
+        // Tick, a Sentry paired with it at 0:37 and another at 1:31, the energy they cost not in the Solars, and the
+        // plant at 2:19 (sim gateR; same-map winners: no tower, the plant at 1:09-1:21). NaN (no fight) stays unknown
+        let held = if towered {
+            0.0
+        } else {
+            let h = self.spot_held_memo(at, d, &raid, raid_hp, whole, None);
+            if h.is_nan() { h } else { h.max(self.plan_held(g, &raid, arrive)) }
+        };
         // a spot the raid takes is not lost for good: our army comes back to it, wins it at its share against
         // the raid and the extractor goes up again - the income runs again from then, for a second extractor's
         // cost (rs070: `mex:armmex@904,2296 v=8 [kept=8/555 held=0.00]` 1027 from our start, with nobody
@@ -155,6 +164,28 @@ impl Brain {
             .filter_map(|&(id, _)| self.def(id))
             .filter(|rd| rd.mobile)
             .all(|rd| (rd.speed - ud.speed).max(0.0) * walk <= ud.range_ground)
+    }
+
+    /// The share of a spot our plan's army holds when their raid comes, `arrive` seconds from now: the fighters the plan's
+    /// lab has made by then (`plan_army`: from when it turns to the army, at its pace), and the standing labs at theirs
+    /// from when the plan was made, against the raid's metal, by the
+    /// square law, as the plan's own `kept_of` keeps a building beyond the commander. Without it a spot read only what
+    /// stands now: the Vehicle Plant done with the commander alone weighed every spot a constructor could take as lost
+    /// to the first raid for good (`held=0 won=0 kept=0`, 65 spots, sim gateN f=2625), the constructor at -0.7 against a
+    /// Rover's 38, and the plan's Solars, left for the constructor the plan counted on, had no builder: energy empty
+    /// 2:01-2:40, the first Construction Vehicle at 2:43 (same-map winners: one at 1:31-1:46 after one or two Rovers).
+    /// 0 with no plan, or no raid
+    pub(crate) fn plan_held(&self, g: &Game, raid: &[(i32, f32)], arrive: f32) -> f32 {
+        let Some((from, pace, stand, set)) = self.plan_army.get() else {
+            return 0.0;
+        };
+        let theirs: f32 = raid.iter().filter_map(|&(k, n)| self.def(k).map(|d| d.cost_m * n)).sum();
+        if theirs <= 0.0 {
+            return 0.0;
+        }
+        let at = seconds(g.frame) + arrive;
+        let ours = pace * (at - from).max(0.0) + stand * (at - set).max(0.0);
+        crate::brain::army::share(ours, theirs)
     }
 
     /// When a spot the raid has taken is ours again: the seconds until the last of our ground fighters (and the commander)

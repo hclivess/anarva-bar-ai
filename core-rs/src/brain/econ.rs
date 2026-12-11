@@ -259,9 +259,9 @@ pub struct Pick {
     /// seconds from now before which the job holds nothing: a tower guards from when a raid can first reach its
     /// site, and standing earlier buys nothing more (0: from when it stands)
     pub from: f32,
-    /// the tower an extractor was valued with (`job_mex`'s pair): its def, its build seconds and what it adds to the
-    /// extractor's value. The builder's next job (`pair_job`)
-    pub pair: Option<(i32, f32, f32)>,
+    /// the tower an extractor was valued with (`job_mex`'s pair): its def, its build seconds, what it adds to the
+    /// extractor's value and the share the spot holds with it. The builder's next job (`pair_job`)
+    pub pair: Option<(i32, f32, f32, f32)>,
 }
 
 /// The job an assisting builder helps: its def, the frame's key (none for a lab's unit), where, and the helped unit's def
@@ -1592,7 +1592,8 @@ impl Brain {
     }
 
     /// What a constructor's value over the spots reads (`memo::Forget::News`): the extractors, towers and labs of ours
-    /// (each begun or done), the claims on extractor and tower sites, the enemies known and the economy's class. Not the
+    /// (each begun or done), the claims on extractor and tower sites, the builders' kept plans, the enemies known and the
+    /// economy's class. Not the
     /// whole pick's key: every Solar begun or claimed moved it, and the news came at 31 of 39 picks (sim p4, vs113 tape,
     /// 4:00), each one every lab's constructors weighed again over every spot
     pub fn spot_news_key(&self, g: &Game, eco: &Eco, claims: bool) -> u64 {
@@ -1621,20 +1622,49 @@ impl Brain {
             if claims { (self.world.enemy_gen, a, b) } else { (self.world.armed_gen, u8::from(eco.p_m > 1.0), 0) };
         // and their raiders that hit ours behind the front: the raid every spot there is weighed against (`raid_aimed`)
         let hit = (self.hit_book.0 as u64) << 32 | self.raiders_hit.len() as u64;
-        mix(mix(mix(h, foes), (a as u64) << 8 | b as u64), hit)
+        // and the clock their raid comes by (`their_first` reads our plan's lab, `plan_lab`) and the army our plan forecasts
+        // to meet it (`plan_held`), each set anew only when a plan is kept. Without the clock every spot's facts at 0:12
+        // were those of frame 1, before any plan, when no raid could come (`arr=inf safe=1628`): the commander's opening
+        // was searched against extractors no raid would reach, worth 101,364 each against 13,141 once read again with
+        // their first fighter at 1:32 (sim gateN f=361, `arr=92 safe=78`)
+        let clock = self.plan_lab.get().map_or(0, |t| t.to_bits() as u64);
+        let army = self.plan_army.get().map_or(0, |(f, p, sp, _)| ((f.to_bits() as u64) << 32 | p.to_bits() as u64) ^ (sp.to_bits() as u64).rotate_left(17));
+        // and, for the claims' news, each builder's kept plan (when it was made, the jobs left): a constructor's schedule
+        // reads when each builder is free from its plan (`constructor_value_now`'s `frees`). Without it the plant's first
+        // pick read the commander free at 0:00 from a stream valued before its 44-job plan (sim gateR f=3750, `frees=0`)
+        let plans = if claims {
+            self.plans.iter().fold(0u64, |h, (&id, p)| mix(h, (id as u64) << 40 ^ (p.frame as u64) << 8 ^ p.jobs.len() as u64))
+        } else {
+            0
+        };
+        mix(mix(mix(mix(mix(mix(h, foes), (a as u64) << 8 | b as u64), hit), clock), army), plans)
     }
 
-    /// The builder's kept plan, followed when nothing it rests on changed: its next job is issued as a full pick would
-    /// issue it, without weighing every job again. Returns false when there is no plan or it is stale (logged with the
-    /// reason, `[ANV-PLAN] ... stale`), and the full pick runs
     /// The tower an extractor was valued with (`Pick::pair`), as the builder's next job beside it. The extractor's value
     /// counted the tower's hold (`kept_t`), its metal (`guard_m`) and its build (`guard_s`), and only the extractor was
     /// ordered: v1a30-v1a32 chose `pair=armllt` 8, 11 and 2 times and built no Sentry all game, while the three Comet
     /// Catcher 1v1 winners put one within 300 of nearly every far extractor (18a2046b 25 by 10:00, 57d1df6a 12, ea25036b
     /// 10; `built` in runs/replays.db). None where an armed building of ours, standing, going up or ordered, reaches it
-    fn pair_job(&self, g: &Game, j: &mut Pick) -> Option<(Pick, bool)> {
-        let (t, secs, extra) = j.pair.take()?;
+    fn pair_job(&self, g: &Game, bid: i32, j: &mut Pick) -> Option<(Pick, bool)> {
+        let (t, secs, extra, held_t) = j.pair.take()?;
         let td = self.def(t)?;
+        // the spot's hold read again now the extractor goes up: a plan's job keeps the pair it was valued with, and the
+        // army our plan's labs make (`plan_held`) is known only once a plan is made. Valued at the first pick, before any,
+        // the commander's extractor 95 s from their first raider paired a Sentry at 0:37 and another at 1:31, the energy
+        // they cost not in the Solars, the plant at 2:19 and the first constructor's boost unpaid (sim gateR f=361
+        // `held=0.00 pair=armllt held_t=0.98`; same-map winners: no tower before the plant, done at 1:09-1:21). A spot
+        // our army holds as well as the tower would needs no tower
+        if let (Some(b), Some(d)) = (self.world.own.get(&bid).and_then(|o| self.def(o.def)), self.def(j.def)) {
+            let (whole, raider, ready) = self.spot_hold(g);
+            let held = self.mex_facts_at(g, j.pos, b, d, ready, raider, whole).held;
+            if held >= held_t {
+                g.log(&format!(
+                    "[ANV-PAIR] f={} {} by mex@{:.0},{:.0} not needed: held={held:.2} now, {held_t:.2} with it",
+                    g.frame, td.name, j.pos.x, j.pos.z
+                ));
+                return None;
+            }
+        }
         let armed = |d: &Def| !d.mobile && !d.is_mex() && d.is_armed();
         let covered = self.world.own.values().any(|q| {
             self.def(q.def).is_some_and(|d| armed(d) && q.pos.d2(&j.pos) <= d.range_ground)
@@ -1972,7 +2002,7 @@ impl Brain {
         });
         self.plan_next.remove(&bid);
         let mut j = j;
-        if let Some(tw) = self.pair_job(g, &mut j) {
+        if let Some(tw) = self.pair_job(g, bid, &mut j) {
             if let Some(p) = self.plans.get_mut(&bid) {
                 p.jobs.push_front(tw);
             }
@@ -2292,9 +2322,7 @@ impl Brain {
             .map(|(d, t, each)| (d, 1.0 + ((by - t) / each.max(f32::EPSILON)).floor()))
     }
 
-    /// How a spot's income is kept: our share of the fight over it (`held`), the enemy's fastest ground raider's speed,
-    /// and the seconds before they can field one at all.
-    /// Our army and the commander, as they stand at home to fight for what is near it.
+    /// Our army and the commander, as they stand at home to fight for what is near it (`spot_hold_now`'s share).
     pub(crate) fn home_mix(&self) -> Vec<(i32, f32)> {
         let mut home: Vec<(i32, f32)> = self
             .army
@@ -2314,7 +2342,7 @@ impl Brain {
         home
     }
 
-    /// Every job this builder could take, valued. The best positive one is its pick.
+    /// Adds the time since `t` to the measured share of `part` (`[ANV-TIME] jobs`), and starts `t` again.
     fn job_time(&self, part: &'static str, t: &mut std::time::Instant) {
         let mut m = self.job_ms.borrow_mut();
         let e = m.entry(part).or_insert((0.0, 0));
@@ -5769,19 +5797,7 @@ impl Brain {
             let retry = self.pick_cut == Some((bid, queued));
             if !retry {
                 // the news a fresh pick reads: held through a pick cut short, as its update is (`memo_period`)
-                let eco = self.eco(g);
-                let key = self.spot_news_key(g, &eco, true);
-                let spot_key = self.spot_news_key(g, &eco, false);
-                let (n, was) = self.spot_news.get();
-                if was != Some(spot_key) {
-                    let _t = TimeOnDrop::new(self, "spot_news");
-                    self.spot_news.set((n + 1, Some(spot_key)));
-                }
-                let (n, was) = self.news.get();
-                if was != Some(key) {
-                    let _t = TimeOnDrop::new(self, "news");
-                    self.news.set((n + 1, Some(key)));
-                }
+                self.read_news(g);
                 self.pick_period.set(self.period());
                 self.pick_frame.set(g.frame);
                 self.pick_tries.set(0);
@@ -6334,8 +6350,9 @@ impl Brain {
             // the economy search ran to its answer: its order is the decision, the plan the last one kept is not put
             // before it (`plan_next`)
             let mut searched = false;
-            // the pace of the plan that won, for `plan_pace`
-            let mut won_pace: Option<f32> = None;
+            // the pace of the plan that won, for `plan_pace`, when its lab turns to the army, for `plan_army`, and when
+            // its lab is done as its own run forecasts it, for `plan_lab`
+            let mut won_pace: Option<(f32, f32, f32, f32)> = None;
             if n > 1 {
                 let _plans_t = TimeOnDrop::new(self, "plans");
                 let base = self.sim_state(g, &eco);
@@ -6536,7 +6553,7 @@ impl Brain {
                     }
                 };
                 // each plan's own pace, by its value: the one that wins sets theirs for the next search
-                let paces: std::cell::RefCell<std::collections::HashMap<u32, f32>> = Default::default();
+                let paces: std::cell::RefCell<std::collections::HashMap<u32, (f32, f32, f32, f32)>> = Default::default();
                 // `free`: the run with energy free (the bound on what energy copies can buy, below)
                 let eval_now = |order: &[usize], free: bool| -> Option<(f32, String, Option<usize>)> {
                     let _te = TimeOnDrop::new(self, "plans.eval");
@@ -6721,6 +6738,17 @@ impl Brain {
                         done.max(crew.turn(done))
                     });
                     let ours_pace = lab.map_or(0.0, |l| out.made[k0 + l] / (h - ours_from).max(f32::EPSILON));
+                    // and the labs that stand and produce, from now, at what the run lets them spend: counted only for a
+                    // planned lab, every spot read unheld once the plant stood, a lone Tick of 26 metal kept every
+                    // extractor a constructor could take at `held=0 kept=0` (sim gateP f=4411: 61 of 62 spots below 0, the
+                    // Construction Vehicle being made worth 11 to the commander's assist against a Solar's 242; the boost
+                    // stop gate, the vehicle done alone at 2:47 while the same-map winners' commanders boost theirs out
+                    // at 1:31-1:46)
+                    let stand_pace: f32 = (0..k0)
+                        .filter(|&i| base.flows[i].who == crate::brain::sim::WHO_LAB)
+                        .map(|i| out.made[i])
+                        .sum::<f32>()
+                        / h;
                     let kept_of = |com: f32| -> Vec<f32> {
                         let pace_t = their_pace.unwrap_or(ours_pace);
                         // at the sim's own step
@@ -6730,7 +6758,7 @@ impl Brain {
                             if t < raid_at {
                                 1.0
                             } else {
-                                let ours = com + ours_pace * (t - ours_from).max(0.0);
+                                let ours = com + stand_pace * t + ours_pace * (t - ours_from).max(0.0);
                                 let theirs = their_first_m + pace_t * (t - raid_at);
                                 crate::brain::army::share(ours, theirs)
                             }
@@ -6806,7 +6834,12 @@ impl Brain {
                             // first won by its expansion (vs109 f=1: `lab@1488,3664 got=497780 [lab0 x=33014]` against
                             // the lab 2nd after a Solar 463588; energy 0-3 from 0:30 to 3:00, the first constructor at
                             // 1:36; the 3 same-map winners: 2-3 extractors, the plant done at 1:09-1:21)
-                            let built = out.made.get(k0 + l).copied().unwrap_or(0.0);
+                            // the constructors the lab made for the plan's own jobs (`builders`) are its making too:
+                            // `made` leaves their metal out, so left out here the lab's time on them read as idle and a
+                            // plan whose lab made constructors expanded slower than one whose lab made none (sim gateN
+                            // f=361: the lab first `b1 x=12884`, third `b3 x=8053`, seventh `b0 x=17169`; the plant built
+                            // 2:44, the same-map winners' at 1:09-1:21)
+                            let built = out.made.get(k0 + l).copied().unwrap_or(0.0) + out.builders as f32 * cd.cost_m;
                             let pace = built / (h - free).max(f32::EPSILON);
                             let each = (cd.build_time / ld.build_speed.max(f32::EPSILON))
                                 .max(cd.cost_m / pace.max(f32::EPSILON));
@@ -6921,7 +6954,27 @@ impl Brain {
                             let ev = self.defs.e_per_m;
                             let lab_m = self.lab_draw(ld).0;
                             let paid = cd.value(ev) + mx.value(ev);
+                            // and those constructors, their jobs in the plan done, go on to the open spots as a new one
+                            // would, already paid for by the plan: free from the plan's last job, walking from the lab.
+                            // Left out, the constructors a plan made counted only for its own few jobs
+                            let order_end = out.done[k0..k0 + order.len()]
+                                .iter()
+                                .copied()
+                                .filter(|d| d.is_finite() && *d <= h)
+                                .fold(free, f32::max);
+                            let mut made_free: Vec<f32> = vec![order_end; out.builders];
                             for (walk_s, gm, by_order) in spots {
+                                // the plan's own constructor, when one is free before a new one would be out
+                                if let Some(c) = made_free.iter_mut().filter(|c| **c < free + each).min_by(|a, b| a.total_cmp(b)) {
+                                    let done = *c + walk_s + tb;
+                                    let gain = (by_order - done).max(0.0);
+                                    let net = gm * eco.p_m * spot_held * gain - mx.value(ev);
+                                    if net > 0.0 {
+                                        *c = done;
+                                        sum += net;
+                                        continue;
+                                    }
+                                }
                                 // one constructor per spot, made one after another, sent where it gains
                                 let done = free + each + walk_s + tb;
                                 let gain = (by_order - done).max(0.0);
@@ -6978,7 +7031,8 @@ impl Brain {
                     let got = got + expand - spill;
                     let held = -got;
                     if clock && !free {
-                        paces.borrow_mut().insert(held.to_bits(), ours_pace);
+                        let lab_done = lab.map_or(f32::INFINITY, |l| out.done[k0 + l]);
+                        paces.borrow_mut().insert(held.to_bits(), (ours_pace, ours_from, lab_done, stand_pace));
                     }
                     // whether more energy could have bought anything in this run (sim::Out::e_short, conv_room): the
                     // energy pace short of full, or metal short while converters stood idle for want of energy. Neither, and a copy of an energy job adds
@@ -7651,6 +7705,12 @@ impl Brain {
                     if no_lab {
                         // (an order with no lab in it puts theirs no sooner than its end: the clock must exist once a
                         // plan does, or `their_first` would read no raid for good)
+                        // when the plan's own run has its lab done, the economy it forecasts paying for it: summed from
+                        // the walks and the build times alone, the lab stood where no store could pay for it, and their
+                        // first fighter, read from it, came at 1:05 while the plan's own lab was done at 1:56 (sim gateO
+                        // f=361: `their first fighter at 65 s`, the plan's lab `116`; every extractor read unheld from
+                        // 1:30, a Sentry paired with each, the plant built at 2:44; the same-map winners' first Rovers
+                        // at 1:24-1:50). The walk-and-build sum only where the run was not kept
                         let mut at = seconds(g.frame);
                         let mut prev: Option<usize> = None;
                         for &m in &order {
@@ -7660,13 +7720,24 @@ impl Brain {
                                 break;
                             }
                         }
+                        if let Some(done) = won_pace.map(|w| w.2).filter(|d| d.is_finite()) {
+                            at = seconds(g.frame) + done;
+                        }
                         if self.plan_lab.get().is_none() {
                             self.plan_lab_first.set(Some(g.frame));
                         }
                         self.plan_lab.set(Some(at));
-                        if let Some(p) = won_pace {
+                        if let Some((p, ..)) = won_pace {
                             self.plan_pace.set(Some(p));
                         }
+                    }
+                    // the army the plan's labs make, planned and standing, for the spots a constructor would take
+                    // (`plan_held`): kept from the won plan whether or not a lab stands. Set only before the first lab,
+                    // it kept that plan's turn to the army (4:11) after the plant stood and was making Rovers (sim gateP
+                    // f=4411: `from=251 ours=0`)
+                    if let Some((p, from, _, sp)) = won_pace {
+                        let now = seconds(g.frame);
+                        self.plan_army.set(Some((now + from, p, sp, now)));
                     }
                 }
             }
@@ -7861,6 +7932,16 @@ impl Brain {
                     self.search_end(bid, "assist");
                     return;
                 }
+                // and a help refused, with its inputs: logged only when taken, the commander never boosting the plant's
+                // first constructor left no line saying why (sim gateR 2:33, the boost stop gate)
+                if v > 0.0 {
+                    g.log(&format!(
+                        "[ANV-ASSIST] f={} u={bid} lab #{lab} v={v:.0} under the lead {}{} {note}",
+                        g.frame,
+                        lead.map_or("none".to_string(), |l| format!("v={:.0} t={:.0}", l.0, l.1)),
+                        if carried { " (carried)" } else { "" }
+                    ));
+                }
             }
         }
         // a decided job is taken at its best site: the decision said whether (`decided`), the value only where
@@ -7958,7 +8039,7 @@ impl Brain {
             ));
         }
         let mut j = j;
-        if let Some(tw) = self.pair_job(g, &mut j) {
+        if let Some(tw) = self.pair_job(g, bid, &mut j) {
             let mut seq = new_plan.take().unwrap_or_default();
             seq.push_front(tw);
             new_plan = Some(seq);
@@ -8503,14 +8584,6 @@ impl Brain {
         })
     }
 
-    /// A constructor's worth from a lab at `lab`, asked once a frame per (lab, site, constructor, prices): a lab option
-    /// asks it for what it makes, for what each of our labs keeps, at face and for the plan - each a walk over every
-    /// spot (rs108: `lab=72068/1848` ms/calls at 12:00, 86-96% of the builders' time, 84-91 s of real time a game minute)
-    /// one constructor's gross gain over the horizon: its first job's, before its cost (the assist's constructor sooner)
-    pub(crate) fn constructor_gain(&self, g: &Game, eco: &Eco, lab_def: &Def, lab: Vec3, cv: &Def) -> f32 {
-        self.constructor_stream(g, eco, lab_def, lab, cv).first().copied().unwrap_or(0.0).max(0.0)
-    }
-
     /// One constructor of kind `cv` from the lab at `lab`, net: its first job's gain less its cost
     fn constructor_value(&self, g: &Game, eco: &Eco, lab_def: &Def, lab: Vec3, cv: &Def) -> f32 {
         // one constructor: its first job's gain less its cost (the factory's pick of the next unit)
@@ -8535,7 +8608,10 @@ impl Brain {
         })
     }
 
-    /// Each further constructor's gain from this lab (gross of its cost), the 1st, 2nd, ... as the lab makes them
+    /// Each further constructor's gain from this lab (gross of its cost), the 1st, 2nd, ... as the lab makes them; asked
+    /// once a frame per (lab, site, constructor, prices): a lab option asks it for what it makes, for what each of our labs
+    /// keeps, at face and for the plan - each a walk over every spot (rs108: `lab=72068/1848` ms/calls at 12:00, 86-96% of
+    /// the builders' time, 84-91 s of real time a game minute)
     fn constructor_stream(&self, g: &Game, eco: &Eco, lab_def: &Def, lab: Vec3, cv: &Def) -> std::rc::Rc<Vec<f32>> {
         let _all = TimeOnDrop::new(self, "lab.cvall");
         // valued once an update, on the economy as the update found it, as a player assigns all their builders from one
@@ -8550,11 +8626,10 @@ impl Brain {
             cv.id,
             u64::from(eco.p_m == 1.0),
         );
-        // kept for the engine's slow-update period (`Forget::Update`): an order given on any frame of it acts no sooner than
-        // its end, so a value worked out on its first frame is the value of every pick within it. Per frame, nothing was
-        // ever reused: the builders pick one at a time, about one pick every other frame (rs266 38:00 replayed: 966 picks,
-            // 26620 constructor values computed a game minute - 27 a pick)
-        self.memo(&self.cv_cache, key, "lab.cv", std::rc::Rc::new(Vec::new()), || self.constructor_value_now(g, eco, lab_def, lab, cv))
+        // kept until the pick's news (`Forget::News`, `spot_news_key`): every pick weighs the same constructor alike until
+        // then. Per frame, nothing was ever reused: the builders pick one at a time, about one pick every other frame
+        // (rs266 38:00 replayed: 966 picks, 26620 constructor values computed a game minute - 27 a pick)
+        self.memo(&self.cv_cache, key, "lab.cv", std::rc::Rc::new(Vec::new()), || self.constructor_value_now(g, eco, lab_def, lab, cv, None))
     }
 
     /// Each further wreck worker's gain (a builder with no build options: a Lazarus, a Graverobber), out of the lab at `lab`
@@ -8720,7 +8795,18 @@ impl Brain {
         stream
     }
 
-    /// The value of one constructor from this lab: the best job it would take on arrival, less its own cost.
+    /// The gain of the constructor the lab `lab_id` is making now, its own (gross of its cost): the next constructor's,
+    /// with the one in the lab left out of the crew that takes the jobs first. Read as `constructor_gain`, the one in the
+    /// lab was already in that crew and the gain was the next one's after it, 0 while it was the first: the commander never
+    /// boosted the first constructor (sim gateQ f=4411: `cv=0 saved=11.0`, a Solar at `v=242` taken; the Construction
+    /// Vehicle done alone at 2:47; the same-map winners' commanders on the plant for their first, done at 1:31-1:46).
+    /// Asked only when a builder weighs the lab while it makes a constructor, so not kept
+    pub(crate) fn constructor_gain_own(&self, g: &Game, eco: &Eco, lab_def: &Def, lab_id: i32, lab: Vec3, cv: &Def) -> f32 {
+        self.constructor_value_now(g, eco, lab_def, lab, cv, Some(lab_id)).first().copied().unwrap_or(0.0).max(0.0)
+    }
+
+    /// The value of one constructor from this lab: the best job it would take on arrival, less its own cost. `without`:
+    /// a lab whose constructor in the making is left out of the crew (`constructor_gain_own`)
     fn constructor_value_now(
         &self,
         g: &Game,
@@ -8728,6 +8814,7 @@ impl Brain {
         lab_def: &Def,
         lab: Vec3,
         cv: &Def,
+        without: Option<i32>,
     ) -> std::rc::Rc<Vec<f32>> {
         let t_head = TimeOnDrop::new(self, "cv.head");
         let h = self.horizon(g);
@@ -8829,7 +8916,8 @@ impl Brain {
                 self.fac_order
                     .iter()
                     .filter(|&(&lab, &(_, u, _))| {
-                        self.lab_queued(g, lab)
+                        Some(lab) != without
+                            && self.lab_queued(g, lab)
                             && self.def(u).is_some_and(|d| d.builder && d.mobile)
                     })
                     .map(|(_, &(_, u, _))| u),
@@ -8865,12 +8953,18 @@ impl Brain {
                     }
                 }),
                 _ => 0.0,
-            }))
+            // and then the jobs its kept plan holds it for, each its walk and build (`Pick::busy`): read free at its job's
+            // end, the commander with 15 jobs planned took every open spot one after another in the schedule, and the
+            // plant's first Construction Vehicle read 419 against a Rover's fight, made after three Rovers at 3:19 (sim
+            // gateR f=3750 `frees=0 s0=3799 s1=4217`; the same-map winners' plants make their constructor first, at
+            // 1:31-1:46)
+            } + self.plans.get(&o.id).map_or(0.0, |p| p.jobs.iter().map(|(j, _)| j.busy).sum::<f32>())))
             .chain(
                 self.fac_order
                     .iter()
                     .filter(|&(&lab, &(_, u, _))| {
-                        self.lab_queued(g, lab)
+                        Some(lab) != without
+                            && self.lab_queued(g, lab)
                             && self.def(u).is_some_and(|d| d.builder && d.mobile)
                     })
                     .map(|_| (false, build)),
@@ -9046,9 +9140,13 @@ impl Brain {
                     "cv.hold_miss",
                     (0.0, false, 0.0, 0.0, None),
                     || {
-                        let (raid, en_raid, _) =
+                        let (raid, en_raid, arrive) =
                             self.raid_aimed(g, s.pos, ready, raider, self.raid_first(g, s.pos, ready, raider));
-                    let held = self.spot_held_memo(s.pos, d, &raid, en_raid, whole, None);
+                    // held too by the army our plan's lab makes by the time the raid comes, as the plan counts it
+                    // (`plan_held`): the lab's constructor is the one the plan leaves its jobs to
+                    let held = self
+                        .spot_held_memo(s.pos, d, &raid, en_raid, whole, None)
+                        .max(self.plan_held(g, &raid, arrive));
                     let towered = self.tower_covers(s.pos, d);
                     let (back, won) = if towered {
                         (0.0, 0.0)
@@ -9440,6 +9538,26 @@ impl Brain {
         (picks, faces, batches, scout_note)
     }
 
+    /// The pick's news (`memo::Forget::News` / `SpotNews`): what every pick weighs alike is worked out again only when
+    /// its key changed since the last pick read it. Read by both picks: the builders' and the labs'. Read only by the
+    /// builders', the plant's first pick valued its Construction Vehicle on a stream kept from before the commander's plan,
+    /// counting the commander free now (sim gateR f=3750, `frees=0`, Rovers first, the constructor at 3:19)
+    fn read_news(&self, g: &Game) {
+        let eco = self.eco(g);
+        let key = self.spot_news_key(g, &eco, true);
+        let spot_key = self.spot_news_key(g, &eco, false);
+        let (n, was) = self.spot_news.get();
+        if was != Some(spot_key) {
+            let _t = TimeOnDrop::new(self, "spot_news");
+            self.spot_news.set((n + 1, Some(spot_key)));
+        }
+        let (n, was) = self.news.get();
+        if was != Some(key) {
+            let _t = TimeOnDrop::new(self, "news");
+            self.news.set((n + 1, Some(key)));
+        }
+    }
+
     /// The labs' update: each finished lab picks the unit worth most over its cost (none when every pick is worth less,
     /// and an idle lab says why), and labs and construction turrets left with nothing to do are eaten back into metal
     /// when that metal has a use, it binds, and our builders could put them up again in time
@@ -9467,18 +9585,18 @@ impl Brain {
             if self.eating.contains_key(&lid) {
                 continue;
             }
-            // a lab with a queue is busy; one ordered within the last slow update may not show the order yet (orders
-            // reach the engine through the command stream)
-            if g.unit_order_count(lid) > 0
-                || self
-                    .fac_order
-                    .get(&lid)
-                    .is_some_and(|&(f, _, _)| g.frame - f <= SLOW)
-            {
+            // a lab with a queue is busy, and so is one whose last order is still on its way (`Game::build_on_way`: until it
+            // shows in the queue, or past twice the slowest arrival measured). Waited for one slow update only, an order
+            // slower than that was read as none and a second unit queued behind it: sim gateR, the measured delay 30
+            // frames, 4 of 13 Vehicle Plant orders before 5:20 sent twice 30 frames apart (f=8010 and 8040 two
+            // Construction Vehicles), the plant tied 56 s to them while both stores filled; v1a42 none
+            if g.unit_order_count(lid) > 0 || g.build_on_way(lid) {
                 continue;
             }
             let eco = self.eco(g);
             let Some(lab) = self.def(ldef) else { continue };
+            // the news read as the builders' pick reads it: the streams it values are kept on it (`read_news`)
+            self.read_news(g);
             let (picks, faces, batches, scout_note) = self.lab_picks(g, &eco, lab, lpos, Some(lid));
             // each pick with its inputs: a fighter's share of its life it can fire on the mix seen (r), its dps on that
             // mix, hp and cost (rs066: Pawns first all game and the line could not show whether the reach acted)

@@ -1644,6 +1644,19 @@ impl Brain {
         {
             *mine.entry(o.def).or_default() += 1.0;
         }
+        // and our commander, standing on our side: it meets their first raid as the army does (the plan counts it,
+        // econ.rs `com_vs`, and `spot_hold` does). Left out, the lab read its first two Rovers as all that held the base
+        // and made fighters where the plan had the commander hold until `turn_at` and the lab make its constructors: sim
+        // gateM f=2625 `armfav=92.333 raid=4312` against `armcv=-0.713`, the first Construction Vehicle at 2:43, the
+        // plan's Solars without a builder and energy empty 2:00-2:40 (same-map winners: a Construction Vehicle at
+        // 1:31-1:46 after one or two Rovers)
+        for o in self.world.own.values().filter(|o| {
+            o.done && !self.army.has(o.id) && o.pos.d2(&home) < o.pos.d2(&enemy_home)
+        }) {
+            if self.def(o.def).is_some_and(|d| d.commander) {
+                *mine.entry(o.def).or_default() += 1.0;
+            }
+        }
         let mine: Vec<(i32, f32)> = mine.into_iter().collect();
         let ours = self.force_of(&mine, &inv);
         let ev = self.defs.e_per_m;

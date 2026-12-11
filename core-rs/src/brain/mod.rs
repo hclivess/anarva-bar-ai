@@ -503,6 +503,10 @@ pub struct Brain {
     /// the pace (metal a second) our last plan's lab made fighters at: their lab's after their first fighter, as their
     /// clock is ours (the order search's `their_pace`)
     pub plan_pace: std::cell::Cell<Option<f32>>,
+    /// our own army as that plan forecasts it: (the game second its lab turns to fighters, the metal a second it makes them
+    /// at, the metal a second our standing labs make, the game second the plan was made), what a spot's hold counts against
+    /// their raid when it comes (`plan_held`), as the plan's own `kept_of` does
+    pub plan_army: std::cell::Cell<Option<(f32, f32, f32, f32)>>,
     /// their commander's route from where we read their start (`their_com_route`), kept for that start
     pub their_route: std::cell::RefCell<Option<(Vec3, Route)>>,
     /// the walks between two places of the start model's routes (unit kind, place, place -> seconds): the places are the
@@ -1278,6 +1282,7 @@ impl Brain {
             plan_lab: Default::default(),
             plan_lab_first: Default::default(),
             plan_pace: Default::default(),
+            plan_army: Default::default(),
             their_route: Default::default(),
             route_walks: memo::Memo::new("route_walks", memo::Forget::Never),
             start_walks: memo::Memo::new("start_walks", memo::Forget::Never),

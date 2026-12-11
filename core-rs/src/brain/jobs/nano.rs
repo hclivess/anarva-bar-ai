@@ -210,10 +210,17 @@ impl Brain {
                     if rest <= 0.0 {
                         return 0.0;
                     }
-                    let share = if dm > 0.0 { (free / dm).min(1.0) } else { 0.0 };
+                    // the share of the builder's power the store pays, in metal and in energy, at this unit's own draw:
+                    // sized by metal alone, the commander boosted the Construction Vehicle at 2:40 with the energy store
+                    // empty (`eFree=0.0`), and it stalled at 2:43 (sim gateR: `e=2/1250 inc=90 pull=233`)
+                    let per = b.build_speed / ud.build_time.max(f32::EPSILON);
+                    let (um, ue) = (ud.cost_m * per, ud.cost_e * per);
+                    let share = (if um > 0.0 { free / um } else { 1.0 })
+                        .min(if ue > 0.0 { e_free / ue } else { 1.0 })
+                        .clamp(0.0, 1.0);
                     let with = rest / (ldef.build_speed + b.build_speed * share);
                     let s = ((alone - tt) - with).clamp(0.0, left);
-                    let gain = self.constructor_gain(g, eco, ldef, q.pos, ud);
+                    let gain = self.constructor_gain_own(g, eco, ldef, q.id, q.pos, ud);
                     let h = self.horizon(g).max(f32::EPSILON);
                     saved = saved.max(s);
                     gain / h * s

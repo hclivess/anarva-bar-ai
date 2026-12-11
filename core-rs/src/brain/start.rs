@@ -506,7 +506,17 @@ fn value_why(
     // 0:16, income 8.9 at 1:00 (runs/replays.db 18a2046b, 57d1df6a)
     let gain = |i: usize, t: f32| net(i, t) - net(i, their_t[i].min(h)) - left_to[i].0;
     // the places in reach, taken before the lab
-    let near_sum: f32 = near.iter().map(|&(i, t)| gain(i, t)).sum();
+    // less the metal the commander's own make throws away before its first build starts: the store starts full (1000 of
+    // 1000, the start rules), so every second it walks to its first place is income over the cap. Not counted, a start one
+    // second's walk short of its first extractor read the same as one beside it, and gateR started at (1232,2682), 212 from
+    // (1408,2800) against a reach of 169, and threw 2 metal by 1:00 (the `spill` stop)
+    // (before frame 0 the engine reads the store's cap below what it holds, 500 against 1,000 in the in-memory game: the
+    // cap is at least what the store holds)
+    let m0 = g.current(g.res_m);
+    let m_cap = g.storage(g.res_m).max(m0);
+    let wait = near.first().map_or(0.0, |&(i, t)| (t - items[i].2 / com.build_speed.max(f32::EPSILON)).max(0.0));
+    let thrown = (m0 + com.make_m * wait - m_cap).max(0.0);
+    let near_sum: f32 = near.iter().map(|&(i, t)| gain(i, t)).sum::<f32>() - thrown;
     // a route's worth from a point reached (the place it stands at, the clock, the worth so far), each place after it
     // done before their side and the horizon and adding something; None if one is not
     let go = |(mut at, mut clock, mut sum): (usize, f32, f32),

@@ -70,6 +70,10 @@ Walks are along the engine's path (`walk_s`, start.rs:831), to build reach.
    pond in the wrong order (4278 against 4379); rs264: every order weighed held the start screen a minute
    (`[ANV-START] sent` at 1:34, the engine's hang detection twice).
 3. **Total** = sum of the left places + the best route's gain.
+4. **Less the metal thrown before the first build.** The store starts full (1000 of 1000), so every second the
+   commander walks to its first place throws its own make over the cap (`thrown`: the store now + make x the walk
+   beyond its build reach, less the cap; before frame 0 the cap reads below what the store holds, so the cap is at
+   least the store). gateR started 212 from its first spot against a reach of 169 and threw 2 metal by 1:00 (`spill`).
 
 **Tie-break:** the first strictly greater value in candidate order (grid first, then spots; the sort is stable).
 **Log:** `[ANV-START] box=(..)-(..) cands= H= best=(x,z) v= default=(x,z) v=`, then `[ANV-START] cand (x,z) v= rate=

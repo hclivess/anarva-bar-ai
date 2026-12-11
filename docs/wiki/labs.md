@@ -15,6 +15,9 @@ A lab is a builder job in `jobs()` (jobs/lab.rs:16-294), ranked with every other
   builder moved toward `enemy_home` by its build distance) and about `at_home` (home moved the same way). rs163:
   searched about the builder alone, the Bot Lab went up by the corner extractor 1150 from home and died at 2:32. Both
   are priced; one is kept later.
+- **Off the spots.** A facing whose body or door lane covers ground an extractor would take about a metal spot is
+  dropped (`spot_ground`: the largest extractor's body about each spot), and `mex_place` never puts an extractor on a
+  kept lab site's body or lane (it falls back to the spot's centre).
 - **`lab_site`** (site.rs:803-856) tries the four facings. For each, the key is (blocked squares in the door lane +
   buildings in the lane, path length from the door to `enemy_home`). The door lane runs one lab depth out of the door
   (`body` site.rs:327, `lane` site.rs:344); a square is blocked when steeper than the least `max_slope` among the lab's
@@ -174,7 +177,10 @@ Incisor killed it at 3:30-3:40) ([army.md](army.md)).
 
 ## What each lab makes (`factories`, econ.rs:7687-7941)
 
-**When:** each slow update, for each finished lab with an empty queue and no order given within the last slow update.
+**When:** each slow update, for each finished lab with an empty queue and no build order still on its way
+(`Game::build_on_way`: until it shows in the queue, or past twice the slowest arrival measured). Waited one slow update
+only, an order slower than that read as none and queued a second unit (sim gateR, measured delay 30 frames: 4 of 13
+Vehicle Plant orders before 5:20 sent twice; the plant tied 56 s to two Construction Vehicles while both stores filled).
 **Chooses:** one of: a scout, constructors, a batch of one fighter kind, or nothing.
 
 Common inputs: `rate` = the lab's highest fighter metal per build second; `metal(t) = min(bp x t x rate, store + income x t)`;

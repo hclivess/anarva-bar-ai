@@ -285,7 +285,7 @@ impl Brain {
                     what: "mex",
                     note,
                     from: 0.0,
-                    pair: pair.as_ref().map(|p| (p.4.id, p.3, p.0)),
+                    pair: pair.as_ref().map(|p| (p.4.id, p.3, p.0, p.5)),
                 });
             }
             // an extractor is weighed by this kind alone: its spots priced, the option is done with
