@@ -939,6 +939,14 @@ impl Brain {
                 continue;
             };
             let foot = (b.xsize.max(b.zsize) * 8) as f32;
+            // a job whose building stands finished is over: the engine's queue shows its order until the builder's next
+            // command update. Read as no frame, it was the whole job again from nothing: the commander's finished Energy
+            // Converter drew 132.7 e/s for 8.7 s more in the forecast at 2:00, the path read 573 -> 51 by 2:10 while the
+            // store never fell below 1,047, and the radar waited 87 short (sim es13 f=3600 `armcom!Build{def:145}`,
+            // `[ANV] built armmakr t=119s`; the noradar stop gate, radar at 3:29)
+            if self.world.own.values().any(|q| q.done && q.def == def && q.pos.d2(&pos) <= foot) {
+                continue;
+            }
             // the frame of this job standing already: begun, so a builder is on it now
             let frame = self
                 .world
