@@ -286,6 +286,36 @@ impl Brain {
             best = best.max(val);
             searched += 1;
         }
+        // the best candidate refined by halving: its eight neighbours at half the grid's step, the best of them taken
+        // while it gains, the step halved down to the engine's build square (16, two 8-unit squares). The grid at the
+        // build reach and the spots alone never stood between two spots: comp3 started at (1232,2682), 212 from
+        // (1408,2800) against a reach of 169, and threw 9 metal by 1:00 (the `spill` stop), while the Comet Catcher
+        // winners stand where two extractors are both in reach, (936,2562) and (957,2517), and throw none in their first
+        // minute (runs/replay_deep 18a2046b: metalExcess 0 at 0:15-1:00, metal drawn from the first seconds)
+        if let Some(top) = v.iter().filter(|e| e.2 != "bound").max_by(|a, b| a.0.total_cmp(&b.0)).map(|e| (e.0, e.1)) {
+            let (mut bv, mut at) = top;
+            let mut s = step / 2.0;
+            while s >= 16.0 {
+                let mut moved = false;
+                for (dx, dz) in [(-1.0, -1.0), (-1.0, 0.0), (-1.0, 1.0), (0.0, -1.0), (0.0, 1.0), (1.0, -1.0), (1.0, 0.0), (1.0, 1.0)] {
+                    let c = Vec3::new(at.x + dx * s, 0.0, at.z + dz * s);
+                    if !rect.contains(&c) || value_why(self, g, com, h, &their_t, &their_f, &ally_t, &c, true).0 <= bv {
+                        continue;
+                    }
+                    let (val, why) = value_why(self, g, com, h, &their_t, &their_f, &ally_t, &c, false);
+                    searched += 1;
+                    let k = v.len();
+                    v.push((val, c, why, k));
+                    if val > bv {
+                        (bv, at, moved) = (val, c, true);
+                    }
+                }
+                // a move searches the same step again around the new best; none, and the step is halved
+                if !moved {
+                    s /= 2.0;
+                }
+            }
+        }
         self.start_searched.set(searched);
         v.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.3.cmp(&b.3)));
         (v.into_iter().map(|(a, c, w, _)| (a, c, w)).collect(), h)
