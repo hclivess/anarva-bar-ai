@@ -313,11 +313,15 @@ All are compared on one scale: metal per second of the trip. The first strictly 
                 share for all of it: 17,963-18,091 strength at their base at 9:29 against 1,190 metal of defence
                 (v1a12 f=17017)
      away     = t + t_fight for their commander when its death ends the game, else 2t                      (rs213)
-     raid_t   = max(away - meet, 0), at most rest hp / home_force dps when home_force is stronger          (rs227)
+     raid_t, raid_dead = home_force.raided(rest, max(away - meet, 0)): the square law solved exactly
+                (`Force::raided`): their share left y(t) = cosh(kt) - r sinh(kt), k = sqrt(home dps / rest hp x
+                rest dps / home hp), r = home / rest strength; raid_t is the integral of y until they die
+                (r > 1) or the home falls (r < 1; then sqrt(1 - r^2) of them raze on), raid_dead = 1 - y at the
+                end. The rule before it (at most rest hp / home dps when home is stronger, else the whole trip)
+                jumped at r = 1: home_lost 7970 then 979 with their army 1418 and 1430, the army turned between
+                raid and attack 10 times in a minute (sim es29 f=17257-17287)                     (rs227, es29)
      home_lost = min(rest dps x raid_t x m_per_hp, standing_m)
-     raiders  = their_army_m x rest hp share x raid_dead: the raid is a fight both ways; what stays home
-                kills them all in raid_t when stronger (min(raid_t x home dps / rest hp, 1)), else the square
-                law's share 1 - sqrt(1 - (home / rest)^2) before it falls                                  (v1a10)
+     raiders  = their_army_m x rest hp share x raid_dead: the raid is a fight both ways             (v1a10)
                 both less what the same raid does with the body at home (`stay` = home_force + ours): the
                 attack owns only what its absence changes. As a lump the same for every target and divided
                 by t, the nearest target won whatever it was worth (v1a33 f=31657: a Guard at v=80 with

@@ -284,6 +284,42 @@ impl Force {
     pub fn strength(&self) -> f32 {
         (self.dps * self.hp).max(0.0).sqrt()
     }
+
+    /// A raid on `self` (what stays home) by `raiders` over `secs`, by the square law solved exactly: the raiders' share
+    /// left is y(t) = cosh(kt) - r sinh(kt), with k = sqrt(home dps / raider hp x raider dps / home hp) and r the strength
+    /// ratio home over raiders. They fire at y of their dps until they are dead (r > 1, at tanh(kt) = 1/r) or the home
+    /// falls (r < 1, at tanh(kt) = r, after which sqrt(1 - r^2) of them raze on). Returns the seconds of their whole
+    /// fire (the integral of y) and the share of them dead at the end. Both sides meet at r = 1 (1/k seconds), where
+    /// the rule it replaces jumped from their hp over the home's dps to the whole trip: sim es29 f=17257-17287
+    /// `home_lost=7970` then `979` with their army 1,418 and 1,430, the army turned between raid and attack 10 times in
+    /// minute 10 and its 24 members were sent 442 times (the `rate` and `swing` refusals)
+    pub fn raided(&self, raiders: &Force, secs: f32) -> (f32, f32) {
+        let secs = secs.max(0.0) as f64;
+        if secs <= 0.0 || raiders.hp <= 0.0 || raiders.dps <= 0.0 {
+            return (0.0, 0.0);
+        }
+        if self.dps <= 0.0 || self.hp <= 0.0 {
+            return (secs as f32, 0.0);
+        }
+        let k = ((self.dps as f64 / raiders.hp as f64) * (raiders.dps as f64 / self.hp as f64)).sqrt();
+        let r = self.strength() as f64 / raiders.strength() as f64;
+        // the end of the fight: their death (r > 1), the home's (r < 1), never at r = 1 (both fade together)
+        let end = if r > 1.0 {
+            (1.0 / r).atanh() / k
+        } else if r < 1.0 {
+            r.atanh() / k
+        } else {
+            f64::INFINITY
+        };
+        let t = secs.min(end);
+        // y and its integral in exponentials, stable at r near 1: ((1-r)e^kt + (1+r)e^-kt) / 2
+        let (ep, em) = ((k * t).exp(), (-k * t).exp());
+        let y = ((1.0 - r) * ep + (1.0 + r) * em) / 2.0;
+        let fire = ((1.0 - r) * (ep - 1.0) + (1.0 + r) * (1.0 - em)) / (2.0 * k);
+        // the home fell before the trip's end: what is left of them razes on, unopposed
+        let fire = fire + if r < 1.0 && secs > t { (1.0 - r * r).sqrt() * (secs - t) } else { 0.0 };
+        (fire as f32, (1.0 - y.max(0.0)).min(1.0) as f32)
+    }
 }
 
 /// Our share of what is fought over when two forces meet: the square law's strength ratio squared, as the share of
@@ -1177,10 +1213,15 @@ impl Brain {
     }
 
     /// The metal-seconds the cheapest member ties up to reach their base (the scout's own measure): `f32::MAX` with none.
+    /// A member whose road a dead scout holds (its verdict in `scout_roads`) is no look: it dies on the way like the one
+    /// before it. Counted, it outbid the Scout plane of the Aircraft Plant built for exactly that held road
+    /// (`eye_info`): sim es28 f=15375 `scout=armpeep:2563/1512`, the plant's first unit a Banshee, the army 6% tier-1 air
+    /// at 6:00-10:00 (the `comp` stop; the 3 Comet Catcher winners build no air before 10:00), the Scout plane at 10:55
     pub fn member_look_cost(&self) -> f32 {
         self.army
             .members
             .iter()
+            .filter(|u| self.army.scout_roads.1.get(u).is_none_or(|r| !r.2))
             .filter_map(|u| self.world.own.get(u))
             .filter_map(|o| {
                 self.def(o.def)
@@ -5366,32 +5407,17 @@ impl Brain {
                         // ours=3774 against enemy=1015, attack value 1.6 against -1.7 defending; the army turned about every second
                         // as a stuck Centurion came and went, and never reached the commander it would have killed)
                         let away = if is_com && ends { t + t_fight } else { 2.0 * t };
-                        // their raiders destroy our base only while they live: what stays home fights them, and when it is the
-                        // stronger (square law) they last their hit points over its dps; else they outlast it and raid the whole trip
-                        let raid_t = if home_force.strength() > rest.strength() {
-                            (away - meet)
-                                .max(0.0)
-                                .min(rest.hp / home_force.dps.max(f32::EPSILON))
-                        } else {
-                            (away - meet).max(0.0)
-                        };
+                        // their raiders destroy our base only while they live: what stays home fights them by the square law
+                        // (`Force::raided`), their fire fading as they die, and after the home falls the rest of them raze on
+                        let (raid_t, raid_dead) = home_force.raided(&rest, away - meet);
                         let home_lost = (rest.dps * raid_t * m_per_hp).min(standing_m);
-                        // and the raid is a fight both ways: what stays home kills the raiders while they raze, all of them in
-                        // `raid_t` when it is the stronger (their hp at its dps), else the square law's share of them before it
-                        // falls. Charged what the raid razes and never credited the raiders it killed, an army 3.6x theirs held
+                        // and the raid is a fight both ways: what stays home kills the raiders while they raze (`raided`: all of
+                        // them when it is the stronger, else the square law's share of them before it falls). Charged what the raid razes and never credited the raiders it killed, an army 3.6x theirs held
                         // at home: v1a10 f=40027 (real 1v1, loss 35:46), ours=24579 against enemy=6917, their army at their
                         // extractor (3872,880) read `killed=2412 home_lost=4991 home=7404/5091 raid_t=13`, att=-18.5, and the
                         // army stood on `defend` 90% of the game at 0.1-0.2 of the way to their start, where the 1v1 winners'
                         // stands at 0.4-0.5 and pushes when ahead (`tools/army_moves.py`; Comet Catcher 57d1df6a, Hellontoast
                         // from 8:00 on 3506 against 1920)
-                        let raid_dead = if raid_t <= 0.0 {
-                            0.0
-                        } else if home_force.strength() > rest.strength() {
-                            (raid_t * home_force.dps / rest.hp.max(f32::EPSILON)).min(1.0)
-                        } else {
-                            let r = home_force.strength() / rest.strength().max(f32::EPSILON);
-                            1.0 - (1.0 - r * r).max(0.0).sqrt()
-                        };
                         let raiders = their_army_m * (rest.hp / fe_all.hp.max(f32::EPSILON)).min(1.0) * raid_dead;
                         // ...both against what the same raid does with the body at home, for the raid comes whatever we attack:
                         // the attack owns only what its absence changes - what more they raze, what fewer of them die. Credited
@@ -5401,19 +5427,8 @@ impl Brain {
                         // at our base; 37 of 156 attacks went at Guards and Twin Guards, 35 at their commander behind them
                         // (owner, 2026-12-09: "you run to towers and the base front instead")
                         let stay = Force { dps: home_force.dps + ours.dps, hp: home_force.hp + ours.hp };
-                        let (lost_stay, dead_stay) = if stay.strength() > rest.strength() {
-                            let ts = (away - meet).max(0.0).min(rest.hp / stay.dps.max(f32::EPSILON));
-                            (
-                                (rest.dps * ts * m_per_hp).min(standing_m),
-                                if ts <= 0.0 { 0.0 } else { (ts * stay.dps / rest.hp.max(f32::EPSILON)).min(1.0) },
-                            )
-                        } else {
-                            let r = stay.strength() / rest.strength().max(f32::EPSILON);
-                            (
-                                (rest.dps * (away - meet).max(0.0) * m_per_hp).min(standing_m),
-                                if away - meet <= 0.0 { 0.0 } else { 1.0 - (1.0 - r * r).max(0.0).sqrt() },
-                            )
-                        };
+                        let (fire_stay, dead_stay) = stay.raided(&rest, away - meet);
+                        let lost_stay = (rest.dps * fire_stay * m_per_hp).min(standing_m);
                         let home_lost = (home_lost - lost_stay).max(0.0);
                         let raiders = raiders
                             - their_army_m * (rest.hp / fe_all.hp.max(f32::EPSILON)).min(1.0) * dead_stay;

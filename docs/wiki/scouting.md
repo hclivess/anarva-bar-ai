@@ -47,8 +47,10 @@ look = min(unplaced_m, army metal + our metal income x meet)
   made a scout).
 
 `member_look_cost` (army.rs:828): the metal-seconds the cheapest army member with speed and sight ties up to reach their
-base (its value x distance / speed; none: no cost can be met). A lab scout is made only when it is cheaper than that
-([labs.md](labs.md)).
+base (its value x distance / speed; none: no cost can be met). A member whose road a dead scout holds (its verdict in
+`scout_roads`) is no look: counted, it outbid the Scout plane of the Aircraft Plant built for that held road, whose first
+unit was then a Banshee (sim es28 f=15375 `scout=armpeep:2563/1512`, the `comp` stop). A lab scout is made only when it
+is cheaper than that ([labs.md](labs.md)).
 
 ## Reset (army.rs:2181)
 
