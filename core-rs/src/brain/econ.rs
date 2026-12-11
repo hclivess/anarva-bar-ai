@@ -2815,6 +2815,20 @@ impl Brain {
         g.unit_order_count(lab) > 0 || g.build_on_way(lab)
     }
 
+    /// our standing mobile builders' kinds, each once: who can answer an energy shortage with a producer (`e_unpaid_by`).
+    /// Read once per pick, over the units we own
+    pub fn answer_by(&self) -> Vec<&Def> {
+        let mut by: Vec<&Def> = Vec::new();
+        for o in self.world.own.values().filter(|o| o.done) {
+            if let Some(bd) = self.def(o.def).filter(|bd| bd.builder && bd.mobile) {
+                if !by.iter().any(|x| x.id == bd.id) {
+                    by.push(bd);
+                }
+            }
+        }
+        by
+    }
+
     /// The energy a job would leave unpaid: begun now by builder `b`, it draws its energy at `b`'s build power until it
     /// stands, against the baseline forecast's store at each second (`Eco::e_path`, every other job and producer
     /// counted); the first second the store would go below nothing, and by how much. A producer counts its make from
@@ -2823,15 +2837,13 @@ impl Brain {
     /// builds already going took the store 681 -> 0 by f=11851 while the forecast at 6:20 showed it empty at 6:35. The
     /// oldest job is paid first in a shortage (`sim::Flow::rank`), so its cost fell on the younger jobs, which the pick
     /// never counted. The same-map 1v1 winners held 754-1,046 energy at 6:00 on 260-290 income (runs/replays.db)
-    pub fn e_unpaid(&self, g: &Game, eco: &Eco, b: &Def, d: &Def) -> Option<(usize, f32)> {
-        self.e_unpaid_by(g, eco, b, std::slice::from_ref(&b), d)
-    }
-
-    /// `e_unpaid` for a job built by `b` whose shortage is answered by the quickest energy producer any of `by` puts up:
-    /// a lab builds no producer, our builders do. Answered by nothing, a lab's Construction Bot was refused on every
-    /// pick from 1:20 to 4:48 for 22 energy short 18 s ahead, which the commander's next Solar covered (sim es5
-    /// f=2775-5085 `armck@18s:22`; the first constructor at 4:48, income 25 at 8:00; the same-map winners' first
-    /// constructors 1:31-1:46)
+    /// ...the shortage answered by the quickest energy producer any of `by` (our builders, `answer_by`) puts up, not
+    /// only `b`: a lab builds no producer, and answered by nothing, a lab's Construction Bot was refused on every pick
+    /// from 1:20 to 4:48 for 22 energy short 18 s ahead, which the commander's next Solar covered (sim es5 f=2775-5085
+    /// `armck@18s:22`; the first constructor at 4:48, income 25 at 8:00; the same-map winners' first constructors
+    /// 1:31-1:46). Answered by the builder alone, after its own job, the Advanced Bot Lab and the Advanced Solar waited
+    /// on 9-79 energy short from 3:07 to 15:00 with 1,100-4,000 in store, and no T2 lab stood by 25:00 (sim es6, the t2
+    /// stop gate; the same-map winners' Advanced Bot Lab 6:40-10:10)
     pub fn e_unpaid_by(&self, g: &Game, eco: &Eco, b: &Def, by: &[&Def], d: &Def) -> Option<(usize, f32)> {
         // a producer pays back what it drew once it stands (its make, from then on); exempt, seven Advanced Solars begun
         // together drew 350 e/s and emptied the store they were to fill (sim stall3 f=18901, 10:30)
@@ -2844,7 +2856,11 @@ impl Brain {
         // within the time it can still answer: the job, then the quickest energy producer this builder puts up. A store
         // empty past that is answered by the producer built in the meantime; read over the whole forecast, every
         // extractor waited on a lab's draw minutes ahead (sim stall2: 4.3 metal/s at 1:00, was 8.9; lost at 16:28)
-        let (answer, answer_make) = by
+        // every producer our builders put up, each at the second it could stand and its make: the answer by any second
+        // is the one that has answered most by then. The quickest alone over all our builders was a wind turbine making
+        // nearly nothing on a calm map, and the Advanced Bot Lab's wait grew from 57 to 712 energy short (sim es7; Comet
+        // Catcher's wind 1-4)
+        let answers: Vec<(f32, f32)> = by
             .iter()
             .flat_map(|ab| {
                 ab.options
@@ -2853,7 +2869,8 @@ impl Brain {
                     .filter(|p| energy_rate(p, g) > 0.0 && p.weapons.is_empty() && !p.factory && !p.is_mex())
                     .map(|p| (p.build_time / ab.build_speed.max(f32::EPSILON), energy_rate(p, g)))
             })
-            .fold((f32::INFINITY, 0.0), |a, x| if x.0 < a.0 { x } else { a });
+            .collect();
+        let answer = answers.iter().map(|x| x.0).fold(f32::INFINITY, f32::min);
         let window = secs + if answer.is_finite() { answer } else { 0.0 };
         // and that answer counts: from the second it could stand, its make is in the store. Without it the Advanced Bot
         // Lab waited on 16 energy short at 41 s with 1,500-2,000 in store, the Air Plant took the surplus instead and its
@@ -2864,7 +2881,7 @@ impl Brain {
                 break;
             }
             drawn = if (t as f32) < secs { (drawn + rate).min(d.cost_e) } else { drawn - make };
-            let answered = if answer.is_finite() { answer_make * (t as f32 + 1.0 - answer).max(0.0) } else { 0.0 };
+            let answered = answers.iter().map(|&(a, r)| r * (t as f32 + 1.0 - a).max(0.0)).fold(0.0, f32::max);
             if e + answered - drawn < 0.0 {
                 return Some((t, drawn - e));
             }
@@ -2915,12 +2932,13 @@ impl Brain {
             .chain(b.options.iter().copied().filter(|&o| self.def(o).is_none_or(|d| !d.factory)))
             .filter(|o| only.is_none_or(|v| v.contains(o)))
             .collect();
-        // the economy's energy share: a job whose draw would empty the store waits, its option not weighed (`e_unpaid`);
+        // the economy's energy share: a job whose draw would empty the store waits, its option not weighed (`e_unpaid_by`);
         // each one held logged with the second the store would empty and by how much
         let mut wait = Vec::new();
+        let by = self.answer_by();
         let opts: Vec<i32> = opts
             .into_iter()
-            .filter(|&o| match self.def(o).and_then(|d| self.e_unpaid(g, eco, b, d).map(|w| (d, w))) {
+            .filter(|&o| match self.def(o).and_then(|d| self.e_unpaid_by(g, eco, b, &by, d).map(|w| (d, w))) {
                 Some((d, (t, short))) => {
                     wait.push(format!("{}@{t}s:{short:.0}", d.name));
                     false
@@ -9646,14 +9664,7 @@ impl Brain {
             eco.e_walk
         );
         // our builders' kinds: who answers a shortage the lab's unit would make (`e_unpaid_by`)
-        let mut answer_by: Vec<&Def> = Vec::new();
-        for o in self.world.own.values().filter(|o| o.done) {
-            if let Some(bd) = self.def(o.def).filter(|bd| bd.builder && bd.mobile) {
-                if !answer_by.iter().any(|x| x.id == bd.id) {
-                    answer_by.push(bd);
-                }
-            }
-        }
+        let answer_by = self.answer_by();
         for &o in &lab.options {
             let Some(d) = self.def(o) else { continue };
             if !d.mobile {
