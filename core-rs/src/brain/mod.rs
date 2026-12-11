@@ -195,6 +195,10 @@ pub struct Brain {
     /// each unit's step to a firing place (`[ANV-STEP]`): the target, the place and the frame by which it must have fired
     /// (the walk there at its speed and one reload), and whether it has reached the place (from then, one reload more)
     pub step_at: HashMap<i32, (i32, Vec3, i32, bool)>,
+    /// the units micro placed at its last look (kite, strafe, step): in contact, where each stands is micro's, the
+    /// army branch's own fighting at the army's place; the army's, chase's, raid's and scout's moves wait (`army_move`).
+    /// Bounded by the army
+    pub close: BTreeSet<i32>,
     /// each unit circling its target to spoil the aim of the shots it takes (`[ANV-STRAFE]`): the way round it last
     /// took (+1 anticlockwise, -1 clockwise). Kept only for the units circling at the last look
     pub strafe: BTreeMap<i32, f32>,
@@ -1163,6 +1167,7 @@ impl Brain {
             lab_none: Default::default(),
             ctr: Counters::default(),
             step_at: Default::default(),
+            close: Default::default(),
             strafe: Default::default(),
             out_of_aim: Default::default(),
             quiet: Default::default(),
@@ -3624,6 +3629,21 @@ impl Brain {
         }
     }
 
+    /// Every move of the army branch goes out here, one order per unit (chain of command, docs/wiki/decision-chain.md).
+    /// The army's pass gives the place (formation, chase, raid, scout); a unit in contact fights there, so while micro
+    /// placed it at its last look (`close`: kite, strafe, step from the fire on its place now) the other parts' moves
+    /// wait, and it is sent back when contact ends. A pull back (`army.mode` retreat) is the army's own order and goes
+    /// first: micro steps none while it lasts. Sim chain1 14:00: micro and the army loop moved the same units 89 and 74
+    /// times a minute, each undoing the other's
+    pub fn army_move(&mut self, g: &mut Game, u: i32, to: Vec3, from: &'static str) {
+        if from != "micro" && self.close.contains(&u) && self.army.mode != "retreat" {
+            self.army.slot.remove(&u);
+            return;
+        }
+        self.chain(u, from);
+        g.move_to(u, to, 0);
+    }
+
     /// One holder per unit, one decision tree (owner, 2026-12-11: "one brain, one decision tree, no competing"). A part
     /// that orders a unit takes it here first, with what its task is worth in metal-equivalent: a free unit, or one its
     /// own part holds, is taken; one held by another part only with more value, and then the old task is let go in the
@@ -4872,10 +4892,16 @@ impl Brain {
         // kept while ours lives and its target is in sight or radar (the commander's, given by `econ`, too)
         let (own, enemies) = (&self.world.own, &self.world.enemies);
         self.aim.retain(|u, e| own.contains_key(u) && enemies.get(e).is_some_and(|x| x.los || x.radar));
+        // the units out of contact since the last look go back to the army's place: their sent place is forgotten, so
+        // the army's next pass sends it again (`army_move`)
+        let now: BTreeSet<i32> = steps.iter().map(|s| s.0).collect();
+        for u in self.close.difference(&now) {
+            self.army.slot.remove(u);
+        }
+        self.close = now;
         for (u, to, note) in steps {
             // walked, as the army's places are (a fight order keeps a moving unit from firing: army.rs form-up)
-            self.chain(u, "micro");
-            g.move_to(u, to, 0);
+            self.army_move(g, u, to, "micro");
             self.ctr.stepped += 1;
             g.log(&note);
         }
