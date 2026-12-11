@@ -265,7 +265,10 @@ f=5550: the lab left the economy state 5700-6750 while the engine pulled 85 e/s 
 **The forecast weighed by what the kind has done** (`did_rel`, army.rs; `Brain::did`, fed by `on_enemy_damaged` and
 `on_destroyed`, events only). For each pairing (our kind, their kind) the Brain keeps the metal our kind destroyed of
 theirs (damage landed x the victim's metal per hp) and the metal of ours that kind killed. A fighter's return in the lab
-is `(did x force_value - cost) / cost`, where `did` is, over their kinds weighed by the metal they field of each now
+is `(did x force_value - paid) / cost`, `paid` being the batch's cost less the metal the store throws away while the lab
+makes it: the store now plus the engine's measured income less draw (`Game::usage`) over the batch's build time, above the
+store's size (sim gateR 14:00-16:30: priced at face, both plants idle beside a full store threw 4,060 metal; gateS 216).
+`did` is, over their kinds weighed by the metal they field of each now
 (`enemy_mix`): `(destroyed + c) / (lost + c)`, `c` being one unit of the kind (a pairing that never met reads 1: the
 forecast stands). Those of the kind lost to a killer never seen (every one lost, `World::lost_kinds`, less those a
 known kind killed) are booked to their kinds that out-range it, by the metal they field of each, or to the whole mix

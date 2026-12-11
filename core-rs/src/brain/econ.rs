@@ -9518,9 +9518,24 @@ impl Brain {
                 // metal went into Hammers and Centurions against four Tzars (v1a36 f=44850 `idle armavp pM=6.03
                 // armbull=-0.293 c=1241 cost=6268 fight=3430`, `[ANV-EAT] armavp m=2600`; f=44880 `armham=7.285 pM=1.00`)
                 let cost = d.value(self.defs.e_per_m).max(f32::EPSILON);
+                // metal the store throws away, from the engine's own numbers: the store now, plus the income less what
+                // our units draw (`Game::usage`) over the time the lab works on the batch (its build time at the lab's
+                // power), above the store's size. The batch takes it, up to the batch's metal. Counted only while the
+                // store was full within a second, a store at 3,877/4,000 filling at ~50 m/s read none and the plants stood
+                // idle on (sim gateS f=29370).
+                // Read from the forecast's spill instead (`Eco::spill_m`), the store full at 115 m/s read 31 metal
+                // thrown, the forecast's jobs drawing every metal the engine said went unspent, and both plants stood
+                // idle with every fighter below its cost while 4,060 metal was thrown from 14:00 (sim gateR f=29370-
+                // 29700, `idle armvp m=3897+115.1/s ... armfav=-0.225(n=45 ... cost=6 fight=1278)`)
+                let net_m = eco.m_inc - g.usage(g.res_m);
                 loop {
-                    // the forecast by what the kind has done in this game (`did_rel`)
-                    let r = (did * self.force_value(d, n, n * cost) - n * cost) / (n * cost);
+                    // the forecast by what the kind has done in this game (`did_rel`), less what the batch costs us:
+                    // its metal is free as far as the store throws metal away while the lab makes it, the return still
+                    // per metal at face
+                    let t_b = n * d.build_time / lab.build_speed.max(f32::EPSILON);
+                    let free = (eco.m_cur + net_m * t_b - eco.m_sto).clamp(0.0, n * d.cost_m);
+                    let paid = (n * cost - free).max(0.0);
+                    let r = (did * self.force_value(d, n, n * cost) - paid) / (n * cost);
                     if r > best {
                         best = r;
                         best_n = n;
