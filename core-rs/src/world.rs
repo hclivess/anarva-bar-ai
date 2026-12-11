@@ -61,6 +61,11 @@ pub struct Own {
     pub cloaked: bool,
     /// the share of it captured by the enemy when last read
     pub capture: f32,
+    /// the part of the decision tree holding this unit (`Brain::take`): "" when free. One holder at a time (owner,
+    /// 2026-12-11: "one brain, one decision tree, no competing")
+    pub by: &'static str,
+    /// what the holder's task is worth, in metal-equivalent: another part takes the unit only with more
+    pub task_v: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -234,6 +239,8 @@ impl World {
             heard: Vec::new(),
             cloaked: false,
             capture: 0.0,
+            by: "",
+            task_v: 0.0,
         });
         if done {
             if let Some(o) = self.own.get_mut(&id) {

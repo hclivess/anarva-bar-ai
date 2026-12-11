@@ -3931,6 +3931,9 @@ impl Brain {
                         if matches!(o.job, Job::Fight(_)) && !self.rescue.contains_key(&id) {
                             o.job = Job::None;
                             o.job_frame = g.frame;
+                            // the fight is over: free for the tree again (`take`)
+                            o.by = "";
+                            o.task_v = 0.0;
                         }
                     }
                     continue;
@@ -3948,9 +3951,14 @@ impl Brain {
                     let name = d.name.clone();
                     let my_speed = d.speed;
                     match pick {
-                        Some((to, note, foes)) => {
+                        Some((to, note, foes, worth)) => {
                             if let Some(r) = self.rescue.get_mut(&id) {
                                 r.1 = foes.clone();
+                            }
+                            // the builder is taken from the task it holds only when the rescue saves more than that task
+                            // is worth (`take`): one decision tree, the job's claim let go in the same step
+                            if (since >= SLOW || !fighting) && !self.take(g, id, "rescue", worth) {
+                                continue;
                             }
                             if since >= SLOW || !fighting {
                                 // straight at the raider it kills first while it is in sight or radar, else to the
@@ -4016,6 +4024,9 @@ impl Brain {
                                 if let Some(o) = self.world.own.get_mut(&id) {
                                     o.job = Job::None;
                                     o.job_frame = g.frame;
+                                    // the rescue is over: free for the tree again (`take`)
+                                    o.by = "";
+                                    o.task_v = 0.0;
                                 }
                             }
                         }
@@ -4929,6 +4940,8 @@ impl Brain {
                 "[ANV-SAFE] f={} {} #{} {} at ({:.0},{:.0}) to ({:.0},{:.0}) hp={hp:.0} dps_in={dps_in:.0} t_die={t_die:.1} fire_at={fire_at:.1} t_kill={t_kill:.1} taken={taken:.0} fin={fin} e_free={:.0} dps={my_dps:.0} foes={} [{}] line=[{line_why} ]{cover_why}",
                 g.frame, d.name, id, what, pos.x, pos.z, to.x, to.z, self.defs.e_ours, foes.len(), names.join(" ")
             ));
+            // what safety keeps by holding it (`take` below): the unit and the task it carries
+            let keep = d.value(self.defs.e_per_m) + self.world.own.get(&id).map_or(0.0, |o| o.task_v);
             if what == "fight" {
                 self.engaged.insert(id, took);
                 self.left_foes.remove(&id);
@@ -4946,6 +4959,9 @@ impl Brain {
                     self.leave_claim.insert(id, pos);
                 }
             }
+            // safety holds the unit for its walk or its fight: what it keeps is the unit itself and the task it carries,
+            // both lost with it (`take`; the task's claim let go, the extractor kept through `leave_claim` above)
+            self.take(g, id, "safe", keep);
             if let Some(o) = self.world.own.get_mut(&id) {
                 // a fight is a job: the pick leaves it be until it is over (above)
                 o.job = if what == "fight" {
@@ -5127,10 +5143,10 @@ impl Brain {
         d: &Def,
         rate: f32,
         on: Option<(Vec3, Vec<i32>)>,
-    ) -> Option<(Vec3, String, Vec<i32>)> {
+    ) -> Option<(Vec3, String, Vec<i32>, f32)> {
         let hp = if o.hp > 0.0 { o.hp } else { d.health };
         let ev = self.defs.e_per_m;
-        let mut best: Option<(f32, Vec3, String, Vec<i32>)> = None;
+        let mut best: Option<(f32, Vec3, String, Vec<i32>, f32)> = None;
         // each building under fire that was not taken, and the first test it failed: the refusals were never logged,
         // and rs218's base raid (7:59-8:30, a Leveler and a Brute razing 12 buildings 150-450 from the commander) left
         // no line at all to say why the commander stayed
@@ -5441,7 +5457,7 @@ impl Brain {
                     foes.iter().map(|(e, ed)| format!("{}#{}", ed.name, e.id)).collect::<Vec<_>>().join(",")
                 );
                 // in the order it kills them: the first is the one it attacks
-                best = Some((net, b.pos, note, line.iter().map(|x| x.2).collect()));
+                best = Some((net, b.pos, note, line.iter().map(|x| x.2).collect(), worth));
             }
         }
         if best.is_none() && !why.is_empty() {
@@ -5455,7 +5471,8 @@ impl Brain {
                 why.join("; ")
             ));
         }
-        best.map(|(_, p, n, f)| (p, n, f))
+        // with what the rescue saves (`worth`), the value it offers `take` against the task the builder holds
+        best.map(|(_, p, n, f, w)| (p, n, f, w))
     }
 
     /// A build order given and not yet arrived at the unit (see on_frame), and not found lost.
@@ -7933,6 +7950,10 @@ impl Brain {
                         g.frame,
                         lead.map_or("none".to_string(), |l| format!("v={:.0} t={:.0}", l.0, l.1))
                     ));
+                    // only over a task held by another part worth less (`take`)
+                    if !self.take(g, bid, "job", v) {
+                        return;
+                    }
                     g.guard(bid, lab, 0);
                     if let Some(o) = self.world.own.get_mut(&bid) {
                         o.job = Job::Assist(lab);
@@ -7984,6 +8005,10 @@ impl Brain {
                     "[ANV-ASSIST] f={} u={bid} frame #{fr} t={tt:.0}: the decided kind yields less per metal ({best_job:.4})",
                     g.frame
                 ));
+                // a help with no value of its own: the builder only when free or already the job's (`take`)
+                if !self.take(g, bid, "job", 0.0) {
+                    return;
+                }
                 g.repair(bid, fr, 0);
                 if let Some(o) = self.world.own.get_mut(&bid) {
                     o.job = Job::Assist(fr);
@@ -8015,6 +8040,10 @@ impl Brain {
             });
             if let Some((fr, tt)) = frame {
                 g.log(&format!("[ANV-ASSIST] f={} u={bid} lab frame #{fr} t={tt:.0}: no job pays", g.frame));
+                // a help with no value of its own: the builder only when free or already the job's (`take`)
+                if !self.take(g, bid, "job", 0.0) {
+                    return;
+                }
                 g.repair(bid, fr, 0);
                 if let Some(o) = self.world.own.get_mut(&bid) {
                     o.job = Job::Assist(fr);
@@ -8115,6 +8144,10 @@ impl Brain {
     ) -> (f32, Option<f32>) {
         let (f, p, v, busy, note, raise) = first;
         let rate = v / busy.max(f32::EPSILON);
+        // the wreck's value against a task another part holds the builder for (`take`): refused, nothing queued
+        if !self.take(g, bid, "job", v) {
+            return (0.0, None);
+        }
         g.log(&format!(
             "[ANV-RECLAIM] f={} u={bid} feature {f} at ({:.0},{:.0}) v={v:.0} t={busy:.0} rate={rate:.1} over {} {note}",
             g.frame,
@@ -8160,6 +8193,11 @@ impl Brain {
 
     /// `held`: the engine already holds the build (queued ahead behind the job before): no order is sent
     fn issue_job_as(&mut self, g: &mut Game, bid: i32, j: Pick, held: bool) {
+        // the job is the builder's only if it is worth more than the task another part holds it for (`take`: a rescue,
+        // safety, the eating of a lab); refused, no order and no claim, the `[ANV-KEEP]` line says why
+        if !self.take(g, bid, "job", j.value) {
+            return;
+        }
         let ret = if held { 0 } else { self.build_order(g, bid, j.def, j.pos) };
         // every job given leaves its line: a decision carried out is followed to its order by it (`tools/decision_gate.py`
         // outbid: v1a37, 58 of 281 carried out with nothing logged after, and no line could say whether an order went)
@@ -9597,11 +9635,19 @@ impl Brain {
         let mut eat: Vec<(i32, Vec3, i32)> = Vec::new();
         self.eating.retain(|l, _| self.world.own.contains_key(l));
         // an eater is free again once what it ate is gone (nothing left being eaten keeps it)
+        let was: Vec<i32> = self.eaters.iter().copied().collect();
         if self.eating.is_empty() {
             self.eaters.clear();
         } else {
             let own = &self.world.own;
             self.eaters.retain(|b| own.contains_key(b) && g.unit_order_count(*b) > 0);
+        }
+        // and free for the tree: the eating that held it is over (`take`)
+        for b in was.into_iter().filter(|b| !self.eaters.contains(b)) {
+            if let Some(o) = self.world.own.get_mut(&b).filter(|o| o.by == "eat") {
+                o.by = "";
+                o.task_v = 0.0;
+            }
         }
         for (lid, ldef, lpos) in labs {
             // a lab being eaten makes nothing more: its metal is on its way back
@@ -9881,6 +9927,10 @@ impl Brain {
         let Some((rate, h, worth, secs, walk)) = best else {
             return false;
         };
+        // the health given back against a task another part holds the builder for (`take`)
+        if !self.take(g, bid, "job", worth) {
+            return false;
+        }
         g.repair(bid, h, 0);
         if let Some(o) = self.world.own.get_mut(&bid) {
             o.job = Job::Repair(h);
@@ -9936,6 +9986,11 @@ impl Brain {
             .map(|(id, p, d)| (id, self.travel_secs(g, d, p, lpos)))
             .filter(|(_, t)| t.is_finite())
             .min_by(|a, b| a.1.total_cmp(&b.1));
+        // each eater is the eating's only over a task worth less than the metal it brings back, at pM (`take`): a builder
+        // on a build worth more keeps it, its job and claim let go when it does not
+        let back = lab.cost_m * p_m;
+        let near: Vec<i32> = near.into_iter().filter(|&b| self.take(g, b, "eat", back)).collect();
+        let walker = walker.filter(|w| self.take(g, w.0, "eat", back));
         let power: f32 = near
             .iter()
             .chain(walker.iter().map(|w| &w.0))

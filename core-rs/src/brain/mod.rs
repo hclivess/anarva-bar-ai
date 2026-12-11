@@ -3160,8 +3160,8 @@ impl Brain {
         let frame = self
             .def(g.unit_def(u))
             .filter(|d| d.factory && !d.mobile)
-            .map(|d| (d.name.clone(), (d.xsize.max(d.zsize) * 8) as f32 / 2.0));
-        if let Some((name, half)) = frame {
+            .map(|d| (d.name.clone(), (d.xsize.max(d.zsize) * 8) as f32 / 2.0, d.value(self.defs.e_per_m)));
+        if let Some((name, half, worth)) = frame {
             let at = self.world.own.get(&u).map_or_else(|| g.unit_pos(u), |o| o.pos);
             let labs: Vec<(i32, Vec3)> = self
                 .world
@@ -3182,6 +3182,14 @@ impl Brain {
                 .map(|q| (q.id, q.pos))
                 .collect();
             for (t, tp) in turrets {
+                // the frame is the turret's task only over one worth less another part holds it for (`take`), and its
+                // job says so, so the frame's finish frees it (`on_finished`)
+                if !self.take(g, t, "nano", worth) {
+                    continue;
+                }
+                if let Some(o) = self.world.own.get_mut(&t) {
+                    o.job = Job::Assist(u);
+                }
                 g.repair(t, u, 0);
                 let back = labs.iter().min_by(|a, b| a.1.d2(&tp).total_cmp(&b.1.d2(&tp))).map(|l| l.0);
                 if let Some(l) = back {
@@ -3495,6 +3503,13 @@ impl Brain {
         if factory {
             self.fac_order.remove(&u);
             self.lab_value += d.cost_m;
+            // the turrets that built this frame are free again for the tree: their next order, the guard, was queued
+            // behind it and holds no task (`take`, `on_created`)
+            for o in self.world.own.values_mut().filter(|o| o.by == "nano" && o.job == Job::Assist(u)) {
+                o.by = "";
+                o.task_v = 0.0;
+                o.job = Job::None;
+            }
         } else if builder && !mobile {
             // a construction turret is the lab's build power: it assists the lab of ours in its reach (the nearest)
             self.lab_value += d.cost_m;
@@ -3546,6 +3561,43 @@ impl Brain {
         self.eyes_done(g, u, &d);
     }
 
+    /// One holder per unit, one decision tree (owner, 2026-12-11: "one brain, one decision tree, no competing"). A part
+    /// that orders a unit takes it here first, with what its task is worth in metal-equivalent: a free unit, or one its
+    /// own part holds, is taken; one held by another part only with more value, and then the old task is let go in the
+    /// same step (its job, claim, plan and spend), so the forecast stops counting what the unit no longer does. Without
+    /// it each part ordered on its own: the eating of an idle lab sent a reclaim over a builder's build with its job and
+    /// claim kept, the turrets' assist was replaced by a newer frame's repair whatever they held. `[ANV-TAKE]` logs each
+    /// taking from another part and `[ANV-KEEP]` each refused, for the gates' back-and-forth (`flip`) reading
+    pub fn take(&mut self, g: &Game, u: i32, by: &'static str, v: f32) -> bool {
+        let Some(o) = self.world.own.get(&u) else { return true };
+        let (was, was_v) = (o.by, o.task_v);
+        if was.is_empty() || was == by {
+            if let Some(o) = self.world.own.get_mut(&u) {
+                o.by = by;
+                o.task_v = v;
+            }
+            return true;
+        }
+        if v <= was_v {
+            g.log(&format!("[ANV-KEEP] f={} u={u} {was} v={was_v:.0} kept against {by} v={v:.0}", g.frame));
+            return false;
+        }
+        g.log(&format!("[ANV-TAKE] f={} u={u} {by} v={v:.0} from {was} v={was_v:.0}", g.frame));
+        self.claims.retain(|c| c.2 != u);
+        self.plan_next.remove(&u);
+        self.reclaim_queue.remove(&u);
+        self.raising.remove(&u);
+        if let Some(o) = self.world.own.get_mut(&u) {
+            o.job = Job::None;
+            o.spend = 0.0;
+            o.vpm = 1.0;
+            o.job_frame = g.frame;
+            o.by = by;
+            o.task_v = v;
+        }
+        true
+    }
+
     /// A unit of ours with nothing to do: an eye looks and goes on, a raid party member at its leg lets the party walk
     /// on, a build order given up by the engine is logged, and a lab with no orders left is no longer counted as making
     pub fn on_idle(&mut self, g: &mut Game, u: i32) {
@@ -3590,6 +3642,9 @@ impl Brain {
                 o.spend = 0.0;
                 o.vpm = 1.0;
                 o.job_frame = g.frame;
+                // idle, its task is over: free for any part of the tree (`take`)
+                o.by = "";
+                o.task_v = 0.0;
                 // a walk out ends with its move
                 self.leave_to.remove(&u);
             }
@@ -3909,7 +3964,13 @@ impl Brain {
             }
         }
         if let Some((v, id, gain, ours)) = best {
-            g.manual_fire(com.id, id);
+            // the shot replaces the commander's queue: taken from its task only when the shot nets more (`take`), the
+            // task's job and claim let go with it
+            let cid = com.id;
+            if !self.take(g, cid, "dgun", v) {
+                return;
+            }
+            g.manual_fire(cid, id);
             self.dgun_at = f;
             let name = self
                 .world
