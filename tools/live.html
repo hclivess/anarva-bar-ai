@@ -912,7 +912,7 @@ function dcharts(D){
  h+=barChart('Thinking time','seconds of computer time per game minute, by part · above 60 the game waits on us',
   T.map(r=>({t:Math.round(r[0]/60)-1,c:Object.fromEntries(parts.map((p,i)=>[p,r[i+1]/1000]))})),parts);
  const B=D.busy||[];
- if(B.length)h+=lineChart('Busiest part','calls a game minute of the busiest part of our work, the engine's questions too (hover: which) · the limit is once a frame, 1,800 (CLAUDE.md, lean and event-based)',[
+ if(B.length)h+=lineChart('Busiest part','calls a game minute of the busiest part of our work, the engine\'s questions too (hover: which) · the limit is once a frame, 1,800 (CLAUDE.md, lean and event-based)',[
   {n:'busiest part',c:'var(--us)',pts:B.map(b=>[b[0]-60,b[2]]),lab:B.map(b=>b[1])},
   {n:'limit',c:'var(--them)',pts:B.map(b=>[b[0]-60,1800]),dash:1}],'');
  if(B.some(b=>b.length>4))h+=lineChart('All parts','calls a game minute of all parts of our work together, a nested part under each name · the limit is 250 a second, 15,000 (CLAUDE.md, lean and event-based)',[

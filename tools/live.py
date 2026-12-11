@@ -1583,7 +1583,8 @@ def decisions(text, cfg):
     # and the decisions (orders given) against those events: the decision gate's `rate` (owner, 2026-12-10: "1 DECISION
     # FOR EVERY 50 OBSERVATIONS"), the fifth field (None before `orders=` was logged)
     for m in re.finditer(r"\[ANV-RATE\] f=(\d+) q=(\d+) q_ms=(\d+) ev=(\d+)(?: orders=(\d+))? by=(\S*)", text):
-        by = {k: int(v) for k, v in (x.split(":") for x in m.group(6).split(",") if ":" in x)}
+        # each event kind as `kind:count` or, since the core times them, `kind:count/ms/ms` (v1a54): the count is read
+        by = {k: int(v.split("/")[0]) for k, v in (x.split(":") for x in m.group(6).split(",") if ":" in x)}
         rate.append([int(m.group(1)) / 30, int(m.group(2)), int(m.group(3)), by,
                      int(m.group(5)) if m.group(5) else None, int(m.group(4))])
     if not rate:
