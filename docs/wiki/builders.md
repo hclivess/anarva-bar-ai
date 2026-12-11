@@ -59,18 +59,22 @@ and its first armed unit at 82 s, where the same-map 1v1 winners have 2-3 and 2-
 
 **The enemy's tier** (owner: "enemy going t2 and t3 are your greatest worries and should influence your build order").
 Their tier is the floor of the `techlevel` of what we have seen of theirs (the Air Plant's 1.5 is tier 1). We go up a tier
-when theirs is above ours, or when what they could have spent where we can't see reaches the cost of their next-tier lab.
-What they could have spent:
-- their buildings not seen (`static_unseen_m`), less what their income shows they own: the extractors behind it above
-  their commander's make, the energy that would let it become that lab (at the lab's energy-to-metal ratio and their
-  cheapest energy per metal), and a tier-1 lab if none of theirs was seen;
-- plus their income over the time ours takes to stand beyond theirs: ours with every builder of ours on it, theirs at
-  their commander's and seen builders' power.
+once theirs is seen above ours: ours stands in its build time at every builder's power, well inside theirs at their own,
+so an answer on sight keeps ours level.
 
-At one constructor's power and the whole of their income over it, the first constructor went to a tier-2 lab at 1:16 (sim
-m1v1a), where the 1v1 winners' first tier-2 lab came at 7.2 min at the earliest tenth and 12.7 the median (41 of 110
-built one). With these terms it comes at 4:42 (sim m1v1e). Log: `[ANV-DECIDE] ... tier {ours} against
-theirs {theirs}: ...`.
+Until 2026-12-11 we also went up once what they *could* have spent unseen (their unseen buildings less what their income
+shows, plus their income while ours stands) reached their next lab's cost. That forecast never closed: in 30 real games
+against BARb it fired at 4:10-11:00 while their tier 2 was first seen at 12:30-25:00, or never in 7 (v1a01-v1a32); the
+metal was Air Plants, labs and towers. Our tier-2 lab at 6:52 took the metal of the army and towers the Comet Catcher
+winners built (none of the three built tier 2 by 18:00), and its Platypus broke the composition gate (sim es23). Tier 2
+for its economy (advanced extractors) is the metal-short decision's. Log: `[ANV-DECIDE] ... tier {ours} against
+theirs {theirs}: ours stands in ... s`.
+
+**Metal thrown while energy is short** (`decided`): the energy makers are paid in metal and put up at the builders'
+pace, so the metal thrown is free build power. The energy-short decision then weighs the Construction Turret too
+(`jobs/nano.rs` values the power it adds). With energy alone, 42 Solars went up and 1,029 metal was thrown 9:00-10:00
+(sim es27, the `spill` stop); with it, 714 (es28: the first turret stood at 9:49). Log: `energy short (gap ...,
+metal thrown N)`.
 
 **Energy thrown, bounded**: the energy the plan throws away counts only over the time it is run (`run_plan`, `run_now`),
 not its unseen tail.

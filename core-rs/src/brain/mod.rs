@@ -554,8 +554,8 @@ pub struct Brain {
     /// what `their_m_inc` was the most of: their extractors seen, their commander's chain of extractors, our own peak
     /// (capped by the spots free to them); logged as `inc=x(seen= com= floor=)`
     pub their_inc_parts: [f32; 4],
-    /// the share of their known build time that went to extractors (`share=` in the income bracket)
-    pub their_claim_share: std::cell::Cell<f32>,
+    /// the walker seconds their known buildings took off the commander's chain (`spent=` in the income bracket)
+    pub their_spent_s: std::cell::Cell<f32>,
     pub their_income_total: f32,
     /// A wreck's metal over its unit's cost, the most of the armed units that move (def facts, `Def::wreck_m`, read at
     /// load; measured from wrecks seen at our deaths before: 0.59-0.60, gate03). 0 when the defs name no wrecks
@@ -1313,7 +1313,7 @@ impl Brain {
             coarse_fields: memo::Memo::new("coarse_fields", memo::Forget::Unused),
             their_m_inc: 0.0,
             their_inc_parts: [0.0; 4],
-            their_claim_share: std::cell::Cell::new(1.0),
+            their_spent_s: std::cell::Cell::new(0.0),
             their_income_total: 0.0,
             wreck_share,
             our_peak_inc: 0.0,
@@ -2567,10 +2567,14 @@ impl Brain {
             let upkeep = t1().filter(|d| d.is_mex()).map(|d| d.upkeep_e.max(0.0)).fold(0.0, f32::max);
             let build = build + if e_s.is_finite() { upkeep * e_s / c.build_speed.max(f32::EPSILON) } else { 0.0 };
             let now = f as f32 / FPS - lab_s;
+            // spots we hold are out; a spot we looked at is weighed in the walk itself (below), at the time the chain reaches
+            // it. Also dropped from the walk while seen empty within `claim` seconds, it came back when that window closed,
+            // its time counted again, and the walk took other spots after it: their income read 20.4, 8.9, 11.2, 6.6, 8.9
+            // inside minute 6 against 15.8 true throughout, and the best attack's sign went with it 10 times (sim es25)
             let mut left: Vec<&Spot> = self
                 .spots
                 .iter()
-                .filter(|s| !mex_r.iter().any(|(p, r)| p.d2(&s.pos) <= *r) && !empty(s))
+                .filter(|s| !mex_r.iter().any(|(p, r)| p.d2(&s.pos) <= *r))
                 .collect();
             // ...and not their commander alone: every constructor of theirs we know of (in sight now or killed) claims
             // spots beside it, the chain walked at their joint pace. One walker read their income 70.8 at 24:00 against
@@ -2588,26 +2592,50 @@ impl Brain {
             starts.sort_by(|a, b| a.total_cmp(b));
             let killed = if con_m.is_finite() { self.world.killed_builder_m / con_m.max(f32::EPSILON) } else { 0.0 };
             let walkers = |clock: f32| 1.0 + killed + starts.partition_point(|&s| s <= clock) as f32;
-            // ...and a builder of theirs is not only claiming: it raises their energy, labs and towers too. The share of
-            // their build time that went to extractors is read from the buildings of theirs we know (standing or killed),
-            // and a walker claims at that share of its pace; the extractor and the energy for its upkeep stay the least a
-            // claim takes. Every walker read as claiming non-stop, their income read 538 at 5:00 against 112 true, 704 at
-            // 7:00 against 132 (g8v8a: 8 commanders and 34 constructors had 52 extractors); the whole team stood on defend
-            let (bt_mex, bt_all) = self.world.enemies.values().map(|e| (e.def, 1.0))
-                .chain(self.world.killed_kinds.iter().map(|(&d, &n)| (d, n)))
-                .filter_map(|(d, n)| self.defs.get(d).filter(|d| !d.mobile && d.build_time > 0.0).map(|d| (d, n)))
-                .fold((0.0f32, 0.0f32), |(m, a), (d, n)| (m + if d.is_mex() { d.build_time * n } else { 0.0 }, a + d.build_time * n));
-            let share = if bt_mex > 0.0 { bt_mex / bt_all } else { 1.0 };
-            self.their_claim_share.set(share);
-            let mex_only = self.their_t1.iter().filter_map(|&i| self.defs.get(i)).filter(|d| d.is_mex())
-                .map(|d| d.build_time).fold(f32::MAX, f32::min) / c.build_speed.max(f32::EPSILON);
+            // ...and a builder of theirs is not only claiming: it raises their energy, labs and towers too. Every building of
+            // theirs we know (standing or killed) took its build time at a walker's pace, spent no later than we first saw
+            // it, and the walk loses that time there; the energy that pays the claimed extractors' upkeep is in each claim
+            // already and is not spent twice. Every walker read as claiming non-stop, their income read 538 at 5:00
+            // against 112 true (g8v8a: 8 commanders and 34 constructors had 52 extractors). Taken as the share of their
+            // build time known now, applied to the whole walk from 0:00, the opening's extractors were paced at today's
+            // mix: 0.87 at 5:00 fell to 0.21 at 7:00 as their labs came in sight, and their income read 2.0-4.3 against
+            // 15.8 true with 6 extractors (sim es25, harness `m_inc`)
+            // (chain clock when first known, walker seconds, energy producer, lab)
+            let mut spent: Vec<(f32, f32, bool, bool)> = self.world.enemies.values().map(|e| (e.def, e.since))
+                .chain(self.world.killed_static.iter().copied())
+                .filter_map(|(d, since)| self.defs.get(d).filter(|d| !d.mobile && !d.is_mex() && d.build_time > 0.0)
+                    .map(|d| (since as f32 / FPS - lab_s, d.build_time / c.build_speed.max(f32::EPSILON),
+                              !d.factory && d.make_e - d.upkeep_e > 0.0, d.factory)))
+                .collect();
+            spent.sort_by(|a, b| a.0.total_cmp(&b.0));
+            // their first lab is in `lab_s` already (the chain's clock starts once it stands): the first lab known is off
+            if let Some(l) = spent.iter_mut().find(|x| x.3) {
+                l.1 = 0.0;
+            }
+            // what one claim spends on the energy for its extractor's upkeep (in `build`)
+            let upkeep_s = upkeep * if e_s.is_finite() { e_s / c.build_speed.max(f32::EPSILON) } else { 0.0 };
+            let (mut next_spent, mut upkeep_paid, mut spent_s) = (0usize, 0.0f32, 0.0f32);
             let (mut at, mut clock, mut sum) = (self.enemy_home, 0.0f32, 0.0f32);
             let mut claimed: Vec<&Spot> = Vec::new();
             while !left.is_empty() {
-                let step = |s: &Spot| {
-                    let walk = s.pos.d2(&at).max(0.0) / c.speed.max(f32::EPSILON);
-                    (walk + build).max((walk + mex_only) / share)
-                };
+                // the buildings known by now took their time first (energy past what the claims' upkeep paid)
+                while next_spent < spent.len() && spent[next_spent].0 <= clock {
+                    let (_, t, energy, _) = spent[next_spent];
+                    let t = if energy {
+                        let paid = upkeep_paid.min(t);
+                        upkeep_paid -= paid;
+                        t - paid
+                    } else {
+                        t
+                    };
+                    spent_s += t;
+                    clock += t / walkers(clock);
+                    next_spent += 1;
+                }
+                if clock > now {
+                    break;
+                }
+                let step = |s: &Spot| s.pos.d2(&at).max(0.0) / c.speed.max(f32::EPSILON) + build;
                 let k = (0..left.len())
                     .min_by(|&x, &y| step(left[x]).total_cmp(&step(left[y])))
                     .unwrap_or(0);
@@ -2627,9 +2655,11 @@ impl Brain {
                     continue;
                 }
                 sum += s.metal * ext;
+                upkeep_paid += upkeep_s;
                 at = s.pos;
                 claimed.push(s);
             }
+            self.their_spent_s.set(spent_s);
             // ...and a player's chain does not stop at the last free spot: once their advanced constructor can stand (their
             // lab, its constructor, the advanced lab it raises, the first advanced constructor out of it), it walks the
             // spots claimed and upgrades each to their best extractor, one after another at its pace. Without it their
@@ -2688,7 +2718,7 @@ impl Brain {
         });
         // (no extractor known for them yet: no cap to read)
         let floor = if ext > 0.0 { self.our_peak_inc.min(free) } else { self.our_peak_inc };
-        self.their_inc_parts = [seen_inc, com_chain, floor, self.their_claim_share.get()];
+        self.their_inc_parts = [seen_inc, com_chain, floor, self.their_spent_s.get()];
         self.their_m_inc = seen_inc.max(com_chain).max(floor);
         self.their_income_total += self.their_m_inc * dt;
         self.m_inc = self.metal_flow(g, mi);

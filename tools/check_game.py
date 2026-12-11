@@ -613,7 +613,7 @@ def knowledge(game_dir, me):
     est = {}
     # the estimate's own bracket (army.rs enemy_ctx, since rs126): their income, what it earned, their buildings and the
     # fighters seen, the army budget, and the metal nothing seen accounts for
-    # (its terms since 2026-12-08: `inc=x(seen= com= floor=)`; `share=` since 2026-12-10)
+    # (its terms since 2026-12-08: `inc=x(seen= com= floor=)`; `share=` 2026-12-10, `spent=` since 2026-12-11)
     for m in re.finditer(r"\[ANV-ARMY\] f=(\d+) .*?\[inc=([\d.]+)(?:\([^)]*\))? earned=(-?\d+) static=(-?\d+) .*?shown=(-?\d+) .*?"
                          r"budget=(-?\d+) unplaced=(-?\d+)", text):
         est.setdefault(int(m.group(1)) // 1800, (int(m.group(6)), float(m.group(2)), int(m.group(4)), int(m.group(5)),

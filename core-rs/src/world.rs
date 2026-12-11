@@ -179,6 +179,9 @@ pub struct World {
     pub killed_kinds: BTreeMap<i32, f32>,
     /// metal of their builders we killed: spent by them, and neither army nor economy any more
     pub killed_builder_m: f32,
+    /// their buildings we killed (def, frame first known): their builders' time went into them as into those standing
+    /// (`Brain::update`, their commander's chain). One per building killed: bounded by what they built
+    pub killed_static: Vec<(i32, i32)>,
     /// enemies we saw die: an enemy gone from memory is dead only if it is here (one proven out of our sight is
     /// dropped too; rs089 logged `end #18573 on #24554 raider dead` for a Crasher that lived)
     pub died: std::collections::BTreeSet<i32>,
@@ -774,6 +777,9 @@ impl World {
                 }
                 if d.mobile && d.builder {
                     self.killed_builder_m += d.cost_m;
+                }
+                if !d.mobile {
+                    self.killed_static.push((d.id, e.since));
                 }
             }
         }

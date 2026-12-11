@@ -2469,10 +2469,15 @@ impl Brain {
         };
         // the tier first: a lower tier against a higher one loses (owner, 2026-12-07: "you can assume that t1 vs t2 will
         // always lose"; v2a02 played 37 min on tier 1, 314 Flashes, against BARb's `lab=1/2/1`). The tier is the game's
-        // own (`techlevel` of the def). The next tier's lab is the decision once the enemy is on it, seen, or once the
-        // metal they could have had by the time ours would stand, less what we saw them put into buildings and builders,
-        // pays for their cheapest lab of it: they could stand it before ours, so ours goes up now (their army is not taken
-        // off: metal unseen could be either, and a tier behind loses either way)
+        // own (`techlevel` of the def). The next tier's lab is the decision once the enemy is on it, seen: ours stands in
+        // its build time at every builder's power (`stands`), well inside theirs at their own (`theirs_up`), so an answer
+        // on sight keeps ours level. Begun on the metal they *could* have put into one unseen, it was a forecast no game
+        // closed: in 30 real games against BARb it fired at 4:10-11:00 and their tier 2 was first seen at 12:30-25:00, in
+        // 7 never (v1a01-v1a32, `[ANV-DECIDE] tier 1 against theirs 1` against `... against theirs 2`); their unseen
+        // metal was Air Plants, labs and towers. Our tier-2 lab at 6:52 took the metal of the army and the towers the
+        // same-map 1v1 winners built, and its Platypus broke the composition gate (sim es23; the three Comet Catcher
+        // winners built no tier 2 by 18:00, runs/replays.db). Tier 2 for its economy is the spending branches' (the
+        // metal-short branch's Advanced Vehicle Plant for advanced extractors, sim es24 9:55)
         // A side lab's `techlevel` is 1.5 and it makes only tier-1 units (Hovercraft Platform, Amphibious Complex,
         // Seaplane Platform), so the tier is its whole part: read as 1.5, the Hovercraft Platform was "tier 2" and the
         // opening stopped for it at 0:20 (sim t2b: 4.3 metal at 3:00)
@@ -2495,14 +2500,6 @@ impl Brain {
         let mut held: (Vec<i32>, String) = (vec![], String::new());
         if ours > 0.0 && next.is_finite() {
             let theirs = self.world.enemies.values().filter_map(|e| self.def(e.def)).map(tier).fold(0.0, f32::max);
-            let pre = self.def(self.their_com).and_then(|d| d.name.get(..3)).unwrap_or("");
-            let their_lab = self
-                .defs
-                .all
-                .iter()
-                .filter(|d| d.factory && !d.mobile && tier(d) == next && d.name.starts_with(pre))
-                .map(|d| d.cost_m)
-                .fold(f32::INFINITY, f32::min);
             // the seconds our lab takes to stand with every builder of ours on it, as a player puts the commander and
             // the constructors on a tier-2 lab (its build time, not the metal: at 3 metal a second the metal's pace read
             // 891 s, the enemy's income over it 18k, and the tier decision at 2:31 stopped our opening at 2.0 metal, sim
@@ -2525,33 +2522,6 @@ impl Brain {
                 .filter(|d| tier(d) == next)
                 .map(|d| d.build_time / team_bp.max(f32::EPSILON))
                 .fold(f32::INFINITY, f32::min);
-            // what of theirs we can't place that is not their army: buildings we have not seen, their lab among them
-            // (`EnemyCtx::static_unseen_m`), and the income they add while ours goes up
-            // Less what their income shows they own: metal that bought their income is not free for a lab. The
-            // extractors behind their income above their commander's make (at the mean spot's yield), the energy those
-            // pay their upkeep with (their cheapest energy per metal), and a T1 lab if none of theirs was seen (a tier-2
-            // lab is built by a T1 lab's constructor). Counted whole, the start store and every metal earned read as a
-            // tier-2 lab: 2,000 of 2,765 at 2:25 (sim m1v1b), the T2 lab before the economy stood
-            let theirs_of = |d: &&Def| d.name.starts_with(pre) && !d.mobile;
-            let e_cost = self.their_e_cost();
-            // the energy plant that lets their income become that lab: its energy at the lab's own energy-to-metal
-            // ratio, at their cheapest energy per metal (their true static at 4:00 was 2,200 against 932 counted by
-            // the extractors alone, sim m1v1c)
-            let lab_ratio = self.defs.all.iter().filter(theirs_of).filter(|d| d.factory && tier(d) == next)
-                .min_by(|x, y| x.cost_m.total_cmp(&y.cost_m)).map_or(0.0, |d| d.cost_e / d.cost_m.max(f32::EPSILON));
-            let owned_e = if e_cost.is_finite() { self.their_m_inc * lab_ratio * e_cost } else { 0.0 };
-            let owned = self.their_eco_unseen_m() + owned_e;
-            let unseen = (self.enemy_cache.borrow().as_ref().map_or(0.0, |c| c.1.static_unseen_m) - owned).max(0.0);
-            // their lab stands only its build time after they start it, at their build power: their commander and the
-            // builders of theirs seen alive. Theirs started now stands no sooner than ours, so only their income over
-            // the time ours takes beyond theirs counts (the whole of `stands` read their lab standing the moment they
-            // could pay for it)
-            let their_bp: f32 = self.def(self.their_com).map_or(0.0, |d| d.build_speed)
-                + self.world.enemies.values().filter_map(|e| self.def(e.def))
-                    .filter(|d| d.mobile && d.builder && d.id != self.their_com).map(|d| d.build_speed).sum::<f32>();
-            let theirs_up = self.defs.all.iter().filter(theirs_of).filter(|d| d.factory && tier(d) == next)
-                .map(|d| d.build_time / their_bp.max(f32::EPSILON)).fold(f32::INFINITY, f32::min);
-            let could = unseen + self.their_m_inc * (stands - theirs_up).max(0.0);
             // - and only while our income and store pay our lab as fast as our builders put it up: past that the metal,
             // not the build power, stands it, and every builder held to the lab and towers left the extractors a raid
             // took unbuilt, so the metal never came (v1a17 4:14: `armavp` begun on 9.9 metal a second, `stands` 52 s
@@ -2613,11 +2583,11 @@ impl Brain {
             if let Some((t, short)) = lab_e {
                 held = (up.clone(), format!("; tier-{next:.0} labs held: energy {short:.0} short at {t} s"));
             }
-            if (theirs >= next || could >= their_lab) && paid_in <= one && lab_e.is_none() {
+            if theirs >= next && paid_in <= one && lab_e.is_none() {
                 let v: Vec<i32> = up.iter().copied().filter(|&i| self.def(i).is_some_and(|d| tier(d) == next)).collect();
                 return Some((
                     format!(
-                        "tier {ours:.0} against theirs {theirs:.0}: unseen buildings of theirs not behind their income (less {owned:.0}) and their income while ours stands ({stands:.0} s, theirs {theirs_up:.0} s) {could:.0} against their tier-{next:.0} lab's {their_lab:.0}; ours paid in {paid_in:.0} s, one builder stands it in {one:.0} s"
+                        "tier {ours:.0} against theirs {theirs:.0}: ours stands in {stands:.0} s; paid in {paid_in:.0} s, one builder stands it in {one:.0} s"
                     ),
                     with_threat(v),
                 ));
@@ -2685,7 +2655,16 @@ impl Brain {
         } else if ge > gm {
             let mut v = pick(&is_energy);
             v.extend(labs());
-            (format!("energy short (gap {ge:.0} metal-eq against metal {gm:.0})"), v)
+            // ...and metal thrown while energy is short: the energy makers are paid in metal, and what puts them up is
+            // build power, so the metal thrown is free power. Answered with energy alone, 42 Solars went up and 1,029
+            // metal was thrown 9:00-10:00 at 57-72 metal a second, the energy store 67-100% with the labs at full pace
+            // (sim es27, the `spill` stop): the builders' pace was what bound. The turret's job weighs the power it adds
+            // (jobs/nano.rs)
+            if eco.spill_m > 0.0 {
+                self.thrown_now.set(eco.spill_m);
+                v.extend(pick(&|d: &Def| d.builder && !d.factory && !d.mobile));
+            }
+            (format!("energy short (gap {ge:.0} metal-eq against metal {gm:.0}, metal thrown {:.0})", eco.spill_m), v)
         } else if gm > 0.0 {
             let mut v = pick(&|d: &Def| d.is_mex());
             v.extend(labs());

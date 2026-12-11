@@ -119,7 +119,17 @@ unknown_m = max(max(budget, seen metal) - metal of their fighters in sight or on
 - `bound_m` is the army we cannot rule out: all metal we cannot place may be army, as much as their lab could make. Only
   the commander's jobs read it (`enemy_force_bound`, army.rs:561); the army's fights take the budget (rs124).
 
-**Note** (`prior_note`, army.rs:629, in `[ANV-ARMY]` and `[ANV-FAC]`): `[inc=(seen= com= floor=) earned= static= builders= shown= dead= rate=
+**Their income** (`Brain::update`, mod.rs): the largest of their extractors seen, their builders' chain (`com=`) and
+our peak capped by the spots free (`floor=`). The chain walks their commander and every constructor known to the spot each
+reaches soonest, an extractor and its upkeep energy each; a spot we looked at after the chain would have claimed it, empty,
+cost the walk its time and yields nothing. Every building of theirs we know (standing or killed, `World::killed_static`)
+took its build time off the walk no later than we first saw it (`spent=` walker seconds); the energy the claims' upkeep
+paid is not spent twice. Until 2026-12-11 the walk dropped spots seen empty for the next `claim` seconds and paced every
+claim at today's share of their build time on extractors: their income read 20.4, 8.9, 11.2, 6.6 inside minute 6 and
+2.0-4.3 from 7:00, against 15.8 true (sim es25). It reads high where we never looked (29.5-45.6 at 7:00-11:00 against
+20.4-25.0, sim es27): what we can't rule out.
+
+**Note** (`prior_note`, army.rs:629, in `[ANV-ARMY]` and `[ANV-FAC]`): `[inc=(seen= com= floor= spent=) earned= static= builders= shown= dead= rate=
 cap= made= budget= unplaced= bound= fs= fe= mix=name xN(dps= hp= c=),...]`.
 
 ### Meeting and our army then
@@ -297,8 +307,7 @@ All are compared on one scale: metal per second of the trip. The first strictly 
      killed   = their_army_m x their army's hp share of the guard (`mob`; no towers, no commander)     (vs105)
      guard at their unseen commander (their start) + base_t: what they built that we have not seen, as towers:
                 (unplaced - (budget - shown) - the economy their income shows) x armed share of the static metal seen
-                x the seen towers' force a metal (vs105). The economy their income shows (`their_eco_unseen_m`, shared
-                with the tier-2 lab race): the extractors behind it with their upkeep energy, less those seen, their
+                x the seen towers' force a metal (vs105). The economy their income shows (`their_eco_unseen_m`): the extractors behind it with their upkeep energy, less those seen, their
                 lab while none is seen, and the energy their spending burns (at the energy-to-metal of what we have
                 seen them build) beyond the energy seen. Without it the towers we happen to see at the front set the
                 share for all of it: 17,963-18,091 strength at their base at 9:29 against 1,190 metal of defence
