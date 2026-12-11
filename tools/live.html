@@ -184,6 +184,7 @@ details.sgrp>summary:hover h3{color:var(--us)}
   </div>
 </header>
 <div class="tiles" id="tiles"></div>
+<div class="charts" id="gatebox"></div>
 <div class="main">
   <div class="card" id="mapcard">
     <div class="mhead"><h2>Battlefield</h2><p id="mapnote" style="margin:0"></p></div>
@@ -433,6 +434,8 @@ function renderTopics(D){
 function render(D){
  NM={us:(D.sides&&D.sides.us.short)||'Anarva',them:(D.sides&&D.sides.them.short)||'enemy',guess:'guess'};
  if(NM.us===NM.them){NM.us+=' (ours)';NM.them+=' (theirs)'}
+ // the gates first, under the tiles: what ended or would end this game (owner, 2026-12-11)
+ const gb=$('#gatebox'),gh=gateCard(D);if(gb.dataset.k!==gh){gb.innerHTML=gh;gb.dataset.k=gh}
  $('#vs').textContent=D.sides?`${D.sides.us.name} vs ${D.sides.them.name}`:'';
  $('#h1').firstChild.textContent=(D.sides?D.sides.us.short:'Anarva')+' ';
  $('#sidelegend').innerHTML=`<span><i style="background:var(--us)"></i>${esc(NM.us)}</span><span><i style="background:var(--them)"></i>${esc(NM.them)}</span>`+(D.anarvas>1?'':`<span><i class="dash"></i>our guess of their army</span>`);
@@ -792,6 +795,25 @@ function tierChart(D){
 const STANCE=['defend','intercept','raid','attack','retreat','hold'];
 const stC=(list,k)=>{const i=list.indexOf(k);return i<0?'var(--faint)':C(2+i%6)};
 let stKey='';
+// every gate on this game and across every finished game (owner, 2026-12-11: "the gates are not represented well on"
+// the page): this game's verdict per gate (a stop gate ends the game), when and why it failed, and how many real and
+// in-memory games fail it (tools/gates_back.py); the same as /api/view/gates
+function gateCard(D){const G=D.gates;if(!G||!(G.rows||[]).length)return '';
+ const R=G.rows,nf=R.filter(r=>r.result==='fail'),nb=R.filter(r=>r.result==='blind'),np=R.filter(r=>r.result==='pass');
+ const hard=nf.filter(r=>r.kind==='ends the game');
+ const col={fail:'var(--bad)',blind:'var(--mut)',pass:'var(--good)'};
+ const bar=(n,N)=>{const w=N?Math.round(60*n/N):0;return `<span style="display:inline-block;width:60px;height:7px;background:var(--grid);border-radius:3px;vertical-align:middle"><span style="display:block;width:${w}px;height:7px;background:var(--bad);border-radius:3px"></span></span> ${n}/${N}`};
+ const row=r=>`<tr style="border-top:1px solid var(--line)"><td style="padding:4px 8px;white-space:nowrap"><b style="color:${col[r.result]}">${r.result.toUpperCase()}</b></td>`+
+  `<td style="padding:4px 8px;white-space:nowrap;font-weight:600">${esc(r.gate)}</td><td style="padding:4px 8px;color:var(--mut);white-space:nowrap">${esc(r.tool)} · ${esc(r.kind)}</td>`+
+  `<td style="padding:4px 8px;white-space:nowrap">${esc(r.when||'')}</td><td style="padding:4px 8px">${esc(r.what||'')}${r.times>1?` <span class=mut>(${r.times}×)</span>`:''}${r.evidence?`<div class=mut style="font-size:11.5px">${esc(r.evidence)}</div>`:''}</td>`+
+  `<td style="padding:4px 8px;white-space:nowrap;font-size:11.5px">${bar(r.real,G.n_real)}</td><td style="padding:4px 8px;white-space:nowrap;font-size:11.5px">${bar(r.sim,G.n_sim)}</td>`+
+  `<td style="padding:4px 8px;color:var(--mut);font-size:11.5px">${esc(r.latest||'')}</td></tr>`;
+ const head=`<tr><th style="text-align:left;padding:4px 8px">this game</th><th style="text-align:left;padding:4px 8px">gate</th><th style="text-align:left;padding:4px 8px">kind</th><th style="text-align:left;padding:4px 8px">at</th><th style="text-align:left;padding:4px 8px">what failed</th><th style="text-align:left;padding:4px 8px">real games failing</th><th style="text-align:left;padding:4px 8px">in memory failing</th><th style="text-align:left;padding:4px 8px">latest failing game</th></tr>`;
+ const tbl=rs=>`<table style="width:100%;border-collapse:collapse;font-size:12.5px">${head}${rs.map(row).join('')}</table>`;
+ return `<div class=card style="grid-column:1/-1"><h2>Gates <span style="color:${nf.length?'var(--bad)':col.pass}">${nf.length?`${nf.length} failed`:'all pass'}</span>${hard.length?` <span style="color:var(--bad)">· ${hard.length} that end the game: ${hard.map(r=>esc(r.gate)+' '+esc(r.when)).join(', ')}</span>`:''}</h2>`+
+  `<p>every gate judged on this game, the same as <code>python -I tools/gates_back.py --run ${esc(D.run)}</code> and <a href="/api/view/gates?run=${encodeURIComponent(D.run)}">/api/view/gates</a> · a stop gate ends the game and refuses an install; <i>held at 0</i> refuses an install; <i>ratchet</i> may not grow · across ${G.n_real} real and ${G.n_sim} in-memory finished games${G.across_at?` (judged ${new Date(G.across_at*1000).toLocaleString()})`:''}</p>`+
+  tbl(nf.filter(r=>r.kind!=='ratchet'&&r.kind!=='issue'))+(()=>{const soft=nf.filter(r=>r.kind==='ratchet'||r.kind==='issue');return soft.length?`<details><summary>${soft.length} more failed: ratchet and issue gates (may not grow)</summary>${tbl(soft)}</details>`:''})()+(nb.length?`<details><summary>${nb.length} blind: the record can't judge them, never a pass</summary>${tbl(nb)}</details>`:'')+
+  `<details><summary>${np.length} passed</summary>${tbl(np)}</details></div>`}
 // what is wrong in this game, read off the views below (the same as /api/flags): against the truth or the same-map winners
 function flagCard(D){const F=D.flags||[];if(!F.length)return '';
  return `<div class=card style="grid-column:1/-1"><h2>What is wrong</h2><p>read off the views below · against the truth and the same-map 1v1 winners · the same as <a href="/api/flags?run=${encodeURIComponent(D.run)}">/api/flags</a>; every view: <a href="/api?run=${encodeURIComponent(D.run)}">/api</a></p><table style="width:100%;border-collapse:collapse;font-size:12.5px">`+

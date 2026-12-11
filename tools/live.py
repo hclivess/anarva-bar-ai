@@ -538,7 +538,10 @@ def stamp(run):
     interface takes ten thousand hours to load")."""
     out = []
     paths = [os.path.join(ROOT, "PROGRESS.md"), os.path.join(ROOT, "docs", "spectator", (run or "-") + ".md"),
-             os.path.join(ROOT, "runs", "replays.db"), os.path.join(ROOT, "runs", "replays_deep.db")]
+             os.path.join(ROOT, "runs", "replays.db"), os.path.join(ROOT, "runs", "replays_deep.db"),
+             os.path.join(ROOT, "runs", "gates_back_sum.json")]
+    # the gate tools and this file: a gate or a view changed works the run out again (the Gates card)
+    paths += [os.path.join(ROOT, "tools", t) for t in ("stop_gates.py", "decision_gate.py", "issue_gates.py", "gates_back.py", "live.py")]
     # the run lists by their folders' names, not the folders' times: the decision gate rewrites runs/concept_book.json
     # on every flags call, which moved the folder's time and worked every run out again on the next request
     for top in (os.path.join(ROOT, "runs"), os.path.join(ROOT, "runs", "sim")):
@@ -611,6 +614,7 @@ def _memo(run):
             got = None
         if not (got and got[0] == st):
             d = _data(run)
+            d["gates"] = gate_view(run)
             got = (st, d, flags(d))
             if run and os.path.isdir(os.path.join(ROOT, "runs", run)):
                 try:
@@ -1710,6 +1714,54 @@ def loglines(run, tag):
 PART_MAX = 60 * 30
 ALL_MAX = 250 * 60
 
+def gate_view(run):
+    """Every gate on this game and across every finished game (owner, 2026-12-11: "the gates are not represented well
+    on" the page). This game is judged by `gates_back.judge`, the same as the backward run over every game: the stop
+    gates (each one ends a game and refuses an install), the decision gates and the issue gates. Across games, from
+    `runs/gates_back_sum.json` (written by `python -I tools/gates_back.py`): how many real and in-memory games fail each
+    gate and the latest. A row per gate, failing ones first; `blind` is a record that can't judge, never a pass.
+    Shown by the page's Gates card and `/api/view/gates`; its faults feed `flags()`."""
+    import decision_gate
+    import gates_back
+    log = os.path.join(ROOT, "runs", run or "-", "g00", "infolog.txt")
+    faults = gates_back.judge(log) if run and os.path.isfile(log) else []
+    try:
+        with open(gates_back.SUM) as fh:
+            sm = __import__("json").load(fh)
+    except (OSError, ValueError):
+        sm = {"gates": [], "n_real": 0, "n_sim": 0, "at": 0}
+    across = {(g["tool"], g["gate"]): g for g in sm["gates"]}
+    keys = list(across) + [k for k in dict.fromkeys((f[0], f[1]) for f in faults) if k not in across]
+
+    def kind(tool, gate):
+        if tool == "stop":
+            return "ends the game"
+        if tool == "decision" and gate in decision_gate.ZERO:
+            return "held at 0"
+        return "ratchet" if tool == "decision" else "issue"
+    # the decision gate runs the stop gates again under the same names (spill, boost, flee, duplab, comp, stall): one row
+    # per gate, the stop gate's, which ends the game
+    import stop_gates
+    keys = [k for k in keys if not (k[0] == "decision" and k[1] in stop_gates.GATES and k[1] != "blind")]
+    rows = []
+    for tool, gate in keys:
+        mine = [f for f in faults if (f[0], f[1]) == (tool, gate)]
+        a = across.get((tool, gate), {})
+        rows.append({"tool": tool, "gate": gate, "kind": kind(tool, gate),
+                     "result": ("blind" if gate == "blind" else "fail") if mine else "pass",
+                     "when": mine[0][2] if mine else "", "what": mine[0][3] if mine else "",
+                     "evidence": mine[0][4] if mine else "", "times": len(mine),
+                     "real": a.get("real", 0), "sim": a.get("sim", 0), "latest": a.get("latest", "")})
+    order = {"fail": 0, "blind": 1, "pass": 2}
+    def secs(w):   # "m:ss" to seconds; a fault with no time last
+        m, _, ss = (w or "").partition(":")
+        return int(m) * 60 + int(ss) if m.isdigit() and ss.isdigit() else 1 << 30
+    # failing first, the game-ending ones first, each in the order the game met them; the rest by how often they fail
+    rows.sort(key=lambda r: (order[r["result"]], r["kind"] != "ends the game", secs(r["when"]), -(r["real"] + r["sim"])))
+    return {"rows": rows, "faults": faults, "n_real": sm.get("n_real", 0), "n_sim": sm.get("n_sim", 0),
+            "across_at": sm.get("at", 0)}
+
+
 def flags(D):
     """What is wrong in this game, read off the page's own views (owner, 2026-12-08: "everything that is displayed on the web
     interface should be available through some api so you can read it because obviously you need guidance"). Each flag:
@@ -1885,17 +1937,9 @@ def flags(D):
                 out.append({"part": "issues " + iss, "what": f"{title} below every same-map winner",
                             "evidence": f"ours {ov[-1]:g} against {min(wv):g}-{max(wv):g}", "when": f"{m}:00"})
                 break
-    # the decision gate (tools/decision_gate.py): decisions made and dropped, orders given again and again, decisions
-    # that undo each other, scouts sent again for nothing, attacks begun to lose, the stance reversing, and the generic
-    # gates (loop, reverse, ledger, forecast, attrition, scouting, radar, waste, tier, knowing, winners); each fault
-    # carries its `gate`
-    try:
-        import decision_gate
-        log = os.path.join(ROOT, "runs", D.get("run") or "-", "g00", "infolog.txt")
-        if os.path.isfile(log):
-            out.extend(decision_gate.faults(log))
-    except Exception as e:  # noqa: BLE001
-        out.append({"part": "gate", "what": "the decision gate could not read this game", "evidence": str(e), "when": "0:00"})
+    # every gate (stop, decision, issue) on this game, judged once in gate_view: a stop gate's failure ends a game
+    for tool, gate, when, what, ev in (D.get("gates") or {}).get("faults") or []:
+        out.append({"part": f"{tool} gate", "gate": gate, "what": what, "evidence": ev, "when": when})
     return out
 
 

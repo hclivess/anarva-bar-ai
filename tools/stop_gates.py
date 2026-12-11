@@ -29,6 +29,13 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
     flee     "LOGIC GATE FAIL WHEN BUILDERS START RUNNING FROM TWO GRUNTS" (the owner, 2026-12-10, their Comet Catcher game:
              every builder and the commander ran while two Grunts took the base): any builder of ours ordered away
              from foes (`[ANV-SAFE] ... leave`); a raider is answered where it stands (a tower, the army), never by running
+    churn    "add a gate that will slap you over fingers when you add more than 10 commands per minute - make it end the
+             game instatnly, hard gate" (the owner, 2026-12-11): any `[ANV-CHURN]` line, an 11th order to one unit of
+             ours inside a game minute (`Game::order`; a lab's unit queue is not counted). The sim ends itself on it
+             (`[HARNESS] STOP churn`)
+    redecide "add a hard gate on redeciding every second - you are allowed to redecide every 10 seconds max" (the owner,
+             2026-12-11): any `[ANV-REDECIDE]` line, the army's mode or place changed within 10 game seconds of the last
+             change (`REDECIDE_FRAMES`); the sim ends itself on it (`[HARNESS] STOP redecide`)
     insub    "ADD A NEW GATE: ANY 1 INSUBORDINANCE INSTANTLY ENDS A RUNNING GAME OR A SIMULATION" (the owner,
              2026-12-11): any `[ANV-INSUB]` line, an order from a part of the Brain that is not the unit's commander
              (`Brain::chain`, refused and never sent); the sim ends itself on it (`[HARNESS] STOP insub`)
@@ -70,7 +77,7 @@ INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "compare")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "churn", "redecide", "compare")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -81,6 +88,15 @@ RADAR = re.compile(r"^(arm|cor|leg)a?rad$")   # the radar towers
 RADAR_AT = 2 * 60 + 30   # the owner's clock for the first radar (2:00 on 2026-12-10, 2:30 on 2026-12-11)
 DUPLAB_AT = 40 * 60   # the owner's clock: a second lab of one kind is allowed from minute 40
 INSUB = re.compile(r"\[ANV-INSUB\] f=(\d+) (.*)")
+CHURN = re.compile(r"\[ANV-CHURN\] f=(\d+) (.*)")
+REDECIDE = re.compile(r"\[ANV-REDECIDE\] f=(\d+) (.*)")
+# the army's own decision line (`[ANV-ARMY] f= <mode>[ kept] (x,z)`): one without `kept` is a new decision, so the
+# redecide gate is judged from it on any game, also one played before the core held its decisions and logged
+# `[ANV-REDECIDE]`
+ARMY = re.compile(r"\[ANV-ARMY\] f=(\d+) (\w+)( kept)? \((-?\d+),(-?\d+)\)")
+CHURN_N = 10            # the owner's number (2026-12-11): at most 10 orders to one unit in a game minute
+CHURN_FRAMES = 60 * 30  # a game minute
+REDECIDE_FRAMES = 10 * 30  # the owner's number (2026-12-11): the army re-decides at most every 10 game seconds
 FLEE = re.compile(r"\[ANV-SAFE\] f=(\d+) (\S+) #(\d+) leave at (.*)")
 
 
@@ -309,6 +325,21 @@ class Watch:
                     self.fail("spill", int(m.group(1)) // 30, f"{x - getattr(self, 'excess', 0)} metal thrown away",
                               f"m={m.group(2)}/{m.group(3)} m_excess={x}")
                 self.excess = x
+            m = CHURN.search(line)
+            if m:
+                self.fail("churn", int(m.group(1)) // 30, "more than 10 orders to one unit in a game minute",
+                          m.group(2)[:200])
+            m = ARMY.search(line)
+            if m and not m.group(3):
+                f, last = int(m.group(1)), self.__dict__.get("army_last")
+                if last and f - last[0] < REDECIDE_FRAMES:
+                    self.fail("redecide", f // 30, "the army re-decided within 10 s of its last decision",
+                              f"f={f} {m.group(2)} ({m.group(4)},{m.group(5)}) after {last[1]} decided f={last[0]}")
+                self.army_last = (f, f"{m.group(2)} ({m.group(4)},{m.group(5)})")
+            m = REDECIDE.search(line)
+            if m:
+                self.fail("redecide", int(m.group(1)) // 30, "the army re-decided within 10 s of its last decision",
+                          m.group(2)[:200])
             m = INSUB.search(line)
             if m:
                 self.fail("insub", int(m.group(1)) // 30, "insubordination: an order from outside the chain of command",
@@ -355,9 +386,78 @@ class Watch:
         return ", ".join(f"{u} {clock(s)}" for s, u in self.rows if self.f.get(u, {}).get("fac") and self.f[u]["static"]) or "none"
 
 
-def check(path, mapname=MAP):
+def our_teams(g00):
+    """Our teams in a game: every `[aiN]` of the start script named Anarva."""
+    try:
+        text = open(os.path.join(g00, "script.txt"), encoding="utf-8", errors="replace").read()
+    except OSError:
+        return []
+    return [int(t) for t in re.findall(r"\[ai\d+\]\s*\{(?:[^{}]|\{[^{}]*\})*?shortname=Anarva;(?:[^{}]|\{[^{}]*\})*?team=(\d+);", text)]
+
+
+def orders_of(g00):
+    """Every order to a unit of ours in a finished game, as (frame, unit, what), with where it was read; None when the
+    game left no record of its orders. An in-memory game writes its tape (`orders_t<team>.txt`, `tape::note_order`); a
+    real game's tape holds no orders, so they come from its deep capture (`runs/replays_deep.db` `d_cmd`, `ours-<run>`,
+    from `game_view.py capture`). A lab's queue (a tape `35 <lab> <def> <opt>`, a capture `build:` with no place) is
+    production, not an order a unit follows, and is left out, as the live gate leaves out `produce`"""
+    teams = our_teams(g00)
+    tapes = [os.path.join(g00, f"orders_t{t}.txt") for t in teams]
+    if tapes and all(os.path.isfile(t) for t in tapes):
+        out = []
+        for t in tapes:
+            for line in open(t, encoding="utf-8", errors="replace"):
+                m = re.match(r"\[f=0*(-?\d+)\] (\d+) (-?\d+)(.*)", line)
+                if not m or m.group(2) == "4" or "[ANV-" in line:
+                    continue
+                if m.group(2) == "35" and "Vec3" not in m.group(4):
+                    continue
+                out.append((int(m.group(1)), int(m.group(3)), f"{m.group(2)}{m.group(4)[:80]}"))
+        return out, "tape"
+    run = os.path.basename(os.path.dirname(os.path.abspath(g00)))
+    deep = os.path.join(ROOT, "runs", "replays_deep.db")
+    if not teams or not os.path.isfile(deep):
+        return None, "none"
+    c = sqlite3.connect(f"file:{deep}?mode=ro", uri=True)
+    rows = c.execute(
+        f"select f, u, cmd, params from d_cmd where replay_id=? and team in ({','.join('?' * len(teams))}) "
+        "and source != 'lua' and u is not null order by f", (f"ours-{run}", *teams)).fetchall()
+    c.close()
+    if not rows:
+        return None, "none"
+    return [(f, u, f"{cmd} {p or ''}"[:80]) for f, u, cmd, p in rows
+            if not (cmd.startswith("build:") and len((p or "").split(",")) < 3)], "capture"
+
+
+def churn(orders):
+    """The first 11th order to one unit inside a game minute, or None (the live gate's count, `Game::order`)."""
+    seen = {}
+    for f, u, what in orders:
+        q = seen.setdefault(u, [])
+        q.append(f)
+        if len(q) > CHURN_N:
+            first = q.pop(0)
+            if f - first < CHURN_FRAMES:
+                return f, u, f - first, what
+    return None
+
+
+def check(path, mapname=MAP, back=False):
+    """The stop gates on a game's infolog; `back` also judges, from the game's own order record, the gates a game played
+    before they logged themselves (churn): a finished game with no record of its orders is `blind`, never a pass"""
     w = Watch(mapname)
     w.feed(open(path, encoding="utf-8", errors="replace").read())
+    if back and "churn" not in w.fails:
+        orders, source = orders_of(os.path.dirname(path))
+        if orders is None:
+            w.fails["blind"] = dict(gate="blind", when="-", secs=0, what="no record of the game's orders (no order tape, no deep capture)",
+                                    evidence="churn not judged", compare=([], True))
+        else:
+            hit = churn(orders)
+            if hit:
+                f, u, span, what = hit
+                w.fail("churn", f // 30, "more than 10 orders to one unit in a game minute",
+                       f"f={f} u={u} {CHURN_N + 1} orders in {span} frames, the last {what} ({source})")
     return sorted(w.fails.values(), key=lambda x: x["secs"])
 
 

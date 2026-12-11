@@ -1090,6 +1090,16 @@ The patch is mostly clean: ToFiringSpot ranks spots by trip length, GetRangeAt r
 
 "those hardcoded numbers have nothing to do with the ai decision making". The remaining digits stay: frame rate, pi/e/1/2 inside formulas, tier and flag identifiers, and numeric guards. They are facts or notation, not decisions (CLAUDE.md section 2). #71 and #42 are closed.
 
+## Owner-given gate numbers, 2026-12-11
+
+Not decisions: limits the owner set on how often the AI may decide or order, each a hard gate that ends the game.
+
+- `CHURN_N = 10`, `CHURN_FRAMES = 60 * 30` (`core-rs/src/game.rs`, `tools/stop_gates.py`): at most 10 orders to one
+  unit a game minute ("add a gate that will slap you over fingers when you add more than 10 commands per minute").
+- `REDECIDE_FRAMES = 10 * 30` (`core-rs/src/brain/army.rs`, `tools/stop_gates.py`): the army decides anew, and a unit
+  is moved again, at most once in 10 s ("you are allowed to redecide every 10 seconds max"). The econ idle filter waits
+  the same before weighing an assisting builder again.
+
 ## Open: added 2026-11-25
 
 - **Builder band for defence jobs (brain.as: turret, camera and wall orders at NORMAL, below income at HIGH).** This is a fixed ordering, not a computed value. Among jobs in one band, the core ranks by seconds until payback at shadow prices, but a turret has no yield of its own. The fix is to rank a turret by the income it protects: the queuer knows the metal lost around the spot, so it should pass that value to the core. The task API has no slot for it yet.
