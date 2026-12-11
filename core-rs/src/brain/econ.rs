@@ -3637,9 +3637,9 @@ impl Brain {
                 }
             }
         }
-        if !split.is_empty() {
-            *self.split_note.borrow_mut() = split;
-        }
+        // written on every valuation, "-" for none: kept from an earlier lab, the Hovercraft Platform's pick printed the
+        // Vehicle Plant's split (sim comp2 f=7351 `lab:armhp ... split=armvp 5xarmcv +armfav`)
+        *self.split_note.borrow_mut() = if split.is_empty() { "-".to_string() } else { split };
         // a lab with constructors and no job for them makes nothing worth its metal: nothing, not f32::MIN
         if best == f32::MIN
             && lab

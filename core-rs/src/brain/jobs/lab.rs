@@ -209,6 +209,8 @@ impl Brain {
                     .max(eco.spill_e / left);
                 // - or with the energy it needs, bought (Brain::fed_output)
                 let (made, e_free, e_bought) = self.fed_output(g, eco, d, pos, flow, e_free, tt + tb, left);
+                // this lab's own split, read before our other labs are valued below (`kept`, `alt`) and write theirs
+                let split_own = self.split_note.borrow().clone();
                 if free < dm && flow * left > 0.0 {
                     lab_rate = lab_rate.max((made + flow * left) / (flow * left));
                 }
@@ -377,7 +379,7 @@ impl Brain {
                         planned_e = (dm, de);
                     }
                 }
-                let note = format!("[{lab_note} frame={done_part:.2} alt={alt:.0} tur={turret:.2} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} eBought={e_bought:.0} made={made:.0} split={} stakes={:.0} us={:.0} en={:.0}{eyes_note}]", b.build_speed + spare, self.split_note.borrow(), crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
+                let note = format!("[{lab_note} frame={done_part:.2} alt={alt:.0} tur={turret:.2} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} eBought={e_bought:.0} made={made:.0} split={} stakes={:.0} us={:.0} en={:.0}{eyes_note}]", b.build_speed + spare, split_own, crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
                 out.push(Pick {
                     def: opt,
                     pos,
