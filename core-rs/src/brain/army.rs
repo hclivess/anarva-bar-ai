@@ -483,7 +483,7 @@ impl Brain {
     }
 
     /// Damage per second of `a` against a mix, each target weighted by the health it brings (damage spreads over
-    /// what is there to hit).
+    /// what is there to hit: the targets `a` can hurt, as it fires on nothing else).
     pub fn dps_vs(&self, a: &Def, mix: &[(i32, f32)]) -> f32 {
         self.dps_vs_g(a, 1.0, mix, false)
     }
@@ -543,7 +543,13 @@ impl Brain {
                     Ok(r) => flat += c * r,
                     Err((life, close)) => walks.push((c, life, close)),
                 }
-                den += w * td.health;
+                // a unit fires on what it can hurt: its damage spreads over those targets' health, not the whole mix's.
+                // Spread over all of ours, a Crasher (it hits aircraft only) read weak against our Banshees as our
+                // ground's health diluted it; Banshees ranked first at the Aircraft Plant from 3:31, and the army was
+                // 38% T1 air at 6:00 (sim mr3, the composition gate; the 3 same-map 1v1 winners: none)
+                if c > 0.0 {
+                    den += w * td.health;
+                }
             }
         }
         (flat, den, walks.into())
@@ -1471,7 +1477,8 @@ impl Brain {
             }
         };
         let plus = |a: &Def, m: MixSum, ka: f32| {
-            let den = m.den + n * d.health;
+            // the new units' health counts only to an attacker that can hurt them (`dps_vs_now`)
+            let den = m.den + if self.defs.dps_n(a, d, w_old + n) > 0.0 { n * d.health } else { 0.0 };
             if den > 0.0 {
                 (m.num - term(a, w_old, ka) + term(a, w_old + n, ka)) / den
             } else {
@@ -1553,7 +1560,10 @@ impl Brain {
             for &(t, w) in &us {
                 if let Some(td) = self.def(t) {
                     m.num += w * td.health * self.defs.dps_n(a, td, w) * self.in_reach_n(a, td, w, ka);
-                    m.den += w * td.health;
+                    // spread over what `a` can hurt (`dps_vs_now`)
+                    if self.defs.dps_n(a, td, w) > 0.0 {
+                        m.den += w * td.health;
+                    }
                 }
             }
             m
