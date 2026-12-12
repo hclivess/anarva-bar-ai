@@ -166,10 +166,11 @@ pub struct World {
     /// bumped when an enemy is first known or is gone (killed, or a ghost let go): a builder's pick weighs the foes it
     /// knows, and one weighed before is weighed again only when this or another of its inputs changed (`Brain::pick_key`)
     pub enemy_gen: u64,
-    /// the same for an armed building of theirs, or one not yet known by kind (a radar dot, a ghost heard): what a spot's
-    /// hold reads (`memo::Forget::SpotNews`). A solar or an extractor of theirs seen first raids no spot, and a mobile one
-    /// seen first or killed is read where it stands at the next news, as its moves are: each one was news, 75 a minute,
-    /// every spot's hold worked out again at each (v1a02 replayed, 19:00: `held.def` 13,386 a minute)
+    /// the same for an armed building of theirs (`armed_static`), known, read as one, read as something else or gone, and a
+    /// ghost heard: what a spot's hold reads (`memo::Forget::HoldNews`). A solar or an extractor of theirs seen first
+    /// raids no spot, and a mobile one seen first or killed is read where it stands at the next news, as its moves are:
+    /// each one was news, 75 a minute, every spot's hold worked out again at each (v1a02 replayed, 19:00: `held.def`
+    /// 13,386 a minute). A radar dot of no known kind is news only once read (v1a42 replayed, 14:00: 6 of 13 hold news)
     pub armed_gen: u64,
     /// metal value of enemy units we killed / of ours lost
     pub killed_m: f32,
@@ -622,7 +623,12 @@ impl World {
             let was = self.known.get(&id).copied().unwrap_or(-1);
             if !self.enemies.contains_key(&id) {
                 self.enemy_gen += 1;
-                if defs.get(was).is_none_or(|d| d.is_armed() && !d.mobile) {
+                // a dot whose kind is still unknown is no armed news: nothing that reads `armed_gen` weighs it (a spot's
+                // `defenders` and their army in sight skip an unknown kind), and its kind becomes news when it is read
+                // (below, `Brain::hear_shot`). Counted on first sight, 6 of minute 14's 13 hold news in v1a42 replayed were
+                // such dots, each one every spot's hold and retake worked out again: `memo.held_miss` 1,726 and
+                // `memo.back_miss` 1,078 calls that minute, all parts 61,641 against the 15,000 bound
+                if armed_static(defs, was) {
                     self.armed_gen += 1;
                 }
             }
@@ -664,6 +670,10 @@ impl World {
                     e.team = g.unit_team_now(id);
                 }
                 if d >= 0 {
+                    // an armed building of theirs known, or a dot read as one known for what it is: armed news
+                    if e.def != d && (armed_static(defs, e.def) || armed_static(defs, d)) {
+                        self.armed_gen += 1;
+                    }
                     if e.def != d {
                         self.first_seen.push((id, d, pos));
                         if self.lost_kinds.contains_key(&d) && self.turned.insert(id) {
@@ -766,7 +776,7 @@ impl World {
         self.jam_hid.remove(&id);
         if let Some(e) = self.enemies.remove(&id) {
             self.enemy_gen += 1;
-            if defs.get(e.def).is_none_or(|d| d.is_armed() && !d.mobile) {
+            if armed_static(defs, e.def) {
                 self.armed_gen += 1;
             }
             if let Some(d) = defs.get(e.def) {
@@ -885,4 +895,10 @@ impl World {
     pub fn count(&self, def: i32) -> usize {
         self.own.values().filter(|o| o.def == def).count()
     }
+}
+
+/// Whether a kind of theirs is armed news (`World::armed_gen`): an armed building, the one a spot's hold reads where it
+/// stands. A mobile one is read where it stands at the next news, and an unknown kind is read by none
+pub fn armed_static(defs: &Defs, d: i32) -> bool {
+    defs.get(d).is_some_and(|d| d.is_armed() && !d.mobile)
 }

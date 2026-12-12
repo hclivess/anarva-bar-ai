@@ -327,27 +327,73 @@ impl Brain {
                 .map(|l| l.2)
                 .max()
         };
-        let best = cands
-            .into_iter()
-            .filter(|p| !guns.iter().any(|(q, r, _)| q.d2(p) <= *r))
-            .filter(|p| {
+        // a look is one order, and a unit takes at most `CHURN_N` a game minute (the owner's hard gate): a leg flown in
+        // less than its share of that minute is no look worth an order, the eye passes such points on its way. Picked
+        // by age per second of flight alone, a Blink took the nearest point of their box each time, 870 away, a new
+        // order every 3 s, and the game ended on churn (gate sim 2026-12-11 f=18078-18859, #2442 armpeep)
+        let spacing = crate::game::CHURN_FRAMES as f32 / crate::game::CHURN_N as f32 / FPS;
+        let alive = |p: &Vec3| {
+            !guns.iter().any(|(q, r, _)| q.d2(p) <= *r) && {
                 let lf = last_look(p).unwrap_or(i32::MIN);
                 !self.army.eye_dead.iter().any(|(q, df)| *df > lf && q.d2(p) <= los)
-            })
+            }
+        };
+        let scored: Vec<(f32, Vec3, Option<Vec3>, f32, f32)> = cands
+            .iter()
+            .filter(|p| alive(p))
             .filter_map(|p| {
-                let (dist, via, dmg) = way(&p)?;
-                let age = (f - last_look(&p).unwrap_or(0)) as f32 / FPS;
+                let (dist, via, dmg) = way(p)?;
+                let age = (f - last_look(p).unwrap_or(0)) as f32 / FPS;
                 let fly = (dist / speed.max(f32::EPSILON)).max(1.0 / FPS);
-                Some((age / fly, p, via, dmg))
+                Some((age / fly, *p, via, dmg, fly))
             })
-            .max_by(|a, b| a.0.total_cmp(&b.0));
-        let Some((score, at, via, dmg)) = best else {
+            .collect();
+        let orders = |via: &Option<Vec3>| if via.is_some() { 2.0 } else { 1.0 };
+        // every point near: the best of them still (an eye standing still sees nothing new)
+        let best = scored
+            .iter()
+            .filter(|c| c.4 >= spacing * orders(&c.2))
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .or_else(|| scored.iter().max_by(|a, b| a.0.total_cmp(&b.0)))
+            .cloned();
+        let Some((score, at, via, dmg, fly)) = best else {
             g.log(&format!(
                 "[ANV-EYE] f={f} #{u} nowhere to look: every point of theirs within a gun's reach, where an eye died, or past guns it can't live through (guns={})",
                 guns.len()
             ));
             return;
         };
+        // and the eye's decision stands `REDECIDE_FRAMES` at least (the owner's hard gate): a look flown sooner is
+        // followed by the next ones in the same decision, queued as a player shift-clicks a scout's route, each the
+        // oldest per second from the last and a leg of its share of the minute, while the route's damage stays under
+        // its health
+        let mut tour: Vec<Vec3> = Vec::new();
+        let (mut t, mut hit, mut last) = (fly, dmg, at);
+        let redecide = crate::brain::army::REDECIDE_FRAMES as f32 / FPS;
+        while t < redecide {
+            let next = cands
+                .iter()
+                .filter(|p| alive(p))
+                .filter(|p| p.d2(&at) > los && tour.iter().all(|q| q.d2(p) > los))
+                .filter_map(|p| {
+                    let fl = last.d2(p) / speed.max(f32::EPSILON);
+                    let dm = leg(&last, p);
+                    // the whole route's flight against its orders, not each leg alone: a short first look (no point a
+                    // share away) and two legs of 6 s each made three orders in 14.6 s, the next route at its end, 11
+                    // orders in 1,697 frames (sim ch16h f=37374-39071, Blink #3926, the churn stop at 21:42)
+                    let n = orders(&via) + tour.len() as f32 + 1.0;
+                    (fl >= spacing && t + fl >= spacing * n && hit + dm < hp).then(|| {
+                        let age = (f - last_look(p).unwrap_or(0)) as f32 / FPS;
+                        (age / fl, *p, fl, dm)
+                    })
+                })
+                .max_by(|a, b| a.0.total_cmp(&b.0));
+            let Some((_, p, fl, dm)) = next else { break };
+            tour.push(p);
+            t += fl;
+            hit += dm;
+            last = p;
+        }
         let at = Vec3::new(at.x, g.elevation(at.x, at.z), at.z);
         match via {
             Some(w) => {
@@ -364,14 +410,20 @@ impl Brain {
                 }
             }
         }
+        for p in &tour {
+            if self.chain(g, u, "eyes") {
+                g.move_to(u, Vec3::new(p.x, g.elevation(p.x, p.z), p.z), crate::game::OPT_SHIFT);
+            }
+        }
         self.army.eye_to.insert(u, (at, f));
         g.log(&format!(
-            "[ANV-EYE] f={f} #{u} {} to ({:.0},{:.0}) via={} d={:.0} age/s={score:.2} dmg={dmg:.0}/{hp:.0} guns={} looked={}",
+            "[ANV-EYE] f={f} #{u} {} to ({:.0},{:.0}) via={} d={:.0} age/s={score:.2} dmg={hit:.0}/{hp:.0} then={} s={t:.1} guns={} looked={}",
             name,
             at.x,
             at.z,
             via.map_or("-".to_string(), |w| format!("({:.0},{:.0})", w.x, w.z)),
             from.d2(&at),
+            tour.len(),
             guns.len(),
             self.army.looked.len()
         ));

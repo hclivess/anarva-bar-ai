@@ -198,7 +198,17 @@ impl Brain {
                 .max(eco.spill_m / left)
                 .max(share_m.min(dm));
             let flow = dm.min(free);
-            let share_e = (eco.e_inc - eco.e_upkeep).max(0.0) * de / (eco.e_build + de).max(f32::EPSILON);
+            // - but not while the round answers an energy shortage with a producer (`answering_e`): the share the help
+            // draws is then taken from that answer, the Solar under way, and the shortage it was decided on deepens. The
+            // commander and a Construction Turret left the Vehicle Plant done at 7:12 for the Bot Lab's Warriors,
+            // `lab #1028 v=12100 over the lead v=2450` (a Solar) on `eFree=86.1` with the decision `energy and metal
+            // short (gap 1262 metal-eq ...)`, 368 energy a second more against 414 made: the store 2,450 -> 309 and the
+            // stall stop at 7:20 (sim rd13b f=13006-13201)
+            let share_e = if self.answering_e.get() {
+                0.0
+            } else {
+                (eco.e_inc - eco.e_upkeep).max(0.0) * de / (eco.e_build + de).max(f32::EPSILON)
+            };
             let e_free = (eco.e_inc + eco.e_cur / left - eco.dem_e)
                 .max(0.0)
                 .max(eco.spill_e / left)

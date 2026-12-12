@@ -23,18 +23,7 @@ impl Brain {
         whole: f32,
         guard: Option<&Def>,
     ) -> f32 {
-        // the raid as what it is, each kind once with its count, by kind: `spot_held` reads it as one force (`force_of`,
-        // `raid_strength`, `raid_reach`), never by its order. As raid_by lists it, a unit at a time in the order their
-        // ids fall, the same raid came as a new question whenever another unit's walk crossed the time asked:
-        // 20,300 of 41,600 misses were a new list of kinds at the same spot (v1a42 replayed to 21:00)
-        let mut by_kind: Vec<(i32, f32)> = Vec::with_capacity(raid.len());
-        for &(k, w) in raid {
-            match by_kind.iter_mut().find(|x| x.0 == k) {
-                Some(x) => x.1 += w,
-                None => by_kind.push((k, w)),
-            }
-        }
-        by_kind.sort_by_key(|x| x.0);
+        let by_kind = by_kind(raid);
         let raid = &by_kind[..];
         let key: crate::brain::HeldKey = (
             at.x.to_bits(),
@@ -77,8 +66,13 @@ impl Brain {
         // a spot inside the reach of an enemy tower we have seen is theirs from the start: what goes up there,
         // and the builder putting it up, is under fire at once (rs068: armamex@4312,1832 by a Twin Guard, the
         // army sent to defend it lost 17 Pawns, 9 to the tower)
+        // - the extractor's own cover, not its builder's: a gun that can't hit the builder still kills what it puts up.
+        // Asked of the builder, a Construction Aircraft read every spot under a Punisher (corpun, reach 1245, ground
+        // only) as open, `tw=0 held=0.98`, and put up 8 extractors there in 16 s steps, each killed (sim rc6b
+        // f=26551-27878, Punisher #4109 at (5904,688); the churn stop at 15:29). The builder's own cover is `own` below
         let _m1 = TimeOnDrop::new(self, "mex.cover");
-        let towered = self.tower_covers(at, b);
+        let towered = self.tower_covers(at, d);
+        let builder_towered = self.tower_covers(at, b);
         // and where their defenders already stand (their base, their commander, a tower over it), it is never
         // safe for a moment: the raid's trip from their base is not what we meet there (rs111: Construction
         // Bots sent to BARb's own corner, `mex:armmex@32,1952 v=8925 held=0.00 won=0.62`, as if it were
@@ -110,11 +104,11 @@ impl Brain {
         } else {
             let key = (at.x.to_bits(), at.z.to_bits(), ready.to_bits(), raider.to_bits(), held.to_bits());
             self.memo(&self.back_cache, key, "memo.back_miss", (0.0, 0.0), || {
-                let back = self.retake(at, &raid, held).0;
+                let back = self.retake_memo(at, &raid, held).0;
                 let _rb = TimeOnDrop::new(self, "rt.raid_by");
                 let later = self.raid_by(g, at, arrive + back, self.their_first());
                 drop(_rb);
-                (back, self.retake(at, &later, held).1)
+                (back, self.retake_memo(at, &later, held).1)
             })
         };
         drop(_m2);
@@ -142,7 +136,7 @@ impl Brain {
         // the builder's own hold: the extractor may be hidden from them (a Twilight, cloaked), the builder
         // putting it up is not (rs111: `mex:armamex@32,1952 v=18024 [held=1.00 won=0.64 risk=0]`, the plain
         // extractor at the same spot `held=0.00`)
-        let own = if towered { 0.0 } else { self.spot_held_memo(at, b, &raid, raid_hp, whole, None) };
+        let own = if builder_towered { 0.0 } else { self.spot_held_memo(at, b, &raid, raid_hp, whole, None) };
         // the builder is at risk too: for the part of its trip and build a raider can already be there, it
         // is lost at the enemy's share (rs038: 5 of 9 Construction Bots died at far extractors by 5:00)
         let reach = (ready + at.d2(&self.enemy_home) / raider.max(f32::EPSILON)).min(self.foe_reach(g, at));
@@ -186,6 +180,23 @@ impl Brain {
         let at = seconds(g.frame) + arrive;
         let ours = pace * (at - from).max(0.0) + stand * (at - set).max(0.0);
         crate::brain::army::share(ours, theirs)
+    }
+
+    /// `retake` kept until a hold news (`retake_cache`, `memo::Forget::HoldNews`): it reads what `spot_held` reads - our
+    /// fighters, what of theirs stands there, the raid (its key, by kind) - and the share held (its key). Asked anew at
+    /// each update by each builder's extractor facts (`back_cache`) and at each spot news by each lab's constructor value,
+    /// it was worked out 1,300-3,200 times a game minute, the most counted part after the hold (`rt.*`, v1a42 replayed to
+    /// 21:00)
+    pub(crate) fn retake_memo(&self, at: Vec3, raid: &[(i32, f32)], whole: f32) -> (f32, f32) {
+        let raid = by_kind(raid);
+        let key: crate::brain::HeldKey =
+            (at.x.to_bits(), at.z.to_bits(), 0, raid.iter().map(|&(k, w)| (k, w.to_bits())).collect(), whole.to_bits());
+        if let Some(v) = self.kept(&self.retake_cache, &key) {
+            return v;
+        }
+        let v = self.retake(at, &raid, whole);
+        self.keep(&self.retake_cache, key, v);
+        v
     }
 
     /// When a spot the raid has taken is ours again: the seconds until the last of our ground fighters (and the commander)
@@ -456,4 +467,20 @@ impl Brain {
         };
         (held, raider, ready)
     }
+}
+
+/// The raid as what it is, each kind once with its count, by kind: the hold and the retake read it as one force
+/// (`force_of`, `raid_strength`, `raid_reach`), never by its order. As raid_by lists it, a unit at a time in the order
+/// their ids fall, the same raid came as a new question whenever another unit's walk crossed the time asked: 20,300 of
+/// 41,600 misses were a new list of kinds at the same spot (v1a42 replayed to 21:00)
+fn by_kind(raid: &[(i32, f32)]) -> Vec<(i32, f32)> {
+    let mut by_kind: Vec<(i32, f32)> = Vec::with_capacity(raid.len());
+    for &(k, w) in raid {
+        match by_kind.iter_mut().find(|x| x.0 == k) {
+            Some(x) => x.1 += w,
+            None => by_kind.push((k, w)),
+        }
+    }
+    by_kind.sort_by_key(|x| x.0);
+    by_kind
 }

@@ -39,6 +39,14 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
     insub    "ADD A NEW GATE: ANY 1 INSUBORDINANCE INSTANTLY ENDS A RUNNING GAME OR A SIMULATION" (the owner,
              2026-12-11): any `[ANV-INSUB]` line, an order from a part of the Brain that is not the unit's commander
              (`Brain::chain`, refused and never sent); the sim ends itself on it (`[HARNESS] STOP insub`)
+    unbound  "implement the work done only on events. add a hard, game ending rule on any action not bound to this" (the
+             owner, 2026-12-12): any `[ANV-UNBOUND]` line, a timed part, engine question or order done with no engine
+             event as its cause (`core-rs/src/cause.rs`); the sim ends itself on it (`[HARNESS] STOP unbound`)
+    reader   "there is one commander, one chain of command, one entity making decisions, one entity reading the world.
+             breaking this must trigger a hard game stopping gate" (the owner, 2026-12-12): any `[ANV-READER]` line, an
+             engine question asked outside the one world read (`cause::Reader`); the sim ends on it
+    decider  (the same words): any `[ANV-DECIDER]` line, an order given outside the one decision round
+             (`cause::Decider`); the sim ends on it
     comp     "WRONG ARMY COMPOSITION FOR EACH STAGE OF THE GAME - GATE FAIL": in a stage (composition.py's windows) that
              has ended, our army's metal by tier and air outside every same-map 1v1 winner's share in that stage (the
              winners' lowest to highest; all 1v1 winners when the map has none). The winners are the yardstick only
@@ -77,7 +85,7 @@ INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "churn", "redecide", "compare")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "churn", "redecide", "unbound", "reader", "decider", "compare")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -89,6 +97,11 @@ RADAR_AT = 2 * 60 + 30   # the owner's clock for the first radar (2:00 on 2026-1
 DUPLAB_AT = 40 * 60   # the owner's clock: a second lab of one kind is allowed from minute 40
 INSUB = re.compile(r"\[ANV-INSUB\] f=(\d+) (.*)")
 CHURN = re.compile(r"\[ANV-CHURN\] f=(\d+) (.*)")
+# the owner's hard rules of 2026-12-12 (`core-rs/src/cause.rs`): work for no event, a question outside the one world
+# read, an order outside the one decision round
+BREACH = re.compile(r"\[ANV-(UNBOUND|READER|DECIDER)\] f=(-?\d+) (.*)")
+BREACH_WHAT = {"UNBOUND": "work done for no engine event", "READER": "an engine question outside the one world read",
+               "DECIDER": "an order outside the one decision round"}
 REDECIDE = re.compile(r"\[ANV-REDECIDE\] f=(\d+) (.*)")
 # the army's own decision line (`[ANV-ARMY] f= <mode>[ kept] (x,z)`): one without `kept` is a new decision, so the
 # redecide gate is judged from it on any game, also one played before the core held its decisions and logged
@@ -340,6 +353,9 @@ class Watch:
             if m:
                 self.fail("redecide", int(m.group(1)) // 30, "the army re-decided within 10 s of its last decision",
                           m.group(2)[:200])
+            m = BREACH.search(line)
+            if m:
+                self.fail(m.group(1).lower(), max(int(m.group(2)), 0) // 30, BREACH_WHAT[m.group(1)], m.group(3)[:200])
             m = INSUB.search(line)
             if m:
                 self.fail("insub", int(m.group(1)) // 30, "insubordination: an order from outside the chain of command",

@@ -209,7 +209,7 @@ to the building under it ten times in a minute (the gate's game in memory, 21:00
   for nothing, walking it draws the raider off our buildings (v1a20 replayed to 20:00: 399 of 711 stays had no job; 30 of
   38 builders lost died within 0.6 s of a stay).
 - `[ANV-SAFE] f= <name> #id fight over at (x,z)` (econ.rs:3182).
-- `[ANV-RESCUE] ... to (x,z) attack #id|move rate= [save=...]`, `... done`, `... none: <building> <why>; ...`
+- `[ANV-RESCUE] ... to (x,z) attack #id|move rate= [save=... walk=]` (`walk=`: for the commander when the stake ends the game, `com_risk`'s price of the walk and the site; sim rd11b: a rescue walked it into a Toaster's reach), `... done`, `... none: <building> <why>; ...`
   (econ.rs:3245, 4316, 5375).
 - `[ANV-CLOAK] f= <name> #id on at (x,z) to (x,z) t_go= need_e= e= worth= cost=` (econ.rs:3981);
   `[ANV-CLOAK] f= #id off at (x,z)` (econ.rs:4112).

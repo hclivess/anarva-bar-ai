@@ -60,7 +60,7 @@ flowchart LR
 | `[ANV-ASSIST]` | econ.rs:6636 | `u= lab #id v= over the lead v= t=\|none [lab= bp= dm= free= eFree= t=]`: a builder put on a producing lab, worth more than its lead job | [builders.md](builders.md) |
 | `[ANV-ASSIST] lab frame` | econ.rs:6676 | `u= lab frame #id t=: no job pays`: a builder with no paying job sent to the nearest unfinished lab of ours | [builders.md](builders.md) |
 | `[ANV-FRAMES]` | army.rs:5657 | `n= name@x,z:built:owed:builders ...` once a minute: every unfinished building of ours, the metal it still owes and the builders on it | [builders.md](builders.md) |
-| `[ANV-RESCUE]` | econ.rs:3246, 4317, 5376 | `to (x,z) <how> rate= <note>`; `done`; `none: <why>` | [builders.md](builders.md) |
+| `[ANV-RESCUE]` | econ.rs:3246, 4317, 5376 | `to (x,z) <how> rate= <note>` (the note's `walk=`: the commander's route and site priced by `com_risk`); `done`; `none: <why>` | [builders.md](builders.md) |
 | `[ANV-NANO]` | mod.rs:3006 | `#turret guards lab #lab d=` | [builders.md](builders.md) |
 | `[ANV-NANO] builds lab frame` | mod.rs:2709, 2604 | `#turret builds lab frame #frame <name> d=, then lab #lab`; `#turret builds lab frame #frame, then the lab it guards`: a turret in reach of a new lab frame builds it first | [builders.md](builders.md) |
 | `[ANV-FAC] execute` | econ.rs:8013 | `<name> <kind> v= face= pM= useM= over= room= raid= meet= lives= dead= held= en= <prior_note> \| top 4 ... scout=` | [labs.md](labs.md) |
@@ -130,7 +130,8 @@ flowchart LR
 | `[ANV-POST] dropped/kept` | army.rs:3025, 2368 | `a= gs= t_raider= t_back=`; `a= gs= t_fight= t_raider= t_back= on= freed=` (members past the fewest that win sent back to the body) | [army.md](army.md) |
 | `[ANV-POST] all let go` | army.rs (`Army::out`) | `n=`: the army whole goes out and the rest, less the posts kept, would not: the posts end. While the rest still goes out the posts stay on their raiders (v1a43: 21 let-go and re-send pairs while single Incisors took 23 extractors). A guard is not sent where the keeping rule would let it go (the walk-back test), and a chase that loses where the raider stands is judged where the post was sent | [army.md](army.md) |
 | `[ANV-ARMY] ... held:` | army.rs (`Army::held`) | the body, on its way out (`attack` or `raid`), keeps its choice while nothing of theirs was seen or gone and none of ours was lost since it set out: a fresh reckoning of what is unseen does not turn a march. Ends at the target (within our reach), at any new sighting or death, at a retreat or an intercept. |
-| `[ANV-BELOW]` | econ.rs (`jobs`) | `u= below nothing: <kind>@x,z v= face= <note>`: what a decision found below nothing (was a second `[ANV-DECIDE]` line) | [builders.md](builders.md) |
+| `[ANV-BELOW]` | econ.rs (`jobs`) | `u= below nothing: <kind>@x,z v= face= <note>`: what a decision found below nothing (was a second `[ANV-DECIDE]` line); `u= no job of: <kind>:nosite|:unpriced,...`: the decided kinds that gave no job, the site search finding none or the kind's own test ruling it out before a site | [builders.md](builders.md) |
+| `[ANV-CLAIM]` | mod.rs (`on_created`) | `u= <kind> at (x,z) void: #id <kind> went up on its ground`: a builder's claim ended by another building landing on its site | [builders.md](builders.md) |
 | `[ANV-POST] dropped ... not worth it` | army.rs | `save= loss= held= a= gs=`: a kept post whose save no longer pays for its loss and the members' time | [army.md](army.md) |
 | `[ANV-SKIP]` | army.rs:5158 | the post's fields with `react=` and `stand=`: a post not sent | [army.md](army.md) |
 | `[ANV-HUNT]` | army.rs:1588 | `<name> #raider at (x,z) n= saved= loss= t= us= them= stayed=` | [army.md](army.md) |

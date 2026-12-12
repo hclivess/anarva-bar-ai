@@ -127,9 +127,12 @@ fn main() {
         }
         // and each pair among them: the dps the AI weighs one against the other (its armour's damage, the share it
         // lands), so a pairing read wrong shows here before a game (sim gate 2026-12-11: Shadows killed 131 of ours)
+        // `--n K`: against K of the target standing together, the blast's reach over the spacing (v1a52: Goliaths dealt
+        // 627 a shooting second to massed Hammers against 257 to one)
+        let k: f32 = opt("--n").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let ds: Vec<&SkirmishAI::defs::Def> = names.split(',').filter_map(|n| b.defs.all.iter().find(|d| d.name == n)).collect();
         for a in &ds {
-            let row: Vec<String> = ds.iter().map(|t| format!("{}={:.1}", t.name, b.defs.dps_n(a, t, 1.0))).collect();
+            let row: Vec<String> = ds.iter().map(|t| format!("{}={:.1}", t.name, b.defs.dps_n(a, t, k))).collect();
             println!("dps {} vs {}", a.name, row.join(" "));
         }
         return;
@@ -181,6 +184,18 @@ fn main() {
             );
             for d in lab.options.iter().filter_map(|&o| b.defs.all.iter().find(|x| x.id == o)).filter(|d| d.mobile && b.is_fighter(d)) {
                 let k = metal / d.cost_m.max(f32::EPSILON);
+                // and against each kind of theirs: its dps on one, and the lives of one the fire of that kind takes to
+                // kill the group walking at it (`fire_shares`: a blast takes several)
+                if opt("--each").is_some() {
+                    let nn = k.min(secs * 60.0 * lab.build_speed / d.build_time.max(f32::EPSILON) / 60.0);
+                    for &(t, w) in c.them().iter() {
+                        if let Some(td) = b.def(t) {
+                            println!("    {} vs {}x{w:.1}: dps1={:.1} k={:.1} shares={:.1} them_on_one={:.1} them_on_k={:.1} in_reach={:.2}",
+                                d.name, td.name, b.dps_vs(d, &[(t, w)]), b.dps_vs_k(d, nn, &[(t, w)]), b.fire_shares(td, d, nn),
+                                b.defs.dps(td, d), b.defs.dps_n(td, d, nn), b.in_reach_n(d, td, w, nn));
+                        }
+                    }
+                }
                 let per_min = 60.0 * lab.build_speed / d.build_time.max(f32::EPSILON);
                 let n = k.min(secs * per_min / 60.0);
                 let (walk, reached) = SkirmishAI::brain::start::map_reach(&b, &g, d);
@@ -189,8 +204,8 @@ fn main() {
                 let stand = ((secs - walk - turn) / secs.max(f32::EPSILON)).max(0.0);
                 let present = reached * stand * stand;
                 println!(
-                    "  {:<10} m={:<5} e={:<6} hp={:<6} speed={:<5.0} turn={:<4.0} per_min={per_min:<5.1} n_metal={k:<6.1} n={n:<6.1} walk={walk:<5.0} reached={reached:.2} lasts={lasts:<5.1} present={present:.3} dps_vs={:<7.2} force={force:.0} worth={:.0}",
-                    d.name, d.cost_m, d.cost_e, d.health, d.speed, d.turn_rate, b.dps_vs(d, c.them()), force * present
+                    "  {:<10} m={:<5} e={:<6} hp={:<6} speed={:<5.0} turn={:<4.0} per_min={per_min:<5.1} n_metal={k:<6.1} n={n:<6.1} walk={walk:<5.0} reached={reached:.2} lasts={lasts:<5.1} present={present:.3} dps_vs={:<7.2} dps_k={:<7.2} force={force:.0} raid={:.0} worth={:.0}",
+                    d.name, d.cost_m, d.cost_e, d.health, d.speed, d.turn_rate, b.dps_vs(d, c.them()), b.dps_vs_k(d, n, c.them()), b.raid_value(d, n), force * present
                 );
             }
         }
@@ -211,6 +226,12 @@ fn main() {
         eprintln!("questions the game never asked, answered by a model of the engine from those it did: {modelled:?}");
     }
     let (miss, first) = tape::misses(id);
+    // calls of each part by the part it was entered from, the whole replay (`ANV_PARENTS` set): `parent>part calls`
+    if std::env::var_os("ANV_PARENTS").is_some() {
+        for ((p, k), n) in SkirmishAI::brain::econ::take_parents() {
+            eprintln!("[PARENT] {p}>{k} {n}");
+        }
+    }
     if miss.is_empty() {
         eprintln!("every question was answered from the tape");
     } else {

@@ -121,7 +121,7 @@ Alliances follow the tape's setup script (`allyteam=` per `[teamN]`, `World::all
 through `getFriendlyUnits` and as their own allyteam, and each sees the starts sent before its own (`Anv_allyStarts`,
 answered from the world's starts: answered empty, both allies of the 2v1 chose (1958,1378) and the second's plant order
 sat refused 8.6 min, sim m2v1a). A side is out when none of its teams has a commander, and the winners are every team of
-the sides left (`World::alive_sides`). At an empty energy store who is paid follows the engine's slow-update cycle
+the sides left (`World::alive_sides`). At an empty energy or metal store (metal since 2026-12-12, sim rd15b) who is paid follows the engine's slow-update cycle
 (`World::cycle_paid`: `n/15+1` units a frame in creation order, make and upkeep half a second all or none, builders a
 step a frame all or none).
 The game ends as every real game is set up (`deathmode=com`, `tools/run_match.py`): once a second the world counts

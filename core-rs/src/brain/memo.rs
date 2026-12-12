@@ -37,6 +37,13 @@ pub enum Forget {
     /// and changes no other spot's worth; forgotten at every claim, each builder's pick wiped every spot's value for the
     /// next (v1a02 replayed 19:00: 81 of 85 news were claims, `cv.hold=38778` and `cv.line=38778` calls a game minute)
     SpotNews,
+    /// at each piece of news a spot's hold reads (`Brain::hold_news`, `hold_news_key`): their armed units known and our
+    /// armed buildings. The hold is keyed by the raid that comes, so a new raid is a new key, not news; the extractors,
+    /// labs, the metal's class, the raiders' hits on us, our plan's clock and army reach the spot only through that raid
+    /// or outside the hold (`plan_held`). Forgotten at every spot news, 6 of 10 were none of its inputs and every spot's
+    /// hold was worked out again: 357 spot news in 21 minutes (foes 107, hit 88, extractors 58, metal class 30, our
+    /// armed 30, plan's army 19, clock 11, labs 4), 100-170 holds each (v1a42 replayed to 21:00)
+    HoldNews,
     /// kept while in use, across updates (`Brain::period`): once the store holds twice what it held after its last trim,
     /// what was not asked at the update just before the new one is let go (anything that grows without limit is
     /// unacceptable: owner, 2026-12-02). `turn_keeping` says which entries stay whatever their use (a field to a spot:
@@ -80,7 +87,7 @@ impl<K: Hash + Eq, V> Memo<K, V> {
             return;
         }
         match self.forget {
-            Forget::Update | Forget::Frame | Forget::Stamp | Forget::News | Forget::SpotNews => i.map.clear(),
+            Forget::Update | Forget::Frame | Forget::Stamp | Forget::News | Forget::SpotNews | Forget::HoldNews => i.map.clear(),
             Forget::Unused => {
                 if i.base == 0 {
                     i.base = i.map.len();

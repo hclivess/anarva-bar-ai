@@ -68,6 +68,11 @@ pub(crate) fn cstr(p: *const c_char) -> String {
 pub const OPT_SHIFT: i16 = UNIT_COMMAND_OPTION_SHIFT_KEY as i16;
 pub const OPT_ALT: i16 = UNIT_COMMAND_OPTION_ALT_KEY as i16;
 pub const OPT_CTRL: i16 = UNIT_COMMAND_OPTION_CONTROL_KEY as i16;
+/// The owner's hard gate on orders (2026-12-11, "more than 10 commands per minute ... end the game instatnly"): at most
+/// `CHURN_N` orders to one unit within `CHURN_FRAMES` (a game minute at 30 frames a second); the owner's number, a gate,
+/// not a decision (AUDIT.md)
+pub const CHURN_N: usize = 10;
+pub const CHURN_FRAMES: i32 = 60 * 30;
 /// Game command ids (engine Sim/Units/CommandAI/Command.h and BAR's gadgets).
 pub const CMD_MOVE: i32 = 10;
 pub const CMD_FIGHT: i32 = 16;
@@ -173,6 +178,10 @@ pub struct Game {
     /// slowest order rose 2 frames with each (e2e001: 21 resends in 6 minutes, `the slowest order took` 30 to 63; rs275,
     /// read again at every update: 2 in 34)
     orders_sent: std::cell::RefCell<crate::det::HashMap<c_int, (Option<Vec<(i32, Vec<f32>)>>, Option<i32>)>>,
+    /// The frames of each unit's last `CHURN_N` orders (`order`), dropped with the unit (`forget_unit`)
+    order_frames: std::cell::RefCell<crate::det::HashMap<c_int, std::collections::VecDeque<i32>>>,
+    /// Orders over the churn gate (`order`): any one ends the game
+    pub churn: std::cell::Cell<u32>,
     /// The frame each wait in `orders_sent` began, and the slowest an order has taken to arrive (the Brain's
     /// `order_delay`, measured): an order other than a build whose queue has not changed once it is older than that
     /// arrived as the queue it replaced (a move resent to the place it had) or was lost, and reading the queue again
@@ -301,6 +310,8 @@ impl Game {
             mm_level: Default::default(),
             orders_told: Default::default(),
             orders_sent: Default::default(),
+            order_frames: Default::default(),
+            churn: Default::default(),
             sent_at: Default::default(),
             last_sent: Default::default(),
             orders_n: Default::default(),
@@ -419,10 +430,43 @@ impl Game {
 
     /// An order to the engine, its content named (`what`) for the replay's order trail (`tape::note_order`)
     #[track_caller]
-    fn order<T>(&self, topic: c_int, data: &mut T, what: impl FnOnce() -> String) -> c_int {
+    fn order<T>(&self, u: c_int, topic: c_int, data: &mut T, what: impl FnOnce() -> String) -> c_int {
         // the line of the Brain that gave it (`#[track_caller]` through every order of Game): an order flood names its
         // sender's line, not only its part (gate, 15:00: 584 moves of `army.tick` from ten call sites)
         let at = std::panic::Location::caller();
+        // given for an event and inside the one decision round (`cause`; owner, 2026-12-12, hard rules)
+        crate::cause::check_order(crate::tape::scope());
+        // at most `CHURN_N` orders to one unit in a game minute, a hard gate (owner, 2026-12-11: "add a gate that will
+        // slap you over fingers when you add more than 10 commands per minute - make it end the game instatnly, hard
+        // gate"). v1a52 20:14-22:48: our fighters took 16.6 orders a minute each, a new place about every second (median
+        // 32 frames apart, 90% of them over 100 away from the last), and died beside 3x their armed metal; a 1v1 winner's
+        // units took 2.9 a minute (deep capture `d_cmd`, ea25036b77 15:00-25:00). Each unit keeps the frames of its last
+        // orders, no more than the gate reads; one over the gate inside a minute is logged `[ANV-CHURN]` and counted in
+        // `churn`, which ends a sim (`examples/play.rs`) and a real game (`tools/stop_gates.py` churn). A lab's unit queue
+        // (`produce`, u = -1) is production, not an order a unit must follow, and is not counted
+        if u >= 0 {
+            let mut m = self.order_frames.borrow_mut();
+            let q = m.entry(u).or_default();
+            q.push_back(self.frame);
+            if q.len() > CHURN_N {
+                let first = q.pop_front().unwrap_or(self.frame);
+                if self.frame - first < CHURN_FRAMES {
+                    self.churn.set(self.churn.get() + 1);
+                    let line = format!(
+                        "[ANV-CHURN] f={} u={u} {} orders in {} frames, the last {topic} {} ~{}:{}",
+                        self.frame,
+                        CHURN_N + 1,
+                        self.frame - first,
+                        what(),
+                        at.file().rsplit(['/', '\\']).next().unwrap_or(""),
+                        at.line()
+                    );
+                    self.log(&line);
+                    crate::tape::note_order(self.id, || line.clone());
+                    return self.command(COMMAND_TO_ID_ENGINE, topic, data);
+                }
+            }
+        }
         crate::tape::note_order(self.id, || format!("{topic} {} ~{}:{}", what(), at.file().rsplit(['/', '\\']).next().unwrap_or(""), at.line()));
         self.command(COMMAND_TO_ID_ENGINE, topic, data)
     }
@@ -779,9 +823,15 @@ impl Game {
         // the 2 frames between with each (gate06: `[ANV-DELAY]` 53, 55, 57 ... 113 frames over the game, its first 30-32;
         // replayed to 12:00, 71 build waits ended by an event against 133 by the build seen). It ends when the build is
         // seen, or when the brain gives the order up (`order_given_up`)
+        // - and any other order the same: the event is the order before's (a build done, popped as it stood). Let go
+        // here, the idle that came with it read nothing on its way and freed the job of the guard sent 4 frames before
+        // it, and the pick sent the same guard again 15 frames on (sim hr3e: the Bot Lab popped at f=2015, the
+        // commander's guard of it sent at 2011 and again at 2026; 24 such pairs in 12 minutes of hr3d, each an order
+        // against the churn gate). Its queue before is now the queue after the event, read when next asked, and the
+        // wait ends when that changes (`unit_orders`, `unit_order_count`) or past the slowest arrival (`forget_econ`)
         let mut sent = self.orders_sent.borrow_mut();
-        if sent.get(&u).is_none_or(|x| x.1.is_none()) {
-            sent.remove(&u);
+        if let Some(e) = sent.get_mut(&u).filter(|x| x.1.is_none()) {
+            e.0 = None;
         }
     }
     /// The brain gave a sent build up (read as lost, or the builder given another job): its queue is no longer read at
@@ -800,6 +850,7 @@ impl Game {
         self.orders_sent.borrow_mut().remove(&u);
         self.last_sent.borrow_mut().remove(&u);
         self.orders_last.borrow_mut().remove(&u);
+        self.order_frames.borrow_mut().remove(&u);
     }
     /// Nothing of ours or the engine's queue has set the unit going since `f0`: no order on its way, the last one sent
     /// arrived before `f0` (sent longer than the slowest arrival measured before it; none measured, it may not have), and
@@ -1467,7 +1518,7 @@ impl Game {
             buildPos_posF3: a.as_mut_ptr(),
             facing,
         };
-        self.order(COMMAND_UNIT_BUILD, &mut c, || format!("{u} {def} {p:?} {facing} {opt}"))
+        self.order(u, COMMAND_UNIT_BUILD, &mut c, || format!("{u} {def} {p:?} {facing} {opt}"))
     }
     /// A factory's order to make one unit: at the factory's own position and with no facing, as the engine's factory
     /// AI takes it (a made-up position made the order a no-op: rs010/rs011 labs ordered every 4 s built nothing).
@@ -1483,7 +1534,7 @@ impl Game {
             buildPos_posF3: a.as_mut_ptr(),
             facing: crate::ffi::commands::UNIT_COMMAND_BUILD_NO_FACING,
         };
-        self.order(COMMAND_UNIT_BUILD, &mut c, || format!("{lab} {def} {opt}"))
+        self.order(-1, COMMAND_UNIT_BUILD, &mut c, || format!("{lab} {def} {opt}"))
     }
     #[track_caller]
     pub fn stop(&self, u: c_int) -> c_int {
@@ -1493,7 +1544,7 @@ impl Game {
             options: 0,
             timeOut: NO_TIMEOUT,
         };
-        self.order(COMMAND_UNIT_STOP, &mut c, || format!("{u}"))
+        self.order(u, COMMAND_UNIT_STOP, &mut c, || format!("{u}"))
     }
     #[track_caller]
     pub fn move_to(&self, u: c_int, p: Vec3, opt: i16) -> c_int {
@@ -1506,7 +1557,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             toPos_posF3: a.as_mut_ptr(),
         };
-        let r = self.order(COMMAND_UNIT_MOVE, &mut c, || format!("{u} {p:?} {opt}"));
+        let r = self.order(u, COMMAND_UNIT_MOVE, &mut c, || format!("{u} {p:?} {opt}"));
         // a move without shift leaves the queue that one move (the engine clears it first): known when sent, it is kept
         // as the unit's queue until an event of the unit says otherwise. Waited for like any order, a move that replaced a
         // move left the queue's length the same, so nothing ended the wait and the queue was read again at every update
@@ -1533,7 +1584,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             toPos_posF3: a.as_mut_ptr(),
         };
-        self.order(COMMAND_UNIT_FIGHT, &mut c, || format!("{u} {p:?} {opt}"))
+        self.order(u, COMMAND_UNIT_FIGHT, &mut c, || format!("{u} {p:?} {opt}"))
     }
     #[track_caller]
     pub fn patrol_to(&self, u: c_int, p: Vec3, opt: i16) -> c_int {
@@ -1545,7 +1596,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             toPos_posF3: a.as_mut_ptr(),
         };
-        self.order(COMMAND_UNIT_PATROL, &mut c, || format!("{u} {p:?} {opt}"))
+        self.order(u, COMMAND_UNIT_PATROL, &mut c, || format!("{u} {p:?} {opt}"))
     }
     #[track_caller]
     pub fn attack(&self, u: c_int, target: c_int, opt: i16) -> c_int {
@@ -1556,7 +1607,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             toAttackUnitId: target,
         };
-        self.order(COMMAND_UNIT_ATTACK, &mut c, || format!("{u} {target} {opt}"))
+        self.order(u, COMMAND_UNIT_ATTACK, &mut c, || format!("{u} {target} {opt}"))
     }
     #[track_caller]
     pub fn attack_area(&self, u: c_int, p: Vec3, r: f32, opt: i16) -> c_int {
@@ -1569,7 +1620,7 @@ impl Game {
             toAttackPos_posF3: a.as_mut_ptr(),
             radius: r,
         };
-        self.order(COMMAND_UNIT_ATTACK_AREA, &mut c, || format!("{u} {p:?} {r} {opt}"))
+        self.order(u, COMMAND_UNIT_ATTACK_AREA, &mut c, || format!("{u} {p:?} {r} {opt}"))
     }
     #[track_caller]
     pub fn guard(&self, u: c_int, target: c_int, opt: i16) -> c_int {
@@ -1580,7 +1631,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             toGuardUnitId: target,
         };
-        self.order(COMMAND_UNIT_GUARD, &mut c, || format!("{u} {target} {opt}"))
+        self.order(u, COMMAND_UNIT_GUARD, &mut c, || format!("{u} {target} {opt}"))
     }
     #[track_caller]
     pub fn repair(&self, u: c_int, target: c_int, opt: i16) -> c_int {
@@ -1591,7 +1642,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             toRepairUnitId: target,
         };
-        self.order(COMMAND_UNIT_REPAIR, &mut c, || format!("{u} {target} {opt}"))
+        self.order(u, COMMAND_UNIT_REPAIR, &mut c, || format!("{u} {target} {opt}"))
     }
     #[track_caller]
     pub fn reclaim_unit(&self, u: c_int, target: c_int, opt: i16) -> c_int {
@@ -1605,7 +1656,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             toReclaimUnitId: target,
         };
-        self.order(COMMAND_UNIT_RECLAIM_UNIT, &mut c, || format!("{u} {target} {opt}"))
+        self.order(u, COMMAND_UNIT_RECLAIM_UNIT, &mut c, || format!("{u} {target} {opt}"))
     }
     #[track_caller]
     pub fn reclaim_feature(&self, u: c_int, f: c_int, opt: i16) -> c_int {
@@ -1616,7 +1667,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             toReclaimFeatureId: f,
         };
-        self.order(COMMAND_UNIT_RECLAIM_FEATURE, &mut c, || format!("{u} {f} {opt}"))
+        self.order(u, COMMAND_UNIT_RECLAIM_FEATURE, &mut c, || format!("{u} {f} {opt}"))
     }
     #[track_caller]
     pub fn reclaim_area(&self, u: c_int, p: Vec3, r: f32, opt: i16) -> c_int {
@@ -1629,7 +1680,7 @@ impl Game {
             pos_posF3: a.as_mut_ptr(),
             radius: r,
         };
-        self.order(COMMAND_UNIT_RECLAIM_AREA, &mut c, || format!("{u} {p:?} {r} {opt}"))
+        self.order(u, COMMAND_UNIT_RECLAIM_AREA, &mut c, || format!("{u} {p:?} {r} {opt}"))
     }
     #[track_caller]
     pub fn resurrect_feature(&self, u: c_int, f: c_int, opt: i16) -> c_int {
@@ -1640,7 +1691,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             toResurrectFeatureId: f,
         };
-        self.order(COMMAND_UNIT_RESURRECT, &mut c, || format!("{u} {f} {opt}"))
+        self.order(u, COMMAND_UNIT_RESURRECT, &mut c, || format!("{u} {f} {opt}"))
     }
     #[track_caller]
     pub fn resurrect_area(&self, u: c_int, p: Vec3, r: f32, opt: i16) -> c_int {
@@ -1653,7 +1704,7 @@ impl Game {
             pos_posF3: a.as_mut_ptr(),
             radius: r,
         };
-        self.order(COMMAND_UNIT_RESURRECT_AREA, &mut c, || format!("{u} {p:?} {r} {opt}"))
+        self.order(u, COMMAND_UNIT_RESURRECT_AREA, &mut c, || format!("{u} {p:?} {r} {opt}"))
     }
     #[track_caller]
     pub fn dgun(&self, u: c_int, target: c_int) -> c_int {
@@ -1664,7 +1715,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             toAttackUnitId: target,
         };
-        self.order(COMMAND_UNIT_D_GUN, &mut c, || format!("{u} {target}"))
+        self.order(u, COMMAND_UNIT_D_GUN, &mut c, || format!("{u} {target}"))
     }
     #[track_caller]
     pub fn dgun_pos(&self, u: c_int, p: Vec3) -> c_int {
@@ -1676,7 +1727,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             pos_posF3: a.as_mut_ptr(),
         };
-        self.order(COMMAND_UNIT_D_GUN_POS, &mut c, || format!("{u} {p:?}"))
+        self.order(u, COMMAND_UNIT_D_GUN_POS, &mut c, || format!("{u} {p:?}"))
     }
     #[track_caller]
     pub fn fire_state(&self, u: c_int, s: i32) -> c_int {
@@ -1687,7 +1738,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             fireState: s,
         };
-        self.order(COMMAND_UNIT_SET_FIRE_STATE, &mut c, || format!("{u} {s}"))
+        self.order(u, COMMAND_UNIT_SET_FIRE_STATE, &mut c, || format!("{u} {s}"))
     }
     #[track_caller]
     pub fn move_state(&self, u: c_int, s: i32) -> c_int {
@@ -1698,7 +1749,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             moveState: s,
         };
-        self.order(COMMAND_UNIT_SET_MOVE_STATE, &mut c, || format!("{u} {s}"))
+        self.order(u, COMMAND_UNIT_SET_MOVE_STATE, &mut c, || format!("{u} {s}"))
     }
     /// Fire the manual weapon (the commander's D-gun) at a unit: the engine's CMD_MANUALFIRE.
     pub fn manual_fire(&self, u: c_int, target: c_int) -> c_int {
@@ -1729,7 +1780,7 @@ impl Game {
             timeOut: NO_TIMEOUT,
             on,
         };
-        self.order(COMMAND_UNIT_SET_ON_OFF, &mut c, || format!("{u} {on}"))
+        self.order(u, COMMAND_UNIT_SET_ON_OFF, &mut c, || format!("{u} {on}"))
     }
     /// A game command by id with parameters (stockpile, trajectory, ... the commands without a struct of their own).
     #[track_caller]
@@ -1744,7 +1795,7 @@ impl Game {
             params: p.as_mut_ptr(),
             params_size: p.len() as c_int,
         };
-        self.order(COMMAND_UNIT_CUSTOM, &mut c, || format!("{u} {cmd} {params:?} {opt}"))
+        self.order(u, COMMAND_UNIT_CUSTOM, &mut c, || format!("{u} {cmd} {params:?} {opt}"))
     }
     #[track_caller]
     pub fn send_start(&self, p: Vec3) -> c_int {
@@ -1753,7 +1804,7 @@ impl Game {
             ready: true,
             pos_posF3: a.as_mut_ptr(),
         };
-        self.order(COMMAND_SEND_START_POS, &mut c, || format!("{p:?}"))
+        self.order(-1, COMMAND_SEND_START_POS, &mut c, || format!("{p:?}"))
     }
 }
 

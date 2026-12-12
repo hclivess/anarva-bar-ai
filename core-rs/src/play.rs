@@ -483,7 +483,11 @@ pub enum Order {
     Reclaim(i32),
     /// reclaim a wreck (true: raise it), the feature's id
     Wreck(i32, bool),
-    /// an order with nothing to model (an area reclaim or raise): done at once
+    /// reclaim (true: raise) every wreck inside the circle, the nearest to the unit first, done when none is left in it
+    /// (Recoil `CBuilderCAI::ExecuteReclaim`/`ExecuteResurrect` with an area: `FindReclaimTarget` takes the nearest
+    /// reclaimable feature in the circle each time one is done). Rocks and trees in it are not modelled
+    Area([f32; 3], f32, bool),
+    /// an order with nothing to model: done at once
     Done(i32),
 }
 
@@ -516,6 +520,7 @@ impl Order {
             Order::Reclaim(u) => (CMD_RECLAIM, vec![*u as f64]),
             Order::Wreck(f, false) => (CMD_RECLAIM, vec![*f as f64 + MAX_UNITS]),
             Order::Wreck(f, true) => (CMD_RESURRECT, vec![*f as f64 + MAX_UNITS]),
+            Order::Area(p, r, raise) => (if *raise { CMD_RESURRECT } else { CMD_RECLAIM }, [p3(p), vec![*r as f64]].concat()),
             Order::Done(c) => (*c, vec![]),
         }
     }
@@ -593,6 +598,9 @@ pub struct Unit {
     /// the nanoframe it adds build power to, and the unit it reclaims, between the frames it is looked at
     pub build_on: Option<i32>,
     reclaim_on: Option<i32>,
+    /// where a lab told it to stand aside to (Recoil `CGameHelper::BuggerOff` from `CFactory::StartBuild` while the yard
+    /// is blocked): walked to before its orders, which stay as they were (no command of any AI)
+    aside: Option<[f32; 3]>,
     /// the finished unit of its team it repairs: health back at `build_speed / buildTime` of the unit's health a second
     /// (Recoil `CBuilder::Update`, repairSpeed = workerTime when the def sets none; free in BAR, `modrules.lua` repair
     /// `energyCostFactor = 0`). Unmodelled, the order was dropped at once and the builder stood idle: weighed again at every
@@ -1337,6 +1345,7 @@ impl Play {
                 due: if built { self.frame + 1 } else { i32::MAX },
                 build_on: None,
                 reclaim_on: None,
+                aside: None,
                 repair_on: None,
                 wreck_on: None,
                 stun: i32::MIN,
@@ -1370,8 +1379,22 @@ impl Play {
             .collect()
     }
 
-    pub fn def_named(&self, name: &str) -> Option<i32> {
-        self.defs.iter().find(|(_, d)| d.name == name).map(|(k, _)| *k)
+    /// A def by its name, from the tape's `UnitDef_getName` answers and loaded on the way: the defs are loaded as first
+    /// asked, and searched among the loaded ones alone, `corcom` was none at the spawn, the hosted BARb started on the
+    /// fallback's Armada Commander and played Armada in every game in memory (sim vb42 on the v1a42 tape: `armmex` x13,
+    /// `armstump` x11; the real BARb, `side=Cortex`, Cortex)
+    pub fn def_named(&mut self, name: &str) -> Option<i32> {
+        if let Some((k, _)) = self.defs.iter().find(|(_, d)| d.name == name) {
+            return Some(*k);
+        }
+        let want = format!("s{name}");
+        let d = self
+            .facts
+            .prefixed("UnitDef_getName ")
+            .find(|(_, a)| **a == want)
+            .and_then(|(k, _)| k.strip_prefix("UnitDef_getName ")?.split(' ').next()?.parse::<i32>().ok())?;
+        self.def(d);
+        Some(d)
     }
 
     /// The engine answers a unit's place with its mid position (Recoil `skirmishAiCallback_Unit_getPos`: `midPos`), the
@@ -1665,9 +1688,9 @@ impl Play {
 
     /// A team's flows now. Every built unit makes its make, its negative upkeep, its wind; an upkeep payer pays its
     /// energy (an extractor unpaid extracts nothing, Recoil `CUnit::SlowUpdate`); a builder draws build power x cost /
-    /// build time. With the store above empty all is paid; at empty the income goes to the oldest first, each whole
-    /// until the last, paid its share (the engine steps its units in creation order, `activeUnits`, a whole step or none:
-    /// over the frames, the marginal one's share). The converters (BAR `game_energy_conversion.lua`) take the energy
+    /// build time. With the stores above empty all is paid; at an empty store, energy or metal, the income is shared in
+    /// the engine's rounds of whole steps (`cycle_paid`: the engine steps its units in creation order, `activeUnits`, a
+    /// whole step or none, the income coming in at the slow updates). The converters (BAR `game_energy_conversion.lua`) take the energy
     /// above the team's `mmLevel` at their capacity, and at the level what is left over
     fn flow(&self, t: i32) -> Flow {
         let mut fl = Flow::default();
@@ -1732,7 +1755,18 @@ impl Play {
         // (v1a42's twin 0:30-0:45, the commander on an extractor and the Vehicle Plant on a Construction Vehicle at
         // an income of 30: 39.2 energy and 3.4 metal a second used, the game 28.7-31.1 and 2.5-2.7; the extractor
         // done 0:45 in memory, 0:56 in the game)
-        let cycled = dem_e > inc_e && cur[1] <= AT.max(dem_e - inc_e);
+        // - and so is a metal store that cannot pay one frame's shortfall: the engine's step is one check of both inputs
+        // (`CUnit::AddBuildPower`, `HaveResources`), so metal short is shared in the same rounds. Paid instead to the
+        // oldest first, each its share of the metal and its energy at that share, the oldest jobs' energy ran on: the
+        // Advanced Solars' and the Experimental Gantry's builders drew 3,391 energy a second on 188 metal (an energy
+        // per metal of 18 against 12 for all the jobs), where the forecast's rounds drew 2,230; energy 4,751 -> 10 in 3 s
+        // and the stall stop at 19:38 (sim rd15b f=35250-35341; rd12c 19:25, rd15a 18:33 alike). The game shares it so:
+        // with metal at 0 and energy full, v1a51 1:00-2:00 paid 0.34 of the metal pulled and 0.35 of the energy, 0.73
+        // and 0.75, 0.38 and 0.40 (`[ANV-SIM] use=` against `pull=`), one pace for both. The converters' metal is
+        // not in the cycle's make: it is added after, from the energy the cycle leaves
+        let inc_m0 = base[0] / FPS + upkeep.iter().map(|u| u.2).sum::<f32>();
+        let dem_m0: f32 = builders.iter().map(|b| b.1[0]).sum();
+        let cycled = (dem_e > inc_e && cur[1] <= AT.max(dem_e - inc_e)) || (dem_m0 > inc_m0 && cur[0] <= AT.max(dem_m0 - inc_m0));
         if cycled {
             fe = self.cycle_paid(t, cur, &fl.make, &upkeep, &builders);
         } else {
@@ -2335,10 +2369,37 @@ impl Play {
             }
             return;
         }
+        // told by a lab to stand aside: off the yard first, its orders after, as they were
+        if let Some(a) = self.units[&u].aside {
+            if !self.walk(u, a, SQ) {
+                return;
+            }
+            self.units.get_mut(&u).expect("u").aside = None;
+        }
         let Some(o) = head else { return };
         let df = self.rdef(d);
         match o {
             Order::Done(_) => self.pop(u),
+            Order::Area(p, r, raise) => {
+                let at = self.units[&u].pos;
+                let near = self
+                    .wrecks
+                    .iter()
+                    .filter(|(_, w)| ((w.pos[0] - p[0]).powi(2) + (w.pos[2] - p[2]).powi(2)).sqrt() <= r)
+                    .filter(|(_, w)| !raise || w.left >= 1.0 && w.udef > 0)
+                    .min_by(|a, b| {
+                        let d = |w: &Wreck| (w.pos[0] - at[0]).powi(2) + (w.pos[2] - at[2]).powi(2);
+                        d(a.1).total_cmp(&d(b.1)).then(a.0.cmp(b.0))
+                    })
+                    .map(|(&w, _)| w);
+                match near {
+                    Some(w) if (raise && df.rez_speed > 0.0) || (!raise && df.reclaim_speed > 0.0) => {
+                        self.units.get_mut(&u).expect("u").queue.push_front(Order::Wreck(w, raise));
+                        self.wake_by(u, f + 1);
+                    }
+                    _ => self.pop(u),
+                }
+            }
             Order::Move(p) => {
                 if self.walk(u, p, SQ) {
                     self.pop(u);
@@ -2374,17 +2435,52 @@ impl Play {
                     let fr = match self.units[&u].making {
                         Some(x) if self.units.contains_key(&x) => x,
                         _ => {
-                            // the engine's lab begins nothing while anything of the team stands in its yard (Recoil
-                            // `CFactory::StartBuild`: the yard must open): looked at again at the lab's next slow update.
-                            // Without it a builder working from the pad cost nothing in memory and five minutes of the
-                            // Vehicle Plant in v1a41 (8:32-13:35)
+                            // the engine's lab begins nothing while the one square at its build point holds another
+                            // object (Recoil `CFactory::StartBuild`: `GroundBlocked(buildPos, this)`, the square under the
+                            // build piece, which sits in the yard's middle): looked at again at the lab's next slow update.
+                            // A unit blocks the squares of its own footprint. The whole plant's footprint was tested before,
+                            // and that held the hosted BARb's Bot Lab at every slow update from 5:00 to 12:00 (sim vb42e on the
+                            // v1a42 tape: `[ORD-YARD]` 120 a minute, its army 480 metal at 12:00 against the real BARb's
+                            // 4,565). A builder working from the build square still holds it (v1a41, the Vehicle Plant
+                            // 8:32-13:35)
+                            let (sx, sz) = ((pos[0] / SQ).floor() * SQ + SQ / 2.0, (pos[2] / SQ).floor() * SQ + SQ / 2.0);
+                            let stood: Vec<i32> = self.units.values().filter(|y| {
+                                y.id != u && y.built && self.defs.get(&y.def).is_some_and(|yd| {
+                                    let (ys, yz) = if y.facing % 2 == 1 { (yd.zs, yd.xs) } else { (yd.xs, yd.zs) };
+                                    yd.mobile && !yd.flies
+                                        && (y.pos[0] - sx).abs() < (ys as f32 + 1.0) * SQ / 2.0
+                                        && (y.pos[2] - sz).abs() < (yz as f32 + 1.0) * SQ / 2.0
+                                })
+                            }).map(|y| y.id).collect();
                             let (xs, zs) = self.foot(d, self.units[&u].facing);
                             let (hx, hz) = (xs as f32 * SQ / 2.0, zs as f32 * SQ / 2.0);
-                            let stood = self.units.values().any(|y| {
-                                y.id != u && y.team == t && y.built && (y.pos[0] - pos[0]).abs() <= hx && (y.pos[2] - pos[2]).abs() <= hz
-                                    && self.defs.get(&y.def).is_some_and(|yd| yd.mobile)
-                            });
-                            if stood {
+                            if !stood.is_empty() {
+                                // the engine tells them to stand aside (`CGameHelper::BuggerOff` from `CFactory::StartBuild`)
+                                // and the lab begins once the yard is open. Without it a unit standing in the yard held the
+                                // lab for good: the hosted BARb's Bot Lab held at every slow update from 5:00, its army 129
+                                // metal from 5:00 to 12:00 against the real BARb's 1,020 at 6:00 and 4,565 at 12:00 (sim
+                                // vb42c on the v1a42 tape, `[ORD-YARD]` 631 times in 8 minutes): every game in memory was
+                                // played against a lab that stopped
+                                for y in stood.iter().copied().filter(|y| self.units[y].team == t).collect::<Vec<_>>() {
+                                    let yp = self.units[&y].pos;
+                                    let (dx, dz) = (yp[0] - pos[0], yp[2] - pos[2]);
+                                    // out along its line from the yard's middle, past the box's edge by a square; from the
+                                    // middle itself, out of the yard's front as its units leave
+                                    let (ux, uz) = if dx.abs() + dz.abs() < 1.0 { (0.0, 1.0) } else { let l = (dx * dx + dz * dz).sqrt(); (dx / l, dz / l) };
+                                    let k = (if ux.abs() > 1e-3 { hx / ux.abs() } else { f32::INFINITY }).min(if uz.abs() > 1e-3 { hz / uz.abs() } else { f32::INFINITY }) + SQ;
+                                    let a = [(pos[0] + ux * k).clamp(0.0, self.map_w), 0.0, (pos[2] + uz * k).clamp(0.0, self.map_h)];
+                                    let a = [a[0], self.elevation(a[0], a[2]), a[2]];
+                                    let x = self.units.get_mut(&y).expect("stood");
+                                    x.aside = Some(a);
+                                    x.build_on = None;
+                                    x.due = x.due.min(f + 1);
+                                }
+                                if self.orders_log {
+                                    eprintln!("[ORD-YARD] f={f} t={t} lab={u} def={}", self.def(def).name);
+                                    for y in self.units.values().filter(|y| y.id != u && y.team == t && y.built && (y.pos[0] - pos[0]).abs() <= hx && (y.pos[2] - pos[2]).abs() <= hz) {
+                                        eprintln!("[ORD-YARD-UNIT] f={f} t={t} lab={u} unit={} def={} head={:?} aside={:?}", y.id, self.defs.get(&y.def).map_or("?", |d| d.name.as_str()), y.queue.front().map(|o| o.id_params()), y.aside);
+                                    }
+                                }
                                 self.wake_by(u, f + UNIT_SLOW);
                                 return;
                             }
@@ -2433,6 +2529,11 @@ impl Play {
                     Some(x) if self.units.get(&x).is_some_and(|y| y.team == t && y.def == def && !y.built) => x,
                     _ => {
                         if !self.free(def, site, facing, 0, None) {
+                            // the engine refuses a build on taken ground (`CBuilderCAI` drops the order): logged under
+                            // `ANV_ORDERS`, as every refused order of a hosted AI is otherwise unseen
+                            if self.orders_log {
+                                eprintln!("[ORD-REFUSED] f={f} t={t} u={u} def={} site={site:?} facing={facing}", self.def(def).name);
+                            }
                             self.pop(u);
                             return;
                         }
@@ -3450,10 +3551,13 @@ impl Play {
                     self.give(c.unitId, o, c.options);
                 }
             }
-            COMMAND_UNIT_RECLAIM_AREA => {
-                let c = &*(data as *const SStopUnitCommand);
+            COMMAND_UNIT_RECLAIM_AREA | COMMAND_UNIT_RESURRECT_AREA => {
+                // the two structs share their layout (`SReclaimAreaUnitCommand`, `SResurrectAreaUnitCommand`)
+                let c = &*(data as *const SReclaimAreaUnitCommand);
                 if self.units.get(&c.unitId).is_some_and(|x| x.team == team) {
-                    self.give(c.unitId, Order::Done(90), c.options);
+                    let q = std::slice::from_raw_parts(c.pos_posF3, 3);
+                    let raise = topic == COMMAND_UNIT_RESURRECT_AREA;
+                    self.give(c.unitId, Order::Area([q[0], q[1], q[2]], c.radius, raise), c.options);
                 }
             }
             _ => {}

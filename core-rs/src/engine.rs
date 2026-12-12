@@ -3,7 +3,7 @@ use crate::det::HashMap;
 use std::cell::RefCell;
 use std::os::raw::{c_int, c_void};
 
-use crate::brain::Brain;
+use crate::brain::{Brain, NEWS_ARMY, NEWS_ECON, NEWS_FIGHT, NEWS_WORLD};
 use crate::ffi::callback::SSkirmishAICallback;
 use crate::ffi::events::*;
 use crate::game::Game;
@@ -28,16 +28,21 @@ pub unsafe fn init(id: c_int, cb: *const SSkirmishAICallback) -> c_int {
     let team = cb.Game_getMyTeam.map_or(0, |f| f(id));
     let cb = crate::tape::start_record(id, team, cb).unwrap_or(cb);
     let (g, b) = start(id, cb);
+    log_breaches(&g, &b, "init");
     AIS.with(|m| m.borrow_mut().insert(id, Ai { g, b }));
     0
 }
 
 /// The AI's start: the brain, the start position chosen and sent (live and in the offline replay alike)
 pub fn start(id: c_int, cb: &'static SSkirmishAICallback) -> (Game, Brain) {
+    // the start is the game's first event (`cause`): its setup is the world read, its choice of a start a decision
+    let _cause = crate::cause::Bound::new(Some(crate::cause::Cause { topic: EVENT_INIT, unit: -1, frame: -1 }));
     let t0 = std::time::Instant::now();
+    let reader = crate::cause::Reader::new();
     let mut g = Game::new(id, cb);
     let t1 = std::time::Instant::now();
     let mut b = Brain::new(&mut g);
+    drop(reader);
     g.log_team = b.setup.team_ally.iter().any(|(&t, &a)| t != g.team && Some(&a) == b.setup.team_ally.get(&g.team));
     let t2 = std::time::Instant::now();
     // the starts our allies sent before us (x, z pairs), taped so the replay sees them as the game did
@@ -57,6 +62,7 @@ pub fn start(id: c_int, cb: &'static SSkirmishAICallback) -> (Game, Brain) {
         .iter()
         .map(|c| crate::game::Vec3::new(c[0] as f32, g.elevation(c[0] as f32, c[1] as f32), c[1] as f32))
         .collect();
+    let _decider = crate::cause::Decider::new();
     let p = b.choose_start(&mut g);
     let r = g.send_start(p);
     SENT.with(|s| s.borrow_mut().push((ally, p.x, p.z)));
@@ -163,12 +169,9 @@ pub unsafe fn event(id: c_int, topic: c_int, data: *const c_void) -> c_int {
     })
 }
 
-/// One event to the brain (live, and from the tape offline)
-pub static TOPICS: [std::sync::atomic::AtomicU64; 32] = [const { std::sync::atomic::AtomicU64::new(0) }; 32];
-pub fn dispatch(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
-    // the questions an event's handling asks are counted under its kind (`[ANV-ASK-ALL]`), an update's untimed rest under
-    // "update": counted as "-", 4,764 waypoints a game minute at 19:00 had no source (rs275 replayed)
-    let prev = crate::tape::scope_enter(match topic {
+/// An event's short name: the part its handling's questions are counted under (`[ANV-ASK-ALL]`) and its cause's name
+pub fn topic_name(topic: c_int) -> &'static str {
+    match topic {
         EVENT_UPDATE => "update",
         EVENT_UNIT_CREATED => "ev.created",
         EVENT_UNIT_FINISHED => "ev.finished",
@@ -179,8 +182,39 @@ pub fn dispatch(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
         EVENT_ENEMY_ENTER_LOS | EVENT_ENEMY_LEAVE_LOS | EVENT_ENEMY_ENTER_RADAR | EVENT_ENEMY_LEAVE_RADAR => "ev.enemy_seen",
         EVENT_ENEMY_DAMAGED | EVENT_ENEMY_DESTROYED | EVENT_ENEMY_CREATED | EVENT_ENEMY_FINISHED => "ev.enemy",
         EVENT_COMMAND_FINISHED => "ev.cmd_done",
+        EVENT_INIT => "init",
         _ => "ev.other",
-    });
+    }
+}
+
+/// The owner's hard rules broken since the last take (`cause`), one line a gate, counted in `Brain::breaches` (the sim
+/// ends on any, `examples/play.rs`; a real game by `tools/stop_gates.py`)
+pub fn log_breaches(g: &Game, b: &Brain, within: &str) {
+    let all = crate::cause::take_breaches();
+    for (gate, tag, k) in [("unbound", "ANV-UNBOUND", 0), ("reader", "ANV-READER", 1), ("decider", "ANV-DECIDER", 2)] {
+        let parts: Vec<String> =
+            all.iter().filter(|((gt, _, _), _)| *gt == gate).map(|((_, kind, p), n)| format!("{kind}.{p}:{n}")).collect();
+        if parts.is_empty() {
+            continue;
+        }
+        let n: u32 = all.iter().filter(|((gt, _, _), _)| *gt == gate).map(|(_, n)| n).sum();
+        let mut c = b.breaches.get();
+        c[k] += n;
+        b.breaches.set(c);
+        g.log(&format!("[{tag}] f={} in={within} calls={n} parts={}", g.frame, parts.join(",")));
+    }
+}
+
+/// One event to the brain (live, and from the tape offline)
+pub static TOPICS: [std::sync::atomic::AtomicU64; 32] = [const { std::sync::atomic::AtomicU64::new(0) }; 32];
+pub fn dispatch(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
+    // the questions an event's handling asks are counted under its kind (`[ANV-ASK-ALL]`), an update's untimed rest under
+    // "update": counted as "-", 4,764 waypoints a game minute at 19:00 had no source (rs275 replayed)
+    let prev = crate::tape::scope_enter(topic_name(topic));
+    // the work this event's handling does is done for it (`cause`): an update's is bound only where the pass answers news
+    let _cause = crate::cause::Bound::new(
+        (topic != EVENT_UPDATE).then(|| crate::cause::Cause { topic, unit: n.first().copied().unwrap_or(-1.0) as c_int, frame: g.frame }),
+    );
     let (q0, ns0) = crate::tape::engine_so_far();
     let t0 = std::time::Instant::now();
     dispatch_in(g, b, topic, n);
@@ -193,6 +227,10 @@ pub fn dispatch(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
     if took > 33_000_000 {
         g.log(&format!("[ANV-SLOW] f={} topic={topic} ms={:.0} unit={}", g.frame, took as f64 / 1e6, n.first().copied().unwrap_or(-1.0)));
     }
+    // the owner's hard rules (`cause`): work done for no event (`[ANV-UNBOUND]`), an engine question outside the one world
+    // read (`[ANV-READER]`), an order outside the one decision round (`[ANV-DECIDER]`); each is logged and counted, and
+    // the game ends on it
+    log_breaches(g, b, topic_name(topic));
     let (q1, ns1) = crate::tape::engine_so_far();
     b.q_n += q1 - q0;
     b.q_ns += ns1 - ns0;
@@ -248,8 +286,11 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
     }
     // every engine event wakes the brain's next pass (`Brain::dirty`): the loop runs on what happened
     if topic != EVENT_UPDATE {
+        // the news it is for each branch of the next pass (`Brain::event_news`)
+        let cause = crate::cause::now();
         if (topic as usize) < 32 { TOPICS[topic as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
         b.dirty = true;
+        b.event_news[NEWS_WORLD] = cause;
         // what the event can have changed: a builder or lab done or idle moves the economy, a fighter the fight; a unit
         // begun, finished, lost or given moves both; damage and sight the fight
         let maker = b.world.own.get(&i(0)).and_then(|o| b.def(o.def)).is_some_and(|d| d.builder);
@@ -257,29 +298,40 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
             EVENT_UNIT_IDLE | EVENT_COMMAND_FINISHED => {
                 if maker {
                     b.econ_dirty = true;
+                    b.event_news[NEWS_ECON] = cause;
                 } else {
                     b.combat_dirty = true;
+                    b.event_news[NEWS_FIGHT] = cause;
                     b.army_dirty = true;
                     b.army_why = topic as i32;
+                    b.event_news[NEWS_ARMY] = cause;
                 }
             }
             // the army reads our fighters and what is lost: a frame begun is no member and nothing to hold, a building or
             // builder finished joins no army (a raider going for it moves, and is weighed by `army_moved`)
             EVENT_UNIT_CREATED | EVENT_UNIT_FINISHED | EVENT_UNIT_DESTROYED | EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED => {
                 b.econ_dirty = true;
+                b.event_news[NEWS_ECON] = cause;
                 b.combat_dirty = true;
+                b.event_news[NEWS_FIGHT] = cause;
                 let fighter = b.def(g.unit_def(i(0))).is_some_and(|d| d.mobile && !d.builder && d.is_armed());
                 if topic != EVENT_UNIT_CREATED && (topic != EVENT_UNIT_FINISHED || fighter) {
                     b.army_dirty = true;
                     b.army_why = topic as i32;
+                    b.event_news[NEWS_ARMY] = cause;
                 }
             }
             // our own shot and its hit move no army decision: what they change comes as a kill, a hit on ours or a sight
-            EVENT_WEAPON_FIRED | EVENT_ENEMY_DAMAGED => b.combat_dirty = true,
+            EVENT_WEAPON_FIRED | EVENT_ENEMY_DAMAGED => {
+                b.combat_dirty = true;
+                b.event_news[NEWS_FIGHT] = cause;
+            }
             _ => {
                 b.combat_dirty = true;
+                b.event_news[NEWS_FIGHT] = cause;
                 b.army_dirty = true;
                 b.army_why = topic as i32;
+                b.event_news[NEWS_ARMY] = cause;
             }
         }
     }

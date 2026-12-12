@@ -97,11 +97,41 @@ impl Brain {
                             .fold(b.build_distance, f32::max)
                             * 4.0
                     });
-                    for c in [at_home] {
+                    // - and with none there, twice as far, and again, out to the ground we hold (our farthest building
+                    // from home and one reach past it), as a player whose base is full puts the next lab at its edge.
+                    // Held to the four build distances, the gate's game in memory found no tier-2 lab site from 14:40
+                    // (`armalab site (1736,2312) walls ground in now: dropped`, then `none` at r=544-600; 11 Construction
+                    // Turrets and 20 Energy Converters round home), 4,200 metal thrown away from 14:00, and the one lab
+                    // that still fitted, a second Bot Lab, stood at 17:34 (gate_ch12, sim rd7a). Each radius's site or
+                    // none is kept (`lab_site`), so a wider ask repeats nothing until the ground changes
+                    // (the ground held is read only once the home disk has none: not walked for a lab that fits)
+                    let mut r = reach;
+                    let mut held: Option<f32> = None;
+                    let found = loop {
                         let t_site = TimeOnDrop::new(self, "lab.site");
-                        let found = self.lab_site(g, opt, c, reach);
+                        let found = self.lab_site(g, opt, at_home, r);
                         drop(t_site);
+                        let edge = *held.get_or_insert_with(|| {
+                            if found.is_some() {
+                                return r;
+                            }
+                            self.world
+                                .own
+                                .values()
+                                .filter(|q| self.def(q.def).is_some_and(|qd| !qd.mobile))
+                                .map(|q| q.pos.d2(&self.home))
+                                .fold(0.0, f32::max)
+                                + reach
+                        });
+                        if found.is_some() || r >= edge {
+                            break found;
+                        }
+                        r = (2.0 * r).min(edge);
+                    };
+                    for found in [found] {
                         let Some((p, facing, note)) = found else {
+                            // no lab site on the ground we hold: said in the builder's `no job of` line
+                            self.kind_why.borrow_mut().insert(opt, format!("nolabsite[r={r:.0}]"));
                             continue;
                         };
                         if v.iter().any(|x| x.0.d2(&p) < 1.0) {
@@ -137,6 +167,8 @@ impl Brain {
                 // does not spend what its costliest unit would; rs028 banked 1100-3000 metal with two labs at 48 m/s)
                 // (a lab done past the horizon makes nothing within it: no stock is spread over no time)
                 if left <= 0.0 {
+                    // done past the horizon: the walk and the build, against it, said in the `no job of` line
+                    self.kind_why.borrow_mut().insert(opt, format!("late[walk={tt:.0} build={tb:.0} h={h:.0} bp={:.0}]", b.build_speed + spare));
                     continue;
                 }
                 // the metal still owed to our unfinished buildings is spoken for: a frame waits for its builder to come

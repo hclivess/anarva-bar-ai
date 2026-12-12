@@ -155,6 +155,8 @@ pub fn engine_so_far() -> (u64, u64) {
 }
 
 fn engine_add(ns: u64) {
+    // a question asked for no event is unbound work (`cause`)
+    crate::cause::check_ask(scope());
     ENG.with(|c| {
         let (n, t) = c.get();
         c.set((n + 1, t + ns));

@@ -848,6 +848,8 @@ impl Brain {
         // Construction Turret on the lab's Hammer) and over whole games it read 43% (rs262) and 46% (rs259) of the metal
         // pull, half the energy pull (scratchpad comp: `[ANV-SIM] now flows` against `d_res` pull)
         let mut help: BTreeMap<i32, f32> = BTreeMap::new();
+        // the flows drawn on a lab's unit (the lab's own and its helpers'): (lab, flow, the unit's build time)
+        let mut on_lab: Vec<(i32, usize, f32)> = Vec::new();
         for o in self.world.own.values().filter(|o| o.done) {
             let (Some(Job::Assist(t)), Some(d)) = (jobs.get(&o.id), self.def(o.def)) else {
                 continue;
@@ -869,6 +871,9 @@ impl Brain {
             };
             let bt = b.build_time;
             ix.insert(o.id, flows.len());
+            if key.is_none() {
+                on_lab.push((*t, flows.len(), bt));
+            }
             match key {
                 None => flows.push(super::sim::Flow {
                     start,
@@ -923,6 +928,7 @@ impl Brain {
                     .and_then(|&(_, u, _)| self.def(u))
                     .filter(|u| u.build_time > 0.0)
                 {
+                    on_lab.push((o.id, flows.len(), u.build_time));
                     flows.push(super::sim::Flow {
                         start: 0.0,
                         rank: o.born as f32,
@@ -987,6 +993,27 @@ impl Brain {
                 .max(f32::EPSILON);
             ix.insert(o.id, flows.len());
             flows.push(super::sim::Flow { rank: o.born as f32, who: Self::who(d), ..self.job_flow(g, d.build_speed, bp, b, pos, start, done_part) });
+        }
+        // a lab and its helpers draw only while a unit is under way: between one unit done and the next begun the lab
+        // waits for the yard and its slow update (`lab_gap`, measured on each lab's own units). Drawn all along, ten
+        // Construction Turrets on two labs read 2,837 energy a second against the 1,965 the world used, the forecast
+        // emptied a 6,900 store in 10 s, and every builder read `energy short` and put up Solars while the metal store
+        // filled (the gate's game in memory, 2026-12-11: sim_check `--now` 10 s ahead, energy bias -1,793; 8:00-9:00
+        // three helpers left the Bot Lab for Solars, metal 1,650 -> 2,450 and the spill stop at 9:00; the labs there
+        // drew 79% and 60% of the time, gaps 62 frames on builds of 95-237). The unit's build seconds are at the lab's
+        // whole power, its own and its helpers'
+        for &(lab, i, bt) in &on_lab {
+            let Some((sum, n)) = self.lab_gap.get(&lab).filter(|e| e.3 > 0.0).map(|e| (e.2, e.3)) else {
+                continue;
+            };
+            let Some(ld) = self.world.own.get(&lab).and_then(|o| self.def(o.def)) else {
+                continue;
+            };
+            let bp = ld.build_speed + help.get(&lab).copied().unwrap_or(0.0);
+            let secs = bt / bp.max(f32::EPSILON);
+            let duty = secs / (secs + sum / n / FPS).max(f32::EPSILON);
+            flows[i].m *= duty;
+            flows[i].e *= duty;
         }
         // a lab or turret being eaten (`factories`, `eat`) hands its whole metal back at the end: the reclaim power of
         // every builder on it (the engine's reclaim order: `reclaim_speed` a second, the unit taken at
@@ -1231,6 +1258,41 @@ impl Brain {
                 .chain(self.world.ally_bld.values().filter(|a| is_mex(a.0)).map(|a| a.1))
                 .collect(),
         }
+    }
+
+    /// Why no spot gave an extractor job to `bid`: the spots counted by the first test of `spot_open_in` each fails
+    /// (ours, theirs, claimed, theirs unseen, an ally's, unbuildable), and the open ones the builder has no path to.
+    /// Logged with `[ANV-BELOW] no job of: armmex:unpriced[...]`, only when the kind gave no job: the commander had none
+    /// from 2:43 to 6:05 with 5 extractors of 80 spots and #1175's planned spots open, and the line could not say why
+    /// (the gate's game in memory, 2026-12-11, f=4951 and 5746; the comp and spill stops at 10:00 and 11:00)
+    pub fn spots_why(&self, g: &Game, mex: i32, bid: i32) -> String {
+        let x = self.extractors();
+        let r = self.def(mex).map(|d| (d.xsize.max(d.zsize) * 8) as f32).unwrap_or(0.0).max(g.extractor_radius());
+        let (Some(o), Some(b)) = (self.world.own.get(&bid), self.world.own.get(&bid).and_then(|o| self.def(o.def))) else {
+            return String::new();
+        };
+        let mut n = [0usize; 7];
+        for s in &self.spots {
+            let k = if x.ours.iter().any(|q| q.0.d2(&s.pos) < r) {
+                0
+            } else if x.theirs.iter().any(|p| p.d2(&s.pos) < r) {
+                1
+            } else if self.claims.iter().any(|c| self.def(c.0).is_some_and(|d| d.is_mex()) && c.1.d2(&s.pos) < r) {
+                2
+            } else if self.theirs_unseen(g, s.pos) {
+                3
+            } else if !self.world.ally_home.values().all(|h| h.d2(&s.pos) >= self.home.d2(&s.pos)) {
+                4
+            } else if !g.can_build_at(mex, s.pos, 0) {
+                5
+            } else if !self.travel_secs(g, b, o.pos, s.pos).is_finite() {
+                6
+            } else {
+                continue;
+            };
+            n[k] += 1;
+        }
+        format!("[ours={} theirs={} claimed={} unseen={} ally={} unbuildable={} nopath={}]", n[0], n[1], n[2], n[3], n[4], n[5], n[6])
     }
 
     /// `spot_open` against the extractors `x` (`extractors`)
@@ -1709,6 +1771,19 @@ impl Brain {
         mix(mix(mix(mix(mix(mix(h, foes), (a as u64) << 8 | b as u64), hit), clock), army), plans)
     }
 
+    /// What a spot's hold reads (`memo::Forget::HoldNews`): their armed units known (`armed_gen`: one seen, lost or gone
+    /// from sight) and our finished armed buildings (the towers over a spot). The rest of a spot's news reaches the hold
+    /// only through the raid it is keyed by, or not at all (`memo::Forget::HoldNews`)
+    pub fn hold_news_key(&self) -> u64 {
+        let mix = |h: u64, x: u64| (h ^ x).wrapping_mul(0x100_0000_01b3);
+        let armed = |def: i32| self.def(def).is_some_and(|d| !d.mobile && d.is_armed());
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for o in self.world.own.values().filter(|o| o.done && armed(o.def)) {
+            h = mix(h, o.id as u32 as u64);
+        }
+        mix(h, self.world.armed_gen)
+    }
+
     /// The tower an extractor was valued with (`Pick::pair`), as the builder's next job beside it. The extractor's value
     /// counted the tower's hold (`kept_t`), its metal (`guard_m`) and its build (`guard_s`), and only the extractor was
     /// ordered: v1a30-v1a32 chose `pair=armllt` 8, 11 and 2 times and built no Sentry all game, while the three Comet
@@ -1780,7 +1855,22 @@ impl Brain {
         // its last job's frame still standing unfinished: that job again, first (`Plan::issued`)
         if let Some((j, safe)) = self.plans.get(&bid).and_then(|p| p.issued.clone()) {
             let foot = self.def(j.def).map_or(0.0, |x| (x.xsize.max(x.zsize) * 8) as f32);
-            let open = self.world.own.values().any(|q| q.def == j.def && !q.done && q.pos.d2(&j.pos) <= foot);
+            // - at the frame's own place: a frame of the kind within a footprint of the job is not on its site. Sent back
+            // to the planned site, the order fell on the Light Laser Tower beside it and was refused 10 times, the churn
+            // stop (sim rc5b f=50731-51136: armbeamer planned at (1600,2400), frame #9190 at (1632,2400), LLT #9008 at
+            // (1600,2400))
+            let frame = self
+                .world
+                .own
+                .values()
+                .filter(|q| q.def == j.def && !q.done && q.pos.d2(&j.pos) <= foot)
+                .min_by(|a, b| a.pos.d2(&j.pos).total_cmp(&b.pos.d2(&j.pos)))
+                .map(|q| q.pos);
+            let open = frame.is_some();
+            let mut j = j;
+            if let Some(at) = frame {
+                j.pos = Vec3 { y: j.pos.y, ..at };
+            }
             if let Some(p) = self.plans.get_mut(&bid) {
                 p.issued = None;
                 if open {
@@ -2434,8 +2524,8 @@ impl Brain {
     ///
     /// None: every option (nothing binds and nothing is thrown away, or no option answers)
     pub fn decided(&self, g: &Game, eco: &Eco, bid: i32, b: &Def, _h: f32, skip: &[i32]) -> Option<(String, Vec<i32>)> {
-        // nothing thrown is answered until the spending branch says so
-        self.thrown_now.set(0.0);
+        // nothing is answered until a branch says what: the gap a shortage closes, the throw a spending stops
+        self.thrown_now.set((0.0, 0.0, 0.0));
         let opts: Vec<&Def> =
             b.options.iter().filter_map(|&o| self.def(o)).filter(|d| !d.mobile && !skip.contains(&d.id)).collect();
         let is_energy = |d: &Def| energy_rate(d, g) > 0.0 && d.weapons.is_empty() && !d.factory && !d.is_mex();
@@ -2462,6 +2552,20 @@ impl Brain {
                 .iter()
                 .filter(|d| d.radar > 0.0 && d.weapons.is_empty() && !d.factory && !d.builder && !d.is_mex())
                 .filter(|d| energy_rate(d, g) <= 0.0 && !v.contains(&d.id))
+                .map(|d| d.id)
+                .collect();
+            v.extend(add);
+            // and a lab of ours already going up, in every decision: the round that began it decided it, and finishing it
+            // is weighed on its value against the decision's answer, as a player puts the constructors on the advanced lab
+            // standing half built. Left to the decision that began it, the builders after asked only what the shortage
+            // of the moment named: the Advanced Bot Lab's frame stood from 17:11 to 19:58, in 4 of the 53 picks made
+            // while it stood, the rest sent to extractors far off (`metal short ... carried out: armmex@5664,2352
+            // v=-196`), a second Bot Lab begun beside the first, and the store full (sim rd9a f=30061-35900: the `duplab`
+            // and `spill` stops)
+            let add: Vec<i32> = opts
+                .iter()
+                .filter(|d| d.factory && !v.contains(&d.id))
+                .filter(|d| self.world.own.values().any(|q| !q.done && q.def == d.id))
                 .map(|d| d.id)
                 .collect();
             v.extend(add);
@@ -2651,7 +2755,16 @@ impl Brain {
             let mut v = pick(&is_energy);
             v.extend(pick(&|d: &Def| d.is_mex()));
             v.extend(labs());
-            (format!("energy and metal short (gap {ge:.0} metal-eq and metal {gm:.0})"), v)
+            // - and the metal the forecast throws now, as where energy alone is short (below): metal short later
+            // (`hidden_m`, what we are committed to spend outrunning income) is not metal in hand now, and the metal
+            // thrown before then is build power going free. Answered with Solars and extractors alone, the store sat full
+            // and 1,005 metal was thrown in minute 8 at 45.6 metal a second against 21-25 drawn (sim rd12a f=14206:
+            // `energy and metal short (gap 387 metal-eq and metal 0)`, the next look `metal thrown 967`; the `spill` stop)
+            self.thrown_now.set((ge + gm, eco.spill_m, 0.0));
+            if eco.spill_m > 0.0 {
+                v.extend(pick(&|d: &Def| d.builder && !d.factory && !d.mobile));
+            }
+            (format!("energy and metal short (gap {ge:.0} metal-eq and metal {gm:.0}, metal thrown {:.0})", eco.spill_m), v)
         } else if ge > gm {
             let mut v = pick(&is_energy);
             v.extend(labs());
@@ -2660,8 +2773,8 @@ impl Brain {
             // metal was thrown 9:00-10:00 at 57-72 metal a second, the energy store 67-100% with the labs at full pace
             // (sim es27, the `spill` stop): the builders' pace was what bound. The turret's job weighs the power it adds
             // (jobs/nano.rs)
+            self.thrown_now.set((ge, eco.spill_m, 0.0));
             if eco.spill_m > 0.0 {
-                self.thrown_now.set(eco.spill_m);
                 v.extend(pick(&|d: &Def| d.builder && !d.factory && !d.mobile));
             }
             (format!("energy short (gap {ge:.0} metal-eq against metal {gm:.0}, metal thrown {:.0})", eco.spill_m), v)
@@ -2672,7 +2785,13 @@ impl Brain {
             // metal with the spots taken goes up a tier for them): read off the defs, the lab's builders' options. Only
             // extractors were weighed while metal was short, so no advanced lab was ever weighed: v2a02 played 37 min on
             // tier 1 (`lab=1/0/0`, `2/0/0`, 314 Flashes) to BARb's `1/2/1`, `armavp` in none of 91k lines
-            let here = opts.iter().filter(|d| d.is_mex()).map(|d| d.extracts).fold(0.0, f32::max);
+            // - what this builder can put up is read off its def, not off this round's options: an extractor that found
+            // no job this round (held by the energy wait, `skip`) read as none, every lab whose constructors put up the
+            // plain extractor was then "richer", and the commander was sent to an Aircraft Plant on `metal short`
+            // (sim rd2a f=11416: `armmex` waiting 3 s on 49 energy, the decision `armvp,armap`, the Aircraft Plant at
+            // 6:53 and Falcons; the gate's game in memory 2026-12-11, the composition stop at 10:00, T1 air 37% against
+            // the same-map winners' 0%)
+            let here = b.options.iter().filter_map(|&o| self.def(o)).filter(|d| d.is_mex()).map(|d| d.extracts).fold(0.0, f32::max);
             let richer = |f: &Def| {
                 f.options
                     .iter()
@@ -2687,11 +2806,12 @@ impl Brain {
             if thrown_e > 0.0 {
                 v.extend(pick(&is_conv));
             }
+            self.thrown_now.set((gm, 0.0, thrown_e));
             (format!("metal short (gap {gm:.0} against energy {ge:.0}, energy thrown {thrown_e:.0})"), v)
         } else if eco.spill_m > 0.0 || thrown_e / self.defs.e_per_m >= spend_least() {
             let draw = opts.iter().map(|d| d.cost_m * b.build_speed / d.build_time.max(f32::EPSILON)).fold(0.0, f32::max);
             let outspent = draw > eco.m_inc;
-            self.thrown_now.set(eco.spill_m + thrown_e / self.defs.e_per_m);
+            self.thrown_now.set((0.0, eco.spill_m, thrown_e));
             (
                 format!("nothing short (gap {ge:.0} metal-eq and metal {gm:.0}), thrown away metal {:.0} energy {thrown_e:.0}: spending", eco.spill_m),
                 // and what pays the spending: the throw is forecast with nothing planned, so a spend makes the other
@@ -2740,6 +2860,7 @@ impl Brain {
         let h = self.horizon(g);
         self.decided_now.set(false);
         self.carried_now.set(false);
+        self.answering_e.set(false);
         // a decided building with no job for this builder (a tower where no raid reaches: the tower kind places one
         // only against a raid) is passed over for the next decision, each building at most once a pick
         let news = (self.world.enemy_gen, self.world.own.len());
@@ -2770,6 +2891,19 @@ impl Brain {
                 .collect();
             if !below.is_empty() {
                 g.log(&format!("[ANV-BELOW] f={} u={bid} below nothing: {}", g.frame, below.join(" ; ")));
+            }
+            // and the decided kinds that gave no job at all, each with whether its site search found none (`nosite`) or it
+            // was never priced (its own test ruled it out before a site, as an energy maker that can't pay within the
+            // horizon): a Construction Bot decided energy short (gap 301) reclaimed rocks 2 minutes away while the
+            // store filled, no Solar in the list and nothing logged of why (the gate's game in memory, 2026-12-11,
+            // u=1168 f=9196, the `spill` stop at 7:00)
+            let none: Vec<String> = only
+                .iter()
+                .filter(|&&k| !out.iter().any(|j| j.def == k))
+                .filter_map(|&k| self.def(k).map(|d| format!("{}{}{}", d.name, if self.site_miss.borrow().contains(&k) { ":nosite".to_string() } else { self.kind_why.borrow().get(&k).map_or(":unpriced".to_string(), |w| format!(":{w}")) }, if d.is_mex() { self.spots_why(g, k, bid) } else { String::new() })))
+                .collect();
+            if !none.is_empty() {
+                g.log(&format!("[ANV-BELOW] f={} u={bid} no job of: {}", g.frame, none.join(",")));
             }
             // a decision made is carried out (owner, 2026-12-09: "how do you make a decision and then drop it"). The
             // decision says whether: something is short, thrown away, or their tier is above ours. The job's value says
@@ -2806,12 +2940,34 @@ impl Brain {
             // and a job worth nothing at face is not a job: priced at nothing while metal spills, a radar that showed
             // nothing new read `v=0` and passed `face >= 0` (g8v8b team 8, `cover=0.00 info=0 lost=0`)
             out.retain(|j| j.value > 0.0 || j.face > 0.0);
-            // and a spend that loses more than the throw it answers is no answer to it: throwing the metal away costs
-            // less. Carried out as the least bad, the commander began a second Bot Lab at 16:34 beside the first,
-            // `v=-447 ... made=0`, against 70 metal thrown away (sim gate 2026-12-11, the `duplab` stop gate); with
+            // and energy decided short is answered before any rider: a tower or radar draws energy too, and taken in the
+            // answer's place it deepens the shortage the decision was made on. The forecast held the store empty in 25 s
+            // (`path=4820,4181,3568,2483,567,0`), the Solar read below nothing at the price of the energy it lets be
+            // spent (`armsolar@1160,3208 v=-24`), and three builders in 2 frames took a Beamer and a Sentry at v=505-972:
+            // the store 4,990 -> 31, the stall stop at 12:46 (sim rd10b f=22561-22981). The rider waits for the next pick,
+            // when the answer stands; the energy wait (`e_unpaid_by`) counts a producer no builder was given as the
+            // answer that covers it
+            if why.starts_with("energy") && best.as_ref().is_some_and(|j| self.def(j.def).is_some_and(|d| energy_rate(d, g) > 0.0)) {
+                out.retain(|j| !rider(j));
+                self.answering_e.set(true);
+            }
+            // and a spend that loses more than what it answers is no answer to it: the throw it stops or the gap it
+            // closes (`thrown_now`). Staying short or throwing the metal away costs less. Gap answered too: metal short
+            // with the spots near taken, the only extractor left stood in their base, and the commander was sent to it
+            // at `v=-435489` against a gap of 2,253 (`com_risk=218358 stake=220991 caught=1.00`), walked into their
+            // towers and died there, the game lost at 22:38 (sim rb9c f=36466-40716; their Punisher). The throw:
+            // carried out as the least bad, the commander began a second Bot Lab at 16:34 beside the first, `v=-447 ... made=0`, against 70 metal thrown away (sim gate 2026-12-11, the `duplab` stop gate); with
             // nothing that pays, the decision passes to the next
-            let throw = self.thrown_now.get();
-            let best = best.filter(|j| throw <= 0.0 || j.value > -throw);
+            // - and a throw is answered by a job only as far as the job spends what is thrown: its own metal and energy
+            // cost, up to the throw. Set against the whole throw, the Aircraft Plant that would make nothing went up on
+            // `armap@1736,2160 v=-595 ... made=0` against 3,401 energy thrown (its 1,400 energy was all it took of
+            // it), and so did 46 more labs, 40 of them in 20:00-30:00, none lost (sim rd14b f=35566; the `duplab` stop
+            // at 19:51)
+            let (gap, m_thrown, e_thrown) = self.thrown_now.get();
+            let answers = |j: &Pick| {
+                self.def(j.def).map_or(0.0, |d| gap + d.cost_m.min(m_thrown) + d.cost_e.min(e_thrown) / self.defs.e_per_m)
+            };
+            let best = best.filter(|j| gap + m_thrown + e_thrown <= 0.0 || j.value > -answers(j));
             if let (true, Some(mut j)) = (out.is_empty(), best) {
                 g.log(&format!("[ANV-DECIDE] f={} u={bid} carried out: {}@{:.0},{:.0} v={:.0}", g.frame, self.def(j.def).map_or("?", |d| d.name.as_str()), j.pos.x, j.pos.z, j.value));
                 j.value = j.value.max(f32::MIN_POSITIVE);
@@ -2951,6 +3107,7 @@ impl Brain {
     pub fn jobs_of(&self, g: &Game, eco: &Eco, bid: i32, only: Option<&[i32]>) -> Vec<Pick> {
         let mut tj = std::time::Instant::now();
         self.site_miss.borrow_mut().clear();
+        self.kind_why.borrow_mut().clear();
         let Some(o) = self.world.own.get(&bid) else {
             return vec![];
         };
@@ -3199,7 +3356,7 @@ impl Brain {
             // `armwin@2888,168 v=-92 [frame_risk=3152 won=0.00]` 100 elmos from our start, Wind health 196; Converter
             // `armmakr@2888,168 v=-115 [over=80.3 m=1.00][frame_risk=1937 won=0.00]`, health 167: no Wind and no
             // Converter all game while energy stalled minutes 4-10 and was wasted at 93-153/s in minutes 12-14)
-            let (back, again) = self.retake(p.pos, &raid, whole);
+            let (back, again) = self.retake_memo(p.pos, &raid, whole);
             // - under a tower the place is not won back by beating a raid: each frame dies at once, again and again, until
             // the tower itself is killed, which is the army's job (its attack on the tower), not this one's. The retake there
             // read the raid alone, so most of the value survived and 14 Tidal frames went up at the pond under a Guard 442
@@ -4078,7 +4235,11 @@ impl Brain {
                             .get(f)
                             .is_some_and(|e| (e.los || e.radar) && e.pos.d2(&o.pos) <= *d0)
                     });
-                    if on {
+                    // - and the fight order stands 10 s from when it was sent (the owner's REDECIDE rule): a Grunt stepping
+                    // past where it was met for one look ended the fight 15 frames after it began, the pick gave a job and
+                    // the next look fought again (sim rc4b f=14505 fight, 14520 over, 14521 pick, 14640 fight: the
+                    // commander's churn stop at f=15016, 11 orders in 47 s, against corak #1848 and #1862)
+                    if on || g.last_sent_at(id).is_some_and(|a| g.frame - a < crate::brain::army::REDECIDE_FRAMES) {
                         continue;
                     }
                     g.log(&format!(
@@ -4086,11 +4247,9 @@ impl Brain {
                         g.frame, d.name, o.pos.x, o.pos.z
                     ));
                     self.engaged.remove(&id);
-                    // stopped only while safety still commands it: a unit the economy has already taken back is on
-                    // its job (sim comp1 f=23295: the commander stopped by safety under the economy, insubordination)
-                    if self.commander(id) == "safe" && self.chain(g, id, "safe") {
-                        g.stop(id);
-                    }
+                    // no stop: the job is freed below and the pick's order replaces the fight's at its next look; one
+                    // that finds nothing is stopped there (`search_end` "nothing"). Stopped here, the pick's move came
+                    // the next frame, two orders for one (sim hr2a f=12165/12166, the commander's churn stop at 6:45)
                     if let Some(o) = self.world.own.get_mut(&id) {
                         if matches!(o.job, Job::Fight(_)) && !self.rescue.contains_key(&id) {
                             o.job = Job::None;
@@ -4109,7 +4268,7 @@ impl Brain {
                         (Job::Fight(p), Some(r)) => Some((*p, r.1.clone())),
                         _ => None,
                     };
-                    let pick = self.rescue_target(g, o, d, rate, on);
+                    let pick = self.rescue_target(g, o, d, rate, on, &eco, ends);
                     let (pos, fighting, since) =
                         (o.pos, matches!(o.job, Job::Fight(_)), g.frame - o.job_frame);
                     let name = d.name.clone();
@@ -4118,6 +4277,16 @@ impl Brain {
                         Some((to, note, foes, worth)) => {
                             if let Some(r) = self.rescue.get_mut(&id) {
                                 r.1 = foes.clone();
+                            }
+                            // a rescue is for a building, not for the builder's own life: a new one waits until the
+                            // builder's last order, whoever gave it, has stood 10 s. Each part held only its own
+                            // orders, so the rescue and the pick took turns: the gate game's commander sent at f=22425
+                            // to the Metal Extractor at (3312,2736), dropped and given a build at 22726, sent to
+                            // (2928,272) at 22965, a build at 23266, ..., the churn stop at 13:17 (11 orders in 58 s)
+                            if !fighting
+                                && g.last_sent_at(id).is_some_and(|a| g.frame - a < crate::brain::army::REDECIDE_FRAMES)
+                            {
+                                continue;
                             }
                             // the builder is taken from the task it holds only when the rescue saves more than that task
                             // is worth (`take`): one decision tree, the job's claim let go in the same step
@@ -4147,6 +4316,18 @@ impl Brain {
                                 let sent = self.rescue.get(&id).and_then(|r| r.2);
                                 let key = (first, if first.is_some() { Vec3::default() } else { to });
                                 let again = fighting && sent == Some(key);
+                                // another raider or place within 10 s of the last rescue order is not ordered: the walk
+                                // under way stands (owner, 2026-12-11: "you are allowed to redecide every 10 seconds
+                                // max"; sim ch4 f=9510-9795 the commander sent to the Metal Extractor at (1968,3296),
+                                // then at (1296,3696) 285 frames later after the same raider, the churn stop at 5:48)
+                                if fighting
+                                    && !again
+                                    && self.rescue_at.get(&id).is_some_and(|&a| {
+                                        g.frame - a < crate::brain::army::REDECIDE_FRAMES
+                                    })
+                                {
+                                    continue;
+                                }
                                 let how = match first {
                                     Some(f) => {
                                         if !again {
@@ -4158,9 +4339,7 @@ impl Brain {
                                     }
                                     None => {
                                         if !again {
-                                            if self.chain(g, id, "safe") {
-                                                g.move_to(id, to, 0);
-                                            }
+                                            self.army_move(g, id, to, "safe");
                                         }
                                         "move".to_string()
                                     }
@@ -4171,6 +4350,9 @@ impl Brain {
                                     g.frame, name, pos.x, pos.z, to.x, to.z
                                 ));
                                 self.rescue.insert(id, (rate, foes, Some(key)));
+                                if !again {
+                                    self.rescue_at.insert(id, g.frame);
+                                }
                                 if !fighting {
                                     self.claims.retain(|c| c.2 != id);
                                 }
@@ -4182,15 +4364,26 @@ impl Brain {
                             }
                         }
                         None => {
+                            // a rescue ordered under 10 s ago is held, not dropped: the owner's limit on deciding anew
+                            // (2026-12-11, "you are allowed to redecide every 10 seconds max"). Dropped on the next
+                            // look, it cost three orders a turn, rescue move, stop, the pick's new job: sim ch3 f=7335
+                            // the commander sent to the Metal Extractor at (2400,2928), 'done' at 7365 when a Pawn 352
+                            // off counted as answering it, sent again at 7635 and done at 7755, the churn gate's stop
+                            // at 4:39 (11 orders in 1,696 frames)
+                            if self.rescue_at.get(&id).is_some_and(|&a| g.frame - a < crate::brain::army::REDECIDE_FRAMES)
+                                && fighting
+                            {
+                                continue;
+                            }
                             // the building is saved or lost: back to the jobs
+                            self.rescue_at.remove(&id);
                             if self.rescue.remove(&id).is_some() {
                                 g.log(&format!(
                                     "[ANV-RESCUE] f={} {} #{id} done at ({:.0},{:.0})",
                                     g.frame, name, pos.x, pos.z
                                 ));
-                                if self.chain(g, id, "safe") {
-                                    g.stop(id);
-                                }
+                                // no stop: the pick weighs it at the next slow update, and its order replaces the
+                                // walk; one that finds nothing is stopped there (`search_end` "nothing")
                                 if let Some(o) = self.world.own.get_mut(&id) {
                                     o.job = Job::None;
                                     o.job_frame = g.frame;
@@ -4581,9 +4774,7 @@ impl Brain {
                 // fight): an idle builder is the economy's, which gives its next order (sim stall2 f=7530: the commander,
                 // idle under the economy, stopped by safety)
                 if matches!(o.job, Job::None | Job::Fight(_)) && self.commander(id) == "safe" {
-                    if self.chain(g, id, "safe") {
-                        g.stop(id);
-                    }
+                    self.stop_unit(g, id, "safe");
                 }
                 if g.frame - o.job_frame >= SLOW {
                     g.log(&format!(
@@ -4999,9 +5190,7 @@ impl Brain {
                 // the walk is stopped: a job it holds is not the walk's order
                 if self.leave_to.contains_key(&id) {
                     if o.job == Job::None && self.commander(id) == "safe" {
-                        if self.chain(g, id, "safe") {
-                            g.stop(id);
-                        }
+                        self.stop_unit(g, id, "safe");
                     }
                     left.push((id, None));
                 }
@@ -5017,6 +5206,20 @@ impl Brain {
                     let worth = came * if ends && d.commander { everything } else { d.value(self.defs.e_per_m) };
                     if !seen_by && eco.e_cur >= need && worth > need * eco.p_e {
                         hide.push(id);
+                    }
+                }
+                let fight_on = matches!(o.job, Job::Fight(_));
+                // - and a fight it is on ends here too: the look that stays is the look that no longer wins it, and its
+                // order would walk it on into what it was not weighed against. The commander took a fight on `taken=2474`
+                // of hp=2680 against six Rockos, read `stay wins=false` on each look after, and its fight order walked it
+                // 300 on to (4661,2072), where an unseen Toaster's shell (cortoast #6902, 1,390 off) killed it (sim rc7c
+                // f=42315-42690, the game lost at 23:43). Only a fight safety itself commands is stopped
+                if fight_on && self.commander(id) == "safe" {
+                    self.stop_unit(g, id, "safe");
+                    self.engaged.remove(&id);
+                    if let Some(o) = self.world.own.get_mut(&id) {
+                        o.job = Job::None;
+                        o.job_frame = g.frame;
                     }
                 }
                 // and the fight it walked out of is one it now stands in: that verdict is over
@@ -5093,6 +5296,16 @@ impl Brain {
             // is and safety orders nothing (sim chain6 f=3750: the commander ordered to fight while the economy held it,
             // the hand-over logged after). The extractor it walks away from stays the one it is taking (rs187
             // f=6000-6150: constructor 7562's claim at (1096,1272) came and went with each leave from one Gator)
+            // a fight it wins is a choice, not an escape: it is taken only once the unit's last order, whoever gave it, has
+            // stood 10 s (the owner's REDECIDE rule, as a rescue waits above). Taken at once, the pick's job and the fight
+            // took turns on the commander as a Grunt raided 1000-1300 off: fight f=13845, job 14071, fight 14145, job
+            // 14326, fight 14505 ... the churn stop at f=15016 (sim rc4b). A leave never waits: it is for the unit's life
+            if what == "fight"
+                && !matches!(o.job, Job::Fight(_))
+                && last.is_some_and(|a| g.frame - a < crate::brain::army::REDECIDE_FRAMES)
+            {
+                continue;
+            }
             let keep = d.value(self.defs.e_per_m) + self.world.own.get(&id).map_or(0.0, |o| o.task_v);
             let mex = match self.world.own.get(&id).map(|o| o.job.clone()) {
                 Some(Job::Build { def, pos }) if self.def(def).is_some_and(|d| d.is_mex()) => Some(pos),
@@ -5108,9 +5321,7 @@ impl Brain {
                 self.leave_claim.insert(id, p);
             }
             let at = if on { was.unwrap_or(g.frame) } else {
-                if self.chain(g, id, "safe") {
-                    g.move_to(id, to, 0);
-                }
+                self.army_move(g, id, to, "safe");
                 g.frame
             };
             left.push((id, (what == "leave").then_some((to, at))));
@@ -5123,9 +5334,6 @@ impl Brain {
                     .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
                     .map(|x| x.0);
                 if let Some(t) = best.filter(|t| self.aim.get(&id) != Some(t)) {
-                    if self.chain(g, id, "safe") {
-                        g.set_target(id, t);
-                    }
                     aimed.push((id, t));
                 }
             }
@@ -5167,7 +5375,9 @@ impl Brain {
                 o.job_frame = g.frame;
             }
         }
-        self.aim.extend(aimed);
+        for (u, t) in aimed {
+            self.aim_unit(g, u, t, "safe");
+        }
         for (id, to) in left {
             match to {
                 Some(p) => { self.leave_to.insert(id, p); }
@@ -5177,10 +5387,9 @@ impl Brain {
         // a rescue that turns into a threat to the rescuer ends with its order: the engine kept the commander's ATTACK on
         // a Rover for 70 s after safety took over, as `hold` gives no order (rs176 f=4100-6185, STOP only at the end)
         for id in threatened {
+            self.rescue_at.remove(&id);
             if self.rescue.remove(&id).is_some() {
-                if self.chain(g, id, "safe") {
-                    g.stop(id);
-                }
+                self.stop_unit(g, id, "safe");
             }
         }
         // a cloak put on for a walk out stays on until that walk is done: the energy was weighed for the whole of it. Taken
@@ -5341,9 +5550,29 @@ impl Brain {
         d: &Def,
         rate: f32,
         on: Option<(Vec3, Vec<i32>)>,
+        eco: &Eco,
+        ends: bool,
     ) -> Option<(Vec3, String, Vec<i32>, f32)> {
         let hp = if o.hp > 0.0 { o.hp } else { d.health };
         let ev = self.defs.e_per_m;
+        // the commander's walk there risks the game as its jobs' walks do (`com_risk`: caught on the way or at the site,
+        // towers on the route included), at the game's stake in the rescue's own units: all we own and make over the
+        // horizon. Priced at its hp's share of its own value alone, it was sent 3,200 across the map to save an
+        // extractor (`save=armmex@5952,1712 worth=7476 cost=2006`), walked into a Toaster's reach that had already killed
+        // 8 of ours and died there with our army 5-9 times theirs (sim rd11b f=47580-49604, lost 27:34)
+        let com = (d.commander && ends).then(|| {
+            let (_, raider, ready) = self.spot_hold(g);
+            let owned: f32 = self
+                .world
+                .own
+                .values()
+                .filter(|u| u.done)
+                .filter_map(|u| self.def(u.def))
+                .map(|ud| ud.value(ev))
+                .sum();
+            let stake = d.value(ev).max(owned + (eco.m_inc + eco.e_inc / ev.max(f32::EPSILON)) * self.horizon(g));
+            (stake, self.com_hold(), raider, ready)
+        });
         let mut best: Option<(f32, Vec3, String, Vec<i32>, f32)> = None;
         // each building under fire that was not taken, and the first test it failed: the refusals were never logged,
         // and rs218's base raid (7:59-8:30, a Leveler and a Brute razing 12 buildings 150-450 from the commander) left
@@ -5638,17 +5867,20 @@ impl Brain {
                 0.0
             };
             let worth = here + raid + kill;
-            let cost = rate * (2.0 * t_go + t) + spent;
+            let walk = com.map_or(0.0, |(stake, hold, raider, ready)| {
+                self.com_risk(g, d, o.def, o.pos, b.pos, t, stake, hold, (ready, raider)).0
+            });
+            let cost = rate * (2.0 * t_go + t) + spent + walk;
             let net = worth - cost;
             if net <= 0.0 {
                 why.push(format!(
-                    "{}#{} worth={worth:.0} raid={raid:.0} by_other={by_other:.1}:{by_name}#{by_id}@{by_d:.0} kill={kill:.0} cost={cost:.0} joined={joined} t_go={t_go:.1} t_fight={t:.1}",
+                    "{}#{} worth={worth:.0} raid={raid:.0} by_other={by_other:.1}:{by_name}#{by_id}@{by_d:.0} kill={kill:.0} cost={cost:.0} walk={walk:.0} joined={joined} t_go={t_go:.1} t_fight={t:.1}",
                     bd.name, b.id
                 ));
             }
             if net > 0.0 && best.as_ref().is_none_or(|x| net > x.0) {
                 let note = format!(
-                    "[save={}@{:.0},{:.0} worth={worth:.0} here={here:.0} raid={raid:.0} by_other={by_other:.1}:{by_name}#{by_id}@{by_d:.0} kill={kill:.0} cost={cost:.0} joined={joined} t_go={t_go:.1} t_b={t_b:.1} t_fight={t:.1} taken={taken:.0}/{hp:.0} foes={}]",
+                    "[save={}@{:.0},{:.0} worth={worth:.0} here={here:.0} raid={raid:.0} by_other={by_other:.1}:{by_name}#{by_id}@{by_d:.0} kill={kill:.0} cost={cost:.0} walk={walk:.0} joined={joined} t_go={t_go:.1} t_b={t_b:.1} t_fight={t:.1} taken={taken:.0}/{hp:.0} foes={}]",
                     bd.name,
                     b.pos.x,
                     b.pos.z,
@@ -5803,9 +6035,7 @@ impl Brain {
             self.no_reach.push((pt, pos));
             self.walk_best.remove(&u);
             self.claims.retain(|c| c.2 != u);
-            if self.chain(g, u, "job") {
-                g.stop(u);
-            }
+            self.stop_unit(g, u, "job");
             if let Some(o) = self.world.own.get_mut(&u) {
                 o.job = Job::None;
                 o.spend = 0.0;
@@ -5836,8 +6066,13 @@ impl Brain {
             })
             .collect();
         self.threat_weighed.retain(|id, _| threats.contains_key(id));
+        // and no sooner than the owner's 10 s after the builder's last decision (2026-12-11: "you are allowed to redecide
+        // every 10 seconds max"; the pick weighs the foes it knows in the site's risk): a Gator walking in changed the set
+        // each slow update, and the commander was weighed at 6646 and 6661, 7727 and 7741, each time sent the same guard
+        // or reclaim again, 11 orders in 52 s (sim ch13o, the churn stop at 4:33)
         let new_threat = |o: &crate::world::Own| {
-            threats.get(&o.id).is_some_and(|w| self.threat_weighed.get(&o.id) != Some(w))
+            g.frame - o.job_frame >= crate::brain::army::REDECIDE_FRAMES
+                && threats.get(&o.id).is_some_and(|w| self.threat_weighed.get(&o.id) != Some(w))
         };
         let idle: Vec<i32> = self
             .world
@@ -5853,11 +6088,18 @@ impl Brain {
                     && (o.job == Job::None
                         || new_threat(o)
                         // (a repairer as a helper: weighed again for a job that pays more than the health it gives back)
-                        || matches!(o.job, Job::Assist(_) | Job::Repair(_)) && g.frame - o.job_frame >= SLOW
-                        // a reclaim order is held once the slowest order yet could have arrived (`order_delay`, measured)
+                        // at most every 10 game seconds (owner, 2026-12-11: "you are allowed to redecide every 10 seconds
+                        // max"): weighed each slow update, the commander went guard / build / guard / build at 6286,
+                        // 6616, 7066, 7081, 11 orders in 52 s (sim ch3, the churn gate)
+                        || matches!(o.job, Job::Assist(_) | Job::Repair(_))
+                            && g.frame - o.job_frame >= crate::brain::army::REDECIDE_FRAMES
+                        // a reclaim order read as gone (its queue empty) is weighed again only after the owner's 10 s
+                        // (a finished reclaim frees the builder by its idle event, not here): at the next slow update the
+                        // commander was sent the same wreck again, 15 frames after the first (sim ch12 f=16636/16651,
+                        // feature 13), and its orders tripped the churn gate at 9:48
                         || matches!(o.job, Job::Reclaim(_))
                             && g.unit_order_count(o.id) == 0
-                            && g.frame - o.job_frame > self.order_delay
+                            && g.frame - o.job_frame >= crate::brain::army::REDECIDE_FRAMES.max(self.order_delay + 1)
                         // (and a build only once the slowest order yet could have arrived: the watch of a frame that
                         // already stands ends at once, and its order still on its way read as dropped - the commander
                         // picked for at +15 and +30 frames for the Solar frame it had just been sent to, the gate's
@@ -5919,7 +6161,11 @@ impl Brain {
             .retain(|id, _| own.get(id).is_some_and(|o| matches!(o.job, Job::Assist(_) | Job::Repair(_) | Job::None)));
         let waits = |o: &crate::world::Own| {
             matches!(o.job, Job::Assist(_) | Job::Repair(_))
-                || o.job == Job::None && self.found_nothing.contains_key(&o.id)
+                // (and one whose reclaim's queue ran out and whose weighing found nothing: it is jobless but for the wreck
+                // field it was left on. Not counted here, it was searched afresh at every slow update - the advanced
+                // constructor #6604 eight full searches in minute 14 of the gate tape v1a42 replayed, each `no decision
+                // left`, every open spot walked for each extractor kind)
+                || matches!(o.job, Job::None | Job::Reclaim(_)) && self.found_nothing.contains_key(&o.id)
         };
         let weighed = |o: &crate::world::Own| {
             self.found_nothing
@@ -6188,7 +6434,7 @@ impl Brain {
             .world
             .own
             .get(&bid)
-            .is_some_and(|o| matches!(o.job, Job::Assist(_) | Job::Repair(_)) || o.job == Job::None && found_none);
+            .is_some_and(|o| matches!(o.job, Job::Assist(_) | Job::Repair(_)) || matches!(o.job, Job::None | Job::Reclaim(_)) && found_none);
         if fresh && waits {
             let eco = self.eco(g);
             let key = self.pick_key(g, &eco);
@@ -6201,7 +6447,8 @@ impl Brain {
             // read too, the builders with nothing were weighed again at every turn, each pick walking every open spot for
             // each extractor kind (v1a26 40:00-41:00: 138 of 221 searches found nothing, `mex.walk` 21,139 and `route_fire`
             // 22,962 a minute against `CALLS_MAX`; 61 logged `weighed again: wrecks+base+enemies`)
-            let jobless = self.world.own.get(&bid).is_some_and(|o| o.job == Job::None);
+            // (a reclaimer whose queue ran out is jobless too: its last weighing found nothing, see `waits`)
+            let jobless = self.world.own.get(&bid).is_some_and(|o| matches!(o.job, Job::None | Job::Reclaim(_)));
             let same = self.weighed_on.get(&bid).is_some_and(|(was, saw)| {
                 (was.0, was.1, was.4) == (key.0, key.1, key.4)
                     && (jobless || was.2 == key.2)
@@ -6323,8 +6570,8 @@ impl Brain {
             // anywhere, it extracts only there (rs138: the extractor moved beside the Solar read as no walk, and the
             // Solar went first again at 0:07)
             let next = |x: &Pick, from: Vec3| self.beside(x.def, x.pos, from);
-            // one site holds one building (engine fact): of the jobs placed on the same ground only the one worth most
-            // is in the order. Taken all, every order put up three labs on one site and two energy buildings on one
+            // one site holds one building (engine fact): of the jobs of one role placed on the same ground, or of two that
+            // cannot move, only the one worth most is in the order (below). Taken all, every order put up three labs on one site and two energy buildings on one
             // spot, and the labs' draw buried what energy first does (rs148 f=0: `lab@2384,1408` x3, `energy@2536,1368`
             // x2; the plans within 3% of each other)
             let mut live: Vec<usize> = Vec::new();
@@ -6343,8 +6590,19 @@ impl Brain {
                 // the one worth most, as said: the jobs come in value per second, and the first of them on the ground
                 // kept it (vs108 f=1: the Bot Lab, v=18686, built sooner, held the site from the Vehicle Plant, v=19069).
                 // How soon a job pays is the order search's to weigh, among the jobs the ground can hold
+                // ground decides between two jobs only where they hold one role (two lab kinds, two energy kinds: one is
+                // built there, the other is its alternative) or where neither can move (an extractor or a geothermal on
+                // its spot). A job of another role that can go up anywhere is searched a site again when it is ordered
+                // (`find_build_site` at the order), so a neighbour's ground does not take it out of the plan: a Radar
+                // Tower's site 47 elmos from the only Solar's took the Solar out, the order had no energy job, the search
+                // of the lab with its energy never ran and the Bot Lab went first on one Solar (v1a54 f=391: `order
+                // lab@1360,2720 > ... radar@1232,2592(v=999)`, no `energy@`; energy 1,000 to 173 by 1:00, 4.3 metal a
+                // second against the 3 same-map winners' 9 with 3 extractors; its in-memory twin, the radar sited at
+                // 1312,2640, kept `energy@1256,2552` and built an extractor first)
+                let free = |x: &Pick| self.def(x.def).is_some_and(|d| d.extracts <= 0.0 && !d.need_geo);
                 match live.iter().position(|&k| {
-                    jobs[k].pos.d2(&jobs[i].pos) < (foot(&jobs[k]) + foot(&jobs[i])) / 2.0
+                    (jobs[k].what == jobs[i].what || !(free(&jobs[k]) || free(&jobs[i])))
+                        && jobs[k].pos.d2(&jobs[i].pos) < (foot(&jobs[k]) + foot(&jobs[i])) / 2.0
                 }) {
                     None => live.push(i),
                     Some(at) => {
@@ -7845,11 +8103,28 @@ impl Brain {
                 // so the winner rested on rests the others never had (sim gate f=346: the Solar first won at `got=131070`
                 // with `e+14 lab4`, the extractor first at `got=122211` with only `e+7 lab8`; the Comet Catcher winners:
                 // extractor, extractor, then energy, the plant at 1:09-1:21 on 9 metal a second, ours at 1:06 on 4).
-                // Neighbour swaps alone never moved the extractor past the lab before it. One run a move
+                // Neighbour swaps alone never moved the extractor past the lab before it. One run a move.
+                // Each move is weighed with the lab kind the trial above chose, as the best it is set against was: weighed
+                // with the site's first kind instead, no move could beat a best earned with another lab (sim gate on the
+                // v1a35 tape, f=1: the Solar first at got=70994 with the Bot Lab, the extractor first at 48727 with the
+                // Vehicle Plant; ours kept Solar, lab, Solar, Solar and the first extractor at 2:51, the 3 same-map winners
+                // extractors at 0:09 and 0:16)
                 if let Some((mut bv, mut bo)) = full.clone() {
+                    lab_as.set(lab_swap.map(|(l, out)| (l, jobs[out].def)));
+                    flows_kept.borrow_mut().clear();
                     let end = lab_m.and_then(|l| bo.iter().position(|&m| m == l)).map_or(0, |p| (p + 1).min(bo.len().saturating_sub(1)));
                     'moves: loop {
-                        for p in 1..=end {
+                        // the places tried: up to one past the lab, and the first job of each kind past it (a kind's
+                        // later jobs follow its first): the extractor four places down was never tried before the lab
+                        // (sim gk1 on the v1a35 tape, f=1: `energy > lab > energy > energy > mex`, the lab at 1)
+                        let mut from: Vec<usize> = (1..=end).collect();
+                        for p in end + 1..bo.len() {
+                            let w = jobs[live[bo[p]]].what;
+                            if !bo[..p].iter().any(|&m| jobs[live[m]].what == w) {
+                                from.push(p);
+                            }
+                        }
+                        for p in from {
                             for q in 0..p {
                                 if bo[q] == bo[p] || bo[..p].contains(&bo[p]) {
                                     continue;
@@ -7859,7 +8134,15 @@ impl Brain {
                                 o.insert(q, m);
                                 *resume.borrow_mut() = None;
                                 rec_out.borrow_mut().take();
-                                if let Some(r) = eval(&o).filter(|r| r.0 < bv) {
+                                let got = eval(&o);
+                                // a kind's first job tried first and losing: its terms beside the best's, so why it lost
+                                // is in the log (sim gk1: the extractor first never shown against the Solar first)
+                                if q == 0 && p > end {
+                                    if let Some(r) = got.as_ref().filter(|r| r.0 >= bv) {
+                                        g.log(&format!("[ANV-ORDER] f={} u={bid} {} first lost: got={:.0}[{}] against {:.0}", g.frame, jobs[live[m]].what, -r.0, r.1, -bv));
+                                    }
+                                }
+                                if let Some(r) = got.filter(|r| r.0 < bv) {
                                     bv = r.0;
                                     bo = o;
                                     let extra = bo.len() - bo.iter().enumerate().filter(|(i, m)| !bo[..*i].contains(m)).count();
@@ -7870,6 +8153,8 @@ impl Brain {
                         }
                         break;
                     }
+                    lab_as.set(None);
+                    flows_kept.borrow_mut().clear();
                     full = Some((bv, bo));
                 }
                 // cut short: the plans played so far are kept, the search goes on next frame
@@ -8192,8 +8477,16 @@ impl Brain {
                     if !self.take(g, bid, "job", v) {
                         return;
                     }
-                    if self.chain(g, bid, "job") {
+                    // a builder already guarding this lab is not told again: the repeat reset its queue each time the
+                    // pick came round, 10 guards of Bot Lab #1028 to the commander in 50 s (sim ch1 f=2011-4501, the
+                    // churn gate's first catch)
+                    let already = self.world.own.get(&bid).is_some_and(|o| matches!(o.job, Job::Assist(l) if l == lab));
+                    if !already && self.chain(g, bid, "job") {
                         g.guard(bid, lab, 0);
+                    }
+                    if already {
+                        self.search_end(bid, "assist");
+                        return;
                     }
                     if let Some(o) = self.world.own.get_mut(&bid) {
                         o.job = Job::Assist(lab);
@@ -8301,6 +8594,12 @@ impl Brain {
                 self.search_end(bid, "repair");
                 return;
             }
+            // the walk a rescue or a fight left in its queue ends here, when nothing takes its place: the rescue's end
+            // stopped it each time, and the pick's order 15 frames later came on top (sim ch15a f=15045/15061, rescue
+            // move, stop, guard, three orders a turn, the churn stop at 8:58)
+            if self.world.own.get(&bid).is_some_and(|o| o.job == Job::None) {
+                self.stop_unit(g, bid, "job");
+            }
             self.found_nothing.insert(bid, g.frame);
             self.search_end(bid, "nothing");
             return;
@@ -8399,16 +8698,66 @@ impl Brain {
             p.z,
             lead_rate.map_or("nothing pays".to_string(), |(lr, w)| format!("{w} rate={lr:.1}"))
         ));
-        if raise {
-            if self.chain(g, bid, "job") {
-                g.resurrect_feature(bid, f, 0);
-            }
+        // with no job that pays, the field round the wreck is cleared in one order, as a player drags an area reclaim:
+        // every wreck within the builder's reach of this one, the engine taking the nearest each time one is done, the
+        // builder free again (its idle, the event that weighs it anew) when the field is empty. Sent one wreck at a
+        // time, a Resurrection Kit took 11 orders in 1,696 frames on wrecks of 32-62 metal (sim ch9 f=27691-29747, all
+        // `over nothing pays`), the churn stop at 16:31 (owner, 2026-12-11: more than 10 orders a minute ends the game).
+        // The wrecks in the circle are the builder's, taken from the other reclaimers (`reclaim_queue`)
+        // - and with a job that pays less a second than this wreck, the wrecks round it are cleared in one order too, the
+        // circle drawn to the last wreck nearer than any of the map's own features (whose rocks and trees the area order
+        // would take as well, at the paying job's cost): sent one at a time, a Construction Vehicle #2876 took six reclaims
+        // of 12-30 metal wrecks 60-75 frames apart, each `over mex rate=1.8` at rates of 7-13 (sim rb1c f=27196-27526),
+        // the churn stop at 15:59
+        // - and with nothing that pays, the circle takes the whole field short of their reach: drawn to the builder's
+        // build reach alone, it held one wreck each time, and a Resurrection Bot #2911 took 11 area orders of 96 in
+        // 1,635 frames on wrecks 100-900 apart, each done in 1-6 s (the gate's game in memory, 2026-12-11, f=24706-26341,
+        // the churn stop). Its edge: the nearest wreck past which an armed foe we know reaches, the circle's centre
+        // counted from this wreck
+        let reach = self.world.own.get(&bid).and_then(|o| self.def(o.def)).map_or(0.0, |d| d.build_distance);
+        let foe = self
+            .world
+            .enemies
+            .values()
+            .filter_map(|e| self.def(e.def).filter(|d| d.is_armed()).map(|d| (e.pos.d2(&p) - d.range_ground).max(0.0)))
+            .fold(f32::INFINITY, f32::min);
+        let known = self.feats_known.borrow().0.clone();
+        let map = self.map_feats.borrow();
+        let near: Vec<(f32, bool)> = known
+            .into_iter()
+            .filter(|x| *x != f)
+            .map(|x| (g.feature_pos(x).d2(&p), map.contains(&x)))
+            .filter(|q| q.0 < foe && (lead_rate.is_none() || q.0 <= reach))
+            .collect();
+        let reach = if lead_rate.is_none() {
+            near.iter().filter(|q| !q.1).map(|q| q.0).fold(reach, f32::max)
         } else {
-            if self.chain(g, bid, "job") {
+            let wall = near.iter().filter(|q| q.1).map(|q| q.0).fold(f32::INFINITY, f32::min);
+            near.iter().filter(|q| !q.1 && q.0 < wall).map(|q| q.0).fold(0.0, f32::max)
+        };
+        drop(map);
+        let area = !raise && (lead_rate.is_none() || reach > 0.0);
+        if self.chain(g, bid, "job") {
+            if area {
+                g.reclaim_area(bid, p, reach, 0);
+            } else if raise {
+                g.resurrect_feature(bid, f, 0);
+            } else {
                 g.reclaim_feature(bid, f, 0);
             }
         }
-        let queued = vec![p];
+        let mut queued = vec![p];
+        if area {
+            let known = self.feats_known.borrow().0.clone();
+            let map = self.map_feats.borrow();
+            queued.extend(
+                known
+                    .into_iter()
+                    .filter(|x| *x != f && !map.contains(x))
+                    .map(|x| g.feature_pos(x))
+                    .filter(|q| q.d2(&p) <= reach),
+            );
+        }
         let raises: Vec<(Vec3, i32)> = if raise { vec![(p, f)] } else { Vec::new() };
         // one wreck at a time: the builder's idle when this one is in is the event that weighs the next, on the wrecks as they
         // are then, and that search is the check (`wreck_rate` keeps this one's rate until it). Queued all at once, the chain
@@ -8483,6 +8832,17 @@ impl Brain {
         // the watch looks at it from the next frame (`watch_wake`)
         self.watch_wake = self.watch_wake.min(g.frame + 1);
         self.claims.push((j.def, j.pos, bid));
+        // a kept lab site under the claimed building is no site: the claim takes that ground as a building put up does
+        // (`forget_ground`). Kept, the Advanced Bot Lab's site was given out at (1608,2696) 44 frames after an Advanced
+        // Vehicle Plant was claimed there, and the two builders were sent to one ground (the gate's game in memory,
+        // 2026-12-11, f=19847 and f=19891)
+        if let Some(on) = self.def(j.def).filter(|d| !d.mobile).map(|d| crate::brain::site::body(d, j.pos, 0)) {
+            self.lab_sites.borrow_mut().retain(|e| {
+                self.def(e.0).is_none_or(|ld| {
+                    !crate::brain::site::body(ld, e.2, e.3).overlaps(&on) && !crate::brain::site::lane(ld, e.2, e.3).overlaps(&on)
+                })
+            });
+        }
         self.leave_claim.remove(&bid);
         let cost = self.def(j.def).map(|d| d.cost_m).unwrap_or(0.0);
         let worth = self
@@ -9445,7 +9805,7 @@ impl Brain {
                     let (back, won) = if towered {
                         (0.0, 0.0)
                     } else {
-                        self.retake(s.pos, &raid, held)
+                        self.retake_memo(s.pos, &raid, held)
                     };
                         (held, towered, back, won, self.spot_life(g, s.pos, d))
                     },
@@ -9893,6 +10253,12 @@ impl Brain {
         if was != Some(spot_key) {
             let _t = TimeOnDrop::new(self, "spot_news");
             self.spot_news.set((n + 1, Some(spot_key)));
+        }
+        let hold_key = self.hold_news_key();
+        let (n, was) = self.hold_news.get();
+        if was != Some(hold_key) {
+            let _t = TimeOnDrop::new(self, "hold_news");
+            self.hold_news.set((n + 1, Some(hold_key)));
         }
         let (n, was) = self.news.get();
         if was != Some(key) {
@@ -10414,6 +10780,24 @@ pub fn seconds(frames: i32) -> f32 {
     frames as f32 / FPS
 }
 
+/// Whether calls are counted by the part they were entered from (`ANV_PARENTS` set, for `examples/decide.rs` only): read
+/// once a run
+fn parents_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("ANV_PARENTS").is_some())
+}
+
+thread_local! {
+    /// Calls of each part by the part it was entered from, while `ANV_PARENTS` is set: which decision drives a part's
+    /// count (perf_check's bound of 250 calls a game second, all parts together)
+    static PARENTS: std::cell::RefCell<std::collections::BTreeMap<(&'static str, &'static str), u64>> = Default::default();
+}
+
+/// Takes the calls counted by (parent, part) since the last take (`ANV_PARENTS`)
+pub fn take_parents() -> std::collections::BTreeMap<(&'static str, &'static str), u64> {
+    PARENTS.with(|p| std::mem::take(&mut *p.borrow_mut()))
+}
+
 /// Adds the time from its making to its drop to a part of the job search (each option's turn of the loop, whatever
 /// `continue` ends it)
 pub(crate) struct TimeOnDrop<'a>(
@@ -10429,7 +10813,16 @@ pub(crate) struct TimeOnDrop<'a>(
 impl<'a> TimeOnDrop<'a> {
     /// Times `name` until dropped; while it runs, the engine queries asked are counted under it too (`asked`).
     pub fn new(b: &'a super::Brain, name: &'static str) -> Self {
-        b.scope.borrow_mut().push(name);
+        // work done for no engine event is unbound (`cause`)
+        crate::cause::check(name);
+        {
+            let mut s = b.scope.borrow_mut();
+            if parents_on() {
+                let parent = s.last().copied().unwrap_or("-");
+                PARENTS.with(|p| *p.borrow_mut().entry((parent, name)).or_insert(0) += 1);
+            }
+            s.push(name);
+        }
         let prev = crate::tape::scope_enter(name);
         TimeOnDrop(b, name, std::time::Instant::now(), crate::tape::engine_so_far(), prev)
     }

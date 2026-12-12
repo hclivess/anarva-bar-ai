@@ -585,7 +585,23 @@ impl Brain {
         // and the buildings other builders are on their way to put up (`claims`): each site tested against what stood
         // alone, two closed a ring between them (vs98 21:00: a Construction Turret at (1656,3912) and its neighbours,
         // 8 pockets from 1)
-        v.extend(self.claims.iter().filter_map(|c| self.def(c.0).filter(|u| !u.mobile).map(|u| body(u, c.1, 0))));
+        // A lab claimed is one body, at the facing its site was chosen with: the kept site above already holds it, and a
+        // lab claimed elsewhere faces as `lab_facing` kept it. Added again at facing 0, the Advanced Bot Lab walked to by
+        // its builder stood twice in the ground, and its own ghost with a Construction Turret beside it read as a wall: the
+        // site was dropped and the lab ordered again elsewhere, read as a second lab (the gate's game in memory, gate_ch13:
+        // `build armalab at (1928,2696)` f=25069, a turret at (1832,2696) f=25650, the site dropped, the lab at (2088,2472)
+        // f=26893; the `duplab` stop at 14:56)
+        v.extend(self.claims.iter().filter_map(|c| {
+            let u = self.def(c.0).filter(|u| !u.mobile)?;
+            if !u.factory {
+                return Some(body(u, c.1, 0));
+            }
+            if self.lab_sites.borrow().iter().any(|e| e.0 == c.0 && e.2.d2(&c.1) < 1.0) {
+                return None;
+            }
+            let face = self.lab_facing.borrow().iter().find(|e| e.0.d2(&c.1) < 1.0).map_or(0, |e| e.1);
+            Some(body(u, c.1, face))
+        }));
         v
     }
 
@@ -745,6 +761,30 @@ impl Brain {
         lanes.extend(self.lab_sites.borrow().iter().filter_map(|e| {
             self.def(e.0).map(|ld| [body(ld, e.2, e.3), lane(ld, e.2, e.3)])
         }).flatten());
+        // and off the buildings other builders are on their way to put up (`claims`): the engine knows nothing there until
+        // the frame goes up, so its search and `can_build_at` passed the claimed site to every builder that asked before
+        // the first arrived. `own_bodies` held the claim for the wall test only; the site itself was never off it: 17
+        // builders were sent to one Solar at (1416,2312) in 350 frames, from as far as (3277,3503), 14 of them standing
+        // with nothing to draw at f=19800 while the energy forecast counted each one building it (the gate's game in
+        // memory, 2026-12-11, f=19141-19488; the forecast's draw 1,226 e/s against 837 used, 9:00-15:00)
+        // A lab claimed holds its door lane too, at the facing its site was chosen with (`lab_facing`), as a kept site does
+        // above: held by its body alone, a Construction Turret placed for the Advanced Bot Lab its builder was walking to
+        // stood in the lab's lane, and the lab was ordered again elsewhere (the gate's game in memory, gate_ch13: lab
+        // `(1928,2696)` ordered f=25069, the turret `nano@1832,2696` f=25516, the lab at (2088,2472) f=26893)
+        lanes.extend(
+            self.claims
+                .iter()
+                .filter_map(|c| self.def(c.0).filter(|u| !u.mobile).map(|u| (u, c.1)))
+                .flat_map(|(u, at)| {
+                    let face = if u.factory {
+                        self.lab_facing.borrow().iter().find(|e| e.0.d2(&at) < 1.0).map_or(0, |e| e.1)
+                    } else {
+                        0
+                    };
+                    let b = body(u, at, face);
+                    if u.factory { vec![b, lane(u, at, face)] } else { vec![b] }
+                }),
+        );
         // and off the metal spots, unless it is the extractor: the engine's search passes a spot's ground to any building,
         // and a Solar or a lab put there holds the spot from every extractor (sim op_x f=271: the Bot Lab at (1296,3776)
         // on the spot at (1256,3704)). The ground is the largest extractor's footprint about the spot, the upgrade's too

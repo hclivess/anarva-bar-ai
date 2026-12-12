@@ -180,6 +180,14 @@ Read per reload, 13 Tumbleweeds counted `dps=2173` each and their front 40,524 a
 `kamikaze` branch: one blast per life, scaled by the share of its approach it lives through). Still blind: the
 self-destruct blast's own def (`UnitDef_getSelfDExplosion`) is not asked, as the recorded tapes hold no answer to it.
 
+### Exposed 2026-12-11 (an anti-nuke fires at missiles only, sim rb2a)
+
+The engine's interceptor flag (`WeaponDef_getInterceptor`, non-zero on an anti-nuke's rocket) was never asked. Read as
+an ordinary gun, the in-memory Fortitude shot our commander dead at (4097,1745) and a Juno (rb2a f=48598, f=49244, the
+game lost at 27:22), and every count of their towers' dps took the anti-nukes in. `defs.rs` now asks it per weapon and
+zeroes an interceptor's damage to units. The tapes already held the answer (every weapon's facts are asked by the
+tape's weapon pass); `tools/gen_tape.py` was run again so the replay's table hands it out.
+
 ### Known 2026-12-06 (a building seen stays where it was, sim self92)
 
 - An enemy building leaves `e.los`/`e.radar` when out of sight but stays in `world.enemies` until it is seen gone or
@@ -225,7 +233,7 @@ build step and 14 more on the first lab (it lands at 0:22.0 in memory, 0:23.0 in
 decision.
 
 The world the brain plays in memory answers every question the brain asks (solo01, self01: no unanswered callback),
-but some of the game is not modelled, so a decision that rests on these can't be judged there: features (geothermal vents (a feature): a vent-only kind stands only where the tape's engine gave it a site (`Map_findClosestBuildSite`), none on Comet Catcher Remake 1.8; before 2026-12-06 Geothermals stood anywhere (self73: 92 of them); rocks and
+but some of the game is not modelled, so a decision that rests on these can't be judged there: features (an area reclaim or raise takes only the wrecks in its circle, the nearest first; the engine's also takes the rocks and trees in it; geothermal vents (a feature): a vent-only kind stands only where the tape's engine gave it a site (`Map_findClosestBuildSite`), none on Comet Catcher Remake 1.8; before 2026-12-06 Geothermals stood anywhere (self73: 92 of them); rocks and
 trees: `getFeaturesIn` gives the wrecks only (modelled since 2026-12-08: a death's wreck, its reclaim and its raise, the raise's
 energy in the team's books); a unit's reclaim is modelled since 2026-12-06, its health going and its metal back at the end; a finished unit's repair since 2026-12-09, its health back at the builder's `build_speed / buildTime` a second, free, the order done when whole: before it the order was dropped at once and the builder re-weighed every slow update, sim bb27), pathing (`PATH_INIT` gives the straight line, from any start: a walk from ground a unit can't stand on, which the engine leaves empty, is answered, so the raid origin `raid_from` of 2026-12-05 can't be judged there), terrain
 and slope at build sites, acceleration and turning, weapon accuracy and projectile flight, water beyond depth (a site
@@ -239,7 +247,7 @@ new extractor's make at once, where the engine answers the last two slow updates
 half, and only once BAR activates it. The two-update sum is modelled now (`play.rs` `made_hist`, sim op119 reproduced vs112's
 opening); the activation's delay is still unmodelled. The orders' net delay is modelled at its floor of one frame
 (gate14); the engine's measured delay is still to come. Since the world runs on events (2026-12-07): a build or a stall is paid as a share of the
-span's flow where the engine pays each builder's step whole or not at all (one frame's drift under a shortage; at an empty energy store the engine's slow-update cycle is played through since 2026-12-08, `cycle_paid`, sim t2h; the decision model `sim.rs` shares it in rounds since 2026-12-10, each running builder one step a round in creation order and the last round by its part, set against v1a42 by `sim_check`), and a
+span's flow where the engine pays each builder's step whole or not at all (one frame's drift under a shortage; at an empty energy store the engine's slow-update cycle is played through since 2026-12-08, `cycle_paid`, sim t2h, and at an empty metal store since 2026-12-12, sim rd15b; the decision model `sim.rs` shares it in rounds since 2026-12-10, each running builder one step a round in creation order and the last round by its part, set against v1a42 by `sim_check`), and a
 walk is planned at its order along a straight line, so a target that moves is followed only at the walker's next look. Each is listed in the README (*play*) and closes when the world models it, checked with
 `play_check.py` against a recorded game.
 
@@ -309,7 +317,7 @@ A hit from an attacker we can't see still names its weapon (`SUnitDamagedEvent.w
 an id out of our sight and radar tells nothing of where it stands: "unseen" is that, not `attacker < 0`, which heard
 nothing in rs133 while a Guardian killed 15 Tidals at 0% sight). A player sees the beam come out of the dark and knows a tower is there. When only
 buildings carry that weapon, `Brain::hear_shot` keeps a ghost of the costliest of them: the building cells within the
-weapon's reach of every such hit, less every bit of ground our units have looked at since. Its middle cell goes into
+weapon's reach of every such hit, on the line the event's direction points along (within one footprint; the engine sends `dir` toward the shooter's error position, seen or not), less every bit of ground our units have looked at since. A hit whose line misses every cell left starts the ghost again from it (the radar error bends the line). Spread over the whole disc, the gate's game in memory (2026-12-11) placed Punishers 400 from the hit while they fired from 1,300. Its middle cell goes into
 `world.enemies` (a negative id), so the attack valuation's `on_way`/`approach`/`cover` count it. It goes when a seen
 unit of that def stands in its cells or no cell is left. Log `[ANV-HEARD]`. rs132: a Twin Guard and a Guardian, never
 seen, killed ~14 Pawns in two attacks on the same place (9:34, 12:00).
@@ -425,5 +433,5 @@ getter away. What the first games needed:
   gravity and heightMod come from the weapon def.
 - **Whether the shot clears the ground** (`Weapon::path_clear`): the low cannon arc, or the straight line, tested against
   `Map_getElevationAt` every map square. In rs248 the Hammers' arc ran into the slope in 640 contacts, 567 of them without a
-  shot. Units now step to the nearest place they can fire from (`[ANV-STEP]`, `microShort`/`microStepped` in `[ANV-CHECK]`).
+  shot. Units now step to the nearest place they can fire from (`[ANV-STEP]`, `microShort`/`microStepped` in `[ANV-CHECK]`), and an idle unit with nothing in reach steps to its own reach of a known gun that outreaches it (sim hr1b: a Punisher on radar killed 178 units in 15 minutes, never aimed at).
 - Still blind: cylinder targeting (`cylinderTargeting`) is not in the AI interface; read from the analyzer widget only.

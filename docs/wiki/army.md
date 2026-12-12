@@ -461,6 +461,14 @@ Owner: "army moves one by one", "your formations are shit" (rs228: more members 
   403 attack lines against 256 (median wait 28 s against 66). One already holding keeps its first hold (rs229), unless
   that spot is in reach of their armed buildings: `hold_at` steps it out of each tower's ground range plus its own radius
   (vs100 16:27-21:30: 60 held at the LLT/HLLT belt, 59 dead, `killed=0`); `out_of_reach=` counts those stepped.
+- **Into a tower's reach together:** a member whose place is in the reach of a known armed building that outranges it
+  holds at the edge until the last member so bound is within a tick of its own edge (`together=`). All towers are one
+  front, each member timed to the first reach it enters: held by tower, a member last for one tower and not for another
+  held at the second's edge, and the first waited for it forever (sim rc0b 23:00-30:00: 777 of 999 big-army ticks with
+  70% holding, a Rocketeer standing at the wave's start for over a minute).
+- **A place is recorded as sent only when the unit carries it:** `army_move` may hold a repeat inside the unit's 10 s
+  and says so; recorded anyway, the wave's slowest member was never sent again (sim rb8a f=26947-27037, `d=3123
+  was=3123 sent=0`).
 - **Tumbleweeds** (a unit whose weapon is its death) stand out of their blast's reach of our commander (army.rs:5205-5246;
   rs241: our own Tumbleweeds' chain of blasts killed the commander at full health).
 - A retreat has no formation: every member moves home at its own speed.

@@ -7,8 +7,38 @@ use super::{Brain, FPS, SLOW};
 use crate::defs::Def;
 use crate::game::{Game, Vec3};
 
+/// The owner's hard gate on the army's decisions (2026-12-11: "you are allowed to redecide every 10 seconds max"): its
+/// mode and place stand at least this long once made, 10 game seconds at 30 frames a second; the owner's number, a gate
+/// (AUDIT.md)
+pub const REDECIDE_FRAMES: i32 = 10 * 30;
+
 /// each member: where it is sent, whether it holds for the slowest, its distance to its place, and its place in the formation
 type Places = Vec<(i32, Vec3, bool, f32, Vec3)>;
+
+/// The attack's value, each raider's best meeting place and the raids, for the body they were worked out on (`army_loop`)
+pub(crate) type Att = (
+    Option<(f32, Vec3, &'static str)>,
+    String,
+    (f32, usize),
+    String,
+    (f32, Vec3, [f32; 5]),
+);
+pub(crate) type Rd = (
+    i32,
+    i32,
+    i32,
+    i32,
+    bool,
+    f32,
+    f32,
+    f32,
+    f32,
+    f32,
+    f32,
+    f32,
+    f32,
+);
+pub(crate) type Memo = (Vec<i32>, Att, Vec<(f32, f32, Rd)>, Vec<(f32, Vec3, String)>);
 
 /// An army tick's run cut short (`army_loop`): the members still to decide, the raiders already met, the posts given
 /// so far with their raiders, whether the army's own decision was taken, and the notes still to log
@@ -23,6 +53,12 @@ pub struct ArmyRun {
 
 #[derive(Default)]
 pub struct Army {
+    /// The last tick's attack weighing (`Memo`) and the news it was weighed on: their seen and armed generations and our
+    /// metal lost (`army_loop`)
+    pub kept: Option<((u64, u64, u32), Memo)>,
+    /// The attack weighing the body's standing decision was made on (`army_loop`): read back while the decision is held,
+    /// as no other choice can be carried out then
+    pub decided_att: Option<Att>,
     /// Whether this look has weighed the army whole, before any post standing from the last look is kept: a post was
     /// weighed against the body going out only when it was sent, and kept from then on before the attack was looked
     /// at, so the attack was weighed for what the posts left (v1a38 14:00-21:00: our army 5,991 metal against their
@@ -59,6 +95,10 @@ pub struct Army {
     pub members: BTreeSet<i32>,
     /// where each member was last sent by the body's formation (`form_up`)
     pub slot: BTreeMap<i32, Vec3>,
+    /// the frame and place each unit was last moved to (`Brain::army_move`): its place stands `REDECIDE_FRAMES` from then,
+    /// and the same place is not sent again while it walks there or stands at it; dropped
+    /// with the unit (`on_destroyed`)
+    pub moved_at: BTreeMap<i32, (i32, Vec3)>,
     /// each member's place in the formation at the last tick and the target it was for (a held member is sent where it
     /// stands, not there): the line keeps its members' places while its target holds (`form_up`), and a new order says
     /// its cause (`[ANV-FORM] why=`)
@@ -559,7 +599,12 @@ impl Brain {
             }
         };
         if den > 0.0 {
-            (flat + walks.iter().map(|&(c, life, close)| c * Self::walk_share(life, close, k)).sum::<f32>()) / den
+            (flat
+                + walks
+                    .iter()
+                    .map(|&(c, life, close, t)| c * Self::walk_share(life, close, self.def(t).map_or(k, |td| self.fire_shares(td, a, k))))
+                    .sum::<f32>())
+                / den
         } else {
             0.0
         }
@@ -569,7 +614,7 @@ impl Brain {
     /// never reaches), the mix's health, and for each target it must close on its term with the walk's two times
     /// (`reach_parts`). Kept so, a new count of `a` is a sum over the few kinds that out-range it; keyed by the count,
     /// every count the opening's plans tried was the whole mix weighed again (perf tape v1a42 1:00: 36 ms a frame)
-    fn dps_vs_now(&self, a: &Def, mix: &[(i32, f32)], gives: bool) -> (f32, f32, std::rc::Rc<[(f32, f32, f32)]>) {
+    fn dps_vs_now(&self, a: &Def, mix: &[(i32, f32)], gives: bool) -> (f32, f32, std::rc::Rc<[(f32, f32, f32, i32)]>) {
         let (mut flat, mut den) = (0.0, 0.0);
         let mut walks = Vec::new();
         for &(t, w) in mix {
@@ -577,7 +622,7 @@ impl Brain {
                 let c = w * td.health * self.defs.dps_n(a, td, w);
                 match self.reach_parts(a, td, w, gives) {
                     Ok(r) => flat += c * r,
-                    Err((life, close)) => walks.push((c, life, close)),
+                    Err((life, close)) => walks.push((c, life, close, t)),
                 }
                 // a unit fires on what it can hurt: its damage spreads over those targets' health, not the whole mix's.
                 // Spread over all of ours, a Crasher (it hits aircraft only) read weak against our Banshees as our
@@ -628,6 +673,22 @@ impl Brain {
         Err((a.health / incoming, turn + left / over))
     }
 
+    /// How many lives of one `a` the fire of `t` must take to kill `walkers` of `a` walking at it together: the walkers,
+    /// less what one shot's blast takes beyond its target (`dps_n` over `dps`). Shared one each, sixty Pawns lived sixty
+    /// times one Pawn's life under a Goliath's shells, though each 900 shell (area 130) took several: 54 Pawns read
+    /// 20,437 against two Goliaths and Fidos (range 650, no walk) 14,278 (v1a52 25:00, `decide --labs`), and Goliaths
+    /// killed 109 of ours, 32,704 metal, Hammers 49 of them for no Goliath (deep capture: 627 dps a shooting second on
+    /// massed Hammers, 257 on one)
+    pub fn fire_shares(&self, t: &Def, a: &Def, walkers: f32) -> f32 {
+        let one = self.defs.dps(t, a);
+        let all = self.defs.dps_n(t, a, walkers.max(1.0));
+        if one > 0.0 && all > one {
+            walkers * one / all
+        } else {
+            walkers
+        }
+    }
+
     /// The share of its life a walker fires: its life alone times the walkers that share the fire, less the walk
     fn walk_share(life: f32, close: f32, walkers: f32) -> f32 {
         let life = life * walkers.max(1.0);
@@ -653,7 +714,7 @@ impl Brain {
     pub fn in_reach_n(&self, a: &Def, t: &Def, shooters: f32, walkers: f32) -> f32 {
         match self.reach_parts(a, t, shooters, true) {
             Ok(r) => r,
-            Err((life, close)) => Self::walk_share(life, close, walkers),
+            Err((life, close)) => Self::walk_share(life, close, self.fire_shares(t, a, walkers)),
         }
     }
 
@@ -722,9 +783,21 @@ impl Brain {
             .filter(|e| e.los && !e.building && mobile(e.def))
             .map(|e| (e.def, e.pos))
             .collect();
+        // the armed enemies in sight, with their reach: a unit of ours inside one's reach is in a fight, and how it stands
+        // there is the spacing their blasts meet (below, `in_fight`)
+        let guns: Vec<(Vec3, f32)> = self
+            .world
+            .enemies
+            .values()
+            .filter(|e| e.los)
+            .filter_map(|e| self.def(e.def).filter(|d| d.is_armed()).map(|d| (e.pos, d.range_ground)))
+            .filter(|g| g.1 > 0.0)
+            .collect();
+        let in_fight = |p: &Vec3| guns.iter().any(|(q, r)| p.d2(q) <= *r);
+        let mut fought: std::collections::BTreeMap<i32, Vec<f32>> = Default::default();
         let mut near: Vec<f32> = Vec::new();
         let mut by: std::collections::BTreeMap<i32, Vec<f32>> = Default::default();
-        for side in [&ours, &theirs] {
+        for (s, side) in [&ours, &theirs].into_iter().enumerate() {
             for (i, (def, p)) in side.iter().enumerate() {
                 let d = side
                     .iter()
@@ -735,6 +808,9 @@ impl Brain {
                 if d < f32::MAX {
                     near.push(d);
                     by.entry(*def).or_default().push(d);
+                    if s == 0 && in_fight(p) {
+                        fought.entry(*def).or_default().push(d);
+                    }
                 }
             }
         }
@@ -747,7 +823,7 @@ impl Brain {
         if near.is_empty() {
             return (0.0, Default::default(), Default::default());
         }
-        let n_of: std::collections::BTreeMap<i32, usize> = by.iter().map(|(d, v)| (*d, v.len())).collect();
+
         // our fighters fight where `form_up` puts them: a blast and a body apart from the next (`gap` there), however
         // they stand while gathered. Read from the gathered army, 20 Pawns 20 apart at home took a Leveler's shell (aoe
         // 72) as 12 hits, dps=1385 against 117 for one, and the army read even with half its metal of theirs and stayed
@@ -755,17 +831,33 @@ impl Brain {
         // was the defend's own, so the reading held itself
         let blast = self.their_blast();
         let theirs_def: std::collections::BTreeSet<i32> = theirs.iter().map(|x| x.0).collect();
+        //
+        // ...as they stand under fire, once a look sees them there: inside the reach of an armed enemy, the gaps of those
+        // of the kind in it are the ones a blast meets. Taken as `form_up`'s gap always, every shell read as hitting one
+        // unit, while in v1a52 a Goliath's hit 2.1 of ours a shooting second (up to 10) and a Catapult's 2.2 in v1a51 (deep
+        // capture, `d_dmg` victims by shooter and second); 54 Pawns then read above 10 Fidos against two Goliaths
+        // (`decide --labs`, 25:00), and Goliaths killed 109 of ours, 32,704 metal
         let fights = |k: i32| {
             self.def(k)
                 .filter(|d| d.is_armed() && !d.builder && !theirs_def.contains(&k))
                 .map(|d| (2.0 * d.radius).max(blast + d.radius))
         };
+        // the samples a kept look is set against (`spacing_kept`): for our fighters, those seen under fire only, so a fight's
+        // picture is kept through the gathered looks after it (owner, 2026-12-11: what drives the losses is the AI's own
+        // judgement), and the `form_up` gap stands until one is seen
+        let n_of: std::collections::BTreeMap<i32, usize> = by
+            .iter()
+            .map(|(d, v)| (*d, if fights(*d).is_some() { fought.get(d).map_or(0, |f| f.len()) } else { v.len() }))
+            .collect();
         (
             median(&mut near),
             by.into_iter()
                 .map(|(d, mut v)| {
                     let m = median(&mut v);
-                    (d, fights(d).map_or(m, |g| m.max(g * g)))
+                    match fought.get_mut(&d).filter(|f| f.len() > 1) {
+                        Some(f) => (d, median(f)),
+                        None => (d, fights(d).map_or(m, |g| m.max(g * g))),
+                    }
                 })
                 .collect(),
             n_of,
@@ -1403,10 +1495,10 @@ impl Brain {
         idle.max(rate * d.value(self.defs.e_per_m) / m.max(f32::EPSILON))
     }
 
-    /// What a kind of ours has done against what they field now, in this game: for each of their kinds, its metal
-    /// destroyed per metal lost against that kind, with one unit of it at an even exchange as what is known before the
-    /// two have met (a pairing that never met reads 1: the forecast stands; one unit's outcome moves it by half); the
-    /// pairings weighed by the metal they hold of each kind (`enemy_mix`). The lab's forecast for the kind is weighed
+    /// What a kind of ours has done against what they field now, in this game: its metal destroyed per metal lost over
+    /// the pairings with each of their kinds, with one unit of it at an even exchange as what is known before the two
+    /// have met (a pairing that never met reads 1: the forecast stands; one unit's outcome moves it by half), each
+    /// pairing weighed by the metal they hold of that kind (`enemy_mix`). The lab's forecast for the kind is weighed
     /// by it. The exchange itself, not the exchange over our whole army's: taken over the army's, a kind read above 1
     /// whenever the rest lost worse, and no record could say a whole tier loses (v1a37 27:45: `armjanus ... did=1.19`
     /// with 50 of 51 Januses dead, 13 to Tzars, 9 to Banishers, 7 to Tigers, 7 to Karganeths, the army at 10,272
@@ -1440,8 +1532,13 @@ impl Brain {
             } else {
                 unseen * m / all_m.max(f32::EPSILON)
             };
-            sum += m * (kd + c) / (kl + theirs + c);
-            w += m;
+            // what the kind destroys against what it loses over the whole mix, each pairing weighed by the metal they
+            // hold of it: the ratio of the sums, not the mean of each pairing's ratio. Averaged, the kinds that cannot
+            // shoot back outvoted the one that kills it: 138 Banshees made 15:00-26:00, 84 dead to Slashers, ~4,000
+            // destroyed for 24,000 lost, and the record read `armkam ... did=1.44` while Pillagers that never fire at
+            // air held 3,290 of the mix's 6,600 at 1.00 each (sim rc2a f=36030, `cormistx8.1 corraidx14.0`)
+            sum += m * (kd + c);
+            w += m * (kl + theirs + c);
         }
         if w > 0.0 {
             sum / w
@@ -2270,12 +2367,7 @@ impl Brain {
                     // walked, and the raider given as its target: an attack-move lets the engine pick on the way (owner,
                     // 2026-12-04: "army should not use attack move, thats very noob")
                     self.army_move(g, u, e.pos, "hunt");
-                    if self.aim.get(&u) != Some(&e.id) {
-                        if self.chain(g, u, "hunt") {
-                            g.set_target(u, e.id);
-                        }
-                        self.aim.insert(u, e.id);
-                    }
+                    self.aim_unit(g, u, e.id, "hunt");
                     e.pos
                 }
             };
@@ -2481,12 +2573,7 @@ impl Brain {
                     for (u, p, _, reach) in own {
                         match target {
                             Some((id, ..)) if p.d2(&spot) <= reach + footprint => {
-                                if self.aim.get(&u) != Some(&id) {
-                                    if self.chain(g, u, "raid") {
-                                        g.set_target(u, id);
-                                    }
-                                    self.aim.insert(u, id);
-                                }
+                                self.aim_unit(g, u, id, "raid");
                             }
                             _ if self.army.raid_leg.is_none() && g.unit_order_count(u) == 0 && p.d2(&spot) > reach => {
                                 self.army_move(g, u, spot, "raid");
@@ -3470,7 +3557,12 @@ impl Brain {
         order.sort_by(|&a, &b| side(a).total_cmp(&side(b)));
         // the gap between two neighbours' centres: their bodies, or a blast on one not reaching the other
         let gap = |a: &Def, b: &Def| (a.radius + b.radius).max(blast + a.radius.max(b.radius));
-        let reach = |d: &Def| d.range_ground.max(d.radius);
+        // a member that cannot shoot ground (a Falcon: `range_ground` 0) adds nothing to the fight at the target, so it
+        // stands behind the deepest row that can, over the body its guns cover from their air. Placed at its reach of 0,
+        // its place was the target itself: the gate game's Falcons led every attack into their tower line, 53 of 135
+        // units lost 13:20-17:00 (sim gate 2026-12-11, #2771 hit by three towers within 10 s at (4450,1525))
+        let deep = us.iter().map(|x| x.2.range_ground).fold(0.0, f32::max);
+        let reach = |d: &Def| if d.range_ground > 0.0 { d.range_ground.max(d.radius) } else { deep + d.radius };
         // a body larger than the target's half circle holds spreads over what stands about it, as a player's army spreads
         // over a base: each further enemy, nearest the target first, takes the members nearest it on its own half circle,
         // as many as that holds. Kept on the target alone, 96 of 102 stood in rows beyond their reach of it while the
@@ -3999,30 +4091,14 @@ impl Brain {
         // leaves the body as it was, and the next pass valued every target and every raider at every building again - once
         // per raider skipped, the square of the raiders (rs266 37:00 replayed: 73 skips a tick, `army.attack=97/89` and
         // `army.raiders=166/89` ms/passes in one 292 ms frame). Only `covered` grows between such passes, and it only filters
-        type Att = (
-            Option<(f32, Vec3, &'static str)>,
-            String,
-            (f32, usize),
-            String,
-            (f32, Vec3, [f32; 5]),
-        );
-        type Rd = (
-            i32,
-            i32,
-            i32,
-            i32,
-            bool,
-            f32,
-            f32,
-            f32,
-            f32,
-            f32,
-            f32,
-            f32,
-            f32,
-        );
-        type Memo = (Vec<i32>, Att, Vec<(f32, f32, Rd)>, Vec<(f32, Vec3, String)>);
-        let mut memo: Option<Memo> = None;
+        // kept from the last tick while nothing of theirs was seen or gone and none of ours lost since (`Army::kept`): the
+        // same news the attack's hold already trusts (`Army::held`). Weighed again on every wake, the army weighed every
+        // target on every tick of a fight: in minute 14 of v1a42 replayed it held no tick (`army.held=0/1`), was woken 59
+        // times, 22 of them by a hit on one of ours alone (`army.wake.damaged`), and weighed 1,508 targets (`att.eval`);
+        // all parts together 75,555 calls that minute against the 15,000 bound (owner, 2026-12-10: "NOT MORE THAN 250
+        // WHATEVER PER SECOND"). A hit changes no count, no place of theirs and no loss: what it takes shows as a loss
+        let key0 = (self.world.enemy_gen, self.world.armed_gen, self.world.lost_m.to_bits());
+        let mut memo: Option<Memo> = self.army.kept.take().filter(|k| k.0 == key0).map(|k| k.1);
         // the pass that must weigh the attack for the body as it now is (`sub` below)
         let mut fresh = false;
         // the frame's own: the groups read only their units and the clock, the same for every pass below
@@ -4105,7 +4181,7 @@ impl Brain {
             out
         };
         let mut seen = self.army_looks.get();
-        loop {
+        'pass: loop {
             self.time_part("army.icpt", &mut tp);
             // the targets the last pass weighed (`army_share`)
             let weighed = self.army_looks.get() - seen;
@@ -4777,6 +4853,16 @@ impl Brain {
             // it). Gated on the whole estimated army, ours never left: rs100 attack=0 all game, ours 3591 against a real
             // 2890 at 10:00 and BARb's buildings 6055 (19080 by 17:00, its income 75 to our 35), the estimate `budget=7115`
             self.time_part("army.carried", &mut tp);
+            // the body's decision stands `REDECIDE_FRAMES` once made (owner, 2026-12-11, the `redecide` gate), and it stands on
+            // the attack weighed when it was made: inside that time no other target or mode is carried out, so weighing every
+            // target again decides nothing. Weighed afresh at every army round, the attack was 3,800 calls of the 69,335 in
+            // minute 14 of the gate tape v1a42 replayed (`att.path`, `att.cover`, `att.eval`, `att.guard`, `army.route`, 760
+            // each, 59 rounds a minute, most of them inside a held decision). The raiders, posts and hunts are still weighed
+            // fresh each round: they are not held by it
+            let held_att: Option<Att> = (self.army.target.is_some() && f - self.army.order_frame < REDECIDE_FRAMES)
+                .then(|| self.army.decided_att.clone())
+                .flatten();
+            let skip = same || held_att.is_some();
             let fe_all = self.enemy_force();
             let meet = self.meet_secs();
             let standing_m: f32 = self
@@ -4855,7 +4941,7 @@ impl Brain {
                 .world
                 .enemies
                 .values()
-                .filter(|_| !same)
+                .filter(|_| !skip)
                 .filter(|e| self.def(e.def).is_some_and(|d| !(d.is_armed() && d.mobile)))
                 .map(|e| (e.pos, e.def, false, e.id))
                 .collect();
@@ -4872,7 +4958,7 @@ impl Brain {
                 .world
                 .enemies
                 .values()
-                .filter(|_| !same)
+                .filter(|_| !skip)
                 // a jammer's at what it was measured to cost us while it stood (`hid_worth`): v1a52's Castro hid the
                 // shooters of 14,310 metal of ours and was weighed as a target once, at `taken=0`
                 .filter_map(|e| self.def(e.def).map(|d| (e.id, self.kill_worth(g, d, e.pos, their_bp) + self.hid_worth(e, d, g.frame))))
@@ -4905,7 +4991,7 @@ impl Brain {
                 .world
                 .enemies
                 .values()
-                .filter(|_| !same)
+                .filter(|_| !skip)
                 .filter(|e| e.def != self.their_com)
                 .filter_map(|e| self.def(e.def).filter(|d| !d.mobile))
                 .map(|d| d.value(self.defs.e_per_m))
@@ -4920,7 +5006,7 @@ impl Brain {
                 .world
                 .enemies
                 .values()
-                .filter(|_| !same)
+                .filter(|_| !skip)
                 .filter_map(|s| {
                     self.def(s.def)
                         .filter(|sd| !sd.mobile && sd.is_armed())
@@ -4961,7 +5047,7 @@ impl Brain {
                         kinds.push((e.def, 1.0));
                     }
                 }
-                if same || armed_m <= 0.0 {
+                if skip || armed_m <= 0.0 {
                     Force::default()
                 } else {
                     let seen_t = force_us(&kinds);
@@ -4992,18 +5078,18 @@ impl Brain {
                 .world
                 .enemies
                 .values()
-                .filter(|_| !same)
+                .filter(|_| !skip)
                 .filter_map(|e| self.def(e.def).map(|d| (e.pos, d.los.max(d.radar))))
                 .collect();
             // their armed buildings as the guard weighs them (by group, each group's share of its spread in reach): what
             // stands over a target whatever the walk or the time, the least any guard there holds
             let tower_groups: Vec<(i32, Vec3, f32, f32, f32)> = groups
                 .iter()
-                .filter(|_| !same)
+                .filter(|_| !skip)
                 .filter_map(|e| self.def(e.def).filter(|d| !d.mobile).map(|d| (e.def, e.pos, e.u, e.n, d.range_ground)))
                 .collect();
             let ours_s = ours.strength();
-            for &(at, def, unseen_com, eid) in if same { &[][..] } else { &cands[..] } {
+            for &(at, def, unseen_com, eid) in if skip { &[][..] } else { &cands[..] } {
                 let Some(d) = self.def(def) else { continue };
                 let is_com = def == self.their_com;
                 att.1 += 1;
@@ -5041,7 +5127,11 @@ impl Brain {
                 // only at what it has over that, and never on one as fast. Walked at as if it stood, 94 of ours chased a
                 // vehicle along the north edge, its place moving 46 a second west, and turned to another target when it
                 // got away (vs107 f=43027-43237: `attack (2782,452)` to `(2505,460)`, then `(3952,1008)`, 13 lost)
-                let flees = if is_com { 0.0 } else { self.def(def).filter(|d| d.mobile).map_or(0.0, |d| d.speed) };
+                // (their commander too: BARb's walks off from the army as any unit does, under its towers. Read as standing,
+                // every attack of the gate game's 16:40-27:00 went at it, `taken` 43k-85k for the game, `killed=0` each
+                // time; it was never caught, and we lost 52k walking under a Punisher at (5792,528) that killed 131
+                // (sim gate 2026-12-11, its place (6200,860), (6048,2449), (6205,1663) as the army came))
+                let flees = self.def(def).filter(|d| d.mobile).map_or(0.0, |d| d.speed);
                 // ...and it runs from what it sees: until the body is within its sight it stands or works on, and the body
                 // closes at its full speed; one caught inside our range before it sees us is not chased at all. Taken as
                 // running from the moment we set out, a constructor 2000 away read as 2-3 times as far as the tower line
@@ -5445,10 +5535,28 @@ impl Brain {
                         worst_loss.set(worst_loss.get().max(loss));
                         let wrecks = self.wreck_share * (loss + killed);
                         let field = wrecks * (2.0 * hold - 1.0);
-                        let v = (taken + killed + raiders - loss - home_lost + field) / t.max(1.0 / FPS);
+                        let v_on = (taken + killed + raiders - loss - home_lost + field) / t.max(1.0 / FPS);
+                        // - or the army comes back: their raid is seen landing in our base at `meet` (our base is in our sight),
+                        // and a player turns round and meets it with everything, the base open only for the walk back from where
+                        // the army stands then (`min(meet, t)`). What it finished before the raid landed it keeps; what it had
+                        // not reached it gives up. The raid is their choice, made only because we left - staying home, it
+                        // never comes - so the raiders our whole army kills are theirs lost against nothing: counted as a raid
+                        // that comes whatever we do, the army 6.6x theirs held home on `defend` 70% of the gate's game in
+                        // memory (2026-12-11, 19:00-30:00: `ours=58318 enemy=8794`, `corap#1085 taken=6401 killed=5124
+                        // home_lost=12561` and `home_lost=116242-185833` on every other target, 0 standing razed - for their
+                        // 8.8k army razing our 150k base over the whole trip there and back). Their reply is still the worse
+                        // for us (`out` against `home` below), so a target we would lose the fight at is no better for it
+                        let back = meet.min(t).max(0.0);
+                        let (fire_b, _) = home_force.raided(&rest, back);
+                        let lost_b = (rest.dps * fire_b * m_per_hp).min(standing_m);
+                        let (_, dead_b) = stay.raided(&rest, (away - meet - back).max(0.0));
+                        let raiders_b = their_army_m * (rest.hp / fe_all.hp.max(f32::EPSILON)).min(1.0) * dead_b;
+                        let done = meet >= t + t_fight;
+                        let v_back = (if done { taken + killed + field - loss } else { 0.0 } + raiders_b - lost_b) / t.max(1.0 / FPS);
+                        let (v, home_lost, raiders) = if v_back > v_on && rest.dps > 0.0 { (v_back, lost_b, raiders_b) } else { (v_on, home_lost, raiders) };
                         let home_s = home_force.strength();
                         let rest_s = rest.strength();
-                        let why = format!("taken={taken:.0} killed={killed:.0} loss={loss:.0} home_lost={home_lost:.0} raiders={raiders:.0} home={home_s:.0}/{rest_s:.0} raid_t={raid_t:.0} army_m={army_m:.0} keep={keep:.2} approach={approach:.0} t={t:.0} seen={react:.0} t_fight={t_fight:.0} reinf={:.0} razed={razed:.2} t_hold={t_hold:.0} lab_m={our_lab_m:.1} field={field:.0} hold={hold:.2} gs={gs:.0} guard={:.0}/{:.0} way={:.0}/{:.0} route={} ours={:.0}/{:.0} mob={:.0} base_t={:.0}/{:.0}", more.strength(), g.dps, g.hp, way.dps, way.hp, if near.is_empty() { 0 } else { route.len() }, ours.dps, ours.hp, g_mob.hp, if unseen_com { base_unseen.dps } else { 0.0 }, if unseen_com { base_unseen.hp } else { 0.0 });
+                        let why = format!("taken={taken:.0} killed={killed:.0} loss={loss:.0} home_lost={home_lost:.0} raiders={raiders:.0} back={} home={home_s:.0}/{rest_s:.0} raid_t={raid_t:.0} army_m={army_m:.0} keep={keep:.2} approach={approach:.0} t={t:.0} seen={react:.0} t_fight={t_fight:.0} reinf={:.0} razed={razed:.2} t_hold={t_hold:.0} lab_m={our_lab_m:.1} field={field:.0} hold={hold:.2} gs={gs:.0} guard={:.0}/{:.0} way={:.0}/{:.0} route={} ours={:.0}/{:.0} mob={:.0} base_t={:.0}/{:.0}", (v_back > v_on && rest.dps > 0.0) as u8, more.strength(), g.dps, g.hp, way.dps, way.hp, if near.is_empty() { 0 } else { route.len() }, ours.dps, ours.hp, g_mob.hp, if unseen_com { base_unseen.dps } else { 0.0 }, if unseen_com { base_unseen.hp } else { 0.0 });
                         ((gs, parts), Some((v, why)))
                     };
                     let ((gs, parts), home) = eval(g, g_army, less(fe_all, g_army));
@@ -5513,6 +5621,8 @@ impl Brain {
             // the chosen intercept: the raider, the building, our travel, the raider's time to kill it, the value it saves
             if let (true, Some(m)) = (same, &memo) {
                 (best, why, att, att_why, att_gs) = m.1.clone();
+            } else if let Some(h) = held_att.clone() {
+                (best, why, att, att_why, att_gs) = h;
             } else {
                 *self.army.via.borrow_mut() = best_via;
             }
@@ -5737,1280 +5847,1348 @@ impl Brain {
                     }
                 }
             }
-            if let (true, Some(m)) = (same, &memo) {
-                rd_best = m.2.clone();
-            }
-            let mut pick: Option<Rd> = None;
-            for &(v1, v2, p) in rd_best.iter().filter(|r| !covered.contains(&r.2 .0)) {
-                // the same running best and runner-up as over every pair: a raider's best may take the lead, its next only
-                // follows
-                if best.is_none_or(|b| v1 > b.0) {
-                    second = second.max(best.map_or(0.0, |b| b.0));
-                    let o_pos = self.world.own.get(&p.2).map_or(self.home, |o| o.pos);
-                    best = Some((v1, o_pos, "intercept"));
-                    // what the save holds is worked out once, for the raider and building that end up best: the walk
-                    // over everything of ours around the building ran again at every better pair (rs266 57:00 replayed:
-                    // `army.raiders=11293/1799` ms a game minute with 326 of ours and 293 of theirs)
-                    pick = Some(p);
-                } else {
-                    second = second.max(v1);
+            // A raider skipped, joined to a post already there or let go as the body comes back in time leaves the body as it
+            // was: the next raider is weighed here, on the same attack and the same raiders, as the pass run again would
+            // weigh it - its attack and raiders read back from the memo, its runner-up from 0. Run again, every skip weighed
+            // the setup, the posts carried and the attack anew for the body unchanged: 1,648 skips in minute 20 of the gate
+            // tape v1a42 replayed (59 decisions, 28 a decision, 1,368 of them `loss=inf n=1 of 1`, the one unit not posted
+            // against every raider), `army.setup` 1,856 and `army.attack` 1,798 calls in that minute. A post taken changes
+            // the body, so the pass is run again for the rest ('pass)
+            let mut same = same;
+            let mut again = false;
+            'pick: loop {
+                if again {
+                    if let Some(m) = &memo {
+                        (best, why, att, att_why, att_gs) = m.1.clone();
+                    }
+                    second = 0.0;
+                    icpt = None;
+                    same = true;
+                    self.budget.army_ever.set(self.budget.army_ever.get() + 1);
                 }
-                second = second.max(v2);
-            }
-            if !same {
-                memo = Some((body.clone(), att_state, rd_best, Vec::new()));
-            }
-            let pick = pick.and_then(
-                |(eid, did, oid, odid, ours_com, t, t_kill, dps, w, keep, v, catch, lost)| {
-                    Some((
-                        self.world.enemies.get(&eid)?,
-                        self.def(did)?,
-                        self.world.own.get(&oid)?,
-                        self.def(odid)?,
-                        ours_com,
-                        t,
-                        t_kill,
-                        dps,
-                        w,
-                        keep,
-                        v,
-                        catch,
-                        lost,
-                    ))
-                },
-            );
-            if let Some((e, d, o, od, ours_com, t, t_kill, dps, w, keep, v, catch, lost)) = pick {
-                // what a detachment saves is what the raider kills while unanswered, not the first building alone:
-                // one dropped keeps killing at its dps against our buildings' metal per hp, over the horizon, up
-                // to all we have standing (rs063: 39 of 66 losses before the wipe to raiders already skipped, the
-                // commander to a Leveler skipped at 15:21; #28824 skipped at 9:17 then killed 4 extractors, a
-                // Construction Bot and a Solar)
-                // - but only a detachment that can catch it ends that: one it outruns guards the building alone,
-                // and the raider kills the next (rs065: every save at the cap, 5057-5842, all we had standing; 27
-                // Pawns posted against Grunt #26197 at a building while it killed the commander at 13:00). So a
-                // raider slower than us is hunted where it is, for all it would kill; a faster one is met at the
-                // building, for that building
-                // - and only one we see is hunted where it is: an unseen one is not where we last saw it, a unit sent
-                // there stands at an empty spot (rs089: `[ANV-POST] #7296 at (3110,2411)` 82 times over 2 minutes after
-                // that Grunt had gone home); it is met at the building it may come to
-                // - and what it kills there is its part of what all their raiders there kill: the buildings in reach of
-                // several are gone once all of them have killed them, at their rates together, and this one's part is its
-                // rate over that time. Counted alone, each raider at our base held the whole base: four posts at
-                // (2400,2864) each read `save=16528-17454` while the body was down to 1-2 (v1a19 f=23077), 73 looks
-                // with more posted than in the body (28 to 1 at 17:55)
-                let bw_hp = self.building_worth(od, &o.pos) / od.health.max(f32::EPSILON);
-                let reach_t = d.range_ground + d.speed * t;
-                let rates: f32 = self
-                    .world
-                    .enemies
-                    .values()
-                    .filter_map(|x| self.def(x.def).map(|xd| (x, xd)))
-                    .filter(|(_, xd)| xd.is_armed() && xd.mobile && !xd.flies)
-                    .filter(|(x, xd)| x.pos.d2(&o.pos) <= xd.range_ground + xd.speed * t || x.id == e.id)
-                    .map(|(_, xd)| self.defs.dps(xd, od) * bw_hp)
-                    .sum::<f32>()
-                    .max(dps * bw_hp);
-                let kills = |of: f32| -> f32 {
-                    let rate = dps * bw_hp;
-                    (rate * self.h.min(of / rates.max(f32::EPSILON))).max(self.building_worth(od, &o.pos))
-                };
-                let (left, post_at) = if d.speed < speed && (e.los || e.radar) {
-                    (kills(standing), e.pos)
-                } else {
-                    // it outruns us, but to kill it stands: met at the building, the detachment there holds what
-                    // stands around it - each building the raider could go on to within its reach plus our travel,
-                    // up to what it kills over the horizon (rs071: Pyros burnt the base 13:20-14:30, 4806 metal
-                    // against 43, while the save was the one building, `[ANV-SKIP] f=24000 ... save=226 loss=376`)
-                    let around: f32 = self
+                again = true;
+                if let (true, Some(m)) = (same, &memo) {
+                    rd_best = m.2.clone();
+                }
+                let mut pick: Option<Rd> = None;
+                for &(v1, v2, p) in rd_best.iter().filter(|r| !covered.contains(&r.2 .0)) {
+                    // the same running best and runner-up as over every pair: a raider's best may take the lead, its next only
+                    // follows
+                    if best.is_none_or(|b| v1 > b.0) {
+                        second = second.max(best.map_or(0.0, |b| b.0));
+                        let o_pos = self.world.own.get(&p.2).map_or(self.home, |o| o.pos);
+                        best = Some((v1, o_pos, "intercept"));
+                        // what the save holds is worked out once, for the raider and building that end up best: the walk
+                        // over everything of ours around the building ran again at every better pair (rs266 57:00 replayed:
+                        // `army.raiders=11293/1799` ms a game minute with 326 of ours and 293 of theirs)
+                        pick = Some(p);
+                    } else {
+                        second = second.max(v1);
+                    }
+                    second = second.max(v2);
+                }
+                if !same {
+                    memo = Some((body.clone(), att_state.clone(), std::mem::take(&mut rd_best), Vec::new()));
+                }
+                let pick = pick.and_then(
+                    |(eid, did, oid, odid, ours_com, t, t_kill, dps, w, keep, v, catch, lost)| {
+                        Some((
+                            self.world.enemies.get(&eid)?,
+                            self.def(did)?,
+                            self.world.own.get(&oid)?,
+                            self.def(odid)?,
+                            ours_com,
+                            t,
+                            t_kill,
+                            dps,
+                            w,
+                            keep,
+                            v,
+                            catch,
+                            lost,
+                        ))
+                    },
+                );
+                if let Some((e, d, o, od, ours_com, t, t_kill, dps, w, keep, v, catch, lost)) = pick {
+                    // what a detachment saves is what the raider kills while unanswered, not the first building alone:
+                    // one dropped keeps killing at its dps against our buildings' metal per hp, over the horizon, up
+                    // to all we have standing (rs063: 39 of 66 losses before the wipe to raiders already skipped, the
+                    // commander to a Leveler skipped at 15:21; #28824 skipped at 9:17 then killed 4 extractors, a
+                    // Construction Bot and a Solar)
+                    // - but only a detachment that can catch it ends that: one it outruns guards the building alone,
+                    // and the raider kills the next (rs065: every save at the cap, 5057-5842, all we had standing; 27
+                    // Pawns posted against Grunt #26197 at a building while it killed the commander at 13:00). So a
+                    // raider slower than us is hunted where it is, for all it would kill; a faster one is met at the
+                    // building, for that building
+                    // - and only one we see is hunted where it is: an unseen one is not where we last saw it, a unit sent
+                    // there stands at an empty spot (rs089: `[ANV-POST] #7296 at (3110,2411)` 82 times over 2 minutes after
+                    // that Grunt had gone home); it is met at the building it may come to
+                    // - and what it kills there is its part of what all their raiders there kill: the buildings in reach of
+                    // several are gone once all of them have killed them, at their rates together, and this one's part is its
+                    // rate over that time. Counted alone, each raider at our base held the whole base: four posts at
+                    // (2400,2864) each read `save=16528-17454` while the body was down to 1-2 (v1a19 f=23077), 73 looks
+                    // with more posted than in the body (28 to 1 at 17:55)
+                    let bw_hp = self.building_worth(od, &o.pos) / od.health.max(f32::EPSILON);
+                    let reach_t = d.range_ground + d.speed * t;
+                    let rates: f32 = self
+                        .world
+                        .enemies
+                        .values()
+                        .filter_map(|x| self.def(x.def).map(|xd| (x, xd)))
+                        .filter(|(_, xd)| xd.is_armed() && xd.mobile && !xd.flies)
+                        .filter(|(x, xd)| x.pos.d2(&o.pos) <= xd.range_ground + xd.speed * t || x.id == e.id)
+                        .map(|(_, xd)| self.defs.dps(xd, od) * bw_hp)
+                        .sum::<f32>()
+                        .max(dps * bw_hp);
+                    let kills = |of: f32| -> f32 {
+                        let rate = dps * bw_hp;
+                        (rate * self.h.min(of / rates.max(f32::EPSILON))).max(self.building_worth(od, &o.pos))
+                    };
+                    let (left, post_at) = if d.speed < speed && (e.los || e.radar) {
+                        (kills(standing), e.pos)
+                    } else {
+                        // it outruns us, but to kill it stands: met at the building, the detachment there holds what
+                        // stands around it - each building the raider could go on to within its reach plus our travel,
+                        // up to what it kills over the horizon (rs071: Pyros burnt the base 13:20-14:30, 4806 metal
+                        // against 43, while the save was the one building, `[ANV-SKIP] f=24000 ... save=226 loss=376`)
+                        let around: f32 = self
+                            .world
+                            .own
+                            .values()
+                            .filter(|q| q.done && q.pos.d2(&o.pos) <= reach_t)
+                            .filter_map(|q| {
+                                self.def(q.def)
+                                    .filter(|qd| !qd.mobile && self.defs.dps(d, qd) > 0.0)
+                                    .map(|qd| self.building_worth(qd, &q.pos))
+                            })
+                            .sum();
+                        (kills(around), o.pos)
+                    };
+                    // the commander is met where it stands, and what the detachment saves is the game
+                    let (left, post_at) = if ours_com {
+                        (lost, o.pos)
+                    } else {
+                        (left, post_at)
+                    };
+                    // the time the save is lost in: the first building in t_kill, then the rest of what the save counts
+                    // at the raider's rate. A unit there later than the first building's fall still keeps it off the rest:
+                    // with the first building's time alone, one Pawn could arrive in time, lost alone, and both Gators
+                    // were skipped while all four Pawns (675 against a guard of 571) were 8 s away and the Bot Lab died
+                    // (rs188 f=7860-8227, `[ANV-SKIP] ... n=1 of 4 save=1021 loss=inf t_kill=7`)
+                    let t_save = if ours_com {
+                        t_kill
+                    } else {
+                        let rate = dps * self.building_worth(od, &o.pos) / od.health.max(f32::EPSILON);
+                        t_kill + (left - self.building_worth(od, &o.pos)).max(0.0) / rate.max(f32::EPSILON)
+                    };
+                    // what the post stands by: our unit it meets the raider at, or none for a hunt
+                    let guarded = (post_at.d2(&e.pos) > 0.0 || ours_com).then_some(o.id);
+                    icpt = Some((e.id, post_at, t_save, (left + catch) * w, guarded));
+                    why = format!("[raider={}#{} seen={} v={v:.1} save={} t={t:.0} t_kill={t_kill:.0} w={w:.2} keep={keep:.2}", d.name, e.id, e.los || e.radar, od.name);
+                }
+                // their extractors we have not seen: a player knows they expand as we do, so they hold as many of the spots on
+                // their side as we hold extractors (both earn alike, as the enemy force assumes too). A spot not seen for the time
+                // their constructor needs to walk there from their base and build one may hold one now; one just seen has
+                // nothing new. A raid there is an attack on what it holds, at the same cost as any attack (rs057: the raid was
+                // worth 0.0, so any intercept beat it - 204 intercepts of raiders mostly unseen, 6 raids, n_att=0 all game)
+                let mut raids: Vec<(f32, Vec3, String)> = Vec::new();
+                if !same {
+                    let theirs: Vec<&super::Spot> = self
+                        .spots
+                        .iter()
+                        .filter(|s| s.pos.d2(&self.enemy_home) < s.pos.d2(&self.home))
+                        .collect();
+                    let held = self
                         .world
                         .own
                         .values()
-                        .filter(|q| q.done && q.pos.d2(&o.pos) <= reach_t)
-                        .filter_map(|q| {
-                            self.def(q.def)
-                                .filter(|qd| !qd.mobile && self.defs.dps(d, qd) > 0.0)
-                                .map(|qd| self.building_worth(qd, &q.pos))
-                        })
-                        .sum();
-                    (kills(around), o.pos)
-                };
-                // the commander is met where it stands, and what the detachment saves is the game
-                let (left, post_at) = if ours_com {
-                    (lost, o.pos)
-                } else {
-                    (left, post_at)
-                };
-                // the time the save is lost in: the first building in t_kill, then the rest of what the save counts
-                // at the raider's rate. A unit there later than the first building's fall still keeps it off the rest:
-                // with the first building's time alone, one Pawn could arrive in time, lost alone, and both Gators
-                // were skipped while all four Pawns (675 against a guard of 571) were 8 s away and the Bot Lab died
-                // (rs188 f=7860-8227, `[ANV-SKIP] ... n=1 of 4 save=1021 loss=inf t_kill=7`)
-                let t_save = if ours_com {
-                    t_kill
-                } else {
-                    let rate = dps * self.building_worth(od, &o.pos) / od.health.max(f32::EPSILON);
-                    t_kill + (left - self.building_worth(od, &o.pos)).max(0.0) / rate.max(f32::EPSILON)
-                };
-                // what the post stands by: our unit it meets the raider at, or none for a hunt
-                let guarded = (post_at.d2(&e.pos) > 0.0 || ours_com).then_some(o.id);
-                icpt = Some((e.id, post_at, t_save, (left + catch) * w, guarded));
-                why = format!("[raider={}#{} seen={} v={v:.1} save={} t={t:.0} t_kill={t_kill:.0} w={w:.2} keep={keep:.2}", d.name, e.id, e.los || e.radar, od.name);
-            }
-            // their extractors we have not seen: a player knows they expand as we do, so they hold as many of the spots on
-            // their side as we hold extractors (both earn alike, as the enemy force assumes too). A spot not seen for the time
-            // their constructor needs to walk there from their base and build one may hold one now; one just seen has
-            // nothing new. A raid there is an attack on what it holds, at the same cost as any attack (rs057: the raid was
-            // worth 0.0, so any intercept beat it - 204 intercepts of raiders mostly unseen, 6 raids, n_att=0 all game)
-            let mut raids: Vec<(f32, Vec3, String)> = Vec::new();
-            if !same {
-                let theirs: Vec<&super::Spot> = self
-                    .spots
+                        .filter(|o| o.done && self.def(o.def).is_some_and(|d| d.is_mex()))
+                        .count() as f32;
+                    let share = (held / (theirs.len() as f32).max(1.0)).min(1.0);
+                    let com = self.def(self.their_com);
+                    let mex = com.and_then(|c| {
+                        c.options
+                            .iter()
+                            .filter_map(|&o| self.def(o))
+                            .filter(|d| d.is_mex())
+                            .min_by(|a, b| a.cost_m.total_cmp(&b.cost_m))
+                    });
+                    let con = self
+                        .their_options()
+                        .into_iter()
+                        .filter_map(|i| self.def(i))
+                        .filter(|d| d.mobile && d.builder && !d.flies)
+                        .max_by(|a, b| a.build_speed.total_cmp(&b.build_speed));
+                    if let (Some(mex), Some(con)) = (mex, con) {
+                        let footprint = (mex.xsize.max(mex.zsize) * 8) as f32;
+                        for sp in theirs {
+                            // a building of theirs known there is an attack target already
+                            if self.world.enemies.values().any(|e| {
+                                e.pos.d2(&sp.pos) <= footprint
+                                    && self.def(e.def).is_some_and(|d| !d.mobile)
+                            }) {
+                                continue;
+                            }
+                            let t_c = sp.pos.d2(&self.enemy_home) / con.speed.max(f32::EPSILON)
+                                + mex.build_time / con.build_speed.max(f32::EPSILON);
+                            let since = (f - sp.looked) as f32 / FPS;
+                            // the extractor and what it would have made until they build it again (`raid_party` reads it
+                            // the same): its cost alone, a raid read as ~50 metal, and from 9:23 no raid paid (vs103)
+                            let worth = share
+                                * (since / t_c.max(1.0 / FPS)).min(1.0)
+                                * (mex.value(self.defs.e_per_m) + sp.metal * mex.extracts * t_c);
+                            let t = sp.pos.d2(&c) / speed.max(f32::EPSILON);
+                            let gs = guard(sp.pos, t).strength();
+                            let keep = 1.0 - (gs / ours.strength().max(f32::EPSILON)).powi(2);
+                            if keep <= 0.0 {
+                                continue;
+                            }
+                            let loss = army_m * (1.0 - keep.sqrt()) + base_loss(t);
+                            let v = (worth - loss) / t.max(1.0 / FPS);
+                            if v > 0.0 {
+                                raids.push((v, sp.pos, format!("[v={v:.1} worth={worth:.0} share={share:.2} since={since:.0} t_c={t_c:.0} loss={loss:.0} t={t:.0}]")));
+                            }
+                        }
+                    }
+                }
+                if let (true, Some(m)) = (same, &memo) {
+                    raids = m.3.clone();
+                }
+                for (v, at, w) in &raids {
+                    if best.is_none_or(|b| *v > b.0) {
+                        second = second.max(best.map_or(0.0, |b| b.0));
+                        best = Some((*v, *at, "raid"));
+                        why = w.clone();
+                    }
+                }
+                if !same {
+                    if let Some(m) = memo.as_mut() {
+                        m.3 = raids;
+                    }
+                }
+                // the army itself is losing where it stands: back to the base
+                // what hits the army unseen is there too: a player whose units die to shells from out of sight knows a force
+                // that outreaches them stands in reach. Its dps is what we took since the last decision; it is of the kind of
+                // theirs that outreaches our sight the most (else their longest reach), as many as that dps takes (rs058: unseen
+                // Wolverines took the army from 60 Pawns to 27 in 7 s at 10:24 with here=330 and no retreat)
+                self.time_part("army.raiders", &mut tp);
+                let spread = pos.iter().map(|p| p.d2(&c)).fold(0.0, f32::max);
+                let span = (2 * super::SLOW) as f32 / FPS;
+                let sight = alive
                     .iter()
-                    .filter(|s| s.pos.d2(&self.enemy_home) < s.pos.d2(&self.home))
-                    .collect();
-                let held = self
-                    .world
-                    .own
-                    .values()
-                    .filter(|o| o.done && self.def(o.def).is_some_and(|d| d.is_mex()))
-                    .count() as f32;
-                let share = (held / (theirs.len() as f32).max(1.0)).min(1.0);
-                let com = self.def(self.their_com);
-                let mex = com.and_then(|c| {
-                    c.options
-                        .iter()
-                        .filter_map(|&o| self.def(o))
-                        .filter(|d| d.is_mex())
-                        .min_by(|a, b| a.cost_m.total_cmp(&b.cost_m))
-                });
-                let con = self
+                    .filter_map(|u| self.world.own.get(u))
+                    .filter_map(|o| self.def(o.def))
+                    .map(|d| d.los)
+                    .fold(f32::MAX, f32::min);
+                let shooter = self
                     .their_options()
                     .into_iter()
                     .filter_map(|i| self.def(i))
-                    .filter(|d| d.mobile && d.builder && !d.flies)
-                    .max_by(|a, b| a.build_speed.total_cmp(&b.build_speed));
-                if let (Some(mex), Some(con)) = (mex, con) {
-                    let footprint = (mex.xsize.max(mex.zsize) * 8) as f32;
-                    for sp in theirs {
-                        // a building of theirs known there is an attack target already
-                        if self.world.enemies.values().any(|e| {
-                            e.pos.d2(&sp.pos) <= footprint
-                                && self.def(e.def).is_some_and(|d| !d.mobile)
-                        }) {
-                            continue;
-                        }
-                        let t_c = sp.pos.d2(&self.enemy_home) / con.speed.max(f32::EPSILON)
-                            + mex.build_time / con.build_speed.max(f32::EPSILON);
-                        let since = (f - sp.looked) as f32 / FPS;
-                        // the extractor and what it would have made until they build it again (`raid_party` reads it
-                        // the same): its cost alone, a raid read as ~50 metal, and from 9:23 no raid paid (vs103)
-                        let worth = share
-                            * (since / t_c.max(1.0 / FPS)).min(1.0)
-                            * (mex.value(self.defs.e_per_m) + sp.metal * mex.extracts * t_c);
-                        let t = sp.pos.d2(&c) / speed.max(f32::EPSILON);
-                        let gs = guard(sp.pos, t).strength();
-                        let keep = 1.0 - (gs / ours.strength().max(f32::EPSILON)).powi(2);
-                        if keep <= 0.0 {
-                            continue;
-                        }
-                        let loss = army_m * (1.0 - keep.sqrt()) + base_loss(t);
-                        let v = (worth - loss) / t.max(1.0 / FPS);
-                        if v > 0.0 {
-                            raids.push((v, sp.pos, format!("[v={v:.1} worth={worth:.0} share={share:.2} since={since:.0} t_c={t_c:.0} loss={loss:.0} t={t:.0}]")));
-                        }
-                    }
-                }
-            }
-            if let (true, Some(m)) = (same, &memo) {
-                raids = m.3.clone();
-            }
-            for (v, at, w) in &raids {
-                if best.is_none_or(|b| *v > b.0) {
-                    second = second.max(best.map_or(0.0, |b| b.0));
-                    best = Some((*v, *at, "raid"));
-                    why = w.clone();
-                }
-            }
-            if !same {
-                if let Some(m) = memo.as_mut() {
-                    m.3 = raids;
-                }
-            }
-            // the army itself is losing where it stands: back to the base
-            // what hits the army unseen is there too: a player whose units die to shells from out of sight knows a force
-            // that outreaches them stands in reach. Its dps is what we took since the last decision; it is of the kind of
-            // theirs that outreaches our sight the most (else their longest reach), as many as that dps takes (rs058: unseen
-            // Wolverines took the army from 60 Pawns to 27 in 7 s at 10:24 with here=330 and no retreat)
-            self.time_part("army.raiders", &mut tp);
-            let spread = pos.iter().map(|p| p.d2(&c)).fold(0.0, f32::max);
-            let span = (2 * super::SLOW) as f32 / FPS;
-            let sight = alive
-                .iter()
-                .filter_map(|u| self.world.own.get(u))
-                .filter_map(|o| self.def(o.def))
-                .map(|d| d.los)
-                .fold(f32::MAX, f32::min);
-            let shooter = self
-                .their_options()
-                .into_iter()
-                .filter_map(|i| self.def(i))
-                .filter(|d| d.mobile && d.is_armed() && !d.builder && !d.flies)
-                .max_by(|a, b| {
-                    (a.range_ground > sight, a.range_ground)
-                        .partial_cmp(&(b.range_ground > sight, b.range_ground))
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                });
-            // over that shooter's reload and the one look we cannot tell apart: it is still there until a reload has gone
-            // by with no shell. Summed over one look alone, artillery that fires slower than we look read as there on the
-            // look its shell landed and gone on the next (the gate's game in memory, f=38407-39427: `hit=1048`, `hit=-0`,
-            // retreat and defend by turns, 12 reversals in a minute)
-            let window = span
-                + shooter.map_or(0.0, |d| {
-                    d.weapons
-                        .iter()
-                        .max_by(|a, b| a.range.total_cmp(&b.range))
-                        .map_or(0.0, |w| w.reload)
-                });
-            let w_frames = (window * FPS).ceil() as i32;
-            // (and the hits are kept no longer than the longest window asked of them: `World::on_hit`)
-            self.world.unseen_keep.set(self.world.unseen_keep.get().max(w_frames));
-            let taken: f32 = self
-                .world
-                .unseen_hits
-                .iter()
-                .rev()
-                .take_while(|h| f - h.1 <= w_frames)
-                .filter(|h| h.0.d2(&c) <= spread)
-                .map(|h| h.3)
-                .sum::<f32>()
-                / window;
-            let hidden = shooter.map_or(Force::default(), |d| {
-                let one = force_us(&[(d.id, 1.0)]);
-                force_us(&[(d.id, taken / one.dps.max(f32::EPSILON))])
-            });
-            let g_here = guard(c, 0.0);
-            let here = Force {
-                dps: g_here.dps + hidden.dps,
-                hp: g_here.hp + hidden.hp,
-            }
-            .strength();
-            // a retreat goes where it is safer: home, while what stands at home is less than what stands here. Where
-            // the fight is at home too, going home escapes nothing and the army stands there as at any defence (the
-            // gate's game in memory, 23:00: `retreat (1232,2534)` and `defend (1232,2534)` by turns, 15 reversals in a
-            // minute, the same place under both names while their army stood in our base)
-            let (target, mode) = if here > ours.strength() && guard(self.home, 0.0).strength() < here {
-                (self.home, "retreat")
-            } else if here > ours.strength() {
-                (self.home, "defend")
-            } else if let Some((_, p, m)) = best {
-                (p, m)
-            } else if !self.army.whole.get() {
-                // the army weighed whole found nothing worth going out for: the posts are kept and the rest finds its
-                // front, so none is worked out here (it was 23 ms of a 35 ms frame worked out twice, v1a04 replayed 34:00)
-                (self.home, "defend")
-            } else {
-                // the front is what we hold and what our constructors are going to take: a player brings the army to the
-                // spot being claimed, not back to the extractors already standing (rs123: one extractor at our corner, the
-                // army defending it at (2965,69) while each constructor walked 74-97 s alone to the middle spots and died there)
-                // each claim with the extractor going up there: what the front is held for. Valued at the buildings
-                // standing nearest it alone, a claim read nothing: v1a05 f=19837, the one front with their Maces coming
-                // (3456,3648) read `w=0/g=0.98`, every other `g=0.00`, and the army of 5214 stood at our start while 3.2
-                // Maces and Grunts took the spots being claimed (66 extractors lost 11:00-20:00)
-                let claimed: Vec<(Vec3, Option<i32>)> = self
+                    .filter(|d| d.mobile && d.is_armed() && !d.builder && !d.flies)
+                    .max_by(|a, b| {
+                        (a.range_ground > sight, a.range_ground)
+                            .partial_cmp(&(b.range_ground > sight, b.range_ground))
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    });
+                // over that shooter's reload and the one look we cannot tell apart: it is still there until a reload has gone
+                // by with no shell. Summed over one look alone, artillery that fires slower than we look read as there on the
+                // look its shell landed and gone on the next (the gate's game in memory, f=38407-39427: `hit=1048`, `hit=-0`,
+                // retreat and defend by turns, 12 reversals in a minute)
+                let window = span
+                    + shooter.map_or(0.0, |d| {
+                        d.weapons
+                            .iter()
+                            .max_by(|a, b| a.range.total_cmp(&b.range))
+                            .map_or(0.0, |w| w.reload)
+                    });
+                let w_frames = (window * FPS).ceil() as i32;
+                // (and the hits are kept no longer than the longest window asked of them: `World::on_hit`)
+                self.world.unseen_keep.set(self.world.unseen_keep.get().max(w_frames));
+                let taken: f32 = self
                     .world
-                    .own
-                    .values()
-                    .filter_map(|o| match o.job {
-                        crate::world::Job::Build { def, pos }
-                            if self.def(def).is_some_and(|d| d.is_mex()) =>
-                        {
-                            Some((pos, Some(def)))
-                        }
-                        _ => None,
-                    })
-                    .chain(self.leave_claim.iter().filter_map(|(b, &p)| {
-                        self.world
-                            .own
-                            .get(b)
-                            .filter(|o| {
-                                matches!(
-                                    o.job,
-                                    crate::world::Job::None | crate::world::Job::Fight(_)
+                    .unseen_hits
+                    .iter()
+                    .rev()
+                    .take_while(|h| f - h.1 <= w_frames)
+                    .filter(|h| h.0.d2(&c) <= spread)
+                    .map(|h| h.3)
+                    .sum::<f32>()
+                    / window;
+                let hidden = shooter.map_or(Force::default(), |d| {
+                    let one = force_us(&[(d.id, 1.0)]);
+                    force_us(&[(d.id, taken / one.dps.max(f32::EPSILON))])
+                });
+                let g_here = guard(c, 0.0);
+                let here = Force {
+                    dps: g_here.dps + hidden.dps,
+                    hp: g_here.hp + hidden.hp,
+                }
+                .strength();
+                // a retreat goes where it is safer: home, while what stands at home is less than what stands here. Where
+                // the fight is at home too, going home escapes nothing and the army stands there as at any defence (the
+                // gate's game in memory, 23:00: `retreat (1232,2534)` and `defend (1232,2534)` by turns, 15 reversals in a
+                // minute, the same place under both names while their army stood in our base)
+                let (target, mode) = if here > ours.strength() && guard(self.home, 0.0).strength() < here {
+                    (self.home, "retreat")
+                } else if here > ours.strength() {
+                    (self.home, "defend")
+                } else if let Some((_, p, m)) = best {
+                    (p, m)
+                } else if !self.army.whole.get() {
+                    // the army weighed whole found nothing worth going out for: the posts are kept and the rest finds its
+                    // front, so none is worked out here (it was 23 ms of a 35 ms frame worked out twice, v1a04 replayed 34:00)
+                    (self.home, "defend")
+                } else {
+                    // the front is what we hold and what our constructors are going to take: a player brings the army to the
+                    // spot being claimed, not back to the extractors already standing (rs123: one extractor at our corner, the
+                    // army defending it at (2965,69) while each constructor walked 74-97 s alone to the middle spots and died there)
+                    // each claim with the extractor going up there: what the front is held for. Valued at the buildings
+                    // standing nearest it alone, a claim read nothing: v1a05 f=19837, the one front with their Maces coming
+                    // (3456,3648) read `w=0/g=0.98`, every other `g=0.00`, and the army of 5214 stood at our start while 3.2
+                    // Maces and Grunts took the spots being claimed (66 extractors lost 11:00-20:00)
+                    let claimed: Vec<(Vec3, Option<i32>)> = self
+                        .world
+                        .own
+                        .values()
+                        .filter_map(|o| match o.job {
+                            crate::world::Job::Build { def, pos }
+                                if self.def(def).is_some_and(|d| d.is_mex()) =>
+                            {
+                                Some((pos, Some(def)))
+                            }
+                            _ => None,
+                        })
+                        .chain(self.leave_claim.iter().filter_map(|(b, &p)| {
+                            self.world
+                                .own
+                                .get(b)
+                                .filter(|o| {
+                                    matches!(
+                                        o.job,
+                                        crate::world::Job::None | crate::world::Job::Fight(_)
+                                    )
+                                })
+                                // the extractor its builder makes: the first of its options that is one
+                                .map(|o| (p, self.def(o.def).and_then(|d| d.options.iter().copied().find(|&x| self.def(x).is_some_and(|x| x.is_mex())))))
+                        }))
+                        .collect();
+                    let claims: Vec<Vec3> = claimed.iter().map(|c| c.0).collect();
+                    // and the base itself: the lab and what stands around it are a front as the extractors are (rs238 7:04:
+                    // `defend kept (2976,32)` at the corner extractor, the one front we beat (370), while their army (2053)
+                    // came through the middle to the base; Pawns died one by one at the lab door 6:35-7:57, the lab at 8:18)
+                    let cand: Vec<Vec3> = self
+                        .world
+                        .own
+                        .values()
+                        .filter(|o| self.def(o.def).is_some_and(|d| d.is_mex()))
+                        .map(|o| o.pos)
+                        .chain(claims)
+                        .chain(std::iter::once(self.home))
+                        .collect();
+                    self.time_part("army.mode", &mut tp);
+                    // each candidate with what can meet us there, for the log: a front that flips shows which input moved
+                    // (all that can meet us at each front is worked out once, for the line and for the front's cost below)
+                    let meets: Vec<Force> = cand
+                        .iter()
+                        .map(|p| guard(*p, p.d2(&self.home) / speed.max(f32::EPSILON)))
+                        .collect();
+                    why = format!(
+                        "[front ours={:.0} {}]",
+                        ours.strength(),
+                        cand.iter()
+                            .zip(&meets)
+                            .map(|(p, all)| {
+                                let t = p.d2(&self.home) / speed.max(f32::EPSILON);
+                                let army = guard_kind(*p, t, None, true);
+                                let seen = guard_kind(*p, t, Some(self.enemy_home), true);
+                                // all = army + towers and commander; army = seen army + the unseen share that reaches p
+                                format!(
+                                    "{:.0},{:.0}:{:.0}(army={:.0} seen={:.0})",
+                                    p.x,
+                                    p.z,
+                                    all.strength(),
+                                    army.strength(),
+                                    seen.strength()
                                 )
                             })
-                            // the extractor its builder makes: the first of its options that is one
-                            .map(|o| (p, self.def(o.def).and_then(|d| d.options.iter().copied().find(|&x| self.def(x).is_some_and(|x| x.is_mex())))))
-                    }))
-                    .collect();
-                let claims: Vec<Vec3> = claimed.iter().map(|c| c.0).collect();
-                // and the base itself: the lab and what stands around it are a front as the extractors are (rs238 7:04:
-                // `defend kept (2976,32)` at the corner extractor, the one front we beat (370), while their army (2053)
-                // came through the middle to the base; Pawns died one by one at the lab door 6:35-7:57, the lab at 8:18)
-                let cand: Vec<Vec3> = self
-                    .world
-                    .own
-                    .values()
-                    .filter(|o| self.def(o.def).is_some_and(|d| d.is_mex()))
-                    .map(|o| o.pos)
-                    .chain(claims)
-                    .chain(std::iter::once(self.home))
-                    .collect();
-                self.time_part("army.mode", &mut tp);
-                // each candidate with what can meet us there, for the log: a front that flips shows which input moved
-                // (all that can meet us at each front is worked out once, for the line and for the front's cost below)
-                let meets: Vec<Force> = cand
-                    .iter()
-                    .map(|p| guard(*p, p.d2(&self.home) / speed.max(f32::EPSILON)))
-                    .collect();
-                why = format!(
-                    "[front ours={:.0} {}]",
-                    ours.strength(),
-                    cand.iter()
-                        .zip(&meets)
-                        .map(|(p, all)| {
-                            let t = p.d2(&self.home) / speed.max(f32::EPSILON);
-                            let army = guard_kind(*p, t, None, true);
-                            let seen = guard_kind(*p, t, Some(self.enemy_home), true);
-                            // all = army + towers and commander; army = seen army + the unseen share that reaches p
-                            format!(
-                                "{:.0},{:.0}:{:.0}(army={:.0} seen={:.0})",
-                                p.x,
-                                p.z,
-                                all.strength(),
-                                army.strength(),
-                                seen.strength()
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                );
-                self.time_part("mode.log", &mut tp);
-                let fronts = cand.clone();
-                // one span for every front: the army's walk from home to the farthest of them. Each timed by its own
-                // walk, home read what reaches it in 0 s - nothing - and the base was never worth the army's presence
-                // (decide rs238 7:00: `2530,1374:w=1774/g=0.00` while their army of 2053 walked toward it)
-                let span = fronts.iter().map(|q| q.d2(&self.home)).fold(0.0, f32::max)
-                    / speed.max(f32::EPSILON);
-                let mut held_log: Vec<String> = Vec::new();
-                // the commander is not a front's worth: it walks, and its own retreat and rescue keep it (rs240 3:30: its
-                // stakes, 5569-9039, put on the middle front it stood nearest while building a Sentry 900 out, held the
-                // army there while the lab died)
-                let labs = self
-                    .world
-                    .own
-                    .values()
-                    .filter(|o| o.done && self.def(o.def).is_some_and(|d| d.factory))
-                    .count() as f32;
-                // each enemy's front (`nearest` below: the front of our building nearest it) is the same at every front
-                // weighed: found once an enemy place, not once a front. Searched over our buildings for each enemy at
-                // each front, one weighing took 23 ms (v1a04 replayed, 34:00: `army.mode=23/3`, 322 units of ours)
-                let statics: Vec<Vec3> = self
-                    .world
-                    .own
-                    .values()
-                    .filter(|o| self.def(o.def).is_some_and(|d| !d.mobile))
-                    .map(|o| o.pos)
-                    .collect();
-                let hit_front: std::cell::RefCell<crate::det::HashMap<(u32, u32), Option<Vec3>>> = Default::default();
-                // each building of ours goes to its nearest front once, with its worth, and the armed ones are listed
-                // once with their strength against their mix: asked again by every front (is another front nearer this
-                // building?) the weighing ran fronts x buildings x fronts and took 35 ms of one frame (v1a04 replayed,
-                // 34:00: `army.mode=35/3`, 322 units of ours). Summed in the same order as before, so no value changes
-                let mix = self.enemy_mix();
-                let mut front_worth: Vec<(f32, (f32, &str))> = vec![(0.0, (0.0, "-")); fronts.len()];
-                let mut armed: Vec<(Vec3, f32, f32, f32)> = Vec::new();
-                // the health and the worth of all we have standing: what a hit point of ours is worth
-                let mut built = (0.0f32, 0.0f32);
-                for o in self.world.own.values().filter(|o| o.done) {
-                    let Some(od) = self.def(o.def).filter(|od| !od.mobile) else {
-                        continue;
-                    };
-                    if od.is_armed() && od.range_ground > 0.0 {
-                        armed.push((o.pos, od.range_ground, self.dps_vs(od, &mix), od.health));
-                    }
-                    let near = fronts.iter().map(|q| q.d2(&o.pos)).fold(f32::INFINITY, f32::min);
-                    let yield_m = if od.factory {
-                        // a lab yields the army: our income, as it is shared by the labs we have, turned into units
-                        // over the same horizon as an extractor's metal. At its cost alone the only lab read w=516
-                        // against the middle extractor's 8000+, and the army stood 600 out while one Incisor killed
-                        // it (rs240 3:30-3:40); no lab finished again and the game was lost at 8:57
-                        self.m_inc / labs.max(1.0)
-                    } else {
-                        0.0
-                    };
-                    let v = self.building_worth(od, &o.pos) + yield_m * self.h;
-                    built = (built.0 + od.health, built.1 + v);
-                    for (i, q) in fronts.iter().enumerate() {
-                        if q.d2(&o.pos) <= near {
-                            let fw = &mut front_worth[i];
-                            if v > fw.1.0 {
-                                fw.1 = (v, od.name.as_str());
-                            }
-                            fw.0 += v;
-                        }
-                    }
-                }
-                // the pace their army walks on at: its slowest armed unit in sight
-                let pace = self
-                    .world
-                    .enemies
-                    .values()
-                    .filter(|e| e.los || e.radar)
-                    .filter_map(|e| self.def(e.def))
-                    .filter(|d| d.mobile && d.is_armed() && !d.flies)
-                    .map(|d| d.speed)
-                    .fold(f32::MAX, f32::min);
-                let front = cand
-                    .into_iter()
-                    // the front our army can stand at: not inside an enemy tower's reach, where it is shot and can't answer
-                    // the whole tower line (rs068: defend (4320,1840) n=49 under a Twin Guard)
-                    .filter(|&p| {
-                        !alive
-                            .iter()
-                            .filter_map(|u| self.world.own.get(u))
-                            .filter_map(|m| self.def(m.def))
-                            .any(|md| self.tower_covers(p, md))
-                    })
-                    // and where we beat what can meet us by the time we are there: a front we lose is not held, it is given
-                    // (rs078: `defend (5520,3904) n=41 ours=6859 enemy=11230` 4000 out by BARb's base, 2826 lost for 220
-                    // 11:47-13:08; after a retreat the next decision sent it back, `defend (5152,4144) n=16 ours=2231`)
-                    // - timed from home, the base the front is held for: timed from where the army stands, each step it took
-                    // changed which fronts passed and it turned back (rs187 3:20-3:32: `defend` (1096,1272), (1984,640),
-                    // (2530,1374), (1096,1272), (1984,1280) ... 17 changes in 33 s while one Gator burnt two Solars, an
-                    // Energy Converter and an extractor)
-                    // where the army's being there is worth the most: what stands nearest that front (each building of
-                    // ours to its nearest front, at its cost and an extractor's yield over the horizon) times how much more
-                    // of it is held with the army than with the towers there alone, against what can meet us there by the
-                    // time we are there - timed from home, the base the front is held for (rs187: timed from where the army
-                    // stood, 17 changes in 33 s). Nearest-their-base among the fronts we beat sent the army to the one
-                    // front with nothing coming while their army walked into the base (rs238 7:04, above); a front we
-                    // lose still holds the share the square law gives, with the towers and the commander there (rs078:
-                    // the far front we lose is worth little, so it is not taken)
-                    .map(|p| {
-                        let fi = fronts.iter().position(|q| q.d2(&p) <= 0.0);
-                        let (mut worth, mut top) = fi.map_or((0.0f32, (0.0f32, "-")), |i| front_worth[i]);
-                        // the extractors going up at this front, once each spot
-                        let mut at_p: Vec<Vec3> = Vec::new();
-                        for &(q, def) in &claimed {
-                            if q.d2(&p) > f32::EPSILON || at_p.iter().any(|r| r.d2(&q) <= f32::EPSILON) {
-                                continue;
-                            }
-                            if let Some(od) = def.and_then(|x| self.def(x)) {
-                                at_p.push(q);
-                                let v = self.building_worth(od, &q);
-                                if v > top.0 {
-                                    top = (v, od.name.as_str());
-                                }
-                                worth += v;
-                            }
-                        }
-                        // what comes here: the enemies nearer this front than any other, and the unseen part of their
-                        // army only at the front nearest their base, where it comes from. Each front read every enemy that
-                        // could reach it in the span, so one army counted in full at every front: the base, which all of
-                        // it reaches, read lost (g=0.06-0.08) and an empty corner winnable (g=0.39-0.50), and the army
-                        // stood at (2976,32) while Pounders and Brutes from the south edge killed the base solars (rs239
-                        // 13:08-13:33)
-                        // - an enemy is at the front of what it shoots: our building nearest it, and that building's
-                        // front. Counted at the front nearest where it stood, Pounder #22525 at (2091,1738) shelling the
-                        // base counted at the middle, and the base read g=0.00-0.16 while the south-edge camp killed its
-                        // solars, a converter and Sentries (rs241 14:00-18:00, the army 1400 west at (1104,640))
-                        let front_of = |q: Vec3| -> Vec3 {
-                            fronts
-                                .iter()
-                                .copied()
-                                .min_by(|a, b| a.d2(&q).total_cmp(&b.d2(&q)))
-                                .unwrap_or(self.home)
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    );
+                    self.time_part("mode.log", &mut tp);
+                    let fronts = cand.clone();
+                    // one span for every front: the army's walk from home to the farthest of them. Each timed by its own
+                    // walk, home read what reaches it in 0 s - nothing - and the base was never worth the army's presence
+                    // (decide rs238 7:00: `2530,1374:w=1774/g=0.00` while their army of 2053 walked toward it)
+                    let span = fronts.iter().map(|q| q.d2(&self.home)).fold(0.0, f32::max)
+                        / speed.max(f32::EPSILON);
+                    let mut held_log: Vec<String> = Vec::new();
+                    // the commander is not a front's worth: it walks, and its own retreat and rescue keep it (rs240 3:30: its
+                    // stakes, 5569-9039, put on the middle front it stood nearest while building a Sentry 900 out, held the
+                    // army there while the lab died)
+                    let labs = self
+                        .world
+                        .own
+                        .values()
+                        .filter(|o| o.done && self.def(o.def).is_some_and(|d| d.factory))
+                        .count() as f32;
+                    // each enemy's front (`nearest` below: the front of our building nearest it) is the same at every front
+                    // weighed: found once an enemy place, not once a front. Searched over our buildings for each enemy at
+                    // each front, one weighing took 23 ms (v1a04 replayed, 34:00: `army.mode=23/3`, 322 units of ours)
+                    let statics: Vec<Vec3> = self
+                        .world
+                        .own
+                        .values()
+                        .filter(|o| self.def(o.def).is_some_and(|d| !d.mobile))
+                        .map(|o| o.pos)
+                        .collect();
+                    let hit_front: std::cell::RefCell<crate::det::HashMap<(u32, u32), Option<Vec3>>> = Default::default();
+                    // each building of ours goes to its nearest front once, with its worth, and the armed ones are listed
+                    // once with their strength against their mix: asked again by every front (is another front nearer this
+                    // building?) the weighing ran fronts x buildings x fronts and took 35 ms of one frame (v1a04 replayed,
+                    // 34:00: `army.mode=35/3`, 322 units of ours). Summed in the same order as before, so no value changes
+                    let mix = self.enemy_mix();
+                    let mut front_worth: Vec<(f32, (f32, &str))> = vec![(0.0, (0.0, "-")); fronts.len()];
+                    let mut armed: Vec<(Vec3, f32, f32, f32)> = Vec::new();
+                    // the health and the worth of all we have standing: what a hit point of ours is worth
+                    let mut built = (0.0f32, 0.0f32);
+                    for o in self.world.own.values().filter(|o| o.done) {
+                        let Some(od) = self.def(o.def).filter(|od| !od.mobile) else {
+                            continue;
                         };
-                        let nearest_front = |q: Vec3| !fronts.iter().any(|r| r.d2(&q) < p.d2(&q));
-                        let nearest = |q: Vec3| {
-                            let key = (q.x.to_bits(), q.z.to_bits());
-                            let known = hit_front.borrow().get(&key).copied();
-                            let hit = known.unwrap_or_else(|| {
-                                let h = statics
+                        if od.is_armed() && od.range_ground > 0.0 {
+                            armed.push((o.pos, od.range_ground, self.dps_vs(od, &mix), od.health));
+                        }
+                        let near = fronts.iter().map(|q| q.d2(&o.pos)).fold(f32::INFINITY, f32::min);
+                        let yield_m = if od.factory {
+                            // a lab yields the army: our income, as it is shared by the labs we have, turned into units
+                            // over the same horizon as an extractor's metal. At its cost alone the only lab read w=516
+                            // against the middle extractor's 8000+, and the army stood 600 out while one Incisor killed
+                            // it (rs240 3:30-3:40); no lab finished again and the game was lost at 8:57
+                            self.m_inc / labs.max(1.0)
+                        } else {
+                            0.0
+                        };
+                        let v = self.building_worth(od, &o.pos) + yield_m * self.h;
+                        built = (built.0 + od.health, built.1 + v);
+                        for (i, q) in fronts.iter().enumerate() {
+                            if q.d2(&o.pos) <= near {
+                                let fw = &mut front_worth[i];
+                                if v > fw.1.0 {
+                                    fw.1 = (v, od.name.as_str());
+                                }
+                                fw.0 += v;
+                            }
+                        }
+                    }
+                    // the pace their army walks on at: its slowest armed unit in sight
+                    let pace = self
+                        .world
+                        .enemies
+                        .values()
+                        .filter(|e| e.los || e.radar)
+                        .filter_map(|e| self.def(e.def))
+                        .filter(|d| d.mobile && d.is_armed() && !d.flies)
+                        .map(|d| d.speed)
+                        .fold(f32::MAX, f32::min);
+                    let front = cand
+                        .into_iter()
+                        // the front our army can stand at: not inside an enemy tower's reach, where it is shot and can't answer
+                        // the whole tower line (rs068: defend (4320,1840) n=49 under a Twin Guard)
+                        .filter(|&p| {
+                            !alive
+                                .iter()
+                                .filter_map(|u| self.world.own.get(u))
+                                .filter_map(|m| self.def(m.def))
+                                .any(|md| self.tower_covers(p, md))
+                        })
+                        // and where we beat what can meet us by the time we are there: a front we lose is not held, it is given
+                        // (rs078: `defend (5520,3904) n=41 ours=6859 enemy=11230` 4000 out by BARb's base, 2826 lost for 220
+                        // 11:47-13:08; after a retreat the next decision sent it back, `defend (5152,4144) n=16 ours=2231`)
+                        // - timed from home, the base the front is held for: timed from where the army stands, each step it took
+                        // changed which fronts passed and it turned back (rs187 3:20-3:32: `defend` (1096,1272), (1984,640),
+                        // (2530,1374), (1096,1272), (1984,1280) ... 17 changes in 33 s while one Gator burnt two Solars, an
+                        // Energy Converter and an extractor)
+                        // where the army's being there is worth the most: what stands nearest that front (each building of
+                        // ours to its nearest front, at its cost and an extractor's yield over the horizon) times how much more
+                        // of it is held with the army than with the towers there alone, against what can meet us there by the
+                        // time we are there - timed from home, the base the front is held for (rs187: timed from where the army
+                        // stood, 17 changes in 33 s). Nearest-their-base among the fronts we beat sent the army to the one
+                        // front with nothing coming while their army walked into the base (rs238 7:04, above); a front we
+                        // lose still holds the share the square law gives, with the towers and the commander there (rs078:
+                        // the far front we lose is worth little, so it is not taken)
+                        .map(|p| {
+                            let fi = fronts.iter().position(|q| q.d2(&p) <= 0.0);
+                            let (mut worth, mut top) = fi.map_or((0.0f32, (0.0f32, "-")), |i| front_worth[i]);
+                            // the extractors going up at this front, once each spot
+                            let mut at_p: Vec<Vec3> = Vec::new();
+                            for &(q, def) in &claimed {
+                                if q.d2(&p) > f32::EPSILON || at_p.iter().any(|r| r.d2(&q) <= f32::EPSILON) {
+                                    continue;
+                                }
+                                if let Some(od) = def.and_then(|x| self.def(x)) {
+                                    at_p.push(q);
+                                    let v = self.building_worth(od, &q);
+                                    if v > top.0 {
+                                        top = (v, od.name.as_str());
+                                    }
+                                    worth += v;
+                                }
+                            }
+                            // what comes here: the enemies nearer this front than any other, and the unseen part of their
+                            // army only at the front nearest their base, where it comes from. Each front read every enemy that
+                            // could reach it in the span, so one army counted in full at every front: the base, which all of
+                            // it reaches, read lost (g=0.06-0.08) and an empty corner winnable (g=0.39-0.50), and the army
+                            // stood at (2976,32) while Pounders and Brutes from the south edge killed the base solars (rs239
+                            // 13:08-13:33)
+                            // - an enemy is at the front of what it shoots: our building nearest it, and that building's
+                            // front. Counted at the front nearest where it stood, Pounder #22525 at (2091,1738) shelling the
+                            // base counted at the middle, and the base read g=0.00-0.16 while the south-edge camp killed its
+                            // solars, a converter and Sentries (rs241 14:00-18:00, the army 1400 west at (1104,640))
+                            let front_of = |q: Vec3| -> Vec3 {
+                                fronts
                                     .iter()
                                     .copied()
                                     .min_by(|a, b| a.d2(&q).total_cmp(&b.d2(&q)))
-                                    .map(front_of);
-                                hit_front.borrow_mut().insert(key, h);
-                                h
-                            });
-                            match hit {
-                                Some(f) => f.d2(&p) <= 0.0,
-                                None => nearest_front(q),
-                            }
-                        };
-                        let threat = guard_in(
-                            p,
-                            span,
-                            0.0,
-                            None,
-                            false,
-                            &nearest,
-                            nearest_front(self.enemy_home),
-                        );
-                        let mut st = Force::default();
-                        for &(q, range, dps, hp) in armed.iter().filter(|a| a.0.d2(&p) <= a.1) {
-                            let _ = (q, range);
-                            st = Force {
-                                dps: st.dps + dps,
-                                hp: st.hp + hp,
+                                    .unwrap_or(self.home)
                             };
-                        }
-                        let with = Force {
-                            dps: st.dps + ours.dps,
-                            hp: st.hp + ours.hp,
-                        };
-                        let gain = if threat.strength() <= 0.0 {
-                            0.0
-                        } else {
-                            share(with.strength(), threat.strength())
-                                - share(st.strength(), threat.strength())
-                        };
-                        // and what the hold costs the army: the square law's losses, as the raid weighs them (`keep`
-                        // above). Held on what it saves alone, an Advanced Metal Extractor of 1591 at (4272,1904) read
-                        // g=0.99 against a force of 6062 strength to our 5291, and 34 units (2697 metal) died there in a
-                        // minute (v1a14 11:07-12:07)
-                        // what the stand costs is fought against all that can meet us there, not only those whose nearest
-                        // front it is: the saving is this front's own, the fight is with whoever reaches it, and it is
-                        // what the retreat reads once we stand there (`here`). Priced against its own share alone, a
-                        // front read `c=569` with 6,373 able to meet our 1,851 there: the army walked out, read
-                        // `here=3440`, came back and went again, 11 times in a minute (the gate's game in memory,
-                        // f=36097-37447, `defend (2816,2944)` / `retreat`)
-                        let met = fi.map_or(0.0, |i| meets[i].strength()).max(threat.strength());
-                        let keep = if met <= 0.0 {
-                            1.0
-                        } else {
-                            (1.0 - (met / with.strength().max(f32::EPSILON)).powi(2)).max(0.0)
-                        };
-                        let cost = army_m * (1.0 - keep.sqrt());
-                        // what is at stake here is what the force coming here kills if it is not met: the buildings
-                        // at this front, and those of the other fronts it walks on to within the horizon (each by the
-                        // share of the horizon left after that walk), up to what its fire destroys at what a hit point of
-                        // ours is worth before the body can be back from the farthest front (`span`): one raider kills
-                        // an extractor in that time, an army the base. Over the whole horizon one Grunt read as killing
-                        // 969,039 (`k=`), every front with anything coming was worth the whole base, and the corner with
-                        // its raider outbid the base with their army (g=1.00 against g=0.50). At the buildings nearest the front alone, their army of
-                        // 12,300 in the base read `w=1986` at (2464,2800), level with a corner extractor and its one
-                        // raider (`2176,496:w=1338/g=1.00`), and the body walked between them: nine places in 40 looks,
-                        // the labs' fronts `w=24119` and `w=28149` at `g=0.00` (v1a45 f=42007-43177)
-                        let onward: f32 = fronts
-                            .iter()
-                            .enumerate()
-                            .filter(|(i, _)| Some(*i) != fi)
-                            .map(|(i, q)| {
-                                front_worth[i].0 * (1.0 - q.d2(&p) / (pace * self.h).max(f32::EPSILON)).max(0.0)
-                            })
-                            .sum();
-                        let killable = threat.dps * span * built.1 / built.0.max(f32::EPSILON);
-                        let stake = worth.max((worth + onward).min(killable));
-                        // and held only from when the body is there: the share of the horizon left after its walk from
-                        // where it stands. A front as good as the one it stands at is not worth the walk, so the body
-                        // stays until another is worth more by that much, and each step toward one chosen makes it
-                        // worth more (what comes to a front is still timed from home, rs187)
-                        let stay = (1.0 - c.d2(&p) / speed.max(f32::EPSILON) / self.h.max(1.0 / FPS)).max(0.0);
-                        held_log.push(format!(
-                            "{:.0},{:.0}:w={worth:.0}({}={:.0})/g={gain:.2}/c={cost:.0}/m={met:.0}/o={onward:.0}/k={killable:.0}/s={stay:.2}",
-                            p.x, p.z, top.1, top.0
-                        ));
-                        // a front where what meets us outweighs us is one the retreat leaves as soon as we stand there
-                        // (`here > ours`): picked on its stake, the body walked to (5088,432) and (1952,816), read
-                        // `here=3859` against `ours=442` and walked home, 16 times in a minute (the gate's game in memory,
-                        // f=47017-47917, `defend` / `retreat`); that front is answered by the whole army or not at all
-                        let v = if met >= with.strength() { 0.0 } else { stake * gain * stay - cost };
-                        (p, v, stake, threat.strength(), st.dps, st.hp)
-                    })
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .filter(|x| x.1 > 0.0)
-                    .max_by(|a, b| a.1.total_cmp(&b.1));
-                self.army.front.set(front.map_or((0.0, 0.0, 0.0, 0.0), |x| (x.2, x.3, x.4, x.5)));
-                let front = front.map_or(self.home, |x| x.0);
-                self.time_part("mode.fronts", &mut tp);
-                why = format!("{why} [held {}]", held_log.join(" "));
-                (front, "defend")
-            };
-            // an intercept needs only the members that win there in time: nearest first, each one more while it cuts the
-            // loss there by more than it is worth in the main body over the hold - the share it moves against their army
-            // over the horizon, per second (a rate from the body's last decision read 0 on defend, and posted every unit);
-            // the rest decide again without this raider
-            self.time_part("army.mode", &mut tp);
-            // a body on its way out keeps its choice until something happens (`Army::held`)
-            let n_all = alive.len() + posts.len();
-            let gens = (self.world.enemy_gen, self.world.armed_gen);
-            let lost = self.world.lost_m;
-            // what the body expects to lose where it goes: its metal x (1 - sqrt(1 - (theirs/ours)^2)), all of it when
-            // theirs is the stronger
-            let expect = {
-                let (o, e) = (ours.strength(), self.enemy_force().strength());
-                let body_m: f32 = alive.iter().chain(posts.keys()).filter_map(|u| self.world.own.get(u)).filter_map(|o| self.def(o.def)).map(|d| d.value(self.defs.e_per_m)).sum();
-                body_m * (1.0 - (1.0 - (e / o.max(f32::EPSILON)).powi(2).min(1.0)).sqrt())
-            };
-            let pass = usize::from(self.army.whole.get());
-            let mut held = self.army.held.get();
-            // an attack or raid set out over an intercept is not called back to that intercept on the next look's news:
-            // the raider was known when the attack was chosen over it. The whole army went attack / intercept 10 times in
-            // minute 20 of the gate game in memory (f=36547-36877, Leveler #4886 and #4760 known throughout, `att=` 78 /
-            // 42 as their army was read 4,276 / 5,068 look to look, `let_go=news`). A new raider is news and is weighed
-            let same_raider = held[pass].is_some_and(|k| matches!(k.3, "attack" | "raid"))
-                && mode == "intercept"
-                && icpt.is_some_and(|i| i.0 == self.army.held_raider.get()[pass] && i.0 != 0);
-            let stands = match held[pass] {
-                Some(k)
-                    if matches!(k.3, "attack" | "raid" | "intercept")
-                        // nothing of theirs seen or gone since it set out; or, for an intercept called home to a bare defend,
-                        // its raider still known: under a raid of 5,800 against our 830 something was seen or lost on
-                        // every look, and the intercept went home and out again after each raider (corgator#1484,
-                        // corak#1526), 12 reversals in minute 7 of the gate game in memory (f=12877-13777; HEAD's code
-                        // flipped there too, under the bar). A player keeps after the raider until it dies or is lost
-                        && ((k.0, k.1) == gens
-                            || (k.3 == "intercept" && mode == "defend"
-                                && self.world.enemies.contains_key(&self.army.held_raider.get()[pass]))
-                            || same_raider)
-                        && n_all >= k.2
-                        // and no more of ours lost than the square law gave it at set-out: a count alone was kept up by
-                        // the labs while the intercept at (896,688) lost 23,916 in 60 s, 3.1x the body, every look of it
-                        // read `held` (v1a51 33:40-34:40). Ended on any loss, every fight's expected losses called it home
-                        // and out again, 11 reversals in minute 11 of the gate game in memory (f=20017-20137)
-                        && lost - k.5 <= k.6
-                        && k.4.d2(&c) > our_range
-                        // an intercept is no news either: its raider was known when the body set out (a new one is an
-                        // enemy event and ends the hold). Let go to `intercept` on the same raiders, the whole army went
-                        // attack / intercept 10 times in minute 8 of the gate game in memory, on a commander's kill
-                        // forecast at a 3% margin (`keep` 0.06 / 0.02, `att=` +78 / -22, the guard's guess moved 2%)
-                        && (matches!(mode, "defend" | "intercept") || (matches!(mode, "attack" | "raid") && mode != k.3))
-                        // and an intercept set out is not called home on the next look with nothing new: the rest went
-                        // intercept / defend at (2816,2928) look after look, 10 reversals in minute 15 of the gate game in
-                        // memory (f=28567-28777, n=11), once their army was read nearer its truth. It may still turn to
-                        // attack or raid: that is more, not less
-                        && (k.3 != "intercept" || mode == "defend") =>
-                {
-                    Some((k.4, k.3))
-                }
-                _ => None,
-            };
-            // an intercept that reached its meet point with its raider still known goes on after it, to where it is now:
-            // let go there, the body went home to defend and out again after the same raider on the next look, 10
-            // reversals in minute 15 of the gate game in memory (f=28477-28867, `let_go=there:intercept`, 9 Levelers in
-            // our base). A player keeps after the raider until it dies or is lost
-            let stands = stands.or_else(|| match held[pass] {
-                Some(k)
-                    if k.3 == "intercept"
-                        && mode == "defend"
-                        && k.4.d2(&c) <= our_range
-                        && n_all >= k.2
-                        && lost - k.5 <= k.6 =>
-                {
-                    self.world.enemies.get(&self.army.held_raider.get()[pass]).map(|e| (e.pos, "intercept"))
-                }
-                _ => None,
-            });
-            let hold_on = stands.is_some();
-            // why a hold set out was let go: the first of its conditions that failed
-            if let (None, Some(k)) = (stands, held[pass]) {
-                let gone = if (k.0, k.1) != gens
-                    && !same_raider
-                    && !(k.3 == "intercept" && mode == "defend" && self.world.enemies.contains_key(&self.army.held_raider.get()[pass]))
-                {
-                    "news"
-                } else if n_all < k.2 {
-                    "fewer"
-                } else if lost - k.5 > k.6 {
-                    "lost"
-                } else if k.4.d2(&c) <= our_range {
-                    "there"
-                } else {
-                    "turn"
-                };
-                why.push_str(&format!(" let_go={gone}:{}", k.3));
-            }
-            let (target, mode) = match stands {
-                Some((a, was)) => {
-                    why.push_str(" held: nothing of theirs seen or gone and none of ours lost since it set out");
-                    (a, was)
-                }
-                None => (target, mode),
-            };
-            // a hold kept counts its losses from the set-out, against that look's forecast
-            let (lost, expect) = match held[pass] {
-                Some(k) if hold_on => (k.5, k.6),
-                _ => (lost, expect),
-            };
-            held[pass] = matches!(mode, "attack" | "raid" | "intercept").then_some((gens.0, gens.1, n_all, mode, target, lost, expect));
-            if !hold_on {
-                let mut hr = self.army.held_raider.get();
-                hr[pass] = icpt.filter(|_| matches!(mode, "intercept" | "attack" | "raid")).map_or(0, |i| i.0);
-                self.army.held_raider.set(hr);
-            }
-            self.army.held.set(held);
-            // the army whole was weighed first; the posts standing are then kept as they were sent and the rest decides
-            // again. When the whole would go out and the rest, less the posts kept, would not, the posts are what keeps
-            // it home (v1a38): they end and all of it goes. While the rest still goes out, the posts stay on their
-            // raiders (v1a43, `Army::out`)
-            if !self.army.whole.get() {
-                self.army.whole.set(true);
-                self.army.out.set(matches!(mode, "attack" | "raid"));
-                // the whole's weighing with its inputs: what the rest's stance below is set against
-                notes.push(format!(
-                    "[ANV-WHOLE] f={f} {mode} n={} body={} dps={:.0} hp={:.0} ours={:.0} att={} n_att={} here={here:.0}{att_why}",
-                    alive.len(),
-                    super::econ::merge_kinds(&us).iter().map(|k| format!("{}x{:.0}", self.def(k.0).map_or("?", |d| d.name.as_str()), k.1)).collect::<Vec<_>>().join(","),
-                    ours.dps,
-                    ours.hp,
-                    ours.strength(),
-                    if att.1 > 0 && att.0 > f32::MIN { format!("{:.1}", att.0) } else { "-".into() },
-                    att.1
-                ));
-                continue;
-            }
-            if self.army.out.replace(false) && !matches!(mode, "attack" | "raid") && !posts.is_empty() {
-                notes.push(format!(
-                    "[ANV-POST] f={f} all let go n={}: the army whole goes out, the rest alone would not ({mode})",
-                    posts.len()
-                ));
-                alive.extend(posts.keys().copied());
-                alive.sort_unstable();
-                posts.clear();
-                post_rid.clear();
-                covered.clear();
-                fresh = true;
-                continue;
-            }
-            if sub && mode != "intercept" {
-                fresh = true;
-                continue;
-            }
-            if let (Some((rid, at, t_kill, save, guarded)), "intercept") = (icpt, mode) {
-                // against the body where it stands: their unseen army that reaches both meets our units either way (rs094:
-                // 6814 skips on `loss=inf`, one Grunt at an extractor read as `gs=1417` - ten Grunts - every member that
-                // could get there in time picked, `n=1 of 1`, and Grunt #15756 took 9 buildings alone)
-                // - and as it stands when the fight is there: when the last unit picked arrives, until it has killed the
-                // raider - not over the raider's whole time to kill the building. Over that, every enemy remembered within a
-                // minute's walk stood at the building in full: one Pawn against one Grunt read `gs=1815` (their commander and
-                // three Grunts last seen 35 s before, 2200-2300 off), so the Grunt was skipped and killed our Bot Lab alone in
-                // 32 s with the Pawn 480 away (rs174 f=6090-7050, `[ANV-SKIP] ... loss=inf gs=1815 t_kill=59`)
-                let raider = self.world.enemies.get(&rid).and_then(|e| self.def(e.def));
-                // the raider at what posts against its kind have shown it takes: each forecast a win, 4,001 posts went
-                // out against 148 raiders and killed 4 of 31 Fiends, 0 of 6 Sumos, 0 of 3 Arbiters (49 of 55 Grunts), two
-                // thirds of the army at posts of 1-3 from 18:00 (v1a34). The post that goes is the one that wins against that
-                // the raider itself fights the post whenever it gets there: it is what the post is for. The guard counts an
-                // enemy within its reach and the walk it makes once it knows of the fight, so a raider still walking in, its
-                // sight far from ours, read as none of itself: v1a02 12:00-19:00, `gs=2-126`, 526 of 1,076 posts sent one unit
-                // (`f=26737 #27664 at (1392,2720) n=1 of 20 save=25763 held=195 gs=39` against an 820-hp Gator), 27
-                // extractors lost, Gator #3575 alive 4:27 to the end with 12 kills. The part of it the guard left out is added
-                // the guard and the raider at the post, each kept apart: what they deal is summed, and what we deal is
-                // weighed on each (`facing`)
-                let with_raider = |g: Force, t_arrive: f32, react: f32| -> (Force, Force) {
-                    (g, raider_at(rid, at, t_arrive, react))
-                };
-                let sum = |(g, r): (Force, Force)| Force { dps: g.dps + r.dps, hp: g.hp + r.hp };
-                let mut gs = 0.0f32;
-                let mut near: Vec<(i32, f32, f32, f32)> = alive
-                    .iter()
-                    .filter_map(|u| self.world.own.get(u))
-                    .filter_map(|o| {
-                        self.def(o.def).map(|d| {
-                            (
-                                o.id,
-                                o.pos.d2(&at) / d.speed.max(f32::EPSILON),
-                                d.value(self.defs.e_per_m),
-                                self.in_body(d),
-                            )
+                            let nearest_front = |q: Vec3| !fronts.iter().any(|r| r.d2(&q) < p.d2(&q));
+                            let nearest = |q: Vec3| {
+                                let key = (q.x.to_bits(), q.z.to_bits());
+                                let known = hit_front.borrow().get(&key).copied();
+                                let hit = known.unwrap_or_else(|| {
+                                    let h = statics
+                                        .iter()
+                                        .copied()
+                                        .min_by(|a, b| a.d2(&q).total_cmp(&b.d2(&q)))
+                                        .map(front_of);
+                                    hit_front.borrow_mut().insert(key, h);
+                                    h
+                                });
+                                match hit {
+                                    Some(f) => f.d2(&p) <= 0.0,
+                                    None => nearest_front(q),
+                                }
+                            };
+                            let threat = guard_in(
+                                p,
+                                span,
+                                0.0,
+                                None,
+                                false,
+                                &nearest,
+                                nearest_front(self.enemy_home),
+                            );
+                            let mut st = Force::default();
+                            for &(q, range, dps, hp) in armed.iter().filter(|a| a.0.d2(&p) <= a.1) {
+                                let _ = (q, range);
+                                st = Force {
+                                    dps: st.dps + dps,
+                                    hp: st.hp + hp,
+                                };
+                            }
+                            let with = Force {
+                                dps: st.dps + ours.dps,
+                                hp: st.hp + ours.hp,
+                            };
+                            let gain = if threat.strength() <= 0.0 {
+                                0.0
+                            } else {
+                                share(with.strength(), threat.strength())
+                                    - share(st.strength(), threat.strength())
+                            };
+                            // and what the hold costs the army: the square law's losses, as the raid weighs them (`keep`
+                            // above). Held on what it saves alone, an Advanced Metal Extractor of 1591 at (4272,1904) read
+                            // g=0.99 against a force of 6062 strength to our 5291, and 34 units (2697 metal) died there in a
+                            // minute (v1a14 11:07-12:07)
+                            // what the stand costs is fought against all that can meet us there, not only those whose nearest
+                            // front it is: the saving is this front's own, the fight is with whoever reaches it, and it is
+                            // what the retreat reads once we stand there (`here`). Priced against its own share alone, a
+                            // front read `c=569` with 6,373 able to meet our 1,851 there: the army walked out, read
+                            // `here=3440`, came back and went again, 11 times in a minute (the gate's game in memory,
+                            // f=36097-37447, `defend (2816,2944)` / `retreat`)
+                            let met = fi.map_or(0.0, |i| meets[i].strength()).max(threat.strength());
+                            let keep = if met <= 0.0 {
+                                1.0
+                            } else {
+                                (1.0 - (met / with.strength().max(f32::EPSILON)).powi(2)).max(0.0)
+                            };
+                            let cost = army_m * (1.0 - keep.sqrt());
+                            // what is at stake here is what the force coming here kills if it is not met: the buildings
+                            // at this front, and those of the other fronts it walks on to within the horizon (each by the
+                            // share of the horizon left after that walk), up to what its fire destroys at what a hit point of
+                            // ours is worth before the body can be back from the farthest front (`span`): one raider kills
+                            // an extractor in that time, an army the base. Over the whole horizon one Grunt read as killing
+                            // 969,039 (`k=`), every front with anything coming was worth the whole base, and the corner with
+                            // its raider outbid the base with their army (g=1.00 against g=0.50). At the buildings nearest the front alone, their army of
+                            // 12,300 in the base read `w=1986` at (2464,2800), level with a corner extractor and its one
+                            // raider (`2176,496:w=1338/g=1.00`), and the body walked between them: nine places in 40 looks,
+                            // the labs' fronts `w=24119` and `w=28149` at `g=0.00` (v1a45 f=42007-43177)
+                            let onward: f32 = fronts
+                                .iter()
+                                .enumerate()
+                                .filter(|(i, _)| Some(*i) != fi)
+                                .map(|(i, q)| {
+                                    front_worth[i].0 * (1.0 - q.d2(&p) / (pace * self.h).max(f32::EPSILON)).max(0.0)
+                                })
+                                .sum();
+                            let killable = threat.dps * span * built.1 / built.0.max(f32::EPSILON);
+                            let stake = worth.max((worth + onward).min(killable));
+                            // and held only from when the body is there: the share of the horizon left after its walk from
+                            // where it stands. A front as good as the one it stands at is not worth the walk, so the body
+                            // stays until another is worth more by that much, and each step toward one chosen makes it
+                            // worth more (what comes to a front is still timed from home, rs187)
+                            let stay = (1.0 - c.d2(&p) / speed.max(f32::EPSILON) / self.h.max(1.0 / FPS)).max(0.0);
+                            held_log.push(format!(
+                                "{:.0},{:.0}:w={worth:.0}({}={:.0})/g={gain:.2}/c={cost:.0}/m={met:.0}/o={onward:.0}/k={killable:.0}/s={stay:.2}",
+                                p.x, p.z, top.1, top.0
+                            ));
+                            // a front where what meets us outweighs us is one the retreat leaves as soon as we stand there
+                            // (`here > ours`): picked on its stake, the body walked to (5088,432) and (1952,816), read
+                            // `here=3859` against `ours=442` and walked home, 16 times in a minute (the gate's game in memory,
+                            // f=47017-47917, `defend` / `retreat`); that front is answered by the whole army or not at all
+                            let v = if met >= with.strength() { 0.0 } else { stake * gain * stay - cost };
+                            (p, v, stake, threat.strength(), st.dps, st.hp)
                         })
-                    })
-                    .filter(|x| x.1 < t_kill)
-                    .collect();
-                // those faster than the raider first, then by their walk: a slower one meets the raider only if it comes to
-                // where that one stands, a faster one meets it wherever it turns. Nearest first alone, the post on Grunt
-                // #19409 (speed 81) was a unit of speed 75 (54 before it) and trailed it for 2:18 without one meeting,
-                // with Blitzes (101) in the body (v1a32 replayed, `kept ... pace=75/81`, f=11737-15967)
-                let r_pace = raider.map_or(0.0, |rd| rd.speed);
-                let slow = |u: i32| {
-                    self.world.own.get(&u).and_then(|o| self.def(o.def)).is_none_or(|d| d.speed <= r_pace)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .filter(|x| x.1 > 0.0)
+                        .max_by(|a, b| a.1.total_cmp(&b.1));
+                    self.army.front.set(front.map_or((0.0, 0.0, 0.0, 0.0), |x| (x.2, x.3, x.4, x.5)));
+                    let front = front.map_or(self.home, |x| x.0);
+                    self.time_part("mode.fronts", &mut tp);
+                    why = format!("{why} [held {}]", held_log.join(" "));
+                    (front, "defend")
                 };
-                near.sort_by(|a, b| slow(a.0).cmp(&slow(b.0)).then(a.1.total_cmp(&b.1)));
-                let stand: Vec<(i32, f32, f32)> =
-                    raider.map_or(Vec::new(), |rd| self.stand_at(at, rd));
-                let stand_names: String = stand
-                    .iter()
-                    .filter_map(|s| self.def(s.0).map(|d| d.name.as_str()))
-                    .collect::<Vec<_>>()
-                    .join("+");
-                let mut picked: Vec<(i32, f32)> = stand.iter().map(|s| (s.0, s.1)).collect();
-                let stand_m: f32 = stand.iter().map(|s| s.2).sum();
-                let (mut m, mut loss) = (stand_m, f32::INFINITY);
-                // the window the last guard was counted over, and from when they react: the raiders it counted fight this post
-                let (mut win, mut win_react) = (0.0f32, 0.0f32);
-                // when the raider can be there: its walk into reach of the post from the nearest place it may be. The fight
-                // starts at the later of that and our arrival, and what meets us is counted to then (gate07 f=24667: three
-                // raiders 220 s from killing (1808,4240) each given one Pawn on `gs=28`, the guard counted to our arrival)
-                let t_raider = self.world.enemies.get(&rid).zip(raider).map_or(0.0, |(e, rd)| {
-                    let u = if e.los || e.radar { 0.0 } else { e.uncertainty(&self.defs, f, unknown) };
-                    (e.pos.d2(&at) - rd.range_ground - u).max(0.0) / rd.speed.max(f32::EPSILON)
+                // an intercept needs only the members that win there in time: nearest first, each one more while it cuts the
+                // loss there by more than it is worth in the main body over the hold - the share it moves against their army
+                // over the horizon, per second (a rate from the body's last decision read 0 on defend, and posted every unit);
+                // the rest decide again without this raider
+                self.time_part("army.mode", &mut tp);
+                // a body on its way out keeps its choice until something happens (`Army::held`)
+                let n_all = alive.len() + posts.len();
+                let gens = (self.world.enemy_gen, self.world.armed_gen);
+                let lost = self.world.lost_m;
+                // what the body expects to lose where it goes: its metal x (1 - sqrt(1 - (theirs/ours)^2)), all of it when
+                // theirs is the stronger
+                let expect = {
+                    let (o, e) = (ours.strength(), self.enemy_force().strength());
+                    let body_m: f32 = alive.iter().chain(posts.keys()).filter_map(|u| self.world.own.get(u)).filter_map(|o| self.def(o.def)).map(|d| d.value(self.defs.e_per_m)).sum();
+                    body_m * (1.0 - (1.0 - (e / o.max(f32::EPSILON)).powi(2).min(1.0)).sqrt())
+                };
+                let pass = usize::from(self.army.whole.get());
+                let mut held = self.army.held.get();
+                // an attack or raid set out over an intercept is not called back to that intercept on the next look's news:
+                // the raider was known when the attack was chosen over it. The whole army went attack / intercept 10 times in
+                // minute 20 of the gate game in memory (f=36547-36877, Leveler #4886 and #4760 known throughout, `att=` 78 /
+                // 42 as their army was read 4,276 / 5,068 look to look, `let_go=news`). A new raider is news and is weighed
+                let same_raider = held[pass].is_some_and(|k| matches!(k.3, "attack" | "raid"))
+                    && mode == "intercept"
+                    && icpt.is_some_and(|i| i.0 == self.army.held_raider.get()[pass] && i.0 != 0);
+                let stands = match held[pass] {
+                    Some(k)
+                        if matches!(k.3, "attack" | "raid" | "intercept")
+                            // nothing of theirs seen or gone since it set out; or, for an intercept called home to a bare defend,
+                            // its raider still known: under a raid of 5,800 against our 830 something was seen or lost on
+                            // every look, and the intercept went home and out again after each raider (corgator#1484,
+                            // corak#1526), 12 reversals in minute 7 of the gate game in memory (f=12877-13777; HEAD's code
+                            // flipped there too, under the bar). A player keeps after the raider until it dies or is lost
+                            && ((k.0, k.1) == gens
+                                || (k.3 == "intercept" && mode == "defend"
+                                    && self.world.enemies.contains_key(&self.army.held_raider.get()[pass]))
+                                || same_raider)
+                            && n_all >= k.2
+                            // and no more of ours lost than the square law gave it at set-out: a count alone was kept up by
+                            // the labs while the intercept at (896,688) lost 23,916 in 60 s, 3.1x the body, every look of it
+                            // read `held` (v1a51 33:40-34:40). Ended on any loss, every fight's expected losses called it home
+                            // and out again, 11 reversals in minute 11 of the gate game in memory (f=20017-20137)
+                            && lost - k.5 <= k.6
+                            && k.4.d2(&c) > our_range
+                            // an intercept is no news either: its raider was known when the body set out (a new one is an
+                            // enemy event and ends the hold). Let go to `intercept` on the same raiders, the whole army went
+                            // attack / intercept 10 times in minute 8 of the gate game in memory, on a commander's kill
+                            // forecast at a 3% margin (`keep` 0.06 / 0.02, `att=` +78 / -22, the guard's guess moved 2%)
+                            && (matches!(mode, "defend" | "intercept") || (matches!(mode, "attack" | "raid") && mode != k.3))
+                            // and an intercept set out is not called home on the next look with nothing new: the rest went
+                            // intercept / defend at (2816,2928) look after look, 10 reversals in minute 15 of the gate game in
+                            // memory (f=28567-28777, n=11), once their army was read nearer its truth. It may still turn to
+                            // attack or raid: that is more, not less
+                            && (k.3 != "intercept" || mode == "defend") =>
+                    {
+                        Some((k.4, k.3))
+                    }
+                    _ => None,
+                };
+                // an intercept that reached its meet point with its raider still known goes on after it, to where it is now:
+                // let go there, the body went home to defend and out again after the same raider on the next look, 10
+                // reversals in minute 15 of the gate game in memory (f=28477-28867, `let_go=there:intercept`, 9 Levelers in
+                // our base). A player keeps after the raider until it dies or is lost
+                let stands = stands.or_else(|| match held[pass] {
+                    Some(k)
+                        if k.3 == "intercept"
+                            && mode == "defend"
+                            && k.4.d2(&c) <= our_range
+                            && n_all >= k.2
+                            && lost - k.5 <= k.6 =>
+                    {
+                        self.world.enemies.get(&self.army.held_raider.get()[pass]).map(|e| (e.pos, "intercept"))
+                    }
+                    _ => None,
                 });
-                // the post's force kept as a running sum while units join it (`force_of` is a sum over them, taken in the same
-                // order): summed again from the start for every unit added, with their mix built again each time, the post
-                // grew with the square of the army (rs266 57:00 replayed: `army.icpt=5681/1919` ms a game minute)
-                let mix = self.enemy_mix();
-                let rd_mix: Vec<(i32, f32)> = raider.map_or(Vec::new(), |rd| vec![(rd.id, 1.0)]);
-                // the post is weighed on what it fights at `at` over the longest it may stand there (`local`), the body
-                // on their whole mix
-                let at_mix = local(at, t_kill, 0.0);
-                let mut f_mix = self.force_of(&picked, &at_mix);
-                let mut f_rd = self.force_of(&picked, &rd_mix);
-                if !picked.is_empty() {
-                    let t_fight = raider.map_or(0.0, |rd| rd.health / f_rd.dps.max(f32::EPSILON));
-                    win = (t_raider + t_fight).min(t_kill);
-                    let gr = with_raider(guard_from(at, win, Some(c)), win, 0.0);
-                    gs = sum(gr).strength();
-                    let a = facing(f_mix, f_rd, gr.0.hp, gr.1.hp).strength();
-                    if a > gs {
-                        loss = m * (1.0 - (1.0 - (gs / a).powi(2)).sqrt());
-                    }
+                let hold_on = stands.is_some();
+                // why a hold set out was let go: the first of its conditions that failed
+                if let (None, Some(k)) = (stands, held[pass]) {
+                    let gone = if (k.0, k.1) != gens
+                        && !same_raider
+                        && !(k.3 == "intercept" && mode == "defend" && self.world.enemies.contains_key(&self.army.held_raider.get()[pass]))
+                    {
+                        "news"
+                    } else if n_all < k.2 {
+                        "fewer"
+                    } else if lost - k.5 > k.6 {
+                        "lost"
+                    } else if k.4.d2(&c) <= our_range {
+                        "there"
+                    } else {
+                        "turn"
+                    };
+                    why.push_str(&format!(" let_go={gone}:{}", k.3));
                 }
-                // they know of the fight once their raider sees the first of ours coming (its sight from where it is), or
-                // now if something of ours already stands there
-                let react = if stand.is_empty() {
-                    near.first()
-                        .and_then(|x| self.world.own.get(&x.0))
-                        .zip(self.world.enemies.get(&rid))
-                        .zip(raider)
-                        .and_then(|((o, e), rd)| {
+                let (target, mode) = match stands {
+                    Some((a, was)) => {
+                        why.push_str(" held: nothing of theirs seen or gone and none of ours lost since it set out");
+                        (a, was)
+                    }
+                    None => (target, mode),
+                };
+                // a hold kept counts its losses from the set-out, against that look's forecast
+                let (lost, expect) = match held[pass] {
+                    Some(k) if hold_on => (k.5, k.6),
+                    _ => (lost, expect),
+                };
+                held[pass] = matches!(mode, "attack" | "raid" | "intercept").then_some((gens.0, gens.1, n_all, mode, target, lost, expect));
+                if !hold_on {
+                    let mut hr = self.army.held_raider.get();
+                    hr[pass] = icpt.filter(|_| matches!(mode, "intercept" | "attack" | "raid")).map_or(0, |i| i.0);
+                    self.army.held_raider.set(hr);
+                }
+                self.army.held.set(held);
+                // the army whole was weighed first; the posts standing are then kept as they were sent and the rest decides
+                // again. When the whole would go out and the rest, less the posts kept, would not, the posts are what keeps
+                // it home (v1a38): they end and all of it goes. While the rest still goes out, the posts stay on their
+                // raiders (v1a43, `Army::out`)
+                if !self.army.whole.get() {
+                    self.army.whole.set(true);
+                    self.army.out.set(matches!(mode, "attack" | "raid"));
+                    // the whole's weighing with its inputs: what the rest's stance below is set against
+                    notes.push(format!(
+                        "[ANV-WHOLE] f={f} {mode} n={} body={} dps={:.0} hp={:.0} ours={:.0} att={} n_att={} here={here:.0}{att_why}",
+                        alive.len(),
+                        super::econ::merge_kinds(&us).iter().map(|k| format!("{}x{:.0}", self.def(k.0).map_or("?", |d| d.name.as_str()), k.1)).collect::<Vec<_>>().join(","),
+                        ours.dps,
+                        ours.hp,
+                        ours.strength(),
+                        if att.1 > 0 && att.0 > f32::MIN { format!("{:.1}", att.0) } else { "-".into() },
+                        att.1
+                    ));
+                    continue 'pass;
+                }
+                if self.army.out.replace(false) && !matches!(mode, "attack" | "raid") && !posts.is_empty() {
+                    notes.push(format!(
+                        "[ANV-POST] f={f} all let go n={}: the army whole goes out, the rest alone would not ({mode})",
+                        posts.len()
+                    ));
+                    alive.extend(posts.keys().copied());
+                    alive.sort_unstable();
+                    posts.clear();
+                    post_rid.clear();
+                    covered.clear();
+                    fresh = true;
+                    continue 'pass;
+                }
+                if sub && mode != "intercept" {
+                    fresh = true;
+                    continue 'pass;
+                }
+                if let (Some((rid, at, t_kill, save, guarded)), "intercept") = (icpt, mode) {
+                    // against the body where it stands: their unseen army that reaches both meets our units either way (rs094:
+                    // 6814 skips on `loss=inf`, one Grunt at an extractor read as `gs=1417` - ten Grunts - every member that
+                    // could get there in time picked, `n=1 of 1`, and Grunt #15756 took 9 buildings alone)
+                    // - and as it stands when the fight is there: when the last unit picked arrives, until it has killed the
+                    // raider - not over the raider's whole time to kill the building. Over that, every enemy remembered within a
+                    // minute's walk stood at the building in full: one Pawn against one Grunt read `gs=1815` (their commander and
+                    // three Grunts last seen 35 s before, 2200-2300 off), so the Grunt was skipped and killed our Bot Lab alone in
+                    // 32 s with the Pawn 480 away (rs174 f=6090-7050, `[ANV-SKIP] ... loss=inf gs=1815 t_kill=59`)
+                    let raider = self.world.enemies.get(&rid).and_then(|e| self.def(e.def));
+                    // the raider at what posts against its kind have shown it takes: each forecast a win, 4,001 posts went
+                    // out against 148 raiders and killed 4 of 31 Fiends, 0 of 6 Sumos, 0 of 3 Arbiters (49 of 55 Grunts), two
+                    // thirds of the army at posts of 1-3 from 18:00 (v1a34). The post that goes is the one that wins against that
+                    // the raider itself fights the post whenever it gets there: it is what the post is for. The guard counts an
+                    // enemy within its reach and the walk it makes once it knows of the fight, so a raider still walking in, its
+                    // sight far from ours, read as none of itself: v1a02 12:00-19:00, `gs=2-126`, 526 of 1,076 posts sent one unit
+                    // (`f=26737 #27664 at (1392,2720) n=1 of 20 save=25763 held=195 gs=39` against an 820-hp Gator), 27
+                    // extractors lost, Gator #3575 alive 4:27 to the end with 12 kills. The part of it the guard left out is added
+                    // the guard and the raider at the post, each kept apart: what they deal is summed, and what we deal is
+                    // weighed on each (`facing`)
+                    let with_raider = |g: Force, t_arrive: f32, react: f32| -> (Force, Force) {
+                        (g, raider_at(rid, at, t_arrive, react))
+                    };
+                    let sum = |(g, r): (Force, Force)| Force { dps: g.dps + r.dps, hp: g.hp + r.hp };
+                    let mut gs = 0.0f32;
+                    let mut near: Vec<(i32, f32, f32, f32)> = alive
+                        .iter()
+                        .filter_map(|u| self.world.own.get(u))
+                        .filter_map(|o| {
                             self.def(o.def).map(|d| {
-                                (o.pos.d2(&e.pos) - rd.los).max(0.0) / d.speed.max(f32::EPSILON)
+                                (
+                                    o.id,
+                                    o.pos.d2(&at) / d.speed.max(f32::EPSILON),
+                                    d.value(self.defs.e_per_m),
+                                    self.in_body(d),
+                                )
                             })
                         })
-                        .unwrap_or(0.0)
-                } else {
-                    0.0
-                };
-                let mut held = 0.0f32;
-                // what the body's hold loses with each member taken from it (`Army::front`): the stake at its front
-                // times the share of it the body holds with that member less the share without, as the body stands
-                // after those already posted
-                let (f_w, f_thr, f_sd, f_sh) = self.army.front.get();
-                let mut rest: Vec<(i32, f32)> = alive
-                    .iter()
-                    .filter(|u| !posts.contains_key(u))
-                    .filter_map(|u| self.world.own.get(u))
-                    .map(|o| (o.def, 1.0))
-                    .collect();
-                let mut body = self.force_of(&rest, &mix);
-                let holds = |b: Force| {
-                    let st = Force { dps: f_sd, hp: f_sh };
-                    let with = Force { dps: f_sd + b.dps, hp: f_sh + b.hp };
-                    share(with.strength(), f_thr) - share(st.strength(), f_thr)
-                };
-                for (u, t_u, um, per_s) in near {
-                    let def = self.world.own.get(&u).map_or(-1, |o| o.def);
-                    // the body without this member and the party with it, each weighed as the group it is: summed a
-                    // member at a time, every member read as one walker under the whole mix's fire (`force_of`)
-                    let mut rest_left = rest.clone();
-                    if let Some(i) = rest_left.iter().position(|r| r.0 == def) {
-                        rest_left.swap_remove(i);
-                    }
-                    let left = self.force_of(&rest_left, &mix);
-                    let price_whole = if f_thr > 0.0 { f_w * (holds(body) - holds(left)).max(0.0) } else { 0.0 };
-                    picked.push((def, 1.0));
-                    let (with_mix, with_rd) = (self.force_of(&picked, &at_mix), self.force_of(&picked, &rd_mix));
-                    let t_fight =
-                        raider.map_or(0.0, |rd| rd.health / with_rd.dps.max(f32::EPSILON));
-                    let t_meet = (t_u.max(t_raider) + t_fight).min(t_kill);
-                    // the hold is lost only while the member is away: out, the fight, and the walk back, as a share of
-                    // the horizon the front's stake is weighed over (`stay` charges the body's own walk the same way).
-                    // Charged whole, as if the member never came back, one Pawn of three read `held=2824` against
-                    // `save=2003 loss=31`, the front an extractor site on their half with everything behind it as its
-                    // stake (`5664,2336:w=1388 o=12950 k=21009`), and Grunts #7706 and #7869 were skipped 53 times in
-                    // minutes 3 and 4, in sight and hitting: two extractors, a radar and a Construction Bot (v1a47
-                    // f=4897-8797)
-                    let price = price_whole * ((t_meet + t_u) / self.h.max(1.0 / FPS)).min(1.0);
-                    // and the member's own worth in the body likewise, for the time it is away: charged over the raider's
-                    // whole time to kill, two Catapults (range 1350) read `held=79205` against `save=18462 loss=787` at
-                    // `t_kill=162` and were skipped 696 times; they killed 24,611 and took 69 damage (v1a51 26:56-34:00)
-                    let away = (t_meet + t_u).min(t_kill);
-                    let gr = with_raider(guard_react(at, t_meet, react, Some(c)), t_meet, react);
-                    let gs_new = sum(gr).strength();
-                    let a = facing(with_mix, with_rd, gr.0.hp, gr.1.hp).strength();
-                    let l = if a > gs_new {
-                        (m + um) * (1.0 - (1.0 - (gs_new / a).powi(2)).sqrt())
-                    } else {
-                        f32::INFINITY
+                        .filter(|x| x.1 < t_kill)
+                        .collect();
+                    // those faster than the raider first, then by their walk: a slower one meets the raider only if it comes to
+                    // where that one stands, a faster one meets it wherever it turns. Nearest first alone, the post on Grunt
+                    // #19409 (speed 81) was a unit of speed 75 (54 before it) and trailed it for 2:18 without one meeting,
+                    // with Blitzes (101) in the body (v1a32 replayed, `kept ... pace=75/81`, f=11737-15967)
+                    let r_pace = raider.map_or(0.0, |rd| rd.speed);
+                    let slow = |u: i32| {
+                        self.world.own.get(&u).and_then(|o| self.def(o.def)).is_none_or(|d| d.speed <= r_pace)
                     };
-                    if loss.is_finite() && loss - l <= per_s * away + price {
-                        picked.pop();
-                        break;
-                    }
-                    body = left;
-                    rest = rest_left;
-                    gs = gs_new;
-                    (win, win_react) = (t_meet, react);
-                    loss = l;
-                    (f_mix, f_rd) = (with_mix, with_rd);
-                    m += um;
-                    held += per_s * away + price;
-                    posts.insert(u, at);
-                    post_rid.insert(u, (rid, guarded));
-                }
-                let n = picked.len() - stand.len();
-                // and a guard is not sent where the keeping rule lets it go the next tick (`let go ... the body comes back
-                // in time`): the same test, on the body the members would leave. Sent on the save alone and let go on the
-                // walk back, #2793's post of 2 came and went 12 times in a minute, its raider 44-47 s away and the body
-                // 21-29 s (the gate tape v1a35 in memory, f=29257-29407)
-                let mine = |u: &i32| post_rid.get(u) == Some(&(rid, guarded)) && posts.contains_key(u);
-                let back_in_time = guarded.is_some() && loss.is_finite() && n < alive.len() && {
-                    let rest: Vec<Vec3> = alive.iter().filter(|u| !mine(u)).filter_map(|u| self.world.own.get(u)).map(|o| o.pos).collect();
-                    let c_rest = if rest.is_empty() { c } else { rest.iter().fold(Vec3::default(), |a, p| a.add(p)).scale(1.0 / rest.len() as f32) };
-                    let slowest = alive
+                    near.sort_by(|a, b| slow(a.0).cmp(&slow(b.0)).then(a.1.total_cmp(&b.1)));
+                    let stand: Vec<(i32, f32, f32)> =
+                        raider.map_or(Vec::new(), |rd| self.stand_at(at, rd));
+                    let stand_names: String = stand
                         .iter()
-                        .filter(|u| mine(u))
-                        .filter_map(|u| self.world.own.get(u))
-                        .filter_map(|o| self.def(o.def))
-                        .map(|d| d.speed)
-                        .fold(f32::MAX, f32::min);
-                    let tick = (2 * super::SLOW) as f32 / FPS;
-                    c_rest.d2(&at) / slowest.max(f32::EPSILON) + 4.0 * tick < t_raider
-                        && !self.world.own.values().any(|o| o.hits.iter().rev().any(|h| h.2 == rid && f - h.0 <= 2 * super::SLOW))
-                };
-                if back_in_time {
-                    for u in alive.iter() {
-                        posts.remove(u);
-                    }
-                    covered.insert(rid);
-                    continue;
-                }
-                // a post where another already stands is that post's fight: one force at one place, as a kept post takes
-                // the raiders it fights. Sent as its own, three one-unit posts on three Storms at (1984,816) were joined
-                // into one the next look, cut back to the one its raider needs, and the two freed sent again, at / joined
-                // by turns (the gate's game in memory, f=45667-46657, #7042, 10 reversals in a minute)
-                let other = post_rid
-                    .iter()
-                    .find(|(u, k)| **k != (rid, guarded) && posts.get(*u).is_some_and(|p| p.d2(&at) <= f32::EPSILON))
-                    .map(|(_, k)| *k);
-                if let Some(key) = other.filter(|_| loss.is_finite() && save > loss + held) {
-                    notes.push(format!("[ANV-POST] f={f} #{rid} joined #{} at ({:.0},{:.0}) n=0", key.0, at.x, at.z));
-                    for u in alive.iter() {
-                        if post_rid.get(u) == Some(&(rid, guarded)) {
-                            posts.remove(u);
-                            post_rid.remove(u);
+                        .filter_map(|s| self.def(s.0).map(|d| d.name.as_str()))
+                        .collect::<Vec<_>>()
+                        .join("+");
+                    let mut picked: Vec<(i32, f32)> = stand.iter().map(|s| (s.0, s.1)).collect();
+                    let stand_m: f32 = stand.iter().map(|s| s.2).sum();
+                    let (mut m, mut loss) = (stand_m, f32::INFINITY);
+                    // the window the last guard was counted over, and from when they react: the raiders it counted fight this post
+                    let (mut win, mut win_react) = (0.0f32, 0.0f32);
+                    // when the raider can be there: its walk into reach of the post from the nearest place it may be. The fight
+                    // starts at the later of that and our arrival, and what meets us is counted to then (gate07 f=24667: three
+                    // raiders 220 s from killing (1808,4240) each given one Pawn on `gs=28`, the guard counted to our arrival)
+                    let t_raider = self.world.enemies.get(&rid).zip(raider).map_or(0.0, |(e, rd)| {
+                        let u = if e.los || e.radar { 0.0 } else { e.uncertainty(&self.defs, f, unknown) };
+                        (e.pos.d2(&at) - rd.range_ground - u).max(0.0) / rd.speed.max(f32::EPSILON)
+                    });
+                    // the post's force kept as a running sum while units join it (`force_of` is a sum over them, taken in the same
+                    // order): summed again from the start for every unit added, with their mix built again each time, the post
+                    // grew with the square of the army (rs266 57:00 replayed: `army.icpt=5681/1919` ms a game minute)
+                    let mix = self.enemy_mix();
+                    let rd_mix: Vec<(i32, f32)> = raider.map_or(Vec::new(), |rd| vec![(rd.id, 1.0)]);
+                    // the post is weighed on what it fights at `at` over the longest it may stand there (`local`), the body
+                    // on their whole mix
+                    let at_mix = local(at, t_kill, 0.0);
+                    let mut f_mix = self.force_of(&picked, &at_mix);
+                    let mut f_rd = self.force_of(&picked, &rd_mix);
+                    if !picked.is_empty() {
+                        let t_fight = raider.map_or(0.0, |rd| rd.health / f_rd.dps.max(f32::EPSILON));
+                        win = (t_raider + t_fight).min(t_kill);
+                        let gr = with_raider(guard_from(at, win, Some(c)), win, 0.0);
+                        gs = sum(gr).strength();
+                        let a = facing(f_mix, f_rd, gr.0.hp, gr.1.hp).strength();
+                        if a > gs {
+                            loss = m * (1.0 - (1.0 - (gs / a).powi(2)).sqrt());
                         }
                     }
-                    covered.insert(rid);
-                    continue;
-                }
-                if loss.is_finite() && save > loss + held && n < alive.len() {
-                    notes.push(format!("[ANV-POST] f={f} #{rid} at ({:.0},{:.0}) n={n} of {} save={save:.0} loss={loss:.0} held={held:.0} gs={gs:.0} t_kill={t_kill:.0} react={win_react:.0} stand={stand_names}", at.x, at.z, alive.len()));
-                    self.army.post_when.borrow_mut().insert(
-                        (rid, guarded),
-                        (f + (win_react * FPS) as i32, f + (win * FPS).ceil() as i32, save),
-                    );
-                    if let Some(rd) = raider {
-                        self.post_book.borrow_mut().entry(rd.id).or_default().0.insert(rid);
+                    // they know of the fight once their raider sees the first of ours coming (its sight from where it is), or
+                    // now if something of ours already stands there
+                    let react = if stand.is_empty() {
+                        near.first()
+                            .and_then(|x| self.world.own.get(&x.0))
+                            .zip(self.world.enemies.get(&rid))
+                            .zip(raider)
+                            .and_then(|((o, e), rd)| {
+                                self.def(o.def).map(|d| {
+                                    (o.pos.d2(&e.pos) - rd.los).max(0.0) / d.speed.max(f32::EPSILON)
+                                })
+                            })
+                            .unwrap_or(0.0)
+                    } else {
+                        0.0
+                    };
+                    let mut held = 0.0f32;
+                    // what the body's hold loses with each member taken from it (`Army::front`): the stake at its front
+                    // times the share of it the body holds with that member less the share without, as the body stands
+                    // after those already posted
+                    let (f_w, f_thr, f_sd, f_sh) = self.army.front.get();
+                    let mut rest: Vec<(i32, f32)> = alive
+                        .iter()
+                        .filter(|u| !posts.contains_key(u))
+                        .filter_map(|u| self.world.own.get(u))
+                        .map(|o| (o.def, 1.0))
+                        .collect();
+                    let mut body = self.force_of(&rest, &mix);
+                    let holds = |b: Force| {
+                        let st = Force { dps: f_sd, hp: f_sh };
+                        let with = Force { dps: f_sd + b.dps, hp: f_sh + b.hp };
+                        share(with.strength(), f_thr) - share(st.strength(), f_thr)
+                    };
+                    for (u, t_u, um, per_s) in near {
+                        let def = self.world.own.get(&u).map_or(-1, |o| o.def);
+                        // the body without this member and the party with it, each weighed as the group it is: summed a
+                        // member at a time, every member read as one walker under the whole mix's fire (`force_of`)
+                        let mut rest_left = rest.clone();
+                        if let Some(i) = rest_left.iter().position(|r| r.0 == def) {
+                            rest_left.swap_remove(i);
+                        }
+                        let left = self.force_of(&rest_left, &mix);
+                        let price_whole = if f_thr > 0.0 { f_w * (holds(body) - holds(left)).max(0.0) } else { 0.0 };
+                        picked.push((def, 1.0));
+                        let (with_mix, with_rd) = (self.force_of(&picked, &at_mix), self.force_of(&picked, &rd_mix));
+                        let t_fight =
+                            raider.map_or(0.0, |rd| rd.health / with_rd.dps.max(f32::EPSILON));
+                        let t_meet = (t_u.max(t_raider) + t_fight).min(t_kill);
+                        // the hold is lost only while the member is away: out, the fight, and the walk back, as a share of
+                        // the horizon the front's stake is weighed over (`stay` charges the body's own walk the same way).
+                        // Charged whole, as if the member never came back, one Pawn of three read `held=2824` against
+                        // `save=2003 loss=31`, the front an extractor site on their half with everything behind it as its
+                        // stake (`5664,2336:w=1388 o=12950 k=21009`), and Grunts #7706 and #7869 were skipped 53 times in
+                        // minutes 3 and 4, in sight and hitting: two extractors, a radar and a Construction Bot (v1a47
+                        // f=4897-8797)
+                        let price = price_whole * ((t_meet + t_u) / self.h.max(1.0 / FPS)).min(1.0);
+                        // and the member's own worth in the body likewise, for the time it is away: charged over the raider's
+                        // whole time to kill, two Catapults (range 1350) read `held=79205` against `save=18462 loss=787` at
+                        // `t_kill=162` and were skipped 696 times; they killed 24,611 and took 69 damage (v1a51 26:56-34:00)
+                        let away = (t_meet + t_u).min(t_kill);
+                        let gr = with_raider(guard_react(at, t_meet, react, Some(c)), t_meet, react);
+                        let gs_new = sum(gr).strength();
+                        let a = facing(with_mix, with_rd, gr.0.hp, gr.1.hp).strength();
+                        let l = if a > gs_new {
+                            (m + um) * (1.0 - (1.0 - (gs_new / a).powi(2)).sqrt())
+                        } else {
+                            f32::INFINITY
+                        };
+                        if loss.is_finite() && loss - l <= per_s * away + price {
+                            picked.pop();
+                            break;
+                        }
+                        body = left;
+                        rest = rest_left;
+                        gs = gs_new;
+                        (win, win_react) = (t_meet, react);
+                        loss = l;
+                        (f_mix, f_rd) = (with_mix, with_rd);
+                        m += um;
+                        held += per_s * away + price;
+                        posts.insert(u, at);
+                        post_rid.insert(u, (rid, guarded));
                     }
-                    covered.insert(rid);
-                    covered.extend(fought_at(at, win, win_react));
-                    alive.retain(|u| !posts.contains_key(u));
-                    continue;
-                }
-                // the units added nearest first stop where one more is worth more in the body than it cuts the loss: if
-                // those don't pay for the save, the whole body pays more still (each further unit is held as long and cuts
-                // the loss by less) - the raider is not worth the army; the rest decide again without it (rs061: 125 of 140
-                // intercepts on raiders out of sight, w=0.16-0.32, n=97-99 switching across the map every 2-4 s; no post
-                // after 12:07 as none paid, so the body went instead)
-                // and one no member reaches in time is not saved by the body either: its far members are later still
-                // (rs067: one Gator out of sight, w=0.02-0.04, no member within t_kill=13-49 s, so loss=inf and all 48
-                // went, to a different building every 2-4 s - attack=0 all game)
-                if !loss.is_finite() || save <= loss + held {
-                    notes.push(format!("[ANV-SKIP] f={f} #{rid} at ({:.0},{:.0}) n={n} of {} save={save:.0} loss={loss:.0} held={held:.0} gs={gs:.0} t_kill={t_kill:.0} react={react:.0} stand={stand_names}", at.x, at.z, alive.len()));
+                    let n = picked.len() - stand.len();
+                    // and a guard is not sent where the keeping rule lets it go the next tick (`let go ... the body comes back
+                    // in time`): the same test, on the body the members would leave. Sent on the save alone and let go on the
+                    // walk back, #2793's post of 2 came and went 12 times in a minute, its raider 44-47 s away and the body
+                    // 21-29 s (the gate tape v1a35 in memory, f=29257-29407)
+                    let mine = |u: &i32| post_rid.get(u) == Some(&(rid, guarded)) && posts.contains_key(u);
+                    let back_in_time = guarded.is_some() && loss.is_finite() && n < alive.len() && {
+                        let rest: Vec<Vec3> = alive.iter().filter(|u| !mine(u)).filter_map(|u| self.world.own.get(u)).map(|o| o.pos).collect();
+                        let c_rest = if rest.is_empty() { c } else { rest.iter().fold(Vec3::default(), |a, p| a.add(p)).scale(1.0 / rest.len() as f32) };
+                        let slowest = alive
+                            .iter()
+                            .filter(|u| mine(u))
+                            .filter_map(|u| self.world.own.get(u))
+                            .filter_map(|o| self.def(o.def))
+                            .map(|d| d.speed)
+                            .fold(f32::MAX, f32::min);
+                        let tick = (2 * super::SLOW) as f32 / FPS;
+                        c_rest.d2(&at) / slowest.max(f32::EPSILON) + 4.0 * tick < t_raider
+                            && !self.world.own.values().any(|o| o.hits.iter().rev().any(|h| h.2 == rid && f - h.0 <= 2 * super::SLOW))
+                    };
+                    if back_in_time {
+                        for u in alive.iter() {
+                            posts.remove(u);
+                        }
+                        covered.insert(rid);
+                        self.time_part("army.icpt", &mut tp);
+                        continue 'pick;
+                    }
+                    // a post where another already stands is that post's fight: one force at one place, as a kept post takes
+                    // the raiders it fights. Sent as its own, three one-unit posts on three Storms at (1984,816) were joined
+                    // into one the next look, cut back to the one its raider needs, and the two freed sent again, at / joined
+                    // by turns (the gate's game in memory, f=45667-46657, #7042, 10 reversals in a minute)
+                    let other = post_rid
+                        .iter()
+                        .find(|(u, k)| **k != (rid, guarded) && posts.get(*u).is_some_and(|p| p.d2(&at) <= f32::EPSILON))
+                        .map(|(_, k)| *k);
+                    if let Some(key) = other.filter(|_| loss.is_finite() && save > loss + held) {
+                        notes.push(format!("[ANV-POST] f={f} #{rid} joined #{} at ({:.0},{:.0}) n=0", key.0, at.x, at.z));
+                        for u in alive.iter() {
+                            if post_rid.get(u) == Some(&(rid, guarded)) {
+                                posts.remove(u);
+                                post_rid.remove(u);
+                            }
+                        }
+                        covered.insert(rid);
+                        self.time_part("army.icpt", &mut tp);
+                        continue 'pick;
+                    }
+                    if loss.is_finite() && save > loss + held && n < alive.len() {
+                        notes.push(format!("[ANV-POST] f={f} #{rid} at ({:.0},{:.0}) n={n} of {} save={save:.0} loss={loss:.0} held={held:.0} gs={gs:.0} t_kill={t_kill:.0} react={win_react:.0} stand={stand_names}", at.x, at.z, alive.len()));
+                        self.army.post_when.borrow_mut().insert(
+                            (rid, guarded),
+                            (f + (win_react * FPS) as i32, f + (win * FPS).ceil() as i32, save),
+                        );
+                        if let Some(rd) = raider {
+                            self.post_book.borrow_mut().entry(rd.id).or_default().0.insert(rid);
+                        }
+                        covered.insert(rid);
+                        covered.extend(fought_at(at, win, win_react));
+                        alive.retain(|u| !posts.contains_key(u));
+                        continue 'pass;
+                    }
+                    // the units added nearest first stop where one more is worth more in the body than it cuts the loss: if
+                    // those don't pay for the save, the whole body pays more still (each further unit is held as long and cuts
+                    // the loss by less) - the raider is not worth the army; the rest decide again without it (rs061: 125 of 140
+                    // intercepts on raiders out of sight, w=0.16-0.32, n=97-99 switching across the map every 2-4 s; no post
+                    // after 12:07 as none paid, so the body went instead)
+                    // and one no member reaches in time is not saved by the body either: its far members are later still
+                    // (rs067: one Gator out of sight, w=0.02-0.04, no member within t_kill=13-49 s, so loss=inf and all 48
+                    // went, to a different building every 2-4 s - attack=0 all game)
+                    if !loss.is_finite() || save <= loss + held {
+                        notes.push(format!("[ANV-SKIP] f={f} #{rid} at ({:.0},{:.0}) n={n} of {} save={save:.0} loss={loss:.0} held={held:.0} gs={gs:.0} t_kill={t_kill:.0} react={react:.0} stand={stand_names}", at.x, at.z, alive.len()));
+                        for u in alive.iter() {
+                            posts.remove(u);
+                        }
+                        covered.insert(rid);
+                        self.time_part("army.icpt", &mut tp);
+                        continue 'pick;
+                    }
+                    // all are needed and pay: the whole body goes
                     for u in alive.iter() {
                         posts.remove(u);
                     }
-                    covered.insert(rid);
-                    continue;
                 }
-                // all are needed and pay: the whole body goes
-                for u in alive.iter() {
-                    posts.remove(u);
+                self.time_part("army.icpt", &mut tp);
+                // the army's decision (its mode and its place) stands at least `REDECIDE_FRAMES` once made (owner,
+                // 2026-12-11: "you are allowed to redecide every 10 seconds max", a hard gate). v1a52 20:14-22:48: the
+                // attack turned between a Twin Guard at (4576,771) and a Moho 1,200 away at (3968,1824) six times in 22 s
+                // (f=36427-37057, `second=0.0`), the target's own value jumping 10.6 -> 123.8 in a second, and each turn
+                // sent 67 units the other way. A new choice inside that time is noted `[ANV-HOLDDEC]` and the standing one
+                // kept; a change that still comes through is `[ANV-REDECIDE]` and ends the game (`redecide`)
+                let (target, mode) = match self.army.target {
+                    Some(t0)
+                        if (t0.d2(&target) > speed * (2 * super::SLOW) as f32 / FPS || self.army.mode != mode)
+                            && f - self.army.order_frame < REDECIDE_FRAMES =>
+                    {
+                        notes.push(format!(
+                            "[ANV-HOLDDEC] f={f} {mode} ({:.0},{:.0}) held for {} ({:.0},{:.0}) decided f={}",
+                            target.x, target.z, self.army.mode, t0.x, t0.z, self.army.order_frame
+                        ));
+                        (t0, self.army.mode)
+                    }
+                    _ => (target, mode),
+                };
+                let tick = (2 * super::SLOW) as f32 / FPS;
+                let (places, slowest, who): (Places, f32, String) = if mode == "retreat" {
+                    (
+                        alive.iter().map(|&u| (u, target, false, 0.0, target)).collect(),
+                        0.0,
+                        String::new(),
+                    )
+                } else {
+                    let need = |t: f32| guard(target, t);
+                    // an attack that goes round their towers is marched leg by leg: the engine walks a unit the shortest way
+                    // to where it is sent, through the towers the walk was chosen to miss. The leg is the farthest point of
+                    // the walk the body reaches in a straight line under no tower's reach; with none, the next point farther
+                    // than one tick's walk. At the last leg the body forms up on the target as ever
+                    let leg = (mode == "attack")
+                        .then(|| self.army.via.borrow().clone())
+                        .flatten()
+                        .filter(|v| v.0.d2(&target) <= f32::EPSILON && v.1.len() > 2)
+                        .and_then(|(_, r)| {
+                            let i = r
+                                .windows(2)
+                                .enumerate()
+                                .min_by(|a, b| seg_dist(c, a.1[0], a.1[1]).total_cmp(&seg_dist(c, b.1[0], b.1[1])))
+                                .map_or(0, |(i, _)| i);
+                            let open = |p: Vec3| !armed_static.iter().any(|t| seg_dist(t.1, c, p) <= t.2 + walker_half);
+                            let j = (i + 1..r.len())
+                                .rev()
+                                .find(|&j| open(r[j]))
+                                .or_else(|| (i + 1..r.len()).find(|&j| r[j].d2(&c) > speed * tick))?;
+                            (j + 1 < r.len()).then(|| r[j])
+                        });
+                    if let Some(p) = leg {
+                        why.push_str(&format!(" via=({:.0},{:.0})", p.x, p.z));
+                    }
+                    self.form_up(&alive, leg.unwrap_or(target), mode == "defend", tick, &need)
+                };
+                if mode == "retreat" {
+                    self.ctr.pulled_back += 1;
                 }
-            }
-            self.time_part("army.icpt", &mut tp);
-            let tick = (2 * super::SLOW) as f32 / FPS;
-            let (places, slowest, who): (Places, f32, String) = if mode == "retreat" {
-                (
-                    alive.iter().map(|&u| (u, target, false, 0.0, target)).collect(),
-                    0.0,
-                    String::new(),
-                )
-            } else {
-                let need = |t: f32| guard(target, t);
-                // an attack that goes round their towers is marched leg by leg: the engine walks a unit the shortest way
-                // to where it is sent, through the towers the walk was chosen to miss. The leg is the farthest point of
-                // the walk the body reaches in a straight line under no tower's reach; with none, the next point farther
-                // than one tick's walk. At the last leg the body forms up on the target as ever
-                let leg = (mode == "attack")
-                    .then(|| self.army.via.borrow().clone())
-                    .flatten()
-                    .filter(|v| v.0.d2(&target) <= f32::EPSILON && v.1.len() > 2)
-                    .and_then(|(_, r)| {
-                        let i = r
-                            .windows(2)
-                            .enumerate()
-                            .min_by(|a, b| seg_dist(c, a.1[0], a.1[1]).total_cmp(&seg_dist(c, b.1[0], b.1[1])))
-                            .map_or(0, |(i, _)| i);
-                        let open = |p: Vec3| !armed_static.iter().any(|t| seg_dist(t.1, c, p) <= t.2 + walker_half);
-                        let j = (i + 1..r.len())
-                            .rev()
-                            .find(|&j| open(r[j]))
-                            .or_else(|| (i + 1..r.len()).find(|&j| r[j].d2(&c) > speed * tick))?;
-                        (j + 1 < r.len()).then(|| r[j])
-                    });
-                if let Some(p) = leg {
-                    why.push_str(&format!(" via=({:.0},{:.0})", p.x, p.z));
+                let changed = self
+                    .army
+                    .target
+                    .is_none_or(|t| t.d2(&target) > speed * (2 * super::SLOW) as f32 / FPS)
+                    || self.army.mode != mode;
+                if changed {
+                    // what the attack weighed, best first: read offline, the choice among targets shows why one was taken
+                    // (the units of theirs out in the open against the towers in front of them)
+                    att_all.sort_by(|a, b| b.0.total_cmp(&a.0));
+                    if !att_all.is_empty() {
+                        notes.push(format!(
+                            "[ANV-ATT] f={f} {mode} of {}: {}",
+                            att_all.len(),
+                            att_all.iter().take(8).map(|x| x.1.as_str()).collect::<Vec<_>>().join(" | ")
+                        ));
+                    }
+                    if self.army.target.is_some() && f - self.army.order_frame < REDECIDE_FRAMES {
+                        self.redecide.set(self.redecide.get() + 1);
+                        g.log(&format!(
+                            "[ANV-REDECIDE] f={f} {mode} ({:.0},{:.0}) after {} ({:.0},{:.0}) decided f={}",
+                            target.x, target.z, self.army.mode,
+                            self.army.target.map_or(0.0, |t| t.x), self.army.target.map_or(0.0, |t| t.z), self.army.order_frame
+                        ));
+                    }
+                    self.army.target = Some(target);
+                    self.army.mode = mode;
+                    self.army.order_frame = f;
+                    self.army.decided_att = Some(att_state.clone());
                 }
-                self.form_up(&alive, leg.unwrap_or(target), mode == "defend", tick, &need)
-            };
-            if mode == "retreat" {
-                self.ctr.pulled_back += 1;
-            }
-            let changed = self
-                .army
-                .target
-                .is_none_or(|t| t.d2(&target) > speed * (2 * super::SLOW) as f32 / FPS)
-                || self.army.mode != mode;
-            if changed {
-                // what the attack weighed, best first: read offline, the choice among targets shows why one was taken
-                // (the units of theirs out in the open against the towers in front of them)
-                att_all.sort_by(|a, b| b.0.total_cmp(&a.0));
-                if !att_all.is_empty() {
-                    notes.push(format!(
-                        "[ANV-ATT] f={f} {mode} of {}: {}",
-                        att_all.len(),
-                        att_all.iter().take(8).map(|x| x.1.as_str()).collect::<Vec<_>>().join(" | ")
-                    ));
+                // and at home (defend, intercept) what the body holds off: their whole army's dps razing our buildings, in
+                // metal a second (`base_loss`'s rate). At 0 there, posts weighed a member at its idle worth alone and held
+                // 13-39 units at extractors against a body of 4-15 from 14:00, and the Cortex tier-2 push took the base on
+                // 24:30 (v1a18 f=37327: five posts 39 of 49 units; lost 58,500 metal to 6,944 killed)
+                // (a choice that stands keeps the rate it was made at)
+                // a body that goes out holds no front: its members are charged their share of that decision (`body_rate`).
+                // The stake stood from the last time the fronts were weighed, and a party of one out raiding paid 2,142
+                // for a front it was not at (v1a47 f=4897, `raid (5664,768) n=1`, `[ANV-SKIP] ... n=1 of 1 save=1525 held=2142`)
+                if matches!(mode, "attack" | "raid") {
+                    self.army.front.set((0.0, 0.0, 0.0, 0.0));
                 }
-                self.army.target = Some(target);
-                self.army.mode = mode;
-                self.army.order_frame = f;
-            }
-            // and at home (defend, intercept) what the body holds off: their whole army's dps razing our buildings, in
-            // metal a second (`base_loss`'s rate). At 0 there, posts weighed a member at its idle worth alone and held
-            // 13-39 units at extractors against a body of 4-15 from 14:00, and the Cortex tier-2 push took the base on
-            // 24:30 (v1a18 f=37327: five posts 39 of 49 units; lost 58,500 metal to 6,944 killed)
-            // (a choice that stands keeps the rate it was made at)
-            // a body that goes out holds no front: its members are charged their share of that decision (`body_rate`).
-            // The stake stood from the last time the fronts were weighed, and a party of one out raiding paid 2,142
-            // for a front it was not at (v1a47 f=4897, `raid (5664,768) n=1`, `[ANV-SKIP] ... n=1 of 1 save=1525 held=2142`)
-            if matches!(mode, "attack" | "raid") {
-                self.army.front.set((0.0, 0.0, 0.0, 0.0));
-            }
-            self.army.body_rate = match (mode, best) {
-                _ if hold_on => self.army.body_rate,
-                ("attack" | "raid", Some((v, _, _))) => (v.max(0.0), army_m),
-                // over the horizon, their walk here first (`base_loss`): at the bare dps every member read worth more
-                // home than any post while their army stood across the map
-                // a retreat falls back to hold the base too: at 0 there a member's worth in the body was its idle worth
-                // alone, which against their whole army reads ~0 by the square law, so every unit went to a post, the body
-                // shrank, read weaker still and retreated again (v1a26 39:23: 136 units at six posts, 50 at one point,
-                // against `n=1` in the body on retreat; 43,498 metal lost in the next minute)
-                ("defend" | "intercept" | "retreat", _) => (base_loss(self.h) / self.h.max(1.0 / FPS), army_m),
-                _ => (0.0, army_m),
-            };
-            // a retreat runs, each as fast as it can; a fight is taken in formation, every member at its place when the
-            // slowest gets to its own (owner: "army moves one by one", "your formations are shit": one fight order to one
-            // point for all, the fast ones met the enemy alone and the rest piled on that point, most out of range -
-            // rs228: more members idle with a target in reach than firing, in 18 of its minutes)
-            let (mut sent, mut waiting) = (0, 0);
-            // holds stepped out of a tower's reach (`hold_at`)
-            let mut out_of_reach = 0;
-            // why each order was sent: a new member, the target moved, or its place in the formation moved
-            let (mut why_new, mut why_tgt, mut why_form, mut why_go) = (0, 0, 0, 0);
-            let mut holding = BTreeSet::new();
-            // a member that blows up (a Tumbleweed: its weapon is its death) stands out of its blast's reach of our commander:
-            // seven Brutes shot one at the forming point by the Advanced Bot Lab and the chain of blasts killed the commander at
-            // full health, 1598 + 1004 + 922 from our own Tumbleweeds, and its death blast the two labs (rs241 22:15)
-            let com_at: Vec<Vec3> = self
-                .world
-                .own
-                .values()
-                .filter(|o| self.def(o.def).is_some_and(|d| d.commander))
-                .map(|o| o.pos)
-                .collect();
-            let places: Vec<_> = places
-                .into_iter()
-                .map(|(u, at, wait, d, fp)| {
-                    let blast = self
+                self.army.body_rate = match (mode, best) {
+                    _ if hold_on => self.army.body_rate,
+                    ("attack" | "raid", Some((v, _, _))) => (v.max(0.0), army_m),
+                    // over the horizon, their walk here first (`base_loss`): at the bare dps every member read worth more
+                    // home than any post while their army stood across the map
+                    // a retreat falls back to hold the base too: at 0 there a member's worth in the body was its idle worth
+                    // alone, which against their whole army reads ~0 by the square law, so every unit went to a post, the body
+                    // shrank, read weaker still and retreated again (v1a26 39:23: 136 units at six posts, 50 at one point,
+                    // against `n=1` in the body on retreat; 43,498 metal lost in the next minute)
+                    ("defend" | "intercept" | "retreat", _) => (base_loss(self.h) / self.h.max(1.0 / FPS), army_m),
+                    _ => (0.0, army_m),
+                };
+                // a retreat runs, each as fast as it can; a fight is taken in formation, every member at its place when the
+                // slowest gets to its own (owner: "army moves one by one", "your formations are shit": one fight order to one
+                // point for all, the fast ones met the enemy alone and the rest piled on that point, most out of range -
+                // rs228: more members idle with a target in reach than firing, in 18 of its minutes)
+                let (mut sent, mut waiting) = (0, 0);
+                // holds stepped out of a tower's reach (`hold_at`)
+                let mut out_of_reach = 0;
+                // why each order was sent: a new member, the target moved, or its place in the formation moved
+                let (mut why_new, mut why_tgt, mut why_form, mut why_go) = (0, 0, 0, 0);
+                let mut holding = BTreeSet::new();
+                // a member that blows up (a Tumbleweed: its weapon is its death) stands out of its blast's reach of our commander:
+                // seven Brutes shot one at the forming point by the Advanced Bot Lab and the chain of blasts killed the commander at
+                // full health, 1598 + 1004 + 922 from our own Tumbleweeds, and its death blast the two labs (rs241 22:15)
+                let com_at: Vec<Vec3> = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|o| self.def(o.def).is_some_and(|d| d.commander))
+                    .map(|o| o.pos)
+                    .collect();
+                let places: Vec<_> = places
+                    .into_iter()
+                    .map(|(u, at, wait, d, fp)| {
+                        let blast = self
+                            .world
+                            .own
+                            .get(&u)
+                            .and_then(|o| self.def(o.def))
+                            .filter(|md| md.kamikaze)
+                            .map_or(0.0, |md| {
+                                md.weapons
+                                    .iter()
+                                    .map(|w| w.aoe)
+                                    .fold(md.death_aoe, f32::max)
+                            });
+                        let mut at = at;
+                        for c in &com_at {
+                            let dd = at.d2(c);
+                            if blast > 0.0 && dd < blast {
+                                let away = if dd > f32::EPSILON {
+                                    at.sub(c).scale(1.0 / dd)
+                                } else {
+                                    self.enemy_home
+                                        .sub(c)
+                                        .scale(1.0 / self.enemy_home.d2(c).max(f32::EPSILON))
+                                };
+                                at = c.add(&away.scale(blast));
+                            }
+                        }
+                        (u, at, wait, d, fp)
+                    })
+                    .collect();
+                // into a tower's reach together: a member whose place stands in the reach of an armed building of theirs we
+                // know, and which that building outranges (it walks the gap under fire before it can shoot back), crosses into
+                // that reach only with the last member so bound: until that one is within a tick of the reach's edge, it holds
+                // out of reach (`hold_at`). A tower shoots one at a time, so the walk in is shared by those who make it at once,
+                // and taken whole by each one who makes it alone (owner, 2026-12-07: "you cant just spend pawns to twin guards
+                // and expect to win"; vs105 12:58-13:36: 20 Pawns at 87 against Hammers at 46 reached the belt at their base
+                // one by one, ~2 s apart, each killed walking in by a Twin Guard (reach 490, ~320 dps on a Pawn: dead in 1.2 s
+                // of a 3.6 s walk) or a Guard; 17:00-17:40 the same, 18 more. Together, 20 Pawns lose ~3 walking in and kill a
+                // Twin Guard's 1,670 hp in about a second)
+                let into = {
+                    let towers: Vec<(Vec3, &Def)> = if mode == "retreat" {
+                        Vec::new()
+                    } else {
+                        self.world
+                            .enemies
+                            .values()
+                            .filter_map(|e| self.def(e.def).filter(|td| !td.mobile && td.is_armed()).map(|td| (e.pos, td)))
+                            .collect()
+                    };
+                    // each bound member's time to the first reach it enters, all towers as one front: the members cross
+                    // together, so the last of them walks and the rest wait for it. Held by tower, a member last for one
+                    // tower and not for another held at the second one's edge, and the first waited on a member that
+                    // never walked: a Rocketeer #6887, the wave's first arrival, stood at (5933,1886) 41970-43000+ with
+                    // 50 held at reach edges, 777 of 999 ticks of an army of 30 or more with 70% of it holding while it
+                    // outweighed theirs 3-5 times (sim rc0b 23:00-30:00, `together=50`, 47,988 lost for 10,596 killed)
+                    let mut edge: BTreeMap<i32, f32> = BTreeMap::new();
+                    for &(u, at, wait, _, _) in &places {
+                        let Some((o, md)) = self.world.own.get(&u).and_then(|o| self.def(o.def).map(|d| (o, d))) else { continue };
+                        if wait || md.speed <= 0.0 {
+                            continue;
+                        }
+                        for (tp, td) in &towers {
+                            let reach = self.defs.range_vs(td, md) + md.radius;
+                            if reach <= md.radius || at.d2(tp) >= reach || self.defs.range_vs(md, td) >= self.defs.range_vs(td, md) {
+                                continue;
+                            }
+                            // only the wave's (`slowest`, its last arrival): one walking from the lab past that joins the next
+                            // fight, and waited for, each new one held the front again as the lab sent them on
+                            let t = (o.pos.d2(tp) - reach).max(0.0) / md.speed;
+                            if t <= slowest {
+                                let e = edge.entry(u).or_insert(t);
+                                *e = e.min(t);
+                            }
+                        }
+                    }
+                    let last = edge.values().copied().fold(0.0, f32::max);
+                    edge.iter().filter(|x| last - *x.1 > tick).map(|x| *x.0).collect::<BTreeSet<i32>>()
+                };
+                let together = into.len();
+                for (u, at, wait, d, fp) in places {
+                    let wait = wait || into.contains(&u);
+                    self.army.slot_d.insert(u, d);
+                    let was_t = self.army.slot_t.insert(u, (target, fp)).map(|x| x.0);
+                    // one holding already keeps its first hold: sent again where it stands each tick, the chase a fight order
+                    // allows moved the hold with it - 570 off the target in 15 s (rs229 f=9030-9460)
+                    // A hold is out of the reach of their armed buildings we know (`hold_at`): the one kept, or where it stands
+                    let mut at = at;
+                    if wait {
+                        let ud = self.world.own.get(&u).and_then(|o| self.def(o.def));
+                        let kept = self.army.slot.get(&u).copied().filter(|_| self.army.holding.contains(&u) && !changed);
+                        let h = ud.map_or(kept.unwrap_or(at), |ud| self.hold_at(kept.unwrap_or(at), ud));
+                        let stepped = h.d2(&kept.unwrap_or(at)) > f32::EPSILON;
+                        out_of_reach += i32::from(stepped);
+                        if kept.is_some() && !stepped {
+                            holding.insert(u);
+                            waiting += 1;
+                            continue;
+                        }
+                        at = h;
+                    }
+                    if wait {
+                        holding.insert(u);
+                    }
+                    let pace = self
                         .world
                         .own
                         .get(&u)
                         .and_then(|o| self.def(o.def))
-                        .filter(|md| md.kamikaze)
-                        .map_or(0.0, |md| {
-                            md.weapons
-                                .iter()
-                                .map(|w| w.aoe)
-                                .fold(md.death_aoe, f32::max)
-                        });
-                    let mut at = at;
-                    for c in &com_at {
-                        let dd = at.d2(c);
-                        if blast > 0.0 && dd < blast {
-                            let away = if dd > f32::EPSILON {
-                                at.sub(c).scale(1.0 / dd)
-                            } else {
-                                self.enemy_home
-                                    .sub(c)
-                                    .scale(1.0 / self.enemy_home.d2(c).max(f32::EPSILON))
-                            };
-                            at = c.add(&away.scale(blast));
+                        .map_or(0.0, |d| d.speed);
+                    // a new order only where its place moved by more than the unit walks in a tick: the same order again
+                    // only restarts its path
+                    let moved = self
+                        .army
+                        .slot
+                        .get(&u)
+                        .is_none_or(|p| p.d2(&at) > pace * tick);
+                    if changed || moved {
+                        match (self.army.slot.get(&u), was_t) {
+                            _ if !wait && self.army.holding.contains(&u) => why_go += 1,
+                            (Some(p), Some(t)) => {
+                                if target.d2(&t) >= at.sub(&target).d2(&p.sub(&t)) {
+                                    why_tgt += 1
+                                } else {
+                                    why_form += 1
+                                }
+                            }
+                            _ => why_new += 1,
                         }
-                    }
-                    (u, at, wait, d, fp)
-                })
-                .collect();
-            // into a tower's reach together: a member whose place stands in the reach of an armed building of theirs we
-            // know, and which that building outranges (it walks the gap under fire before it can shoot back), crosses into
-            // that reach only with the last member so bound: until that one is within a tick of the reach's edge, it holds
-            // out of reach (`hold_at`). A tower shoots one at a time, so the walk in is shared by those who make it at once,
-            // and taken whole by each one who makes it alone (owner, 2026-12-07: "you cant just spend pawns to twin guards
-            // and expect to win"; vs105 12:58-13:36: 20 Pawns at 87 against Hammers at 46 reached the belt at their base
-            // one by one, ~2 s apart, each killed walking in by a Twin Guard (reach 490, ~320 dps on a Pawn: dead in 1.2 s
-            // of a 3.6 s walk) or a Guard; 17:00-17:40 the same, 18 more. Together, 20 Pawns lose ~3 walking in and kill a
-            // Twin Guard's 1,670 hp in about a second)
-            let into = {
-                let towers: Vec<(Vec3, &Def)> = if mode == "retreat" {
-                    Vec::new()
-                } else {
-                    self.world
-                        .enemies
-                        .values()
-                        .filter_map(|e| self.def(e.def).filter(|td| !td.mobile && td.is_armed()).map(|td| (e.pos, td)))
-                        .collect()
-                };
-                // each bound member's time to the reach's edge, by tower
-                let mut edge: BTreeMap<usize, Vec<(i32, f32)>> = BTreeMap::new();
-                for &(u, at, wait, _, _) in &places {
-                    let Some((o, md)) = self.world.own.get(&u).and_then(|o| self.def(o.def).map(|d| (o, d))) else { continue };
-                    if wait || md.speed <= 0.0 {
-                        continue;
-                    }
-                    for (i, (tp, td)) in towers.iter().enumerate() {
-                        let reach = self.defs.range_vs(td, md) + md.radius;
-                        if reach <= md.radius || at.d2(tp) >= reach || self.defs.range_vs(md, td) >= self.defs.range_vs(td, md) {
-                            continue;
-                        }
-                        // only the wave's (`slowest`, its last arrival): one walking from the lab past that joins the next
-                        // fight, and waited for, each new one held the front again as the lab sent them on
-                        let t = (o.pos.d2(tp) - reach).max(0.0) / md.speed;
-                        if t <= slowest {
-                            edge.entry(i).or_default().push((u, t));
-                        }
-                    }
-                }
-                let mut hold: BTreeSet<i32> = BTreeSet::new();
-                for v in edge.values() {
-                    let last = v.iter().map(|x| x.1).fold(0.0, f32::max);
-                    hold.extend(v.iter().filter(|x| last - x.1 > tick).map(|x| x.0));
-                }
-                hold
-            };
-            let together = into.len();
-            for (u, at, wait, d, fp) in places {
-                let wait = wait || into.contains(&u);
-                self.army.slot_d.insert(u, d);
-                let was_t = self.army.slot_t.insert(u, (target, fp)).map(|x| x.0);
-                // one holding already keeps its first hold: sent again where it stands each tick, the chase a fight order
-                // allows moved the hold with it - 570 off the target in 15 s (rs229 f=9030-9460)
-                // A hold is out of the reach of their armed buildings we know (`hold_at`): the one kept, or where it stands
-                let mut at = at;
-                if wait {
-                    let ud = self.world.own.get(&u).and_then(|o| self.def(o.def));
-                    let kept = self.army.slot.get(&u).copied().filter(|_| self.army.holding.contains(&u) && !changed);
-                    let h = ud.map_or(kept.unwrap_or(at), |ud| self.hold_at(kept.unwrap_or(at), ud));
-                    let stepped = h.d2(&kept.unwrap_or(at)) > f32::EPSILON;
-                    out_of_reach += i32::from(stepped);
-                    if kept.is_some() && !stepped {
-                        holding.insert(u);
-                        waiting += 1;
-                        continue;
-                    }
-                    at = h;
-                }
-                if wait {
-                    holding.insert(u);
-                }
-                let pace = self
-                    .world
-                    .own
-                    .get(&u)
-                    .and_then(|o| self.def(o.def))
-                    .map_or(0.0, |d| d.speed);
-                // a new order only where its place moved by more than the unit walks in a tick: the same order again
-                // only restarts its path
-                let moved = self
-                    .army
-                    .slot
-                    .get(&u)
-                    .is_none_or(|p| p.d2(&at) > pace * tick);
-                if changed || moved {
-                    match (self.army.slot.get(&u), was_t) {
-                        _ if !wait && self.army.holding.contains(&u) => why_go += 1,
-                        (Some(p), Some(t)) => {
-                            if target.d2(&t) >= at.sub(&target).d2(&p.sub(&t)) {
-                                why_tgt += 1
-                            } else {
-                                why_form += 1
+                        // a place is walked to, as the players do: on the way a unit fires at whatever its weapon reaches. Under a
+                        // fight order our Hammers on the move fired in 52 of 555 contacts with a clear shot, however old the order
+                        // (rs248 13:00-18:00); the players' Hammers, moved with MOVE (2825 of 2884 orders to Hammers and Maces in
+                        // the library's 1v1s), fired in 258 of 330 (deep capture d_cmd/d_pos/d_dmg)
+                        // the members the army commands now; one in contact is micro's (`Brain::commander`)
+                        if self.commander(u) == "army" {
+                            // (the place is the slot only once the unit carries it: `army_move` held inside the unit's 10 s is
+                            // sent again at the next tick past it)
+                            if self.army_move(g, u, at, "army") {
+                                self.army.slot.insert(u, at);
                             }
                         }
-                        _ => why_new += 1,
+                        sent += 1;
                     }
-                    // a place is walked to, as the players do: on the way a unit fires at whatever its weapon reaches. Under a
-                    // fight order our Hammers on the move fired in 52 of 555 contacts with a clear shot, however old the order
-                    // (rs248 13:00-18:00); the players' Hammers, moved with MOVE (2825 of 2884 orders to Hammers and Maces in
-                    // the library's 1v1s), fired in 258 of 330 (deep capture d_cmd/d_pos/d_dmg)
-                    // the members the army commands now; one in contact is micro's (`Brain::commander`)
-                    if self.commander(u) == "army" {
-                        self.army_move(g, u, at, "army");
-                        self.army.slot.insert(u, at);
-                    }
-                    sent += 1;
+                    waiting += i32::from(wait);
                 }
-                waiting += i32::from(wait);
-            }
-            self.army.holding = holding;
-            let members = &self.army.members;
-            self.army.slot.retain(|u, _| members.contains(u));
-            self.army.slot_t.retain(|u, _| members.contains(u));
-            self.army.slot_d.retain(|u, _| members.contains(u));
-            notes.push(format!(
-                "[ANV-FORM] f={f} {mode} n={} sent={sent} why=new{why_new}/tgt{why_tgt}/form{why_form}/go{why_go} waiting={waiting} slowest={slowest:.0}s {who}{}",
-                alive.len(),
-                if out_of_reach > 0 { format!(" out_of_reach={out_of_reach}") } else { String::new() }
-                    + &if together > 0 { format!(" together={together}") } else { String::new() }
-            ));
-            // every decision with its inputs, kept or changed (rs091: no line from f=16530 to f=17820 while 4 Levelers killed
-            // 27 of ours - the inputs of the 43 s that lost the army were never seen)
-            {
-                g.log(&format!(
-                "[ANV-ARMY] f={} {}{} ({:.0},{:.0}) n={} spacing={:.0} ours={:.0} enemy={:.0} unseen={:.0} unknown_m={:.0} here={:.0} hit={taken:.0} {} meet={meet:.0} att={} n_att={} gs_min={:.0}@{:.0},{:.0}(g={:.0} way={:.0} more={:.0} t_fight={:.0} t={:.0}) {}",
-                f, mode, if changed { "" } else { " kept" }, target.x, target.z, alive.len(), self.defs.spacing.sqrt(), ours.strength(), self.enemy_force().strength(), unseen.strength(), self.enemy_ctx().unknown_m, here,
-                self.prior_note.borrow(), if att.1 > 0 && att.0 > f32::MIN { format!("{:.1}", att.0) } else { "-".into() }, att.1, att_gs.0, att_gs.1.x, att_gs.1.z, att_gs.2[0], att_gs.2[1], att_gs.2[2], att_gs.2[3], att_gs.2[4],
-                match mode { "attack" | "raid" => format!("{why} second={second:.1}"), "intercept" => format!("{why} second={second:.1}]"), "defend" => format!("{why}{att_why}"), _ => String::new() }
-            ));
-            }
-            if !changed {
-                let _scope = crate::tape::Scope::new("army.rejoin");
-                // a member that finished its orders short of the army's place (a new one, or one stopped on the way) gets
-                // the army's; one that arrived stands there. Sent to every member without an order, arrived ones too, it
-                // was `command fight@army.rejoin` 347 orders a game minute at 14:00 (rs275 replayed)
-                let tick = (2 * super::SLOW) as f32 / FPS;
-                for &u in &alive {
-                    let Some(o) = self.world.own.get(&u) else { continue };
-                    let step = self.def(o.def).map_or(0.0, |d| d.speed) * tick;
-                    if o.pos.d2(&target) > step && g.unit_order_count(u) == 0 && self.commander(u) == "army" {
-                        self.army_move(g, u, target, "army");
+                self.army.holding = holding;
+                let members = &self.army.members;
+                self.army.slot.retain(|u, _| members.contains(u));
+                self.army.slot_t.retain(|u, _| members.contains(u));
+                self.army.slot_d.retain(|u, _| members.contains(u));
+                notes.push(format!(
+                    "[ANV-FORM] f={f} {mode} n={} sent={sent} why=new{why_new}/tgt{why_tgt}/form{why_form}/go{why_go} waiting={waiting} slowest={slowest:.0}s {who}{}",
+                    alive.len(),
+                    if out_of_reach > 0 { format!(" out_of_reach={out_of_reach}") } else { String::new() }
+                        + &if together > 0 { format!(" together={together}") } else { String::new() }
+                ));
+                // every decision with its inputs, kept or changed (rs091: no line from f=16530 to f=17820 while 4 Levelers killed
+                // 27 of ours - the inputs of the 43 s that lost the army were never seen)
+                {
+                    g.log(&format!(
+                    "[ANV-ARMY] f={} {}{} ({:.0},{:.0}) n={} spacing={:.0} ours={:.0} enemy={:.0} unseen={:.0} unknown_m={:.0} here={:.0} hit={taken:.0} {} meet={meet:.0} att={} n_att={} gs_min={:.0}@{:.0},{:.0}(g={:.0} way={:.0} more={:.0} t_fight={:.0} t={:.0}) {}",
+                    f, mode, if changed { "" } else { " kept" }, target.x, target.z, alive.len(), self.defs.spacing.sqrt(), ours.strength(), self.enemy_force().strength(), unseen.strength(), self.enemy_ctx().unknown_m, here,
+                    self.prior_note.borrow(), if att.1 > 0 && att.0 > f32::MIN { format!("{:.1}", att.0) } else { "-".into() }, att.1, att_gs.0, att_gs.1.x, att_gs.1.z, att_gs.2[0], att_gs.2[1], att_gs.2[2], att_gs.2[3], att_gs.2[4],
+                    match mode { "attack" | "raid" => format!("{why} second={second:.1}"), "intercept" => format!("{why} second={second:.1}]"), "defend" => format!("{why}{att_why}"), _ => String::new() }
+                ));
+                }
+                if !changed {
+                    let _scope = crate::tape::Scope::new("army.rejoin");
+                    // a member that finished its orders short of the army's place (a new one, or one stopped on the way) gets
+                    // the army's; one that arrived stands there. Sent to every member without an order, arrived ones too, it
+                    // was `command fight@army.rejoin` 347 orders a game minute at 14:00 (rs275 replayed)
+                    // Short of its own place, not of the army's: a member stands at its place in the formation, or at the
+                    // last place it was sent (a hold drops the slot), and sent the army's middle from there it was sent its
+                    // place again at the next tick, by turns (sim ch8 f=21547-23017: a Warrior #1420 told (3888,1840) by
+                    // the rejoin and (3838,1410) by the formation, five moves in 1,470 frames, the churn stop at 12:57)
+                    let tick = (2 * super::SLOW) as f32 / FPS;
+                    for &u in &alive {
+                        let Some(o) = self.world.own.get(&u) else { continue };
+                        let step = self.def(o.def).map_or(0.0, |d| d.speed) * tick;
+                        let place = self
+                            .army
+                            .slot
+                            .get(&u)
+                            .copied()
+                            .or_else(|| self.army.moved_at.get(&u).map(|m| m.1))
+                            .unwrap_or(target);
+                        if o.pos.d2(&place) > step && g.unit_order_count(u) == 0 && self.commander(u) == "army" {
+                            self.army_move(g, u, place, "army");
+                        }
                     }
                 }
+                self.time_part("army.orders", &mut tp);
+                break 'pass;
             }
-            self.time_part("army.orders", &mut tp);
-            break;
         }
         for n in notes {
             g.log(&n);
@@ -7024,6 +7202,10 @@ impl Brain {
         // less than that is still served by the order it has. Past a tick's walk alone, a post following a raider or a
         // unit of ours moved past it every tick and every member was sent again: `command move@army.post` 1,884 in two
         // minutes (gate19 decide 21:00-23:00, `decide --orders`), the post on #11512 sent again 120 times
+        // the weighing kept for the next tick, if nothing came while this run was spread over its frames
+        if (self.world.enemy_gen, self.world.armed_gen, self.world.lost_m.to_bits()) == key0 {
+            self.army.kept = memo.map(|m| (key0, m));
+        }
         let tick = (2 * super::SLOW) as f32 / FPS;
         // A post guarding a unit of ours stands between it and the raider, clear of the ring our builders work it from: sent
         // onto the unit itself, 14 posted units ringed the Advanced Solar site at (1760,3568) and three Construction Bots
@@ -7063,8 +7245,12 @@ impl Brain {
             let off = sent.is_none_or(|p| p.d2(&at) > step);
             let short = sent.is_some() && o.pos.d2(&at) > step && g.unit_order_count(u) == 0;
             if (off || short) && self.commander(u) == "army" {
-                self.army_move(g, u, at, "army");
-                kept.insert(u, at);
+                // (the post's place is kept as sent only once the unit carries it; a move held is asked again next tick)
+                if self.army_move(g, u, at, "army") {
+                    kept.insert(u, at);
+                } else if let Some(p) = sent {
+                    kept.insert(u, p);
+                }
             } else if let Some(p) = sent {
                 kept.insert(u, p);
             }
@@ -7268,11 +7454,11 @@ impl Brain {
             _ => (0, 0, 0),
         };
         g.log(&format!(
-            "[ANV-CHECK] t={}m metal={} energy={} banked={:.0}/{:.0} army={:.0} enemyArmyKnown={:.0} ratio={:.2} moving={}/{} attack={} raid={} defend={} none={} killed={:.0} lost={:.0} idleBuilders={}/{} idleFactories={}/{} mInc={:.1} eInc={:.1} mex={} ops={} created={} pulledBack={} microContact={:.0} microFired={:.0} microNoReply={:.0} microOutranged={:.0} microIdleInRange={:.0} microStillHit={:.0} microShort={:.0} microStepped={} microAimed={} busyB={:.0}/{:.0}/{:.0}/{:.0}/{:.0}/{:.0} busyF={:.0}/{:.0} busyN={:.0}/{:.0}",
+            "[ANV-CHECK] t={}m metal={} energy={} banked={:.0}/{:.0} army={:.0} enemyArmyKnown={:.0} ratio={:.2} moving={}/{} attack={} raid={} defend={} none={} killed={:.0} lost={:.0} idleBuilders={}/{} idleFactories={}/{} mInc={:.1} eInc={:.1} mex={} ops={} created={} pulledBack={} microContact={:.0} microFired={:.0} microNoReply={:.0} microOutranged={:.0} microIdleInRange={:.0} microStillHit={:.0} microShort={:.0} microStepped={} microAimed={} moveHeld={} aimHeld={} busyB={:.0}/{:.0}/{:.0}/{:.0}/{:.0}/{:.0} busyF={:.0}/{:.0} busyN={:.0}/{:.0}",
             g.frame / (60 * FPS as i32), m_state, e_state, eco.m_cur, eco.m_sto, army_v, enemy_known, ratio, moving, n, att, raid, def,
             if self.army.mode.is_empty() { n } else { 0 }, self.world.killed_m, self.world.lost_m, idle_b, builders.len(), idle_f, labs.len(),
             eco.m_inc, eco.e_inc, mex, self.fac_order.len(), self.ctr.created, self.ctr.pulled_back, self.ctr.contact, self.ctr.fired, self.ctr.no_reply, self.ctr.outranged,
-            self.ctr.idle_in_range, self.ctr.still_hit, self.ctr.short, self.ctr.stepped, self.ctr.aimed,
+            self.ctr.idle_in_range, self.ctr.still_hit, self.ctr.short, self.ctr.stepped, self.ctr.aimed, self.ctr.move_held, self.ctr.aim_held,
             self.ctr.busy[0], self.ctr.busy[1], self.ctr.busy[2], self.ctr.busy[3], self.ctr.busy[4], self.ctr.busy[5], self.ctr.labs[0], self.ctr.labs[1], self.ctr.nanos[0], self.ctr.nanos[1]
         ));
         // the micro counts are per minute

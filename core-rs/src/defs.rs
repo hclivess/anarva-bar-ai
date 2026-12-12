@@ -283,6 +283,13 @@ fn weapon(g: &Game, wd: i32) -> Weapon {
     if wp.contains_key("fake_weapon") {
         damages.iter_mut().for_each(|d| *d = 0.0);
     }
+    // an interceptor (`WeaponDef_getInterceptor`, the anti-nukes' rockets) fires at missiles in flight, never at a unit:
+    // its damage counted against units, the sim's Fortitude anti-nuke shot our commander dead at (4097,1745) and a Juno
+    // (rb2a f=48598, f=49244, the game lost at 27:22), and every read of dps or arms counted it as a tower
+    let intercepts = cb!(g, WeaponDef_getInterceptor, wd) != 0;
+    if intercepts {
+        damages.iter_mut().for_each(|d| *d = 0.0);
+    }
     let stockpile = cb!(g, WeaponDef_isStockpileable, wd);
     let reload = cb!(g, WeaponDef_getReload, wd);
     // the stock time comes in frames (Recoil `WeaponDef::stockpileTime`, read as `stockpiletime x GAME_SPEED`), the

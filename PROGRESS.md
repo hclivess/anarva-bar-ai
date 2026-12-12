@@ -6,6 +6,172 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-12: labs, the energy answer and the world's metal rounds (sims rd10-rd16, no real game yet)
+
+Each change was checked on three 30-minute games from the gate's tape (v1a35). The hosted BARb makes every run differ.
+
+- **A lab's own ground** (site.rs): a lab being built keeps its body at its facing and its door lane, so no building
+  lands in its yard. Our unfinished lab frames are added to every decision (`with_threat`).
+- **The energy answer first** (rd10b, 12:46 stall): with energy decided short and a producer leading, no rider (a
+  tower or a radar) is taken in the answer's place.
+- **The rescue walk prices its route** (rd11b, lost 27:34 with our army 5-9 times theirs): the commander walked to
+  save an extractor through a Toaster's reach that had killed 8 of ours, and died. The rescue now adds `com_risk`'s
+  price (`walk=`).
+- **Metal thrown while energy is short** (rd12a, 1,005 metal in minute 8): the both-short decision also weighs the
+  Construction Turret while metal spills.
+- **The assist takes no share of the energy answer** (rd13b, 7:20 stall): the commander and a Construction Turret
+  left for the Bot Lab's Warriors on `eFree=86` against their 368 energy a second, over a Solar that answered "energy
+  and metal short". While the round answers an energy shortage with a producer (`answering_e`), a lab's helper is
+  valued on the energy nothing else draws.
+- **A throw is answered only as far as a job spends it** (rd14b, 47 labs, 40 of them in 20:00-30:00, none lost): a
+  job worth less than nothing was carried out whenever its loss was below the whole throw. The Aircraft Plant that
+  would make nothing (`v=-595 ... made=0`) went up against 3,401 energy thrown. Each job is now credited with its own
+  metal and energy cost, up to the throw.
+- **The world shares a metal shortage in the engine's rounds** (play.rs; rd15b 19:38, rd12c 19:25, rd15a 18:33):
+  - The world paid metal to the oldest builder first, with energy at that share. The Advanced Solars' builders drew
+    3,391 energy a second on 188 metal, where the forecast drew 2,230, and the store went 4,751 -> 10 in 3 s.
+  - The engine checks both inputs at once (`AddBuildPower`). v1a51 1:00-2:00, with metal at 0, paid 0.34 of the metal
+    pulled and 0.35 of the energy (0.73/0.75, 0.38/0.40).
+  - A metal shortage now goes through `cycle_paid` as an energy shortage does.
+
+Still open, largest first:
+- **Army trading** (rd13a: 50k metal lost against an army of 8-13k; the base overrun at the end).
+- **A late energy dip the forecast swings over** (rd16c 18:20: 1,697 of 2,631 income in upkeep; the forecast 0 to
+  6,544 by turns, with many builders taking jobs each second).
+- **The composition stop at 10:00-14:00**: Falcons, or the tier-2 lab's first units.
+
+**Two stop gates contradict the same-map winners.** I left both as they are, for the owner's word:
+- `noradar`: none of the 3 same-map winners had a radar by 2:30. Their first 18-21 buildings are extractors,
+  Solars, a lab, Rovers and Sentries.
+- `duplab`: the same-map winners put up a second Vehicle Plant at 6:42-13:30.
+
+The install gate on Changes G-I (`runs/gate_ch14.txt`): comment gate, build and the 30-minute game pass. **Won 16:34**
+against hosted BARb. Nothing stamped. What still refuses:
+- the stop gates: `noradar` only. The first Radar Tower was done at 2:37, 7 s late. The commander's plan put two extractors
+  (walks 28 s and 36 s, v=47091 and 27568) before the radar (v=24944, `radar first lost`). The 3 same-map winners built no
+  radar by 2:30. The owner's word is needed.
+- the ratchet: `decide` 5. Radar Towers below nothing as riders were 28 of these, and Solars below their risk at
+  `short=0.8` (f=6211). `swing` 2: `[ANV-ARMY] field=`, where `t_hold` jumps 116 to 328 inside 30 frames with the
+  decision unchanged, and `[ANV-EUSE] rest=`. Also `noradar`.
+- perf_check on v1a42 to 21:00: calls a minute up to 75,555 against the 15,000 bound, over in 17 minutes. The most
+  called parts were `walk_len` 4,022 at 14:00, `rd.com` 3,160 and `cv.spot` 2,883. This was there before this stretch.
+
+## 2026-12-11: the churn and redecide gates in memory (sims ch3-ch10, no real game yet)
+
+The owner's two hard gates (at most 10 orders to a unit a game minute; no decision again inside 10 s) ended every
+in-memory game until each sender of orders to a unit went through one held path. The gates, run backwards
+(`gates_back.py`), fail 331 of the 336 real games that have an order record.
+
+- ch3, 4:39, the commander: safety's rescue walked, was dropped and picked anew by turns. A rescue's walk and target
+  now stand 10 s (`rescue_at`).
+- ch5, 12:06, a Hammer: the army re-sent the same place every 10 s, and micro flipped its aim between four targets
+  in 135 frames. Now no place within the unit's reach of the last is sent again while it walks there, and micro
+  keeps an aim 10 s.
+- ch6, 12:55, a Warrior: the chase and micro set its aim by turns. Every aim now goes through `Brain::aim_unit`
+  (hunt, raid, safety, micro), held 10 s from the last.
+- ch7, 10:44, the commander: safety walked it at a foe three times in 30 frames, then stopped it twice. Safety's
+  moves now go through `army_move`'s hold, and a stop goes only to a unit with an order (`stop_unit`).
+- ch8, 12:57, a Warrior: the rejoin sent the army's middle to a member standing at its own place, and the
+  formation sent its place back. The rejoin now uses the member's place.
+- ch9, 16:31, a Resurrection Kit: 11 single-wreck reclaims of 32-62 metal. With nothing that pays, one area reclaim
+  now clears the field round the wreck (modelled in the sim; rocks and trees not).
+- ch10 wins at 12:58 with no churn or redecide stop. Two stop gates still fire:
+  - `spill` at 8:00 (75 metal; the store full with the tier-2 lab held "energy 9 short at 36 s" while energy
+    overflowed too);
+  - `comp`: Falcons, 8% of the army. They answer BARb's Aircraft Plant at 0:50 and its 47 Shadows, which the 3
+    same-map winners never faced.
+
+On the gate's own tape (v1a35), the in-memory game is not the same from run to run (the hosted BARb), so each fix
+was checked on two or three runs:
+- gate sim, 10:28, a Blink: it took the nearest point of their box every 3 s. A look is now picked only if its
+  flight is worth its share of the minute (6 s an order), and one decision queues a route of looks as a player
+  shift-clicks one, the whole route's flight against its orders (ch16h, 21:42: a short first leg had made 3 orders
+  in 14.6 s).
+- ch11 played 30 minutes without a stop but lost army metal 2.6:1 while far ahead. A loss line now names the killer's
+  kind (`[ANV] lost <name> t= by=<kind>`).
+- ch12-ch18, the commander: the same job sent twice, 15 frames apart. The causes:
+  - a reclaim read as gone was weighed at the next slow update (now after 10 s);
+  - a foe walking in was news at every slow update (now once per 10 s a builder);
+  - an idle meant for the order before cleared the job just given. Only builds were protected; now any job, while
+    an order is on its way or in the queue. In memory the finished build's idle comes a command update late, as
+    in the engine.
+  - a rescue's end stopped the commander, and the pick's order came on top 15 frames later. The stop now goes only
+    when the pick finds nothing.
+- ch18a-c win at 23:08, 19:29 and 12:07 with no churn or redecide stop.
+
+The gate's own run (19:52) then went 30 minutes without a win: 412 m/s against 12, and 62.9k metal lost against
+24.5k killed. Ranked by metal:
+- Punishers, 102 kills, and 107 more by guns unseen. A building heard by its shells was placed at the middle of
+  its reach round the hit, 400 from it, while the guns stood 1,300 away. The army attacked the empty middle for ten
+  minutes. The shot's direction (the engine sends it seen or not) now narrows the ghost to the line toward the gun.
+- hr1b, a Punisher on radar at (6064,736): 178 kills in 15 minutes, never aimed at. A member that can't fire now
+  walks to its own reach of a known gun that outreaches it, as it already did toward foes in its flat range.
+- The commander's churn (hr2a/c, 6:30-6:45): a fight's end stopped it a frame before the pick's order, and an
+  order sent just before the event of the order before (a build done) was read as arrived, so the idle with it
+  freed the new job and the pick sent it again 15 frames on. 24 such pairs in 12 minutes, now 0.
+- hr4a-c win at 15:15, 15:04 and 23:37 with no stop.
+
+The gate's next run (2026-12-11) went 30 minutes unwon again, this time on defend with our army 6.6 times theirs.
+The causes, by metal:
+- The attack priced their 8.8k army raiding our base for the whole round trip (`home_lost` 116k-186k) as if our 58k
+  army never came back. The attack now also weighs turning back to meet the raid (`back=1` in `[ANV-ATT]`) and takes
+  the better of the two.
+- rb1a churned a member at 9:38: the army's moves and micro's re-aims landed on one unit, 5 aims in 30 s. An aim now
+  waits out the 10 s redecide like any other order.
+- rb1c churned a Construction Vehicle at 15:59: six reclaims of 12-30 metal wrecks. A reclaim over a paying job is now
+  one area order over the wrecks nearer than the map's own features.
+- rb2a lost at 27:22. The sim's Fortitude anti-nuke shot our commander dead: the sim read an interceptor as a gun.
+  `defs.rs` now reads `WeaponDef_getInterceptor` and zeroes its damage to units (the Brain no longer counts an anti-nuke
+  as a tower either).
+- The third gate run: 49.4k lost against 30.1k killed by 29:00. 53 of 135 dead at 13:20-17:00 were Falcons, our
+  fighters, led into their laser towers in front of every attack. `form_up` placed each member at its ground reach from
+  the target, a Falcon's being 0. One that can't shoot ground now stands behind the deepest row that can.
+- rb4a-c win at 14:59, 20:44 and 20:10 with no stop.
+- The fourth gate run hit the churn stop at 13:17: the commander's rescues of extractors 48 s away and the build pick
+  took turns, each holding only its own orders for 10 s (11 orders in 58 s). A new rescue, which saves a building and
+  not the commander, now waits until the unit's last order from any part has stood 10 s. gate.py now names a hard
+  gate's stop instead of "no end".
+- rb5a-c: no stop; rb5b and rb5c win at 16:10 and 29:39, rb5a unwon at 30:00 (167 m/s against 64). Laser towers stay
+  the largest killer (Heavy Laser Tower 141 kills, Light Laser Tower 100).
+- The fifth gate run went 30 minutes unwon: every attack from 16:40 went at their commander as if it stood still, and
+  it was never caught; 52k were lost under a Punisher. Their commander now flees the army at its own speed in the
+  attack's weighing, like any unit of theirs.
+- 17 builders were sent to one Solar in 350 frames, 14 of them standing at f=19800 while the energy forecast counted
+  each one building it. A claimed site (`claims`) is now off the site search too, not only off the wall test.
+- rb8a held 676 of 1,086 big-army ticks with 70% of the army waiting. `army_move` may hold a move inside the unit's
+  10 s, and the form-up then recorded the place as sent anyway, so the wave's slowest member was never sent again.
+  `army_move` now says whether the unit carries the walk, and only then is the place recorded.
+- rb9c lost at 22:38: metal short with the near spots taken, the commander was sent to the only extractor left, in
+  their base, at `v=-435489` against a gap of 2,253, and died there. A job carried out as the least bad must now lose
+  less than the gap it closes, as it already had to lose less than the throw it stops.
+- rc0b: 777 of 999 big-army ticks mostly holding at 3-5 times their army. The tower crossing held its members by
+  tower; a member last for one tower and not for another held at the second's edge, and the first waited for it
+  forever. All towers are now one front: the last member bound walks, the rest wait for it.
+- Gate run 7 churned a Resurrection Bot: 11 area reclaims of radius 96 (its build reach) on wrecks 100-900 apart. With
+  nothing that pays, the circle now takes the whole field short of the nearest armed foe's reach.
+- rc2a: 138 Banshees made, 84 dead to Slashers, ~4k destroyed for 24k lost, and the lab's record read `did=1.44`. The
+  record averaged each pairing's ratio, so kinds that can't shoot air outvoted the one that kills it. It is now the
+  ratio of the sums (metal destroyed over metal lost against the mix).
+- rc3a-c: rc3a and rc3c win at 15:43 and 16:05; rc3b is unwon at 30:00 (26.8k killed, 70.3k lost). Gate run 8 won
+  at 14:04 but hit the `spill` stop at 7:00 (168 metal). Three Construction Bots walked 2 minutes across the map to
+  reclaim 30-60 metal rocks while energy was short and no Solar job was found (open).
+- Gate run 9 churned on the Advanced Bot Lab's claim: a building placed over a claimed site left the claim standing.
+  A new building now voids the claims its body overlaps (`[ANV-CLAIM]`), and the lab sites with them. A job with no
+  site or no price is now logged (`[ANV-BELOW] no job of: kind:nosite|:unpriced`).
+- rc4b churned the commander at 8:20: safety's fight against two Grunts raiding 1,000-1,300 away and the build pick
+  took turns (11 orders in 47 s). A fight now stands 10 s from its order, and a new fight waits until the unit's last
+  order has stood 10 s. A walk out never waits.
+- rc5b churned a Construction Bot at 28:24: its plan sent it "back to its frame" at the planned site, 32 elmos from
+  the frame itself, and the order was refused 10 times. The plan now goes to the frame's own position.
+- rc6b churned a Construction Aircraft at 15:29. It put up 8 extractors under a known Punisher (reach 1,245) and each
+  was killed. A spot's tower cover was asked of the builder, which a gun that shoots only ground can't hit. It is now
+  asked of the extractor; the builder's own cover still decides only its own risk.
+- rc7a/rc8a-c win at 22:25, 29:15, 20:27 and 19:15. rc7b is unwon at 30:00. rc7c lost at 23:43: the commander chose
+  to fight six Rockos with `taken=2474` against hp 2,680, read "stay, wins=false" on every look after, and its fight
+  order walked it 300 elmos on to where a Toaster it never saw (1,390 off) killed it. A fight the look no longer wins
+  now ends there: the unit is stopped and freed for the pick.
+- rc9c wins at 11:00; rc9a and rc9b are unwon at 30:00 with no stop.
+
 ## 2026-12-10: the 8v8 crawl, and the perf gate that missed it (g8v8b, no winner, stopped at 22:51)
 
 Owner: "you dont mind that the \"running\" game is completely fucked? despite your stupid smartass perf gate". The gate

@@ -8,7 +8,12 @@ generally dont help, only retroactive gates" / "add them".
 
 Steps, each stopping the run on a failure:
   1. `cargo build --release` in core-rs (the library that is installed) and the in-memory game (`examples/play`)
-  2. a 30-minute in-memory game, both teams, on the tape of TAPE -> runs/sim/gate
+  2. a 30-minute in-memory game on the tape of TAPE -> runs/sim/gate: we play team 0, and team 1 is BARb itself, hosted
+     from the engine's own library (BARB) on the side the tape's start script gives it, as in every real game
+  2b. that game ends in our win before MINUTES. Until 2026-12-11 the gate's game was played against our own Brain, and
+     the hosted BARb's lab was held by its own builders (sim vb42e: army 480 metal at 12:00 against the real BARb's
+     4,565 in v1a42), so every in-memory "win" was against an opponent that does not exist (owner, 2026-12-11: "you
+     have a vast discrepancy between how you play in memory and in normal games, you are missing something big")
   3. `stop_gates.py runs/sim/gate`: each of the owner's stop gates alone refuses, every failure set against the same-map
      1v1 winners' games up to the same moment (the economy, the army and both build orders; `compare` fails without them)
   3b. `decision_gate.py runs/sim/gate --ratchet`: no dropped decision, no conflict, no flip and no reverse (they refuse); the other gates above their bar are printed as work
@@ -36,6 +41,29 @@ PERF = ["runs/v1a42/g00:0", "--to", "21:00"]
 # what grows with the units on the map shows here and not on a 1v1
 PERF_TEAM = ["runs/g8v8b/g00:0", "--to", "22:00"]
 STAMP = os.path.join(ROOT, "runs", "gate_stamp.json")
+# the opponent of the real games: BARb from the engine run_match.py starts (recoil_2026.09.03)
+BARB = r"C:\Hry\Beyond-All-Reason\data\engine\recoil_2026.09.03\AI\Skirmish\BARb\stable"
+
+
+def won():
+    """the in-memory game ended in team 0's win: its summary's `game over ... winners=0` line"""
+    try:
+        txt = open(os.path.join(ROOT, "runs", "sim", "gate", "g00", "play.txt"), encoding="utf-8", errors="replace").read()
+    except OSError as e:
+        print(f"   no summary: {e}")
+        return False
+    end = [ln for ln in txt.splitlines() if ln.startswith("game over")]
+    # a hard gate that ended the game early is named with its unit and order: read as 'no end' it hid the churn stop at
+    # 13:17 of the gate game (2026-12-11), and the cause was looked for in the 30 minutes that never ran
+    try:
+        log = open(os.path.join(ROOT, "runs", "sim", "gate", "g00", "infolog.txt"), encoding="utf-8", errors="replace").read()
+    except OSError:
+        log = ""
+    stops = [ln.split("] ", 2)[-1] for ln in log.splitlines() if "[HARNESS] STOP" in ln or "[ANV-CHURN]" in ln or "[ANV-REDECIDE]" in ln]
+    for ln in stops[:3]:
+        print("   " + ln[:230])
+    print("   " + (end[-1] if end else f"no end within {MINUTES} minutes: BARb stands"))
+    return bool(end) and end[-1].rsplit("winners=", 1)[-1].split(",") == ["0"]
 
 
 def step(name, cmd, cwd=ROOT, env=None, show=12):
@@ -62,7 +90,8 @@ def main():
           and step("build the in-memory game", ["cargo", "build", "-q", "--release", "--example", "play"], core, env, 6)
           and step("30 minutes in memory", [os.path.join(core, "target", "tools3", "release", "examples", "play.exe"),
                                              os.path.join("..", TAPE), os.path.join("..", "runs", "sim", "gate"),
-                                             "--teams", "2", "--minutes", MINUTES], core, show=1)
+                                             "--teams", "2", "--minutes", MINUTES, "--barb", BARB], core, show=1)
+          and (print("== the in-memory game won against hosted BARb") or won())
           # the owner's stop gates on the in-memory game, each alone refusing (CLAUDE.md: "Each alone refuses the install"),
           # every failure printed against the real players' games up to the same moment (owner, 2026-12-10: "EACH TIME YOU
           # FAIL ANY OF THE GATES AND DO NOT COMPARE THE REPLAY UP TO THAT POINT TO A REAL PLAYER, YOU ARE FIRED")

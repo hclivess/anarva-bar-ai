@@ -187,7 +187,7 @@ fn main() {
         let sc = std::fs::read_to_string(std::path::Path::new(&tape_path).with_file_name("script.txt")).unwrap_or_default();
         let side = sc.split(&format!("[team{}]", teams - 1)).nth(1).and_then(|b| b.split("side=").nth(1)).and_then(|v| v.split(';').next()).unwrap_or("Cortex").to_string();
         let name = if side.eq_ignore_ascii_case("armada") { "armcom" } else if side.eq_ignore_ascii_case("legion") { "legcom" } else { "corcom" };
-        coms.push(w.borrow().def_named(name).unwrap_or(0));
+        coms.push(w.borrow_mut().def_named(name).unwrap_or(0));
     }
     w.borrow_mut().spawn_commanders(&coms);
     let deliver = |ais: &mut Vec<(SkirmishAI::game::Game, SkirmishAI::brain::Brain)>,
@@ -305,6 +305,36 @@ fn main() {
         }
         // any order refused ends the game at once (owner, 2026-12-11: "ANY 1 INSUBORDINANCE INSTANTLY ENDS A RUNNING GAME
         // OR A SIMULATION"; `Brain::chain` logs it as `[ANV-INSUB]`, `tools/stop_gates.py` insub)
+        // the owner's hard gates on churn (2026-12-11): more than 10 orders to one unit in a game minute (`Game::order`,
+        // `[ANV-CHURN]`) or the army's decision changed within 10 s of the last (`[ANV-REDECIDE]`) ends the game at once
+        if let Some((t, why)) = ais.iter().enumerate().find_map(|(t, (g, b))| {
+            if g.churn.get() > 0 {
+                Some((t, "churn"))
+            } else if b.redecide.get() > 0 {
+                Some((t, "redecide"))
+            } else {
+                None
+            }
+        }) {
+            let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] STOP {why} f={f} team={t}");
+            let end = format!("stopped at {}:{:02} (f={f}): {why}, team {t}", f / 1800, f / 30 % 60);
+            println!("{end}");
+            let _ = writeln!(summary, "{end}");
+            break;
+        }
+        // the owner's hard rules (2026-12-12, `cause`): work for no event, an engine question outside the one world read,
+        // an order outside the one decision round ("there is one commander, one chain of command, one entity making
+        // decisions, one entity reading the world. breaking this must trigger a hard game stopping gate")
+        if let Some((t, why)) = ais.iter().enumerate().find_map(|(t, (_, b))| {
+            let c = b.breaches.get();
+            ["unbound", "reader", "decider"].iter().zip(c).find(|(_, n)| *n > 0).map(|(w, _)| (t, *w))
+        }) {
+            let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] STOP {why} f={f} team={t}");
+            let end = format!("stopped at {}:{:02} (f={f}): {why}, team {t}", f / 1800, f / 30 % 60);
+            println!("{end}");
+            let _ = writeln!(summary, "{end}");
+            break;
+        }
         if let Some(t) = ais.iter().position(|(_, b)| b.insub.get() > 0) {
             let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] STOP insub f={f} team={t}");
             let end = format!("stopped at {}:{:02} (f={f}): insubordination, team {t}", f / 1800, f / 30 % 60);
@@ -507,6 +537,12 @@ fn main() {
     }
     eprintln!("stops: {stops} of {} frames; brain0/brain1/world/sec {why:?}; world {wwhy:?}; brain {bwhy:?}", last + 1);
     let _ = uhist.flush();
+    // the order tape is flushed here: the process ends by `TerminateProcess`, which drops no writer, and every order
+    // tape came out empty (sim ch1, ch2: the churn gate's stop with no record of the orders it judged)
+    drop(emit);
+    for o in &mut ords {
+        let _ = o.flush();
+    }
     let _ = std::fs::write(format!("{g00}/LuaUI/Config/live_units.txt"), &last_units);
     for l in &mut logs {
         let _ = l.flush();
@@ -563,4 +599,20 @@ fn main() {
     eprintln!("unanswered: {:?}", p.misses);
     eprintln!("PROF ms: other frames, slow frames, order watch, army own frame, picks, army run, follow_plan, jobs, weigh_builder, -, -, -: {:?}", SkirmishAI::brain::PROF.iter().map(|x| x.load(std::sync::atomic::Ordering::Relaxed)/1000).collect::<Vec<_>>());
     eprintln!("{last} frames in {:.1}s", wall.elapsed().as_secs_f64());
+    // with BARb hosted, the process ends here, every record written, without unloading its library: BARb's own teardown
+    // reads freed memory at times (gate run 2026-12-11: `FAULT 0xc0000005 at hosted AI +0xfb561` after the summary's last
+    // line, the game won at 22:00; a rerun of the same game ended clean), and the gate read that as a failed game
+    if barb.is_some() {
+        let _ = summary.flush();
+        let _ = std::io::stdout().flush();
+        let _ = std::io::stderr().flush();
+        #[cfg(windows)]
+        unsafe {
+            unsafe extern "system" {
+                fn GetCurrentProcess() -> *mut std::ffi::c_void;
+                fn TerminateProcess(h: *mut std::ffi::c_void, code: u32) -> i32;
+            }
+            TerminateProcess(GetCurrentProcess(), 0);
+        }
+    }
 }

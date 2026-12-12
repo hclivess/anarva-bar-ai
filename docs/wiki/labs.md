@@ -273,8 +273,10 @@ is `(did x force_value - paid) / cost`, `paid` being the batch's cost less the m
 makes it: the store now plus the engine's measured income less draw (`Game::usage`) over the batch's build time, above the
 store's size (sim gateR 14:00-16:30: priced at face, both plants idle beside a full store threw 4,060 metal; gateS 216).
 `did` is, over their kinds weighed by the metal they field of each now
-(`enemy_mix`): `(destroyed + c) / (lost + c)`, `c` being one unit of the kind (a pairing that never met reads 1: the
-forecast stands). Those of the kind lost to a killer never seen (every one lost, `World::lost_kinds`, less those a
+(`enemy_mix`, `m`): `sum m (destroyed + c) / sum m (lost + c)`, `c` being one unit of the kind (a pairing that never met
+reads 1: the forecast stands). The ratio of the sums, not the mean of each pairing's ratio: averaged, the kinds that
+can't shoot back outvoted the one that kills it (sim rc2a: 84 of 138 Banshees dead to Slashers, ~4k destroyed for 24k
+lost, `armkam ... did=1.44`). Those of the kind lost to a killer never seen (every one lost, `World::lost_kinds`, less those a
 known kind killed) are booked to their kinds that out-range it, by the metal they field of each, or to the whole mix
 when none does: a shell from past our sight was never booked, so the kinds that killed most left no record (v1a45:
 `armzeus ... did=1.03` to `1.09` with 20 of 20 Welders dead). The exchange itself, not the exchange over our whole army's (as it was until v1a37): over the army's,
