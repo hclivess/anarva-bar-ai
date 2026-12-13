@@ -255,7 +255,7 @@ WHY".
   - our commander unrecognised or our start refused;
   - the first constructor not boosted by the commander;
   - a builder running from foes;
-  - no radar by 2:30;
+  - no radar by 3:00;
   - any metal thrown away;
   - a second lab of one kind before 40:00.
   - any order from a part that is not the unit's commander (`insub`; the sim ends on it too).

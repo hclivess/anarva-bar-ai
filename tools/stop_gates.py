@@ -16,8 +16,8 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
     boost    "not boosting the first constructor with the commander - GATE FAILURE": our first constructor finished
              with no `[ANV-ASSIST]` of the commander to a lab before it
     noradar  "RADAR NOT BUILT AFTER 2 MINUTES: FAILURE AND INSTANT END TO THE GAME" (the owner, 2026-12-10;
-             moved to 2:30 by the owner, 2026-12-11: "change radar gate to no radar by 2:30"): the game reaches 2:30
-             with no radar tower of ours finished
+             moved to 2:30 by the owner, 2026-12-11: "change radar gate to no radar by 2:30"; to 3:00, 2026-12-12: "move
+             the radar deadline to 3:00"): the game reaches 3:00 with no radar tower of ours finished
     spill    "ADD A STRICT GATE ON WASTING METAL: INSTANT GAME OVER, STOPPING GAME" (the owner, 2026-12-10): any metal of ours
              thrown away, the engine's `m_excess` (our team's `[HARNESS] stats`) rising at all
     duplab   "DUPLICATE LAB: INSTANT GAME ENDING GATE TRIGGER UNLESS IT IS MINUTE 40 OR MORE" (the owner, 2026-12-10): a
@@ -93,7 +93,7 @@ ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+
 SIMSTALL = re.compile(r"\[ANV-SIM\] f=(\d+) m=[\d.]+/\d+ e=([\d.]+)/(\d+) make=[\d.]+/([\d.]+)")
 EXCESS = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? m=(\d+)/(\d+).*? m_excess=(\d+)")
 RADAR = re.compile(r"^(arm|cor|leg)a?rad$")   # the radar towers
-RADAR_AT = 2 * 60 + 30   # the owner's clock for the first radar (2:00 on 2026-12-10, 2:30 on 2026-12-11)
+RADAR_AT = 3 * 60   # the owner's clock for the first radar (2:00 on 2026-12-10, 2:30 on 2026-12-11, 3:00 on 2026-12-12)
 DUPLAB_AT = 40 * 60   # the owner's clock: a second lab of one kind is allowed from minute 40
 INSUB = re.compile(r"\[ANV-INSUB\] f=(\d+) (.*)")
 CHURN = re.compile(r"\[ANV-CHURN\] f=(\d+) (.*)")

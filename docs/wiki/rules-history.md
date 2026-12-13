@@ -445,7 +445,7 @@ no gate names becomes a gate in the same step. Don't weaken a gate without the o
   - our commander unrecognised, or our start refused;
   - the first constructor not boosted by the commander;
   - a builder running from foes;
-  - no radar by 2:30 (2:00 until the owner moved it, 2026-12-11);
+  - no radar by 3:00 (2:00 until the owner moved it to 2:30, 2026-12-11; 3:00 since 2026-12-12);
   - any metal thrown away;
   - a second lab of one kind before 40:00.
 

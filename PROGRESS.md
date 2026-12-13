@@ -40,6 +40,9 @@ Still open, largest first:
   6,544 by turns, with many builders taking jobs each second).
 - **The composition stop at 10:00-14:00**: Falcons, or the tier-2 lab's first units.
 
+**`noradar` now reads at 3:00** (owner, 2026-12-12: "move the radar deadline to 3:00"). The Changes G-I game's first Radar
+Tower (done 2:37) now passes it.
+
 **Two stop gates contradict the same-map winners.** I left both as they are, for the owner's word:
 - `noradar`: none of the 3 same-map winners had a radar by 2:30. Their first 18-21 buildings are extractors,
   Solars, a lab, Rovers and Sentries.
