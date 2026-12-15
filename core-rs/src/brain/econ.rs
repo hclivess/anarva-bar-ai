@@ -1206,17 +1206,31 @@ impl Brain {
                 secs / (secs + gap).max(f32::EPSILON)
             };
             let next = self.fac_next.get(&lab).and_then(|x| self.def(x.1)).filter(|b| b.build_time > 0.0);
+            // the one in the yard draws at its own kind's rate, whole, until it is done; the one ordered (`fac_order`) is the
+            // one after it when a new order was given while it was in the making. Drawn at the order's kind and cut by the
+            // gap between units, the Shellshocker in the Vehicle Plant's yard was 5.75 m/s and 74.6 e/s in every forecast
+            // against the 6.75 and 110 it drew; the forecast's store held 450 energy 30 s ahead while it ran 293 -> 3 in
+            // 10 s, and the commander's extractor (83 e/s) was begun on it (sim ln13 f=8250-8550, the stall stop at 4:44). Drawn so, no energy stall and won at 23:31 (sim ln16)
+            let yard = self
+                .lab_gap
+                .get(&lab)
+                .filter(|e| e.1 < 0)
+                .and_then(|e| self.world.own.get(&e.0).filter(|o| !o.done))
+                .and_then(|o| self.def(o.def))
+                .filter(|y| y.build_time > 0.0);
+            let first = yard.unwrap_or(now);
+            let ordered = yard.filter(|y| y.id != now.id).map(|_| now);
             // the one in the yard: what is left of it, or the whole of the one ordered and not begun yet
             let rem = self.lab_rem(lab, bp).unwrap_or(now.build_time / bp.max(f32::EPSILON) + gap);
             let end = flows[i].start + flows[i].left;
             // what follows it, each from the second the one before is done: (metal, energy, build seconds, until)
             let mut then: Vec<(f32, f32, f32, f32)> = Vec::new();
             let (mut n, mut cm, mut ce, mut bt) = self.lab_made.get(&lab).copied().unwrap_or((0.0, 0.0, 0.0, 0.0));
-            for b in std::iter::once(now).chain(next) {
+            for b in std::iter::once(first).chain(ordered).chain(next) {
                 (n, cm, ce, bt) = (n + 1.0, cm + b.cost_m, ce + b.cost_e, bt + b.build_time);
             }
             let mut until = rem;
-            if let Some(b) = next {
+            for b in ordered.into_iter().chain(next) {
                 until += b.build_time / bp.max(f32::EPSILON) + gap;
                 then.push((b.cost_m, b.cost_e, b.build_time, until));
             }
@@ -1233,8 +1247,13 @@ impl Brain {
                 }
                 flows[i].left = (rem.min(end) - flows[i].start).max(0.0);
             }
-            flows[i].m *= duty(now.build_time);
-            flows[i].e *= duty(now.build_time);
+            // the yard's unit is drawn whole while it is built (the gap comes after it); one not begun yet waits its gap
+            flows[i].m = power * first.cost_m / first.build_time;
+            flows[i].e = power * first.cost_e / first.build_time;
+            if yard.is_none() {
+                flows[i].m *= duty(now.build_time);
+                flows[i].e *= duty(now.build_time);
+            }
         }
         // a lab or turret being eaten (`factories`, `eat`) hands its whole metal back at the end: the reclaim power of
         // every builder on it (the engine's reclaim order: `reclaim_speed` a second, the unit taken at
