@@ -1,7 +1,8 @@
 //! A game played in memory (`SkirmishAI::play`): the real brain, one per team, against the world model, with no engine.
 //!
 //!     cargo run --release --target-dir target/tools3 --example play -- ../runs/e2e003/g00/tape_0.txt \
-//!         ../runs/sim/self01 [--teams 2] [--minutes 8] [--seed 1] [--order-delay N]
+//!         ../runs/sim/self01 [--teams 2] [--minutes 8] [--seed 1] [--order-delay N] \
+//!         [--barb <its install>] [--barb-seed N]
 //!
 //! The tape gives the fixed facts (defs, map, spots, setup). The game is written as the engine writes it: team 0's AI
 //! log in `<out>/g00/infolog.txt` (`[t=..][f=NNNNNNN] Skirmish AI <Anarva>: msg`), so `check_game`, `vs_winners`, `swing`
@@ -34,22 +35,14 @@ fn main() {
     let t_load = std::time::Instant::now();
     let facts = play::Facts::load(&tape_path).unwrap_or_else(|e| panic!("{tape_path}: {e}"));
     let w = Rc::new(RefCell::new(play::Play::new(facts, teams, seed)));
-    // the net's delay of an order: given (`--order-delay`), else the slowest order the brain measured in the game the
-    // tape came from (`[ANV-DELAY] ... held after N frames` in the infolog beside it), else none
-    let order_delay: i32 = opt("--order-delay").and_then(|s| s.parse().ok()).unwrap_or_else(|| {
-        let log = std::path::Path::new(&tape_path).with_file_name("infolog.txt");
-        std::fs::read(&log)
-            .map(|b| {
-                String::from_utf8_lossy(&b)
-                    .lines()
-                    .filter(|l| l.contains("[ANV-DELAY]"))
-                    .filter_map(|l| l.split("held after ").nth(1)?.split_whitespace().next()?.parse::<i32>().ok())
-                    .max()
-                    .unwrap_or(0)
-            })
-            .unwrap_or(0)
-    });
+    // the net's delay of an order: fixed when given (`--order-delay`), else drawn order by order (`Play::landing`)
+    let order_delay: Option<i32> = opt("--order-delay").and_then(|s| s.parse().ok());
     w.borrow_mut().order_delay = order_delay;
+    // a recorded game's own landing frames, one a line: is a split between it and memory the net's doing?
+    if let Some(p) = opt("--landings") {
+        let s = std::fs::read_to_string(&p).expect("the landings file");
+        w.borrow_mut().landings = s.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+    }
     let shared: Rc<RefCell<dyn tape::World>> = Rc::new(RefCell::new(play::Shared(w.clone())));
 
     // the start script of the tape's game beside the logs, as a real game leaves it: the map's name for the tools that
@@ -126,7 +119,7 @@ fn main() {
             // its options as the real games' start script gives them (`tools/run_match.py`: profile=hard), from the
             // tape's script; the game's data dirs for the files it reads by the game's names
             let sc = std::fs::read_to_string(std::path::Path::new(&tape_path).with_file_name("script.txt")).unwrap_or_default();
-            let opts: Vec<(String, String)> = sc
+            let mut opts: Vec<(String, String)> = sc
                 .split(&format!("[ai{t}]"))
                 .nth(1)
                 .and_then(|b| b.split("[options]").nth(1))
@@ -138,6 +131,12 @@ fn main() {
                         .collect()
                 })
                 .unwrap_or_default();
+            // its dice: BARb seeds them from the clock in whole seconds (`CircuitAI::InitOptions`, `time(nullptr)`), so
+            // sims begun together all met one opening, and two versions of ours never met the same one (sims by183-by999:
+            // four runs a version, one BARb opening each). `--barb-seed N` gives it its own `random_seed` option
+            if let Some(s) = opt("--barb-seed") {
+                opts.push(("random_seed".to_string(), s));
+            }
             let dir = std::path::PathBuf::from(dir);
             // the game archive's files it reads (`LuaRules/Configs/BARb/...` under `game_config=1`), extracted by
             // `tools/game_files.py` into `runs/game_files`
@@ -176,6 +175,7 @@ fn main() {
         for t in 0..teams as i32 {
             let mut v: Vec<_> = tape::asks(t).get(&0).map(|m| m.iter().map(|(k, x)| (x.0, *k)).collect()).unwrap_or_default();
             v.sort_by(|a, b| b.0.cmp(&a.0));
+            eprintln!("  t{t} start questions: {}", v.iter().map(|x| x.0 as u64).sum::<u64>());
             for (n, k) in v.iter().take(12) {
                 eprintln!("  t{t} {n:6} {} {}", k.0, k.1);
             }
@@ -249,7 +249,7 @@ fn main() {
     let mut started = false;
     let mut last_units = String::new();
     let _ = writeln!(summary, "tape: {tape_path}");
-    let _ = writeln!(summary, "teams: {teams} seed: {seed} minutes: {minutes} order delay: {order_delay}");
+    let _ = writeln!(summary, "teams: {teams} seed: {seed} minutes: {minutes} order delay: {order_delay:?}");
     let last = (minutes * 60.0 * 30.0) as i32;
     // each team's units in use each game minute (its own and the enemy's it knows), the mean over its frames: what its
     // questions are set against (`[ANV-ASK]` units=), as `decide --check` counts them on a replay
@@ -263,6 +263,10 @@ fn main() {
     // jumps them in one step (`Play::advance_to`) and no brain is called
     let mut f = 0;
     let mut dead: Vec<i32> = Vec::new();
+    // the frame each team's energy stall began (`[HARNESS] stall`)
+    let mut stalled: Vec<Option<i32>> = vec![None; teams];
+    // our units with nothing to do, and the frame that was first seen (the idle gate)
+    let mut idle: std::collections::BTreeMap<i32, i32> = Default::default();
     let mut stops = 0u64;
     let every = std::env::var_os("ANV_EVERY").is_some();
     let mut why = [0u64; 4];
@@ -303,6 +307,17 @@ fn main() {
             u.0 += (b.world.own.len() + b.world.enemies.len()) as f64 * span;
             u.1 += span;
         }
+        // a question the world gave no answer to: the AI that asked decides on a 0 the engine never gives, so the game says
+        // nothing and ends at once. BARb's `Game_getCategoriesFlag` went unanswered, logged and unread, in every game against
+        // it up to vt4 (2026-12-13): it rated all guns as unable to hit anything, and our sim wins were against that
+        let gap = w.borrow().misses.iter().next().map(|(k, c)| format!("{k} x{c}"));
+        if let Some(what) = gap {
+            let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] STOP unanswered f={f} {what}");
+            let end = format!("stopped at {}:{:02} (f={f}): unanswered, the world has no answer to {what}", f / 1800, f / 30 % 60);
+            println!("{end}");
+            let _ = writeln!(summary, "{end}");
+            break;
+        }
         // any order refused ends the game at once (owner, 2026-12-11: "ANY 1 INSUBORDINANCE INSTANTLY ENDS A RUNNING GAME
         // OR A SIMULATION"; `Brain::chain` logs it as `[ANV-INSUB]`, `tools/stop_gates.py` insub)
         // the owner's hard gates on churn (2026-12-11): more than 10 orders to one unit in a game minute (`Game::order`,
@@ -310,6 +325,12 @@ fn main() {
         if let Some((t, why)) = ais.iter().enumerate().find_map(|(t, (g, b))| {
             if g.churn.get() > 0 {
                 Some((t, "churn"))
+            } else if g.unfinished.get() > 0 {
+                // a builder sent from build to build and finishing none (owner, 2026-12-13: "instant game ender")
+                Some((t, "unfinished"))
+            } else if g.outside.get() > 0 {
+                // a unit sent to a place off the map (`Game::inside`)
+                Some((t, "outside"))
             } else if b.redecide.get() > 0 {
                 Some((t, "redecide"))
             } else {
@@ -331,6 +352,15 @@ fn main() {
         }) {
             let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] STOP {why} f={f} team={t}");
             let end = format!("stopped at {}:{:02} (f={f}): {why}, team {t}", f / 1800, f / 30 % 60);
+            println!("{end}");
+            let _ = writeln!(summary, "{end}");
+            break;
+        }
+        // a unit ordered outside the side's one plan ends the game at once (owner, 2026-12-14: "add a hard gate that
+        // triggers game end when units decide separately"; `brain/command.rs`, `[ANV-APART]`)
+        if let Some(t) = ais.iter().position(|(_, b)| b.apart.get() > 0) {
+            let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] STOP apart f={f} team={t}");
+            let end = format!("stopped at {}:{:02} (f={f}): a unit decided apart from the side's plan, team {t}", f / 1800, f / 30 % 60);
             println!("{end}");
             let _ = writeln!(summary, "{end}");
             break;
@@ -382,6 +412,17 @@ fn main() {
                 }
             }
             started = true;
+        }
+        if f % 30 == 0 {
+            let p = w.borrow_mut();
+            let at: Vec<String> = p
+                .units
+                .values()
+                .filter(|u| u.team == 1 && u.built)
+                .filter_map(|u| p.def_loaded(u.def).filter(|d| d.mobile && !d.weapons.is_empty()).map(|d| (u, d)))
+                .map(|(u, d)| format!("{}:{}:{:.0}:{:.0}:{:.0}", u.id, d.name, u.pos[0], u.pos[2], d.weapons.iter().map(|w| w.range).fold(0.0, f32::max)))
+                .collect();
+            let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [TRUTHPOS] f={f} {}", at.join(" "));
         }
         if f % 150 == 0 {
             let mut block = format!("{f}
@@ -472,6 +513,58 @@ fn main() {
                     .collect();
                 parts.sort();
                 let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] draws f={f} team={t} {}", parts.join(" "));
+            }
+        }
+        // the owner's hard gate on idleness (2026-12-13, "STOPS THE GAME WHEN ANYTHING IS IDLE"), as the harness's widget
+        // writes it: once a second, every unit of ours with nothing to do; one so for `IDLE_FRAMES` ends the game. An
+        // order between two looks starts its count again
+        if f % 30 == 0 && f > 0 {
+            let mut now: std::collections::BTreeMap<i32, i32> = Default::default();
+            let mut over = None;
+            let mut p = w.borrow_mut();
+            for t in 0..ais.len() {
+                for (u, ordered) in p.idle(t as i32) {
+                    let since = idle.get(&u).copied().filter(|&s| s > ordered).unwrap_or(f);
+                    now.insert(u, since);
+                    if f - since >= play::IDLE_FRAMES {
+                        let (def, pos) = (p.units[&u].def, p.units[&u].pos);
+                        let name = p.def(def).name.clone();
+                        let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] idle f={f} team={t} u={u} {name}@{:.0},{:.0} since={since}", pos[0], pos[2]);
+                        over.get_or_insert((t, format!("{name} #{u} since f={since}")));
+                    }
+                }
+            }
+            drop(p);
+            idle = now;
+            if let Some((t, what)) = over {
+                let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] STOP idle f={f} team={t}");
+                let end = format!("stopped at {}:{:02} (f={f}): idle, team {t}: {what}", f / 1800, f / 30 % 60);
+                println!("{end}");
+                let _ = writeln!(summary, "{end}");
+                break;
+            }
+        }
+        // the energy stall, as the harness's widget writes it for the stop gate: paid short of the pull with a store that
+        // does not cover it. The figures are the last game second's (`Team::usage`), so once a second misses none
+        if f % 30 == 0 && f > 1 {
+            for t in 0..teams {
+                let (cur, sto, inc, pull, paid) = {
+                    let mut p = w.borrow_mut();
+                    let sto = p.storage(t as i32)[1];
+                    let tm = &p.teams[t];
+                    (tm.cur[1], sto, tm.income[1], tm.pull[1], tm.usage[1])
+                };
+                let short = paid + f32::EPSILON.sqrt() * pull.max(1.0) < pull && cur < pull * 15.0 / 30.0;
+                if short != stalled[t].is_some() {
+                    let what = match stalled[t].take() {
+                        Some(f0) => format!("ends secs={:.1}", (f - f0) as f32 / 30.0),
+                        None => {
+                            stalled[t] = Some(f);
+                            format!("begins e={cur:.0}/{sto:.0} inc={inc:.1} pull={pull:.1} paid={paid:.1}")
+                        }
+                    };
+                    let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] stall f={f} team={t} {what}");
+                }
             }
         }
         if f % 1800 == 0 {
@@ -583,7 +676,6 @@ fn main() {
     eprintln!("wall: updates {t_upd:.2} s, world steps {t_step:.2} s, events {t_ev:.2} s");
     eprintln!("topics: {:?}", SkirmishAI::engine::TOPICS.iter().enumerate().map(|(i,x)| (i, x.load(std::sync::atomic::Ordering::Relaxed))).filter(|x| x.1 > 0).collect::<Vec<_>>());
     eprintln!("parts run (economy, fight): {:?}", SkirmishAI::brain::PARTS.iter().map(|x| x.load(std::sync::atomic::Ordering::Relaxed)).collect::<Vec<_>>());
-    eprintln!("passes by why (event, log, order, store, watching): {:?}", SkirmishAI::brain::WHY.iter().map(|x| x.load(std::sync::atomic::Ordering::Relaxed)).collect::<Vec<_>>());
     let _ = writeln!(summary, "team {t} misses: {m:?} first {first:?}");
     }
     eprintln!("units at the end: {built:?}");

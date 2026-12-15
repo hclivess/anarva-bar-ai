@@ -288,7 +288,7 @@ pub fn walls_in(blocks: &[Rect2], new: Rect2, w: i32) -> bool {
 }
 
 impl Brain {
-    /// The grid point of `mex_place` before the engine is asked whether an extractor may stand there: the map, the
+    /// The grid point of `mex_place` before it is tested whether an extractor may stand there: the map, the
     /// footprint and `from` alone, so it is known before frame 0 for a builder whose place is (`pieces_ahead`)
     pub(crate) fn mex_stand(&self, g: &Game, s: &crate::brain::Spot, d: &crate::defs::Def, from: Vec3) -> Option<(f32, f32)> {
         let grid = |x: f32, z: f32| (snap(x, d.xsize), snap(z, d.zsize));
@@ -296,7 +296,7 @@ impl Brain {
     }
 
     /// Where an extractor stands on a spot, as a player stands it: the place nearest `from` that still takes the spot's
-    /// whole patch (`metal::Patch::near_edge`), on the build grid and where the engine lets it stand; the patch's middle
+    /// whole patch (`metal::Patch::near_edge`), on the build grid and where the ground takes it (`can_build_at`); the patch's middle
     /// otherwise.
     /// One answer per grid point of a patch's edge, so `can_build_at` asks at most a patch's rim, kept by its cache.
     /// Off the ground a kept lab site holds (its body and door lane, `lab_sites`), as any building is (`site_ground`): the
@@ -441,9 +441,9 @@ impl Brain {
             .collect()
     }
 
-    /// A site for a building that is not a lab: the engine's nearest, kept off every lab's door lane, every builder's
+    /// A site for a building that is not a lab: the nearest the ground takes, kept off every lab's door lane, every builder's
     /// own ground and every lab site's ground. One that falls in a lane is searched again from just outside each side of that lane, and the nearest to `at` that is clear is taken.
-    /// The engine's closest build site, asked once a frame per query (see `site_cache`) and timed (`[ANV-TIME] jobs:
+    /// The closest build site (`Game::find_build_site`, worked out by us), searched once a frame per query (see `site_cache`) and timed (`[ANV-TIME] jobs:
     /// site=`)
     pub fn build_site(
         &self,
@@ -499,15 +499,15 @@ impl Brain {
             }
         }
         // a site kept from an earlier pass, nothing gone since: none stays none (an added blocker frees no square), a site
-        // stands if the engine still passes it - its search at the site itself takes it first, being the nearest. One kept
+        // stands if the ground still takes it - the search at the site itself takes it first, being the nearest. One kept
         // beyond the radius is none without asking: taken since, the nearest that passes lies farther still
         let kept = self
             .site_keep
             .borrow()
             .get(&key)
             .and_then(|&(_, rr, p)| within(rr, p).map(|v| (rr, p, v)));
-        // an engine search, counted as the pick's (`may_miss`): refused, the pick goes on next frame and nothing is kept
-        // the engine call it takes: none for a site kept as none or beyond the radius, the check at a kept site, else the
+        // a site search, counted as the pick's (`may_miss`): refused, the pick goes on next frame and nothing is kept
+        // the search it takes: none for a site kept as none or beyond the radius, the check at a kept site, else the
         // search
         // (the check at a kept site known to have failed leaves the search: counted too, it was 11 of a frame's 12 searches
         // uncounted, 37 ms, rs275 replayed f=23881)
@@ -528,7 +528,7 @@ impl Brain {
         let (rr, p, what) = match kept {
             // none kept stays none to its radius; one kept beyond this radius is known only to be none within it
             Some((rr, kp, None)) => if kp.is_some() { (radius, None, "site.keep") } else { (rr, None, "site.keep") },
-            // the engine's answer at the kept site is a site it passes there, snapped to its grid a square or two off (808
+            // the search's answer at the kept site is a site it passes there, snapped to the build grid a square or two off (808
             // asked, 792 given; rs275 replayed f=23881): kept as the site. Held to the exact place, every such check failed
             // and searched again
             Some((rr, _, Some(q))) => match g.find_build_site(def, q, 0.0, sp, facing) {
@@ -542,6 +542,10 @@ impl Brain {
             },
             None => (reach(radius), search(), "site"),
         };
+        // not read yet (`Game::wait_for`): no site is known, and none is kept
+        if self.budget.cut() {
+            return None;
+        }
         let ms = t.elapsed().as_secs_f64() * 1000.0;
         let mut m = self.job_ms.borrow_mut();
         let e = m.entry(what).or_insert((0.0, 0));
@@ -555,8 +559,8 @@ impl Brain {
                 self.site_none.borrow_mut().insert((def, facing));
             }
         }
-        // a site the engine gives is its own answer from there at any radius (the nearest square that passes, at distance
-        // 0): kept so, the next job's search from the site of the one before asks the engine at the site only. Searched
+        // a site the search gives is its own answer from there at any radius (the nearest square that passes, at distance
+        // 0): kept so, the next job's search from the site of the one before tests the site only. Searched
         // there in full, 304 of gate07's 3,969 searches gave the site just checked (a radius-0 check that passed, then a
         // search from the same point, `prevSITE_rGrew_same`)
         if let Some(q) = p {
@@ -681,6 +685,12 @@ impl Brain {
     /// while no ground has opened there; a site found is kept while it still passes the search's tests; otherwise
     /// `site_in` searches afresh, and the result (found or none) is kept for the next ask.
     pub fn site(&self, g: &Game, def: i32, at: Vec3, radius: f32) -> Option<Vec3> {
+        // a building priced where it goes up (`frame_up`): its ground is the site, nothing is searched. Asked about a place
+        // it is out of reach of (a turret's other labs), it is no site there
+        if let Some((_, p, _)) = self.frame_up.get().filter(|f| f.0 == def) {
+            let foot = self.def(def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
+            return (p.d2(&at) <= radius + foot).then_some(p);
+        }
         // the player's place for the building decided now: its site about there, not about the builder (sim lab6: the
         // second Solar 357 and the lab 272 from where the player's stood, searched about the commander)
         // what can open ground where none was found: a building or builder of ours gone or begun (`base_gen`), a wreck
@@ -699,7 +709,7 @@ impl Brain {
         }
         // a site found from here on this ground is found again at any radius that reaches it: what takes ground (a building
         // of ours begun, a wreck come, a lab's site held) is in the key. Worked out afresh at each pick, the lanes, the
-        // wall floods and the side searches after the engine's answer were 28 ms of a 37 ms frame for two Energy
+        // wall floods and the side searches after the first answer were 28 ms of a 37 ms frame for two Energy
         // Converter picks from home (v1a04 replayed, 12:00)
         // and the buildings other builders are on their way to put up (`claims_ground`): they take ground as `own_bodies`
         // counts it. Left out of the key, the site kept for the first builder's Solar was given to the next three in the
@@ -730,6 +740,10 @@ impl Brain {
             }
         }
         let p = self.site_in(g, def, at, radius);
+        // the search met ground not read yet: its answer is thrown away with the pick's cut, neither a site nor a none
+        if self.budget.cut() {
+            return None;
+        }
         if let Some(q) = p {
             self.site_ok.borrow_mut().insert(def, (taken, at, q));
         }
@@ -746,7 +760,7 @@ impl Brain {
     /// lab sites and metal spots it must stay off, and our buildings with their wall groups, its walkers' widths
     fn site_ground(&self, g: &Game, def: i32, d: &Def) -> SiteGround {
         let mut lanes = self.lanes(g);
-        // and off our builders' own ground: the engine's search passes a square a mobile unit stands on (Recoil
+        // and off our builders' own ground: the site search passes a square a mobile unit stands on, as the engine does (Recoil
         // `CGameHelper::ClosestBuildPos` tests the ground and the buildings), so a site searched from a builder lands under
         // it, and the engine has to move the builder off before the frame can go up (gate07: the commander's first Solar
         // at (1384,3688), the commander at (1377,3694), sent at f=1, its frame at f=226; gate06's Lab, clear of it, was
@@ -785,7 +799,7 @@ impl Brain {
                     if u.factory { vec![b, lane(u, at, face)] } else { vec![b] }
                 }),
         );
-        // and off the metal spots, unless it is the extractor: the engine's search passes a spot's ground to any building,
+        // and off the metal spots, unless it is the extractor: the site search passes a spot's ground to any building,
         // and a Solar or a lab put there holds the spot from every extractor (sim op_x f=271: the Bot Lab at (1296,3776)
         // on the spot at (1256,3704)). The ground is the largest extractor's footprint about the spot, the upgrade's too
         if !d.is_mex() {
@@ -813,7 +827,7 @@ impl Brain {
     }
 
     /// whether `p` still passes every test the search gave the site for `d` (`site_in`'s `fits`): off the lanes and
-    /// grounds, taken by the engine's ground, and walling nothing in
+    /// grounds, on ground that takes it (`can_build_at`), and walling nothing in
     fn site_fits(&self, g: &Game, def: i32, d: &Def, sg: &SiteGround, p: Vec3) -> bool {
         let b = body(d, p, 0);
         !sg.lanes.iter().any(|l| l.overlaps(&b))
@@ -821,9 +835,9 @@ impl Brain {
             && !(may_wall(&sg.blocks, &sg.groups, b, sg.walker) && self.walls_kept(sg.key, &sg.blocks, b, &sg.widths))
     }
 
-    /// Searches a site for `def` about `at`: the engine's nearest buildable spot if it is off the lanes and walls
+    /// Searches a site for `def` about `at`: the nearest buildable spot if it is off the lanes and walls
     /// nothing in, else the spots just outside each side of the grounds it overlaps, each tested the same (`fits`);
-    /// none for a vent-only building the engine had no clear spot for.
+    /// none for a vent-only building with no clear vent.
     fn site_in(&self, g: &Game, def: i32, at: Vec3, radius: f32) -> Option<Vec3> {
         let d = self.def(def)?;
         let gap = self.spacing() as f32 * 8.0;
@@ -836,7 +850,7 @@ impl Brain {
         };
         let open = |p: Vec3| !lanes.iter().any(|l| l.overlaps(&body(d, p, 0)));
         let clear = |p: Vec3| open(p) && !walls(p);
-        // a square the engine refuses needs no flood: the ground's answer (one question, kept per square) is asked before
+        // a square the ground refuses needs no flood: the ground's answer (worked out by us) is taken before
         // the walls (a flood of the base's chain, ~0.3 ms in a grown base). vs104 replayed 28:00: 115 floods in one
         // frame's option search, 35 ms of 59
         let fits = |p: Vec3| open(p) && g.can_build_at(def, p, 0) && !walls(p);
@@ -846,7 +860,7 @@ impl Brain {
         if clear(first) {
             return Some(first);
         }
-        // a building that stands only on a vent (`need_geo`) has the engine's answer or none: from any side the nearest site
+        // a building that stands only on a vent (`need_geo`) has the search's answer or none: from any side the nearest site
         // is a vent again, never a square beside our grounds. Its side searches were 4 of a 47 ms frame's 48 (gate23
         // replayed f=10561, the Geothermal from home)
         if d.need_geo {
@@ -982,7 +996,7 @@ impl Brain {
             let mut z = self.lab_none.borrow_mut();
             if let Some(e) = z.iter_mut().find(|e| e.0 == def && e.1.d2(&at) + radius <= e.2) {
                 e.3 = now;
-                let freed = std::mem::take(&mut e.4);
+                let freed = e.4.clone();
                 let (c, r) = (e.1, e.2);
                 drop(z);
                 // buildings gone since: a site they opened has its body or its door lane on their ground, so its centre
@@ -995,7 +1009,12 @@ impl Brain {
                 // short of every freed spot's reach the disk still holds none: kept narrowed when one opened a site
                 let short = freed.iter().map(|(q, hq)| c.d2(q) - hq - reach).fold(r, f32::min);
                 for &(p, h) in &freed {
-                    let Some(found) = self.lab_site_search(g, def, p, h + reach).0 else { continue };
+                    let found = self.lab_site_search(g, def, p, h + reach).0;
+                    // ground not read yet: the freed spots stay to be searched when the pick goes on
+                    if self.budget.cut() {
+                        return None;
+                    }
+                    let Some(found) = found else { continue };
                     if found.0.d2(&c) > r || found.0.d2(&at) > radius {
                         continue;
                     }
@@ -1014,6 +1033,10 @@ impl Brain {
                     k.retain(|e| e.0 != def);
                     k.push((def, radius, found.0, found.1, found.2.clone(), now));
                     return Some(found);
+                }
+                // each freed spot searched and none opened: they are answered
+                if let Some(e) = self.lab_none.borrow_mut().iter_mut().find(|e| e.0 == def && e.1 == c && e.2 == r) {
+                    e.4.clear();
                 }
                 return None;
             }
@@ -1040,6 +1063,10 @@ impl Brain {
             }
         }
         let (found, clear) = self.lab_site_search(g, def, at, radius);
+        // ground not read yet: neither a site nor a none is kept, the pick goes on when it is read
+        if self.budget.cut() {
+            return None;
+        }
         // each search logged with what it found and what was kept of that kind: a search repeated for ground nothing changed
         // shows here (`[ANV-LABSITE] search`)
         g.log(&format!(
@@ -1284,7 +1311,7 @@ impl Brain {
         };
         let own = super::econ::footprint_half(bd);
         let inside = |p: (f32, f32)| yards.iter().any(|(c, hx, hz)| (p.0 - c.x).abs() <= hx + own && (p.1 - c.z).abs() <= hz + own);
-        let at = g.unit_pos(u);
+        let at = self.world.own.get(&u).map_or_else(|| g.unit_pos(u), |o| o.pos);
         let (dx, dz) = (at.x - pos.x, at.z - pos.z);
         let d = (dx * dx + dz * dz).sqrt();
         // in reach with the builder's own size to spare, so the point moved to is still a place it builds from

@@ -42,7 +42,7 @@ pub fn start(id: c_int, cb: &'static SSkirmishAICallback) -> (Game, Brain) {
     let mut g = Game::new(id, cb);
     let t1 = std::time::Instant::now();
     let mut b = Brain::new(&mut g);
-    drop(reader);
+    g.start_close();
     g.log_team = b.setup.team_ally.iter().any(|(&t, &a)| t != g.team && Some(&a) == b.setup.team_ally.get(&g.team));
     let t2 = std::time::Instant::now();
     // the starts our allies sent before us (x, z pairs), taped so the replay sees them as the game did
@@ -62,6 +62,7 @@ pub fn start(id: c_int, cb: &'static SSkirmishAICallback) -> (Game, Brain) {
         .iter()
         .map(|c| crate::game::Vec3::new(c[0] as f32, g.elevation(c[0] as f32, c[1] as f32), c[1] as f32))
         .collect();
+    drop(reader);
     let _decider = crate::cause::Decider::new();
     let p = b.choose_start(&mut g);
     let r = g.send_start(p);
@@ -144,8 +145,12 @@ unsafe fn numbers(topic: c_int, data: *const c_void) -> Option<Vec<f64>> {
         EVENT_ENEMY_CREATED => vec![(*(data as *const SEnemyCreatedEvent)).enemy as f64],
         EVENT_ENEMY_FINISHED => vec![(*(data as *const SEnemyFinishedEvent)).enemy as f64],
         EVENT_WEAPON_FIRED => vec![(*(data as *const SWeaponFiredEvent)).unitId as f64],
-        // a unit's order done: its queue changed (`Game::forget_orders`)
-        EVENT_COMMAND_FINISHED => vec![(*(data as *const SCommandFinishedEvent)).unitId as f64],
+        // a unit's order done: its queue changed (`Game::forget_orders`), and which kind of order it was
+        // (`Game::own_order_done`); taped before 2026-12-13 with the unit alone
+        EVENT_COMMAND_FINISHED => {
+            let e = &*(data as *const SCommandFinishedEvent);
+            vec![e.unitId as f64, e.commandId as f64, e.commandTopicId as f64]
+        }
         _ => return None,
     })
 }
@@ -249,7 +254,7 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
     // key holds the frame and the units' count): let go at every event, it was asked 57k times a game minute, 99.8% the
     // same (rs266 replayed, 30:00, `Unit_getResourceMake`)
     if matches!(topic, EVENT_UNIT_CREATED | EVENT_UNIT_FINISHED | EVENT_UNIT_DESTROYED | EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED) {
-        b.flow_seen.set(None);
+        b.flow_seen.set(b.flow_seen.get().map(|(k, v)| ((i32::MIN, k.1, k.2), v)));
         g.forget_storage();
     }
     // an extractor finished or lost changes what the extractors near it make (they share the spot's metal); a lost unit
@@ -283,6 +288,13 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
     // tells both, and only that unit's kept queue goes
     if matches!(topic, EVENT_COMMAND_FINISHED | EVENT_UNIT_IDLE | EVENT_UNIT_DESTROYED | EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED) {
         g.forget_orders(i(0), topic == EVENT_COMMAND_FINISHED);
+        if topic == EVENT_COMMAND_FINISHED {
+            g.order_done(i(0), i(2));
+        }
+    }
+    // (one given or taken away from us is no longer ours to read)
+    if !matches!(topic, EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED) || i(1) == g.team {
+        intake(g, b, topic, i(0));
     }
     // every engine event wakes the brain's next pass (`Brain::dirty`): the loop runs on what happened
     if topic != EVENT_UPDATE {
@@ -314,7 +326,9 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
                 b.event_news[NEWS_ECON] = cause;
                 b.combat_dirty = true;
                 b.event_news[NEWS_FIGHT] = cause;
-                let fighter = b.def(g.unit_def(i(0))).is_some_and(|d| d.mobile && !d.builder && d.is_armed());
+                // a lost unit is known by what we knew it as: the engine no longer has it to ask
+                let def = b.world.own.get(&i(0)).map_or_else(|| g.unit_def(i(0)), |o| o.def);
+                let fighter = b.def(def).is_some_and(|d| d.mobile && !d.builder && d.is_armed());
                 if topic != EVENT_UNIT_CREATED && (topic != EVENT_UNIT_FINISHED || fighter) {
                     b.army_dirty = true;
                     b.army_why = topic as i32;
@@ -339,25 +353,16 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
         EVENT_WEAPON_FIRED if !n.is_empty() => g.weapon_fired(i(0)),
         EVENT_UPDATE => {
             g.frame = i(0);
-            // where the game put us against where we asked (asked once, at the first update)
-            if let Some(p) = b.start_sent.take() {
-                let at = g.start_pos();
-                g.log(&format!(
-                    "[ANV-START] placed ({:.0},{:.0}) sent ({:.0},{:.0}){}",
-                    at.x,
-                    at.z,
-                    p.x,
-                    p.z,
-                    if at.d2(&p) > 1.0 { " REFUSED" } else { "" }
-                ));
-            }
             b.on_frame(g);
         }
         EVENT_UNIT_CREATED => {
             b.on_created(g, i(0), i(1));
             base_changed(b, i(0), false, true);
         }
-        EVENT_UNIT_FINISHED => b.on_finished(g, i(0)),
+        EVENT_UNIT_FINISHED => {
+            g.yard_opens(i(0));
+            b.on_finished(g, i(0))
+        }
         EVENT_UNIT_IDLE => b.on_idle(g, i(0)),
         EVENT_UNIT_DAMAGED => {
             let dir = (n.len() >= 7).then(|| crate::game::Vec3::new(n[4] as f32, n[5] as f32, n[6] as f32));
@@ -385,6 +390,41 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
         }
         // sent for manual-fire weapons only (AISEvents.h); a unit's fire is read from its reload (Brain::micro)
         _ => {}
+    }
+}
+
+/// The world reader's look at what an event names, once, before anything decides on it: a unit come to us (its kind,
+/// place, progress, a lab's facing, and for a finished one its queue), or the queue of one fallen idle. The handlers
+/// (`Brain::on_created`, `on_finished`, `on_idle`) use what it kept and ask nothing (owner, 2026-12-12: "one entity reading
+/// the world"; v1a42 replayed to 10:00: 361 questions asked by the handlers themselves)
+fn intake(g: &Game, b: &mut Brain, topic: c_int, u: c_int) {
+    let finished = topic == EVENT_UNIT_FINISHED || matches!(topic, EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED);
+    if topic != EVENT_UNIT_CREATED && topic != EVENT_UNIT_IDLE && !finished {
+        return;
+    }
+    let _reader = crate::cause::Reader::new();
+    if topic == EVENT_UNIT_IDLE {
+        g.unit_order_count(u);
+        // and where it stands, when its last order was a walk not known to have arrived: that is what tells whether the
+        // walk is over (`Brain::on_idle`). Judged by the last read's place, two reads old, the Banshee #4717 at its walk's
+        // end read as 148 short of it (sim wj7 f=30082, the idle stop at 16:45)
+        if g.order_on_way(u) && g.walk_sent_last(u) {
+            let p = g.unit_pos_now(u);
+            if let Some(o) = b.world.own.get_mut(&u) {
+                o.pos = p;
+            }
+        }
+        return;
+    }
+    let def = g.unit_def(u);
+    g.unit_pos(u);
+    if b.def(def).is_some_and(|d| d.factory) || g.build_turns(def) {
+        g.unit_facing(u);
+    }
+    if finished {
+        g.unit_order_count(u);
+    } else {
+        g.unit_progress(u);
     }
 }
 

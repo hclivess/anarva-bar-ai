@@ -3,7 +3,7 @@
 Owner, 2026-12-09: "any other gates you would recommend? it is the only thing that keeps you grounded, instructions
 generally dont help, only retroactive gates" / "add them".
 
-    python -I tools/gate.py            # build, play 30 minutes in memory, the decision gate's ratchet, perf_check
+    python -I tools/gate.py            # build, play 36 minutes in memory, the decision gate's ratchet, perf_check
     python -I tools/gate.py --set      # the same, and on a PASS the in-memory game's counts become the new bar
 
 Steps, each stopping the run on a failure:
@@ -32,7 +32,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TAPE = os.path.join("runs", "v1a35", "g00", "tape_0.txt")
-MINUTES = "30"
+MINUTES = "36"   # the win is due by then (30, +20%: the owner, 2026-12-14, "you are allowed to losen all gates by 20%")
 # v1a42 since 2026-12-10 (the owner's choice): v1a04's tape has no answer for what the opening asks now, so its replay
 # left the recorded game in minute 2. It covers 21 minutes where v1a04 covered 41: the next longer real game replaces it.
 PERF = ["runs/v1a42/g00:0", "--to", "21:00"]
@@ -59,7 +59,7 @@ def won():
         log = open(os.path.join(ROOT, "runs", "sim", "gate", "g00", "infolog.txt"), encoding="utf-8", errors="replace").read()
     except OSError:
         log = ""
-    stops = [ln.split("] ", 2)[-1] for ln in log.splitlines() if "[HARNESS] STOP" in ln or "[ANV-CHURN]" in ln or "[ANV-REDECIDE]" in ln]
+    stops = [ln.split("] ", 2)[-1] for ln in log.splitlines() if "[HARNESS] STOP" in ln or "[ANV-CHURN]" in ln or "[ANV-UNFINISHED]" in ln or "[ANV-OUTSIDE]" in ln or "[HARNESS] idle" in ln or "[ANV-REDECIDE]" in ln]
     for ln in stops[:3]:
         print("   " + ln[:230])
     print("   " + (end[-1] if end else f"no end within {MINUTES} minutes: BARb stands"))
@@ -88,7 +88,7 @@ def main():
     ok = (step("comment gate (every part of the decision tree commented)", py + ["tools/comment_gate.py"], show=12)
           and step("build the library", ["cargo", "build", "-q", "--release"], core, show=6)
           and step("build the in-memory game", ["cargo", "build", "-q", "--release", "--example", "play"], core, env, 6)
-          and step("30 minutes in memory", [os.path.join(core, "target", "tools3", "release", "examples", "play.exe"),
+          and step(f"{MINUTES} minutes in memory", [os.path.join(core, "target", "tools3", "release", "examples", "play.exe"),
                                              os.path.join("..", TAPE), os.path.join("..", "runs", "sim", "gate"),
                                              "--teams", "2", "--minutes", MINUTES, "--barb", BARB], core, show=1)
           and (print("== the in-memory game won against hosted BARb") or won())

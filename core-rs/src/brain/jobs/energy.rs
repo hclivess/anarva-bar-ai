@@ -14,7 +14,9 @@ impl Brain {
         let er = energy_rate(d, g);
         if er > 0.0 && d.weapons.is_empty() && !d.factory {
             // on land round our start; a tidal generator where it can stand, the nearest such water to the builder
-            let water = self.tide_sites.iter().find(|t| t.0 == opt).map(|t| &t.1);
+            // (a frame of ours priced where it stands needs no free stand: `site` answers with its ground)
+            let framed = self.frame_up.get().is_some_and(|f| f.0 == opt);
+            let water = self.tide_sites.iter().find(|t| t.0 == opt && !framed).map(|t| &t.1);
             let (at, radius) = match water {
                 // the nearest stand still free: the nearest one is taken by our first generator, and searched round
                 // it within one footprint the next found no site (rs219, rs220: one Tidal each all game, `nosite=armtide` in the picks after it)
@@ -24,6 +26,8 @@ impl Brain {
                     .min_by(|a, b| a.d2(&o.pos).total_cmp(&b.d2(&o.pos)))
                 {
                     Some(&p) => (p, (d.xsize.max(d.zsize) * 8) as f32),
+                    // stands not read yet: no answer, the pick goes on when they are
+                    None if self.budget.cut() => return Then::NextOption,
                     None => {
                         // which step refused the pond, logged: the commander found no Tidal site at 0:00-0:17 while the
                         // Hooked winners' commanders built there at 0:27-1:12 (rs244 `nosite=armtide` at f=0 and f=510
@@ -115,7 +119,7 @@ impl Brain {
                 what: "energy",
                 note: format!("[er={er:.1} short={short:.1}]"),
                 from: 0.0,
-                pair: None,
+                pair: None, risk: 0.0,
             });
             // an energy building is weighed by this kind alone: priced (whatever its sign), the option is done with
             return Then::NextOption;

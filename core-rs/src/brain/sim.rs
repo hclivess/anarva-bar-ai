@@ -69,6 +69,9 @@ pub struct State {
     /// the build power assisting each producing lab of ours, by the lab's id (`Brain::sim_state`, from the engine's
     /// orders): not run, read by the lab's pick for what its next unit draws (`Brain::lab_picks`)
     pub help: std::collections::BTreeMap<i32, f32>,
+    /// the helpers on their way to each lab, by its id: the second the frame each is on now is done (and its walk), and
+    /// its build power (`Brain::sim_state`, from the engine's orders); read as `help` is
+    pub coming: std::collections::BTreeMap<i32, Vec<(f32, f32)>>,
     pub m: f32,
     pub e: f32,
     pub m_sto: f32,
@@ -177,6 +180,10 @@ pub struct Out {
     pub stood: Vec<f32>,
     /// constructors the plan's lab made (Crew)
     pub builders: usize,
+    /// how many of the crew's pool jobs a builder took within the time. Builders take the pool in order, so the run read
+    /// nothing of a job past these but that one was waiting: another order that begins with the same jobs, and has one
+    /// more waiting too, is the same run (econ.rs, the plan search's `eval`)
+    pub taken: usize,
     /// stores at each whole second
     pub m_path: Vec<f32>,
     pub e_path: Vec<f32>,
@@ -894,6 +901,7 @@ impl State {
         }
         out.m = s.m;
         out.e = s.e;
+        out.taken = taken;
         out
     }
 
@@ -985,6 +993,7 @@ impl State {
         Some(State {
             gaps: false,
             help: Default::default(),
+            coming: Default::default(),
             m,
             e,
             m_sto,
@@ -1012,6 +1021,7 @@ mod tests {
         State {
             gaps: true,
             help: Default::default(),
+            coming: Default::default(),
             m: 100.0,
             e: 100.0,
             m_sto: 1000.0,

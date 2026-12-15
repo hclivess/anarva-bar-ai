@@ -42,20 +42,14 @@ pub(crate) fn is_jam(d: &Def, cell: f32) -> bool {
 }
 
 impl Brain {
-    /// The metal of their army we can't place now: what they earned that nothing seen accounts for, up to what their
-    /// labs could have made, less what stands in our sight or radar this moment (the radar job's `unseen_m`).
+    /// The metal of their army we can't place now: the army we reckon they have (`EnemyCtx::unknown_m`), less what stands
+    /// in our sight or radar this moment. Not all they earned that nothing seen accounts for (`bound_m`, the commander's
+    /// risk): most of that is buildings, and no radar on the way sees a building. Read as that, it was 7,595 at 6:25
+    /// against 1,122 of BARb's army at 6:00 and 1,811 at 7:00, and eight radars stood by 7:00 (sim tw51). The bound was
+    /// taken when the reckoning was paced by what we saw and shrank the less we looked (v1a14: 8 at 3:15 against 172); it
+    /// is our own share of what they earned now, whatever we see
     pub(crate) fn unseen_m(&self) -> f32 {
-        let ctx = self.enemy_ctx();
-        let now_m: f32 = self
-            .world
-            .enemies
-            .values()
-            .filter(|e| e.los || e.radar)
-            .filter_map(|e| self.def(e.def))
-            .filter(|d| d.is_armed() && !d.builder && d.mobile)
-            .map(|d| d.cost_m)
-            .sum();
-        (ctx.bound_m - now_m).max(ctx.unknown_m)
+        self.enemy_ctx().unknown_m
     }
 
     /// What lab `lab` is worth for the eyes it makes, in metal priced as ours, over the `left` of horizon `h` it stands:
@@ -205,7 +199,6 @@ impl Brain {
     pub(crate) fn eyes_done(&mut self, g: &mut Game, u: i32, d: &Def) {
         if is_jam(d, self.defs.radar_cell) {
             self.army.jams.insert(u);
-            self.army.jam_since = g.frame;
             self.jam_follow(g, u);
         } else if is_eye(d) {
             self.army.eyes.insert(u);
@@ -349,18 +342,36 @@ impl Brain {
             })
             .collect();
         let orders = |via: &Option<Vec3>| if via.is_some() { 2.0 } else { 1.0 };
-        // every point near: the best of them still (an eye standing still sees nothing new)
+        // every point near: the best of them still (an eye standing still sees nothing new), but not the ground it is
+        // over: a Blink #2071 in their corner, every other point past guns it could not live through, was sent to the
+        // point 19 under it at each arrival, 45 frames apart (sim vf5 f=17625-17805, the churn stop at 9:53)
+        let home = way(&self.home).map(|w| (w.0, w.1));
         let best = scored
             .iter()
             .filter(|c| c.4 >= spacing * orders(&c.2))
             .max_by(|a, b| a.0.total_cmp(&b.0))
-            .or_else(|| scored.iter().max_by(|a, b| a.0.total_cmp(&b.0)))
+            .or_else(|| scored.iter().filter(|c| from.d2(&c.1) > los).max_by(|a, b| a.0.total_cmp(&b.0)))
             .cloned();
         let Some((score, at, via, dmg, fly)) = best else {
             g.log(&format!(
                 "[ANV-EYE] f={f} #{u} nowhere to look: every point of theirs within a gun's reach, where an eye died, or past guns it can't live through (guns={})",
                 guns.len()
             ));
+            // it flies home where the way is safe, as a player takes a scout out, and looks for a way again from there;
+            // without one, or there already, it waits (`eye_wait`)
+            match home.filter(|(dist, via)| dist / speed.max(f32::EPSILON) >= spacing * orders(via)) {
+                Some((_, via)) => {
+                    let mut opt = 0;
+                    for p in via.into_iter().chain([self.home]) {
+                        if self.chain(g, u, "eyes") {
+                            g.move_to(u, Vec3::new(p.x, g.elevation(p.x, p.z), p.z), opt);
+                        }
+                        opt = crate::game::OPT_SHIFT;
+                    }
+                    self.army.eye_to.insert(u, (self.home, f));
+                }
+                None => self.eye_wait(g, u, from, los),
+            }
             return;
         };
         // and the eye's decision stands `REDECIDE_FRAMES` at least (the owner's hard gate): a look flown sooner is
@@ -393,6 +404,15 @@ impl Brain {
             t += fl;
             hit += dm;
             last = p;
+        }
+        // a near look the next ones do not fill out to its orders' share of the minute is not flown: it waits where it is,
+        // patrolling, till a foe's death opens a way. A Scout #2246 was given a look 3.1 s off by a turn, two orders, and the
+        // next 135 frames on (sim vj11 f=19125-19260, the churn stop at 10:55)
+        if t < spacing * (orders(&via) + tour.len() as f32) {
+            g.log(&format!("[ANV-EYE] f={f} #{u} waits: the best look ({:.0},{:.0}) is {t:.1} s of flight for {} orders", at.x, at.z,
+                orders(&via) + tour.len() as f32));
+            self.eye_wait(g, u, from, los);
+            return;
         }
         let at = Vec3::new(at.x, g.elevation(at.x, at.z), at.z);
         match via {
@@ -429,11 +449,34 @@ impl Brain {
         ));
     }
 
+    /// Eye `u` at `at` has no look worth an order and no safe way home: it patrols its own sight's ground there, so what
+    /// passes is seen, until a foe's death may open a way (`on_enemy_destroyed`)
+    fn eye_wait(&mut self, g: &mut Game, u: i32, at: Vec3, los: f32) {
+        if self.chain(g, u, "eyes") {
+            // towards the map's middle, so the place is on the map, its sight's reach away at most
+            let (w, h) = g.map_size();
+            let mid = Vec3::new(w / 2.0, 0.0, h / 2.0);
+            let k = (los / at.d2(&mid).max(f32::EPSILON)).min(1.0) / 2.0;
+            let (x, z) = (at.x + (mid.x - at.x) * k, at.z + (mid.z - at.z) * k);
+            g.patrol_to(u, Vec3::new(x, g.elevation(x, z), z), 0);
+        }
+        self.army.eye_to.insert(u, (at, g.frame));
+        self.army.eye_waits.insert(u);
+    }
+
     /// An eye that stopped (there, or its order ended) looks where it stands and goes on.
     pub(crate) fn eye_idle(&mut self, g: &mut Game, u: i32) {
         // a jammer that stopped: the member it walked with is gone, or it had none
         if self.army.jams.contains(&u) && self.army.jam_to.get(&u).map_or(true, |t| t.1 != g.frame) {
             self.jam_follow(g, u);
+            return;
+        }
+        // (its decision stands `REDECIDE_FRAMES`: a waiting one woken sooner waits for the next death)
+        // (a route still on its way to it counts: its queue reads empty until it arrives, sim vk1 f=24330)
+        if (g.order_on_way(u) || g.unit_order_count(u) > 0) && self.army.eye_to.get(&u).is_some_and(|t| g.frame - t.1 < crate::brain::army::REDECIDE_FRAMES) {
+            if self.army.eyes.contains(&u) {
+                self.army.eye_waits.insert(u);
+            }
             return;
         }
         // (sent this frame already: the idle that follows a finished unit's first order is no new stop)
@@ -454,29 +497,58 @@ impl Brain {
                 g.log(&format!("[ANV-EYE] f={} #{u} dead at ({:.0},{:.0})", g.frame, o.pos.x, o.pos.z));
             }
             self.army.eye_to.remove(&u);
+            self.army.eye_waits.remove(&u);
         }
         self.army.pulses.remove(&u);
         self.army.jams.remove(&u);
         self.army.jam_to.remove(&u);
     }
 
-    /// Jammer `u` walks with the army: it guards the member nearest the army's middle (the body, where their radar
-    /// aims), so it goes where the army goes. Given again only when it stops (the member died) or an army forms where
-    /// there was none (`jams_join`).
+    /// Where one more jammer of circle `r` would walk: the army member whose circle holds the most of the army's metal no
+    /// jammer of ours hides yet, and that metal's share of the army. The jammers that walk are counted round the member
+    /// each goes with, the standing ones where they stand, and the `coming` ones (in our labs) at the next best members.
+    /// All went with the member nearest the middle before: the second hid nobody the first did not, and the lab still paid
+    /// each in full (sim wg6, 39 by 30:00)
+    pub(crate) fn jam_spot(&self, r: f32, but: i32, coming: usize) -> Option<(i32, f32)> {
+        let mut open: Vec<(i32, Vec3, f32)> = self
+            .army
+            .members
+            .iter()
+            .filter_map(|m| self.world.own.get(m).and_then(|o| self.def(o.def).map(|d| (*m, o.pos, d.cost_m))))
+            .collect();
+        let all: f32 = open.iter().map(|m| m.2).sum();
+        let at = open.clone();
+        for (id, o) in self.world.own.iter().filter(|(id, o)| o.done && **id != but) {
+            let Some(d) = self.def(o.def).filter(|d| d.jammer >= self.defs.radar_cell) else { continue };
+            let p = self.army.jam_to.get(id).and_then(|t| self.world.own.get(&t.0)).map_or(o.pos, |m| m.pos);
+            open.retain(|m| m.1.d2(&p) > d.jammer);
+        }
+        let mut left = coming;
+        loop {
+            let hides = |p: &Vec3| open.iter().filter(|m| m.1.d2(p) <= r).map(|m| m.2).sum::<f32>();
+            let (m, p, v) = at.iter().map(|m| (m.0, m.1, hides(&m.1))).max_by(|a, b| a.2.total_cmp(&b.2).then(b.0.cmp(&a.0)))?;
+            if left == 0 || v <= 0.0 {
+                return Some((m, v / all.max(f32::EPSILON)));
+            }
+            open.retain(|m| m.1.d2(&p) > r);
+            left -= 1;
+        }
+    }
+
+    /// Jammer `u` walks with the army: it guards the member round whom it hides the most (`jam_spot`), so it goes where
+    /// the army goes. Given again only when it stops (the member died) or an army forms where there was none
+    /// (`jams_join`).
     pub(crate) fn jam_follow(&mut self, g: &mut Game, u: i32) {
-        let pts: Vec<(i32, Vec3)> = self.army.members.iter().filter_map(|m| self.world.own.get(m).map(|o| (*m, o.pos))).collect();
-        if pts.is_empty() {
+        let r = self.world.own.get(&u).and_then(|o| self.def(o.def)).map_or(0.0, |d| d.jammer);
+        let Some((m, hides)) = self.jam_spot(r, u, 0) else {
             self.army.jam_to.remove(&u);
             return;
-        }
-        let n = pts.len() as f32;
-        let mid = Vec3 { x: pts.iter().map(|p| p.1.x).sum::<f32>() / n, y: 0.0, z: pts.iter().map(|p| p.1.z).sum::<f32>() / n };
-        let Some(&(m, _)) = pts.iter().min_by(|a, b| a.1.d2(&mid).total_cmp(&b.1.d2(&mid)).then(a.0.cmp(&b.0))) else { return };
+        };
         if self.chain(g, u, "eyes") {
             g.guard(u, m, 0);
         }
         self.army.jam_to.insert(u, (m, g.frame));
-        g.log(&format!("[ANV-JAMMER] f={} #{u} walks with #{m} of {} (middle {:.0},{:.0})", g.frame, pts.len(), mid.x, mid.z));
+        g.log(&format!("[ANV-JAMMER] f={} #{u} walks with #{m} of {}, hides {hides:.2} of the army", g.frame, self.army.members.len()));
     }
 
     /// An army member joined: a jammer of ours that walks with no one goes with it.
@@ -529,10 +601,14 @@ impl Brain {
                 self.army.pulse_key = Some(known);
                 continue;
             };
-            g.dgun_pos(u, at);
-            if self.chain(g, u, "eyes") {
-                g.custom(u, CMD_STOCKPILE, &[], 0);
+            // the shot and the next stock are both the scouting branch's orders. The shot told before the branch was asked
+            // reached command from nobody, and the side's one plan refused it (sims xm3 21:57 and xm6 21:35, the `apart` stop
+            // with 135 metal a second against 80 and 201 against 45)
+            if !self.chain(g, u, "eyes") {
+                continue;
             }
+            g.dgun_pos(u, at);
+            g.custom(u, CMD_STOCKPILE, &[], 0);
             self.army.pulses.insert(u, f + (w.reload * FPS) as i32);
             self.army.pulse_key = None;
             g.log(&format!("[ANV-PULSE] f={f} #{u} fires at ({:.0},{:.0}) worth={v:.0} shot={shot:.0} r={:.0} known={known}", at.x, at.z, w.aoe));

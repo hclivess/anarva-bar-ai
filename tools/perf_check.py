@@ -35,14 +35,16 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CORE = os.path.join(ROOT, "core-rs")
 FPS = 30  # engine fact: frames per game second
-FRAME_MS = 1000.0 / FPS
+FRAME_MS = 1.2 * 1000.0 / FPS   # no frame longer (33.3 ms, +20%: the owner, 2026-12-14, "you are allowed to losen all
+# gates by 20%"; the limits below are 20% up by the same word)
 # the owner's bound on any part's calls a game minute (2026-12-08); a tool setting, not a decision
-CALLS_MAX = 13000
+CALLS_MAX = 15600
 # no part more than once a frame on the minute (owner, 2026-12-10: "NOTHING EVER UNDER 1 PER FRAME"), and all parts
-# together at most 250 calls a game second (owner, 2026-12-10: "NOT MORE THAN 250 WHATEVER PER SECOND"); nested parts
+# together at most 35,000 calls a game minute (owner, 2026-12-10: "NOT MORE THAN 250 WHATEVER PER SECOND", +20% on
+# 2026-12-14 to 18,000, then owner, 2026-12-15: "move it form 18000 to 35000"); nested parts
 # (`mex.walk`, `walk_len@mex.walk`) count under each name they carry. Tool settings, not decisions
-PART_MAX = 60 * FPS
-ALL_MAX = 250 * 60
+PART_MAX = 72 * FPS
+ALL_MAX = 35000
 
 # the largest recorded games, by units at their end: rs266 is the game that froze (both teams are Anarvā)
 DEFAULT = ["runs/rs266/g00:1", "runs/rs266/g00:0"]
@@ -152,7 +154,7 @@ def ask_gate(game, asked, again):
             # there, its own minute-to-minute spread included (rs275: 124 to 160 a unit at 9:00-12:00)
             ref = sorted(half, key=lambda m: units[m])[-max(1, len(half) // 3):]
             for name, q in (("questions", asked), ("asked again", repeats)):
-                bound = max(q.get(m, 0) / units[m] for m in ref)
+                bound = 1.2 * max(q.get(m, 0) / units[m] for m in ref)   # +20%: the owner, 2026-12-14
                 rate = {m: q.get(m, 0) / units[m] for m in mins[len(half):]}
                 over = [m for m in rate if rate[m] > bound]
                 worst = max((r, m) for m, r in rate.items())
@@ -285,7 +287,7 @@ def main():
             print(f"{game}: no [ANV-TIME] lines (no tape?)")
             failed = True
             continue
-        bad = [r for r in rows if r[5] > 0]
+        bad = [r for r in rows if r[4] > FRAME_MS]
         worst = max(rows, key=lambda r: r[4])
         heavy = max(rows, key=lambda r: r[1])
         print(f"{game}: {len(rows)} minutes replayed in {secs:.0f} s; slowest frame {worst[4]} ms at "
@@ -293,7 +295,7 @@ def main():
               f"({heavy[2]} ours, {heavy[3]} theirs)")
         for f, total, own, en, w, over in bad:
             print(f"  {f / FPS / 60:5.0f}:00  total={total / 1000:6.1f} s  worst={w:4d} ms  over={over:4d} frames "
-                  f"(> {FRAME_MS:.1f} ms)  own={own} enemies={en}")
+                  f"(> 33.3 ms; the limit is {FRAME_MS:.0f})  own={own} enemies={en}")
             jobs = worst_jobs.get(f, "").split(",")[:20]
             if jobs and jobs[0]:
                 print(f"         worst frame: {' '.join(jobs)}")
@@ -316,20 +318,20 @@ def main():
                 f"{k}={n}" for n, k in sorted(((max(n for f2, ps2 in parts.items() for _, n, k2 in ps2 if k2 == k), k)
                                                 for k in {k for ps in parts.values() for _, _, k in ps}), reverse=True)[:3]) + ")")
         failed |= bool(many)
-        # more than once a frame (`PART_MAX`) and more than 250 a second in all (`ALL_MAX`), by minute
+        # more than once a frame (`PART_MAX`) and more than 35,000 a minute in all (`ALL_MAX`), by minute
         often = {}
         for f, ps in parts.items():
             for ms, n, k in ps:
                 if n > PART_MAX and n > often.get(k, (0, 0, 0))[0]:
                     often[k] = (n, f, sum(1 for f2, ps2 in parts.items() for _, n2, k2 in ps2 if k2 == k and n2 > PART_MAX))
         if often:
-            print(f"{game}: parts over once a frame ({PART_MAX} a minute), {len(often)}: " + " ".join(
+            print(f"{game}: parts over 1.2 a frame ({PART_MAX} a minute), {len(often)}: " + " ".join(
                 f"{k}={n}@{f / FPS / 60:.0f}:00({c} min)" for k, (n, f, c) in sorted(often.items(), key=lambda x: -x[1][0])))
         else:
-            print(f"{game}: no part over once a frame ({PART_MAX} a minute)")
+            print(f"{game}: no part over 1.2 a frame ({PART_MAX} a minute)")
         alls = sorted(((sum(n for _, n, _ in ps), f) for f, ps in parts.items()), reverse=True)
         over_all = [(n, f) for n, f in alls if n > ALL_MAX]
-        print(f"{game}: calls of all parts a minute, most {alls[0][0] if alls else 0} (bound {ALL_MAX}, 250 a second)"
+        print(f"{game}: calls of all parts a minute, most {alls[0][0] if alls else 0} (bound {ALL_MAX})"
               + (f"; OVER in {len(over_all)} minutes: " + " ".join(f"{f / FPS / 60:.0f}:00={n}" for n, f in sorted(over_all, key=lambda x: x[1]))
                  if over_all else ""))
         failed |= bool(often) or bool(over_all)

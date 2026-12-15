@@ -1,0 +1,135 @@
+"""The world gate: a real game's recorded orders played into the in-memory world with no AI, and what came of them compared.
+
+Both sides' orders go in at the frames the engine took them (`runs/replays_deep.db`, d_cmd), so a building begun or finished
+at another time, or never, is the world's own error: no Brain and no BARb decides anything here. Why: for weeks the same code
+opened another way in memory than in the engine and no tool said so (docs/wiki/logs.md, *The world gate*).
+
+  python -I tools/world_gate.py [<run> ...] [--to FRAME] [--exe PATH] [-v]
+
+<run>: real games with a tape and a deep capture (default: every v1a run). Prints, per game and all together, how far each
+building's start and its end lie from the real ones, and the ones only one of the two worlds has. It measures; the bar to
+refuse on is not set yet.
+"""
+import collections, pathlib, sqlite3, subprocess, sys, tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+WHAT = {"MOVE": "move", "FIGHT": "fight", "PATROL": "patrol", "WAIT": "wait", "REMOVE": "remove", "GUARD": "guard",
+        "REPAIR": "repair", "ATTACK": "attack", "RECLAIM": "reclaim"}
+
+
+def opt(k, d):
+    return sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
+
+
+def orders(db, rid, last):
+    """(the orders file's lines, {(team, def, nth): (born, done)} of the real game, orders this world can't take)"""
+    name, uid, units, n = {}, {}, {}, collections.Counter()
+    out, left = [], collections.Counter()
+    for u, i, d, t, b, e in db.execute("select u,uid,def,team,born_f,done_f from d_unit where replay_id=? order by born_f,u", (rid,)):
+        if t not in (0, 1) or not d:
+            continue
+        k = name[u] = (t, d, n[t, d])
+        n[t, d] += 1
+        uid.setdefault(str(i), []).append((b, k))
+        if b:
+            units[k] = (b, e)
+    for u in (0, 1):
+        x, z = db.execute("select x,z from d_pos where replay_id=? and u=? order by f limit 1", (rid, u)).fetchone()
+        out.append(f"start {name[u][0]} {name[u][1]} {x} {z}")
+
+    def who(i, f):  # an engine id is used again after a death: the last one begun by then
+        return next((k for b, k in reversed(uid.get(i, [])) if b <= f), None)
+
+    for f, u, c, p, o in db.execute("select f,u,cmd,params,opts from d_cmd where replay_id=? and f<=? order by f,rowid", (rid, last)):
+        if u not in name:
+            continue
+        q, head = (p or "").split(","), f"{f} {' '.join(map(str, name[u]))}"
+        o = o or 0
+        if c.startswith("build:"):
+            q += ["0"] * (4 - len(q))
+            out.append(f"{head} build {o} {c[6:]} {q[0]} {q[2]} {q[3]}")
+        elif c in ("MOVE", "FIGHT", "PATROL") and len(q) >= 3:
+            out.append(f"{head} {WHAT[c]} {o} {q[0]} {q[2]}")
+        elif c == "REMOVE":
+            out.append(f"{head} remove {o} {' '.join(q)}")
+        elif c == "WAIT":
+            out.append(f"{head} wait {o}")
+        elif c == "IDLEMODE":  # a plant given one passes it to its units, which then leave it by another way
+            out.append(f"{head} idlemode {o}")
+        elif c in WHAT and len(q) == 1 and who(q[0], f):
+            out.append(f"{head} {WHAT[c]} {o} {' '.join(map(str, who(q[0], f)))}")
+        elif not c.endswith("STATE") and c not in ("AUTOREPAIRLEVEL", "ONOFF", "IDLEMODE"):
+            left[c] += 1
+    return out, units, left
+
+
+def main():
+    runs, a = [], sys.argv[1:]
+    while a:
+        x = a.pop(0)
+        if x in ("--to", "--exe"):
+            a.pop(0)
+        elif x in ("-h", "--help"):
+            sys.exit(__doc__)
+        elif not x.startswith("-"):
+            runs.append(pathlib.Path(x).name)
+    last = int(opt("--to", "3600"))
+    exe = str(pathlib.Path(opt("--exe", ROOT / "core-rs/target/tools3/release/examples/world_check.exe")).resolve())
+    db = sqlite3.connect(f"file:{(ROOT / 'runs/replays_deep.db').as_posix()}?mode=ro", uri=True)
+    runs = runs or sorted(p.parents[1].name for p in ROOT.glob("runs/v1a*/g00/tape_0.txt"))
+    q = lambda v: [sorted(v)[round(p * (len(v) - 1))] for p in (0, .1, .25, .5, .75, .9, 1)] if v else "-"
+    B, D, only_r, only_m, total, undone = [], [], 0, 0, 0, 0
+    for run in runs:
+        if not db.execute("select 1 from d_cmd where replay_id=? limit 1", (f"ours-{run}",)).fetchone():
+            print(f"{run}: no recorded orders")
+            continue
+        text, real, left = orders(db, f"ours-{run}", last)
+        with tempfile.TemporaryDirectory() as tmp:
+            o, t = pathlib.Path(tmp) / "orders.txt", pathlib.Path(tmp) / "truth.txt"
+            o.write_text("\n".join(text) + "\n", encoding="utf8")
+            r = subprocess.run([exe, str(ROOT / f"runs/{run}/g00/tape_0.txt"), str(o), str(t), str(last)], capture_output=True, text=True)
+            if r.returncode:
+                print(f"{run}: the world stopped: {r.stderr[-300:]}")
+                continue
+            lines = t.read_text(encoding="utf8").split("\n")
+        mem, ids, n = {}, {}, collections.Counter()
+        for l in lines:
+            p = l.split()
+            if not p or int(p[1]) <= 0:
+                continue
+            if p[0] == "born":
+                k = int(p[2]), p[4], n[int(p[2]), p[4]]
+                n[k[:2]] += 1
+                mem[k], ids[p[3]] = [int(p[1]), None], k
+            elif p[0] == "done" and p[3] in ids:
+                mem[ids[p[3]]][1] = int(p[1])
+        b, d = [], []
+        for k, (rb, rd) in sorted(real.items(), key=lambda x: x[1][0]):
+            if rb > last:
+                continue
+            m = mem.pop(k, None)
+            total += 1
+            if m is None:
+                only_r += 1
+                print(f"  {run} {k[0]} {k[1]} #{k[2]}: real {rb}, never in memory") if "-v" in sys.argv else None
+                continue
+            b.append(m[0] - rb)
+            if m[1] and rd and rd <= last:
+                d.append(m[1] - m[0] - (rd - rb))
+            elif rd and m[0] + rd - rb <= last:
+                undone += 1  # finished in the real game, never in memory though its time was up: in no median
+            if "-v" in sys.argv:
+                print(f"  {run} {k[0]} {k[1]} #{k[2]}: start real {rb} memory {m[0]} ({m[0] - rb:+}), build real "
+                      f"{rd - rb if rd else '-'} memory {m[1] - m[0] if m[1] else '-'}")
+        only_m += len(mem)
+        B += b
+        D += d
+        print(f"{run}: {len(b)} begun in both; start off {q(b)}, build time off {q(d)}; only memory {len(mem)}"
+              f"{'; not played ' + str(dict(left)) if left else ''}; {r.stdout.strip()}")
+    print(f"all (least, 10, 25, 50, 75, 90%, most): start off {q(B)}, build time off {q(D)}; "
+          f"of {total} real ones {only_r} never begun in memory, {only_m} only there, "
+          f"{undone} begun and finished in the real game, begun in memory and never finished")
+
+
+if __name__ == "__main__":
+    main()

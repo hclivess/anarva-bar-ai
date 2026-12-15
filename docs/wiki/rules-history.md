@@ -97,7 +97,8 @@ requirement" / "event-based wherever possible".
     for the next slot, and the work it was for resumes there;
   - no part runs more than once a frame (`PART_MAX`, 1,800 calls a game minute; the older ceiling `CALLS_MAX`, 13,000,
     is still printed);
-  - all parts together at most 250 calls a game second (`ALL_MAX`, 15,000 a minute).
+  - all parts together at most 250 calls a game second (`ALL_MAX`, 15,000 a minute); 18,000 after the 20% of
+    2026-12-14; 35,000 a minute from 2026-12-15 ("move it form 18000 to 35000").
   `perf_check` fails on any of them. An event's work is spread over slots, never done all in its frame (g8v8b: 26
   walks at one base move, 151 ms). A count that high is work done again for what nothing changed, or done per item
   where one decision covers them.

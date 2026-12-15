@@ -1094,6 +1094,13 @@ The patch is mostly clean: ToFiringSpot ranks spots by trip length, GetRangeAt r
 
 Not decisions: limits the owner set on how often the AI may decide or order, each a hard gate that ends the game.
 
+- `UNFINISHED_N = 3` (`core-rs/src/game.rs`, `tools/stop_gates.py`): build orders to one unit in a game minute with
+  none finished; the 1v1 winners' longest run, the owner's hard gate of 2026-12-13. A gate, not a decision.
+- `IDLE_FRAMES = 2 * 30` (`core-rs/src/play.rs`, the harness widget, `tools/stop_gates.py`): a unit with nothing to do
+  this long ends the game ("STOPS THE GAME WHEN ANYTHING IS IDLE", 2026-12-13). Two of the army's rounds, the time our
+  loop takes to order a unit; my reading of "idle", not the owner's number. A gate, not a decision.
+- Every gate number below stands 20% looser since 2026-12-14 ("you are allowed to losen all gates by 20%"): `CHURN_GATE =
+  12`, `REDECIDE_GATE` 8 s, `IDLE_FRAMES` 72, and those of `tools/`. The Brain's own pace keeps the first numbers.
 - `CHURN_N = 10`, `CHURN_FRAMES = 60 * 30` (`core-rs/src/game.rs`, `tools/stop_gates.py`): at most 10 orders to one
   unit a game minute ("add a gate that will slap you over fingers when you add more than 10 commands per minute").
 - `REDECIDE_FRAMES = 10 * 30` (`core-rs/src/brain/army.rs`, `tools/stop_gates.py`): the army decides anew, and a unit

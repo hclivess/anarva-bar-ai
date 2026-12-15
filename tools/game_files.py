@@ -56,4 +56,5 @@ def main():
     print(f"{n} files under {prefix} -> {os.path.abspath(out)}")
 
 
-main()
+if __name__ == "__main__":
+    main()

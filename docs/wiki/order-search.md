@@ -98,6 +98,11 @@ waits on; rs145). So candidate plans are played forward from `sim_state` (every 
   Solar 25th had every copy at 26, where none bought anything (gate13 f=1: extractor first and lab first `e+0`, the Solar
   first won with five, the lab at 2:21 and no extractor until 8:22; with the copy at the shortage the extractor first
   won with fourteen, `got=252140` against 169785).
+- **What no builder reaches is not played twice** (`plan_reach`, `Out::taken`): a run takes its jobs strictly in order and
+  stops at the horizon, so an order that begins with the jobs an earlier run reached, with more waiting in both, is that
+  same run, and its result is taken. The last moves stop at the same job. v1a42 f=16936: the lab stood 47th of 48 jobs and
+  12 were done by the horizon, 1,614 plans asked in a 64 ms frame; now 569, and the slowest frame of the tape is 29 ms,
+  every order the same on both gate tapes.
 - **The lab's step again:** after the copies, the lab is moved one step at a time through the best order, while each step
   gains. Its step was searched against one Solar, where the lab second wins, and the copies went after it. gate19 f=1:
   extractor, lab, Solar x3 `got=532935` became extractor, Solar x3, lab `547803`.

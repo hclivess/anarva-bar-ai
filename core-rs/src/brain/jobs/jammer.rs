@@ -25,10 +25,14 @@ impl Brain {
         }
         // the hits are read over the horizon: older ones go as new ones come (`World::aimed_keep`)
         self.world.aimed_keep.set(self.world.aimed_keep.get().max((h * FPS) as i32));
+        // (the one asked about, a frame under a new foe or the place walked to, is not one that already covers, and is
+        // weighed where it is: as the radar's, jobs/radar.rs)
+        let asked = self.frame_up.get().filter(|f| f.0 == opt).map(|f| f.1);
         let jams: Vec<(Vec3, f32)> = self
             .world
             .own
             .values()
+            .filter(|r| r.done || asked.is_none_or(|p| p.d2(&r.pos) >= f32::EPSILON))
             .filter_map(|r| self.def(r.def).filter(|rd| !rd.mobile && rd.jammer >= self.defs.radar_cell).map(|rd| (r.pos, rd.jammer)))
             .chain(self.world.own.values().filter(|w| w.id != o.id).filter_map(|w| match w.job {
                 Job::Build { def, pos } => self.def(def).filter(|rd| rd.jammer >= self.defs.radar_cell).map(|rd| (pos, rd.jammer)),
@@ -59,7 +63,7 @@ impl Brain {
             // no building of ours has any of those hits within the jammer's circle: nothing it would cover
             return Then::NextOption;
         };
-        let Some(pos) = self.site(g, opt, at, d.jammer / 2.0) else {
+        let Some(pos) = asked.or_else(|| self.site(g, opt, at, d.jammer / 2.0)) else {
             // no buildable site within half its circle of that building: no job
             return Then::NextOption;
         };
@@ -70,8 +74,9 @@ impl Brain {
         let tt = self.travel_secs(g, b, o.pos, pos);
         let tb = self.build_secs(eco, b.build_speed, d);
         let left = (h - tt - tb).max(0.0);
-        // what it saves is metal of ours, priced as our metal is, like its cost (as the radar's)
-        let v = lost / secs * left * eco.p_m - eco.cost(d);
+        // what it saves is metal of ours, priced as our metal is, like its cost (as the radar's), less the energy it draws
+        // as long as it stands (`Eco::upkeep`)
+        let v = lost / secs * left * eco.p_m - eco.cost(d) - eco.upkeep(d, left);
         cx.out.push(Pick {
             def: opt,
             pos,
@@ -81,7 +86,7 @@ impl Brain {
             what: "jammer",
             note: format!("[aimed={lost:.0} secs={secs:.0} left={left:.0} jams={}]", jams.len()),
             from: 0.0,
-            pair: None,
+            pair: None, risk: 0.0,
         });
         Then::NextOption
     }

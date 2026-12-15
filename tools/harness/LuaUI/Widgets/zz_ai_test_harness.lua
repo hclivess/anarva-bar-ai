@@ -218,6 +218,73 @@ local function teamParam(teamID, name)
 	local v = Spring.GetTeamRulesParam(teamID, name)
 	return tonumber(v)
 end
+-- The energy stall, for the stop gate (tools/stop_gates.py `stall`): what a team was paid short of what it pulled, its
+-- store not covering the pull over the 15 frames of a team update. Read where the engine moves those figures (the frame
+-- after each 15th) and written when it begins and ends. The AI reads the world on events only (owner, 2026-12-12), so a
+-- stall between two events is seen by this watch, not by it. stalled: team -> the frame it began.
+local stalled = {}
+local function watchStall(n)
+	for _, t in ipairs(Spring.GetTeamList()) do
+		if t ~= gaia then
+			local cur, stor, pull, inc, paid = Spring.GetTeamResources(t, "energy")
+			if cur and pull and paid then
+				local short = paid + 0.0004 * math.max(pull, 1) < pull and cur < pull * 15 / 30
+				if short and not stalled[t] then
+					stalled[t] = n
+					Spring.Echo(string.format("[HARNESS] stall f=%d team=%d begins e=%.0f/%.0f inc=%.1f pull=%.1f paid=%.1f", n, t, cur, stor or 0, inc or 0, pull, paid))
+				elseif stalled[t] and not short then
+					Spring.Echo(string.format("[HARNESS] stall f=%d team=%d ends secs=%.1f", n, t, (n - stalled[t]) / 30))
+					stalled[t] = nil
+				end
+			end
+		end
+	end
+end
+-- Idleness, for the stop gate (tools/stop_gates.py `idle`; owner, 2026-12-13: "ADD A HARD INACTIVITY GATE THAT STOPS THE
+-- GAME WHEN ANYTHING IS IDLE"): a finished unit that can walk, fly or build, not stunned, with no order in its queue (a
+-- lab: nothing queued or in the making) for IDLE_FRAMES, two of the AI's army rounds. Looked at once a second and written
+-- once a spell; an order between two looks (UnitCommand) starts the count again. The sim asks the same (`Play::idle`).
+-- A lab a builder of its team is reclaiming at this moment is not idle (owner, 2026-12-13: "dont count lab as idle").
+-- idleSince: unit -> the frame it was first seen so; idleSaid: unit -> its spell is written
+local IDLE_FRAMES = 72 -- 2 s, 20% looser (the owner, 2026-12-14)
+local idleSince, idleSaid = {}, {}
+function widget:UnitCommand(unitID)
+	idleSince[unitID], idleSaid[unitID] = nil, nil
+end
+local function beingReclaimed(lab, units)
+	for _, b in ipairs(units) do
+		local task, target = Spring.GetUnitWorkerTask(b)
+		if task == CMD.RECLAIM and target == lab then return true end
+	end
+	return false
+end
+local function watchIdle(n)
+	for _, t in ipairs(Spring.GetTeamList()) do
+		if t ~= gaia then
+			local units = Spring.GetTeamUnits(t) or {}
+			for _, u in ipairs(units) do
+				local ud = UnitDefs[Spring.GetUnitDefID(u) or -1]
+				local idle = false
+				if ud and ((ud.canMove and (ud.speed or 0) > 0) or (ud.buildSpeed or 0) > 0) then
+					local _, _, _, _, progress = Spring.GetUnitHealth(u)
+					if (progress or 1) >= 1 and not Spring.GetUnitIsStunned(u) and not Spring.GetUnitIsBuilding(u) then
+						idle = (ud.isFactory and Spring.GetFactoryCommands(u, 0) or Spring.GetUnitCommands(u, 0) or 0) == 0
+						if idle and ud.isFactory and beingReclaimed(u, units) then idle = false end
+					end
+				end
+				if not idle then
+					idleSince[u], idleSaid[u] = nil, nil
+				elseif not idleSince[u] then
+					idleSince[u] = n
+				elseif n - idleSince[u] >= IDLE_FRAMES and not idleSaid[u] then
+					idleSaid[u] = true
+					local x, _, z = Spring.GetUnitPosition(u)
+					Spring.Echo(string.format("[HARNESS] idle f=%d team=%d u=%d %s@%.0f,%.0f since=%d", n, t, u, ud.name, x or 0, z or 0, idleSince[u]))
+				end
+			end
+		end
+	end
+end
 local function sampleSecond()
 	local repNow = {}
 	for _, t in ipairs(Spring.GetTeamList()) do
@@ -486,6 +553,8 @@ end
 
 function widget:GameFrame(n)
 	if n % 30 == 0 and n > 0 and not decided then sampleSecond() end
+	if n % 15 == 1 and n > 1 and not decided then watchStall(n) end
+	if n % 30 == 0 and n > 0 and not decided then watchIdle(n) end
 	if n == 30 then liveMap() end
 	if n % 150 == 0 and n > 0 then liveUnits(n) end
 	if n == 5 or n % 300 == 0 then

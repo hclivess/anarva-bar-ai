@@ -436,6 +436,8 @@ impl Hosted {
 
     /// The engine's start of an AI: `init` with its table, then the init event
     pub fn start(&self) -> c_int {
+        // its questions and orders are not ours to count (`cause::Other`)
+        let _other = crate::cause::Other::new();
         let ev = SInitEvent { skirmishAIId: self.id, callback: self.cb, savedGame: false };
         // SAFETY: the AI's own entry points, called as the engine calls them
         unsafe {
@@ -448,6 +450,8 @@ impl Hosted {
     }
 
     pub fn update(&self, frame: i32) -> c_int {
+        // its questions and orders are not ours to count (`cause::Other`)
+        let _other = crate::cause::Other::new();
         let ev = SUpdateEvent { frame };
         // SAFETY: as `start`
         unsafe { (self.handle)(self.id, EVENT_UPDATE, &ev as *const _ as *const c_void) }
@@ -456,6 +460,8 @@ impl Hosted {
     /// An event as the world tells it (`[topic, fields...]`, the struct's fields in order; the tape's encoding) handed on
     /// as the engine's struct. Kinds the world never sends are passed over
     pub fn event(&self, e: &[f64]) -> c_int {
+        // its questions and orders are not ours to count (`cause::Other`)
+        let _other = crate::cause::Other::new();
         let t = e[0] as c_int;
         let n = &e[1..];
         let i = |k: usize| n.get(k).copied().unwrap_or(-1.0) as c_int;

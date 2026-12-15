@@ -43,6 +43,8 @@ thread_local! {
     static READING: Cell<bool> = const { Cell::new(false) };
     /// inside the one decision round (`Decider`)
     static DECIDING: Cell<bool> = const { Cell::new(false) };
+    /// inside another AI's own code, played behind the same world (`Other`)
+    static OTHER: Cell<bool> = const { Cell::new(false) };
     /// the breaches since the last take: their count, by gate (`unbound`, `reader`, `decider`), kind (`part`: a timed
     /// part, `ask`: an engine question, `order`: an order) and the part it was done in
     static BREACH: RefCell<BTreeMap<(&'static str, &'static str, &'static str), u32>> = const { RefCell::new(BTreeMap::new()) };
@@ -51,6 +53,11 @@ thread_local! {
 /// The cause of the work being done now
 pub fn now() -> Option<Cause> {
     NOW.with(|c| c.get())
+}
+
+/// Inside the one world read: the only place `Game`'s kept answers are read anew (`Game::current`, `moving`, ...)
+pub fn reading() -> bool {
+    READING.with(|r| r.get())
 }
 
 /// A piece of work is done in `part`: counted as unbound when nothing caused it (one map entry a part, bounded by the
@@ -84,12 +91,32 @@ pub fn check_order(part: &'static str) {
 }
 
 fn breach(gate: &'static str, kind: &'static str, part: &'static str) {
+    if OTHER.with(|o| o.get()) {
+        return;
+    }
     BREACH.with(|u| *u.borrow_mut().entry((gate, kind, part)).or_insert(0) += 1);
 }
 
 /// The breaches since the last take, with their counts
 pub fn take_breaches() -> BTreeMap<(&'static str, &'static str, &'static str), u32> {
     BREACH.with(|u| std::mem::take(&mut *u.borrow_mut()))
+}
+
+/// Another AI's own code runs until dropped (a hosted BARb, `host.rs` only): what it asks and does is not ours and not
+/// counted (owner, 2026-12-13: "only count your actions"). Its start alone asked 72,172 questions on our thread and ended
+/// the sim against it at frame 0. Never put around work of ours
+pub struct Other(bool);
+
+impl Other {
+    pub fn new() -> Self {
+        Other(OTHER.with(|o| o.replace(true)))
+    }
+}
+
+impl Drop for Other {
+    fn drop(&mut self) {
+        OTHER.with(|o| o.set(self.0));
+    }
 }
 
 /// The one world read, until dropped: engine questions are asked here only

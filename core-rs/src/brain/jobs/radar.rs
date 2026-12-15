@@ -10,7 +10,7 @@ use crate::world::Job;
 impl Brain {
     /// A radar where it shows what our sight misses
     pub(crate) fn job_radar(&self, g: &Game, eco: &Eco, cx: &mut JobCtx, opt: i32, d: &Def) -> Then {
-        let JobCtx { o, b, h, .. } = *cx;
+        let JobCtx { o, b, h, raider, ready, .. } = *cx;
         let out = &mut cx.out;
         if d.radar > 0.0
             && d.weapons.is_empty()
@@ -27,10 +27,15 @@ impl Brain {
             // the radars we have: standing, still a frame, or another builder's job. Counted only once standing, a
             // second builder saw the way uncovered while the first one's radar went up and put another beside it
             // (owner's game, Comet Catcher Remake, 2026-12-02: "you also built 2 radars next to one another")
+            // - but not the one being asked about (a frame weighed again under a new foe, `builds_on`, or the place
+            // walked to): its own frame read as the radar that already covers the way, and its place was sought again by
+            // the front edge of today, so 4 of 6 radar frames read `worth=-` and were left (sims wp1-wp8)
+            let asked = self.frame_up.get().filter(|f| f.0 == opt).map(|f| f.1);
             let radars: Vec<(Vec3, f32)> =
                 self.world
                     .own
                     .values()
+                    .filter(|r| r.done || asked.is_none_or(|p| p.d2(&r.pos) >= f32::EPSILON))
                     .filter_map(|r| {
                         self.def(r.def)
                             .filter(|rd| !rd.mobile && rd.radar > 0.0)
@@ -82,12 +87,7 @@ impl Brain {
             // what is in our sight or on our radar this moment. A unit seen once and gone is not known: where it
             // stood is stale (rs114 3:00-6:00: `unseen=0` with BARb's army last seen, the radar valued at its cost
             // and never built - owner, 2026-11-30: "WHY NO RADAR")
-            // - read as what we can't rule out, not the point estimate: the estimate is paced by what was seen, so the less we
-            //   see the smaller it reads, and a radar valued on it is never built (v1a14: `unknown_m=8` at 3:15 and 94 at
-            //   4:44 against 172 and ~700 of BARb's army; `budget=7 bound=3465` at 4:12; the first radar at 10:44, the
-            //   three 1v1 winners on Comet Catcher Remake 1.8 had one by 2:45-3:34). What a look shows is the metal they
-            //   earned that nothing seen accounts for, up to what their labs could have made (`bound_m`), less what
-            //   stands in our sight or radar now
+            // - the army we reckon, not every metal we can't place (`unseen_m`)
             let unseen_m = self.unseen_m();
             let way = self.home.d2(&self.enemy_home).max(f32::EPSILON);
             let front = self
@@ -113,7 +113,7 @@ impl Brain {
                     None => return Then::NextOption,
                 },
             };
-            let Some(pos) = self.site(g, opt, at, d.radar / 2.0) else {
+            let Some(pos) = asked.or_else(|| self.site(g, opt, at, d.radar / 2.0)) else {
                 // no buildable site within half its reach of that building: no job
                 return Then::NextOption;
             };
@@ -159,8 +159,10 @@ impl Brain {
             // in time), so it is priced as our metal is, like its cost: in plain metal against a cost at `p_m`, a
             // radar was worth less than its 60 metal whenever metal was short (v1a35 f=9180: `v=1456` beside an
             // extractor's 68885 at pM 22.7)
-            let v = (lost / secs * left * answered + info) * eco.p_m - eco.cost(d);
-            out.push(Pick { def: opt, pos, value: v, face: v, busy: tt + tb, what: "radar", note: format!("[lost={lost:.0} secs={secs:.0} answered={answered:.2} unknown_m={unseen_m:.0} covered={covered:.0}/{way:.0} cover={cover:.2} info={info:.0} grown={grown:.0}]"), from: 0.0, pair: None });
+            // - and the warning it gives of a raid: what our fighters keep by coming sooner (`warn_gain`)
+            let warns = self.warn_gain(g, pos, d.radar, tt + tb, h, (ready, raider), &radars);
+            let v = (lost / secs * left * answered + info + warns) * eco.p_m - eco.cost(d);
+            out.push(Pick { def: opt, pos, value: v, face: v, busy: tt + tb, what: "radar", note: format!("[warns={warns:.0} lost={lost:.0} secs={secs:.0} answered={answered:.2} unknown_m={unseen_m:.0} covered={covered:.0}/{way:.0} cover={cover:.2} info={info:.0} grown={grown:.0}]"), from: 0.0, pair: None, risk: 0.0 });
             return Then::NextOption;
         }
         Then::NextKind

@@ -51,7 +51,7 @@ impl Brain {
                     best.map_or("-".into(), |(p, v)| format!("{v:.0}@{:.0},{:.0}", p.x, p.z))
                 ),
                 from: 0.0,
-                pair: None,
+                pair: None, risk: 0.0,
             });
             // even at its most it does not pay its cost: logged at that value where the builder stands, no site sought
             return Then::NextOption;
@@ -82,7 +82,7 @@ impl Brain {
                 w.reload
             ),
             from: 0.0,
-            pair: None,
+            pair: None, risk: 0.0,
         });
         Then::NextOption
     }

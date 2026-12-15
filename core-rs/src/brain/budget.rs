@@ -58,7 +58,8 @@ pub struct Budget {
     /// looks of each kind (`LOOK`, `PLAN`) a pick may still take this frame (`may_miss`; unlimited outside a pick),
     /// whether it ran out, the looks taken this update and in the last, and the update they are counted in
     pub miss_left: [Cell<i64>; KINDS],
-    pub miss_over: Cell<bool>,
+    /// (shared with `Game::asking`: a fact the world read has not read yet cuts the pick the same way)
+    pub miss_over: std::rc::Rc<Cell<bool>>,
     pub miss_now: [Cell<i64>; KINDS],
     pub miss_last: [Cell<i64>; KINDS],
     pub miss_period: Cell<i32>,
@@ -90,7 +91,7 @@ impl Default for Budget {
     fn default() -> Self {
         Budget {
             miss_left: std::array::from_fn(|_| Cell::new(i64::MAX)),
-            miss_over: Cell::new(false),
+            miss_over: Default::default(),
             miss_now: Default::default(),
             miss_last: Default::default(),
             miss_period: Cell::new(-1),

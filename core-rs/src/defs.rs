@@ -71,8 +71,6 @@ pub struct Def {
     pub speed: f32,
     /// degrees per second
     pub turn_rate: f32,
-    /// elmos per second squared
-    pub accel: f32,
     pub build_time: f32,
     pub build_speed: f32,
     /// what it reclaims a second (engine: a feature's reclaim time over this is the seconds it takes)
@@ -83,7 +81,6 @@ pub struct Def {
     pub build_distance: f32,
     pub los: f32,
     pub radar: f32,
-    pub sonar: f32,
     pub jammer: f32,
     pub storage_m: f32,
     pub storage_e: f32,
@@ -108,8 +105,6 @@ pub struct Def {
     pub builder: bool,
     /// a builder that makes units in place (a lab): builds without moving and has a yard
     pub factory: bool,
-    pub can_attack: bool,
-    pub can_assist: bool,
     pub can_repair: bool,
     pub can_reclaim: bool,
     /// takes units over by its build power (BAR's commanders and Decoy/Commando units): a capture is an attack
@@ -122,7 +117,8 @@ pub struct Def {
     /// energy per second while cloaked and moving, and how near an enemy reveals it (unit facts)
     pub cloak_cost_moving: f32,
     pub decloak_dist: f32,
-    pub stealth: bool,
+    /// rests on the water's surface (`UnitDef_isFloater`), as the build test reads it (`build::Kind`)
+    pub floats: bool,
     pub commander: bool,
     /// destroys itself to deal its damage (unit fact, `isAbleToKamikaze`: the Tumbleweed): its weapon fires once a life
     pub kamikaze: bool,
@@ -532,6 +528,12 @@ impl Defs {
         let mut read = |wd: i32| seen_w.entry(wd).or_insert_with(|| weapon(g, wd)).clone();
         for &id in &ids[..n] {
             let lt = light.remove(&id).unwrap_or_default();
+            // what a kind builds, mends, takes, raises and hides with is asked only of one that can: the engine answers 0
+            // for the others (v1a42 and g8v8b, all 574 kinds: 169 builders, 91 cloakers; none outside them has a build,
+            // reclaim or raise speed or a cloak's cost but two drop pods no faction builds). Its build distance is asked of
+            // all: the engine gives 128 to every kind
+            let builder = cb!(g, UnitDef_isBuilder, id);
+            let can_cloak = cb!(g, UnitDef_isAbleToCloak, id);
             let mut d = Def {
                 id,
                 name: lt.name,
@@ -542,15 +544,13 @@ impl Defs {
                 power: cb!(g, UnitDef_getPower, id),
                 speed: cb!(g, UnitDef_getSpeed, id),
                 turn_rate: cb!(g, UnitDef_getTurnRate, id) * 30.0 * 360.0 / 65536.0,
-                accel: cb!(g, UnitDef_getMaxAcceleration, id) * 900.0,
                 build_time: cb!(g, UnitDef_getBuildTime, id),
-                build_speed: cb!(g, UnitDef_getBuildSpeed, id),
-                reclaim_speed: cb!(g, UnitDef_getReclaimSpeed, id),
+                build_speed: if builder { cb!(g, UnitDef_getBuildSpeed, id) } else { 0.0 },
+                reclaim_speed: if builder { cb!(g, UnitDef_getReclaimSpeed, id) } else { 0.0 },
                 radius: cb!(g, UnitDef_getRadius, id),
                 build_distance: cb!(g, UnitDef_getBuildDistance, id),
                 los: cb!(g, UnitDef_getLosRadius, id),
                 radar: cb!(g, UnitDef_getRadarRadius, id) as f32,
-                sonar: cb!(g, UnitDef_getSonarRadius, id) as f32,
                 jammer: cb!(g, UnitDef_getJammerRadius, id) as f32,
                 storage_m: cb!(g, UnitDef_getStorage, id, rm),
                 storage_e: cb!(g, UnitDef_getStorage, id, re),
@@ -573,19 +573,16 @@ impl Defs {
                 armor: cb!(g, UnitDef_getArmorType, id).max(0) as usize,
                 mobile: g.def_can_move(id),
                 flies: cat_of[&id].1,
-                builder: cb!(g, UnitDef_isBuilder, id),
-                can_attack: cb!(g, UnitDef_isAbleToAttack, id),
-                can_assist: cb!(g, UnitDef_isAbleToAssist, id),
-                can_repair: cb!(g, UnitDef_isAbleToRepair, id),
-                can_reclaim: cb!(g, UnitDef_isAbleToReclaim, id),
-                can_capture: cb!(g, UnitDef_isAbleToCapture, id),
-                can_resurrect: cb!(g, UnitDef_isAbleToResurrect, id),
-                rez_speed: cb!(g, UnitDef_getResurrectSpeed, id),
-                can_cloak: cb!(g, UnitDef_isAbleToCloak, id),
-                cloak_cost: cb!(g, UnitDef_getCloakCost, id),
-                cloak_cost_moving: cb!(g, UnitDef_getCloakCostMoving, id),
-                decloak_dist: cb!(g, UnitDef_getDecloakDistance, id),
-                stealth: cb!(g, UnitDef_isStealth, id),
+                builder,
+                can_repair: builder && cb!(g, UnitDef_isAbleToRepair, id),
+                can_reclaim: builder && cb!(g, UnitDef_isAbleToReclaim, id),
+                can_capture: builder && cb!(g, UnitDef_isAbleToCapture, id),
+                can_resurrect: builder && cb!(g, UnitDef_isAbleToResurrect, id),
+                rez_speed: if builder { cb!(g, UnitDef_getResurrectSpeed, id) } else { 0.0 },
+                can_cloak,
+                cloak_cost: if can_cloak { cb!(g, UnitDef_getCloakCost, id) } else { 0.0 },
+                cloak_cost_moving: if can_cloak { cb!(g, UnitDef_getCloakCostMoving, id) } else { 0.0 },
+                decloak_dist: if can_cloak { cb!(g, UnitDef_getDecloakDistance, id) } else { 0.0 },
                 max_this: cb!(g, UnitDef_getMaxThisUnit, id),
                 has_dgun: cb!(g, UnitDef_canManualFire, id),
                 kamikaze: cb!(g, UnitDef_isAbleToKamikaze, id),
@@ -609,7 +606,8 @@ impl Defs {
             d.commander = d.params.contains_key("iscommander");
             d.min_water = cb!(g, UnitDef_getMinWaterDepth, id);
             d.need_geo = cb!(g, UnitDef_isNeedGeo, id);
-            d.in_water = cb!(g, UnitDef_isFloater, id)
+            d.floats = cb!(g, UnitDef_isFloater, id);
+            d.in_water = d.floats
                 || cb!(g, UnitDef_isAbleToHover, id)
                 || d.min_water > 0.0;
             if let Some(c) = d

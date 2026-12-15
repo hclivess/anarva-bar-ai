@@ -1,0 +1,517 @@
+//! Command: one plan for the whole side, and the check that nothing is ordered outside it.
+//!
+//! Owner, 2026-12-14: "Builders and plants currently pick their own jobs and units separately, with no shared plan above
+//! them. make this a hard rule, add a hard gate that triggers game end when units decide separately". A plan gives every
+//! unit that takes orders its task, all of them in one decision (`close_plan`). An order goes out only if the plan that
+//! stands gave that unit that task (`planned`, `planned_build`, asked by `carry_out` for each order before it is sent).
+//! No part sends an order itself: the order methods of `Game` hand it up (`Game::hand_up`) and command alone sends
+//! (`carry_out`), after the plan is closed.
+//! Anything else is a unit deciding apart: refused, logged as `[ANV-APART]`, and the end of the game (the sim at once,
+//! `[HARNESS] STOP apart`; a real game and the install by `tools/stop_gates.py` apart).
+
+use super::econ::Pick;
+use super::{Brain, FPS};
+use crate::game::{Game, Handed, Vec3};
+use crate::world::Job;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// What one free builder was priced this round (`Brain::jobs`), handed up for the split, with what the pricing answered
+#[derive(Clone, Debug)]
+pub struct Offer {
+    pub jobs: Vec<Pick>,
+    pub decided: bool,
+    pub carried: bool,
+    pub answering: bool,
+}
+
+/// A job as the split counts it: its site, where the place is what it is worth; else its role, where it answers a need of
+/// the whole side that the first one answers
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Work {
+    Site(i32, i32),
+    Role(&'static str),
+}
+
+/// What a job is worth for each second of the builder's time it takes: the joint split orders builders and swaps their
+/// jobs by it, so a builder goes where its time buys the most for the side (e224, one decision over all builders)
+fn rate(j: &Pick) -> f32 {
+    j.value / j.busy.max(1.0 / FPS)
+}
+
+/// What command gave one unit to do
+#[derive(Clone, Debug, PartialEq)]
+pub struct Task {
+    /// the part that carries it out, the unit's commander (`Brain::commander`)
+    pub by: &'static str,
+    /// what it builds or makes and where, for a build or a plant's unit; none: another kind of task
+    pub build: Option<(i32, Vec3)>,
+}
+
+/// The plan of the side that stands: one task for every unit that takes orders, made in one decision
+#[derive(Clone, Debug, Default)]
+pub struct SidePlan {
+    /// how many plans command has made, 0 before the first
+    pub round: u32,
+    /// the frame it was made
+    pub frame: i32,
+    pub tasks: BTreeMap<i32, Task>,
+}
+
+impl Brain {
+    /// Command's plan is made: it takes the place of the last one whole, never a task at a time. A plan that leaves out a
+    /// finished unit that takes orders is no plan of the side, that unit is left to decide for itself: a breach too. So a
+    /// search for one builder can't pass as the plan
+    pub fn close_plan(&mut self, g: &Game, tasks: BTreeMap<i32, Task>) {
+        let out: Vec<i32> = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done && !tasks.contains_key(&o.id) && !self.commander(o.id).is_empty())
+            .map(|o| o.id)
+            .collect();
+        for u in out {
+            self.apart_breach(g, u, "command", "command's plan leaves it out");
+        }
+        self.side = SidePlan { round: self.side.round + 1, frame: g.frame, tasks };
+        g.log(&format!("[ANV-COMMAND] f={} round={} units={}", g.frame, self.side.round, self.side.tasks.len()));
+    }
+
+    /// Whether the round of the economy and the plants is still being decided: no second round begins before it ends
+    pub fn econ_open(&self) -> bool {
+        !self.pick_queue.is_empty()
+    }
+
+    /// Whether the round's work is still undivided: its builders are being priced and command has split nothing yet, so its
+    /// orders wait (`carry_out`) and no builder leaves before the others' work is known. Once it is split a share changes
+    /// no more: those priced again after it (`alone`) are priced around it. Held to the round's end, orders already
+    /// decided waited on those still to be priced, four frames each: the Construction Vehicle #2190, idle from f=23340,
+    /// behind nine others of round 630 and two of its own (sim xm7, the idle stop at 13:01), and #3555's help decided at
+    /// f=22834 and sent at 22852 (sim cal28_16, the idle stop at 12:42)
+    pub fn undivided(&self) -> bool {
+        self.econ_open() && self.gathering && !self.alone
+    }
+
+    /// The jobs of one half done, the next half begins: after the pricing, command splits the work (`split`) and the builders
+    /// given a share are queued, the dearest first; after those, the ones whose first choice another took are priced again,
+    /// that one's work now in the economy: one at a time, those with no work first and then the dearest, each given its work before the next is priced,
+    /// so a builder is priced at most twice for a split. All of them priced again for each one given work, eleven builders
+    /// wanting the same turret took 90 frames, and one stood idle to the stop (sim cal21_10 10:47, round 270). One priced
+    /// alone clashes with nobody, so each turn gives one its work and the round ends. False when
+    /// nobody is left and the round is whole
+    pub fn next_phase(&mut self, g: &mut Game) -> bool {
+        let frame = |b: &Brain, u: i32| b.world.own.get(&u).map(|o| (u, o.job_frame));
+        if self.plants_due {
+            // the plants' next units, in the same round. Before the split, for an idle lab takes the builders that eat it
+            self.plants_due = false;
+            self.factories(g);
+            // and command gives each plant the unit it proposed, with the builders' shares: the order is checked against
+            // this when it is sent (`planned_build`). Ordered by the plants' part itself, its task was filled from its own
+            // order and the gate passed whatever it made (sims cal22_1-16: 0 `apart` from plants, for nothing was compared)
+            for (lab, at, def) in std::mem::take(&mut self.proposed) {
+                self.shares.insert(lab, BTreeSet::from([def]));
+                if self.chain(g, lab, "lab") {
+                    g.produce(lab, at, def, 0);
+                }
+            }
+        }
+        if self.gathering {
+            self.gathering = false;
+            // a plant's new unit draws what the offers were priced without: their energy is asked again (`take_share`)
+            self.booked = self.fac_order.values().chain(self.fac_next.values()).any(|f| f.0 == g.frame);
+            // (one priced alone was priced after all of it)
+            self.booked &= !self.alone;
+            let order = self.split(g);
+            self.pick_queue = order.into_iter().filter_map(|u| frame(self, u)).collect();
+        }
+        if self.pick_queue.is_empty() && !self.again.is_empty() {
+            self.gathering = true;
+            while self.pick_queue.is_empty() && !self.again.is_empty() {
+                let u = self.again.remove(0);
+                self.pick_queue.extend(frame(self, u));
+            }
+            self.alone = true;
+        }
+        if self.pick_queue.is_empty() {
+            self.gathering = false;
+        }
+        !self.pick_queue.is_empty()
+    }
+
+    /// What kind of work a job is for the split. An extractor and a tower are worth their place, and two of them at two
+    /// places are two jobs. Every other building answers a need of the side (energy, a lab, sight, build power): two
+    /// builders were each priced as if the other built nothing, so only one of a kind is given out at a time
+    fn work(&self, j: &Pick) -> Work {
+        if self.def(j.def).is_some_and(|d| d.is_mex() || !d.mobile && d.is_armed()) {
+            Work::Site(j.pos.x as i32, j.pos.z as i32)
+        } else {
+            Work::Role(j.what)
+        }
+    }
+
+    /// Who does what: one decision over every job the free builders were priced and every job the busy ones still hold in
+    /// their plans, for the whole crew together (owner, 2026-12-14: "you will never win if every units decides for itself
+    /// without any plan or overall awareness").
+    /// - First jobs: of all pairs of a free builder and a job, the one worth most a second first, then the next, each work
+    ///   to one builder. A builder whose best work is a need another now answers is priced again once that is booked
+    ///   (`again`): its other prices were made without it. Two builders trade first jobs when both together come to more.
+    /// - The rest: whoever is free first takes what is worth most a second to it from where it then stands, the busy ones
+    ///   from when their job ends, as `side_loss` runs it. A site a free builder gets leaves the busy one's plan.
+    /// Each free builder then searches the order of its own share only. Returns them, the one worth most a second first.
+    /// Those to be priced again (`again`) stand with the ones that have no work first (sim cal23_6: #1686 stood idle to the stop)
+    /// Read from the offers, the plans and the positions the world holds: no engine question
+    fn split(&mut self, g: &Game) -> Vec<i32> {
+        let h = self.horizon(g).max(f32::EPSILON);
+        let mut offers = std::mem::take(&mut self.offers);
+        // (nor one sent to eat an idle lab by the plants' part of this round)
+        offers.retain(|u, _| self.world.own.contains_key(u) && !self.eaters.contains(u));
+        // a site another builder was given since it was priced is no job any more (a kept plan followed in between)
+        for (u, of) in offers.iter_mut() {
+            of.jobs.retain(|j| {
+                !self.claims.iter().any(|c| {
+                    c.2 != *u && self.def(c.0).zip(self.def(j.def)).is_some_and(|(a, b)| {
+                        c.1.d2(&j.pos) < ((a.xsize.max(a.zsize) + b.xsize.max(b.zsize)) * 4) as f32
+                    })
+                })
+            });
+        }
+        // the first jobs
+        let mut pairs: Vec<(f32, i32, usize)> = offers
+            .iter()
+            .flat_map(|(u, of)| of.jobs.iter().enumerate().filter(|(_, j)| j.value > 0.0).map(move |(i, j)| (rate(j), *u, i)))
+            .collect();
+        pairs.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+        let mut best: BTreeMap<i32, f32> = BTreeMap::new();
+        for (r, u, _) in &pairs {
+            best.entry(*u).or_insert(*r);
+        }
+        let mut owner: BTreeMap<Work, i32> = BTreeMap::new();
+        let mut first: BTreeMap<i32, usize> = BTreeMap::new();
+        let mut again: BTreeSet<i32> = BTreeSet::new();
+        for (_, u, i) in pairs {
+            if first.contains_key(&u) || again.contains(&u) {
+                continue;
+            }
+            let w = self.work(&offers[&u].jobs[i]);
+            match owner.get(&w) {
+                None => {
+                    owner.insert(w, u);
+                    first.insert(u, i);
+                }
+                Some(_) if matches!(w, Work::Role(_)) => {
+                    again.insert(u);
+                }
+                Some(_) => {}
+            }
+        }
+        // one with nothing that pays: a shortage it was sent to answer is answered once, and the rest help (`weigh_free`)
+        for (u, of) in &offers {
+            if first.contains_key(u) || again.contains(u) || !of.decided {
+                continue;
+            }
+            if let Some(j) = of.jobs.first() {
+                let w = self.work(j);
+                if owner.contains_key(&w) {
+                    again.insert(*u);
+                } else {
+                    owner.insert(w, *u);
+                }
+            }
+        }
+        // two trade first jobs while both together come to more a second (each swap raises the sum, so it ends)
+        let free: Vec<i32> = first.keys().copied().collect();
+        let mut moved = true;
+        while moved {
+            moved = false;
+            for (n, &a) in free.iter().enumerate() {
+                for &b in &free[n + 1..] {
+                    let (ja, jb) = (&offers[&a].jobs[first[&a]], &offers[&b].jobs[first[&b]]);
+                    let (wa, wb) = (self.work(ja), self.work(jb));
+                    let of = |u: i32, w: Work| {
+                        offers[&u]
+                            .jobs
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, j)| j.value > 0.0 && self.work(j) == w)
+                            .max_by(|x, y| rate(x.1).total_cmp(&rate(y.1)))
+                            .map(|(i, j)| (i, rate(j)))
+                    };
+                    let (Some((ia, ra)), Some((ib, rb))) = (of(a, wb), of(b, wa)) else { continue };
+                    let was = rate(ja) + rate(jb);
+                    if ra + rb > was * (1.0 + f32::EPSILON.sqrt()) {
+                        first.insert(a, ia);
+                        first.insert(b, ib);
+                        owner.insert(wa, b);
+                        owner.insert(wb, a);
+                        moved = true;
+                    }
+                }
+            }
+        }
+        // the rest of the list, over the whole crew: (builder, when it is free, where it then stands)
+        let mut crew: Vec<(i32, f32, Vec3)> = Vec::new();
+        for o in self.world.own.values().filter(|o| o.done && !self.army.has(o.id) && !again.contains(&o.id)) {
+            let Some(d) = self.def(o.def).filter(|d| d.builder && d.mobile && d.build_speed > 0.0) else { continue };
+            if let Some(i) = first.get(&o.id) {
+                let j = &offers[&o.id].jobs[*i];
+                crew.push((o.id, j.busy, j.pos));
+            } else if let (Job::Build { def, pos }, false) = (&o.job, offers.contains_key(&o.id)) {
+                let left = self.def(*def).map_or(0.0, |b| {
+                    if o.spend > 0.0 {
+                        (b.cost_m / o.spend - (g.frame - o.job_frame) as f32 / FPS).max(0.0)
+                    } else {
+                        self.travel_line_secs(d, o.pos, *pos) + b.build_time / d.build_speed
+                    }
+                });
+                crew.push((o.id, left, *pos));
+            }
+        }
+        let empty: Vec<Pick> = Vec::new();
+        let held: BTreeMap<i32, Vec<Pick>> = crew
+            .iter()
+            .filter(|c| !offers.contains_key(&c.0))
+            .filter_map(|c| self.plans.get(&c.0).map(|p| (c.0, p.jobs.iter().map(|j| j.0.clone()).collect())))
+            .collect();
+        while let Some(w) = (0..crew.len()).min_by(|&a, &b| crew[a].1.total_cmp(&crew[b].1)) {
+            let (u, t, at) = crew[w];
+            let Some(d) = self.world.own.get(&u).and_then(|o| self.def(o.def)).filter(|_| t < h) else {
+                crew.swap_remove(w);
+                continue;
+            };
+            let list = offers.get(&u).map(|o| &o.jobs).or(held.get(&u)).unwrap_or(&empty);
+            let best = list
+                .iter()
+                .filter(|j| j.value > 0.0)
+                .map(|j| (j, self.work(j)))
+                // a need a busy builder's plan answers was in the prices of the free ones: it takes it from nobody
+                .filter(|(_, k)| !owner.contains_key(k) && (offers.contains_key(&u) || matches!(k, Work::Site(..))))
+                .filter_map(|(j, k)| {
+                    let busy = self.travel_line_secs(d, at, j.pos) + self.def(j.def)?.build_time / d.build_speed;
+                    busy.is_finite().then_some((j.value / busy.max(1.0 / FPS), busy, j.pos, k))
+                })
+                .max_by(|a, b| a.0.total_cmp(&b.0));
+            match best {
+                Some((_, busy, pos, k)) => {
+                    owner.insert(k, u);
+                    crew[w] = (u, t + busy.max(1.0 / FPS), pos);
+                }
+                None => {
+                    crew.swap_remove(w);
+                }
+            }
+        }
+        // the shares: what nobody else was given. And a busy builder's plan lets go of a site a free one gets
+        let mut order: Vec<(f32, i32)> = Vec::new();
+        let mut line: Vec<String> = Vec::new();
+        for (u, mut of) in offers {
+            if again.contains(&u) {
+                line.push(format!("#{u}=again"));
+                continue;
+            }
+            let n = of.jobs.len();
+            let lead = first.get(&u).map(|i| of.jobs[*i].clone());
+            of.jobs.retain(|j| owner.get(&self.work(j)).is_none_or(|w| *w == u));
+            let kinds: BTreeSet<i32> = of.jobs.iter().flat_map(|j| [Some(j.def), j.pair.map(|p| p.0)]).flatten().collect();
+            line.push(format!(
+                "#{u}={}/{n}{}",
+                of.jobs.len(),
+                lead.as_ref().map_or(String::new(), |j| format!(
+                    ":{}@{:.0},{:.0}",
+                    self.def(j.def).map_or("?", |d| d.name.as_str()),
+                    j.pos.x,
+                    j.pos.z
+                ))
+            ));
+            self.shares.insert(u, kinds);
+            order.push((lead.as_ref().map_or(0.0, rate), u));
+            self.offers.insert(u, of);
+        }
+        let mut freed = 0;
+        for (u, p) in self.plans.iter_mut().filter(|(u, _)| held.contains_key(u)) {
+            let n = p.jobs.len();
+            p.jobs.retain(|(j, _)| {
+                !owner.get(&Work::Site(j.pos.x as i32, j.pos.z as i32)).is_some_and(|w| w != u)
+            });
+            freed += n - p.jobs.len();
+        }
+        let own = &self.world.own;
+        self.shares.retain(|u, _| own.contains_key(u));
+        // the dearest first: by what its best work was worth a second
+        let mut left: Vec<(f32, i32)> = again.into_iter().map(|u| (best.get(&u).copied().unwrap_or(0.0), u)).collect();
+        left.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        // what each read when it was priced is let go: the work another was just given is the change it is priced again for.
+        // Kept, its second pricing read "nothing changed" (`weighed_on`) and ended with no offer, so it went on as it was:
+        // about a third of them (245 of 788, sims cal24_1-16), and the Construction Vehicle #1112, the Solar it led with
+        // given to #1189, stayed on the Vehicle Plant with the store's path at 0 from 1 s on: 872 -> 1 in 11 s (sims
+        // cal25_1, 2, 9, 14, 15 f=4772-5100, the stall stop at 2:50)
+        for (_, u) in &left {
+            self.weighed_on.remove(u);
+        }
+        self.again.extend(left.into_iter().map(|x| x.1));
+        // and whoever has nothing to do before those still at a job, who lose nothing by waiting: the round prices them one
+        // at a time, and the Construction Vehicle #1686, its job over at f=23310, stood behind twenty that were working
+        // until its Energy Converter at f=23393 (sim cal23_6, the idle stop at 13:00)
+        let idle = |u: &i32| own.get(u).is_some_and(|o| matches!(o.job, Job::None));
+        self.again.sort_by_key(|u| !idle(u));
+        order.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        g.log(&format!(
+            "[ANV-COMMAND] f={} round={} split jobs={} freed={freed} {}",
+            g.frame,
+            self.side.round + 1,
+            owner.len(),
+            line.join(" ")
+        ));
+        order.into_iter().map(|x| x.1).collect()
+    }
+
+    /// Builder `u` begins on its share: its jobs and what their pricing answered are what its search reads (`weigh_free`).
+    /// Once another builder of the round has its work, each job's energy is asked again with that draw in the forecast, as a
+    /// kept plan's next job is (`follow_plan`). False when nothing of it is left that pays and there was something: it is
+    /// priced again
+    pub fn take_share(&mut self, g: &mut Game, u: i32, mut of: Offer) -> bool {
+        let eco = self.eco(g);
+        if self.booked && of.jobs.iter().any(|j| j.value > 0.0) {
+            let own = self.eco_for(g, &eco, u);
+            let by = self.answer_by();
+            if let Some((at, b)) = self.world.own.get(&u).and_then(|o| self.def(o.def).map(|b| (o.pos, b))) {
+                of.jobs.retain(|j| {
+                    self.def(j.def).is_some_and(|d| {
+                        let walk = (at.d2(&j.pos) - b.build_distance).max(0.0) / b.speed.max(f32::EPSILON);
+                        let secs = d.build_time / b.build_speed.max(f32::EPSILON);
+                        self.e_unpaid_from(g, &own, &by, walk, 0.0, secs, d.cost_e, self.e_stands(g, d)).is_none()
+                    })
+                });
+            }
+            if !of.jobs.iter().any(|j| j.value > 0.0) {
+                return false;
+            }
+        }
+        self.decided_now.set(of.decided);
+        self.carried_now.set(of.carried);
+        self.answering_e.set(of.answering);
+        self.pick_jobs = Some((u, eco, of.jobs));
+        true
+    }
+
+    /// Command sends what the round decided: the plan of the side is closed, every unit in it, then each order handed up
+    /// goes to its unit if the plan gave it (`planned`, `planned_build`). Run at the end of every decision scope
+    /// (`on_frame_in`); the economy's and the plants' orders stay until their round's work is split (`undivided`)
+    pub fn carry_out(&mut self, g: &Game) {
+        let mut acts: Vec<Handed> = std::mem::take(&mut *g.acts.borrow_mut());
+        g.told.borrow_mut().clear();
+        if self.undivided() {
+            let (keep, go): (Vec<_>, Vec<_>) = acts.into_iter().partition(|h| matches!(h.from, Some("job" | "yard" | "lab")));
+            *g.acts.borrow_mut() = keep;
+            acts = go;
+        }
+        // an order for a unit that died or changed hands while the round was decided is not sent: its new commander's holds.
+        // The army's parts are one branch: the order that makes a member the scout is told by "army" and the member is the
+        // scout by the time it is sent (sims cmd1-4 f=2797, the first Rover's scouting dropped, the idle stop at 1:37)
+        let army = |p: &str| matches!(p, "army" | "micro" | "hunt" | "raid" | "scout" | "aim");
+        acts.retain(|h| {
+            // never told by any branch: kept, to be refused as a unit deciding apart
+            let Some(from) = h.from else { return true };
+            let cmd = self.commander(h.u);
+            let sent = self.world.own.contains_key(&h.u) && (self.commands(h.u, from) || army(from) && army(cmd));
+            if !sent {
+                g.log(&format!("[ANV-COMMAND] f={} not sent: #{} {:?} told by {from}, now under {cmd}", g.frame, h.u, h.act));
+            }
+            sent
+        });
+        if acts.is_empty() {
+            return;
+        }
+        // an order not queued behind the others takes their place in the unit's queue: those it replaces are never sent
+        let mut last: BTreeMap<i32, usize> = BTreeMap::new();
+        for (i, h) in acts.iter().enumerate() {
+            if h.replaces() {
+                last.insert(h.u, i);
+            }
+        }
+        let mut i = 0;
+        acts.retain(|h| {
+            i += 1;
+            !h.queues() || last.get(&h.u).map_or(true, |l| i > *l)
+        });
+        // every unit that takes orders has its task: the one it stands on, or what this round gave it
+        let mut tasks: BTreeMap<i32, Task> = BTreeMap::new();
+        for o in self.world.own.values().filter(|o| o.done) {
+            let by = self.commander(o.id);
+            if by.is_empty() {
+                continue;
+            }
+            let build = self.side.tasks.get(&o.id).filter(|t| t.by == by).and_then(|t| t.build);
+            tasks.insert(o.id, Task { by, build });
+        }
+        for h in &acts {
+            if let (Some(b), Some(t)) = (h.builds(), tasks.get_mut(&h.u)) {
+                t.build = Some(b);
+            }
+        }
+        self.close_plan(g, tasks);
+        for h in &acts {
+            let Some(from) = h.from else {
+                self.apart_breach(g, h.u, "no branch", "an order that never passed the chain of command");
+                continue;
+            };
+            let cmd = self.commander(h.u);
+            if !self.planned(g, h.u, from, cmd) {
+                continue;
+            }
+            if let Some((def, p)) = h.builds() {
+                if !self.planned_build(g, h.u, from, def, p) {
+                    continue;
+                }
+            }
+            g.send(h);
+            // a plant's share is one unit: the next one it makes is given by the next round
+            if from == "lab" {
+                self.shares.remove(&h.u);
+            }
+        }
+    }
+
+    /// Whether the plan that stands gave unit `u` to the part that commands it now; if not, the order is refused
+    pub fn planned(&self, g: &Game, u: i32, from: &'static str, cmd: &'static str) -> bool {
+        match self.side.tasks.get(&u) {
+            Some(t) if t.by == cmd => true,
+            Some(t) => {
+                self.apart_breach(g, u, from, &format!("command's plan {} gave it to {}", self.side.round, t.by));
+                false
+            }
+            None => {
+                self.apart_breach(g, u, from, "command's plan has no task for it");
+                false
+            }
+        }
+    }
+
+    /// Whether the plan that stands gave unit `u` this very thing to build there, or this unit to make; if not, the order is
+    /// refused. A site moved inside the building's own footprint is the same job
+    pub fn planned_build(&self, g: &Game, u: i32, from: &'static str, def: i32, pos: Vec3) -> bool {
+        let foot = self.def(def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
+        let same = self
+            .side
+            .tasks
+            .get(&u)
+            .and_then(|t| t.build)
+            .is_some_and(|(d, p)| d == def && (from == "lab" || p.d2(&pos) <= foot));
+        // and an economy order is of a kind the split gave this builder (`split`), a plant's is the unit command gave it
+        // (`next_phase`): the task above is filled from the orders, the share was decided before any of them went out
+        let same = same && (!matches!(from, "job" | "lab") || self.shares.get(&u).is_some_and(|s| s.contains(&def)));
+        if !same {
+            let what = self.def(def).map_or("?", |d| d.name.as_str());
+            self.apart_breach(g, u, from, &format!("{what} at ({:.0},{:.0}) is not its task in command's plan", pos.x, pos.z));
+        }
+        same
+    }
+
+    /// A unit decided apart from the side's plan: counted (the game ends on any) and logged
+    fn apart_breach(&self, g: &Game, u: i32, from: &'static str, why: &str) {
+        self.apart.set(self.apart.get() + 1);
+        g.log(&format!(
+            "[ANV-APART] f={} #{u} {} ordered by {from}: {why}",
+            g.frame,
+            self.world.own.get(&u).and_then(|o| self.def(o.def)).map_or("?", |d| d.name.as_str()),
+        ));
+    }
+}

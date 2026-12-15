@@ -4,7 +4,7 @@ use crate::brain::Brain;
 use crate::brain::econ::{Eco, Pick, TimeOnDrop, energy_rate, exposure};
 use crate::brain::jobs::{JobCtx, Then};
 use crate::defs::Def;
-use crate::game::Game;
+use crate::game::{Game, Vec3};
 
 impl Brain {
     /// An extractor on each open spot: the metal it keeps over the horizon, held against the raids
@@ -14,10 +14,18 @@ impl Brain {
         let mexes = &mut cx.mexes;
         if d.is_mex() {
             let ext = self.extractors();
+            // a frame of ours priced where it stands (`builds_on`): its spot alone is weighed, closed to all but it
+            let framed = self.frame_up.get().filter(|f| f.0 == opt && f.2).map(|f| f.1);
+            // and the spot a builder walks to, asked whether it still pays (`weigh_free`): that spot alone is weighed, open
+            // as any other. Asked as a kind, the answer was the kept least bad spot or one nearer on the way, so the one
+            // walked to read `no job of it now` and the builder turned round: 23 of 101 such looks at extractors in sims
+            // vx1-vx4, among them the Construction Bot #2113's (5504,3888), `v=450` when ordered (the unfinished stop at 11:21)
+            let walked = self.frame_up.get().filter(|f| f.0 == opt && !f.2).map(|f| f.1);
+            let on_spot = (d.xsize.max(d.zsize) * 8) as f32;
             let open: Vec<bool> = self
                 .spots
                 .iter()
-                .map(|s| self.spot_open_in(g, s, opt, &ext))
+                .map(|s| framed.map_or_else(|| self.spot_open_in(g, s, opt, &ext), |p| p.d2(&s.pos) < on_spot.max(g.extractor_radius())))
                 .collect();
             // the income of the spots still open: what a constructor's time goes to, one after another
             let open_m: f32 = self
@@ -27,7 +35,51 @@ impl Brain {
                 .filter(|(_, o)| **o)
                 .map(|(s, _)| s.metal * d.extracts)
                 .sum();
-            for (si, (s, &is_open)) in self.spots.iter().zip(&open).enumerate() {
+            // a builder that found every spot a loss has the same answer until the spots' news (`spots_lost`): its least bad
+            // one stands for them while it is open, as a player does not look over the map again after each repair. The
+            // commander under fire at its base weighed all 50 after each, 32 times in a minute (v1a42 replayed, 20:00)
+            if framed.is_none() && walked.is_none() {
+                if let Some((si, p, r)) = self.kept(&self.spots_lost, &(bid, opt)) {
+                    self.mex_brings.borrow_mut().push((opt, p.pos, r.0));
+                    if open[si] {
+                        mexes.push((out.len(), r.0, r.1, r.2, r.3));
+                        out.push(p);
+                        // the kept loss stands for every spot of this kind: the option is done with
+                        return Then::NextOption;
+                    }
+                }
+            }
+            // the spot of each pick below, for `spots_lost`
+            let mut spot_of: Vec<(usize, usize)> = Vec::new();
+            // the spots are weighed from the nearest out, and one behind a spot worth taking is left for later: where that
+            // one is nearer to the builder, nearer to this spot than the builder is, and brings as much, it is taken on the
+            // way and this spot weighed from there, as a player takes the extractors in the order they come. At most about
+            // six stay for a builder, those that lie in different directions (two that stay stand at least 60 degrees
+            // apart). Every open spot of the map was weighed for every builder at every pick: 2,415 a game minute, each
+            // with its walk, hold, raid and retake (v1a42 replayed, 21:00)
+            let mut near: Vec<(usize, f32)> = self.spots.iter().enumerate().map(|(i, s)| (i, o.pos.d2(&s.pos))).collect();
+            near.sort_by(|x, y| x.1.total_cmp(&y.1).then(x.0.cmp(&y.0)));
+            let mut worth: Vec<(Vec3, f32, f32)> = Vec::new();
+            // and one behind a spot that is a loss is a worse one, left out: the walk there is longer, it brings no more, it
+            // lies nearer their base and no fighter of ours is nearer to it. What makes the near one a loss (the raid that
+            // comes, the frame shot, the builder at risk) only grows on the way there, and a player who can't hold the next
+            // extractor does not weigh the ones past it. With every spot a loss nothing was behind a spot worth taking and
+            // each builder weighed the whole map: 2,092-2,442 spots a game minute (v1a42 replayed, 13:00-15:00)
+            // (place, distance from the builder, what it brings, distance to their base, to our nearest fighter, open)
+            let mut lost: Vec<(Vec3, f32, f32, f32, f32, bool)> = Vec::new();
+            let lists = self.own_lists();
+            let guard_at = |p: Vec3| lists.fighters.iter().map(|f| f.0.d2(&p)).fold(f32::INFINITY, f32::min);
+            for (si, away) in near {
+                let (s, is_open) = (&self.spots[si], open[si]);
+                if framed.is_some() && !is_open {
+                    continue;
+                }
+                if walked.is_some_and(|p| p.d2(&s.pos) >= on_spot.max(g.extractor_radius())) {
+                    continue;
+                }
+                if framed.is_none() && walked.is_none() && worth.iter().any(|w| w.1 < away && w.0.d2(&s.pos) < away && w.2 >= s.metal) {
+                    continue;
+                }
                 // an extractor of ours that makes less than this one is a spot too: built over, it makes the difference
                 // (a player's advanced constructors go to their extractors first; rs077: BARb's advanced lab at 13:39,
                 // Mohos from 17:00, 12 by 26:00 and income 162.6 against our 57.1 - we had no such job, so an advanced
@@ -37,7 +89,7 @@ impl Brain {
                 // "exclude upgrading mexes"); sent to the spot's centre, every Moho order was refused (vs100: 58 of 58
                 // `[ANV-DROP] ... armmoho`, `never held`; vs101: 6 Moho frames all game). Players' Mohos stand on their
                 // extractor: 1,108 of 1,351 at distance 0 (`built`, runs/replays.db, armmex/cormex then armmoho/cormoho)
-                let mut site = if is_open { self.mex_place(g, s, d, o.pos) } else { s.pos };
+                let mut site = if let Some(p) = framed { p } else if is_open { walked.unwrap_or_else(|| self.mex_place(g, s, d, o.pos)) } else { s.pos };
                 let old = if is_open {
                     None
                 } else {
@@ -53,12 +105,30 @@ impl Brain {
                                 .iter()
                                 .any(|c| c.1.d2(&s.pos) < r.max(g.extractor_radius())) =>
                         {
+                            // and none where a second one of ours stands at the spot: the gadget looks at every
+                            // extractor within the radius, so the order is refused whichever it names. The Moho at
+                            // (5664,768), over a raised enemy extractor with an Exploiter of ours 93 off, left its
+                            // builder #4521 with no order (sim vh5, the idle stop at 20:43)
+                            if ext.ours.iter().any(|p| p.0 != q.0 && p.0.d2(&s.pos) < g.extractor_radius()) {
+                                continue;
+                            }
                             site = q.0;
                             self.def(q.1)
                         }
                         _ => continue,
                     }
                 };
+                // what it brings, over our own extractor the difference (below)
+                let gm = s.metal * (d.extracts - old.map_or(0.0, |od| od.extracts));
+                let (foe_at, guard) = (s.pos.d2(&self.enemy_home), guard_at(s.pos));
+                if framed.is_none()
+                    && walked.is_none()
+                    && lost.iter().any(|w| {
+                        w.5 == is_open && w.1 < away && w.0.d2(&s.pos) < away && w.2 >= gm && foe_at <= w.3 && guard >= w.4
+                    })
+                {
+                    continue;
+                }
                 let _m0 = TimeOnDrop::new(self, "mex.walk");
                 let tt = self.travel_secs(g, b, o.pos, site);
                 drop(_m0);
@@ -69,13 +139,7 @@ impl Brain {
                 // overflowing metal is answered by a spender (a lab, valued by what it makes), not by fewer
                 // extractors: the income counts in full, at what a metal is worth now
                 // (over our own extractor: what it adds to it, and the old one's yield is lost while the new goes up)
-                let (gm, ge) = match old {
-                    Some(od) => (
-                        s.metal * (d.extracts - od.extracts),
-                        energy_rate(d, g) - energy_rate(od, g),
-                    ),
-                    None => (s.metal * d.extracts, energy_rate(d, g)),
-                };
+                let ge = energy_rate(d, g) - old.map_or(0.0, |od| energy_rate(od, g));
                 let idle = old.map_or(0.0, |od| s.metal * od.extracts * eco.p_m * tb);
                 let gain = gm * eco.p_m;
                 let left = (h - tt - tb).max(0.0);
@@ -128,6 +192,11 @@ impl Brain {
                 // most it can add down, and none once that can't beat the best pair found: each was a hold worked out at
                 // every spot news, 5 of every 7 holds a spot's facts asked (v1a42 replayed to 21:00, `held.*` 6,179 calls
                 // a game minute against 1,800)
+                // - its metal at the price of the extractor's metal, as the pick's value prices both after this kind
+                // (econ.rs, over `mexes`). Counted at 1 against a gain at pM, the dearest tower read nearly free just when
+                // metal was scarcest, was attached, and its price then sank the extractor: sim vu1 f=9676, pM=64.8,
+                // `armmex@1968,3296 v=-120597 pair=armguard`, about 30,000 alone; no extractor from 4:40 to 10:12, 11.2
+                // metal/s, three builders helping an unfed lab, lost at 13:32
                 let mut can: Vec<(f32, usize, &Def, f32, f32)> = f
                     .towers
                     .iter()
@@ -139,7 +208,7 @@ impl Brain {
                         let (k0, k1) = (kept_at(first, 0.0), kept_at(first, 1.0));
                         let most = if gain >= 0.0 { k0.max(k1) } else { k0.min(k1) };
                         let v_t = t.value(ev);
-                        Some((gain * (most - kept) - v_t.min(2.0 * v_t), i, t, tb_t, first))
+                        Some((gain * (most - kept) - v_t.min(2.0 * v_t) * eco.p_m, i, t, tb_t, first))
                     })
                     .collect();
                 can.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)));
@@ -151,7 +220,7 @@ impl Brain {
                     let held_t = self.spot_held_memo(s.pos, d, &f.raid, f.raid_hp, held, Some(t));
                     let kept_t = kept_at(first, held_t);
                     let cost = t.value(ev) * (1.0 + (1.0 - held_t));
-                    let extra = gain * (kept_t - kept) - cost;
+                    let extra = gain * (kept_t - kept) - cost * eco.p_m;
                     // the first in the builder's options among equals, as when they were weighed in that order
                     if extra > 0.0 && pair.as_ref().is_none_or(|p| extra > p.0 || (extra == p.0 && i < best_i)) {
                         pair = Some((extra, kept_t, cost, tb_t, t, held_t));
@@ -203,7 +272,9 @@ impl Brain {
                     0.0
                 };
                 // the builder is at risk too (when a raider can first be there, and its own hold: `mex_facts_at`)
-                let (reach, own) = (f.reach, or_whole(f.own));
+                // - one we see comes when it is this spot's turn, from where it is once the builder stands here: the ground is
+                // empty until then (`raid_turn`)
+                let (reach, own) = (self.raid_come(g, s.pos, (ready, raider), tt, o.pos), or_whole(f.own));
                 // and the commander is the one unit their whole army comes for: where its death ends the game, a raid
                 // the spot's guard beats is not the fight it meets - the share it is held at is the whole army's
                 // (rs075: armcom at (3636,2891), 2100 out, `held=1.00 ... risk=72` against the raid mix, killed by
@@ -248,6 +319,32 @@ impl Brain {
                 // record and its hold against their whole raid (above); the walk and where it stands are `com_risk_rel`'s
                 let risk = self.at_stake(g, eco, b) * ((1.0 - held_b) * exposure(reach, tt + tb)).max(spot_met);
                 drop(_r4);
+                // a foe there before it is done meets the frame, not the extractor: its few hit points, and what of ours is in
+                // time for those (`spot_held` with the frame's health by then), as every other building's frame is weighed
+                // (econ.rs, `frame_risk`). One that dies yields nothing and its metal is lost: what the spot brings once it is
+                // ours again is a later trip's, not this one's. Weighed by the standing extractor's hold alone, a Construction
+                // Aircraft was sent to (3856,960), `held=1.00 met=0.00 v=907`, with the Grunt #3913 on radar 740 from it, 9 s
+                // away against 43 s of flight and building: the Grunt stood on the spot and shot 4 frames as each appeared, and
+                // the aircraft went on to the next spot under fire (sim vq1 f=24768-25035, the unfinished stop at 14:04; over
+                // vo1-12 and vq1-6, 254 extractor frames killed against 1,330 finished, up to 10 at one spot)
+                // (asked only of a spot whose metal is worth its cost with the frame standing: at any price of metal the
+                // others are a loss already)
+                let pays = gm * kept > paid + rebuild + (risk + idle) / eco.p_m.max(f32::EPSILON) + guard_m;
+                let (kept, lost_f, won_f) = if !towered && reach < tt + tb && pays {
+                    let done = ((reach - tt) / tb.max(f32::EPSILON)).clamp(0.0, 1.0);
+                    let frame = crate::brain::FrameMeet::new(d.health, tt, tb, reach);
+                    // an armed builder (the commander) fights for its own frame
+                    let w = if b.is_armed() {
+                        self.spot_held(s.pos, d, &f.raid, f.raid_hp, whole, Some(frame), Some(bid), None)
+                    } else {
+                        self.frame_held_memo(s.pos, d, &f.raid, f.raid_hp, whole, frame)
+                    };
+                    (kept * w, d.value(ev) * done * (1.0 - w), w)
+                } else {
+                    (kept, 0.0, 1.0)
+                };
+                // the cost of one that dies is what went in by then (`lost_f`); of one that stands, the whole
+                let paid = paid * won_f + lost_f;
                 // its energy over the time it stands: an upkeep is met by building the energy for it, which a player
                 // does rather than skip the extractor - the shortage's price holds only until that producer stands
                 // (rs179 0:36: `pE=15.078`, the first extractor `v=-5622` for its upkeep at that price over 132 s, a
@@ -255,9 +352,18 @@ impl Brain {
                 let ge = self.energy_flow(b, g, eco, ge, kept);
                 drop(_m5);
                 let _m6 = TimeOnDrop::new(self, "mex.note");
-                let v = gain * kept + ge - paid - rebuild - risk - idle - guard_m;
+                // (its metal costs at the metal's price, as the pick's value has them: at 1, a spot that is a loss read worth
+                // taking and hid the ones behind it, `worth`)
+                let v = gain * kept + ge - (paid + rebuild + guard_m) * eco.p_m - risk - idle;
+                // (an extractor built over ours hides no open spot: it brings only the difference)
+                if v > 0.0 && is_open {
+                    worth.push((s.pos, away, s.metal));
+                } else if v <= 0.0 {
+                    lost.push((s.pos, away, gm, foe_at, guard, is_open));
+                }
                 // (its metal kept, its energy, and what it costs in metal: the extractor, its rebuild, the builder at risk and the
                 // yield stopped while it goes up - each priced below at the same price as its metal)
+                spot_of.push((out.len(), si));
                 mexes.push((
                     out.len(),
                     gm * kept,
@@ -275,7 +381,8 @@ impl Brain {
                     - rebuild
                     - (risk + idle) / eco.p_m.max(f32::EPSILON)
                     - guard_m;
-                let note = format!("[up={} gm={gm:.1} kept={kept:.0}/{left:.0} safe={safe:.0} held={held:.2} back={back:.0} won={won:.2} met={spot_met:.2} tw={} risk={risk:.0} arr={arrive:.0} raid={:.1}{guard_note}]", old.is_some() as u8, towered as u8, raid_s.iter().map(|r| r.1).sum::<f32>());
+                let note = format!("[up={} gm={gm:.1} kept={kept:.0}/{left:.0} safe={safe:.0} held={held:.2} frame={won_f:.2} back={back:.0} won={won:.2} met={spot_met:.2} tw={} risk={risk:.0} arr={arrive:.0} raid={:.1}{guard_note} rh={:.0} rt={:.0} tt={tt:.0} tb={tb:.0}]", old.is_some() as u8, towered as u8, raid_s.iter().map(|r| r.1).sum::<f32>(), reach, self.raid_turn(g, s.pos, tt, o.pos));
+                self.mex_brings.borrow_mut().push((opt, site, gm * kept));
                 out.push(Pick {
                     def: opt,
                     pos: site,
@@ -286,7 +393,16 @@ impl Brain {
                     note,
                     from: 0.0,
                     pair: pair.as_ref().map(|p| (p.4.id, p.3, p.0, p.5)),
+                    risk: risk + gain * (left - kept).max(0.0),
                 });
+            }
+            // all a loss: the least bad, by the metal it keeps less its cost, stands for them until the spots' news (above)
+            if framed.is_none() && walked.is_none() && worth.is_empty() && !out.iter().any(|p| p.def == opt && p.value > 0.0) {
+                let rows = &mexes[mexes.len() - spot_of.len()..];
+                let least = rows.iter().zip(&spot_of).filter(|(_, s)| open[s.1]).max_by(|a, b| (a.0.1 - a.0.3).total_cmp(&(b.0.1 - b.0.3)));
+                if let Some((r, &(i, si))) = least {
+                    self.keep(&self.spots_lost, (bid, opt), (si, out[i].clone(), (r.1, r.2, r.3, r.4)));
+                }
             }
             // an extractor is weighed by this kind alone: its spots priced, the option is done with
             return Then::NextOption;

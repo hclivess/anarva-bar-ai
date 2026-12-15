@@ -138,7 +138,7 @@ flowchart LR
 | `[ANV-HUNT] end` | army.rs:1291 | `#hunter on #raider <reason>` | [army.md](army.md) |
 | `[ANV-RAIDP] sent` | army.rs:2033 | `n= of <free> to (x,z) v= <note>`: a raiding party sent at an extractor of theirs we know, its walk round their towers | [army.md](army.md) |
 | `[ANV-RAIDP] end` | army.rs:1764, 1652 | `n= at (x,z) spot (x,z): beaten where it stands\|the target is gone`; `the party is dead` | [army.md](army.md) |
-| `[ANV-RAIDP] none` | army.rs:2057 | `free= towers= buildings= extractors= on spots= lost at= worth under loss=`: why no party went | [army.md](army.md) |
+| `[ANV-RAIDP] none` | army.rs:2057 | `free= towers= buildings= extractors= on spots= lost at= worth under loss= why: no search kept\|freed= gone= new=`: why no party went, and what changed since the last search | [army.md](army.md) |
 | `[ANV-RAIDP] killed` | mod.rs:4352 | `#id <name> at (x,z): the nearest member d off`: a building of theirs killed while a party was out | [army.md](army.md) |
 | `[ANV-WEDGED]` | army.rs:2241, 1852 | `#u <name> at (x,z) moved d of D (speed x delay) from (x,z), N short of (x,z)`; `#u free` | [army.md](army.md) |
 | `[ANV-SCOUT] send` | army.rs:2510 | `<name>#id to (x,z) t= cost= guessed= seen= looked=` | [scouting.md](scouting.md) |
@@ -146,6 +146,8 @@ flowchart LR
 | `[ANV-COVER]` | army.rs (`check`) | each minute: `radar=lit/all radars= dark= look= theirs=`: the metal of our buildings inside a radar of ours over all of it, the radars standing, the buildings outside every radar, the seconds since a building of theirs was last in sight (-1: never) and how many of theirs we know. Read by `tools/decision_gate.py` (`scouting`, `radar`) |
 | `[ANV-CARE]` | army.rs (`check`) | each minute: `mex= hurt= hurt_n= builders= repairing= reclaiming= idle= rez= turned= stance=`: (`turned`: their units of kinds we lost over what we lost of those kinds, by metal) our extractors standing, the metal of hit points missing on finished things not hit for a minute and their count, our builders outside the army and how many repair, reclaim (or raise) or have no job, our resurrectors, the army's stance. Read by the `extractors`, `repair`, `idle` and `wrecks` gates |
 | `[ANV-GO]` | econ.rs (`issue_job_as`) | every job given: `u= <kind>@x,z v= [held]`. Read by `tools/decision_gate.py` (`decide`: a decision carried out and no job given for it) |
+| `[ANV-UNFINISHED]` | game.rs (`count_open`) | a 4th build order to one unit inside a game minute with none of its buildings finished meanwhile: `u= 4 builds ordered in N frames, none finished: <def>@x,z:f<frame> > ...`. A hard gate: it ends the game (`tools/stop_gates.py` unfinished) |
+| `[HARNESS] idle` | zz_ai_test_harness.lua (`watchIdle`), examples/play.rs | a unit that can work with nothing to do for 2 s, once a spell: `f= team= u= <def>@x,z since=<frame>`. Never a lab being reclaimed. A hard gate on ours: it ends the game (`tools/stop_gates.py` idle) |
 | `[ANV-FOES]` | army.rs:5539 | each minute: `n= [name#id@x,z:seen L R ...]`, every enemy fighter we keep, with its last sighting and whether it is in sight (L) or on radar (R) | [army.md](army.md) |
 
 The army's `[ANV-FORM]`, `[ANV-POST]` and `[ANV-SKIP]` lines are collected during a run and written when it ends.

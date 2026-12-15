@@ -11,7 +11,7 @@ impl Brain {
     /// too close to an ally, out of the box...) taken. Otherwise, or with no box or no commander def, the engine's start.
     /// Logs the candidates, the chosen value against the engine's default, the path lengths from it and the search's time
     pub fn choose_start(&self, g: &mut Game) -> Vec3 {
-        let fallback = g.start_pos();
+        let fallback = self.home;
         // 2: chosen in game; any other start type is the engine's (fixed or random) and ours is already set
         if self.setup.start_type != 2 {
             return fallback;
@@ -43,10 +43,16 @@ impl Brain {
         let n = vals.len();
         // the best the game allows, as a player sees a refused spot and takes the next (best first, so the checks stop at
         // the first allowed: a handful of questions, not one per candidate)
-        let close = g.game_param("tooCloseToSpawn", 0.0);
+        let close = g.start_close();
         let mut best = (f32::MIN, rect.center());
         for (v, c, _) in &vals {
-            match refused(self, g, rect, com, &self.ally_starts, close, *c) {
+            // what stands on the spot is read for the spots weighed best only, so this look at the world comes after the
+            // weighing; the choice is made on what it found
+            let why = {
+                let _reader = crate::cause::Reader::new();
+                refused(self, g, rect, com, &self.ally_starts, close, *c)
+            };
+            match why {
                 None => {
                     best = (*v, *c);
                     break;
@@ -143,7 +149,7 @@ impl Brain {
         n: usize,
         look: f32,
     ) -> Vec<(f32, Vec3)> {
-        let close = g.game_param("tooCloseToSpawn", 0.0);
+        let close = g.start_close();
         let mut placed: Vec<(f32, Vec3)> = Vec::new();
         for k in 0..n {
             let allies: Vec<Vec3> = placed.iter().map(|p| p.1).collect();
@@ -525,6 +531,20 @@ fn value_why(
         step_memo.borrow_mut()[a * n + i] = Some(v);
         v
     };
+    // the least that step can take: the build and the straight line less the reach (over the ground model no walk is
+    // shorter than the straight line, `walk_len_in`; the engine's own path stops a reach short of the place too). A place
+    // whose deadline falls before even that is refused with no walk read: each leg was walked to find it late, 7,292 legs
+    // between places at the start of g8v8b t0
+    let known = com.path_type < 0 || ground_of(b, g).knows(com.path_type);
+    let st_least = |a: usize, i: usize| -> f32 {
+        let from = if a == n { c } else { &items[a].0 };
+        let walk = if known {
+            (from.d2(&items[i].0) - com.build_distance).max(0.0) / com.speed.max(f32::EPSILON)
+        } else {
+            least_s(com, from, &items[i].0)
+        };
+        items[i].2 / com.build_speed.max(f32::EPSILON) + walk
+    };
     // what taking a place adds over leaving it (to the constructor or to them): a place both sides reach is worth to the
     // start what the first side's lead earns, from when the first side builds it to when the other side could stand on
     // it. Past that it is fought over by the armies whichever start was taken, so no start buys it. Counted as held to the
@@ -553,6 +573,9 @@ fn value_why(
               rest: &mut dyn Iterator<Item = usize>|
      -> Option<f32> {
         for i in rest {
+            if clock + st_least(at, i) >= lim[i] {
+                return None;
+            }
             clock += st(at, i);
             let g = gain(i, clock);
             if clock >= lim[i] || g <= 0.0 {
@@ -950,22 +973,48 @@ fn their_times_search(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h
 /// stop once the next one's least can't beat the best walk found; a place their side can't build before the horizon
 /// even at its least counts as never (as `lim` and `left_to` read it: past `h` is the same as never). Every box point
 /// to every place was 1,296 path questions a place on Supreme Isthmus (rs276)
-fn box_walks(b: &Brain, _g: &Game, their: &Def, pts: &[Vec3], items: &[Item], h: f32, walk: &dyn Fn(&Def, &Vec3, &Vec3) -> f32) -> Vec<f32> {
+/// And no box point's walk is shorter than the least of them all, read off one search outward from the whole box
+/// (`flood_from`): the point that walks it is read first, and the look ends at a walk that meets that least. By the
+/// straight line alone a place behind a slope had every box point nearer than its detour read: 9,259 walks for 437
+/// places, 21 a place (g8v8b t0 replayed, 1:00)
+fn box_walks(b: &Brain, g: &Game, their: &Def, pts: &[Vec3], items: &[Item], h: f32, walk: &dyn Fn(&Def, &Vec3, &Vec3) -> f32) -> Vec<f32> {
     {
         {
             let build_s = |it: &Item| it.2 / their.build_speed.max(f32::EPSILON);
-            items
+            // (the field to each place their commander can build at before the horizon: the same its walks are read off)
+            let in_time = |it: &Item| pts.iter().any(|q| least_s(their, q, &it.0) + build_s(it) < h);
+            let fields: Vec<_> = items
                 .iter()
                 .map(|it| {
+                    let ground = their.path_type >= 0 && ground_of(b, g).knows(their.path_type) && in_time(it);
+                    ground.then(|| walk_field(b, g, their.path_type, it.0)).flatten()
+                })
+                .collect();
+            let (w, hh) = (ground_of(b, g).w, ground_of(b, g).h);
+            let flood = fields.iter().flatten().next().map(|(co, _)| {
+                let _t = super::econ::TimeOnDrop::new(b, "start.flood");
+                let parts: std::collections::BTreeSet<u32> = fields.iter().flatten().flat_map(|(_, f)| co.parts_of(f)).collect();
+                (co.clone(), co.flood_from(w, hh, pts, &parts.into_iter().collect::<Vec<_>>()))
+            });
+            items
+                .iter()
+                .zip(&fields)
+                .map(|(it, f)| {
                     let mut near: Vec<(f32, usize)> =
                         pts.iter().enumerate().map(|(k, q)| (least_s(their, q, &it.0), k)).collect();
                     near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
                     if near.first().is_none_or(|n| n.0 + build_s(it) >= h) {
                         return f32::INFINITY;
                     }
+                    // the least any box point walks there, in `walk_s_read`'s terms, and the point that does
+                    let least = flood.as_ref().zip(f.as_ref()).and_then(|((co, fl), (_, f))| co.least_to(fl, f, it.0)).map(|(l, k)| {
+                        ((l - 2.0 * their.build_distance).max(0.0) / their.speed.max(f32::EPSILON), k as usize)
+                    });
+                    let floor = least.map_or(near[0].0, |l| l.0.max(near[0].0));
+                    let first = least.map(|l| (near[0].0, l.1));
                     let mut best = f32::INFINITY;
-                    for (lb, k) in near {
-                        if lb >= best {
+                    for (lb, k) in first.into_iter().chain(near.iter().copied().filter(|x| first.is_none_or(|f| f.1 != x.1))) {
+                        if lb >= best || best <= floor {
                             break;
                         }
                         best = best.min({ let _t = super::econ::TimeOnDrop::new(b, "start.box"); walk(their, &pts[k], &it.0) });
@@ -1413,8 +1462,7 @@ fn walk_field(
         match kept {
             Some(c) => c,
             None => {
-                // the engine's low-resolution path estimator's block: 32 heightmap squares, 16 of the slope map's (engine
-                // fact); against the engine's answers no finer block came closer (8: 78% within 10% in 13.5 s, 4: 75%).
+                // blocks of 32 heightmap squares, 16 of the slope map's: measured against the engine's answers no finer block came closer (8: 78% within 10% in 13.5 s, 4: 75%).
                 // A move type with no pieces is kept as none too: a fact of the ground, read once
                 let t_co = std::time::Instant::now();
                 let c = ground.coarse(pt, 2 * super::ground::BLOCK).map(std::rc::Rc::new);

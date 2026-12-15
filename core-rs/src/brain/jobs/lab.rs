@@ -130,6 +130,10 @@ impl Brain {
                     };
                     for found in [found] {
                         let Some((p, facing, note)) = found else {
+                            // ground not read yet is no refusal: the pick goes on when it is
+                            if self.budget.cut() {
+                                continue;
+                            }
                             // no lab site on the ground we hold: said in the builder's `no job of` line
                             self.kind_why.borrow_mut().insert(opt, format!("nolabsite[r={r:.0}]"));
                             continue;
@@ -287,6 +291,17 @@ impl Brain {
                 } else {
                     0.0
                 };
+                // - and the lab's own metal is moved from the same labs, as much of it as the flow is (`disp / flow`): it costs
+                // what they make of a metal where that is more than the metal's price. Priced at pM alone while the units
+                // were worth 1.7 of it a metal, an Advanced Bot Lab whose fighters are 2.5 a metal read v=12128 at 10:24 on
+                // 46 metal a second, its 2,600 metal at 1 (sim wm1 f=18738 `made=109792 kept=75341 pM=6.91`): it made no
+                // Advanced Construction Bot and our extractors stood at 11-12 from 6:00 to 15:00 against their 34
+                let kept_m = if disp > 0.0 && left > 0.0 { kept / (disp * left) } else { 0.0 };
+                let cost_left = cost_left
+                    + (kept_m - eco.p_m).max(0.0)
+                        * (d.cost_m - eco.spill_m).max(0.0)
+                        * (1.0 - done_part)
+                        * (disp / flow.max(f32::EPSILON)).min(1.0);
                 // the moved metal leaves our lab only once the new one is done (tt + tb): until then our lab spends it,
                 // so both are valued over that same window, and with the same energy: the free energy is the
                 // economy's, which our lab draws as well as a new one (given to the new lab alone, it made more units
@@ -421,7 +436,7 @@ impl Brain {
                         planned_e = (dm, de);
                     }
                 }
-                let note = format!("[{lab_note} frame={done_part:.2} alt={alt:.0} tur={turret:.2} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} eBought={e_bought:.0} made={made:.0} split={} stakes={:.0} us={:.0} en={:.0}{eyes_note}]", b.build_speed + spare, split_own, crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
+                let note = format!("[{lab_note} frame={done_part:.2} alt={alt:.0} tur={turret:.2} cost={cost_left:.0} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} eBought={e_bought:.0} made={made:.0} split={} stakes={:.0} us={:.0} en={:.0}{eyes_note}]", b.build_speed + spare, split_own, crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
                 out.push(Pick {
                     def: opt,
                     pos,
@@ -431,7 +446,7 @@ impl Brain {
                     what: "lab",
                     note,
                     from: 0.0,
-                    pair: None,
+                    pair: None, risk: 0.0,
                 });
             }
         }

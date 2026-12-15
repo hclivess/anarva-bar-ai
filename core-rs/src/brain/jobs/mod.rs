@@ -7,7 +7,7 @@ mod energy;
 mod jammer;
 mod lab;
 mod mex;
-mod nano;
+pub(crate) mod nano;
 mod pulse;
 mod radar;
 mod tower;

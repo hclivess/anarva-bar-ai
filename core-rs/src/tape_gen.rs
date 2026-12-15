@@ -8897,7 +8897,10 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.UnitDef_getBuildSpeed = Some(w_UnitDef_getBuildSpeed);
     c.UnitDef_getReclaimSpeed = Some(w_UnitDef_getReclaimSpeed);
     c.UnitDef_getResurrectSpeed = Some(w_UnitDef_getResurrectSpeed);
+    c.UnitDef_getMaxHeightDif = Some(w_UnitDef_getMaxHeightDif);
     c.UnitDef_getMinWaterDepth = Some(w_UnitDef_getMinWaterDepth);
+    c.UnitDef_getWaterline = Some(w_UnitDef_getWaterline);
+    c.UnitDef_getMaxWaterDepth = Some(w_UnitDef_getMaxWaterDepth);
     c.UnitDef_getArmorType = Some(w_UnitDef_getArmorType);
     c.UnitDef_FlankingBonus_getMode = Some(w_UnitDef_FlankingBonus_getMode);
     c.UnitDef_FlankingBonus_getDir = Some(w_UnitDef_FlankingBonus_getDir);
@@ -8916,6 +8919,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.UnitDef_isAbleToAttack = Some(w_UnitDef_isAbleToAttack);
     c.UnitDef_isAbleToAssist = Some(w_UnitDef_isAbleToAssist);
     c.UnitDef_getMaxAcceleration = Some(w_UnitDef_getMaxAcceleration);
+    c.UnitDef_getYardMap = Some(w_UnitDef_getYardMap);
     c.UnitDef_getXSize = Some(w_UnitDef_getXSize);
     c.UnitDef_getZSize = Some(w_UnitDef_getZSize);
     c.UnitDef_isAbleToCloak = Some(w_UnitDef_isAbleToCloak);
@@ -8927,6 +8931,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.UnitDef_isNeedGeo = Some(w_UnitDef_isNeedGeo);
     c.UnitDef_isAbleToResurrect = Some(w_UnitDef_isAbleToResurrect);
     c.UnitDef_isAbleToCapture = Some(w_UnitDef_isAbleToCapture);
+    c.UnitDef_isLevelGround = Some(w_UnitDef_isLevelGround);
     c.UnitDef_getMaxThisUnit = Some(w_UnitDef_getMaxThisUnit);
     c.UnitDef_getBuildOptions = Some(w_UnitDef_getBuildOptions);
     c.UnitDef_getCustomParams = Some(w_UnitDef_getCustomParams);
@@ -8987,13 +8992,16 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.Map_getGravity = Some(w_Map_getGravity);
     c.Map_getWaterDamage = Some(w_Map_getWaterDamage);
     c.Map_getSpeedModMap = Some(w_Map_getSpeedModMap);
-    c.Map_isPossibleToBuildAt = Some(w_Map_isPossibleToBuildAt);
-    c.Map_findClosestBuildSite = Some(w_Map_findClosestBuildSite);
     c.getFeatureDefs = Some(w_getFeatureDefs);
     c.FeatureDef_getName = Some(w_FeatureDef_getName);
     c.FeatureDef_getContainedResource = Some(w_FeatureDef_getContainedResource);
     c.FeatureDef_getReclaimTime = Some(w_FeatureDef_getReclaimTime);
+    c.FeatureDef_isReclaimable = Some(w_FeatureDef_isReclaimable);
     c.FeatureDef_isBlocking = Some(w_FeatureDef_isBlocking);
+    c.FeatureDef_isGeoThermal = Some(w_FeatureDef_isGeoThermal);
+    c.FeatureDef_getXSize = Some(w_FeatureDef_getXSize);
+    c.FeatureDef_getZSize = Some(w_FeatureDef_getZSize);
+    c.getFeatures = Some(w_getFeatures);
     c.getFeaturesIn = Some(w_getFeaturesIn);
     c.Feature_getDef = Some(w_Feature_getDef);
     c.Feature_getReclaimLeft = Some(w_Feature_getReclaimLeft);

@@ -33,6 +33,9 @@ pub struct Own {
     pub job_frame: i32,
     /// metal/s this builder spends on its job: the job's metal over the seconds it is busy with it (walk + build)
     pub spend: f32,
+    /// its build job as it was ordered: what it was worth then, and the share of that taken off for their raids and
+    /// towers (`Pick::risk`). A foe seen later is weighed by what it adds to that share (`Brain::foe_undoes`)
+    pub worth: (f32, f32),
     /// what one metal put into the job turns into (its value over its cost, picked against the other jobs)
     pub vpm: f32,
     pub pos: Vec3,
@@ -41,7 +44,18 @@ pub struct Own {
     pub rest: i32,
     /// the read at which its place was last asked (`refresh`): one far from every foe is asked every other read
     pub read: i32,
+    /// its motion a frame between the last two places read of it, none while it stands (`refresh`): what every reader of
+    /// our units' speed uses, with no question of its own
+    pub vel: Vec3,
+    /// the read at which it was last known to be at `pos` (`refresh`: read there, or at rest with nothing to move it)
+    pub pos_at: i32,
     pub hp: f32,
+    /// a builder of ours was mending it at the last read, or its repair of it ended since (`Brain::on_idle`): its health
+    /// is asked once more when nobody mends it any longer (`refresh`)
+    pub mended: bool,
+    /// the builder that began it (the engine's creation event), -1 where that is not known: to begin a frame a builder has
+    /// to have it in reach (`Brain::builders`)
+    pub begun_by: i32,
     /// the share of it built when last read (`refresh`; 1 once finished): read again of an unfinished one only, at each
     /// world read. Read by every pick's economy, frame after frame, 4,786 of 7,129 answers a game minute were the one
     /// had: a frame nobody works on stands (rs275 replayed, 14:00, `Unit_getBuildProgress@eco`)
@@ -131,9 +145,17 @@ pub struct Enemy {
 impl Enemy {
     /// How far it may have gone since last seen: its def's speed x the time unseen (a blip of unknown def: the
     /// fastest ground unit the game has, the worst case).
+    ///
+    /// (`stood`, below, is the other case: one that wasn't going anywhere)
     pub fn uncertainty(&self, defs: &Defs, frame: i32, unknown_speed: f32) -> f32 {
         let s = defs.get(self.def).map(|d| d.speed).unwrap_or(unknown_speed);
         s * (frame - self.seen).max(0) as f32 / 30.0
+    }
+
+    /// Whether it stood still when last seen: it went less than a square of the map (8 elmos, engine fact) between two of
+    /// the engine's slow updates (15 frames, engine fact), which a blip's wandering radar error stays under too
+    pub fn stood(&self) -> bool {
+        self.vel.x.hypot(self.vel.z) * 15.0 < 8.0
     }
 }
 
@@ -157,6 +179,9 @@ pub struct World {
     /// while it stands (`Brain::own_lists`)
     pub own_gen: u64,
     pub enemies: BTreeMap<i32, Enemy>,
+    /// those of `enemies` out of sight whose last place one of ours has looked at since and found empty (`refresh`): where
+    /// they are is not known any more. Let go when seen again or dead
+    pub left: std::collections::BTreeSet<i32>,
     /// each jammer of theirs that hid a shooter: the metal of ours that died to a shooter we could not see standing within
     /// its jamming radius (`own_destroyed`), as a player sees its red circle and the shots come out of it, and the frame it
     /// was first known. Kept while it lives, through being forgotten and seen again (only its death ends it), so bounded by
@@ -183,6 +208,9 @@ pub struct World {
     /// their buildings we killed (def, frame first known): their builders' time went into them as into those standing
     /// (`Brain::update`, their commander's chain). One per building killed: bounded by what they built
     pub killed_static: Vec<(i32, i32)>,
+    /// their constructors we killed (frame first known, frame killed): each worked for them between the two
+    /// (`Brain::update`, their commander's chain). One per constructor killed
+    pub killed_builders: Vec<(i32, i32)>,
     /// enemies we saw die: an enemy gone from memory is dead only if it is here (one proven out of our sight is
     /// dropped too; rs089 logged `end #18573 on #24554 raider dead` for a Crasher that lived)
     pub died: std::collections::BTreeSet<i32>,
@@ -235,6 +263,9 @@ pub struct World {
     /// our mobile constructors (commander aside) that died: how many, and the seconds they had lived in all
     pub builder_dead: i32,
     pub builder_dead_s: f32,
+    /// the enemies our army's posts and hunts are after, set by the Brain before the read its next round decides on, and
+    /// empty at every other read: their places are read, never carried on (`refresh`)
+    pub followed: std::collections::BTreeSet<i32>,
     /// the frame of the last `refresh`: a unit not hit since keeps the health it had
     pub read_at: i32,
     /// the frame of the `refresh` before that: a unit of ours that read the same at both stood a whole read after it
@@ -249,6 +280,20 @@ pub struct World {
     /// take, as allies split the patches of a shared box by side (v2a02: both of ours planned the same patch, team 1's
     /// commander walked to (1872,1776) beside team 0's (1936,1760) site, 580 from its own start)
     pub ally_home: BTreeMap<i32, Vec3>,
+    /// units of ours a decision wants read where they stand at the next world read (`refresh` takes it empty): the
+    /// decision waits for the read instead of asking the engine itself (`Brain::builders`, a walker past its time)
+    pub wanted: std::collections::BTreeSet<i32>,
+}
+
+impl Own {
+    /// Its motion from the place it was last known at to `p`, read at `f` (`vel`); `pos` is the reader's to set
+    fn moved(&mut self, p: Vec3, f: i32) {
+        if f > self.pos_at {
+            let dt = (f - self.pos_at) as f32;
+            self.vel = Vec3 { x: (p.x - self.pos.x) / dt, y: (p.y - self.pos.y) / dt, z: (p.z - self.pos.z) / dt };
+        }
+        self.pos_at = f;
+    }
 }
 
 impl World {
@@ -256,6 +301,7 @@ impl World {
         self.own_gen += 1;
         let def = g.unit_def(id);
         let pos = g.unit_pos(id);
+        g.lands(id, def, pos);
         self.own.entry(id).or_insert(Own {
             id,
             def,
@@ -264,11 +310,15 @@ impl World {
             job: Job::None,
             job_frame: g.frame,
             spend: 0.0,
+            worth: (0.0, 0.0),
             vpm: 1.0,
             pos,
             rest: g.frame,
             read: g.frame,
+            vel: Vec3::default(),
+            pos_at: g.frame,
             hp: 0.0,
+            mended: false, begun_by: -1,
             progress: if done { 1.0 } else { g.unit_progress(id) },
             hit: -1,
             hits: Vec::new(),
@@ -402,6 +452,7 @@ impl World {
                 })
             })
         };
+        let wanted = std::mem::take(&mut self.wanted);
         for o in self.own.values_mut() {
             let Some(d) = defs.get(o.def) else {
                 o.pos = g.unit_pos(o.id);
@@ -415,7 +466,14 @@ impl World {
             if !o.done {
                 continue;
             }
-            if o.done
+            // one a decision wants, and a builder with no job (its next is picked from where it stands), is read now
+            let want = wanted.contains(&o.id);
+            // at rest only when its last place read was the one before it (`read` after `rest`): a walker skipped at the
+            // read between, below, had "not changed" either, so a builder on its way to a site stayed where it was last
+            // read until a foe or one of ours came near it (sim unfin4: #2736 held at (3136,2916) from f=20685 to 20865
+            // while it walked 210 elmos home, its danger and its next job weighed from there)
+            if !want
+                && o.read > o.rest
                 && o.rest <= prev
                 && prev < since
                 && o.hit < prev
@@ -425,7 +483,8 @@ impl World {
                 rest.push((o.id, o.pos, d.radius, d.range_ground.max(d.radius)));
                 continue;
             }
-            if o.done
+            if !want
+                && !(d.builder && o.job == Job::None)
                 && o.read == since
                 && since > prev
                 && o.hit < prev
@@ -437,6 +496,7 @@ impl World {
             }
             let p = g.unit_pos(o.id);
             o.read = f;
+            o.moved(p, f);
             if p != o.pos {
                 o.rest = f;
                 movers.push((p, d.radius + d.speed * dt, false));
@@ -467,9 +527,10 @@ impl World {
                         })
                     })
                 });
-                if near {
-                    let p = g.unit_pos(id);
-                    if let Some(o) = self.own.get_mut(&id).filter(|o| o.pos != p) {
+                let p = if near { g.unit_pos(id) } else { at };
+                if let Some(o) = self.own.get_mut(&id) {
+                    o.moved(p, f);
+                    if o.pos != p {
                         o.pos = p;
                         o.rest = f;
                     }
@@ -501,7 +562,16 @@ impl World {
                 let idle = (f - since.max(o.hit + d.idle_time)).max(0) as f32 / 30.0;
                 let hp = o.hp + d.auto_heal * secs + d.idle_heal * idle;
                 // a builder's queue read only for one still short of whole by its own healing
-                (hp < d.health && !mends(g, o.id, o.pos)).then_some(hp)
+                if hp >= d.health {
+                    return None;
+                }
+                // and asked once more after the mending: a repair that ended between two reads was never seen, so the
+                // Sentry #2631, whole again, was kept as hurt and healing by itself alone, and the builders #4465 and
+                // #5214 were sent to mend it over and over, each order over as it landed (sim wd7 f=32641-33424, the
+                // churn stop)
+                let now = mends(g, o.id, o.pos);
+                let was = std::mem::replace(&mut o.mended, now);
+                (!now && !was).then_some(hp)
             });
             if let Some(hp) = framed.or(healed) {
                 o.hp = hp;
@@ -536,6 +606,7 @@ impl World {
         for id in gone {
             g.forget_unit(id);
             if let Some(o) = self.own.remove(&id) {
+                g.falls(id);
                 g.log(&format!(
                     "[ANV-GONE] f={f} #{id} def={} at ({:.0},{:.0}) no event",
                     o.def, o.pos.x, o.pos.z
@@ -560,6 +631,8 @@ impl World {
             e.los = false;
             e.radar = false;
         }
+        let hits = g.take_hits();
+        let map = g.map_size();
         let scope_prev = crate::tape::scope_enter("w.enemies");
         for id in seen {
             let in_los = los.contains(&id);
@@ -589,8 +662,17 @@ impl World {
             // walking into sight was asked unit by unit at every read (v1a42 replayed: `Unit_getPos@w.enemies` 369,
             // 1,081, 4,148, 5,071 a game minute at 9:00, 10:00, 12:00, 13:00, of 3,417 to 10,880 questions, 63 a unit
             // in use at 13:00 where the first half's busiest minute had 50)
-            let parked = before.filter(|k| k.def >= 0 && still.is_none()).and_then(|k| {
+            // Never one our army is after (`followed`): its place is where our units are sent, however far off they are
+            // still, and it turns meanwhile. A Gator that turned south at (1132,304) was carried on north for 10 s while a
+            // post of two chased it: they were sent to (917,-47), off the map, with it at (1286,954) (sim vq3 f=8377, the
+            // `outside` stop). Nor one carried off the map: no unit leaves it, so it has turned
+            let parked = before.filter(|k| k.def >= 0 && still.is_none() && !self.followed.contains(&id)).and_then(|k| {
                 let d = defs.get(k.def)?;
+                let dt = (f - k.read) as f32;
+                let (x, z) = (k.at.x + k.vel.x * dt, k.at.z + k.vel.z * dt);
+                if d.speed > 0.0 && !((0.0..=map.0).contains(&x) && (0.0..=map.1).contains(&z)) {
+                    return None;
+                }
                 let far = d.speed * (f - k.read) as f32 / 30.0;
                 let gap = self
                     .own
@@ -684,6 +766,11 @@ impl World {
                     e.by_speed = false;
                     self.known.insert(id, d);
                 }
+                // its health bar, read for every decision of this update (`enemy_hp`): when it comes into sight, after a
+                // hit the engine told (`Game::forget_hp`), and while it is being built
+                if held.is_none_or(|k| k.building) || hits.contains(&id) {
+                    e.hp = g.unit_health(id);
+                }
                 // a finished unit is never under construction again
                 if held.is_none_or(|k| k.building) {
                     e.building = g.unit_being_built(id);
@@ -691,12 +778,29 @@ impl World {
             }
         }
         crate::tape::scope_leave(scope_prev);
+        // a place where one of theirs was last seen, now in sight of ours with nothing seen there: it has gone (read from
+        // the places already read, no question)
+        let eyes: Vec<(Vec3, f32)> =
+            self.own.values().filter(|o| o.done).filter_map(|o| defs.get(o.def).map(|d| (o.pos, d.los))).collect();
+        let enemies = &self.enemies;
+        self.left.retain(|id| enemies.get(id).is_some_and(|e| !e.los && !e.radar));
+        for e in enemies.values().filter(|e| !e.los && !e.radar && defs.get(e.def).is_some_and(|d| d.mobile)) {
+            if !self.left.contains(&e.id) && eyes.iter().any(|(p, r)| p.d2(&e.pos) <= *r) {
+                self.left.insert(e.id);
+            }
+        }
         // our allies' units, as a player sees an ally's base: the list each read (moving state), each new unit's kind and,
         // for a building, its place asked once (a building stays where it stands)
         if allies {
             let fr: std::collections::BTreeSet<i32> =
                 g.friendly_units().into_iter().filter(|id| !self.own.contains_key(id)).collect();
-            self.ally_bld.retain(|id, _| fr.contains(id));
+            self.ally_bld.retain(|id, _| {
+                let stands = fr.contains(id);
+                if !stands {
+                    g.falls(*id);
+                }
+                stands
+            });
             self.ally_mob.retain(|id| fr.contains(id));
             self.ally_home.retain(|id, _| fr.contains(id));
             for id in fr {
@@ -708,7 +812,9 @@ impl World {
                     continue;
                 }
                 if defs.get(d).is_some_and(|x| !x.mobile) {
-                    self.ally_bld.insert(id, (d, g.unit_pos(id)));
+                    let at = g.unit_pos(id);
+                    g.lands(id, d, at);
+                    self.ally_bld.insert(id, (d, at));
                 } else {
                     if defs.get(d).is_some_and(|x| x.commander) {
                         self.ally_home.insert(id, g.unit_pos(id));
@@ -719,13 +825,13 @@ impl World {
         }
     }
 
-    /// An enemy's health, asked when a decision needs it and only while it is in sight (a player reads the bar of a unit
-    /// they see); out of sight, its def's. Asked of every enemy in sight at every read before, for the commander-fight
-    /// sums alone: `Unit_getHealth@w.refresh` 3,358 of 5,496 the same answer at 19:00 (rs275 replayed). It can't be kept
-    /// until a hit: the engine tells a team only of the damage its own units deal (`CEngineOutHandler::UnitDamaged`),
-    /// never an ally's.
-    pub fn enemy_hp(&self, g: &Game, e: &Enemy, d: &crate::defs::Def) -> f32 {
-        let hp = if e.los { g.unit_health(e.id) } else { 0.0 };
+    /// An enemy's health as the world read it, while it is in sight (a player reads the bar of a unit they see); out of
+    /// sight, its def's. Read when it comes into sight and after each hit of ours (`refresh`), never by the decision: read
+    /// of every enemy in sight at every read, it was 3,358 of 5,496 the same answer at 19:00 (rs275 replayed,
+    /// `Unit_getHealth@w.refresh`). Two changes come with no event, so the number is off by them until the next hit or
+    /// sight: what it heals, and what an ally's units deal it (`CEngineOutHandler::UnitDamaged` tells only ours)
+    pub fn enemy_hp(&self, e: &Enemy, d: &crate::defs::Def) -> f32 {
+        let hp = if e.los { e.hp } else { 0.0 };
         if hp > 0.0 {
             hp
         } else {
@@ -767,7 +873,7 @@ impl World {
         self.flank.insert(id, (f, at_frame));
     }
 
-    pub fn enemy_destroyed(&mut self, defs: &Defs, id: i32) {
+    pub fn enemy_destroyed(&mut self, defs: &Defs, id: i32, frame: i32) {
         self.died.insert(id);
         self.dying.insert(id);
         self.range_now.remove(&id);
@@ -787,6 +893,9 @@ impl World {
                 }
                 if d.mobile && d.builder {
                     self.killed_builder_m += d.cost_m;
+                    if !d.commander {
+                        self.killed_builders.push((e.since, frame));
+                    }
                 }
                 if !d.mobile {
                     self.killed_static.push((d.id, e.since));
@@ -858,8 +967,14 @@ impl World {
         let aimed = self.own.get(&id).and_then(|o| {
             let e = self.enemies.get(&attacker)?;
             let ed = defs.get(e.def)?;
+            // inside a jammer of ours their radar did not have it: something we don't know of saw it, and no jammer more
+            // would have hidden it (sim wg6: 39 jammers by 30:00, 3,120 of 4,422 energy a second)
+            let hid = || {
+                self.own.values().any(|j| j.done && defs.get(j.def).is_some_and(|d| d.jammer >= defs.radar_cell && j.pos.d2(&o.pos) <= d.jammer))
+            };
             (ed.los > 0.0 && e.pos.d2(&o.pos) > ed.los
-                && !self.enemies.values().any(|s| defs.get(s.def).is_some_and(|sd| s.pos.d2(&o.pos) <= sd.los)))
+                && !self.enemies.values().any(|s| defs.get(s.def).is_some_and(|sd| s.pos.d2(&o.pos) <= sd.los))
+                && !hid())
             .then(|| (o.pos, defs.get(o.def).is_some_and(|d| d.mobile)))
         });
         if let Some((pos, mobile)) = aimed {

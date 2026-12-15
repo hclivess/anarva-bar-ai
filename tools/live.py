@@ -1710,9 +1710,10 @@ def loglines(run, tag):
 
 
 # perf_check's limits on calls a game minute (tools/perf_check.py): any one part at most once a frame (`PART_MAX`), all
-# parts together 250 a game second (`ALL_MAX`; owner, 2026-12-10)
-PART_MAX = 60 * 30
-ALL_MAX = 250 * 60
+# parts together 35,000 a game minute (`ALL_MAX`; owner, 2026-12-10, 250 a second)
+# both +20% (the owner, 2026-12-14); `ALL_MAX` then to 35,000 (owner, 2026-12-15: "move it form 18000 to 35000")
+PART_MAX = 72 * 30
+ALL_MAX = 35000
 
 def gate_view(run):
     """Every gate on this game and across every finished game (owner, 2026-12-11: "the gates are not represented well
@@ -1912,14 +1913,14 @@ def flags(D):
     over = [b for b in D.get("busy") or [] if b[2] > PART_MAX]
     if over:
         w = max(over, key=lambda b: b[2])
-        out.append({"part": "leanness", "what": f"{w[1]} ran {w[2]:,} times a game minute (limit {PART_MAX:,}, once a frame)",
+        out.append({"part": "leanness", "what": f"{w[1]} ran {w[2]:,} times a game minute (limit {PART_MAX:,}, 1.2 a frame)",
                     "evidence": f"{len(over)} minute(s) over: "
                                 + ", ".join(f"{mm(b[0] - 60)} {b[1]} {b[2]:,}" for b in over[:6]),
                     "when": mm(w[0] - 60)})
     over = [b for b in D.get("busy") or [] if len(b) > 4 and b[4] > ALL_MAX]
     if over:
         w = max(over, key=lambda b: b[4])
-        out.append({"part": "leanness", "what": f"all parts ran {w[4]:,} times a game minute (limit {ALL_MAX:,}, 250 a second)",
+        out.append({"part": "leanness", "what": f"all parts ran {w[4]:,} times a game minute (limit {ALL_MAX:,})",
                     "evidence": f"{len(over)} minute(s) over: " + ", ".join(f"{mm(b[0] - 60)} {b[4]:,}" for b in over[:6]),
                     "when": mm(w[0] - 60)})
     for key, iss, title, *_ in T.get("defs") or []:

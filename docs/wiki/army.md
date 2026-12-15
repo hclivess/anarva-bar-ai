@@ -568,8 +568,9 @@ Raiders the body cannot catch are run down by members faster than them (rs046: o
           + spots it denies: the metal of each spot in its reach x the best extractor we have or could build x the time it has stayed (rs108)
   hunt when saved > loss
   ```
-  `[ANV-HUNT] f= <name> #raider at (x,z) n= saved= loss= t= us= them= stayed=` (army.rs:1588). Each hunter gets a
-  `move` to the raider's current place every tick, with the raider set as its target (army.rs:1604).
+  `[ANV-HUNT] f= <name> #raider at (x,z) n= saved= loss= t= us= them= stayed=` (army.rs:1588). Each hunter gets one
+  attack order on the raider (`chase_unit`, mod.rs), which follows it while it is in sight or on radar. Moved to where the
+  raider stood, three Pawns took seven orders each after one Grunt (sim idle20 f=15277-15997, the churn stop at 8:53).
 
 ## Raiding party (`raid_party`, army.rs:1662)
 
@@ -608,12 +609,27 @@ with them, 2 parties.
 
 Spots are taken in order of an upper bound (worth / the quickest trip) and the search stops once no spot left can beat
 the best found. The best spot with v > 0 gets the party: `[ANV-RAIDP] f= sent n= of <free> to (x,z) v=`; with none,
-`[ANV-RAIDP] none` says why (no free member, extractors known, those no party wins at, those worth under the loss). Members
-walk the steps round the towers together: each is given the first leg only, and the next once every living member stands
+`[ANV-RAIDP] none` says why (no free member, extractors known, those no party wins at, those worth under the loss).
+
+After a search that found no party, a spot is weighed again only when what it was weighed on changed (`raid_key`,
+`raid_weighed`, `raid_free`), and the `none` line names it (`why: freed= gone= new=`):
+
+- **new:** the building is new to us.
+- **gone:** an armed one of theirs that can shoot one of ours is gone, and its reach covered the spot or the straight way
+  there from a free member.
+- **freed:** a member is free that wasn't in that search, and its own trip is short enough for the spot to pay.
+
+Before, one armed unit of theirs dead anywhere (of about 540) weighed all 534 spots again, and one dead while another
+came into sight asked nothing, as only their count was kept. g8v8b t0 replayed, 21:00-22:00: 9,017 spots weighed, then
+2,982, every order the same.
+
+Members walk the steps round the towers together: each is given the first leg only, and the next once every living member stands
 idle at this one (`raid_gather`, on the engine's idle event and on a member's death, nothing per tick): `[ANV-GATHER] f=
 n= at (x,z) -> <next leg|the spot> legs left=`. A player sends a party with a gather wait at each waypoint ("P" mode);
 the engine's gather wait reads the player's selection (Recoil `CWaitCommandsAI::GatherWait`), which an AI has none of,
-so the waiting is ours. Given the whole way queued, each walked it at its own speed and they came strung out. Ctrl-move
+so the waiting is ours. One at the leg early guards the member with the longest walk left (`[ANV-REST] ... the last of
+the raid party`) and goes on with it without an order of its own; one whose order was held when the party left is told the
+leg once its hold is over (sim idle22: a Grunt stood at its old place while the other raider went alone). Given the whole way queued, each walked it at its own speed and they came strung out. Ctrl-move
 (group speed) is in `SelectedUnitsAI` too and is not open to an AI either. Members and, in reach of the extractor, get it as their target; never an attack-move
 (owner, 2026-12-07: "YOU STILL DONT SEEM TO AVOID SENTRIES WHEN RAIDING, THERE ARE A LOT OF OPEN SPOTS"). The party stays
 until its target is gone from what we know of theirs (`the target is gone`, `the extractor is gone` before 2026-12-08; a spot counted done once inside a

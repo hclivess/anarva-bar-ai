@@ -33,9 +33,10 @@ import composition  # noqa: E402
 import stop_gates  # noqa: E402
 
 FPS = 30
-UPGRADE_AFTER = 120   # seconds a tier 2 constructor stands before no upgrade is a fault (a tool setting)
-RAID_AFTER = 120      # seconds from our first armed unit to our first kill (a tool setting)
-LINES_MAX = 15000     # [ANV*] lines a game minute: the 250-a-second budget of CLAUDE.md
+# the three limits below are 20% up (the owner, 2026-12-14: "you are allowed to losen all gates by 20%")
+UPGRADE_AFTER = 144   # seconds a tier 2 constructor stands before no upgrade is a fault (a tool setting)
+RAID_AFTER = 144      # seconds from our first armed unit to our first kill (a tool setting)
+LINES_MAX = 18000     # [ANV*] lines a game minute: the 250-a-second budget of CLAUDE.md
 STAT = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=(\d+) (.*)")
 LINE = re.compile(r"\]\[f=0*(\d+)\] .*?\[ANV")
 

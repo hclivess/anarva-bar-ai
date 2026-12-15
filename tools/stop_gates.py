@@ -33,12 +33,33 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              game instatnly, hard gate" (the owner, 2026-12-11): any `[ANV-CHURN]` line, an 11th order to one unit of
              ours inside a game minute (`Game::order`; a lab's unit queue is not counted). The sim ends itself on it
              (`[HARNESS] STOP churn`)
+    unfinished  a builder that "gets a new order every few seconds and seems to finish none of them": "make a new hard
+             gate around this recurring issue, instant game ender" (the owner, 2026-12-13): any `[ANV-UNFINISHED]` line, a
+             4th build order to one unit inside a game minute with none of its buildings finished meanwhile
+             (`Game::count_open`; queued builds, a plan, are none). 3 is the longest such run of any of the 17 1v1 winners in runs/replays_deep.db. The
+             sim ends itself on it (`[HARNESS] STOP unfinished`)
+    outside  any `[ANV-OUTSIDE]` line, a unit of ours sent to walk, fight or patrol to a place off the map
+             (`Game::inside`): it can never arrive and ends along the edge (sims vh1-12, 10 of 12; 2026-12-13). The sim
+             ends itself on it (`[HARNESS] STOP outside`)
+    idle     "ADD A HARD INACTIVITY GATE THAT STOPS THE GAME WHEN ANYTHING IS IDLE" (the owner, 2026-12-13): any
+             `[HARNESS] idle ... team=0` line, a finished unit of ours that can walk, fly or build with no order and
+             nothing in the making for 2 s (two army rounds, the time our own loop takes to order it). Builders, labs,
+             turrets, commander and army alike. Literal, not the winners' figure: their longest are commander 36 s,
+             constructor 182 s, lab 65 s, turret 1 s, army 378 s (the 17 in runs/replays_deep.db). The harness's widget
+             watches a real game, `Play::idle` the sim, which ends itself on it (`[HARNESS] STOP idle`). A lab our
+             builders are reclaiming is not idle ("dont count lab as idle", the owner, 2026-12-13); every other empty lab is
     redecide "add a hard gate on redeciding every second - you are allowed to redecide every 10 seconds max" (the owner,
              2026-12-11): any `[ANV-REDECIDE]` line, the army's mode or place changed within 10 game seconds of the last
              change (`REDECIDE_FRAMES`); the sim ends itself on it (`[HARNESS] STOP redecide`)
     insub    "ADD A NEW GATE: ANY 1 INSUBORDINANCE INSTANTLY ENDS A RUNNING GAME OR A SIMULATION" (the owner,
              2026-12-11): any `[ANV-INSUB]` line, an order from a part of the Brain that is not the unit's commander
              (`Brain::chain`, refused and never sent); the sim ends itself on it (`[HARNESS] STOP insub`)
+    apart    "make this a hard rule, add a hard gate that triggers game end when units decide separately" (the owner,
+             2026-12-14, of "Builders and plants currently pick their own jobs and units separately, with no shared plan
+             above them"): any `[ANV-APART]` line, an order the one plan of the side did not give that unit, or a plan
+             that leaves a unit out (`core-rs/src/brain/command.rs`); and any job, plant's unit or army goal given with
+             no plan made yet (`[ANV-COMMAND]`), so a game is judged also where the core's own check is missing. The sim
+             ends itself on it (`[HARNESS] STOP apart`)
     unbound  "implement the work done only on events. add a hard, game ending rule on any action not bound to this" (the
              owner, 2026-12-12): any `[ANV-UNBOUND]` line, a timed part, engine question or order done with no engine
              event as its cause (`core-rs/src/cause.rs`); the sim ends itself on it (`[HARNESS] STOP unbound`)
@@ -51,12 +72,17 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              has ended, our army's metal by tier and air outside every same-map 1v1 winner's share in that stage (the
              winners' lowest to highest; all 1v1 winners when the map has none). The winners are the yardstick only
 
+The limits stand 20% looser than quoted above (the owner, 2026-12-14: "you are allowed to losen all gates by 20%"): t2
+30:00, t3 54:00, noradar 3:36, duplab 32:00, churn 12 orders, redecide 8 s, idle 2.4 s, comp 20% past the winners' lowest
+and highest share. The others have no number to loosen.
+
 Ours is read from our `[ANV] built <kind> t=<s>s` lines, the facts of a kind (tier, lab, static, armed, air, metal)
 from the winners' own `built` rows in runs/replays.db (as composition.py). A kind no player ever built is unknown and
 counted nowhere. `Watch` reads a live log as it grows (swing.py); `check(path)` a whole one (decision_gate.py).
 
     python -I tools/stop_gates.py runs/<run> [--map NAME]
 """
+import heapq
 import os
 import re
 import sqlite3
@@ -72,11 +98,16 @@ BUILT = re.compile(r"\[ANV\] built (\w+) t=(\d+)s")
 LOST = re.compile(r"\[ANV\] lost (\w+) t=(\d+)s")   # a finished unit of ours lost (`Brain::on_destroyed`)
 LOST_FRAME = re.compile(r"\[ANV\] lost frame (\w+) t=(\d+)s")   # a frame of ours lost unfinished (`Brain::on_destroyed`)
 STALL = re.compile(r"\]\[f=0*(\d+)\] .*?\[ANV-STALL\] f=(\d+) energy begins (.*)")
+# the harness's own watch of the same stall, both games: the AI reads the world on events only and can miss one between
+HSTALL = re.compile(r"\[HARNESS\] stall f=(\d+) team=0 begins (.*)")
 FRAME = re.compile(r"\]\[f=0*(\d+)\]")
 MEXES = 3        # the owner's number: extractors allowed among the first buildings
 FIRST = 3        # the owner's number: the first buildings of another kind
-T2_AT = 25 * 60  # the owner's clock for tier 2
-T3_AT = 45 * 60  # the owner's clock for tier 3
+# every limit with a number stands 20% looser than the owner first set it (the owner, 2026-12-14: "you are allowed to losen
+# all gates by 20%"): a deadline and a most 20% up, a least 20% down. A limit of 0 (stall, spill, flee, insub ...) and a
+# whole count that 20% does not reach the next number of (MEXES, FIRST, UNFINISHED_N: 3 -> 3.6) stay as they were
+T2_AT = 30 * 60  # the owner's clock for tier 2 (25:00, +20%)
+T3_AT = 54 * 60  # the owner's clock for tier 3 (45:00, +20%)
 # a building's order: `build <def> at (x,z)`, or the plan's head `<job>@x,z first` (the first order of a game has no
 # `build` line); both name one place, so a place is one building whichever line names it first (sim gateC: `mex@1008,2432
 # first` and `build armmex at (1008,2432)` counted as two, and two extractors by 0:45 read as a fourth)
@@ -85,7 +116,7 @@ INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "churn", "redecide", "unbound", "reader", "decider", "compare")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -93,9 +124,12 @@ ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+
 SIMSTALL = re.compile(r"\[ANV-SIM\] f=(\d+) m=[\d.]+/\d+ e=([\d.]+)/(\d+) make=[\d.]+/([\d.]+)")
 EXCESS = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? m=(\d+)/(\d+).*? m_excess=(\d+)")
 RADAR = re.compile(r"^(arm|cor|leg)a?rad$")   # the radar towers
-RADAR_AT = 3 * 60   # the owner's clock for the first radar (2:00 on 2026-12-10, 2:30 on 2026-12-11, 3:00 on 2026-12-12)
-DUPLAB_AT = 40 * 60   # the owner's clock: a second lab of one kind is allowed from minute 40
+RADAR_AT = 216   # the owner's clock for the first radar (2:00 on 2026-12-10, 2:30 on 2026-12-11, 3:00 on 2026-12-12, +20%)
+DUPLAB_AT = 32 * 60   # the owner's clock: a second lab of one kind is allowed from minute 40, 20% sooner
 INSUB = re.compile(r"\[ANV-INSUB\] f=(\d+) (.*)")
+APART = re.compile(r"\[ANV-APART\] f=(-?\d+) (.*)")
+COMMAND = re.compile(r"\[ANV-COMMAND\] f=-?\d+ round=")   # the side's one plan was made
+GIVEN = re.compile(r"\[ANV-(GO|ORDER|FAC|ARMY|HUNT|SCOUT)\] f=(\d+) (.*)")   # a unit was given something to do
 CHURN = re.compile(r"\[ANV-CHURN\] f=(\d+) (.*)")
 # the owner's hard rules of 2026-12-12 (`core-rs/src/cause.rs`): work for no event, a question outside the one world
 # read, an order outside the one decision round
@@ -107,9 +141,18 @@ REDECIDE = re.compile(r"\[ANV-REDECIDE\] f=(\d+) (.*)")
 # redecide gate is judged from it on any game, also one played before the core held its decisions and logged
 # `[ANV-REDECIDE]`
 ARMY = re.compile(r"\[ANV-ARMY\] f=(\d+) (\w+)( kept)? \((-?\d+),(-?\d+)\)")
-CHURN_N = 10            # the owner's number (2026-12-11): at most 10 orders to one unit in a game minute
+OUTSIDE = re.compile(r"\[ANV-OUTSIDE\] f=(\d+) (.*)")
+UNFINISHED = re.compile(r"\[ANV-UNFINISHED\] f=(\d+) (.*)")
+IDLE = re.compile(r"\[HARNESS\] idle f=(\d+) team=0 (.*)")
+# the sim's own stop: an AI asked the world what it can't answer, and would decide on a 0 (`examples/play.rs`)
+UNANSWERED = re.compile(r"\[HARNESS\] STOP unanswered f=(\d+) (.*)")
+IDLE_FRAMES = 72     # two army rounds (2 s), +20%: how long a unit may have nothing to do (`play::IDLE_FRAMES`, the widget)
+SHIFT = 32              # the engine's SHIFT_KEY order option: queued behind the order before
+UNFINISHED_N = 3        # the 1v1 winners' longest run (2026-12-13): builds ordered in a game minute, none finished
+CHURN_N = 12            # the owner's number (2026-12-11, 10, +20%): at most 12 orders to one unit in a game minute
 CHURN_FRAMES = 60 * 30  # a game minute
-REDECIDE_FRAMES = 10 * 30  # the owner's number (2026-12-11): the army re-decides at most every 10 game seconds
+REDECIDE_FRAMES = 8 * 30  # the owner's number (2026-12-11, 10 s, 20% looser): the army re-decides at most every 8 game seconds
+COMP_ROOM = 0.2            # how far outside the winners' lowest and highest share an army's may lie, as a part of each
 FLEE = re.compile(r"\[ANV-SAFE\] f=(\d+) (\S+) #(\d+) leave at (.*)")
 
 
@@ -200,7 +243,7 @@ class Watch:
         seen = self.__dict__.setdefault("labsat", {})
         first = seen.setdefault(u, place)
         if first != place and place is not None and s < DUPLAB_AT:
-            self.fail("duplab", s, f"a second {u} before 40:00", f"{u} at {place} ({clock(s)}); the first at {first}")
+            self.fail("duplab", s, f"a second {u} before 32:00", f"{u} at {place} ({clock(s)}); the first at {first}")
 
     def fail(self, gate, secs, what, evidence):
         if gate not in self.fails:
@@ -289,7 +332,7 @@ class Watch:
                     done = self.__dict__.setdefault("labsdone", {})
                     done[u] = done.get(u, 0) + 1
                     if done[u] > 1 and s < DUPLAB_AT:
-                        self.fail("duplab", s, f"a second {u} before 40:00", f"{u} number {done[u]} standing at {clock(s)}")
+                        self.fail("duplab", s, f"a second {u} before 32:00", f"{u} number {done[u]} standing at {clock(s)}")
                 if d and d.get("fac") and d["static"] and d["tl"] >= 2:
                     self.t2_at = min(getattr(self, "t2_at", s), s)
                 if d and d.get("fac") and d["static"] and d["tl"] >= 3:
@@ -327,6 +370,9 @@ class Watch:
             m = ESTALL.search(line)
             if m and int(m.group(2)) == 0 and int(m.group(1)) > 0:
                 self.fail("stall", int(m.group(1)) // 30, "energy store empty (the engine's stats)", f"e=0/{m.group(3)}")
+            m = HSTALL.search(line)
+            if m:
+                self.fail("stall", int(m.group(1)) // 30, "energy stalled (the harness's watch)", m.group(2)[:160])
             m = SIMSTALL.search(line)
             if m and int(m.group(1)) > 0 and float(m.group(2)) < float(m.group(4)) / 30.0:
                 self.fail("stall", int(m.group(1)) // 30, "energy store empty (the Brain's measured store)",
@@ -340,18 +386,31 @@ class Watch:
                 self.excess = x
             m = CHURN.search(line)
             if m:
-                self.fail("churn", int(m.group(1)) // 30, "more than 10 orders to one unit in a game minute",
+                self.fail("churn", int(m.group(1)) // 30, "more than 12 orders to one unit in a game minute",
                           m.group(2)[:200])
+            m = UNFINISHED.search(line)
+            if m:
+                self.fail("unfinished", int(m.group(1)) // 30, "a builder sent from build to build, none finished",
+                          m.group(2)[:200])
+            m = OUTSIDE.search(line)
+            if m:
+                self.fail("outside", int(m.group(1)) // 30, "a unit sent off the map", m.group(2)[:200])
+            m = IDLE.search(line)
+            if m:
+                self.fail("idle", int(m.group(1)) // 30, "a unit with nothing to do", m.group(2)[:200])
+            m = UNANSWERED.search(line)
+            if m:
+                self.fail("unanswered", int(m.group(1)) // 30, "a question the simulated world has no answer to", m.group(2)[:200])
             m = ARMY.search(line)
             if m and not m.group(3):
                 f, last = int(m.group(1)), self.__dict__.get("army_last")
                 if last and f - last[0] < REDECIDE_FRAMES:
-                    self.fail("redecide", f // 30, "the army re-decided within 10 s of its last decision",
+                    self.fail("redecide", f // 30, "the army re-decided within 8 s of its last decision",
                               f"f={f} {m.group(2)} ({m.group(4)},{m.group(5)}) after {last[1]} decided f={last[0]}")
                 self.army_last = (f, f"{m.group(2)} ({m.group(4)},{m.group(5)})")
             m = REDECIDE.search(line)
             if m:
-                self.fail("redecide", int(m.group(1)) // 30, "the army re-decided within 10 s of its last decision",
+                self.fail("redecide", int(m.group(1)) // 30, "the army re-decided within 8 s of its last decision",
                           m.group(2)[:200])
             m = BREACH.search(line)
             if m:
@@ -360,6 +419,17 @@ class Watch:
             if m:
                 self.fail("insub", int(m.group(1)) // 30, "insubordination: an order from outside the chain of command",
                           m.group(2)[:200])
+            m = APART.search(line)
+            if m:
+                self.fail("apart", max(int(m.group(1)), 0) // 30, "a unit decided apart from the side's one plan", m.group(2)[:200])
+            if COMMAND.search(line):
+                self.plan_made = True
+            elif not self.__dict__.get("plan_made"):
+                m = GIVEN.search(line)
+                if m:
+                    self.plan_made = True   # said once
+                    self.fail("apart", int(m.group(2)) // 30, "a unit was given work with no plan of the side made",
+                              f"{m.group(1)} {m.group(3)}"[:200])
             m = FLEE.search(line)
             if m:
                 self.fail("flee", int(m.group(1)) // 30, f"{m.group(2)} #{m.group(3)} ran from foes",
@@ -377,9 +447,9 @@ class Watch:
         if self.now >= RADAR_AT and getattr(self, "radar_at", RADAR_AT + 1) > RADAR_AT:
             self.fail("noradar", RADAR_AT, f"no radar by {RADAR_AT // 60}:{RADAR_AT % 60:02d}", f"first radar: {getattr(self, 'radar_at', None)}")
         if self.now >= T2_AT and getattr(self, "t2_at", T2_AT + 1) > T2_AT:
-            self.fail("t2", T2_AT, "no tier 2 lab by 25:00", f"labs: {self.labs()}")
+            self.fail("t2", T2_AT, "no tier 2 lab by 30:00", f"labs: {self.labs()}")
         if self.now >= T3_AT and getattr(self, "t3_at", T3_AT + 1) > T3_AT:
-            self.fail("t3", T3_AT, "no tier 3 lab by 45:00", f"labs: {self.labs()}")
+            self.fail("t3", T3_AT, "no tier 3 lab by 54:00", f"labs: {self.labs()}")
         for a, b in composition.WINDOWS:
             if (a, b) in self.judged or self.now < b * 60:
                 continue
@@ -393,7 +463,7 @@ class Watch:
             for k in sorted(set(ours).union(*theirs)):
                 lo, hi = min(t.get(k, 0) for t in theirs), max(t.get(k, 0) for t in theirs)
                 o = ours.get(k, 0)
-                if o < lo - 1e-9 or o > hi + 1e-9:
+                if o < lo * (1 - COMP_ROOM) - 1e-9 or o > hi * (1 + COMP_ROOM) + 1e-9:
                     off.append(f"{k} {o:.0%} (winners {lo:.0%}-{hi:.0%})")
             if off:
                 self.fail("comp", b * 60, f"army composition {a}:00-{b}:00 outside every winner's", "; ".join(off))
@@ -458,6 +528,107 @@ def churn(orders):
     return None
 
 
+def unfinished(g00):
+    """The first build order over the unfinished gate in a finished real game, from its deep capture (the live gate's
+    count, `Game::count_open`), or None. An in-memory game played before the gate has no record of where its buildings
+    stood, so only its own `[ANV-UNFINISHED]` lines judge it"""
+    teams = our_teams(g00)
+    deep = os.path.join(ROOT, "runs", "replays_deep.db")
+    if not teams or not os.path.isfile(deep):
+        return None
+    rid = "ours-" + os.path.basename(os.path.dirname(os.path.abspath(g00)))
+    marks = ",".join("?" * len(teams))
+    c = sqlite3.connect(f"file:{deep}?mode=ro", uri=True)
+    # only an order that replaces what the builder was doing is one more build left unfinished: a build queued behind
+    # another (shift) is a plan, and every one of the 17 winners queues one. All of ours replace (`Brain::build_order`),
+    # also the shifted one behind its own clearing move of the same frame (`stand_clear`)
+    ev, moved = [], {}
+    for f, u, cmd, p, o in c.execute(
+            f"select f, u, cmd, params, opts from d_cmd where replay_id=? and team in ({marks}) and source != 'lua' "
+            "and u is not null order by f, rowid", (rid, *teams)):
+        if not cmd.startswith("build:"):
+            if not (o or 0) & SHIFT:
+                moved[u] = f
+        elif len((p or "").split(",")) >= 3 and (not (o or 0) & SHIFT or moved.get(u) == f):
+            ev.append((f, 1, u, cmd[6:], p))
+    ev += [(f, 0, None, d, f"{x},0,{z}") for f, d, x, z in c.execute(
+        f"select done_f, def, x, z from d_unit where replay_id=? and team in ({marks}) and done_f is not null "
+        "and x is not null", (rid, *teams))]
+    c.close()
+    seen = {}
+    for f, order, u, d, p in sorted(ev, key=lambda e: (e[0], e[1])):
+        a = p.split(",")
+        x, z = float(a[0]), float(a[2])
+        if not order:
+            # a building stands where one was ordered (within a footprint square of it: placed on the engine's grid)
+            for k in [k for k, q in seen.items() if any(o[1] == d and abs(o[2] - x) <= 16 and abs(o[3] - z) <= 16 for o in q)]:
+                del seen[k]
+            continue
+        q = seen.setdefault(u, [])
+        q.append((f, d, x, z))
+        if len(q) > UNFINISHED_N:
+            if f - q[0][0] < CHURN_FRAMES:
+                return f, u, f - q[0][0], " > ".join(f"{o[1]}@{o[2]:.0f},{o[3]:.0f}" for o in q)
+            q.pop(0)
+    return None
+
+
+def idle(g00, rid=None, teams=None):
+    """The first unit over the idle gate in a finished real game, from its deep capture (each unit's order queue, read
+    every second), or None. The capture holds no stun, so a commander counts from its first order (it warps in stunned).
+    `rid` and `teams` judge any captured replay (a winner's). A lab is not idle while a builder of its team has its
+    reclaim as the first order (owner, 2026-12-13: "dont count lab as idle"); the capture does not tell a builder at work
+    from one still walking there, as the widget and the sim do"""
+    teams = teams or our_teams(g00)
+    deep = os.path.join(ROOT, "runs", "replays_deep.db")
+    if not teams or not os.path.isfile(deep):
+        return None
+    rid = rid or "ours-" + os.path.basename(os.path.dirname(os.path.abspath(g00)))
+    marks = ",".join("?" * len(teams))
+    c = sqlite3.connect(f"file:{deep}?mode=ro", uri=True)
+    labs = {}     # engine id -> the labs of ours that had it: (capture id, done, died)
+    for u, uid, done, died in c.execute(
+            f"select d.u, d.uid, d.done_f, d.died_f from d_unit d join unitdefs t on t.name = d.def where replay_id=? and "
+            f"team in ({marks}) and done_f is not null and t.factory", (rid, *teams)):
+        labs.setdefault(uid, []).append((u, done, died))
+    eats, empty_labs = {}, set()     # builder -> the lab it reclaims; the labs whose own queue is empty
+    units = {u: (d, done, died) for u, d, done, died in c.execute(
+        f"select d.u, d.def, d.done_f, d.died_f from d_unit d join unitdefs t on t.name = d.def where replay_id=? and "
+        f"team in ({marks}) and done_f is not null and ((t.speed > 0 and not t.static) or t.buildpower > 0)", (rid, *teams))}
+    end = c.execute("select max(f) from d_queue where replay_id=?", (rid,)).fetchone()[0]
+    since, best = {}, None
+
+    def close(u, f):
+        nonlocal best
+        s = since.pop(u, None)
+        if s is not None and f - s >= IDLE_FRAMES and (best is None or s + IDLE_FRAMES < best[0]):
+            best = (s + IDLE_FRAMES, u, f - s, units[u][0])
+    # each queue as it changes, and each unit's death (no queue): a dead builder reclaims nothing
+    rows = heapq.merge(c.execute("select f, u, queue from d_queue where replay_id=? order by f", (rid,)),
+                       sorted((x[2], u, None) for u, x in units.items() if x[2]), key=lambda r: r[0])
+    for f, u, queue in rows:
+        if u not in units:
+            continue
+        d, done, died = units[u]
+        m = re.match(r"RECLAIM\((\d+)\|", queue or "")
+        lab = next((x[0] for x in labs.get(int(m.group(1)), []) if x[1] <= f <= (x[2] or f)), None) if m else None
+        was = eats.pop(u, None)
+        if lab is not None:
+            eats[u] = lab
+            close(lab, f)
+        if was is not None and was in empty_labs and was not in eats.values():
+            since.setdefault(was, f)
+        (empty_labs.add if queue == "" else empty_labs.discard)(u)
+        if queue != "":
+            close(u, min(f, died or f))
+        elif u not in since and u not in eats.values() and not (d in ("armcom", "corcom", "legcom") and f <= done):
+            since[u] = max(f, done)
+    c.close()
+    for u in list(since):
+        close(u, units[u][2] or end)
+    return best
+
+
 def check(path, mapname=MAP, back=False):
     """The stop gates on a game's infolog; `back` also judges, from the game's own order record, the gates a game played
     before they logged themselves (churn): a finished game with no record of its orders is `blind`, never a pass"""
@@ -472,8 +643,19 @@ def check(path, mapname=MAP, back=False):
             hit = churn(orders)
             if hit:
                 f, u, span, what = hit
-                w.fail("churn", f // 30, "more than 10 orders to one unit in a game minute",
+                w.fail("churn", f // 30, "more than 12 orders to one unit in a game minute",
                        f"f={f} u={u} {CHURN_N + 1} orders in {span} frames, the last {what} ({source})")
+    if back and "unfinished" not in w.fails:
+        hit = unfinished(os.path.dirname(path))
+        if hit:
+            f, u, span, what = hit
+            w.fail("unfinished", f // 30, "a builder sent from build to build, none finished",
+                   f"f={f} u={u} {UNFINISHED_N + 1} builds ordered in {span} frames, none finished: {what} (capture)")
+    if back and "idle" not in w.fails:
+        hit = idle(os.path.dirname(path))
+        if hit:
+            f, u, span, what = hit
+            w.fail("idle", f // 30, "a unit with nothing to do", f"f={f} u={u} {what} idle {span / 30:.0f} s (capture)")
     return sorted(w.fails.values(), key=lambda x: x["secs"])
 
 

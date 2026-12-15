@@ -109,8 +109,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 REPEAT = 3     # a thing done three times with nothing changed is a loop, not a retry
 WINDOW = 60    # seconds either side of a reclaim in which ordering the same kind contradicts it
+CONFLICT = 48  # WINDOW for the `conflict` gate, 20% looser (the owner, 2026-12-14)
+DECIDE = 3.6   # REPEAT for the `decide` gate, 20% looser (the owner, 2026-12-14)
+RATE = 1.2     # orders an event the `rate` gate refuses over (1, +20%: the owner, 2026-12-14)
 KIND = re.compile(r"((?:arm|cor|leg)[a-z0-9_]+)")
-FLIPS = 10     # stance reversals in one game minute
+FLIPS = 12     # (10, +20%: the owner, 2026-12-14, "you are allowed to losen all gates by 20%") stance reversals in one game minute
 LOOP = 10      # one line written word for word this often
 WASTE = 3      # minutes throwing metal away
 LOOK_FROM = 5   # the minute from which no radar or no look is a fault (same-map winners: first radar 2:45-3:34, 2-3 by 5:00)
@@ -205,9 +208,9 @@ def rate(add, path):
         add("blind", "rate: no `[ANV-RATE] orders=` lines (a record from before them)", "", 0)
         return
     for f, ev, n, who in rows:
-        if n > ev:
+        if n > RATE * ev:
             add("rate", "more decisions than observations",
-                f"the minute to {mm(f)}: {n} orders against {ev} events ({n / max(ev, 1):.1f} an event; at most 1); "
+                f"the minute to {mm(f)}: {n} orders against {ev} events ({n / max(ev, 1):.1f} an event; at most {RATE:g}); "
                 f"by {' '.join(who)}", f)
         elif n * OBS_PER_ORDER > ev:
             add("rate-warn", f"more than one decision per {OBS_PER_ORDER} observations",
@@ -443,9 +446,9 @@ def faults(path):
                 stances.append((int(m[1]), m[2]))
 
     for k, fs in sorted(dropped.items(), key=lambda e: -len(e[1])):
-        if len(fs) >= REPEAT:
+        if len(fs) >= DECIDE:
             add("decide", f"decided and dropped: {k}", f"{len(fs)} times, {mm(fs[0])} to {mm(fs[-1])}", fs[0])
-    if len(none_left) >= REPEAT:
+    if len(none_left) >= DECIDE:
         add("decide", "every decision of a pick dropped (no decision left)",
             f"{len(none_left)} times, {mm(none_left[0])} to {mm(none_left[-1])}", none_left[0])
     for (k, x, z), fs in sorted(orders.items(), key=lambda e: -len(e[1])):
@@ -466,7 +469,7 @@ def faults(path):
             add("orders", f"builder #{u}'s order dropped under its plan",
                 f"{len(fs)} times, {mm(fs[0])} to {mm(fs[-1])}", fs[0])
     for f, k, uid in eats:
-        near = [w for w in wanted.get(k, []) if abs(w - f) <= WINDOW * FPS]
+        near = [w for w in wanted.get(k, []) if abs(w - f) <= CONFLICT * FPS]
         if near:
             add("conflict", f"reclaimed our own {k} while ordering one",
                 f"#{uid} reclaimed at {mm(f)}; {k} ordered or sited at {mm(near[0])}", f)

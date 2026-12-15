@@ -90,7 +90,7 @@ impl Brain {
         // ~45k walks). Against the engine's own 854,250 answers on rs275: median 4% under, 79% within 10%, over 4000
         // elmos 98% within -15%..+14% (`ground_check --coarse --block 16`). Its 48,399 walks the engine had no way for
         // are walks to a point no walker stands on (goal 0 into a base, ~1,190 each to 8 points), which the model walks to
-        // the ground beside. A move type the ground doesn't know (a flyer has none) asks the engine as before
+        // the ground beside. A move type the ground doesn't know asks the engine as before (a flyer has none: its callers go straight)
         if crate::brain::start::ground_of(self, g).knows(pt) {
             // a field not kept is work (~0.25 ms, rs275: 7,117 in 1,958 ms with the pieces), a look the pick counts as
             // it counted the engine's walk: past its share the pick stops and goes on next frame (`may_miss`)
@@ -136,6 +136,12 @@ impl Brain {
     /// let go by the same rules. Asked anew at each look, the builders' risk on the way (`com_risk`, `route_fire`) asked
     /// the same courses again (rs275 replayed, 23:00: `path waypoint@jobs` 119,403 of 149,862 the answer they had)
     pub fn walk_route(&self, g: &Game, pt: i32, from: Vec3, to: Vec3, goal: f32) -> Vec<Vec3> {
+        // what flies has no move type and goes straight, as `travel_secs` has it. Sent to the one-walk slot, the engine
+        // has no course for it and each place weighed cost a wait of `WALK_FRAMES` for nothing: the Construction Aircraft
+        // #2296 stood 40 frames through a pick of 37 attempts (sim idle25 f=13950-13991, the idle stop at 7:47)
+        if pt < 0 {
+            return vec![from, to];
+        }
         let key = (pt, from.x as i32, from.z as i32, to.x as i32, to.z as i32, goal as i32);
         if let Some(v) = self.kept(&self.walk_routes, &key) {
             return v;
@@ -162,7 +168,13 @@ impl Brain {
         if !self.may_miss(WALK) {
             return Vec::new();
         }
-        let Some(r) = self.engine_walk(g, pt, from, to, goal) else { return Vec::new() };
+        let Some(r) = self.engine_walk(g, pt, from, to, goal, 0.0) else {
+            // not walked yet: the pick goes on once the world read has (read as no way, it weighed the job as unreachable)
+            if g.picking() {
+                self.budget.miss_over.set(true);
+            }
+            return Vec::new();
+        };
         self.walk_routes.put(key, r.clone());
         r
     }
@@ -171,24 +183,41 @@ impl Brain {
     /// next, keeping nothing). Each searches the ground the mover reaches, all of it when it answers none (5 ms each, 4-10
     /// a frame: g8v8b t0 replayed 21:00-22:00); unbounded, an event's walks all fell in its frame, 26 at their base moving
     /// (151 ms). Owner, 2026-12-10: "1 walk per 10 frames max"
-    pub fn engine_walk(&self, g: &Game, pt: i32, from: Vec3, to: Vec3, goal: f32) -> Option<Vec<Vec3>> {
-        if g.frame - self.walk_last.get() < WALK_FRAMES {
-            return None;
+    ///
+    /// A decision asks nothing of the engine ("one entity reading the world", the owner, 2026-12-12): the walk is written
+    /// down (`walk_want`, one at a time), the world read takes it (`read_walk`) and the asker finds it at its next look.
+    /// `near`: how far the asker may have moved on from where the walk starts and still use it (an army walks on
+    /// meanwhile; 0 for a walk between fixed places)
+    pub fn engine_walk(&self, g: &Game, pt: i32, from: Vec3, to: Vec3, goal: f32, near: f32) -> Option<Vec<Vec3>> {
+        let mut got = self.walk_got.borrow_mut();
+        if let Some(i) = got.iter().position(|((p, a, b, r), _)| *p == pt && *r == goal && b.d2(&to) == 0.0 && a.d2(&from) <= near) {
+            return Some(got.swap_remove(i).1);
         }
-        self.walk_last.set(g.frame);
-        Some(g.path_points(pt, from, to, goal))
+        drop(got);
+        let mut want = self.walk_want.borrow_mut();
+        if want.is_none() {
+            *want = Some((pt, from, to, goal));
+        }
+        drop(want);
+        if crate::cause::reading() {
+            self.read_walk(g);
+        }
+        None
     }
 
-    /// The largest half-diagonal of a building any side can put up (`footprint_half`): how near another footprint a
-    /// site's answer can be changed by it. Any side in this game: the defs read in full are the factions' trees
-    /// (defs.rs), so a scavenger's or a raptor's building no player puts up no longer widens it
-    pub fn site_half(&self) -> f32 {
-        if let Some(h) = self.pt_halves.peek(&i32::MIN) {
-            return h;
+    /// The world read's walk: the one a decision waits for (`engine_walk`), when the slot is free (`WALK_FRAMES`). An
+    /// older answer to the same end that nobody took is replaced, so those kept are bounded by the ends asked for; the
+    /// ground changing under one lets it go (`forget_ground`)
+    pub fn read_walk(&self, g: &Game) {
+        if g.frame - self.walk_last.get() < WALK_FRAMES {
+            return;
         }
-        let h = self.defs.all.iter().filter(|d| !d.mobile).map(footprint_half).fold(0.0, f32::max);
-        self.pt_halves.put(i32::MIN, h);
-        h
+        let Some((pt, from, to, goal)) = self.walk_want.borrow_mut().take() else { return };
+        self.walk_last.set(g.frame);
+        let r = g.path_points(pt, from, to, goal);
+        let mut got = self.walk_got.borrow_mut();
+        got.retain(|((p, _, b, _), _)| *p != pt || b.d2(&to) > 0.0);
+        got.push(((pt, from, to, goal), r));
     }
 
     /// The enemy buildings seen for the first time since the last read change the ground under them: the build answers
@@ -197,7 +226,7 @@ impl Brain {
         for (id, def, at) in std::mem::take(&mut self.world.first_seen) {
             if let Some(d) = self.def(def).filter(|d| !d.mobile).cloned() {
                 self.their_built.insert(id, (at, d.cost_m, d.factory));
-                g.forget_sites(at, footprint_half(&d) + self.site_half());
+                g.lands(id, def, at);
                 self.forget_ground(at, &d, None, false);
             }
         }
@@ -277,7 +306,7 @@ impl Brain {
         let r = if known {
             crate::brain::start::walk_way(self, g, pt, from, to, goal).unwrap_or_default()
         } else {
-            match self.engine_walk(g, pt, from, to, goal) {
+            match self.engine_walk(g, pt, from, to, goal, spread.max(half)) {
                 Some(r) => r,
                 None => return Vec::new(),
             }

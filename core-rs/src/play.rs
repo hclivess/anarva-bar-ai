@@ -29,9 +29,9 @@
 //!     `Mod_getResurrectEnergyCostFactor` through the builders' flows (in use and pull, cut youngest first, as Recoil's
 //!     `UseEnergy`), and the unit standing up whole at the end;
 //!
-//! Not modelled, so not to be judged here (README, *play*): rocks and trees (only wrecks are features), pathing
-//! (straight lines; a cliff is no detour), acceleration and turning, accuracy and projectile flight (every shot hits at
-//! once), terrain slope at build sites, water, air, cloak, stockpiles, the commander's D-gun, transports.
+//! Not modelled, so not to be judged here (README, *play*): rocks and trees (only wrecks are features), the
+//! curve of a turn (its time is) and the slowing at a path's bends, own units and ground in a shot's way, a
+//! barrel's rise and the turret speeds only a unit's script holds, units pushing each other, terrain slope at build sites, water, air, cloak, stockpiles, the commander's D-gun, transports.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::os::raw::{c_int, c_void};
@@ -42,6 +42,8 @@ use crate::ffi::commands::*;
 
 /// The engine's command ids as a unit's queue reads them (Recoil `Sim/Units/CommandAI/Command.h`)
 const CMD_STOP: i32 = 0;
+const CMD_REMOVE: i32 = 2;
+const CMD_WAIT: i32 = 5;
 const CMD_MOVE: i32 = 10;
 const CMD_PATROL: i32 = 15;
 const CMD_FIGHT: i32 = 16;
@@ -194,6 +196,42 @@ pub fn wind_step((lo, hi): (f32, f32), w: &mut WindWalk, rand: &mut impl FnMut()
     Some(c)
 }
 
+/// The flight of a shot, by the engine's weapon type
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub enum Path {
+    /// there at once: a beam, lightning, a rifle (`GetPredictedImpactTime` 0)
+    #[default]
+    Beam,
+    /// straight at its speed: lasers, guns, flames, missiles that don't track
+    Flat,
+    /// a cannon's low arc, and its high one (`highTrajectory` 1; 2 is the unit's switch, low until pressed)
+    Low,
+    High,
+    /// a tracking missile: it comes down where its target is by then
+    Seek,
+}
+
+/// A shot in the air (`World::fire`), landing at `due` (`World::land`)
+#[derive(Clone, Debug)]
+struct Shell {
+    due: i32,
+    /// a tracking missile out of burn at this frame flies on to where its target was then
+    steers_to: i32,
+    from: [f32; 3],
+    at: [f32; 3],
+    /// along the ground and up, elmos a frame, at launch (a cannon's arc)
+    go: [f32; 2],
+    tgt: i32,
+    flies: bool,
+    by: i32,
+    team: i32,
+    df: Rc<Def>,
+    w: usize,
+    /// what the target did when it was shot at: `m` moved, `s` stood, `b` a building; and the frame of the shot (truth)
+    was: char,
+    shot: i32,
+}
+
 #[derive(Clone, Default, Debug)]
 pub struct Wpn {
     pub def: i32,
@@ -227,10 +265,44 @@ pub struct Wpn {
     /// (`runs/replays.db` dmg: 21 games, the largest victims Nano Turrets, fusions, the Gantry, winds; sim gate 2026-12-11)
     pub flight: f32,
     pub aoe: f32,
+    /// the blast's falloff (`WeaponDef_getEdgeEffectiveness`), whether it hurts only what it hits
+    /// (`WeaponDef_isImpactOnly`), and whether its shooter is spared (`isNoExplode` or `isNoSelfDamage`): `World::blast`
+    pub edge: f32,
+    pub impact_only: bool,
+    pub spares_self: bool,
+    /// how a shot flies (`World::fire`), as the engine's weapon types do: elmos a frame and a frame squared
+    pub path: Path,
+    /// most speed (`getProjectileSpeed`), speed at launch and its gain a frame (missiles), the fall (`getMyGravity`,
+    /// else the map's)
+    pub vel: f32,
+    pub vel0: f32,
+    pub acc: f32,
+    pub grav: f32,
+    /// the aim's scatter, standing and moving, and each shot's own (`getAccuracy`, `getMovingAccuracy`, `getSprayAngle`)
+    pub scatter: [f32; 2],
+    pub spray: f32,
+    /// how well a moving target is led (`getPredictBoost`: 1 whole, 0 anywhere from none to twice) and the error its
+    /// speed adds (`getTargetMoveError`)
+    pub boost: f32,
+    pub move_err: f32,
+    /// frames a tracking missile steers for, and frames a starburst climbs before it turns to its target
+    pub steers: i32,
+    pub climb: i32,
     /// a dropped weapon (`WeaponDef_isDropped`, a bomber's bomb): Recoil's `CBombDropper::TestTarget` takes no target
     /// in the air. Left to its category mask (NOTSUB, which fliers carry too), 30 Shadows bombed 76 of our Banshees in
     /// flight (sim gate 2026-12-11)
     pub dropped: bool,
+    /// the arc it may fire in: its middle off the hull's front (`UnitDef_WeaponMount_getMainDir`, radians) and the cosine
+    /// of its half (`getMaxAngleDif`; -1: all round). Recoil `CWeapon::CheckTargetAngleConstraint`: a target outside is
+    /// never taken. `armmart`, `armart` and `corwolv` hold 90 degrees either side: in 49 real games the
+    /// `armmart` fired 14.8 a minute at foes within 45 degrees of its front and none past 135 (38% of its time in reach
+    /// was past 90), where memory's fired all round (csh1-8)
+    pub mid: f32,
+    pub arc: f32,
+    /// the turret's turn, radians a frame (`WeaponDef_getCustomParams` `turretspeedy`, degrees a second, set in the unit's
+    /// script by BAR's gadget): the script's `AimWeapon` waits for the turn and only then may the gun fire. 0: the def
+    /// names none (the number is in the script alone, unread here) and the turret is taken as there at once
+    pub turn: f32,
 }
 
 /// The game's `paralyzeDeclineRate` (BAR `gamedata/modrules.lua`, 40): a unit's paralyze damage falls by its health / 40 a
@@ -246,6 +318,9 @@ pub struct Def {
     pub cost: [f32; 2],
     pub build_time: f32,
     pub build_speed: f32,
+    /// how much ground it levels a second (`UnitDef_getTerraformSpeed`; BAR `alldefs_post.lua` sets it to 30 times the
+    /// build power, which a tape from before it was asked stands in for)
+    pub terra: f32,
     /// `UnitDef_getReclaimSpeed`: the build power a reclaim spends (BAR `modrules.lua` reclaim: `unitMethod = 1`, the
     /// whole unit taken at the end, `unitEfficiency = 1`, its metal cost back, `unitEnergyCostFactor = 0`)
     pub reclaim_speed: f32,
@@ -257,6 +332,18 @@ pub struct Def {
     pub wreck: Option<(i32, [f32; 2], f32)>,
     /// elmos a second
     pub speed: f32,
+    /// the hull's turn, radians a frame (`UnitDef_getTurnRate`, 65536 a circle)
+    pub turn: f32,
+    /// its speed's gain, elmos a frame each frame (`UnitDef_getMaxAcceleration`)
+    pub acc: f32,
+    /// and its loss (`UnitDef_getMaxDeceleration`)
+    pub dec: f32,
+    /// the turn past which it slows to turn, radians, and the speed it never falls under while it does, elmos a frame (0
+    /// for a unit that may turn on the spot: `turnInPlace`; Recoil `CGroundMoveType::ChangeSpeed`)
+    pub wide: f32,
+    pub crawl: f32,
+    /// its move type in the engine's path finder (-1: none, a flier or a building): what ground it walks (`Ground`)
+    pub path_type: i32,
     /// the engine's move facts that slow it on the ground (`ground::speed_mod`): slope modifier, speed class, the depth
     /// modifier per whole elmo of water (a tape without them: 0, -1/0, empty, and the ground slows nothing)
     pub slope_mod: f32,
@@ -283,6 +370,8 @@ pub struct Def {
     /// footprint in squares
     pub xs: i32,
     pub zs: i32,
+    /// its yard map unturned, one state a square (`build::offline_yard`, from the game's unit files); empty: all solid
+    pub yard: Vec<u8>,
     pub build_dist: f32,
     pub radius: f32,
     pub wind: f32,
@@ -290,6 +379,9 @@ pub struct Def {
     pub mobile: bool,
     pub los: f32,
     pub radar: f32,
+    /// the circle in which it hides its allies from radar (each allyteam jams its own units: BAR `modrules.lua`
+    /// `separateJammers`)
+    pub jammer: f32,
     /// the water it needs under it (> 0: a ship or a tidal; the engine's "none" is -1e7)
     pub min_water: f32,
     /// stands only on a geothermal vent (unit fact, `UnitDef_isNeedGeo`)
@@ -312,6 +404,8 @@ pub struct Def {
 
 fn load_def(f: &Facts, d: i32) -> Def {
     let g = |name: &str| f.n(&format!("UnitDef_{name} {d}")) as f32;
+    let name: String =
+        f.get(&format!("UnitDef_getName {d}")).and_then(|a| fields(a).first().map(|s| s[1..].to_string())).unwrap_or_default();
     let r = |name: &str, res: i32| f.n(&format!("UnitDef_{name} {d} {res}")) as f32;
     let pre = format!("UnitDef_getCustomParams {d} 1 ");
     let params: Vec<(String, String)> = f
@@ -346,6 +440,12 @@ fn load_def(f: &Facts, d: i32) -> Def {
             if range <= 0.0 {
                 return None;
             }
+            // an interceptor (the anti-nukes' rockets) fires at missiles in flight, never at a unit, and no missile flies
+            // here: BARb's Citadel #9240 at (6656,512) killed our commander 6,600 away and the game was read as lost (sim
+            // vi3 f=51776), another seven Fusion Reactors in a row (sim vh4). `defs.rs` had it since rb2a, the world not
+            if f.n(&format!("WeaponDef_getInterceptor {w}")) != 0.0 {
+                return None;
+            }
             Some(Wpn {
                 def: w,
                 range,
@@ -374,7 +474,58 @@ fn load_def(f: &Facts, d: i32) -> Def {
                     if always || speed <= 0.0 { 0.0 } else { f.n(&format!("WeaponDef_getRange {w}")) as f32 / speed }
                 },
                 aoe: f.n(&format!("WeaponDef_getAreaOfEffect {w}")) as f32,
+                edge: f.n(&format!("WeaponDef_getEdgeEffectiveness {w}")) as f32,
+                impact_only: f.n(&format!("WeaponDef_isImpactOnly {w}")) != 0.0,
+                spares_self: f.n(&format!("WeaponDef_isNoExplode {w}")) != 0.0 || f.n(&format!("WeaponDef_isNoSelfDamage {w}")) != 0.0,
                 dropped,
+                mid: {
+                    let m = f.arr_prefix(&format!("UnitDef_WeaponMount_getMainDir {d} {i}"));
+                    if m.len() >= 3 && (m[0] != 0.0 || m[2] != 0.0) { m[0].atan2(m[2]) as f32 } else { 0.0 }
+                },
+                arc: {
+                    let k = format!("UnitDef_WeaponMount_getMaxAngleDif {d} {i}");
+                    f.get(&k).map_or(-1.0, |_| f.n(&k) as f32)
+                },
+                turn: f
+                    .prefixed(&format!("WeaponDef_getCustomParams {w} 1 "))
+                    .next()
+                    .and_then(|(_, a)| {
+                        let fs = fields(a);
+                        let (ks, vs) = (strs_of(fs.first()?), strs_of(fs.get(1)?));
+                        ks.into_iter().zip(vs).find(|p| p.0 == "turretspeedy").and_then(|p| p.1.parse::<f32>().ok())
+                    })
+                    .map_or(0.0, |v| v.to_radians() / FPS),
+                path: {
+                    let tracks = f.n(&format!("WeaponDef_isTracks {w}")) != 0.0;
+                    match kind.as_str() {
+                        "BeamLaser" | "LightningCannon" | "Rifle" => Path::Beam,
+                        "Cannon" if f.n(&format!("WeaponDef_getHighTrajectory {w}")) == 1.0 => Path::High,
+                        "Cannon" => Path::Low,
+                        "MissileLauncher" | "StarburstLauncher" | "TorpedoLauncher" if tracks => Path::Seek,
+                        _ => Path::Flat,
+                    }
+                },
+                vel: f.n(&format!("WeaponDef_getProjectileSpeed {w}")) as f32,
+                vel0: f.n(&format!("WeaponDef_getStartVelocity {w}")) as f32,
+                acc: if matches!(kind.as_str(), "MissileLauncher" | "StarburstLauncher" | "TorpedoLauncher") {
+                    f.n(&format!("WeaponDef_getWeaponAcceleration {w}")) as f32
+                } else {
+                    0.0
+                },
+                grav: {
+                    let own = f.n(&format!("WeaponDef_getMyGravity {w}")) as f32;
+                    if own > 0.0 { own } else { f.n("Map_getGravity") as f32 / (FPS * FPS) }
+                },
+                scatter: [f.n(&format!("WeaponDef_getAccuracy {w}")) as f32, f.n(&format!("WeaponDef_getMovingAccuracy {w}")) as f32],
+                spray: f.n(&format!("WeaponDef_getSprayAngle {w}")) as f32,
+                boost: f.n(&format!("WeaponDef_getPredictBoost {w}")) as f32,
+                move_err: f.n(&format!("WeaponDef_getTargetMoveError {w}")) as f32,
+                steers: {
+                    // `CMissileLauncher::FireImpl`: its flight time, else its range at full speed
+                    let t = f.n(&format!("WeaponDef_getFlightTime {w}"));
+                    if t > 0.0 { t as i32 } else { (f.n(&format!("WeaponDef_getRange {w}")) / f.n(&format!("WeaponDef_getProjectileSpeed {w}")).max(0.001)).ceil() as i32 }
+                },
+                climb: if kind == "StarburstLauncher" { (f.n(&format!("WeaponDef_getUpTime {w}")) as f32 * FPS) as i32 } else { 0 },
             })
         })
         .collect();
@@ -388,10 +539,14 @@ fn load_def(f: &Facts, d: i32) -> Def {
             (f.n(&format!("WeaponDef_getAreaOfEffect {w}")) as f32, t)
         })
     });
+    // a fact this tape holds no answer for is the unit file's, never 0
+    let has = |k: &str| f.get(&format!("UnitDef_{k} {d}")).is_some();
+    let (file_dec, file_spot, file_crawl) = crate::build::offline_drive(&name);
+    let spot = if has("isTurnInPlace") { g("isTurnInPlace") != 0.0 } else { file_spot };
     Def {
         pulse_kill: params.iter().any(|p| p.0 == "juno_kill" || p.0 == "mine"),
         pulse,
-        name: f.get(&format!("UnitDef_getName {d}")).and_then(|a| fields(a).first().map(|s| s[1..].to_string())).unwrap_or_default(),
+        name: name.clone(),
         cost: [r("getCost", 0), r("getCost", 1)],
         power: {
             let k = format!("UnitDef_getPower {d}");
@@ -399,6 +554,7 @@ fn load_def(f: &Facts, d: i32) -> Def {
         },
         build_time: g("getBuildTime").max(1.0),
         build_speed: g("getBuildSpeed"),
+        terra: if has("getTerraformSpeed") { g("getTerraformSpeed") } else { g("getBuildSpeed") * 30.0 },
         reclaim_speed: g("getReclaimSpeed"),
         rez_speed: if g("isAbleToResurrect") != 0.0 { g("getResurrectSpeed") } else { 0.0 },
         wreck: f
@@ -412,6 +568,19 @@ fn load_def(f: &Facts, d: i32) -> Def {
             })
             .filter(|w| w.1[0] > 0.0),
         speed: g("getSpeed"),
+        turn: g("getTurnRate") / 65536.0 * std::f32::consts::TAU,
+        acc: g("getMaxAcceleration"),
+        dec: if has("getMaxDeceleration") { g("getMaxDeceleration") } else { file_dec.unwrap_or(g("getMaxAcceleration")) },
+        // one that can't turn on the spot slows for any turn, however narrow
+        wide: if spot { crate::build::offline_turn(&name) } else { 0.0 },
+        crawl: if spot {
+            0.0
+        } else if has("getTurnInPlaceSpeedLimit") {
+            g("getTurnInPlaceSpeedLimit")
+        } else {
+            file_crawl
+        },
+        path_type: f.get(&format!("UnitDef_MoveData_getPathType {d}")).map_or(-1, |_| g("MoveData_getPathType") as i32),
         slope_mod: g("MoveData_getSlopeMod"),
         speed_class: g("MoveData_getSpeedModClass") as i32,
         depth_mod: {
@@ -429,6 +598,11 @@ fn load_def(f: &Facts, d: i32) -> Def {
         idle_time: g("getIdleTime") as i32,
         xs: (g("getXSize") as i32).max(1),
         zs: (g("getZSize") as i32).max(1),
+        yard: if g("isAbleToMove") != 0.0 && g("getSpeed") > 0.0 {
+            Vec::new()
+        } else {
+            crate::build::offline_yard(&name, (g("getXSize") as i32).max(1), (g("getZSize") as i32).max(1))
+        },
         build_dist: g("getBuildDistance"),
         radius: g("getRadius"),
         wind: r("getWindResourceGenerator", 1),
@@ -450,6 +624,7 @@ fn load_def(f: &Facts, d: i32) -> Def {
         need_geo: g("isNeedGeo") != 0.0,
         floater: g("isFloater") != 0.0,
         radar: g("getRadarRadius"),
+        jammer: g("getJammerRadius"),
         armor: g("getArmorType").max(0.0) as usize,
         category: {
             let k = format!("UnitDef_getCategory {d}");
@@ -487,9 +662,17 @@ pub enum Order {
     /// (Recoil `CBuilderCAI::ExecuteReclaim`/`ExecuteResurrect` with an area: `FindReclaimTarget` takes the nearest
     /// reclaimable feature in the circle each time one is done). Rocks and trees in it are not modelled
     Area([f32; 3], f32, bool),
+    /// a pause in front of the queue, taken off by the next one (Recoil `CCommandAI::GiveWaitCommand`): the orders behind
+    /// it stand, nothing is walked, built, mended or reclaimed meanwhile (`CBuilder::Update*`, `CFactory::UpdateBuild`)
+    Wait,
+    /// the queue's orders of these command ids taken out (Recoil `CCommandAI::ExecuteRemove` by id); never in a queue itself
+    Remove(Vec<i32>),
     /// an order with nothing to model: done at once
     Done(i32),
 }
+
+/// An order's option in the sim alone: put before the queue (`COMMAND_UNIT_CUSTOM` with `CMD_INSERT`)
+const FIRST: i16 = 1 << 14;
 
 /// A unit's corpse (BAR `featureVisibility = 3`: every team sees every feature). Reclaimed gradually (`reclaimMethod = 0`):
 /// its metal and energy back as `left` falls; raised (Recoil `CBuilder::UpdateResurrect`) at the resurrect speed over the
@@ -521,12 +704,33 @@ impl Order {
             Order::Wreck(f, false) => (CMD_RECLAIM, vec![*f as f64 + MAX_UNITS]),
             Order::Wreck(f, true) => (CMD_RESURRECT, vec![*f as f64 + MAX_UNITS]),
             Order::Area(p, r, raise) => (if *raise { CMD_RESURRECT } else { CMD_RECLAIM }, [p3(p), vec![*r as f64]].concat()),
+            Order::Wait => (CMD_WAIT, vec![]),
+            Order::Remove(ids) => (CMD_REMOVE, ids.iter().map(|c| *c as f64).collect()),
             Order::Done(c) => (*c, vec![]),
+        }
+    }
+    /// The order's kind as the engine names it in its finished event (Recoil `extractAICommandTopic`)
+    fn topic(&self) -> i32 {
+        match self {
+            Order::Build { .. } => COMMAND_UNIT_BUILD,
+            Order::Move(_) => COMMAND_UNIT_MOVE,
+            Order::Fight(_) => COMMAND_UNIT_FIGHT,
+            Order::Patrol(_) => COMMAND_UNIT_PATROL,
+            Order::Guard(_) => COMMAND_UNIT_GUARD,
+            Order::Repair(_) => COMMAND_UNIT_REPAIR,
+            Order::Attack(_) => COMMAND_UNIT_ATTACK,
+            Order::Reclaim(_) => COMMAND_UNIT_RECLAIM_UNIT,
+            Order::Wreck(_, false) => COMMAND_UNIT_RECLAIM_FEATURE,
+            Order::Wreck(_, true) => COMMAND_UNIT_RESURRECT,
+            Order::Area(_, _, false) => COMMAND_UNIT_RECLAIM_AREA,
+            Order::Area(_, _, true) => COMMAND_UNIT_RESURRECT_AREA,
+            Order::Wait => COMMAND_UNIT_WAIT,
+            Order::Remove(_) | Order::Done(_) => -1,
         }
     }
 }
 
-/// A walk planned whole: the line to the goal cut at each ground square (16 elmos, its speed holds within one), each leg
+/// A walk planned whole: the engine's way to the goal (`Ground::way`) cut at each ground square (16 elmos, its speed holds within one), each leg
 /// with the frame it ends at (from the start), where and how fast. Where the unit is at any frame is read off it, so a
 /// walk is two events, the order and the arrival, as a player sees it: no look at each square
 #[derive(Clone, Debug)]
@@ -537,22 +741,216 @@ pub struct Trip {
     start: [f32; 3],
     legs: Vec<(f32, [f32; 3], [f32; 3])>,
     arrive: i32,
-    blocked: bool,
+    /// it ends short of the goal (no way there): the order is dropped at `arrive`
+    short: bool,
 }
 
 impl Trip {
     /// where and how fast at frame `f`
     fn at(&self, f: i32) -> ([f32; 3], [f32; 3]) {
-        let s = (f - self.from) as f32;
-        let i = self.legs.partition_point(|l| l.0 < s);
-        match self.legs.get(i) {
-            None => (self.legs.last().map_or(self.start, |l| l.1), [0.0; 3]),
+        Trip::along(&self.legs, self.start, (f - self.from) as f32)
+    }
+
+    /// where and how fast `s` frames into the legs from `start`
+    fn along(legs: &[(f32, [f32; 3], [f32; 3])], start: [f32; 3], s: f32) -> ([f32; 3], [f32; 3]) {
+        let i = legs.partition_point(|l| l.0 < s);
+        match legs.get(i) {
+            None => (legs.last().map_or(start, |l| l.1), [0.0; 3]),
             Some(l) => {
-                let (t0, p0) = if i == 0 { (0.0, self.start) } else { (self.legs[i - 1].0, self.legs[i - 1].1) };
+                let (t0, p0) = if i == 0 { (0.0, start) } else { (legs[i - 1].0, legs[i - 1].1) };
                 let k = s - t0;
                 ([p0[0] + l.2[0] * k, 0.0, p0[2] + l.2[2] * k], l.2)
             }
         }
+    }
+}
+
+/// A weapon's turret: its turn off the hull, the frame it last had a target, and the frame it is next looked at (its turn
+/// done, or the engine's next search for a target, `CWeapon::SlowUpdate`)
+#[derive(Clone, Copy, Default, Debug)]
+struct Gun {
+    yaw: f32,
+    on: i32,
+    wait: i32,
+}
+
+/// The frame the first orders of a game land at (`Play::landing`)
+const FIRST_LANDING: i32 = 30;
+
+/// A point beside a unit's base, given as it lies with the unit facing south, once the unit has turned to `hull` (Recoil
+/// `CSolidObject::GetObjectSpacePos`)
+fn turned(m: [f32; 3], hull: f32) -> [f32; 3] {
+    let (s, c) = hull.sin_cos();
+    [m[0] * c + m[2] * s, m[1], m[2] * c - m[0] * s]
+}
+
+/// How a builder's script gets ready to build: facts of the game's unit scripts (`scripts/Units/*.bos`, `armcom_lus.lua`,
+/// `StartBuilding` and `StopBuilding`), which no tape carries
+struct Pose {
+    /// frames its doors or arm take to open from rest
+    open: f32,
+    /// its torso's turn to the site, degrees a second (0: it doesn't wait for it)
+    turn: f32,
+    /// frames after a building it still stands ready
+    hold: i32,
+    /// frames after a building until it goes back to rest, and the torso's turn back, degrees a second
+    rest: i32,
+    back: f32,
+    /// the arm moves while the torso turns, not before it
+    arm: bool,
+    /// frames it takes at least when it has just walked, its walk's last pose in the way. Measured, not read: 25 real games
+    /// (v1a30-54), stop to frame laid: our commander 15, 30 or 45 frames (26, 110 and 115 times), BARb's 15 or 30 (186 and
+    /// 182). What parts the two commonest is not known; the sooner is taken
+    walked: i32,
+    /// it waits for its arm's tilt, not its torso: the tilt on level ground in degrees, to which the slope down to the site
+    /// is added (`turn` and `back` are the tilt's then)
+    tilt: Option<f32>,
+    /// frames from the order to the first slow update that can find it in its stance, the turn itself aside. A Lua script
+    /// waiting for a turn goes on in the frame the turn ends (our commander's): 1. A COB one is woken by `AnimFinished` onto
+    /// the waiting list, made running by the next frame's `CCobEngine::TickRunningThreads` and run in the frame after,
+    /// after that frame's slow update (`SimFrame`: units, then scripts): 3, as `corcom.bos` says of itself ("seems to
+    /// take 3 frames for wait-for-turn to process"). With 3, 256 of 398 starts of BARb's commander to 3,600 in the
+    /// captured games came on the real frame, with 1 238 (world gate, e263)
+    lag: i32,
+}
+
+impl Pose {
+    /// The frame it stands ready to build toward `want` off its hull's front, sent to turn at `f`: its torso was left at
+    /// `yaw` by the site it let go at `last`, and goes back to the front past its rest
+    fn ready(&self, f: i32, (yaw, last): (f32, i32), want: f32, walked: bool) -> i32 {
+        let idle = f.saturating_sub(last);
+        if idle <= self.hold {
+            return f;
+        }
+        let back = self.back.to_radians() / FPS * (idle - self.rest).max(0) as f32;
+        let from = yaw.signum() * (yaw.abs() - back).max(0.0);
+        let turn = if self.turn > 0.0 { wrap(want - from).abs() / (self.turn.to_radians() / FPS) } else { 0.0 };
+        let open = if idle > self.rest { self.open } else { 0.0 };
+        let ready = f + self.lag + if self.arm { open.max(turn) } else { open + turn }.ceil() as i32;
+        if walked { ready.max(f + 1 + self.walked) } else { ready }
+    }
+}
+
+/// A builder's `Pose` by its def's name; None: ready at once (aircraft, and any not read)
+fn pose(name: &str) -> Option<Pose> {
+    // constructors: (doors, turn). They hold their stance 6 s
+    let (open, turn) = match name {
+        "armcom" => return Some(Pose { open: 55.0 / 13.0, turn: 300.0, hold: -1, rest: 90, back: 105.0, arm: true, walked: 16, tilt: None, lag: 1 }),
+        // `corcom.bos`: it turns its body too, and waits only for `aimx1`, to -20 less the pitch of the site at 90 a second,
+        // back to 0 at the same speed 2 s after its last site. A fixed opening from rest (6.7 frames) and none within 2 s of
+        // its last site began 15 of its Solars a slot early (world gate, e262)
+        "corcom" => return Some(Pose { open: 0.0, turn: 90.0, hold: -1, rest: 60, back: 90.0, arm: true, walked: 0, tilt: Some(-20.0), lag: 3 }),
+        "armck" => (14.0, 600.0),
+        "corck" => (22.5, 600.0),
+        "armcv" => (25.0, 160.0),
+        "corcv" => (17.5, 160.0),
+        "armch" => (71.0, 160.0),
+        "corch" | "coracv" => (0.0, 160.0),
+        "armbeaver" => (56.0, 160.0),
+        "cormuskrat" => (25.0, 360.0),
+        "armack" => (0.0, 160.0),
+        "corack" => (29.6, 160.0),
+        "armacv" => (15.0, 160.0),
+        "armconsul" => (15.0, 360.0),
+        _ => return None,
+    };
+    let hold = if name == "armack" { 105 } else { 180 };
+    Some(Pose { open, turn, hold, rest: hold, back: turn, arm: false, walked: 0, tilt: None, lag: 1 })
+}
+
+/// The frames from a plant's first order to its first unit's frame: its yard opens once, as its script moves it, and stays
+/// open (Recoil `CFactory::Update`, `inBuildStance`). Measured over every captured real game, the same in nearly all of each
+/// kind's plants: Bot Lab 803 of 824, Cortex's 183 of 190, Vehicle Plant 199 of 221, Cortex's 189 of 196, Hovercraft
+/// Platform 81 of 81; afterwards 1, however long it stood idle. Without it BARb's first Rover was 32 frames early in 14 of
+/// 16 games (`tools/world_gate.py`). 1: opened at once, and any not met
+fn opening(name: &str) -> i32 {
+    match name {
+        "armlab" | "armalab" => 13,
+        "armhp" => 66,
+        "armavp" => 17,
+        "corlab" => 98,
+        "corvp" => 33,
+        "corhp" => 11,
+        "coravp" => 34,
+        "coralab" => 53,
+        _ => 1,
+    }
+}
+
+/// Where a plant's units are built, from its middle: to its right and to its front (Recoil `CFactory::CalcBuildPos`, the
+/// script's build piece). Read off every captured real game, one figure for each kind at each facing, to the elmo (armlab
+/// 27,796 of 27,851 units, armvp 7,531 of 7,659, corvp 8,413 of 8,413). Memory built them in the plant's middle, so each
+/// had that much further to go before the next could begin (v1a36: our first Blitz 70 frames late behind a Construction
+/// Vehicle). 0, 0: the middle, and any not met (the Experimental Gantries' and shipyards' others)
+fn piece(name: &str) -> (f32, f32) {
+    match name {
+        "armlab" => (0.0, 16.5),
+        "armvp" => (0.0, 26.5),
+        "armap" => (6.5, 0.5),
+        "armalab" => (0.0, 23.5),
+        "armavp" => (0.0, 33.5),
+        "armshltx" => (0.0, 41.5),
+        "corlab" => (-2.5, 1.5),
+        "corvp" => (0.0, 17.5),
+        "corap" => (24.5, 9.5),
+        "coralab" => (0.0, 13.5),
+        "coravp" => (0.0, 31.5),
+        "corgant" => (0.0, 19.5),
+        _ => (0.0, 0.0),
+    }
+}
+
+/// So far to the right and to the front of a building facing `f` (0 south, 1 east, 2 north, 3 west), as x and z
+fn turned_by(f: i32, (right, front): (f32, f32)) -> [f32; 2] {
+    match f.rem_euclid(4) {
+        0 => [right, front],
+        1 => [front, -right],
+        2 => [-right, -front],
+        _ => [-front, right],
+    }
+}
+
+fn wrap(a: f32) -> f32 {
+    (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+}
+
+/// How far a unit stopped at speed `v` has rolled `n` frames later, losing `dec` of its speed a frame (Recoil
+/// `CGroundMoveType::ChangeSpeed` to 0, at rest under 0.01 elmo a frame). Our commander rolls 0.125 elmo, a Leveler 8
+fn rolled(v: f32, dec: f32, n: i32) -> f32 {
+    let dec = dec.max(0.01);
+    let k = (n as f32).min((v / dec).floor()).max(0.0);
+    k * v - dec * k * (k + 1.0) / 2.0
+}
+
+impl Unit {
+    /// Its walk ends or is cut. The engine stops only the wanted speed (Recoil `CGroundMoveType::StopEngine`, no hard
+    /// stop): a unit sent on drives on at the speed it had, less what it braked since (`walk`). Put to 0 at each order,
+    /// BARb's Levelers, ordered every 2-3 s and 2.7 s from standing to full speed, drove at 19.6 elmos/s in the median
+    /// second from 8:00 to 18:00 (csn1-8) where 47 real games have 39.7; Brute 42 for 71, Gator 46 for 83; its bots,
+    /// at speed at once, were right. With nothing to send it on it rolls on, braking (`rolled`)
+    fn stop(&mut self, frame: i32) {
+        let v = self.vel[0].hypot(self.vel[2]);
+        if v > 0.0 {
+            self.rolls = (v, frame);
+        }
+        self.vel = [0.0; 3];
+        self.trip = None;
+    }
+
+    /// What it builds let go, done or called off (Recoil `CBuilder::StopBuild`, which calls the script's `StopBuilding`):
+    /// its arm stays where the site left it, and goes back after its rest (`Pose::ready`) counted from here. A building
+    /// done cleared `build_on` before this was noted, so every commander counted as rested and began its next building
+    /// near by a slot early (our second Solar at 736 for 751 in v1a07, 09, 10, 12, 18, 19, 20, 50)
+    fn let_go(&mut self, frame: i32) {
+        if self.build_on.take().is_some() {
+            self.torso.1 = frame;
+            self.posed = None;
+        }
+    }
+
+    /// the first frame one of its weapons is loaded and due a look
+    fn ready(&self) -> Option<i32> {
+        self.reload.iter().zip(&self.guns).map(|(&r, g)| r.max(g.wait)).min()
     }
 }
 
@@ -565,14 +963,31 @@ pub struct Unit {
     vel: [f32; 3],
     /// the walk it is on, planned whole when ordered (`walk`)
     trip: Option<Trip>,
+    /// the frame its attack order first looked for its target off radar (`Order::Attack`)
+    lost: Option<i32>,
     pub hp: f32,
     /// 0..1 while built; the commander, spawned whole, reads 0 as in the engine
     pub progress: f32,
+    /// a building whose ground its builder still levels: that builder, and the last frame it levels (`start_build`)
+    level: Option<(i32, i32)>,
     pub built: bool,
     pub queue: VecDeque<Order>,
     facing: i32,
+    /// where its hull points, radians (0 south, as the engine's heading): along its way, or at what it attacks standing
+    hull: f32,
+    /// it has set off on a walk before, so the engine holds a direction of its own for it
+    walked: bool,
+    /// the speed it had when its last walk ended or was cut, elmos a frame, and that frame (`stop`)
+    rolls: (f32, i32),
+    /// each weapon's turret (`Gun`)
+    guns: Vec<Gun>,
     /// a lab's unit in the making
     pub making: Option<i32>,
+    /// the frame its yard stands open and it can begin its first unit (`opening`)
+    open: Option<i32>,
+    /// a lab that was given orders for its units to take over, stock BARb's all (`SetIdleMode` on each plant it finishes):
+    /// its units leave by another way (`exits`)
+    passes: bool,
     reload: Vec<i32>,
     /// the side it takes hits on (`crate::flank`)
     flank: crate::flank::Flank,
@@ -593,14 +1008,31 @@ pub struct Unit {
     rest_from: i32,
     /// the share of it reclaimed so far (0..1): taken whole at 1
     reclaimed: f32,
+    /// the frame it was last given an order (the idle gate, `idle`)
+    ordered: i32,
+    /// the frame its last order ended in its own slow update: the engine runs the next one in that same update
+    /// (`CCommandAI::FinishCommand` ends in `SlowUpdate`), memory looks the frame after and counts it as that look
+    ended: i32,
     /// the next frame its orders are looked at (arrival, a square crossed, a wait over); i32::MAX: only an event wakes it
     due: i32,
     /// the nanoframe it adds build power to, and the unit it reclaims, between the frames it is looked at
     pub build_on: Option<i32>,
+    /// the last frame its build power went into a nanoframe: the engine's builder updates once a frame, so an order that
+    /// lands after that frame's step and sets it back on the same frame adds nothing more there (`start_build`)
+    stepped: i32,
     reclaim_on: Option<i32>,
+    /// the site it turns to build at and the frame its script says it stands ready (`stand_ready`)
+    stance: Option<([f32; 3], i32)>,
+    /// the frame a commander's script comes to its stance though the building it was for was called off (`left_posed`)
+    posed: Option<i32>,
+    /// the turn of its torso off its hull's front toward its last site (its arm's tilt where its script waits for that,
+    /// `Pose::tilt`), and the last frame it built
+    torso: (f32, i32),
     /// where a lab told it to stand aside to (Recoil `CGameHelper::BuggerOff` from `CFactory::StartBuild` while the yard
     /// is blocked): walked to before its orders, which stay as they were (no command of any AI)
     aside: Option<[f32; 3]>,
+    /// the first frame it sets out for there: its own next slow update (`clear_site`)
+    aside_from: i32,
     /// the finished unit of its team it repairs: health back at `build_speed / buildTime` of the unit's health a second
     /// (Recoil `CBuilder::Update`, repairSpeed = workerTime when the def sets none; free in BAR, `modrules.lua` repair
     /// `energyCostFactor = 0`). Unmodelled, the order was dropped at once and the builder stood idle: weighed again at every
@@ -632,13 +1064,52 @@ struct Flow {
     paid: HashMap<i32, f32>,
     /// unit -> its make a second (metal, energy) at these flows
     make: HashMap<i32, [f32; 2]>,
+    /// what came in over a full store, a frame
+    over: [f32; 2],
+    /// all it can make a frame: every extractor paid, every converter running
+    gross: [f32; 2],
+    /// a store is a cycle or less from empty, full or the converters' level: its frames are played one by one
+    near: bool,
+    /// who makes and who is paid (`Play::play_short`, `Play::lumped`)
+    pay: Pay,
 }
 
+/// A team's makers and payers, as the engine goes through them
+#[derive(Default, Clone, Debug)]
+struct Pay {
+    /// what the units of each slot of the slow-update cycle add at their slow update, no upkeep needed
+    lumps: [[f32; 2]; UNIT_SLOW as usize],
+    /// (slot, id, energy it needs at its slow update, metal it then extracts), in creation order
+    ups: Vec<(i32, i32, f32, f32)>,
+    /// (id, metal and energy of one step, the nanoframe and its share of it a step), in creation order
+    draw: Vec<(i32, [f32; 2], Option<(i32, f32)>)>,
+    /// (id, energy a frame, efficiency), the best first
+    convs: Vec<(i32, f32, f32)>,
+}
+
+/// The books of a short team's stretch up to one frame: sums since its start
+#[derive(Default, Clone, Debug)]
+struct Sums {
+    inc: [f32; 2],
+    used: [f32; 2],
+    over: [f32; 2],
+    conv: f32,
+    ups: Vec<(f32, f32)>,
+    steps: Vec<f32>,
+}
+
+/// The owner's hard gate on idleness (2026-12-13, "ADD A HARD INACTIVITY GATE THAT STOPS THE GAME WHEN ANYTHING IS IDLE"):
+/// a unit with nothing to do for this many frames ends the game. Two of the army's rounds (one each 30 frames, the
+/// economy's each 15): the time our own loop takes to hear of an idle unit and order it. A gate, not a decision (AUDIT.md).
+/// 2 s, 20% looser (the owner, 2026-12-14: "you are allowed to losen all gates by 20%")
+pub const IDLE_FRAMES: i32 = 72;
 /// Recoil `UNIT_SLOWUPDATE_RATE`: a unit's make, upkeep, healing and its command AI's look come every 15 frames
 const UNIT_SLOW: i32 = 15;
-/// a store this close to empty, full or the converters' level is at it (numeric guard)
-const AT: f32 = 1e-3;
-
+/// how far off a target known by radar alone is aimed at, on average (elmos). Recoil `CUnit::UpdatePosErrorParams`: every
+/// 15 frames the error turns 15/256 of the way to a new random vector of the unit ball (`y` x 0.2) on its own side, and
+/// `GetErrorVector` scales it by the radar error size, 96 (`defBaseRadarErrorSize`; BAR sets no other). Played through
+/// over 300 units x 300 updates its level length settles at 0.39 (a tenth under 0.34, a tenth over 0.44)
+const RADAR_ERR: f32 = 0.39 * 96.0;
 #[derive(Default, Clone, Debug)]
 pub struct Team {
     pub cur: [f32; 2],
@@ -654,6 +1125,11 @@ pub struct Team {
     acc_s: f32,
     pub start: Option<[f32; 3]>,
     pub waste: [f32; 2],
+    /// what came in over the store's room since the last team update: the engine holds it (`CTeam::AddResources`,
+    /// `resDelayedShare`) and puts it back at the next (`CTeam::SlowUpdate`, every 30 frames), and only what still finds no
+    /// room then is thrown away. Thrown away at once, the commander's 20 frames before its first extractor read as 1.3 metal
+    /// wasted (sim tw48, 1:00), which the store had room for by f=30
+    pub over: [f32; 2],
     /// the orders given (not queued behind others), those the unit was already carrying out (the same order again) and
     /// those that cut short a different one under way (and of those, a build): querytardation shows as the second, a plan
     /// thrown away as the third and fourth
@@ -673,6 +1149,11 @@ pub struct Play {
     defs: HashMap<i32, std::rc::Rc<Def>>,
     /// each def's mover for the ground's speed factor, made once a def
     movers: HashMap<i32, std::rc::Rc<crate::brain::ground::Mover>>,
+    /// the ground every move type walks, as the engine's path finder reads it, buildings included (`None`: a tape without
+    /// the slope map, walks then straight)
+    ground: Option<crate::brain::ground::Ground>,
+    /// the start commanders in the engine's own order (`spawn_commanders`)
+    first: Vec<i32>,
     /// the most any unit loaded can move in one frame (elmos): its speed at the ground's best factor. Bounds how soon
     /// an enemy can come into a weapon's reach or a unit's sight
     vmax: f32,
@@ -685,6 +1166,9 @@ pub struct Play {
     /// (a unit of the team finished or lost: its sight changed)
     sight_due: Vec<HashMap<i32, i32>>,
     sight_all: Vec<bool>,
+    /// per team, the buildings of the others it has had in sight: aimed at without the radar's error from then on (Recoil
+    /// `GetErrorVector`'s `seenGhost`)
+    ghosts: Vec<std::collections::BTreeSet<i32>>,
     /// debug switch read once (`ANV_ORDERS`)
     orders_log: bool,
     pub frame: i32,
@@ -730,8 +1214,10 @@ pub struct Play {
     occ: HashMap<(i32, i32), i32>,
     /// the offsets of `closest_site`'s search out to k double squares, nearest first: a fact of the ring, made once a
     /// size (bounded by the map's size in double squares)
-    rings: HashMap<i32, std::rc::Rc<Vec<(i32, i32)>>>,
-    paths: HashMap<c_int, ([f32; 3], u32)>,
+    /// where a building can stand, by the engine's own rule (`crate::build`, the Brain's too); each kind told to it as met
+    sites: crate::build::Sites,
+    /// each open path's points still to give, the next one last
+    paths: HashMap<c_int, Vec<[f32; 3]>>,
     next_path: c_int,
     /// the commander def of each team (from the tape's first unit)
     com_def: i32,
@@ -744,6 +1230,8 @@ pub struct Play {
     /// draw is not modelled)
     pub pulse_ready: BTreeMap<i32, i32>,
     pub pulse_hits: Vec<(i32, i32, f32, i32)>,
+    /// the shots in the air (bounded by the guns' reload)
+    shells: Vec<Shell>,
     /// damage dealt by each unit type: (shooting team, shooter def) -> (hp taken off, no overkill; that hp in the hit unit's
     /// metal), summed over the game, as the harness widget sums it into `live_dmg_hist.txt` (the live page's `dmg` view)
     pub dealt: BTreeMap<(i32, i32), (f64, f64)>,
@@ -767,7 +1255,8 @@ pub struct Play {
     rez_e: f32,
     /// builders whose building stands, their build order still queued until their slow update ends it (Recoil
     /// `CBuilderCAI`: the order is finished at the builder's next command update, and only then idle; gate13 f=381 done,
-    /// idle at 391; gate14 f=286 done, idle at 301): the brain's next order meets that late idle, as in the engine
+    /// idle at 391; gate14 f=286 done, idle at 301): the brain's next order meets that late idle, as in the engine. Those
+    /// whose frame was killed under them wait here too: the engine ends their order the same way (`lost`)
     ending: std::collections::BTreeMap<i32, i32>,
     /// the brain's orders of this frame: an AI's command goes out as a net message and the engine applies it at a later
     /// sim frame, after the frame's slow updates (gate14 f=301: the Bot Lab ordered in the update, the builder's idle for
@@ -779,7 +1268,12 @@ pub struct Play {
     /// `[ANV-DELAY]`, the slowest order held; vs115: 28 frames, at the harness's ~60x speed, where a 1x game's net is a
     /// frame or two). Without it memory gave every order the next frame, and each building of the opening came ~1 s
     /// sooner than the real game's (vs115 against its tape: the lab 72 s in memory, 86 s real)
-    pub order_delay: i32,
+    /// None: drawn (`landing`)
+    pub order_delay: Option<i32>,
+    /// The frames a recorded game's orders landed at, in order; empty: drawn (`Play::landing`)
+    pub landings: Vec<i32>,
+    /// the frame the orders on their way land at, and the net's own dice
+    net: (i32, u64),
     /// what each team saw of each enemy at the last look (in sight, on radar): a change is an engine event
     sight: Vec<HashMap<i32, (bool, bool)>>,
 }
@@ -789,12 +1283,21 @@ const LOS_MIP: u32 = 3;
 const AIR_MIP: u32 = 4;
 const RADAR_MIP: u32 = 2;
 
+/// a place as the shared site rule takes it (`crate::build`)
+fn v3(p: [f32; 3]) -> crate::game::Vec3 {
+    crate::game::Vec3::new(p[0], p[1], p[2])
+}
+
 fn d2(a: &[f32; 3], b: &[f32; 3]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
 impl Play {
     pub fn new(facts: Facts, teams: usize, seed: u64) -> Play {
+        // without the unit files every fact a tape lacks read as 0 and nothing said so: in a copy of the code with no `ref`
+        // beside it every unit crept through every turn (runs/sim/csp1-8, op50L_5-8: our commander 9 elmos behind v1a50's
+        // at f=120, its first extractor built from 167 off instead of 160)
+        assert!(crate::build::offline_files(), "no unit files in {}: the world in memory would be wrong", crate::build::UNIT_FILES);
         let rez_e = facts.get("Mod_getResurrectEnergyCostFactor").map_or(0.5, |_| facts.n("Mod_getResurrectEnergyCostFactor") as f32);
         let map_w = facts.n("Map_getWidth") as f32 * SQ;
         // each team's allyteam, from the setup script (`[teamN] ... allyteam=K;`, its newlines escaped on the tape)
@@ -847,15 +1350,19 @@ impl Play {
             }
         }
         vents.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        crate::build::offline(vents.iter().map(|v| crate::game::Vec3::new(v[0], v[1], v[2])).collect());
         let mut p = Play {
             facts,
             defs: HashMap::default(),
             movers: HashMap::default(),
+            ground: None,
+            first: Vec::new(),
             vmax: 0.0,
             ground_best: 1.0,
             calm: HashMap::default(),
             sight_due: vec![HashMap::default(); teams],
             sight_all: vec![true; teams],
+            ghosts: vec![std::collections::BTreeSet::new(); teams],
             orders_log: std::env::var_os("ANV_ORDERS").is_some(),
             frame: -1,
             units: BTreeMap::new(),
@@ -884,7 +1391,12 @@ impl Play {
             mm_level,
             rng: seed.max(1),
             occ: HashMap::default(),
-            rings: HashMap::default(),
+            sites: {
+                let mut s = crate::build::Sites::default();
+                s.size((map_w / SQ) as i32, (map_h / SQ) as i32);
+                s.open = Some(Vec::new());
+                s
+            },
             paths: HashMap::default(),
             next_path: 1,
             com_def,
@@ -893,6 +1405,7 @@ impl Play {
             kills: Vec::new(),
             pulse_ready: BTreeMap::new(),
             pulse_hits: Vec::new(),
+            shells: Vec::new(),
             dealt: BTreeMap::new(),
             truth: Vec::new(),
             draw: BTreeMap::new(),
@@ -902,9 +1415,15 @@ impl Play {
             rez_e,
             ending: Default::default(),
             pending: Vec::new(),
-            order_delay: 0,
+            order_delay: None,
+            landings: Vec::new(),
+            net: (i32::MIN / 2, seed.max(1) ^ 0x9e37_79b9_7f4a_7c15),
             sight: vec![HashMap::default(); teams],
         };
+        p.ground = p.load_ground();
+        for v in p.vents.clone() {
+            p.sites.vent(v3(v));
+        }
         p.ground_best = p.terrain.values().flatten().copied().fold(1.0, f32::max);
         p.com_def = p.first_commander();
         // the team's own store: what the first answer had, less the commander's (it is counted with the units)
@@ -1003,7 +1522,7 @@ impl Play {
     /// arrival, both events)
     fn moving(&self, x: &Unit) -> f32 {
         match &x.trip {
-            Some(t) if t.arrive > self.frame || t.blocked => self.defs.get(&x.def).map_or(0.0, |d| self.step_most(d)),
+            Some(t) if t.arrive > self.frame => self.defs.get(&x.def).map_or(0.0, |d| self.step_most(d)),
             _ => 0.0,
         }
     }
@@ -1098,6 +1617,70 @@ impl Play {
         a * (1.0 - tz) + b * tz
     }
 
+    /// The ground as the engine's path finder reads it: the slope map, the heights and every move type on the tape (the
+    /// brain's own model of it, `brain::start::ground_of`, made here from the same facts)
+    fn load_ground(&self) -> Option<crate::brain::ground::Ground> {
+        use crate::brain::ground::{Ground, Mover};
+        let w = (self.map_w / 16.0) as usize;
+        let slope: Vec<f32> = self.facts.arr_prefix("Map_getSlopeMap 1 ").iter().map(|x| *x as f32).collect();
+        if w == 0 || slope.len() != w * (self.map_h / 16.0) as usize {
+            return None;
+        }
+        let hh = 2 * slope.len() / w;
+        let heights: Vec<f32> =
+            (0..2 * w * hh).map(|i| self.elevation((i % (2 * w)) as f32 * 8.0 + 4.0, (i / (2 * w)) as f32 * 8.0 + 4.0)).collect();
+        let mut movers: HashMap<i32, Mover> = HashMap::default();
+        for (k, _) in self.facts.prefixed("UnitDef_MoveData_getPathType ") {
+            let Some(d) = k.rsplit(' ').next().and_then(|d| d.parse::<i32>().ok()) else { continue };
+            let g = |name: &str| self.facts.n(&format!("UnitDef_{name} {d}")) as f32;
+            let pt = g("MoveData_getPathType") as i32;
+            if pt < 0 || movers.contains_key(&pt) {
+                continue;
+            }
+            let wet = g("isFloater") != 0.0 || g("isAbleToHover") != 0.0 || g("getMinWaterDepth") > 0.0;
+            let df = load_def(&self.facts, d);
+            movers.insert(pt, Mover {
+                max_slope: g("MoveData_getMaxSlope"),
+                max_depth: if wet { f32::INFINITY } else { g("MoveData_getDepth") },
+                min_water: df.min_water,
+                slope_mod: df.slope_mod,
+                class: df.speed_class,
+                depth_mod: if wet { Vec::new() } else { df.depth_mod },
+            });
+        }
+        let mut gr = Ground::new(slope, w, &heights, movers);
+        gr.set_terrain(self.terrain.iter().filter(|t| !t.1.is_empty()).map(|(k, v)| (*k, v.clone())).collect(), self.water_dmg);
+        Some(gr)
+    }
+
+    /// The ground squares (16 elmos) under occupied squares `sq` (8 elmos): covered while any of the four is
+    fn cover(&self, sq: impl Iterator<Item = (i32, i32)>) {
+        let Some(g) = &self.ground else { return };
+        for (x, z) in sq {
+            let (x, z) = (x.div_euclid(2), z.div_euclid(2));
+            let up = (0..4).any(|k| self.occ.contains_key(&(2 * x + k % 2, 2 * z + k / 2)));
+            g.cover(x, z, up);
+        }
+    }
+
+    /// The frame of the 15 a unit's slow update comes in, from its place in the engine's list: `(units / 15) + 1` are taken
+    /// a frame from the front (Recoil `CUnitHandler::SlowUpdateUnits`), so it is the place in the list, never the id. By the
+    /// id, our commander's builds came in frame 5 of 15 in memory and frame 1 in the engine (10,036 builds of the real
+    /// games v1a30-v1a54: 0 and 1 stand out). `i`: its place by id
+    fn slot_at(&self, u: i32, i: usize) -> i32 {
+        let i = if self.first.contains(&u) {
+            self.first.iter().filter(|c| self.units.contains_key(c)).position(|c| *c == u).unwrap_or(i)
+        } else {
+            i
+        };
+        (i / (self.units.len() / UNIT_SLOW as usize + 1)) as i32
+    }
+
+    /// How many frames past its last slow update a unit is at frame `f` (0: it has one now)
+    fn since_slow(&self, f: i32, u: i32) -> i32 {
+        (f - self.slot_at(u, self.units.range(..u).count())).rem_euclid(UNIT_SLOW)
+    }
+
     /// The engine's speed factor on the ground under `pos` walking toward `to` (`ground::speed_mod`, as the brain's walk
     /// model costs it): the uphill slope and its normal from the heightmap, the water's depth, the terrain type
     fn ground_speed(&mut self, d: i32, pos: [f32; 3], to: [f32; 3]) -> f32 {
@@ -1167,48 +1750,49 @@ impl Play {
         }
         v
     }
-    /// free to build on: in the map and no structure on any square (a mobile unit stands aside)
-    fn free(&mut self, d: i32, p: [f32; 3], facing: i32, pad: i32, except: Option<i32>) -> bool {
-        // the water under it: what needs water stands in it as deep as it asks, the rest on land unless it floats
-        // (self01 before this: a Shipyard, Decades and a Tidal built on All That Glitters, which has no water)
-        let (mw_need, floats, geo, half) = {
-            let df = self.def(d);
-            (df.min_water, df.floater, df.need_geo, [df.xs as f32 * SQ / 2.0, df.zs as f32 * SQ / 2.0])
-        };
-        // a vent-only kind stands where its footprint holds a vent (Recoil CGameHelper::TestUnitBuildSquare: the
-        // geothermal feature under it)
-        if geo && !self.vents.iter().any(|v| (v[0] - p[0]).abs() <= half[0] && (v[2] - p[2]).abs() <= half[1]) {
-            return false;
-        }
-        let h = self.elevation(p[0], p[2]);
-        if (mw_need > 0.0 && h > -mw_need) || (mw_need <= 0.0 && !floats && h < 0.0) {
-            return false;
-        }
-        let (mw, mh) = ((self.map_w / SQ) as i32, (self.map_h / SQ) as i32);
-        // an extractor stacks on a weaker one centred where it is: their yardmaps interlock (`yardmap` "h cbbbbbbc
-        // bsossbsb..." armmex under "h cbbbbbbc bssssssb..." armmoho, Recoil CGameHelper::TestBlock `YARDMAP_STACKABLE`
-        // and TestBlockSquareForBuildOnly); refused here, every Moho order the Brain gave read `can_build=false` (sim
-        // self153 f=49006-49831, `[ANV-DROP] ... armmoho`)
-        let ext = self.def(d).extracts;
-        let under: Option<i32> = (ext > 0.0)
-            .then(|| {
-                self.units
-                    .values()
-                    .find(|u| u.pos[0] == p[0] && u.pos[2] == p[2] && u.def != d)
-                    .map(|u| (u.id, u.def))
-            })
-            .flatten()
-            .filter(|&(_, ud)| {
-                let ue = self.def(ud).extracts;
-                ue > 0.0 && ue < ext
-            })
-            .map(|(id, _)| id);
-        self.squares(d, p, facing, pad).iter().all(|&(x, z)| {
-            x >= 0 && z >= 0 && x < mw && z < mh && self.occ.get(&(x, z)).is_none_or(|u| Some(*u) == except || Some(*u) == under)
-        })
+    /// The squares a building takes: its footprint less the open squares of its yard map (a Solar's corners are open,
+    /// `yardmap` "yyoyy yoooy ooooo yoooy yyoyy", and players set them corner into corner: 346 pairs stand 48 or 64 elmos
+    /// apart in `runs/replays_deep.db`). With the whole box taken, 9 Solars the game allows were refused in 7 minutes
+    /// (sim unfin2) and the commander was sent from site to site
+    fn taken(&mut self, d: i32, p: [f32; 3], facing: i32) -> Vec<(i32, i32)> {
+        let df = self.def(d);
+        let k = crate::build::Kind { xs: df.xs, zs: df.zs, yard: df.yard.clone(), ..Default::default() };
+        let v = self.squares(d, p, facing, 0);
+        let Some(&(x0, z0)) = v.first() else { return v };
+        v.into_iter().filter(|&(x, z)| k.yard_at(facing, x - x0, z - z0) != Some(0)).collect()
     }
-    /// Recoil `CGameHelper::ClosestBuildPos`: the nearest place within the radius, out from the asked place by
-    /// distance, where the footprint (with minDist squares round it) is free; (-1, 0, 0) when there is none
+    /// what the build rule needs of a kind, told to it once
+    fn knows_site(&mut self, d: i32) {
+        if self.sites.kinds.contains_key(&d) {
+            return;
+        }
+        let df = self.rdef(d);
+        // a tape that never asked (v1a16 and before): the unit's own file
+        let (dif, deep, line, levels) = crate::build::offline_ground(&df.name);
+        let fact = |k: &str| self.facts.get(&format!("UnitDef_{k} {d}")).map(|_| self.facts.n(&format!("UnitDef_{k} {d}")) as f32);
+        let kind = crate::build::Kind {
+            xs: df.xs,
+            zs: df.zs,
+            dif: fact("getMaxHeightDif").unwrap_or(dif),
+            min_water: df.min_water,
+            max_water: fact("getMaxWaterDepth").unwrap_or(deep),
+            waterline: fact("getWaterline").unwrap_or(line),
+            floats: df.floater,
+            levels: fact("isLevelGround").map_or(levels, |x| x != 0.0),
+            geo: df.need_geo,
+            yard: df.yard.clone(),
+        };
+        self.sites.kinds.insert(d, kind);
+    }
+    /// Whether a building can stand there (Recoil `CGameHelper::TestUnitBuildSquare`: the slope and the water under each
+    /// square, and what stands on it; a mobile unit stands aside)
+    fn free(&mut self, d: i32, p: [f32; 3], facing: i32) -> bool {
+        self.knows_site(d);
+        let g = crate::build::Ground { c: &self.heights, w: (self.map_w / SQ) as i32, h: (self.map_h / SQ) as i32 };
+        self.sites.fits(&g, d, v3(p), facing).is_some()
+    }
+    /// Recoil `CGameHelper::ClosestBuildPos`: the nearest place within the radius that takes the building with `min_dist`
+    /// squares clear round it (`build::Sites::nearest`); (-1, 0, 0) when there is none
     fn closest_site(&mut self, d: i32, p: [f32; 3], radius: f32, min_dist: i32, facing: i32) -> [f32; 3] {
         // what needs water deeper than the map's deepest ground stands nowhere on it: the whole radius was tried and
         // built as offsets each call, 19.5 s for 3 Floating Converter sites on All That Glitters (self06 0:21,
@@ -1217,43 +1801,22 @@ impl Play {
         if need > 0.0 && self.deepest > -need {
             return [-1.0, 0.0, 0.0];
         }
-        if self.def(d).need_geo {
-            // the nearest free vent within the radius
-            let mut vs: Vec<[f32; 3]> = self.vents.iter().copied().filter(|v| d2(v, &p) <= radius).collect();
-            vs.sort_by(|a, b| d2(a, &p).partial_cmp(&d2(b, &p)).unwrap_or(std::cmp::Ordering::Equal));
-            for v in vs {
-                let q = self.snap(d, v, facing);
-                if self.free(d, q, facing, min_dist / 2, None) {
-                    return q;
-                }
-            }
-            return [-1.0, 0.0, 0.0];
+        self.knows_site(d);
+        let f = self.frame;
+        self.sites.open = Some(self.units.values().filter(|u| u.open.is_some_and(|o| o <= f)).map(|u| u.id).collect());
+        let g = crate::build::Ground { c: &self.heights, w: (self.map_w / SQ) as i32, h: (self.map_h / SQ) as i32 };
+        match self.sites.nearest(&g, d, v3(p), radius, min_dist, facing) {
+            Some((x, z)) => [x, self.elevation(x, z), z],
+            None => [-1.0, 0.0, 0.0],
         }
-        let step = SQ * 2.0;
-        let k = (radius / step).ceil().min((self.map_w.max(self.map_h) / step).ceil()) as i32;
-        let ring = self
-            .rings
-            .entry(k)
-            .or_insert_with(|| {
-                let mut offs: Vec<(i32, i32)> = Vec::new();
-                for i in -k..=k {
-                    for j in -k..=k {
-                        if i * i + j * j <= k * k {
-                            offs.push((i, j));
-                        }
-                    }
-                }
-                offs.sort_by_key(|&(i, j)| (i * i + j * j, j, i));
-                std::rc::Rc::new(offs)
-            })
-            .clone();
-        for &(i, j) in ring.iter().filter(|&&(i, j)| ((i * i + j * j) as f32).sqrt() * step <= radius) {
-            let q = self.snap(d, [p[0] + i as f32 * step, p[1], p[2] + j as f32 * step], facing);
-            if self.free(d, q, facing, min_dist / 2, None) {
-                return q;
-            }
+    }
+    /// a wreck came to lie there or is gone: the ground it keeps from being clear (one that blocks nothing keeps none)
+    fn wreck_lies(&mut self, fd: i32, p: [f32; 3], there: bool) {
+        let n = |k: &str| self.facts.n(&format!("FeatureDef_{k} {fd}"));
+        if n("isBlocking") != 0.0 {
+            let (xs, zs) = (n("getXSize") as i32, n("getZSize") as i32);
+            self.sites.wreck(v3(p), xs, zs, there);
         }
-        [-1.0, 0.0, 0.0]
     }
     fn place(&mut self, u: i32) {
         let (d, p, f) = {
@@ -1263,12 +1826,27 @@ impl Play {
         if self.def(d).mobile {
             return;
         }
-        for s in self.squares(d, p, f, 0) {
-            self.occ.insert(s, u);
+        self.knows_site(d);
+        self.sites.lands(u, d, v3(p), f);
+        if self.units[&u].built {
+            self.sites.finished(u);
         }
+        let sq = self.taken(d, p, f);
+        for s in &sq {
+            self.occ.insert(*s, u);
+        }
+        self.cover(sq.into_iter());
     }
     fn unplace(&mut self, u: i32) {
-        self.occ.retain(|_, v| *v != u);
+        self.sites.falls(u);
+        let mut freed = Vec::new();
+        self.occ.retain(|s, v| {
+            if *v == u {
+                freed.push(*s);
+            }
+            *v != u
+        });
+        self.cover(freed.into_iter());
         // an extractor stacked over another one held its squares: the one beneath holds them again when it goes
         let under: Vec<i32> = self
             .units
@@ -1278,7 +1856,7 @@ impl Play {
             .collect();
         for e in under {
             let (d, p, f) = (self.units[&e].def, self.units[&e].pos, self.units[&e].facing);
-            if self.squares(d, p, f, 0).iter().all(|s| !self.occ.contains_key(s)) {
+            if self.taken(d, p, f).iter().all(|s| !self.occ.contains_key(s)) {
                 self.place(e);
             }
         }
@@ -1327,12 +1905,19 @@ impl Play {
                 pos,
                 vel: [0.0; 3],
                 trip: None,
+                lost: None,
                 hp: if built { df.health } else { (df.health * 0.0001).max(0.1) },
                 progress: 0.0,
                 built,
                 queue: VecDeque::new(),
                 facing,
+                hull: facing as f32 * std::f32::consts::FRAC_PI_2,
+                walked: false,
+                rolls: (0.0, 0),
+                guns: vec![Gun::default(); df.weapons.len()],
                 making: None,
+                open: None,
+                passes: false,
                 reload: vec![0; df.weapons.len()],
                 flank: crate::flank::Flank::new(&df.flank),
                 aim: None,
@@ -1342,10 +1927,18 @@ impl Play {
                 conv_use: 0.0,
                 rest_from: self.frame,
                 reclaimed: 0.0,
+                ordered: i32::MIN,
+                ended: i32::MIN,
                 due: if built { self.frame + 1 } else { i32::MAX },
                 build_on: None,
+                stepped: i32::MIN,
+                level: None,
                 reclaim_on: None,
+                stance: None,
+                posed: None,
+                torso: (0.0, i32::MIN / 2),
                 aside: None,
+                aside_from: 0,
                 repair_on: None,
                 wreck_on: None,
                 stun: i32::MIN,
@@ -1356,7 +1949,7 @@ impl Play {
         self.place(id);
         self.appear(id, team, pos);
         if built {
-            self.sight_all[team as usize] = true;
+            self.sight_changed(team, def);
         }
         id
     }
@@ -1406,9 +1999,12 @@ impl Play {
     /// (62.5 against 66.5) where the engine's was the south (the `twin` gate, v1a42 f=1: `armsolar@1240,2472` in
     /// memory, `@1240,2600` in the game), and the order's first job was another. Each def's offset is read off the
     /// tape: a building's from the site its first answer snaps to and the ground there, the commander's from the
-    /// start it was given. Unmodelled still: a mobile unit's offset other than the commander's (none on the tape to
-    /// read it from), and its turn with the unit's heading (the world keeps none)
+    /// start it was given, as it stood there, facing south. It turns with the hull (`turned`): v1a50's commander at
+    /// (1159,2502), turned -126 degrees, answered (1162.1,2504.4) at f=391, and unturned (1159,2499) here put its second
+    /// Solar at 1224,2504 where the game's went to 1160,2440. Unmodelled still: a mobile unit's offset other than the
+    /// commander's (none on the tape to read it from)
     fn learn_mids(&mut self, com: i32, start: [f32; 3]) {
+        assert!(crate::build::offline_mid("armcom").is_some(), "no models.txt beside {}: run tools/model_mids.py", crate::build::UNIT_FILES);
         let firsts = self.facts.first_pos.clone();
         for (u, p) in firsts {
             let Some(d) = self.facts.get(&format!("Unit_getDef {u}")).map(|a| num_of(fields(a).first().copied().unwrap_or("n-1")) as i32) else { continue };
@@ -1428,6 +2024,12 @@ impl Play {
             let (bx, bz) = if near { (base[0], base[2]) } else { (p[0], p[2]) };
             self.mid.insert(d, [p[0] - bx, p[1] - self.elevation(bx, bz), p[2] - bz]);
         }
+    }
+
+    /// a def's middle from its base: as a tape showed it (`learn_mids`), else its model's. Without the model's, BARb's
+    /// commander, never seen standing near enough to read, was aimed from its feet: v1a21, its first extractor 210 late
+    fn mid_of(&self, d: i32, name: &str) -> [f32; 3] {
+        self.mid.get(&d).copied().or_else(|| crate::build::offline_mid(name)).unwrap_or([0.0; 3])
     }
 
     pub fn spawn_commanders(&mut self, coms: &[i32]) {
@@ -1450,6 +2052,9 @@ impl Play {
                 self.learn_mids(d, p);
             }
             let c = self.new_unit(t, d, p, 0, true);
+            // team 0's commander is the last in the engine's list (every real game captured: unit 0 is team 1's, ours the
+            // next), so its slow update comes after the others'
+            self.first.insert(if t == 0 { 0 } else { self.first.len() - 1 }, c);
             // BAR's `game_initial_spawn` warps the commander in stunned: paralyze damage set to its health plus
             // 3 x 0.025 of it, which the engine takes off at health / paralyzeDeclineRate (40, `gamedata/modrules.lua`)
             // a second, so 0.075 x 40 = 3 s, and the gadget clears it at `Game.spawnWarpInFrame` (3 x gameSpeed, the
@@ -1543,12 +2148,200 @@ impl Play {
     /// the second's accounts. Nothing is stepped frame by frame
     pub fn advance_to(&mut self, to: i32) {
         while self.frame < to {
-            let flows: Vec<Flow> = (0..self.teams.len() as i32).map(|t| self.flow(t)).collect();
-            let next = self.due_with(&flows).min(to);
+            self.take_orders();
+            let (next, flows) = self.ahead(to);
             self.integrate(next - self.frame, &flows);
             self.frame = next;
             self.discrete();
         }
+    }
+
+    /// The orders landed by this frame's end, taken before the next frame runs: the engine reads them from the net between
+    /// two frames and looks at them at once (`CGame::ClientReadNet`, `CCommandAI::GiveAllowedCommand`: `SlowUpdate`), so a
+    /// unit drives from the very next frame. Taken at the end of the frame after, BARb's commander left a frame late on
+    /// every first leg (its order of f=95 over v1a01-54: the real track 0 frames behind memory's where 1 is the same)
+    fn take_orders(&mut self) {
+        let f = self.frame;
+        if !self.pending.iter().any(|p| p.3 <= f) {
+            return;
+        }
+        let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending).into_iter().partition(|p| p.3 <= f);
+        self.pending = later;
+        for (u, o, opt, _) in now {
+            let unit = matches!(o, Order::Build { .. }) && self.units.get(&u).map(|x| x.def).is_some_and(|d| !self.def(d).mobile);
+            self.apply(u, o, opt);
+            let Some(x) = self.units.get_mut(&u).filter(|x| x.due <= f) else { continue };
+            if unit {
+                // a plant only notes the unit (`CFactory::StartBuild`) and begins it in its own update, the next frame's
+                // (v1a32-41: the first Rover on the real frame in all ten so, one early without)
+                x.due = f + 1;
+            } else {
+                self.act(u);
+            }
+        }
+    }
+
+    /// The next event up to frame `to`, and every team's flows until then. A store is the engine's own all the time: what a
+    /// unit makes comes in at its slow updates, half a second's at once. A team whose store may not pay one slow-update
+    /// cycle, may not hold one cycle's make, or is a cycle from the converters' level has its frames played one by one
+    /// (`play_short`); else nothing is refused or lost, and the step's sums are counted (`lumped`). Held as a smooth flow
+    /// instead and cut at its room, the store lost what was made but not yet in: 15 energy and 2 metal under the real one
+    /// from v1a36's first building on
+    fn ahead(&mut self, to: i32) -> (i32, Vec<Flow>) {
+        let mut flows: Vec<Flow> = (0..self.teams.len() as i32).map(|t| self.flow(t)).collect();
+        let mut next = self.due_with(&flows).min(to);
+        let mut books = Vec::new();
+        for (t, fl) in flows.iter().enumerate().filter(|(_, fl)| fl.near) {
+            let b = self.play_short(t as i32, fl, next);
+            next = b.0;
+            books.push((t, b));
+        }
+        for (t, (end, b)) in books {
+            // a building of the other side's done first ends the step for both
+            let b = if end > next { self.play_short(t as i32, &flows[t], next).1 } else { b };
+            Self::settle(&mut flows[t], &b, self.frame, next);
+        }
+        for fl in flows.iter_mut().filter(|fl| !fl.near) {
+            Self::lumped(fl, self.frame, next);
+        }
+        (next, flows)
+    }
+
+    /// The flows of a team short of nothing over the frames after `from` to `to`: each unit's make and upkeep as often as
+    /// its slot of the slow-update cycle comes in them
+    fn lumped(fl: &mut Flow, from: i32, to: i32) {
+        let n = |k: i32| ((to - k).div_euclid(UNIT_SLOW) - (from - k).div_euclid(UNIT_SLOW)) as f32;
+        let frames = (to - from) as f32;
+        let conv_m: f32 = fl.pay.convs.iter().map(|c| c.1 * c.2).sum::<f32>() * if fl.conv_s > 0.0 { 1.0 } else { 0.0 };
+        let mut inc = [conv_m * frames, 0.0];
+        let mut used = [0.0, fl.conv_s / FPS * frames];
+        for (k, l) in fl.pay.lumps.iter().enumerate() {
+            for r in 0..2 {
+                inc[r] += l[r] * n(k as i32);
+            }
+        }
+        for &(k, _, need, ext) in &fl.pay.ups {
+            used[1] += need * n(k);
+            inc[0] += ext * n(k);
+        }
+        for d in &fl.pay.draw {
+            for r in 0..2 {
+                used[r] += d.1[r] * frames;
+            }
+        }
+        fl.inc = inc.map(|x| x / frames);
+        fl.used = used.map(|x| x / frames);
+    }
+
+    /// A team's stores (for a comparison with a real game's recorded ones, `examples/world_check.rs`)
+    pub fn books(&self, t: i32) -> [f32; 2] {
+        self.teams[t as usize].cur
+    }
+
+    /// A short team's frames one by one, as the engine pays them, to frame `to` or the first in which a building of its
+    /// own is done: at its slot of the cycle a unit's make for half a second comes in and its upkeep for half a second is
+    /// paid, all or none (Recoil `CUnitHandler::SlowUpdateUnits`, `CUnit::SlowUpdate`; an extractor unpaid extracts
+    /// nothing); then each builder in creation order draws its step, whole or none, of both metal and energy
+    /// (`UpdateUnits`, `CUnit::AddBuildPower`). What a round leaves decides who draws the next step, so no average does:
+    /// played over one cycle and spread over the frames, the Rover beside our commander's extractor was done 18-22 frames
+    /// early in all ten games v1a32-41; frame by frame it is done on the real frame in all ten, the store right to 0.1
+    fn play_short(&self, t: i32, fl: &Flow, to: i32) -> (i32, Sums) {
+        let sh = &fl.pay;
+        let sto = self.storage_of(t);
+        let mut have = self.teams[t as usize].cur;
+        let mut left: HashMap<i32, f32> = HashMap::default();
+        for (fr, _) in sh.draw.iter().filter_map(|d| d.2) {
+            left.insert(fr, 1.0 - self.units[&fr].progress);
+        }
+        let mut s = Sums { ups: vec![(0.0, 0.0); sh.ups.len()], steps: vec![0.0; sh.draw.len()], ..Default::default() };
+        let mut f = self.frame;
+        while f < to.max(self.frame + 1) {
+            f += 1;
+            let k = f.rem_euclid(UNIT_SLOW);
+            for r in 0..2 {
+                have[r] += sh.lumps[k as usize][r];
+                s.inc[r] += sh.lumps[k as usize][r];
+            }
+            for (i, &(_, _, need, ext)) in sh.ups.iter().enumerate().filter(|(_, u)| u.0 == k) {
+                if have[1] >= need {
+                    have[1] -= need;
+                    have[0] += ext;
+                    s.used[1] += need;
+                    s.inc[0] += ext;
+                    s.ups[i].0 += need;
+                    s.ups[i].1 += ext;
+                }
+            }
+            // the converters take what is above their level (BAR `game_energy_conversion.lua`)
+            let mut spare = (have[1] - fl.level).max(0.0);
+            for &(_, c, eff) in &sh.convs {
+                let a = spare.min(c);
+                spare -= a;
+                have[1] -= a;
+                have[0] += a * eff;
+                s.used[1] += a;
+                s.inc[0] += a * eff;
+                s.conv += a;
+            }
+            for r in 0..2 {
+                s.over[r] += (have[r] - sto[r]).max(0.0);
+                have[r] = have[r].min(sto[r]);
+            }
+            let mut done = false;
+            for (i, &(_, n, on)) in sh.draw.iter().enumerate() {
+                if have[0] >= n[0] && have[1] >= n[1] {
+                    for r in 0..2 {
+                        have[r] -= n[r];
+                        s.used[r] += n[r];
+                    }
+                    s.steps[i] += 1.0;
+                    if let Some((fr, share)) = on {
+                        let l = left.get_mut(&fr).expect("frame");
+                        *l -= share;
+                        done |= *l <= 1e-5;
+                    }
+                }
+            }
+            if done {
+                break;
+            }
+        }
+        (f, s)
+    }
+
+    /// A short team's flows over its played frames after `from` to `to`: the sums a frame, so `integrate` over the same
+    /// frames gives them. What one unit made and paid is counted by its own slow updates in them, half a second's each,
+    /// never by the frames: a step of one frame with an extractor's update in it read 34.4 metal a second for 2.295, and
+    /// the Brain, which adds up its units' makes, counted up to 1,240 metal a second it never had (sims csm, csn, cso)
+    fn settle(fl: &mut Flow, s: &Sums, from: i32, to: i32) {
+        let k = (to - from) as f32;
+        let sh = std::mem::take(&mut fl.pay);
+        fl.inc = [s.inc[0] / k, s.inc[1] / k];
+        fl.used = [s.used[0] / k, s.used[1] / k];
+        fl.over = [s.over[0] / k, s.over[1] / k];
+        fl.conv_s = s.conv / k * FPS;
+        for (i, &(slot, id, need, _)) in sh.ups.iter().enumerate() {
+            let n = (to - slot).div_euclid(UNIT_SLOW) - (from - slot).div_euclid(UNIT_SLOW);
+            if n <= 0 {
+                continue;
+            }
+            fl.paid.insert(id, if need > 0.0 { (s.ups[i].0 / need / n as f32).min(1.0) } else { 1.0 });
+            if let Some(m) = fl.make.get_mut(&id) {
+                m[0] += s.ups[i].1 / (n * UNIT_SLOW) as f32 * FPS;
+            }
+        }
+        for (i, d) in sh.draw.iter().enumerate() {
+            fl.paid.insert(d.0, s.steps[i] / k);
+        }
+        let mut left = s.conv / k;
+        for &(id, c, eff) in &sh.convs {
+            let a = left.min(c);
+            left -= a;
+            if let Some(m) = fl.make.get_mut(&id) {
+                m[0] += a * eff * FPS;
+            }
+        }
+        fl.pay = sh;
     }
 
     /// one sim frame (the old driver's call)
@@ -1559,15 +2352,13 @@ impl Play {
 
     /// the next frame the world has something to do or tell
     pub fn due(&mut self) -> i32 {
-        let flows: Vec<Flow> = (0..self.teams.len() as i32).map(|t| self.flow(t)).collect();
-        self.due_with(&flows)
+        self.ahead(i32::MAX).0
     }
 
     pub fn due_why(&mut self) -> &'static str {
-        let flows: Vec<Flow> = (0..self.teams.len() as i32).map(|t| self.flow(t)).collect();
-        let d = self.due_with(&flows);
+        let d = self.ahead(i32::MAX).0;
         let g = self.frame;
-        if self.pending.iter().any(|p| p.3 + 1 == d) { return "pending"; }
+        if self.pending.iter().any(|p| p.3.max(g + 1) == d) { return "pending"; }
         if self.units.values().any(|x| x.due == d) {
             let x = self.units.values().find(|x| x.due == d).unwrap();
             return match x.queue.front() { Some(Order::Move(_)) => "unit-move", Some(Order::Fight(_)) => "unit-fight", Some(Order::Patrol(_)) => "unit-patrol", Some(Order::Attack(_)) => "unit-attack", Some(Order::Build{..}) => "unit-build", Some(Order::Guard(_)) => "unit-guard", Some(Order::Repair(_)) => "unit-repair", Some(Order::Reclaim(_)) => "unit-reclaim", _ => "unit-other" };
@@ -1575,7 +2366,7 @@ impl Play {
         for x in self.units.values() {
             if x.built && self.defs.get(&x.def).is_some_and(|df| !df.weapons.is_empty()) {
                 let c = self.calm.get(&x.id).copied().unwrap_or(i32::MIN);
-                let v = if c > g { c } else { x.reload.iter().copied().min().unwrap_or(g + 1) };
+                let v = if c > g { c } else { x.ready().unwrap_or(g + 1) };
                 if v.max(g+1) == d { return if c > g { "calm" } else { "reload" }; }
             }
         }
@@ -1589,7 +2380,10 @@ impl Play {
         // the second's accounts (income, usage, pull; the deep capture's positions)
         let mut d = (g.div_euclid(FPS as i32) + 1) * FPS as i32;
         for p in &self.pending {
-            d = d.min(p.3 + 1);
+            d = d.min(p.3.max(g + 1));
+        }
+        for s in &self.shells {
+            d = d.min(s.due.min(s.steers_to));
         }
         // each nanoframe's and reclaimed unit's rate, summed over the units on it: one pass
         let mut build: HashMap<i32, f32> = HashMap::default();
@@ -1609,6 +2403,10 @@ impl Play {
                 }
             }
             if let Some(fr) = x.build_on.and_then(|b| self.units.get(&b)).filter(|b| !b.built) {
+                // the frame after its levelling its power goes in: the step ends there
+                if let Some((_, last)) = fr.level.filter(|l| l.0 == x.id && l.1 > g) {
+                    d = d.min(last);
+                }
                 let bp = self.defs.get(&x.def).map_or(0.0, |d| d.build_speed);
                 let bt = self.defs.get(&fr.def).map_or(f32::EPSILON, |d| d.build_time.max(f32::EPSILON));
                 let paid = flows.get(x.team as usize).and_then(|fl| fl.paid.get(&x.id)).copied().unwrap_or(0.0);
@@ -1621,7 +2419,7 @@ impl Play {
             }
             if x.built && self.defs.get(&x.def).is_some_and(|df| !df.weapons.is_empty()) {
                 let c = self.calm.get(&x.id).copied().unwrap_or(i32::MIN);
-                d = d.min(if c > g { c } else { x.reload.iter().copied().min().unwrap_or(g + 1) });
+                d = d.min(if c > g { c } else { x.ready().unwrap_or(g + 1) });
             }
         }
         for (fr, r) in build {
@@ -1650,24 +2448,27 @@ impl Play {
             d = d.min((sight.max(g + 1) + UNIT_SLOW - 1).div_euclid(UNIT_SLOW) * UNIT_SLOW);
         }
         // a store at empty, full or the converters' level
-        for (t, fl) in flows.iter().enumerate() {
+        // (a short team's are met frame by frame in `play_short`)
+        for (t, fl) in flows.iter().enumerate().filter(|(_, fl)| !fl.near) {
             let sto = self.storage_of(t as i32);
             let cur = self.teams[t].cur;
             for r in 0..2 {
                 let net = fl.inc[r] - fl.used[r];
                 let mut cross = |k: f32| d = d.min(g + k.ceil().max(1.0) as i32);
-                if net < 0.0 && cur[r] > AT {
-                    cross(cur[r] / -net);
+                // where its frames are played one by one again (`ahead`)
+                let (cycle, room) = ((fl.pull[r] + fl.gross[r]) * UNIT_SLOW as f32, fl.gross[r] * UNIT_SLOW as f32);
+                if net < 0.0 {
+                    cross((cur[r] - cycle) / -net);
                 }
-                if net > 0.0 && cur[r] < sto[r] - AT {
-                    cross((sto[r] - cur[r]) / net);
+                if net > 0.0 {
+                    cross((sto[r] - room - cur[r]) / net);
                 }
-                if r == 1 && fl.level > 0.0 {
-                    if net < 0.0 && cur[1] > fl.level + AT {
-                        cross((cur[1] - fl.level) / -net);
+                if r == 1 && !fl.pay.convs.is_empty() {
+                    if net < 0.0 && cur[1] > fl.level {
+                        cross((cur[1] - fl.level - cycle) / -net);
                     }
-                    if net > 0.0 && cur[1] < fl.level - AT {
-                        cross((fl.level - cur[1]) / net);
+                    if net > 0.0 && cur[1] < fl.level {
+                        cross((fl.level - cycle - cur[1]) / net);
                     }
                 }
             }
@@ -1688,9 +2489,8 @@ impl Play {
 
     /// A team's flows now. Every built unit makes its make, its negative upkeep, its wind; an upkeep payer pays its
     /// energy (an extractor unpaid extracts nothing, Recoil `CUnit::SlowUpdate`); a builder draws build power x cost /
-    /// build time. With the stores above empty all is paid; at an empty store, energy or metal, the income is shared in
-    /// the engine's rounds of whole steps (`cycle_paid`: the engine steps its units in creation order, `activeUnits`, a
-    /// whole step or none, the income coming in at the slow updates). The converters (BAR `game_energy_conversion.lua`) take the energy
+    /// build time. With the stores above a cycle's need all is paid; a short team's frames are played one by one
+    /// (`play_short`), and this gives what they are played with. The converters (BAR `game_energy_conversion.lua`) take the energy
     /// above the team's `mmLevel` at their capacity, and at the level what is left over
     fn flow(&self, t: i32) -> Flow {
         let mut fl = Flow::default();
@@ -1700,8 +2500,8 @@ impl Play {
         let mut base = [0.0f32; 2];
         // (id, energy need a frame, metal it extracts a frame when paid)
         let mut upkeep: Vec<(i32, f32, f32)> = Vec::new();
-        // (id, metal and energy need a frame)
-        let mut builders: Vec<(i32, [f32; 2])> = Vec::new();
+        // (id, metal and energy need a frame, the nanoframe and its share of it a step)
+        let mut builders: Vec<(i32, [f32; 2], Option<(i32, f32)>)> = Vec::new();
         // (id, energy capacity a second, efficiency)
         let mut convs: Vec<(i32, f32, f32)> = Vec::new();
         for x in self.units.values().filter(|x| x.team == t) {
@@ -1728,10 +2528,10 @@ impl Play {
                     convs.push((x.id, c, eff));
                 }
             }
-            if let Some(f) = x.build_on.and_then(|f| self.units.get(&f)).filter(|f| !f.built) {
+            if let Some(f) = x.build_on.and_then(|f| self.units.get(&f)).filter(|f| !f.built && !self.levels(f, x.id)) {
                 if let Some(fd) = self.defs.get(&f.def) {
                     let share = df.build_speed / fd.build_time.max(f32::EPSILON) / FPS;
-                    builders.push((x.id, [fd.cost[0] * share, fd.cost[1] * share]));
+                    builders.push((x.id, [fd.cost[0] * share, fd.cost[1] * share], Some((f.id, share))));
                 }
             }
             // a raise is the builder's own step, as a build is (Recoil `CBuilder::Update`, resurrect: `UseEnergy` of the
@@ -1740,64 +2540,58 @@ impl Play {
             // energy 30 s on against 0 in the game, 34,603 metal thrown away while energy stood at 0
             if let Some(ud) = x.wreck_on.filter(|w| w.1).and_then(|w| self.wrecks.get(&w.0)).and_then(|wr| self.defs.get(&wr.udef)) {
                 let share = df.rez_speed / ud.build_time.max(f32::EPSILON) / FPS;
-                builders.push((x.id, [0.0, ud.cost[1] * self.rez_e * share]));
+                builders.push((x.id, [0.0, ud.cost[1] * self.rez_e * share], None));
             }
         }
         let inc_e = base[1] / FPS;
-        // energy: upkeep and builders, by age
-        let mut need_e: Vec<(i32, f32)> = upkeep.iter().map(|u| (u.0, u.1)).chain(builders.iter().map(|b| (b.0, b.1[1]))).collect();
-        need_e.sort_by_key(|n| n.0);
-        let dem_e: f32 = need_e.iter().map(|n| n.1).sum();
-        let mut fe: HashMap<i32, f32> = HashMap::default();
-        // the cycle is played as soon as the store cannot pay one frame's shortfall, with what is in it (`have = cur`):
-        // only at a store of nothing, the cycle's leftover (a tenth of an energy) paid every builder its whole step the
-        // next frame, the store was held at 0 from below and the cycle came back the frame after, energy made from nothing
-        // (v1a42's twin 0:30-0:45, the commander on an extractor and the Vehicle Plant on a Construction Vehicle at
-        // an income of 30: 39.2 energy and 3.4 metal a second used, the game 28.7-31.1 and 2.5-2.7; the extractor
-        // done 0:45 in memory, 0:56 in the game)
-        // - and so is a metal store that cannot pay one frame's shortfall: the engine's step is one check of both inputs
-        // (`CUnit::AddBuildPower`, `HaveResources`), so metal short is shared in the same rounds. Paid instead to the
-        // oldest first, each its share of the metal and its energy at that share, the oldest jobs' energy ran on: the
-        // Advanced Solars' and the Experimental Gantry's builders drew 3,391 energy a second on 188 metal (an energy
-        // per metal of 18 against 12 for all the jobs), where the forecast's rounds drew 2,230; energy 4,751 -> 10 in 3 s
-        // and the stall stop at 19:38 (sim rd15b f=35250-35341; rd12c 19:25, rd15a 18:33 alike). The game shares it so:
-        // with metal at 0 and energy full, v1a51 1:00-2:00 paid 0.34 of the metal pulled and 0.35 of the energy, 0.73
-        // and 0.75, 0.38 and 0.40 (`[ANV-SIM] use=` against `pull=`), one pace for both. The converters' metal is
-        // not in the cycle's make: it is added after, from the energy the cycle leaves
-        let inc_m0 = base[0] / FPS + upkeep.iter().map(|u| u.2).sum::<f32>();
-        let dem_m0: f32 = builders.iter().map(|b| b.1[0]).sum();
-        let cycled = (dem_e > inc_e && cur[1] <= AT.max(dem_e - inc_e)) || (dem_m0 > inc_m0 && cur[0] <= AT.max(dem_m0 - inc_m0));
-        if cycled {
-            fe = self.cycle_paid(t, cur, &fl.make, &upkeep, &builders);
-        } else {
-            for &(id, _) in &need_e {
-                fe.insert(id, 1.0);
+        fl.gross = [
+            base[0] / FPS + upkeep.iter().map(|u| u.2).sum::<f32>() + convs.iter().map(|c| c.1 * c.2).sum::<f32>() / FPS,
+            inc_e,
+        ];
+        // both inputs in one check, as the engine's step is (`CUnit::AddBuildPower`, `HaveResources`). Paid to the oldest
+        // first instead, each its share of the metal and its energy at that share, the oldest jobs' energy ran on: 3,391
+        // energy a second on 188 metal and the stall stop at 19:38 (sim rd15b f=35250-35341), where v1a51 1:00-2:00 paid
+        // 0.34 of the metal pulled and 0.35 of the energy
+        convs.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
+        fl.pay.convs = convs.iter().map(|c| (c.0, c.1 / FPS, c.2)).collect();
+        let mut up = upkeep.iter().peekable();
+        for (i, (&id, _)) in self.units.iter().enumerate().filter(|(_, (_, x))| x.team == t) {
+            let Some(m) = fl.make.get(&id) else { continue };
+            let k = self.slot_at(id, i).rem_euclid(UNIT_SLOW);
+            let paid = up.next_if(|u| u.0 == id);
+            // an extractor without upkeep has its metal in its make already; one with, when it is paid
+            for r in 0..2 {
+                fl.pay.lumps[k as usize][r] += m[r] * UNIT_SLOW as f32 / FPS;
+            }
+            if let Some(u) = paid {
+                fl.pay.ups.push((k, id, u.1 * UNIT_SLOW as f32, u.2 * UNIT_SLOW as f32));
             }
         }
-        let paid_up: f32 = upkeep.iter().map(|u| u.1 * fe[&u.0]).sum();
-        // metal: base, extraction paid, and the builders' metal at their energy share
+        let need: [f32; 2] = [0, 1].map(|r| builders.iter().map(|b| b.1[r]).sum::<f32>());
+        fl.pull = [need[0], need[1] + upkeep.iter().map(|u| u.1).sum::<f32>()];
+        fl.near = (0..2).any(|r| {
+            let cycle = (fl.pull[r] + fl.gross[r]) * UNIT_SLOW as f32;
+            fl.pull[r] > 0.0 && cur[r] < cycle
+                || cur[r] + fl.gross[r] * UNIT_SLOW as f32 > sto[r]
+                || r == 1 && !convs.is_empty() && (cur[1] - fl.level).abs() < cycle
+        });
+        fl.pay.draw = builders;
+        if fl.near {
+            return fl;
+        }
+        let builders = &fl.pay.draw;
+        let paid_up: f32 = upkeep.iter().map(|u| u.1).sum();
+        // metal: base and extraction
         let mut inc_m = base[0] / FPS;
         for &(id, _, ext) in &upkeep {
-            let k = fe[&id];
-            inc_m += ext * k;
+            inc_m += ext;
             if let Some(m) = fl.make.get_mut(&id) {
-                m[0] += ext * FPS * k;
+                m[0] += ext * FPS;
             }
         }
         // converters, the best first
-        convs.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
         let cap: f32 = convs.iter().map(|c| c.1).sum::<f32>() / FPS;
-        let paid_b_e0: f32 = builders.iter().map(|b| b.1[1] * fe[&b.0]).sum();
-        let surplus = inc_e - paid_up - paid_b_e0;
-        let conv = if cap <= 0.0 {
-            0.0
-        } else if cur[1] > fl.level + AT {
-            cap
-        } else if cur[1] >= fl.level - AT {
-            surplus.clamp(0.0, cap)
-        } else {
-            0.0
-        };
+        let conv = if cur[1] > fl.level { cap } else { 0.0 };
         fl.conv_s = conv * FPS;
         let mut left = fl.conv_s;
         for &(id, c, eff) in &convs {
@@ -1808,101 +2602,22 @@ impl Play {
                 m[0] += a * eff;
             }
         }
-        let mut need_m: Vec<(i32, f32)> = builders.iter().map(|b| (b.0, b.1[0] * fe[&b.0])).collect();
-        need_m.sort_by_key(|n| n.0);
-        let dem_m: f32 = need_m.iter().map(|n| n.1).sum();
-        let mut fm: HashMap<i32, f32> = HashMap::default();
-        // (the cycle paid the builders' metal steps too)
-        if !cycled && cur[0] <= AT && dem_m > inc_m {
-            let mut left = inc_m;
-            for &(id, n) in &need_m {
-                let k = if n > 0.0 { (left / n).clamp(0.0, 1.0) } else { 1.0 };
-                left -= n * k;
-                fm.insert(id, k);
-            }
-        }
         let mut used = [0.0f32, paid_up + conv];
         let mut pull = [0.0f32, upkeep.iter().map(|u| u.1).sum::<f32>() + cap.min(conv.max(0.0))];
-        for &(id, n) in &builders {
-            let k = fe[&id] * fm.get(&id).copied().unwrap_or(1.0);
-            used[0] += n[0] * k;
-            used[1] += n[1] * k;
-            pull[0] += n[0];
-            pull[1] += n[1];
-            fl.paid.insert(id, k);
+        for &(id, n, _) in builders {
+            for r in 0..2 {
+                used[r] += n[r];
+                pull[r] += n[r];
+            }
+            fl.paid.insert(id, 1.0);
         }
         for &(id, _, _) in &upkeep {
-            fl.paid.insert(id, fe[&id]);
+            fl.paid.insert(id, 1.0);
         }
         fl.inc = [inc_m, inc_e];
         fl.used = used;
         fl.pull = pull;
         fl
-    }
-
-    /// At an empty energy store, who is paid follows the engine's order within one slow-update cycle, played through:
-    /// Recoil `CUnitHandler::SlowUpdateUnits` slow-updates `activeUnits.size() / 15 + 1` units a frame in creation order
-    /// from the cycle's frame 0, and `CUnit::SlowUpdate` adds a unit's make for half a second and pays its upkeep for
-    /// half a second, all or none (an extractor unpaid extracts nothing); every frame each builder then draws its step,
-    /// all or none (`CUnit::AddBuildPower`). The income comes in chunks at its producers' slots, so an extractor whose
-    /// slot falls before the builders have drawn the chunk away is paid. Read as the oldest first over a smooth income,
-    /// the lab (older) took it all and seven extractors made nothing for four minutes (sim t2g: 2.0 metal a second
-    /// 2:00-4:00, store empty). Returns each payer's share of its need over the cycle (builders: steps paid / 15).
-    fn cycle_paid(
-        &self,
-        t: i32,
-        cur: [f32; 2],
-        make: &HashMap<i32, [f32; 2]>,
-        upkeep: &[(i32, f32, f32)],
-        builders: &[(i32, [f32; 2])],
-    ) -> HashMap<i32, f32> {
-        let sto = self.storage_of(t);
-        let per = self.units.len() / UNIT_SLOW as usize + 1;
-        // the team's units with their slot in the cycle, in creation order (`units` iterates by id, ids rise with creation)
-        let slot: Vec<(i32, i32)> = self
-            .units
-            .keys()
-            .enumerate()
-            .filter(|(_, id)| self.units[id].team == t)
-            .map(|(i, &id)| (id, (i / per) as i32))
-            .collect();
-        let half = UNIT_SLOW as f32 / FPS;
-        let mut have = cur;
-        let mut paid: HashMap<i32, f32> = HashMap::default();
-        let mut steps: HashMap<i32, f32> = HashMap::default();
-        for k in 0..UNIT_SLOW {
-            for &(id, _) in slot.iter().filter(|s| s.1 == k) {
-                if let Some(m) = make.get(&id) {
-                    // the make before it is paid for: an extractor's metal is added below, only when its upkeep is paid
-                    let ext = upkeep.iter().find(|u| u.0 == id).map_or(0.0, |u| u.2 * FPS);
-                    have[0] += (m[0] - ext).max(0.0) * half;
-                    have[1] += m[1] * half;
-                }
-                if let Some(&(_, need, ext)) = upkeep.iter().find(|u| u.0 == id) {
-                    let n = need * UNIT_SLOW as f32;
-                    if have[1] >= n {
-                        have[1] -= n;
-                        have[0] += ext * UNIT_SLOW as f32;
-                        paid.insert(id, 1.0);
-                    } else {
-                        paid.insert(id, 0.0);
-                    }
-                }
-                have[0] = have[0].min(sto[0]);
-                have[1] = have[1].min(sto[1]);
-            }
-            for &(id, n) in builders {
-                if have[0] >= n[0] && have[1] >= n[1] {
-                    have[0] -= n[0];
-                    have[1] -= n[1];
-                    *steps.entry(id).or_default() += 1.0;
-                }
-            }
-        }
-        for &(id, _) in builders {
-            paid.insert(id, steps.get(&id).copied().unwrap_or(0.0) / UNIT_SLOW as f32);
-        }
-        paid
     }
 
     /// `dt` frames at the flows: stores, builds, reclaims, movement, the slow updates' healing and make answers
@@ -1916,17 +2631,13 @@ impl Play {
         }
         for (t, fl) in flows.iter().enumerate() {
             let sto = self.storage_of(t as i32);
-            let level = fl.level;
             let tm = &mut self.teams[t];
             for r in 0..2 {
                 let was = tm.cur[r];
-                let mut c = was + (fl.inc[r] - fl.used[r]) * k;
-                // a crossing is an event: the step ends on it
-                if r == 1 && level > 0.0 && (was - level) * (c - level) < 0.0 {
-                    c = level;
-                }
+                let mut c = was + (fl.inc[r] - fl.used[r] - fl.over[r]) * k;
+                tm.over[r] += fl.over[r] * k;
                 if c > sto[r] {
-                    tm.waste[r] += c - sto[r];
+                    tm.over[r] += c - sto[r];
                     c = sto[r];
                 }
                 tm.cur[r] = c.max(0.0);
@@ -1956,6 +2667,7 @@ impl Play {
             x.progress = (x.progress + share).min(1.0);
             x.hp = (x.hp + fd.health * share).min(fd.health);
             x.rest_from = f0 + dt;
+            self.units.get_mut(&b).expect("builder").stepped = f0 + dt;
         }
         let rep: Vec<(i32, i32)> = self.units.values().filter_map(|b| b.repair_on.map(|e| (b.id, e))).collect();
         for (b, e) in rep {
@@ -1990,7 +2702,7 @@ impl Play {
                 let tm = &mut self.teams[t as usize];
                 for r in 0..2 {
                     let c = tm.cur[r] + x.res[r] * step;
-                    tm.waste[r] += (c - sto[r]).max(0.0);
+                    tm.over[r] += (c - sto[r]).max(0.0);
                     tm.cur[r] = c.min(sto[r]);
                 }
                 self.wrecks.get_mut(&w).expect("wreck").left -= step;
@@ -1999,10 +2711,19 @@ impl Play {
         // movement, and each unit's slow updates in the step (healing, the flank's swing, the make it answers)
         let (mw, mh) = (self.map_w, self.map_h);
         let ids: Vec<i32> = self.units.keys().copied().collect();
-        for u in ids {
+        for (i, u) in ids.into_iter().enumerate() {
             let (moved, d, team, built) = {
                 let x = &self.units[&u];
-                (x.trip.as_ref().map(|t| t.at(f0 + dt)), x.def, x.team, x.built)
+                let mut moved = x.trip.as_ref().map(|t| t.at(f0 + dt));
+                // stopped: what is left of its speed carries it on along its front
+                if moved.is_none() && x.built && x.rolls.0 > 0.0 {
+                    let dec = self.defs.get(&x.def).filter(|d| d.mobile && !d.flies && d.dec > 0.0).map(|d| d.dec);
+                    let go = dec.map_or(0.0, |dec| rolled(x.rolls.0, dec, f0 + dt - x.rolls.1) - rolled(x.rolls.0, dec, f0 - x.rolls.1));
+                    if go > 0.0 {
+                        moved = Some(([x.pos[0] + x.hull.sin() * go, x.pos[1], x.pos[2] + x.hull.cos() * go], x.vel));
+                    }
+                }
+                (moved, x.def, x.team, x.built)
             };
             if let Some((p, v)) = moved {
                 let (nx, nz) = (p[0].clamp(0.0, mw), p[2].clamp(0.0, mh));
@@ -2011,7 +2732,11 @@ impl Play {
                 x.pos = [nx, y, nz];
                 x.vel = v;
             }
-            let n = (f0 + dt + u).div_euclid(UNIT_SLOW) - (f0 + u).div_euclid(UNIT_SLOW);
+            self.turn_hull(u, dt);
+            let n = {
+                let s = self.slot_at(u, i);
+                (f0 + dt - s).div_euclid(UNIT_SLOW) - (f0 - s).div_euclid(UNIT_SLOW)
+            };
             if n <= 0 || !built {
                 continue;
             }
@@ -2041,11 +2766,6 @@ impl Play {
     fn discrete(&mut self) {
         let f = self.frame;
         self.corpses.retain(|c| c.1 >= f);
-        let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending).into_iter().partition(|p| p.3 < f);
-        self.pending = later;
-        for (u, o, opt, _) in now {
-            self.apply(u, o, opt);
-        }
         // builds done
         let done: Vec<i32> = self.units.values().filter(|x| !x.built && x.progress >= 1.0 - 1e-5).map(|x| x.id).collect();
         for u in done {
@@ -2078,18 +2798,25 @@ impl Play {
             self.sight_events();
         }
         if f % FPS as i32 == 0 {
-            // where the armed mobile units stand, each second, as the deep capture samples a real game (`d_pos`)
+            // where the armed mobile units stand and point, each second, as the deep capture samples a real game (`d_pos`)
             let at: Vec<String> = self
                 .units
                 .values()
                 .filter(|u| u.built && self.defs.get(&u.def).is_some_and(|d| !d.weapons.is_empty() && d.speed > 0.0 && d.build_speed <= 0.0))
-                .map(|u| format!("pos {} {} {} {} {:.0} {:.0}", f, u.team, u.id, self.defs[&u.def].name, u.pos[0], u.pos[2]))
+                .map(|u| format!("pos {} {} {} {} {:.0} {:.0} {:.2}", f, u.team, u.id, self.defs[&u.def].name, u.pos[0], u.pos[2], u.hull))
                 .collect();
             self.truth.extend(at);
             // the engine's figures are written by its team update (`CTeam::ResetResourceState`), none of which has run at
             // the start: its income at f=1 is 0 (chk208: `eFree=0.6`, the store's 1000 over the 1641 s horizon and no
             // income), so the first second's frames go into the next one's figures
-            for t in self.teams.iter_mut().filter(|_| f > 0) {
+            let room: Vec<[f32; 2]> = (0..self.teams.len()).map(|t| self.storage_of(t as i32)).collect();
+            for (t, sto) in self.teams.iter_mut().zip(room).filter(|_| f > 0) {
+                // what was held over the store's room goes back in, and the rest is thrown away (`Team::over`)
+                for r in 0..2 {
+                    let c = t.cur[r] + std::mem::take(&mut t.over[r]);
+                    t.waste[r] += (c - sto[r]).max(0.0);
+                    t.cur[r] = c.min(sto[r]);
+                }
                 if t.acc_s > 0.0 {
                     let per = |a: [f32; 2]| a.map(|x| x * FPS / t.acc_s);
                     t.income = per(t.acc[0]);
@@ -2115,7 +2842,8 @@ impl Play {
         x.hp = df.health;
         x.due = frame + 1;
         let (xt, xp) = (x.team, x.pos);
-        self.sight_all[xt as usize] = true;
+        self.sight_changed(xt, self.units[&f].def);
+        self.sites.finished(f);
         self.truth.push(format!("done {frame} {xt} {f} {} {:.0} {:.0}", df.name, xp[0], xp[2]));
         self.ev(xt, vec![6.0, f as f64]);
         // BAR's `unit_mex_upgrade_reclaimer`: an extractor done over another (within 10 of its centre) destroys it and
@@ -2139,7 +2867,7 @@ impl Play {
                 self.truth.push(format!("reclaimed {frame} {et} {e} {name} {:.0} {:.0} {xt}", ep[0], ep[2]));
                 self.units.remove(&e);
                 self.unplace(e);
-                self.sight_all[et as usize] = true;
+                self.sight_changed(et, ed);
                 self.ev(et, vec![10.0, e as f64, -1.0]);
                 self.lost(e);
             }
@@ -2149,7 +2877,7 @@ impl Play {
         let on: Vec<i32> = self.units.values().filter(|b| b.build_on == Some(f)).map(|b| b.id).collect();
         for b in on {
             let x = self.units.get_mut(&b).expect("b");
-            x.build_on = None;
+            x.let_go(frame);
             x.due = x.due.min(frame);
         }
     }
@@ -2168,7 +2896,7 @@ impl Play {
         self.truth.push(format!("reclaimed {frame} {et} {e} {name} {:.0} {:.0} {t}", ep[0], ep[2]));
         self.units.remove(&e);
         self.unplace(e);
-        self.sight_all[et as usize] = true;
+        self.sight_changed(et, ed);
         self.ev(et, vec![10.0, e as f64, -1.0]);
         let on: Vec<i32> = self
             .units
@@ -2186,6 +2914,7 @@ impl Play {
     /// `CBuilder::UpdateResurrect`: loaded whole, `beingBuilt = false`), and every order on the wreck is done
     fn wreck_done(&mut self, w: i32, raised: bool) {
         let Some(x) = self.wrecks.remove(&w) else { return };
+        self.wreck_lies(x.fd, x.pos, false);
         let on: Vec<i32> = self
             .units
             .values()
@@ -2212,9 +2941,21 @@ impl Play {
         }
     }
 
-    /// `e` is gone: those working on it or ordered at it look at their orders the next frame
+    /// `e` is gone: those working on it or ordered at it look at their orders the next frame. A builder whose own frame
+    /// it was has its build order over at its next slow update (Recoil `CBuilderCAI::ExecuteBuildCmd`: `building` with no
+    /// `curBuild` left is `StopMoveAndFinishCommand`); a lab begins its unit anew (`CFactory::DependentDied`, the queue
+    /// kept). Kept standing before, one order began a new frame every 15 frames under the enemy's gun: one Grunt killed
+    /// some 14 frames of one Advanced Solar from f=6245 to 6418 (sims tw12-tw14)
     fn lost(&mut self, e: i32) {
         let frame = self.frame;
+        let on: Vec<i32> = self
+            .units
+            .values()
+            .filter(|x| x.build_on == Some(e) && matches!(x.queue.front(), Some(Order::Build { .. })))
+            .filter(|x| self.defs.get(&x.def).is_some_and(|d| d.mobile))
+            .map(|x| x.id)
+            .collect();
+        self.ending.extend(on.into_iter().map(|u| (u, frame)));
         for x in self.units.values_mut() {
             let at = x.build_on == Some(e)
                 || x.reclaim_on == Some(e)
@@ -2237,60 +2978,358 @@ impl Play {
     }
     /// the unit's order done: next one, the engine's word, and idle when none is left
     fn pop(&mut self, u: i32) {
+        let frame = self.frame;
+        let slow = self.units.get(&u).is_some_and(|x| x.queue.len() > 1) && self.since_slow(frame, u) == 0;
         let Some(x) = self.units.get_mut(&u) else { return };
-        x.queue.pop_front();
-        x.vel = [0.0; 3];
-        x.trip = None;
-        x.build_on = None;
+        x.let_go(frame);
+        if slow {
+            x.ended = frame;
+        }
+        // the order done, as the engine tells it: its command id and its kind
+        let done = x.queue.pop_front().map_or((-1, -1), |o| (o.id_params().0, o.topic()));
+        x.stop(frame);
+        x.lost = None;
+        x.stance = None;
         x.reclaim_on = None;
         x.repair_on = None;
         x.wreck_on = None;
         x.due = x.due.min(self.frame + 1);
         let (t, empty) = (x.team, x.queue.is_empty());
-        self.ev(t, vec![22.0, u as f64]);
+        self.ev(t, vec![22.0, u as f64, done.0 as f64, done.1 as f64]);
         if empty {
             self.ev(t, vec![7.0, u as f64]);
         }
     }
 
-    fn halt(&mut self, u: i32) {
-        if let Some(x) = self.units.get_mut(&u) {
-            x.vel = [0.0; 3];
-            x.trip = None;
+    /// The unit's order done, and the next one looked at in the same frame at the speed it has (Recoil
+    /// `CCommandAI::FinishCommand` ends in `SlowUpdate`). Looked at the frame after, a unit stood still for a frame at each
+    /// hand-over from one move to the next (v1a04, BARb's commander at 106 and 136)
+    fn next_now(&mut self, u: i32) {
+        let f = self.frame;
+        self.pop(u);
+        if let Some(x) = self.units.get_mut(&u).filter(|x| !x.queue.is_empty()) {
+            x.ended = f - 1;
+            self.act(u);
         }
     }
 
-    /// Toward p at the def's speed on the ground it crosses, planned whole at the order (`Trip`) and looked at again at
-    /// the arrival. True when there (within `reach`)
+    /// The frame a builder that begins to turn to `site` now stands ready to build, as its script says (`INBUILDSTANCE`):
+    /// its doors open, then its torso turned from where its last site left it. Still in its stance from the last building,
+    /// it is ready at once. `walked`: it has just stopped
+    fn stand_ready(&mut self, u: i32, site: [f32; 3], walked: bool) -> i32 {
+        let f = self.frame;
+        let (d, pos, hull, (yaw, last)) = {
+            let x = &self.units[&u];
+            (x.def, x.pos, x.hull, x.torso)
+        };
+        let Some(p) = pose(&self.rdef(d).name) else { return f };
+        let want = match p.tilt {
+            None => wrap((site[0] - pos[0]).atan2(site[2] - pos[2]) - hull),
+            // seen from its middle (Recoil `CBuilder::ScriptStartBuilding`)
+            Some(level) => {
+                let name = self.rdef(d).name.clone();
+                let m = self.mid_of(d, &name)[1];
+                level.to_radians() - (site[1] - pos[1] - m).atan2((site[0] - pos[0]).hypot(site[2] - pos[2]))
+            }
+        };
+        self.units.get_mut(&u).expect("u").torso.0 = want;
+        let posed = self.units[&u].posed.unwrap_or(i32::MAX).max(f);
+        if posed == f {
+            return f;
+        }
+        posed.min(p.ready(f, (yaw, last), want, walked))
+    }
+
+    /// A finished unit that walks stands on the site's squares. It stands on an odd number of them about the one it is on
+    /// (`MoveDef`: `xsize` less one when even): a commander's 5, a bot's 3. In 25 real games no commander began a building
+    /// nearer its edge than 16, no Construction Bot nearer than 11
+    fn stood_on(&mut self, def: i32, site: [f32; 3], facing: i32) -> bool {
+        let (xs, zs) = self.foot(def, facing);
+        let over = |p: f32, m: f32, n: i32, size: i32| {
+            let (q, a) = ((p / SQ) as i32, (m / SQ) as i32 - size / 2);
+            q + n >= a && q - n < a + size
+        };
+        self.units.values().filter(|y| y.built).any(|y| {
+            self.defs.get(&y.def).filter(|d| d.mobile && !d.flies).is_some_and(|yd| {
+                over(y.pos[0], site[0], (yd.xs - 1) / 2, xs) && over(y.pos[2], site[2], (yd.zs - 1) / 2, zs)
+            })
+        })
+    }
+
+    /// The frame a commander's script stands in its building stance though the order it turned for is now replaced; None:
+    /// it ended its stance. Its `StartBuilding` sets no signal mask (`corcom.bos`, `armcom_lus.lua`), so `StopBuilding`
+    /// leaves it running and it sets `INBUILDSTANCE` after all, until the next building ends. A build order in reach starts
+    /// it in the frame it lands, if no unit stands on the site. BARb's first orders are a build and, in its place in the
+    /// same frame, a walk: back at that site its extractor was begun the frame it had stepped off it (v1a10: 264, 315 here
+    /// before; v1a30: 270, 285)
+    fn left_posed(&mut self, u: i32) -> Option<i32> {
+        let f = self.frame;
+        let (d, pos) = (self.units[&u].def, self.units[&u].pos);
+        let holds = pose(&self.rdef(d).name).is_none_or(|p| p.hold >= 0);
+        let x = &self.units[&u];
+        if holds || x.build_on.is_some() {
+            return None;
+        }
+        if let Some(at) = x.posed.filter(|at| *at > f) {
+            return Some(at);
+        }
+        if let Some((_, ready)) = x.stance {
+            return (ready > f).then_some(ready);
+        }
+        let landed = x.ordered == f && x.queue.len() == 1;
+        let Some(&Order::Build { def, pos: site, facing }) = x.queue.front() else { return None };
+        let reach = self.rdef(d).build_dist + self.def(def).radius;
+        if !landed || d2(&pos, &site) > reach || !self.free(def, site, facing) || self.stood_on(def, site, facing) {
+            return None;
+        }
+        Some(self.stand_ready(u, site, false))
+    }
+
+    /// Nothing is begun on a site a unit stands on, the builder itself included (Recoil `CBuilder::StartBuild` refuses the
+    /// taken squares, `CGameHelper::BuggerOffRectangle` sends those with nothing to do out from its middle, and the builder
+    /// at once, `CMobileCAI::NonMoving`). True: not clear yet. Without it a frame was laid under the commander's feet: v1a50,
+    /// BARb's third Solar ordered 24 from where it stood at 1519, begun at 1650 from 125 away, in memory at 1530
+    /// (`tools/world_gate.py`). Unmodelled: a move def's footprint unlike its unit's, the turned tries where the
+    /// place it is sent to is taken
+    fn clear_site(&mut self, u: i32, def: i32, site: [f32; 3], facing: i32) -> bool {
+        if !self.stood_on(def, site, facing) {
+            return false;
+        }
+        let (f, t) = (self.frame, self.units[&u].team);
+        let (xs, zs) = self.foot(def, facing);
+        let (hx, hz) = (xs as f32 * SQ / 2.0, zs as f32 * SQ / 2.0);
+        let mut told: Vec<(i32, [f32; 3])> = Vec::new();
+        for y in self.units.values().filter(|y| y.built) {
+            let Some(yd) = self.defs.get(&y.def).filter(|d| d.mobile && !d.flies) else { continue };
+            let (dx, dz) = (y.pos[0] - site[0], y.pos[2] - site[2]);
+            let (nx, nz) = ((yd.xs - 1) / 2, (yd.zs - 1) / 2);
+            // told when its footprint and a square more touch the site; it goes when nearer than the circle and 1.4 of its radius
+            let (fx, fz) = ((nx + 1) as f32 * SQ, (nz + 1) as f32 * SQ);
+            if y.team != t || dx.abs() > hx + fx || dz.abs() > hz + fz || y.id != u && !y.queue.is_empty() {
+                continue;
+            }
+            let out = (hx * hx + hz * hz).sqrt() + SQ + (fx * fx + fz * fz).sqrt();
+            let l = (dx * dx + dz * dz).sqrt();
+            if l < out + yd.radius * 1.4 {
+                let (ux, uz) = if l < 1.0 { (1.0, 0.0) } else { (dx / l, dz / l) };
+                let k = out + yd.radius;
+                told.push((y.id, [(site[0] + ux * k).clamp(0.0, self.map_w), 0.0, (site[2] + uz * k).clamp(0.0, self.map_h)]));
+            }
+        }
+        for (y, a) in told {
+            let a = [a[0], self.elevation(a[0], a[2]), a[2]];
+            // the order to step off is only put before its others: it sets out at its own next slow update. Sent off at once,
+            // BARb's commander left its first site 15 frames before the real one (v1a04: stood 166-180, gone at 167 here)
+            let from = f + UNIT_SLOW - self.since_slow(f, y);
+            let x = self.units.get_mut(&y).expect("told");
+            if x.aside.is_none() {
+                x.aside_from = from;
+            }
+            x.aside = Some(a);
+            x.stance = None;
+            x.due = x.due.min(from);
+        }
+        self.wake_by(u, f + UNIT_SLOW);
+        true
+    }
+
+    /// The way out a plant gives its finished unit (Recoil `CFactory::AssignBuildeeOrders`). A plant that was given orders
+    /// for its units to take over (`Unit.passes`): past its front by twice its radius from the pad. Else first past its
+    /// front by both radii, then on to the first free place on the arc four of both out, from straight ahead round
+    /// (`SendToEmptySpot`). v1a36: our Blitz to 1360, 2528 and 1319.9, 2765.5 from the plant at 1360, 2448; BARb's units to
+    /// 7062.5, 816 from the pad at 7182, 816. Not modelled: the engine's dice when no place is free (straight ahead here)
+    fn exits(&mut self, lab: i32, unit: i32, pad: [f32; 3]) -> Vec<[f32; 3]> {
+        let (d, pos, face, passes) = { let x = &self.units[&lab]; (x.def, x.pos, x.facing, x.passes) };
+        let (r, ud) = (self.def(d).radius, self.rdef(self.units[&unit].def));
+        let (ahead, right) = (turned_by(face, (0.0, 1.0)), turned_by(face, (1.0, 0.0)));
+        let go = |p: [f32; 3], a: f32, b: f32| [p[0] + ahead[0] * a + right[0] * b, 0.0, p[2] + ahead[1] * a + right[1] * b];
+        let inside = |p: &[f32; 3], w: f32, h: f32| p[0] >= 0.0 && p[2] >= 0.0 && p[0] <= w && p[2] <= h;
+        let (w, h) = (self.map_w, self.map_h);
+        let mut out = Vec::new();
+        if passes {
+            out.push(if ud.flies { pad } else { go(pad, 2.0 * r, 0.0) });
+        } else {
+            let first = go(pos, r + ud.radius, 0.0);
+            if !ud.flies && inside(&first, w, h) {
+                out.push(first);
+            }
+            let far = 4.0 * (r + ud.radius);
+            let solid: Vec<([f32; 3], f32)> = self
+                .units
+                .values()
+                .filter(|y| y.id != unit)
+                .filter_map(|y| self.defs.get(&y.def).map(|d| (y.pos, d.radius)))
+                .filter(|(p, yr)| d2(p, &pos) < far + ud.radius * 1.5 + yr)
+                .collect();
+            // a hundred steps of a circle, the front half of it
+            let step = std::f32::consts::PI / 50.0;
+            let spot = (0..100).map(|i| (i as f32 * step).sin_cos()).filter(|a| a.1 >= 0.0).map(|(b, a)| go(pos, far * a, far * b)).find(|p| {
+                inside(p, w, h)
+                    && solid.iter().all(|(q, yr)| d2(p, q) >= ud.radius * 1.5 + yr)
+                    && (ud.flies
+                        || self.ground.as_ref().and_then(|g| g.stands_at(ud.path_type, crate::game::Vec3::new(p[0], 0.0, p[2]))).unwrap_or(true))
+            });
+            out.push(spot.unwrap_or_else(|| go(pos, far, 0.0)));
+        }
+        out.into_iter().map(|p| [p[0].clamp(0.0, w), self.elevation(p[0], p[2]), p[2].clamp(0.0, h)]).collect()
+    }
+
+    /// A lab is given an order for its units to take over (Recoil `CFactoryCAI::newUnitCommands`)
+    pub fn passes_on(&mut self, u: i32) {
+        if let Some(x) = self.units.get_mut(&u) {
+            x.passes = true;
+        }
+    }
+
+    fn halt(&mut self, u: i32) {
+        let frame = self.frame;
+        if let Some(x) = self.units.get_mut(&u) {
+            x.stop(frame);
+        }
+    }
+
+    /// No way to where its order sends it: a step aside is forgotten, an order ends (Recoil `CMobileCAI::ExecuteMove`: a
+    /// failed move is finished)
+    fn give_up(&mut self, u: i32) {
+        self.halt(u);
+        if self.units.get(&u).is_some_and(|x| x.aside.is_some()) {
+            self.units.get_mut(&u).expect("u").aside = None;
+            self.wake_by(u, self.frame + 1);
+        } else {
+            self.pop(u);
+        }
+    }
+
+    /// The start of a walk, frame by frame as the engine steps it (Recoil `CGroundMoveType::ChangeHeading`, `ChangeSpeed`):
+    /// the hull turns to the next point of the way, gaining and braking its own turn, and the unit always drives where its
+    /// hull points, so it leaves in a curve. It slows only for a turn wider than its own limit. A leg a frame into `legs`,
+    /// until it points at its way at full speed, from where the way is straight. Returns where that is, the point it heads
+    /// for, and whether it is already within a step of `reach` of `to`. Turned on the spot and then straight before,
+    /// BARb's commander stopped 5 elmos off, on its first Solar's site, and began it up to 105 frames late (v1a01: real
+    /// 675, 765 here; v1a35: 660, 765).
+    /// It steers by the direction of the frame before (the engine picks the heading in `UpdateObstacleAvoidance`, then
+    /// works out the new direction in `FollowPath`): `old` is what the last walk left. 24 recorded commanders of v1a01-54
+    /// turned a step the wrong way first and were 2.4 frames later round than without this (92.1 degrees 3 frames after
+    /// the order, 85.9 at 5, 42.3 at 12).
+    /// Not modelled: the curve at later bends, the engine's test that a point skipped has clear ground behind it, reversing
+    fn set_off(&mut self, d: i32, pos: [f32; 3], (hull, old): (f32, f32), v0: f32, pts: &[crate::game::Vec3], to: [f32; 3], reach: f32, legs: &mut Vec<(f32, [f32; 3], [f32; 3])>) -> ([f32; 3], usize, bool) {
+        let df = self.rdef(d);
+        let top = df.speed / FPS;
+        // the engine's floor for both rates; a tape without them: full speed at once
+        let (acc, dec) = if df.acc > 0.0 { (df.acc.max(0.01), df.dec.max(0.01)) } else { (top, top) };
+        // a ship gains its turn a tenth as fast
+        let gain = df.turn * if df.speed_class == 3 { 0.033 } else { 0.333 };
+        let (mut cur, mut head, mut sp, mut spin, mut k) = (pos, hull, v0, 0.0f32, 0usize);
+        let mut seen = old;
+        // twice a whole circle and the time to its speed: one that has not found its way by then goes straight
+        let most = (2.0 * std::f32::consts::TAU / df.turn + top / acc).min(1e4) as i32;
+        for s in 1..=most {
+            let want = std::mem::replace(&mut seen, f32::NAN);
+            loop {
+                let q = [pts[k].x, 0.0, pts[k].z];
+                let n = d2(&cur, &q);
+                seen = (q[0] - cur[0]).atan2(q[2] - cur[2]);
+                // a point inside its turning circle and not ahead, or reached, is passed (`CanSetNextWayPoint`)
+                let round = (sp / df.turn).max(sp * 1.05) * 2.0;
+                let near = n < SQ - 1.0 || n <= round && (n <= SQ.max(sp * 1.05) || wrap(seen - head).cos() < 0.995);
+                if !near || k + 1 == pts.len() {
+                    break;
+                }
+                k += 1;
+            }
+            // the turn (`GetDeltaHeading`): it looks ahead by what it needs to stop turning
+            let lead = if spin.abs() >= gain { spin * spin.abs() / (2.0 * gain) } else { 0.0 };
+            let off = wrap(want - head - lead);
+            spin = if spin.abs() >= gain { spin } else { 0.0 } + off.clamp(-gain, gain);
+            spin = spin.clamp(-df.turn, df.turn);
+            head = wrap(head + spin);
+            // the speed (`ChangeSpeed`), on the ground it stands on, along its front
+            let left = wrap(want - head).abs();
+            let bend = top * (df.turn / left.max(f32::EPSILON)).clamp(0.1, 1.0);
+            let aim = if left > df.wide { bend.max(df.crawl.min(top)) } else { top };
+            let (ux, uz) = (head.sin(), head.cos());
+            let m = self.ground_speed(d, cur, [cur[0] + ux, 0.0, cur[2] + uz]);
+            let aim = aim * m;
+            sp = if aim > sp { (sp + acc).min(aim) } else { (sp - dec).max(aim) };
+            cur = [(cur[0] + ux * sp).clamp(0.0, self.map_w), 0.0, (cur[2] + uz * sp).clamp(0.0, self.map_h)];
+            legs.push((s as f32, cur, [ux * sp, 0.0, uz * sp]));
+            if k + 1 == pts.len() && d2(&cur, &to) <= reach + sp {
+                return (cur, k, true);
+            }
+            // straight on: what is left to turn is less than the engine's own step of a heading's table
+            if left < 1e-3 && wrap(seen - head).abs() < 1e-3 && sp >= aim && m > 0.0 || m <= 0.0 {
+                break;
+            }
+        }
+        (cur, k, false)
+    }
+
+    /// Toward p at the def's speed on the ground it crosses, the engine's way round what it can't (`Ground::way`), planned
+    /// whole at the order (`Trip`) and looked at again at the arrival. True when there (within `reach`). With no way there it
+    /// goes as near as it can and its order is dropped (`give_up`). Straight whatever lay between, every unit crossed cliffs
+    /// and deep water (owner, 2026-12-14: "crossing anywhere / are you fucking serious")
     fn walk(&mut self, u: i32, p: [f32; 3], reach: f32) -> bool {
         let f = self.frame;
         let p = [p[0].clamp(0.0, self.map_w), p[1], p[2].clamp(0.0, self.map_h)];
-        let (pos, d, same) = {
+        let (pos, d, hull, now, rolls, same, old) = {
             let x = &self.units[&u];
-            let same = x.trip.as_ref().filter(|t| t.to == p && t.reach == reach).map(|t| (t.arrive, t.blocked));
-            (x.pos, x.def, same)
+            // the direction it steers by in its first frame: its last walk's; with none yet the engine's empty vector,
+            // which reads as west (`GetHeadingFromVectorF`)
+            let old = if x.walked { x.hull } else { -std::f32::consts::FRAC_PI_2 };
+            let same = x.trip.as_ref().filter(|t| t.to == p && t.reach == reach).map(|t| (t.arrive, t.short));
+            (x.pos, x.def, x.hull, x.vel[0].hypot(x.vel[2]), x.rolls, same, old)
         };
-        if let Some((arrive, blocked)) = same {
-            if blocked {
+        if let Some((arrive, short)) = same {
+            if f < arrive {
+                self.wake_by(u, arrive);
                 return false;
             }
-            if f >= arrive {
-                self.halt(u);
-                return true;
+            if short {
+                self.give_up(u);
+                return false;
             }
-            self.wake_by(u, arrive);
-            return false;
+            self.halt(u);
+            // on its last order it braked to stop on the point itself (`ChangeSpeed`, `startBraking`), so within `reach` of
+            // it it has no more speed than it can lose in `reach`. The time that braking takes is not modelled
+            let last = (2.0 * self.rdef(d).dec.max(0.01) * reach).sqrt();
+            let x = self.units.get_mut(&u).expect("u");
+            if x.queue.len() <= 1 && x.rolls.1 == f {
+                x.rolls.0 = x.rolls.0.min(last);
+            }
+            return true;
         }
-        let speed = self.def(d).speed / FPS;
+        let df = self.rdef(d);
+        // the speed it has: its own, or what is left of its last walk's after braking since (`Unit::stop`)
+        let v0 = now.max(rolls.0 - df.dec.max(0.01) * (f - rolls.1) as f32);
+        let speed = df.speed / FPS;
         let sp0 = speed * self.ground_speed(d, pos, p);
-        let dist = d2(&pos, &p);
         // within one step of reach is there: the step left would be lost to rounding (self01: 178.0006 from a site
         // reached at 178, a step of 0.0006 a frame that never landed, the commander stood still for 9 minutes)
-        if dist <= reach + sp0 {
+        if d2(&pos, &p) <= reach + sp0 {
             self.halt(u);
             return true;
         }
-        let (ux, uz) = ((p[0] - pos[0]) / dist, (p[2] - pos[2]) / dist);
+        let v3 = |a: [f32; 3]| crate::game::Vec3::new(a[0], a[1], a[2]);
+        let way = match &self.ground {
+            // the straight way first, steered at the point the engine's own search gives (`Ground::raw`), then round
+            Some(g) if !df.flies && g.knows(df.path_type) => match g.raw(df.path_type, v3(pos), v3(p), reach) {
+                Some(q) => Some((vec![q], true)),
+                None => g.way(df.path_type, v3(pos), v3(p), reach),
+            },
+            _ => Some((vec![v3(p)], true)),
+        };
+        let (pts, there) = way.unwrap_or_default();
+        // where it stops: within `reach` of the goal, or with no way there at the last point
+        let goal = if there { p } else { pts.last().map_or(p, |q| [q.x, 0.0, q.z]) };
+        let mut t = 0i32;
+        let mut legs = Vec::new();
+        let mut cur = pos;
+        let mut k0 = 0;
+        let mut done = false;
+        if !df.flies && df.turn > 0.0 && !pts.is_empty() {
+            (cur, k0, done) = self.set_off(d, pos, (hull, old), v0, &pts, goal, if there { reach } else { 0.0 }, &mut legs);
+            t = legs.len() as i32;
+        }
         // the distance along the line to the next square's edge
         let edge = |x: f32, v: f32| {
             if v > 0.0 {
@@ -2303,38 +3342,59 @@ impl Play {
         };
         // frame by frame as the engine steps it: each frame's step at the speed of the square it starts in, and there
         // once within one step of reach. Whole frames in each square, so a leg ends where a frame starts
-        let (mut cur, mut left, mut t) = (pos, dist - reach, 0i32);
-        let mut legs = Vec::new();
-        let mut blocked = false;
-        loop {
-            let sp = speed * self.ground_speed(d, cur, p);
-            if left <= sp {
-                break;
+        let mut short = !there;
+        'way: for (k, q) in pts.iter().enumerate().skip(if done { pts.len() } else { k0 }) {
+            let q = [q.x, 0.0, q.z];
+            let dist = d2(&cur, &q);
+            if dist <= 0.0 {
+                continue;
             }
-            if sp <= 0.0 {
-                blocked = true;
-                break;
+            let (ux, uz) = ((q[0] - cur[0]) / dist, (q[2] - cur[2]) / dist);
+            let mut left = dist;
+            if there && k + 1 == pts.len() {
+                // how far along this line it comes within `reach` of the goal, which may lie off the line; a line that
+                // passes wide of it is walked to its end
+                let (gx, gz) = (p[0] - cur[0], p[2] - cur[2]);
+                let (along, off) = (gx * ux + gz * uz, gx * uz - gz * ux);
+                if reach >= off.abs() {
+                    left = left.min(along - (reach * reach - off * off).sqrt());
+                }
             }
-            // the first frame that starts past the square's edge, and the first within a step of reach
-            let past = (edge(cur[0], ux).min(edge(cur[2], uz)) / sp).floor().min(1e7) as i32 + 1;
-            let stop = ((left - sp) / sp).ceil().max(1.0).min(1e7) as i32;
-            let n = past.min(stop);
-            let go = n as f32 * sp;
-            cur = [cur[0] + ux * go, 0.0, cur[2] + uz * go];
-            left -= go;
-            t += n;
-            legs.push((t as f32, cur, [ux * sp, 0.0, uz * sp]));
-            if n == stop {
-                break;
+            if left <= 0.0 {
+                continue;
+            }
+            loop {
+                let sp = speed * self.ground_speed(d, cur, q);
+                if left <= sp {
+                    break;
+                }
+                if sp <= 0.0 {
+                    short = true;
+                    break 'way;
+                }
+                // the first frame that starts past the square's edge, and the first within a step of reach
+                let past = (edge(cur[0], ux).min(edge(cur[2], uz)) / sp).floor().min(1e7) as i32 + 1;
+                let stop = ((left - sp) / sp).ceil().max(1.0).min(1e7) as i32;
+                let n = past.min(stop);
+                let go = n as f32 * sp;
+                cur = [cur[0] + ux * go, 0.0, cur[2] + uz * go];
+                left -= go;
+                t += n;
+                legs.push((t as f32, cur, [ux * sp, 0.0, uz * sp]));
+                if n == stop {
+                    break;
+                }
             }
         }
-        let arrive = f + t.max(1);
+        // a builder asks for a way again at its slow updates and drops the order at the sixth refusal (`ExecuteBuildCmd`'s
+        // `buildRetries` over 5)
+        let site = matches!(self.units[&u].queue.front(), Some(Order::Build { .. }));
+        let arrive = f + t.max(1) + if short && site { 6 * UNIT_SLOW } else { 0 };
         let x = self.units.get_mut(&u).expect("u");
         x.vel = legs.first().map_or([0.0; 3], |l| l.2);
-        x.trip = Some(Trip { to: p, reach, from: f, start: pos, legs, arrive, blocked });
-        if !blocked {
-            x.due = x.due.min(arrive);
-        }
+        x.walked = true;
+        x.trip = Some(Trip { to: p, reach, from: f, start: pos, legs, arrive, short });
+        x.due = x.due.min(arrive);
         self.stir(u);
         false
     }
@@ -2353,14 +3413,19 @@ impl Play {
         }
         let stun = self.units[&u].stun;
         if f < stun {
-            self.wake_by(u, stun);
+            // an order given to a stunned unit is only queued (`CCommandAI::GiveAllowedCommand`), and a unit looks at its
+            // queue only in its own slow updates: the first one from the stun's end on. Our commander's is frame 91, BARb's
+            // 90 (v1a50: ours first seen moving at 120, as far as a start at 92 takes it); both set off at 90 before, ours
+            // a frame early
+            let r = self.since_slow(stun, u);
+            self.wake_by(u, stun + if r == 0 { 0 } else { UNIT_SLOW - r });
             return;
         }
         if let Some(&fin) = self.ending.get(&u) {
             // its build order ends at its own slow update, never the one in the frame after the finish (v1a42, 40 of the
             // commander's builds: the idle 2 to 16 frames after the building's finish, none at 1; the Vehicle Plant done
             // at 675 with the slow update at 676, idle at 691)
-            let r = (f + u).rem_euclid(UNIT_SLOW);
+            let r = self.since_slow(f, u);
             if r == 0 && f > fin + 1 {
                 self.ending.remove(&u);
                 self.pop(u);
@@ -2371,15 +3436,26 @@ impl Play {
         }
         // told by a lab to stand aside: off the yard first, its orders after, as they were
         if let Some(a) = self.units[&u].aside {
+            let from = self.units[&u].aside_from;
+            if f < from {
+                self.wake_by(u, from);
+                return;
+            }
             if !self.walk(u, a, SQ) {
                 return;
             }
-            self.units.get_mut(&u).expect("u").aside = None;
+            // there: its next order is looked at in the same frame (`CGroundMoveType::Arrived` runs the command AI's
+            // `SlowUpdate`)
+            let x = self.units.get_mut(&u).expect("u");
+            x.aside = None;
+            x.ended = f - 1;
         }
         let Some(o) = head else { return };
         let df = self.rdef(d);
         match o {
-            Order::Done(_) => self.pop(u),
+            // paused: looked at again when the pause is taken off (`pause`)
+            Order::Wait => {}
+            Order::Remove(_) | Order::Done(_) => self.pop(u),
             Order::Area(p, r, raise) => {
                 let at = self.units[&u].pos;
                 let near = self
@@ -2400,9 +3476,51 @@ impl Play {
                     _ => self.pop(u),
                 }
             }
+            // ended by the first slow update that finds it there, or, with another order to go to after it, within its turn
+            // and two squares, between 32 and 45, and it walks on without a stop (Recoil `CMobileCAI::ExecuteMove`,
+            // `CalculateCancelDistance`). v1a50: BARb's commander turned back for its first site 30 short of the last of its
+            // three moves; walked to the point, memory began that extractor 75 late
             Order::Move(p) => {
-                if self.walk(u, p, SQ) {
-                    self.pop(u);
+                let slot = self.since_slow(f, u);
+                let next = f + UNIT_SLOW - slot;
+                let x = &self.units[&u];
+                let at = x.pos;
+                let more = x.queue.iter().skip(1).any(|o| !matches!(o, Order::Wait | Order::Remove(_) | Order::Done(_)));
+                let v = df.speed / FPS;
+                let turn = if df.turn > 0.0 { v / df.turn } else { 0.0 };
+                let near = (turn + 2.0 * SQ).powi(2).clamp(1024.0, 2048.0).sqrt();
+                let far = d2(&at, &p) - near;
+                if more && far < 0.0 && slot == 0 {
+                    self.next_now(u);
+                } else if self.walk(u, p, SQ) {
+                    // at its point: ended in that frame, whatever its slot, and the next order looked at with it
+                    // (`CGroundMoveType::Arrived` runs the command AI's `SlowUpdate`)
+                    self.next_now(u);
+                } else if more {
+                    let soon = (far / v.max(f32::EPSILON)).clamp(0.0, 1e6) as i32;
+                    self.wake_by(u, next + (soon - (next - f)).max(0) / UNIT_SLOW * UNIT_SLOW);
+                }
+            }
+            // an immobile builder never arrives: it works on the nearest frame of its team in its reach, the repair put
+            // before the fight order as the engine does (a turret's queue in the captures: REPAIR > FIGHT), and looks again
+            // at its slow update. The mending and reclaiming it would also do are not modelled
+            Order::Fight(_) | Order::Patrol(_) if self.units.get(&u).map(|x| x.def).is_some_and(|d| !self.def(d).mobile) => {
+                let (team, at, def) = { let x = &self.units[&u]; (x.team, x.pos, x.def) };
+                let reach = self.def(def).build_dist;
+                let near = self
+                    .units
+                    .values()
+                    .filter(|x| x.team == team && !x.built && x.id != u)
+                    .filter(|x| d2(&x.pos, &at) <= reach + self.def_loaded(x.def).map_or(0.0, |d| d.radius))
+                    .min_by(|a, b| d2(&a.pos, &at).total_cmp(&d2(&b.pos, &at)).then(a.id.cmp(&b.id)))
+                    .map(|x| x.id);
+                if let Some(e) = near {
+                    if let Some(x) = self.units.get_mut(&u) {
+                        x.queue.push_front(Order::Repair(e));
+                    }
+                    self.wake_by(u, f + 1);
+                } else {
+                    self.wake_by(u, f + UNIT_SLOW);
                 }
             }
             Order::Fight(p) | Order::Patrol(p) => {
@@ -2412,19 +3530,40 @@ impl Play {
                     self.wake_by(u, f + UNIT_SLOW);
                     return;
                 }
-                if self.walk(u, p, SQ) && matches!(o, Order::Fight(_)) {
-                    self.pop(u);
-                    return;
+                if self.walk(u, p, SQ) {
+                    if matches!(o, Order::Fight(_)) {
+                        self.pop(u);
+                        return;
+                    }
+                    // a patrol's leg is walked: it goes to the queue's end and the next one starts (Recoil
+                    // `CMobileCAI::ExecutePatrol`). Left at the front, the unit stood at the far end for good
+                    if let Some(x) = self.units.get_mut(&u) {
+                        x.queue.rotate_left(1);
+                        x.trip = None;
+                    }
                 }
                 // an enemy can come into reach when its calm ends
                 let c = self.calm.get(&u).copied().unwrap_or(f + 1);
                 self.wake_by(u, c.max(f + 1));
             }
             Order::Attack(e) => {
-                let Some(ep) = self.units.get(&e).map(|x| x.pos) else {
+                let Some((ep, ed)) = self.units.get(&e).map(|x| (x.pos, x.def)) else {
                     self.pop(u);
                     return;
                 };
+                // a target that moves is followed while on the team's radar, and lost at the fourth slow update without it
+                // (Recoil `CCommandAI::UpdateTargetLostTimer`, `TARGET_LOST_TIMER` 4); a building is never lost. Followed
+                // for ever, a chase in memory knew where a raider went that the engine would have let go
+                let t = self.units[&u].team as usize;
+                let seen = !self.def(ed).mobile || self.sight[t].contains_key(&e);
+                let since = if seen { None } else { Some(self.units[&u].lost.unwrap_or(f)) };
+                if since.is_some_and(|a| f - a >= 3 * UNIT_SLOW) {
+                    self.pop(u);
+                    return;
+                }
+                if let Some(x) = self.units.get_mut(&u) {
+                    x.lost = since;
+                }
                 let r = df.weapons.iter().map(|w| w.range).fold(0.0, f32::max);
                 self.walk(u, ep, r * 0.9);
                 // the target moves: looked at again with the command AI's slow update
@@ -2432,25 +3571,37 @@ impl Play {
             }
             Order::Build { def, pos: site, facing } => {
                 if !df.mobile {
+                    let face = self.units[&u].facing;
+                    let spot = turned_by(face, piece(&df.name));
+                    let (sx, sz) = (pos[0] + spot[0], pos[2] + spot[1]);
+                    let spot = [sx, self.elevation(sx, sz), sz];
                     let fr = match self.units[&u].making {
                         Some(x) if self.units.contains_key(&x) => x,
                         _ => {
-                            // the engine's lab begins nothing while the one square at its build point holds another
-                            // object (Recoil `CFactory::StartBuild`: `GroundBlocked(buildPos, this)`, the square under the
-                            // build piece, which sits in the yard's middle): looked at again at the lab's next slow update.
-                            // A unit blocks the squares of its own footprint. The whole plant's footprint was tested before,
-                            // and that held the hosted BARb's Bot Lab at every slow update from 5:00 to 12:00 (sim vb42e on the
-                            // v1a42 tape: `[ORD-YARD]` 120 a minute, its army 480 metal at 12:00 against the real BARb's
-                            // 4,565). A builder working from the build square still holds it (v1a41, the Vehicle Plant
-                            // 8:32-13:35)
-                            let (sx, sz) = ((pos[0] / SQ).floor() * SQ + SQ / 2.0, (pos[2] / SQ).floor() * SQ + SQ / 2.0);
+                            let open = self.units[&u].open.unwrap_or(f + opening(&df.name) - 1);
+                            self.units.get_mut(&u).expect("lab").open = Some(open);
+                            if f < open {
+                                self.wake_by(u, open);
+                                return;
+                            }
+                            // the engine's lab begins nothing while the one square under its build piece holds another
+                            // object (Recoil `CFactory::StartBuild`: `GroundBlocked(buildPos, this)`), and looks every frame
+                            // (`CFactory::Update`): looked at again the frame the unit on it has walked off. A unit blocks
+                            // its footprint's squares from its own less half of them (`CSolidObject::GetMapPos`).
+                            // The whole plant's footprint was tested before, and that held the hosted BARb's Bot Lab at
+                            // every slow update from 5:00 to 12:00 (sim vb42e on the v1a42 tape: its army 480 metal at 12:00
+                            // against the real BARb's 4,565). A builder working from the build square still holds it
+                            // (v1a41, the Vehicle Plant 8:32-13:35)
+                            let on = |p: [f32; 3], xs: i32, zs: i32| {
+                                let at = |p: f32, b: f32, n: i32| {
+                                    let a = (p / SQ) as i32 - n / 2;
+                                    let s = (b / SQ) as i32;
+                                    a <= s && s < a + n
+                                };
+                                at(p[0], spot[0], xs) && at(p[2], spot[2], zs)
+                            };
                             let stood: Vec<i32> = self.units.values().filter(|y| {
-                                y.id != u && y.built && self.defs.get(&y.def).is_some_and(|yd| {
-                                    let (ys, yz) = if y.facing % 2 == 1 { (yd.zs, yd.xs) } else { (yd.xs, yd.zs) };
-                                    yd.mobile && !yd.flies
-                                        && (y.pos[0] - sx).abs() < (ys as f32 + 1.0) * SQ / 2.0
-                                        && (y.pos[2] - sz).abs() < (yz as f32 + 1.0) * SQ / 2.0
-                                })
+                                y.id != u && y.built && self.defs.get(&y.def).is_some_and(|yd| yd.mobile && !yd.flies && on(y.pos, yd.xs, yd.zs))
                             }).map(|y| y.id).collect();
                             let (xs, zs) = self.foot(d, self.units[&u].facing);
                             let (hx, hz) = (xs as f32 * SQ / 2.0, zs as f32 * SQ / 2.0);
@@ -2466,14 +3617,23 @@ impl Play {
                                     let (dx, dz) = (yp[0] - pos[0], yp[2] - pos[2]);
                                     // out along its line from the yard's middle, past the box's edge by a square; from the
                                     // middle itself, out of the yard's front as its units leave
-                                    let (ux, uz) = if dx.abs() + dz.abs() < 1.0 { (0.0, 1.0) } else { let l = (dx * dx + dz * dz).sqrt(); (dx / l, dz / l) };
+                                    let ahead = turned_by(face, (0.0, 1.0));
+                                    let (ux, uz) = if dx.abs() + dz.abs() < 1.0 { (ahead[0], ahead[1]) } else { let l = (dx * dx + dz * dz).sqrt(); (dx / l, dz / l) };
                                     let k = (if ux.abs() > 1e-3 { hx / ux.abs() } else { f32::INFINITY }).min(if uz.abs() > 1e-3 { hz / uz.abs() } else { f32::INFINITY }) + SQ;
                                     let a = [(pos[0] + ux * k).clamp(0.0, self.map_w), 0.0, (pos[2] + uz * k).clamp(0.0, self.map_h)];
                                     let a = [a[0], self.elevation(a[0], a[2]), a[2]];
+                                    let from = f + UNIT_SLOW - self.since_slow(f, y);
+                                    // one on its way out already goes on
                                     let x = self.units.get_mut(&y).expect("stood");
+                                    if x.trip.is_some() {
+                                        continue;
+                                    }
+                                    if x.aside.is_none() {
+                                        x.aside_from = from;
+                                    }
                                     x.aside = Some(a);
-                                    x.build_on = None;
-                                    x.due = x.due.min(f + 1);
+                                    x.let_go(f);
+                                    x.due = x.due.min(x.aside_from.max(f + 1));
                                 }
                                 if self.orders_log {
                                     eprintln!("[ORD-YARD] f={f} t={t} lab={u} def={}", self.def(def).name);
@@ -2481,54 +3641,93 @@ impl Play {
                                         eprintln!("[ORD-YARD-UNIT] f={f} t={t} lab={u} unit={} def={} head={:?} aside={:?}", y.id, self.defs.get(&y.def).map_or("?", |d| d.name.as_str()), y.queue.front().map(|o| o.id_params()), y.aside);
                                     }
                                 }
-                                self.wake_by(u, f + UNIT_SLOW);
+                                let left = stood.iter().map(|y| {
+                                    let y = &self.units[y];
+                                    let (Some(yd), Some(w)) = (self.defs.get(&y.def), &y.trip) else { return UNIT_SLOW };
+                                    (f + 1..w.arrive).find(|&k| !on(w.at(k).0, yd.xs, yd.zs)).map_or((w.arrive - f).max(1), |k| k - f)
+                                }).max().unwrap_or(0);
+                                self.wake_by(u, f + left.max(1));
                                 return;
                             }
-                            let x = self.new_unit(t, def, pos, 0, false);
+                            let x = self.new_unit(t, def, spot, face, false);
                             self.units.get_mut(&u).expect("lab").making = Some(x);
                             self.ev(t, vec![5.0, x as f64, u as f64]);
                             x
                         }
                     };
                     if self.units.get(&fr).is_some_and(|x| x.built) {
-                        let (_, zs) = self.foot(d, self.units[&u].facing);
-                        let out = [pos[0], 0.0, (pos[2] + zs as f32 * SQ / 2.0 + SQ * 2.0).min(self.map_h)];
-                        let out = [out[0], self.elevation(out[0], out[2]), out[2]];
-                        // born on the pad, the engine's move out its one order (`CFactory::AssignBuildeeOrders`): an order
-                        // of ours without shift takes its place
-                        let pad = [pos[0], self.elevation(pos[0], pos[2]), pos[2]];
+                        // born on the pad, the engine's way out its orders (`CFactory::AssignBuildeeOrders`): an order of
+                        // ours without shift takes their place
+                        let outs = self.exits(u, fr, spot);
+                        let pad = spot;
                         let nu = self.units.get_mut(&fr).expect("made");
                         nu.pos = pad;
-                        nu.queue.push_back(Order::Move(out));
+                        nu.queue.extend(outs.into_iter().map(Order::Move));
                         nu.due = nu.due.min(f);
                         self.appear(fr, t, pad);
                         self.units.get_mut(&u).expect("lab").making = None;
                         self.ev(t, vec![7.0, fr as f64]);
                         self.pop(u);
                     } else {
-                        self.start_build(u, fr);
+                        self.start_build(u, fr, false);
                     }
                     return;
                 }
                 let r = df.build_dist + self.def(def).radius;
-                if !self.walk(u, site, r) {
-                    return;
+                if self.units[&u].build_on.is_none() {
+                    // its command AI looks at the order at its slow updates (Recoil `CBuilderCAI::ExecuteBuildCmd` runs in
+                    // `SlowUpdate`), and at once when the order reaches it with nothing else queued
+                    // (`CCommandAI::GiveAllowedCommand`). v1a42: the commander's frames were born at 106, 796, 1726, 2011,
+                    // 2311, 2985 and 3705, each on its slot of 15
+                    let slot = self.since_slow(f, u);
+                    let x = &self.units[&u];
+                    // and at once when its walk ends (`CGroundMoveType::Arrived` runs the command AI's `SlowUpdate`)
+                    let there = x.trip.as_ref().is_some_and(|t| f >= t.arrive && !t.short);
+                    let fresh = x.ordered == f && x.queue.len() == 1 || x.ended == f - 1 || there;
+                    let next = f + UNIT_SLOW - slot;
+                    let (pos, stance, moving) = (x.pos, x.stance, x.vel != [0.0; 3]);
+                    let far = d2(&pos, &site) - r;
+                    if far > 0.0 {
+                        // it sets out for 0.9 of its reach (`MoveInBuildRange`) and is stopped by the first slow update that
+                        // finds it in reach: looked at again at the slot it can first be there. v1a50: our commander
+                        // stopped 160 from its first site, its reach 167; stopped at 167, memory laid that frame 15 early
+                        if !self.walk(u, site, r * 0.9) {
+                            let soon = (far / (df.speed / FPS).max(f32::EPSILON)).min(1e6) as i32;
+                            self.wake_by(u, next + (soon - (next - f)).max(0) / UNIT_SLOW * UNIT_SLOW);
+                            return;
+                        }
+                    }
+                    if slot != 0 && !fresh {
+                        self.wake_by(u, next);
+                        return;
+                    }
+                    self.halt(u);
+                    // the engine looks for a unit on the site before it calls the script (`CBuilder::StartBuild`): turned for
+                    // the stance first, BARb's commander stepped off its site a slot late
+                    if self.free(def, site, facing) && self.clear_site(u, def, site, facing) {
+                        return;
+                    }
+                    // the frame is laid by the first look that finds it in its build stance (Recoil `CBuilder::StartBuild`,
+                    // `inBuildStance`)
+                    let ready = match stance {
+                        Some((at, ready)) if at == site => ready,
+                        _ => {
+                            let ready = self.stand_ready(u, site, moving);
+                            self.units.get_mut(&u).expect("u").stance = Some((site, ready));
+                            ready
+                        }
+                    };
+                    if f < ready {
+                        self.wake_by(u, next);
+                        return;
+                    }
                 }
-                // in reach, its command AI begins the build at its own slow update (Recoil `CBuilderCAI::ExecuteBuildCmd`
-                // runs in `SlowUpdate`): v1a42, the commander's first seven frames were born at 106, 796, 1726, 2011, 2311,
-                // 2985 and 3705, each on its slot of 15; begun the frame it arrived, the Vehicle Plant stood 16 frames early
-                // in memory and every whole-second decision after it 30
-                let slot = (f + u).rem_euclid(UNIT_SLOW);
-                if slot != 0 && self.units[&u].build_on.is_none() {
-                    self.wake_by(u, f + UNIT_SLOW - slot);
-                    return;
-                }
-                let sq = self.squares(def, site, facing, 0);
+                let sq = self.taken(def, site, facing);
                 let there = sq.first().and_then(|s| self.occ.get(s).copied());
-                let fr = match there {
-                    Some(x) if self.units.get(&x).is_some_and(|y| y.team == t && y.def == def && !y.built) => x,
+                let (fr, laid) = match there {
+                    Some(x) if self.units.get(&x).is_some_and(|y| y.team == t && y.def == def && !y.built) => (x, false),
                     _ => {
-                        if !self.free(def, site, facing, 0, None) {
+                        if !self.free(def, site, facing) {
                             // the engine refuses a build on taken ground (`CBuilderCAI` drops the order): logged under
                             // `ANV_ORDERS`, as every refused order of a hosted AI is otherwise unseen
                             if self.orders_log {
@@ -2537,12 +3736,15 @@ impl Play {
                             self.pop(u);
                             return;
                         }
+                        if self.clear_site(u, def, site, facing) {
+                            return;
+                        }
                         let x = self.new_unit(t, def, site, facing, false);
                         self.ev(t, vec![5.0, x as f64, u as f64]);
-                        x
+                        (x, true)
                     }
                 };
-                self.start_build(u, fr);
+                self.start_build(u, fr, laid);
             }
             Order::Reclaim(e) => {
                 let Some(ep) = self.units.get(&e).map(|x| x.pos) else {
@@ -2585,7 +3787,7 @@ impl Play {
                         Some(Order::Build { pos: s, def: bd, facing: bf }) => {
                             let s = *s;
                             let (bd, bf) = (*bd, *bf);
-                            self.squares(bd, s, bf, 0).first().and_then(|q| self.occ.get(q).copied())
+                            self.taken(bd, s, bf).first().and_then(|q| self.occ.get(q).copied())
                                 .filter(|f| self.units.get(f).is_some_and(|x| !x.built && x.team == t))
                         }
                         _ => None,
@@ -2597,7 +3799,7 @@ impl Play {
                         let jp = self.units[&j].pos;
                         let jr = self.def(self.units[&j].def).radius;
                         if self.walk(u, jp, df.build_dist + jr) {
-                            self.start_build(u, j);
+                            self.start_build(u, j, false);
                         }
                     }
                     None => {
@@ -2615,8 +3817,13 @@ impl Play {
                                 self.units.get_mut(&u).expect("u").repair_on = None;
                             }
                         } else {
-                            self.walk(u, gx.pos, reach);
-                            // what it guards takes up a job: seen at its command AI's slow update
+                            // in reach, what it guards is mended while it lacks health (Recoil `CBuilderCAI::ExecuteGuard`
+                            // puts a repair before the guard each time `health < maxHealth`, the guard standing after it)
+                            let near = self.walk(u, gx.pos, reach);
+                            let gd = self.def(gx.def);
+                            let mend = near && gx.team == t && gx.hp < gd.health && gd.build_time > 0.0 && df.build_speed > 0.0;
+                            self.units.get_mut(&u).expect("u").repair_on = mend.then_some(g);
+                            // what it guards takes up a job, or is hit: seen at its command AI's slow update
                             self.wake_by(u, f + UNIT_SLOW);
                         }
                     }
@@ -2625,16 +3832,46 @@ impl Play {
         }
     }
 
-    /// a builder set on a nanoframe: the engine's builder steps it in the frame it reaches it (Recoil `CBuilder::Update`
-    /// after the command AI's start), so that frame's step is paid here, whole or not at all as each step is; the frames
-    /// after are the flow's (`integrate`)
-    fn start_build(&mut self, u: i32, fr: i32) {
+    /// whether builder `b` still levels the ground of nanoframe `f` in the frames after this one (`start_build`): it adds
+    /// no build power there and draws nothing
+    fn levels(&self, f: &Unit, b: i32) -> bool {
+        f.level.is_some_and(|(lb, last)| lb == b && last > self.frame)
+    }
+    /// a builder set on a nanoframe. One it has just laid on ground to level (`laid`) gets no power until that is done: the
+    /// engine's builder spends its frames on `UpdateTerraform` from the frame it lays the building (the command AI's
+    /// `StartBuild` in the slow update, then `CBuilder::Update` the same frame, terraform first and alone), until its
+    /// `terraformLeft` (`build::Sites::level_cost`) is gone at its terraform speed, at least that one frame. v1a50's deep
+    /// capture: the Extractor born 196 was done at 376 and the Solar born 451 at 711, 180 and 260 steps from the frame
+    /// after; the Bot Lab born 1096 took 3 frames of levelling, its 0.02/0.08/0.20 at 1110/1140/1200 counting steps from
+    /// 1099. Any other start (a plant's unit, a frame joined) is stepped in its own frame, whole or not at all as each step
+    /// is (`CFactory::Update` builds right after `StartBuild`: the Pawn born 1646 read 0.38 at 1770); the frames after
+    /// are the flow's (`integrate`)
+    fn start_build(&mut self, u: i32, fr: i32, laid: bool) {
         let Some(x) = self.units.get(&u) else { return };
         if x.build_on == Some(fr) {
             return;
         }
-        let (t, bp) = (x.team as usize, self.defs.get(&x.def).map_or(0.0, |d| d.build_speed));
+        let (t, bp, terra) = (x.team as usize, self.defs.get(&x.def).map_or(0.0, |d| d.build_speed), self.defs.get(&x.def).map_or(0.0, |d| d.terra));
         self.units.get_mut(&u).expect("u").build_on = Some(fr);
+        if laid {
+            let Some((d, p, facing)) = self.units.get(&fr).map(|y| (y.def, y.pos, y.facing)) else { return };
+            self.knows_site(d);
+            let g = crate::build::Ground { c: &self.heights, w: (self.map_w / SQ) as i32, h: (self.map_h / SQ) as i32 };
+            if let Some(cost) = self.sites.level_cost(&g, d, p[0], p[2], facing) {
+                // `terraformLeft -= terraformSpeed` once a frame, the frame it reaches 0 or below the last
+                let n = (cost / (terra / FPS).max(f32::EPSILON)).ceil().max(1.0) as i32;
+                let f = self.frame;
+                let y = self.units.get_mut(&fr).expect("frame");
+                y.level = Some((u, f + n - 1));
+                y.rest_from = f;
+                return;
+            }
+        }
+        // its step of this frame went in before the order that set it here (v1a50: BARb's commander repairs its own
+        // Solar at 863, an order without shift; paid twice, memory's Solars came one frame early, 279 frames against 280)
+        if self.units[&u].stepped >= self.frame {
+            return;
+        }
         let Some(fd) = self.units.get(&fr).filter(|y| !y.built).and_then(|y| self.defs.get(&y.def)).cloned() else { return };
         let share = bp / fd.build_time.max(f32::EPSILON) / FPS;
         let need = [fd.cost[0] * share, fd.cost[1] * share];
@@ -2648,6 +3885,7 @@ impl Play {
         tm.cur[1] -= need[1];
         tm.acc[1][0] += need[0];
         tm.acc[1][1] += need[1];
+        self.units.get_mut(&u).expect("u").stepped = self.frame;
         let y = self.units.get_mut(&fr).expect("frame");
         y.progress = (y.progress + share).min(1.0);
         y.hp = (y.hp + fd.health * share).min(fd.health);
@@ -2677,6 +3915,32 @@ impl Play {
         self.ending.extend(on.into_iter().map(|u| (u, frame)));
     }
 
+    /// A unit of `team` and def `def` finished or gone: what its side sees is looked at again, and with a jammer what
+    /// every side sees of them
+    fn sight_changed(&mut self, team: i32, def: i32) {
+        let jams = self.defs.get(&def).is_some_and(|d| d.jammer > 0.0);
+        for t in 0..self.teams.len() as i32 {
+            if jams || !self.foe(t, team) {
+                self.sight_all[t as usize] = true;
+            }
+        }
+    }
+
+    /// The circles that hide from team `t`'s radar: every finished jammer of a side not its own, with whose it is
+    fn jams_on(&self, t: i32) -> Vec<(i32, [f32; 3], f32)> {
+        self.units
+            .values()
+            .filter(|x| x.built && self.foe(x.team, t))
+            .filter_map(|x| self.defs.get(&x.def).filter(|d| d.jammer > 0.0).map(|d| (x.team, x.pos, d.jammer)))
+            .collect()
+    }
+
+    /// Whether team `t` has `e` in sight or on radar: without it no weapon of theirs may fire on it, set target or not
+    /// (Recoil `CWeapon::TestTarget`: `losStatus & (LOS_INLOS | LOS_INRADAR)`). `(in sight, seen at all)`
+    fn has(&self, t: i32, e: i32) -> (bool, bool) {
+        self.sight[t as usize].get(&e).copied().unwrap_or((false, false))
+    }
+
     fn sight_events(&mut self) {
         let f = self.frame;
         for t in 0..self.teams.len() as i32 {
@@ -2684,18 +3948,19 @@ impl Play {
             let viewers: Vec<([f32; 3], f32, f32)> = self
                 .units
                 .values()
-                .filter(|x| x.team == t && x.built)
+                .filter(|x| !self.foe(x.team, t) && x.built)
                 .filter_map(|x| self.defs.get(&x.def).map(|d| (x.pos, d.los, d.radar)))
                 .collect();
-            let enemies: Vec<(i32, [f32; 3], f32)> = self
+            let jams = self.jams_on(t);
+            let enemies: Vec<(i32, [f32; 3], f32, i32)> = self
                 .units
                 .values()
                 .filter(|e| self.foe(e.team, t))
                 .filter(|e| all || self.sight_due[t as usize].get(&e.id).is_none_or(|&d| d <= f))
-                .map(|e| (e.id, e.pos, self.defs.get(&e.def).map_or(self.vmax, |d| self.step_most(d))))
+                .map(|e| (e.id, e.pos, self.defs.get(&e.def).map_or(self.vmax, |d| self.step_most(d)), e.team))
                 .collect();
             let mut evs = Vec::new();
-            for (id, p, ve) in enemies {
+            for (id, p, ve, et) in enemies {
                 // in sight or on radar of the nearest viewer that has it; the margin to the nearest edge of any viewer's
                 // sight or radar is how far the two must close or part before it changes
                 let (mut los, mut radar, mut margin) = (false, false, f32::INFINITY);
@@ -2705,6 +3970,14 @@ impl Play {
                     radar |= d <= r;
                     margin = margin.min((d - l).abs());
                     if r > 0.0 {
+                        margin = margin.min((d - r).abs());
+                    }
+                }
+                // on no radar inside a jammer of its own side (Recoil `CLosHandler::InRadar`); in sight all the same
+                for &(jt, jp, r) in &jams {
+                    if !self.foe(jt, et) {
+                        let d = d2(&jp, &p);
+                        radar &= d > r;
                         margin = margin.min((d - r).abs());
                     }
                 }
@@ -2719,6 +3992,9 @@ impl Play {
                 if radar != r0 {
                     evs.push(vec![if radar { 15.0 } else { 16.0 }, id as f64]);
                 }
+                if los && self.units.get(&id).and_then(|x| self.defs.get(&x.def)).is_some_and(|d| !d.mobile) {
+                    self.ghosts[t as usize].insert(id);
+                }
                 if los || radar {
                     self.sight[t as usize].insert(id, (los, radar));
                 } else {
@@ -2729,6 +4005,7 @@ impl Play {
             let units = &self.units;
             self.sight[t as usize].retain(|id, _| units.contains_key(id));
             self.sight_due[t as usize].retain(|id, _| units.contains_key(id));
+            self.ghosts[t as usize].retain(|id| units.contains_key(id));
             for e in evs {
                 self.ev(t, e);
             }
@@ -2750,7 +4027,81 @@ impl Play {
                 radar = true;
             }
         }
+        // only what their radar alone has can be jammed (`sight_events`)
+        let radar = radar
+            && (los || !self.jams_on(team).iter().any(|&(jt, jp, r)| !self.foe(jt, e.team) && d2(&jp, &e.pos) <= r));
         (los, los || radar)
+    }
+
+    /// A mobile unit's hull turns at its own rate along its way, or, standing on an attack (or a fight that met a foe), at
+    /// the target (Recoil `CMobileCAI::ExecuteAttack`, `KeepPointingTo`). One standing on no such order keeps its heading:
+    /// its guns with an arc stay silent at what is behind it. A walk's first turn is `set_off`'s; not
+    /// modelled: the curve at its later bends
+    fn turn_hull(&mut self, u: i32, dt: i32) {
+        let x = &self.units[&u];
+        let Some(df) = self.defs.get(&x.def).filter(|d| d.mobile && x.built) else { return };
+        let turn = df.turn;
+        let to = if x.vel[0] != 0.0 || x.vel[2] != 0.0 {
+            Some([x.vel[0], x.vel[2]])
+        } else if let Some(l) = x.trip.as_ref().and_then(|t| t.legs.iter().find(|l| l.2 != [0.0; 3])).filter(|_| self.frame <= x.trip.as_ref().map_or(0, |t| t.arrive)) {
+            // turning to set off
+            Some([l.2[0], l.2[2]])
+        } else if df.weapons.is_empty() {
+            None
+        } else {
+            let e = match x.queue.front() {
+                Some(Order::Attack(e)) => Some(*e),
+                Some(Order::Fight(_) | Order::Patrol(_)) => self.target_in_range(u),
+                _ => None,
+            };
+            e.and_then(|e| self.units.get(&e)).map(|e| [e.pos[0] - x.pos[0], e.pos[2] - x.pos[2]])
+        };
+        let Some(to) = to.filter(|t| t[0] != 0.0 || t[1] != 0.0) else { return };
+        let off = wrap(to[0].atan2(to[1]) - x.hull);
+        let most = turn * dt as f32;
+        let x = self.units.get_mut(&u).expect("u");
+        x.hull = wrap(x.hull + if turn > 0.0 { off.clamp(-most, most) } else { off });
+    }
+
+    /// Whether `x`'s weapon `w` may take `e`, seen or on radar, where the engine tests it: the place it leads the target to
+    /// (`CWeapon::GetLeadTargetPos`) within its range (`TestRange`) and its arc. A flier's arc is not held to: its attack
+    /// runs are not modelled
+    fn bears(&self, x: &Unit, w: &Wpn, e: &Unit) -> bool {
+        let t = if w.path != Path::Beam && w.vel > 0.0 { d2(&e.pos, &x.pos) / w.vel } else { 0.0 };
+        let v = [e.pos[0] + e.vel[0] * t - x.pos[0], e.pos[2] + e.vel[2] * t - x.pos[2]];
+        let n = (v[0] * v[0] + v[1] * v[1]).sqrt();
+        if n > w.range {
+            return false;
+        }
+        let flies = self.defs.get(&x.def).is_some_and(|d| d.flies);
+        w.arc <= -1.0 || flies || n <= 0.0 || (v[0].atan2(v[1]) - x.hull - w.mid).cos() >= w.arc
+    }
+
+    /// The turret of `x`'s weapon `i` turned to `e`: true when it is there and the gun may fire. Its turn since it last had
+    /// a target counts (it follows its target while the gun loads); after twice the reload without one it is back at
+    /// the front (the scripts' `RestoreAfterDelay`, `restore_delay = reloadMS * 2`) and starts now. Short of the target, it
+    /// is looked at again when there, at most 15 frames on (`reaimTime`), the target having moved. Not modelled: the
+    /// barrel's rise
+    fn turned(&mut self, x: &Unit, w: &Wpn, i: usize, e: i32) -> bool {
+        let f = self.frame;
+        let Some(tp) = self.units.get(&e).map(|t| t.pos) else { return false };
+        let want = wrap((tp[0] - x.pos[0]).atan2(tp[2] - x.pos[2]) - x.hull);
+        let Some(g) = self.units.get_mut(&x.id).and_then(|x| x.guns.get_mut(i)) else { return true };
+        let idle = f - g.on;
+        if idle > w.reload * 2 {
+            g.yaw = 0.0;
+        }
+        let credit = if idle > w.reload + UNIT_SLOW { 0 } else { idle };
+        g.on = f;
+        let off = wrap(want - g.yaw);
+        let most = w.turn * credit as f32;
+        if w.turn <= 0.0 || off.abs() <= most.max(w.turn) {
+            g.yaw = want;
+            return true;
+        }
+        g.yaw = wrap(g.yaw + off.clamp(-most, most));
+        g.wait = f + (((off.abs() - most) / w.turn).ceil() as i32).clamp(1, UNIT_SLOW);
+        false
     }
 
     /// The engine's value of a target for a weapon at `from`, least taken first (CGameHelper::GenerateWeaponTargets):
@@ -2763,12 +4114,13 @@ impl Play {
         self.defs.get(&e.def).is_some_and(|d| w.only & d.category != 0 && !(w.dropped && d.flies))
     }
 
-    fn pick_value(&self, w: &Wpn, from: &[f32; 3], e: &Unit) -> f32 {
+    /// One its side has on radar alone is ten times as far down, its health read as 10,000 (the same function)
+    fn pick_value(&self, w: &Wpn, from: &[f32; 3], e: &Unit, los: bool) -> f32 {
         // every unit's def is loaded when it is made
         let Some(ed) = self.defs.get(&e.def) else { return f32::INFINITY };
         let sec = w.dmg.first().copied().unwrap_or(0.0) as f32 * w.salvo * FPS / w.reload.max(1) as f32;
         let dmg = (w.dmg.get(ed.armor).or(w.dmg.first()).copied().unwrap_or(0.0) as f32).max(0.0001);
-        (d2(&e.pos, from) * w.proximity + w.range * 0.4 + 100.0) * (sec + e.hp) / (dmg * ed.power.max(f32::EPSILON))
+        (d2(&e.pos, from) * w.proximity + w.range * 0.4 + 100.0) * if los { sec + e.hp } else { 10.0 * (sec + 10000.0) } / (dmg * ed.power.max(f32::EPSILON))
     }
 
     fn target_in_range(&self, u: i32) -> Option<i32> {
@@ -2784,10 +4136,228 @@ impl Play {
         self.units
             .values()
             .filter(|e| {
-                self.foe(e.team, x.team) && df.weapons.iter().any(|w| d2(&e.pos, &x.pos) <= w.range && self.can_hit(w, e))
+                self.foe(e.team, x.team)
+                    && self.has(x.team, e.id).1
+                    && df.weapons.iter().any(|w| d2(&e.pos, &x.pos) <= w.range && self.can_hit(w, e))
             })
             .min_by(|a, b| d2(&a.pos, &x.pos).total_cmp(&d2(&b.pos, &x.pos)).then(a.id.cmp(&b.id)))
             .map(|e| e.id)
+    }
+
+    /// What the shot of `u` that lands at `e` does to the others around it, by the engine's rule
+    /// (`CGameHelper::DoExplosionDamage`): every unit whose body is within the blast takes the damage to its own armour
+    /// class times (R - d) / (R - d x edge), whole within 1 elmo. Own units too (`ignoreOwner` spares the shooter alone);
+    /// `impactOnly` weapons hurt only what they hit. The shot's landed share counts for the neighbours as for the target.
+    /// Units never overlap in the engine but do here (27-31% of v1a50's army stood within 8 elmos of another, sim can1-8;
+    /// the real games' nearest tenth 24-32): two on the move are taken at least their footprints apart.
+    /// Not modelled: a flier is hurt only by a shot at a flier, the blast's travel time, the blast of a shot that misses
+    fn blast(&self, w: &Wpn, u: i32, e: i32, landed: f32, hits: &mut Vec<(i32, i32, f32, i32)>) {
+        if w.impact_only || w.aoe <= 1.0 {
+            return;
+        }
+        let Some(t) = self.units.get(&e) else { return };
+        let Some(td) = self.defs.get(&t.def) else { return };
+        for (id, x) in &self.units {
+            if *id == e || (*id == u && w.spares_self) {
+                continue;
+            }
+            let gap = d2(&x.pos, &t.pos);
+            // the cheap look first: no body in the game's defs is asked for a unit far outside
+            let Some(xd) = self.defs.get(&x.def) else { continue };
+            if gap > w.aoe + xd.radius || xd.flies != td.flies {
+                continue;
+            }
+            let apart = if xd.mobile && td.mobile { (xd.xs + td.xs) as f32 * SQ / 2.0 } else { 0.0 };
+            let d = (gap.max(apart) - xd.radius).max(0.0);
+            if d > w.aoe {
+                continue;
+            }
+            let k = if w.edge == 1.0 || d < 1.0 { 1.0 } else { (w.aoe + 0.001 - d) / (w.aoe + 0.001 - d * w.edge) };
+            let dmg = w.dmg.get(xd.armor).or(w.dmg.first()).copied().unwrap_or(0.0) as f32 * w.salvo * landed * k;
+            if dmg > 0.0 {
+                hits.push((*id, u, dmg, w.def));
+            }
+        }
+    }
+
+    /// a random vector of the unit ball (Recoil `gsRNG.NextVector`), off the world's own dice
+    fn ball(&mut self) -> [f32; 3] {
+        loop {
+            let v = [self.rand() * 2.0 - 1.0, self.rand() * 2.0 - 1.0, self.rand() * 2.0 - 1.0];
+            if v.iter().map(|a| a * a).sum::<f32>() <= 1.0 {
+                return v;
+            }
+        }
+    }
+
+    /// `x` fires its weapon `i` at `e`: where the shot comes down and when, by the engine's rules. The target is led by
+    /// its speed x the straight distance / the shot's speed (`CWeapon::GetLeadVec`, `GetPredictedImpactTime`), times
+    /// anything from 0 to 2 without a predict boost (`predictSpeedMod`); one on radar alone is aimed at off its place;
+    /// the launch is turned by the scatter (`SalvoErrorExperience`, `SprayAngleExperience`). A high arc is in the air
+    /// far longer than the lead counts: a Wolverine's shell 4.5 s at full range, led for 1.2 s. Without it memory's
+    /// Wolverines killed 45 metal a minute alive where the real ones killed 7.6 (49 real games, cbl/cwt)
+    fn fire(&mut self, x: &Unit, df: &Rc<Def>, i: usize, e: i32) {
+        let w = &df.weapons[i];
+        let Some((tp, tv, td)) = self.units.get(&e).map(|t| (t.pos, t.vel, t.def)) else { return };
+        let (flies, mobile) = { let d = self.def(td); (d.flies, d.mobile) };
+        let sure = self.has(x.team, e).0 || self.ghosts[x.team as usize].contains(&e);
+        let mut aim = tp;
+        let sp = (tv[0] * tv[0] + tv[2] * tv[2]).sqrt();
+        if w.path != Path::Beam && w.vel > 0.0 && sp > 0.0 {
+            let t = d2(&tp, &x.pos) / w.vel;
+            let k = self.rand() * 2.0;
+            let k = k + (1.0 - k) * w.boost;
+            let m = self.ball();
+            for c in [0, 2] {
+                aim[c] += tv[c] * t * k + m[c] * w.move_err * FPS * sp;
+            }
+        }
+        if !sure {
+            let a = self.rand() * std::f32::consts::TAU;
+            aim[0] += a.cos() * RADAR_ERR;
+            aim[2] += a.sin() * RADAR_ERR;
+        }
+        let dist = d2(&aim, &x.pos).max(1.0);
+        let dir = [(aim[0] - x.pos[0]) / dist, (aim[2] - x.pos[2]) / dist];
+        let still = x.vel[0] == 0.0 && x.vel[2] == 0.0;
+        let (a, b) = (self.ball(), self.ball());
+        let off: [f32; 3] = std::array::from_fn(|c| a[c] * w.scatter[if still { 0 } else { 1 }] + b[c] * w.spray);
+        let (mut at, mut go, mut t) = (aim, [0.0; 2], 0.0f32);
+        match w.path {
+            Path::Low | Path::High if w.vel > 0.0 && w.grav > 0.0 => {
+                // the arc to the aim (`CCannon::CalcWantedDir`), turned by the scatter, down to the target's height
+                let (v2, g, dy) = (w.vel * w.vel, w.grav, aim[1] - x.pos[1]);
+                let root = v2 * v2 - g * (g * dist * dist + 2.0 * dy * v2);
+                let (root, dy) = if root >= 0.0 { (root, dy) } else { ((v2 * v2 - g * g * dist * dist).max(0.0), 0.0) };
+                let up = (v2 + if w.path == Path::High { root.sqrt() } else { -root.sqrt() }) / (g * dist);
+                let c = 1.0 / (1.0 + up * up).sqrt();
+                let l = [dir[0] * c + off[0], up * c + off[1], dir[1] * c + off[2]];
+                let n = (l[0] * l[0] + l[1] * l[1] + l[2] * l[2]).sqrt().max(f32::EPSILON);
+                let l = l.map(|q| q / n * w.vel);
+                t = (l[1] + (l[1] * l[1] - 2.0 * g * dy).max(0.0).sqrt()) / g;
+                at = [x.pos[0] + l[0] * t, aim[1], x.pos[2] + l[2] * t];
+                go = [(l[0] * l[0] + l[2] * l[2]).sqrt(), l[1]];
+            }
+            _ => {
+                if w.path != Path::Seek {
+                    at[0] += off[0] * dist;
+                    at[2] += off[2] * dist;
+                }
+                if w.path != Path::Beam && w.vel > 0.0 {
+                    // straight up first (a starburst), then the way to the target, gaining speed to its most
+                    let gain = |v: f32, n: f32| if w.acc > 0.0 { (v + w.acc * n).min(w.vel) } else { w.vel };
+                    let mut v = if w.acc > 0.0 { w.vel0.min(w.vel) } else { w.vel };
+                    let mut high = 0.0;
+                    for _ in 0..w.climb {
+                        v = gain(v, 1.0);
+                        high += v;
+                    }
+                    let way = (dist * dist + high * high).sqrt();
+                    let run = if w.acc > 0.0 { (w.vel - v) / w.acc } else { 0.0 };
+                    let ran = (v + w.vel) / 2.0 * run;
+                    t = w.climb as f32
+                        + if ran >= way { ((v * v + 2.0 * w.acc * way).sqrt() - v) / w.acc } else { run + (way - ran) / w.vel };
+                }
+            }
+        }
+        let due = self.frame + t.ceil().min(1e6) as i32;
+        let steers_to = if w.path == Path::Seek { self.frame + w.steers.max(1) } else { i32::MAX };
+        let was = if !mobile { 'b' } else if sp > 0.0 { 'm' } else { 's' };
+        self.shells.push(Shell { due, steers_to, from: x.pos, at, go, tgt: e, flies, by: x.id, team: x.team, df: df.clone(), w: i, was, shot: self.frame });
+    }
+
+    /// The shots that come down now. A flat one and a low arc strike their target's body when it stands across their way
+    /// (an overshoot passes through it), a high arc only what stands where it falls; a tracking missile its target. What
+    /// is hit, and all within the blast, is `burst`'s. Not modelled: other bodies and the ground in a shot's way, a
+    /// missile's turn rate, a salvo's shots one by one, the scatter's fall with experience
+    fn land(&mut self, hits: &mut Vec<(i32, i32, f32, i32)>) {
+        let f = self.frame;
+        if self.shells.iter().all(|s| s.due > f && s.steers_to > f) {
+            return;
+        }
+        let mut air = Vec::new();
+        for mut s in std::mem::take(&mut self.shells) {
+            let w = &s.df.weapons[s.w];
+            let tgt = self.units.get(&s.tgt).map(|t| (t.pos, self.defs.get(&t.def).map_or(0.0, |d| d.radius)));
+            if let (Some((p, _)), true) = (tgt, w.path == Path::Seek && s.steers_to < i32::MAX) {
+                s.at = p;
+            }
+            if s.steers_to <= f {
+                s.steers_to = i32::MAX;
+            }
+            if s.due > f {
+                air.push(s);
+                continue;
+            }
+            let direct = tgt.is_some_and(|(p, r)| {
+                let (dx, dz) = (s.at[0] - s.from[0], s.at[2] - s.from[2]);
+                let l = (dx * dx + dz * dz).sqrt().max(f32::EPSILON);
+                let (px, pz) = (p[0] - s.from[0], p[2] - s.from[2]);
+                let along = (px * dx + pz * dz) / l;
+                let side = (px * dz - pz * dx).abs() / l;
+                match w.path {
+                    Path::High | Path::Seek => d2(&p, &s.at) <= r,
+                    // a low arc over the body's top misses it
+                    Path::Low if s.go[0] > 0.0 => {
+                        let n = along / s.go[0];
+                        side <= r && along >= 0.0 && along <= l + r && s.from[1] + s.go[1] * n - w.grav * n * n / 2.0 <= p[1] + 2.0 * r
+                    }
+                    _ => side <= r && along >= 0.0 && along <= l.max(w.range) + r,
+                }
+            });
+            let first = hits.len();
+            self.burst(&s, direct.then_some(s.tgt), hits);
+            // each shot with what it did to the other side, to be set against the real games' `d_shot` and `d_dmg`
+            let (mut dealt, mut n) = (0.0, 0);
+            for h in &hits[first..] {
+                if self.units.get(&h.0).is_some_and(|x| self.foe(x.team, s.team)) {
+                    dealt += h.2;
+                    n += 1;
+                }
+            }
+            let nominal = w.dmg.first().copied().unwrap_or(0.0) as f32 * w.salvo;
+            let line = format!("shot {} {} {} {} {} {} {nominal:.0} {dealt:.0} {n} {}", s.shot, s.team, s.by, s.df.name, w.def, s.was, f - s.shot);
+            self.truth.push(line);
+        }
+        // only `land` empties it and nothing fires meanwhile
+        self.shells = air;
+    }
+
+    /// What a shot that comes down does, by `blast`'s rule (`CGameHelper::DoExplosionDamage`) from the place it struck:
+    /// the body it hit (`direct`) whole, the others by their distance to it
+    fn burst(&self, s: &Shell, direct: Option<i32>, hits: &mut Vec<(i32, i32, f32, i32)>) {
+        let w = &s.df.weapons[s.w];
+        let at = direct.and_then(|e| self.units.get(&e)).map_or(s.at, |t| t.pos);
+        let reach = if w.impact_only || w.aoe <= 1.0 { 0.0 } else { w.aoe };
+        let mut near: Vec<(f32, i32, &Def)> = self
+            .units
+            .iter()
+            .filter(|(id, _)| !(**id == s.by && w.spares_self))
+            .filter_map(|(id, x)| {
+                let d = self.defs.get(&x.def)?;
+                let gap = if direct == Some(*id) { -1.0 } else { d2(&x.pos, &at) };
+                (gap <= reach + d.radius && d.flies == s.flies).then_some((gap, *id, &**d))
+            })
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        // the body struck: the others stand at least their footprints from it, as in `blast`
+        let struck = near.first().filter(|n| n.0 <= n.2.radius).map(|n| (n.1, n.2));
+        for (gap, id, d) in near {
+            let on = struck.is_some_and(|k| k.0 == id);
+            if !on && reach <= 0.0 {
+                continue;
+            }
+            let apart = struck.filter(|k| !on && k.1.mobile && d.mobile).map_or(0.0, |k| (k.1.xs + d.xs) as f32 * SQ / 2.0);
+            let r = (gap.max(apart) - d.radius).max(0.0);
+            if r > reach {
+                continue;
+            }
+            let k = if on || w.edge == 1.0 || r < 1.0 { 1.0 } else { (w.aoe + 0.001 - r) / (w.aoe + 0.001 - r * w.edge) };
+            let dmg = w.dmg.get(d.armor).or(w.dmg.first()).copied().unwrap_or(0.0) as f32 * w.salvo * k;
+            if dmg > 0.0 {
+                hits.push((id, s.by, dmg, w.def));
+            }
+        }
     }
 
     fn combat(&mut self) {
@@ -2798,14 +4368,15 @@ impl Play {
             .values()
             // a stunned unit fires nothing till its stun ends (Recoil `CWeapon::Update`: `owner->IsStunned()`)
             .filter(|x| {
-                x.built && x.stun <= f && self.calm.get(&x.id).is_none_or(|&c| c <= f) && x.reload.iter().any(|&r| r <= f)
+                x.built && x.stun <= f && self.calm.get(&x.id).is_none_or(|&c| c <= f) && x.ready().is_some_and(|r| r <= f)
             })
             .map(|x| x.id)
             .collect();
-        if ids.is_empty() {
+        let mut hits: Vec<(i32, i32, f32, i32)> = std::mem::take(&mut self.pulse_hits);
+        self.land(&mut hits);
+        if ids.is_empty() && hits.is_empty() {
             return;
         }
-        let mut hits: Vec<(i32, i32, f32, i32)> = std::mem::take(&mut self.pulse_hits);
 
         for u in ids {
             if self.calm.get(&u).is_some_and(|&c| c > f) {
@@ -2823,7 +4394,7 @@ impl Play {
             if df.weapons.is_empty() {
                 continue;
             }
-            if x.reload.iter().all(|&r| r > f) {
+            if x.ready().is_none_or(|r| r > f) {
                 continue;
             }
             // none within reach: none can be before the gap to one closes at the speeds they move at now (a unit standing
@@ -2837,8 +4408,13 @@ impl Play {
             for e in self.units.values().filter(|e| self.foe(e.team, x.team) && df.weapons.iter().any(|w| self.can_hit(w, e))) {
                 let gap = d2(&e.pos, &x.pos) - maxr;
                 if gap <= 0.0 {
-                    inside = true;
-                    break;
+                    if self.has(x.team, e.id).1 {
+                        inside = true;
+                        break;
+                    }
+                    // in reach but neither seen nor on radar: sight is redrawn with the slow update, not before
+                    calm = calm.min(UNIT_SLOW - f.rem_euclid(UNIT_SLOW));
+                    continue;
                 }
                 let close = mu + self.moving(e);
                 if close > 0.0 {
@@ -2850,7 +4426,7 @@ impl Play {
                 continue;
             }
             for (i, w) in df.weapons.iter().enumerate() {
-                if x.reload.get(i).copied().unwrap_or(0) > self.frame {
+                if x.reload.get(i).copied().unwrap_or(0).max(x.guns.get(i).map_or(0, |g| g.wait)) > self.frame {
                     continue;
                 }
                 // its set target when in range (the gadget's `setTargetActive`), else the engine's own pick
@@ -2858,17 +4434,27 @@ impl Play {
                 let set = x
                     .aim
                     .and_then(|t| self.units.get(&t))
-                    .filter(|e| self.foe(e.team, x.team) && d2(&e.pos, &x.pos) <= w.range && self.can_hit(w, e))
+                    .filter(|e| self.foe(e.team, x.team) && self.has(x.team, e.id).1 && self.can_hit(w, e) && self.bears(&x, w, e))
                     .map(|e| (e.id, e.def));
                 let tgt = set.or_else(|| {
                     self.units
                         .values()
-                        .filter(|e| self.foe(e.team, x.team) && d2(&e.pos, &x.pos) <= w.range && self.can_hit(w, e))
-                        .map(|e| (self.pick_value(w, &x.pos, e), e))
+                        .filter(|e| self.foe(e.team, x.team) && self.has(x.team, e.id).1 && self.can_hit(w, e) && self.bears(&x, w, e))
+                        .map(|e| (self.pick_value(w, &x.pos, e, self.has(x.team, e.id).0), e))
                         .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.id.cmp(&b.1.id)))
                         .map(|(_, e)| (e.id, e.def))
                 });
-                let Some((e, ed)) = tgt else { continue };
+                // none it may take: the engine searches again at the unit's next slow update (`CWeapon::SlowUpdate`)
+                let Some((e, ed)) = tgt else {
+                    let next = f + UNIT_SLOW - self.since_slow(f, u);
+                    if let Some(g) = self.units.get_mut(&u).and_then(|x| x.guns.get_mut(i)) {
+                        g.wait = next;
+                    }
+                    continue;
+                };
+                if !self.turned(&x, w, i, e) {
+                    continue;
+                }
                 // a shot that costs energy waits, loaded, for a store that holds it; fired, it takes it at once
                 if w.cost_e > 0.0 {
                     let tm = &mut self.teams[x.team as usize];
@@ -2880,18 +4466,30 @@ impl Play {
                     tm.acc[2][1] += w.cost_e;
                     tm.shot_e += w.cost_e;
                 }
-                let armor = self.def(ed).armor;
-                // a target on the move drifts while the shot flies: the shot lands its share (`Wpn::flight`), as an
-                // expected hurt, no dice; one standing still (building, waiting, at a post) takes the whole
-                let landed = match self.units.get(&e) {
-                    Some(t) if w.flight > 0.0 && self.moving(t) > 0.0 => {
-                        let td = self.def(ed);
-                        ((td.radius + w.aoe) / (td.speed * w.flight).max(f32::EPSILON)).min(1.0)
-                    }
-                    _ => 1.0,
-                };
-                let dmg = w.dmg.get(armor).or(w.dmg.first()).copied().unwrap_or(0.0) as f32 * w.salvo * landed;
-                hits.push((e, u, dmg, w.def));
+                if w.dropped {
+                    let armor = self.def(ed).armor;
+                    // a bomb: a target on the move drifts while it falls, and it lands its share (`Wpn::flight`), as an
+                    // expected hurt, no dice; one standing still (building, waiting, at a post) takes the whole
+                    let landed = match self.units.get(&e) {
+                        Some(t) if w.flight > 0.0 && self.moving(t) > 0.0 => {
+                            let td = self.def(ed);
+                            ((td.radius + w.aoe) / (td.speed * w.flight).max(f32::EPSILON)).min(1.0)
+                        }
+                        _ => 1.0,
+                    };
+                    // one on radar alone is aimed at off its place, a building once seen excepted: the shot lands the share of
+                    // the error its blast and the target's size make up (an expected hurt, no dice, as above)
+                    let landed = if self.has(x.team, e).0 || self.ghosts[x.team as usize].contains(&e) {
+                        landed
+                    } else {
+                        landed * ((self.def(ed).radius + w.aoe) / RADAR_ERR).min(1.0)
+                    };
+                    let dmg = w.dmg.get(armor).or(w.dmg.first()).copied().unwrap_or(0.0) as f32 * w.salvo * landed;
+                    hits.push((e, u, dmg, w.def));
+                    self.blast(w, u, e, landed, &mut hits);
+                } else {
+                    self.fire(&x, &df, i, e);
+                }
                 if let Some(r) = self.units.get_mut(&u).and_then(|x| x.reload.get_mut(i)) {
                     *r = self.frame + w.reload;
                 }
@@ -2916,6 +4514,8 @@ impl Play {
                 .get(&by)
                 .and_then(|b| self.defs.get(&b.def))
                 .and_then(|d| d.weapons.iter().find(|w| w.def == wd))
+                // a shot outlives its shooter
+                .or_else(|| self.defs.values().flat_map(|d| &d.weapons).find(|w| w.def == wd))
                 .map_or(0.0, |w| w.para);
             if para > 0.0 {
                 let h = self.def(self.units[&e].def).health.max(1.0);
@@ -2956,7 +4556,9 @@ impl Play {
                 (x.hp, dmg * k, took)
             };
             let (hp, dmg, took) = (hp, dmg, took);
-            if let (Some(bd), Some(hd)) = (self.units.get(&by).map(|b| b.def), self.units.get(&e).map(|x| x.def)) {
+            // a blast on one's own side is nobody's kill (the harness credits only a foe's)
+            let foe = bt >= 0 && self.foe(bt, t);
+            if let (true, Some(bd), Some(hd)) = (foe, self.units.get(&by).map(|b| b.def), self.units.get(&e).map(|x| x.def)) {
                 let hdf = self.def(hd);
                 let m = took as f64 * hdf.cost[0] as f64 / (hdf.health as f64).max(1.0);
                 let v = self.dealt.entry((bt, bd)).or_default();
@@ -2978,7 +4580,7 @@ impl Play {
                 t,
                 vec![9.0, e as f64, if seen { by as f64 } else { -1.0 }, dmg as f64, wd as f64, dir[0] as f64, dir[1] as f64, dir[2] as f64],
             );
-            if bt >= 0 {
+            if foe {
                 self.ev(bt, vec![17.0, e as f64, by as f64, dmg as f64, wd as f64]);
             }
             if hp <= 0.0 {
@@ -2991,24 +4593,33 @@ impl Play {
                 // only as deaths (sim gateB, 2026-12-11)
                 let by_name = self.units.get(&by).and_then(|b| self.defs.get(&b.def)).map_or("-", |d| d.name.as_str()).to_string();
                 self.truth.push(format!("dead {} {t} {e} {name} {:.0} {:.0} {bt} {by} {by_name}", self.frame, xp[0], xp[2]));
-                let cm = self.defs.get(&ed).map_or(0.0, |d| d.cost[0]);
+                // the metal built into it, as the harness counts a death (`UnitDestroyed`: the cost times the progress): a
+                // frame counted whole before, and sim tw9 read 45,497 metal lost
+                let (whole, share) = self.units.get(&e).map_or((true, 1.0), |x| (x.built, if x.built { 1.0 } else { x.progress }));
+                let cm = self.defs.get(&ed).map_or(0.0, |d| d.cost[0]) * share;
                 self.teams[t as usize].lost_m += cm;
-                if bt >= 0 {
+                if foe {
                     self.teams[bt as usize].killed_m += cm;
                 }
-                self.sight_all[t as usize] = true;
+                self.sight_changed(t, ed);
                 if let Some(x) = self.units.remove(&e) {
                     self.corpses.push((x, self.frame + 1));
                 }
-                // its corpse where it fell (a building's too); one destroyed to a heap is not modelled
-                if let Some((fd, res, rtime)) = self.def(ed).wreck {
+                // its corpse where it fell (a building's too); one destroyed to a heap is not modelled. A frame leaves none
+                // (Recoil `CUnit::ForcedKillUnit`: `deathScriptFinished = (reclaimed || beingBuilt)`, so no script sets
+                // the wreck's level)
+                if let Some((fd, res, rtime)) = self.def(ed).wreck.filter(|_| whole) {
                     let id = self.next_feat;
                     self.next_feat += 1;
                     self.wrecks.insert(id, Wreck { fd, pos: xp, left: 1.0, res, rtime, udef: ed, raised: 0.0 });
+                    self.wreck_lies(fd, xp, true);
                 }
                 self.unplace(e);
                 self.lost(e);
-                self.ev(t, vec![10.0, e as f64, by as f64]);
+                // the killer is named only in its team's sight or radar, as a hit's shooter is (Recoil
+                // `CEngineOutHandler::UnitDestroyed`: -1 otherwise). Named always, a frame shot from the dark never read as
+                // the decayed one the real engine's -1 makes it look like (sim wf5 f=13067-13697)
+                self.ev(t, vec![10.0, e as f64, if seen { by as f64 } else { -1.0 }]);
                 if bt >= 0 {
                     self.ev(bt, vec![18.0, e as f64]);
                 }
@@ -3016,15 +4627,197 @@ impl Play {
         }
     }
 
-    fn give(&mut self, u: i32, o: Order, opt: i16) {
-        // asked in the update of the frame after the last sim (`step` comes after the update)
-        let at = self.frame + 1 + self.order_delay;
+    /// The idle gate's question (owner, 2026-12-13): the units of team `t` that could work and have nothing to do, with
+    /// the frame of their last order: finished, not stunned (the commander warps in stunned), able to walk, fly or build,
+    /// no order in the queue and, for a lab, nothing in the making. A lab a builder of its team is reclaiming at this
+    /// moment is not idle (owner, 2026-12-13: "dont count lab as idle"); one only ordered eaten, its builder still
+    /// walking, is. The harness's widget asks the engine the same
+    pub fn idle(&self, t: i32) -> Vec<(i32, i32)> {
+        self.units
+            .values()
+            .filter(|u| u.team == t && u.built && u.stun <= self.frame && u.queue.is_empty() && u.making.is_none())
+            .filter(|u| self.def_loaded(u.def).is_some_and(|d| (d.mobile && d.speed > 0.0) || d.build_speed > 0.0))
+            .filter(|u| {
+                // a lab as `defs.rs` knows one: immobile, and it builds units that leave it (a turret builds none)
+                let lab = self.def_loaded(u.def).is_some_and(|d| {
+                    d.builder && !d.mobile && d.options.iter().any(|&o| self.def_loaded(o).is_some_and(|o| o.mobile))
+                });
+                !(lab
+                    && self.units.values().any(|b| b.team == t && b.reclaim_on == Some(u.id)))
+            })
+            .map(|u| (u.id, u.ordered))
+            .collect()
+    }
+
+    /// An order to a mobile unit, in the truth log: `order f team id def cmd x z` as given, `refused ...` where the
+    /// world took none. A hosted AI's orders were in no file (`orders_t1.txt` empty: `tape::take_orders` holds the core's
+    /// own), and BARb's extractors stood at 12-16 from 8:00 with 47-54 spots free, where in the real game they went on to
+    /// 30 by 16:00 (sims cal1, cal3, vs10 against v1a50), with nothing to say what its builders were told. Its fighters'
+    /// too: they were a third as long at our extractors as the real one's (csm1-8), and no line said where they were sent
+    fn asked(&mut self, u: i32, o: &Order, how: &str) {
+        let Some((t, d)) = self.units.get(&u).map(|x| (x.team, x.def)) else { return };
+        let (f, df) = (self.frame, self.def(d));
+        if !df.mobile {
+            return;
+        }
+        let name = df.name.clone();
+        let (c, p) = o.id_params();
+        let what = if c < 0 { self.defs.get(&-c).map_or_else(|| c.to_string(), |d| d.name.clone()) } else { c.to_string() };
+        let at = p.iter().map(|v| format!("{v:.0}")).collect::<Vec<_>>().join(" ");
+        self.truth.push(format!("{how} {} {t} {u} {} {what} {at}", f, name));
+    }
+
+    /// The frame an order given now lands at. The server makes its frames in batches, about one a second, ahead of the
+    /// client (`CGameServer::CreateNewFrame`): all given during one batch land together, at the next batch's start.
+    /// Measured over 25 real games (v1a30-54, every recorded command): the first batch's orders land at frame 30 in all of
+    /// them, the next seen at 74 to 90, then one every 28 or 29 frames until about 12000. Not modelled: later the batches
+    /// come closer (4 to 12 frames from 20000 on), and now and then the grid shifts by about 11. Read from `[ANV-DELAY]`,
+    /// which a game logs once, it was 30 for every order of every game in memory
+    fn landing(&mut self) -> i32 {
+        // a recorded game's own landings, while they last (`--landings`)
+        if let Some(&f) = self.landings.iter().find(|&&f| f >= self.frame) {
+            return f;
+        }
+        if let Some(n) = self.order_delay {
+            return self.frame + 1 + n;
+        }
+        while self.net.0 < self.frame {
+            let mut x = self.net.1;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let die = (x >> 32) as i32 & 0x7fff_ffff;
+            let step = match self.net.0 {
+                n if n < FIRST_LANDING => FIRST_LANDING - n,
+                FIRST_LANDING => 16 + die % 17,
+                _ => 28 + die % 2,
+            };
+            self.net = (self.net.0 + step, x);
+        }
+        self.net.0
+    }
+
+    /// A recorded game's order put into the world at the frame the engine took it, no AI asked (`examples/world_check.rs`)
+    pub fn order_at(&mut self, u: i32, o: Order, opt: i16, at: i32) {
+        let Some(d) = self.units.get(&u).map(|x| x.def) else { return };
+        let (o, opt) = match o {
+            Order::Build { def, .. } if !self.def(d).mobile => {
+                (Order::Build { def, pos: [0.0; 3], facing: 0 }, UNIT_COMMAND_OPTION_SHIFT_KEY as i16)
+            }
+            Order::Build { def, pos, facing } => (Order::Build { def, pos: self.snap(def, pos, facing), facing }, opt),
+            o => (o, opt),
+        };
         self.pending.push((u, o, opt, at));
     }
 
-    fn apply(&mut self, u: i32, o: Order, opt: i16) {
+    /// A team's start as a recorded game had it (`examples/world_check.rs`)
+    pub fn start_at(&mut self, t: usize, p: [f32; 3]) {
+        self.teams[t].start = Some(p);
+    }
+
+    fn give(&mut self, u: i32, o: Order, opt: i16) {
+        // asked in the update of the frame after the last sim (`step` comes after the update)
+        let at = self.landing();
+        self.asked(u, &o, "order");
+        self.pending.push((u, o, opt, at));
+    }
+
+    /// A pause put on or taken off (Recoil `CCommandAI::GiveWaitCommand`). Stock BARb pauses its builders at a site, its
+    /// labs and its repairing turrets each time its energy is empty (`IBuilderTask::Update`, `CRecruitTask::Update`,
+    /// `CSRepairTask::Update`): 1.7 a builder-minute from 5:00 to 10:00 over 47 real games (v1a50: 206 to its turrets, 162
+    /// and 108 to its constructors, 153 to its Vehicle Plant). The world dropped the order, so BARb in memory built on
+    /// through every shortage: its store stood at 84 metal at 6:00 where the real one's stood at 515
+    fn pause(&mut self, u: i32, opt: i16) {
         let frame = self.frame;
         let Some(x) = self.units.get_mut(&u) else { return };
+        x.ordered = frame;
+        let shift = (opt as c_int) & UNIT_COMMAND_OPTION_SHIFT_KEY != 0;
+        let on = if shift { x.queue.back() } else { x.queue.front() };
+        if matches!(on, Some(Order::Wait)) {
+            if shift {
+                x.queue.pop_back();
+            } else {
+                x.queue.pop_front();
+            }
+            x.due = frame;
+            if x.queue.is_empty() {
+                let t = x.team;
+                self.ev(t, vec![7.0, u as f64]);
+            }
+            return;
+        }
+        if shift && !x.queue.is_empty() {
+            x.queue.push_back(Order::Wait);
+            return;
+        }
+        x.queue.push_front(Order::Wait);
+        x.stop(frame);
+        x.let_go(frame);
+        x.reclaim_on = None;
+        x.repair_on = None;
+        x.wreck_on = None;
+    }
+
+    /// Orders taken out of a queue by their command ids (Recoil `CCommandAI::ExecuteRemove`). A mobile unit's first one
+    /// taken from the front ends as a finished order, the others go without a word. A lab's front one stops its work
+    /// whatever the order is, a pause too (`CFactoryCAI::ExecuteStop`, `CFactory::StopBuild`): the unit in the yard is gone,
+    /// the metal in it back, the energy not. Not modelled: the engine keeps a unit whose order was taken out behind a pause
+    /// till the pause ends; here it goes at once
+    fn take_out(&mut self, u: i32, ids: &[i32]) {
+        let Some((d, t)) = self.units.get(&u).map(|x| (x.def, x.team)) else { return };
+        let lab = !self.def(d).mobile;
+        let (mut told, mut stop) = (false, false);
+        for &c in ids {
+            while let Some(i) = self.units[&u].queue.iter().position(|o| o.id_params().0 == c) {
+                if i == 0 {
+                    self.ending.remove(&u);
+                    if lab {
+                        stop = true;
+                    } else if !told {
+                        told = true;
+                        self.pop(u);
+                        continue;
+                    }
+                }
+                let frame = self.frame;
+                let x = self.units.get_mut(&u).expect("u");
+                x.queue.remove(i);
+                x.due = x.due.min(frame);
+            }
+        }
+        let Some(m) = self.units[&u].making else { return };
+        let Some((md, done, mp, built)) = self.units.get(&m).map(|y| (y.def, y.progress, y.pos, y.built)) else { return };
+        let next = self.units[&u].queue.iter().find_map(|o| if let Order::Build { def, .. } = o { Some(*def) } else { None });
+        if built || (!stop && next == Some(md)) {
+            return;
+        }
+        let (back, name) = {
+            let y = self.def(md);
+            (y.cost[0] * done, y.name.clone())
+        };
+        self.teams[t as usize].cur[0] += back;
+        self.truth.push(format!("cancelled {} {t} {m} {name} {:.0} {:.0} {u}", self.frame, mp[0], mp[2]));
+        self.units.remove(&m);
+        self.unplace(m);
+        self.sight_changed(t, md);
+        self.ev(t, vec![10.0, m as f64, -1.0]);
+        self.lost(m);
+        let x = self.units.get_mut(&u).expect("lab");
+        x.making = None;
+        x.build_on = None;
+    }
+
+    fn apply(&mut self, u: i32, o: Order, opt: i16) {
+        match &o {
+            Order::Wait => return self.pause(u, opt),
+            Order::Remove(ids) => return self.take_out(u, ids),
+            _ => {}
+        }
+        let frame = self.frame;
+        let new = (opt as c_int) & UNIT_COMMAND_OPTION_SHIFT_KEY == 0;
+        let posed = if new && self.units.contains_key(&u) { self.left_posed(u) } else { None };
+        let Some(x) = self.units.get_mut(&u) else { return };
+        x.ordered = frame;
         if (opt as c_int) & UNIT_COMMAND_OPTION_SHIFT_KEY == 0 {
             // a new order in place of the queue: a build order waiting to end (`ending`) goes with it
             self.ending.remove(&u);
@@ -3043,15 +4836,33 @@ impl Play {
                 }
             }
             x.queue.clear();
-            x.vel = [0.0; 3];
-            x.trip = None;
-            x.build_on = None;
+            x.stop(frame);
+            x.let_go(frame);
+            x.stance = None;
+            x.posed = posed;
             x.reclaim_on = None;
             x.wreck_on = None;
             x.due = frame;
         }
         if x.queue.is_empty() {
             x.due = frame;
+        }
+        // a patrol walks back to where it was ordered from, and out again (Recoil `CCommandAI::GiveAllowedCommand`: a
+        // patrol given to a unit with none gets one back to the unit's place)
+        if matches!(o, Order::Patrol(_)) && !x.queue.iter().any(|q| matches!(q, Order::Patrol(_))) {
+            let back = x.pos;
+            x.queue.push_back(o);
+            x.queue.push_back(Order::Patrol(back));
+            return;
+        }
+        if opt & FIRST != 0 {
+            // before everything queued: what the unit worked on is let go till this one is done
+            x.let_go(frame);
+            x.reclaim_on = None;
+            x.wreck_on = None;
+            x.due = frame;
+            x.queue.push_front(o);
+            return;
         }
         x.queue.push_back(o);
     }
@@ -3088,7 +4899,9 @@ impl Play {
         let df = self.def(x.def).clone();
         Some(match name {
             "Unit_getPos" => {
-                let m = self.mid.get(&x.def).copied().unwrap_or([0.0; 3]);
+                let m = self.mid_of(x.def, &df.name);
+                // a mover's middle turns with it (`learn_mids`); a building's was read as it stands
+                let m = if df.mobile { turned(m, x.hull) } else { m };
                 a(&[(x.pos[0] + m[0]) as f64, (x.pos[1] + m[1]) as f64, (x.pos[2] + m[2]) as f64])
             }
             "Unit_getVel" => a(&x.vel.map(|v| v as f64)),
@@ -3116,6 +4929,13 @@ impl Play {
             "Unit_Weapon_getReloadTime" => n(df.weapons.get(*args.get(1)? as usize).map_or(0, |w| w.reload) as f64),
             "Unit_Weapon_getReloadFrame" => n(x.reload.get(*args.get(1)? as usize).copied().unwrap_or(0) as f64),
             "Unit_getResourceMake" => n(x.made.get(*args.get(1)? as usize).copied().unwrap_or(0.0) as f64),
+            // what it draws a second for the frame it builds (Recoil `CUnit::resourcesUse`), unpaid steps in a shortage not
+            // left out; a hosted BARb takes a still builder that draws nothing away from its site as one that lost its order
+            "Unit_getResourceUse" => {
+                let on = x.build_on.and_then(|b| self.units.get(&b)).and_then(|b| self.defs.get(&b.def));
+                let r = (*args.get(1)? as usize).min(1);
+                n(on.map_or(0.0, |b| b.cost[r] * df.build_speed / b.build_time.max(f32::EPSILON)) as f64)
+            }
             "Unit_getBuildingFacing" => n(x.facing as f64),
             "Unit_isActivated" => n(1.0),
             "Unit_isCloaked" | "Unit_isParalyzed" | "Unit_getStockpile" | "Unit_getStockpileQueued" => n(0.0),
@@ -3160,6 +4980,23 @@ impl Play {
             }
         }
         format!("{}	{}", a(&v), n(v.len() as f64))
+    }
+
+    /// The engine's bit for a unit category word (`CCategoryHandler::GetCategory`): the bit every def naming the word holds
+    /// (`UnitDef_getCategoryString`) and no other def does. On Comet Catcher's tape each of the 20 words leaves exactly
+    /// one. 0 for a word no def names
+    fn category_bit(&self, word: &str) -> u32 {
+        let (mut with, mut without, mut any) = (u32::MAX, 0u32, false);
+        for (k, s) in self.facts.prefixed("UnitDef_getCategoryString ") {
+            let d = k.rsplit(' ').next().unwrap_or("");
+            let b = self.facts.n(&format!("UnitDef_getCategory {d}")) as i64 as u32;
+            if s.get(1..).unwrap_or("").replace("\\s", " ").split_whitespace().any(|w| w.eq_ignore_ascii_case(word)) {
+                (with, any) = (with & b, true);
+            } else {
+                without |= b;
+            }
+        }
+        if any { with & !without } else { 0 }
     }
 
     pub fn answer_for(&mut self, team: i32, key: &str, name: &str) -> Option<String> {
@@ -3222,7 +5059,7 @@ impl Play {
             "Map_isPossibleToBuildAt" => {
                 let (d, f) = (args[0] as i32, args[4] as i32);
                 let p = self.snap(d, [args[1] as f32, args[2] as f32, args[3] as f32], f);
-                n(if self.free(d, p, f, 0, None) { 1.0 } else { 0.0 })
+                n(if self.free(d, p, f) { 1.0 } else { 0.0 })
             }
             "Map_findClosestBuildSite" => {
                 let d = args[0] as i32;
@@ -3270,6 +5107,30 @@ impl Play {
             "getEnemyTeams" => Self::list((0..self.teams.len() as i32).filter(|o| self.foe(*o, team)).collect()),
             // no team gives another resources here
             "Economy_getReceived" => n(0.0),
+            // the bits of the category words asked (Recoil `CCategoryHandler::GetCategories`), read off the tape's defs.
+            // Unanswered until 2026-12-13, 0 for air, land and water: a hosted BARb rates each weapon by these
+            // (`CCircuitDef`: `weaponCat & GetLandCategory()`), so in memory none of its guns, nor any of ours, could hit
+            // anything, and v1a50's brain, which lost to it for real at 27:23, beat it in 5 of 8 (cam1-8)
+            "Game_getCategoriesFlag" => {
+                let names = key.split_once(' ').map_or("", |k| k.1).replace("\\s", " ").to_uppercase();
+                n(names.split_whitespace().fold(0u32, |b, w| b | self.category_bit(w)) as i32 as f64)
+            }
+            // the squares of a building's yard map (Recoil `UnitDef::yardmap`, none for a unit whose file gives none: the
+            // Construction Turret). Asked by a hosted BARb for the size alone, to tell a lab from a turret that assists;
+            // unanswered, every lab was one
+            "UnitDef_getYardMap" => {
+                let d = self.def(args.first().copied().unwrap_or(-1.0) as i32).clone();
+                let whole = args.get(2) != Some(&0.0);
+                let yard: Vec<f64> = if whole { d.yard.iter().map(|&y| y as f64).collect() } else { Vec::new() };
+                format!("{}\t{}", a(&yard), n(d.yard.len() as f64))
+            }
+            // the side in the start script, in small letters as the engine keeps it (`TeamBase::SetValue`)
+            "Game_getTeamSide" => {
+                let sc = self.facts.get("Game_getSetupScript").cloned().unwrap_or_default().replace("\\n", "\n").to_lowercase();
+                let of = format!("[team{}]", args.first().copied().unwrap_or(0.0) as i32);
+                let side = sc.split(&of).nth(1).and_then(|b| b.split('}').next()?.split("side=").nth(1)?.split(';').next().map(|v| v.trim().to_string()));
+                format!("s{}", side.unwrap_or_default())
+            }
             "getTeamUnits" => Self::list(self.units.values().filter(|x| x.team == team).map(|x| x.id).collect()),
             // every unit of our allyteam, ours among them, as the engine gives it
             "getFriendlyUnits" => {
@@ -3413,24 +5274,50 @@ impl Play {
             }
             COMMAND_PATH_GET_APPROXIMATE_LENGTH => {
                 let c = &mut *(data as *mut SGetApproximateLengthPathCommand);
-                c.ret_approximatePathLength = d2(&p3(c.start_posF3), &p3(c.end_posF3));
+                let (a, b) = (p3(c.start_posF3), p3(c.end_posF3));
+                // no way is the engine's -1 (v1a50: ships asked to set out from dry land)
+                c.ret_approximatePathLength = match &self.ground {
+                    Some(g) if g.knows(c.pathType) => {
+                        let v = |a: [f32; 3]| crate::game::Vec3::new(a[0], a[1], a[2]);
+                        g.length(c.pathType, v(a), v(b), c.goalRadius, self.frame).unwrap_or(-1.0)
+                    }
+                    _ => d2(&a, &b),
+                };
             }
             COMMAND_PATH_INIT => {
                 let c = &mut *(data as *mut SInitPathCommand);
-                let id = self.next_path;
-                self.next_path += 1;
-                self.paths.insert(id, (p3(c.end_posF3), 0));
-                c.ret_pathId = id;
+                let (a, b) = (p3(c.start_posF3), p3(c.end_posF3));
+                let v = |a: [f32; 3]| crate::game::Vec3::new(a[0], a[1], a[2]);
+                let way = match &self.ground {
+                    Some(g) if g.knows(c.pathType) => g.way(c.pathType, v(a), v(b), c.goalRadius),
+                    _ => Some((vec![v(b)], true)),
+                };
+                c.ret_pathId = 0;
+                if let Some((pts, _)) = way {
+                    // given no further apart than 128 elmos (the engine's on v1a50's recorded paths)
+                    let (mut out, mut cur) = (Vec::new(), a);
+                    for q in pts {
+                        let q = [q.x, 0.0, q.z];
+                        let n = (d2(&cur, &q) / 128.0).ceil().max(1.0) as i32;
+                        for k in 1..=n {
+                            let t = k as f32 / n as f32;
+                            out.push([cur[0] + (q[0] - cur[0]) * t, 0.0, cur[2] + (q[2] - cur[2]) * t]);
+                        }
+                        cur = q;
+                    }
+                    out.reverse();
+                    let id = self.next_path;
+                    self.next_path += 1;
+                    self.paths.insert(id, out);
+                    c.ret_pathId = id;
+                }
             }
             COMMAND_PATH_GET_NEXT_WAYPOINT => {
                 let c = &mut *(data as *mut SGetNextWaypointPathCommand);
                 let o = std::slice::from_raw_parts_mut(c.ret_nextWaypoint_posF3_out, 3);
-                match self.paths.get_mut(&c.pathId) {
-                    Some((end, k)) if *k == 0 => {
-                        *k = 1;
-                        o.copy_from_slice(end);
-                    }
-                    _ => o.fill(-1.0),
+                match self.paths.get_mut(&c.pathId).and_then(|p| p.pop()) {
+                    Some(q) => o.copy_from_slice(&q),
+                    None => o.fill(-1.0),
                 }
             }
             COMMAND_PATH_FREE => {
@@ -3452,6 +5339,9 @@ impl Play {
                 let denied = self.def(c.toBuildUnitDefId).extracts > 0.0
                     && near.into_iter().any(|(d, p)| self.def(d).extracts > 0.0 && !(p[0] == raw[0] && p[2] == raw[2]));
                 let blocked = blocked || denied;
+                if blocked && self.units.get(&c.unitId).is_some_and(|x| x.team == team) {
+                    self.asked(c.unitId, &Order::Build { def: c.toBuildUnitDefId, pos: raw, facing: c.facing }, "refused");
+                }
                 if !blocked && self.units.get(&c.unitId).is_some_and(|x| x.team == team) {
                     let lab = self.units.get(&c.unitId).map(|x| x.def).map(|d| !self.def(d).mobile).unwrap_or(false);
                     let pos = if lab { [0.0; 3] } else { self.snap(c.toBuildUnitDefId, p3(c.buildPos_posF3), c.facing) };
@@ -3462,15 +5352,27 @@ impl Play {
             }
             COMMAND_UNIT_STOP => {
                 let c = &*(data as *const SStopUnitCommand);
+                let frame = self.frame;
                 if let Some(x) = self.units.get_mut(&c.unitId).filter(|x| x.team == team) {
                     x.queue.clear();
-                    x.vel = [0.0; 3];
-                    x.trip = None;
-                    x.build_on = None;
+                    x.stop(frame);
+                    x.let_go(frame);
                     x.reclaim_on = None;
-            x.wreck_on = None;
+                    x.wreck_on = None;
                 }
                 let _ = CMD_STOP;
+            }
+            COMMAND_UNIT_SET_IDLE_MODE => {
+                let c = &*(data as *const SSetIdleModeUnitCommand);
+                if self.units.get(&c.unitId).is_some_and(|x| x.team == team) {
+                    self.passes_on(c.unitId);
+                }
+            }
+            COMMAND_UNIT_WAIT => {
+                let c = &*(data as *const SWaitUnitCommand);
+                if self.units.get(&c.unitId).is_some_and(|x| x.team == team) {
+                    self.give(c.unitId, Order::Wait, c.options);
+                }
             }
             COMMAND_UNIT_MOVE | COMMAND_UNIT_FIGHT | COMMAND_UNIT_PATROL => {
                 let c = &*(data as *const SMoveUnitCommand);
@@ -3497,6 +5399,30 @@ impl Play {
             }
             COMMAND_UNIT_CUSTOM => {
                 let c = &*(data as *const SCustomUnitCommand);
+                // a repair put before the queue (`Game::repair_first`; Recoil `CCommandAI::ExecuteInsert` at place 0).
+                // Not modelled: the engine also tells the order it was put before as finished; other inserts
+                // and a unit's reclaim the same way (`Game::reclaim_first`)
+                if c.cmdId == crate::game::CMD_INSERT && c.params_size == 4 && *c.params as i32 == 0 {
+                    let t = *c.params.add(3) as i32;
+                    let o = match *c.params.add(1) as i32 {
+                        crate::game::CMD_REPAIR => Some(Order::Repair(t)),
+                        crate::game::CMD_RECLAIM => Some(Order::Reclaim(t)),
+                        _ => None,
+                    };
+                    if let Some(o) = o.filter(|_| self.units.get(&c.unitId).is_some_and(|x| x.team == team)) {
+                        self.give(c.unitId, o, FIRST | UNIT_COMMAND_OPTION_SHIFT_KEY as i16);
+                    }
+                }
+                // orders taken out by their ids (`Order::Remove`): by id with alt; a lab's own queue only with control (without,
+                // the orders its new units get, which BARb never asks)
+                let (alt, ctrl) = (c.options as c_int & UNIT_COMMAND_OPTION_ALT_KEY != 0, c.options as c_int & UNIT_COMMAND_OPTION_CONTROL_KEY != 0);
+                if c.cmdId == CMD_REMOVE && c.params_size > 0 && alt {
+                    let lab = self.units.get(&c.unitId).filter(|x| x.team == team).map(|x| x.def).map(|d| !self.def(d).mobile);
+                    if lab.is_some_and(|lab| ctrl || !lab) {
+                        let ids = std::slice::from_raw_parts(c.params, c.params_size as usize).iter().map(|v| *v as i32).collect();
+                        self.give(c.unitId, Order::Remove(ids), c.options);
+                    }
+                }
                 // BAR's set-target on one unit: replaces the unit's target, leaves its orders (others: nothing modelled)
                 let pulse = self.units.get(&c.unitId).filter(|x| x.team == team && x.built).map(|x| x.def);
                 let pulse = pulse.and_then(|d| self.def(d).pulse);
@@ -3580,15 +5506,21 @@ impl crate::tape::World for Shared {
 }
 
 impl Play {
+    /// every finished mover's id, place and speed a frame (`world_check`: beside the real game's recorded places)
+    pub fn tracks(&self) -> Vec<String> {
+        let moves = |u: &&Unit| u.built && self.defs.get(&u.def).is_some_and(|d| d.mobile);
+        self.units.values().filter(moves).map(|u| format!("{} {:.2} {:.2} {:.3} {:.3}", u.id, u.pos[0], u.pos[2], u.vel[0], u.vel[2])).collect()
+    }
+
     /// the units and their orders, one line each (the world's state for a trace)
     pub fn describe(&self) -> String {
         let mut o = String::new();
         for u in self.units.values() {
             let name = self.defs.get(&u.def).map_or("?", |d| d.name.as_str());
             o += &format!(
-                "  {} t{} {} ({:.0},{:.0}) hp={:.0} p={:.2} q={:?}
+                "  {} t{} {} ({:.2},{:.2}) hull={:.0} hp={:.0} p={:.2} q={:?}
 ",
-                u.id, u.team, name, u.pos[0], u.pos[2], u.hp, u.progress,
+                u.id, u.team, name, u.pos[0], u.pos[2], u.hull / std::f32::consts::PI * 32768.0, u.hp, u.progress,
                 u.queue.iter().map(|q| q.id_params()).collect::<Vec<_>>()
             );
         }
@@ -3605,5 +5537,67 @@ pub fn order_name(o: i32) -> &'static str {
         CMD_REPAIR => "repair",
         CMD_ATTACK => "attack",
         _ => "build",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// v1a50's commander let its first Solar go at 711 with its torso at 166 degrees and turned at 721 to one at -54, its
+    /// slots at 1 past each 15: the engine laid it at 751. Long at rest it turns from the front instead
+    #[test]
+    fn a_commander_turns_from_its_last_site() {
+        let p = pose("armcom").expect("stance");
+        let (left, want) = (2.8965523, -0.940469);
+        let soon = p.ready(721, (left, 711), want, false);
+        assert!(soon > 736 && soon <= 751, "{soon}");
+        assert!(p.ready(721, (left, 0), want, false) < 736);
+    }
+
+    /// v1a21: BARb's commander, at rest, told at 97 to build 120 away on level ground, its middle 23 above its feet: its
+    /// arm tilts to -20 + 10.8 in 4 frames, its script runs on 3 frames later, and its slow update at 105 began it. Aimed
+    /// from its feet (no middle known), the 20 degrees took to 107 and it walked off at the next order (memory: 315)
+    #[test]
+    fn a_cob_commander_is_ready_three_frames_after_its_arm() {
+        let p = pose("corcom").expect("stance");
+        let down = (23.0f32).atan2(120.0);
+        assert_eq!(p.ready(97, (0.0, i32::MIN / 2), (-20.0f32).to_radians() + down, false), 104);
+        assert_eq!(p.ready(97, (0.0, i32::MIN / 2), (-20.0f32).to_radians(), false), 107);
+    }
+
+    #[test]
+    fn a_stopped_unit_rolls_out_its_speed() {
+        assert!((rolled(1.25, 1.125, 5) - 0.125).abs() < 1e-5);
+        assert_eq!(rolled(1.0, 2.0, 9), 0.0);
+        let (a, b) = (rolled(1.33, 0.1, 4), rolled(1.33, 0.1, 400));
+        assert!(a < b && (b - rolled(1.33, 0.1, 13)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_movers_middle_turns_with_it() {
+        // v1a50's commander: 3 to 4 behind its base, turned -126.1 degrees at (1159,2502), answered (1162.1,2504.4)
+        let m = turned([0.0, 23.0, -3.9], -22957.0 / 32768.0 * std::f32::consts::PI);
+        assert!((m[0] - 3.1).abs() < 0.2 && (m[2] - 2.4).abs() < 0.2 && m[1] == 23.0, "{m:?}");
+    }
+    /// What an extractor answers it makes a second is the same however long the step its slow update falls in. Divided by
+    /// the step's frames it answered 15 times too much after a step of one, and no check of the stores saw it (cso1-8)
+    #[test]
+    fn a_unit_makes_the_same_in_a_step_of_any_length() {
+        let (slot, id, ext) = (4, 7, 2.295f32);
+        for frames in 1..=40 {
+            // the last frame of the step is an update of the extractor's
+            let to = slot + 10 * UNIT_SLOW;
+            let from = to - frames;
+            let n = (from + 1..=to).filter(|f| f.rem_euclid(UNIT_SLOW) == slot).count() as f32;
+            let cycle = ext * UNIT_SLOW as f32 / FPS;
+            let mut fl = Flow { near: true, ..Default::default() };
+            fl.make.insert(id, [0.0; 2]);
+            fl.pay.ups.push((slot, id, 1.5, cycle));
+            let s = Sums { ups: vec![(1.5 * n, cycle * n)], ..Default::default() };
+            Play::settle(&mut fl, &s, from, to);
+            assert!((fl.make[&id][0] - ext).abs() < 1e-4, "{frames} frames: {}", fl.make[&id][0]);
+            assert!((fl.paid[&id] - 1.0).abs() < 1e-4, "{frames} frames paid: {}", fl.paid[&id]);
+        }
     }
 }

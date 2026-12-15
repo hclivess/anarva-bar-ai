@@ -309,7 +309,7 @@ planned jobs' end, both with the store empty in 30 s, sim self81/84; `over=0.0` 
 ### Energy (jobs/energy.rs:14-96)
 
 **Options:** each energy building (energy rate > 0, unarmed, not a factory). A Tidal Generator stands at the nearest
-stand of the map's tide sites the engine says can be built now (`can_build_at`); the stand itself is the site, with no
+stand of the map's tide sites the ground takes now (`can_build_at`); the stand itself is the site, with no
 engine site search (rs259, rs261). With none buildable: `[ANV-TIDE] f= u= <name> no stand of N buildable now` and it
 joins `nosite=`. Any other energy building within `max(build distance, speed x (H - build))` of home.
 **Value:** `short = e_short(travel + build, left)`, `useful = min(rate, short)`,
@@ -388,8 +388,10 @@ have already moves no metal (rs242); what a lab moves is capped by income and st
 
 After the jobs are weighed, the builder's time at each producing lab of ours (one with an order queued) is priced over
 the same seconds as the lead job: its build power adds `dm = lab draw x bp / lab bp` metal a second, from what nothing
-else spends (`free`: income, the store over the time left, less the spending; never less than the forecast's spill),
-valued as the lab's output (`lab_output_value`). Worth more than the lead job (or with no job paying, over the
+else spends (income, the store over the time left, less the spending; never less than the forecast's spill),
+valued as the lab's output (`lab_output_value`). The share of the metal it would pull from our other jobs (`free` in the
+log counts it) brings a constructor out sooner, and is worth only that: it makes no fighter more. Counted as one, three
+builders guarded a Bot Lab on an empty store from 5:22 and no lost extractor was raised again (sim vu1, lost at 13:32). Worth more than the lead job (or with no job paying, over the
 horizon), the builder guards the lab and its job becomes `Assist`. A player puts spare constructors on the lab when the
 store fills: winners' openers have 2-3 lab-boosting constructors (owner, 2026-12-06), and the old fallback (`help()`:
 nearest unfinished building, then a lab, unvalued) sent them only when nothing paid (self59-62: the metal store full
@@ -403,6 +405,13 @@ worth doing waits. **Log:** `[ANV-ASSIST] f= u= lab #id v= over the lead v= t=|n
 - `on_idle` (mod.rs:3005): the job is reset to `None` (`[ANV-ORDER] f= u= build <name> at (x,z) idle after N frames,
   builder at (x,z)` when nothing of it stands there, mod.rs:3024), and the lab order is dropped; a builder on a rescue
   stays the rescue's ([safety-retreat.md](safety-retreat.md)).
+- an idle told while an order still counts as on its way may be the order before's: it is set aside with its event
+  (`idle_kept`) and told apart once the wait is over (`idle_late`). That event wakes the pass itself (`on_frame_in`): left
+  to the next one, a Construction Bot whose reclaim ended within the wait stood 73 frames (sim vu6, the idle stop at 7:23).
+- a fight or rescue `stay` gave back to the jobs is not stopped by safety as well: the order would come from a part that
+  no longer commands the builder (sims vu3 and vu8, the insub stops at 12:29 and 27:59).
+- a rescue walk to a place the unit was once sent to is a new walk when other orders came between (`army_go`, `walks`):
+  read as still under way, the commander never set out (sim vu8 f=49920-50355).
 - `on_destroyed` (mod.rs:3056): the unit leaves the army, its claims and lab order are dropped; builder lifetimes feed the
   constructor's life expectancy ([labs.md](labs.md)).
 

@@ -95,6 +95,8 @@ pub struct Ground {
     /// per (move type, place's square): the walk to it from every square (elmos; infinite: no way) and the update it
     /// was last read in
     fields: RefCell<HashMap<(i32, u32), (std::rc::Rc<Vec<f32>>, i32)>>,
+    /// each move type's parts of the map by slope and water alone, and the least its pace can be (`way`): made once
+    parts: RefCell<HashMap<i32, std::rc::Rc<(Vec<u32>, f32)>>>,
     /// fields made so far (each one counted as the frame's `GROUND` work)
     pub made: std::cell::Cell<i64>,
     /// the ground's own facts folded to one number (slope, depth, rise, water damage): what a move type's pieces rest on
@@ -169,6 +171,7 @@ impl Ground {
             movers,
             canon,
             fields: Default::default(),
+            parts: Default::default(),
             made: Default::default(),
             print: Default::default(),
         }
@@ -221,6 +224,11 @@ impl Ground {
         self.depth[self.sq(p)]
     }
 
+    /// Whether `p` lies on the map. Every other look here reads a place off it as the edge's square
+    pub fn on_map(&self, p: Vec3) -> bool {
+        (0.0..=self.w as f32 * SQ).contains(&p.x) && (0.0..=self.h as f32 * SQ).contains(&p.z)
+    }
+
     /// Can move type `pt` stand at `p` (its square's slope and water); None when the type is not known
     pub fn stands_at(&self, pt: i32, p: Vec3) -> Option<bool> {
         let m = self.movers.get(&pt)?;
@@ -244,8 +252,8 @@ impl Ground {
         //   - the nearest square it stands on, whether it leads anywhere: no way for 1,757 the engine walked, a way for 30
         //     it had none for;
         //   - the nearest square that leads to the goal (this): a way for 231 (1.3%) the engine had none for, none
-        //     missed. The engine's estimator reads the ground in coarser blocks than this model's 16-elmo squares, so
-        //     its ground is looser; erring to "a way" credits 1.3% of walks with a place they can't reach, erring to
+        //     missed. The engine's ground is looser than this model's 16-elmo squares (why is not
+        //     known: it runs QTPFS, whose nodes go down to 8 elmos); erring to "a way" credits 1.3% of walks with a place they can't reach, erring to
         //     "no way" rules out 11% of starts
         let (fx, fz) = ((from.x / SQ) as isize, (from.z / SQ) as isize);
         let at = |x: isize, z: isize| -> f32 {
@@ -256,7 +264,13 @@ impl Ground {
         };
         let mut d = at(fx, fz);
         let mut r = 1isize;
-        // (out to the map's size at most: a mover with no square it can stand on has no walk)
+        // the engine refuses a start with no square the mover can stand on near it (measured on the tapes' answers, as
+        // `block_stands` says; the code that does it isn't found yet). With one, even in a pocket closed off from the goal, it answers with the way to the nearest it
+        // gets. Without this a ship asked to walk from a hill was put in the nearest sea, 1,024 elmos off, and given a
+        // way (v1a50, the 5 ship and submarine types between the start boxes)
+        if !d.is_finite() && !self.block_stands(pt, fx, fz) {
+            return None;
+        }
         while !d.is_finite() && r < self.w.max(self.h) as isize {
             for k in -r..=r {
                 for (x, z) in [(fx + k, fz - r), (fx + k, fz + r), (fx - r, fz + k), (fx + r, fz + k)] {
@@ -276,6 +290,295 @@ impl Ground {
         // line, which the length is never under
         let straight = from.d2(&to);
         Some((d - goal).max(straight))
+    }
+
+    /// Square (`x`, `z`) of the slope map covered by a building or free again, one by one (the world holds each building's
+    /// own squares, a lab's open yard among them; `change` takes a whole footprint)
+    pub fn cover(&self, x: i32, z: i32, up: bool) {
+        if x >= 0 && z >= 0 && (x as usize) < self.w && (z as usize) < self.h {
+            self.blocked.borrow_mut()[z as usize * self.w + x as usize] = up;
+        }
+    }
+
+    /// The parts of the map move type `pt` can't leave (0: ground it can't stand on), by slope and water, buildings not
+    /// read; and the least its pace can be, from the terrain types' speeds
+    fn parts_for(&self, pt: i32, m: &Mover) -> std::rc::Rc<(Vec<u32>, f32)> {
+        if let Some(p) = self.parts.borrow().get(&pt) {
+            return p.clone();
+        }
+        let open = vec![false; self.slope.len()];
+        let mut part = vec![0u32; self.slope.len()];
+        let (mut n, mut q) = (0u32, Vec::new());
+        for s in 0..part.len() {
+            if part[s] != 0 || !self.stands(m, s, &open) {
+                continue;
+            }
+            n += 1;
+            part[s] = n;
+            q.push(s);
+            while let Some(i) = q.pop() {
+                let (x, z) = (i % self.w, i / self.w);
+                // (a diagonal step needs both squares beside it, so the four sides join all that it joins)
+                let sides = [
+                    (x > 0).then(|| i - 1),
+                    (x + 1 < self.w).then(|| i + 1),
+                    (z > 0).then(|| i - self.w),
+                    (z + 1 < self.h).then(|| i + self.w),
+                ];
+                for k in sides.into_iter().flatten() {
+                    if part[k] == 0 && self.stands(m, k, &open) {
+                        part[k] = n;
+                        q.push(k);
+                    }
+                }
+            }
+        }
+        let best = self.terrain.get(&m.class).map_or(1.0, |v| v.iter().copied().fold(1.0f32, f32::max));
+        let r = std::rc::Rc::new((part, 1.0 / best));
+        self.parts.borrow_mut().insert(pt, r.clone());
+        r
+    }
+
+    /// Can `m` walk the straight line from `a` to within `stop` of `b`: every square on it stands
+    fn clear(&self, m: &Mover, a: Vec3, b: Vec3, stop: f32, blocked: &[bool]) -> bool {
+        let (dx, dz) = (b.x - a.x, b.z - a.z);
+        let l = (dx * dx + dz * dz).sqrt();
+        // looked at twice a square
+        let n = (((l - stop).max(0.0)) / (SQ / 2.0)).ceil() as i32;
+        (0..=n).all(|k| {
+            let t = (k as f32 * SQ / 2.0).min((l - stop).max(0.0)) / l.max(1e-6);
+            self.stands(m, self.sq(Vec3::new(a.x + dx * t, 0.0, a.z + dz * t)), blocked)
+        })
+    }
+
+    /// The point a unit's walk from `from` to within `reach` of `to` is steered at when the straight way is open, as the
+    /// engine finds it (Recoil `MoveDef::DoRawSearch`, taken by QTPFS's `PathSearch::ExecuteRawSearch`): the squares of
+    /// 8 elmos along the line are tried from both ends in turn, up to the first from the start that is nearer the goal than
+    /// `reach`, or until the two meet; a blocked end is passed over while the next square is still within `reach`. The
+    /// unit is sent to the middle of the square found, or to `to` itself when that is the same square. `None`: the
+    /// straight way is closed. On the recorded games BARb's commander held -42.3 degrees to its second extractor from
+    /// (6925, 685) in v1a25, the line to (6980, 636), this search's square; the site's own middle lies at -38.
+    /// The ground is this model's, in squares of 16 elmos. Only a unit's own walk is found so: the engine's answer to an
+    /// AI's question about a path never is
+    pub fn raw(&self, pt: i32, from: Vec3, to: Vec3, reach: f32) -> Option<Vec3> {
+        const B: f32 = SQ / 2.0;
+        let m = self.movers.get(&self.canon(pt))?;
+        let blocked = self.blocked.borrow();
+        let (w, h) = (2 * self.w as i32, 2 * self.h as i32);
+        // a goal on the edge between squares is the square on the start's side
+        let side = |a: f32, b: f32| if a == b { 0.0 } else if a < b { -1.0 } else { 1.0 };
+        let at = |x: f32, z: f32| [((x / B) as i32).clamp(0, w - 1), ((z / B) as i32).clamp(0, h - 1)];
+        let s = at(from.x, from.z);
+        let e = at(to.x + side(from.x, to.x), to.z + side(from.z, to.z));
+        let open = |b: [i32; 2]| {
+            let (x, z) = (b[0], b[1]);
+            x < 0 || z < 0 || x >= w || z >= h || self.stands(m, (z / 2) as usize * self.w + (x / 2) as usize, &blocked)
+        };
+        let near = |b: [i32; 2]| (((e[0] - b[0]).pow(2) + (e[1] - b[1]).pow(2)) as f32) * B * B < reach * reach;
+        let d = [(e[0] - s[0]).abs(), (e[1] - s[1]).abs()];
+        let dir = |a: i32, b: i32| if b > a { 1 } else { -1 };
+        let (fd, rd) = ([dir(s[0], e[0]), dir(s[1], e[1])], [dir(e[0], s[0]), dir(e[1], s[1])]);
+        // one step along the line: `er` is how far it is off to either side, before and after this step
+        let step = |dir: [i32; 2], b: &mut [i32; 2], er: &mut [i32; 2]| {
+            let (x, z) = (er[1] >= 0, er[1] <= 0);
+            b[0] += dir[0] * x as i32;
+            b[1] += dir[1] * z as i32;
+            er[0] += 2 * d[0] * z as i32 - 2 * d[1] * x as i32;
+        };
+        let mut left = [d[0] + d[1] + 1; 2];
+        let (mut fe, mut re) = ([d[0] - d[1]; 2], [d[0] - d[1]; 2]);
+        let (mut f, mut r) = (s, e);
+        let mut found: Option<[i32; 2]> = None;
+        while left[0] > 0 && left[1] > 0 {
+            if !open(f) {
+                return None;
+            }
+            if near(f) {
+                found = Some(f);
+                break;
+            }
+            let last = r;
+            step(rd, &mut r, &mut re);
+            if open(last) {
+                found = found.or(Some(last));
+            } else {
+                found = None;
+                if !near(r) {
+                    return None;
+                }
+            }
+            if (f[0] - r[0]).abs() <= 1 && (f[1] - r[1]).abs() <= 1 {
+                break;
+            }
+            step(fd, &mut f, &mut fe);
+            // a step over a corner is two
+            left[0] -= 1 + (fe[1] == 0) as i32;
+            left[1] -= 1 + (re[1] == 0) as i32;
+            fe[1] = fe[0];
+            re[1] = re[0];
+        }
+        let b = found?;
+        let q = Vec3::new(b[0] as f32 * B + B / 2.0, to.y, b[1] as f32 * B + B / 2.0);
+        Some(if q.d2(&to) > B * 0.75 { q } else { to })
+    }
+
+    /// The course of a walk as the engine gives it a unit: the points to walk to one after another, and whether the last is
+    /// `to` (walked to within `reach`). A place the mover can't get to is walked toward as far as it goes (the
+    /// path to the nearest point reached is still given, out of range), so the last point is
+    /// then that one. `None`: no way at all (no ground of its kind where it starts, as `length`).
+    ///
+    /// One walk is asked once, so it is searched toward its goal only (`make` costs every square of the map); the search
+    /// runs over the same steps at the same pace, then straight lines are drawn over its squares where the ground allows
+    pub fn way(&self, pt: i32, from: Vec3, to: Vec3, reach: f32) -> Option<(Vec<Vec3>, bool)> {
+        let pt = self.canon(pt);
+        let m = self.movers.get(&pt)?;
+        let (w, h) = (self.w as isize, self.h as isize);
+        let sf = self.sq(from);
+        let (fx, fz) = (sf as isize % w, sf as isize / w);
+        let blocked = self.blocked.borrow();
+        let on = self.stands(m, sf, &blocked);
+        if !on && !self.block_stands(pt, fx, fz) {
+            return None;
+        }
+        if on && self.clear(m, from, to, reach, &blocked) {
+            return Some((vec![to], true));
+        }
+        let known = self.parts_for(pt, m);
+        let (part, least) = (&known.0, known.1);
+        let mid = |i: usize| Vec3::new((i % self.w) as f32 * SQ + SQ / 2.0, 0.0, (i / self.w) as f32 * SQ + SQ / 2.0);
+        // the nearest square round (x, z) that `ok` holds for, ring by ring
+        let nearest = |x0: isize, z0: isize, ok: &dyn Fn(usize) -> bool| -> Option<usize> {
+            for r in 0..w.max(h) {
+                let mut best: Option<(isize, usize)> = None;
+                for k in -r..=r {
+                    for (x, z) in [(x0 + k, z0 - r), (x0 + k, z0 + r), (x0 - r, z0 + k), (x0 + r, z0 + k)] {
+                        if x < 0 || z < 0 || x >= w || z >= h {
+                            continue;
+                        }
+                        let (i, d) = ((z * w + x) as usize, (x - x0).pow(2) + (z - z0).pow(2));
+                        if ok(i) && best.is_none_or(|b| (d, i) < b) {
+                            best = Some((d, i));
+                        }
+                    }
+                }
+                if let Some(b) = best {
+                    return Some(b.1);
+                }
+            }
+            None
+        };
+        let s = if on { sf } else { nearest(fx, fz, &|i| self.stands(m, i, &blocked))? };
+        let home = |i: usize| part[i] == part[s] && self.stands(m, i, &blocked);
+        let st = self.sq(to);
+        let (tx, tz) = (st as isize % w, st as isize / w);
+        let near = |i: usize| i == st || mid(i).d2(&to) <= reach;
+        let k = (reach / SQ).ceil() as isize + 1;
+        let can = (-k..=k).any(|z| {
+            (-k..=k).any(|x| {
+                let (x, z) = (tx + x, tz + z);
+                x >= 0 && z >= 0 && x < w && z < h && near((z * w + x) as usize) && home((z * w + x) as usize)
+            })
+        });
+        // out of reach: the goal is the nearest square it can stand on in its own part
+        let end = if can { None } else { Some(nearest(tx, tz, &home)?) };
+        let aim = end.map_or(to, mid);
+        let slack = if can { reach.max(SQ) } else { 0.0 };
+        let guess = |i: usize| (mid(i).d2(&aim) - slack).max(0.0) * least;
+        let mut d = vec![f32::INFINITY; self.slope.len()];
+        let mut back = vec![u32::MAX; self.slope.len()];
+        let mut q = BinaryHeap::new();
+        d[s] = 0.0;
+        q.push(Reverse((guess(s).to_bits(), s as u32, 0u32)));
+        let diag = SQ * std::f32::consts::SQRT_2;
+        let (mut best, mut got) = ((f32::INFINITY, s), None);
+        while let Some(Reverse((_, i, g))) = q.pop() {
+            let (i, g) = (i as usize, f32::from_bits(g));
+            if g > d[i] {
+                continue;
+            }
+            if end.map_or_else(|| near(i), |e| e == i) {
+                got = Some(i);
+                break;
+            }
+            let off = mid(i).d2(&aim);
+            if off < best.0 {
+                best = (off, i);
+            }
+            let (x, z) = (i as isize % w, i as isize / w);
+            for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+                let (nx, nz) = (x + dx, z + dz);
+                if nx < 0 || nz < 0 || nx >= w || nz >= h {
+                    continue;
+                }
+                let n = (nz * w + nx) as usize;
+                if !self.stands(m, n, &blocked) {
+                    continue;
+                }
+                if dx != 0 && dz != 0 {
+                    let (a, b) = ((z * w + nx) as usize, (nz * w + x) as usize);
+                    if !self.stands(m, a, &blocked) || !self.stands(m, b, &blocked) {
+                        continue;
+                    }
+                }
+                let len = if dx != 0 && dz != 0 { diag } else { SQ };
+                let nd = g + len * self.pace(m, i, (dx as f32 * SQ / len, dz as f32 * SQ / len));
+                if nd < d[n] {
+                    d[n] = nd;
+                    back[n] = i as u32;
+                    q.push(Reverse(((nd + guess(n)).to_bits(), n as u32, nd.to_bits())));
+                }
+            }
+        }
+        // (buildings close the way on ground that is one part: as near as it got)
+        let there = got.is_some() && can;
+        let mut sq = vec![got.unwrap_or(best.1)];
+        while let Some(&b) = sq.last().map(|&i| &back[i]).filter(|b| **b != u32::MAX) {
+            sq.push(b as usize);
+        }
+        sq.reverse();
+        let mut out = Vec::new();
+        let mut cur = from;
+        let mut i = 0;
+        if !on {
+            cur = mid(s);
+            out.push(cur);
+        }
+        while i + 1 < sq.len() {
+            if there && self.clear(m, cur, to, reach, &blocked) {
+                break;
+            }
+            // the furthest square seen from here, its distance doubled while it is
+            let (mut j, mut k) = (i + 1, 2);
+            while i + k < sq.len() && self.clear(m, cur, mid(sq[i + k]), 0.0, &blocked) {
+                j = i + k;
+                k *= 2;
+            }
+            i = j;
+            cur = mid(sq[i]);
+            out.push(cur);
+        }
+        if there {
+            out.push(to);
+        } else if out.is_empty() {
+            out.push(mid(sq[0]));
+        }
+        Some((out, there))
+    }
+
+    /// Whether the 32x32 heightmap squares (two of `BLOCK`) holding square (`fx`, `fz`) have any ground move type `pt`
+    /// can stand on, by slope and water alone, buildings not read. Measured, not read from the engine: the size that
+    /// matches its refusals on the tapes (v1a50: none refused wrongly). The games run QTPFS, whose nodes are of no one size
+    fn block_stands(&self, pt: i32, fx: isize, fz: isize) -> bool {
+        let Some(m) = self.movers.get(&pt) else { return false };
+        let lb = 2 * BLOCK as isize;
+        let (x0, z0) = (fx.div_euclid(lb) * lb, fz.div_euclid(lb) * lb);
+        (z0.max(0)..(z0 + lb).min(self.h as isize)).any(|z| {
+            (x0.max(0)..(x0 + lb).min(self.w as isize)).any(|x| {
+                let i = z as usize * self.w + x as usize;
+                let d = self.depth[i];
+                self.slope[i] <= m.max_slope && d <= m.max_depth && d >= m.min_water
+            })
+        })
     }
 
     /// The field to `to` for move type `pt`: kept, or made now (counted in `made`)
@@ -364,11 +667,11 @@ impl Ground {
     }
 }
 
-/// The engine's medium path estimator reads the ground in blocks of 16 heightmap squares, 8 of the slope map's (engine
-/// fact, Recoil `PathEstimator` medium resolution); the coarse walk below reads it the same way
+/// The side of a block of the coarse walk below, in slope-map squares (16 heightmap squares). Ours, to spread the work: the
+/// games' own pathfinder (QTPFS) has nodes of no one size
 pub const BLOCK: usize = 8;
 
-/// One move type's ground as the engine's path estimator sees it: each block's standing squares split into the pieces
+/// One move type's ground in coarse blocks: each block's standing squares split into the pieces
 /// that join inside the block (a ridge through a block makes two), a piece joined to a piece of a neighbouring block
 /// where their squares touch. A walk is a shortest way over the pieces, each step from a piece's middle to the next's.
 /// The fine field costs a search over every square of the map per place (35 ms on Supreme Isthmus' 768x768); the start
@@ -417,6 +720,14 @@ pub struct CoarseCore {
     /// same box in a team game: 8 Anarvas, `walk_s` 33,887 and `walk_len` 21,100 each at 1:00 (g8v8a, the 8v8 on All
     /// That Glitters). Bounded by the spots (only those are put here)
     spot_fields: std::cell::RefCell<crate::det::HashMap<(u32, u32), Option<std::rc::Rc<(Vec<u32>, Vec<f32>)>>>>,
+}
+
+/// One search outward from many points at once (`Coarse::flood_from`)
+pub struct Flood {
+    /// each piece's least walk from any of the points to its middle, and which point walks it
+    least: Vec<(f32, u32)>,
+    /// the pieces the points enter the ground at
+    entered: Vec<bool>,
 }
 
 /// A move type's pieces, shared (`core`), and this AI's own record of the squares it walked from
@@ -779,6 +1090,65 @@ impl Coarse {
             }
         }
         Some((seeds, d))
+    }
+
+    /// The least walk from any of `from` to every piece's middle, and which of them walks it (`u32::MAX`: none does): one
+    /// search outward from all the points at once, each entering the ground as `length` has it enter (`entry`: the nearest
+    /// piece of the part, the way to its middle), in each of `parts`. Read with `least_to`
+    pub fn flood_from(&self, w: usize, h: usize, from: &[Vec3], parts: &[u32]) -> Flood {
+        let mut d = vec![(f32::INFINITY, u32::MAX); self.mid.len()];
+        let mut entered = vec![false; self.mid.len()];
+        let mut q = BinaryHeap::new();
+        for (k, p) in from.iter().enumerate() {
+            let at = self.sq(w, h, *p);
+            for &c in parts {
+                if let Some((i, s, _)) = *self.near.borrow_mut().entry((at, c)).or_insert_with(|| self.snap_part(w, h, *p, c)) {
+                    entered[i as usize] = true;
+                    let m = self.mid[i as usize];
+                    let v = ((p.x - m.0).powi(2) + (p.z - m.1).powi(2)).sqrt().max(s);
+                    if v < d[i as usize].0 {
+                        d[i as usize] = (v, k as u32);
+                        q.push(Reverse((v.to_bits(), i)));
+                    }
+                }
+            }
+        }
+        while let Some(Reverse((v, i))) = q.pop() {
+            let (di, k) = d[i as usize];
+            if f32::from_bits(v) > di {
+                continue;
+            }
+            // the walker goes from i to n: the step's time out
+            for &(n, c, _) in &self.next[i as usize] {
+                if di + c < d[n as usize].0 {
+                    d[n as usize] = (di + c, k);
+                    q.push(Reverse(((di + c).to_bits(), n)));
+                }
+            }
+        }
+        Flood { least: d, entered }
+    }
+
+    /// The parts of the ground a field `f` leads from: those of the pieces it ends in
+    pub fn parts_of(&self, f: &(Vec<u32>, Vec<f32>)) -> Vec<u32> {
+        f.0.iter().map(|&q| self.part[q as usize]).collect()
+    }
+
+    /// The least walk to `to` of any point `flood_from` started at, and which: to the pieces the field `f` to `to` ends
+    /// in, then on to `to`. `None` when a point stands in one of them, as it may then walk straight there (`length`), so
+    /// the flood over the middles bounds nothing, or when no point gets there
+    pub fn least_to(&self, flood: &Flood, f: &(Vec<u32>, Vec<f32>), to: Vec3) -> Option<(f32, u32)> {
+        if f.0.iter().any(|&t| flood.entered[t as usize]) {
+            return None;
+        }
+        f.0.iter()
+            .map(|&t| {
+                let m = self.mid[t as usize];
+                let (v, k) = flood.least[t as usize];
+                (v + ((to.x - m.0).powi(2) + (to.z - m.1).powi(2)).sqrt(), k)
+            })
+            .filter(|x| x.0.is_finite())
+            .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
     /// The walk from `from` to `to` over a field made by `field(to)`: from the point to the nearest piece that leads

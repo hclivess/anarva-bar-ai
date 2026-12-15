@@ -28,21 +28,32 @@ impl Brain {
             // was cut at the same place each frame (rs266 replayed 17:00: `looks=[2, 0, 10, 81]` at every retry, no
             // pick in 8 minutes the live game picked in)
             let mix = self.enemy_mix();
-            // a site's raid and what stands behind it read our buildings and their fighters seen; who reaches it in
-            // time reads our fighters too. A fighter lost weighs the sites again but keeps their raids and what stands
-            // behind them: thrown away with it, each of the 36 fighters lost a minute forecast every kind's ~112 raids
-            // again (v1a16 replayed 21:00: 54 changes a minute, 36 of them fighters lost; `tower.raid` 19,729 a minute)
-            let site_inputs = (self.tower_gen, mix.clone());
-            if self.tower_site_inputs.borrow().as_ref() != Some(&site_inputs) {
+            // a site's raid and what stands behind it are kept apart from who reaches it in time, which reads our fighters
+            // too: thrown away with a fighter lost, each of 36 lost a minute forecast every kind's ~112 raids again
+            // (v1a16 replayed 21:00: `tower.raid` 19,729 a minute). Behind the front the raid is their raiders that hit
+            // ours (`raid_aimed`): only one more of them, or one of them dead, changes it, for every site at once
+            if self.tower_site_raid.get() != self.raid_gen {
                 self.tower_site.borrow_mut().clear();
-                *self.tower_site_inputs.borrow_mut() = Some(site_inputs);
+                self.tower_site_raid.set(self.raid_gen);
             }
             let inputs = (self.tower_gen, self.tower_fgen, mix);
             if self.tower_inputs.borrow().as_ref() != Some(&inputs) {
+                // a building of ours came or went, or other fighters of theirs are seen: the sites behind a building are
+                // let go where it stands (`forget_behind`). Here the front's: its raid is the forecast, of their kinds
+                // seen and growing with the clock, and a site whose lead the front's has fallen to is at the front now
+                let front = self.front_lead(g, ready, raider);
+                self.tower_site.borrow_mut().retain(|_, s| !s.lead.1 && s.lead.0 < front);
                 self.tower_seen.borrow_mut().clear();
                 *self.tower_inputs.borrow_mut() = Some(inputs);
             }
-            let seen = self.tower_seen.borrow().get(&opt).cloned();
+            // a tower already going up, or walked to, asked whether it still pays under a new foe (`builds_on`,
+            // `weigh_free`): its own place alone is weighed, whatever it comes to, and the answer is kept for no one else.
+            // Asked as a kind, the answer was the best place on the map, nearly always another one: 39 of 43 tower frames
+            // read `worth=-` and were left half built in the sims wp1-wp8, among them the Construction Vehicle #2064's
+            // Dragon's Claw, which stood, for a Sentry 64 beside it (wp3 f=39544, the unfinished stop at 22:16)
+            let asked = self.frame_up.get().filter(|f| f.0 == opt).map(|f| f.1);
+            let here = |p: Vec3| asked.is_none_or(|a| a.d2(&p) < f32::EPSILON);
+            let seen = self.tower_seen.borrow().get(&opt).filter(|_| asked.is_none()).cloned();
             let (best, frames) = match seen {
                 Some(x) => x,
                 None => {
@@ -78,6 +89,10 @@ impl Brain {
                 .map(|q| (q.pos, q.progress.clamp(0.0, 1.0)))
                 .collect();
             let mut cands: Vec<Vec3> = frames.iter().map(|f| f.0).collect();
+            // (the place asked about, where no frame stands yet)
+            if let Some(a) = asked.filter(|_| !cands.iter().any(|&c| here(c))) {
+                cands.push(a);
+            }
             // every building a raid walks to is a site, the same ones `raid_paths` leads to, spaced a tower's half-reach
             // apart: with the extractors alone, the base's Solars were never one (rs214 2:07-6:41: Incisors and a
             // Leveler killed 9 of them and then the commander, energy 0-2 stored; the only tower offered was at the
@@ -162,6 +177,14 @@ impl Brain {
                         .map(|(fd, _)| (lp, ld.build_speed, fd))
                 })
                 .next();
+            // and the lab's next fighters stand in one place as the living ones do (`holds`): the site they reach first.
+            // Counted at every site, each read guarded by all the lab would make until the raid had won there, and no
+            // Sentry went up (sim tw1 f=8506-17296: `lab=34.9` to `40.3`, `have=6411 with=6727`, the best site below
+            // nothing; one Sentry at 8:00 in vz1, vz6 and vz7 against 8, 15 and 6 of the same-map winners 57d1df6a,
+            // 18a2046b and ea25036b, most within a minute of the extractor they stand at)
+            let lab_holds: Option<usize> = alt_lab.and_then(|(lp, _, fd)| {
+                (0..cands.len()).min_by(|&i, &j| reach(&(lp, fd), cands[i]).total_cmp(&reach(&(lp, fd), cands[j])))
+            });
             // only metal the store can't pay comes out of the lab's fighters: stored metal waits for a spender
             let displaced =
                 ((d.cost_m - eco.m_cur) / d.cost_m.max(f32::EPSILON)).clamp(0.0, 1.0);
@@ -192,12 +215,24 @@ impl Brain {
                         .map(|kd| (kd, p))
                 })
                 .collect();
+            // how often a raider comes for any one building of ours on our side: the visits so far over the time played and
+            // the buildings standing there (`raid_visits`)
+            let visit_rate = {
+                let n = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|q| q.done && q.pos.d2(&self.home) < q.pos.d2(&self.enemy_home))
+                    .filter(|q| self.def(q.def).is_some_and(|qd| !qd.mobile && !qd.is_armed()))
+                    .count() as f32;
+                self.raid_visits.1 / (g.frame as f32 / crate::brain::FPS).max(f32::EPSILON) / n.max(1.0)
+            };
             drop(_ts);
             let _tl = TimeOnDrop::new(self, "tower.loop");
             // the sites are counted against the frame's ceiling (`may_take`): 8 builders' sites took 22 ms of one
             // frame (rs266 replayed, 30:00: `tower.loop=22/8`, `tower.raid=14/211`); past it the pick goes on next frame
-            let n_sites = if self.may_take(SITE, cands.len() as i64) { cands.len() } else { 0 };
-            for (ci, &at) in cands.iter().enumerate().take(n_sites) {
+            let n_sites = if self.may_take(SITE, cands.iter().filter(|c| here(**c)).count() as i64) { cands.len() } else { 0 };
+            for (ci, &at) in cands.iter().enumerate().take(n_sites).filter(|c| here(*c.1)) {
                 let tb = self.build_secs(eco, b.build_speed, d);
                 let tt = at.d2(&o.pos) / b.speed.max(f32::EPSILON);
                 // the raid it fights: the first to stand at its site, or the one standing there once it is up, if
@@ -215,19 +250,27 @@ impl Brain {
                 let site = match memo {
                     Some(x) => x,
                     None => {
-                    let raid = {
+                    let (lead, (raid, _, _)) = {
                         let _t = TimeOnDrop::new(self, "tower.raid");
                         // aimed: a tower behind our front meets the raid only once the front is past (Brain::raid_aimed)
-                        let r = if tt + tb > raid_at {
-                            self.raid_then(g, at, tt + tb)
-                        } else {
-                            self.raid_first_memo(g, at, ready, raider)
-                        };
-                        self.raid_aimed(g, at, ready, raider, r).0
+                        self.raid_aimed_lead(g, at, ready, raider, || {
+                            if tt + tb > raid_at {
+                                self.raid_then(g, at, tt + tb)
+                            } else {
+                                self.raid_first_memo(g, at, ready, raider)
+                            }
+                        })
                     };
                     // one entry per kind: force_of weighs each pair of kinds, so a raid of 40 Grunts listed one by one
                     // against 100 buildings one by one was 4000 pairs for what 2 kinds against 10 tell (rs228 f=48600)
-                    let raid = merge_kinds(&raid);
+                    // behind the front with no raider of theirs there now, the raid is the next one: one more like the last
+                    // that came (`raid_last`), weighed below at its chance to come here. Read as none, a site at home was
+                    // worth a Sentry only while a raider lived: worth ~5,000 with Gator #1183 alive, passed over once it was
+                    // dead, and the next came to bare extractors (sim cal19_5 f=8059-8944, f=11683; 82 extractors lost
+                    // before 8:00 in cal18_1-16, each seen a median of 26 s ahead. The same-map winners 57d1df6a,
+                    // 18a2046b and ea25036b have 4 towers at 5:00 in the median, we 2)
+                    let next = !lead.1 && raid.is_empty() && self.raid_last.is_some();
+                    let raid = if next { self.raid_last.iter().map(|&k| (k, 1.0)).collect() } else { merge_kinds(&raid) };
                     let en = self.force_of(&raid, &[(opt, 1.0)]).strength();
                     // who holds it (the towers, the fighters, the guard) is measured against the raid it meets, as the raid is measured against them (`bare`):
                     // measured against every unit their faction has (`enemy_mix` before any is seen), the lab's first Pawn
@@ -263,7 +306,14 @@ impl Brain {
                     // site scanned every building's way again: 243 scans in one frame once a building finished and the
                     // answers were let go, 17 ms of a 34 ms frame (v1a33 f=26431, `tower.behind_miss=17/243`)
                     let key = (at.x.to_bits(), at.z.to_bits(), r_raid.to_bits());
-                    let cached = self.behind_cache.peek(&key).filter(|c| c.0 >= d.range_ground);
+                    // where no raid comes nothing is looked for behind it: the site is passed over below
+                    let none: std::rc::Rc<(f32, Vec<(i32, f32, f32)>)>;
+                    let cached = if raid.is_empty() {
+                        none = std::rc::Rc::new((d.range_ground, Vec::new()));
+                        Some(none)
+                    } else {
+                        self.behind_cache.peek(&key).filter(|c| c.0 >= d.range_ground)
+                    };
                     // with each one the metal of the spot it stands on (an extractor's; none for the rest): the same spot
                     // every time, found once instead of at every site for every builder
                     let ids = cached.unwrap_or_else(|| {
@@ -275,7 +325,9 @@ impl Brain {
                                 .filter_map(|w| w.near(at, d.range_ground).map(|near| (w.id, w.spot, near)))
                                 .collect(),
                         ));
-                        self.behind_cache.put(key, ids.clone());
+                        if !self.budget.cut() {
+                            self.behind_cache.put(key, ids.clone());
+                        }
                         ids
                     });
                     for (q, spot) in ids
@@ -314,6 +366,10 @@ impl Brain {
                     // where the army stood; all 21 extractors lost stood 400-1700 from them)
                     drop(_tb);
                     let x = std::rc::Rc::new(crate::brain::TowerSite {
+                        lead,
+                        next,
+                        r_raid,
+                        ids,
                         raid,
                         en,
                         vs_raid,
@@ -324,12 +380,25 @@ impl Brain {
                         stands,
                         kind_dps: kind_dps.into_inner(),
                     });
-                        self.tower_site.borrow_mut().insert(skey, x.clone());
+                        if !self.budget.cut() {
+                            self.tower_site.borrow_mut().insert(skey, x.clone());
+                        }
                         x
                     }
                 };
+                // no raid is forecast here and none of theirs that hit ours lives: what stands here stands with or without
+                // a tower, so one guards nothing. Weighed on, nothing of ours against nothing of theirs read as half
+                // held (`share(0, 0)`), and the tower was credited with the other half: 350 of 1,198 towers weighed
+                // in the sims wo1-wo8, a Sentry at v=15826 with `have=0 en=0 bare=0` (f=16218)
+                if site.raid.is_empty() {
+                    continue;
+                }
                 let (raid, en, vs_raid, stands) = (&site.raid, site.en, &site.vs_raid, &site.stands);
-                let (worth, hp, covered) = (site.worth, site.hp, site.covered);
+                let (hp, covered) = (site.hp, site.covered);
+                // the next raider may go elsewhere: what stands here is at stake at the chance that one of the visits to
+                // come, at the rate they came so far, is to a building behind this site, over the time the tower stands
+                let chance = if site.next { 1.0 - (-visit_rate * covered as f32 * (h - tt - tb).max(0.0)).exp() } else { 1.0 };
+                let worth = site.worth * chance;
                 let mut have = site.have;
                 // what stands armed there whether or not a unit of ours comes: the towers, built and begun
                 let mut fixed = site.have;
@@ -383,7 +452,7 @@ impl Brain {
                 // open extractors (sim cvseq21 f=2266: `tower:armllt@1184,3280 v=6745 [worth=4496 have=0 ... alt=0/n0.00]`
                 // against `mex v=2291`; 3 extractors at 3:00, the Comet Catcher winners 5.8)
                 let mut lab_n = 0.0f32;
-                if let Some((lp, lbp, fd)) = alt_lab {
+                if let Some((lp, lbp, fd)) = alt_lab.filter(|_| lab_holds == Some(ci)) {
                     let rate = (lbp / fd.build_time.max(f32::EPSILON))
                         .min(eco.m_inc / fd.cost_m.max(f32::EPSILON));
                     lab_n = ((raid_at + t_kill - reach(&(lp, fd), at)).max(0.0) * rate).max(0.0);
@@ -456,17 +525,12 @@ impl Brain {
                 // every site read our 239 of army as `have=3076-11765`
                 let q = (self.hit_book.1 + 1.0) / (self.hit_book.0 + 1.0);
                 let share = crate::brain::army::share;
-                let none = raid.is_empty();
                 let en_fixed = if stands.is_empty() { en } else { self.force_of(&raid, stands).strength() };
-                let held_fixed = if none { 1.0 } else { share(fixed.strength(), en_fixed) };
+                let held_fixed = share(fixed.strength(), en_fixed);
                 let mut vs_fixed = stands.clone();
                 vs_fixed.push((opt, 1.0));
                 let en_with_fixed = self.force_of(&raid, &merge_kinds(&vs_fixed)).strength();
-                let won_fixed = if none {
-                    1.0
-                } else {
-                    share(Force { dps: fixed.dps + f.dps, hp: fixed.hp + f.hp }.strength(), en_with_fixed)
-                };
+                let won_fixed = share(Force { dps: fixed.dps + f.dps, hp: fixed.hp + f.hp }.strength(), en_with_fixed);
                 let held = q * share(have.strength(), en_bare) + (1.0 - q) * held_fixed;
                 // with the tower the raid fights the tower and all that stood there before, as `held` reads it without:
                 // measured against the tower alone, the gain was mostly the change of yardstick (rs185 decide:
@@ -509,11 +573,11 @@ impl Brain {
                 });
                 let v = worth * gain - cost - alt;
                 if best.as_ref().is_none_or(|x| v > x.0) {
-                    best = Some((v, at, format!("[worth={worth:.0} have={:.0} with={:.0} en={en:.0} bare={en_bare:.0} q={q:.2} fixed={held_fixed:.2}/{won_fixed:.2} guard={:.0} lab={lab_n:.1} covers={covered} frame={:.2} enw={en_with:.0} alt={alt:.0}/n{:.2}/out{:.0}/by{:.0} at={:.0},{:.0}", have.strength(), with.strength(), guard.map_or(-1.0, |x| x.1), own_frame.unwrap_or(-1.0), alt_in.0, alt_in.1, (raid_at + t_kill).max(tt + tb), at.x, at.z), worth * gain, held));
+                    best = Some((v, at, format!("[worth={worth:.0} come={chance:.2} have={:.0} with={:.0} en={en:.0} bare={en_bare:.0} q={q:.2} fixed={held_fixed:.2}/{won_fixed:.2} guard={:.0} lab={lab_n:.1} covers={covered} frame={:.2} enw={en_with:.0} alt={alt:.0}/n{:.2}/out{:.0}/by{:.0} at={:.0},{:.0}", have.strength(), with.strength(), guard.map_or(-1.0, |x| x.1), own_frame.unwrap_or(-1.0), alt_in.0, alt_in.1, (raid_at + t_kill).max(tt + tb), at.x, at.z), worth * gain, held));
                 }
             }
             drop(_tl);
-            if !self.budget.cut() {
+            if !self.budget.cut() && asked.is_none() {
                 self.tower_seen.borrow_mut().insert(opt, (best.clone(), frames.clone()));
             }
             (best, frames)
@@ -521,14 +585,20 @@ impl Brain {
             };
             let _tsite = TimeOnDrop::new(self, "tower.site");
             let Some((v, at, note, guards, held)) = best else {
-                // no candidate place came through to a value (above): nowhere to put it, no job
+                // no candidate place came through to a value (above): no raid comes to any, or nowhere to put it, no job
+                self.kind_why.borrow_mut().insert(opt, "no raid comes to any place".into());
                 return Then::NextOption;
             };
             // worth nothing before its site, it is worth less after: the site only takes off what it guards while it goes
             // up and what of it is lost (below), the price it is scaled by after the loop keeps its sign, and only a job
             // worth more than nothing is taken. Sought a site anyway, the Heavy Laser Tower at `v=-26082` and four other
             // towers were 5 engine searches of a 47 ms frame (gate23 replayed f=10561)
-            if v <= 0.0 {
+            // (the one asked about is answered with its value: `foe_undoes` reads what the foe took off it)
+            if v <= 0.0 && asked.is_none() {
+                // said with the place and the terms that lost (`[ANV-BELOW] ... no job of`): the log read `armllt:unpriced`
+                // alone while no Sentry stood at 8:00 (sims vz1, vz6, vz7: 1, 1 and 1) and the three same-map winners had
+                // 8, 15 and 6, most beside an extractor raised within the minute (57d1df6a, 18a2046b, ea25036b)
+                self.kind_why.borrow_mut().insert(opt, format!("below[v={v:.0}@{:.0},{:.0} {note}]]", at.x, at.z));
                 return Then::NextOption;
             }
             // on a frame, the order builds the frame on
@@ -568,7 +638,9 @@ impl Brain {
                 what: "tower",
                 note,
                 from,
-                pair: None,
+                // what their raid takes off it while it goes up, as every other job's risk: none was told, so a foe seen
+                // later was never read as adding any (`Brain::foe_undoes`)
+                pair: None, risk: guards * exp + lost,
             });
             // an armed option with ground reach is weighed by this kind alone: its best place priced, the option is done with
             return Then::NextOption;

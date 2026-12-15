@@ -1,5 +1,7 @@
 //! The engine, made safe: one `Game` per AI instance wraps the callback table. Every query the brain makes goes
 //! through here; nothing above this file touches a raw pointer.
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_float, c_int, c_void};
 
@@ -71,8 +73,17 @@ pub const OPT_CTRL: i16 = UNIT_COMMAND_OPTION_CONTROL_KEY as i16;
 /// The owner's hard gate on orders (2026-12-11, "more than 10 commands per minute ... end the game instatnly"): at most
 /// `CHURN_N` orders to one unit within `CHURN_FRAMES` (a game minute at 30 frames a second); the owner's number, a gate,
 /// not a decision (AUDIT.md)
+/// What the Brain paces its orders by (`order_room`); the gate itself ends the game over `CHURN_GATE`
 pub const CHURN_N: usize = 10;
+/// The gate's number: the owner's 10, 20% looser (2026-12-14: "you are allowed to losen all gates by 20%")
+pub const CHURN_GATE: usize = 12;
 pub const CHURN_FRAMES: i32 = 60 * 30;
+/// The owner's hard gate on unfinished work (2026-12-13, a builder that "gets a new order every few seconds and seems to
+/// finish none of them": "make a new hard gate around this recurring issue, instant game ender"): at most this many build
+/// orders to one unit inside a game minute with none of its buildings finished meanwhile. The number is the winners':
+/// the longest such run of any builder of the 17 1v1 winners in `runs/replays_deep.db` is 3 (1415ee6a Hooked 10:03,
+/// 0e4afa6a Faster Than Light 3:05), 2 on Comet Catcher (ea25036b). A gate, not a decision (AUDIT.md)
+pub const UNFINISHED_N: usize = 3;
 /// Game command ids (engine Sim/Units/CommandAI/Command.h and BAR's gadgets).
 pub const CMD_MOVE: i32 = 10;
 pub const CMD_FIGHT: i32 = 16;
@@ -80,6 +91,8 @@ pub const CMD_ATTACK: i32 = 20;
 /// engine command ids (Sim/Units/CommandAI/Command.h)
 pub const CMD_GUARD: i32 = 25;
 pub const CMD_REPAIR: i32 = 40;
+/// Recoil `CMD_INSERT`: an order put into the queue at a place, the rest of the queue kept
+pub const CMD_INSERT: i32 = 1;
 /// Recoil `CMD_RECLAIM`
 pub const CMD_RECLAIM: i32 = 90;
 pub const CMD_STOCKPILE: i32 = 100;
@@ -97,7 +110,91 @@ const NO_TIMEOUT: c_int = c_int::MAX;
 /// ref/recoil's here, so the tape decides (rs275, `team_seen`)
 pub const TEAM_UPDATE: i32 = 15;
 
+/// A fact a builder's pick needs that the world read has not read yet (`Game::wait_for`)
+#[derive(Debug)]
+enum Want {
+    /// the wrecks in a circle (`features_in`)
+    Wrecks(Vec3, f32),
+    /// what a wreck is and where (`feature_facts`)
+    Wreck(c_int),
+    /// the share of it left (`feature_left`)
+    WreckLeft(c_int),
+    /// the unit it raises into (`feature_rez_def`)
+    WreckUnit(c_int),
+    /// the orders a unit has (`unit_orders`)
+    Queue(c_int),
+}
+
+/// What an order says, held until command sends it (owner, 2026-12-14: no unit or plant picks its own work).
+#[derive(Clone, Debug)]
+pub enum Act {
+    Build(i32, Vec3, i32, i16),
+    Produce(Vec3, i32, i16),
+    Stop,
+    Move(Vec3, i16),
+    Fight(Vec3, i16),
+    Patrol(Vec3, i16),
+    Attack(i32, i16),
+    AttackArea(Vec3, f32, i16),
+    Guard(i32, i16),
+    Repair(i32, i16),
+    ReclaimUnit(i32, i16),
+    ReclaimFeature(i32, i16),
+    ReclaimArea(Vec3, f32, i16),
+    ResurrectFeature(i32, i16),
+    ResurrectArea(Vec3, f32, i16),
+    Dgun(i32),
+    DgunPos(Vec3),
+    FireState(i32),
+    MoveState(i32),
+    OnOff(bool),
+    Custom(i32, Vec<f32>, i16),
+}
+
+/// One order handed up: for which unit, from which branch (none when it never passed `Brain::chain`), and from where.
+#[derive(Clone, Debug)]
+pub struct Handed {
+    pub u: i32,
+    pub from: Option<&'static str>,
+    pub act: Act,
+    pub at: &'static std::panic::Location<'static>,
+}
+
+impl Handed {
+    /// What it builds or makes and where, for an order that builds
+    pub fn builds(&self) -> Option<(i32, Vec3)> {
+        match self.act {
+            Act::Build(d, p, ..) | Act::Produce(p, d, _) => Some((d, p)),
+            _ => None,
+        }
+    }
+
+    /// Whether it goes into the unit's queue of work: not a state, a plant's unit or a command of its own kind
+    pub fn queues(&self) -> bool {
+        !matches!(self.act, Act::Produce(..) | Act::FireState(_) | Act::MoveState(_) | Act::OnOff(_) | Act::Custom(..))
+    }
+
+    /// Whether it clears the unit's queue: one that goes into it and isn't put behind the rest
+    pub fn replaces(&self) -> bool {
+        let opt = match self.act {
+            Act::Build(.., o) | Act::Move(_, o) | Act::Fight(_, o) | Act::Patrol(_, o) | Act::Attack(_, o) => o,
+            Act::AttackArea(.., o) | Act::Guard(_, o) | Act::Repair(_, o) | Act::ReclaimUnit(_, o) => o,
+            Act::ReclaimFeature(_, o) | Act::ReclaimArea(.., o) | Act::ResurrectFeature(_, o) | Act::ResurrectArea(.., o) => o,
+            _ => 0,
+        };
+        self.queues() && opt & OPT_SHIFT == 0
+    }
+}
+
 pub struct Game {
+    /// Command is sending: only then does an order method reach the engine (`Brain::carry_out`).
+    pub commanded: Cell<bool>,
+    /// Orders handed up since command last sent, in the order they were told. Emptied by every `carry_out`.
+    pub acts: RefCell<Vec<Handed>>,
+    /// The branch that last passed `Brain::chain` for a unit: whose order the next one handed up is.
+    pub told: RefCell<BTreeMap<i32, &'static str>>,
+    /// The line that gave the order being sent, so the logs and the churn count name it and not the sender.
+    pub order_at: Cell<Option<&'static std::panic::Location<'static>>>,
     pub id: c_int,
     pub cb: &'static SSkirmishAICallback,
     pub team: c_int,
@@ -110,10 +207,6 @@ pub struct Game {
     pub res_e: c_int,
     pub frame: i32,
     ids: Vec<c_int>,
-    /// `can_build_at`'s answers, kept until the ground near the site changes (`forget_sites`): bounded by the sites
-    /// the map has. Asked again for every metal spot of every lab site and builder, 619k callbacks a game minute (rs264
-    /// decide 12:00: 623 ms in the replay alone)
-    build_seen: std::cell::RefCell<crate::det::HashMap<(c_int, u32, u32, i32), bool>>,
     /// the wind as the engine reports it (`Map_getCurWind`, what a player reads on screen): (frame read, strength now,
     /// sum of the readings, readings). Moving state, read once an update (the first `wind_now` of a frame); bounded
     wind_seen: std::cell::Cell<(i32, f32, f64, u32)>,
@@ -125,8 +218,10 @@ pub struct Game {
     /// `wind_ahead`'s last answer: (length bin now, steps ahead, generator cap bits, answer); asked again only when one
     /// of them moved (the wind crosses a bin every few seconds, the horizon moves with what we own)
     wind_fc: std::cell::Cell<(usize, usize, u32, f32)>,
-    /// `find_build_site`'s answers, kept the same way: a site search was asked again for the site it had found 442 times
-    /// in 632 (vfy279 replayed, `Map_findClosestBuildSite@order`)
+    /// the ground taken and what each kind needs of it: where a building can stand, worked out by us (`crate::build`)
+    sites: std::cell::RefCell<crate::build::Sites>,
+    /// `find_build_site`'s answers, kept until the ground near the site changes (`forget_sites`): worked out by us
+    /// (`crate::build`), and a search was made again for the site it had found 442 times in 632 (vfy279 replayed)
     site_seen: std::cell::RefCell<crate::det::HashMap<(c_int, u32, u32, u32, i32, i32), Option<Vec3>>>,
     /// The map's facts, fixed for the game: read once on first use. Asked of the engine at every use, the extractor
     /// radius alone was 3.3M callbacks a game minute in the extractor pick and the winds and tides 0.6M (rs274 21:00,
@@ -148,11 +243,23 @@ pub struct Game {
     team_seen: std::cell::RefCell<(i32, crate::det::HashMap<(u8, c_int), f32>)>,
     /// The team's stores by resource, until our units change (`storage`)
     storage_seen: std::cell::RefCell<crate::det::HashMap<c_int, f32>>,
+    /// a unit that can hold a store came or went since `storage_seen` was read (`forget_storage`)
+    storage_old: std::cell::Cell<bool>,
     /// A unit's moving state this frame (velocity, build progress, the last shot): it changes only when the sim steps, so
     /// it is read once a frame and kept for the frame (let go at the next frame or event). Read anew at each ask, one
     /// update asked the same unit's again (rs275 replayed, 21:00: `Unit_getBuildProgress@mex` 30,783 of 30,799 and
     /// `Unit_Weapon_getReloadFrame` 24,099 of 24,148 asked again for the answer they had). Bounded by the units in use
-    moving_seen: std::cell::RefCell<(i32, crate::det::HashMap<(u8, c_int), Vec3>)>,
+    /// Each answer carries the update it was read in (`looks`): an event's own read (`engine::intake`) reads its unit alone
+    /// and leaves what the last world read kept of the others. Outside the read an answer serves only from the last world
+    /// read on (`begin_read` lets the older go): one that read did not cover is asked, and shows as `[ANV-READER]`
+    moving_seen: std::cell::RefCell<crate::det::HashMap<(u8, c_int), (u32, Vec3)>>,
+    /// the updates begun so far (`forget_econ`): the engine's answers are the same within one
+    looks: std::cell::Cell<u32>,
+    /// Each unit's queue as last read: its length and, when it was read whole, its orders. The decisions between two world
+    /// reads use it; the read looks again at those that may have changed since (`read_queues`). An order takes some
+    /// frames to arrive, so just after a send this is what the engine would answer too. Asked by each part as it came to
+    /// them, the queues were most of the 1,091 questions of `update` (v1a42 replayed to 10:00). Dropped with the unit
+    queue_kept: std::cell::RefCell<std::collections::BTreeMap<c_int, (i32, Option<Vec<(i32, Vec<f32>)>>)>>,
     /// A unit's facts for its life, read once: a building's facing, its weapons and their reload times; let go when it
     /// dies or changes hands (`forget_unit`). Asked at every look, the facing was 76k callbacks a game minute and the
     /// weapons 7k (rs266 replayed, 30:00 and 20:00: `Unit_getBuildingFacing@lab.site` 40836 of 40836 the same answer)
@@ -178,10 +285,22 @@ pub struct Game {
     /// slowest order rose 2 frames with each (e2e001: 21 resends in 6 minutes, `the slowest order took` 30 to 63; rs275,
     /// read again at every update: 2 in 34)
     orders_sent: std::cell::RefCell<crate::det::HashMap<c_int, (Option<Vec<(i32, Vec<f32>)>>, Option<i32>)>>,
-    /// The frames of each unit's last `CHURN_N` orders (`order`), dropped with the unit (`forget_unit`)
+    /// The frames of each unit's last `CHURN_GATE` orders (`order`), dropped with the unit (`forget_unit`)
     order_frames: std::cell::RefCell<crate::det::HashMap<c_int, std::collections::VecDeque<i32>>>,
     /// Orders over the churn gate (`order`): any one ends the game
     pub churn: std::cell::Cell<u32>,
+    /// Each unit's last build orders (frame, kind, place) since a building of its own last stood (`build`,
+    /// `building_stands`), no more than the gate reads; dropped with the unit (`forget_unit`)
+    builds_open: std::cell::RefCell<crate::det::HashMap<c_int, std::collections::VecDeque<(i32, c_int, Vec3)>>>,
+    /// The place of the build each unit was last sent (`build`): its order in the queue is told by kind and place. Told by
+    /// the kind alone, the Construction Bot #1980's Solar at (2712,5688), still in its queue, read as the next one
+    /// arrived 11 frames after it was sent; the engine's idle for the old one then dropped the new job, and the pick
+    /// sent it again (sim idle41 f=17914-17942, the unfinished stop at 10:25). Dropped with the unit (`forget_unit`)
+    build_sent: std::cell::RefCell<crate::det::HashMap<c_int, Vec3>>,
+    /// Orders to a place off the map (`inside`): any one ends the game
+    pub outside: std::cell::Cell<u32>,
+    /// Builds over the unfinished gate (`build`): any one ends the game
+    pub unfinished: std::cell::Cell<u32>,
     /// The frame each wait in `orders_sent` began, and the slowest an order has taken to arrive (the Brain's
     /// `order_delay`, measured): an order other than a build whose queue has not changed once it is older than that
     /// arrived as the queue it replaced (a move resent to the place it had) or was lost, and reading the queue again
@@ -190,6 +309,13 @@ pub struct Game {
     sent_at: std::cell::RefCell<crate::det::HashMap<c_int, i32>>,
     /// The frame of the last order sent to each unit of ours, kept while it lives (`order_came_after`)
     last_sent: std::cell::RefCell<crate::det::HashMap<c_int, i32>>,
+    /// The frame of the order before that one (`sent_before`), kept as long
+    sent_prev: std::cell::RefCell<crate::det::HashMap<c_int, i32>>,
+    /// The orders sent to each unit that may still be in its queue, by the frame sent and the kind (command topic):
+    /// those younger than the slowest arrival measured, and the frame's before them, which they replace as they arrive;
+    /// and the kind the engine last told done (`own_order_done`)
+    sent_kind: std::cell::RefCell<crate::det::HashMap<c_int, Vec<(i32, c_int)>>>,
+    done_kind: std::cell::RefCell<crate::det::HashMap<c_int, c_int>>,
     /// orders given to units since the rate line last took them (`[ANV-RATE] orders=`)
     orders_n: std::cell::Cell<u32>,
     /// the same orders by the part that gave them (`tape::scope`), for `[ANV-RATE] orders_by=`
@@ -199,6 +325,24 @@ pub struct Game {
     /// each look at a builder's head, 11,340 of 11,344 a game minute were the answer already had (rs275 replayed with the
     /// finished orders told, 23:00: `Unit_getCurrentCommands@cv.head`)
     count_seen: std::cell::RefCell<crate::det::HashMap<c_int, i32>>,
+    /// the units hit, or that landed a hit, since the last world read (`take_hits` empties it there)
+    hits_told: std::cell::RefCell<std::collections::BTreeSet<c_int>>,
+    /// A builder's pick under way (`Brain::pick_next`): the flag that cuts it and the frame it began. While set, a fact
+    /// the world read has not read is never asked by the decision: it is written in `wants`, the pick is cut, and the next
+    /// frame's world read answers it (`answer_wants`) before the pick goes on
+    asking: std::cell::RefCell<Option<(std::rc::Rc<std::cell::Cell<bool>>, i32)>>,
+    /// The facts a cut pick waits for, taken whole by `answer_wants`
+    wants: std::cell::RefCell<Vec<Want>>,
+    /// how many facts the pick under way has waited for, and the last of them (`[ANV-CUTS]`): a pick that asks the same
+    /// one again and again ended the game unseen (sim vs3 f=24587: 43 attempts over 46 frames, its builder idle)
+    waited: std::cell::RefCell<(u32, String)>,
+    /// The wreck lists read for the pick under way, by centre and radius; emptied when a pick begins
+    feats_read: std::cell::RefCell<Vec<((u32, u32, u32), Vec<c_int>)>>,
+    /// The wrecks the pick under way was told are gone (`feature_facts`): its list was read before they went. Not kept,
+    /// a pick would ask for the same gone wreck at every retry. Read from the code; no game has shown it: sim cal17_15
+    /// f=24136-24224 searched one order 86 times, cause not traced, and no pick looped in cal18_1-16 without this
+    feats_gone: std::cell::RefCell<Vec<c_int>>,
+    start_close: std::cell::OnceCell<f32>,
     /// A unit born in a lab and not yet ordered out: the lab's yard (centre, half width, half depth) and the point
     /// past its exit (`born_in`, `leave`). Bounded by the units alive: taken at the unit's first order, or at its death
     pads: std::cell::RefCell<crate::det::HashMap<c_int, (Vec3, f32, f32, Vec3)>>,
@@ -288,7 +432,7 @@ impl Game {
             res_e: 1,
             frame: 0,
             ids: vec![0; 32768],
-            build_seen: Default::default(),
+            sites: Default::default(),
             wind_seen: std::cell::Cell::new((-1, 0.0, 0.0, 0)),
             wind_h: std::cell::Cell::new(0.0),
             wind_walk: std::sync::OnceLock::new(),
@@ -300,11 +444,21 @@ impl Game {
             econ_seen: Default::default(),
             team_seen: Default::default(),
             storage_seen: Default::default(),
+            storage_old: Default::default(),
             moving_seen: Default::default(),
+            looks: Default::default(),
+            queue_kept: Default::default(),
             unit_seen: Default::default(),
             def_moves: Default::default(),
             orders_seen: Default::default(),
             count_seen: Default::default(),
+            hits_told: Default::default(),
+            asking: Default::default(),
+            wants: Default::default(),
+            waited: Default::default(),
+            feats_read: Default::default(),
+            feats_gone: Default::default(),
+            start_close: Default::default(),
             pads: Default::default(),
             orders_last: Default::default(),
             mm_level: Default::default(),
@@ -312,8 +466,15 @@ impl Game {
             orders_sent: Default::default(),
             order_frames: Default::default(),
             churn: Default::default(),
+            builds_open: Default::default(),
+            build_sent: Default::default(),
+            outside: Default::default(),
+            unfinished: Default::default(),
             sent_at: Default::default(),
             last_sent: Default::default(),
+            sent_prev: Default::default(),
+            sent_kind: Default::default(),
+            done_kind: Default::default(),
             orders_n: Default::default(),
             orders_by: Default::default(),
             order_delay: Default::default(),
@@ -321,6 +482,10 @@ impl Game {
             fres_seen: Default::default(),
             feature_seen: Default::default(),
             feature_blocking: Default::default(),
+            commanded: Default::default(),
+            acts: Default::default(),
+            told: Default::default(),
+            order_at: Default::default(),
         };
         g.team = cb!(g, Game_getMyTeam);
         g.ally = cb!(g, Game_getMyAllyTeam);
@@ -404,6 +569,17 @@ impl Game {
             if let Some(n) = self.count_seen.borrow_mut().remove(&u) {
                 before = before.or_else(|| Some(vec![(i32::MIN, Vec::new()); n.max(0) as usize]));
             }
+            // a move kept as the queue from the moment it was sent (`move_to`) is not yet what the engine has: taken as the
+            // queue before this order, the first read showed another one, the wait ended as if the order had arrived, and
+            // the empty queue was kept for the whole walk. A Scout #2638's route of 372 frames, its second leg queued behind
+            // the first, was replaced 180 frames in (sim vk1 f=24330-24510, the churn stop at 13:42). The queue before is then
+            // not known: the next full read tells it, or the wait runs out (`forget_econ`)
+            let delay = self.order_delay.get();
+            if self.sent_kind.borrow().get(&u).and_then(|k| k.last()).is_some_and(|o| {
+                o.1 == COMMAND_UNIT_MOVE && (delay <= 0 || self.frame - o.0 <= delay)
+            }) {
+                before = None;
+            }
             // a build is told by its own order in the queue (`-def`, the engine's id of a build order)
             let want = (topic == COMMAND_UNIT_BUILD)
                 .then(|| -unsafe { (*(data as *mut T as *const SBuildUnitCommand)).toBuildUnitDefId });
@@ -413,7 +589,14 @@ impl Game {
             let mut sent = self.orders_sent.borrow_mut();
             let e = sent.entry(u).or_insert((before, None));
             self.sent_at.borrow_mut().insert(u, self.frame);
-            self.last_sent.borrow_mut().insert(u, self.frame);
+            if let Some(p) = self.last_sent.borrow_mut().insert(u, self.frame) {
+                self.sent_prev.borrow_mut().insert(u, p);
+            }
+            let mut kinds = self.sent_kind.borrow_mut();
+            let k = kinds.entry(u).or_default();
+            let from = self.oldest_queued(k);
+            k.retain(|o| o.0 >= from);
+            k.push((self.frame, topic));
             if want.is_some() {
                 e.1 = want;
             }
@@ -428,15 +611,64 @@ impl Game {
         )
     }
 
+    /// Takes an order up to command instead of to the engine: it is sent by `Brain::carry_out`, or not at all. Every
+    /// order method starts here, so no part can reach a unit past command. The caller reads 0, as for an order taken.
+    #[track_caller]
+    fn hand_up(&self, u: i32, act: Act) -> i32 {
+        crate::cause::check_order(crate::tape::scope());
+        let from = self.told.borrow().get(&u).copied();
+        self.acts.borrow_mut().push(Handed { u, from, act, at: std::panic::Location::caller() });
+        0
+    }
+
+    /// Command holds an order of the unit's work, or a plant's next unit, until the round is whole (`Brain::carry_out`):
+    /// decided, and not sent yet
+    pub fn order_held(&self, u: c_int) -> bool {
+        self.acts.borrow().iter().any(|h| h.u == u && (h.queues() || matches!(h.act, Act::Produce(..))))
+    }
+
+    /// Sends one order handed up: the same method again, with the door open. Only `Brain::carry_out` calls it.
+    pub fn send(&self, h: &Handed) -> i32 {
+        self.commanded.set(true);
+        self.order_at.set(Some(h.at));
+        let u = h.u;
+        let ret = match h.act {
+            Act::Build(def, p, facing, opt) => self.build(u, def, p, facing, opt),
+            Act::Produce(at, def, opt) => self.produce(u, at, def, opt),
+            Act::Stop => self.stop(u),
+            Act::Move(p, opt) => self.move_to(u, p, opt),
+            Act::Fight(p, opt) => self.fight_to(u, p, opt),
+            Act::Patrol(p, opt) => self.patrol_to(u, p, opt),
+            Act::Attack(target, opt) => self.attack(u, target, opt),
+            Act::AttackArea(p, r, opt) => self.attack_area(u, p, r, opt),
+            Act::Guard(target, opt) => self.guard(u, target, opt),
+            Act::Repair(target, opt) => self.repair(u, target, opt),
+            Act::ReclaimUnit(target, opt) => self.reclaim_unit(u, target, opt),
+            Act::ReclaimFeature(f, opt) => self.reclaim_feature(u, f, opt),
+            Act::ReclaimArea(p, r, opt) => self.reclaim_area(u, p, r, opt),
+            Act::ResurrectFeature(f, opt) => self.resurrect_feature(u, f, opt),
+            Act::ResurrectArea(p, r, opt) => self.resurrect_area(u, p, r, opt),
+            Act::Dgun(target) => self.dgun(u, target),
+            Act::DgunPos(p) => self.dgun_pos(u, p),
+            Act::FireState(s) => self.fire_state(u, s),
+            Act::MoveState(s) => self.move_state(u, s),
+            Act::OnOff(on) => self.on_off(u, on),
+            Act::Custom(cmd, ref params, opt) => self.custom(u, cmd, params, opt),
+        };
+        self.order_at.set(None);
+        self.commanded.set(false);
+        ret
+    }
+
     /// An order to the engine, its content named (`what`) for the replay's order trail (`tape::note_order`)
     #[track_caller]
     fn order<T>(&self, u: c_int, topic: c_int, data: &mut T, what: impl FnOnce() -> String) -> c_int {
         // the line of the Brain that gave it (`#[track_caller]` through every order of Game): an order flood names its
         // sender's line, not only its part (gate, 15:00: 584 moves of `army.tick` from ten call sites)
-        let at = std::panic::Location::caller();
+        let at = self.order_at.get().unwrap_or_else(|| std::panic::Location::caller());
         // given for an event and inside the one decision round (`cause`; owner, 2026-12-12, hard rules)
         crate::cause::check_order(crate::tape::scope());
-        // at most `CHURN_N` orders to one unit in a game minute, a hard gate (owner, 2026-12-11: "add a gate that will
+        // at most `CHURN_GATE` orders to one unit in a game minute, a hard gate (owner, 2026-12-11: "add a gate that will
         // slap you over fingers when you add more than 10 commands per minute - make it end the game instatnly, hard
         // gate"). v1a52 20:14-22:48: our fighters took 16.6 orders a minute each, a new place about every second (median
         // 32 frames apart, 90% of them over 100 away from the last), and died beside 3x their armed metal; a 1v1 winner's
@@ -448,14 +680,14 @@ impl Game {
             let mut m = self.order_frames.borrow_mut();
             let q = m.entry(u).or_default();
             q.push_back(self.frame);
-            if q.len() > CHURN_N {
+            if q.len() > CHURN_GATE {
                 let first = q.pop_front().unwrap_or(self.frame);
                 if self.frame - first < CHURN_FRAMES {
                     self.churn.set(self.churn.get() + 1);
                     let line = format!(
                         "[ANV-CHURN] f={} u={u} {} orders in {} frames, the last {topic} {} ~{}:{}",
                         self.frame,
-                        CHURN_N + 1,
+                        CHURN_GATE + 1,
                         self.frame - first,
                         what(),
                         at.file().rsplit(['/', '\\']).next().unwrap_or(""),
@@ -505,8 +737,85 @@ impl Game {
     /// are weighed, so a gone one kept is never offered; its id given to another feature is told when it is weighed
     /// (`feature_left`: more share, or another place). Bounded by the engine's feature ids, which it gives out again
     pub fn features_in(&mut self, p: Vec3, r: f32, _sees: impl Fn(Vec3) -> bool) -> Vec<c_int> {
+        let key = (p.x.to_bits(), p.z.to_bits(), r.to_bits());
+        if self.asking.borrow().is_some() {
+            if let Some(x) = self.feats_read.borrow().iter().find(|x| x.0 == key) {
+                return x.1.clone();
+            }
+        }
+        if self.wait_for(|| Want::Wrecks(p, r)) {
+            return Vec::new();
+        }
         let mut a = p.arr();
-        self.list(move |g, ids, n| cb!(g, getFeaturesIn, a.as_mut_ptr(), r, false, ids, n))
+        let v = self.list(move |g, ids, n| cb!(g, getFeaturesIn, a.as_mut_ptr(), r, false, ids, n));
+        if self.asking.borrow().is_some() {
+            self.feats_read.borrow_mut().push((key, v.clone()));
+        }
+        v
+    }
+    /// A pick begins or goes on (`Some`: the flag that cuts it, the frame it began) or ends (`None`)
+    pub fn ask_for(&self, pick: Option<(std::rc::Rc<std::cell::Cell<bool>>, i32)>) {
+        *self.asking.borrow_mut() = pick;
+    }
+    /// A new pick begins: the wrecks are looked at afresh for it
+    pub fn fresh_pick(&self) {
+        self.feats_read.borrow_mut().clear();
+        self.feats_gone.borrow_mut().clear();
+        self.wants.borrow_mut().clear();
+        *self.waited.borrow_mut() = Default::default();
+    }
+    /// What the pick under way has waited for, in words (`[ANV-CUTS]`)
+    pub fn waited(&self) -> String {
+        let w = self.waited.borrow();
+        if w.0 == 0 { "no fact".to_string() } else { format!("{} facts, the last {}", w.0, w.1) }
+    }
+    /// Whether a pick that can be cut is under way outside the world read
+    pub fn picking(&self) -> bool {
+        self.asking.borrow().is_some() && !crate::cause::reading()
+    }
+    /// Whether a decision must wait for this fact: outside the world read, in a pick that can be cut. It is written down
+    /// and the pick is cut; what the caller gets back stands for "not known yet" and is thrown away with the cut
+    fn wait_for(&self, want: impl FnOnce() -> Want) -> bool {
+        if crate::cause::reading() {
+            return false;
+        }
+        let asking = self.asking.borrow();
+        let Some((cut, _)) = asking.as_ref() else { return false };
+        cut.set(true);
+        let want = want();
+        {
+            let mut w = self.waited.borrow_mut();
+            *w = (w.0 + 1, format!("{want:?}"));
+        }
+        self.wants.borrow_mut().push(want);
+        true
+    }
+    /// The world read's answers to what the cut pick waits for, each kept where its asker looks. Called in a `Reader`,
+    /// with the pick set (`ask_for`)
+    pub fn answer_wants(&mut self) {
+        let wants = std::mem::take(&mut *self.wants.borrow_mut());
+        for w in wants {
+            match w {
+                // with each wreck's own facts, which weighing it needs next
+                Want::Wrecks(p, r) => {
+                    for x in self.features_in(p, r, |_| true) {
+                        self.feature_kept(x);
+                    }
+                }
+                Want::Wreck(x) => {
+                    self.feature_kept(x);
+                }
+                Want::WreckLeft(x) => {
+                    self.feature_left(x);
+                }
+                Want::WreckUnit(x) => {
+                    self.feature_rez_def(x);
+                }
+                Want::Queue(u) => {
+                    self.unit_orders(u);
+                }
+            }
+        }
     }
     /// What a unit is: read once while it lives (`UnitFacts`). Asked at every event that named it, 1,768 of 1,799 a game
     /// minute were the answer already had (rs275 replayed, 23:00, `Unit_getDef`); a unit not yet known (-1) is asked again
@@ -552,6 +861,11 @@ impl Game {
         }
         v
     }
+    /// A unit's place read again though this world read has it: what it was told moved it since (the idle at its walk's end)
+    pub fn unit_pos_now(&self, u: c_int) -> Vec3 {
+        self.moving_seen.borrow_mut().remove(&(3, u));
+        self.unit_pos(u)
+    }
     /// One of ours that can't move: its place and velocity never change (an enemy's read place on radar carries the
     /// radar's drifting error, so only ours). Its def's mobility is a def fact, read once
     fn stands(&self, u: c_int) -> bool {
@@ -595,6 +909,7 @@ impl Game {
     /// `attacker->AddExperience`), so the unit hit keeps its most health. Let go on both sides of every hit, it was
     /// asked again 222 of 302 times the answer it had (gate11 replayed, 23:00, `Unit_getMaxHealth@w.refresh`)
     pub fn forget_hp(&self, u: c_int, landed: bool) {
+        self.hits_told.borrow_mut().insert(u);
         if let Some(f) = self.unit_seen.borrow_mut().get_mut(&u) {
             f.settled[4] = None;
             if landed {
@@ -602,23 +917,25 @@ impl Game {
             }
         }
     }
+    /// The units hit, or that landed a hit, since the last world read: taken by it, to read their health again
+    pub fn take_hits(&self) -> std::collections::BTreeSet<c_int> {
+        std::mem::take(&mut *self.hits_told.borrow_mut())
+    }
     /// A unit's moving state, kept for the frame (`moving_seen`), or until the engine tells it changed (`settle`)
     fn moving(&self, kind: u8, u: c_int, read: impl FnOnce() -> Vec3) -> Vec3 {
         if let Some(v) = self.unit_seen.borrow().get(&u).and_then(|f| f.settled[kind as usize]) {
             return v;
         }
         if let Some(v) = {
-            let mut c = self.moving_seen.borrow_mut();
-            if c.0 != self.frame {
-                c.0 = self.frame;
-                c.1.clear();
-            }
-            c.1.get(&(kind, u)).copied()
+            // read anew only by the world read (`cause::reading`); asked elsewhere, the answer it kept: one entity reads the
+            // world and the rest decide on what it read
+            let look = self.looks.get();
+            self.moving_seen.borrow().get(&(kind, u)).filter(|x| x.0 == look || !crate::cause::reading()).map(|x| x.1)
         } {
             return v;
         }
         let v = read();
-        self.moving_seen.borrow_mut().1.insert((kind, u), v);
+        self.moving_seen.borrow_mut().insert((kind, u), (self.looks.get(), v));
         v
     }
     pub fn unit_vel(&self, u: c_int) -> Vec3 {
@@ -746,11 +1063,57 @@ impl Game {
             cb!(self, Unit_getStockpileQueued, u),
         )
     }
-    /// The unit's queued orders: (command id, params).
+    /// The world read begins: the moving state kept since the one before is let go, all but what this update's events read
+    pub fn begin_read(&self) {
+        let look = self.looks.get();
+        self.moving_seen.borrow_mut().retain(|_, x| x.0 == look);
+    }
+    /// The queues that may have changed since they were read (an order of ours on its way, an event of the unit), read
+    /// again by the world read for everyone: whole where they were known whole, else the length
+    pub fn read_queues(&self) {
+        let old: Vec<(c_int, bool)> = self
+            .queue_kept
+            .borrow()
+            .iter()
+            .filter(|(u, _)| !self.orders_seen.borrow().contains_key(u))
+            .filter(|(u, k)| k.1.is_some() || !self.count_seen.borrow().contains_key(u))
+            .map(|(&u, k)| (u, k.1.is_some()))
+            .collect();
+        for (u, whole) in old {
+            if whole {
+                self.unit_orders(u);
+            } else {
+                self.unit_order_count(u);
+            }
+        }
+    }
+    /// The unit's queued orders: (command id, params). Outside the world read, as last read (`queue_kept`)
     pub fn unit_orders(&self, u: c_int) -> Vec<(i32, Vec<f32>)> {
         if let Some(v) = self.orders_seen.borrow().get(&u) {
             return v.clone();
         }
+        if !crate::cause::reading() {
+            let kept = self.queue_kept.borrow();
+            match kept.get(&u) {
+                Some((_, Some(v))) => return v.clone(),
+                Some((0, None)) => return Vec::new(),
+                // known by its length at most: the world read takes it whole from now on (`read_queues`), and a pick
+                // under way waits for it. No order is known of it till then
+                k => {
+                    let n = k.map_or(0, |k| k.0);
+                    drop(kept);
+                    self.queue_kept.borrow_mut().insert(u, (n, Some(Vec::new())));
+                    self.wait_for(|| Want::Queue(u));
+                    return Vec::new();
+                }
+            }
+        }
+        let v = self.unit_orders_new(u);
+        self.queue_kept.borrow_mut().insert(u, (v.len() as i32, Some(v.clone())));
+        v
+    }
+    /// The queue asked of the engine, and the waits it ends (`orders_sent`)
+    fn unit_orders_new(&self, u: c_int) -> Vec<(i32, Vec<f32>)> {
         let last = self.orders_last.borrow_mut().remove(&u).filter(|l| l.len() != 1);
         if let Some(l) = last.filter(|l| cb!(self, Unit_getCurrentCommands, u).max(0) as usize == l.len()) {
             self.orders_seen.borrow_mut().insert(u, l.clone());
@@ -761,7 +1124,11 @@ impl Game {
         let mut sent = self.orders_sent.borrow_mut();
         match sent.get_mut(&u) {
             Some((_, Some(id))) => {
-                if v.iter().any(|o| o.0 == *id) {
+                // its own order: the kind at the place sent (`build_sent`)
+                let at = self.build_sent.borrow().get(&u).copied();
+                if v.iter().any(|o| {
+                    o.0 == *id && at.is_none_or(|p| o.1.len() < 3 || ((o.1[0] - p.x).abs() < 1.0 && (o.1[2] - p.z).abs() < 1.0))
+                }) {
                     sent.remove(&u);
                 }
             }
@@ -833,6 +1200,17 @@ impl Game {
         if let Some(e) = sent.get_mut(&u).filter(|x| x.1.is_none()) {
             e.0 = None;
         }
+        // - and a move, kept as the unit's queue from the moment it is sent (`move_to`): an event told before it can have
+        // arrived is the order before's, so it is waited for from here as any other. With the kept queue dropped alone, the
+        // unit read as one with no order: the Pawn #2954 ended a walk with its next one 30 frames on its way, and the army's
+        // rest sent it on a patrol over that walk, twice in a minute (sim idle35 f=17077-17107 and 17707-17737, the churn
+        // stop at 10:27). Its own end is told apart by `Brain::on_idle` (`own_order_done`)
+        let delay = self.order_delay.get();
+        let last = self.sent_kind.borrow().get(&u).and_then(|k| k.last().copied());
+        if let Some((f0, _)) = last.filter(|o| o.1 == COMMAND_UNIT_MOVE && delay > 0 && self.frame - o.0 <= delay) {
+            sent.entry(u).or_insert((None, None));
+            self.sent_at.borrow_mut().insert(u, f0);
+        }
     }
     /// The brain gave a sent build up (read as lost, or the builder given another job): its queue is no longer read at
     /// every update for it. Waited for until an event, one never taken was read at every update for as long as the
@@ -846,11 +1224,18 @@ impl Game {
     /// A unit died or changed hands: its id may come back as another unit
     pub fn forget_unit(&self, u: c_int) {
         self.unit_seen.borrow_mut().remove(&u);
+        self.moving_seen.borrow_mut().retain(|k, _| k.1 != u);
+        self.queue_kept.borrow_mut().remove(&u);
         self.pads.borrow_mut().remove(&u);
         self.orders_sent.borrow_mut().remove(&u);
         self.last_sent.borrow_mut().remove(&u);
+        self.sent_prev.borrow_mut().remove(&u);
+        self.sent_kind.borrow_mut().remove(&u);
+        self.done_kind.borrow_mut().remove(&u);
         self.orders_last.borrow_mut().remove(&u);
         self.order_frames.borrow_mut().remove(&u);
+        self.builds_open.borrow_mut().remove(&u);
+        self.build_sent.borrow_mut().remove(&u);
     }
     /// Nothing of ours or the engine's queue has set the unit going since `f0`: no order on its way, the last one sent
     /// arrived before `f0` (sent longer than the slowest arrival measured before it; none measured, it may not have), and
@@ -870,16 +1255,74 @@ impl Game {
     pub fn order_on_way(&self, u: c_int) -> bool {
         self.orders_sent.borrow().contains_key(&u)
     }
+    /// The order sent to the unit has arrived and is done: no longer waited for (`Brain::on_idle`, the idle that is its own)
+    pub fn order_over(&self, u: c_int) {
+        self.orders_sent.borrow_mut().remove(&u);
+    }
+    /// The engine told an order of the unit done, of this kind (-1: a tape from before the kind was taped)
+    pub fn order_done(&self, u: c_int, kind: c_int) {
+        self.done_kind.borrow_mut().insert(u, kind);
+    }
+    /// The frame sent of the oldest order that may still be in a unit's queue: the last one surely arrived replaced those
+    /// before it. With no arrival measured yet, none is sure
+    fn oldest_queued(&self, sent: &[(i32, c_int)]) -> i32 {
+        let delay = self.order_delay.get();
+        sent.iter().map(|o| o.0).filter(|f| delay > 0 && f + delay <= self.frame).max().unwrap_or(i32::MIN)
+    }
+    /// The order done last is the last one sent: it is of that kind, and no earlier one that may still have been in the
+    /// queue is. Looked at one order back alone, the commander's Solar done at f=1202 read as the end of the extractor
+    /// sent that frame behind a step aside (build, move, build): the new job was dropped (sim idle17, 13 units at 5:00
+    /// against 42). Parted where none was on its way, the same: the Solar's end changed the queue, and the step aside read
+    /// as arrived by it (sim idle18). The engine
+    /// tells the order it popped, then the idle if that emptied the queue (Recoil `CCommandAI::FinishCommand`), so read at
+    /// an idle this is the order that emptied it
+    pub fn own_order_done(&self, u: c_int) -> bool {
+        let done = self.done_kind.borrow().get(&u).copied().unwrap_or(-1);
+        done >= 0
+            && self.sent_kind.borrow().get(&u).is_some_and(|k| {
+                let from = self.oldest_queued(k);
+                k.last().is_some_and(|o| o.1 == done) && k.iter().filter(|o| o.0 >= from && o.1 == done).count() == 1
+            })
+    }
+    /// The last order sent to the unit is a walk: where it stands can tell that order done, as no other kind's can
+    /// (the kinds sent are kept by their topic, not by the engine's command id)
+    pub fn walk_sent_last(&self, u: c_int) -> bool {
+        self.sent_kind.borrow().get(&u).and_then(|k| k.last()).is_some_and(|o| o.1 == COMMAND_UNIT_MOVE)
+    }
+    /// The unit has not left the yard of the lab that made it: its first order goes behind a walk out (`leave`)
+    pub fn on_pad(&self, u: c_int) -> bool {
+        self.pads.borrow().get(&u).is_some_and(|&(yard, hx, hz, _)| {
+            let p = self.moving_seen.borrow().get(&(3, u)).map_or(yard, |x| x.1);
+            (p.x - yard.x).abs() <= hx && (p.z - yard.z).abs() <= hz
+        })
+    }
     /// A build sent to the unit is still on its way: an idle told now is the engine's for the order before it
     pub fn build_on_way(&self, u: c_int) -> bool {
         self.orders_sent.borrow().get(&u).is_some_and(|e| e.1.is_some())
     }
-    /// An order sent to the unit after frame `f0` is no longer waited for (arrived, or past the slowest arrival): one
-    /// unit's orders arrive in the order sent, so any sent to it at or before `f0` has arrived or never will
     /// The frame the last order of ours to the unit was sent
     pub fn last_sent_at(&self, u: c_int) -> Option<i32> {
         self.last_sent.borrow().get(&u).copied()
     }
+    /// Whether the unit's minute has room for an order it does not need, one sent over another still under way. It takes at
+    /// most `CHURN_N` a minute, and one whose order ends has to be given the next at once, so the orders that ended early
+    /// in the last minute (the next sent within `stands` frames, sooner than any order is replaced) are looked for again
+    /// in this one, and only what they leave is free. A hold of 10 s alone left none: a short walk and the guard after it
+    /// were two orders every 390 frames to a bomber #5732, 11 in 1,725 (sim vn8 f=34515-36240, the churn
+    /// stop at 20:08; 4,653 of the 6,667 orders replaced within 10 s in sims vn1-vn12 were such walks)
+    pub fn order_room(&self, u: c_int, stands: i32) -> bool {
+        let m = self.order_frames.borrow();
+        let Some(q) = m.get(&u) else { return true };
+        let sent = q.iter().filter(|&&f| self.frame - f < CHURN_FRAMES).count();
+        let early = q.iter().zip(q.iter().skip(1)).filter(|(a, b)| self.frame - **a < CHURN_FRAMES && **b - **a < stands).count();
+        sent + early < CHURN_N
+    }
+    /// The frame the order of ours before its last one was sent
+    pub fn sent_before(&self, u: c_int) -> Option<i32> {
+        self.sent_prev.borrow().get(&u).copied()
+    }
+    /// An order sent to the unit after frame `f0` is no longer waited for (arrived, or past the slowest arrival): one
+    /// unit's orders arrive in the order sent, so any sent to it at or before `f0` has arrived or never will
     pub fn order_came_after(&self, u: c_int, f0: i32) -> bool {
         self.last_sent.borrow().get(&u).is_some_and(|&f| f > f0) && !self.orders_sent.borrow().contains_key(&u)
     }
@@ -917,6 +1360,16 @@ impl Game {
         if let Some(&n) = self.count_seen.borrow().get(&u) {
             return n;
         }
+        if !crate::cause::reading() {
+            if let Some(k) = self.queue_kept.borrow().get(&u) {
+                return k.0;
+            }
+            // never read: the world read takes it from now on (`read_queues`), and a pick under way waits for it. No
+            // order is known of it till then
+            self.queue_kept.borrow_mut().insert(u, (0, None));
+            self.wait_for(|| Want::Queue(u));
+            return 0;
+        }
         // a build waited for is told only by the queue's content: counted alone, the wait never ended and the count was
         // let go and read again at every update for good, a lab's for its whole life (gate02 replayed, 18:00:
         // `Unit_getCurrentCommands@cv.head` 1,424 of 1,426 the answer it had)
@@ -925,6 +1378,14 @@ impl Game {
         }
         let n = cb!(self, Unit_getCurrentCommands, u);
         self.count_seen.borrow_mut().insert(u, n);
+        // of another length than the orders kept, those are no longer its queue
+        {
+            let mut kept = self.queue_kept.borrow_mut();
+            let k = kept.entry(u).or_insert((n, None));
+            if k.0 != n {
+                *k = (n, None);
+            }
+        }
         // a queue of another length than before the order has it (one of the same length is told by a full read or an event)
         let mut sent = self.orders_sent.borrow_mut();
         if sent.get(&u).is_some_and(|(b, want)| want.is_none() && b.as_ref().is_some_and(|b| b.len() as i32 != n)) {
@@ -946,9 +1407,13 @@ impl Game {
     /// 428,090, Unit_getVel's 261,513, Unit_getHealth's 61,078, the queues', the features'). Let go at every event
     /// before, the economy was asked 1.7 times an update, 98% the same (rs275 replayed, 23:00: `Economy_getStorage@eco`
     /// 2,974 of 2,986)
+    /// The stores and the moving state are let go by the next world read itself (`econ`, `moving`): between two reads
+    /// everyone decides on what the last one kept. Marked old here (a frame that never is), not told by the frame alone:
+    /// the brain's setup and the first update are both frame 0, and the store read before the engine gave the start's
+    /// metal was kept for the first decision (v1a42 replayed: `startMetal=0`, the live game's 1000)
     pub fn forget_econ(&self) {
-        self.econ_seen.borrow_mut().1.clear();
-        self.moving_seen.borrow_mut().1.clear();
+        self.econ_seen.borrow_mut().0 = i32::MIN;
+        self.looks.set(self.looks.get().wrapping_add(1));
         // a game that tells its finished orders tells every change of a queue but ours; one that has not yet (a tape
         // recorded before the event was read) has the queues read again at every event as before
         if !self.orders_told.get() {
@@ -961,10 +1426,18 @@ impl Game {
             // Extractor waited 900 frames) ends here too
             let delay = self.order_delay.get();
             if delay > 0 {
+                // and the queue is read once more then: what was read during the wait is the queue from before the order
+                // (sim vk1 f=24330: read empty 15 and 30 frames after the send, the order in at 31)
                 let at = self.sent_at.borrow();
+                let (mut seen, mut count) = (self.orders_seen.borrow_mut(), self.count_seen.borrow_mut());
                 self.orders_sent.borrow_mut().retain(|u, e| {
                     let wait = if e.1.is_some() { 2 * delay } else { delay };
-                    at.get(u).is_none_or(|&f0| self.frame - f0 <= wait)
+                    let on = at.get(u).is_none_or(|&f0| self.frame - f0 <= wait);
+                    if !on {
+                        seen.remove(u);
+                        count.remove(u);
+                    }
+                    on
                 });
             }
             self.sent_at.borrow_mut().retain(|u, _| self.orders_sent.borrow().contains_key(u));
@@ -980,8 +1453,9 @@ impl Game {
         }
     }
     fn econ(&self, kind: u8, res: c_int, read: impl FnOnce() -> f32) -> f32 {
+        // read anew only by the world read, as `moving`
         let mut c = self.econ_seen.borrow_mut();
-        if c.0 != self.frame {
+        if c.0 != self.frame && crate::cause::reading() {
             c.0 = self.frame;
             c.1.clear();
         }
@@ -994,7 +1468,7 @@ impl Game {
     fn team_flow(&self, kind: u8, res: c_int, read: impl FnOnce() -> f32) -> f32 {
         let at = (self.frame - 1).div_euclid(TEAM_UPDATE);
         let mut c = self.team_seen.borrow_mut();
-        if c.0 != at {
+        if c.0 != at && crate::cause::reading() {
             c.0 = at;
             c.1.clear();
         }
@@ -1013,6 +1487,10 @@ impl Game {
     /// them. Read at every update it was asked, 2,702 of 2,710 a game minute were the answer had (rs275 replayed, 24:00,
     /// `Economy_getStorage@eco`)
     pub fn storage(&self, res: c_int) -> f32 {
+        if self.storage_old.get() && crate::cause::reading() {
+            self.storage_old.set(false);
+            self.storage_seen.borrow_mut().clear();
+        }
         if let Some(&v) = self.storage_seen.borrow().get(&res) {
             return v;
         }
@@ -1020,8 +1498,23 @@ impl Game {
         self.storage_seen.borrow_mut().insert(res, v);
         v
     }
+    /// The stores' size changed: the next world read asks it again, the size known serves until then
     pub fn forget_storage(&self) {
-        self.storage_seen.borrow_mut().clear();
+        self.storage_old.set(true);
+    }
+    /// The stores and flows of both resources and the wind, read once by the world read for everyone (`Brain::on_frame_in`,
+    /// `w.econ`): asked by each part as it came to them, pick, safety, the mex and the 5 s log each read the engine
+    /// (v1a42 replayed to 3:00: 4,773 questions outside the world read)
+    pub fn read_econ(&self) {
+        for r in [self.res_m, self.res_e] {
+            self.current(r);
+            self.income(r);
+            self.usage(r);
+            self.pull(r);
+            self.storage(r);
+        }
+        self.wind_now();
+        self.mm_level();
     }
     pub fn pull(&self, res: c_int) -> f32 {
         self.team_flow(4, res, || cb!(self, Economy_getPull, res))
@@ -1075,6 +1568,7 @@ impl Game {
         }
     }
     /// The heightmap's vertices ((width+1) x (height+1), row by row), read once: the ground does not change height
+    /// in what the engine answers us (`build::Sites::lands`)
     /// (empty when the engine gives none: then each point is asked)
     fn corners(&self) -> std::cell::Ref<'_, Vec<f32>> {
         if self.corners.borrow().is_none() {
@@ -1110,10 +1604,10 @@ impl Game {
     pub fn wind(&self) -> (f32, f32) {
         self.facts().wind
     }
-    /// the wind's strength now, read from the engine once a frame
+    /// the wind's strength now, read from the engine once a world read, kept between
     pub fn wind_now(&self) -> f32 {
         let (f, w, sum, n) = self.wind_seen.get();
-        if f == self.frame {
+        if f == self.frame || (f >= 0 && !crate::cause::reading()) {
             return w;
         }
         let w = cb!(self, Map_getCurWind);
@@ -1176,6 +1670,10 @@ impl Game {
             n.as_ptr(),
             default
         )
+    }
+    /// The least distance the game allows between two players' starts: a fixed fact, read with the setup (`engine::start`)
+    pub fn start_close(&self) -> f32 {
+        *self.start_close.get_or_init(|| self.game_param("tooCloseToSpawn", 0.0))
     }
     /// A game rules param (`default` when the game sets none): BAR's start gadget publishes `tooCloseToSpawn`, the
     /// least distance between two players' starts
@@ -1246,38 +1744,142 @@ impl Game {
             })
             .clone()
     }
-    pub fn can_build_at(&self, def: c_int, p: Vec3, facing: i32) -> bool {
-        let key = (def, p.x.to_bits(), p.z.to_bits(), facing);
-        if let Some(&ok) = self.build_seen.borrow().get(&key) {
-            return ok;
+    /// What the build rule needs, read once at the start: each building kind's footprint, its yard and the ground it stands
+    /// on, and the features of the map a building needs (vents) or cannot move (rocks). A tape recorded before these were
+    /// asked answers the yards from the game's unit files and the vents from the sites it gave (`crate::build::offline`)
+    pub fn sites_load(&mut self, defs: &crate::defs::Defs) {
+        let (w, h) = self.map_size();
+        drop(self.corners());
+        // the map's features, all seen from the start (BAR `featureVisibility = 3`)
+        let ids = self.list(|g, ids, n| cb!(g, getFeatures, ids, n));
+        let mut s = self.sites.borrow_mut();
+        s.size((w / 8.0) as i32, (h / 8.0) as i32);
+        let offline = crate::build::offline_vents();
+        // the list's first entry stands for no kind (the engine's ids begin at 1): asked, it was five questions without an
+        // answer in every simulated game (vt4), which its `unanswered` gate stops at
+        for d in defs.all.iter().filter(|d| !d.mobile && d.id > 0) {
+            let n = (d.xsize * d.zsize).max(0);
+            let mut y = vec![0i16; n as usize];
+            let got = cb!(self, UnitDef_getYardMap, d.id, 0, y.as_mut_ptr(), n);
+            let yard = if got == n {
+                y.iter().map(|&x| x as u8).collect()
+            } else if offline.is_some() {
+                crate::build::offline_yard(&d.name, d.xsize, d.zsize)
+            } else {
+                Vec::new()
+            };
+            s.kinds.insert(
+                d.id,
+                crate::build::Kind {
+                    xs: d.xsize,
+                    zs: d.zsize,
+                    dif: cb!(self, UnitDef_getMaxHeightDif, d.id),
+                    min_water: d.min_water,
+                    max_water: cb!(self, UnitDef_getMaxWaterDepth, d.id),
+                    waterline: cb!(self, UnitDef_getWaterline, d.id),
+                    floats: d.floats,
+                    levels: cb!(self, UnitDef_isLevelGround, d.id),
+                    geo: d.need_geo,
+                    yard,
+                },
+            );
         }
-        let mut a = p.arr();
-        let ok = cb!(self, Map_isPossibleToBuildAt, def, a.as_mut_ptr(), facing);
-        self.build_seen.borrow_mut().insert(key, ok);
-        ok
+        // a feature def's facts asked once a def
+        let mut kinds: crate::det::HashMap<c_int, (bool, bool)> = Default::default();
+        let (mut vents, mut rocks) = (0, 0);
+        for f in ids {
+            let d = cb!(self, Feature_getDef, f);
+            if d < 0 {
+                continue;
+            }
+            let (geo, rock) = *kinds.entry(d).or_insert_with(|| {
+                (
+                    cb!(self, FeatureDef_isGeoThermal, d),
+                    cb!(self, FeatureDef_isBlocking, d) && !cb!(self, FeatureDef_isReclaimable, d),
+                )
+            });
+            if !geo && !rock {
+                continue;
+            }
+            let mut a = [0f32; 3];
+            cb!(self, Feature_getPosition, f, a.as_mut_ptr());
+            if geo {
+                s.vent(Vec3::of(a));
+                vents += 1;
+            }
+            if rock {
+                s.rock(Vec3::of(a), cb!(self, FeatureDef_getXSize, d), cb!(self, FeatureDef_getZSize, d));
+                rocks += 1;
+            }
+        }
+        if vents == 0 {
+            for p in offline.into_iter().flatten() {
+                s.vent(p);
+                vents += 1;
+            }
+        }
+        let bare = s.kinds.values().filter(|k| k.yard.is_empty()).count();
+        self.log(&format!("[ANV-SITES] building kinds={} without a yard map={bare} vents={vents} rocks={rocks}", s.kinds.len()));
+    }
+    /// Whether how a building of this def is turned changes the ground it takes (its facing is read as it lands)
+    pub fn build_turns(&self, def: c_int) -> bool {
+        self.sites.borrow().turns(def).unwrap_or(false)
+    }
+    /// A building went up or was seen: its ground is taken, and the searches that looked there are let go.
+    /// Nothing for a unit that moves, or a building held there already
+    pub fn lands(&self, u: c_int, def: c_int, pos: Vec3) {
+        let Some(turns) = self.sites.borrow().turns(def) else { return };
+        let facing = if turns { self.unit_facing(u) } else { 0 };
+        if self.sites.borrow().holds(u, def, pos, facing) {
+            return;
+        }
+        self.falls(u);
+        let reach = self.sites.borrow().reach(def);
+        self.sites.borrow_mut().lands(u, def, pos, facing);
+        self.forget_sites(pos, reach);
+    }
+    /// A building is gone: its ground is free, and the searches that looked there are let go
+    pub fn falls(&self, u: c_int) {
+        let Some((def, x, z)) = self.sites.borrow().place_of(u) else { return };
+        let reach = self.sites.borrow().reach(def);
+        self.sites.borrow_mut().falls(u);
+        self.forget_sites(Vec3::new(x, 0.0, z), reach);
+    }
+    /// One of ours is finished: an extractor's yard stands open from now on (`build::Sites::finished`)
+    pub fn yard_opens(&self, u: c_int) {
+        self.sites.borrow_mut().finished(u);
+    }
+    /// Offline (`decide --sites`): answer about sites as the engine does (`build::Sites::open`)
+    pub fn sites_as_engine(&self) {
+        self.sites.borrow_mut().open = Some(Vec::new());
+    }
+    /// What we hold as standing on a building's ground there, with `gap` squares round it (`decide --sites`)
+    pub fn stands_on(&self, def: c_int, p: Vec3, facing: i32, gap: i32) -> Vec<(c_int, c_int, f32, f32)> {
+        self.sites.borrow().on(def, p, facing, gap)
+    }
+    /// Whether the ground takes a building there, worked out from what we know (`crate::build`): no engine question
+    pub fn can_build_at(&self, def: c_int, p: Vec3, facing: i32) -> bool {
+        let (w, h) = self.map_size();
+        let c = self.corners();
+        let g = crate::build::Ground { c: &c, w: (w / 8.0) as i32, h: (h / 8.0) as i32 };
+        self.sites.borrow_mut().fits(&g, def, p, facing).is_some()
     }
 
-    /// Drop `can_build_at`'s answers for the sites within `reach` of `at`: something that blocks the ground (a
-    /// building, a wreck) came or went there. A site's answer is a fact of its ground, kept until then: dropped at every
-    /// unit created or gone anywhere, the extractor and expansion sites were asked again for the answer they had (vfy279
-    /// replayed, first minute: `isPossibleToBuildAt@plans.expand` 16532 of 16532, `@mex` 9220 of 9220)
-    pub fn forget_sites(&self, at: Vec3, reach: f32) {
-        self.build_seen.borrow_mut().retain(|k, _| {
-            let (x, z) = (f32::from_bits(k.1), f32::from_bits(k.2));
-            (x - at.x).hypot(z - at.z) > reach
-        });
+    /// Drop `find_build_site`'s answers that looked at ground within `reach` of `at`: a building came or went there
+    fn forget_sites(&self, at: Vec3, reach: f32) {
         // a search sees every site within its radius of its point
         self.site_seen.borrow_mut().retain(|k, _| {
             let (x, z, r) = (f32::from_bits(k.1), f32::from_bits(k.2), f32::from_bits(k.3));
             (x - at.x).hypot(z - at.z) > reach + r
         });
     }
-    /// Whether `find_build_site` has this answer already (no engine search)
+    /// Whether `find_build_site` has this answer already (no search)
     pub fn site_known(&self, def: c_int, p: Vec3, radius: f32, min_dist: i32, facing: i32) -> bool {
         let key = (def, p.x.to_bits(), p.z.to_bits(), radius.to_bits(), min_dist, facing);
         self.site_seen.borrow().contains_key(&key)
     }
-    /// The engine's nearest buildable site within `radius`, `min_dist` squares clear of other buildings; None if none.
+    /// The nearest buildable site within `radius`, `min_dist` squares clear of other buildings, worked out by us
+    /// (`crate::build`); None if none.
     pub fn find_build_site(
         &self,
         def: c_int,
@@ -1290,19 +1892,13 @@ impl Game {
         if let Some(&o) = self.site_seen.borrow().get(&key) {
             return o;
         }
-        let mut a = p.arr();
-        let mut o = [0f32; 3];
-        cb!(
-            self,
-            Map_findClosestBuildSite,
-            def,
-            a.as_mut_ptr(),
-            radius,
-            min_dist,
-            facing,
-            o.as_mut_ptr()
-        );
-        let found = if o[0] < 0.0 { None } else { Some(Vec3::of(o)) };
+        let (w, h) = self.map_size();
+        let at = {
+            let c = self.corners();
+            let g = crate::build::Ground { c: &c, w: (w / 8.0) as i32, h: (h / 8.0) as i32 };
+            self.sites.borrow_mut().nearest(&g, def, p, radius, min_dist, facing)
+        };
+        let found = at.map(|(x, z)| Vec3::new(x, self.elevation(x, z), z));
         self.site_seen.borrow_mut().insert(key, found);
         found
     }
@@ -1397,15 +1993,37 @@ impl Game {
         if let Some(x) = self.feature_seen.borrow().get(&f) {
             return Some(*x);
         }
+        if self.asking.borrow().is_some() && self.feats_gone.borrow().contains(&f) {
+            return None;
+        }
+        if self.wait_for(|| Want::Wreck(f)) {
+            return None;
+        }
         let def = cb!(self, Feature_getDef, f);
         if def < 0 {
+            if self.asking.borrow().is_some() {
+                self.feats_gone.borrow_mut().push(f);
+            }
             return None;
         }
         let mut a = [0f32; 3];
         cb!(self, Feature_getPosition, f, a.as_mut_ptr());
-        let x = FeatFacts { def, pos: Vec3::of(a), left: cb!(self, Feature_getReclaimLeft, f), left_frame: self.frame, rez: None };
+        // what it raises into, fixed while it lasts: left to the first weighing, the lab's wreck work asked it inside the
+        // decision (sim first_stop_self f=8550: features 2 and 3, the reader stop)
+        let rez = cb!(self, Feature_getResurrectDef, f);
+        let x = FeatFacts { def, pos: Vec3::of(a), left: cb!(self, Feature_getReclaimLeft, f), left_frame: self.frame, rez: Some(rez) };
         self.feature_seen.borrow_mut().insert(f, x);
+        // what its kind holds, read with it: the lab's wreck work weighs it inside the decision (`feature_held`)
+        self.fdef(def);
         Some(x)
+    }
+    /// The feature's content and share (`feature_kept`) and its place, from what the world read holds, never asked: one not
+    /// held was read and gone. For a decision outside a pick, which can't wait for a read (the lab's wreck work,
+    /// `Brain::reclaim_fills`)
+    pub fn feature_held(&self, f: c_int) -> Option<((f32, f32, f32, f32), Vec3)> {
+        let x = *self.feature_seen.borrow().get(&f)?;
+        let (m, e, t) = self.fdef(x.def);
+        Some(((m, e, t, x.left), x.pos))
     }
     pub fn feature_pos(&self, f: c_int) -> Vec3 {
         self.feature_facts(f).map_or(Vec3::new(0.0, 0.0, 0.0), |x| x.pos)
@@ -1417,6 +2035,13 @@ impl Game {
     fn feature_left(&self, f: c_int) -> f32 {
         let Some(x) = self.feature_facts(f) else { return 0.0 };
         if x.left_frame == self.frame {
+            return x.left;
+        }
+        // read since the pick under way began: the pick decides on that
+        if !crate::cause::reading() && self.asking.borrow().as_ref().is_some_and(|a| x.left_frame >= a.1) {
+            return x.left;
+        }
+        if self.wait_for(|| Want::WreckLeft(f)) {
             return x.left;
         }
         let left = cb!(self, Feature_getReclaimLeft, f);
@@ -1476,6 +2101,9 @@ impl Game {
         if let Some(r) = self.feature_seen.borrow().get(&f).and_then(|x| x.rez) {
             return r;
         }
+        if self.wait_for(|| Want::WreckUnit(f)) {
+            return -1;
+        }
         let r = cb!(self, Feature_getResurrectDef, f);
         if let Some(x) = self.feature_seen.borrow_mut().get_mut(&f) {
             x.rez = Some(r);
@@ -1499,7 +2127,8 @@ impl Game {
     /// the army 1,320 -> 617 metal. So the move out goes first and the order behind it, as a player's rally point does
     fn leave(&self, u: c_int) -> i16 {
         let Some((yard, hx, hz, exit)) = self.pads.borrow_mut().remove(&u) else { return 0 };
-        let p = self.unit_pos(u);
+        // where it stood at the last world read; not read yet, it is the newborn of this moment and stands in the yard
+        let p = self.moving_seen.borrow().get(&(3, u)).map_or(yard, |x| x.1);
         if (p.x - yard.x).abs() > hx || (p.z - yard.z).abs() > hz {
             return 0;
         }
@@ -1508,6 +2137,11 @@ impl Game {
     }
     #[track_caller]
     pub fn build(&self, u: c_int, def: c_int, p: Vec3, facing: i32, opt: i16) -> c_int {
+        if !self.commanded.get() {
+            return self.hand_up(u, Act::Build(def, p, facing, opt));
+        }
+        self.count_open(u, def, p);
+        self.build_sent.borrow_mut().insert(u, p);
         let mut a = p.arr();
         let mut c = SBuildUnitCommand {
             unitId: u,
@@ -1520,11 +2154,64 @@ impl Game {
         };
         self.order(u, COMMAND_UNIT_BUILD, &mut c, || format!("{u} {def} {p:?} {facing} {opt}"))
     }
+    /// The outside gate: a unit sent to walk, fight or patrol to a place off the map can never arrive, so it ends along
+    /// the edge, out of every fight. One such order is logged `[ANV-OUTSIDE]` and ends the game (`examples/play.rs`,
+    /// `tools/stop_gates.py` outside). 10 of the 12 sims vh1-12 gave some, vh4 2,160 of its 9,836, to x=36832 on a map
+    /// 8,192 wide, and none of them was seen by any gate
+    #[track_caller]
+    fn inside(&self, u: c_int, p: Vec3) {
+        let (w, h) = self.map_size();
+        if (0.0..=w).contains(&p.x) && (0.0..=h).contains(&p.z) {
+            return;
+        }
+        self.outside.set(self.outside.get() + 1);
+        let at = std::panic::Location::caller();
+        self.log(&format!(
+            "[ANV-OUTSIDE] f={} u={u} sent to ({:.0},{:.0}) on a map of {w:.0}x{h:.0} ~{}:{}",
+            self.frame,
+            p.x,
+            p.z,
+            at.file().rsplit(['/', '\\']).next().unwrap_or(""),
+            at.line()
+        ));
+    }
+    /// The unfinished gate (`UNFINISHED_N`): every build order to a unit counts, a resend too, until a building of its own
+    /// stands. One over the gate inside a game minute is logged with the orders it ran through and ends the game
+    /// (`examples/play.rs`, `tools/stop_gates.py` unfinished). sim first_stop_self 14:08-14:59: the commander sent
+    /// between a Sentry and a Solar nine times in 51 s, neither built
+    fn count_open(&self, u: c_int, def: c_int, p: Vec3) {
+        let mut m = self.builds_open.borrow_mut();
+        let q = m.entry(u).or_default();
+        q.push_back((self.frame, def, p));
+        if q.len() <= UNFINISHED_N {
+            return;
+        }
+        let span = self.frame - q[0].0;
+        if span < CHURN_FRAMES {
+            self.unfinished.set(self.unfinished.get() + 1);
+            let runs: Vec<String> = q.iter().map(|(f, d, p)| format!("{d}@{:.0},{:.0}:f{f}", p.x, p.z)).collect();
+            self.log(&format!(
+                "[ANV-UNFINISHED] f={} u={u} {} builds ordered in {span} frames, none finished: {}",
+                self.frame,
+                q.len(),
+                runs.join(" > ")
+            ));
+        }
+        q.pop_front();
+    }
+    /// A building of kind `def` stands at `p` (its half size `r`): whoever was ordered to build it has finished one, and
+    /// its count of unfinished builds begins anew
+    pub fn building_stands(&self, def: c_int, p: Vec3, r: f32) {
+        self.builds_open.borrow_mut().retain(|_, q| !q.iter().any(|(_, d, at)| *d == def && at.d2(&p) < r));
+    }
     /// A factory's order to make one unit: at the factory's own position and with no facing, as the engine's factory
     /// AI takes it (a made-up position made the order a no-op: rs010/rs011 labs ordered every 4 s built nothing).
     #[track_caller]
-    pub fn produce(&self, lab: c_int, def: c_int, opt: i16) -> c_int {
-        let mut a = self.unit_pos(lab).arr();
+    pub fn produce(&self, lab: c_int, at: Vec3, def: c_int, opt: i16) -> c_int {
+        if !self.commanded.get() {
+            return self.hand_up(lab, Act::Produce(at, def, opt));
+        }
+        let mut a = at.arr();
         let mut c = SBuildUnitCommand {
             unitId: lab,
             groupId: -1,
@@ -1538,6 +2225,9 @@ impl Game {
     }
     #[track_caller]
     pub fn stop(&self, u: c_int) -> c_int {
+        if !self.commanded.get() {
+            return self.hand_up(u, Act::Stop);
+        }
         let mut c = SStopUnitCommand {
             unitId: u,
             groupId: -1,
@@ -1548,6 +2238,10 @@ impl Game {
     }
     #[track_caller]
     pub fn move_to(&self, u: c_int, p: Vec3, opt: i16) -> c_int {
+        if !self.commanded.get() {
+            return self.hand_up(u, Act::Move(p, opt));
+        }
+        self.inside(u, p);
         self.pads.borrow_mut().remove(&u);
         let mut a = p.arr();
         let mut c = SMoveUnitCommand {
@@ -1575,6 +2269,10 @@ impl Game {
     }
     #[track_caller]
     pub fn fight_to(&self, u: c_int, p: Vec3, opt: i16) -> c_int {
+        if !self.commanded.get() {
+            return self.hand_up(u, Act::Fight(p, opt));
+        }
+        self.inside(u, p);
         self.pads.borrow_mut().remove(&u);
         let mut a = p.arr();
         let mut c = SFightUnitCommand {
@@ -1588,6 +2286,10 @@ impl Game {
     }
     #[track_caller]
     pub fn patrol_to(&self, u: c_int, p: Vec3, opt: i16) -> c_int {
+        if !self.commanded.get() {
+            return self.hand_up(u, Act::Patrol(p, opt));
+        }
+        self.inside(u, p);
         let mut a = p.arr();
         let mut c = SPatrolUnitCommand {
             unitId: u,
@@ -1600,6 +2302,9 @@ impl Game {
     }
     #[track_caller]
     pub fn attack(&self, u: c_int, target: c_int, opt: i16) -> c_int {
+        if !self.commanded.get() {
+            return self.hand_up(u, Act::Attack(target, opt));
+        }
         let mut c = SAttackUnitCommand {
             unitId: u,
             groupId: -1,
@@ -1611,6 +2316,9 @@ impl Game {
     }
     #[track_caller]
     pub fn attack_area(&self, u: c_int, p: Vec3, r: f32, opt: i16) -> c_int {
+        if !self.commanded.get() {
+            return self.hand_up(u, Act::AttackArea(p, r, opt));
+        }
         let mut a = p.arr();
         let mut c = SAttackAreaUnitCommand {
             unitId: u,
@@ -1624,6 +2332,9 @@ impl Game {
     }
     #[track_caller]
     pub fn guard(&self, u: c_int, target: c_int, opt: i16) -> c_int {
+        if !self.commanded.get() {
+            return self.hand_up(u, Act::Guard(target, opt));
+        }
         let mut c = SGuardUnitCommand {
             unitId: u,
             groupId: -1,
@@ -1635,6 +2346,9 @@ impl Game {
     }
     #[track_caller]
     pub fn repair(&self, u: c_int, target: c_int, opt: i16) -> c_int {
+        if !self.commanded.get() {
+            return self.hand_up(u, Act::Repair(target, opt));
+        }
         let mut c = SRepairUnitCommand {
             unitId: u,
             groupId: -1,
@@ -1646,6 +2360,9 @@ impl Game {
     }
     #[track_caller]
     pub fn reclaim_unit(&self, u: c_int, target: c_int, opt: i16) -> c_int {
+        if !self.commanded.get() {
+            return self.hand_up(u, Act::ReclaimUnit(target, opt));
+        }
         // reclaim takes health with no hit event: its kept health goes now, and is asked once a frame till it is gone
         self.forget_hp(target, false);
         self.unit_seen.borrow_mut().entry(target).or_default().reclaimed = true;
@@ -1660,6 +2377,9 @@ impl Game {
     }
     #[track_caller]
     pub fn reclaim_feature(&self, u: c_int, f: c_int, opt: i16) -> c_int {
+        if !self.commanded.get() {
+            return self.hand_up(u, Act::ReclaimFeature(f, opt));
+        }
         let mut c = SReclaimFeatureUnitCommand {
             unitId: u,
             groupId: -1,
@@ -1671,6 +2391,9 @@ impl Game {
     }
     #[track_caller]
     pub fn reclaim_area(&self, u: c_int, p: Vec3, r: f32, opt: i16) -> c_int {
+        if !self.commanded.get() {
+            return self.hand_up(u, Act::ReclaimArea(p, r, opt));
+        }
         let mut a = p.arr();
         let mut c = SReclaimAreaUnitCommand {
             unitId: u,
@@ -1684,6 +2407,9 @@ impl Game {
     }
     #[track_caller]
     pub fn resurrect_feature(&self, u: c_int, f: c_int, opt: i16) -> c_int {
+        if !self.commanded.get() {
+            return self.hand_up(u, Act::ResurrectFeature(f, opt));
+        }
         let mut c = SResurrectUnitCommand {
             unitId: u,
             groupId: -1,
@@ -1695,6 +2421,9 @@ impl Game {
     }
     #[track_caller]
     pub fn resurrect_area(&self, u: c_int, p: Vec3, r: f32, opt: i16) -> c_int {
+        if !self.commanded.get() {
+            return self.hand_up(u, Act::ResurrectArea(p, r, opt));
+        }
         let mut a = p.arr();
         let mut c = SResurrectAreaUnitCommand {
             unitId: u,
@@ -1708,6 +2437,9 @@ impl Game {
     }
     #[track_caller]
     pub fn dgun(&self, u: c_int, target: c_int) -> c_int {
+        if !self.commanded.get() {
+            return self.hand_up(u, Act::Dgun(target));
+        }
         let mut c = SDGunUnitCommand {
             unitId: u,
             groupId: -1,
@@ -1719,6 +2451,9 @@ impl Game {
     }
     #[track_caller]
     pub fn dgun_pos(&self, u: c_int, p: Vec3) -> c_int {
+        if !self.commanded.get() {
+            return self.hand_up(u, Act::DgunPos(p));
+        }
         let mut a = p.arr();
         let mut c = SDGunPosUnitCommand {
             unitId: u,
@@ -1731,6 +2466,9 @@ impl Game {
     }
     #[track_caller]
     pub fn fire_state(&self, u: c_int, s: i32) -> c_int {
+        if !self.commanded.get() {
+            return self.hand_up(u, Act::FireState(s));
+        }
         let mut c = SSetFireStateUnitCommand {
             unitId: u,
             groupId: -1,
@@ -1742,6 +2480,9 @@ impl Game {
     }
     #[track_caller]
     pub fn move_state(&self, u: c_int, s: i32) -> c_int {
+        if !self.commanded.get() {
+            return self.hand_up(u, Act::MoveState(s));
+        }
         let mut c = SSetMoveStateUnitCommand {
             unitId: u,
             groupId: -1,
@@ -1750,6 +2491,18 @@ impl Game {
             moveState: s,
         };
         self.order(u, COMMAND_UNIT_SET_MOVE_STATE, &mut c, || format!("{u} {s}"))
+    }
+    /// Repair (help build) this before everything in the unit's queue, which is kept behind it: one order where a repair
+    /// that replaces the queue needs the rest of it sent again (Recoil `CCommandAI::ExecuteInsert`: with ALT the first
+    /// parameter is the place in the queue, then the order's id, its options and its parameters)
+    #[track_caller]
+    pub fn repair_first(&self, u: c_int, target: c_int) -> c_int {
+        self.custom(u, CMD_INSERT, &[0.0, CMD_REPAIR as f32, 0.0, target as f32], OPT_ALT)
+    }
+    /// Reclaim this unit before everything in the unit's queue, kept behind it (as `repair_first`)
+    #[track_caller]
+    pub fn reclaim_first(&self, u: c_int, target: c_int) -> c_int {
+        self.custom(u, CMD_INSERT, &[0.0, CMD_RECLAIM as f32, 0.0, target as f32], OPT_ALT)
     }
     /// Fire the manual weapon (the commander's D-gun) at a unit: the engine's CMD_MANUALFIRE.
     pub fn manual_fire(&self, u: c_int, target: c_int) -> c_int {
@@ -1773,6 +2526,9 @@ impl Game {
     }
     #[track_caller]
     pub fn on_off(&self, u: c_int, on: bool) -> c_int {
+        if !self.commanded.get() {
+            return self.hand_up(u, Act::OnOff(on));
+        }
         let mut c = SSetOnOffUnitCommand {
             unitId: u,
             groupId: -1,
@@ -1785,6 +2541,9 @@ impl Game {
     /// A game command by id with parameters (stockpile, trajectory, ... the commands without a struct of their own).
     #[track_caller]
     pub fn custom(&self, u: c_int, cmd: i32, params: &[f32], opt: i16) -> c_int {
+        if !self.commanded.get() {
+            return self.hand_up(u, Act::Custom(cmd, params.to_vec(), opt));
+        }
         let mut p: Vec<c_float> = params.to_vec();
         let mut c = SCustomUnitCommand {
             unitId: u,

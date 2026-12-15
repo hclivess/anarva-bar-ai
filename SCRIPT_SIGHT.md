@@ -153,7 +153,7 @@ as it stood; `[ANV-HEARD] tower #id ... away (range R)` logs each hit from past 
 
 ### Known 2026-12-04 (what the engine's site search ignores)
 
-`Map_findClosestBuildSite` (Recoil `CGameHelper::ClosestBuildPos`) tests the ground and the buildings only: it passes a
+Our site search (`build.rs` since 2026-12-13, the rule of Recoil `CGameHelper::ClosestBuildPos`) tests the ground and the buildings only: it passes a
 square a mobile unit stands on and a metal spot's ground. A player sees both. `site_in` now keeps every site off our
 mobile builders, off a lab's chosen ground and (for all but an extractor) off every metal spot (gate07 f=1: a Solar under
 the commander, up only at f=226; sim op_x f=271: the Bot Lab on a spot). Still blind: their units and our fighters
@@ -296,6 +296,7 @@ not in `CWeapon::range`: `WeaponFacts::reach_at` adds it.
 | a human enemy's start marker | BAR's `luaui/widgets/map_startbox.lua` draws every human's marker for every player (an enemy AI's only with the mod option `allow_enemy_ai_spawn_placement`); the AI interface gives only our own start (`Map_getStartPos`) and `game_initial_spawn.lua` sets no rules param with the starts | the start guess and the first scout: against humans a player knows their starts before frame 0 (owner, 2026-12-03: "youre not aware of the starting box configurations?"); until exposed, we guess them (above) |
 | the map's terrain types (speed per type) | the engine's footing test (`MoveDef::TestMoveSquareRange`, `CMoveMath::GetPosSpeedMod`) reads the type map with the slope and the depth; read since 2026-12-04 (`Map_getSpeedModMap`, *Terrain speed* above) for walking; the footing test itself is not | the start check: rs279's third AI sent (3988,7490), flat (slope 0.001 in ±32), 410 from its nearest ally, in the box, and the game placed it at (4828,8588). A type with no speed there would refuse it; not shown yet (the other suspect is the feature rectangle) |
 | armour classes and damage per armour type | unit files (`weapondefs.damage`), via gen_facts | matchups (light vs heavy vs air) |
+| the turret's turn, and the fixed arc in anything but circling | `turretspeedy` in `WeaponDef_getCustomParams` (on the tapes, unread); the arc is read (`Weapon::arc`, above) and weighed by the circling choice alone | where artillery stands and points: `armmart`, the Shellshocker and the Wolverine fire only within 90 degrees of the hull's front. In 49 real games (v1a01-v1a54, 10:00-18:00) the `armmart` fired 14.8 shots a minute at foes within 45 degrees of its front, 1.8 at 90-135 and none behind, and 38% of its time in reach every such foe was past 90 (2026-12-14) |
 | weapon accuracy, spread, reload vs burst | unit files, via gen_facts | effective dps against small and fast units |
 | splash falloff (edge effectiveness) | unit files | splash damage away from the centre |
 | paralysis (EMP), slow, veterancy | unit files, unit state | strength of EMP units, veteran units |

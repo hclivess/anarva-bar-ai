@@ -6,6 +6,14 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-13: a hard gate on unfinished builds (no real game yet)
+
+- **`unfinished`** (game.rs `count_open`, `stop_gates.py`, the sim): a 4th build order to one unit inside a game minute with
+  none of its buildings finished ends the game. 3 is the longest such run of the 17 1v1 winners in
+  `runs/replays_deep.db`. Judged backwards: 0 of the 17 winners break it, 325 of our 337 captured real games do.
+- First catch: sim unfin1 (self-play from v1a35's tape) stopped at 6:02. The commander was sent to a Solar at three places in
+  58 s, its order twice read as dropped, and pulled off it by a rescue and a fight; none was built. Cause not fixed yet.
+
 ## 2026-12-12: labs, the energy answer and the world's metal rounds (sims rd10-rd16, no real game yet)
 
 Each change was checked on three 30-minute games from the gate's tape (v1a35). The hosted BARb makes every run differ.

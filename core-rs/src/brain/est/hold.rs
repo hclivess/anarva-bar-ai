@@ -1,6 +1,7 @@
 //! What a spot or a lab holds against the raids that can come: an extractor's facts, the share of the game it
 //! stands, and what a lost spot costs to take back.
 
+use crate::brain::FrameMeet;
 use crate::brain::army::Force;
 use crate::brain::econ::{TimeOnDrop, seconds};
 use crate::brain::Brain;
@@ -47,6 +48,22 @@ impl Brain {
         }
     }
 
+    /// `spot_held` for a frame with `frame` (its health as the raid comes, its gain a second) put up by an unarmed builder,
+    /// kept until a hold news: a frame not begun when the raid is there has no health whoever comes to build it, so every
+    /// builder of one kind has the same answer. Worked out per builder and pick, and for spots worth nothing anyway,
+    /// `held.def` was 30,289 over v1a42 replayed to 21:00, 23,670 kept so
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn frame_held_memo(&self, at: Vec3, d: &Def, raid: &[(i32, f32)], raid_hp: f32, whole: f32, frame: FrameMeet) -> f32 {
+        let raid = by_kind(raid);
+        let key: crate::brain::HeldKey =
+            (at.x.to_bits(), at.z.to_bits(), d.id, raid.iter().map(|&(k, w)| (k, w.to_bits())).collect(), raid_hp.to_bits());
+        let key = (key, [frame.h0, frame.grow, frame.meet, frame.lead].map(f32::to_bits));
+        let p = self.memo(&self.frame_cache, key, "memo.frame_miss", None, || {
+            self.spot_held_parts(at, d, &raid, raid_hp, Some(frame), None).map(std::rc::Rc::new)
+        });
+        p.map_or(whole, |p| p.with(self, None))
+    }
+
     /// What a spot holds for an extractor `d` put up by a builder of kind `b` this update, whoever the builder is: the
     /// towers over it, their defenders there, the raid that first comes, the share held, won back, its record, the
     /// builder's own hold, when the first raider can be there and the hold with each tower `b` can put beside it.
@@ -82,7 +99,7 @@ impl Brain {
         let _m2 = TimeOnDrop::new(self, "mex.held");
         // the raid as it stands when it can first be there (raid_by)
         let (raid, raid_hp, arrive) =
-            self.raid_aimed(g, at, ready, raider, self.raid_first_memo(g, at, ready, raider));
+            self.raid_aimed(g, at, ready, raider, || self.raid_first_memo(g, at, ready, raider));
         // held too by the army our plan's labs make by the time the raid comes (`plan_held`), as the constructor's stream
         // reads it: without it the commander's own extractor 95 s from their first raider read `held=0.00` against one
         // Tick, a Sentry paired with it at 0:37 and another at 1:31, the energy they cost not in the Solars, and the
@@ -104,7 +121,12 @@ impl Brain {
         } else {
             let key = (at.x.to_bits(), at.z.to_bits(), ready.to_bits(), raider.to_bits(), held.to_bits());
             self.memo(&self.back_cache, key, "memo.back_miss", (0.0, 0.0), || {
-                let back = self.retake_memo(at, &raid, held).0;
+                // when our last fighter is there: the last of the walks the hold's own fight was worked out from, not the
+                // whole retake with its force and strength thrown away (v1a42 replayed, 14:00: each `rt.*` part 942)
+                let back = match self.spot_fight(at, &raid, raid_hp) {
+                    Some(f) if raid_hp > 0.0 => f.walk.last().map_or(0.0, |w| w.0),
+                    _ => self.retake_memo(at, &raid, held).0,
+                };
                 let _rb = TimeOnDrop::new(self, "rt.raid_by");
                 let later = self.raid_by(g, at, arrive + back, self.their_first());
                 drop(_rb);
@@ -139,7 +161,9 @@ impl Brain {
         let own = if builder_towered { 0.0 } else { self.spot_held_memo(at, b, &raid, raid_hp, whole, None) };
         // the builder is at risk too: for the part of its trip and build a raider can already be there, it
         // is lost at the enemy's share (rs038: 5 of 9 Construction Bots died at far extractors by 5:00)
-        let reach = (ready + at.d2(&self.enemy_home) / raider.max(f32::EPSILON)).min(self.foe_reach(g, at));
+        // (here the one from their base; one we see comes when it is this spot's turn, which hangs on when the builder is
+        // there, so each builder's pick asks it: `raid_turn`, `job_mex`)
+        let reach = ready + at.d2(&self.enemy_home) / raider.max(f32::EPSILON);
         crate::brain::MexFacts { towered, guarded, raid, raid_hp, arrive, held, back, won, life, own, reach, towers }
     }
 
@@ -252,7 +276,7 @@ impl Brain {
         raid: &[(i32, f32)],
         raid_hp: f32,
         whole: f32,
-        frame: Option<(f32, f32)>,
+        frame: Option<FrameMeet>,
         builder: Option<i32>,
         guard: Option<&Def>,
     ) -> f32 {
@@ -272,38 +296,39 @@ impl Brain {
         mex: &Def,
         raid: &[(i32, f32)],
         raid_hp: f32,
-        frame: Option<(f32, f32)>,
+        frame: Option<FrameMeet>,
         builder: Option<i32>,
     ) -> Option<crate::brain::HeldParts> {
-        let me = [(mex.id, 1.0)];
-        // the raid and, wherever it stands, what of theirs is there already: an extractor under their tower or by their
-        // commander dies to it however soon our fighters come
-        let _h1 = TimeOnDrop::new(self, "held.def");
-        let there = self.defenders(at, 0.0);
-        drop(_h1);
-        if (raid.is_empty() || raid_hp <= 0.0) && there.is_empty() {
-            return None;
-        }
-        let mut them = if raid_hp > 0.0 {
-            raid.to_vec()
-        } else {
-            Vec::new()
-        };
-        them.extend(there);
-        let dps = self.force_of(&them, &me).dps.max(f32::EPSILON);
+        let fight = self.spot_fight(at, raid, raid_hp)?;
+        let them = &fight.them;
+        let dps = self.force_of(them, &[(mex.id, 1.0)]).dps.max(f32::EPSILON);
         // a frame is not the building: its health rises with its build progress (engine rule), from what it has when the
         // raid comes, at `health / build time` a second while it is built; it dies once the raid's damage outruns that
         // (rs139 12:00: `lab:armlab ... won=0.92` read at the lab's full health with Gators 183 away; three Bot Lab frames at
         // (1696,1328) killed in 3 s, 11 of 12 lab frames and 12 of 14 Advanced Solars lost unfinished 10:00-16:00)
         let t_kill = match frame {
-            Some((h0, grow)) if dps > grow => h0 / (dps - grow),
+            Some(f) if dps > f.grow => f.h0 / (dps - f.grow),
             _ => mex.health / dps,
         };
         // and from the moment the raid shows: our fighters move once it comes into our sight or radar (`warning`); a
         // frame has no sight of its own until it stands
-        let t_kill = t_kill + self.warning(at, if frame.is_some() { 0.0 } else { mex.los }, &them);
+        // - never longer than the raid still needs: one that stands there already has been seen all the time it will be
+        // (as the home's raid has it, econ.rs `warned`). Sim wh1 f=20388: a Gator 43 from the spot on our radar, our
+        // nearest fighter 845 away, the radar's whole circle counted as its notice: `frame=0.81`, killed as it was begun
+        let own = if frame.is_some() { 0.0 } else { mex.los };
+        let seen =
+            if fight.fast > 0.0 { (fight.cover.max(own) - fight.reach).max(0.0) / fight.fast } else { 0.0 };
+        let t_kill = t_kill + frame.map_or(seen, |f| seen.min(f.meet));
         let _h2 = TimeOnDrop::new(self, "held.fit");
-        let mut have = self.fighters_in_time(at, t_kill, &them);
+        // those of our fighters in time: the first of them by their walk, each such group's force worked out once
+        let n = fight.walk.partition_point(|w| w.0 <= t_kill);
+        let known = fight.group.borrow().iter().find(|x| x.0 == n).map(|x| x.1);
+        let mut have = known.unwrap_or_else(|| {
+            let units: Vec<(i32, f32)> = fight.walk[..n].iter().map(|w| (w.1, 1.0)).collect();
+            let f = self.force_of(&units, them);
+            fight.group.borrow_mut().push((n, f));
+            f
+        });
         drop(_h2);
         // the frame's own builder stands at it while it builds (an order to build walks it there), so an armed one is
         // there whatever its way now: counted from where it stood when weighing, the commander about to walk to the
@@ -326,23 +351,143 @@ impl Brain {
                 hp: have.hp + f.hp,
             };
         }
+        have = Force { dps: have.dps + fight.towers.dps, hp: have.hp + fight.towers.hp };
+        let race = frame.map(|f| (f, dps, fight.hp));
+        Some(crate::brain::HeldParts { have, en: fight.en, them: them.clone(), race })
+    }
+
+    /// What a radar of reach `reach` at `pos`, standing in `up` seconds, keeps of ours by its warning: the raid from their
+    /// base we don't see goes through our buildings one after another (`raid_route`), and at each our fighters have the
+    /// seconds between its showing and the building's death to come (`spot_held_parts`). The metal it destroys on that way
+    /// with the eyes we have and the radars `radars` (standing, or another builder's job), less the metal with this one too.
+    /// One raid, so what is left of it after a stop goes on to the next: each building weighed for itself counted one
+    /// raider once a building. Not counted, the radar was worth only the army it sees pass: 468 metal at 2:24 while the
+    /// same Brain gave the warning of a standing radar to every building it weighed; it was planned next and an extractor
+    /// put before it at every new constructor, and the first one stood at 4:52 (sim cal4_5 f=2837-7323, the noradar stop;
+    /// 7 of the 16 games cal4_1-16; the same-map winners' first radar 2.6-3.8 min, runs/replays.db)
+    pub(crate) fn warn_gain(&self, g: &Game, pos: Vec3, reach: f32, up: f32, h: f32, (ready, raider): (f32, f32), radars: &[(Vec3, f32)]) -> f32 {
+        let raid = self.raid_kinds();
+        let raid_hp: f32 = raid.iter().filter_map(|&(i, w)| self.def(i).map(|d| w * d.health)).sum();
+        let ours: Vec<(Vec3, &Def)> =
+            self.world.own.values().filter(|o| o.done).filter_map(|o| self.def(o.def).filter(|d| !d.mobile).map(|d| (o.pos, d))).collect();
+        let route = self.raid_route(g, ready, raider);
+        let Some((speed, legs)) = route.first() else { return 0.0 };
+        // the share of the raid still alive, with the eyes there are and with this one
+        let (mut without, mut with, mut gain) = (1.0f32, 1.0f32, 0.0f32);
+        for w in legs.windows(2) {
+            let (_, t, r, gap) = w[0];
+            let at = w[1].0;
+            // the second it has the building in reach; past the horizon nothing is weighed
+            let come = t + (gap - r).max(0.0) / speed.max(f32::EPSILON);
+            if come >= h {
+                break;
+            }
+            let Some(&(_, bd)) = ours.iter().find(|o| o.0.d2(&at) < f32::EPSILON) else { continue };
+            let Some(fight) = self.spot_fight(at, &raid, raid_hp) else { continue };
+            let dies = bd.health / self.force_of(&fight.them, &[(bd.id, 1.0)]).dps.max(f32::EPSILON);
+            let seen = radars.iter().map(|&(p, r)| r - p.d2(&at)).fold(fight.cover.max(bd.los), f32::max);
+            let held = |cover: f32| {
+                let notice = if fight.fast > 0.0 { (cover - fight.reach).max(0.0) / fight.fast } else { 0.0 };
+                let n = fight.walk.partition_point(|w| w.0 <= dies + notice);
+                let known = fight.group.borrow().iter().find(|x| x.0 == n).map(|x| x.1);
+                let f = known.unwrap_or_else(|| {
+                    let units: Vec<(i32, f32)> = fight.walk[..n].iter().map(|w| (w.1, 1.0)).collect();
+                    let f = self.force_of(&units, &fight.them);
+                    fight.group.borrow_mut().push((n, f));
+                    f
+                });
+                let f = Force { dps: f.dps + fight.towers.dps, hp: f.hp + fight.towers.hp };
+                crate::brain::army::share(f.strength(), fight.en)
+            };
+            let h0 = held(seen);
+            // a radar not up yet when the raid comes warns of nothing
+            let h1 = if come >= up { held(seen.max(reach - pos.d2(&at))) } else { h0 };
+            // what stands there: its value and what it makes over the time left (as a tower's `worth`)
+            let spot = if bd.is_mex() {
+                self.spots.iter().map(|s| (s.pos.d2(&at), s.metal)).min_by(|x, y| x.0.total_cmp(&y.0)).map_or(0.0, |x| x.1)
+            } else {
+                0.0
+            };
+            let ev = self.defs.e_per_m;
+            let makes = spot * bd.extracts + crate::brain::econ::energy_rate(bd, g).max(0.0) / ev.max(f32::EPSILON);
+            let stake = bd.value(ev) + makes * (h - come);
+            gain += (without * (1.0 - h0) - with * (1.0 - h1)) * stake;
+            without *= 1.0 - h0;
+            with *= 1.0 - h1;
+        }
+        gain.max(0.0)
+    }
+
+    /// The fight at `at` against `raid`, whatever of ours stands or goes up there and whoever builds it: the raid with what
+    /// of theirs is there already, their strength, our towers that reach it, what we see of it coming and when each of our
+    /// fighters can be there. None where there is nothing to fight. Kept until a hold news: an extractor, the builder
+    /// putting it up, its frame and a Moho over it are the one fight, and only their health and the time they last differ.
+    /// Worked out for each of them, and for each builder's walk to it since a frame is weighed by its race with the raid,
+    /// it was the most counted part of a replay (v1a42 to 21:00: `held.*` 4,087 a minute each at 14:00)
+    fn spot_fight(&self, at: Vec3, raid: &[(i32, f32)], raid_hp: f32) -> Option<std::rc::Rc<crate::brain::SpotFight>> {
+        let raid = if raid_hp > 0.0 { by_kind(raid) } else { Vec::new() };
+        let key: crate::brain::HeldKey =
+            (at.x.to_bits(), at.z.to_bits(), 0, raid.iter().map(|&(k, w)| (k, w.to_bits())).collect(), 0);
+        if let Some(v) = self.kept(&self.fight_cache, &key) {
+            return v;
+        }
+        // wherever the raid stands, what of theirs is there already: an extractor under their tower or by their
+        // commander dies to it however soon our fighters come
+        let _h1 = TimeOnDrop::new(self, "held.def");
+        let mut them = raid;
+        them.extend(self.defenders(at, 0.0));
+        drop(_h1);
+        if them.is_empty() {
+            self.keep(&self.fight_cache, key, None);
+            return None;
+        }
         let _h3 = TimeOnDrop::new(self, "held.towers");
-        let stand = self.raider_stand(at, self.raid_reach(&them), None);
-        for &(qpos, qd) in &self.own_lists().towers {
+        let lists = self.own_lists();
+        let reach = self.raid_reach(&them);
+        let stand = self.raider_stand(at, reach, None);
+        let mut towers = Force { dps: 0.0, hp: 0.0 };
+        for &(qpos, qd) in &lists.towers {
             let Some(qd) = self.def(qd) else { continue };
             // where the raider stands to fire on it, not the spot itself (raider_stand; rs237)
             if qpos.d2(&stand) <= qd.range_ground {
-                have = Force {
-                    dps: have.dps + self.dps_vs(qd, &them),
-                    hp: have.hp + qd.health,
-                };
+                towers = Force { dps: towers.dps + self.dps_vs(qd, &them), hp: towers.hp + qd.health };
             }
         }
         drop(_h3);
         let _h4 = TimeOnDrop::new(self, "held.en");
         let en = self.raid_strength(&them);
         drop(_h4);
-        Some(crate::brain::HeldParts { have, en, them: them.into() })
+        let _h5 = TimeOnDrop::new(self, "held.walk");
+        let mut walk: Vec<(f32, i32)> = lists
+            .fighters
+            .iter()
+            .filter_map(|&(pos, ud)| self.def(ud).map(|ud| (pos, ud)))
+            .filter(|&(pos, ud)| self.holds_spot(pos, ud, at, &them))
+            .map(|(pos, ud)| ((pos.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON), ud.id))
+            .collect();
+        walk.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let hp = them.iter().filter_map(|&(k, n)| self.def(k).map(|d| d.health * n)).sum();
+        let fast = them
+            .iter()
+            .filter_map(|&(k, _)| self.def(k))
+            .filter(|d| d.range_ground > 0.0)
+            .map(|d| d.speed)
+            .fold(0.0, f32::max);
+        let cover = lists.eyes.iter().map(|&(p, r)| r - p.d2(&at)).fold(0.0, f32::max);
+        drop(_h5);
+        let v = Some(std::rc::Rc::new(crate::brain::SpotFight {
+            them: them.into(),
+            hp,
+            en,
+            towers,
+            cover,
+            reach,
+            fast,
+            walk,
+            group: Default::default(),
+        }));
+        self.keep(&self.fight_cache, key, v.clone());
+        v
     }
 
     /// The share of a raid on a standing lab at `at` that we win: what of ours is there before the raid has killed it -
@@ -371,7 +516,7 @@ impl Brain {
         };
         them.extend(there);
         let t_kill = lab.health / self.force_of(&them, &[(lab.id, 1.0)]).dps.max(f32::EPSILON)
-            + self.warning(at, lab.los, &them);
+            + self.warning(at, lab.los, &them).min(reach);
         let mut fighter = false;
         // the fighters in time, weighed as one group (`force_of`)
         let mut units: Vec<(i32, f32)> = Vec::new();
@@ -408,8 +553,8 @@ impl Brain {
         crate::brain::army::share(have.strength(), en)
     }
 
-    /// `spot_hold_now` read once per pick clock (`pick_clock`): (our share held at the spots, their fastest ground
-    /// fighter's speed, the seconds until their first fighter can be out). Kept for this frame and for the frame the pick
+    /// `spot_hold_now` read once per pick clock (`pick_clock`): (our share held at the spots, the speed their
+    /// raid walks at, the seconds until their first fighter can be out). Kept for this frame and for the frame the pick
     /// under way began on, so a pick cut short and taken up again reads the same answer
     pub fn spot_hold(&self, g: &Game) -> (f32, f32, f32) {
         // read once a frame, and a pick cut short keeps the one it began with (`pick_clock`): read anew at each attempt,
@@ -430,12 +575,12 @@ impl Brain {
     }
 
     /// What the spots are worth to us against their raids, worked out now: our share of the fight between the army at home
-    /// (the commander with it) and theirs (`army::share`), the speed of their fastest non-flying fighter they can make,
+    /// (the commander with it) and theirs (`army::share`), the speed their raid walks at (`raid_kinds`),
     /// and the seconds before their first fighter can be out (0 once an armed enemy mobile is seen; else their quickest
     /// lab and fighter (`their_first`) less the clock at the pick's start)
     pub(crate) fn spot_hold_now(&self, g: &Game) -> (f32, f32, f32) {
         // what the armies fight over is kept in our share once the enemy's raiders can be there: a spot is safe for as
-        // long as their fastest ground fighter needs from their base, then holds our share of its income
+        // long as their raid needs from their base (`raid_speed`), then holds our share of its income
         // (our commander stands at home and fights for it as a unit of the army does: a raid on the spots by the base meets
         // it too)
         let home = self.home_mix();
@@ -443,13 +588,7 @@ impl Brain {
             self.force_of(&home, &self.enemy_mix()).strength(),
             self.enemy_force().strength(),
         );
-        let raider = self
-            .their_options()
-            .into_iter()
-            .filter_map(|i| self.def(i))
-            .filter(|d| self.is_fighter(d) && !d.flies)
-            .map(|d| d.speed)
-            .fold(0.0, f32::max);
+        let raider = self.raid_speed(&self.raid_kinds());
         // and they have no raider before their commander has put up a lab and the lab has made one (the clock tells a
         // player as much): the quickest lab a commander builds, plus their quickest ground fighter from it, from the
         // start - until an armed enemy is seen

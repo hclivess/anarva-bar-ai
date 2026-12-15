@@ -497,9 +497,59 @@ pub fn open_replay(
     t.site_sib = Some(sib);
     t.site_fit = site_fit(&t);
     t.queue_unit = Some(qu);
+    // the vents: every site the engine gave a kind that stands on one
+    let geo: std::collections::BTreeSet<&str> = t
+        .keys
+        .iter()
+        .filter_map(|(k, i)| Some((k.strip_prefix("UnitDef_isNeedGeo ")?, i)))
+        .filter(|(_, i)| t.blocks.iter().find_map(|b| b.ans.get(&(**i, 1))).is_some_and(|a| matches!(Ans::decode(a).0.first(), Some(F::N(x)) if *x != 0.0)))
+        .map(|(d, _)| d)
+        .collect();
+    let by_id: HashMap<u32, &str> =
+        t.keys.iter().filter(|(k, _)| site_split(k).is_some_and(|_| geo.contains(k.split(' ').nth(1).unwrap_or("")))).map(|(k, &i)| (i, k.as_str())).collect();
+    let mut vents: Vec<crate::game::Vec3> = Vec::new();
+    for a in t.blocks.iter().flat_map(|b| b.ans.iter().filter(|((i, _), _)| by_id.contains_key(i)).map(|(_, a)| a)) {
+        if let Some(F::A(v)) = Ans::decode(a).0.first() {
+            if v.len() == 3 && v[0] >= 0.0 && !vents.iter().any(|q| q.x == v[0] as f32 && q.z == v[2] as f32) {
+                vents.push(crate::game::Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32));
+            }
+        }
+    }
+    vents.sort_by(|a, b| (a.x, a.z).partial_cmp(&(b.x, b.z)).unwrap_or(std::cmp::Ordering::Equal));
+    crate::build::offline(vents);
     let n = t.blocks.len();
     TAPES.with(|m| m.borrow_mut().insert(id, t));
     Ok((table(None), n))
+}
+
+/// Offline: the engine's answers of this update about where a building can stand, as (the question's words, its answer:
+/// one number for a test, three for a search): what `crate::build` is held against (`decide --sites`)
+pub fn site_answers(id: c_int, names: &HashMap<u32, String>) -> Vec<(Vec<f64>, Vec<f64>)> {
+    with(id, |t| {
+        let Some(b) = t.blocks.get(t.cur) else { return Vec::new() };
+        let mut v: Vec<(&(u32, u32), &String)> = b.ans.iter().filter(|((i, _), _)| names.contains_key(i)).collect();
+        v.sort();
+        v.into_iter()
+            .filter_map(|((i, _), a)| {
+                let q = names[i].split(' ').skip(1).filter_map(parse).collect();
+                match Ans::decode(a).0.into_iter().next()? {
+                    F::N(x) => Some((q, vec![x])),
+                    F::A(x) => Some((q, x)),
+                    _ => None,
+                }
+            })
+            .collect()
+    })
+}
+/// Offline: those questions of the tape, by number
+pub fn site_questions(id: c_int) -> HashMap<u32, String> {
+    with(id, |t| {
+        t.keys
+            .iter()
+            .filter(|(k, _)| k.starts_with("Map_isPossibleToBuildAt ") || k.starts_with("Map_findClosestBuildSite "))
+            .map(|(k, &i)| (i, k.clone()))
+            .collect()
+    })
 }
 
 /// Offline: enter block i; returns its frame and its events.

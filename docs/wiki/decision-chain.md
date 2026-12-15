@@ -61,4 +61,34 @@ decided by the one above them, never by the two between themselves.
 4. Safety, rescue, D-gun and eat turned into reports up, and command's reassignments.
 5. `take` and every leftover sideways order removed. A gate fails any order from outside the chain.
 
+## Step 2 in detail: one plan for the side (design, not in `core-rs/src` yet)
+
+Owner, 2026-12-14: "you will never win if every units decides for itself without any plan or overall awareness".
+
+What it replaces: `Brain::plans` holds one plan per builder, each searched alone and at its own time, with the others'
+taken as fixed; the plant picks its next unit apart from all of them; the army's share of the metal is in none.
+
+What it costs, measured in memory (sims cal14_1-16, medians) against the 3 same-map 1v1 winners (57d1df6a, 18a2046b,
+ea25036b):
+
+| By 5:00 | Ours | Winners |
+|---|---|---|
+| metal spent, all | 4,130 | 4,462 |
+| into the army | 320 | 1,084 |
+| constructors made | 7 | 5 |
+| extractors | 14.5 | 10 |
+| units out of the plant, metal a second, 3:00-5:00 | 4.5-6 | 7-11 |
+
+The same metal is spent. The split is wrong, and the plant works alone while metal lies in store.
+
+The order of the decisions, each on the one before:
+
+1. **The list**: every job of the side, one entry a site, at one price.
+2. **The plant's power**: how many builders stand at it. One more while what it adds is worth more than what the side
+   loses by its absence, the other builders taking over its jobs (`Brain::side_loss`, first piece, in trial).
+3. **What the plant makes**: a constructor only while the list holds work the builders left cannot reach in time.
+4. **Who does what**: the rest of the list handed out, the first free builder to the job worth most a second to it.
+
+It is made again when an event changes the list, the builders or the store, never per builder.
+
 An in-memory game is checked after every step.

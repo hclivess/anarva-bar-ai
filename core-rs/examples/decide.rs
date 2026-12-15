@@ -140,6 +140,14 @@ fn main() {
     // the units in use each game minute (ours and the enemy's we know), the mean over its updates: what the questions are
     // set against (`[ANV-ASK]` units=, the gate's questions per unit)
     let mut units: std::collections::BTreeMap<i32, (f64, f64)> = Default::default();
+    // `--sites`: each answer the engine gave the recorded game about where a building can stand against our own working out
+    // (`build.rs`) at the same update, the disagreements printed and counted
+    let sites = args.iter().any(|a| a == "--sites").then(|| tape::site_questions(id));
+    if sites.is_some() {
+        // the engine's rule to the letter, not ours that keeps every plant's way out clear (`build::Sites::open`)
+        g.sites_as_engine();
+    }
+    let mut site_n: std::collections::BTreeMap<&str, u32> = Default::default();
     for i in 1..blocks {
         let (f, events) = tape::enter(id, i);
         if f > to {
@@ -148,11 +156,71 @@ fn main() {
         let u = units.entry(f / (30 * 60)).or_insert((0.0, 0.0));
         u.0 += (b.world.own.len() + b.world.enemies.len()) as f64;
         u.1 += 1.0;
+        // our answer before this update's events too: a building that went up in the update is there after them and was not
+        // when the engine was asked
+        let asked = sites.iter().flat_map(|s| tape::site_answers(id, s)).collect::<Vec<_>>();
+        let place = |q: &[f64]| (q[0] as i32, SkirmishAI::game::Vec3::new(q[1] as f32, q[2] as f32, q[3] as f32));
+        let before: Vec<bool> = asked
+            .iter()
+            .map(|(q, a)| {
+                let (d, at) = place(q);
+                if a.len() == 1 {
+                    g.can_build_at(d, at, q[4] as i32) == (a[0] != 0.0)
+                } else {
+                    let o = g.find_build_site(d, at, q[4] as f32, q[5] as i32, q[6] as i32);
+                    o.map_or(a[0] < 0.0, |p| (p.x as f64, p.z as f64) == (a[0], a[2]))
+                }
+            })
+            .collect();
         for e in &events {
             engine::dispatch(&mut g, &mut b, e[0] as i32, &e[1..]);
         }
+        for ((q, a), before) in asked.into_iter().zip(before) {
+            let at = SkirmishAI::game::Vec3::new(q[1] as f32, q[2] as f32, q[3] as f32);
+            if before {
+                *site_n.entry("the same, as the update began").or_insert(0) += 1;
+                continue;
+            }
+            let name = b.def(q[0] as i32).map_or("?", |d| d.name.as_str());
+            let (what, line) = if a.len() == 1 {
+                let ours = g.can_build_at(q[0] as i32, at, q[4] as i32);
+                match (a[0] != 0.0, ours) {
+                    (true, true) => ("test: both yes", None),
+                    (false, false) => ("test: both no", None),
+                    (true, false) => ("test: engine yes, ours no", Some(String::new())),
+                    (false, true) => ("test: engine no, ours yes", Some(String::new())),
+                }
+            } else {
+                let ours = g.find_build_site(q[0] as i32, at, q[4] as f32, q[5] as i32, q[6] as i32);
+                match (a[0] >= 0.0, ours) {
+                    (false, None) => ("search: both none", None),
+                    (true, Some(p)) if (p.x as f64, p.z as f64) == (a[0], a[2]) => ("search: the same site", None),
+                    (true, Some(p)) => {
+                        let (de, dp) = ((a[0] - q[1]).hypot(a[2] - q[3]), p.d2(&at));
+                        let s = if (de - dp as f64).abs() < 1.0 { "search: another site as near" } else if (dp as f64) < de { "search: ours nearer" } else { "search: ours farther" };
+                        (s, Some(format!(" engine=({},{}) d={de:.0} ours=({},{}) d={dp:.0}", a[0], a[2], p.x, p.z)))
+                    }
+                    (true, None) => ("search: engine's only", Some(format!(" engine=({},{})", a[0], a[2]))),
+                    (false, Some(p)) => ("search: ours only", Some(format!(" ours=({},{})", p.x, p.z))),
+                }
+            };
+            *site_n.entry(what).or_insert(0) += 1;
+            if let Some(mut l) = line {
+                // what we hold as standing: at the place the engine gave, and at ours
+                let gap = if a.len() == 1 { 0 } else { q[5] as i32 };
+                let there = if a.len() == 3 && a[0] >= 0.0 { SkirmishAI::game::Vec3::new(a[0] as f32, 0.0, a[2] as f32) } else { at };
+                for (id, d, x, z) in g.stands_on(q[0] as i32, there, *q.last().unwrap_or(&0.0) as i32, gap) {
+                    let whose = if b.world.own.contains_key(&id) { "ours" } else if b.world.enemies.contains_key(&id) { "theirs" } else { "unheld" };
+                    l += &format!(" on:{}#{id}({x},{z}){whose}", b.def(d).map_or("?", |d| d.name.as_str()));
+                }
+                println!("[SITES] f={f} {what}: {name} at ({},{}) q={:?}{l}", at.x, at.z, &q[4..]);
+            }
+        }
         emit(tape::take_log(), &mut out);
         put_orders(&mut orders);
+    }
+    for (k, n) in &site_n {
+        println!("[SITES] {k}: {n}");
     }
     drop(orders);
     eprintln!("replayed in {:.1} s", t0.elapsed().as_secs_f32());

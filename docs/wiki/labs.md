@@ -28,7 +28,7 @@ A lab is a builder job in `jobs()` (jobs/lab.rs:16-294), ranked with every other
   extractor) the largest extractor's footprint at every metal spot. The engine's search (`ClosestBuildPos`) tests only the
   ground and the buildings, so it puts a Solar under the commander (gate07 f=1, the frame up at f=226) or a lab on a
   metal spot (sim op_x f=271). A site on such ground is tried again beside each piece it overlaps: each side's own square
-  first (`Map_isPossibleToBuildAt`, one test), the engine's search from the sides only when none passes. The pieces
+  first (`can_build_at`, one test), the site search from the sides only when none passes. The pieces
   stay apart: one rectangle round all of them put the sides past it, and the Solars and the lab lost the near ground
   (sim op_z: 8.9 metal/s from 1:00 to 4:00, 18.1 at 4:00 with the pieces apart). A miss is counted in `nosite=`.
 - **No building walls ground in** (`walls_in`, site.rs; vs96: pockets about the base from 8:00, the commander stood at

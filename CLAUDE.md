@@ -34,6 +34,14 @@ you unable to track things???" / "one brain, one decision tree, no competing" / 
   subordinates who do not obey orders in the army?"); `[ANV-CHAIN] refused` counts the tries, to reach 0.
 - A unit never decides for itself. It reports what happened (an event); the round decides what changes and gives the
   orders.
+- **HARD RULE: no unit, builder, plant or army part picks its own work. One plan for the whole side gives every unit its
+  task, all in one decision.** Owner, 2026-12-14, of "Builders and plants currently pick their own jobs and units
+  separately, with no shared plan above them": "make this a hard rule, add a hard gate that triggers game end when units
+  decide separately. i already asked you to implement the chain of command and you ignored me all over. this will not
+  repeat again".
+  - The gate is `apart` (`brain/command.rs`, `tools/stop_gates.py`): an order the plan did not give that unit, or a plan
+    that leaves a unit out, ends the game, in memory and real, and refuses the install.
+  - It is never switched off, narrowed or passed over, also not for a test run. Code that can't pass it is not finished.
 - What one branch takes, every other branch sees in the same round. Two choices that need the same resource are
   weighed against each other there, never both carried out.
 - Orders of one kind go through one place, for example `Brain::build_order` for every build. A new decider that sends
@@ -87,7 +95,7 @@ per 10 frames max" / "NOTHING EVER UNDER 1 PER FRAME" / "NOT MORE THAN 250 WHATE
 - A change that breaks these rates is not done. `perf_check` fails on any of them:
   - one engine walk per 10 frames, all askers together (`WALK_FRAMES`);
   - no part more than once a frame (`PART_MAX`);
-  - at most 250 calls a game second all together (`ALL_MAX`).
+  - at most 35,000 calls a game minute all together (`ALL_MAX`; owner, 2026-12-15: "move it form 18000 to 35000").
 
   An event's work is spread over slots, never done all in its frame.
 - **Event-based.** Re-decide when an event says an input changed, or on a named change. Never on a timer, and never
@@ -105,6 +113,12 @@ per 10 frames max" / "NOTHING EVER UNDER 1 PER FRAME" / "NOT MORE THAN 250 WHATE
 - No frame cap: long work shows as what it is. Work is spread by count, never by the clock.
 - Read every real game's `[ANV-TIME] jobs` against the same rates; a breach is fixed before the next game.
 - Record a new gate tape, unasked, whenever one can't judge the code. Note it in PROGRESS.md.
+
+## Only a few actions, every one of them seen
+
+Owner, 2026-12-13: "we need only a few actions so we can see and notice all of them and optimize them".
+
+- Anarvā takes only a few actions, so each one can be seen, noticed and optimized.
 
 ## The question layer and the decision tape are ours
 
@@ -150,6 +164,15 @@ Owner, 2026-12-03: "EVERY PART OF THE SYSTEM MUST FEED BACK INTO THE RELEVANT PA
 
 Owner, 2026-12-03 / 12-07: "YOU MUST SIMULATE IT ... OR PLAY AGAINST YOURSELF" / "0.6s per 60 minutes" / "you can run
 a real game whenever you need one".
+
+**Perfect in memory, then make the real game match it. Always, in this order.** Owner, 2026-12-14: "good approach. make
+sure you always follow this - make it perfect in memory, then fix real game code to match the memory approach".
+
+1. **Make it perfect in memory.** Play each version's games in memory and measure them side by side, against the best
+   version so far and the same-map winners. When a change makes play worse, replay the saved versions to find which one
+   did it, and fix or undo that one. Never stack another fix on top of a guess.
+2. **Then fix the real game's code to match.** Where a real game plays differently from memory, find the difference and
+   fix the code that runs in the real game until it plays as it did in memory.
 
 - Changes are worked out in memory first. The real Brain plays behind the world model (`core-rs/src/play.rs`,
   `examples/play.rs`), with the static facts taken from a tape.
@@ -232,12 +255,14 @@ Owner, 2026-12-09/10: "instructions generally dont help, only retroactive gates"
 README" / "EACH ONE OF THEM STOPS THE GAME" / "YOU WILL NOT HARDCODE ANY OF THESE DECISIONS YOU WILL SIMPLY JUST FIND OUT
 WHY".
 
+- **Every gate's number stands 20% looser than first set, once** (owner, 2026-12-14: "you are allowed to losen all gates by
+  20%"); the README has the numbers in force. How a gate counts is unchanged, and the yes/no gates have none.
 - Every gate is in the README (*Every gate*). A failure no gate names becomes a gate in the same step. Gates are
   generic: no kind, no subsystem where avoidable. Never weaken one without the owner's word.
 - **No install without `python -I tools/gate.py`**. In order, it runs:
   1. the comment gate;
   2. the build;
-  3. the 30-minute in-memory game;
+  3. the 36-minute in-memory game;
   4. the stop gates;
   5. the decision gate's ratchet (`tools/gate_baseline.json`; work printed largest first);
   6. `perf_check` on both tapes.
@@ -250,15 +275,16 @@ WHY".
 - **The stop gates** (`tools/stop_gates.py`): each one alone refuses the install and stops a live game. They fire on:
   - more than 3 extractors before three other buildings;
   - any energy stall;
-  - no T2 lab by 25:00 or no T3 by 45:00;
-  - an army composition outside every same-map winner's;
+  - no T2 lab by 30:00 or no T3 by 54:00;
+  - an army composition more than 20% outside every same-map winner's;
   - our commander unrecognised or our start refused;
   - the first constructor not boosted by the commander;
   - a builder running from foes;
-  - no radar by 3:00;
+  - no radar by 3:36;
   - any metal thrown away;
-  - a second lab of one kind before 40:00.
-  - any order from a part that is not the unit's commander (`insub`; the sim ends on it too).
+  - a second lab of one kind before 32:00.
+  - any order from a part that is not the unit's commander (`insub`; the sim ends on it too);
+  - any unit deciding apart from the side's one plan (`apart`; the sim ends on it too).
 
   A failure is answered by finding why, never by forcing the answer.
 - **Every failure is compared with a real player** (owner: "OR YOU ARE FIRED"). `stop_gates.py` prints the same-map
