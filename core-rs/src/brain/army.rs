@@ -2347,12 +2347,13 @@ impl Brain {
         for (rid, rpos, rd) in raiders {
             // prey on their half runs for their base, not for the middle
             let abroad = !ours_side(rpos);
-            let mut cands: Vec<(i32, Vec3, &Def)> = free
+            // who may run it down from behind: the faster, nearest first
+            let mut fast: Vec<(i32, Vec3, &Def)> = free
                 .iter()
                 .copied()
                 .filter(|(_, _, d)| d.speed > rd.speed)
                 .collect();
-            cands.sort_by(|a, b| a.1.d2(&rpos).total_cmp(&b.1.d2(&rpos)));
+            fast.sort_by(|a, b| a.1.d2(&rpos).total_cmp(&b.1.d2(&rpos)));
             let _hr = super::econ::TimeOnDrop::new(self, "hunt.raider");
             // their armed units: def, place, reach, speed, how far an unseen one may be from its place
             let armed: Vec<(i32, Vec3, f32, f32, f32)> = self
@@ -2374,7 +2375,7 @@ impl Brain {
                 })
                 .collect();
             // ours a hunter's blast can reach at the raider: within the widest blast any hunter here carries
-            let blast = cands
+            let blast = free
                 .iter()
                 .flat_map(|c| c.2.weapons.iter())
                 .filter(|w| !w.shield && !w.manual)
@@ -2421,7 +2422,8 @@ impl Brain {
             };
             // the towers the hunters' walk to prey on their half passes under are fought as well (not those at the prey:
             // `armed` has them by their reach of it)
-            let on_walk = |k: usize| -> Vec<(i32, f32)> {
+            type Hunters<'a> = [(i32, Vec3, &'a Def)];
+            let on_walk = |cands: &Hunters, k: usize| -> Vec<(i32, f32)> {
                 if !abroad {
                     return Vec::new();
                 }
@@ -2444,7 +2446,7 @@ impl Brain {
             } else {
                 None
             };
-            let meet = |k: usize| -> Option<(f32, Vec3)> {
+            let meet = |cands: &Hunters, k: usize| -> Option<(f32, Vec3)> {
                 let legs = &tour.as_ref()?.2;
                 legs.iter().enumerate().find_map(|(i, &(at, leaves, _, next))| {
                     let come = cands[..k]
@@ -2461,7 +2463,7 @@ impl Brain {
                 })
             };
             // run down from behind, if that ends before it is home: where it stands now
-            let run_down = |k: usize| -> Option<(f32, Vec3)> {
+            let run_down = |cands: &Hunters, k: usize| -> Option<(f32, Vec3)> {
                 let hs = cands[..k].iter().map(|p| p.2.speed).fold(f32::MAX, f32::min);
                 let far = cands[..k].iter().map(|p| (p.1.d2(&rpos) - p.2.range_ground).max(0.0)).fold(0.0, f32::max);
                 // along: a chase from behind, on its heels the way it runs
@@ -2470,12 +2472,11 @@ impl Brain {
                 (t <= to_mid0 / rd.speed.max(f32::EPSILON)).then_some((t, rpos))
             };
             // whichever has it first: the seconds until all `k` are on it, and where
-            let chase = |k: usize| -> Option<(f32, Vec3)> {
-                run_down(k).into_iter().chain(meet(k)).min_by(|a, b| a.0.total_cmp(&b.0))
+            let chase = |cands: &Hunters, k: usize| -> Option<(f32, Vec3)> {
+                run_down(cands, k).into_iter().chain(meet(cands, k)).min_by(|a, b| a.0.total_cmp(&b.0))
             };
-            let ks: Vec<usize> = (1..=cands.len()).filter(|&k| chase(k).is_some()).collect();
-            let wins = |k: usize| -> bool {
-                let Some((t, at)) = chase(k) else { return false };
+            let wins = |cands: &Hunters, k: usize| -> bool {
+                let Some((t, at)) = chase(cands, k) else { return false };
                 let us = super::econ::merge_kinds(&cands[..k].iter().map(|p| (p.2.id, 1.0)).collect::<Vec<_>>());
                 let them: Vec<(i32, f32)> = armed
                     .iter()
@@ -2483,26 +2484,56 @@ impl Brain {
                         let (dist, near) = (p.d2(&at), reach + speed * t);
                         (dist <= near + u).then(|| (id, if u > near { (near / u).powi(2) } else { 1.0 }))
                     })
-                    .chain(on_walk(k))
+                    .chain(on_walk(cands, k))
                     .collect();
                 let them = super::econ::merge_kinds(&them);
                 let _hf = super::econ::TimeOnDrop::new(self, "hunt.force");
                 self.force_of(&us, &them).strength() > self.force_of(&them, &us).strength()
             };
-            let want = match ks.last() {
-                Some(&top) if wins(top) => {
-                    let (mut lo, mut hi) = (0, ks.len() - 1);
-                    while lo < hi {
-                        let mid = (lo + hi) / 2;
-                        if wins(ks[mid]) {
-                            hi = mid;
-                        } else {
-                            lo = mid + 1;
-                        }
+            // the most of a list that are all on it in time: a longer list's slowest is slower and its farthest farther, so
+            // what has it in time is the first counts, found by halving
+            let reach_k = |cands: &Hunters| -> usize {
+                let (mut lo, mut hi) = (0, cands.len());
+                while lo < hi {
+                    let mid = (lo + hi + 1) / 2;
+                    if chase(cands, mid).is_some() {
+                        lo = mid;
+                    } else {
+                        hi = mid - 1;
                     }
-                    ks[hi]
                 }
-                _ => 0,
+                lo
+            };
+            // the fewest of a list that win, by halving up to the most that are on it in time; 0 when none does
+            let fewest = |cands: &Hunters, top: usize| -> usize {
+                if top == 0 || !wins(cands, top) {
+                    return 0;
+                }
+                let (mut lo, mut hi) = (1, top);
+                while lo < hi {
+                    let mid = (lo + hi) / 2;
+                    if wins(cands, mid) {
+                        hi = mid;
+                    } else {
+                        lo = mid + 1;
+                    }
+                }
+                hi
+            };
+            // A raider that stands at our buildings to kill them is met there by whoever reaches the stop before it
+            // leaves, faster than it or not: hunters only from the faster let a lone Incisor #3493 kill a Solar and two
+            // frames at our outpost (2360,500) from f=27058 to f=27535 while 69 of 72 free stood by, slower than it
+            // (`no win with 3 of 72`, sim ts_v1a35, the `unfinished` stop at 15:18). Weighed as a second list, nearest
+            // first, so a chase from behind keeps the faster ones' list; the one that wins with fewer is sent
+            let mut all: Vec<(i32, Vec3, &Def)> = if tour.is_some() { free.clone() } else { Vec::new() };
+            all.sort_by(|a, b| a.1.d2(&rpos).total_cmp(&b.1.d2(&rpos)));
+            let (top_f, top_a) = (reach_k(&fast), reach_k(&all));
+            let (want_f, want_a) = (fewest(&fast, top_f), fewest(&all, top_a));
+            let (cands, want, top) = match (want_f, want_a) {
+                (0, 0) if top_a > top_f => (&all, 0, top_a),
+                (0, 0) => (&fast, 0, top_f),
+                (wf, wa) if wf > 0 && (wa == 0 || wf <= wa) => (&fast, wf, top_f),
+                (_, wa) => (&all, wa, top_a),
             };
             let mut picked: Vec<(i32, Vec3, &Def)> = Vec::new();
             let mut done = None;
@@ -2511,8 +2542,8 @@ impl Brain {
             let mut why = match () {
                 _ if free.is_empty() => format!("no free of {}", self.army.members.len()),
                 _ if cands.is_empty() => format!("none faster of {}", free.len()),
-                _ if ks.is_empty() => format!("not met, runs home first: gap={:.0} mid={to_mid0:.0}", cands[0].1.d2(&rpos)),
-                _ if want == 0 => format!("no win with {} of {}", ks[ks.len() - 1], free.len()),
+                _ if top == 0 => format!("not met, runs home first: gap={:.0} mid={to_mid0:.0}", cands[0].1.d2(&rpos)),
+                _ if want == 0 => format!("no win with {top} of {}", free.len()),
                 _ => String::new(),
             };
             for cnd in cands.iter().copied().take(want) {
@@ -2529,7 +2560,7 @@ impl Brain {
                 // between the bases it is on their side, where their army is. A chase longer than its run there catches
                 // nothing on ours (rs050: t=689 s after an Instigator, saved=1973 taken over the whole chase; the Flea and
                 // a Pawn died at it far from base): `run_down` refuses it
-                let Some((t, at)) = chase(picked.len()) else { continue };
+                let Some((t, at)) = chase(cands, picked.len()) else { continue };
                 // what of theirs is at the raider by then: every armed enemy whose reach plus its run in that time covers
                 // it, an unseen one for the share of the disc it may have crossed that does
                 let them: Vec<(i32, f32)> = armed
@@ -2538,7 +2569,7 @@ impl Brain {
                         let (dist, near) = (p.d2(&at), reach + speed * t);
                         (dist <= near + u).then(|| (id, if u > near { (near / u).powi(2) } else { 1.0 }))
                     })
-                    .chain(on_walk(picked.len()))
+                    .chain(on_walk(cands, picked.len()))
                     .collect();
                 let them = super::econ::merge_kinds(&them);
                 let _hf = super::econ::TimeOnDrop::new(self, "hunt.force");
@@ -5005,6 +5036,8 @@ impl Brain {
                 .filter_map(|&(i, _)| self.def(i))
                 .map(|d| d.range_ground)
                 .fold(f32::MAX, f32::min);
+            // the farthest any of the body sees: what one sees, all of them can fire at
+            let our_sight = us.iter().filter_map(|&(i, _)| self.def(i)).map(|d| d.los).fold(0.0f32, f32::max);
             // the enemy force that can be at p when we arrive: every armed enemy remembered whose reach plus the ground it
             // may have covered since seen, plus what it covers while we travel, includes p
             let unseen = {
@@ -5674,7 +5707,9 @@ impl Brain {
             // enemy unit walked five times per target)
             let mut tower_dps: crate::det::HashMap<i32, f32> = Default::default();
             // (all three read by the attack loop alone, which a pass on the same body takes from the memo)
-            let armed_static: Vec<(i32, Vec3, f32, f32)> = self
+            // - and whether we see it now (in sight or on radar): a tower known only by its fire (`[ANV-HEARD]`) can't be
+            // shot back until our body's own sight reaches it (the approach, below)
+            let armed_static: Vec<(i32, Vec3, f32, f32, bool)> = self
                 .world
                 .enemies
                 .values()
@@ -5682,13 +5717,13 @@ impl Brain {
                 .filter_map(|s| {
                     self.def(s.def)
                         .filter(|sd| !sd.mobile && sd.is_armed())
-                        .map(|sd| (s.def, s.pos, sd.range_ground))
+                        .map(|sd| (s.def, s.pos, sd.range_ground, s.los || s.radar))
                 })
-                .map(|(k, p, r)| {
+                .map(|(k, p, r, seen)| {
                     let dps = *tower_dps
                         .entry(k)
                         .or_insert_with(|| force_us(&[(k, 1.0)]).dps);
-                    (k, p, r, dps)
+                    (k, p, r, dps, seen)
                 })
                 .collect();
             // the same towers for the walk round them (`start::clear_way`): place, reach of the walker's edge and dps, and
@@ -5698,7 +5733,7 @@ impl Brain {
             let fire_key = {
                 use std::hash::{Hash, Hasher};
                 let mut hs = std::collections::hash_map::DefaultHasher::new();
-                let mut ks: Vec<(i32, i32, i32)> = armed_static.iter().map(|t| (t.0, t.1.x as i32, t.1.z as i32)).collect();
+                let mut ks: Vec<(i32, i32, i32, bool)> = armed_static.iter().map(|t| (t.0, t.1.x as i32, t.1.z as i32, t.4)).collect();
                 ks.sort_unstable();
                 ks.hash(&mut hs);
                 hs.finish()
@@ -6032,7 +6067,12 @@ impl Brain {
                     // light laser towers on value x keep alone and lost 12 units, 653 metal for 290)
                     let mut approach = 0.0;
                     let mut cover = 0.0f32;
-                    for &(_, pos, range, dps) in &armed_static {
+                    // the gap closed under fire ends where we can shoot back: our reach at a tower we see, else where our
+                    // sight first falls on it. A Toaster (reach 1,390) heard and never seen was weighed by our reach alone:
+                    // the army held its attack beside it and 20,000 metal of ours died to Toasters, 40 units at the one
+                    // at (5568,2016) from 13:53 to 22:41, Bulldogs, Shellshockers, Crocs and Ticks (the gate's game in
+                    // memory after 37acbdf, truth.txt `dead`)
+                    for &(_, pos, range, dps, seen) in &armed_static {
                         let at_target = pos.d2(&at) <= range;
                         if !at_target && !walk.windows(2).any(|w| seg_dist(pos, w[0], w[1]) <= range) {
                             continue;
@@ -6040,7 +6080,7 @@ impl Brain {
                         if at_target {
                             cover = cover.max(range);
                         }
-                        let gap = (range - our_range).max(0.0);
+                        let gap = (range - if seen { our_range } else { our_range.min(our_sight) }).max(0.0);
                         // along: the band between their reach and ours, crossed under fire toward the target
                         approach += dps * gap / speed.max(f32::EPSILON);
                     }
