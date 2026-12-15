@@ -2652,6 +2652,11 @@ impl Brain {
     /// seconds): the order and the job it stands for, or nothing where another part holds the builder for more (`take`)
     fn give_help(&mut self, g: &mut Game, bid: i32, help: &super::jobs::nano::LabHelp, lead: Option<(f32, f32)>) {
         let super::jobs::nano::LabHelp { lab, unit, v, note, .. } = help;
+        // a lab with another unit queued after the one in its yard is guarded, one order for them all, as a player helps a
+        // plant that goes on making: the repair ends with each unit. Mended one by one, a Construction Vehicle was sent 13
+        // repairs in 29 s, each new Construction Aircraft of Aircraft Plant #1749 (sim gate, #8532 f=48723-50462, the
+        // churn stop at 28:02)
+        let unit = unit.filter(|_| g.unit_order_count(*lab) <= 1);
         let to = unit.unwrap_or(*lab);
         g.log(&format!(
             "[ANV-ASSIST] f={} u={bid} lab #{lab} v={v:.0} over the lead {} {note}",
@@ -2671,7 +2676,7 @@ impl Brain {
             // the constructor itself is mended, an order that ends with it; a guard never ends, and went on drawing for the
             // plant's next unit (wr1 f=3060-3182, the store empty to 1:49)
             match unit {
-                Some(u) => g.repair(bid, *u, 0),
+                Some(u) => g.repair(bid, u, 0),
                 None => g.guard(bid, *lab, 0),
             };
         }
@@ -7678,10 +7683,17 @@ impl Brain {
     /// economy wants next is the next job's question. Priced again whole, a Construction Bot's Solars read `v=-783` and
     /// `v=-732` at `frame_risk=0 up_risk=1 b_risk=0` because the energy shortage they were ordered for had ended, and it
     /// turned round four times in 44 s with nothing built (sim idle48 #1603 f=26177-27496, the unfinished stop at 15:16)
-    fn foe_undoes(&self, bid: i32, risk: f32, paid: f32) -> bool {
+    /// - but the foe and the job are set at one price: what the job yields with no foe now (`value + risk`, priced as the
+    /// economy stands now) is what the foe can take, and only where that is nothing, the economy alone having made it a
+    /// loss, is the foe set against the worth it was ordered at. Set against that worth at the pick's price, an extractor
+    /// ordered at `pM=53.70 v=40505` read the Incisor that would kill its frame (`kept=0/399 risk=7294`, all it now
+    /// yields at `pM` about 7) as taking a sixth of it: the Construction Vehicle #1140 walked on, the frame was killed
+    /// there, and three more orders followed in 44 s (sim gate f=32101-33120, the unfinished stop at 18:24)
+    fn foe_undoes(&self, bid: i32, value: f32, risk: f32, paid: f32) -> bool {
         self.world.own.get(&bid).is_none_or(|o| {
             let added = risk - o.worth.1;
-            added > 0.0 && added >= o.worth.0 + paid
+            let yields = value + risk;
+            added > 0.0 && if yields > 0.0 { risk >= yields + paid } else { added >= o.worth.0 + paid }
         })
     }
 
@@ -7733,7 +7745,7 @@ impl Brain {
         // were left half built in 64 games (35 Construction Turrets, 26 Sentries, 12 extractors, 11 Beamers; sims cal14_-
         // cal17_), and #1350 left a Sentry, a turret and an extractor one after the other (sim cal17_4 f=18991-19786, the
         // unfinished stop at 10:59; cal17_11 #2155 11:18 the same)
-        let on = beside.is_none_or(|(v, risk)| v + paid > 0.0 || !self.foe_undoes(bid, risk, paid));
+        let on = beside.is_none_or(|(v, risk)| v + paid > 0.0 || !self.foe_undoes(bid, v, risk, paid));
         g.log(&format!(
             "[ANV-WALK] f={} u={bid} {}@{:.0},{:.0} its frame up under a new foe: worth={} paid={paid:.0} {}",
             g.frame,
@@ -7855,7 +7867,7 @@ impl Brain {
             if self.budget.cut() {
                 return;
             }
-            let on = mine.as_ref().is_some_and(|j| j.value > 0.0 || !self.foe_undoes(bid, j.risk, 0.0));
+            let on = mine.as_ref().is_some_and(|j| j.value > 0.0 || !self.foe_undoes(bid, j.value, j.risk, 0.0));
             g.log(&format!(
                 "[ANV-WALK] f={} u={bid} {}@{:.0},{:.0} under a new foe: {}",
                 g.frame,

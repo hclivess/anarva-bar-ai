@@ -372,8 +372,12 @@ impl Brain {
             .filter(|d| !d.flies)
             .map(|d| d.speed)
             .fold(0.0, f32::max);
+        // the ground it may have covered since it was seen widens its reach, as `foes_armed` reads it: taken off the reach,
+        // each second out of sight walked it farther away, and the Incisor #3493 lost from sight beside our outpost read
+        // `raid=-0.0` against `arr=6` at (2272,528); a Construction Aircraft was sent there and its frame shot (sim ts_v1a35
+        // f=27485-27535, the unfinished stop at 15:18)
         let walk_to = |d: &Def, from: Vec3, unsure: f32| {
-            self.walk_own(d, from, at, d.range_ground - unsure)
+            self.walk_own(d, from, at, d.range_ground + unsure)
         };
         let mut out: Vec<(i32, f32)> = Vec::new();
         // each known enemy's walk here doesn't depend on the time asked: worked out once a frame and place

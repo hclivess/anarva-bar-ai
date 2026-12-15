@@ -4550,6 +4550,7 @@ impl Brain {
         self.army.waits_on.remove(&u);
         self.army.raid_wait.remove(&u);
         self.army.chasing.remove(&u);
+        self.army.hunt_guard.remove(&u);
         g.move_to(u, to, 0);
         true
     }
@@ -4584,6 +4585,7 @@ impl Brain {
         self.army.patrol.remove(&u);
         self.army.waits_on.remove(&u);
         self.army.moved_at.insert(u, (g.frame, at));
+        self.army.hunt_guard.remove(&u);
         self.army.chasing.insert(u, e);
         self.aim.insert(u, e);
         self.aim_at.insert(u, g.frame);
@@ -5604,6 +5606,19 @@ impl Brain {
                 let f = g.frame;
                 if let Some(o) = self.world.own.get_mut(&u) {
                     o.heard.push((f, src, reach, dmg));
+                }
+                // and a unit of theirs we know by its id is placed there, as a player placed it from the alert that our
+                // building is under fire: its last place is where it shoots from now. Kept where it was last seen, the
+                // Incisor #1344 killed an Extractor, a Solar and two more Extractors at (664,4008)-(592,4528) from f=9124
+                // to f=9937 in the dark, its radar killed first, while its two hunters stood on a guard far off at the
+                // meeting forecast from its old place (sim hc2)
+                let moves = self.world.enemies.get(&attacker).and_then(|e| self.def(e.def)).is_some_and(|d| d.mobile);
+                if let Some(e) = self.world.enemies.get_mut(&attacker).filter(|_| moves) {
+                    e.pos = src;
+                    e.at = src;
+                    e.vel = Vec3::new(0.0, 0.0, 0.0);
+                    e.seen = f;
+                    e.read = f;
                 }
             }
         }

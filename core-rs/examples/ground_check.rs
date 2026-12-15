@@ -47,6 +47,56 @@ fn main() {
         }
         return;
     }
+    // `--way <unit> x,z x,z [reach]`: one walk on the bare ground (no buildings) as the world model plans it
+    // (`Ground::raw`, then `Ground::way`): its points and whether it gets there. A walk that stops short in a game is
+    // asked here first, to tell the ground from what stood on it
+    if let Some(i) = args.iter().position(|a| a == "--way") {
+        let name = args.get(i + 1).expect("unit");
+        let pt = |s: &String| { let v: Vec<f32> = s.split(',').filter_map(|x| x.parse().ok()).collect(); Vec3::new(v[0], 0.0, v[1]) };
+        let (a, z) = (pt(args.get(i + 2).expect("from")), pt(args.get(i + 3).expect("to")));
+        let reach: f32 = args.get(i + 4).and_then(|s| s.parse().ok()).unwrap_or(8.0);
+        let d = b.defs.all.iter().find(|d| &d.name == name).expect("unit name");
+        // `--truth <truth.txt> --when F`: every building standing at frame F (its `born`, no `dead` yet) put on the ground,
+        // its footprint by its size and taken unturned (a building turned a quarter is seen 8 elmos off at most)
+        if let (Some(tp), Some(at)) = (
+            args.iter().position(|a| a == "--truth").and_then(|i| args.get(i + 1)),
+            args.iter().position(|a| a == "--when").and_then(|i| args.get(i + 1)).and_then(|s| s.parse::<i32>().ok()),
+        ) {
+            let mut up: std::collections::BTreeMap<i64, (String, f32, f32)> = Default::default();
+            for l in std::fs::read_to_string(tp).unwrap().lines() {
+                let w: Vec<&str> = l.split(' ').collect();
+                if w.len() < 7 || w[1].parse::<i32>().unwrap_or(i32::MAX) > at { continue; }
+                let id: i64 = w[3].parse().unwrap_or(-1);
+                match w[0] {
+                    "born" => { up.insert(id, (w[4].to_string(), w[5].parse().unwrap_or(0.0), w[6].parse().unwrap_or(0.0))); }
+                    "dead" => { up.remove(&id); }
+                    _ => {}
+                }
+            }
+            let mut n = 0;
+            for (k, x, z) in up.values() {
+                if let Some(bd) = b.defs.all.iter().find(|q| &q.name == k && !q.mobile) {
+                    ground.change(Vec3::new(*x, 0.0, *z), bd.xsize as f32 * 4.0, bd.zsize as f32 * 4.0, true);
+                    n += 1;
+                }
+            }
+            println!("{n} buildings standing at f={at}");
+        }
+        println!("{} path_type={} raw={:?}", d.name, d.path_type, ground.raw(d.path_type, a, z, reach).map(|q| (q.x as i32, q.z as i32)));
+        match ground.way(d.path_type, a, z, reach) {
+            Some((pts, there)) => {
+                println!("there={there} pts={}", pts.iter().map(|q| format!("{:.0},{:.0}", q.x, q.z)).collect::<Vec<_>>().join(" "));
+                // each leg of the way: open (`line_open`) or not, as the world model's walk checks it after its arc
+                let mut c = a;
+                for q in &pts {
+                    println!("  {:.0},{:.0} -> {:.0},{:.0} open={} built_end={}", c.x, c.z, q.x, q.z, ground.line_open(d.path_type, c, *q), ground.built(*q));
+                    c = *q;
+                }
+            }
+            None => println!("no way"),
+        }
+        return;
+    }
     // the questions and their first answers
     let text = std::fs::read_to_string(&path).unwrap();
     // `--route [N]`: the engine's waypoints (`cmd 18 n 16 <walk>`, the n-th of the walk asked by `cmd 16`) against the

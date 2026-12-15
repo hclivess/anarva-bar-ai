@@ -1293,8 +1293,9 @@ impl Brain {
         g.build(u, def, pos, facing, opt)
     }
 
-    /// The move that keeps a builder out of our labs' yards on its way to `pos` (see `build_order`): sends it and answers
-    /// shift, or answers 0 when the point it would stop at is clear (or nothing in reach is)
+    /// The move that keeps a builder out of our labs' yards, and off the sites the plan gave other builders, on its way to
+    /// `pos` (see `build_order`): sends it and answers shift, or answers 0 when the point it would stop at is clear (or
+    /// nothing in reach is)
     fn stand_clear(&self, g: &mut Game, u: i32, def: i32, pos: Vec3) -> i16 {
         let (Some(bd), Some(sd)) = (self.world.own.get(&u).and_then(|o| self.def(o.def)), self.def(def)) else {
             return 0;
@@ -1310,10 +1311,7 @@ impl Brain {
             .filter(|o| o.done)
             .filter_map(|o| self.def(o.def).filter(|l| l.factory && !l.mobile).map(|l| (o.id, o.pos, l.xsize as f32 * 4.0, l.zsize as f32 * 4.0)))
             .collect();
-        if labs.is_empty() {
-            return 0;
-        }
-        let yards: Vec<(Vec3, f32, f32)> = {
+        let mut yards: Vec<(Vec3, f32, f32)> = {
             let mut c = self.yards.borrow_mut();
             c.retain(|id, _| labs.iter().any(|l| l.0 == *id));
             labs.iter()
@@ -1322,6 +1320,21 @@ impl Brain {
                 })
                 .collect()
         };
+        // and the sites the plan gave to others (`claims`): a builder works standing still where its reach begins, and
+        // one that stopped on the site of the next building held it, as the engine moves no builder at work. The plan put
+        // the commander's Solar at (1096,2416) where Construction Vehicle #1133 stood building its Advanced Solar from,
+        // and the commander waited 12 s for it (sim stk1 f=14190-14205); #1196 waited at (1016,2600) on #1483 (stk3
+        // f=20971). Its own site is not among them
+        yards.extend(self.claims.iter().filter(|c| c.1.d2(&pos) >= 1.0).filter_map(|c| {
+            self.def(c.0).filter(|cd| !cd.mobile).map(|cd| {
+                let (x, z) = (cd.xsize as f32 * 4.0, cd.zsize as f32 * 4.0);
+                // a lab's facing turns its footprint; the rest are taken at their larger side, as their facing is the order's
+                if self.facing_for(c.0, c.1) % 2 == 0 && cd.factory { (c.1, x, z) } else if cd.factory { (c.1, z, x) } else { (c.1, x.max(z), x.max(z)) }
+            })
+        }));
+        if yards.is_empty() {
+            return 0;
+        }
         let own = super::econ::footprint_half(bd);
         let inside = |p: (f32, f32)| yards.iter().any(|(c, hx, hz)| (p.0 - c.x).abs() <= hx + own && (p.1 - c.z).abs() <= hz + own);
         let at = self.world.own.get(&u).map_or_else(|| g.unit_pos(u), |o| o.pos);
@@ -1351,7 +1364,7 @@ impl Brain {
                 self.chain(g, u, "yard");
                 g.move_to(u, to, 0);
                 g.log(&format!(
-                    "[ANV-YARD] f={} u={u} {} stands at {:.0},{:.0} out of a lab's yard (would stop at {:.0},{:.0})",
+                    "[ANV-YARD] f={} u={u} {} stands at {:.0},{:.0} out of a lab's yard or another's site (would stop at {:.0},{:.0})",
                     g.frame, sd.name, p.0, p.1, stop.0, stop.1
                 ));
                 return crate::game::OPT_SHIFT;

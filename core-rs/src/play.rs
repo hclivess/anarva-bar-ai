@@ -1047,6 +1047,17 @@ pub struct Unit {
     aside: Option<[f32; 3]>,
     /// the first frame it sets out for there: its own next slow update (`clear_site`)
     aside_from: i32,
+    /// the last frame it waited at its own build site for a unit standing there (`clear_site`): then its command AI calls
+    /// `NonMoving` (Recoil `CBuilderCAI::ExecuteBuildCmd`, after `BuggerOffRectangle`), and it steps off another builder's
+    /// site as an idle unit does
+    waits: i32,
+    /// the most speed its walk is set to, elmos a second; infinite for its own: an attack on a target running from it,
+    /// in reach, follows at 1.1 times the target's speed (Recoil `CMobileCAI::ExecuteObjectAttack`, `SetGoal(... ,
+    /// orderTarget->speed.w * 1.1f)`)
+    cap: f32,
+    /// the last foe that hit it and the frame (Recoil `CUnit::SetLastAttacker`, from `DoDamage`; an allied attacker is not
+    /// kept): read by a fighter guarding it (`Order::Guard`)
+    hit_by: (i32, i32),
     /// the finished unit of its team it repairs: health back at `build_speed / buildTime` of the unit's health a second
     /// (Recoil `CBuilder::Update`, repairSpeed = workerTime when the def sets none; free in BAR, `modrules.lua` repair
     /// `energyCostFactor = 0`). Unmodelled, the order was dropped at once and the builder stood idle: weighed again at every
@@ -1953,6 +1964,9 @@ impl Play {
                 torso: (0.0, i32::MIN / 2),
                 aside: None,
                 aside_from: 0,
+                waits: i32::MIN,
+                cap: f32::INFINITY,
+                hit_by: (-1, i32::MIN / 2),
                 repair_on: None,
                 wreck_on: None,
                 stun: i32::MIN,
@@ -3124,6 +3138,7 @@ impl Play {
             return false;
         }
         let (f, t) = (self.frame, self.units[&u].team);
+        self.units.get_mut(&u).expect("u").waits = f;
         let (xs, zs) = self.foot(def, facing);
         let (hx, hz) = (xs as f32 * SQ / 2.0, zs as f32 * SQ / 2.0);
         let mut told: Vec<(i32, [f32; 3])> = Vec::new();
@@ -3133,7 +3148,11 @@ impl Play {
             let (nx, nz) = ((yd.xs - 1) / 2, (yd.zs - 1) / 2);
             // told when its footprint and a square more touch the site; it goes when nearer than the circle and 1.4 of its radius
             let (fx, fz) = ((nx + 1) as f32 * SQ, (nz + 1) as f32 * SQ);
-            if y.team != t || dx.abs() > hx + fx || dz.abs() > hz + fz || y.id != u && !y.queue.is_empty() {
+            // a unit with orders steps off only while it is itself waiting at its own blocked site, at its slow update
+            // (`NonMoving`): told only when idle, a Construction Vehicle waiting on the Solar site at (904,2568) for our
+            // commander to leave its own held #1105's Solar there for 20 slow updates (sim stk2 f=14236-14535, u=1189)
+            let waiting = y.waits >= f - UNIT_SLOW;
+            if y.team != t || dx.abs() > hx + fx || dz.abs() > hz + fz || y.id != u && !y.queue.is_empty() && !waiting {
                 continue;
             }
             let out = (hx * hx + hz * hz).sqrt() + SQ + (fx * fx + fz * fz).sqrt();
@@ -3143,6 +3162,13 @@ impl Play {
                 let k = out + yd.radius;
                 told.push((y.id, [(site[0] + ux * k).clamp(0.0, self.map_w), 0.0, (site[2] + uz * k).clamp(0.0, self.map_h)]));
             }
+        }
+        // under `ANV_ORDERS`: who stands on the site, and who of them was told to go
+        if self.orders_log {
+            let on: Vec<String> = self.units.values().filter(|y| y.built && self.defs.get(&y.def).is_some_and(|d| d.mobile && !d.flies))
+                .filter(|y| (y.pos[0] - site[0]).abs() <= hx + SQ * 3.0 && (y.pos[2] - site[2]).abs() <= hz + SQ * 3.0)
+                .map(|y| format!("{}:{}@{:.0},{:.0}:t{}:q{}", y.id, self.defs.get(&y.def).map_or("?", |d| d.name.as_str()), y.pos[0], y.pos[2], y.team, y.queue.len())).collect();
+            eprintln!("[CLEAR] f={f} u={u} site={:.0},{:.0} on={} told={}", site[0], site[2], on.join(" "), told.len());
         }
         for (y, a) in told {
             let a = [a[0], self.elevation(a[0], a[2]), a[2]];
@@ -3271,9 +3297,9 @@ impl Play {
     /// turned a step the wrong way first and were 2.4 frames later round than without this (92.1 degrees 3 frames after
     /// the order, 85.9 at 5, 42.3 at 12).
     /// Not modelled: the curve at later bends, the engine's test that a point skipped has clear ground behind it, reversing
-    fn set_off(&mut self, d: i32, pos: [f32; 3], (hull, old): (f32, f32), v0: f32, pts: &[crate::game::Vec3], to: [f32; 3], reach: f32, legs: &mut Vec<(f32, [f32; 3], [f32; 3])>) -> ([f32; 3], usize, bool) {
+    fn set_off(&mut self, d: i32, pos: [f32; 3], (hull, old): (f32, f32), v0: f32, pts: &[crate::game::Vec3], to: [f32; 3], reach: f32, cap: f32, legs: &mut Vec<(f32, [f32; 3], [f32; 3])>) -> ([f32; 3], usize, bool) {
         let df = self.rdef(d);
-        let top = df.speed / FPS;
+        let top = df.speed.min(cap) / FPS;
         // the engine's floor for both rates; a tape without them: full speed at once
         let (acc, dec) = if df.acc > 0.0 { (df.acc.max(0.01), df.dec.max(0.01)) } else { (top, top) };
         // a ship gains its turn a tenth as fast
@@ -3342,13 +3368,13 @@ impl Play {
     fn walk(&mut self, u: i32, p: [f32; 3], reach: f32) -> bool {
         let f = self.frame;
         let p = [p[0].clamp(0.0, self.map_w), p[1], p[2].clamp(0.0, self.map_h)];
-        let (pos, d, hull, now, rolls, same, old) = {
+        let (pos, d, hull, now, rolls, same, old, cap) = {
             let x = &self.units[&u];
             // the direction it steers by in its first frame: its last walk's; with none yet the engine's empty vector,
             // which reads as west (`GetHeadingFromVectorF`)
             let old = if x.walked { x.hull } else { -std::f32::consts::FRAC_PI_2 };
             let same = x.trip.as_ref().filter(|t| t.to == p && t.reach == reach).map(|t| (t.arrive, t.short));
-            (x.pos, x.def, x.hull, x.vel[0].hypot(x.vel[2]), x.rolls, same, old)
+            (x.pos, x.def, x.hull, x.vel[0].hypot(x.vel[2]), x.rolls, same, old, x.cap)
         };
         if let Some((arrive, short)) = same {
             if f < arrive {
@@ -3372,7 +3398,7 @@ impl Play {
         let df = self.rdef(d);
         // the speed it has: its own, or what is left of its last walk's after braking since (`Unit::stop`)
         let v0 = now.max(rolls.0 - df.dec.max(0.01) * (f - rolls.1) as f32);
-        let speed = df.speed / FPS;
+        let speed = df.speed.min(cap) / FPS;
         let sp0 = speed * self.ground_speed(d, pos, p);
         // within one step of reach is there: the step left would be lost to rounding (self01: 178.0006 from a site
         // reached at 178, a step of 0.0006 a frame that never landed, the commander stood still for 9 minutes)
@@ -3408,7 +3434,7 @@ impl Play {
         let mut k0 = 0;
         let mut done = false;
         if !df.flies && df.turn > 0.0 && !pts.is_empty() {
-            (cur, k0, done) = self.set_off(d, pos, (hull, old), v0, &pts, goal, if there { reach } else { 0.0 }, &mut legs);
+            (cur, k0, done) = self.set_off(d, pos, (hull, old), v0, &pts, goal, if there { reach } else { 0.0 }, cap, &mut legs);
             t = legs.len() as i32;
             // its arc ends off the way: from there to the way's next point is a straight line the search never tried. Closed
             // (ground it can't stand on, a building), the engine's unit is pushed off it at the first blocked square
@@ -3503,6 +3529,8 @@ impl Play {
         let (t, d, built, head, pos) = {
             let x = self.units.get_mut(&u).expect("u");
             x.due = i32::MAX;
+            // its own speed again unless the attack below sets a follow's
+            x.cap = f32::INFINITY;
             (x.team, x.def, x.built, x.queue.front().cloned(), x.pos)
         };
         if !built {
@@ -3664,7 +3692,22 @@ impl Play {
                 }
                 // into the reach of the weapons the order fires: the manual one alone under a D-gun order
                 let r = df.weapons.iter().filter(|w| !manual || w.manual).map(|w| w.range).fold(0.0, f32::max);
-                self.walk(u, ep, r * 0.9);
+                // in reach of a target that runs from it, it follows at 1.1 times the target's speed toward where the target
+                // will be in 80 frames, so it keeps firing (Recoil `CMobileCAI::ExecuteObjectAttack`, `targetBehind`; BAR
+                // sets no `stopToAttack` on a ground fighter). Walked to 0.9 of its reach and halted there at each slow
+                // update, two Blitzes trailed a lone Incisor at 150-215 at 65 a second to its 77 and fell to its longer
+                // reach one after the other (sim hm2 f=14196-14923, the hunt on #1351)
+                let ev = self.units.get(&e).map_or([0.0; 3], |x| x.vel);
+                let (away, apart) = ([pos[0] - ep[0], 0.0, pos[2] - ep[2]], d2(&pos, &ep));
+                let flees = away[0] * ev[0] + away[2] * ev[2] < 0.0;
+                if apart <= r && flees && !df.flies {
+                    let v = ev[0].hypot(ev[2]);
+                    self.units.get_mut(&u).expect("u").cap = v * 1.1 * FPS;
+                    self.walk(u, [pos[0] + ev[0] * 80.0, ep[1], pos[2] + ev[2] * 80.0], 8.0);
+                } else {
+                    self.units.get_mut(&u).expect("u").cap = f32::INFINITY;
+                    self.walk(u, ep, r * 0.9);
+                }
                 // the target moves: looked at again with the command AI's slow update
                 self.wake_by(u, f + UNIT_SLOW);
             }
@@ -3922,6 +3965,17 @@ impl Play {
                             } else {
                                 self.units.get_mut(&u).expect("u").repair_on = None;
                             }
+                        } else if let Some(a) = {
+                            // a fighter guarding a unit hit by a foe in the last 40 frames attacks that foe first, the guard
+                            // standing after it (Recoil `CMobileCAI::ExecuteGuard`, `pushAttackCommand`, retaliationTimeout
+                            // 40; a builder's guard, `CBuilderCAI::ExecuteGuard`, has none). Unmodelled, a Blitz guarding the
+                            // Solar a Grunt was due at stood by while the Grunt killed it (sim hh3, #1399 on #1189, f=6666-6992)
+                            let (a, at) = gx.hit_by;
+                            let armed = df.build_speed <= 0.0 && df.weapons.iter().any(|w| !w.manual && w.range > 0.0);
+                            (armed && at + 40 > f && self.units.get(&a).is_some_and(|x| self.foe(x.team, t) && x.hp > 0.0)).then_some(a)
+                        } {
+                            self.units.get_mut(&u).expect("u").queue.push_front(Order::Attack(a));
+                            self.act(u);
                         } else {
                             // a guard ends only with the one guarded gone or lost from sight (Recoil `CMobileCAI::ExecuteGuard`
                             // finishes on nothing else): a way that falls short is walked as far as it goes and planned again
@@ -4691,6 +4745,10 @@ impl Play {
             let (hp, dmg, took) = (hp, dmg, took);
             // a blast on one's own side is nobody's kill (the harness credits only a foe's)
             let foe = bt >= 0 && self.foe(bt, t);
+            if foe && self.units.contains_key(&by) {
+                let fr = self.frame;
+                self.units.get_mut(&e).expect("hit").hit_by = (by, fr);
+            }
             if let (true, Some(bd), Some(hd)) = (foe, self.units.get(&by).map(|b| b.def), self.units.get(&e).map(|x| x.def)) {
                 let hdf = self.def(hd);
                 let m = took as f64 * hdf.cost[0] as f64 / (hdf.health as f64).max(1.0);
