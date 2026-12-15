@@ -6146,12 +6146,14 @@ impl Brain {
                 let edge = theirs + ed.speed * dt + d.radius;
                 let dist = e.pos.d2(&o.pos);
                 if self.army.mode != "retreat" && !self.army.away(&u) && d.speed > 0.0 && dist < edge {
-                    let walk = ((edge - dist) + (edge - ours.min(dist))) / d.speed * FPS;
+                    let (rx, rz) = (o.pos.x - e.pos.x, o.pos.z - e.pos.z);
+                    let k = edge / rx.hypot(rz).max(f32::EPSILON);
+                    let (x, z) = (e.pos.x + rx * k, e.pos.z + rz * k);
+                    let to = Vec3 { x, y: g.elevation(x, z), z };
+                    // the walk out and back into its own reach, over the ground (`walk_own`): a cliff behind it makes the
+                    // step back a long way round, or none (the line gate)
+                    let walk = (self.walk_own(d, o.pos, to, 0.0) + self.walk_own(d, to, e.pos, ours)) * FPS;
                     if (g.frame as f32) + walk + SLOW as f32 <= ready as f32 {
-                        let (rx, rz) = (o.pos.x - e.pos.x, o.pos.z - e.pos.z);
-                        let k = edge / rx.hypot(rz).max(f32::EPSILON);
-                        let (x, z) = (e.pos.x + rx * k, e.pos.z + rz * k);
-                        let to = Vec3 { x, y: g.elevation(x, z), z };
                         let fire_at = |p: &Vec3| -> f32 {
                             self.world
                                 .enemies
@@ -6183,8 +6185,8 @@ impl Brain {
             if let (false, None, Some(&(eid, ready))) = (kited, walking, self.reload_back.get(&u)) {
                 let back_in = self.world.enemies.get(&eid).filter(|x| x.los || x.radar).and_then(|x| {
                     let xd = self.def(x.def)?;
-                    let gap = (x.pos.d2(&o.pos) - self.defs.range_vs(d, xd)).max(0.0);
-                    Some(gap / d.speed.max(f32::EPSILON) * FPS)
+                    // the walk back into its own reach, over the ground (`walk_own`; the line gate)
+                    Some(self.walk_own(d, o.pos, x.pos, self.defs.range_vs(d, xd)) * FPS)
                 });
                 match back_in {
                     Some(w) if (g.frame as f32) + w + SLOW as f32 >= ready as f32 => {
