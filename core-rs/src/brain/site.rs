@@ -756,6 +756,28 @@ impl Brain {
         p
     }
 
+    /// The ground every building but an extractor stays off, for each metal spot: the largest extractor's footprint (the
+    /// upgrade's too) about the spot's middle, and about where an extractor stands on it come from home (`mex_stand`, the
+    /// patch's edge nearest home, where a player stands it and where our builders, coming from the base, put it). The
+    /// middle alone let the commander's second job, a Solar at (856,2328), land on its fourth, the extractor at
+    /// (864,2384) on the edge of the spot at (944,2368): the plan's extractor was dropped as `its next site can't be
+    /// built`, and the first extractor stood at 1:05 where the same-map winners' stand by 0:16 (sim ln3)
+    pub(crate) fn spot_grounds(&self, g: &Game) -> Vec<Rect2> {
+        let Some(mx) = self.defs.all.iter().filter(|x| x.is_mex()).max_by_key(|x| x.xsize.max(x.zsize)) else {
+            return Vec::new();
+        };
+        self.spots
+            .iter()
+            .flat_map(|s| {
+                let stand = self
+                    .mex_stand(g, s, mx, self.home)
+                    .filter(|&(x, z)| x != s.pos.x || z != s.pos.z)
+                    .map(|(x, z)| body(mx, Vec3::new(x, s.pos.y, z), 0));
+                std::iter::once(body(mx, s.pos, 0)).chain(stand)
+            })
+            .collect()
+    }
+
     /// The ground a site for `d` is tested against (`site_in` and the kept site's check, `site`): the lanes, builders,
     /// lab sites and metal spots it must stay off, and our buildings with their wall groups, its walkers' widths
     fn site_ground(&self, g: &Game, def: i32, d: &Def) -> SiteGround {
@@ -803,9 +825,7 @@ impl Brain {
         // and a Solar or a lab put there holds the spot from every extractor (sim op_x f=271: the Bot Lab at (1296,3776)
         // on the spot at (1256,3704)). The ground is the largest extractor's footprint about the spot, the upgrade's too
         if !d.is_mex() {
-            if let Some(mx) = self.defs.all.iter().filter(|x| x.is_mex()).max_by_key(|x| x.xsize.max(x.zsize)) {
-                lanes.extend(self.spots.iter().map(|s| body(mx, s.pos, 0)));
-            }
+            lanes.extend(self.spot_grounds(g));
         }
         // and never a site that walls ground in: one that leaves a square a unit of ours could stand on with no way out.
         // The engine's first search keeps half a walker's width between buildings (`sp`), but the side and ring searches
@@ -1187,14 +1207,7 @@ impl Brain {
         // commander's nearest and most valued extractor, so the commander walked to one 1,000 elmos off and the plant went
         // up at 2:04 (sim gateR; the same-map winner's plant stands at (1344,2672) beside its extractor at (1328,2752),
         // 2026-11-23_20-29-12-133, 1:17). The ground is the largest extractor's footprint about the spot, the upgrade's too
-        let spot_ground: Vec<Rect2> = self
-            .defs
-            .all
-            .iter()
-            .filter(|x| x.is_mex())
-            .max_by_key(|x| x.xsize.max(x.zsize))
-            .map(|mx| self.spots.iter().map(|s| body(mx, s.pos, 0)).collect())
-            .unwrap_or_default();
+        let spot_ground: Vec<Rect2> = self.spot_grounds(g);
         cands.retain(|&(p, facing)| {
             let b = body(d, p, facing);
             !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.walls_kept(key, &ours, b, &widths)

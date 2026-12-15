@@ -729,11 +729,13 @@ impl Brain {
         // 3 to 16 from 2:43, no raid and no attack in the minutes v1a44 won by (their losses by 6:00: 1,766 in v1a44,
         // 43 in v1a46, lost at 36:02). A Tzar's half turn leaves a Welder most of the gap still to close at 9 a second
         if !gives || t.speed <= 0.0 {
+            // along: the gap between two units already fighting, shut along the line of fire
             return Err((a.health / incoming, gap / a.speed.max(f32::EPSILON)));
         }
         let turn = if t.turn_rate > 0.0 { 180.0 / t.turn_rate } else { 0.0 };
         let left = gap - a.speed * turn;
         if left <= 0.0 {
+            // along: the gap between two units already fighting, shut along the line of fire
             return Err((a.health / incoming, gap / a.speed.max(f32::EPSILON)));
         }
         let over = a.speed - t.speed;
@@ -1436,7 +1438,7 @@ impl Brain {
             .filter_map(|o| {
                 self.def(o.def)
                     .filter(|d| d.speed > 0.0 && d.los > 0.0)
-                    .map(|d| d.value(self.defs.e_per_m) * o.pos.d2(&self.enemy_home) / d.speed)
+                    .map(|d| d.value(self.defs.e_per_m) * self.walk_own(d, o.pos, self.enemy_home, 0.0))
             })
             .fold(f32::MAX, f32::min)
     }
@@ -1454,10 +1456,10 @@ impl Brain {
             .filter(|&(&lab, _)| self.lab_queued(g, lab))
             .filter_map(|(lab, &(_, u, _))| {
                 let l = self.world.own.get(lab)?;
-                let speed = self.def(l.def)?.build_speed.max(f32::EPSILON);
+                let bp = self.def(l.def)?.build_speed.max(f32::EPSILON);
                 let d = self.def(u).filter(|d| d.mobile && !d.builder && d.speed > 0.0 && d.los > 0.0)?;
                 (!self.army.scout_none || super::eyes::is_eye(d)).then(|| {
-                    d.value(self.defs.e_per_m) * (d.build_time / speed + l.pos.d2(&self.enemy_home) / d.speed)
+                    d.value(self.defs.e_per_m) * (d.build_time / bp + self.walk_own(d, l.pos, self.enemy_home, 0.0))
                 })
             })
             .fold(f32::MAX, f32::min)
@@ -1475,21 +1477,18 @@ impl Brain {
             .filter_map(|i| self.def(i))
             .filter(|d| self.is_fighter(d) && d.speed > 0.0)
             .collect();
-        let fastest = |air: bool| {
+        // the soonest of each kind's walk between the bases over the ground it walks (`walk_own`): the fastest by speed
+        // alone was timed along the line, and a kind that climbs round a cliff read as quick as one that crosses
+        let soonest = |air: bool| {
             opts.iter()
                 .filter(|d| air || !d.flies)
-                .map(|d| d.speed)
-                .fold(0.0, f32::max)
+                .map(|d| self.walk_own(d, self.enemy_home, self.home, 0.0))
+                .fold(f32::INFINITY, f32::min)
         };
-        let raid = [
-            fastest(false),
-            fastest(true),
-            self.def(self.their_com).map_or(0.0, |c| c.speed),
-        ]
-        .into_iter()
-        .find(|&s| s > 0.0)
-        .unwrap_or(f32::EPSILON);
-        self.home.d2(&self.enemy_home) / raid
+        [soonest(false), soonest(true), self.def(self.their_com).map_or(f32::INFINITY, |c| self.walk_own(c, self.enemy_home, self.home, 0.0))]
+            .into_iter()
+            .find(|t| t.is_finite())
+            .unwrap_or(f32::INFINITY)
     }
 
     /// Our army as it stands: the force of the army's living members, their damage taken against the enemy's mix.
@@ -1553,14 +1552,16 @@ impl Brain {
         let rate = since.map_or(0.0, |f| {
             made_m / (self.now - f as f32 / super::FPS).max(1.0 / super::FPS)
         });
-        let raid = self
+        // their soonest ground fighter's walk between the bases, over the ground each walks
+        let meet = self
             .their_options()
             .into_iter()
             .filter_map(|i| self.def(i))
-            .filter(|d| self.is_fighter(d) && !d.flies)
-            .map(|d| d.speed)
-            .fold(0.0, f32::max);
-        let meet = self.home.d2(&self.enemy_home) / raid.max(f32::EPSILON);
+            .filter(|d| self.is_fighter(d) && !d.flies && d.speed > 0.0)
+            .map(|d| self.walk_own(d, self.enemy_home, self.home, 0.0))
+            .fold(f32::INFINITY, f32::min);
+        // none walks to us: they meet no sooner than the horizon, so what we add over it is counted
+        let meet = meet.min(self.h);
         let budget = (rate * meet).min(self.m_inc * meet);
         let mix = self.our_mix();
         let n: f32 = mix.iter().map(|p| p.1).sum();
@@ -1960,7 +1961,7 @@ impl Brain {
         let (mut at, mut t, mut taken) = (from, 0.0, 0.0);
         while let Some(i) = (0..left.len()).min_by(|&a, &b| at.d2(&left[a].0).total_cmp(&at.d2(&left[b].0)).then(a.cmp(&b))) {
             let (p, b, kill, v) = left.swap_remove(i);
-            let walk = (at.d2(&p) - reach).max(0.0) / speed;
+            let walk = self.walk_group(kinds.iter().map(|x| x.0), at, p, reach, speed);
             if t + walk + kill > self.h {
                 break;
             }
@@ -2398,7 +2399,7 @@ impl Brain {
                     let hp = if o.hp > 0.0 { o.hp } else { od.health };
                     (dps > 0.0).then(|| {
                         (
-                            (o.pos.d2(&rpos) - rd.range_ground).max(0.0) / rd.speed.max(f32::EPSILON),
+                            self.walk_own(rd, o.pos, rpos, rd.range_ground),
                             hp / dps,
                             od.value(ev),
                         )
@@ -2444,16 +2445,16 @@ impl Brain {
                 None
             };
             let meet = |k: usize| -> Option<(f32, Vec3)> {
-                let legs = &tour.as_ref()?.1;
+                let legs = &tour.as_ref()?.2;
                 legs.iter().enumerate().find_map(|(i, &(at, leaves, _, next))| {
                     let come = cands[..k]
                         .iter()
-                        .map(|p| (p.1.d2(&at) - p.2.range_ground).max(0.0) / p.2.speed.max(f32::EPSILON))
+                        .map(|p| self.walk_own(p.2, p.1, at, p.2.range_ground))
                         .fold(0.0, f32::max);
                     // when it gets there: from the stop before, its walk into reach of this one
                     let there = match i {
                         0 => 0.0,
-                        _ => legs[i - 1].1 + (legs[i - 1].3 - legs[i - 1].2).max(0.0) / rd.speed.max(f32::EPSILON),
+                        _ => legs[i - 1].1 + self.walk_own(rd, legs[i - 1].0, at, legs[i - 1].2),
                     };
                     // at the last, with nothing of ours left to go to, it stays
                     (come <= leaves || next.is_infinite()).then(|| (come.max(there), at))
@@ -2463,7 +2464,9 @@ impl Brain {
             let run_down = |k: usize| -> Option<(f32, Vec3)> {
                 let hs = cands[..k].iter().map(|p| p.2.speed).fold(f32::MAX, f32::min);
                 let far = cands[..k].iter().map(|p| (p.1.d2(&rpos) - p.2.range_ground).max(0.0)).fold(0.0, f32::max);
+                // along: a chase from behind, on its heels the way it runs
                 let t = far / (hs - rd.speed).max(f32::EPSILON);
+                // along: a chase from behind closes at the speeds' difference; `to_mid0` is its walk home's length
                 (t <= to_mid0 / rd.speed.max(f32::EPSILON)).then_some((t, rpos))
             };
             // whichever has it first: the seconds until all `k` are on it, and where
@@ -2643,6 +2646,36 @@ impl Brain {
         }
     }
 
+    /// The raid's legs on ground every member stands on: a leg its members can't stand on (a slope, water: the ground read
+    /// once) is walked back toward the leg before it, a square at a time, to the first all of them stand on, and dropped
+    /// when there is none; the last, the spot raided, is kept as it is (the party is there once in its reach).
+    /// Set beside a tower by geometry alone, the leg (5664,768) lay where no Stumpy could stand; each walk there ended short and idle, and the party's gather sent #2673 there again, 13 orders in 1,433 frames (sim
+    /// gate, the churn stop at f=27120). The army's places have had the same rule since #145
+    fn legs_on_ground(&self, from: Vec3, path: Vec<Vec3>, defs: &[i32]) -> Vec<Vec3> {
+        let Some(gr) = self.ground.get() else { return path };
+        let pts: Vec<i32> = defs.iter().filter_map(|&d| self.def(d)).filter(|d| !d.flies).map(|d| d.path_type).collect();
+        let ok = |p: Vec3| gr.on_map(p) && pts.iter().all(|&pt| gr.stands_at(pt, p) != Some(false));
+        let mut out = Vec::with_capacity(path.len());
+        let mut a = from;
+        let n = path.len();
+        for (i, p) in path.into_iter().enumerate() {
+            if i + 1 == n {
+                out.push(p);
+                break;
+            }
+            let steps = (a.d2(&p) / super::ground::SQ).ceil().max(1.0) as usize;
+            let got = (0..steps).map(|k| {
+                let r = 1.0 - k as f32 / steps as f32;
+                Vec3 { x: a.x + (p.x - a.x) * r, y: p.y, z: a.z + (p.z - a.z) * r }
+            }).find(|&q| ok(q));
+            if let Some(q) = got {
+                out.push(q);
+                a = q;
+            }
+        }
+        out
+    }
+
     /// Whether party member `u` was told to walk to `p`, or to a place from which it covers the same ground (its reach, as
     /// `army_move` reads it): the last place it was given, so a member whose order was held is known from one that got it
     fn raid_told(&self, u: i32, p: Vec3) -> bool {
@@ -2688,7 +2721,7 @@ impl Brain {
             }
         }
         let left = |u: i32| {
-            self.world.own.get(&u).map_or(0.0, |o| o.pos.d2(&leg) / self.def(o.def).map_or(1.0, |d| d.speed.max(f32::EPSILON)))
+            self.world.own.get(&u).map_or(0.0, |o| self.def(o.def).map_or(0.0, |d| self.walk_own(d, o.pos, leg, 0.0)))
         };
         if let Some(last) = walking.iter().copied().max_by(|&a, &b| left(a).total_cmp(&left(b)).then(b.cmp(&a))) {
             for u in there {
@@ -2776,8 +2809,8 @@ impl Brain {
             .filter_map(|i| self.def(i))
             .filter(|d| d.mobile && d.builder && !d.flies)
             .max_by(|a, b| a.build_speed.total_cmp(&b.build_speed))
-            .map(|d| (d.speed, d.build_speed));
-        let (Some((footprint, mex_bt)), Some((con_speed, con_bp))) = (mex, con) else {
+            .cloned();
+        let (Some((footprint, mex_bt)), Some(con_d)) = (mex, con) else {
             self.army.raid.clear();
             return;
         };
@@ -2969,7 +3002,7 @@ impl Brain {
         if free.is_empty() {
             return;
         }
-        let t_c = |p: Vec3| p.d2(&enemy_home) / con_speed.max(f32::EPSILON) + mex_bt / con_bp.max(f32::EPSILON);
+        let t_c = |p: Vec3| self.walk_own(&con_d, enemy_home, p, 0.0) + mex_bt / con_d.build_speed.max(f32::EPSILON);
         // what changed since the search that found no party (`raid_key`): the members freed since, and their armed ones gone
         // that can shoot one of ours. Keyed by every enemy known, any one seen anywhere asked it again, 74 times a minute
         // (g8v8b t12 21:00-22:00); keyed by how many armed ones were known, any one of 540 dead anywhere weighed all 534
@@ -3077,7 +3110,7 @@ impl Brain {
                 let sp = self.spots.iter().find(|s| s.pos.d2(&b.1) <= reach_m)?;
                 let rate = sp.metal * x;
                 let worth = b.3 + rate * t_c(b.1);
-                let t_min = free.iter().map(|m| m.1.d2(&b.1) / m.3.max(f32::EPSILON)).fold(f32::MAX, f32::min);
+                let t_min = free.iter().map(|m| self.def(m.2).map_or(f32::MAX, |d| self.walk_secs(d, m.1, b.1, 0.0, m.3))).fold(f32::MAX, f32::min);
                 (worth > 0.0).then(|| (b.1, worth, rate, worth / t_min.max(1.0 / FPS), md, b.0))
             })
             .collect();
@@ -3091,7 +3124,7 @@ impl Brain {
             let d = self.def(e.def).filter(|d| !d.is_armed() && !d.factory)?;
             let worth = self.kill_worth(g, d, b.1, their_bp) + self.hid_worth(e, d, g.frame);
             let rate = (worth - b.3) / (b.3 / self.their_m_inc.max(f32::EPSILON)).min(self.h).max(1.0 / FPS);
-            let t_min = free.iter().map(|m| m.1.d2(&b.1) / m.3.max(f32::EPSILON)).fold(f32::MAX, f32::min);
+            let t_min = free.iter().map(|m| self.def(m.2).map_or(f32::MAX, |d| self.walk_secs(d, m.1, b.1, 0.0, m.3))).fold(f32::MAX, f32::min);
             (worth > 0.0).then(|| (b.1, worth, rate, worth / t_min.max(1.0 / FPS), d.id, b.0))
         }));
         // ...none that already stands under our guns: it dies to what reaches it, sooner than a party walks there. With
@@ -3115,7 +3148,7 @@ impl Brain {
             let body = freed.iter().filter_map(|m| self.def(m.2)).map(|d| self.in_body(d)).fold(f32::MAX, f32::min);
             spots.retain(|s| {
                 let worth_up = s.1 * ((book[1] + s.1) / (book[0] + s.1).max(f32::EPSILON)).max(1.0);
-                let trip = freed.iter().map(|m| m.1.d2(&s.0) / m.3.max(f32::EPSILON)).fold(f32::MAX, f32::min);
+                let trip = freed.iter().map(|m| self.def(m.2).map_or(f32::MAX, |d| self.walk_secs(d, m.1, s.0, 0.0, m.3))).fold(f32::MAX, f32::min);
                 seen.binary_search(&s.5).is_err()
                     || worth_up / trip.max(1.0 / FPS) > body
                     || gone.iter().any(|x| free.iter().any(|m| seg_dist(x.1, m.1, s.0) <= x.2))
@@ -3182,7 +3215,7 @@ impl Brain {
                 let slow = picked.iter().min_by(|a, b| a.3.total_cmp(&b.3)).map_or(0, |p| p.2);
                 let pad = picked.iter().map(|p| p.6).fold(0.0, f32::max);
                 let c = picked.iter().fold(Vec3::new(0.0, 0.0, 0.0), |s, p| s.add(&p.1)).scale(1.0 / k as f32);
-                let path = route(c, at, pad);
+                let path = self.legs_on_ground(c, route(c, at, pad), &picked.iter().map(|p| p.2).collect::<Vec<_>>());
                 let gather = picked.iter().map(|p| p.1.d2(&c)).fold(0.0, f32::max);
                 let walk = path.iter().fold((c, 0.0), |(a, l), &b| (b, l + a.d2(&b))).1;
                 let t = (gather + walk) / hs.max(f32::EPSILON);
@@ -3609,7 +3642,8 @@ impl Brain {
         };
         let gains: std::cell::RefCell<crate::det::HashMap<u32, Vec<(f32, Vec3)>>> = Default::default();
         let hunt = self.com_hunting().then_some(());
-        let spot = |los: f32, from: Vec3, speed: f32| -> Option<Vec3> {
+        let spot = |los: f32, from: Vec3, sd: &Def| -> Option<Vec3> {
+            let speed = sd.speed;
             if !lab_seen {
                 let out = los + reach;
                 let mut gains = gains.borrow_mut();
@@ -3622,7 +3656,7 @@ impl Brain {
                 // wrong; one per player runs out where the box's every candidate never did)
                 let best = gain
                     .iter()
-                    .map(|&(gain, p)| (gain / (from.d2(&p) / speed.max(f32::EPSILON)).max(1.0 / FPS), p))
+                    .map(|&(gain, p)| (gain / self.walk_secs(sd, from, p, 0.0, speed).max(1.0 / FPS), p))
                     .max_by(|a, b| a.0.total_cmp(&b.0))
                     .map(|x| x.1);
                 if best.is_some() {
@@ -3677,14 +3711,14 @@ impl Brain {
                 continue;
             };
             let at = if lab_seen && hunt.is_none() {
-                *by_los.entry(d.los.to_bits()).or_insert_with(|| spot(d.los, o.pos, d.speed))
+                *by_los.entry(d.los.to_bits()).or_insert_with(|| spot(d.los, o.pos, d))
             } else {
-                spot(d.los, o.pos, d.speed)
+                spot(d.los, o.pos, d)
             };
             let Some(at) = at else {
                 continue;
             };
-            let (cost, t) = (d.value(ev), o.pos.d2(&at) / d.speed);
+            let (cost, t) = (d.value(ev), self.walk_own(d, o.pos, at, 0.0));
             order.push((cost * t, u, at, cost, t));
         }
         drop(_ts);
@@ -3712,11 +3746,8 @@ impl Brain {
             // longer than the way itself, give or take the sight on each side (rs123: the straight line missed the hook
             // - deaths at (905,796), (990,869), (1001,720), (565,676), each scout sent on to (72,1522) after the last)
             let len = |a: Vec3, b: Vec3| {
-                if d.path_type < 0 {
-                    a.d2(&b)
-                } else {
-                    { let _t = super::econ::TimeOnDrop::new(self, "scout.road"); self.path_len(g, d.path_type, a, b, 0.0) }.unwrap_or(a.d2(&b))
-                }
+                let _t = super::econ::TimeOnDrop::new(self, "scout.road");
+                self.walk_len(d, a, b)
             };
             // no road walked when no scout died yet: the way's length only weighs against a death point
             if !self.army.scout_dead.is_empty() {
@@ -3750,7 +3781,7 @@ impl Brain {
                 // (8076,1522) stood 26 below it in value (5274 against 5300) and BARb at (6899,684). Starts tested
                 // within a sight of one found held share its verdict (the test allows a sight on each side), so a
                 // search walks one road per sight of their box, once per member until something changes
-                let (pos, speed) = (o.pos, d.speed);
+                let (pos, speed, sdef) = (o.pos, d.speed, d.id);
                 let alt: Option<(bool, Option<Vec3>)> = (blocked && !lab_seen).then(|| {
                     let kept_a = self
                         .army
@@ -3771,7 +3802,7 @@ impl Brain {
                             .get(&d.los.to_bits())
                             .map(|gs| {
                                 gs.iter()
-                                    .map(|&(gain, p)| (gain / (o.pos.d2(&p) / d.speed.max(f32::EPSILON)).max(1.0 / FPS), p))
+                                    .map(|&(gain, p)| (gain / (self.walk_own(d, o.pos, p, 0.0)).max(1.0 / FPS), p))
                                     .collect()
                             })
                             .unwrap_or_default();
@@ -3827,7 +3858,7 @@ impl Brain {
                     let Some(p) = alt else {
                         continue;
                     };
-                    pick = Some((key, u, p, cost, pos.d2(&p) / speed.max(f32::EPSILON)));
+                    pick = Some((key, u, p, cost, self.def(sdef).map_or(f32::INFINITY, |d| self.walk_secs(d, pos, p, 0.0, speed))));
                     break;
                 }
             }
@@ -4307,7 +4338,9 @@ impl Brain {
                 } else {
                     towers.iter().filter_map(|t| enters(x.1, *p, t.0, t.1)).fold(way, f32::min)
                 };
-                met / x.2.speed
+                // the walk over the ground, to where the way first meets a tower's fire: the share of the line before it
+                // (`met` of `way`) taken of the ground's walk
+                self.walk_own(x.2, x.1, *p, 0.0) * (met / way.max(f32::EPSILON))
             })
             .collect();
         // only a member getting nearer its place is waited for: a wedged one, or one standing where its last order left
@@ -4889,6 +4922,8 @@ impl Brain {
                 .filter_map(|o| self.def(o.def))
                 .map(|d| d.speed)
                 .fold(f32::MAX, f32::min);
+            // the body's members' kinds: its walk is the longest of theirs (`walk_group`)
+            let body_defs: Vec<&Def> = body.iter().filter_map(|u| self.world.own.get(u)).filter_map(|o| self.def(o.def)).collect();
             let us: Vec<(i32, f32)> = body
                 .iter()
                 .filter_map(|u| self.world.own.get(u))
@@ -5326,7 +5361,7 @@ impl Brain {
                         0.0
                     };
                     let t_raider =
-                        (e_pos.d2(&at) - rd.range_ground - u).max(0.0) / rd.speed.max(f32::EPSILON);
+                        self.walk_own(rd, e_pos, at, rd.range_ground - u);
                     // the fight is when both are there: the later of our members' arrival and the raider's, then the fight.
                     // Counted to our arrival alone, a raider 46 s off read as met by one Pawn while its group came with it
                     // (gate07 f=30007: `kept ... n=1 gs=35-40 t_fight=9 t_raider=39-46`)
@@ -5342,7 +5377,8 @@ impl Brain {
                     let gs = Force { dps: g0.dps + r.dps, hp: g0.hp + r.hp }.strength();
                     // weighed on what it fights there (`facing`), as the posting rule sends it
                     let a = facing(self.force_of(&picked, &local(at, t_meet, react.max(0.0))), self.force_of(&picked, &[(rd.id, 1.0)]), g0.hp, r.hp).strength();
-                    let t_back = c_body.d2(&at) / slowest.max(f32::EPSILON);
+                    // the members' walk back to the body, over the ground the slowest of each move type walks
+                    let t_back = self.walk_group(members.iter().filter_map(|m| self.def(m.0)), at, c_body, 0.0, slowest);
                     if meet && (chase || shot_at.is_some()) && guarded.is_some() && a <= gs {
                         chase = false;
                         meet = false;
@@ -5409,7 +5445,7 @@ impl Brain {
                     let mut order: Vec<(i32, i32, f32)> = group
                         .iter()
                         .filter_map(|u| self.world.own.get(u))
-                        .filter_map(|o| self.def(o.def).map(|d| (o.id, o.def, o.pos.d2(&at) / d.speed.max(f32::EPSILON))))
+                        .filter_map(|o| self.def(o.def).map(|d| (o.id, o.def, self.walk_own(d, o.pos, at, 0.0))))
                         .collect();
                     order.sort_by(|x, y| x.2.total_cmp(&y.2).then(x.0.cmp(&y.0)));
                     let mut keep: Vec<i32> = Vec::new();
@@ -5782,6 +5818,7 @@ impl Brain {
                 let walk_t = |l: f32| {
                     let chase = l.min(sees);
                     let run = if chase > our_range { (speed - flees).max(f32::EPSILON) } else { speed };
+                    // along: `l` is the walk's length over the ground (`line` below)
                     (l - chase + search) / speed.max(f32::EPSILON) + chase / run
                 };
                 // the towers on the way are fought too: every armed building whose reach crosses the route from our army to
@@ -5814,7 +5851,10 @@ impl Brain {
                 // a path is no shorter than the straight line: a tower inside the line's ellipse is near whatever the path,
                 // one past it needs the path to say. With none past it the engine is not asked (rs266 decide 31:00: 25484
                 // of 44061 path queries a game minute were this one, ~212 an army tick, most for targets with no tower about)
-                let line = c.d2(&at);
+                // the walk over the ground the body's kinds stand on (`walk_group`), never shorter than the line; the
+                // towers' ellipse below is still drawn on the line (a path is no shorter than it)
+                let straight = c.d2(&at);
+                let line = (self.walk_group(body_defs.iter().copied(), c, at, 0.0, speed) * speed).max(straight);
                 let reach = |t: &(i32, Vec3, f32)| t.1.d2(&c) + t.1.d2(&at) - 2.0 * t.2;
                 // the walk's length is the kept route's (`army_route`: the engine's path to this target, asked again only
                 // when the army stands off it). Asked as a walk from the army's middle, every tick asked anew - the middle
@@ -5932,6 +5972,7 @@ impl Brain {
                     // ticks against 53 attack, `[ANV-CHECK]` 15:00-19:00 ours 1.24-1.83 times theirs with attack=0 while
                     // Fiends killed 19 extractors; owner, 2026-12-09: "you were on the defense the whole fucking game and
                     // losing")
+                    // along: `walk` is the route asked of the engine, or the line where no tower stood near it
                     let seen_at = unseen_len(&walk, &sight) / speed.max(f32::EPSILON);
                     let react = seen_at.min(t);
                     let t_fight = t + d.health / ours.dps.max(f32::EPSILON);
@@ -6000,6 +6041,7 @@ impl Brain {
                             cover = cover.max(range);
                         }
                         let gap = (range - our_range).max(0.0);
+                        // along: the band between their reach and ours, crossed under fire toward the target
                         approach += dps * gap / speed.max(f32::EPSILON);
                     }
                     let taken_all: f32 = self
@@ -6324,7 +6366,7 @@ impl Brain {
                         self.def(o.def)
                             .filter(|od| !od.mobile || (od.builder && !od.is_armed()) || ours_com)
                             .map(|od| {
-                                let t = o.pos.d2(&c) / speed.max(f32::EPSILON);
+                                let t = self.walk_group(body_defs.iter().copied(), o.pos, c, 0.0, speed);
                                 let hp = if o.hp > 0.0 { o.hp } else { od.health };
                                 (o, od, ours_com, t, hp)
                             })
@@ -6375,9 +6417,7 @@ impl Brain {
                         if dps <= 0.0 {
                             continue;
                         }
-                        let t_kill = (o.pos.d2(&e.pos) - d.range_ground).max(0.0)
-                            / d.speed.max(f32::EPSILON)
-                            + hp / dps;
+                        let t_kill = self.walk_own(d, e.pos, o.pos, d.range_ground) + hp / dps;
                         if t >= t_kill {
                             continue;
                         }
@@ -6391,7 +6431,7 @@ impl Brain {
                         // (the next look is the army's next round, `REDECIDE_FRAMES` on)
                         let wait_s = (REDECIDE_FRAMES + 2 * super::SLOW) as f32 / FPS;
                         let hunted = d.speed < speed && (e.los || e.radar);
-                        if !hunted && !ours_com && t + wait_s < (o.pos.d2(&e.pos) - d.range_ground - u).max(0.0) / d.speed.max(f32::EPSILON) {
+                        if !hunted && !ours_com && t + wait_s < self.walk_own(d, o.pos, e.pos, d.range_ground - u) {
                             continue;
                         }
                         // the share of where it may be from which it reaches the building by the time we arrive
@@ -6414,8 +6454,7 @@ impl Brain {
                         // place; it beat Grunts alone at 2:43)
                         let lost = if ours_com {
                             let _t = super::econ::TimeOnDrop::new(self, "rd.com");
-                            let walk = (o.pos.d2(&e.pos) - d.range_ground).max(0.0)
-                                / d.speed.max(f32::EPSILON);
+                            let walk = self.walk_own(d, e.pos, o.pos, d.range_ground);
                             let them = guard(o.pos, walk);
                             // the commander's post, likewise, the tick waiting longer would leave the body too late: the raiders'
                             // walk and their time on its hp (vs95 f=25207: 8 posts at (1154,4066) for Thuds `t_raider=42`,
@@ -6460,7 +6499,7 @@ impl Brain {
                         // v1a01 12:00-19:00, 16 extractors killed by single Grunts and Blitzes in our sight, never
                         // targeted, 248 `defend` ticks with `front ... army=3000-6400` at each against ours=4539 (their
                         // army 4675 metal, ours 4608: harness f=27000)
-                        let react = (o.pos.d2(&c) - d.los).max(0.0) / speed.max(f32::EPSILON);
+                        let react = self.walk_group(body_defs.iter().copied(), o.pos, c, d.los, speed);
                         let gs = *gs_at.entry((o.id, d.id)).or_insert_with(|| {
                             let _t = super::econ::TimeOnDrop::new(self, "rd.guard");
                             guard_react(o.pos, t, react, None).strength()
@@ -6695,7 +6734,7 @@ impl Brain {
                             }) {
                                 continue;
                             }
-                            let t_c = sp.pos.d2(&self.enemy_home) / con.speed.max(f32::EPSILON)
+                            let t_c = self.walk_own(con, sp.pos, self.enemy_home, 0.0)
                                 + mex.build_time / con.build_speed.max(f32::EPSILON);
                             let since = (f - sp.looked) as f32 / FPS;
                             // the extractor and what it would have made until they build it again (`raid_party` reads it
@@ -6703,7 +6742,7 @@ impl Brain {
                             let worth = share
                                 * (since / t_c.max(1.0 / FPS)).min(1.0)
                                 * (mex.value(self.defs.e_per_m) + sp.metal * mex.extracts * t_c);
-                            let t = sp.pos.d2(&c) / speed.max(f32::EPSILON);
+                            let t = self.walk_group(body_defs.iter().copied(), sp.pos, c, 0.0, speed);
                             let gs = guard(sp.pos, t).strength();
                             let keep = 1.0 - (gs / ours.strength().max(f32::EPSILON)).powi(2);
                             if keep <= 0.0 {
@@ -6856,7 +6895,7 @@ impl Brain {
                     // (all that can meet us at each front is worked out once, for the line and for the front's cost below)
                     let meets: Vec<Force> = cand
                         .iter()
-                        .map(|p| guard(*p, p.d2(&self.home) / speed.max(f32::EPSILON)))
+                        .map(|p| guard(*p, self.walk_group(body_defs.iter().copied(), self.home, *p, 0.0, speed)))
                         .collect();
                     why = format!(
                         "[front ours={:.0} {}]",
@@ -6864,7 +6903,7 @@ impl Brain {
                         cand.iter()
                             .zip(&meets)
                             .map(|(p, all)| {
-                                let t = p.d2(&self.home) / speed.max(f32::EPSILON);
+                                let t = self.walk_group(body_defs.iter().copied(), self.home, *p, 0.0, speed);
                                 let army = guard_kind(*p, t, None, true);
                                 let seen = guard_kind(*p, t, Some(self.enemy_home), true);
                                 // all = army + towers and commander; army = seen army + the unseen share that reaches p
@@ -6885,8 +6924,7 @@ impl Brain {
                     // one span for every front: the army's walk from home to the farthest of them. Each timed by its own
                     // walk, home read what reaches it in 0 s - nothing - and the base was never worth the army's presence
                     // (decide rs238 7:00: `2530,1374:w=1774/g=0.00` while their army of 2053 walked toward it)
-                    let span = fronts.iter().map(|q| q.d2(&self.home)).fold(0.0, f32::max)
-                        / speed.max(f32::EPSILON);
+                    let span = fronts.iter().map(|q| self.walk_group(body_defs.iter().copied(), self.home, *q, 0.0, speed)).fold(0.0, f32::max);
                     let mut held_log: Vec<String> = Vec::new();
                     // the commander is not a front's worth: it walks, and its own retreat and rescue keep it (rs240 3:30: its
                     // stakes, 5569-9039, put on the middle front it stood nearest while building a Sentry 900 out, held the
@@ -7094,7 +7132,7 @@ impl Brain {
                                 .enumerate()
                                 .filter(|(i, _)| Some(*i) != fi)
                                 .map(|(i, q)| {
-                                    front_worth[i].0 * (1.0 - q.d2(&p) / (pace * self.h).max(f32::EPSILON)).max(0.0)
+                                    front_worth[i].0 * (1.0 - self.walk_group(body_defs.iter().copied(), p, *q, 0.0, pace) / self.h.max(f32::EPSILON)).max(0.0)
                                 })
                                 .sum();
                             let killable = threat.dps * span * built.1 / built.0.max(f32::EPSILON);
@@ -7103,7 +7141,7 @@ impl Brain {
                             // where it stands. A front as good as the one it stands at is not worth the walk, so the body
                             // stays until another is worth more by that much, and each step toward one chosen makes it
                             // worth more (what comes to a front is still timed from home, rs187)
-                            let stay = (1.0 - c.d2(&p) / speed.max(f32::EPSILON) / self.h.max(1.0 / FPS)).max(0.0);
+                            let stay = (1.0 - self.walk_group(body_defs.iter().copied(), c, p, 0.0, speed) / self.h.max(1.0 / FPS)).max(0.0);
                             held_log.push(format!(
                                 "{:.0},{:.0}:w={worth:.0}({}={:.0})/g={gain:.2}/c={cost:.0}/m={met:.0}/o={onward:.0}/k={killable:.0}/s={stay:.2}",
                                 p.x, p.z, top.1, top.0
@@ -7307,7 +7345,7 @@ impl Brain {
                             self.def(o.def).map(|d| {
                                 (
                                     o.id,
-                                    o.pos.d2(&at) / d.speed.max(f32::EPSILON),
+                                    self.walk_own(d, o.pos, at, 0.0),
                                     d.value(self.defs.e_per_m),
                                     self.in_body(d),
                                 )
@@ -7341,7 +7379,7 @@ impl Brain {
                     // raiders 220 s from killing (1808,4240) each given one Pawn on `gs=28`, the guard counted to our arrival)
                     let t_raider = self.world.enemies.get(&rid).zip(raider).map_or(0.0, |(e, rd)| {
                         let u = if e.los || e.radar { 0.0 } else { e.uncertainty(&self.defs, f, unknown) };
-                        (e.pos.d2(&at) - rd.range_ground - u).max(0.0) / rd.speed.max(f32::EPSILON)
+                        self.walk_own(rd, e.pos, at, rd.range_ground - u)
                     });
                     // the post's force kept as a running sum while units join it (`force_of` is a sum over them, taken in the same
                     // order): summed again from the start for every unit added, with their mix built again each time, the post
@@ -7372,7 +7410,7 @@ impl Brain {
                             .zip(raider)
                             .and_then(|((o, e), rd)| {
                                 self.def(o.def).map(|d| {
-                                    (o.pos.d2(&e.pos) - rd.los).max(0.0) / d.speed.max(f32::EPSILON)
+                                    self.walk_own(d, o.pos, e.pos, rd.los)
                                 })
                             })
                             .unwrap_or(0.0)
@@ -7455,15 +7493,11 @@ impl Brain {
                     let back_in_time = guarded.is_some() && loss.is_finite() && n < alive.len() && {
                         let rest: Vec<Vec3> = alive.iter().filter(|u| !mine(u)).filter_map(|u| self.world.own.get(u)).map(|o| o.pos).collect();
                         let c_rest = if rest.is_empty() { c } else { rest.iter().fold(Vec3::default(), |a, p| a.add(p)).scale(1.0 / rest.len() as f32) };
-                        let slowest = alive
-                            .iter()
-                            .filter(|u| mine(u))
-                            .filter_map(|u| self.world.own.get(u))
-                            .filter_map(|o| self.def(o.def))
-                            .map(|d| d.speed)
-                            .fold(f32::MAX, f32::min);
+                        let posted: Vec<&Def> = alive.iter().filter(|u| mine(u)).filter_map(|u| self.world.own.get(u)).filter_map(|o| self.def(o.def)).collect();
+                        let slowest = posted.iter().map(|d| d.speed).fold(f32::MAX, f32::min);
                         let keeps = (REDECIDE_FRAMES + 6 * super::SLOW) as f32 / FPS;
-                        c_rest.d2(&at) / slowest.max(f32::EPSILON) + keeps < t_raider
+                        // the posted walk back to the rest over the ground they walk
+                        self.walk_group(posted.iter().copied(), at, c_rest, 0.0, slowest) + keeps < t_raider
                             && !self.world.own.values().any(|o| o.hits.iter().rev().any(|h| h.2 == rid && f - h.0 <= 2 * super::SLOW))
                     };
                     if back_in_time {
@@ -7757,7 +7791,7 @@ impl Brain {
                             }
                             // only the wave's (`slowest`, its last arrival): one walking from the lab past that joins the next
                             // fight, and waited for, each new one held the front again as the lab sent them on
-                            let t = (o.pos.d2(tp) - reach).max(0.0) / md.speed;
+                            let t = self.walk_own(md, o.pos, *tp, reach);
                             if t <= slowest {
                                 let e = edge.entry(u).or_insert(t);
                                 *e = e.min(t);

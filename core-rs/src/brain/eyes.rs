@@ -98,8 +98,10 @@ impl Brain {
     /// How long until they have a unit of kind `d` standing at `pos` again: its build time at their commander's build
     /// power after its walk from their base (the builder they surely have); `h` when that is unknown.
     pub(crate) fn again_s(&self, d: &Def, pos: Vec3, h: f32) -> f32 {
-        let (bp, sp) = self.def(self.their_com).map_or((0.0, 0.0), |c| (c.build_speed, c.speed));
-        if bp > 0.0 && sp > 0.0 { d.build_time / bp + self.enemy_home.d2(&pos) / sp } else { h }
+        match self.def(self.their_com).filter(|c| c.build_speed > 0.0 && c.speed > 0.0) {
+            Some(c) => d.build_time / c.build_speed + self.walk_own(c, self.enemy_home, pos, c.build_distance),
+            None => h,
+        }
     }
 
     /// What a jammer of theirs costs us while it stands, measured in this game: the metal of ours that died to shooters
@@ -283,6 +285,7 @@ impl Brain {
                     let l = l2.sqrt();
                     let along = (t * l - h2.sqrt()).max(0.0);
                     let till = (t * l + h2.sqrt()).min(l);
+                    // along: the chord of the leg through the gun's reach at the eye's pace, the leg as it is flown
                     (till - along).max(0.0) / speed.max(f32::EPSILON) * dps
                 })
                 .sum()
@@ -331,13 +334,24 @@ impl Brain {
                 !self.army.eye_dead.iter().any(|(q, df)| *df > lf && q.d2(p) <= los)
             }
         };
+        // the seconds of a way: a flyer's is its length at its speed; an eye that walks goes over the ground leg by leg
+        // (`walk_own`), its turn included: a ground eye timed by the straight line was sent past cliffs as if there were none
+        // (owner, 2026-12-15: "i remember you running into cliffs")
+        let secs = |dist: f32, a: Vec3, via: Option<Vec3>, b: Vec3| -> f32 {
+            if d.flies {
+                // along: a flyer's way is its straight legs
+                dist / speed.max(f32::EPSILON)
+            } else {
+                via.map_or_else(|| self.walk_own(d, a, b, 0.0), |v| self.walk_own(d, a, v, 0.0) + self.walk_own(d, v, b, 0.0))
+            }
+        };
         let scored: Vec<(f32, Vec3, Option<Vec3>, f32, f32)> = cands
             .iter()
             .filter(|p| alive(p))
             .filter_map(|p| {
                 let (dist, via, dmg) = way(p)?;
                 let age = (f - last_look(p).unwrap_or(0)) as f32 / FPS;
-                let fly = (dist / speed.max(f32::EPSILON)).max(1.0 / FPS);
+                let fly = secs(dist, from, via, *p).max(1.0 / FPS);
                 Some((age / fly, *p, via, dmg, fly))
             })
             .collect();
@@ -359,7 +373,7 @@ impl Brain {
             ));
             // it flies home where the way is safe, as a player takes a scout out, and looks for a way again from there;
             // without one, or there already, it waits (`eye_wait`)
-            match home.filter(|(dist, via)| dist / speed.max(f32::EPSILON) >= spacing * orders(via)) {
+            match home.filter(|(dist, via)| secs(*dist, from, *via, self.home) >= spacing * orders(via)) {
                 Some((_, via)) => {
                     let mut opt = 0;
                     for p in via.into_iter().chain([self.home]) {
@@ -387,7 +401,7 @@ impl Brain {
                 .filter(|p| alive(p))
                 .filter(|p| p.d2(&at) > los && tour.iter().all(|q| q.d2(p) > los))
                 .filter_map(|p| {
-                    let fl = last.d2(p) / speed.max(f32::EPSILON);
+                    let fl = secs(last.d2(p), last, None, *p);
                     let dm = leg(&last, p);
                     // the whole route's flight against its orders, not each leg alone: a short first look (no point a
                     // share away) and two legs of 6 s each made three orders in 14.6 s, the next route at its end, 11

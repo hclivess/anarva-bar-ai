@@ -248,6 +248,7 @@ impl Brain {
         grid: f32,
     ) -> (Vec<(f32, Vec3, String)>, f32) {
         let h = com.value(self.defs.e_per_m) / com.make_m.max(f32::EPSILON)
+            // along: a span of time, the map's diagonal at their pace, no trip to a place
             + self.map.0.hypot(self.map.1) / their.speed.max(f32::EPSILON);
         // candidates: the box on a grid of the commander's build reach (a start within reach of a point builds what
         // that point would) and every spot inside the box
@@ -464,7 +465,7 @@ fn value_why(
         Some((t, u, every)) => {
             let w0 = walks_from(b, g, u, c, &items);
             let skip: Vec<bool> = (0..n).map(|i| near.iter().any(|x| x.0 == i)).collect();
-            fleet_times(u, &items, &w0, t, every, &skip, h)
+            fleet_times(b, u, &items, &w0, t, every, &skip, h)
         }
         None => vec![f32::INFINITY; n],
     };
@@ -539,7 +540,7 @@ fn value_why(
     let st_least = |a: usize, i: usize| -> f32 {
         let from = if a == n { c } else { &items[a].0 };
         let walk = if known {
-            (from.d2(&items[i].0) - com.build_distance).max(0.0) / com.speed.max(f32::EPSILON)
+            b.walk_secs(com, *from, items[i].0, com.build_distance, com.speed)
         } else {
             least_s(com, from, &items[i].0)
         };
@@ -903,7 +904,7 @@ fn their_times_search(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h
                 for d in l.options.iter().filter_map(|&o| b.def(o)).filter(|d| b.is_fighter(d) && d.speed > 0.0) {
                     let out = lab + d.build_time / l.build_speed;
                     for (k, it) in items.iter().enumerate() {
-                        fight[k] = fight[k].min(out + q.d2(&it.0) / d.speed);
+                        fight[k] = fight[k].min(out + b.walk_own(d, q, it.0, 0.0));
                     }
                 }
             }
@@ -921,7 +922,7 @@ fn their_times_search(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h
                 // (the places their commander builds before the lab are its; the rest of its route is no claim: it walked to
                 // 77 of the map's 80 places by the horizon, and those skipped left their constructors three)
                 let skip: Vec<bool> = t.iter().map(|x| x.is_finite()).collect();
-                let f = fleet_times(u, items, &w0, ct, every, &skip, h);
+                let f = fleet_times(b, u, items, &w0, ct, every, &skip, h);
                 for (ti, fi) in t.iter_mut().zip(f) {
                     *ti = ti.min(fi);
                 }
@@ -942,12 +943,12 @@ fn their_times_search(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h
                     for d in l.options.iter().filter_map(|&o| b.def(o)).filter(|d| b.is_fighter(d) && d.speed > 0.0) {
                         let out = lab + d.build_time / l.build_speed;
                         for (k, it) in items.iter().enumerate() {
-                            fight[k] = fight[k].min(out + nearest(&it.0).d2(&it.0) / d.speed);
+                            fight[k] = fight[k].min(out + b.walk_own(d, nearest(&it.0), it.0, 0.0));
                         }
                     }
                 }
-                let w0: Vec<f32> = items.iter().map(|it| least_s(u, &nearest(&it.0), &it.0)).collect();
-                let cons = fleet_times(u, items, &w0, lab + every, every, &vec![false; items.len()], h);
+                let w0: Vec<f32> = items.iter().map(|it| place_walk(b, u, &nearest(&it.0), &it.0)).collect();
+                let cons = fleet_times(b, u, items, &w0, lab + every, every, &vec![false; items.len()], h);
                 let pts: Vec<Vec3> = grid(r, their.build_distance)
                     .iter()
                     .map(|q| Vec3::new(q.x, g.elevation(q.x, q.z), q.z))
@@ -1008,6 +1009,7 @@ fn box_walks(b: &Brain, g: &Game, their: &Def, pts: &[Vec3], items: &[Item], h: 
                     }
                     // the least any box point walks there, in `walk_s_read`'s terms, and the point that does
                     let least = flood.as_ref().zip(f.as_ref()).and_then(|((co, fl), (_, f))| co.least_to(fl, f, it.0)).map(|(l, k)| {
+                        // along: `l` is the box point's walk over the ground's field (`least_to`)
                         ((l - 2.0 * their.build_distance).max(0.0) / their.speed.max(f32::EPSILON), k as usize)
                     });
                     let floor = least.map_or(near[0].0, |l| l.0.max(near[0].0));
@@ -1052,7 +1054,8 @@ pub type Item = (Vec3, f32, f32, f32);
 /// pocket's mouth walk straight to the middle in 25 s (f2b2c46a thompha (2458,1473) to (1628,1183) by 0:30)
 /// `walk_s` read off the field and not kept (`walk_len_read`), for a part whose results are kept whole
 fn walk_s_read(b: &Brain, g: &Game, u: &Def, from: &Vec3, to: &Vec3) -> f32 {
-    let l = if u.path_type < 0 { from.d2(to) } else { walk_len_read(b, g, u.path_type, *from, *to, u.build_distance).unwrap_or(from.d2(to)) };
+    let l = if u.path_type < 0 { from.d2(to) } else { walk_len_read(b, g, u.path_type, *from, *to, u.build_distance).unwrap_or(f32::INFINITY) };
+    // along: `l` is the ground's walk (none: no way), or the line for what flies
     (l - u.build_distance).max(0.0) / u.speed.max(f32::EPSILON)
 }
 
@@ -1063,8 +1066,9 @@ fn walk_s(b: &Brain, g: &Game, u: &Def, from: &Vec3, to: &Vec3) -> f32 {
         from.d2(to)
     } else {
         { let _t = super::econ::TimeOnDrop::new(b, "walk_s"); walk_len(b, g, u.path_type, *from, *to, u.build_distance) }
-            .unwrap_or(from.d2(to))
+            .unwrap_or(f32::INFINITY)
     };
+    // along: `l` is the ground's walk (none: no way), or the line for what flies
     (l - u.build_distance).max(0.0) / u.speed.max(f32::EPSILON)
 }
 
@@ -1083,11 +1087,11 @@ fn walks_from(b: &Brain, g: &Game, u: &Def, c: &Vec3, items: &[Item]) -> std::rc
     let v: Vec<f32> = items
         .iter()
         .map(|it| {
-            let l = if u.path_type < 0 || !ground_of(b, g).knows(u.path_type) {
-                c.d2(&it.0)
-            } else {
-                walk_len_in(b, g, u.path_type, *c, it.0, u.build_distance).unwrap_or(c.d2(&it.0))
-            };
+            if u.path_type < 0 || !ground_of(b, g).knows(u.path_type) {
+                return b.walk_secs(u, *c, it.0, u.build_distance, u.speed);
+            }
+            let l = walk_len_in(b, g, u.path_type, *c, it.0, u.build_distance).unwrap_or(f32::INFINITY);
+            // along: `l` is the ground's walk from the field (none: no way)
             (l - u.build_distance).max(0.0) / u.speed.max(f32::EPSILON)
         })
         .collect();
@@ -1231,10 +1235,12 @@ pub fn map_reach(b: &Brain, g: &Game, d: &Def) -> (f32, f32) {
             }
         };
         let lens: Vec<f32> = b.spots.iter().filter_map(|s| walk(s.pos)).collect();
+        // along: `lens` are the ground's walks from the field
         let secs = lens.iter().sum::<f32>() / lens.len().max(1) as f32 / d.speed;
         (secs, lens.len() as f32 / n as f32)
     };
     // against the straight line at full speed: what the ground (climb, terrain) adds for this kind
+    // along: the line only to log what the ground adds over it, timing nothing
     let line = b.spots.iter().map(|s| s.pos.d2(&b.home)).sum::<f32>() / n.max(1) as f32 / d.speed.max(f32::EPSILON);
     g.log(&format!(
         "[ANV-MAPREACH] {} speed={:.0} climb={:.3} spots={n} reached={:.2} secs={:.1} line={line:.1} ground={}",
@@ -1455,7 +1461,16 @@ fn walk_field(
     pt: i32,
     to: Vec3,
 ) -> Option<(std::rc::Rc<super::ground::Coarse>, std::rc::Rc<(Vec<u32>, Vec<f32>)>)> {
-    let ground = ground_of(b, g);
+    walk_field_on(b, ground_of(b, g), pt, to)
+}
+
+/// `walk_field` on the ground already read (no game at hand)
+fn walk_field_on(
+    b: &Brain,
+    ground: &super::ground::Ground,
+    pt: i32,
+    to: Vec3,
+) -> Option<(std::rc::Rc<super::ground::Coarse>, std::rc::Rc<(Vec<u32>, Vec<f32>)>)> {
     let pt = ground.canon(pt);
     let co = {
         let kept = b.coarse.peek(&pt);
@@ -1510,6 +1525,20 @@ fn walk_field(
     Some((co, f))
 }
 
+/// The walk's length for move type `pt` between `from` and `to` along the ground read once (no game at hand, no engine
+/// question), never shorter than the straight line: `None` where the ground is not read yet or doesn't know the move
+/// type, `Some(None)` where it has no way. The field is rooted at whichever end's is kept (the pieces' steps go both
+/// ways), so a walk to or from a spot, the home or a place weighed before is a read of a field already made
+pub(super) fn walk_len_now(b: &Brain, pt: i32, from: Vec3, to: Vec3) -> Option<Option<f32>> {
+    let ground = b.ground.get()?;
+    if !ground.knows(pt) {
+        return None;
+    }
+    let (root, other) = if !walk_kept(b, pt, to) && walk_kept(b, pt, from) { (from, to) } else { (to, from) };
+    let Some((co, f)) = walk_field_on(b, ground, pt, root) else { return Some(None) };
+    Some(co.length(ground.w, ground.h, &f, other, root).map(|l| l.max(other.d2(&root))))
+}
+
 /// Is the walk to `to` for move type `pt` a lookup (its pieces and its field kept), no work?
 pub(super) fn walk_kept(b: &Brain, pt: i32, to: Vec3) -> bool {
     let pt = b.ground.get().map_or(pt, |gr| gr.canon(pt));
@@ -1520,13 +1549,14 @@ pub(super) fn walk_kept(b: &Brain, pt: i32, to: Vec3) -> bool {
 /// When a side's constructors stand on each place: the lab turns them out one after another (the first at `first`, then
 /// one each `every` seconds), and each takes one place at a time, the nearest first, as the winners' first constructors
 /// claim the spots nearest their base before the far ones. A constructor sets out from the start (`w0`, the walk along
-/// the engine's path) and from a place it built walks the straight line to the next (`least_s`: no engine question).
+/// the engine's path) and from a place it built walks over the ground to the next (`place_walk`: a read of the place's
+/// field, no engine question).
 /// One constructor standing at every place at once (a straight walk to each from the start) made the start's value a
 /// race of two constructors to dozens of places, decided by seconds: v1a23 `cand (942,2538)` lost 13,000 of value
 /// against `(1378,4132)` on fifteen middle places reached 1-47 s apart. `skip`: places another builder takes first.
 /// Bounded by the places: a constructor is added only while one is needed and out before the horizon
 #[allow(clippy::too_many_arguments)]
-fn fleet_times(u: &Def, items: &[Item], w0: &[f32], first: f32, every: f32, skip: &[bool], h: f32) -> Vec<f32> {
+fn fleet_times(b: &Brain, u: &Def, items: &[Item], w0: &[f32], first: f32, every: f32, skip: &[bool], h: f32) -> Vec<f32> {
     let n = items.len();
     let build = |i: usize| items[i].2 / u.build_speed.max(f32::EPSILON);
     let mut order: Vec<usize> = (0..n).filter(|&i| !skip[i] && w0[i].is_finite()).collect();
@@ -1535,7 +1565,7 @@ fn fleet_times(u: &Def, items: &[Item], w0: &[f32], first: f32, every: f32, skip
     let mut cons: Vec<(f32, Option<usize>)> = Vec::new();
     let mut t = vec![f32::INFINITY; n];
     for i in order {
-        let at = |c: &(f32, Option<usize>)| c.0 + c.1.map_or(w0[i], |j| least_s(u, &items[j].0, &items[i].0)) + build(i);
+        let at = |c: &(f32, Option<usize>)| c.0 + c.1.map_or(w0[i], |j| place_walk(b, u, &items[j].0, &items[i].0)) + build(i);
         let mut best = cons.iter().enumerate().map(|(k, c)| (at(c), k)).min_by(|a, b| a.0.total_cmp(&b.0));
         let next = first + cons.len() as f32 * every.max(1.0 / super::FPS);
         if next < h && best.is_none_or(|b| at(&(next, None)) < b.0) {
@@ -1551,10 +1581,21 @@ fn fleet_times(u: &Def, items: &[Item], w0: &[f32], first: f32, every: f32, skip
     t
 }
 
-/// The least seconds `walk_s` can give: the straight line less the reach at each end (the engine's path stops within
-/// the goal radius, the walk within the build reach); no path is shorter
+/// A lower bound only, never a trip's time: the least seconds `walk_s` can give, the straight line less the reach at each
+/// end (the engine's path stops within the goal radius, the walk within the build reach); no walk is shorter. A search
+/// prunes by it (what can't be in time even so is not walked) and times what is left on the ground (`place_walk`,
+/// `walk_s`). Used as the walk itself between places, the opening's constructors crossed cliffs (owner, 2026-12-15: "i
+/// remember you running into cliffs")
 fn least_s(u: &Def, from: &Vec3, to: &Vec3) -> f32 {
+    // along: a bound below every walk, no trip
     (from.d2(to) - 2.0 * u.build_distance).max(0.0) / u.speed.max(f32::EPSILON)
+}
+
+/// The seconds a builder of `u` walks from standing at one place to standing at the next: over the ground its move type
+/// walks (`walk_secs`), less the reach at each end as `least_s` counts it. The places are the map's spots and water,
+/// whose fields are kept for the game, so a leg is a read
+fn place_walk(b: &Brain, u: &Def, from: &Vec3, to: &Vec3) -> f32 {
+    b.walk_secs(u, *from, *to, 2.0 * u.build_distance, u.speed)
 }
 
 /// What a commander `com` builds on the way, and the rate metal grows at (the discount): read from fixed facts (the
@@ -1772,6 +1813,7 @@ impl Brain {
         let (items, rate) = (&kept.0, kept.1);
         // the horizon before the game, as best_start reads it
         let h = their.value(self.defs.e_per_m) / their.make_m.max(f32::EPSILON)
+            // along: a span of time, the map's diagonal at their pace, no trip to a place
             + self.map.0.hypot(self.map.1) / their.speed.max(f32::EPSILON);
         let worth = |t: f32| -> f32 {
             if rate > 0.0 {
@@ -1865,7 +1907,7 @@ fn opening(
     let (mut out, mut clock, mut e_left, mut at) = (Vec::new(), 0.0f32, e_store, *q);
     let mut left: Vec<usize> = (0..items.len()).collect();
     loop {
-        let walk = |at: &Vec3, i: usize| (at.d2(&items[i].0) - reach).max(0.0) / u.speed.max(f32::EPSILON);
+        let walk = |at: &Vec3, i: usize| b.walk_secs(u, *at, items[i].0, reach, u.speed);
         // the next place: the least step from where it stands, among those it reaches without a walk and the spots the
         // store still pays for, each done before `lim` and earning
         let next = left

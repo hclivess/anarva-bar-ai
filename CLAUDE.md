@@ -285,6 +285,8 @@ WHY".
   - a second lab of one kind before 32:00.
   - any order from a part that is not the unit's commander (`insub`; the sim ends on it too);
   - any unit deciding apart from the side's one plan (`apart`; the sim ends on it too).
+  - any walk timed along the straight line instead of the ground (`line`; the sim ends on it too, and
+    `tools/line_gate.py` refuses it in the source).
 
   A failure is answered by finding why, never by forcing the answer.
 - **Every failure is compared with a real player** (owner: "OR YOU ARE FIRED"). `stop_gates.py` prints the same-map

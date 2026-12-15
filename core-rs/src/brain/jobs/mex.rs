@@ -170,7 +170,7 @@ impl Brain {
                 let safe = if towered || f.guarded {
                     0.0
                 } else {
-                    (ready + s.pos.d2(&self.enemy_home) / raider.max(f32::EPSILON) - tt - tb)
+                    (self.raid_home(s.pos, ready, raider) - tt - tb)
                         .clamp(0.0, left)
                 };
                 let (raid_s, arrive) = (&f.raid, f.arrive);
@@ -287,7 +287,7 @@ impl Brain {
                 // the same-map winners: 3 extractors and 2 energy before the lab at 70-82 s)
                 let _r3 = TimeOnDrop::new(self, "mex.r.com");
                 let held_b = if b.commander {
-                    let out = tt + tb + s.pos.d2(&self.home) / b.speed.max(f32::EPSILON);
+                    let out = tt + tb + self.walk_own(b, s.pos, self.home, 0.0);
                     let late = self.raid_by(g, s.pos, out, self.their_first());
                     let late_hp = late
                         .iter()

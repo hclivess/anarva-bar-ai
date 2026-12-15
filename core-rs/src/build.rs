@@ -500,6 +500,45 @@ impl Sites {
         }
         Some(cost)
     }
+    /// Why a building does not fit at `p`: the first square that refuses it and what refuses it (what stands there, a
+    /// wreck, or the ground's height or water), for the world's refused-order log (`[ORD-REFUSED]` under ANV_ORDERS)
+    pub fn refusal(&mut self, g: &Ground, def: i32, p: Vec3, facing: i32) -> String {
+        let span = self.span(g);
+        let Some(k) = self.kinds.get(&def) else { return "unknown kind".into() };
+        let (xs, zs) = k.foot(facing);
+        let (x, z) = (Self::snap(p.x, xs), Self::snap(p.z, zs));
+        let (x0, z0) = ((x / SQ) as i32 - xs / 2, (z / SQ) as i32 - zs / 2);
+        if x < 0.0 || z < 0.0 || x0 < 0 || z0 < 0 || x0 + xs > self.w || z0 + zs > self.h {
+            return "off the map".into();
+        }
+        let want = if g.c.is_empty() { 0.0 } else { self.height(k, g, x, z, span) };
+        let cw = (g.w + 1) as usize;
+        for sz in z0..z0 + zs {
+            for sx in x0..x0 + xs {
+                let o = self.at[(sx + sz * self.w) as usize];
+                if o != 0 && !self.shares(k, facing, sx, sz, x0, z0, o) {
+                    let what = if o == FEATURE {
+                        "a wreck".to_string()
+                    } else {
+                        self.stand.get(&o).map_or(format!("unit {o}"), |st| {
+                            let there = self.kinds.get(&st.def).and_then(|ok| ok.yard_at(st.facing, sx - st.x, sz - st.z));
+                            format!("unit {o} def {} its yard {there:?}, ours {:?}", st.def, k.yard_at(facing, sx - x0, sz - z0))
+                        })
+                    };
+                    return format!("square ({sx},{sz}) taken by {what}");
+                }
+                if g.c.is_empty() {
+                    continue;
+                }
+                let i = sx as usize + sz as usize * cw;
+                let h = (g.c[i] + g.c[i + 1] + g.c[i + cw] + g.c[i + cw + 1]) / 4.0;
+                if h < -k.max_water || h > -k.min_water || ((want - h).abs() > k.dif && !(k.floats && h <= 0.0)) {
+                    return format!("square ({sx},{sz}) ground {h:.1} against {want:.1} (dif {:.1})", k.dif);
+                }
+            }
+        }
+        "fits".into()
+    }
     fn fits_in(&self, k: &Kind, g: &Ground, px: f32, pz: f32, facing: i32, span: (f32, f32)) -> Option<(f32, f32)> {
         let (xs, zs) = k.foot(facing);
         let (x, z) = (Self::snap(px, xs), Self::snap(pz, zs));
@@ -543,6 +582,13 @@ impl Sites {
         let Some((s, ok)) = self.stand.get(&o).and_then(|s| Some((s, self.kinds.get(&s.def)?))) else { return true };
         let there = ok.yard_at(s.facing, x - s.x, z - s.z).unwrap_or(BLOCKED);
         let mine = k.yard_at(facing, x - x0, z - z0).unwrap_or(BLOCKED);
+        // an open yard's own squares are off the engine's map (`CGroundBlockingObjectMap::OpenBlockingYard`): a finished
+        // extractor's corners take a Moho's corners. Counted as taken, every Moho over our extractors was refused, and an
+        // Advanced Construction Vehicle ordered to one 4 times in 1,395 frames stopped the game on `unfinished` (sim ro4,
+        // f=28053, the extractor at (2512,5328))
+        if there == YARD && (self.up.contains(&o) || self.open.as_ref().is_some_and(|v| v.contains(&o))) {
+            return true;
+        }
         if there & (EXIT_ONLY | UNBUILDABLE) != 0 {
             mine <= STACKABLE
         } else {

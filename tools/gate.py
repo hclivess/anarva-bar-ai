@@ -7,6 +7,8 @@ generally dont help, only retroactive gates" / "add them".
     python -I tools/gate.py --set      # the same, and on a PASS the in-memory game's counts become the new bar
 
 Steps, each stopping the run on a failure:
+  0. `comment_gate.py` (every part of the decision tree commented) and `line_gate.py` (no trip in the Brain timed along
+     the straight line: the owner, 2026-12-15, "a new hard gate against walking in straight lines")
   1. `cargo build --release` in core-rs (the library that is installed) and the in-memory game (`examples/play`)
   2. a 30-minute in-memory game on the tape of TAPE -> runs/sim/gate: we play team 0, and team 1 is BARb itself, hosted
      from the engine's own library (BARB) on the side the tape's start script gives it, as in every real game
@@ -86,6 +88,7 @@ def main():
     # every part of the decision tree carries a comment (owner, 2026-12-10: "EVERY PART OF THE DECISION TREE MUST HAVE
     # A COMMENT OTHERWISE YOU WILL RUN IN CIRCLES")
     ok = (step("comment gate (every part of the decision tree commented)", py + ["tools/comment_gate.py"], show=12)
+          and step("line gate (no trip timed along the straight line)", py + ["tools/line_gate.py"], show=12)
           and step("build the library", ["cargo", "build", "-q", "--release"], core, show=6)
           and step("build the in-memory game", ["cargo", "build", "-q", "--release", "--example", "play"], core, env, 6)
           and step(f"{MINUTES} minutes in memory", [os.path.join(core, "target", "tools3", "release", "examples", "play.exe"),

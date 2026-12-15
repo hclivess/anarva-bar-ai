@@ -246,6 +246,13 @@ pub struct Wpn {
     /// `CWeapon::UpdateFire` fires only when the team has it (`HaveResources`) and then takes it (`UseResources`).
     /// Left out, every shot was free in memory (owner, 2026-12-08: "some armada units draw energy firing")
     pub cost_e: f32,
+    /// a manual-fire weapon (`WeaponDef_isManualFire`, the commander's D-gun): Recoil `CWeapon::TestTarget` lets it aim
+    /// only under a manual-fire order (`isManualFire`) and only at that order's target, and every other weapon of a unit
+    /// able to fire manually never under one. Read as a gun, the commander's D-gun (`armcom_disintegrator`, 500 energy
+    /// a shot) fired on its own 10 times in a game in memory, and the one D-gun order the Brain sent was dropped: the
+    /// order never ended, the D-gun's hold on the commander (`Brain::take`) refused every job after it, and the
+    /// commander stood idle till dead (sim rw2 f=27615-27720, the idle stop at 15:24)
+    pub manual: bool,
     /// the target categories the mount may fire on (`UnitDef_WeaponMount_getOnlyTargetCategory`, the def's
     /// `onlytargetcategory`), against a target def's `category`: Recoil `CWeapon::TestTarget` refuses a unit whose
     /// category shares no bit with it. Unread, every gun hit every unit: Bladewings (`only_target=128`) and Pawns shot
@@ -457,6 +464,7 @@ fn load_def(f: &Facts, d: i32) -> Def {
                     f.get(&k).map(|_| f.n(&k) as f32).unwrap_or(1.0)
                 },
                 cost_e: f.n(&format!("WeaponDef_getCost {w} 1")) as f32,
+                manual: f.n(&format!("WeaponDef_isManualFire {w}")) != 0.0,
                 only: {
                     let k = format!("UnitDef_WeaponMount_getOnlyTargetCategory {d} {i}");
                     f.get(&k).map_or(-1, |_| f.n(&k) as i32)
@@ -653,6 +661,10 @@ pub enum Order {
     Guard(i32),
     Repair(i32),
     Attack(i32),
+    /// fire the manual weapon at a unit (`CMD_MANUALFIRE` with a unit, Recoil `CMobileCAI::ExecuteAttack`): walked like
+    /// an attack into the manual weapon's reach, only that weapon aims at it (`Wpn::manual`), and done as an attack is,
+    /// when the target is gone
+    Dgun(i32),
     /// reclaim a unit: the reclaimers' power over its build time takes it whole at the end, its metal cost to the
     /// reclaimer's team (BAR `modrules.lua`: `unitMethod = 1`, `unitEfficiency = 1`)
     Reclaim(i32),
@@ -700,6 +712,7 @@ impl Order {
             Order::Guard(u) => (CMD_GUARD, vec![*u as f64]),
             Order::Repair(u) => (CMD_REPAIR, vec![*u as f64]),
             Order::Attack(u) => (CMD_ATTACK, vec![*u as f64]),
+            Order::Dgun(u) => (crate::game::CMD_MANUALFIRE, vec![*u as f64]),
             Order::Reclaim(u) => (CMD_RECLAIM, vec![*u as f64]),
             Order::Wreck(f, false) => (CMD_RECLAIM, vec![*f as f64 + MAX_UNITS]),
             Order::Wreck(f, true) => (CMD_RESURRECT, vec![*f as f64 + MAX_UNITS]),
@@ -719,6 +732,7 @@ impl Order {
             Order::Guard(_) => COMMAND_UNIT_GUARD,
             Order::Repair(_) => COMMAND_UNIT_REPAIR,
             Order::Attack(_) => COMMAND_UNIT_ATTACK,
+            Order::Dgun(_) => COMMAND_UNIT_D_GUN,
             Order::Reclaim(_) => COMMAND_UNIT_RECLAIM_UNIT,
             Order::Wreck(_, false) => COMMAND_UNIT_RECLAIM_FEATURE,
             Order::Wreck(_, true) => COMMAND_UNIT_RESURRECT,
@@ -2361,7 +2375,7 @@ impl Play {
         if self.pending.iter().any(|p| p.3.max(g + 1) == d) { return "pending"; }
         if self.units.values().any(|x| x.due == d) {
             let x = self.units.values().find(|x| x.due == d).unwrap();
-            return match x.queue.front() { Some(Order::Move(_)) => "unit-move", Some(Order::Fight(_)) => "unit-fight", Some(Order::Patrol(_)) => "unit-patrol", Some(Order::Attack(_)) => "unit-attack", Some(Order::Build{..}) => "unit-build", Some(Order::Guard(_)) => "unit-guard", Some(Order::Repair(_)) => "unit-repair", Some(Order::Reclaim(_)) => "unit-reclaim", _ => "unit-other" };
+            return match x.queue.front() { Some(Order::Move(_)) => "unit-move", Some(Order::Fight(_)) => "unit-fight", Some(Order::Patrol(_)) => "unit-patrol", Some(Order::Attack(_) | Order::Dgun(_)) => "unit-attack", Some(Order::Build{..}) => "unit-build", Some(Order::Guard(_)) => "unit-guard", Some(Order::Repair(_)) => "unit-repair", Some(Order::Reclaim(_)) => "unit-reclaim", _ => "unit-other" };
         }
         for x in self.units.values() {
             if x.built && self.defs.get(&x.def).is_some_and(|df| !df.weapons.is_empty()) {
@@ -2712,19 +2726,26 @@ impl Play {
         let (mw, mh) = (self.map_w, self.map_h);
         let ids: Vec<i32> = self.units.keys().copied().collect();
         for (i, u) in ids.into_iter().enumerate() {
-            let (moved, d, team, built) = {
+            let (moved, d, team, built, blocked) = {
                 let x = &self.units[&u];
                 let mut moved = x.trip.as_ref().map(|t| t.at(f0 + dt));
-                // stopped: what is left of its speed carries it on along its front
+                // stopped: what is left of its speed carries it on along its front, onto no ground it can't stand on and
+                // into no building (`slide`): where the whole step is blocked it stops there, its speed gone
+                let mut blocked = false;
                 if moved.is_none() && x.built && x.rolls.0 > 0.0 {
                     let dec = self.defs.get(&x.def).filter(|d| d.mobile && !d.flies && d.dec > 0.0).map(|d| d.dec);
                     let go = dec.map_or(0.0, |dec| rolled(x.rolls.0, dec, f0 + dt - x.rolls.1) - rolled(x.rolls.0, dec, f0 - x.rolls.1));
                     if go > 0.0 {
-                        moved = Some(([x.pos[0] + x.hull.sin() * go, x.pos[1], x.pos[2] + x.hull.cos() * go], x.vel));
+                        let to = self.slide(x.def, x.pos, [x.pos[0] + x.hull.sin() * go, x.pos[1], x.pos[2] + x.hull.cos() * go]);
+                        blocked = to == x.pos;
+                        moved = Some((to, x.vel));
                     }
                 }
-                (moved, x.def, x.team, x.built)
+                (moved, x.def, x.team, x.built, blocked)
             };
+            if blocked {
+                self.units.get_mut(&u).expect("u").rolls.0 = 0.0;
+            }
             if let Some((p, v)) = moved {
                 let (nx, nz) = (p[0].clamp(0.0, mw), p[2].clamp(0.0, mh));
                 let y = self.elevation(nx, nz);
@@ -2960,7 +2981,7 @@ impl Play {
             let at = x.build_on == Some(e)
                 || x.reclaim_on == Some(e)
                 || x.repair_on == Some(e)
-                || matches!(x.queue.front(), Some(Order::Attack(r) | Order::Guard(r) | Order::Repair(r) | Order::Reclaim(r)) if *r == e);
+                || matches!(x.queue.front(), Some(Order::Attack(r) | Order::Dgun(r) | Order::Guard(r) | Order::Repair(r) | Order::Reclaim(r)) if *r == e);
             if at {
                 x.build_on = x.build_on.filter(|b| *b != e);
                 x.reclaim_on = x.reclaim_on.filter(|b| *b != e);
@@ -2977,8 +2998,15 @@ impl Play {
         }
     }
     /// the unit's order done: next one, the engine's word, and idle when none is left
+    #[track_caller]
     fn pop(&mut self, u: i32) {
         let frame = self.frame;
+        if self.orders_log {
+            if let Some(x) = self.units.get(&u).filter(|x| matches!(x.queue.front(), Some(Order::Build { .. }))) {
+                // which rule ended a build order, and where the builder stood: read with `ANV_ORDERS=1`
+                eprintln!("[POP] f={frame} u={u} build {:?} at={:?} by {}", x.queue.front().map(|o| o.id_params()), x.pos, std::panic::Location::caller());
+            }
+        }
         let slow = self.units.get(&u).is_some_and(|x| x.queue.len() > 1) && self.since_slow(frame, u) == 0;
         let Some(x) = self.units.get_mut(&u) else { return };
         x.let_go(frame);
@@ -3200,6 +3228,37 @@ impl Play {
         }
     }
 
+    /// Where a ground unit of `d` stepping from `cur` toward `nxt` ends: no step carries it onto ground it can't stand on or
+    /// into a building. The engine pushes it back out along the blocked square's side (`CGroundMoveType::HandleStaticObjectCollision`,
+    /// which tests each square it moves over, buildings and impassable ground alike), so of its step it keeps what runs
+    /// along that side, or none.
+    /// From ground it stands on, a step off it slides; from ground too near a building for it to stand on (the search's
+    /// start, `way`), a step into the building's own footprint does (rq2 u=1427 f=15055: out of (1169,2760) to the
+    /// Vehicle Plant it turned into the Solar at (1256,2728) and stood there for good). Every move of a unit goes through
+    /// here: its turning arc (`set_off`), the straight run from the arc's end (`walk`) and its roll while braking
+    /// (`integrate`). Unchecked in the last two, a Janus attacking from (2637,1631) ran 53 elmos off its way into a hollow of
+    /// steep ground at (2680,1688) and stood there with every walk `there=false` for 6.5 minutes (sim sb2 u=1819
+    /// f=13635-29220)
+    fn slide(&self, d: i32, cur: [f32; 3], nxt: [f32; 3]) -> [f32; 3] {
+        let Some(df) = self.defs.get(&d) else { return nxt };
+        let Some(g) = self.ground.as_ref().filter(|g| !df.flies && g.knows(df.path_type)) else { return nxt };
+        let v = |a: [f32; 3]| crate::game::Vec3::new(a[0], 0.0, a[2]);
+        let pt = df.path_type;
+        let stands = g.line_open(pt, v(cur), v(cur));
+        let into = |b: [f32; 3]| if stands { !g.line_open(pt, v(cur), v(b)) } else { g.built(v(b)) && !g.built(v(cur)) };
+        if !into(nxt) {
+            return nxt;
+        }
+        let (sx, sz) = ([nxt[0], nxt[1], cur[2]], [cur[0], nxt[1], nxt[2]]);
+        if !into(sx) {
+            sx
+        } else if !into(sz) {
+            sz
+        } else {
+            cur
+        }
+    }
+
     /// The start of a walk, frame by frame as the engine steps it (Recoil `CGroundMoveType::ChangeHeading`, `ChangeSpeed`):
     /// the hull turns to the next point of the way, gaining and braking its own turn, and the unit always drives where its
     /// hull points, so it leaves in a curve. It slows only for a turn wider than its own limit. A leg a frame into `legs`,
@@ -3251,7 +3310,19 @@ impl Play {
             let m = self.ground_speed(d, cur, [cur[0] + ux, 0.0, cur[2] + uz]);
             let aim = aim * m;
             sp = if aim > sp { (sp + acc).min(aim) } else { (sp - dec).max(aim) };
-            cur = [(cur[0] + ux * sp).clamp(0.0, self.map_w), 0.0, (cur[2] + uz * sp).clamp(0.0, self.map_h)];
+            let mut nxt = [(cur[0] + ux * sp).clamp(0.0, self.map_w), 0.0, (cur[2] + uz * sp).clamp(0.0, self.map_h)];
+            // its turning arc does not carry it into a building: the engine pushes it back out along the building's side
+            // (`CGroundMoveType::HandleStaticObjectCollision`), so of its step it keeps what runs along that side, or none.
+            // Turned through the corner, a Construction Vehicle setting out from (1203,2725) to the Vehicle Plant stood
+            // inside the Solar at (1256,2728), moved to the pocket at (1224,2712) between two Solars where no way out was
+            // found, and three builds were dropped in 1,724 frames: the `unfinished` stop at 5:55 (sim ro2, b8c47c8+)
+            let slid = self.slide(d, cur, nxt);
+            if slid != nxt {
+                nxt = slid;
+                sp = d2(&cur, &nxt);
+            }
+            let (ux, uz) = if sp > 0.0 { ((nxt[0] - cur[0]) / sp, (nxt[2] - cur[2]) / sp) } else { (ux, uz) };
+            cur = nxt;
             legs.push((s as f32, cur, [ux * sp, 0.0, uz * sp]));
             if k + 1 == pts.len() && d2(&cur, &to) <= reach + sp {
                 return (cur, k, true);
@@ -3312,13 +3383,23 @@ impl Play {
         let v3 = |a: [f32; 3]| crate::game::Vec3::new(a[0], a[1], a[2]);
         let way = match &self.ground {
             // the straight way first, steered at the point the engine's own search gives (`Ground::raw`), then round
+            // - but a straight way that crosses a building is not walked through it: the raw search passes over the
+            // blocked squares within `reach` of the goal, and the engine's unit then runs into what stands there and is
+            // pushed round it (`CGroundMoveType::HandleStaticObjectCollision`) on a way searched again. Walked through, a
+            // Construction Vehicle guarding the Vehicle Plant from (1161,2740) stopped inside the Solar at (1256,2728),
+            // stood there from f=13800 with every way out refused, and the game stopped on `unfinished` at 10:51 (sim
+            // t2e1). Round it by the search, which keeps off every building
             Some(g) if !df.flies && g.knows(df.path_type) => match g.raw(df.path_type, v3(pos), v3(p), reach) {
-                Some(q) => Some((vec![q], true)),
-                None => g.way(df.path_type, v3(pos), v3(p), reach),
+                Some(q) if g.line_open(df.path_type, v3(pos), q) => Some((vec![q], true)),
+                _ => g.way(df.path_type, v3(pos), v3(p), reach),
             },
             _ => Some((vec![v3(p)], true)),
         };
-        let (pts, there) = way.unwrap_or_default();
+        let (mut pts, mut there) = way.unwrap_or_default();
+        // every walk planned, under `ANV_ORDERS`: where from, where to, the way's points and whether it gets there
+        if self.orders_log {
+            eprintln!("[WALK] f={f} u={u} from={:.0},{:.0} to={:.0},{:.0} reach={reach:.0} there={there} pts={}", pos[0], pos[2], p[0], p[2], pts.iter().map(|q| format!("{:.0},{:.0}", q.x, q.z)).collect::<Vec<_>>().join(" "));
+        }
         // where it stops: within `reach` of the goal, or with no way there at the last point
         let goal = if there { p } else { pts.last().map_or(p, |q| [q.x, 0.0, q.z]) };
         let mut t = 0i32;
@@ -3329,6 +3410,22 @@ impl Play {
         if !df.flies && df.turn > 0.0 && !pts.is_empty() {
             (cur, k0, done) = self.set_off(d, pos, (hull, old), v0, &pts, goal, if there { reach } else { 0.0 }, &mut legs);
             t = legs.len() as i32;
+            // its arc ends off the way: from there to the way's next point is a straight line the search never tried. Closed
+            // (ground it can't stand on, a building), the engine's unit is pushed off it at the first blocked square
+            // (`slide`) and asks for a way again from where it is (`CGroundMoveType::ReRequestPath`), so the rest is the
+            // search's way from the arc's end. Run straight, a Janus attacking from (2637,1631) left its way and stood in
+            // a hollow at (2680,1688) for 6.5 minutes (sim sb2 u=1819 f=13635)
+            let next = pts.get(k0).map(|q| [q.x, 0.0, q.z]);
+            if let (false, Some(q), Some(g)) = (done, next, self.ground.as_ref().filter(|g| g.knows(df.path_type))) {
+                let v = |a: [f32; 3]| crate::game::Vec3::new(a[0], 0.0, a[2]);
+                if !g.line_open(df.path_type, v(cur), v(q)) {
+                    (pts, there) = g.way(df.path_type, v(cur), v(p), reach).unwrap_or_default();
+                    k0 = 0;
+                    if self.orders_log {
+                        eprintln!("[WALK] f={f} u={u} again from the arc's end {:.0},{:.0} there={there} pts={}", cur[0], cur[2], pts.iter().map(|q| format!("{:.0},{:.0}", q.x, q.z)).collect::<Vec<_>>().join(" "));
+                    }
+                }
+            }
         }
         // the distance along the line to the next square's edge
         let edge = |x: f32, v: f32| {
@@ -3546,7 +3643,8 @@ impl Play {
                 let c = self.calm.get(&u).copied().unwrap_or(f + 1);
                 self.wake_by(u, c.max(f + 1));
             }
-            Order::Attack(e) => {
+            Order::Attack(e) | Order::Dgun(e) => {
+                let manual = matches!(o, Order::Dgun(_));
                 let Some((ep, ed)) = self.units.get(&e).map(|x| (x.pos, x.def)) else {
                     self.pop(u);
                     return;
@@ -3564,7 +3662,8 @@ impl Play {
                 if let Some(x) = self.units.get_mut(&u) {
                     x.lost = since;
                 }
-                let r = df.weapons.iter().map(|w| w.range).fold(0.0, f32::max);
+                // into the reach of the weapons the order fires: the manual one alone under a D-gun order
+                let r = df.weapons.iter().filter(|w| !manual || w.manual).map(|w| w.range).fold(0.0, f32::max);
                 self.walk(u, ep, r * 0.9);
                 // the target moves: looked at again with the command AI's slow update
                 self.wake_by(u, f + UNIT_SLOW);
@@ -3722,16 +3821,23 @@ impl Play {
                         return;
                     }
                 }
+                // a frame of the same kind on any square of the site is helped, not refused (Recoil `CBuilder::StartBuild`
+                // looks through every cell of the footprint for a buildee it `CanAssistUnit`). By the first square alone, an
+                // Experimental Gantry ordered at (768,2800) beside its own frame #9764 at (768,2816) was refused four times
+                // (sim rw1 f=61700-62223, the `unfinished` stop)
                 let sq = self.taken(def, site, facing);
-                let there = sq.first().and_then(|s| self.occ.get(s).copied());
+                let there = sq.iter().filter_map(|s| self.occ.get(s).copied())
+                    .find(|x| self.units.get(x).is_some_and(|y| y.team == t && y.def == def && !y.built));
                 let (fr, laid) = match there {
-                    Some(x) if self.units.get(&x).is_some_and(|y| y.team == t && y.def == def && !y.built) => (x, false),
+                    Some(x) => (x, false),
                     _ => {
                         if !self.free(def, site, facing) {
                             // the engine refuses a build on taken ground (`CBuilderCAI` drops the order): logged under
                             // `ANV_ORDERS`, as every refused order of a hosted AI is otherwise unseen
                             if self.orders_log {
-                                eprintln!("[ORD-REFUSED] f={f} t={t} u={u} def={} site={site:?} facing={facing}", self.def(def).name);
+                                let g = crate::build::Ground { c: &self.heights, w: (self.map_w / SQ) as i32, h: (self.map_h / SQ) as i32 };
+                                let why = self.sites.refusal(&g, def, v3(site), facing);
+                                eprintln!("[ORD-REFUSED] f={f} t={t} u={u} def={} site={site:?} facing={facing} {why}", self.def(def).name);
                             }
                             self.pop(u);
                             return;
@@ -3817,6 +3923,18 @@ impl Play {
                                 self.units.get_mut(&u).expect("u").repair_on = None;
                             }
                         } else {
+                            // a guard ends only with the one guarded gone or lost from sight (Recoil `CMobileCAI::ExecuteGuard`
+                            // finishes on nothing else): a way that falls short is walked as far as it goes and planned again
+                            // at the next slow update, never dropped. Dropped (`walk`'s give-up), two Stumpies guarding each
+                            // other went idle 25 frames after each guard and were sent 13 guards in 1,680 frames (sim gate,
+                            // #2617 beside #2379, the churn stop at f=23947)
+                            let short = self.units[&u].trip.as_ref().is_some_and(|tr| tr.to == gx.pos && tr.reach == reach && tr.short && f >= tr.arrive);
+                            if short {
+                                self.units.get_mut(&u).expect("u").trip = None;
+                                self.halt(u);
+                                self.wake_by(u, f + UNIT_SLOW);
+                                return;
+                            }
                             // in reach, what it guards is mended while it lacks health (Recoil `CBuilderCAI::ExecuteGuard`
                             // puts a repair before the guard each time `health < maxHealth`, the guard standing after it)
                             let near = self.walk(u, gx.pos, reach);
@@ -4050,7 +4168,7 @@ impl Play {
             None
         } else {
             let e = match x.queue.front() {
-                Some(Order::Attack(e)) => Some(*e),
+                Some(Order::Attack(e) | Order::Dgun(e)) => Some(*e),
                 Some(Order::Fight(_) | Order::Patrol(_)) => self.target_in_range(u),
                 _ => None,
             };
@@ -4429,14 +4547,25 @@ impl Play {
                 if x.reload.get(i).copied().unwrap_or(0).max(x.guns.get(i).map_or(0, |g| g.wait)) > self.frame {
                     continue;
                 }
+                // a manual weapon aims only under its order and only at the order's target (`Wpn::manual`): nothing to
+                // look for in between, its order wakes the unit (`give`)
+                let ordered = match x.queue.front() {
+                    Some(Order::Dgun(t)) => Some(*t),
+                    _ => None,
+                };
+                if w.manual && ordered.is_none() {
+                    continue;
+                }
                 // its set target when in range (the gadget's `setTargetActive`), else the engine's own pick
                 // (`pick_value`)
-                let set = x
-                    .aim
+                let set = if w.manual { ordered } else { x.aim }
                     .and_then(|t| self.units.get(&t))
                     .filter(|e| self.foe(e.team, x.team) && self.has(x.team, e.id).1 && self.can_hit(w, e) && self.bears(&x, w, e))
                     .map(|e| (e.id, e.def));
                 let tgt = set.or_else(|| {
+                    if w.manual {
+                        return None;
+                    }
                     self.units
                         .values()
                         .filter(|e| self.foe(e.team, x.team) && self.has(x.team, e.id).1 && self.can_hit(w, e) && self.bears(&x, w, e))
@@ -4446,6 +4575,10 @@ impl Play {
                 });
                 // none it may take: the engine searches again at the unit's next slow update (`CWeapon::SlowUpdate`)
                 let Some((e, ed)) = tgt else {
+                    // a manual weapon has nothing to search for: its order alone gives it its target
+                    if w.manual {
+                        continue;
+                    }
                     let next = f + UNIT_SLOW - self.since_slow(f, u);
                     if let Some(g) = self.units.get_mut(&u).and_then(|x| x.guns.get_mut(i)) {
                         g.wait = next;
@@ -4495,7 +4628,7 @@ impl Play {
                 }
                 // the engine tells a salvo only to a unit running an attack order (Recoil `CCommandAI::WeaponFired`,
                 // CommandAI.cpp:1765-1808: `inCommand == CMD_ATTACK`, queue not empty), as `EVENT_WEAPON_FIRED`
-                if matches!(x.queue.front(), Some(Order::Attack(_))) {
+                if matches!(x.queue.front(), Some(Order::Attack(_) | Order::Dgun(_))) {
                     self.ev(x.team, vec![19.0, u as f64]);
                 }
             }
@@ -5421,6 +5554,16 @@ impl Play {
                     if lab.is_some_and(|lab| ctrl || !lab) {
                         let ids = std::slice::from_raw_parts(c.params, c.params_size as usize).iter().map(|v| *v as i32).collect();
                         self.give(c.unitId, Order::Remove(ids), c.options);
+                    }
+                }
+                // the manual weapon's shot at a unit (`Game::manual_fire`): an order like an attack (`Order::Dgun`), for a
+                // unit with a manual weapon (Recoil `CCommandAI::AllowedCommand` refuses it to others)
+                if c.cmdId == crate::game::CMD_MANUALFIRE && c.params_size == 1 {
+                    let t = *c.params as i32;
+                    let d = self.units.get(&c.unitId).filter(|x| x.team == team && x.built).map(|x| x.def);
+                    let can = d.is_some_and(|d| self.def(d).weapons.iter().any(|w| w.manual));
+                    if can {
+                        self.give(c.unitId, Order::Dgun(t), c.options);
                     }
                 }
                 // BAR's set-target on one unit: replaces the unit's target, leaves its orders (others: nothing modelled)

@@ -98,7 +98,18 @@ impl Brain {
             // what is being built and the stock spread over the time left); beyond it, it is worth what a converter
             // makes of it
             let left = (h - tt - tb).max(0.0);
-            let short = eco.e_short(tt + tb, left);
+            // - and the energy the metal the forecast's jobs leave unspent (`Eco::unspent_m`) would draw to be spent, at
+            // the side's own draw of energy to metal: a job that would empty the energy store waits (`[ANV-EWAIT]`) and is
+            // then in no forecast, so its draw read as no shortage and the Solar that would let it begin as worth nothing.
+            // The Construction Turret waited on energy from 1:39 (`armnanotc@25s:5`) while every Solar read `short=2.0`
+            // `v=54`; no producer was built 4:00-6:00, the store reached 1,900 and 733 metal was thrown away at 6:00 on 34
+            // metal a second against the same-map winners' 23 (sim ln10 f=8343; the 3 winners 129-251 in store at 5:00)
+            let spend_e = if eco.dem_m > 0.0 {
+                eco.unspent_m.max(0.0) * eco.dem_e / eco.dem_m
+            } else {
+                0.0
+            };
+            let short = eco.e_short(tt + tb, left).max(spend_e);
             let useful = er.min(short);
             // (the frame's risk where it stands and the commander's are priced below, for every job alike)
             let v = (useful * eco.p_e + (er - useful) * eco.e_floor) * left - eco.cost(d);
@@ -117,7 +128,7 @@ impl Brain {
                 face,
                 busy: tt + tb,
                 what: "energy",
-                note: format!("[er={er:.1} short={short:.1}]"),
+                note: format!("[er={er:.1} short={short:.1} spend_e={spend_e:.1}]"),
                 from: 0.0,
                 pair: None, risk: 0.0,
             });

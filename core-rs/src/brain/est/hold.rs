@@ -163,7 +163,7 @@ impl Brain {
         // is lost at the enemy's share (rs038: 5 of 9 Construction Bots died at far extractors by 5:00)
         // (here the one from their base; one we see comes when it is this spot's turn, which hangs on when the builder is
         // there, so each builder's pick asks it: `raid_turn`, `job_mex`)
-        let reach = ready + at.d2(&self.enemy_home) / raider.max(f32::EPSILON);
+        let reach = self.raid_home(at, ready, raider);
         crate::brain::MexFacts { towered, guarded, raid, raid_hp, arrive, held, back, won, life, own, reach, towers }
     }
 
@@ -177,7 +177,7 @@ impl Brain {
         if !ud.commander {
             return true;
         }
-        let walk = (from.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON);
+        let walk = self.walk_own(ud, from, at, ud.range_ground);
         them.iter()
             .filter_map(|&(id, _)| self.def(id))
             .filter(|rd| rd.mobile)
@@ -240,7 +240,7 @@ impl Brain {
                 continue;
             }
             holding.push(ud);
-            t = t.max((pos.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON));
+            t = t.max(self.walk_own(ud, pos, at, ud.range_ground));
         }
         // what we meet there: the raid, and what of theirs holds the place by the time we arrive
         drop(_r1);
@@ -341,7 +341,7 @@ impl Brain {
             .filter(|(u, ud)| {
                 ud.is_armed()
                     && !ud.flies
-                    && (u.pos.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON)
+                    && self.walk_own(ud, u.pos, at, ud.range_ground)
                         > t_kill
             })
         {
@@ -371,14 +371,15 @@ impl Brain {
         let ours: Vec<(Vec3, &Def)> =
             self.world.own.values().filter(|o| o.done).filter_map(|o| self.def(o.def).filter(|d| !d.mobile).map(|d| (o.pos, d))).collect();
         let route = self.raid_route(g, ready, raider);
-        let Some((speed, legs)) = route.first() else { return 0.0 };
+        let Some((speed, kinds, legs)) = route.first() else { return 0.0 };
         // the share of the raid still alive, with the eyes there are and with this one
         let (mut without, mut with, mut gain) = (1.0f32, 1.0f32, 0.0f32);
         for w in legs.windows(2) {
             let (_, t, r, gap) = w[0];
             let at = w[1].0;
             // the second it has the building in reach; past the horizon nothing is weighed
-            let come = t + (gap - r).max(0.0) / speed.max(f32::EPSILON);
+            let _ = gap;
+            let come = t + self.walk_kinds(kinds, w[0].0, at, r, *speed);
             if come >= h {
                 break;
             }
@@ -463,7 +464,7 @@ impl Brain {
             .iter()
             .filter_map(|&(pos, ud)| self.def(ud).map(|ud| (pos, ud)))
             .filter(|&(pos, ud)| self.holds_spot(pos, ud, at, &them))
-            .map(|(pos, ud)| ((pos.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON), ud.id))
+            .map(|(pos, ud)| (self.walk_own(ud, pos, at, ud.range_ground), ud.id))
             .collect();
         walk.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let hp = them.iter().filter_map(|&(k, n)| self.def(k).map(|d| d.health * n)).sum();
@@ -523,7 +524,7 @@ impl Brain {
         for &(pos, ud) in &self.own_lists().fighters {
             let Some(ud) = self.def(ud) else { continue };
             let from = if ud.commander { self.home } else { pos };
-            if (from.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON) <= t_kill {
+            if self.walk_own(ud, from, at, ud.range_ground) <= t_kill {
                 units.push((ud.id, 1.0));
                 fighter |= !ud.commander;
             }

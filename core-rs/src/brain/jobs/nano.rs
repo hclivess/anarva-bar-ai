@@ -317,8 +317,12 @@ impl Brain {
     /// what it costs the lead is given:
     /// - the constructor in its yard finished sooner: over with that unit, so the lead is only put off by those seconds;
     /// - more of what the lab makes, as long as it stays: it is done in place of the lead.
-    /// Neither is given where its draw would empty the energy store (`e_unpaid_from`, as every build is asked)
-    pub(crate) fn assist_lab(&self, g: &Game, eco: &Eco, bid: i32, window: f32, lead: Option<&Pick>) -> Option<LabHelp> {
+    /// Neither is given where its draw would empty the energy store (`e_unpaid_from`, as every build is asked).
+    /// `finish_only`: only the first kind is weighed, for a builder following a plan, which waits for a unit finished but
+    /// does not give its job up for the lab's output. Weighed with both and handed the best, the plan was handed the
+    /// lab's output (`over=234`), refused it, and never saw the Construction Vehicle in the yard 14 s sooner worth 44: the
+    /// commander walked 59 s to an extractor and the vehicle was done alone (sim ln5 f=2326, the boost stop gate at 1:38)
+    pub(crate) fn assist_lab(&self, g: &Game, eco: &Eco, bid: i32, window: f32, lead: Option<&Pick>, finish_only: bool) -> Option<LabHelp> {
         let o = self.world.own.get(&bid)?;
         let b = self.def(o.def).filter(|b| b.builder && b.mobile && b.build_speed > 0.0)?;
         let owed: f32 = self
@@ -387,6 +391,25 @@ impl Brain {
             } else {
                 0.0
             };
+            // - and on top of what the lab makes with the help it already has: every builder and turret of ours on it
+            // (`Job::Assist`), as the engine adds their power to its own. Weighed against the lab alone, each next helper
+            // was valued as the first: the fifth Construction Vehicle guarding the Vehicle Plant read `bp=90/150 dm=4.2`
+            // and `v=2006` against a Sentry's 3,735, four stood guard, the Construction Turret (`v=4307` at 6:18) and
+            // the Sentry were never given, the plant made Construction Vehicles at 8:20 and our draw fell to 0 with the
+            // store full at 9:00 (sim ln9 f=11360-15000; the 3 same-map winners put 2-3 turrets up 5:33-7:28). The same for
+            // a unit brought out sooner: timed at the lab's own power, five Construction Vehicles and the commander
+            // guarded the Vehicle Plant from 7:48 (`bp=90/150+360 ... v=1032 over the lead v=325`), the Advanced Vehicle
+            // Plant worth 1,381 was not begun and both stores stood full 8:00-12:00 (sim ln11 f=14028-16234)
+            let with_bp = ldef.build_speed
+                + self
+                    .world
+                    .own
+                    .values()
+                    .filter(|x| x.done && x.id != bid && matches!(x.job, crate::world::Job::Assist(t) if t == q.id))
+                    .filter_map(|x| self.def(x.def))
+                    .map(|xd| xd.build_speed)
+                    .sum::<f32>();
+            let (hdm, hde) = (ldm * with_bp / ldef.build_speed, lde * with_bp / ldef.build_speed);
             // a constructor on the lab comes out sooner, and works sooner: its first job's gain over the horizon, a
             // second of it for each second saved. A player boosts the first constructor with the commander (the owner,
             // 2026-12-10: "not boosting the first constructor with the commander - GATE FAILURE"); valued as fighters
@@ -400,8 +423,8 @@ impl Brain {
                 .filter_map(|u| self.def(u.def).filter(|ud| ud.mobile && ud.builder).map(|ud| (u, ud)))
                 .filter_map(|(u, ud)| {
                     let work = ud.build_time * (1.0 - u.progress.clamp(0.0, 1.0));
-                    let alone = work / ldef.build_speed;
-                    let rest = work - ldef.build_speed * tt;
+                    let alone = work / with_bp;
+                    let rest = work - with_bp * tt;
                     if rest <= 0.0 {
                         return None;
                     }
@@ -410,7 +433,7 @@ impl Brain {
                     let (um, ue) = (ud.cost_m * per, ud.cost_e * per);
                     let free = unspent(alone).max(share_m.min(dm));
                     let share = if um > 0.0 { (free / um).min(1.0) } else { 1.0 };
-                    let with = rest / (ldef.build_speed + b.build_speed * share);
+                    let with = rest / (with_bp + b.build_speed * share);
                     let saved = ((alone - tt) - with).max(0.0);
                     let v = self.constructor_gain_own(g, eco, ldef, q.id, q.pos, ud) / h * saved
                         - self.help_risk(g, eco, bid, q.pos, with);
@@ -464,17 +487,17 @@ impl Brain {
                 .or_else(|| self.fac_order.get(&q.id))
                 .and_then(|x| self.def(x.1))
                 .filter(|d| d.mobile && d.build_time > 0.0 && d.cost_m > 0.0 && self.is_fighter(d));
-            let more = (flow > 0.0).then(|| {
+            let more = (flow > 0.0 && !finish_only).then(|| {
                 if let Some(d) = makes {
-                    let fed = ((eco.m_inc * left + eco.m_cur) / (ldm * left).max(f32::EPSILON)).clamp(0.0, 1.0);
-                    let alone = fed * ldef.build_speed * (tt + left) / d.build_time;
+                    let fed = ((eco.m_inc * left + eco.m_cur) / (hdm * left).max(f32::EPSILON)).clamp(0.0, 1.0);
+                    let alone = fed * with_bp * (tt + left) / d.build_time;
                     let by_e = if d.cost_e > 0.0 { e_free * left / d.cost_e } else { f32::INFINITY };
                     let k = (b.build_speed * left / d.build_time).min(flow * left / d.cost_m).min(by_e);
                     return if k > 0.0 { self.fighters_gain(d, alone, k, eco.left_m.clamp(0.0, k * d.cost_m)).max(0.0) } else { 0.0 };
                 }
                 let h = h.max(left);
-                let fed = ((eco.m_inc * h + eco.m_cur) / (ldm * h).max(f32::EPSILON)).clamp(0.0, 1.0);
-                let (om, oe) = (ldm * fed * h, lde * fed * h);
+                let fed = ((eco.m_inc * h + eco.m_cur) / (hdm * h).max(f32::EPSILON)).clamp(0.0, 1.0);
+                let (om, oe) = (hdm * fed * h, hde * fed * h);
                 let own = self.lab_output_value(g, eco, ldef, q.pos, om, oe, tt, h);
                 (self.lab_output_value(g, eco, ldef, q.pos, om + flow * left, oe + e_free.min(de) * left, tt, h) - own)
                     .max(0.0)
@@ -492,8 +515,8 @@ impl Brain {
                     short,
                     secs: tt + left,
                     note: format!(
-                        "[lab={}#{} bp={:.0}/{:.0} dm={dm:.1} free={flow:.1} eFree={e_free:.1} t={tt:.0}+{left:.0} short={short:.0} side={side:.0}]",
-                        ldef.name, q.id, b.build_speed, ldef.build_speed
+                        "[lab={}#{} bp={:.0}/{:.0}+{:.0} dm={dm:.1} free={flow:.1} eFree={e_free:.1} t={tt:.0}+{left:.0} short={short:.0} side={side:.0}]",
+                        ldef.name, q.id, b.build_speed, ldef.build_speed, with_bp - ldef.build_speed
                     ),
                 }
             });

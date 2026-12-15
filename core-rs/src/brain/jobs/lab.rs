@@ -25,7 +25,9 @@ impl Brain {
                     && !self.world.own.values().any(|q| q.def == kd && q.done)
                     && ks == self.their_kinds_sig()
                 {
-                    // not this kind: the plan's kind is the lab, its value says where and when
+                    // not this kind: the plan's kind is the lab, its value says where and when (said in the builder's
+                    // `no job of` line, with the kind the plan holds)
+                    self.kind_why.borrow_mut().insert(opt, format!("plankind[{}]", self.def(kd).map_or("?", |x| x.name.as_str())));
                     return Then::NextOption;
                 }
             }
@@ -61,7 +63,7 @@ impl Brain {
                 // `lab:armhp@1488,3552 ... frame=0.00` every pick, `[ANV-FRAMES] armhp@1664,3664:0.46:360:0`)
                 .min_by(|x, y| {
                     let soon = |f: &(Vec3, f32)| {
-                        f.0.d2(&o.pos) / b.speed.max(f32::EPSILON)
+                        self.walk_own(b, f.0, o.pos, 0.0)
                             + (1.0 - f.1) * d.build_time / b.build_speed.max(f32::EPSILON)
                     };
                     soon(x).total_cmp(&soon(y))
@@ -162,12 +164,9 @@ impl Brain {
                 let spare = self.spare_bp(bid, pos, d);
                 let tb = self.build_secs(eco, b.build_speed + spare, d) * (1.0 - done_part);
                 let left = (h - tt - tb).max(0.0);
-                let inc = eco
-                    .m_inc
-                    .max(self.def(self.our_com).map(|c| c.make_m).unwrap_or(0.0));
-                // one balance: the stock spread over the time left joins the income before what is already spent comes
-                // off, so a lab that already drains the stock leaves none of it to another
-                // (the labs we have draw what their own picks cost - already in what is spent: a lab making Pawns
+                // one balance: the stock spread over the time left joins what the forecast's jobs leave unspent (below),
+                // so a lab that already drains the stock leaves none of it to another: the forecast's store falls
+                // (the labs we have draw what their own picks cost - already in the forecast: a lab making Pawns
                 // does not spend what its costliest unit would; rs028 banked 1100-3000 metal with two labs at 48 m/s)
                 // (a lab done past the horizon makes nothing within it: no stock is spread over no time)
                 if left <= 0.0 {
@@ -191,7 +190,15 @@ impl Brain {
                         })
                     })
                     .sum();
-                let free = (inc + (eco.m_cur - owed) / left - eco.spend_m)
+                // the free flow is what the forecast's jobs leave unspent (`Eco::unspent_m`), as the turret reads it, and
+                // the store over the lab's time left. Read as income less every job's full draw, builders still walking
+                // to their jobs too (`spend_m`), the Advanced Vehicle Plant read `free=0.0` at 6:32 with `spend=49.6`
+                // while the store rose ~7.5 a second on 34 of income and the forecast had it full in a minute
+                // (`far m60=1900 waste90=866`); that zero also set `lab_rate` and every tower was priced up by it (a
+                // Sentry `worth=6145 v=11952`), the builders left for Sentries and radars and 954 metal was thrown
+                // away by 8:00 (sim ln8 f=11778; the same-map winners banked 16-62-595 at 8:00). The commander's own
+                // make is in the forecast (`[ANV-SIM] make=`)
+                let free = (eco.unspent_m + (eco.m_cur - owed) / left)
                     .max(0.0)
                     // - and never less than what the forecast throws away (`Eco::spill_m`, the store full while the
                     // builders walk to their jobs): counted from the jobs given alone, `spend=43.6` against the

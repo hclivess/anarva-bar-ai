@@ -11,68 +11,142 @@ use crate::defs::Def;
 use crate::game::{Game, Vec3};
 
 impl Brain {
-    /// The seconds builder kind `b` needs from `from` until `to` is within its build reach: the walk's length
-    /// (`path_len`; straight for a flyer or where the engine gives no path) less the reach, over its speed. INFINITY for
-    /// one that can't move and stands out of reach, or for a site this move type was seen never to reach (`no_reach`)
-    pub(crate) fn travel_secs(&self, g: &Game, b: &Def, from: Vec3, to: Vec3) -> f32 {
-        if b.speed <= 0.0 {
-            return if from.d2(&to) <= b.build_distance {
-                0.0
-            } else {
-                f32::INFINITY
-            };
+    /// The one door for how long a unit of `d` takes from `from` until `to` is within `reach`, at `speed` (its own, or a
+    /// group's slowest): along the ground its move type walks (`start::walk_len_now`, the ground read once, no engine
+    /// question), INFINITY where that ground has no way. Only what flies goes straight. Timed along the straight line, a
+    /// spot behind a cliff read as near as one in the open: the army and the builders planned trips the engine walked the
+    /// long way round, or not at all (owner, 2026-12-15: "i remember you running into cliffs"). A ground unit whose move
+    /// type the ground doesn't know is timed straight and counted (`line`, `[ANV-LINE]`): the game ends on it
+    pub(crate) fn walk_secs(&self, d: &Def, from: Vec3, to: Vec3, reach: f32, speed: f32) -> f32 {
+        let straight = from.d2(&to);
+        if straight <= reach {
+            return 0.0;
         }
-        // a site a builder of this move type walked at and never came closer to is not reached by walking there
-        if self
-            .no_reach
-            .iter()
-            .any(|(pt, p)| *pt == b.path_type && p.d2(&to) <= b.build_distance)
-        {
+        if speed <= 0.0 {
             return f32::INFINITY;
         }
-        // a flyer has no move type and goes straight; the engine's path query dereferences the move type unchecked
-        // not timed per call: the engine's part is timed where it is asked (`path_len`: `path`, `q:path_length`), and
-        // a clock read and a map entry on each of ~1.2 million cached answers a minute cost more than the answer
-        // (vfy280 replayed, 0:00-1:00: `travel=803/1207474`); the caller's own timer (`order`, `lab`...) holds the rest
-        let l = if b.path_type < 0 {
-            from.d2(&to)
+        (self.walk_len(d, from, to) - reach).max(0.0) / speed
+    }
+
+    /// The one door for how far a unit of `d` walks from `from` to `to` (`walk_secs` is this over a speed): the ground's
+    /// length for its move type (`start::walk_len_now`), never shorter than the line; INFINITY where the ground has no way;
+    /// the line for what flies. A ground unit whose move type the ground doesn't know is measured straight and counted
+    /// (`line`, `[ANV-LINE]`): the game ends on it
+    pub(crate) fn walk_len(&self, d: &Def, from: Vec3, to: Vec3) -> f32 {
+        let straight = from.d2(&to);
+        if d.flies || d.path_type < 0 {
+            return straight;
+        }
+        match crate::brain::start::walk_len_now(self, d.path_type, from, to) {
+            Some(Some(l)) => l,
+            Some(None) => f32::INFINITY,
+            None => {
+                self.line.set(self.line.get() + 1);
+                let mut w = self.line_why.borrow_mut();
+                if w.is_none() {
+                    *w = Some(format!(
+                        "{} move type {} from ({:.0},{:.0}) to ({:.0},{:.0}) for `{}`: measured straight, the ground {}",
+                        d.name,
+                        d.path_type,
+                        from.x,
+                        from.z,
+                        to.x,
+                        to.z,
+                        crate::tape::scope(),
+                        if self.ground.get().is_some() { "doesn't know its move type" } else { "not read yet" }
+                    ));
+                }
+                straight
+            }
+        }
+    }
+
+    /// `walk_secs` for a group that moves together at `speed` (its slowest): the longest of its members' walks, as each
+    /// move type finds its own way and the group is there when the last is
+    pub(crate) fn walk_group<'a>(&self, members: impl IntoIterator<Item = &'a Def>, from: Vec3, to: Vec3, reach: f32, speed: f32) -> f32 {
+        let mut seen: Vec<i32> = Vec::new();
+        let mut t = 0.0f32;
+        let mut any = false;
+        for d in members {
+            let k = if d.flies { -1 } else { d.path_type };
+            if seen.contains(&k) {
+                continue;
+            }
+            seen.push(k);
+            any = true;
+            t = t.max(self.walk_secs(d, from, to, reach, speed));
+        }
+        if any {
+            t
+        } else if from.d2(&to) <= reach {
+            0.0
         } else {
-            self.path_len(g, b.path_type, from, to, b.build_distance)
-                .unwrap_or(from.d2(&to))
+            f32::INFINITY
+        }
+    }
+
+    /// seconds until a raid from their base, ready in `ready` seconds and walking at `raider`, has `at` in reach: its walk
+    /// from their home over the ground of the kinds it can be (`raid_kinds`). Timed as the line from their home, every
+    /// raid read a cliff as open ground (owner, 2026-12-15: "i remember you running into cliffs")
+    pub(crate) fn raid_home(&self, at: Vec3, ready: f32, raider: f32) -> f32 {
+        let key = self.now.to_bits();
+        let ids = {
+            let kept = self.raid_ids.borrow();
+            kept.as_ref().filter(|k| k.0 == key).map(|k| k.1.clone())
         };
-        (l - b.build_distance).max(0.0) / b.speed
+        let ids = ids.unwrap_or_else(|| {
+            let ids: Vec<i32> = self.raid_kinds().into_iter().map(|k| k.0).collect();
+            *self.raid_ids.borrow_mut() = Some((key, ids.clone()));
+            ids
+        });
+        ready + self.walk_kinds(&ids, self.enemy_home, at, 0.0, raider.max(f32::EPSILON))
+    }
+
+    /// `walk_secs` at the unit's own speed
+    pub(crate) fn walk_own(&self, d: &Def, from: Vec3, to: Vec3, reach: f32) -> f32 {
+        self.walk_secs(d, from, to, reach, d.speed)
+    }
+
+    /// The seconds builder kind `b` needs from `from` until `to` is within its build reach: its walk over the ground
+    /// (`walk_secs`). INFINITY for one that can't move and stands out of reach, where the ground has no way, or for a
+    /// site this move type was seen never to reach (`no_reach`). Until 2026-12-15 a flyer, a ground the engine gave no
+    /// path on, and a pick past its share of looks were timed along the straight line (owner: "we are adding a new hard
+    /// gate against walking in straight lines")
+    pub(crate) fn travel_secs(&self, g: &Game, b: &Def, from: Vec3, to: Vec3) -> f32 {
+        // the ground is read once, a fixed fact, before the first walk is weighed on it
+        let _ = crate::brain::start::ground_of(self, g);
+        // a site a builder of this move type walked at and never came closer to is not reached by walking there
+        if b.speed > 0.0 && self.no_reach.iter().any(|(pt, p)| *pt == b.path_type && p.d2(&to) <= b.build_distance) {
+            return f32::INFINITY;
+        }
+        self.walk_secs(b, from, to, b.build_distance, b.speed)
     }
 
     /// `travel_secs` for a part that walks from one place to many (a builder's reclaim pick, every tree in reach): the
     /// field rooted at `from`, the walk's start, and each end read off it (the ground's steps go both ways). Rooted at each
     /// end, as `travel_secs` roots it, every tree was a field: Canis River's reclaim pick 1,682 fields in one 224 ms frame
     /// (v1a29 replayed, f=8762, `walk_field@reclaim.weigh`; 445 ms in the real game at 19:40). Not kept per end: one read
-    /// of the field (~0.24 us) each
+    /// of the field (~0.24 us) each. A pick past its share of looks walked the line until 2026-12-15; the field at `from`
+    /// is one, read once, whatever the share
     pub(crate) fn travel_secs_out(&self, g: &Game, b: &Def, from: Vec3, to: Vec3) -> f32 {
-        if b.speed <= 0.0 || b.path_type < 0 || !crate::brain::start::ground_of(self, g).knows(b.path_type) {
+        if b.speed <= 0.0 || b.flies || b.path_type < 0 || !crate::brain::start::ground_of(self, g).knows(b.path_type) {
             return self.travel_secs(g, b, from, to);
         }
         if self.no_reach.iter().any(|(pt, p)| *pt == b.path_type && p.d2(&to) <= b.build_distance) {
             return f32::INFINITY;
         }
-        if !crate::brain::start::walk_kept(self, b.path_type, from) && !self.may_miss(crate::brain::FIELD) {
-            return (from.d2(&to) - b.build_distance).max(0.0) / b.speed;
+        if from.d2(&to) <= b.build_distance {
+            return 0.0;
         }
-        let l = crate::brain::start::walk_len_read(self, g, b.path_type, to, from, b.build_distance).unwrap_or(from.d2(&to));
+        let Some(l) = crate::brain::start::walk_len_read(self, g, b.path_type, to, from, 0.0) else {
+            return f32::INFINITY;
+        };
         (l - b.build_distance).max(0.0) / b.speed
     }
 
-    /// `travel_secs` along the straight line: never longer than the path, so never more than `travel_secs` (no engine
-    /// query; a builder that doesn't move, a flyer and a site it walked at and never reached read as there)
+    /// `travel_secs` with no look at the ground's fields taken past the door's own (`walk_secs`): the same walk
     pub(crate) fn travel_line_secs(&self, b: &Def, from: Vec3, to: Vec3) -> f32 {
-        if b.speed <= 0.0 {
-            return if from.d2(&to) <= b.build_distance {
-                0.0
-            } else {
-                f32::INFINITY
-            };
-        }
-        (from.d2(&to) - b.build_distance).max(0.0) / b.speed
+        self.walk_secs(b, from, to, b.build_distance, b.speed)
     }
 
     /// The engine pathfinder's length, asked once per query until the builder's pick ends or a building of either side

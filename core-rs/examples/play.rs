@@ -365,6 +365,16 @@ fn main() {
             let _ = writeln!(summary, "{end}");
             break;
         }
+        // a walk timed along the straight line (a ground unit whose ground the walk doors don't know, `[ANV-LINE]`) ends
+        // the game at once (owner, 2026-12-15: "we are adding a new hard gate against walking in straight lines. a gate
+        // that terminates the game")
+        if let Some(t) = ais.iter().position(|(_, b)| b.line.get() > 0) {
+            let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] STOP line f={f} team={t}");
+            let end = format!("stopped at {}:{:02} (f={f}): a walk timed along the straight line, team {t}", f / 1800, f / 30 % 60);
+            println!("{end}");
+            let _ = writeln!(summary, "{end}");
+            break;
+        }
         if let Some(t) = ais.iter().position(|(_, b)| b.insub.get() > 0) {
             let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] STOP insub f={f} team={t}");
             let end = format!("stopped at {}:{:02} (f={f}): insubordination, team {t}", f / 1800, f / 30 % 60);

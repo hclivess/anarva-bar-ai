@@ -36,7 +36,7 @@ impl Brain {
             .map(|d| d.build_time / c.build_speed.max(f32::EPSILON))
             .fold(f32::INFINITY, f32::min);
         let walk =
-            (self.enemy_home.d2(&at) - c.build_distance).max(0.0) / c.speed.max(f32::EPSILON);
+            self.walk_own(c, self.enemy_home, at, c.build_distance);
         if g.frame as f32 / FPS < walk + build {
             return false;
         }
@@ -121,7 +121,7 @@ impl Brain {
             com_known |= d.commander;
             let ours = e.pos.d2(&self.home) < e.pos.d2(&self.enemy_home);
             let reach = if d.mobile {
-                !ours && (e.pos.d2(&at) - d.range_ground).max(0.0) / d.speed.max(f32::EPSILON) <= t
+                !ours && self.walk_own(d, e.pos, at, d.range_ground) <= t
             } else {
                 e.pos.d2(&at) <= d.range_ground
             };
@@ -131,7 +131,7 @@ impl Brain {
         }
         if !com_known {
             if let Some(c) = self.def(self.their_com) {
-                if (self.enemy_home.d2(&at) - c.range_ground).max(0.0) / c.speed.max(f32::EPSILON)
+                if self.walk_own(c, self.enemy_home, at, c.range_ground)
                     <= t
                 {
                     out.push((c.id, 1.0));
@@ -154,7 +154,7 @@ impl Brain {
                 let Some(d) = self.def(u).filter(|d| !d.flies) else {
                     continue;
                 };
-                if (self.enemy_home.d2(&at) - d.range_ground).max(0.0) / d.speed.max(f32::EPSILON)
+                if self.walk_own(d, self.enemy_home, at, d.range_ground)
                     <= t
                 {
                     out.push((u, w * share));
@@ -343,6 +343,7 @@ impl Brain {
     /// How fast the raid of `raid_kinds` walks: its mean time over a way, the same for when it comes (`spot_hold`) and for
     /// what stands there by then (`raid_by`). Two speeds made a raid that came with nobody in it
     pub(crate) fn raid_speed(&self, kinds: &[(i32, f32)]) -> f32 {
+        // along: a mean pace (each kind's share over its speed), no walk; the walk itself is the door's (`walk_kinds`)
         let slow: f32 = kinds.iter().filter_map(|&(i, w)| self.def(i).map(|d| w / d.speed.max(f32::EPSILON))).sum();
         if slow > 0.0 { 1.0 / slow } else { 0.0 }
     }
@@ -372,7 +373,7 @@ impl Brain {
             .map(|d| d.speed)
             .fold(0.0, f32::max);
         let walk_to = |d: &Def, from: Vec3, unsure: f32| {
-            (from.d2(&at) - d.range_ground - unsure).max(0.0) / d.speed.max(f32::EPSILON)
+            self.walk_own(d, from, at, d.range_ground - unsure)
         };
         let mut out: Vec<(i32, f32)> = Vec::new();
         // each known enemy's walk here doesn't depend on the time asked: worked out once a frame and place
@@ -499,7 +500,8 @@ impl Brain {
             let blind_from = one;
             // made by the time it must leave to be here: the first at `first`, the rest at rate_m (none before the first's
             // build began - the count through the arrivals, as in the order search)
-            let walk = at.d2(&self.enemy_home) / pace;
+            // their raid's walk from their home over the ground its kinds walk
+            let walk = self.walk_kinds(&kinds.iter().map(|k| k.0).collect::<Vec<_>>(), self.enemy_home, at, 0.0, pace);
             // none before the first is out: with no rate shown, `unit_m + 0` stood the first at every spot from 0:00 whatever
             // `first` said (rs170 spectator: `held=0.00 raid=1.0` at the corner extractor at 0:00, four Sentries before
             // the lab)
@@ -541,7 +543,7 @@ impl Brain {
         raider: f32,
     ) -> (Vec<(i32, f32)>, f32, f32) {
         let arrive =
-            (ready + at.d2(&self.enemy_home) / raider.max(f32::EPSILON)).min(self.foe_reach(g, at));
+            self.raid_home(at, ready, raider).min(self.foe_reach(g, at));
         self.raid_then(g, at, arrive)
     }
 
@@ -554,14 +556,14 @@ impl Brain {
             .filter(|o| o.done)
             .filter_map(|o| self.def(o.def).map(|d| (o, d)))
             .filter(|(_, d)| d.mobile && d.is_armed() && !d.flies && (!d.builder || d.commander))
-            .map(|(o, d)| (o.pos.d2(&at) - d.range_ground).max(0.0) / d.speed.max(f32::EPSILON))
+            .map(|(o, d)| self.walk_own(d, o.pos, at, d.range_ground))
             .fold(f32::INFINITY, f32::min)
     }
 
     /// Their lead at `at`: the seconds their first raider has there before our first fighter can answer it
     pub(crate) fn lead_at(&self, g: &Game, at: Vec3, ready: f32, raider: f32) -> f32 {
         let arrive =
-            (ready + at.d2(&self.enemy_home) / raider.max(f32::EPSILON)).min(self.foe_reach(g, at));
+            self.raid_home(at, ready, raider).min(self.foe_reach(g, at));
         self.ours_in(at) - arrive
     }
 
@@ -617,7 +619,7 @@ impl Brain {
         // the forecast (`r`) is worked out only where it comes: worked out first, it was thrown away at every place
         // behind the front, all but one or two of those a builder or a tower weighs
         let arrive =
-            (ready + at.d2(&self.enemy_home) / raider.max(f32::EPSILON)).min(self.foe_reach(g, at));
+            self.raid_home(at, ready, raider).min(self.foe_reach(g, at));
         let lead = self.ours_in(at) - arrive;
         if lead >= self.front_lead(g, ready, raider) {
             ((lead, true), r())

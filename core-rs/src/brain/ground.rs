@@ -345,10 +345,34 @@ impl Ground {
         let l = (dx * dx + dz * dz).sqrt();
         // looked at twice a square
         let n = (((l - stop).max(0.0)) / (SQ / 2.0)).ceil() as i32;
+        let w = self.w;
+        let mut last: Option<usize> = None;
         (0..=n).all(|k| {
             let t = (k as f32 * SQ / 2.0).min((l - stop).max(0.0)) / l.max(1e-6);
-            self.stands(m, self.sq(Vec3::new(a.x + dx * t, 0.0, a.z + dz * t)), blocked)
+            let i = self.sq(Vec3::new(a.x + dx * t, 0.0, a.z + dz * t));
+            // ...and from one square to the next corner to corner only where both squares beside the step stand, as the
+            // search walks (`way`): a turn cut between two Solars' corners into a square that stands but has no way
+            // out, at (1240,2696) beside the Vehicle Plant, and the builder in it stood there with every build refused
+            // (sim ro7 u=2113 f=14913; rp3 u=1406, the `unfinished` stop at 15:12)
+            let corner = last.is_some_and(|p| {
+                let (px, pz, x, z) = (p % w, p / w, i % w, i / w);
+                px != x && pz != z && (!self.stands(m, pz * w + x, blocked) || !self.stands(m, z * w + px, blocked))
+            });
+            last = Some(i);
+            !corner && self.stands(m, i, blocked)
         })
+    }
+
+    /// Whether a building stands on the square of `p` (its own footprint, not the room a mover needs round it)
+    pub fn built(&self, p: Vec3) -> bool {
+        self.blocked.borrow().get(self.sq(p)).copied().unwrap_or(false)
+    }
+
+    /// Whether a unit of move type `pt` walks the straight line from `a` to `b` without standing on ground it can't, or a
+    /// building, anywhere along it
+    pub fn line_open(&self, pt: i32, a: Vec3, b: Vec3) -> bool {
+        let Some(m) = self.movers.get(&self.canon(pt)) else { return true };
+        self.clear(m, a, b, 0.0, &self.blocked.borrow())
     }
 
     /// The point a unit's walk from `from` to within `reach` of `to` is steered at when the straight way is open, as the
@@ -467,8 +491,27 @@ impl Ground {
             }
             None
         };
-        let s = if on { sf } else { nearest(fx, fz, &|i| self.stands(m, i, &blocked))? };
-        let home = |i: usize| part[i] == part[s] && self.stands(m, i, &blocked);
+        // off ground it can stand on, the search opens from its own square all the same and goes on to any neighbour it
+        // stands on (Recoil's search takes the start node whatever blocks it); the nearest square only when no neighbour
+        // stands. From the nearest alone, a Construction Vehicle one square past its walk's end at (1688,2383) was sent to
+        // (1704,2376), a square with no way on, and stood there for good (sim rs2 u=2211 f=21573)
+        // Its part is the one of the neighbour it opens to, the one nearest the goal (the square it stands in has none:
+        // read from there, no square was home and no way was found, a Blitz #2288 at (2404,2462) given an empty way 13
+        // times, sim ru2, the churn stop at f=19785)
+        let opens = if on {
+            None
+        } else {
+            [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)]
+                .iter()
+                .map(|&(dx, dz)| (fx + dx, fz + dz))
+                .filter(|&(x, z)| x >= 0 && z >= 0 && x < w && z < h)
+                .map(|(x, z)| (z * w + x) as usize)
+                .filter(|&i| self.stands(m, i, &blocked))
+                .min_by(|&a, &b| mid(a).d2(&to).total_cmp(&mid(b).d2(&to)).then(a.cmp(&b)))
+        };
+        let s = if on || opens.is_some() { sf } else { nearest(fx, fz, &|i| self.stands(m, i, &blocked))? };
+        let ps = part[opens.unwrap_or(s)];
+        let home = |i: usize| part[i] == ps && self.stands(m, i, &blocked);
         let st = self.sq(to);
         let (tx, tz) = (st as isize % w, st as isize / w);
         let near = |i: usize| i == st || mid(i).d2(&to) <= reach;
@@ -527,6 +570,22 @@ impl Ground {
                     back[n] = i as u32;
                     q.push(Reverse(((nd + guess(n)).to_bits(), n as u32, nd.to_bits())));
                 }
+            }
+        }
+        // off ground it stands on, and what it opened to is a pocket the buildings close (the goal, or the nearest square
+        // of its own part, never reached): the engine pushes it out of the buildings it overlaps (`HandleStaticObjectCollision`)
+        // to open ground, so the way starts again from the nearest square it stands on outside the pocket. Kept in, the
+        // commander #1000, drifted at (1221,2713) between the Solars at (1208,2680) and (1256,2728), had every walk end
+        // where it stood and four builds refused (sim rv1 f=47239-47824, the `unfinished` stop)
+        if !on && got.is_none() {
+            // (of its own part: pushed out of a building, never over a cliff)
+            if let Some(s2) = nearest(fx, fz, &|i| d[i].is_infinite() && part[i] == ps && self.stands(m, i, &blocked)) {
+                drop(blocked);
+                let start = mid(s2);
+                return self.way(pt, start, to, reach).map(|(mut v, ok)| {
+                    v.insert(0, start);
+                    (v, ok)
+                });
             }
         }
         // (buildings close the way on ground that is one part: as near as it got)

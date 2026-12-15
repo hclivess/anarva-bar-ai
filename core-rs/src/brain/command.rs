@@ -375,7 +375,7 @@ impl Brain {
             if let Some((at, b)) = self.world.own.get(&u).and_then(|o| self.def(o.def).map(|b| (o.pos, b))) {
                 of.jobs.retain(|j| {
                     self.def(j.def).is_some_and(|d| {
-                        let walk = (at.d2(&j.pos) - b.build_distance).max(0.0) / b.speed.max(f32::EPSILON);
+                        let walk = self.walk_own(b, at, j.pos, b.build_distance);
                         let secs = d.build_time / b.build_speed.max(f32::EPSILON);
                         self.e_unpaid_from(g, &own, &by, walk, 0.0, secs, d.cost_e, self.e_stands(g, d)).is_none()
                     })
@@ -463,6 +463,16 @@ impl Brain {
                 }
             }
             g.send(h);
+            // a build is on its way from the frame it is sent, not the frame it was decided: held for the round's split,
+            // the Construction Vehicle #1301's extractor decided at f=7698 left at f=7725, and the watch, timing it from
+            // the pick, read it as slower than the slowest and sent it again in the same frame (sim ln2o). Each resend
+            // is one more build order on the unfinished gate: the Construction Vehicle #2470's resend was the fourth of
+            // its orders in 1,360 frames (sim ln2, the unfinished stop at 12:34)
+            if let Some((def, p)) = h.builds() {
+                for w in self.order_watch.iter_mut().filter(|w| w.0 == h.u && w.2 == def && w.3 == p && !w.4 && w.5 == 0) {
+                    w.1 = g.frame;
+                }
+            }
             // a plant's share is one unit: the next one it makes is given by the next round
             if from == "lab" {
                 self.shares.remove(&h.u);

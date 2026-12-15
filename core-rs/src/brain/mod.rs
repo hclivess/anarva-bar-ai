@@ -273,6 +273,11 @@ pub struct Brain {
     pub their_com: i32,
     /// defs the enemy's faction can make in tier 1 (its commander's options and their labs' options)
     pub their_t1: Vec<i32>,
+    /// every def the enemy's faction can make, at any tier (their commander's build tree; every starting commander's while
+    /// their faction is unknown): a dot faster than their tier 1 is still one of theirs. Read from every def in the
+    /// game, Armada's Rovers and Flashes were read into Cortex's army (sim ln6: 15 of our losses put to `armflash` and
+    /// `armfav` killers, the plant's mix against `armfavx1.0`)
+    pub their_all: Vec<i32>,
     /// every starting commander of the game, read once (`their_coms`: their first lab while their faction is unknown)
     pub start_coms: Vec<i32>,
     /// The energy each side starts with (ours at the start: the game gives both the same), what a commander's first
@@ -304,6 +309,9 @@ pub struct Brain {
     /// each unit circling its target to spoil the aim of the shots it takes (`[ANV-STRAFE]`): the way round it last
     /// took (+1 anticlockwise, -1 clockwise). Kept only for the units circling at the last look
     pub strafe: BTreeMap<i32, f32>,
+    /// each unit stepped out of its foes' reach while its guns reload (`[ANV-RELOAD]`): the foe it fired at and the frame
+    /// its guns are ready again. Sent back at that foe as they come ready. Bounded by the army
+    pub reload_back: BTreeMap<i32, (i32, i32)>,
     /// (our kind, their unit) a step was walked for and no shot came from the place: the engine's verdict that this kind
     /// can't fire at that unit from below it. Each unit's script limits how high its gun can aim, and the AI interface does
     /// not show that limit (SCRIPT_SIGHT.md). Steps aimed at Thugs on the plateau 145-190 above, 49-130 out, ended at the
@@ -453,6 +461,14 @@ pub struct Brain {
     /// game (`[ANV-APART]`; the sim's loop reads it)
     pub side: command::SidePlan,
     pub apart: std::cell::Cell<u32>,
+    /// trips of a ground unit timed along the straight line, not along the ground (`walk_secs`): any one ends the game
+    /// (owner, 2026-12-15: "we are adding a new hard gate against walking in straight lines. a gate that terminates the
+    /// game"; `[ANV-LINE]`, the sim's loop reads it), and the first one's words, said at the next update
+    pub line: std::cell::Cell<u32>,
+    pub line_why: std::cell::RefCell<Option<String>>,
+    /// the kinds a raid from their base can be (`raid_kinds`' ids), read once an update for `raid_home`: keyed by the
+    /// update's second, as `tour_cache` forgets on each update
+    pub raid_ids: std::cell::RefCell<Option<(u32, Vec<i32>)>>,
     /// the owner's hard rules broken (`cause`; 2026-12-12), the game ends on any: work done for no engine event
     /// (`[ANV-UNBOUND]`), an engine question outside the one world read (`[ANV-READER]`), an order outside the one
     /// decision round (`[ANV-DECIDER]`)
@@ -518,7 +534,7 @@ pub struct Brain {
     /// each kind's spacing from the look that saw the most of it, with how many it saw (`army_start`); one entry a kind
     pub spacing_kept: BTreeMap<i32, (f32, usize)>,
     /// The way of each foe in sight through our buildings (`raid_tours`), one for all the spots weighed in an update
-    pub tour_cache: memo::Memo<(u32, u32), std::rc::Rc<Vec<(f32, Vec<(Vec3, f32, f32, f32)>)>>>,
+    pub tour_cache: memo::Memo<(u32, u32), std::rc::Rc<Vec<econ::Tour>>>,
     /// How a raid comes to each of our buildings, by the raid's reach (`raid_ways`), kept as the behind cache is
     pub raid_way_cache: memo::Memo<u32, std::rc::Rc<Vec<econ::RaidWay>>>,
     /// Their raider's way to each of our buildings, by building id, for the ground kind and the square of their base it was
@@ -852,6 +868,10 @@ pub struct Brain {
     /// the foes a unit of ours last walked out of, each with its hp then: the rescue does not send the unit back at
     /// one of them while all still live unhurt (`rescue_target`); ended by a fight or a stay of safety's, or the unit gone
     pub left_foes: BTreeMap<i32, Vec<(i32, f32)>>,
+    /// raiders faster than the builder that went after them, seen to leave a rescue alive out of its reach: each one
+    /// runs from what comes for it rather than stand in its reach, so the rescue no longer counts on its staying
+    /// (`rescue_target`). Set when a rescue ends (`[ANV-RESCUE] ran`), let go when the raider dies
+    pub ran: std::collections::BTreeSet<i32>,
     /// A raider read as coming for a builder by its heading (`threat`), still to be shown right or wrong: by (builder,
     /// raider), the frame by which it is to be in reach (the builder's walk to cover from then, the claim the leave rests
     /// on), where the builder stood, the raider's reach, and the lead's class (whole powers of two of its seconds)
@@ -1040,6 +1060,23 @@ pub fn commander_in(all: &[Def], side: &str) -> i32 {
         .unwrap_or(-1)
 }
 
+/// Every def `roots` can make, themselves and through what they make (unit facts: each def's build options), once each
+fn tree_of(defs: &Defs, roots: &[i32]) -> Vec<i32> {
+    let mut seen: Vec<i32> = roots.to_vec();
+    let mut i = 0;
+    while i < seen.len() {
+        if let Some(d) = defs.get(seen[i]) {
+            for &o in &d.options {
+                if !seen.contains(&o) {
+                    seen.push(o);
+                }
+            }
+        }
+        i += 1;
+    }
+    seen
+}
+
 /// What a commander's faction fields in tier 1: its own options and its labs' options.
 pub fn t1_of(defs: &Defs, com: i32) -> Vec<i32> {
     let mut t1 = Vec::new();
@@ -1087,6 +1124,7 @@ impl Brain {
         } else if self.their_com != def {
             self.their_com = def;
             self.their_t1 = t1_of(&self.defs, def);
+            self.their_all = tree_of(&self.defs, &[def]);
         }
     }
 
@@ -1303,6 +1341,7 @@ impl Brain {
             t.dedup();
             t
         };
+        let their_all = tree_of(&defs, &if defs.get(their_com).is_some() { vec![their_com] } else { start_coms.clone() });
         let their_box = setup
             .boxes
             .iter()
@@ -1361,6 +1400,7 @@ impl Brain {
             our_com,
             their_com,
             their_t1,
+            their_all,
             start_coms,
             start_e: g.current(g.res_e),
             reach,
@@ -1375,6 +1415,7 @@ impl Brain {
             step_at: Default::default(),
             close: Default::default(),
             strafe: Default::default(),
+            reload_back: Default::default(),
             out_of_aim: Default::default(),
             quiet: Default::default(),
             aim: Default::default(),
@@ -1446,6 +1487,9 @@ impl Brain {
             insub: Default::default(),
             side: Default::default(),
             apart: Default::default(),
+            line: Default::default(),
+            line_why: Default::default(),
+            raid_ids: Default::default(),
             breaches: Default::default(),
             // the first pass answers the engine's init, under which the brain is made (`engine::start`)
             event_news: [crate::cause::now(); 4],
@@ -1573,6 +1617,7 @@ impl Brain {
             raising: BTreeMap::new(),
             leave_to: BTreeMap::new(),
             left_foes: BTreeMap::new(),
+            ran: Default::default(),
             threat_fc: Default::default(),
             threat_hits: Default::default(),
             plan_lost: Default::default(),
@@ -1625,6 +1670,10 @@ impl Brain {
             frame_tape: std::env::var_os("ANV_FRAMES").is_some(),
             shots: Default::default(),
         };
+        // the ground every walk is measured over, read once as the Brain is made: the start's reasoning below walks the
+        // map before the first frame, and timed with no ground those walks went along the straight line (`[ANV-LINE] f=0
+        // n=2004 armpw ... the ground not read yet`, sim ln1, the line stop at 0:00)
+        let _ = start::ground_of(&b, g);
         {
             // the scale check: a move type's max slope and the map's slopes are both 1 - the ground normal's height
             let labs: Vec<String> = b
@@ -1993,6 +2042,7 @@ impl Brain {
             .fold(0.0, f32::max)
             .max(com.map(|d| d.speed).unwrap_or(0.0))
             .max(f32::EPSILON);
+        // along: a span of time, the map's diagonal at their pace, no trip to a place
         let h = owned / inc + (self.map.0.hypot(self.map.1)) / raid;
         // the wind forecast looks as far as the plans do (`Game::wind_ahead`)
         g.wind_h.set(h);
@@ -2228,6 +2278,9 @@ impl Brain {
     pub fn on_frame(&mut self, g: &mut Game) {
         let t = std::time::Instant::now();
         let slow = g.frame % SLOW == 0;
+        // the ground is read once, a fixed fact, before anything walks on it (`walk_len`): a walk weighed before it was
+        // read is measured straight, and the `line` gate ends the game on it
+        let _ = start::ground_of(self, g);
         self.on_frame_in(g);
         let us = t.elapsed().as_micros() as u64;
         PROF[slow as usize].fetch_add(us, std::sync::atomic::Ordering::Relaxed);
@@ -2555,6 +2608,10 @@ impl Brain {
             }
         }
         self.job_done("w.gone", tw);
+        // a walk measured along the straight line since the last update (`walk_len`): said, and the game ends on it
+        if let Some(w) = self.line_why.borrow_mut().take() {
+            g.log(&format!("[ANV-LINE] f={f} n={} {w}", self.line.get()));
+        }
         let tw = std::time::Instant::now();
         self.update_ghosts(g);
         self.job_done("w.ghosts", tw);
@@ -2759,6 +2816,8 @@ impl Brain {
             let (mut next_spent, mut upkeep_paid, mut spent_s) = (0usize, 0.0f32, 0.0f32);
             let (mut at, mut clock, mut sum) = (self.enemy_home, 0.0f32, 0.0f32);
             let mut claimed: Vec<&Spot> = Vec::new();
+            // when each claim was paid, in the chain's clock: the upgrades below are paid out of the same share after them
+            let mut paid_at: Vec<f32> = Vec::new();
             // ...and it pays for each extractor (with the energy its upkeep takes) out of the share of its metal that we
             // put into ours, both facing the same choices (as the army's `mirror` reads their pace off ours): the rest
             // goes to labs, fighters and towers we have not seen. Claims free of charge, their income read 121.3 at 7:00
@@ -2810,12 +2869,13 @@ impl Brain {
                 if clock > now {
                     break;
                 }
-                let step = |s: &Spot| s.pos.d2(&at).max(0.0) / c.speed.max(f32::EPSILON) + build;
+                let step = |s: &Spot| self.walk_own(c, at, s.pos, 0.0) + build;
                 // when each would stand: the walk and the build at the walkers' pace, and no sooner than its build after we
                 // looked at that spot and saw none (v1a12: the chain read 43.3 at 8:00 against 22.7 true, every spot
                 // within its walk counted though our eyes had seen them empty)
                 let pace = walkers(clock);
                 let up = |&(s, empty): &(&Spot, f32)| {
+                    // along: the walk is the door's (`step`); `pace` is how many walk at once
                     let t = clock + step(s) / pace;
                     if empty >= t { empty + build } else { t }
                 };
@@ -2835,6 +2895,7 @@ impl Brain {
                     break;
                 }
                 bank -= claim_m;
+                paid_at.push(clock);
                 sum += s.metal * ext;
                 upkeep_paid += upkeep_s;
                 at = s.pos;
@@ -2849,7 +2910,7 @@ impl Brain {
             // those (lab, constructor, advanced lab, its constructor at full pace, ~5 min) their income was 107.6 at 12:00
             // against 46.2 true, their advanced lab up at ~15:00 (v1a50). A player counts the upgrades once anything out
             // of the advanced lab is seen or heard
-            let mut up2: Option<(f32, f32, f32)> = None; // (when the first advanced constructor is out, its job's seconds, rate)
+            let mut up2: Option<(f32, f32, f32, f32)> = None; // (when the first advanced constructor is out, its job's seconds, rate, metal it costs)
             for l in c.options.iter().filter_map(|&o| self.defs.get(o)).filter(|l| l.factory && l.build_speed > 0.0) {
                 let l_up = l.build_time / c.build_speed.max(f32::EPSILON);
                 for cv in l.options.iter().filter_map(|&o| self.defs.get(o)).filter(|d| d.builder && d.mobile && d.build_speed > 0.0) {
@@ -2870,27 +2931,43 @@ impl Brain {
                             for m2 in cv2.options.iter().filter_map(|&o| self.defs.get(o)).filter(|d| d.is_mex() && d.extracts > ext) {
                                 let job = m2.build_time / cv2.build_speed;
                                 if up2.is_none_or(|u| (out, job) < (u.0, u.1)) {
-                                    up2 = Some((out, job, m2.extracts));
+                                    up2 = Some((out, job, m2.extracts, paid_m(m2)));
                                 }
                             }
                         }
                     }
                 }
             }
-            if let Some((out, job, ext2)) = up2 {
+            if let Some((out, job, ext2, cost2)) = up2 {
                 let adv = 1.0 + self.world.enemies.values()
                     .filter(|e| self.defs.get(e.def).is_some_and(|d| d.mobile && d.builder && !d.commander && d.extracts == 0.0
                         && d.options.iter().any(|&o| self.defs.get(o).is_some_and(|m| m.is_mex() && m.extracts > ext))))
                     .count() as f32;
                 let mut t = out - lab_s;
                 let mut at = self.enemy_home;
+                // ...and each upgrade is paid for, as each claim is: out of the share of their income that we put into
+                // extractors, from the first advanced constructor out, less what the tier-1 claims took after it. The game
+                // gives back the extractor under it (`unit_mex_upgrade_reclaimer.lua`: `AddTeamResource` of its cost).
+                // Upgraded free, at the walk's pace alone, their income read 263.6 at 23:00 against 130.5 true, with 11
+                // of their extractors upgraded; their army read 34,028 against 1,810, and ours held home while 5.9x the
+                // larger (sim ro7, b8c47c8+)
+                let net = (cost2 - claim_m).max(0.0);
+                let mut bank2 = -claim_m * paid_at.iter().filter(|&&p| p > t).count() as f32;
                 while !claimed.is_empty() {
                     let k = (0..claimed.len()).min_by(|&x, &y| claimed[x].pos.d2(&at).total_cmp(&claimed[y].pos.d2(&at))).unwrap_or(0);
                     let s = claimed.swap_remove(k);
-                    t += (s.pos.d2(&at).max(0.0) / c.speed.max(f32::EPSILON) + job) / adv;
+                    let to = t + (self.walk_own(c, at, s.pos, 0.0) + job) / adv;
+                    bank2 += (c.make_m + sum) * share * (to - t);
+                    t = to;
+                    // not paid for yet: it stands once what comes in has paid the rest
+                    if bank2 < net {
+                        t += (net - bank2) / ((c.make_m + sum) * share).max(f32::EPSILON);
+                        bank2 = net;
+                    }
                     if t > now {
                         break;
                     }
+                    bank2 -= net;
                     sum += s.metal * (ext2 - ext);
                     at = s.pos;
                 }
@@ -3593,6 +3670,9 @@ impl Brain {
                 let w = &watch[i];
                 !w.4 && w.5 == 0 && (w.1 < heard || delay > 0) && f - w.1 > delay
                     && own.get(&w.0).is_some_and(|o| o.job == Job::Build { def: w.2, pos: w.3 })
+                    // and one command still holds for the round's split is not sent yet, so not late: resent, it left
+                    // twice in one frame (sim ln2o f=7725, the Construction Vehicle #1301's extractor)
+                    && !g.order_held(w.0)
             })
             .collect();
         for i in due {
@@ -5178,6 +5258,7 @@ impl Brain {
         if !self.world.enemies.values().any(|e| e.los && e.pos.d2(&com.pos) <= w.range) {
             return;
         }
+        // along: a shot's flight, through the air
         let flight = w.range / w.speed.max(f32::EPSILON);
         let mine: Vec<(Vec3, Vec3, i32, f32)> = self
             .world
@@ -5216,7 +5297,7 @@ impl Brain {
             let ours: f32 = mine
                 .iter()
                 .filter(|(p, v, def, _)| {
-                    let t = along(*p, e.pos) / w.speed.max(f32::EPSILON) * FPS;
+                    let t = along(*p, e.pos) / w.speed.max(f32::EPSILON) * FPS; // along: a shot's flight, through the air
                     let r = r + body(*def);
                     path(*p, e.pos) <= r
                         || p.d2(&com.pos) <= r + muzzle
@@ -5739,6 +5820,7 @@ impl Brain {
         let (mut ended, mut began, mut out, mut arrived) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut strafe: BTreeMap<i32, f32> = BTreeMap::new();
+        let (mut backs, mut unback): (Vec<(i32, (i32, i32))>, Vec<i32>) = (Vec::new(), Vec::new());
         // the target each unit fires at is ours to choose, as a player's is (owner, 2026-12-04: "targeting should
         // absolutely not be automatic"). Square law: an enemy's worth killing first is the damage it deals our army each
         // second over the seconds it takes to kill (Lanchester: the fire it takes off us per second of ours spent). Its
@@ -5994,7 +6076,7 @@ impl Brain {
                         let mut guns = self.defs.can_hit(ed, d).peekable();
                         guns.peek().is_some()
                             && guns.all(|w| {
-                                !w.always_hits && w.speed > 0.0 && d.speed * dist / w.speed > d.radius + w.aoe
+                                !w.always_hits && w.speed > 0.0 && d.speed * dist / w.speed > d.radius + w.aoe // along: how far it moves while a shot flies, no walk
                             })
                     })
                 });
@@ -6049,6 +6131,72 @@ impl Brain {
                     }
                 }
             }
+            // out of their reach while its guns reload (owner, 2026-12-15: "do you realize you have to pull janus back from
+            // battle to reload?"): a unit that has just fired can't fire again until its slowest gun is ready, and standing
+            // in reach meanwhile it only takes their fire. A Janus (reach 380, a salvo every 7.5 s) stood at a Thug's
+            // reach (380, a shell every 1.73 s) through each reload, so kiting (theirs below ours) never moved it: 9 Janus
+            // lost to Thugs (sim ln6). It steps back along the line from its target to the edge of what that target
+            // reaches by the next look, when the walk out and back in to its own reach fits inside the time left to
+            // reload and less of their fire (every enemy seen) reaches it there. It goes back at the target as its guns
+            // come ready (below), so no shot is lost
+            if let (false, true, None, Some(&(_, _, _, _, e, ed))) = (kited, fired_now, walking, best) {
+                let ready = last_shot.saturating_add(reload);
+                let theirs = self.defs.range_vs(ed, d);
+                let ours = self.defs.range_vs(d, ed);
+                let edge = theirs + ed.speed * dt + d.radius;
+                let dist = e.pos.d2(&o.pos);
+                if self.army.mode != "retreat" && !self.army.away(&u) && d.speed > 0.0 && dist < edge {
+                    let walk = ((edge - dist) + (edge - ours.min(dist))) / d.speed * FPS;
+                    if (g.frame as f32) + walk + SLOW as f32 <= ready as f32 {
+                        let (rx, rz) = (o.pos.x - e.pos.x, o.pos.z - e.pos.z);
+                        let k = edge / rx.hypot(rz).max(f32::EPSILON);
+                        let (x, z) = (e.pos.x + rx * k, e.pos.z + rz * k);
+                        let to = Vec3 { x, y: g.elevation(x, z), z };
+                        let fire_at = |p: &Vec3| -> f32 {
+                            self.world
+                                .enemies
+                                .values()
+                                .filter(|x| x.los || x.radar)
+                                .filter_map(|x| self.def(x.def).map(|xd| (x, xd)))
+                                .filter(|(x, xd)| x.pos.d2(p) <= self.defs.range_vs(xd, d) + xd.speed * dt)
+                                .map(|(_, xd)| self.defs.dps(xd, d))
+                                .sum()
+                        };
+                        let (here, there) = (fire_at(&o.pos), fire_at(&to));
+                        if there < here {
+                            kited = true;
+                            backs.push((u, (e.id, ready)));
+                            steps.push((
+                                u,
+                                to,
+                                format!(
+                                    "[ANV-RELOAD] f={} u={u} {} at ({:.0},{:.0}) #{} {} dist={dist:.0} edge={edge:.0} ready={ready} walk={walk:.0} fire={here:.0}->{there:.0} -> ({:.0},{:.0})",
+                                    g.frame, d.name, o.pos.x, o.pos.z, e.id, ed.name, to.x, to.z
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+            // back at the foe it stepped away from as its guns come ready: the walk in to its own reach ends as they are
+            // (one attack order: the engine walks it into reach and fires)
+            if let (false, None, Some(&(eid, ready))) = (kited, walking, self.reload_back.get(&u)) {
+                let back_in = self.world.enemies.get(&eid).filter(|x| x.los || x.radar).and_then(|x| {
+                    let xd = self.def(x.def)?;
+                    let gap = (x.pos.d2(&o.pos) - self.defs.range_vs(d, xd)).max(0.0);
+                    Some(gap / d.speed.max(f32::EPSILON) * FPS)
+                });
+                match back_in {
+                    Some(w) if (g.frame as f32) + w + SLOW as f32 >= ready as f32 => {
+                        kited = true;
+                        strike.insert(u, eid);
+                        steps.push((u, o.pos, format!("[ANV-RELOAD] f={} u={u} {} at ({:.0},{:.0}) back at #{eid}: ready={ready}", g.frame, d.name, o.pos.x, o.pos.z)));
+                        unback.push(u);
+                    }
+                    Some(_) => {}
+                    None => unback.push(u),
+                }
+            }
             if let (false, true, true, true, Some(&(_, _, _, _, e, ed))) = (kited, dodges, turns, walking.is_none(), best) {
                 if self.army.mode != "retreat" && !self.army.away(&u) && d.speed > 0.0 {
                     let reach = self.defs.range_vs(d, ed);
@@ -6063,7 +6211,7 @@ impl Brain {
                     let mut near = hits
                         .iter()
                         .filter_map(|a| self.world.enemies.get(a).and_then(|e| self.def(e.def)))
-                        .flat_map(|sd| self.defs.can_hit(sd, d).map(|w| (d.radius + w.aoe) * w.speed / d.speed))
+                        .flat_map(|sd| self.defs.can_hit(sd, d).map(|w| (d.radius + w.aoe) * w.speed / d.speed)) // along: a range where a shot outruns a dodge, no walk
                         .fold(0.0, f32::max);
                     if reach > self.defs.range_vs(ed, d) {
                         near = near.max(self.defs.range_vs(ed, d));
@@ -6123,7 +6271,7 @@ impl Brain {
                 if self.army.mode != "retreat" && !self.army.away(&u) && walking.is_none() {
                     let back = o.pos.sub(&at);
                     let to = at.add(&back.scale(reach / dist.max(f32::EPSILON)));
-                    let walk = (o.pos.d2(&to) / d.speed.max(f32::EPSILON) * FPS).ceil() as i32;
+                    let walk = (self.walk_own(d, o.pos, to, 0.0) * FPS).ceil() as i32;
                     // (one already there, within what it walks in a look, has no step to make: it waits its reload there
                     // and is then out of aim. The Banshee #4920 was sent the 14 to its place a second time after the first
                     // gave no shot, one of its 11 orders in 1,597 frames: sim vk2 f=29040 and f=29160, the churn stop at 16:50)
@@ -6178,6 +6326,12 @@ impl Brain {
         self.out_of_aim.extend(out);
         self.quiet = quiet;
         self.strafe = strafe;
+        for u in unback {
+            self.reload_back.remove(&u);
+        }
+        self.reload_back.extend(backs);
+        let members = &self.army.members;
+        self.reload_back.retain(|u, _| members.contains(u));
         // each unit's target, sent only when its pick changed: BAR's set-target holds through move and fight orders and
         // is dropped by the game only when the target dies or leaves sight and radar (`unit_target_on_the_move.lua`)
         for (u, e, note) in aims {
@@ -6270,7 +6424,7 @@ impl Brain {
                     .filter_map(|&i| self.defs.get(i))
                     .filter(|d| d.speed > 0.0),
             )
-            .or_else(|| pick(&mut self.defs.all.iter().filter(|d| d.speed > 0.0)));
+            .or_else(|| pick(&mut self.their_all.iter().filter_map(|&i| self.defs.get(i)).filter(|d| d.speed > 0.0)));
             let Some((def, hp)) = guess else { continue };
             if def != old {
                 let name = self.def(def).map_or("?", |d| d.name.as_str()).to_string();
@@ -6535,6 +6689,8 @@ impl Brain {
     /// killed (`post_book`, `hit_book`), and a raid party's target extractor killed is logged with its nearest member
     pub fn on_enemy_destroyed(&mut self, g: &Game, e: i32) {
         self.wreck_gen += 1;
+        // a runner dead runs no more (`ran`)
+        self.ran.remove(&e);
         // a gun of theirs less may open a look to an eye that waits for one (`eye_wait`)
         for u in std::mem::take(&mut self.army.eye_waits) {
             self.due.push(Due::EyeIdle(u));

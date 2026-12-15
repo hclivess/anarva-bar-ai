@@ -137,7 +137,7 @@ impl Brain {
                 })
                 .collect();
             let reach = |(p, ud): &(Vec3, &Def), at: Vec3| {
-                (p.d2(&at) - ud.range_ground).max(0.0) / ud.speed.max(f32::EPSILON)
+                self.walk_own(ud, *p, at, ud.range_ground)
             };
             let holds: Vec<usize> = fighters
                 .iter()
@@ -234,7 +234,7 @@ impl Brain {
             let n_sites = if self.may_take(SITE, cands.iter().filter(|c| here(**c)).count() as i64) { cands.len() } else { 0 };
             for (ci, &at) in cands.iter().enumerate().take(n_sites).filter(|c| here(*c.1)) {
                 let tb = self.build_secs(eco, b.build_speed, d);
-                let tt = at.d2(&o.pos) / b.speed.max(f32::EPSILON);
+                let tt = self.walk_own(b, at, o.pos, 0.0);
                 // the raid it fights: the first to stand at its site, or the one standing there once it is up, if
                 // that is later (raid_first, the extractors' raid; it was the units seen on our side, the same at
                 // every site and none from the unseen)
@@ -243,7 +243,7 @@ impl Brain {
                 // at the raid's own time and thrown away when the tower stood later, it was worked out for nothing at
                 // every site (gate06 replayed, 15:00: the later time at all 38,556 sites, 16,302 first raids worked out
                 // and dropped, `tower.raid=226` ms)
-                let raid_at = (ready + at.d2(&self.enemy_home) / raider.max(f32::EPSILON))
+                let raid_at = self.raid_home(at, ready, raider)
                     .min(self.foe_reach(g, at));
                 let skey = (opt, at.x.to_bits(), at.z.to_bits());
                 let memo = self.tower_site.borrow().get(&skey).cloned();
@@ -625,7 +625,7 @@ impl Brain {
             // at the corner extractor (2976,128), 2900 from their base, `v=7000 ... en=0` against the lab's 3171, no
             // enemy unit out; three went up before the lab and none was ever shot at. The Hooked winner 1415ee6a put
             // its first Sentry at the middle, on the raid's way, and its lab at 0:54)
-            let from = (ready + pos.d2(&self.enemy_home) / raider.max(f32::EPSILON))
+            let from = self.raid_home(pos, ready, raider)
                 .min(self.foe_reach(g, pos));
             let note = format!("{note} exp={exp:.2} lost={lost:.0} from={from:.0}]");
             towers.push(out.len());
