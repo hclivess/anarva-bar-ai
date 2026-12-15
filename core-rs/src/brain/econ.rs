@@ -11669,10 +11669,17 @@ impl Brain {
             .world
             .own
             .values()
-            .filter(|o| o.done && matches!(o.job, Job::None) && !self.army.has(o.id) && !self.plans.contains_key(&o.id))
+            // - helping counts as jobless: a helper leaves its help for a job of its own, as a player takes a constructor
+            // off a plant's guard before making another. Counted busy, 28 Construction Vehicles guarded the plants at `spare=28` and each
+            // new one still read `power=2,954` (sim nw2 f=17536, after the energy share above)
+            .filter(|o| o.done && matches!(o.job, Job::None | Job::Assist(_)) && !self.army.has(o.id) && !self.plans.contains_key(&o.id))
             .filter(|o| self.def(o.def).is_some_and(|d| d.builder && d.mobile))
             .count();
-        let over = (eco.unspent_m + eco.m_cur / work).max(0.0);
+        // - and only the share of it the energy can carry (`Eco::held`): what waits for energy is spent by a producer, not
+        // by build power. Counted whole, the gate's game at 4326248 made Construction Vehicles as the plant's helpers on `power` while
+        // every Construction Turret and plant waited for energy (`armnanotc@62s:93`, held 0.34-0.60 from 6:00): 30 and more
+        // guarded Vehicle Plant 1063, 40 died, and the army was 244 against 6,235 at 9:00 (sim nw1, runs/sim/gate)
+        let over = (eco.unspent_m + eco.m_cur / work).max(0.0) * (1.0 - eco.held).clamp(0.0, 1.0);
         let unspent = (over - (queued + jobless) as f32 * spend).max(0.0);
         let power = lives(build) * unspent.min(spend) * (h - build).max(0.0);
         // no job left for it (the builders out before it take them all, or it builds nothing: a Rector) is a job worth
