@@ -157,6 +157,12 @@ pub fn engine_so_far() -> (u64, u64) {
 fn engine_add(ns: u64) {
     // a question asked for no event is unbound work (`cause`)
     crate::cause::check_ask(scope());
+    engine_time(ns);
+}
+
+/// An engine call's time counted, the call not checked as a question: an order (`w_command`) is checked as an order,
+/// by `Game::order` (`cause::check_order`)
+fn engine_time(ns: u64) {
     ENG.with(|c| {
         let (n, t) = c.get();
         c.set((n + 1, t + ns));
@@ -166,6 +172,19 @@ fn engine_add(ns: u64) {
 /// Live: a call to the engine, timed: its time goes on the tape with its answer (`record`), so a replay costs what the
 /// game cost. Answered free offline, the replay read 441 ms of path queries the game spent 12869 ms on (vfy276
 /// `[ANV-START] ms path=`), and the frame gate passed frames the game ran over (vfy276 f=72: 57 ms live, 25 replayed)
+/// Live: an order to the engine, timed as `timed` is but not a question (owner, 2026-12-16, asked and allowed: "yes").
+/// Every command on a recording table went through `timed` and so counted as a question asked outside the world read:
+/// the start's sending and each builder's pick at f=3 and f=318 of v1a56 were `[ANV-READER]`, which memory, answering
+/// orders without the engine, never counts
+pub fn timed_act<R>(f: impl FnOnce() -> R) -> R {
+    let t = std::time::Instant::now();
+    let r = f();
+    let ns = t.elapsed().as_nanos() as u64;
+    LAST_NS.with(|c| c.set(ns));
+    engine_time(ns);
+    r
+}
+
 pub fn timed<R>(f: impl FnOnce() -> R) -> R {
     let t = std::time::Instant::now();
     let r = f();
@@ -1404,7 +1423,8 @@ unsafe extern "C" fn w_command(
                 PATHS.with(|p| p.borrow_mut().remove(&c.pathId));
             }
             if rec {
-                let r = call();
+                // an order, a chat line, the start: the AI acting, not asking (`timed_act`)
+                let r = timed_act(|| (real().Engine_handleCommand.expect("Engine_handleCommand"))(id, to, cmd, topic, data));
                 let mut a = Ans::default();
                 a.n(r as f64);
                 record(id, &k, a);

@@ -17,6 +17,18 @@ use SkirmishAI::{engine, play, tape};
 type Logs = Vec<std::io::BufWriter<std::fs::File>>;
 
 fn main() {
+    // below normal: an in-memory game gives the CPU up to the owner's own BAR (owner, 2026-12-16: "last time i played a
+    // real game performance was total shit"); the game it plays is the same, only its wall time can grow
+    #[cfg(windows)]
+    {
+        extern "system" {
+            fn GetCurrentProcess() -> *mut std::ffi::c_void;
+            fn SetPriorityClass(p: *mut std::ffi::c_void, class: u32) -> i32;
+        }
+        // BELOW_NORMAL_PRIORITY_CLASS (winbase.h)
+        // SAFETY: the current process's pseudo-handle, a documented class
+        unsafe { SetPriorityClass(GetCurrentProcess(), 0x4000) };
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let opt = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
     let tape_path = args.first().expect("tape path").clone();

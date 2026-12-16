@@ -203,8 +203,11 @@ def main():
     env = dict(os.environ, SPRING_DATADIR=BAR_DATA, ANV_TAPE=str(args.game_minutes), ANV_TAPE_TEAMS=args.tape_teams)
     log = open(os.path.join(args.out, "stdout.txt"), "w")
     t0 = time.time()
+    # below normal: a test game gives the CPU up to the owner's own BAR (owner, 2026-12-16: "last time i played a real
+    # game performance was total shit"); headless, it only runs slower, the frames it plays are the same
+    flags = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
     p = subprocess.Popen([ENGINE, "--write-dir", os.path.abspath(args.out), script],
-                         env=env, stdout=log, stderr=subprocess.STDOUT, cwd=args.out)
+                         env=env, stdout=log, stderr=subprocess.STDOUT, cwd=args.out, creationflags=flags)
     # a hang: the AI writes its tape out at every update (core-rs/src/tape.rs `frame`), so a tape that stops growing while
     # the game runs is a game stopped inside the AI's update; the engine waits on the AI, the harness widget can't read
     # STOP, and only a kill ends it. Told apart from a slow frame by HANG_S, a tool setting (the slowest update of a
