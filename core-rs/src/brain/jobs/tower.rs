@@ -31,9 +31,12 @@ impl Brain {
             // a site's raid and what stands behind it are kept apart from who reaches it in time, which reads our fighters
             // too: thrown away with a fighter lost, each of 36 lost a minute forecast every kind's ~112 raids again
             // (v1a16 replayed 21:00: `tower.raid` 19,729 a minute). Behind the front the raid is their raiders that hit
-            // ours (`raid_aimed`): only one more of them, or one of them dead, changes it, for every site at once
+            // ours (`raid_aimed`): only one more of them, or one of them dead, changes it, for every site behind at once.
+            // A site at the front reads the forecast, not them (`raid_aimed_lead`), and is kept: let go with the rest, each
+            // raider's first hit and death priced every site again, 20 of them in minute 12 (sim who4, 12:00: `tower.raid`
+            // 3,004 a game minute, 67 tower picks of about 45 sites; id0 3,488, id4 5,472 at 14:00)
             if self.tower_site_raid.get() != self.raid_gen {
-                self.tower_site.borrow_mut().clear();
+                self.tower_site.borrow_mut().retain(|_, s| s.lead.1);
                 self.tower_site_raid.set(self.raid_gen);
             }
             let inputs = (self.tower_gen, self.tower_fgen, mix);

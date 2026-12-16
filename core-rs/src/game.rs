@@ -346,10 +346,13 @@ pub struct Game {
     /// A unit born in a lab and not yet ordered out: the lab's yard (centre, half width, half depth) and the point
     /// past its exit (`born_in`, `leave`). Bounded by the units alive: taken at the unit's first order, or at its death
     pads: std::cell::RefCell<crate::det::HashMap<c_int, (Vec3, f32, f32, Vec3)>>,
+    /// where the world read last saw each unit that still has a pad (`leave`, `on_pad`): read by those outside the read,
+    /// which may not ask the engine themselves (`cause::check_ask`)
+    pad_seen: std::cell::RefCell<crate::det::HashMap<c_int, Vec3>>,
     /// The last full read of a queue waited for (`orders_sent`), let go at the update: the engine tells every change of a
     /// queue but our order's arrival (`orders_told`), and that changes its length (appended: one more; replacing: one), so
     /// the next update asks the length alone and reads it whole only when the length moved, or the queue held one order
-    /// (replaced by one, its length stays). Read whole at every update of the wait, the commander's 31 orders were asked
+    /// (replaced by one, its length stays), or its last order is another (replaced by as many). Read whole at every update of the wait, the commander's 31 orders were asked
     /// 62 questions a frame for 330 frames (gate14 replayed, 30:00: `Unit_CurrentCommand_getId@update` 9,024 of 9,024 the
     /// answer it had, over 330 queue reads)
     orders_last: std::cell::RefCell<crate::det::HashMap<c_int, Vec<(i32, Vec<f32>)>>>,
@@ -460,6 +463,7 @@ impl Game {
             feats_gone: Default::default(),
             start_close: Default::default(),
             pads: Default::default(),
+            pad_seen: Default::default(),
             orders_last: Default::default(),
             mm_level: Default::default(),
             orders_told: Default::default(),
@@ -936,6 +940,9 @@ impl Game {
         }
         let v = read();
         self.moving_seen.borrow_mut().insert((kind, u), (self.looks.get(), v));
+        if kind == 3 && self.pads.borrow().contains_key(&u) {
+            self.pad_seen.borrow_mut().insert(u, v);
+        }
         v
     }
     pub fn unit_vel(&self, u: c_int) -> Vec3 {
@@ -1114,8 +1121,23 @@ impl Game {
     }
     /// The queue asked of the engine, and the waits it ends (`orders_sent`)
     fn unit_orders_new(&self, u: c_int) -> Vec<(i32, Vec<f32>)> {
+        // the same length is the same queue only when its last order is the same too: our build goes with the move to
+        // its stand before it, two orders, and a queue of two replaced by them kept its length. Read as the queue before,
+        // a Construction Vehicle new from its plant was read without our Light Laser Tower 38 frames after it was sent,
+        // where none takes over 29, and the tower was sent again and counted as a second build (sim ge1 f=11272-11310,
+        // u=1700; seven such in the game, and the `unfinished` stops of gf1, gf3 and gf4 at 23:41, 15:27 and 20:51)
         let last = self.orders_last.borrow_mut().remove(&u).filter(|l| l.len() != 1);
-        if let Some(l) = last.filter(|l| cb!(self, Unit_getCurrentCommands, u).max(0) as usize == l.len()) {
+        let same_back = |l: &Vec<(i32, Vec<f32>)>| {
+            let i = l.len() as c_int - 1;
+            let Some(b) = l.last() else { return true };
+            if cb!(self, Unit_CurrentCommand_getId, u, i) != b.0 {
+                return false;
+            }
+            let mut p = [0f32; 8];
+            let k = cb!(self, Unit_CurrentCommand_getParams, u, i, p.as_mut_ptr(), p.len() as c_int).max(0) as usize;
+            p[..k.min(8)] == b.1[..]
+        };
+        if let Some(l) = last.filter(|l| cb!(self, Unit_getCurrentCommands, u).max(0) as usize == l.len() && same_back(l)) {
             self.orders_seen.borrow_mut().insert(u, l.clone());
             return l;
         }
@@ -1227,6 +1249,7 @@ impl Game {
         self.moving_seen.borrow_mut().retain(|k, _| k.1 != u);
         self.queue_kept.borrow_mut().remove(&u);
         self.pads.borrow_mut().remove(&u);
+        self.pad_seen.borrow_mut().remove(&u);
         self.orders_sent.borrow_mut().remove(&u);
         self.last_sent.borrow_mut().remove(&u);
         self.sent_prev.borrow_mut().remove(&u);
@@ -1291,8 +1314,9 @@ impl Game {
     }
     /// The unit has not left the yard of the lab that made it: its first order goes behind a walk out (`leave`)
     pub fn on_pad(&self, u: c_int) -> bool {
-        self.pads.borrow().get(&u).is_some_and(|&(yard, hx, hz, _)| {
-            let p = self.moving_seen.borrow().get(&(3, u)).map_or(yard, |x| x.1);
+        self.pads.borrow().get(&u).copied().is_some_and(|(yard, hx, hz, _)| {
+            // where the world read last saw it (`pad_seen`, as in `leave`)
+            let p = self.pad_seen.borrow().get(&u).copied().unwrap_or(yard);
             (p.x - yard.x).abs() <= hx && (p.z - yard.z).abs() <= hz
         })
     }
@@ -2115,9 +2139,11 @@ impl Game {
     /// A unit finished inside a lab's yard: its first order is sent behind a move out of it (`leave`)
     pub fn born_in(&self, u: c_int, yard: Vec3, hx: f32, hz: f32, exit: Vec3) {
         self.pads.borrow_mut().insert(u, (yard, hx, hz, exit));
+        self.pad_seen.borrow_mut().remove(&u);
     }
     pub fn pad_gone(&self, u: c_int) {
         self.pads.borrow_mut().remove(&u);
+        self.pad_seen.borrow_mut().remove(&u);
     }
     /// The option an order of work takes for a unit still standing in the yard of the lab that made it: the engine holds a
     /// lab's next unit while anything stands in its yard, and gives the newborn two queued moves out, which an order sent
@@ -2127,8 +2153,14 @@ impl Game {
     /// the army 1,320 -> 617 metal. So the move out goes first and the order behind it, as a player's rally point does
     fn leave(&self, u: c_int) -> i16 {
         let Some((yard, hx, hz, exit)) = self.pads.borrow_mut().remove(&u) else { return 0 };
-        // where it stood at the last world read; not read yet, it is the newborn of this moment and stands in the yard
-        let p = self.moving_seen.borrow().get(&(3, u)).map_or(yard, |x| x.1);
+        let seen = self.pad_seen.borrow_mut().remove(&u);
+        // where the world read last saw it (`pad_seen`), the yard only for a newborn never read: an order is no read, and
+        // may not ask the engine (`cause::check_ask`). Its place taken as the yard whenever this read had not read it
+        // (`moving_seen` keeps this read's only), the Blitz #1378, sent at a
+        // Grunt from the yard by an attack (which leaves the pad), was given a walk back to the exit 550 behind it ahead
+        // of its guard at the Solar the Grunt was due at, and the Grunt killed four Extractors and two Solars in 37 s
+        // (sim hj3 f=6636-7690)
+        let p = seen.unwrap_or(yard);
         if (p.x - yard.x).abs() > hx || (p.z - yard.z).abs() > hz {
             return 0;
         }
@@ -2243,6 +2275,7 @@ impl Game {
         }
         self.inside(u, p);
         self.pads.borrow_mut().remove(&u);
+        self.pad_seen.borrow_mut().remove(&u);
         let mut a = p.arr();
         let mut c = SMoveUnitCommand {
             unitId: u,
@@ -2274,6 +2307,7 @@ impl Game {
         }
         self.inside(u, p);
         self.pads.borrow_mut().remove(&u);
+        self.pad_seen.borrow_mut().remove(&u);
         let mut a = p.arr();
         let mut c = SFightUnitCommand {
             unitId: u,

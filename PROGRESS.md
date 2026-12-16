@@ -6,6 +6,24 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-16: their start ruled out unseen, a commander remembered forever, and the trade counted (sims jq-js, no real game yet)
+
+- **Start rule-out** (`army::look_holds`, `Brain::rules_out`): a look rules a start out only when its sight held the start
+  with its commander's whole build reach. Read as sight plus reach, sim jq3's look 670 from their start with sight 635
+  ruled it out unseen; their base was read at (5403,1483) from 5:32 to the end and the army fought a Light Laser Tower's
+  300 shots on the way (31,477 lost, 11,756 killed). A look that saw a lab near the start keeps it open, in the base
+  reading and in its log alike.
+- **`ruledout`** (stop gate, `[ANV-RULED]`): a ruled-out start within build reach of where their commander began.
+  Batch jr (the fix without the lab rule in the log) fired it at 19:13 and 19:23 in jr4 and jr0, where their Vehicle
+  Plant stood 425 inside the look; the log now tests what the base reading tests.
+- **A remembered commander ages**: held at its last-seen spot, jr3's army marched to (5212,1397) at 8:08, 11:58 and
+  13:08, where their commander had built at 5:08; it stood at (6496,608) and beyond. It is now a target there only
+  while `Enemy::uncertainty` stays within the attacking body's sight.
+- **`tools/trade.py`** (in `overview.py`): the trade by metal, lost by kind and by killer, killed by kind; units killed
+  as frames counted apart by number (9 Bulldog frames had read as 9,000 lost in jq3).
+- Batch jr: jr0 win (1.16 killed per metal lost), jr1 STOP unfinished 13:11, jr2 36:00 (0.43), jr3 loss (0.39), jr4 win
+  (1.21). Stop gates still fire in every game: stall, spill, duplab, noradar.
+
 ## 2026-12-13: a hard gate on unfinished builds (no real game yet)
 
 - **`unfinished`** (game.rs `count_open`, `stop_gates.py`, the sim): a 4th build order to one unit inside a game minute with

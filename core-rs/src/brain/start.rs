@@ -1495,17 +1495,13 @@ fn walk_field_on(
     // Kept across updates while in use (`Forget::Unused`): the builders walk to the same spots and sites update after
     // update (a field a walk end, ~0.25 ms each: rs275's 854,250 engine walks ended at 7,117, `ground_check --coarse
     // --block 16`).
-    let key = (pt, ((to.z / super::ground::SQ) as u32) << 16 | (to.x / super::ground::SQ) as u32);
+    let key = (pt, field_key(&co, w, h, to));
     // a field to a spot is kept for good: the spots are a fact of the map (bounded by it: 171 places on Supreme Isthmus,
     // ~2.5 MB of fields) and the lab's constructor pick walks to every one of them at each look; let go between its
     // looks, 1,298 fields a minute were made again (rs275 replayed, 12:00: `walk_field@cv.full=734/1298` ms/fields)
     b.coarse_fields
         .turn_keeping(b.stamp_of(b.coarse_fields.forget), || {
-            let spot_sq: crate::det::HashSet<u32> = b
-                    .spots
-                    .iter()
-                    .map(|s| ((s.pos.z / super::ground::SQ) as u32) << 16 | (s.pos.x / super::ground::SQ) as u32)
-                    .collect();
+            let spot_sq: crate::det::HashSet<u32> = b.spots.iter().map(|s| field_key(&co, w, h, s.pos)).collect();
             move |k: &(i32, u32)| spot_sq.contains(&k.1)
         });
     let f = match b.coarse_fields.peek(&key) {
@@ -1541,9 +1537,18 @@ pub(super) fn walk_len_now(b: &Brain, pt: i32, from: Vec3, to: Vec3) -> Option<O
 
 /// Is the walk to `to` for move type `pt` a lookup (its pieces and its field kept), no work?
 pub(super) fn walk_kept(b: &Brain, pt: i32, to: Vec3) -> bool {
-    let pt = b.ground.get().map_or(pt, |gr| gr.canon(pt));
-    let key = (pt, ((to.z / super::ground::SQ) as u32) << 16 | (to.x / super::ground::SQ) as u32);
-    b.coarse.has(&pt) && b.coarse_fields.has(&key)
+    let Some(gr) = b.ground.get() else { return false };
+    let pt = gr.canon(pt);
+    let Some(Some(co)) = b.coarse.peek_quiet(&pt) else { return false };
+    b.coarse_fields.has(&(pt, field_key(&co, gr.w, gr.h, to)))
+}
+
+/// What a walk end's field is kept by: the one piece it ends in, where it ends in one (`Coarse::field_piece`: the same
+/// field for every end in the piece, the high bit apart from a square), else the end's own square (a ledge or a
+/// footprint, ended in the pieces round it each at its own distance)
+fn field_key(co: &super::ground::Coarse, w: usize, h: usize, to: Vec3) -> u32 {
+    co.field_piece(w, h, to)
+        .map_or(((to.z / super::ground::SQ) as u32) << 16 | (to.x / super::ground::SQ) as u32, |q| q | 1 << 31)
 }
 
 /// When a side's constructors stand on each place: the lab turns them out one after another (the first at `first`, then

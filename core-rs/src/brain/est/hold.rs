@@ -316,8 +316,7 @@ impl Brain {
         // (as the home's raid has it, econ.rs `warned`). Sim wh1 f=20388: a Gator 43 from the spot on our radar, our
         // nearest fighter 845 away, the radar's whole circle counted as its notice: `frame=0.81`, killed as it was begun
         let own = if frame.is_some() { 0.0 } else { mex.los };
-        let seen =
-            if fight.fast > 0.0 { (fight.cover.max(own) - fight.reach).max(0.0) / fight.fast } else { 0.0 };
+        let seen = fight.notice(fight.cover.max(own));
         let t_kill = t_kill + frame.map_or(seen, |f| seen.min(f.meet));
         let _h2 = TimeOnDrop::new(self, "held.fit");
         // those of our fighters in time: the first of them by their walk, each such group's force worked out once
@@ -388,7 +387,7 @@ impl Brain {
             let dies = bd.health / self.force_of(&fight.them, &[(bd.id, 1.0)]).dps.max(f32::EPSILON);
             let seen = radars.iter().map(|&(p, r)| r - p.d2(&at)).fold(fight.cover.max(bd.los), f32::max);
             let held = |cover: f32| {
-                let notice = if fight.fast > 0.0 { (cover - fight.reach).max(0.0) / fight.fast } else { 0.0 };
+                let notice = fight.notice(cover);
                 let n = fight.walk.partition_point(|w| w.0 <= dies + notice);
                 let known = fight.group.borrow().iter().find(|x| x.0 == n).map(|x| x.1);
                 let f = known.unwrap_or_else(|| {
@@ -434,16 +433,28 @@ impl Brain {
         }
         // wherever the raid stands, what of theirs is there already: an extractor under their tower or by their
         // commander dies to it however soon our fighters come
+        // - and what of theirs gets there before our first fighter can: until then the place is theirs to take. Counted
+        // only where it stood already, their army 400 from a site was no part of its fight: Construction Vehicle #1868
+        // sent to a Radar Tower at (3696,2352) beside 3 Levelers, 4 Brutes and an Incisor at (4000,1900) read `b_risk=0
+        // b_won=1.00` while the hunt found `no win with 7 of 7` against them, and was sent to 4 builds in 23 s under
+        // their fire, none finished (sim gy2 f=19923-21334, the unfinished stop at 11:51)
         let _h1 = TimeOnDrop::new(self, "held.def");
+        let lists = self.own_lists();
+        let first = lists
+            .fighters
+            .iter()
+            .filter_map(|&(pos, ud)| self.def(ud).map(|ud| self.walk_own(ud, pos, at, ud.range_ground)))
+            .fold(f32::INFINITY, f32::min);
+        // with no fighter of ours there is no answer to wait for: what stands there already, as before any was made
+        let first = if first.is_finite() { first } else { 0.0 };
         let mut them = raid;
-        them.extend(self.defenders(at, 0.0));
+        them.extend(self.defenders(at, first));
         drop(_h1);
         if them.is_empty() {
             self.keep(&self.fight_cache, key, None);
             return None;
         }
         let _h3 = TimeOnDrop::new(self, "held.towers");
-        let lists = self.own_lists();
         let reach = self.raid_reach(&them);
         let stand = self.raider_stand(at, reach, None);
         let mut towers = Force { dps: 0.0, hp: 0.0 };
@@ -468,12 +479,13 @@ impl Brain {
             .collect();
         walk.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let hp = them.iter().filter_map(|&(k, n)| self.def(k).map(|d| d.health * n)).sum();
-        let fast = them
+        // each kind's own reach and speed: the raid is one of the kinds it can be (`raid_kinds`), each for its share
+        let kinds: Vec<(f32, f32, f32)> = them
             .iter()
-            .filter_map(|&(k, _)| self.def(k))
-            .filter(|d| d.range_ground > 0.0)
-            .map(|d| d.speed)
-            .fold(0.0, f32::max);
+            .filter_map(|&(k, n)| self.def(k).map(|d| (d, n)))
+            .filter(|(d, _)| d.range_ground > 0.0 && d.speed > 0.0)
+            .map(|(d, n)| (d.range_ground, d.speed, n))
+            .collect();
         let cover = lists.eyes.iter().map(|&(p, r)| r - p.d2(&at)).fold(0.0, f32::max);
         drop(_h5);
         let v = Some(std::rc::Rc::new(crate::brain::SpotFight {
@@ -483,7 +495,7 @@ impl Brain {
             towers,
             cover,
             reach,
-            fast,
+            kinds,
             walk,
             group: Default::default(),
         }));

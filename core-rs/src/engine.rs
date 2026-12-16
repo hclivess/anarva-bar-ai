@@ -341,6 +341,10 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
                 b.event_news[NEWS_FIGHT] = cause;
             }
             _ => {
+                // an enemy come into sight or radar is one the hunt may answer between two rounds (`Brain::raid_seen`)
+                if matches!(topic, EVENT_ENEMY_ENTER_LOS | EVENT_ENEMY_ENTER_RADAR) {
+                    b.army.sighted.insert(i(0));
+                }
                 b.combat_dirty = true;
                 b.event_news[NEWS_FIGHT] = cause;
                 b.army_dirty = true;

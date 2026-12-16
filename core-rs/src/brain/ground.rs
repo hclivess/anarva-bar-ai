@@ -1123,14 +1123,36 @@ impl Coarse {
         f
     }
 
-    /// The field to `to`: each piece's walk there (see above)
+    /// The one piece a field to `to` ends in, when it ends in one: its field is then the same for every walk end in that
+    /// piece, all but the last leg from the piece's middle to the end (`field`, `length`), and is kept by the piece
+    pub fn field_piece(&self, w: usize, h: usize, to: Vec3) -> Option<u32> {
+        self.field_seeds(w, h, to).filter(|s| s.len() == 1).map(|s| s[0])
+    }
+
+    /// The last leg of a walk over `f` to `to`: from the middle of the one piece the field ends in to `to`, which that
+    /// field leaves out (`field`); none where it ends in several, each already at its distance to `to`
+    fn last_leg(&self, f: &(Vec<u32>, Vec<f32>), to: Vec3) -> f32 {
+        match f.0.as_slice() {
+            [t] => {
+                let m = self.mid[*t as usize];
+                ((to.x - m.0).powi(2) + (to.z - m.1).powi(2)).sqrt()
+            }
+            _ => 0.0,
+        }
+    }
+
+    /// The field to `to`: each piece's walk there (see above). Ended in one piece, it is the walk to that piece's middle
+    /// (`last_leg` adds the rest): a single search shifts by its start's distance, so one field serves every end in the
+    /// piece. Keyed by the end's square, a walk to a moving unit made a field at each look: `walk_field` 6,878 a game
+    /// minute against the limit of 2,160 (sim who4, 13:00), and 47,019 before (sim ia4)
     pub fn field(&self, w: usize, h: usize, to: Vec3) -> Option<(Vec<u32>, Vec<f32>)> {
         let seeds = self.field_seeds(w, h, to)?;
         let mut d = vec![f32::INFINITY; self.mid.len()];
         let mut q = BinaryHeap::new();
+        let one = seeds.len() == 1;
         for &t in &seeds {
             let m = self.mid[t as usize];
-            let v = ((to.x - m.0).powi(2) + (to.z - m.1).powi(2)).sqrt();
+            let v = if one { 0.0 } else { ((to.x - m.0).powi(2) + (to.z - m.1).powi(2)).sqrt() };
             d[t as usize] = v;
             q.push(Reverse((v.to_bits(), t)));
         }
@@ -1222,7 +1244,7 @@ impl Coarse {
         }
         let a = self.mid[p as usize];
         let into = ((from.x - a.0).powi(2) + (from.z - a.1).powi(2)).sqrt().max(s);
-        Some((into + d[p as usize]).max(straight))
+        Some((into + d[p as usize] + self.last_leg(f, to)).max(straight))
     }
 
     /// The walk's course over a field made by `field(to)`: `from`, the middles of the pieces the field leads through

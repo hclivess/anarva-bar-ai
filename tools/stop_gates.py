@@ -75,6 +75,10 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
     comp     "WRONG ARMY COMPOSITION FOR EACH STAGE OF THE GAME - GATE FAIL": in a stage (composition.py's windows) that
              has ended, our army's metal by tier and air outside every same-map 1v1 winner's share in that stage (the
              winners' lowest to highest; all 1v1 winners when the map has none). The winners are the yardstick only
+    ruledout a look (`[ANV-RULED]`) ruled out a start of theirs within their commander's build reach of where it truly
+             began (the in-memory truth, or the real game's deep capture): their base then read elsewhere, and the army
+             hunted a guess (sim jq3: ruled out unseen at 1:49, the army after (5403,1483), 2,000 from their base, 5:32
+             to the end, 50k lost to 12k). A yes/no gate. Judged after the game, as it needs where they truly began
 
 The limits stand 20% looser than quoted above (the owner, 2026-12-14: "you are allowed to losen all gates by 20%"): t2
 30:00, t3 54:00, noradar 3:36, duplab 32:00, churn 12 orders, redecide 8 s, idle 2.4 s, comp 20% past the winners' lowest
@@ -87,6 +91,7 @@ counted nowhere. `Watch` reads a live log as it grows (swing.py); `check(path)` 
     python -I tools/stop_gates.py runs/<run> [--map NAME]
 """
 import heapq
+import math
 import os
 import re
 import sqlite3
@@ -120,7 +125,7 @@ INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare", "ruledout")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -136,6 +141,9 @@ LINE = re.compile(r"\[ANV-LINE\] f=(-?\d+) (.*)")
 COMMAND = re.compile(r"\[ANV-COMMAND\] f=-?\d+ round=")   # the side's one plan was made
 GIVEN = re.compile(r"\[ANV-(GO|ORDER|FAC|ARMY|HUNT|SCOUT)\] f=(\d+) (.*)")   # a unit was given something to do
 CHURN = re.compile(r"\[ANV-CHURN\] f=(\d+) (.*)")
+# a look that ruled out some of their starts (`Brain::log_ruled`): the starts its sight held whole with their commander's
+# build reach, where their first buildings stand
+RULED = re.compile(r"\[ANV-RULED\] f=(\d+) look=\((-?\d+),(-?\d+)\) r=(\d+) reach=(\d+) starts:(.*)")
 # the owner's hard rules of 2026-12-12 (`core-rs/src/cause.rs`): work for no event, a question outside the one world
 # read, an order outside the one decision round
 BREACH = re.compile(r"\[ANV-(UNBOUND|READER|DECIDER)\] f=(-?\d+) (.*)")
@@ -638,11 +646,54 @@ def idle(g00, rid=None, teams=None):
     return best
 
 
+def their_starts(g00):
+    """Where each enemy commander truly began: the in-memory game's truth (`born` lines of the commanders, before frame
+    0), else the real game's deep capture (`ours-<run>`). [] when neither holds it"""
+    teams = our_teams(g00)
+    out = []
+    truth = os.path.join(g00, "truth.txt")
+    if os.path.isfile(truth):
+        for ln in open(truth, encoding="utf-8", errors="replace"):
+            p = ln.split()
+            if len(p) >= 7 and p[0] == "born" and int(p[1]) <= 0 and p[4].endswith("com") and int(p[2]) not in teams:
+                out.append((float(p[5]), float(p[6])))
+        return out
+    deep = os.path.join(ROOT, "runs", "replays_deep.db")
+    if not teams or not os.path.isfile(deep):
+        return out
+    rid = "ours-" + os.path.basename(os.path.dirname(os.path.abspath(g00)))
+    c = sqlite3.connect(f"file:{deep}?mode=ro", uri=True)
+    marks = ",".join("?" * len(teams))
+    return [(x, z) for x, z in c.execute(
+        f"select x, z from d_unit where replay_id=? and team not in ({marks}) and def like '%com' and born_f <= 0", (rid, *teams))]
+
+
+def ruledout(text, g00):
+    """The first look that ruled out a start of theirs within their commander's build reach of where it truly began
+    (sim jq3: a look 670 from their start, sight 635, ruled it out unseen, and the army hunted a guess 2,000 from their
+    base from 5:32 to the end, 50k lost to 12k), or None"""
+    starts = their_starts(g00)
+    if not starts:
+        return None
+    for m in RULED.finditer(text):
+        reach = float(m.group(5))
+        for x, z in re.findall(r"\((-?\d+),(-?\d+)\)", m.group(6)):
+            for sx, sz in starts:
+                if math.hypot(float(x) - sx, float(z) - sz) <= reach:
+                    return int(m.group(1)), m.group(0)[m.group(0).index("f="):][:200], (sx, sz)
+    return None
+
+
 def check(path, mapname=MAP, back=False):
     """The stop gates on a game's infolog; `back` also judges, from the game's own order record, the gates a game played
     before they logged themselves (churn): a finished game with no record of its orders is `blind`, never a pass"""
     w = Watch(mapname)
-    w.feed(open(path, encoding="utf-8", errors="replace").read())
+    text = open(path, encoding="utf-8", errors="replace").read()
+    w.feed(text)
+    hit = ruledout(text, os.path.dirname(path))
+    if hit:
+        f, what, (sx, sz) = hit
+        w.fail("ruledout", f // 30, "their real start ruled out by a look", f"{what}; their commander began at ({sx:.0f},{sz:.0f})")
     if back and "churn" not in w.fails:
         orders, source = orders_of(os.path.dirname(path))
         if orders is None:

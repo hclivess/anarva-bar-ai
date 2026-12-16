@@ -6,12 +6,21 @@ distance as a share of the weapon's range, it shows what decides a hit: a slow p
 a beam's delivery, the range.
 
     python tools/shots.py [replay ...]  [--weapon NAME] [--victim DEF]
+    python tools/shots.py --sim runs/sim/<name> [...]
+
+With --sim, the world model's landing set against the real one, gun by gun: every shot fired in the deep capture against
+all it landed (no second left out for landing nothing), beside the sim's `shot` truth lines (dealt over the def's damage
+x salvo). A gun the capture counts one shot per hit or fewer (`hits/shot` up to the blast's extra bodies) reads true;
+a rapid-fire gun's shots are counted fewer than it fires (a Blitz: 5.95 hits a counted shot): it is set against the
+engine's firing range instead (`--range`, the mean of its bouts).
 
 With no replay, every replay in the deep capture. The share is the AI's `[ANV-LAND] share=` measured offline across the
 library, against the def's default damage (an armour with its own damage reads off by that ratio).
 """
 import argparse
 import math
+import os
+import re
 import sqlite3
 import sys
 from collections import defaultdict
@@ -20,14 +29,82 @@ sys.path.insert(0, __file__.rsplit("\\", 1)[0].rsplit("/", 1)[0])
 from replaylib import DEEP  # noqa: E402
 
 
+def range_shares(path):
+    """Per attacker kind: the mean share of its bouts in an engine firing range (`firing_range.py`), every target, still
+    and running, near and far"""
+    out = defaultdict(list)
+    if not path or not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            m = re.search(r"\[RANGE\] att=(\S+) .* share=([\d.]+)", line)
+            if m:
+                out[m.group(1)].append(float(m.group(2)))
+    return {k: sum(v) / len(v) for k, v in out.items()}
+
+
+def sim_vs_real(db, runs, rng):
+    """Per gun of a unit kind: the real share over the whole capture, the engine range's, and the sim's over the runs'
+    truth lines"""
+    sh, ld, ht = defaultdict(int), defaultdict(float), defaultdict(float)
+    for (rid,) in db.execute("SELECT DISTINCT replay_id FROM d_shot").fetchall():
+        for w, n in db.execute("SELECT weapon, COUNT(*) FROM d_shot WHERE replay_id=? AND f>=150 GROUP BY weapon", (rid,)):
+            sh[w] += n
+        for w, l, h in db.execute("SELECT weapon, SUM(dmg), SUM(hits) FROM d_dmg WHERE replay_id=? AND para=0 GROUP BY weapon",
+                                  (rid,)):
+            ld[w] += l or 0.0
+            ht[w] += h or 0.0
+    dmg = {r[0]: r[1] for r in db.execute("SELECT weapon, damage FROM weapondefs")}
+    real = {}
+    for w, n in sh.items():
+        if n >= 200 and dmg.get(w):
+            kind = w.split("_", 1)[0]
+            # the most-fired gun of a kind stands for it, as the sim's line names the kind
+            if kind not in real or n > real[kind][2]:
+                real[kind] = (ld[w] / (n * dmg[w]), ht[w] / n, n, w)
+    sim = defaultdict(lambda: [0.0, 0.0, 0])
+    for r in runs:
+        for path in sorted(__import__("glob").glob(f"{r}/g00/truth.txt")):
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if line.startswith("shot "):
+                        p = line.split()
+                        e = sim[p[4]]
+                        e[0] += float(p[8])
+                        e[1] += float(p[7])
+                        e[2] += 1
+    print(f"{'kind':10s} {'real':>6s} {'range':>6s} {'sim':>6s} {'sim/real':>8s}  real shots, hits/shot, gun")
+    rows = []
+    for k in set(real) | set(rng):
+        share, hps, n, w = real.get(k, (0.0, 99.0, 0, "-"))
+        e = sim.get(k)
+        if not e or e[2] < 50 or not e[1]:
+            continue
+        s = e[0] / e[1]
+        fast = hps > 3.0  # a counted shot with more hits than any blast gives: the capture counts it fewer than it fires
+        rows.append((k, share, s, n, hps, w, fast))
+    for k, share, s, n, hps, w, fast in sorted(rows, key=lambda x: x[0]):
+        # the capture's where it counts every shot, else the range's
+        yard = rng.get(k) if fast else share
+        ratio = f"{s / yard:8.2f}" if yard else "-"
+        r = f"{rng[k]:6.3f}" if k in rng else "-"
+        print(f"{k:10s} {'-' if fast else f'{share:6.3f}':>6s} {r:>6s} {s:6.3f} {ratio:>8s}  {n} {hps:.2f} {w}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("replays", nargs="*")
     ap.add_argument("--weapon")
     ap.add_argument("--victim")
+    ap.add_argument("--sim", nargs="+", help="sim runs (runs/sim/<name>) to set against the capture")
+    ap.add_argument("--range", default="runs/range0/infolog.txt", help="a firing range's infolog (`firing_range.py`)")
     a = ap.parse_args()
     db = sqlite3.connect(DEEP)
     db.row_factory = sqlite3.Row
+    if a.sim:
+        db.row_factory = None
+        sim_vs_real(db, a.sim, range_shares(a.range))
+        return
     wd = {r["weapon"]: dict(r) for r in db.execute("SELECT * FROM weapondefs")}
     ids = a.replays or [r[0] for r in db.execute("SELECT DISTINCT replay_id FROM d_shot")]
     # per weapon: bins of (speed bin, distance bin) -> [landed, def damage of the shots fired]

@@ -343,7 +343,11 @@ converter level off the game, for example, cut the energy error from 901 to 249 
 
 **BARb in memory** (`--barb <BARb's AI dir>`, `core-rs/src/host.rs`): the opponent team is BARb's own `SkirmishAI.dll`,
 loaded and called through the same callback table the engine gives (answered from the tape and the world model), so
-the in-memory opponent is the one we play in real games, not a copy of our brain. BARb reads its configs from the
+the in-memory opponent is the one we play in real games, not a copy of our brain. **A game against it does not repeat**:
+BARb's worker threads hand their answers back on whichever frame they finish, so one seed played twice parts within
+the first minute (sim hc3 against hc3r, 2026-12-15: BARb's commander's guard order at f=1937 against f=1939; 16:13 lost
+against a draw). Our side is deterministic; each game against BARb is one draw of many, so a change is judged by its
+mechanism in the logs and by counts over several seeds, never by one game against another. BARb reads its configs from the
 game archive (`game_config=1`): `python -I tools/game_files.py "<game version>" LuaRules/Configs/BARb runs/game_files`
 extracts them from BAR's rapid store (`versions.gz` -> `<md5>.sdp` -> `pool/`), and play looks there (or in
 `--game-files <dir>`). BARb asks every def fact of every def, more than our core asks, so a real game recorded from
@@ -690,6 +694,7 @@ Every gate the code must pass, in one place. **Refuses** stops the install (`too
 | `insub` | `stop_gates.py`, the sim itself (`examples/play.rs`) | any `[ANV-INSUB]`: an order from a part of the Brain that is not the unit's commander (`Brain::chain`), refused and never sent (owner, 2026-12-11: "ADD A NEW GATE: ANY 1 INSUBORDINANCE INSTANTLY ENDS A RUNNING GAME OR A SIMULATION"; sim chain6 stopped at 2:05 safety, 4:29 raid, 7:28 chase, 12:28 scout, each fixed by the part ordering only units it commands) | refuses, **stops the game**; the sim ends at once (`[HARNESS] STOP insub`) |
 | `apart` | `stop_gates.py`, `core-rs/src/brain/command.rs`, the sim itself | a unit deciding apart from the side's one plan: any `[ANV-APART]`, an order the standing plan (`Brain::close_plan`) did not give that unit (its part, and for a build or a plant's unit the very thing), or a plan that leaves out a finished unit that takes orders; and any work given before a plan is made (`[ANV-COMMAND]`). The order is refused (owner, 2026-12-14: "make this a hard rule, add a hard gate that triggers game end when units decide separately") | refuses, **stops the game**; the sim ends at once (`[HARNESS] STOP apart`) |
 | `line` | `stop_gates.py`, `core-rs/src/brain/est/walk.rs`, the sim itself, and in the source `tools/line_gate.py` (run by `gate.py`) | any `[ANV-LINE]`: a walk the Brain timed along the straight line because the ground did not know the unit's move type; in the source, any division by a unit's plain speed outside the walk doors without an `// along:` note naming where its length comes from (owner, 2026-12-15: "we are adding a new hard gate against walking in straight lines. a gate that terminates the game", after the opening timed constructors across cliffs) | refuses, **stops the game**; the sim ends at once (`[HARNESS] STOP line`) |
+| `ruledout` | `stop_gates.py` (after the game: it needs where they truly began, from the in-memory truth or the deep capture) | an `[ANV-RULED]` look ruled out a start of theirs within their commander's build reach of where that commander began. Sim jq3: a look 670 from their start with sight 635 ruled it out unseen; their base was then read at (5403,1483), 2,000 from it, and the army hunted that guess from 5:32 to the end (0.37 metal killed per metal lost). A look now rules a start out only when its sight held the start's whole build reach | refuses |
 | `unbound` | `stop_gates.py`, `core-rs/src/cause.rs`, the sim itself | any work done with no engine event as its cause: a timed part, an engine question or an order outside an event's handling or the pass's branch for the news it answers (`[ANV-UNBOUND] f= in= calls= parts=<kind>.<part>:<n>`) (owner, 2026-12-12: "implement the work done only on events. add a hard, game ending rule on any action not bound to this") | refuses, **stops the game**; the sim ends at once (`[HARNESS] STOP unbound`) |
 | `reader` | `stop_gates.py`, `cause::Reader`, the sim itself | any engine question asked outside the one world read (the pass's `w.*` parts, the start's setup): `[ANV-READER] f= in= calls= parts=ask.<part>:<n>` (owner, 2026-12-12: "there is one commander, one chain of command, one entity making decisions, one entity reading the world. breaking this must trigger a hard game stopping gate") | refuses, **stops the game**; the sim ends at once (`[HARNESS] STOP reader`) |
 | `decider` | `stop_gates.py`, `cause::Decider`, `Game::order`, the sim itself | any order given outside the one decision round (the pass's economy, fight and army branches, the start's choice): `[ANV-DECIDER] f= in= calls= parts=order.<part>:<n>` (the same words) | refuses, **stops the game**; the sim ends at once (`[HARNESS] STOP decider`) |
@@ -1018,6 +1023,14 @@ there from 11:08 to 15:12. The AI's own test is `walls_in` in `site.rs` (*labs* 
 walling ground in anyway is logged `[ANV-WALL]` with its builder and job.
 `python -I tools/walled.py runs/vs96/g00 [--team 0] [--step 60]`
 
+#### `trade.py`: the trade by metal, per kind and per killer
+What each kind of ours lost (finished units, at cost) and to which kind of theirs, and what each kind of ours killed:
+the ranking of faults by metal lost that CLAUDE.md asks after every game. A unit killed unfinished is a frame and is
+counted apart, by number: neither record holds what was put into it (sim jq3: 9 Bulldog frames killed in an overrun
+plant read as 9,000 metal lost when counted at cost; counted right, 0.37 killed per metal lost and 69 frames lost). Reads
+an in-memory game's `truth.txt`, or a real game's deep capture. In `overview.py`.
+`python -I tools/trade.py runs/sim/jq3/g00 [--rows 10]`
+
 #### `symbolize.py`: crash frames to source lines
 Turns the engine's stack frames in `SkirmishAI.dll` into Rust file and line through the PDB beside the build.
 `python tools/symbolize.py runs/rs167/g00/infolog.txt`
@@ -1148,6 +1161,8 @@ low price on it was wrong (`(no raid came)` in `--list`, counted on the summary 
 #### `shots.py`: how weapons really land
 Damage landed per shot fired against the def's damage, split by the target's speed and by the distance as a share of
 range, over the deep capture: what the AI's `[ANV-LAND] share=` should read. `python tools/shots.py --weapon NAME`
+`python tools/shots.py --sim runs/sim/<name> ...` sets the world model's landing against the capture's, gun by gun (every shot
+fired against all it landed; a rapid-fire gun, counted fewer shots than it fires, is marked `-`).
 
 #### `firing_range.py`: every weapon against every target, in the engine
 A headless game with cheats where each attacker fires on each target (still and moving, near and far), and the damage

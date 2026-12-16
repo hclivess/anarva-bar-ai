@@ -8890,9 +8890,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.UnitDef_getTurnRate = Some(w_UnitDef_getTurnRate);
     c.UnitDef_getLosRadius = Some(w_UnitDef_getLosRadius);
     c.UnitDef_getRadarRadius = Some(w_UnitDef_getRadarRadius);
-    c.UnitDef_getSonarRadius = Some(w_UnitDef_getSonarRadius);
     c.UnitDef_getJammerRadius = Some(w_UnitDef_getJammerRadius);
-    c.UnitDef_isStealth = Some(w_UnitDef_isStealth);
     c.UnitDef_getBuildDistance = Some(w_UnitDef_getBuildDistance);
     c.UnitDef_getBuildSpeed = Some(w_UnitDef_getBuildSpeed);
     c.UnitDef_getReclaimSpeed = Some(w_UnitDef_getReclaimSpeed);
@@ -8916,9 +8914,6 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.UnitDef_isBuilder = Some(w_UnitDef_isBuilder);
     c.UnitDef_isAbleToRepair = Some(w_UnitDef_isAbleToRepair);
     c.UnitDef_isAbleToReclaim = Some(w_UnitDef_isAbleToReclaim);
-    c.UnitDef_isAbleToAttack = Some(w_UnitDef_isAbleToAttack);
-    c.UnitDef_isAbleToAssist = Some(w_UnitDef_isAbleToAssist);
-    c.UnitDef_getMaxAcceleration = Some(w_UnitDef_getMaxAcceleration);
     c.UnitDef_getYardMap = Some(w_UnitDef_getYardMap);
     c.UnitDef_getXSize = Some(w_UnitDef_getXSize);
     c.UnitDef_getZSize = Some(w_UnitDef_getZSize);
@@ -9011,6 +9006,8 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.WeaponDef_getType = Some(w_WeaponDef_getType);
     c.WeaponDef_getRange = Some(w_WeaponDef_getRange);
     c.WeaponDef_getHeightMod = Some(w_WeaponDef_getHeightMod);
+    c.WeaponDef_getTargetMoveError = Some(w_WeaponDef_getTargetMoveError);
+    c.WeaponDef_getPredictBoost = Some(w_WeaponDef_getPredictBoost);
     c.WeaponDef_Damage_getTypes = Some(w_WeaponDef_Damage_getTypes);
     c.WeaponDef_getAreaOfEffect = Some(w_WeaponDef_getAreaOfEffect);
     c.WeaponDef_getEdgeEffectiveness = Some(w_WeaponDef_getEdgeEffectiveness);
@@ -9028,6 +9025,8 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.WeaponDef_getMyGravity = Some(w_WeaponDef_getMyGravity);
     c.WeaponDef_getProjectileSpeed = Some(w_WeaponDef_getProjectileSpeed);
     c.WeaponDef_isShield = Some(w_WeaponDef_isShield);
+    c.WeaponDef_getTargetBorder = Some(w_WeaponDef_getTargetBorder);
+    c.WeaponDef_getMinIntensity = Some(w_WeaponDef_getMinIntensity);
     c.WeaponDef_getHeightBoostFactor = Some(w_WeaponDef_getHeightBoostFactor);
     c.WeaponDef_getProximityPriority = Some(w_WeaponDef_getProximityPriority);
     c.WeaponDef_getCustomParams = Some(w_WeaponDef_getCustomParams);

@@ -60,7 +60,10 @@ impl Brain {
                     let walk = h - tb - left;
                     if !(walk >= 0.0) {
                         // no time left to walk: even built here it would not pay its cost within the horizon, so no
-                        // site is searched
+                        // site is searched. Said in the builder's `no job of` line: a Solar read `unpriced` there while
+                        // every other option waited on energy, and the builder stood idle (sim gi2 f=10231, the idle stop
+                        // at 2:52)
+                        self.kind_why.borrow_mut().insert(opt, format!("pays_late[build={tb:.0} pay={left:.0} h={h:.0}]"));
                         return Then::NextOption;
                     }
                     // the help stands at home, so the search reaches only as far as the builder pays walking alone: at the
@@ -89,7 +92,9 @@ impl Brain {
                         g.frame, d.name, at.x, at.z
                     ));
                 }
-                // no buildable site near the stand: no job
+                // no buildable site near the stand: no job, said in `no job of` with the search's centre and reach (sim gi2
+                // f=10231: `armsolar:unpriced` after its site at (824,2200) was called out of reach)
+                self.kind_why.borrow_mut().insert(opt, format!("nosite[at={:.0},{:.0} r={radius:.0}]", at.x, at.z));
                 return Then::NextOption;
             };
             let tt = self.travel_secs(g, b, o.pos, pos);
@@ -128,7 +133,7 @@ impl Brain {
                 face,
                 busy: tt + tb,
                 what: "energy",
-                note: format!("[er={er:.1} short={short:.1} spend_e={spend_e:.1}]"),
+                note: format!("[er={er:.1} short={short:.1} spend_e={spend_e:.1} pE={:.3} floor={:.3} left={left:.0} tt={tt:.0} tb={tb:.0} cost={:.0}]", eco.p_e, eco.e_floor, eco.cost(d)),
                 from: 0.0,
                 pair: None, risk: 0.0,
             });

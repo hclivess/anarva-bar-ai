@@ -129,6 +129,14 @@ impl<K: Hash + Eq, V> Memo<K, V> {
         })
     }
 
+    /// The answer kept for `k`, no use marked (as `has`: a question about the memo, not a use of it)
+    pub fn peek_quiet(&self, k: &K) -> Option<V>
+    where
+        V: Clone,
+    {
+        self.m.borrow().map.get(k).map(|v| v.0.clone())
+    }
+
     /// Whether an answer is kept for `k` (no stamp turned, no use marked: a question about the memo, not a use of it)
     pub fn has(&self, k: &K) -> bool {
         self.m.borrow().map.contains_key(k)

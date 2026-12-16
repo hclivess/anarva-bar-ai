@@ -79,6 +79,8 @@ def steps(run):
          PY + [t("raid_check.py"), run], ROOT, None),
         ("hold_check", "each spot's survival price against what happened to the building: the first raid on it, or none came",
          PY + [t("hold_check.py"), run], ROOT, None),
+        ("trade", "the trade by metal: what each kind of ours lost and to what, what each kind of ours killed; frames lost "
+         "counted apart (CLAUDE.md: rank the faults by metal lost)", PY + [t("trade.py"), g], ROOT, None),
         ("walled", "whether our buildings walled ground in: pockets a walker as wide as our widest can stand on but not leave, "
          "by minute, with the buildings put up before each new one (a real game needs the deep capture)",
          PY + [t("walled.py"), g], ROOT, None),

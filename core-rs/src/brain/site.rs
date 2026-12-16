@@ -671,6 +671,20 @@ impl Brain {
         w
     }
 
+    /// Whether a planned place still passes every test a site search gives (`site_fits`): the ground, our lanes, the metal
+    /// spots, the buildings other builders are on their way to put up and the walls. A plan places a building that stands
+    /// anywhere at the stand of the job before it (`beside`), to be moved off once that job's building stands there; with
+    /// that job skipped or refused the stand is bare ground, and asked of the ground alone it was ordered there: the radar
+    /// on the metal spot another builder's extractor was claimed for (sim ia4 f=21318, armrad at (1840,5504) after
+    /// `skips armmex@1840,5504`, refused at f=23340 on the extractor #3562), and a Solar onto the Advanced Solar's refused
+    /// site (sim hz2 f=43308, the unfinished stop at 24:05)
+    pub fn site_holds(&self, g: &Game, def: i32, p: Vec3) -> bool {
+        self.def(def).is_some_and(|d| {
+            let sg = self.site_ground(g, def, d);
+            self.site_fits(g, def, d, &sg, p)
+        })
+    }
+
     /// Whether `def` set at `p` would close a pocket among our buildings (`walls_in`): a planned site made before its
     /// neighbours stood is asked again when its turn comes (sim self125: four Solars planned at once about the extractor
     /// at (1152,1712), each clear alone, ringed 49 squares shut from 2:55 on)

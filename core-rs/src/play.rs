@@ -292,6 +292,12 @@ pub struct Wpn {
     /// speed adds (`getTargetMoveError`)
     pub boost: f32,
     pub move_err: f32,
+    /// a beam laser's fade: the least share it deals (`getMinIntensity`) and how much of the target's radius its reach
+    /// gains (`getTargetBorder`). Recoil `CBeamLaser::FireInternal` deals `max(minIntensity, 1 - length / (2 * (range +
+    /// radius * targetBorder)))` of its damage, the length from the muzzle to the body struck: a Grunt's laser lands 0.83
+    /// of it at 107 elmos and 0.63-0.68 at 193 in the engine (runs/range0), where memory dealt it whole (0.997). None: no
+    /// fade (every other kind, lightning and rifles too)
+    pub fade: Option<(f32, f32)>,
     /// frames a tracking missile steers for, and frames a starburst climbs before it turns to its target
     pub steers: i32,
     pub climb: i32,
@@ -528,6 +534,10 @@ fn load_def(f: &Facts, d: i32) -> Def {
                 spray: f.n(&format!("WeaponDef_getSprayAngle {w}")) as f32,
                 boost: f.n(&format!("WeaponDef_getPredictBoost {w}")) as f32,
                 move_err: f.n(&format!("WeaponDef_getTargetMoveError {w}")) as f32,
+                fade: (kind == "BeamLaser").then(|| {
+                    let border = format!("WeaponDef_getTargetBorder {w}");
+                    (f.n(&format!("WeaponDef_getMinIntensity {w}")) as f32, f.get(&border).map_or(0.0, |_| f.n(&border) as f32))
+                }),
                 steers: {
                     // `CMissileLauncher::FireImpl`: its flight time, else its range at full speed
                     let t = f.n(&format!("WeaponDef_getFlightTime {w}"));
@@ -3152,6 +3162,12 @@ impl Play {
             // (`NonMoving`): told only when idle, a Construction Vehicle waiting on the Solar site at (904,2568) for our
             // commander to leave its own held #1105's Solar there for 20 slow updates (sim stk2 f=14236-14535, u=1189)
             let waiting = y.waits >= f - UNIT_SLOW;
+            // ... and a fighter guarding one that stands, at its guard spot (Recoil `CMobileCAI::ExecuteGuard`: `guardeeStopped`
+            // and near its goal, `StopMove` then `NonMoving`). Told only when idle, a Janus guarding #3933 stood on the Solar
+            // site at (1160,2168) for 274 frames and the Construction Vehicle #4346 was given it four times (sim hx3
+            // f=29673-30497, the `unfinished` stop)
+            let waiting = waiting || matches!(y.queue.front(), Some(Order::Guard(g)) if y.vel == [0.0; 3]
+                && self.units.get(g).is_some_and(|gx| gx.vel == [0.0; 3]));
             if y.team != t || dx.abs() > hx + fx || dz.abs() > hz + fz || y.id != u && !y.queue.is_empty() && !waiting {
                 continue;
             }
@@ -3513,6 +3529,10 @@ impl Play {
         // `buildRetries` over 5)
         let site = matches!(self.units[&u].queue.front(), Some(Order::Build { .. }));
         let arrive = f + t.max(1) + if short && site { 6 * UNIT_SLOW } else { 0 };
+        // and how it ends: the frames walked, where, and whether short of its goal
+        if self.orders_log {
+            eprintln!("[WALK] f={f} u={u} planned {} legs {t} frames to {:.0},{:.0} short={short} arrive={arrive}", legs.len(), cur[0], cur[2]);
+        }
         let x = self.units.get_mut(&u).expect("u");
         x.vel = legs.first().map_or([0.0; 3], |l| l.2);
         x.walked = true;
@@ -4371,9 +4391,22 @@ impl Play {
     fn fire(&mut self, x: &Unit, df: &Rc<Def>, i: usize, e: i32) {
         let w = &df.weapons[i];
         let Some((tp, tv, td)) = self.units.get(&e).map(|t| (t.pos, t.vel, t.def)) else { return };
-        let (flies, mobile) = { let d = self.def(td); (d.flies, d.mobile) };
+        let (flies, mobile, t_r, t_name) = { let d = self.def(td); (d.flies, d.mobile, d.radius, d.name.clone()) };
         let sure = self.has(x.team, e).0 || self.ghosts[x.team as usize].contains(&e);
+        // fired from the shooter's middle at the target's (the engine's `aimFromPos` and `aimPos`, both at a body's middle
+        // where a model has no piece for them): each model's middle height (`mid_of`, as `Unit_getPos` answers), else, a
+        // model not read, its radius high, as `land` strikes the body. A
+        // shell flies on until it meets a body or the ground: a low arc sprayed downward still crosses the target's body.
+        // Fired from the ground at the ground, a Blitz's shell turned down by its spray came down 12-67 elmos out while its
+        // target stood 100-160 off, and half its salvos dealt nothing (129 of 256, sim sd0 to 10:00; 0.44-0.59 of its
+        // damage landed in ht0, where a Thug's landed 0.59-0.88)
+        let high = |m: [f32; 3], r: f32| if m[1] > 0.0 { m[1] } else { r };
+        let muzzle = x.pos[1] + high(self.mid_of(x.def, &df.name), df.radius);
+        let ground = tp[1];
         let mut aim = tp;
+        if !flies {
+            aim[1] += high(self.mid_of(td, &t_name), t_r);
+        }
         let sp = (tv[0] * tv[0] + tv[2] * tv[2]).sqrt();
         if w.path != Path::Beam && w.vel > 0.0 && sp > 0.0 {
             let t = d2(&tp, &x.pos) / w.vel;
@@ -4398,7 +4431,7 @@ impl Play {
         match w.path {
             Path::Low | Path::High if w.vel > 0.0 && w.grav > 0.0 => {
                 // the arc to the aim (`CCannon::CalcWantedDir`), turned by the scatter, down to the target's height
-                let (v2, g, dy) = (w.vel * w.vel, w.grav, aim[1] - x.pos[1]);
+                let (v2, g, dy) = (w.vel * w.vel, w.grav, aim[1] - muzzle);
                 let root = v2 * v2 - g * (g * dist * dist + 2.0 * dy * v2);
                 let (root, dy) = if root >= 0.0 { (root, dy) } else { ((v2 * v2 - g * g * dist * dist).max(0.0), 0.0) };
                 let up = (v2 + if w.path == Path::High { root.sqrt() } else { -root.sqrt() }) / (g * dist);
@@ -4406,8 +4439,10 @@ impl Play {
                 let l = [dir[0] * c + off[0], up * c + off[1], dir[1] * c + off[2]];
                 let n = (l[0] * l[0] + l[1] * l[1] + l[2] * l[2]).sqrt().max(f32::EPSILON);
                 let l = l.map(|q| q / n * w.vel);
-                t = (l[1] + (l[1] * l[1] - 2.0 * g * dy).max(0.0).sqrt()) / g;
-                at = [x.pos[0] + l[0] * t, aim[1], x.pos[2] + l[2] * t];
+                // down to the ground at the target, or to a flier's height
+                let fall = if flies { dy } else { ground - muzzle };
+                t = (l[1] + (l[1] * l[1] - 2.0 * g * fall).max(0.0).sqrt()) / g;
+                at = [x.pos[0] + l[0] * t, if flies { aim[1] } else { ground }, x.pos[2] + l[2] * t];
                 go = [(l[0] * l[0] + l[2] * l[2]).sqrt(), l[1]];
             }
             _ => {
@@ -4435,7 +4470,7 @@ impl Play {
         let due = self.frame + t.ceil().min(1e6) as i32;
         let steers_to = if w.path == Path::Seek { self.frame + w.steers.max(1) } else { i32::MAX };
         let was = if !mobile { 'b' } else if sp > 0.0 { 'm' } else { 's' };
-        self.shells.push(Shell { due, steers_to, from: x.pos, at, go, tgt: e, flies, by: x.id, team: x.team, df: df.clone(), w: i, was, shot: self.frame });
+        self.shells.push(Shell { due, steers_to, from: [x.pos[0], muzzle, x.pos[2]], at, go, tgt: e, flies, by: x.id, team: x.team, df: df.clone(), w: i, was, shot: self.frame });
     }
 
     /// The shots that come down now. A flat one and a low arc strike their target's body when it stands across their way
@@ -4514,6 +4549,16 @@ impl Play {
         near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         // the body struck: the others stand at least their footprints from it, as in `blast`
         let struck = near.first().filter(|n| n.0 <= n.2.radius).map(|n| (n.1, n.2));
+        // a beam's fade (`Wpn::fade`) over its length from the muzzle to the body it strikes; the blast is the beam's, faded
+        // the same (Recoil scales the explosion's damages)
+        let fade = match (w.fade, struck.and_then(|k| self.units.get(&k.0).map(|t| (t.pos, k.1.radius)))) {
+            (Some((least, border)), Some((p, r))) => {
+                let (dx, dy, dz) = (p[0] - s.from[0], p[1] + r - s.from[1], p[2] - s.from[2]);
+                let len = ((dx * dx + dy * dy + dz * dz).sqrt() - r).max(0.0);
+                least.max(1.0 - len / (2.0 * (w.range + r * border.max(0.0))))
+            }
+            _ => 1.0,
+        };
         for (gap, id, d) in near {
             let on = struck.is_some_and(|k| k.0 == id);
             if !on && reach <= 0.0 {
@@ -4525,7 +4570,7 @@ impl Play {
                 continue;
             }
             let k = if on || w.edge == 1.0 || r < 1.0 { 1.0 } else { (w.aoe + 0.001 - r) / (w.aoe + 0.001 - r * w.edge) };
-            let dmg = w.dmg.get(d.armor).or(w.dmg.first()).copied().unwrap_or(0.0) as f32 * w.salvo * k;
+            let dmg = w.dmg.get(d.armor).or(w.dmg.first()).copied().unwrap_or(0.0) as f32 * w.salvo * k * fade;
             if dmg > 0.0 {
                 hits.push((id, s.by, dmg, w.def));
             }

@@ -33,6 +33,9 @@ fn main() {
     // `--now`: the jobs under way alone, every planned job (a flow after another) left out - how much of the forecast's
     // spending is the plans'
     let now_only = args.iter().position(|a| a == "--now").map(|i| args.remove(i)).is_some();
+    // `--blame`: for each state, every flow played without its draw and its gift in turn - the energy and metal the
+    // forecast ends with more, the three largest - to name what a wrong forecast spends
+    let blame = args.iter().position(|a| a == "--blame").map(|i| args.remove(i)).is_some();
     let dir = args.get(1).expect("game dir, e.g. ../runs/rs122/g00");
     let secs: f32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(30.0);
     // a converter level to try instead of the logged one (to test the model on games logged before it was read)
@@ -96,6 +99,27 @@ fn main() {
             st.after.clear();
         }
         let o = st.run(secs);
+        let mut blamed = String::new();
+        if blame {
+            let mut by: Vec<(f32, f32, usize)> = (0..st.flows.len())
+                .map(|i| {
+                    let mut s = st.clone();
+                    let fl = &mut s.flows[i];
+                    (fl.m, fl.e, fl.then_m, fl.then_e, fl.gives_m, fl.gives_e) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                    let r = s.run(secs);
+                    (r.e - o.e, r.m - o.m, i)
+                })
+                .collect();
+            by.sort_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
+            for &(de, dm, i) in by.iter().take(3) {
+                let fl = &st.flows[i];
+                blamed += &format!(
+                    " #{i}{}[e{de:+.0} m{dm:+.0} start={:.0} m={:.2} e={:.1} left={:.0} then_e={:.1} gives_e={:.1}]",
+                    st.after.get(i).copied().flatten().map_or(String::new(), |(p, _)| format!(">{p}")),
+                    fl.start, fl.m, fl.e, fl.left, fl.then_e, fl.gives_e
+                );
+            }
+        }
         for (k, (m, e)) in o.m_path.iter().zip(&o.e_path).enumerate() {
             paths += &format!(
                 "{f},{},{m:.1},{e:.1}
@@ -115,7 +139,7 @@ fn main() {
         bm += o.m - tm;
         be += o.e - te;
         println!(
-            "{:>3}:{:02} {:>6.0} {:>6.0} {:>7.0} {:>7.0} {:>7.0} {:>7.0} {:>6.0} {:>6}  {}",
+            "{:>3}:{:02} {:>6.0} {:>6.0} {:>7.0} {:>7.0} {:>7.0} {:>7.0} {:>6.0} {:>6}  {}{blamed}",
             f / 1800,
             f / 30 % 60,
             st.m,

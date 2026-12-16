@@ -233,6 +233,9 @@ fn main() {
     deliver(&mut ais, &mut logs, &mut emit, None, false, &barb);
 
     let mut summary = std::io::BufWriter::new(std::fs::File::create(format!("{g00}/play.txt")).expect("summary"));
+    // the truth tape, written as the game goes (each minute, `truth_out` lines so far)
+    let mut truth_file = std::io::BufWriter::new(std::fs::File::create(format!("{g00}/truth.txt")).expect("truth"));
+    let mut truth_out = 0usize;
     // the truth every 5 game seconds, as the harness widget's `LuaUI/Config/live_series.txt`: stores and what the store
     // threw away so far, for `sim_check` to set each `[ANV-SIM]` forecast (its stores and `wasteM`) against
     std::fs::create_dir_all(format!("{g00}/LuaUI/Config")).expect("series dir");
@@ -633,6 +636,14 @@ fn main() {
                 );
             }
             line += &format!(" | kills {} | {:.1}s", p.kills.len(), wall.elapsed().as_secs_f64());
+            // the truth so far, each minute: a fault in the hosted AI ends the process mid-game, and the truth written
+            // only at the end was lost with it (sim hd0, `FAULT 0xc0000005 at hosted AI +0x2ec596` at 26:00: no truth.txt,
+            // so neither the stop gates nor any tool could read the game)
+            for l in &p.truth[truth_out..] {
+                let _ = writeln!(truth_file, "{l}");
+            }
+            truth_out = p.truth.len();
+            let _ = truth_file.flush();
             println!("{line}");
             let _ = writeln!(summary, "{line}");
         }
@@ -651,10 +662,11 @@ fn main() {
         let _ = l.flush();
     }
     {
-        let mut tr = std::io::BufWriter::new(std::fs::File::create(format!("{g00}/truth.txt")).expect("truth"));
-        for l in &w.borrow().truth {
-            let _ = writeln!(tr, "{l}");
+        // the rest of the truth since the last minute's lines
+        for l in &w.borrow().truth[truth_out..] {
+            let _ = writeln!(truth_file, "{l}");
         }
+        let _ = truth_file.flush();
     }
     let p = w.borrow();
     let mut built: std::collections::BTreeMap<(i32, String), u32> = Default::default();

@@ -46,6 +46,18 @@ pub struct Weapon {
     /// how much nearness weighs in the engine's own pick of a target (`proximityPriority`, CGameHelper::GenerateWeaponTargets:
     /// `dist * proximityPriority + range * 0.4 + 100`); BAR sets it per weapon from -1 (far first) to 10
     pub proximity: f32,
+    /// how well a moving target is led (`WeaponDef_getPredictBoost`: 1 led whole, 0 led by anything from none to twice
+    /// its run, Recoil `predictSpeedMod`) and the miss its speed adds (`WeaponDef_getTargetMoveError`, seconds of its run):
+    /// `dodge`, as the world model aims (`play.rs` `fire`)
+    pub boost: f32,
+    pub move_err: f32,
+    /// a beam laser's fade (Recoil `CBeamLaser::FireInternal`): it deals `max(min_intensity, 1 - length / (2 * (range +
+    /// radius * border)))` of its damage, the length from its muzzle to the body struck (`WeaponDef_getMinIntensity`,
+    /// `WeaponDef_getTargetBorder`; `fade` false for every other kind). Read whole, a Grunt's laser counted 1.0 of its
+    /// damage where the engine lands 0.63-0.83 of it (runs/range0, `firing_range.py`)
+    pub fade: bool,
+    pub min_intensity: f32,
+    pub border: f32,
     /// instant-hit or tracking: can't be dodged by moving
     pub always_hits: bool,
     /// the mount's firing cone: the cosine of half its angle about `main_dir` (`UnitDef_WeaponMount_getMaxAngleDif`, the
@@ -322,6 +334,11 @@ fn weapon(g: &Game, wd: i32) -> Weapon {
         gravity: -(if my_g != 0.0 { my_g } else { g.gravity() }).abs() * 900.0,
         height_boost: cb!(g, WeaponDef_getHeightBoostFactor, wd),
         proximity: cb!(g, WeaponDef_getProximityPriority, wd),
+        boost: cb!(g, WeaponDef_getPredictBoost, wd),
+        move_err: cb!(g, WeaponDef_getTargetMoveError, wd),
+        fade: kind == "BeamLaser",
+        min_intensity: cb!(g, WeaponDef_getMinIntensity, wd),
+        border: cb!(g, WeaponDef_getTargetBorder, wd),
         always_hits: matches!(kind.as_str(), "BeamLaser" | "LightningCannon" | "Rifle")
             || (tracks
                 && matches!(
@@ -1075,16 +1092,35 @@ pub fn underwater_gun(a: &Def, w: &Weapon, t: &Def) -> bool {
 }
 
 /// The share of a shot that lands on a unit of `t` that runs, before any is measured on its kind: a shell that neither
-/// hits at once nor tracks flies `range / speed` seconds, the target walks `t.speed` times that meanwhile, and the shell
-/// lands only on the part of that drift its body's radius and the blast cover. A building, a beam, a tracking missile or
-/// a target whose drift the blast covers takes it all. The engine's rule (projectile speed, unit speed), no number of ours;
-/// measured on the kind, `landed_def` replaces it
+/// hits at once nor tracks flies `range / speed` seconds while the target walks `t.speed` times that, and the shell lands
+/// only on the part of its miss its body's radius and the blast cover. A building, a beam, a tracking missile or a target
+/// whose miss the blast covers takes it all. Measured on the kind, `landed_def` replaces it.
+/// The miss is the engine's: the gun leads the target by its run over the flight times k, drawn from 0 to 2 and pulled
+/// to 1 by the predict boost (Recoil `CWeapon::GetLeadVec`, `predictSpeedMod`), so the lead misses by the run times
+/// |k - 1|, on average half of it times (1 - boost); and it adds the target-move error times the speed in a random
+/// direction of the unit ball, whose mean length across the ground is 3*pi/16 (the mean of sqrt(x^2 + z^2) over the
+/// ball). Taken as the whole run, unled, a Rover read 0.43 of a Goliath's shells and its batch fired at the enemy's whole
+/// fire over our army: 322 Rovers made after the Advanced Vehicle Plant, 52 of them killed by Goliaths, the Rovers
+/// trading 1,026 for 7,844 (sim gk1); 80 in gl4, 26 for 2,553. The world model aims so (`play.rs` `fire`)
+/// A beam's fade is in it too (`Weapon::fade`), at the length it fires over in a fight held at its reach (`range`, the
+/// engine counting a target in reach by its body's edge with `targetBorder` 1): a Grunt's 215 on a Pawn 0.53 of its damage
 pub fn dodge(w: &Weapon, t: &Def) -> f32 {
+    let fade = if w.fade {
+        w.min_intensity.max(1.0 - w.range / (2.0 * (w.range + t.radius * w.border.max(0.0))).max(f32::EPSILON))
+    } else {
+        1.0
+    };
+    fade * dodge_run(w, t)
+}
+
+/// `dodge` before a beam's fade: the share of the run the shot covers
+fn dodge_run(w: &Weapon, t: &Def) -> f32 {
     if w.always_hits || !t.mobile || w.speed <= 0.0 || t.speed <= 0.0 {
         return 1.0;
     }
-    let drift = t.speed * w.range / w.speed;
-    ((t.radius + w.aoe) / drift.max(f32::EPSILON)).min(1.0)
+    let run = t.speed * w.range / w.speed;
+    let miss = run * 0.5 * (1.0 - w.boost.clamp(0.0, 1.0)) + w.move_err * t.speed * 3.0 * std::f32::consts::PI / 16.0;
+    ((t.radius + w.aoe) / miss.max(f32::EPSILON)).min(1.0)
 }
 
 pub fn hits_where(w: &Weapon, t: &Def) -> bool {

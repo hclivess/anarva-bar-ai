@@ -42,10 +42,12 @@ pub struct SpotFight {
     pub en: f32,
     /// our towers that reach where the raid stands to fire on the spot
     pub towers: army::Force,
-    /// the widest circle of sight or radar round the spot, the raid's reach and its fastest raider's speed (`warning`)
+    /// the widest circle of sight or radar round the spot and the raid's longest reach (where it stands to fire,
+    /// `raider_stand`)
     pub cover: f32,
     pub reach: f32,
-    pub fast: f32,
+    /// each moving kind of the raid: its reach, its speed and its share of the raid (`notice`)
+    pub kinds: Vec<(f32, f32, f32)>,
     /// our ground fighters that hold the spot, by the seconds until each is in its reach of it
     pub walk: Vec<(f32, i32)>,
     /// the first so many of them as one group, for the counts asked so far
@@ -59,6 +61,22 @@ pub struct FrameMeet {
     pub grow: f32,
     pub meet: f32,
     pub lead: f32,
+}
+
+impl SpotFight {
+    /// The seconds between the raid showing in a circle of sight or radar `cover` round the spot and its first shot there:
+    /// each kind it can be walks from that edge to its own reach at its own speed, the kinds weighed by their share.
+    /// Taken as the longest reach of any kind at the fastest kind's speed, a raider that fires from 710 at 153 a second
+    /// (a Shellshocker's reach on a Rover's legs), a radar's warning came to 7 s against a 27 s walk of our nearest
+    /// fighter, `warns=0` at every building, and the radar priced at 345-717 beside an extractor's 1,901-10,676 was put
+    /// up at 4:18-5:50 in all five games (sims jn0-jn4, the noradar stop at 3:36; same-map winners 2:45-3:34)
+    pub fn notice(&self, cover: f32) -> f32 {
+        let all: f32 = self.kinds.iter().map(|k| k.2).sum();
+        if all <= 0.0 {
+            return 0.0;
+        }
+        self.kinds.iter().map(|&(r, s, n)| n * (cover - r).max(0.0) / s).sum::<f32>() / all
+    }
 }
 
 impl FrameMeet {
@@ -145,6 +163,8 @@ struct FightRead {
     raise: BTreeMap<i32, f32>,
     /// the fighters no enemy could close on since the last look (`Brain::quiet`)
     quiet: BTreeSet<i32>,
+    /// each unarmed worker of theirs on our side: the wrecks in its reach (`Brain::at_work`)
+    at_work: BTreeMap<i32, Vec<(f32, f32)>>,
 }
 /// What the world read found of the orders watched, in the lists' order (`Brain::read_orders`)
 struct OrderReads {
@@ -320,6 +340,10 @@ pub struct Brain {
     /// Army units with no enemy its guns could reach within one update at its last micro look: a weapon fires only at a
     /// target in reach, so until one comes the last shot read holds (`Game::unit_shot_kept`). Bounded by the army
     pub quiet: BTreeSet<i32>,
+    /// each unarmed worker of theirs in sight on our side (one that raises or reclaims): per wreck in its reach, the
+    /// seconds its work there takes it alone and what it gets, the unit raised or the metal taken. Read in the world
+    /// read (`fight_read`), for the hunt to meet it at its work (`hunt`). Bounded by their workers in sight
+    pub at_work: BTreeMap<i32, Vec<(f32, f32)>>,
     /// the enemy each army unit was ordered to fire at (`micro`): ordered again only when its best target changes
     pub aim: BTreeMap<i32, i32>,
     /// the frame each aim was set: no new aim is sent for 10 s from it (`aim_unit`, `REDECIDE_FRAMES`), and micro keeps
@@ -343,6 +367,10 @@ pub struct Brain {
     /// in `[ANV-BELOW] no job of:` in place of `unpriced`): the gate game's Advanced Vehicle Plant read only
     /// `armavp:unpriced` from 13:00 with 4,200 metal thrown away, and the log could not say which step dropped it
     pub kind_why: std::cell::RefCell<BTreeMap<i32, String>>,
+    /// what each builder was refused for energy the last time its options were weighed, as metal and energy a second at
+    /// its build power (the mean over the kinds held): spending the store can't carry now, which no plan holds and so no
+    /// forecast flow shows. The energy price's `held` share weighs it (`Brain::eco`). Bounded by our builders
+    pub e_refused: std::cell::RefCell<BTreeMap<i32, (f32, f32)>>,
     /// a site search that found nothing, per def: the ground it was asked on (our base, the wrecks gone and the claimed ground: what can open ground), where
     /// and how far. Asked again on the same ground, as near and no farther, it finds nothing again (vs103 replayed,
     /// 15:00: an Advanced Solar searched in every pick with no site, 100 wall checks and 29 ms on one frame)
@@ -768,6 +796,8 @@ pub struct Brain {
     pub plants_due: bool,
     /// builders whose last weighing found nothing to take or help, and the frame of it: they wait their turn as helpers do
     pub found_nothing: BTreeMap<i32, i32>,
+    /// helpers whose lab finished the unit they were weighed for: weighed again first of the helpers (`builders`)
+    pub help_due: BTreeSet<i32>,
     /// Our units hit and not yet seen whole again (`on_damaged` puts them in; `repair_pick` takes them out once whole or
     /// gone, so it holds no more than our units): what a builder with nothing to do can repair
     pub hurt: std::collections::BTreeSet<i32>,
@@ -814,12 +844,19 @@ pub struct Brain {
     /// (the buildings of ours each living raider has hit, by raider and building; all such visits so far): how often a
     /// building of ours on our side is come for, which a tower site behind the front is weighed at (`job_tower`)
     pub raid_visits: (BTreeSet<(i32, i32)>, f32),
-    /// what each of our kinds has done against each of theirs in this game, by (ours, theirs): (the metal it destroyed,
-    /// as its damage landed times the victim's metal per hp; the metal of it that kind killed). The lab weighs a kind's
+    /// what each of our kinds has done against each of theirs in this game, by (ours, theirs): (the metal of theirs it
+    /// destroyed, each unit of theirs killed shared among our kinds by the damage each landed on it (`landed`); the metal
+    /// of it that kind killed). Booked as damage landed, whether the unit died or not, a hit on one that drove off and
+    /// lived read as metal destroyed: Blitzes read `did=1.05` at 9:00 with none of theirs killed and 252 lost, and 0.68
+    /// at 12:00 against a true 438 for 2,268, 47 of 55 made dead by 15:00, 22 to Incisors that lost 9 (sim gu1,
+    /// `unfinished` at 15:23). The lab weighs a kind's
     /// forecast by it over what they field now (`did_rel`): the forecast held Pawns first against Sumos, Arbiters and
     /// Sheldons while 57 of 86 Pawns lost died to those three kinds and killed none of them (v1a34). By pairing, not
     /// in all: a Pawn's kills of Grunts say nothing of it against a Sumo (in all it read 1.25, above every other kind)
     pub did: BTreeMap<(i32, i32), (f32, f32)>,
+    /// the damage each of our kinds has landed on each unit of theirs still alive, by their unit: (our kind, hp), booked
+    /// into `did` when it dies, and dropped with it or when it is found gone
+    pub landed: BTreeMap<i32, Vec<(i32, f32)>>,
     /// their raiders by kind: (those a post was sent against, those of them killed). The force a post needs is set by it
     /// (`post_need`): v1a34 sent posts against 31 Fiends and killed 4, 6 Sumos and 0, 3 Arbiters and 0 (55 Grunts
     /// and 49), each of the 4,001 posts forecast as a win
@@ -979,6 +1016,9 @@ pub struct Brain {
     /// the start the fallback chose, by (their buildings seen, looks taken, the labs at the last clear of the looks): weighed
     /// again only when one of them changed
     pub their_pick: Option<((usize, usize, f32), Vec3)>,
+    /// which of their starts a look has ruled out and been logged (`[ANV-RULED]`), and the newest look read for it: each
+    /// start logged once, each look read once. Bounded by their starts
+    pub ruled: (Vec<bool>, i32),
     /// their start box: where their base is, as a player reads the lobby's boxes
     pub their_box: Option<crate::setup::Rect>,
     /// milliseconds spent this minute: world, safety, builders, factories, army (`[ANV-TIME]`)
@@ -1418,6 +1458,7 @@ impl Brain {
             reload_back: Default::default(),
             out_of_aim: Default::default(),
             quiet: Default::default(),
+            at_work: Default::default(),
             aim: Default::default(),
             aim_at: Default::default(),
             prior_note: Default::default(),
@@ -1431,6 +1472,7 @@ impl Brain {
             static_gone: 0,
             site_miss: Default::default(),
             kind_why: Default::default(),
+            e_refused: Default::default(),
             site_fail: Default::default(),
             site_ok: Default::default(),
             wall_seen: Default::default(),
@@ -1514,6 +1556,7 @@ impl Brain {
             proposed: Vec::new(),
             plants_due: false,
             found_nothing: Default::default(),
+            help_due: Default::default(),
             hurt: Default::default(),
             decided_now: Default::default(),
             thrown_now: Default::default(),
@@ -1529,6 +1572,7 @@ impl Brain {
             raid_last: None,
             raid_visits: (BTreeSet::new(), 0.0),
             did: Default::default(),
+            landed: Default::default(),
             post_book: Default::default(),
             tower_site: Default::default(),
             tower_site_raid: Default::default(),
@@ -1660,6 +1704,7 @@ impl Brain {
             their_starts: Vec::new(),
             their_built: BTreeMap::new(),
             their_pick: None,
+            ruled: (Vec::new(), i32::MIN),
             their_box,
             time_ms: [0.0; 5],
             frame_worst: (0.0, 0),
@@ -2377,9 +2422,10 @@ impl Brain {
                 acc[4] += t.elapsed().as_secs_f64() * 1000.0;
                 self.time_ms = acc;
                 self.frame_cost(c0, f, before);
-            } else if f % (2 * SLOW) == SLOW / 2 && self.army_run.is_none() && self.event_news[NEWS_ARMY].is_some() && !self.army_asking(g).is_empty() {
+            } else if f % (2 * SLOW) == SLOW / 2 && self.army_run.is_none() && self.event_news[NEWS_ARMY].is_some() && (!self.army_asking(g).is_empty() || self.raid_seen()) {
                 // between two rounds: the part of a member whose order is over gives it the next one (`army_parts`), for
-                // the event that told it over. The news stays for the round
+                // the event that told it over, and the hunt answers a raider come onto our ground (`raid_seen`). The news
+                // stays for the round
                 let before = self.time_ms;
                 self.frame_jobs_start = self.job_ms.borrow().clone();
                 let _cause = crate::cause::Bound::new(self.event_news[NEWS_ARMY]);
@@ -2547,7 +2593,8 @@ impl Brain {
         self.job_done("w.blips", tw);
         let tw = std::time::Instant::now();
         let prev = crate::tape::scope_enter("w.micro");
-        let fight = self.fight_read(g);
+        let mut fight = self.fight_read(g);
+        self.at_work = std::mem::take(&mut fight.at_work);
         self.count_busy(g);
         crate::tape::scope_leave(prev);
         self.job_done("w.micro", tw);
@@ -3046,6 +3093,7 @@ impl Brain {
             self.carry_out(g);
         }
         self.refine_enemy_home();
+        self.log_ruled(g);
         lap(0, &mut t, &mut acc);
         if combat {
             let _c = crate::cause::Bound::new(news[NEWS_FIGHT]);
@@ -3580,6 +3628,17 @@ impl Brain {
                 // of f=20100 read as 88 frames where orders take 31, and the order that army units rest on was waited for
                 // past two seconds (sim wv1 f=24735-24840, three Blitzes idle, the stop at 13:48)
                 let resend_came = w.5 > 0 && self.order_look - w.5 <= self.order_delay;
+                // - and the first send was not held at its resend, a read of that frame's queue: it had not landed by then,
+                // as orders given within one of the server's batches all land at the next one. The slowest is at least that
+                // old. Taken as the resend's arrival alone, the slowest stood at the 14 frames of the game's first timed
+                // order while orders land up to 29 apart, and every build waited past 14 was sent again and counted as
+                // another build (sims gf1, gf3 and gf4: 12-20 resends, each stopped by `unfinished`; gf1's Construction
+                // Turret at f=42246 resent at 24 frames, a Solar after it at 27)
+                if resend_came && w.5 - w.1 > self.order_delay {
+                    g.log(&format!("[ANV-DELAY] f={f} u={} {} sent f={} not held at its resend f={}: the slowest at least {}", w.0, self.def(w.2).map_or("?", |d| d.name.as_str()), w.1, w.5, w.5 - w.1));
+                    self.order_delay = w.5 - w.1;
+                    g.order_delay.set(self.order_delay);
+                }
                 if timed && (!stand || holds) && f - w.1 > self.order_delay && !resend_came {
                     g.log(&format!("[ANV-DELAY] f={f} u={} {} sent f={} held after {} frames (stands={stand})", w.0, self.def(w.2).map_or("?", |d| d.name.as_str()), w.1, f - w.1));
                     self.order_delay = f - w.1;
@@ -3727,7 +3786,8 @@ impl Brain {
         let pass = if self.dirty { at(SLOW, 0) } else { i32::MAX };
         let army = |from: i32| from + (SLOW / 2 - from).rem_euclid(2 * SLOW);
         // (a member with no order is looked at on the army's next frame, not at its next round: `army_parts`)
-        let part = if self.army.rested.is_empty() { i32::MAX } else { army(from) };
+        // (nor a raider come into sight: `raid_seen`)
+        let part = if self.army.rested.is_empty() && self.army.sighted.is_empty() && !self.army.raid_new { i32::MAX } else { army(from) };
         pass.min(part).min(if self.army_dirty { army(from.max(self.army_next())) } else { i32::MAX })
     }
 
@@ -3753,6 +3813,45 @@ impl Brain {
             let d = e.pos.d2(p);
             (d > *a).then_some((e.id, d, *a))
         })
+    }
+
+    /// Whether the look from `l` with sight `r` rules their start `p` out: its sight held the start's whole build reach
+    /// (`army::look_holds`) and no lab of theirs was seen near it. One that saw a lab there keeps it open (rs226: their
+    /// real base (32,1952) found by a look at f=8850, then ruled out by that same look). The one test for their base and
+    /// the `[ANV-RULED]` log: logged on the sight alone, sims jr0 and jr4 named their real start ruled out at 19:13-19:23
+    /// while their Vehicle Plant stood 425 inside the look and was seen
+    fn rules_out(&self, l: &Vec3, r: f32, p: &Vec3, reach: f32) -> bool {
+        army::look_holds(l, r, p, reach) && !self.their_built.values().any(|&(b, _, lab)| lab && b.d2(p) < r + reach)
+    }
+
+    /// Every start of theirs a new look rules out, logged once (`[ANV-RULED]`): the stop gate `ruledout` reads it
+    /// against where their commander truly began. A start ruled out unseen sent the army after a guess 2,000 from their
+    /// base for the rest of the game (sim jq3, 5:32 on). Read on a new look only (the newest look's frame), each start once
+    fn log_ruled(&mut self, g: &Game) {
+        let newest = self.army.looked.iter().map(|l| l.2).max().unwrap_or(i32::MIN);
+        if newest <= self.ruled.1 {
+            return;
+        }
+        let reach = self.defs.get(self.their_com).map_or(0.0, |c| c.build_distance);
+        self.ruled.0.resize(self.their_starts.len(), false);
+        let mut marked = std::mem::take(&mut self.ruled.0);
+        for (l, r, _) in self.army.looked.iter().filter(|x| x.2 > self.ruled.1) {
+            let mut out = String::new();
+            for (i, (_, p)) in self.their_starts.iter().enumerate() {
+                if !marked[i] && self.rules_out(l, *r, p, reach) {
+                    marked[i] = true;
+                    out += &format!(" ({:.0},{:.0})", p.x, p.z);
+                }
+            }
+            if !out.is_empty() {
+                g.log(&format!(
+                    "[ANV-RULED] f={} look=({:.0},{:.0}) r={r:.0} reach={reach:.0} starts:{out}",
+                    g.frame, l.x, l.z
+                ));
+            }
+        }
+        self.ruled.0 = marked;
+        self.ruled.1 = newest;
     }
 
     /// Their base is where their labs are: the centroid of the enemy labs remembered, else the start assumed for them.
@@ -3802,11 +3901,9 @@ impl Brain {
         // whatever else stands there (gate10 f=11917: a look at (6626,1812) saw towers, extractors and a radar and no
         // lab; read open for those, it became their base, 1,130 from (6899,684)). One that saw a lab there keeps it open
         // (rs226: their real base (32,1952) found by a look at f=8850, then ruled out by that same look)
-        let open = |p: &Vec3| {
-            !self.army.looked.iter().any(|(l, r, _)| {
-                l.d2(p) < r + reach && !self.their_built.values().any(|&(b, _, lab)| lab && b.d2(p) < r + reach)
-            })
-        };
+        // A look rules a start out only when its sight held the start's whole build reach (army.rs `scout`: sim jq3, a
+        // look 670 from their start with sight 635 ruled it out unseen, and their base was read 2,000 away to the end)
+        let open = |p: &Vec3| !self.army.looked.iter().any(|(l, r, _)| self.rules_out(l, *r, p, reach));
         let open_start = self.their_starts.iter().any(|(_, p)| open(p));
         // their buildings stand for their base only once every start was ruled out: while one is open, their buildings
         // say which start it is (below), as their builders walk out from it. Taken first, the costliest building known
@@ -3913,12 +4010,13 @@ impl Brain {
             .map(|d| (d.name.clone(), (d.xsize.max(d.zsize) * 8) as f32 / 2.0, d.value(self.defs.e_per_m), d.factory));
         if let Some((name, half, worth, is_lab)) = frame {
             let at = self.world.own.get(&u).map_or_else(|| g.unit_pos(u), |o| o.pos);
-            let labs: Vec<(i32, Vec3)> = self
+            // (each with half its footprint, the reach a turret has to it)
+            let labs: Vec<(i32, Vec3, f32)> = self
                 .world
                 .own
                 .values()
-                .filter(|q| q.done && !self.eating.contains_key(&q.id) && self.def(q.def).is_some_and(|qd| qd.factory))
-                .map(|q| (q.id, q.pos))
+                .filter(|q| q.done && !self.eating.contains_key(&q.id))
+                .filter_map(|q| self.def(q.def).filter(|qd| qd.factory && !qd.mobile).map(|qd| (q.id, q.pos, (qd.xsize.max(qd.zsize) * 8) as f32 / 2.0)))
                 .collect();
             // (nor one eating an idle lab: 32 frames after they began on the Aircraft Plant #1770 its eaters were sent to
             // the Advanced Bot Lab's frame, nobody ate on, and it stood idle to the stop, sim vg10 f=27107, 15:08)
@@ -3972,7 +4070,9 @@ impl Brain {
                 if let Some(o) = self.world.own.get_mut(&t) {
                     o.job = Job::Assist(u);
                 }
-                let back = labs.iter().min_by(|a, b| a.1.d2(&tp).total_cmp(&b.1.d2(&tp))).map(|l| l.0);
+                // back to a lab in its reach: a turret does not move (sim hx1 #1595 guarded a plant 1,639 off)
+                let reach = self.world.own.get(&t).and_then(|o| self.def(o.def)).map_or(0.0, |td| td.build_distance);
+                let back = labs.iter().filter(|l| l.1.d2(&tp) <= reach + l.2).min_by(|a, b| a.1.d2(&tp).total_cmp(&b.1.d2(&tp))).map(|l| l.0);
                 self.due.push(Due::Turret(t, Some(u), back, "nano"));
                 if let Some(o) = self.world.own.get_mut(&t) {
                     o.job_frame = g.frame;
@@ -4206,6 +4306,22 @@ impl Brain {
                 if let Some(next) = self.fac_next.remove(lab) {
                     self.fac_order.insert(*lab, next);
                 }
+                // a builder helping the lab was weighed for the unit just done (`give_help`), and its guard goes on to the
+                // next one, which nobody weighed: it is due to be weighed again, before every other helper and the one
+                // drawing most first (`help_due`, `builders`), the next unit's help against its plan's next job. Never
+                // weighed again, the commander weighed onto the Vehicle Plant for the 4 s left of Construction Vehicle #1644
+                // helped the Stout after it for 9 s more at 185 energy/s, the store 1,600 -> 0 (sim hj1 f=10518-10891, the
+                // stall stop at 6:03). Weighed all at once, one at a time in rounds of their own (`again`), the ~40 helpers
+                // held the round open 3 frames each and the plant's next unit waited past the idle stop (sims ho0/ho1:
+                // Vehicle Plant #4101 idle f=49230-49320 behind the ASSIST train of its own helpers)
+                let lab = *lab;
+                let helpers: Vec<i32> =
+                    self.world.own.values().filter(|o| o.by != "nano" && o.job == Job::Assist(lab)).map(|o| o.id).collect();
+                for h in helpers {
+                    self.weighed_on.remove(&h);
+                    self.found_nothing.remove(&h);
+                    self.help_due.insert(h);
+                }
             }
         }
         // command gives it to its branch: only that branch orders it (`chain`)
@@ -4269,12 +4385,24 @@ impl Brain {
             let r = (d.xsize.max(d.zsize) * 8) as f32;
             // whoever was sent to build it has finished one (`Game::count_open`, the unfinished gate)
             g.building_stands(def, at, r);
+            let mut done_by: Vec<i32> = Vec::new();
             for o in self.world.own.values_mut() {
                 if matches!(o.job, Job::Build { def: b, pos } if b == def && pos.d2(&at) < r) {
                     o.job = Job::None;
                     o.spend = 0.0;
                     o.vpm = 1.0;
                     o.job_frame = g.frame;
+                    done_by.push(o.id);
+                }
+            }
+            // and while a round is still being decided, they are in it, first: no round begins before it ends
+            // (`econ_open`), and the helpers priced again one at a time after the split (`again`) held it open past
+            // the owner's 3 s. The Beaver #8798, its Solar done at f=50831, stood behind 40 helpers of the Vehicle
+            // Plant priced again one every 3 frames to the idle stop at 50940 (sim hm2, 28:18)
+            if self.econ_open() || !self.again.is_empty() {
+                for b in done_by.into_iter().rev() {
+                    self.again.retain(|x| *x != b);
+                    self.again.insert(0, b);
                 }
             }
         }
@@ -4320,7 +4448,15 @@ impl Brain {
                 .world
                 .own
                 .values()
-                .filter(|q| q.done && !self.eating.contains_key(&q.id) && self.def(q.def).is_some_and(|qd| qd.factory))
+                // - in its reach: a turret does not move, and one 1,639 off its nearest lab guarded it and never helped
+                // (sim hx1 #1595, f=11003)
+                .filter(|q| {
+                    q.done
+                        && !self.eating.contains_key(&q.id)
+                        && self.def(q.def).is_some_and(|qd| {
+                            qd.factory && !qd.mobile && q.pos.d2(&at) <= d.build_distance + (qd.xsize.max(qd.zsize) * 8) as f32 / 2.0
+                        })
+                })
                 .min_by(|a, b| a.pos.d2(&at).total_cmp(&b.pos.d2(&at)))
                 .map(|q| (q.id, q.pos));
             // - a lab's frame in its reach first (as `on_created` sends the turrets standing when it was begun)
@@ -4874,6 +5010,8 @@ impl Brain {
                 }
             }
         }
+        // the D-gun's fight goes on past its shot while a foe in sight is in its reach (read before the unit is borrowed)
+        let dgun_on = self.world.own.get(&u).is_some_and(|o| o.by == "dgun" && self.dgun_foe_near(o.pos));
         if let Some(o) = self.world.own.get_mut(&u) {
             if o.job != Job::None && (g.order_on_way(u) || g.unit_order_count(u) > 0) {
                 // the idle of the order before: a builder goes on to its next job as its building stands (`on_finished`),
@@ -4922,9 +5060,15 @@ impl Brain {
                 o.spend = 0.0;
                 o.vpm = 1.0;
                 o.job_frame = g.frame;
-                // idle, its task is over: free for any part of the tree (`take`)
-                o.by = "";
-                o.task_v = 0.0;
+                // idle, its task is over: free for any part of the tree (`take`) - but for the D-gun's commander with a
+                // foe in sight still in the shot's reach: the shot is one order and the fight is not over at it, it
+                // reloads there (`dgun` lets it go when none is left). Let go at the shot, the economy sent it to a
+                // Solar 1,100 off and the D-gun took it back the next frame, 13 orders in 43 s with two raiders on it
+                // (sim gy3 f=24365-25668, #1000, the churn stop at 14:15)
+                if !dgun_on {
+                    o.by = "";
+                    o.task_v = 0.0;
+                }
                 // its repair is over: what it mended is read again (`World::refresh`), the mending perhaps begun and done
                 // between two reads (sim wd7 f=32641, the Sentry #2631)
                 if let Some(q) = mended.and_then(|h| self.world.own.get_mut(&h)) {
@@ -5189,6 +5333,12 @@ impl Brain {
         }
     }
 
+    /// A foe in sight within our commander's D-gun reach of `at`: the fight the shot is part of goes on
+    fn dgun_foe_near(&self, at: Vec3) -> bool {
+        let Some(w) = self.def(self.our_com).and_then(|d| d.dgun.as_ref()) else { return false };
+        self.world.enemies.values().any(|e| e.los && e.pos.d2(&at) <= w.range)
+    }
+
     /// Our commander's D-gun, fired as a player fires it: at the enemy whose blast kills the most value, our own units
     /// caught in it taken off, when that beats the energy the shot costs (in metal, at the converter's rate). It was
     /// never fired (rs124: BARb's commander D-gunned 20 of our Pawns 9:48-10:26; ours fired nothing all game).
@@ -5205,6 +5355,17 @@ impl Brain {
         let Some(w) = self.def(com.def).and_then(|d| d.dgun.clone()) else {
             return;
         };
+        // the fight the shot began is over when no foe in sight is left in its reach: the commander is free for the plan
+        // again (held through the reload, see the idle handler), and the economy's round is told
+        if com.by == "dgun" && g.unit_order_count(com.id) == 0 && !self.dgun_foe_near(com.pos) {
+            let cid = com.id;
+            if let Some(o) = self.world.own.get_mut(&cid) {
+                o.by = "";
+                o.task_v = 0.0;
+            }
+            self.dirty = true;
+            return;
+        }
         if (f - self.dgun_at) as f32 / FPS < w.reload || g.current(g.res_e) < w.cost_e {
             return;
         }
@@ -5217,6 +5378,21 @@ impl Brain {
             })
         };
         let cost = w.cost_e / self.defs.e_per_m.max(f32::EPSILON);
+        // What the shot adds at its target is only the health the commander's other weapons would not take before the
+        // D-gun is ready again: they fire at it meanwhile. Counted whole, a Grunt the laser was finishing was shot at
+        // twice for `v=49 gain=57` (#2800 at f=26745 and f=26775), and the commander's D-Gun orders came to 13 in a minute,
+        // the `churn` stop at 15:02 (sim ji3)
+        let laser = |def: i32, hp: f32| -> f32 {
+            let (Some(cd), Some(d)) = (self.def(com.def), self.def(def)) else { return 0.0 };
+            let hp = if hp > 0.0 { hp } else { d.health };
+            let dps: f32 = cd
+                .weapons
+                .iter()
+                .filter(|x| !x.shield && !x.manual)
+                .map(|x| x.damages.get(d.armor).copied().unwrap_or(0.0) * x.salvo / x.reload.max(1.0 / FPS))
+                .sum();
+            (dps * w.reload / hp.max(f32::EPSILON)).min(1.0) * d.value(self.defs.e_per_m)
+        };
         let mut best: Option<(f32, i32, f32, f32)> = None;
         // the shot does not stop at its target: it runs on along the ground to the weapon's reach and hits everything
         // within its blast of that line (rs135 7:12: `[ANV-DGUN] at corgator ... ours=-0` from (2305,1409), and four
@@ -5295,7 +5471,8 @@ impl Brain {
                 .values()
                 .filter(|q| q.los && path(q.pos, e.pos) <= r + body(q.def))
                 .map(|q| took(q.def, q.hp))
-                .sum();
+                .sum::<f32>()
+                - laser(e.def, e.hp).min(took(e.def, e.hp));
             let ours: f32 = mine
                 .iter()
                 .filter(|(p, v, def, _)| {
@@ -5509,12 +5686,14 @@ impl Brain {
     /// recorded (`landed_hit`), the shooter's reach checked (`range_grew`) and the enemy's flank turned toward it
     pub fn on_enemy_damaged(&mut self, g: &mut Game, e: i32, attacker: i32, dmg: f32, weapon: i32) {
         let vd = self.world.enemies.get(&e).map_or(-1, |x| x.def);
-        // what the shooter's kind destroyed: the damage as metal, at the victim's metal per hp
-        let dealt = self
-            .def(vd)
-            .map(|v| dmg.min(v.health) * v.value(self.defs.e_per_m) / v.health.max(f32::EPSILON));
-        if let (Some(k), Some(m)) = (self.world.own.get(&attacker).map(|o| o.def), dealt) {
-            self.did.entry((k, vd)).or_default().0 += m;
+        // the damage the shooter's kind landed on it, booked as metal destroyed when it dies (`landed`)
+        let dealt = self.def(vd).map(|v| dmg.min(v.health));
+        if let (Some(k), Some(hp)) = (self.world.own.get(&attacker).map(|o| o.def), dealt) {
+            let on = self.landed.entry(e).or_default();
+            match on.iter_mut().find(|x| x.0 == k) {
+                Some(x) => x.1 += hp,
+                None => on.push((k, hp)),
+            }
         }
         self.landed_hit(g, e, vd, attacker, dmg, weapon);
         self.range_grew(attacker);
@@ -5561,6 +5740,24 @@ impl Brain {
             && self.raid_visits.0.insert((attacker, u))
         {
             self.raid_visits.1 += 1.0;
+            // a hunted raider at a building of ours its hunt's forecast tour does not take it to - neither the meeting nor a
+            // stop before it - : the forecast was wrong, and it is weighed again with its hunters free (`Army::rehunt`). A
+            // hit at a stop before the meeting is the forecast itself: counted as wrong, the Pyro #4354 hitting its way
+            // toward a meeting 2,000 away was weighed again at every building, 64 times a minute (sim hd3 f=40267-40297).
+            // A hunt that runs it down from behind follows it wherever it goes: no hit of its is off that
+            let off = self.army.hunt.values().any(|h| *h == attacker)
+                && self.army.hunt_meet.get(&attacker).is_some_and(|m| {
+                    let reach = self.world.enemies.get(&attacker).and_then(|e| self.def(e.def)).map_or(0.0, |d| d.range_ground);
+                    let half = self.world.own.get(&u).and_then(|o| self.def(o.def)).map_or(0.0, |d| (d.xsize.max(d.zsize) * 4) as f32);
+                    self.world
+                        .own
+                        .get(&u)
+                        .is_some_and(|o| std::iter::once(&m.0).chain(&m.2).all(|s| o.pos.d2(s) > reach + half))
+                });
+            if off {
+                self.army.rehunt.insert(attacker);
+                self.army.raid_new = true;
+            }
         }
         self.range_grew(attacker);
         // the damage as metal: the victim's cost per hp of it
@@ -5820,14 +6017,54 @@ impl Brain {
                 g.unit_last_shot(u);
             }
         }
-        FightRead { raise, quiet }
+        // An unarmed worker of theirs on our side stands at the wrecks in its reach while it works them: each one raised
+        // if it can raise (or reclaimed), its seconds there and what it gets, for the hunt to meet it there. Asked here,
+        // in the world read, once a look for each one in sight on our side: asked from the hunt, outside the read, the
+        // games stopped on `reader` (sim jk0-jk3). Taken to run home, 23 Necros raising at (2700,2100) were each left
+        // `not met, runs home first` and raised 142 wrecks into their army (sim jj3 f=24817, lost at 24:55)
+        let (home, enemy_home) = (self.home, self.enemy_home);
+        let ev = self.defs.e_per_m;
+        let workers: Vec<(i32, Vec3, &Def)> = self
+            .world
+            .enemies
+            .values()
+            .filter(|e| e.los && e.pos.d2(&home) < e.pos.d2(&enemy_home))
+            .filter_map(|e| {
+                self.def(e.def)
+                    .filter(|d| d.mobile && d.builder && !d.is_armed() && (d.can_resurrect || d.can_reclaim))
+                    .map(|d| (e.id, e.pos, d))
+            })
+            .collect();
+        let mut at_work: BTreeMap<i32, Vec<(f32, f32)>> = BTreeMap::new();
+        for (id, at, wd) in workers {
+            let rez = if wd.rez_speed > 0.0 { wd.rez_speed } else { wd.build_speed };
+            let work: Vec<(f32, f32)> = g
+                .features_in(at, wd.build_distance, |_| true)
+                .into_iter()
+                .filter_map(|wf| {
+                    g.feature_facts(wf)?;
+                    let raised = self
+                        .def(g.feature_rez_def(wf))
+                        .filter(|_| wd.can_resurrect && rez > 0.0)
+                        .map(|ud| (ud.build_time / rez, ud.value(ev)));
+                    raised.or_else(|| {
+                        let ((m, e, t, left), _) = g.feature_held(wf)?;
+                        (wd.can_reclaim && wd.reclaim_speed > 0.0).then(|| (t * left / wd.reclaim_speed, (m + e / ev) * left))
+                    })
+                })
+                .collect();
+            if !work.is_empty() {
+                at_work.insert(id, work);
+            }
+        }
+        FightRead { raise, quiet, at_work }
     }
 
     /// Each slow update, every army unit's target chosen by us: the enemy in reach whose threat to our army (damage a
     /// second, a resurrector's raised value a second) over the seconds to kill it is highest, fire already given counted;
     /// a target is sent only when the pick changes, and the unit's steps (strafing, out of reach) are set
     fn micro(&mut self, g: &mut Game, read: FightRead) {
-        let FightRead { raise, quiet } = read;
+        let FightRead { raise, quiet, .. } = read;
         let dt = SLOW as f32 / FPS;
         let mut steps: Vec<(i32, Vec3, String)> = Vec::new();
         // the steps that close on a foe the unit can't fire at from where it stands, and that foe: sent as an attack on it
@@ -6693,6 +6930,7 @@ impl Brain {
         }
         for id in gone {
             self.world.enemies.remove(&id);
+            self.landed.remove(&id);
             // the ground a guessed building was held to take is free again
             g.falls(id);
             self.world.enemy_gen += 1;
@@ -6706,6 +6944,16 @@ impl Brain {
     /// killed (`post_book`, `hit_book`), and a raid party's target extractor killed is logged with its nearest member
     pub fn on_enemy_destroyed(&mut self, g: &Game, e: i32) {
         self.wreck_gen += 1;
+        // its metal destroyed, shared among our kinds by the damage each landed on it (`did`)
+        if let Some(on) = self.landed.remove(&e) {
+            let vd = self.world.enemies.get(&e).map_or(-1, |x| x.def);
+            let all: f32 = on.iter().map(|x| x.1).sum();
+            if let Some(m) = self.def(vd).map(|v| v.value(self.defs.e_per_m)).filter(|_| all > 0.0) {
+                for (k, hp) in on {
+                    self.did.entry((k, vd)).or_default().0 += m * hp / all;
+                }
+            }
+        }
         // a runner dead runs no more (`ran`)
         self.ran.remove(&e);
         // a gun of theirs less may open a look to an eye that waits for one (`eye_wait`)

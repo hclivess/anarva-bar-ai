@@ -162,6 +162,14 @@ impl Brain {
                 // `lab:armalab@2712,2664 ... left=11` at one builder's pace with metal banked 1596-2349 at 11-13 min and
                 // 26 builders; BARb's advanced lab at 13:39)
                 let spare = self.spare_bp(bid, pos, d);
+                // - and a lab of the tier above ours at the build power the tier decision stood it at (`decided`: every
+                // mobile builder of ours, `stands`), as a player puts the commander and the constructors on the advanced
+                // lab: the side's one decision, weighed again here at this builder's own power alone. The decision read
+                // `paid in 45 s, one builder stands it in 90 s` while each Construction Vehicle asked read the
+                // Advanced Vehicle Plant `late[walk=17 build=337 h=325 bp=90]`, and the towers the threat added to the
+                // decision were built in its place, 6 Light Laser Towers and 3 Beamers 7:13-8:53 with both stores full
+                // and 5,301 metal thrown by 13:00 (sim gn3 f=13051-16366; the plant begun only at 10:07)
+                let spare = if self.tier_above(d) { spare.max(self.team_bp() - b.build_speed) } else { spare };
                 let tb = self.build_secs(eco, b.build_speed + spare, d) * (1.0 - done_part);
                 let left = (h - tt - tb).max(0.0);
                 // one balance: the stock spread over the time left joins what the forecast's jobs leave unspent (below),
@@ -512,6 +520,36 @@ impl Brain {
 }
 
 impl Brain {
+    /// Whether `d` is a lab of a tier above every lab of ours that stands (the game's `techlevel`, whole tiers as
+    /// `decided` reads them): the tier decision's lab, its frame too, which the builders after the first finish
+    pub(crate) fn tier_above(&self, d: &Def) -> bool {
+        let tier = |d: &Def| d.param("techlevel").and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(1.0).floor();
+        d.factory
+            && !d.mobile
+            && tier(d)
+                > self
+                    .world
+                    .own
+                    .values()
+                    .filter(|o| o.done)
+                    .filter_map(|o| self.def(o.def))
+                    .filter(|q| q.factory && !q.mobile)
+                    .map(tier)
+                    .fold(0.0, f32::max)
+    }
+
+    /// The build power of every mobile builder of ours that stands: the power `decided` stands the next tier's lab at
+    pub(crate) fn team_bp(&self) -> f32 {
+        self.world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .filter_map(|o| self.def(o.def))
+            .filter(|d| d.build_speed > 0.0 && d.speed > 0.0)
+            .map(|d| d.build_speed)
+            .sum()
+    }
+
     /// The build power that helps a build of `d` at `pos` besides the builder `bid`'s own: every builder of ours with no job
     /// of its own (they help the nearest unfinished building, as a player puts every spare constructor on the advanced lab;
     /// rs078: `lab:armalab@2712,2664 ... left=11` at one builder's pace with metal banked 1596-2349 at 11-13 min and 26
