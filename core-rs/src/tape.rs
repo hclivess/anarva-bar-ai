@@ -299,6 +299,11 @@ pub fn start_record(
     // every def fact once, before frame 0: the tape then answers a hosted AI (BARb in memory) as the engine would, not
     // only the facts the core asks (`tape_gen::read_defs`); live only, a replay never asks them
     let s = std::time::Instant::now();
+    // a read at the start's event, as the brain's own setup (`engine::start`): outside both, its 236,048 questions were
+    // counted unbound and outside the world read, and the stop gates ended v1a56 at 0:13 (memory records no tape and never
+    // asked them)
+    let _cause = crate::cause::Bound::new(Some(crate::cause::Cause { topic: crate::ffi::events::EVENT_INIT, unit: -1, frame: -1 }));
+    let _reader = crate::cause::Reader::new();
     // SAFETY: the engine's table is set (`REAL`) and this AI's tape is open
     unsafe { crate::tape_gen::read_defs(id) };
     with(id, |t| {

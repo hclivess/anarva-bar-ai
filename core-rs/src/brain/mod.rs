@@ -2508,16 +2508,20 @@ impl Brain {
         let prev = crate::tape::scope_enter("w.econ");
         g.begin_read();
         g.read_econ();
-        // where the game put us against where we asked (asked once, at the first world read)
+        // where the game put us against where we asked (asked once, at the first world read). The engine places the
+        // commander within a ground square of the point sent (v1a52-v1a56: (1251,2701) placed (1250,2700), (852,2392)
+        // placed (851,2392)); a refused start is the box's default, far off. Read as refused at over a square: v1a56 was
+        // stopped at 0:13 on a 1-elmo move
         if let Some(p) = self.start_sent.take() {
             let at = g.start_pos();
+            const SQUARE: f32 = 8.0;
             g.log(&format!(
                 "[ANV-START] placed ({:.0},{:.0}) sent ({:.0},{:.0}){}",
                 at.x,
                 at.z,
                 p.x,
                 p.z,
-                if at.d2(&p) > 1.0 { " REFUSED" } else { "" }
+                if at.d2(&p) > SQUARE { " REFUSED" } else { "" }
             ));
         }
         g.read_queues();

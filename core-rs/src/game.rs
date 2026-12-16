@@ -1781,7 +1781,10 @@ impl Game {
         let offline = crate::build::offline_vents();
         // the list's first entry stands for no kind (the engine's ids begin at 1): asked, it was five questions without an
         // answer in every simulated game (vt4), which its `unanswered` gate stops at
-        for d in defs.all.iter().filter(|d| !d.mobile && d.id > 0) {
+        // only the kinds read (`Defs::load`: the setup's factions' trees): the others stand in the list unnamed and of no
+        // size, and asked here they were the engine's yard written into a buffer of none (v1a55 crashed at the start;
+        // v1a56chk logged 12 of them as `[ANV-YARD]  yard=196 footprint=0x0`)
+        for d in defs.all.iter().filter(|d| !d.mobile && d.id > 0 && !d.name.is_empty()) {
             let n = (d.xsize * d.zsize).max(0);
             // the engine's size first (a null buffer answers it, as BARb's wrapper asks), then a buffer of that size: one
             // of our footprint's size was written past and the engine crashed in this call at the AI's start, before
