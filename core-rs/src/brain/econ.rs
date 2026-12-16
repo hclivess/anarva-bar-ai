@@ -2872,6 +2872,14 @@ impl Brain {
                 if !e.los && !e.radar {
                     return (d.id, e.pos, self.world.reach(e.id, d), 0.0);
                 }
+                // seen standing: where it stands, over its reach, until it moves (a move ends `stood`, and the plans read
+                // it again). Sent on its tour as one walking, the Gator #1141 standing at (1340,3270) 5970-6120 read as
+                // 15 s from the extractor at (1872,1904), 1,490 off, and as gone 48 s from the spot beside it at
+                // (1200,3328), where it had just killed ours: the Construction Vehicle #1133 was sent there, the frame
+                // shot, and 4 builds ordered in 33 s, none finished (sim js4 f=6318-7294, the unfinished stop at 4:03)
+                if e.stood() {
+                    return (d.id, e.pos, self.world.reach(e.id, d), 0.0);
+                }
                 (d.id, e.pos, self.world.reach(e.id, d) + e.uncertainty(&self.defs, g.frame, fastest), d.speed.max(f32::EPSILON))
             })
             .collect()

@@ -1783,8 +1783,18 @@ impl Game {
         // answer in every simulated game (vt4), which its `unanswered` gate stops at
         for d in defs.all.iter().filter(|d| !d.mobile && d.id > 0) {
             let n = (d.xsize * d.zsize).max(0);
-            let mut y = vec![0i16; n as usize];
-            let got = cb!(self, UnitDef_getYardMap, d.id, 0, y.as_mut_ptr(), n);
+            // the engine's size first (a null buffer answers it, as BARb's wrapper asks), then a buffer of that size: one
+            // of our footprint's size was written past and the engine crashed in this call at the AI's start, before
+            // frame 0 (v1a55, the first real game of `sites_load`; the tape answers it in memory, which never wrote)
+            let len = cb!(self, UnitDef_getYardMap, d.id, 0, std::ptr::null_mut(), 0).max(0);
+            // a yard not of the footprint's size is logged, once a kind at the start: the build rule reads a yard by
+            // the footprint
+            if len != n && len > 0 {
+                self.log(&format!("[ANV-YARD] {} yard={len} footprint={}x{}", d.name, d.xsize, d.zsize));
+            }
+            let mut y = vec![0i16; len.max(n) as usize];
+            let got = if len > 0 { cb!(self, UnitDef_getYardMap, d.id, 0, y.as_mut_ptr(), len) } else { 0 };
+            y.truncate(n as usize);
             let yard = if got == n {
                 y.iter().map(|&x| x as u8).collect()
             } else if offline.is_some() {
