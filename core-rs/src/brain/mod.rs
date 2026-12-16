@@ -3825,7 +3825,20 @@ impl Brain {
     /// the `[ANV-RULED]` log: logged on the sight alone, sims jr0 and jr4 named their real start ruled out at 19:13-19:23
     /// while their Vehicle Plant stood 425 inside the look and was seen
     fn rules_out(&self, l: &Vec3, r: f32, p: &Vec3, reach: f32) -> bool {
+        let reach = reach + self.their_lab_walk();
         army::look_holds(l, r, p, reach) && !self.their_built.values().any(|&(b, _, lab)| lab && b.d2(p) < r + reach)
+    }
+
+    /// How far their commander walks from its start before it lays its first lab: their first lab stands within its
+    /// build reach of where it then stands, not of its start. A player reads the opponent's opening by their own: their
+    /// lab is laid no sooner than our best order lays ours (`plan_lab`, less the lab's build: taken whole, as the
+    /// longest walk it allows), at their commander's pace. Taken as the start's build reach alone, a look that held
+    /// (6916,652) with its 145 around it and saw nothing ruled out their real start (6899,684) at 2:58: their commander
+    /// had walked to (7107,738) and its Vehicle Plant stood ~290 from its start, outside the look (sim yd3 on the v1a57
+    /// tape, f=5355); in sim jq3 their lab stood 344 from its start. No plan yet, no start is ruled out
+    pub(crate) fn their_lab_walk(&self) -> f32 {
+        let speed = self.defs.get(self.their_com).map_or(0.0, |c| c.speed);
+        self.plan_lab.get().map_or(f32::INFINITY, |t| speed * t)
     }
 
     /// Every start of theirs a new look rules out, logged once (`[ANV-RULED]`): the stop gate `ruledout` reads it
@@ -3837,6 +3850,7 @@ impl Brain {
             return;
         }
         let reach = self.defs.get(self.their_com).map_or(0.0, |c| c.build_distance);
+        let shown = reach + self.their_lab_walk();
         self.ruled.0.resize(self.their_starts.len(), false);
         let mut marked = std::mem::take(&mut self.ruled.0);
         for (l, r, _) in self.army.looked.iter().filter(|x| x.2 > self.ruled.1) {
@@ -3849,7 +3863,7 @@ impl Brain {
             }
             if !out.is_empty() {
                 g.log(&format!(
-                    "[ANV-RULED] f={} look=({:.0},{:.0}) r={r:.0} reach={reach:.0} starts:{out}",
+                    "[ANV-RULED] f={} look=({:.0},{:.0}) r={r:.0} reach={shown:.0} starts:{out}",
                     g.frame, l.x, l.z
                 ));
             }
@@ -3901,7 +3915,7 @@ impl Brain {
             .collect();
         let in_box: Vec<(Vec3, f32)> = st_all.iter().copied().filter(|(p, _)| boxed(p)).collect();
         // a start is ruled out by a look over it that found no lab of theirs near it: their first lab stands within
-        // their commander's reach of their start (BARb's and a player's), so a start with none is not their base,
+        // their commander's reach of where it walked before laying it (`their_lab_walk`), so a start with none is not their base,
         // whatever else stands there (gate10 f=11917: a look at (6626,1812) saw towers, extractors and a radar and no
         // lab; read open for those, it became their base, 1,130 from (6899,684)). One that saw a lab there keeps it open
         // (rs226: their real base (32,1952) found by a look at f=8850, then ruled out by that same look)

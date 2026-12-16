@@ -4568,7 +4568,8 @@ impl Brain {
         } else {
             self.their_starts
                 .iter()
-                .filter(|(_, p)| !self.army.looked.iter().any(|(l, r, _)| look_holds(l, *r, p, reach)))
+                // with their commander's walk before its lab (`their_lab_walk`): the same rule as their base's
+                .filter(|(_, p)| !self.army.looked.iter().any(|(l, r, _)| look_holds(l, *r, p, reach + self.their_lab_walk())))
                 // a start within their commander's build reach of a lab seen is that player's: found
                 .filter(|(_, p)| !labs.iter().any(|(_, l)| l.d2(p) < reach))
                 .copied()
@@ -4580,11 +4581,13 @@ impl Brain {
             let speed = sd.speed;
             if !lab_seen {
                 // the starts a look from p holds whole with their build reach (the rule above)
-                let out = los - reach;
+                // (none held whole while their commander's walk is longer than the sight: then each start for itself,
+                // the look at it the likeliest)
+                let out = (los - reach - self.their_lab_walk()).max(0.0);
                 let mut gains = gains.borrow_mut();
                 let gain = gains.entry(los.to_bits()).or_insert_with(|| {
                     left.iter()
-                        .map(|&(_, p)| (left.iter().filter(|(_, q)| q.d2(&p) < out).map(|(v, _)| v).sum(), p))
+                        .map(|&(_, p)| (left.iter().filter(|(_, q)| q.d2(&p) <= out).map(|(v, _)| v).sum(), p))
                         .collect()
                 });
                 // every guessed start looked at and a player still unfound: the box is searched as below (a guess can be

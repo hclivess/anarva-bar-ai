@@ -13232,17 +13232,21 @@ pub struct RaidWay {
 }
 
 impl RaidWay {
-    /// How near a tower at `at` stands to this building's raid way (its stand and the walk up to it), when within
-    /// `range`: a tower of any kind reaching that far or farther stands in the way, so one answer a site
-    /// serves every tower kind weighed there
+    /// How near a tower at `at` stands to this building's raid way, when within `range`: to where the raider stands to
+    /// fire, or to its last stretch up to there, the steps that lie within `range` of that stand. A tower of any kind
+    /// reaching that far or farther fights the raider while it closes and while it fires, so one answer a site serves
+    /// every tower kind weighed there. Read along the whole walk from their base, a tower anywhere on the raider's way
+    /// counted as guarding the building at its end, though the raider walks through its reach in seconds and fires from
+    /// beyond it: the commander's second plan put a Light Laser Tower at mid-map (3712,3200), 2,900 from the extractor
+    /// at (800,2400) it was to guard, with a Solar Collector beside it, the lab dropped, and the metal spilled at 2:00
+    /// (v1a57 f=318 `tower:armllt@3712,3200 covers=1`, its twin in memory the same)
     pub fn near(&self, at: Vec3, range: f32) -> Option<f32> {
-        let dx = (self.lo.0 - at.x).max(at.x - self.hi.0).max(0.0);
-        let dz = (self.lo.1 - at.z).max(at.z - self.hi.1).max(0.0);
-        if (dx * dx + dz * dz).sqrt() > range + 1.0 {
+        if self.stand.d2(&at) > 2.0 * range + 1.0 {
             return None;
         }
+        let from = self.walk.iter().position(|p| p.d2(&self.stand) <= range).unwrap_or(self.walk.len().saturating_sub(1));
         // to the steps, not only the points they join: those stand about 256 elmos apart (`raid_paths`)
-        let d = path_near(&self.walk, at).0;
+        let d = path_near(&self.walk[from..], at).0;
         (d <= range).then_some(d)
     }
 }

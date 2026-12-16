@@ -503,8 +503,15 @@ impl Brain {
             .filter_map(|q| self.def(q.def).filter(|qd| qd.builder && qd.mobile))
             .flat_map(|qd| qd.options.iter())
             .filter_map(|&t| self.def(t))
-            .filter(|t| !t.mobile && t.make_e > 0.0 && t.cost_m > 0.0)
-            .map(|t| eco.cost(t) / t.make_e)
+            // what it makes, its negative upkeep with it (`energy_rate`): a Solar Collector's 20 energy a second is an
+            // upkeep of -20, its `make_e` 0. Read from `make_e` alone, no producer the commander can build counted, energy
+            // could never be bought, and a lab whose energy the next jobs had taken read `eFree=0.0 eBought=0 made=0
+            // v=-624`: the Vehicle Plant fell out of the commander's plan at f=318 and was never built, metal spilled at
+            // 2:00 (v1a57; its twin in memory the same; the same-map winners' plant up at 1:09-1:21)
+            .filter_map(|t| {
+                let e = crate::brain::econ::energy_rate(t, g);
+                (!t.mobile && e > 0.0 && t.cost_m > 0.0).then(|| eco.cost(t) / e)
+            })
             .fold(f32::INFINITY, f32::min);
         if !per_e.is_finite() {
             return (made_free, e_free, 0.0);
