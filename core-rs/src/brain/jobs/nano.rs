@@ -562,7 +562,14 @@ impl Brain {
             // the commander's stand at the lab is charged as its builds are (`help_risk`; sim vw2: the lab it was sent to
             // guard stood under siege, and its help carried no risk)
             let more = more.map(|v| v - self.help_risk(g, eco, bid, q.pos, left)).filter(|v| *v >= 0.0).map(|v| {
-                let short = self.help_short(g, eco, o, b, q.id, tt, de * (flow / dm.max(f32::EPSILON)).min(1.0));
+                // its energy drawn as the engine draws it: at the builder's whole power while the metal store and income
+                // pay its metal, not at the share of it no other job spends (`flow`, which prices what the help adds).
+                // Asked at that share, the commander's help to the Vehicle Plant's Pincer read `short=0` on `eFree=90.1`
+                // with 442 metal in store; it drew 230 energy a second against 240 made and the store went 1,227 -> 0
+                // in 12 s (sim ye2 f=8613-8955, the stall stop at 4:58)
+                let secs = crate::brain::army::REDECIDE_FRAMES as f32 / crate::brain::FPS;
+                let paid = (eco.m_cur - owed).max(0.0) / secs + (eco.m_inc - (eco.spend_m - o.spend)).max(0.0);
+                let short = self.help_short(g, eco, o, b, q.id, tt, de * (paid / dm.max(f32::EPSILON)).min(1.0));
                 let (side, taker) = lead.map_or((0.0, None), |l| self.side_loss(g, bid, l, tt + left));
                 let taker = taker.map_or("none".to_string(), |(u, t)| format!("#{u}@{t:.0}"));
                 LabHelp {
