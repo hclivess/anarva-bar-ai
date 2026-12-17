@@ -525,6 +525,87 @@ def sims():
     return ["sim/" + os.path.basename(os.path.dirname(os.path.dirname(p))) for p in logs[:40]]
 
 
+GAMES_PER_VERSION = 4   # owner, 2026-12-17: "yes you should play one version at least 4 times, set it in stone" (CLAUDE.md)
+_CODE = {}              # real run -> (code.json mtime, commit)
+
+
+def _commit(run):
+    """The commit a real run played (`runs/<run>/code.json`, written by swing.py), read once per file change."""
+    q = os.path.join(ROOT, "runs", run, "code.json")
+    try:
+        mt = os.path.getmtime(q)
+    except OSError:
+        return None
+    hit = _CODE.get(run)
+    if hit and hit[0] == mt:
+        return hit[1]
+    try:
+        with open(q, encoding="utf-8") as fh:
+            c = (json.load(fh).get("commit") or "")[:7] or None
+    except (OSError, ValueError):
+        c = None
+    _CODE[run] = (mt, c)
+    return c
+
+
+def _sim_version(name):
+    """An in-memory game's version and seed from its folder's name: `seed_<version>_<seed>` or `<version>_<seed>`
+    (play.rs runs named by the seed loop, e.g. seed_od63_7, cal4_0); a name without a seed is a version of one game."""
+    m = re.match(r"^(?:seed_)?(.+?)_(\d+)$", name)
+    return (m.group(1), int(m.group(2))) if m else (name, None)
+
+
+def version(run):
+    """This run's version and every game it has played, so no version is judged on fewer than 4 games (owner,
+    2026-12-17: "yes you should play one version at least 4 times, set it in stone"; "make the new rule somehow
+    reflect on http://localhost:8790/"). A version in memory is its build (the folders' common name, seeds after the
+    last `_`); a real one is its commit (`code.json`). `compared`: every other version in memory that played the same
+    seeds, with the seeds both played: a comparison holds only over 4 or more shared seeds (od62 against od63 over
+    seeds 0-9: a 0.73 trade against 0.78, but one loss against four). On the page the *Version* card; in the API
+    `/api/view/version`; a version short of 4 games is a flag."""
+    if not run:
+        return None
+    if run.startswith("sim/"):
+        ver, _seed = _sim_version(run[4:])
+        by = {}
+        try:
+            names = [e.name for e in os.scandir(os.path.join(ROOT, "runs", "sim")) if e.is_dir()]
+        except OSError:
+            names = []
+        for nm in names:
+            v, sd_ = _sim_version(nm)
+            if os.path.exists(os.path.join(ROOT, "runs", "sim", nm, "g00", "infolog.txt")):
+                by.setdefault(v, []).append((sd_, "sim/" + nm))
+        mine = sorted(by.get(ver, []), key=lambda x: (x[0] is None, x[0] or 0))
+        seeds = {x[0] for x in mine if x[0] is not None}
+        compared = []
+        for v, gs in by.items():
+            common = sorted(seeds & {x[0] for x in gs if x[0] is not None})
+            if v != ver and common:
+                compared.append({"version": v, "seeds": common, "n": len(common),
+                                 "ok": len(common) >= GAMES_PER_VERSION})
+        compared.sort(key=lambda c: -c["n"])
+        games = [{"run": r, "seed": sd_, "result": outcome(r)} for sd_, r in mine]
+        kind = "memory"
+    else:
+        ver = _commit(run)
+        if not ver:
+            return {"version": None, "kind": "real", "games": [], "n": 0, "need": GAMES_PER_VERSION, "ok": False,
+                    "compared": [], "why": "no code.json: the commit it played is unknown"}
+        try:
+            names = [e.name for e in os.scandir(os.path.join(ROOT, "runs")) if e.is_dir() and e.name != "sim"]
+        except OSError:
+            names = []
+        games = [{"run": r, "seed": None, "result": outcome(r)} for r in sorted(names) if _commit(r) == ver]
+        compared = []
+        kind = "real"
+    done = [g for g in games if g["result"]]
+    return {"version": ver, "kind": kind, "games": games, "n": len(done), "playing": len(games) - len(done),
+            "need": GAMES_PER_VERSION, "ok": len(done) >= GAMES_PER_VERSION,
+            "wins": sum(g["result"] == "win" for g in done), "losses": sum(g["result"] == "loss" for g in done),
+            "compared": compared}
+
+
 _MEMO = {}            # run -> (stamp, data, flags): what every route of the page and the API answers from
 _LOCKS = {}           # run -> its lock: requests arriving together wait for one working-out, never start their own
 _LOCK = __import__("threading").Lock()
@@ -757,7 +838,7 @@ def _data(run):
     return {"run": run, "runs": names, "status": status, "result": result, "notes": notes(run), "swing": head, "pts": rows, "totals": totals, "statsrc": statsrc, "checks": checks, "army": army,
             "units": units, "uframe": uframe, "starts": starts, "sides": sd, "of": of, "anarvas": n_anv, "hasmap": mapfile(run) is not None, "tiers": tiers(run, sd), "dmg": damage(run), "wtiers": winner_tiers(mapname(run)), "topics": topics(run), "stances": stances(run, text, dec["names"]), "tape": tape(run), "issues": issue_view(run, text, rows, result, sd),
             "map": mapname(run), "maps": {r: mapname(r) for r in names}, "outcomes": {r: outcome(r) for r in names},
-            **dec}
+            "version": version(run), **dec}
 
 
 _TL = {}
@@ -1938,6 +2019,18 @@ def flags(D):
                 out.append({"part": "issues " + iss, "what": f"{title} below every same-map winner",
                             "evidence": f"ours {ov[-1]:g} against {min(wv):g}-{max(wv):g}", "when": f"{m}:00"})
                 break
+    # a version judged on fewer than 4 games, or set against another over fewer than 4 shared seeds (owner, 2026-12-17:
+    # "yes you should play one version at least 4 times, set it in stone"; od63's first seeds 0-9 read better in trade
+    # and worse in results against od62)
+    V = D.get("version") or {}
+    if V and not V.get("ok"):
+        out.append({"part": "version", "what": f"version {V.get('version')} played {V.get('n', 0)} of {V.get('need')} games: no verdict yet",
+                    "evidence": V.get("why") or f"{V.get('wins', 0)} won, {V.get('losses', 0)} lost, {V.get('playing', 0)} playing",
+                    "when": ""})
+    for c in V.get("compared") or []:
+        if not c["ok"]:
+            out.append({"part": "version", "what": f"compared with {c['version']} over {c['n']} shared seeds, under {V.get('need')}",
+                        "evidence": "seeds " + ",".join(map(str, c["seeds"])), "when": ""})
     # every gate (stop, decision, issue) on this game, judged once in gate_view: a stop gate's failure ends a game
     for tool, gate, when, what, ev in (D.get("gates") or {}).get("faults") or []:
         out.append({"part": f"{tool} gate", "gate": gate, "what": what, "evidence": ev, "when": when})

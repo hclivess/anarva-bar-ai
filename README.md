@@ -1194,6 +1194,7 @@ its looks or more (stance thrash), any look whose guard posts held more units th
 *Busiest part* and *All parts*), and every issue topic below every same-map 1v1 winner at 5, 10 or 15 minutes), `/api/view/<key>`
 (one key of `data.json`, dotted to reach inside one: `stances.raids`; `?at=m:ss` cuts its time rows there), `/api/text/<tool>` (an overview tool's kept text;
 `?fresh=1` runs a Python one again) and `/api/log/<TAG>`. The page shows the flags as *What is wrong*.
+`/api/view/version` is the version the game belongs to and every game it played (`version()`): in memory the build, read from the folder's name (`seed_<version>_<seed>` or `<version>_<seed>`), with every other version that played the same seeds and how many; in real games the commit in `code.json`. A version with fewer than 4 finished games, or compared with another over fewer than 4 shared seeds, is a flag (`version`): no version is judged on fewer than 4 games (owner, 2026-12-17). The page shows it as the *Version* card above *Gates*.
 `/api/view/gates` is every gate on the game (`gate_view`, judged by `gates_back.judge`, the same as the backward run):
 a row per gate with its tool, its kind (*ends the game*, *held at 0*, *ratchet*, *issue*), this game's result
 (`fail`, `blind` or `pass`), when it first failed, what and the evidence, and how many real and in-memory games fail it

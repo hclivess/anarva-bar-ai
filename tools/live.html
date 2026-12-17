@@ -435,7 +435,7 @@ function render(D){
  NM={us:(D.sides&&D.sides.us.short)||'Anarva',them:(D.sides&&D.sides.them.short)||'enemy',guess:'guess'};
  if(NM.us===NM.them){NM.us+=' (ours)';NM.them+=' (theirs)'}
  // the gates first, under the tiles: what ended or would end this game (owner, 2026-12-11)
- const gb=$('#gatebox'),gh=gateCard(D);if(gb.dataset.k!==gh){gb.innerHTML=gh;gb.dataset.k=gh}
+ const gb=$('#gatebox'),gh=versionCard(D)+gateCard(D);if(gb.dataset.k!==gh){gb.innerHTML=gh;gb.dataset.k=gh}
  $('#vs').textContent=D.sides?`${D.sides.us.name} vs ${D.sides.them.name}`:'';
  $('#h1').firstChild.textContent=(D.sides?D.sides.us.short:'Anarva')+' ';
  $('#sidelegend').innerHTML=`<span><i style="background:var(--us)"></i>${esc(NM.us)}</span><span><i style="background:var(--them)"></i>${esc(NM.them)}</span>`+(D.anarvas>1?'':`<span><i class="dash"></i>our guess of their army</span>`);
@@ -798,6 +798,16 @@ let stKey='';
 // every gate on this game and across every finished game (owner, 2026-12-11: "the gates are not represented well on"
 // the page): this game's verdict per gate (a stop gate ends the game), when and why it failed, and how many real and
 // in-memory games fail it (tools/gates_back.py); the same as /api/view/gates
+// the version this game belongs to and its games: no version is judged on fewer than 4 (owner, 2026-12-17: "yes you
+// should play one version at least 4 times, set it in stone"); the same as /api/view/version
+function versionCard(D){const V=D.version;if(!V||!V.version)return '';
+ const dot=r=>`<span style="color:${r==='win'?'var(--good)':r==='loss'?'var(--bad)':'var(--fg)'}">${r==='win'?'●':r==='loss'?'●':'○'}</span>`;
+ const games=V.games.map(g=>`<a href="/?run=${encodeURIComponent(g.run)}">${dot(g.result)} ${g.seed!=null?'seed '+g.seed:esc(g.run)}</a>`).join(' · ');
+ const cmp=(V.compared||[]).slice(0,6).map(c=>`<span style="color:${c.ok?'var(--good)':'var(--bad)'}">${esc(c.version)} over ${c.n} shared seed${c.n===1?'':'s'}</span>`).join(', ');
+ return `<div class=card style="grid-column:1/-1"><h2>Version ${esc(V.version)} <span style="color:${V.ok?'var(--good)':'var(--bad)'}">${V.n} of ${V.need} games${V.ok?'':': no verdict yet'}</span> · ${V.wins} won, ${V.losses} lost${V.playing?`, ${V.playing} playing`:''}</h2>`+
+  `<p>every version is played at least ${V.need} times before it is kept, taken out or compared; compared versions play the same seeds (CLAUDE.md) · ${V.kind==='memory'?'in memory':'real games, by commit'} · <a href="/api/view/version?run=${encodeURIComponent(D.run)}">/api/view/version</a></p>`+
+  `<p>${games}</p>${cmp?`<p>shares seeds with: ${cmp}${V.compared.length>6?` and ${V.compared.length-6} more`:''}</p>`:''}</div>`}
+
 function gateCard(D){const G=D.gates;if(!G||!(G.rows||[]).length)return '';
  const R=G.rows,nf=R.filter(r=>r.result==='fail'),nb=R.filter(r=>r.result==='blind'),np=R.filter(r=>r.result==='pass');
  const hard=nf.filter(r=>r.kind==='ends the game');
