@@ -18,9 +18,9 @@ minutes, against od62 (trade 0.821, 6 won, 2 lost):
   result is seed drift, not the change.
 - **od65, `outclassed` counting only their kinds that can hit ours**: the Air Plant's Thunders read `outclassed` against
   Catapults that can't shoot air (seed_od62_7 f=28743). Trade 0.495, 1 won and 9 lost, Catapult kills of ours 597.
-  Bombers went only from 32 to 41. The change mostly reopened tier-1 ground kinds once their top tier that can hit
-  them was gone from sight (`can_hit` leaves out bombs and the D-gun): seed 2 made Peewees, Flashes and Fleas beside the
-  tier-2 labs.
+  Bombers went only from 32 to 41. Seed 2 made Pawns, Blitzes and Ticks beside the tier-2 labs; the likely cause, not
+  yet read in the log, is that `can_hit` leaves out bombs and the D-gun, so a tier-2 kind of theirs that only bombs no
+  longer outclassed our tier-1 ground kinds.
 
 Lesson: a Catapult is answered by what reaches it, a unit closing the 1,350 or a plane, not by our guns standing in
 place. The `outclassed` fix belongs on the air's kinds alone, if at all.
