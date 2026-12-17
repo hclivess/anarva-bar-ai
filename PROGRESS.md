@@ -6,6 +6,23 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-17: a shooter known by its shells made an attack target: tried and taken out (sim od66); where Catapults fire from
+
+- **od66**: an armed unit of theirs heard by its shells, and unable to have left the body's sight since, became an attack
+  target like one on radar. Over seeds 0-19 the trade fell from 0.821 to 0.552 (4 won, 9 lost against 6 and 2), and
+  Catapults killed went from 29 to 4. The body went for every heard shooter from early on, 16-22 units at (4960,1616)
+  inside their guard, and Bulldogs died to Goliaths, Banishers and Shivas (seed_od66_9).
+- **Where the Catapults fire from** (od62, seeds 0-19, measured on the sim's truth: shooter position at each shot against
+  our radars' and their jammers' radii read from the tape). Catapults are the largest killer, 210,230 metal of ours,
+  before Goliaths' 161,407. Of 3.18M damage they dealt:
+  - 1.04M was fired from outside our radar;
+  - 0.64M from inside it, with no unit of ours within 10 s of reaching the Catapult;
+  - 1.06M from inside it, with a unit of ours within 10 s of its reach (its range plus 10 s of its walk);
+  - 0.43M from inside it, with a unit of ours already in reach.
+
+  So half of the damage is answerable by units already near, and the open question is why they don't close on it or fire.
+  Seed 7 alone holds 288k of that damage, at 26:00-30:00 with our army at 4,617 against their 18,887.
+
 ## 2026-12-17: fire on the ground at heard guns, and bombers let past `outclassed`: both tried and taken out (sim od64, od65)
 
 Both answer the Catapults, the largest killer of ours (361 kills over od62's 20 seeds, 29 Catapults killed). Seeds 0-19, 36
