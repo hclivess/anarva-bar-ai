@@ -429,7 +429,7 @@ impl Brain {
     }
 
     /// Our labs' door lanes, at the facing each was built with.
-    fn lanes(&self, g: &Game) -> Vec<Rect2> {
+    pub fn lanes(&self, g: &Game) -> Vec<Rect2> {
         self.world
             .own
             .values()
@@ -711,7 +711,10 @@ impl Brain {
         // gone (`wrecks_gone`). A wreck come or an enemy seen only takes ground; keyed by every death and every enemy seen
         // (`wreck_gen`, `enemy_gen`), a search that had found no Advanced Solar site out to 8,051 was walked again ring by
         // ring at each pick, 20.6 ms of a 37 ms frame (v1a04 replayed, f=34201)
-        let ground = (self.base_gen, self.wrecks_gone.get(), self.claims_ground());
+        // and a site the engine refused (`refused`) is no site: searched again, the same nearest square came back and the
+        // decide loop dropped it, the kind with no job for the rest of the game (v1a64: the commander's Solar at
+        // (648,2424) refused at f=1440; replayed, `armsolar:refused@776,2568` in every pick from f=4546)
+        let ground = (self.base_gen, self.wrecks_gone.get(), self.claims_ground(), self.refused.len());
         let failed = self
             .site_fail
             .borrow()
@@ -729,7 +732,7 @@ impl Brain {
         // counts it. Left out of the key, the site kept for the first builder's Solar was given to the next three in the
         // frames after its claim, four builders and the commander walking ~1,000 to one Solar at (904,3080) while the metal
         // store filled (sim gateU f=20821-20836, 2,266 metal thrown 11:30-13:00)
-        let taken = (self.base_gen, self.wreck_gen, self.lab_sites.borrow().len(), self.claims_ground());
+        let taken = (self.base_gen, self.wreck_gen, self.lab_sites.borrow().len(), self.claims_ground(), self.refused.len());
         let kept = self
             .site_ok
             .borrow()
@@ -860,11 +863,18 @@ impl Brain {
         SiteGround { lanes, groups, key, blocks, widths, walker }
     }
 
+    /// Whether the engine refused a build of `def` at `p` (`refused`, the order watch's `never held`): the site search
+    /// passes it by as it passes a lane, so the kind gets the next site (v1a64 f=1440, the Solar at (648,2424))
+    fn site_refused(&self, def: i32, p: Vec3) -> bool {
+        self.refused.iter().any(|r| r.1 == def && r.2.d2(&p) < 1.0)
+    }
+
     /// whether `p` still passes every test the search gave the site for `d` (`site_in`'s `fits`): off the lanes and
     /// grounds, on ground that takes it (`can_build_at`), and walling nothing in
     fn site_fits(&self, g: &Game, def: i32, d: &Def, sg: &SiteGround, p: Vec3) -> bool {
         let b = body(d, p, 0);
         !sg.lanes.iter().any(|l| l.overlaps(&b))
+            && !self.site_refused(def, p)
             && g.can_build_at(def, p, 0)
             && !(may_wall(&sg.blocks, &sg.groups, b, sg.walker) && self.walls_kept(sg.key, &sg.blocks, b, &sg.widths))
     }
@@ -882,7 +892,7 @@ impl Brain {
             let b = body(d, p, 0);
             may_wall(&blocks, &groups, b, walker) && self.walls_kept(key, &blocks, b, &widths)
         };
-        let open = |p: Vec3| !lanes.iter().any(|l| l.overlaps(&body(d, p, 0)));
+        let open = |p: Vec3| !lanes.iter().any(|l| l.overlaps(&body(d, p, 0))) && !self.site_refused(def, p);
         let clear = |p: Vec3| open(p) && !walls(p);
         // a square the ground refuses needs no flood: the ground's answer (worked out by us) is taken before
         // the walls (a flood of the base's chain, ~0.3 ms in a grown base). vs104 replayed 28:00: 115 floods in one
@@ -1222,18 +1232,29 @@ impl Brain {
         // up at 2:04 (sim gateR; the same-map winner's plant stands at (1344,2672) beside its extractor at (1328,2752),
         // 2026-11-23_20-29-12-133, 1:17). The ground is the largest extractor's footprint about the spot, the upgrade's too
         let spot_ground: Vec<Rect2> = self.spot_grounds(g);
+        // and a facing whose body stands in the door lane of a lab of ours is no site: that lab's units come out into its
+        // wall. Only its own lane was weighed (`blocked` below), never the lanes of the labs standing, which every other
+        // building is kept off (`site_ground`): v1a63 put the Bot Lab at (1056,2448) at 7:39, across the east door of the
+        // Vehicle Plant at (944,2448); the Construction Vehicle finished at 7:43 was boxed in its yard until 20:00
+        // (`[ANV-STUCK] out of reach` at (961,2449)), the plant's queued Blitz never began, and the plant made nothing
+        // from 8:00 until it was eaten at 24:25 while the metal store stood full (deep capture `ours-v1a63`)
+        let doors = self.lanes(g);
         cands.retain(|&(p, facing)| {
             let b = body(d, p, facing);
-            !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.walls_kept(key, &ours, b, &widths)
+            !spot_ground.iter().any(|s| s.overlaps(&b))
+                && !doors.iter().any(|l| l.overlaps(&b))
+                && !self.walls_kept(key, &ours, b, &widths)
         });
         if cands.is_empty() {
             if let Some(p) = self.site(g, def, at, radius) {
-                // (each facing off the spots too: `site` tested the body facing 0 alone)
+                // (each facing off the spots and the doors too: `site` tested the body facing 0 alone)
                 cands.extend(
                     (0..if air { 1 } else { 4 })
                         .filter(|&f| {
                             let b = body(d, p, f);
-                            !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.walls_kept(key, &ours, b, &widths)
+                            !spot_ground.iter().any(|s| s.overlaps(&b))
+                                && !doors.iter().any(|l| l.overlaps(&b))
+                                && !self.walls_kept(key, &ours, b, &widths)
                         })
                         .map(|f| (p, f)),
                 );
@@ -1303,6 +1324,11 @@ impl Brain {
         // the economy's order: refused if the builder was handed to another part (`chain`)
         if !self.chain(g, u, "job") {
             return -1;
+        }
+        // the dearer route to energy, counted and said (`dearer_energy`, the `dear` gate)
+        if let Some(why) = self.dearer_energy(g, def) {
+            self.dear.set(self.dear.get() + 1);
+            g.log(&format!("[ANV-DEAR] f={} #{u} {why}", g.frame));
         }
         g.build(u, def, pos, facing, opt)
     }

@@ -7,11 +7,84 @@ use crate::defs::Def;
 use crate::game::Game;
 
 impl Brain {
+    /// The owner's hard gate on the dearer route (2026-12-17, "add a new hard gate around this efficiency, chosing the
+    /// less efficient route triggers it"): an energy producer ordered while a builder of ours could put up another that
+    /// delivers an energy for less over what is left of the horizon (below). Answers the cheaper one and both rates, `None` when
+    /// this one is the cheapest we can build (or no producer). A producer that stands only where the map gives it a
+    /// place (a geothermal vent, water for a tide) is the cheaper route only where such a place is known: vents are not
+    /// counted, tides only with a stand read (`tide_sites`). v1a62: 163 Solars at 7.75 metal per energy a second,
+    /// 25,265 metal, where the Fusion gives it at 4.88 (3,660 for 750); v1a64-v1a66 42-59 Solars, 0-1 Fusion
+    pub(crate) fn dearer_energy(&self, g: &Game, def: i32) -> Option<String> {
+        let ev = self.defs.e_per_m;
+        let eco = self.eco_at.borrow().as_ref().map(|x| x.1.clone());
+        let h = self.horizon(g);
+        // each kind of builder once (its options are a fixed fact), not each builder
+        let kinds: Vec<&Def> = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done)
+            .map(|o| o.def)
+            .collect::<std::collections::BTreeSet<i32>>()
+            .into_iter()
+            .filter_map(|k| self.def(k))
+            .filter(|b| b.builder)
+            .collect();
+        // the metal for each energy a second it brings over what is left of the horizon: its cost at the side's prices
+        // (`Eco::cost`, the energy decision's own; at face before the first forecast) over the energy it delivers from
+        // when it stands - built by the fastest of our builders that can (`build_time / build_speed`) and not before
+        // its energy is in the store at what the store gains now (`e_cur`, `e_inc - dem_e`). At face alone od45 seed 0
+        // skipped every Solar for the Advanced Solar, whose 5,000 energy waited on ~100 energy a second (6 energy
+        // buildings in 15:46, lost); at the prices alone od45b the same, pE at the floor (0.017) while nothing was
+        // short, then each one waited (4 Solars, 11 Advanced Solars, lost 24:16)
+        // answers (metal per energy delivered, the second its build ends, the second its energy is in the store)
+        let per = |d: &Def| -> Option<(f32, f32, f32)> {
+            let er = energy_rate(d, g);
+            if er <= 0.0 || !d.weapons.is_empty() || d.factory || d.is_mex() {
+                return None;
+            }
+            let bp = kinds.iter().filter(|b| b.options.contains(&d.id)).map(|b| b.build_speed).fold(0.0f32, f32::max);
+            let build = if bp > 0.0 { d.build_time / bp } else { h };
+            let wait = eco.as_ref().map_or(0.0, |e| {
+                let short = (d.cost_e - e.e_cur).max(0.0);
+                let gain = e.e_inc - e.dem_e;
+                if short <= 0.0 { 0.0 } else if gain > 0.0 { short / gain } else { h }
+            });
+            let pays = er * (h - build.max(wait));
+            let cost = eco.as_ref().map_or_else(|| d.value(ev), |e| e.cost(d));
+            (pays > 0.0).then(|| (cost / pays, build, wait))
+        };
+        let d = self.def(def)?;
+        let mine = per(d)?;
+        let (best, bd) = kinds
+            .iter()
+            .flat_map(|b| b.options.iter().copied())
+            .filter_map(|o| self.def(o))
+            .filter(|o| !o.need_geo && (o.tidal_gen <= 0.0 || self.tide_sites.iter().any(|t| t.0 == o.id && !t.1.is_empty())))
+            // and only where it can stand: a kind whose site search found nothing (`site_miss`) is no route now
+            .filter(|o| !self.site_miss.borrow().contains(&o.id))
+            .filter_map(|o| per(o).map(|v| (v, o)))
+            .min_by(|a, b| a.0 .0.total_cmp(&b.0 .0).then(a.1.id.cmp(&b.1.id)))?;
+        (best.0 < mine.0).then(|| {
+            format!(
+                "{} at {:.4} metal per energy delivered (built in {:.0} s, its energy in {:.0} s) where {} gives it at {:.4} (built in {:.0} s, its energy in {:.0} s) h={h:.0}",
+                d.name, mine.0, mine.1, mine.2, bd.name, best.0, best.1, best.2
+            )
+        })
+    }
+
     /// An energy building: the energy it brings against what our spending will draw
     pub(crate) fn job_energy(&self, g: &Game, eco: &Eco, cx: &mut JobCtx, opt: i32, d: &Def) -> Then {
         let JobCtx { bid, o, b, h, ev, .. } = *cx;
         let out = &mut cx.out;
         let er = energy_rate(d, g);
+        // the dearer route is never taken (the `dear` gate, owner 2026-12-17): a producer giving an energy a second for
+        // more metal than another a builder of ours can put up is no job; the side's energy comes from the cheaper one.
+        // sim dear_0 (od44 + the gate): 131 dearer orders, Solars at 7.75 where the Advanced Solar gives 5.45 from 1:24,
+        // Advanced Solars at 5.45 where the Advanced Fusion gives 3.63 from 17:00
+        if er > 0.0 && self.dearer_energy(g, opt).is_some() {
+            return Then::NextOption;
+        }
         if er > 0.0 && d.weapons.is_empty() && !d.factory {
             // on land round our start; a tidal generator where it can stand, the nearest such water to the builder
             // (a frame of ours priced where it stands needs no free stand: `site` answers with its ground)
@@ -56,7 +129,7 @@ impl Brain {
                     let tb = self.build_secs(eco, b.build_speed + self.spare_bp(bid, self.home, d), d);
                     let ratio = if eco.dem_e > 0.0 { eco.dem_m / eco.dem_e } else { 0.0 };
                     let need = |cost: f32, price: f32| if er * price > 0.0 { cost / (er * price) } else { f32::INFINITY };
-                    let left = need(eco.cost(d), eco.p_e.max(eco.e_floor)).min(need(d.value(ev), ratio.max(eco.e_floor)));
+                    let left = need(eco.cost(d), eco.p_e.max(eco.floor_v())).min(need(d.value(ev), ratio.max(eco.e_floor)));
                     let walk = h - tb - left;
                     if !(walk >= 0.0) {
                         // no time left to walk: even built here it would not pay its cost within the horizon, so no
@@ -126,7 +199,7 @@ impl Brain {
             // the energy that fills the gap at the price of a second energy binds (`Eco::p_e_bind`): `short` holds its
             // share of the time already (sim shot5 f=32601: a Solar `v=-216` at `pE=0.017`, `short=79.8`, the stall at 18:28)
             // (the frame's risk where it stands and the commander's are priced below, for every job alike)
-            let v = (useful * eco.p_e_bind + (er - useful) * eco.e_floor) * left - eco.cost(d);
+            let v = (useful * eco.p_e_bind + (er - useful) * eco.floor_v()) * left - eco.cost(d);
             // at face: the metal it lets be spent, one for one
             let ratio = if eco.dem_e > 0.0 {
                 eco.dem_m / eco.dem_e
@@ -142,7 +215,7 @@ impl Brain {
                 face,
                 busy: tt + tb,
                 what: "energy",
-                note: format!("[er={er:.1} short={short:.1} spend_e={spend_e:.1} pE={:.3} bind={:.3} floor={:.3} left={left:.0} tt={tt:.0} tb={tb:.0} cost={:.0}]", eco.p_e, eco.p_e_bind, eco.e_floor, eco.cost(d)),
+                note: format!("[er={er:.1} short={short:.1} spend_e={spend_e:.1} pE={:.3} bind={:.3} floor={:.3} pM={:.2} left={left:.0} tt={tt:.0} tb={tb:.0} cost={:.0}]", eco.p_e, eco.p_e_bind, eco.floor_v(), eco.p_m, eco.cost(d)),
                 from: 0.0,
                 pair: None, risk: 0.0,
             });

@@ -161,7 +161,10 @@ its job list (`pick_jobs`) and the plans already played (`plan_seen`) kept; othe
    A wreck their resurrector can reach within the horizon (`their_rez_reach`: a seen one walks from where it is, an
    unseen kind seen before from their start; `t_rez=` in the log) is worth at least the unit it would raise
    (`Feature_getResurrectDef`, read once per wreck): left, it comes back as their army (vs106: 26 Graverobbers raised 113
-   units, 107 of them our losses, while every wreck read `deny=0`). When its value per second beats
+   units, 107 of them our losses, while every wreck read `deny=0`). The builder's risk (`risk=`, its parts `site= way= met=
+   turn= fire=`: at the wreck, on the walk, their towers) is its death's share of its stake, and the wreck's yield counts only
+   for the share it lives to take it (`v = v0 x (1 - risk/stake) - risk`): taken whole, 77 of 83 Farks were sent past their
+   Goliaths at `way=0.92` and shot on the walk (sims seed_od46_1, seed_od47_1). When its value per second beats
    the leading job's: `[ANV-RECLAIM] f= u= feature F at (x,z) v= t= rate= over <kind> rate=` (econ.rs:6471), a reclaim
    order, job `Reclaim`, one wreck at a time: the next wreck from where this one lies is weighed once for its rate (kept as
    the plan's `wreck_rate`) and ordered at the builder's idle, on the wrecks as they are then. The whole field queued at once

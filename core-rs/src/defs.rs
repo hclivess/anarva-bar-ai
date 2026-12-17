@@ -66,6 +66,17 @@ pub struct Weapon {
     pub arc: f32,
     /// the cone's centre in the unit's own axes (x right, z front; `UnitDef_WeaponMount_getMainDir`), forward when unread
     pub main_dir: [f32; 3],
+    /// the bits of the shots it fires at (`WeaponDef_getInterceptor`, the def's `interceptor`): an anti-nuke's rocket
+    /// stops a shot whose `targetable` shares a bit with them (Recoil `CWeapon::AutoTarget` / `CInterceptHandler`). 0 for
+    /// every other weapon. Every tape that read the defs whole (`tape_gen::read_defs`) holds it; one from before answers 0
+    pub interceptor: i32,
+    /// the radius it guards (`WeaponDef_getCoverageRange`, the def's `coverage`): a targetable shot landing inside it is
+    /// one it fires at (the Citadel's 2,000, v1a35's tape). 0 on a tape from before it was read: an anti-nuke then
+    /// guards nothing and is weighed at its cost
+    pub coverage: f32,
+    /// the bits an interceptor can stop it by (`WeaponDef_getTargetable`, the def's `targetable`): a nuke's missile (the
+    /// Apocalypse's and the Armageddon's 1, v1a35's tape). 0 on a tape from before it was read: no nuke known there
+    pub targetable: i32,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -294,8 +305,8 @@ fn weapon(g: &Game, wd: i32) -> Weapon {
     // an interceptor (`WeaponDef_getInterceptor`, the anti-nukes' rockets) fires at missiles in flight, never at a unit:
     // its damage counted against units, the sim's Fortitude anti-nuke shot our commander dead at (4097,1745) and a Juno
     // (rb2a f=48598, f=49244, the game lost at 27:22), and every read of dps or arms counted it as a tower
-    let intercepts = cb!(g, WeaponDef_getInterceptor, wd) != 0;
-    if intercepts {
+    let interceptor = cb!(g, WeaponDef_getInterceptor, wd);
+    if interceptor != 0 {
         damages.iter_mut().for_each(|d| *d = 0.0);
     }
     let stockpile = cb!(g, WeaponDef_isStockpileable, wd);
@@ -348,6 +359,13 @@ fn weapon(g: &Game, wd: i32) -> Weapon {
         // the def's own (no mount): all round, forward; a mount's are read with it
         arc: -1.0,
         main_dir: [0.0, 0.0, 1.0],
+        interceptor,
+        coverage: cb!(g, WeaponDef_getCoverageRange, wd),
+        // a tape from before the defs were read whole (3bc92d6, 2026-12-09) answers 0 here and for the coverage: no
+        // nuke is known in its replay, and an anti-nuke guards nothing there. Not told by `customParams.nuclear`: the
+        // game marks the Liche's bomb and the Catalyst's tactical missile so too, which no anti-nuke stops (armliche.lua,
+        // cortron.lua: no `targetable`)
+        targetable: cb!(g, WeaponDef_getTargetable, wd),
         kind,
     }
 }

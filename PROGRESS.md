@@ -6,6 +6,112 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-17: firing at the ground tried and taken out (sims od55, od55a)
+
+The owner: "you can target ground too you know". The sim now models a fire-at-ground order (`Order::Ground`: the unit
+walks into its reach of the point and shells it; `fire_to` lands a shell on a point, `was=g` in truth.txt). Two Brain
+changes were tried on it, five seeds each against od54c (trade ratio 0.43/0.71/0.63/0.36/1.23, mean 0.67, one win):
+
+- od55, shooters heard but unseen hunted and their ground shelled: 0.29/0.50/0.35/0.46/0.39, mean 0.40, four losses.
+  The 105 ground shells dealt almost nothing: seed 1, the hunters ordered at 17:14 onto a Wolverine at (4286,3708) were
+  in reach 3-5 s later, by when it had moved 200 on (truth `pos`), and they stood shelling empty ground instead of
+  closing to see it.
+- od55a, the same hunts without the ground fire: 0.87/0.20/0.79/0.80/0.30, mean 0.59, a win at 15:51 (seed 0); 2 of 17
+  Catapults killed.
+
+Neither beat od54c, so both are out of the Brain; the sim keeps the order. The open question is unchanged: our losses
+to Catapults (14-59 units a game) come from shells out of the dark, and the answer still has to be sight (scouts over
+the army's way, od54c) or a gun that reaches them.
+
+## 2026-12-17: the Catapult hunted, kept on and looked for (sims od53-od54c, no real game yet)
+
+- od53-od53e: a plant held for energy is decided again when the store reaches what it was short (`e_wake`,
+  `[ANV-EWAKE]`); an Assist or Repair counts as helping only while an order still carries it; the third extractor by
+  2:00 (one-step prune of spots behind a front spot). The gate still fails `idle` on plants held for energy (open
+  question to the owner on the energy hold).
+- Seeds od53d: BARb made 15 Catapults (corcat, range 1350, speed 48) and **none died**; they killed 139 of ours, the top
+  killer in 4 of 5 seeds. Every hunt on one was `not worth it`:
+  - the share caught (`hunt_book`) was one book for every raider: a Catapult priced at the escape rate of Blitzes and
+    Fleas, `saved` cut to 29-46%. Now two books, by whether the raider is faster than its slowest hunter (od54);
+  - `saved` counted our buildings near its path only, never our army: now plus what its kind killed of ours over the
+    units of it known (`did`, `World::kind_seen`) (od54);
+  - a hunt ended `raider home` whenever a Catapult beside their forward building went quiet: now a foe whose own reach
+    covers one of our buildings is on our ground (`reaches_ours`) (od54b);
+  - nothing looked where the army walks: planes (`eye_send`) now also look at the ground from the body to its target,
+    a point a sight apart; a Catapult stood unseen 9,000 frames and shelled our base (seed_od54b_2) (od54c; owner:
+    "thats why scouting units exist (rover, tick, planes)").
+- Seeds 0-4, mean killed per metal lost / Catapults killed / ours killed by them: od53d 0.48 / 0 of 15 / 139; od54 0.64
+  / 4 of 25 / 160; od54b 0.52 / 3 of 20 / 108; od54c 0.67 / 3 of 11 / 115, **seed 4 won in memory at 26:51** (their
+  commander killed by a Zeus).
+- Open: Rovers and Ticks still scout only their economy (`scout`), never the army's way; a Catapult placed from a hit
+  (a ghost, neither in sight nor on radar) is no hunt or attack target.
+
+## 2026-12-17: od50-od52 tried; the energy forecast frozen; the opening's first lab set against the same-map winners
+
+- od50 (tried, reverted: worse). od51: the hunt logs why it gives no win (`[ANV-HUNT] left ... no win with k of n: ours A
+  against B`).
+- od52 split the lab's tail draw in the forecast by role (constructor or fighter). The unseeded game's opening came right
+  (hunt_od52: 10 extractors and 25 metal/s at 5:00 against the winners' 9-11 and 22.7), seed 4's 30 s metal error fell 975 -> 250,
+  but seeds 2-4 lost economy (mean trade 0.43 against od49's 0.57) and the gate's game was lost at 27:16 with the Bot Lab
+  idle at 4:14 (22 energy in store, -141/s). Reverted.
+- Owner, 2026-12-17: "not sure why you are reformulating the energy formula every day 10 times for 6 weeks". The energy
+  forecast is frozen; its present draw matches the engine's (`[ANV-SIM] now flows` against `use` one sample on) and the
+  helpers' boost is in it.
+- What remains is the opening itself (od49 seed 2 against the 3 same-map winners 57d1df6a, 18a2046b, ea25036b):
+  - third extractor at 2:47 against 0:31-0:52; 3 extractors at 3:00 against 5-6;
+  - a Bot Lab at 1:06 against a Vehicle Plant at 1:09-1:21, chosen at f=2 by 0.3% (`armlab:259002` against
+    `armvp:258170`) and kept for the game;
+  - 5 Construction Bots and a Flea by 3:16 against 1-2 Construction Vehicles and 10-20 Rovers; 6-7 builders at 3:00-4:00
+    against 3-4; army 21 at 3:00 against 186-380.
+  - The winners' Rovers killed 342-2,248 metal (`dmg`), mostly the other side's Rovers and Blitzes and a few extractors.
+- Across od49 seeds 0-4 the largest losses are to Goliaths, Catapults and Banishers (tier 2), while we build 49-84 Light
+  Laser Towers, 48-105 Energy Converters and up to 62 Construction Aircraft.
+
+## 2026-12-17: the anti-nuke (Citadel) ported, and a reclaim's yield counted only for the builder that lives (sims od46-od48)
+
+- **The anti-nuke** (from the worktree's `jobs/antinuke.rs`): a nuke of theirs is known by its first landing
+  (`[ANV-NUKE]`, a weapon the engine calls targetable) or a silo seen; the Citadel is weighed on what it covers. Replayed
+  on v1a68 the first landing is read at 39:06 and every pick before it reads `nukes=[]`: the silo was never seen, so a
+  Citadel stops only the second nuke until scouting finds silos. In memory (od46, seeds 0-4) no nuke is built, so it
+  neither helps nor harms there.
+- **Farks killed on reclaim walks**: in sim seed_od46_1, 61 Farks (12,810 metal, 23% of our losses) died, 54 with a
+  reclaim as their last order, most 15-25 s out of the lab, walked from home past their Goliaths and Banishers on our
+  half toward wrecks at x 4000-4600. The pick priced the walk (`way=0.92`) but counted the wreck's whole yield as if the
+  dead Fark took it. od48 counts the yield for the share the builder lives (`v = v0 x (1 - risk/stake) - risk`); the
+  risk's parts are now in `[ANV-RECLAIM]` (`site= way= met= turn= fire=`).
+- **Seeds 0-4, od46 against od48**: trade 0.39/0.33/0.33/0.46/0.34 (mean 0.37) against 0.61/0.58/0.28/0.43/0.42 (0.46);
+  results L L L limit L against limit L L limit L; Farks lost 77 of 83 (seed 1) against 2 of 12.
+- Next by metal: the Platypus (armamph) in seed 2, 7,280 lost for 220 killed, mostly to Catapults and Tremors. It is
+  picked on its health in the square law and on raid value, and its record barely moves: 0 destroyed for 654 lost
+  against Tremors reads 0.80, because the prior is one of *their* units' cost.
+- **od49**: each side of a pairing's record against its own prior (destroyed over one of theirs at the forecast, lost
+  over one of ours). Platypuses now read `did=0.57[corban:0.33:0/613]` after two lost instead of 0.92. Seeds 0-4: trade
+  0.45/0.35/0.30/0.44/1.32 (mean 0.57 against od48's 0.46); limit, L 50568, L 57347, limit, limit (od48: 2 limits).
+  Still open: the Platypus is made on its forecast before any record (`armamph=4.788 n=1 raid=476` at f=31606), and
+  Goliaths and Catapults are the largest killers on every seed.
+
+## 2026-12-17: ten real games on b0d7e54 (v1a59-v1a68), 2 won; the dearer energy route gated
+
+- **Batch** (Armada against Cortex BARb hard, Comet Catcher Remake 1.8, installed without a gate stamp on the owner's
+  order): v1a59 loss 39:57, v1a60 loss 32:05, **v1a61 win 35:45**, **v1a62 win 41:34**, v1a63 loss 32:14, v1a64 loss
+  31:38, v1a65 loss 32:43, v1a66 loss 36:12 (two nukes, no Citadel), v1a67 loss 32:21 (Tzar, trade 0.24), v1a68 loss
+  41:44. Spectator notes in `docs/spectator/`.
+- **Against the 3 same-map winners** (`vs_winners.py --map`, the 10 games): first armed unit at 483 s against 96 s
+  (gap 15.2 spreads), 6 extractors at 5:00 against 10, the metal store empty at 3:00-5:00 against 120-217, army 31
+  against 341 at 3:00. The opening is the top gap; late we are above on metal, energy and army income with extractors
+  half theirs (v1a68 38:00: 13 against 25).
+- **Energy mix** (deep capture): v1a62 163 Solars, 73 Advanced Solars, 13 Fusions; v1a64-v1a66 42-59 Solars and 0-1
+  Fusion where Cortex had 2-6 Fusions by 17:00-27:00. Cause: a surplus energy was priced at the converter's metal at
+  face while costs were at the metal's price (p_m up to 6.21), the Fusion's surplus undervalued ~6x (v1a67 `energy:armfus
+  cost=21100 v=-23260`). od44 prices it at `floor_v` (the converter's metal at p_m).
+- **The `dear` gate** (owner: "add a new hard gate around this efficiency, chosing the less efficient route triggers
+  it"): any `[ANV-DEAR]`, an energy producer ordered where a builder of ours could put up one giving an energy a second
+  for less metal (energy at the converter's rate, at face). In memory on od44 it fired 131 times: Solars where the
+  Advanced Solar gives it for 5.45 against 7.75 from 1:24, Advanced Solars where the Advanced Fusion gives 3.63 from
+  17:00. od45 skips the dearer producer in `job_energy`; being measured.
+- Open, by metal lost: Tzars unanswered (v1a67 20,613), the lab built in a lab's door four games running (v1a64-v1a67,
+  od43c's lanes not yet measured), nukes unseen (v1a66, v1a67), leanness 71,331 calls a minute (v1a67), the opening.
+
 ## 2026-12-17: the raid's stake, hunts kept till an event, and the lab's constructors timed from its spending (sims od25-od29)
 
 - **The raid's near stake** (`army::raid_ctx`, `raid_takes(.., opposed)`): what our commander and towers keep from a

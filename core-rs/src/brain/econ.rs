@@ -93,6 +93,9 @@ pub struct Eco {
     pub e_make: f32,
     /// what a metal is worth now (1 = itself; more while our spending waits on metal)
     pub p_m: f32,
+    /// who set `p_m`: the youngest consumer drawing (unit id, what it makes, its value per metal) and the share of the run's
+    /// seconds metal binds, logged on `[ANV-SIM]` (`cut=`): a price of 247 had no line naming what set it (v1a60 29:00-30:00)
+    pub p_m_by: (i32, i32, f32, f32),
     /// the plan's price of metal (`p_m` as the plan set it), kept by a copy at face (`p_m: 1.0`): a value worked out at
     /// one price can be worked out at the other from the same walk (`constructor_value_now`'s spots)
     pub p_plan: f32,
@@ -176,6 +179,16 @@ impl Eco {
     /// metal was paid in full from a store throwing 1000 metal away each 30 s (sim bind1 8:00)
     pub fn cost(&self, d: &Def) -> f32 {
         (d.cost_m - self.spill_m).max(0.0) * self.p_m + d.cost_e * self.p_e.min(self.e_make)
+    }
+
+    /// What a surplus energy is worth at the forecast's prices: the metal a converter makes of it (`e_floor`, at face)
+    /// at what a metal is worth now (`p_m`). Every cost is paid at `p_m` (`cost`); the converter's metal is metal like
+    /// any other. Left at face, a Fusion's 750 energy a second beyond the gap read 750 x 0.017 x 445 = 5,674 against its
+    /// cost at pM 6.21, 21,100: `energy:armfus v=-23260` and `-26030`, 8 Fusion picks in the whole game, none built,
+    /// while 7.75 metal per energy a second went into Solars against the Fusion's 4.81 (v1a67 f=43414-47192; the same
+    /// in v1a64-v1a66: 42-59 Solars and 0-1 Fusion against Cortex's 10-12 Solars and 2-6 Fusions from 16:00-27:00)
+    pub fn floor_v(&self) -> f32 {
+        self.e_floor * self.p_m
     }
 
     /// The energy a second left over `h` seconds once every job has what it wants, or what the forecast throws away when
@@ -529,10 +542,11 @@ impl Brain {
         let (mut worth, mut drawn) = (0.0, 0.0);
         // the youngest consumer drawing (made at, its value per metal): the job a shortage stops first, as the engine steps
         // its builders oldest first, each a whole step or none (sim.rs `Flow::rank`)
-        let mut youngest: Option<(i32, f32)> = None;
-        let mut young = |born: i32, vpm: f32| {
+        // (and which unit it is and what it makes, for the log)
+        let mut youngest: Option<(i32, f32, i32, i32)> = None;
+        let mut young = |born: i32, vpm: f32, id: i32, what: i32| {
             if youngest.is_none_or(|y| born >= y.0) {
-                youngest = Some((born, vpm));
+                youngest = Some((born, vpm, id, what));
             }
         };
         // the metal the jobs under way still owe: what our spending can draw from the store before it ends
@@ -558,7 +572,7 @@ impl Brain {
                     dem_e += e;
                     worth += m * vpm;
                     drawn += m;
-                    young(o.born, vpm);
+                    young(o.born, vpm, o.id, u.id);
                     owed += u.cost_m;
                 }
             } else if let Job::Assist(t) = o.job {
@@ -592,7 +606,7 @@ impl Brain {
                         dem_e += d.build_speed * b.cost_e / b.build_time;
                         worth += m * o.vpm;
                         drawn += m;
-                        young(o.born, o.vpm);
+                        young(o.born, o.vpm, o.id, b.id);
                     }
                 }
             } else if let Some((e, _, p, reach)) = self.raise_draw(g, o.id) {
@@ -624,7 +638,7 @@ impl Brain {
                     dem_e += d.build_speed * b.cost_e / b.build_time;
                     worth += m * o.vpm;
                     drawn += m;
-                    young(o.born, o.vpm);
+                    young(o.born, o.vpm, o.id, b.id);
                     // the job's cost less what it has drawn since it began (spend = cost / busy seconds)
                     owed += (b.cost_m - o.spend * (g.frame - o.job_frame) as f32 / FPS).max(0.0);
                 }
@@ -798,6 +812,10 @@ impl Brain {
             .count() as f32
             / m_secs.max(1) as f32;
         eco.p_m = 1.0 + (cut_m - 1.0) * m_binds;
+        // energy that binds nowhere is worth what a converter makes of it, at what that metal is worth (`floor_v`)
+        eco.p_e = eco.floor_v();
+        eco.p_e_bind = eco.p_e;
+        eco.p_m_by = youngest.map_or((-1, -1, 1.0, m_binds), |y| (y.2, y.3, y.1, m_binds));
         eco.p_plan = eco.p_m;
         // energy binds only by what it lacks beyond what the run keeps nothing of: what the converters burn above their
         // level stays in the store for a new draw, and so does what the store throws away, to cover a later gap.
@@ -900,7 +918,7 @@ impl Brain {
             // The producer itself is still worth energy's full price: building it is what brings the price down (capped
             // for both, a Solar read worth exactly its cost and team 0 of sim self66 stopped at 111 e/s from 6:00)
             // (each energy short stops the youngest job too: what it lets run is worth that job's metal, `cut_m`)
-            eco.p_e = ((dem_m * cut_m + lost_m) / dem_e * binds).max(floor);
+            eco.p_e = ((dem_m * cut_m + lost_m) / dem_e * binds).max(eco.floor_v());
         }
         // the same price in a second energy binds, its share of the seconds left out: a producer's energy that fills a
         // gap is counted only for the gap's seconds already (`e_gap_mean`). Taken at `p_e` as well, a stall 10-15 s ahead
@@ -908,7 +926,7 @@ impl Brain {
         // 20, every Solar at v=-16 to -216, none put up 18:00-18:22 while the forecast went to 0 at 10 s, and the store
         // went 4,897 -> 250 by 18:30 (sim shot5 f=32449-33150, the stall stop at 18:28)
         if dem_e > 0.0 {
-            eco.p_e_bind = ((dem_m * cut_m + lost_m) / dem_e).max(floor);
+            eco.p_e_bind = ((dem_m * cut_m + lost_m) / dem_e).max(eco.floor_v());
         }
         // - and while the store is full now, over the whole stretch it goes on throwing metal away unbroken: that metal
         // is spent by nothing of ours, whatever job takes it. Counted over the jobs under way alone, a side with no job
@@ -2685,12 +2703,12 @@ impl Brain {
                 self.their_first(),
                 self.their_first_physical()
             ))
-        } else if !plan.e_binds && eco.p_e > eco.e_floor {
+        } else if !plan.e_binds && eco.p_e > eco.floor_v() {
             // the other turn (priced binding, free now) only overvalued its energy jobs, which a stall's plan holds few of
             // and soon builds: weighed again at it too, self103 threw 245 plans away on it, each stall's end a search for
             // every builder
-            Some(format!("energy binds since it was priced (pE={:.3}, floor {:.3})", eco.p_e, eco.e_floor))
-        } else if plan.e_binds && !plan.m_binds && eco.p_e <= eco.e_floor && eco.p_m > 1.0 {
+            Some(format!("energy binds since it was priced (pE={:.3}, floor {:.3})", eco.p_e, eco.floor_v()))
+        } else if plan.e_binds && !plan.m_binds && eco.p_e <= eco.floor_v() && eco.p_m > 1.0 {
             // the binding input turned from energy to metal: not a stall's end (energy free, metal free: its energy jobs
             // soon built, self103), but each of its energy jobs now waits on the metal its extractors were priced too
             // low to bring
@@ -3689,7 +3707,20 @@ impl Brain {
             .enemies
             .values()
             .any(|e| (e.los || e.radar) && self.def(e.def).is_some_and(|d| d.mobile && d.is_armed() && !d.builder));
+        // a nuke of theirs known (a launcher seen, heard or landed, `nukes_known`): the anti-nuke rides in every
+        // decision, weighed on what of ours it keeps (`jobs::antinuke`). Left to the spending branch alone, the Citadel was
+        // weighed only while nothing was short: v1a66 named it in `[ANV-BELOW]` 6 times, all before 22:21, and never once
+        // the two Apocalypses stood (26:03, 29:49) and their blasts landed (33:07, 36:07, 35,605 metal, the Commander)
+        let nuke = !self.nukes_known().is_empty();
         let with_threat = |mut v: Vec<i32>| {
+            if nuke {
+                let add: Vec<i32> = opts
+                    .iter()
+                    .filter(|d| crate::brain::jobs::antinuke::interceptor(d).is_some() && !v.contains(&d.id))
+                    .map(|d| d.id)
+                    .collect();
+                v.extend(add);
+            }
             if threat {
                 let add: Vec<i32> = opts.iter().filter(|d| d.is_armed() && !v.contains(&d.id)).map(|d| d.id).collect();
                 v.extend(add);
@@ -4087,6 +4118,11 @@ impl Brain {
             // the opening's one site refused left every pick empty and the decision never passed to the next (v2a01, the
             // 2v1: u=19733's Solar at 1368,1256 dropped at f=1156 `can_build=true`, then 0 jobs at every pick for the
             // rest of the game, 1 extractor and 4.3 metal at 16:00)
+            // what was dropped is said in `no job of` (`refused@x,z`): v1a64's commander read `armsolar:unpriced` 2:07-5:12
+            // and the log could not say a refused site had been its only Solar
+            for j in out.iter().filter(|j| self.refused.iter().any(|r| r.0 == bid && r.1 == j.def && r.2.d2(&j.pos) < f32::EPSILON)) {
+                self.kind_why.borrow_mut().insert(j.def, format!("refused@{:.0},{:.0}", j.pos.x, j.pos.z));
+            }
             out.retain(|j| !self.refused.iter().any(|r| r.0 == bid && r.1 == j.def && r.2.d2(&j.pos) < f32::EPSILON));
             // and a site that doesn't pay for itself even at face, the builder's risk counted (`face`), is no job of it:
             // the shortage's price is what the decision answered, the risk is not. With every near spot taken, the
@@ -4128,16 +4164,20 @@ impl Brain {
             // [frame_risk=456][up_risk=885 up=0.00]`), 12,020 metal thrown away. The extractor sent into their half
             // (v2a04 above) is not the best site of a decision that also holds a converter or one at home.
             // `tools/decision_gate.py` fails a game where a decision is dropped again
-            // and it is carried out as what answers it. The towers and the radar ride along in every decision
-            // (`with_threat`) to be weighed on their own value: they are not the answer to energy short or to their
-            // tier, and below nothing they are not built in its place. Taken as the least bad of all, the cheapest
+            // and it is carried out as what answers it. The towers and the radar (and the anti-nuke, a nuke of theirs
+            // known) ride along in every decision (`with_threat`) to be weighed on their own value: they are not the
+            // answer to energy short or to their tier, and below nothing they are not built in its place. Taken as the least bad of all, the cheapest
             // rider won every time: v1a37, of 281 carried out, Radar Tower 100, Sentry 51, Advanced Radar Tower 28,
             // Beamer 13, Pit Bull 8 against the second lab 11, the Vehicle Plant 2 and no Gantry (`f=14461 energy
             // short ... below nothing: armsolar@1288,2824 v=-6595`, `carried out: armrad@1856,2432 v=-708`); 106
             // such sites begun, 6,532 metal, all dead by the end
             let rider = |j: &Pick| {
                 self.def(j.def).is_some_and(|d| {
-                    !d.factory && !d.builder && !d.is_mex() && energy_rate(d, g) <= 0.0 && (d.is_armed() || d.radar > 0.0)
+                    !d.factory
+                        && !d.builder
+                        && !d.is_mex()
+                        && energy_rate(d, g) <= 0.0
+                        && (d.is_armed() || d.radar > 0.0 || crate::brain::jobs::antinuke::interceptor(d).is_some())
                 })
             };
             // (a decision whose answer has no site left carries out no rider in its place either: with every spot near
@@ -4585,10 +4625,18 @@ impl Brain {
                 continue;
             }
             let start = cx.out.len();
-            for (_, kind) in JOB_KINDS {
+            // the kind that ended the option, said in `no job of` when it gave no job and no reason: v1a64's commander read
+            // `armsolar:unpriced` from 2:07 to 5:12, idle with energy the one thing short, and the log could not say which
+            // kind had passed it over (f=3826-9346)
+            let mut ended = "none";
+            for (name, kind) in JOB_KINDS {
                 if let Then::NextOption = kind(self, g, eco, &mut cx, opt, d) {
+                    ended = name;
                     break;
                 }
+            }
+            if !cx.out[start..].iter().any(|p| p.def == opt) {
+                self.kind_why.borrow_mut().entry(opt).or_insert_with(|| format!("unpriced[{ended}]"));
             }
             // a frame of this option that no builder works on is the same building with the metal already in it spent:
             // finishing it costs only what is left, as a player finishes what they began. The energy, turret, converter
@@ -4677,7 +4725,7 @@ impl Brain {
                 let (now, with) = (eco.e_gap_mean(p.busy, left), mean(&lab_gap, p.busy, left));
                 let more = er.min(with) - er.min(now);
                 if more > 0.0 {
-                    let add = more * (per_e * price - eco.e_floor).max(0.0) * left;
+                    let add = more * (per_e * price - eco.floor_v()).max(0.0) * left;
                     p.value += add;
                     p.face += more * (per_e - eco.e_floor).max(0.0) * left;
                     p.note.push_str(&format!(
@@ -4948,15 +4996,37 @@ impl Brain {
                 p.note.push_str(&n);
             }
         }
+        // every kind each filter below takes whole is said in `no job of` with the filter's name: v1a64's commander
+        // read `armsolar:unpriced` 2:07-5:12, idle with energy the one thing short, a Solar priced and then dropped here
+        // without a word (f=3826-9346)
+        let why_gone = |out: &Vec<Pick>, before: &[i32], why: &str| {
+            for &k in before.iter().filter(|k| !out.iter().any(|p| p.def == **k)) {
+                self.kind_why.borrow_mut().entry(k).or_insert_with(|| why.to_string());
+            }
+        };
+        let kinds = |out: &Vec<Pick>| {
+            let mut v: Vec<i32> = out.iter().map(|p| p.def).collect();
+            v.dedup();
+            v
+        };
         // a job at a site out of reach takes for ever (`travel_secs` infinite, see [ANV-STUCK]): it is no job
+        let before = kinds(&out);
+        // (the site said too: whether the builder is walled in or the site is)
+        for p in out.iter().filter(|p| !(p.busy.is_finite() && p.value.is_finite())) {
+            self.kind_why.borrow_mut().entry(p.def).or_insert_with(|| format!("unreached@{:.0},{:.0}", p.pos.x, p.pos.z));
+        }
         out.retain(|p| p.busy.is_finite() && p.value.is_finite());
+        why_gone(&out, &before, "unreached");
         // nor is one where a frame of ours was just killed, while its killer lives and was not seen outside its reach
         // of the site since (`frame_killed`): what happened there is the forecast
         if !(self.frame_killed.is_empty() && self.frame_dark.is_empty()) {
+            let before = kinds(&out);
             out.retain(|p| !self.killed_site(p.pos, self.def(p.def).map_or(0.0, footprint_half)));
+            why_gone(&out, &before, "killed_site");
         }
         // an extractor the energy can't pay for from the second its builder stands at its spot waits (`walked`, above)
         if !walked.is_empty() {
+            let before = kinds(&out);
             out.retain(|p| {
                 let Some(d) = self.def(p.def).filter(|d| walked.iter().any(|w| w.0 == d.id)) else {
                     return true;
@@ -4965,8 +5035,11 @@ impl Brain {
                 let secs = self.frame_secs(b, d, p.pos);
                 self.e_decide(g, bid, d.id, tt, 0.0, secs, d.cost_e, self.e_stands(g, d), false).is_none()
             });
+            why_gone(&out, &before, "ewait_at_spot");
         }
+        let before = kinds(&out);
         self.drop_late(bid, &mut out);
+        why_gone(&out, &before, "late");
         // what this builder's list holds is what the lab's forecast may hand it: a builder with no extractor among its
         // jobs takes no open spot, whatever the forecast gave it. Counted as a taker, the commander at base stood
         // before every open spot in the lab's schedule, and the lab made one constructor in five minutes (v1a38
@@ -7127,7 +7200,8 @@ impl Brain {
 
     /// The worth in metal of `rate` energy a second over `secs` (a cost when negative). Energy short now is worth `p_e`, but
     /// a lasting draw is met by building its energy: our builder's cheapest producer per energy a second (its metal and
-    /// energy cost, at what energy buys through a converter), paid once - so a draw costs the lesser of the two. Surplus
+    /// energy cost, at what energy buys through a converter, its metal at what metal is worth now: `p_m`, as `p_e` holds it),
+    /// paid once - so a draw costs the lesser of the two. Surplus
     /// energy is worth `p_e` while it covers the shortage only as long as no producer is cheaper, so it takes the same bound.
     pub fn energy_flow(&self, b: &Def, g: &Game, eco: &Eco, rate: f32, secs: f32) -> f32 {
         let at_price = rate * eco.p_e * secs;
@@ -7142,9 +7216,9 @@ impl Brain {
             })
             .fold(f32::INFINITY, f32::min);
         if rate < 0.0 {
-            at_price.max(rate * make)
+            at_price.max(rate * make * eco.p_m)
         } else {
-            at_price.min(rate * make).max(rate * eco.e_floor * secs)
+            at_price.min(rate * make * eco.p_m).max(rate * eco.floor_v() * secs)
         }
     }
 
@@ -7784,7 +7858,14 @@ impl Brain {
             };
             let (frame_here, began) = (!frames.is_empty(), frames.contains(&id));
             let walks = self.world.own.get(&id).is_some_and(|o| o.vel.x.hypot(o.vel.z) > 0.0);
-            if late && !began && !(frame_here && near <= reach) && (walks || !frame_here) {
+            // - and one standing within its reach of the site is not out of reach, frame or none: the build reach is
+            // the straight distance, and the walk's `best` is measured to the site's own blocked centre. Called stuck so,
+            // the commander 42 off its Energy Converter site (`near=42 reach=169 best=304`) barred every site within
+            // its reach of it (`no_reach`): the Solar at (952,2280) was `unreached` in every pick and the commander
+            // stood without work from 2:07 to 5:12, until a building of ours died and cleared the bar (v1a64 f=2385,
+            // f=3826-8598; first Construction Vehicle 5:12 against the winners' 1:31-1:46). A build refused there is
+            // the order watch's (`never held`, `refused`); the walled-in commander this test was made for stood 332 off
+            if late && !began && near > reach && (walks || !frame_here) {
                 let at = self.world.own.get(&id).map_or(pos, |o| o.pos);
                 stuck.push((id, pt, pos, best, (g.frame - from) as f32 / FPS,
                     format!(" at ({:.0},{:.0}) near={near:.0} reach={reach:.0} frame={frame_here}", at.x, at.z)));
@@ -8168,7 +8249,7 @@ impl Brain {
                 // a pick spread over frames says how many and how long (a pick that never ends shows as none here, and
                 // as the builder idle in `[ANV-CHECK]`)
                 if self.pick_tries.get() > 1 {
-                    g.log(&format!("[ANV-CUTS] f={} u={bid} ended after {} attempts over {} frames, waited for {}", g.frame, self.pick_tries.get(), g.frame - self.pick_frame.get(), g.waited()));
+                    g.log(&format!("[ANV-CUTS] f={} u={bid} ended `{}` after {} attempts over {} frames, waited for {}", g.frame, self.last_end.get(), self.pick_tries.get(), g.frame - self.pick_frame.get(), g.waited()));
                 }
                 // a pick that leaves its builder with no work says how it ended: the idle stops came after picks that
                 // logged nothing of their end (sims seed_od21_1..3: `walk stopped`, then a second attempt and the
@@ -8176,14 +8257,19 @@ impl Brain {
                 // - the held order and the gathering half told with it: an order still in command's hand (a stop) and
                 // an offer handed up hid the end, so #1595 ended its second attempt with nothing said (sim seed_od22_1
                 // f=20118, idle till f=20211)
-                let none = self.world.own.get(&bid).is_some_and(|o| o.job == Job::None) && g.unit_order_count(bid) == 0;
+                // - and one left with no order in the engine and none in command's hand whatever job it is read to hold:
+                // read as holding a job, the Construction Vehicle #3030 ended a pick with nothing said, no order, and
+                // stood 6 s (the gate's game in memory od53, f=24753-24931, the idle stop at 13:49)
+                let job = self.world.own.get(&bid).map(|o| o.job.clone());
+                let none = g.unit_order_count(bid) == 0 && !g.order_held(bid) || job == Some(Job::None) && g.unit_order_count(bid) == 0;
                 if none {
                     g.log(&format!(
-                        "[ANV-NOWORK] f={} u={bid} pick ended `{}` with no work held={} gathering={}",
+                        "[ANV-NOWORK] f={} u={bid} pick ended `{}` with no work held={} gathering={} job={:?}",
                         g.frame,
                         self.last_end.replace(""),
                         g.order_held(bid),
-                        self.gathering
+                        self.gathering,
+                        job
                     ));
                 }
                 self.pick_cut = None;
@@ -8409,10 +8495,17 @@ impl Brain {
             .own
             .get(&bid)
             .is_some_and(|o| matches!(o.job, Job::Assist(_) | Job::Repair(_)))
+            // - while an order still carries it: in the engine's queue, in command's hand or on its way. The job alone, its
+            // order gone, read the Construction Vehicle #1560 as helping the lab #2029 with nothing in its queue, and every
+            // pick ended `helping` or `unchanged` with no work given (the gate's game in memory od53b f=19502-20177)
+            && (g.unit_order_count(bid) > 0 || g.order_held(bid) || g.order_on_way(bid))
             || walk.is_some()
             // (an order still in command's hand is what the round gives it now, not what the engine's queue still holds:
             // a walk weighed off and stopped, its stop not sent, read the stopped walk as a help, see `walk_off` below)
-            || g.unit_order_count(bid) > 0 && !g.order_held(bid);
+            // (nor one a stop sent is on its way to empty: the walk it still shows is ended. Read as a help, the
+            // Construction Vehicle #1196, its walk to an extractor stopped under a Gator at f=25021, ended its next pick
+            // `helping` and stood 3.5 s with nothing (the gate's game in memory od56 f=25021-25126, the idle stop at 13:58)
+            || g.unit_order_count(bid) > 0 && !g.order_held(bid) && !g.stop_on_way(bid);
         // one set to guard a building under fire (`repair_pick`) helps no longer once that building is whole and no foe we
         // see can fire on it: its order never ends by itself, so it is free for the next repair here
         let mut helping = helping
@@ -9702,7 +9795,7 @@ impl Brain {
                         if v.is_empty() { all } else { v[(end.ceil() as usize).min(v.len()) .saturating_sub(1)].min(all) }
                     };
                     let (lost_m, lost_e) = (upto(&out.m_lost, out.m_waste), upto(&out.e_lost, out.e_waste));
-                    let spill = (lost_m + sunk) * eco.p_m + lost_e * eco.e_floor;
+                    let spill = (lost_m + sunk) * eco.p_m + lost_e * eco.floor_v();
                     // the plan's terms apart, logged with it: what its jobs make kept from the raid (`v=`), its lab's
                     // constructors' spots (`x=`) and what it spills, so a lab's place shows which term moved it (vs113
                     // f=196 in memory: the lab 8th after six Solars at 525648, first at 452800, `x` 34993 against 17413)
@@ -11054,7 +11147,7 @@ impl Brain {
                 frame,
                 made: g.frame,
                 path,
-                e_binds: eco.p_e > eco.e_floor,
+                e_binds: eco.p_e > eco.floor_v(),
                 m_binds: eco.p_m > 1.0,
                 issued: None,
                 blind: self.plan_lab_first.get() == Some(g.frame),
@@ -11597,7 +11690,7 @@ impl Brain {
         let hold = if b.commander { self.com_hold() } else { 0.0 };
         drop(_tc);
         let stand = (b.build_distance * std::f32::consts::SQRT_2).max(1.0);
-        let mut risks: BTreeMap<(i32, i32), (f32, f32, f32)> = BTreeMap::new();
+        let mut risks: BTreeMap<(i32, i32), (f32, f32, f32, String)> = BTreeMap::new();
         // when a foe is at a stand, and our guns: one answer a stand as the risk is, its wrecks reclaimed from one place.
         // Asked for every wreck, each went through every enemy known: 13,624 a game minute against 126 of theirs (v1a04
         // replayed, 32:00, `reclaim.foe`)
@@ -11711,8 +11804,8 @@ impl Brain {
             // replayed, f=8762, `reclaim.risk`). A risk priced for a longer stay is kept for a shorter one (never less
             // than the stay's own: the risk only grows with the time out); a longer one is priced again
             let cell = ((p.x / stand).floor() as i32, (p.z / stand).floor() as i32);
-            let (risk, army_d) = match risks.get(&cell) {
-                Some(&(r, a, long)) if busy <= long => (r, a),
+            let (risk, army_d, parts) = match risks.get(&cell) {
+                Some((r, a, long, w)) if busy <= *long => (*r, *a, w.clone()),
                 _ => {
                     let army_d = self
                         .army
@@ -11721,6 +11814,7 @@ impl Brain {
                         .filter_map(|u| self.world.own.get(u))
                         .map(|q| q.pos.d2(&p))
                         .fold(f32::INFINITY, f32::min);
+                    let mut parts = String::new();
                     let r = if b.commander {
                         self.com_risk_rel(g, b, o.def, at, p, busy, stake, hold, (ready, raider)).0
                     } else {
@@ -11756,8 +11850,10 @@ impl Brain {
                             })
                             .filter(|x| x.0 <= tt)
                             .min_by(|a, b| a.0.total_cmp(&b.0));
+                        let mut turned = f32::INFINITY;
                         let way = met.map_or(0.0, |(_, k, x)| {
                             let turn = self.raid_turn(g, x, spent + tt * k, at);
+                            turned = turn;
                             let out = exposure(turn - spent, busy);
                             if out <= 0.0 {
                                 return 0.0;
@@ -11768,14 +11864,26 @@ impl Brain {
                         // their towers along it, as a building job's way is priced (`jobs_of`)
                         let (_, dmg, _, over, _) = self.route_fire(g, b, at, p);
                         let fire = ((dmg + over * (busy - tt)) / b.health.max(f32::EPSILON)).min(1.0);
+                        // the parts for the pick's note: at the wreck, on the way (with the foe met's walk to the way and
+                        // when it turns to it), their towers' fire
+                        parts = format!(
+                            " site={site:.2} way={way:.2} met={} turn={turned:.0} fire={fire:.2}",
+                            met.map_or("-".to_string(), |(w, k, _)| format!("{w:.0}@{k:.2}"))
+                        );
                         // it dies once, of whichever of them
                         stake * (1.0 - (1.0 - site.max(way)) * (1.0 - fire))
                     };
-                    risks.insert(cell, (r, army_d, busy));
-                    (r, army_d)
+                    risks.insert(cell, (r, army_d, busy, parts.clone()));
+                    (r, army_d, parts)
                 }
             };
-            let v = v0 - risk;
+            // and what the wreck yields is had only if the builder lives to take it: the risk is its death's share of the
+            // stake, so that share of the yield is never had. Taken whole, a 92% death on the way still read the wreck's
+            // full value: Fark #5361 sent from home to a 414-metal wreck past their Goliaths and Banishers at `risk=242
+            // site=0.33 way=0.92 v=172 over nothing pays` was shot 0.3 s out, and 77 of 83 Farks died so, 23% of the metal
+            // lost (sims seed_od46_1, seed_od47_1 f=38331)
+            let lives = 1.0 - (risk / stake.max(f32::EPSILON)).clamp(0.0, 1.0);
+            let v = v0 * lives - risk;
             let rate = v / busy.max(f32::EPSILON);
             if rate > best_rate {
                 best_rate = rate;
@@ -11784,7 +11892,7 @@ impl Brain {
                     p,
                     v,
                     busy,
-                    format!("[walk={tt:.0} reclaim={tr:.0} foe={foe:.0} ours={guard:.0} kept={keep_m:.0}/{m:.0} deny={deny_m:.0} t_them={t_them:.0} t_rez={t_rez:.0} t_ours={t_ours:.0} feats={n} risk={risk:.0} army_d={army_d:.0} raise={}]", rez.map_or("-".to_string(), |(rv, rb)| format!("{rv:.0}/{rb:.0}s"))),
+                    format!("[walk={tt:.0} reclaim={tr:.0} foe={foe:.0} ours={guard:.0} kept={keep_m:.0}/{m:.0} deny={deny_m:.0} t_them={t_them:.0} t_rez={t_rez:.0} t_ours={t_ours:.0} feats={n} risk={risk:.0}{parts} army_d={army_d:.0} raise={}]", rez.map_or("-".to_string(), |(rv, rb)| format!("{rv:.0}/{rb:.0}s"))),
                     rez.is_some(),
                 ));
             }

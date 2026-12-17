@@ -55,7 +55,7 @@ flowchart LR
 | `[ANV-DELAY]` | mod.rs:1759, 1081 | `u= <name> sent f= held after N frames (stands=)`; `late order sent f= held after N frames`: the measured order delay | [orders.md](orders.md) |
 | `[ANV-DROP]` | econ.rs:4909 | `u= <name> at (x,z) after N frames, builder at (x,z) can_build=` | [orders.md](orders.md) |
 | `[ANV-STUCK]` | econ.rs:4570 | `#u site (x,z) best= for N s: out of reach at (x,z) near= reach= frame=`: the builder's place as the world has it, its straight distance to the site, its reach and whether a frame of its job stands there (a walker past its time the world had not read since is read first) | [builders.md](builders.md) |
-| `[ANV-RECLAIM]` | econ.rs:4905 | `u= feature f at (x,z) v= t= rate= over ...` (`t_rez=`: seconds before their resurrector reaches the wreck; within the horizon the wreck is worth what it would raise) : a reclaim job taken | [builders.md](builders.md) |
+| `[ANV-RECLAIM]` | econ.rs:4905 | `u= feature f at (x,z) v= t= rate= over ...` (`t_rez=`: seconds before their resurrector reaches the wreck; within the horizon the wreck is worth what it would raise) (`risk= site= way= met=walk@share turn= fire=`: the builder's death priced at the wreck, on the walk past the foe met first, and under their towers; the yield is counted for the share it lives) : a reclaim job taken | [builders.md](builders.md) |
 | `[ANV-REPAIR]` | econ.rs `repair_pick` | `u= <builder> repairs #id <def> worth= in S s + walk W s rate= hurt=`: a builder whose search found nothing that pays repairs the hurt unit of ours giving back the most worth a second (`worth` = value x missing health share; `in` the engine's repair time, build power / build time; `hurt=` our units hit and not yet whole) | [builders.md](builders.md) |
 | `[ANV-ASSIST]` | econ.rs:6636 | `u= lab #id v= over the lead v= t=\|none [lab= bp= dm= free= eFree= t=]`: a builder put on a producing lab, worth more than its lead job | [builders.md](builders.md) |
 | `[ANV-ASSIST] lab frame` | econ.rs:6676 | `u= lab frame #id t=: no job pays`: a builder with no paying job sent to the nearest unfinished lab of ours | [builders.md](builders.md) |
@@ -134,8 +134,10 @@ flowchart LR
 | `[ANV-CLAIM]` | mod.rs (`on_created`) | `u= <kind> at (x,z) void: #id <kind> went up on its ground`: a builder's claim ended by another building landing on its site | [builders.md](builders.md) |
 | `[ANV-POST] dropped ... not worth it` | army.rs | `save= loss= held= a= gs=`: a kept post whose save no longer pays for its loss and the members' time | [army.md](army.md) |
 | `[ANV-SKIP]` | army.rs:5158 | the post's fields with `react=` and `stand=`: a post not sent | [army.md](army.md) |
-| `[ANV-HUNT]` | army.rs:1588 | `<name> #raider at (x,z) n= saved= loss= t= us= them= stayed=` | [army.md](army.md) |
-| `[ANV-HUNT] end` | army.rs:1291 | `#hunter on #raider <reason>` | [army.md](army.md) |
+| `[ANV-HUNT]` | army.rs:3653 | `<name> #raider at (x,z) n= saved= loss= t= us= them= stayed=` | [army.md](army.md) |
+| `[ANV-EWAKE]` | mod.rs:2433 | `store= at=`: the energy store reached what a held plant was short, and the next round decides it again (`e_wake`) | [economy-sim.md](economy-sim.md) |
+| `[ANV-HUNT] end` | army.rs:2977 | `#hunter on #raider <reason>` | [army.md](army.md) |
+| `[ANV-HUNT] left` | army.rs:3684 | `<name> #raider at (x,z) <why>`; `no win with k of n: ours A against B, N of theirs M metal` gives both sides' strength at the meeting and what of theirs it met | [army.md](army.md) |
 | `[ANV-RAIDP] sent` | army.rs:2033 | `n= of <free> to (x,z) v= <note>`: a raiding party sent at an extractor of theirs we know, its walk round their towers | [army.md](army.md) |
 | `[ANV-RAIDP] end` | army.rs:1764, 1652 | `n= at (x,z) spot (x,z): beaten where it stands\|the target is gone`; `the party is dead` | [army.md](army.md) |
 | `[ANV-RAIDP] none` | army.rs:2057 | `free= towers= buildings= extractors= on spots= lost at= worth under loss= why: no search kept\|freed= gone= new=`: why no party went, and what changed since the last search | [army.md](army.md) |

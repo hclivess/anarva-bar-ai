@@ -2,6 +2,7 @@
 //! then prices and orders the list (docs/wiki/architecture.md). A kind is one function over the option it is given;
 //! it is taken out or added by its line here.
 
+pub(crate) mod antinuke;
 mod converter;
 mod energy;
 mod jammer;
@@ -31,10 +32,11 @@ pub(crate) enum Then {
 pub(crate) type JobKind = fn(&Brain, &Game, &Eco, &mut JobCtx<'_>, i32, &Def) -> Then;
 
 /// The kinds, in the order each option is weighed by them
-pub(crate) const JOB_KINDS: [(&str, JobKind); 10] = [
+pub(crate) const JOB_KINDS: [(&str, JobKind); 11] = [
     ("mex", Brain::job_mex),
     ("tower", Brain::job_tower),
     ("pulse", Brain::job_pulse),
+    ("antinuke", Brain::job_antinuke),
     ("jammer", Brain::job_jammer),
     ("radar", Brain::job_radar),
     ("conv", Brain::job_conv),

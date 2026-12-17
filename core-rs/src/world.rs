@@ -236,6 +236,9 @@ pub struct World {
     /// enemies whose kind was seen this refresh for the first time (id, def, where): their buildings change the
     /// ground (read and emptied by the brain after each refresh)
     pub first_seen: Vec<(i32, i32, Vec3)>,
+    /// how many units of each kind of theirs we have known for what it is, the dead too (one per kind): what a kind has
+    /// killed of ours over this is what one of it kills, the hunt's price of leaving one alive (`kind_seen`)
+    pub kind_seen: BTreeMap<i32, f32>,
     pub lost_m: f32,
     /// the kinds of ours that died, how many of each: a unit of theirs of such a kind is one of our dead raised or
     /// taken (v1a39: 81 of our 375 deaths were to Blitz, Pawns and Centurions of theirs, 27 extractors among them)
@@ -776,7 +779,9 @@ impl World {
                     }
                     e.def = d;
                     e.by_speed = false;
-                    self.known.insert(id, d);
+                    if self.known.insert(id, d) != Some(d) {
+                        *self.kind_seen.entry(d).or_default() += 1.0;
+                    }
                 }
                 // its health bar, read for every decision of this update (`enemy_hp`): when it comes into sight, after a
                 // hit the engine told (`Game::forget_hp`), and while it is being built

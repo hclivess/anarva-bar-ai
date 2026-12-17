@@ -675,6 +675,10 @@ pub enum Order {
     /// an attack into the manual weapon's reach, only that weapon aims at it (`Wpn::manual`), and done as an attack is,
     /// when the target is gone
     Dgun(i32),
+    /// fire at the ground (`CMD_ATTACK` with a position, Recoil `CMobileCAI::ExecuteAttack`): walked into the reach of the
+    /// unit's weapons, it stands and fires every loaded weapon that reaches the point at it, the blast landing there, till
+    /// another order takes its place (the engine never finishes it)
+    Ground([f32; 3]),
     /// reclaim a unit: the reclaimers' power over its build time takes it whole at the end, its metal cost to the
     /// reclaimer's team (BAR `modrules.lua`: `unitMethod = 1`, `unitEfficiency = 1`)
     Reclaim(i32),
@@ -723,6 +727,7 @@ impl Order {
             Order::Repair(u) => (CMD_REPAIR, vec![*u as f64]),
             Order::Attack(u) => (CMD_ATTACK, vec![*u as f64]),
             Order::Dgun(u) => (crate::game::CMD_MANUALFIRE, vec![*u as f64]),
+            Order::Ground(p) => (CMD_ATTACK, p3(p)),
             Order::Reclaim(u) => (CMD_RECLAIM, vec![*u as f64]),
             Order::Wreck(f, false) => (CMD_RECLAIM, vec![*f as f64 + MAX_UNITS]),
             Order::Wreck(f, true) => (CMD_RESURRECT, vec![*f as f64 + MAX_UNITS]),
@@ -743,6 +748,8 @@ impl Order {
             Order::Repair(_) => COMMAND_UNIT_REPAIR,
             Order::Attack(_) => COMMAND_UNIT_ATTACK,
             Order::Dgun(_) => COMMAND_UNIT_D_GUN,
+            // the engine names an attack with a position an area attack (Recoil `extractAICommandTopic`)
+            Order::Ground(_) => crate::ffi::commands::COMMAND_UNIT_ATTACK_AREA,
             Order::Reclaim(_) => COMMAND_UNIT_RECLAIM_UNIT,
             Order::Wreck(_, false) => COMMAND_UNIT_RECLAIM_FEATURE,
             Order::Wreck(_, true) => COMMAND_UNIT_RESURRECT,
@@ -3734,6 +3741,15 @@ impl Play {
                 // the target moves: looked at again with the command AI's slow update
                 self.wake_by(u, f + UNIT_SLOW);
             }
+            Order::Ground(p) => {
+                // into the reach of its weapons, as an attack on a unit is walked (a building fires from where it stands)
+                let r = df.weapons.iter().filter(|w| !w.manual).map(|w| w.range).fold(0.0, f32::max);
+                if df.mobile {
+                    self.units.get_mut(&u).expect("u").cap = f32::INFINITY;
+                    self.walk(u, p, r * 0.9);
+                }
+                self.wake_by(u, f + UNIT_SLOW);
+            }
             Order::Build { def, pos: site, facing } => {
                 if !df.mobile {
                     let face = self.units[&u].facing;
@@ -4392,10 +4408,20 @@ impl Play {
     /// far longer than the lead counts: a Wolverine's shell 4.5 s at full range, led for 1.2 s. Without it memory's
     /// Wolverines killed 45 metal a minute alive where the real ones killed 7.6 (49 real games, cbl/cwt)
     fn fire(&mut self, x: &Unit, df: &Rc<Def>, i: usize, e: i32) {
+        self.fire_to(x, df, i, e, None)
+    }
+
+    /// A shot at unit `e`, or at the point `pt` (fire at the ground: aimed at the point itself, no body, no lead)
+    fn fire_to(&mut self, x: &Unit, df: &Rc<Def>, i: usize, e: i32, pt: Option<[f32; 3]>) {
         let w = &df.weapons[i];
-        let Some((tp, tv, td)) = self.units.get(&e).map(|t| (t.pos, t.vel, t.def)) else { return };
-        let (flies, mobile, t_r, t_name) = { let d = self.def(td); (d.flies, d.mobile, d.radius, d.name.clone()) };
-        let sure = self.has(x.team, e).0 || self.ghosts[x.team as usize].contains(&e);
+        let Some((tp, tv, td)) = pt.map(|p| (p, [0.0; 3], -1)).or_else(|| self.units.get(&e).map(|t| (t.pos, t.vel, t.def))) else { return };
+        let (flies, mobile, t_r, t_name) = if pt.is_some() {
+            (false, false, 0.0, String::new())
+        } else {
+            let d = self.def(td);
+            (d.flies, d.mobile, d.radius, d.name.clone())
+        };
+        let sure = pt.is_some() || self.has(x.team, e).0 || self.ghosts[x.team as usize].contains(&e);
         // fired from the shooter's middle at the target's (the engine's `aimFromPos` and `aimPos`, both at a body's middle
         // where a model has no piece for them): each model's middle height (`mid_of`, as `Unit_getPos` answers), else, a
         // model not read, its radius high, as `land` strikes the body. A
@@ -4407,7 +4433,7 @@ impl Play {
         let muzzle = x.pos[1] + high(self.mid_of(x.def, &df.name), df.radius);
         let ground = tp[1];
         let mut aim = tp;
-        if !flies {
+        if !flies && pt.is_none() {
             aim[1] += high(self.mid_of(td, &t_name), t_r);
         }
         let sp = (tv[0] * tv[0] + tv[2] * tv[2]).sqrt();
@@ -4472,7 +4498,7 @@ impl Play {
         }
         let due = self.frame + t.ceil().min(1e6) as i32;
         let steers_to = if w.path == Path::Seek { self.frame + w.steers.max(1) } else { i32::MAX };
-        let was = if !mobile { 'b' } else if sp > 0.0 { 'm' } else { 's' };
+        let was = if pt.is_some() { 'g' } else if !mobile { 'b' } else if sp > 0.0 { 'm' } else { 's' };
         self.shells.push(Shell { due, steers_to, from: [x.pos[0], muzzle, x.pos[2]], at, go, tgt: e, flies, by: x.id, team: x.team, df: df.clone(), w: i, was, shot: self.frame });
     }
 
@@ -4622,7 +4648,12 @@ impl Play {
             let maxr = df.weapons.iter().map(|w| w.range).fold(0.0, f32::max);
             let mu = self.moving(&x);
             let mut calm = i32::MAX / 4;
-            let mut inside = false;
+            // a point on the ground it is told to fire at, once in reach (`Order::Ground`)
+            let ground = match x.queue.front() {
+                Some(Order::Ground(p)) if d2(p, &x.pos) <= maxr => Some(*p),
+                _ => None,
+            };
+            let mut inside = ground.is_some();
             // only the foes some mount of it may fire on: a Pawn under a Banshee would look again each frame for a shot
             // it can never take
             for e in self.units.values().filter(|e| self.foe(e.team, x.team) && df.weapons.iter().any(|w| self.can_hit(w, e))) {
@@ -4656,6 +4687,25 @@ impl Play {
                     _ => None,
                 };
                 if w.manual && ordered.is_none() {
+                    continue;
+                }
+                // the ground it is told to fire at takes the place of any unit it would pick (the commanded target)
+                if let Some(p) = ground.filter(|p| !w.manual && d2(p, &x.pos) <= w.range) {
+                    if w.cost_e > 0.0 {
+                        let tm = &mut self.teams[x.team as usize];
+                        if tm.cur[1] < w.cost_e {
+                            continue;
+                        }
+                        tm.cur[1] -= w.cost_e;
+                        tm.acc[1][1] += w.cost_e;
+                        tm.acc[2][1] += w.cost_e;
+                        tm.shot_e += w.cost_e;
+                    }
+                    self.fire_to(&x, &df, i, -1, Some(p));
+                    if let Some(r) = self.units.get_mut(&u).and_then(|x| x.reload.get_mut(i)) {
+                        *r = self.frame + w.reload;
+                    }
+                    self.ev(x.team, vec![19.0, u as f64]);
                     continue;
                 }
                 // its set target when in range (the gadget's `setTargetActive`), else the engine's own pick
@@ -5671,6 +5721,14 @@ impl Play {
                 }
                 // the manual weapon's shot at a unit (`Game::manual_fire`): an order like an attack (`Order::Dgun`), for a
                 // unit with a manual weapon (Recoil `CCommandAI::AllowedCommand` refuses it to others)
+                // fire at the ground (`Game::attack_ground`): for a built unit of ours with a weapon (`Order::Ground`)
+                if c.cmdId == CMD_ATTACK && c.params_size >= 3 {
+                    let d = self.units.get(&c.unitId).filter(|x| x.team == team && x.built).map(|x| x.def);
+                    if d.is_some_and(|d| self.def(d).weapons.iter().any(|w| !w.manual)) {
+                        let p = std::slice::from_raw_parts(c.params, 3);
+                        self.give(c.unitId, Order::Ground([p[0], p[1], p[2]]), c.options);
+                    }
+                }
                 if c.cmdId == crate::game::CMD_MANUALFIRE && c.params_size == 1 {
                     let t = *c.params as i32;
                     let d = self.units.get(&c.unitId).filter(|x| x.team == team && x.built).map(|x| x.def);

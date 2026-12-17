@@ -403,6 +403,17 @@ fn main() {
             let _ = writeln!(summary, "{end}");
             }
         }
+        // an energy producer ordered where a cheaper one per energy a second was ours to build (owner, 2026-12-17: "add a
+        // new hard gate around this efficiency, chosing the less efficient route triggers it"; `[ANV-DEAR]`)
+        if let Some(t) = ais.iter().position(|(_, b)| b.dear.get() > 0) {
+            let kind = "dear";
+            if fired.insert((t, kind.to_string())) {
+            let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] STOP dear f={f} team={t}");
+            let end = format!("gate failed (played on) at {}:{:02} (f={f}): the dearer energy producer chosen, team {t}", f / 1800, f / 30 % 60);
+            println!("{end}");
+            let _ = writeln!(summary, "{end}");
+            }
+        }
         if let Some(t) = ais.iter().position(|(_, b)| b.insub.get() > 0) {
             let kind = "insub";
             if fired.insert((t, kind.to_string())) {

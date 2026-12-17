@@ -53,6 +53,9 @@ A decision lists its options, values each one on one scale (metal-equivalent ove
 |---|---|
 | extractor | `jobs/mex.rs` |
 | tower | `jobs/tower.rs` |
+| Juno pulse | `jobs/pulse.rs` |
+| anti-nuke | `jobs/antinuke.rs` |
+| jammer | `jobs/jammer.rs` |
 | radar | `jobs/radar.rs` |
 | converter | `jobs/converter.rs` |
 | energy | `jobs/energy.rs` |

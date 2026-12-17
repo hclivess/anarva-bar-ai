@@ -59,7 +59,14 @@ impl Brain {
             // with its walk, hold, raid and retake (v1a42 replayed, 21:00)
             let mut near: Vec<(usize, f32)> = self.spots.iter().enumerate().map(|(i, s)| (i, o.pos.d2(&s.pos))).collect();
             near.sort_by(|x, y| x.1.total_cmp(&y.1).then(x.0.cmp(&y.0)));
-            let mut worth: Vec<(Vec3, f32, f32)> = Vec::new();
+            // - but only one step: a spot behind a front spot is the next one on the way and is weighed (from the builder,
+            // as the plan's order then times it from the front spot); one behind that is left. A plan orders several jobs
+            // from the list a pick weighs, and with every spot behind the first two left out the commander's plan took its
+            // third extractor 83 s away at (1360,5264) and built it at 2:47, the near spot (1408,2800) hidden behind
+            // (944,2368) (sim seed_od49_2 f=2, `mex@1360,5264(v=35164 b=6 w=83)`; the 2 same-map winners on that start,
+            // 57d1df6a and 18a2046b, took it third at 0:48-0:52, runs/replays.db `built`)
+            // (place, distance from the builder, what it brings, behind a front spot)
+            let mut worth: Vec<(Vec3, f32, f32, bool)> = Vec::new();
             // and one behind a spot that is a loss is a worse one, left out: the walk there is longer, it brings no more, it
             // lies nearer their base and no fighter of ours is nearer to it. What makes the near one a loss (the raid that
             // comes, the frame shot, the builder at risk) only grows on the way there, and a player who can't hold the next
@@ -77,7 +84,9 @@ impl Brain {
                 if walked.is_some_and(|p| p.d2(&s.pos) >= on_spot.max(g.extractor_radius())) {
                     continue;
                 }
-                if framed.is_none() && walked.is_none() && worth.iter().any(|w| w.1 < away && w.0.d2(&s.pos) < away && w.2 >= s.metal) {
+                let hid_by = |w: &&(Vec3, f32, f32, bool)| w.1 < away && w.0.d2(&s.pos) < away && w.2 >= s.metal;
+                let behind = framed.is_none() && walked.is_none() && worth.iter().any(|w| hid_by(&w));
+                if behind && worth.iter().any(|w| w.3 && hid_by(&w)) {
                     continue;
                 }
                 // an extractor of ours that makes less than this one is a spot too: built over, it makes the difference
@@ -357,7 +366,7 @@ impl Brain {
                 let v = gain * kept + ge - (paid + rebuild + guard_m) * eco.p_m - risk - idle;
                 // (an extractor built over ours hides no open spot: it brings only the difference)
                 if v > 0.0 && is_open {
-                    worth.push((s.pos, away, s.metal));
+                    worth.push((s.pos, away, s.metal, behind));
                 } else if v <= 0.0 {
                     lost.push((s.pos, away, gm, foe_at, guard, is_open));
                 }

@@ -106,7 +106,9 @@ cut short goes on in the next frame ([frame-budget.md](frame-budget.md)).
   along. A builder on a building another builder puts up draws at that job's rate once there, and adds nothing when it
   is done (the builder that put it up gives the income). Left out, the model drew 8.9 metal/s against an engine pull of
   47.9 (rs262 10:25), and 43% of the metal pull over the game (rs262).
-- **Labs:** a lab producing is a flow with `left` infinite, at the draw of what it is making (`fac_order`).
+- **Labs:** a lab producing is a flow with `left` infinite, at the draw of what it is making (`fac_order`), and past
+  the units it is known to make at what its units have drawn on average, by build second (`lab_made`). Split by role
+  (od52), the opening fixed in hunt_od52 but seeds 2-4 lost economy and the gate's game was lost at 27:16: reverted.
 - **The builders' planned jobs** (`sim_state_planned`, econ.rs): the jobs each builder's plan holds after the one it
   is on (`Plan::jobs`) follow it, one after another, each `walk` seconds after the last is done (`State::after`, played
   by `run`). The economy's prices and the 30 s forecast use it; the order search's own base leaves them out, as it is

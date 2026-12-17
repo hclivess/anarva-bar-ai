@@ -1331,6 +1331,10 @@ impl Game {
     pub fn walk_sent_last(&self, u: c_int) -> bool {
         self.sent_kind.borrow().get(&u).and_then(|k| k.last()).is_some_and(|o| o.1 == COMMAND_UNIT_MOVE)
     }
+    /// A stop is the last order sent to the unit and still on its way: the queue it shows is what the stop empties
+    pub fn stop_on_way(&self, u: c_int) -> bool {
+        self.order_on_way(u) && self.sent_kind.borrow().get(&u).and_then(|k| k.last()).is_some_and(|o| o.1 == COMMAND_UNIT_STOP)
+    }
     /// The unit has not left the yard of the lab that made it: its first order goes behind a walk out (`leave`)
     pub fn on_pad(&self, u: c_int) -> bool {
         self.pads.borrow().get(&u).copied().is_some_and(|(yard, hx, hz, _)| {

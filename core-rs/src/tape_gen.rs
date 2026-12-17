@@ -9020,7 +9020,9 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.WeaponDef_isParalyzer = Some(w_WeaponDef_isParalyzer);
     c.WeaponDef_isManualFire = Some(w_WeaponDef_isManualFire);
     c.WeaponDef_getInterceptor = Some(w_WeaponDef_getInterceptor);
+    c.WeaponDef_getTargetable = Some(w_WeaponDef_getTargetable);
     c.WeaponDef_isStockpileable = Some(w_WeaponDef_isStockpileable);
+    c.WeaponDef_getCoverageRange = Some(w_WeaponDef_getCoverageRange);
     c.WeaponDef_getStockpileTime = Some(w_WeaponDef_getStockpileTime);
     c.WeaponDef_getMyGravity = Some(w_WeaponDef_getMyGravity);
     c.WeaponDef_getProjectileSpeed = Some(w_WeaponDef_getProjectileSpeed);

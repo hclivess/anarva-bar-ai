@@ -188,6 +188,18 @@ game lost at 27:22), and every count of their towers' dps took the anti-nukes in
 zeroes an interceptor's damage to units. The tapes already held the answer (every weapon's facts are asked by the
 tape's weapon pass); `tools/gen_tape.py` was run again so the replay's table hands it out.
 
+### Exposed 2026-12-17 (their nukes and what stops them, v1a66)
+
+The interceptor flag was read only to zero its damage: what it stops (`WeaponDef_getTargetable` of the shot) and the
+ground it guards (`WeaponDef_getCoverageRange`) were never kept, and no part knew a nuke of theirs from any other gun.
+v1a66: two Apocalypses stood from 26:03 and 29:49, never seen; their blasts landed at 33:07 and 36:07 (35,605 metal, the
+Commander), and no Citadel was weighed after 22:21. `Weapon` now keeps `interceptor`, `targetable` and `coverage`;
+a nuke that lands on ours is kept by its weapon (`Brain::nuked`, `[ANV-NUKE]`), so a launcher fired from the dark is
+known; `jobs/antinuke.rs` weighs the anti-nuke against them. Every tape since 3bc92d6 (2026-12-09) holds the three
+answers (v1a35 and v1a66: all 858 weapons); an older one answers 0, so no nuke is known in its replay and an anti-nuke
+there guards nothing. Still blind: a launcher's stock (`Unit_getStockpile` of theirs is not ours to ask), so every
+known launcher is taken as loaded now.
+
 ### Known 2026-12-06 (a building seen stays where it was, sim self92)
 
 - An enemy building leaves `e.los`/`e.radar` when out of sight but stays in `world.enemies` until it is seen gone or

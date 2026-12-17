@@ -64,6 +64,10 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              2026-12-15, after "i remember you running into cliffs"): any `[ANV-LINE]` line, a walk the Brain timed along
              the straight line because the ground did not know the unit's move type (`brain/est/walk.rs`). The sim ends
              itself on it (`[HARNESS] STOP line`); in the source, `tools/line_gate.py` refuses a trip timed along the line
+    dear     "add a new hard gate around this efficiency, chosing the less efficient route triggers it" (the owner,
+             2026-12-17, after v1a62's 163 Solars against the Fusion): any `[ANV-DEAR]` line, an energy producer ordered
+             while a builder of ours could put up another delivering an energy for less over the horizon
+             (`Brain::dearer_energy`, `build_order`); the sim tells it and plays on (`[HARNESS] STOP dear`)
     unbound  "implement the work done only on events. add a hard, game ending rule on any action not bound to this" (the
              owner, 2026-12-12): any `[ANV-UNBOUND]` line, a timed part, engine question or order done with no engine
              event as its cause (`core-rs/src/cause.rs`); the sim tells it and plays on (`[HARNESS] STOP unbound`)
@@ -127,7 +131,7 @@ INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare", "ruledout")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare", "ruledout")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -140,6 +144,7 @@ DUPLAB_AT = 32 * 60   # the owner's clock: a second lab of one kind is allowed f
 INSUB = re.compile(r"\[ANV-INSUB\] f=(\d+) (.*)")
 APART = re.compile(r"\[ANV-APART\] f=(-?\d+) (.*)")
 LINE = re.compile(r"\[ANV-LINE\] f=(-?\d+) (.*)")
+DEAR = re.compile(r"\[ANV-DEAR\] f=(-?\d+) (.*)")
 COMMAND = re.compile(r"\[ANV-COMMAND\] f=-?\d+ round=")   # the side's one plan was made
 GIVEN = re.compile(r"\[ANV-(GO|ORDER|FAC|ARMY|HUNT|SCOUT)\] f=(\d+) (.*)")   # a unit was given something to do
 CHURN = re.compile(r"\[ANV-CHURN\] f=(\d+) (.*)")
@@ -446,6 +451,10 @@ class Watch:
             if m:
                 self.fail("line", max(int(m.group(1)), 0) // 30, "a walk timed along the straight line, not over the ground",
                           m.group(2)[:200])
+            m = DEAR.search(line)
+            if m:
+                self.fail("dear", max(int(m.group(1)), 0) // 30, "an energy producer chosen where a cheaper one per energy a "
+                          "second was ours to build", m.group(2)[:200])
             if COMMAND.search(line):
                 self.plan_made = True
             elif not self.__dict__.get("plan_made"):
