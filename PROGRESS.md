@@ -6,6 +6,21 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-17: a raid's warning timed per kind, tried and taken out (sims od58, od58b)
+
+- **Fault** (the gate's game in memory, f=27891, idle stop at 15:30): `warning` timed a raid as one raider with the longest
+  reach of all their kinds (a Catapult's) and the speed of the fastest (a Blitz's). Where our sight was shorter than that
+  reach the warning was 0, so a Solar 550 behind our base read `caught=1.00 com_risk=111187` of a 145,559 stake. Their army
+  was 2,200 off, every commander job fell below zero, and the commander stood idle beside 16 Janus.
+- **Fix** (`est/raid.rs` `warning`): each kind is timed on its own walk from their base over the ground (the walk doors), from our sight round the site to its reach, and the raid fires when its first kind
+  does.
+- **Seeds 0-4, od58 against od54c**: trade 1.54/0.32/0.26/0.61/0.79 (mean 0.70) against 0.43/0.71/0.63/0.36/1.23 (0.67).
+  Seed 3 was lost at 31:50, the commander overrun at home by 9 foes, not walked out.
+- **od58b** (the same, each kind's walk over the ground instead of the straight line, which the line gate refused):
+  0.41/0.40/0.32/0.50/0.35 (mean 0.40). Seeds 1 and 2 were lost, the commander killed at home by a Goliath (31:44) and a
+  Korgoth (34:46). Commander idle stops 27 against 16 in od54c. Both versions taken out; `warning` stands as in c0ec0f9,
+  and the commander's idle under a phantom raid stays open.
+
 ## 2026-12-17: firing at the ground tried and taken out (sims od55, od55a)
 
 The owner: "you can target ground too you know". The sim now models a fire-at-ground order (`Order::Ground`: the unit
