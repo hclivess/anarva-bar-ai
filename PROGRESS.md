@@ -6,6 +6,25 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-17: fire on the ground at heard guns, and bombers let past `outclassed`: both tried and taken out (sim od64, od65)
+
+Both answer the Catapults, the largest killer of ours (361 kills over od62's 20 seeds, 29 Catapults killed). Seeds 0-19, 36
+minutes, against od62 (trade 0.821, 6 won, 2 lost):
+
+- **od64, ground fire at the spot a hit came from** (owner: "you can target ground too you know"). Trade 0.746, 7 won and 3
+  lost, Catapult kills of ours 267, but `[ANV-GROUND]` fired once a game. It can't act by design: the hit spot is placed at
+  the shooter's reach, 1,350 for a Catapult, and a ground gun of ours reaches 460-820 (Bulldog, Mauler). The check that
+  our weapon reaches the spot fails every time (seed_od64_9: 42 kills, one hearing logged, no ground fire on them). The
+  result is seed drift, not the change.
+- **od65, `outclassed` counting only their kinds that can hit ours**: the Air Plant's Thunders read `outclassed` against
+  Catapults that can't shoot air (seed_od62_7 f=28743). Trade 0.495, 1 won and 9 lost, Catapult kills of ours 597.
+  Bombers went only from 32 to 41. The change mostly reopened tier-1 ground kinds once their top tier that can hit
+  them was gone from sight (`can_hit` leaves out bombs and the D-gun): seed 2 made Peewees, Flashes and Fleas beside the
+  tier-2 labs.
+
+Lesson: a Catapult is answered by what reaches it, a unit closing the 1,350 or a plane, not by our guns standing in
+place. The `outclassed` fix belongs on the air's kinds alone, if at all.
+
 ## 2026-12-17: a hunt in the body's own fight not charged time away: tried and taken out (sim od63)
 
 - **Fault**: in od62 seed 7 the Catapults shelling the defend at (2528,2208) were never hunted. Every hunt read `not
