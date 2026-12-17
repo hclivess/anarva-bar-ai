@@ -169,6 +169,8 @@ a real game whenever you need one".
 **Perfect in memory, then make the real game match it. Always, in this order.** Owner, 2026-12-14: "good approach. make
 sure you always follow this - make it perfect in memory, then fix real game code to match the memory approach".
 
+**Every version is played at least 4 times before it is judged** (owner, 2026-12-17: "yes you should play one version at least 4 times, set it in stone"). No version is kept, taken out or compared on fewer than 4 games, in memory or real; compared versions play the same seeds. One seed moves everything after it (od63 seed 9: their income ahead by 15:00, before the change could act).
+
 1. **Make it perfect in memory.** Play each version's games in memory and measure them side by side, against the best
    version so far and the same-map winners. When a change makes play worse, replay the saved versions to find which one
    did it, and fix or undo that one. Never stack another fix on top of a guess.
