@@ -7,6 +7,20 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-17: a scout's look valued by the unseen ground their first lab can stand on: tried and taken out (sim od68)
+
+Why: in od62, 7 of 20 games never saw a lab of theirs in 36 minutes. In seed 3 the Rovers went five times to
+(7351,3698) while their start was (6899,684), because each look's gain was the whole hold of a start, and nothing a look
+had already seen was taken away. The change: a look from a spot is worth the share of each remaining start's lab ground
+(its commander's build reach plus its walk before the lab) that it sees and no earlier look saw, times that start's
+value.
+
+Result over 20 seeds, against od62: trade 0.501 against 0.821; won 3 and lost 11, against 6 and 2. Catapult kills of
+ours were 426 against 361; Catapults we killed were 2 against 29. Seed 3 now walked the Rover down x=7189 through
+(7189,635), and it died at (7276,1986) — the search reached their side, and the scouts were lost into it. Taken out; the
+diff is kept outside the repo. The unfound base is still open: a search that walks into their army costs more than it
+finds.
+
 ## 2026-12-17: a scout no faster and no farther-seeing than the last one held back: tried and taken out (sim od67)
 
 - **Why:** over od62's 20 seeds, 103,275 metal of scouts died on the way, 64 of them Maulers (sight 330, speed 48),
