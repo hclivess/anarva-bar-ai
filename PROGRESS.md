@@ -6,6 +6,19 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-17: out of the reach of heard guns, tried and taken out (sims od60, od61)
+
+- **Tried**: od60 counted a walker out of sight that fires on ours now (placed by its hits, within its slowest reload,
+  `World::fired_on`) in `tower_reach`, so a member waiting for the others held out of its reach; od61 also stepped every
+  member on a defend out of the reach of guns that outrange it (`hold_at`). Cause, sim seed_od60_4: the defend at
+  (2528,2176)-(2992,2032) stood 1,100-1,300 from Catapults #6657 and #7021 (reach 1,350), both placed by their hits, and
+  they killed 46 of ours there 24:00-32:00.
+- **Measured** over seeds 0-9, od61 against od54c: Catapult kills of ours 175 against 276 (the mechanism acted,
+  `out_of_reach` 28-520 a game), but trade 0.55 against 0.65, 1 win and 3 losses against 2 and 2. od60 alone, seeds 0-4:
+  0.62 against 0.67. A body standing back from the gun leaves the ground and the buildings at the front to it; what the
+  Catapults stopped killing, the Goliaths and the rest took (od61 seed 4: 63 of ours to Goliaths, the commander to a
+  Catapult at (2970,1881)). Taken out: stepping back is not the answer to a gun that outranges us; killing or seeing it is.
+
 ## 2026-12-17: standing under unseen fire priced, tried and taken out (sim od59)
 
 - **Fault** (sim seed_od58_2 f=50407-53557): the body of 41 (38,801 against 18,048) stood at `defend kept (2528,2192)` from
