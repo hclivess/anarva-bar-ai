@@ -552,6 +552,10 @@ Raiders the body cannot catch are run down by members faster than them (rs046: o
 - **Ends** when the hunter or raider is gone, the raider leaves sight and radar, or it is back on their side:
   `[ANV-HUNT] f= end #hunter on #raider <hunter dead|raider dead|raider gone from sight|raider lost|raider home>`
   (army.rs:1291; rs054).
+  A hunted raider's death is an event: `on_enemy_destroyed` sets `raid_new`, so the hunt is weighed again at the next
+  army frame (`army_parts`), not at the round 10 s on (sim seed_od54c_8: hunters walked past a dead Banisher into two
+  Goliaths for 9 s, four Lunkheads lost; od62 over seeds 0-9: trade 0.73 against 0.65, Goliath kills of ours 360
+  against 474).
 - **Targets:** every armed or builder mobile ground enemy in sight or on radar on our side, not already hunted (rs090: a
   Rezzer raising our dead).
 - **Hunters:** free members (not away) faster than the raider, nearest first; the fewest that pass the time test and

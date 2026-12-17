@@ -7300,6 +7300,13 @@ impl Brain {
         for u in std::mem::take(&mut self.army.eye_waits) {
             self.due.push(Due::EyeIdle(u));
         }
+        // a raider a hunt is on, killed: an event the hunt answers between rounds (`army_parts`, `raid_new`), as a
+        // player turns his hunters the moment the kill is called. Left to the round, which stands 10 s, the hunters walked
+        // on to the meeting past the dead Banisher #7945 (killed f=56017, the hunt ended `raider dead` at f=56287) into
+        // Goliaths #6328 and #7735 behind it, and four Lunkheads died one by one at f=56031-56527 (sim seed_od54c_8)
+        if self.army.hunt.values().any(|h| *h == e) {
+            self.army.raid_new = true;
+        }
         // a raider a post was sent against, killed (`post_book`)
         if let Some(k) = self.world.enemies.get(&e).map(|x| x.def) {
             if let Some(b) = self.post_book.borrow_mut().get_mut(&k) {

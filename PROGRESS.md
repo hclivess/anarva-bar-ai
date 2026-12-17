@@ -6,6 +6,18 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-17: a hunted raider's death re-weighs the hunt at once (sim od62)
+
+- **Fault**, ranked by metal over od54c's seeds 0-9 (lost by killer kind, `trade.py --rows 500`): Goliath 129,059, Catapult
+  124,501, Toaster 82,083, Banisher 81,848 of 972,891 lost. In seed 8 the hunt on Banisher #7945 killed it at f=56017 and
+  ended `raider dead` only at f=56287: the hunt runs between rounds only when a hunter is idle or a new raider shows
+  (`army_parts`), so its hunters walked on to the meeting past the dead raider into Goliaths #6328 and #7735, and four
+  Lunkheads died one by one at f=56031-56527.
+- **Change**: `on_enemy_destroyed` sets `raid_new` when a hunt is on the dead one: the hunt is weighed again at the next
+  army frame.
+- **Measured**, seeds 0-9 against od54c: trade 0.45/0.52/0.67/0.44/0.73/1.19/0.54/0.36/1.06/1.37, mean 0.73 against
+  0.65; 3 wins and 1 loss against 2 and 2; our units killed by Goliaths 360 against 474.
+
 ## 2026-12-17: out of the reach of heard guns, tried and taken out (sims od60, od61)
 
 - **Tried**: od60 counted a walker out of sight that fires on ours now (placed by its hits, within its slowest reload,
