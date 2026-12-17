@@ -2025,7 +2025,7 @@ def flags(D):
     V = D.get("version") or {}
     if V and not V.get("ok"):
         out.append({"part": "version", "what": f"version {V.get('version')} played {V.get('n', 0)} of {V.get('need')} games: no verdict yet",
-                    "evidence": V.get("why") or f"{V.get('wins', 0)} won, {V.get('losses', 0)} lost, {V.get('playing', 0)} playing",
+                    "evidence": V.get("why") or f"{V.get('wins', 0)} won, {V.get('losses', 0)} lost, {V.get('playing', 0)} with no result yet (playing, or ended undecided)",
                     "when": ""})
     for c in V.get("compared") or []:
         if not c["ok"]:

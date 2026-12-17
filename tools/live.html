@@ -804,7 +804,7 @@ function versionCard(D){const V=D.version;if(!V||!V.version)return '';
  const dot=r=>`<span style="color:${r==='win'?'var(--good)':r==='loss'?'var(--bad)':'var(--fg)'}">${r==='win'?'●':r==='loss'?'●':'○'}</span>`;
  const games=V.games.map(g=>`<a href="/?run=${encodeURIComponent(g.run)}">${dot(g.result)} ${g.seed!=null?'seed '+g.seed:esc(g.run)}</a>`).join(' · ');
  const cmp=(V.compared||[]).slice(0,6).map(c=>`<span style="color:${c.ok?'var(--good)':'var(--bad)'}">${esc(c.version)} over ${c.n} shared seed${c.n===1?'':'s'}</span>`).join(', ');
- return `<div class=card style="grid-column:1/-1"><h2>Version ${esc(V.version)} <span style="color:${V.ok?'var(--good)':'var(--bad)'}">${V.n} of ${V.need} games${V.ok?'':': no verdict yet'}</span> · ${V.wins} won, ${V.losses} lost${V.playing?`, ${V.playing} playing`:''}</h2>`+
+ return `<div class=card style="grid-column:1/-1"><h2>Version ${esc(V.version)} <span style="color:${V.ok?'var(--good)':'var(--bad)'}">${V.n} of ${V.need} games${V.ok?'':': no verdict yet'}</span> · ${V.wins} won, ${V.losses} lost${V.playing?`, ${V.playing} with no result yet (playing, or ended undecided)`:''}</h2>`+
   `<p>every version is played at least ${V.need} times before it is kept, taken out or compared; compared versions play the same seeds (CLAUDE.md) · ${V.kind==='memory'?'in memory':'real games, by commit'} · <a href="/api/view/version?run=${encodeURIComponent(D.run)}">/api/view/version</a></p>`+
   `<p>${games}</p>${cmp?`<p>shares seeds with: ${cmp}${V.compared.length>6?` and ${V.compared.length-6} more`:''}</p>`:''}</div>`}
 
