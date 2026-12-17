@@ -6,6 +6,20 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+
+## 2026-12-17: a scout no faster and no farther-seeing than the last one held back: tried and taken out (sim od67)
+
+- **Why:** over od62's 20 seeds, 103,275 metal of scouts died on the way, 64 of them Maulers (sight 330, speed 48),
+  along with Marauders, Merls, a Vanguard and a Titan. A trip that saw nothing held back only its own kind, so the next
+  fighter in line went.
+- **Change:** after an empty trip, the next scout to that place had to be faster or see farther.
+- **Result** (20 seeds, against od62): trade 0.574 against 0.821, 3 won and 6 lost against 6 and 2. Scout metal lost
+  fell only from 103,368 to 90,427, and Maulers sent from 71 to 50. Taken out (diff in the session scratchpad, od67.diff).
+- **What it showed:** the larger scouting fault is where scouts go, not which kind goes. In 7 of od62's 20 games no lab
+  of theirs was seen in 36 minutes. In seed 3, Rovers went 5 times to (7351,3698) in the first 9 minutes while their
+  commander began at (6899,684); no start was ruled out all game, since a look ruled a start out only when it held the
+  start's whole lab ground (build reach and the walk before the lab), wider than any scout's sight. Worked next as od68.
+
 ## 2026-12-17: a shooter known by its shells made an attack target: tried and taken out (sim od66); where Catapults fire from
 
 - **od66**: an armed unit of theirs heard by its shells, and unable to have left the body's sight since, became an attack
