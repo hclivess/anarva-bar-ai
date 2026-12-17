@@ -188,6 +188,18 @@ pub struct World {
     /// their jammers alive. v1a52: one Castro, seen at 22:33 and never attacked, hid the shooters of 81 of our losses,
     /// 14,310 metal, 22:00-32:00 (the deep capture: killer dark, inside its 450 circle)
     pub jam_hid: BTreeMap<i32, (f32, i32)>,
+    /// each unit of theirs that killed ours: the metal of ours it killed (`own_destroyed`, the killer named by the engine)
+    /// and the frame it was first known. Kept while it lives, through being forgotten and seen again (only its death ends
+    /// it), so bounded by their units alive. Sim shot43, 2026-12-17: three Tremors (range 1470) standing at (4300,2800)
+    /// on radar from 26:44, each read as a Tremor by its weapon, killed 21 Pawns, 10 Stumpies, 9 Pincers and 9 Lugers of
+    /// ours 27:00-33:00 and none of them died: an armed unit was never a target of the attack, and the intercept weighs
+    /// only what goes for our buildings
+    pub took: BTreeMap<i32, (f32, i32)>,
+    /// each unit of theirs that fired on ours: the last frame it hit or killed one (`damaged`, `own_destroyed`, the
+    /// shooter named by the engine). A gun that kills with its first shell leaves no hit on a unit that lives, so its
+    /// fire was told to no one: one Goliath #4844 (range 650, every one of our kinds there 280-575) killed 25 of ours,
+    /// f=34164-47502, and was ordered attacked twice (gate od18). Dropped at its death: bounded by their units alive
+    pub fired_on: BTreeMap<i32, i32>,
     /// bumped when an enemy is first known or is gone (killed, or a ghost let go): a builder's pick weighs the foes it
     /// knows, and one weighed before is weighed again only when this or another of its inputs changed (`Brain::pick_key`)
     pub enemy_gen: u64,
@@ -880,6 +892,8 @@ impl World {
         self.flank.remove(&id);
         self.hit_reach.remove(&id);
         self.jam_hid.remove(&id);
+        self.took.remove(&id);
+        self.fired_on.remove(&id);
         if let Some(e) = self.enemies.remove(&id) {
             self.enemy_gen += 1;
             if armed_static(defs, e.def) {
@@ -955,6 +969,16 @@ impl World {
                     charged = Some(e.id);
                 }
             }
+            // charged to the killer the engine named, where we know it
+            if let Some(e) = self.enemies.get(&attacker).filter(|_| o.done) {
+                let lost = defs.get(o.def).map_or(0.0, |d| d.value(defs.e_per_m));
+                let t = self.took.entry(e.id).or_insert((0.0, e.since));
+                t.0 += lost;
+                t.1 = t.1.min(e.since);
+            }
+            if self.enemies.contains_key(&attacker) {
+                self.fired_on.insert(attacker, g.frame);
+            }
             self.deaths.push((o.def, o.pos, g.frame, kd, o.born));
         }
         charged
@@ -988,6 +1012,9 @@ impl World {
         if let Some(o) = self.own.get_mut(&id) {
             o.hit = f;
             o.hits.push((f, dmg, attacker));
+            if self.enemies.contains_key(&attacker) {
+                self.fired_on.insert(attacker, f);
+            }
             if attacker < 0
                 || !self
                     .enemies

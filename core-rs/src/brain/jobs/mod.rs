@@ -10,6 +10,7 @@ mod mex;
 pub(crate) mod nano;
 mod pulse;
 mod radar;
+mod storage;
 mod tower;
 
 use crate::brain::Brain;
@@ -30,13 +31,14 @@ pub(crate) enum Then {
 pub(crate) type JobKind = fn(&Brain, &Game, &Eco, &mut JobCtx<'_>, i32, &Def) -> Then;
 
 /// The kinds, in the order each option is weighed by them
-pub(crate) const JOB_KINDS: [(&str, JobKind); 9] = [
+pub(crate) const JOB_KINDS: [(&str, JobKind); 10] = [
     ("mex", Brain::job_mex),
     ("tower", Brain::job_tower),
     ("pulse", Brain::job_pulse),
     ("jammer", Brain::job_jammer),
     ("radar", Brain::job_radar),
     ("conv", Brain::job_conv),
+    ("store", Brain::job_store),
     ("energy", Brain::job_energy),
     ("nano", Brain::job_nano),
     ("lab", Brain::job_lab),

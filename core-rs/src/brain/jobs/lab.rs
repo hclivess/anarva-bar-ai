@@ -377,14 +377,27 @@ impl Brain {
                         .filter_map(|(ld, lp)| {
                             let (ldm, _) = self.lab_draw(ld);
                             (ldm > 0.0).then(|| {
-                                made - self.lab_output_value(g, eco, ld, lp, flow * left, e_free * left, tt + tb, left)
-                                    + flow / ldm * ld.build_speed * turret
+                                // - a lab of the same kind fed the same metal and energy makes the same units: its own
+                                // output is the twin's. Valued again at its own place, our Vehicle Plant read `ours=11207`
+                                // against the twin's `made=16370` (the constructors' streams read from each place), the
+                                // twin was worth `alt=5377` over the turrets, and a second Vehicle Plant went up at 3:29 on
+                                // 13.5 metal/s with the store at 5 (the gate's game in memory, 2026-12-16, f=6273 `#1154
+                                // lab:armvp@1072,2448 v=1996`, the duplab stop at 5:11; also sim shot21 f=7443, a Bot Lab
+                                // on 22 metal/s); the same-map winners stand one lab of a kind then
+                                let out = if ld.id == d.id {
+                                    made
+                                } else {
+                                    self.lab_output_value(g, eco, ld, lp, flow * left, e_free * left, tt + tb, left)
+                                };
+                                (made - out + flow / ldm * ld.build_speed * turret, out)
                             })
                         })
-                        .fold(f32::INFINITY, f32::min)
+                        .fold((f32::INFINITY, 0.0), |a, x| if x.0 < a.0 { x } else { a })
                 } else {
-                    f32::INFINITY
+                    (f32::INFINITY, 0.0)
                 };
+                // (what the lab we have makes of the same metal, logged as `ours=`, to see what the twin is set against)
+                let (alt, ours_out) = alt;
                 let v = v.min(alt + eyes_v - cost_left - e_bought);
                 // at face, metal at 1: the job's record prices pM (`worth / drawn` of the jobs under way), so a lab valued
                 // at pM fed pM itself (rs085: `pM=10.56` at 23:00 with metal stalled and 183 energy/s wasted, extractors
@@ -451,7 +464,7 @@ impl Brain {
                         planned_e = (dm, de);
                     }
                 }
-                let note = format!("[{lab_note} frame={done_part:.2} alt={alt:.0} tur={turret:.2} cost={cost_left:.0} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} eBought={e_bought:.0} made={made:.0} split={} stakes={:.0} us={:.0} en={:.0}{eyes_note}]", b.build_speed + spare, split_own, crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
+                let note = format!("[{lab_note} frame={done_part:.2} alt={alt:.0} ours={ours_out:.0} tur={turret:.2} cost={cost_left:.0} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} eBought={e_bought:.0} made={made:.0} split={} stakes={:.0} us={:.0} en={:.0}{eyes_note}]", b.build_speed + spare, split_own, crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
                 out.push(Pick {
                     def: opt,
                     pos,
@@ -543,6 +556,35 @@ impl Brain {
                     .filter(|q| q.factory && !q.mobile)
                     .map(tier)
                     .fold(0.0, f32::max)
+    }
+
+    /// Whether fighter `d` is outclassed: of a tier below the armed units of theirs seen (the game's `techlevel`),
+    /// while a lab of ours of a higher tier than `d` stands to put the metal into its own. A lower tier against a higher
+    /// one loses (owner, 2026-12-07: "you can assume that t1 vs t2 will always lose"; 2026-12-17: "i bet youve sent t1
+    /// vs t3 again"), and the lab's value of the kind, read on its record and the square law, did not see it: with our
+    /// Advanced Bot Lab up from 16:32 and the Advanced Vehicle Plant from 20:44, the tier-1 labs made 103 Blitzes 25:00-
+    /// 30:00 and 104 Rovers 30:00-35:00 against Karganeths, Catapults and Goliaths, 21,450 metal of Blitzes lost, and
+    /// the game was lost at 35:01 (sim shot70, `armflash=5.417` over `armstump=2.031` at f=50551). With no lab of ours
+    /// above it, the kind is all we have to answer them with, and stays on offer
+    pub(crate) fn outclassed(&self, d: &Def) -> bool {
+        let tier = |d: &Def| d.param("techlevel").and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(1.0).floor();
+        let mine = tier(d);
+        let theirs = self
+            .world
+            .enemies
+            .values()
+            .filter_map(|e| self.def(e.def))
+            .filter(|t| t.mobile && t.is_armed())
+            .map(tier)
+            .fold(0.0, f32::max);
+        theirs > mine
+            && self
+                .world
+                .own
+                .values()
+                .filter(|o| o.done)
+                .filter_map(|o| self.def(o.def))
+                .any(|q| q.factory && !q.mobile && tier(q) > mine)
     }
 
     /// The build power of every mobile builder of ours that stands: the power `decided` stands the next tier's lab at

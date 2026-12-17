@@ -117,8 +117,8 @@ fn main() {
             }
             match b.defs.all.iter().find(|d| d.name == n) {
                 Some(d) => println!(
-                    "{} category={} flies={} m={} e={} value={:.0} bt={} bp={} extracts={} make_m={} make_e={} upkeep_e={} upkeep_m={} hp={} speed={} turn={:.0} options={}",
-                    d.name, d.category, d.flies, d.cost_m, d.cost_e, d.value(b.defs.e_per_m), d.build_time, d.build_speed, d.extracts,
+                    "{} tier={} category={} flies={} m={} e={} value={:.0} bt={} bp={} extracts={} make_m={} make_e={} upkeep_e={} upkeep_m={} hp={} speed={} turn={:.0} options={}",
+                    d.name, d.param("techlevel").unwrap_or("-"), d.category, d.flies, d.cost_m, d.cost_e, d.value(b.defs.e_per_m), d.build_time, d.build_speed, d.extracts,
                     d.make_m, d.make_e, d.upkeep_e, d.upkeep_m, d.health, d.speed, d.turn_rate,
                     d.options.iter().filter_map(|&o| b.defs.all.iter().find(|x| x.id == o)).map(|x| x.name.as_str()).collect::<Vec<_>>().join(",")
                 ),
@@ -134,6 +134,13 @@ fn main() {
         for a in &ds {
             let row: Vec<String> = ds.iter().map(|t| format!("{}={:.1}", t.name, b.defs.dps_n(a, t, k))).collect();
             println!("dps {} vs {}", a.name, row.join(" "));
+        }
+        // and the share of its life each fires on the other (`in_reach`) and the duel's exchange (`duel_exchange`), the two
+        // the lab's record is set against: Stumpies read `@0.00` on Sumos (sim shot18 f=46022) and their one shared kill
+        // counted as beating the forecast
+        for a in &ds {
+            let row: Vec<String> = ds.iter().map(|t| format!("{}={:.2}/{:.3}", t.name, b.in_reach(a, t), b.duel_exchange(a, t))).collect();
+            println!("reach/x {} vs {}", a.name, row.join(" "));
         }
         return;
     }

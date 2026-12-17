@@ -11,6 +11,9 @@ pub(crate) struct LabHelp {
     pub lab: i32,
     /// the constructor in the yard it finishes, the help over with it; none: the lab is helped for as long as it stays
     pub unit: Option<i32>,
+    /// a constructor's help, in the yard or given the lab and not begun (`Brain::lab_given`): the lab is guarded for one
+    /// not begun, its frame having no id yet
+    pub ctor: bool,
     /// what it is worth, and how far that is over what it costs the job done instead
     pub v: f32,
     pub over: f32,
@@ -18,6 +21,9 @@ pub(crate) struct LabHelp {
     pub short: f32,
     /// the walk and the help: how long the job after it waits
     pub secs: f32,
+    /// the other builder the side counts on to take the job put off meanwhile (`side_loss`'s taker), booked for it when
+    /// the help is given (`Brain::counted_on`)
+    pub taker: Option<i32>,
     pub note: String,
 }
 
@@ -190,23 +196,17 @@ impl Brain {
     /// instead answers by then. Asked with a draw of nothing, a help once begun was never refused: the commander went to the
     /// Vehicle Plant at 4:19 on a store that paid its first 10 s, stayed past 4:30 with the path at 0 from 10 s on, and the
     /// store went 1,091 -> 1 by 4:49 at 347 a second drawn on 238 (sim cal3_2 f=7772-8685, the stall stop gate)
-    pub(crate) fn help_short(&self, g: &Game, eco: &Eco, o: &crate::world::Own, b: &Def, to: i32, tt: f32, de: f32) -> f32 {
+    pub(crate) fn help_short(&self, g: &Game, _eco: &Eco, o: &crate::world::Own, _b: &Def, to: i32, tt: f32, de: f32) -> f32 {
         let secs = crate::brain::army::REDECIDE_FRAMES as f32 / crate::brain::FPS;
-        if !matches!(o.job, crate::world::Job::Assist(l) if l == to) {
-            return self.e_unpaid_from(g, eco, &[b], tt, 0.0, secs, de * secs, 0.0).map_or(0.0, |x| x.1);
-        }
-        if de <= 0.0 {
+        // asked of the side's one energy decision (`e_decide`): one on its way draws `de` from when it gets there; one
+        // already there draws in the forecast, and what it can't pay shows in the forecast's gaps, which the decision
+        // sets against the producer our builders would stand by then
+        let on = matches!(o.job, crate::world::Job::Assist(l) if l == to);
+        if on && de <= 0.0 {
             return 0.0;
         }
-        let answers = self.e_answers(g, &[b]);
-        let answer = answers.iter().map(|x| x.0).fold(f32::INFINITY, f32::min);
-        let window = secs + if answer.is_finite() { answer } else { 0.0 };
-        let (mut owed, mut short) = (0.0f32, 0.0f32);
-        for (t, x) in eco.gap_e.iter().enumerate().take_while(|x| x.0 as f32 <= window) {
-            owed += x;
-            short = short.max(owed - Self::e_answered(&answers, t));
-        }
-        short
+        let (from, total) = if on { (0.0, 0.0) } else { (tt, de * secs) };
+        self.e_decide(g, o.id, g.unit_def(to), from, 0.0, secs, total, 0.0, false).map_or(0.0, |x| x.1)
     }
 
     /// `help_short` for a frame of kind `def` going up: the builder draws its energy at its own build power, as the one
@@ -374,7 +374,7 @@ impl Brain {
     /// what it costs the lead is given:
     /// - the constructor in its yard finished sooner: over with that unit, so the lead is only put off by those seconds;
     /// - more of what the lab makes, as long as it stays: it is done in place of the lead.
-    /// Neither is given where its draw would empty the energy store (`e_unpaid_from`, as every build is asked).
+    /// Neither is given where its draw would empty the energy store (`e_decide`, the side's one energy decision, as every build is asked).
     /// `finish_only`: only the first kind is weighed, for a builder following a plan, which waits for a unit finished but
     /// does not give its job up for the lab's output. Weighed with both and handed the best, the plan was handed the
     /// lab's output (`over=234`), refused it, and never saw the Construction Vehicle in the yard 14 s sooner worth 44: the
@@ -382,6 +382,27 @@ impl Brain {
     pub(crate) fn assist_lab(&self, g: &Game, eco: &Eco, bid: i32, window: f32, lead: Option<&Pick>, finish_only: bool) -> Option<LabHelp> {
         let o = self.world.own.get(&bid)?;
         let b = self.def(o.def).filter(|b| b.builder && b.mobile && b.build_speed > 0.0)?;
+        // a builder another's help counted on to take the job it put off (`counted_on`) is given no help of its own while
+        // that holds: weighed apart, each helper read the next as the taker, and nobody took the job. Construction Bot
+        // #1189 guarded the Bot Lab over the extractor the round gave it, `off=0 taker=#1000@0`, and the commander,
+        // given that extractor in the next round, boosted the next Construction Bot instead (`v=26 over the lead v=933`):
+        // five Construction Bots and the commander at the lab 1:59-3:23, the third extractor at 3:04 and two by 3:00
+        // against the same-map winners' three by 0:52 (sim seed_od15_3 f=3559-6110; replays 18a204, 57d1df)
+        if self.counted_on.get(&bid).is_some_and(|&end| end > g.frame) {
+            return None;
+        }
+        // a help given over a job (`help_end`) runs to the end it was given for, then the job is begun: weighed again on
+        // the way (a wreck, a building of ours), it is worth only the seconds it has left. Each weighing gave it a whole
+        // window anew, so the help never ended: Construction Bot #2897, its Solar and Advanced Solar picked on 150 energy
+        // a second short, was sent to the Vehicle Plant's Stout 11 times in 7 s (`over the lead v=903 t=21 ... t=6+15`,
+        // each `weighed again: wrecks+base`), drew the Stout's energy beside it, and no producer was begun before the
+        // stall at 11:08 (the gate's game, f=19608-19818)
+        let window = match self.help_end.get(&bid) {
+            Some(&end) if lead.is_some() && matches!(o.job, crate::world::Job::Assist(_)) => {
+                window.min((end - g.frame).max(0) as f32 / crate::brain::FPS)
+            }
+            _ => window,
+        };
         let owed: f32 = self
             .world
             .own
@@ -399,8 +420,10 @@ impl Brain {
             let Some(ldef) = self.def(q.def).filter(|qd| qd.factory && qd.build_speed > 0.0) else {
                 continue;
             };
+            // the constructor command gave the lab this round, its order held to the split: no frame in its yard yet
+            let given = self.lab_given.get(&q.id).and_then(|d| self.def(*d)).filter(|d| d.mobile && d.builder);
             // a lab with nothing queued makes nothing faster
-            if g.unit_order_count(q.id) <= 0 {
+            if g.unit_order_count(q.id) <= 0 && given.is_none() {
                 continue;
             }
             let tt = self.travel_secs(g, b, o.pos, q.pos);
@@ -472,14 +495,22 @@ impl Brain {
             // 2026-12-10: "not boosting the first constructor with the commander - GATE FAILURE"); valued as fighters
             // only, the lab's constructor was worth nothing to the assist (v1a42: the lab began the Construction
             // Vehicle at 0:23, the commander went to an extractor and three solars, the vehicle done at 1:26 alone)
-            let unit = self
+            let yard: Vec<(Option<i32>, f32, &Def)> = self
                 .world
                 .own
                 .values()
                 .filter(|u| !u.done && u.pos.d2(&q.pos) <= ldef.radius.max(f32::EPSILON))
-                .filter_map(|u| self.def(u.def).filter(|ud| ud.mobile && ud.builder).map(|ud| (u, ud)))
-                .filter_map(|(u, ud)| {
-                    let work = ud.build_time * (1.0 - u.progress.clamp(0.0, 1.0));
+                .filter_map(|u| self.def(u.def).filter(|ud| ud.mobile && ud.builder).map(|ud| (Some(u.id), u.progress, ud)))
+                .collect();
+            // - and the one given and not begun, as one begun at nothing done: weighed only once it was begun, the
+            // commander's plan stepped to an extractor in the round the Vehicle Plant was given its first Construction
+            // Vehicle, the help was asked at the next step 24 s on and the vehicle came out alone (sim yj1 f=2641-3361; the
+            // boost stop at 1:55 in all ten games yi0-4, yj0-4)
+            let yard = if yard.is_empty() { given.map(|gd| vec![(None, 0.0, gd)]).unwrap_or_default() } else { yard };
+            let unit = yard
+                .into_iter()
+                .filter_map(|(uid, progress, ud)| {
+                    let work = ud.build_time * (1.0 - progress.clamp(0.0, 1.0));
                     let alone = work / with_bp;
                     let rest = work - with_bp * tt;
                     if rest <= 0.0 {
@@ -501,23 +532,27 @@ impl Brain {
                     // boosted the Construction Vehicle on 693 in store with the path at 0 a minute on, and the store was
                     // empty at 1:42 in every sim (wr1-8 f=2837: `eFree=105.4` was the store over the 6 s beside a Solar;
                     // it drew 144 a second on top of the plant's 72. The same-map winners have 160-783 in store at 2:00)
-                    let short = self.e_unpaid_from(g, eco, &[b], tt, 0.0, with, ue * share * with, 0.0).map_or(0.0, |x| x.1);
+                    let short = self.e_decide(g, bid, ud.id, tt, 0.0, with, ue * share * with, 0.0, false).map_or(0.0, |x| x.1);
                     // what it puts off: the lead, by the walk and the help. Set against the whole of it as if it were given
                     // up, a constructor out 6 s sooner was worth 18 against an extractor's 1,212 and the commander never
                     // boosted one while an extractor was open
-                    let puts_off = lead.map_or(0.0, |l| {
-                        (l.value.max(0.0) / h * (tt + with)).min(self.side_loss(g, bid, l, tt + with).0)
-                    });
+                    // - and who the side counts on to take the lead meanwhile (`taker=`, as the lab help's note has it)
+                    let (side, taker) = lead.map_or((0.0, None), |l| self.side_loss(g, bid, l, tt + with));
+                    let puts_off = lead.map_or(0.0, |l| (l.value.max(0.0) / h * (tt + with)).min(side));
+                    let counts_on = taker.map(|(u, _)| u).filter(|u| *u != bid);
+                    let taker = taker.map_or("none".to_string(), |(u, t)| format!("#{u}@{t:.0}"));
                     Some(LabHelp {
                         lab: q.id,
-                        unit: Some(u.id),
+                        unit: uid,
+                        ctor: true,
                         v,
                         over: v - puts_off,
                         short,
                         secs: tt + with,
+                        taker: counts_on,
                         note: format!(
-                            "[lab={}#{} bp={:.0}/{:.0} {}#{} free={free:.1} t={tt:.0}+{with:.0} cv={v:.0} saved={saved:.1} off={puts_off:.0} short={short:.0}]",
-                            ldef.name, q.id, b.build_speed, ldef.build_speed, ud.name, u.id
+                            "[lab={}#{} bp={:.0}/{:.0} {}#{} free={free:.1} t={tt:.0}+{with:.0} cv={v:.0} saved={saved:.1} off={puts_off:.0} short={short:.0} taker={taker}]",
+                            ldef.name, q.id, b.build_speed, ldef.build_speed, ud.name, uid.map_or("given".to_string(), |u| u.to_string())
                         ),
                     })
                 })
@@ -571,14 +606,17 @@ impl Brain {
                 let paid = (eco.m_cur - owed).max(0.0) / secs + (eco.m_inc - (eco.spend_m - o.spend)).max(0.0);
                 let short = self.help_short(g, eco, o, b, q.id, tt, de * (paid / dm.max(f32::EPSILON)).min(1.0));
                 let (side, taker) = lead.map_or((0.0, None), |l| self.side_loss(g, bid, l, tt + left));
+                let counts_on = taker.map(|(u, _)| u).filter(|u| *u != bid);
                 let taker = taker.map_or("none".to_string(), |(u, t)| format!("#{u}@{t:.0}"));
                 LabHelp {
                     lab: q.id,
                     unit: None,
+                    ctor: false,
                     v,
                     over: v - side,
                     short,
                     secs: tt + left,
+                    taker: counts_on,
                     note: format!(
                         "[lab={}#{} bp={:.0}/{:.0}+{:.0} dm={dm:.1} free={flow:.1} eFree={e_free:.1} t={tt:.0}+{left:.0} short={short:.0} side={side:.0} taker={taker}]",
                         ldef.name, q.id, b.build_speed, ldef.build_speed, with_bp - ldef.build_speed

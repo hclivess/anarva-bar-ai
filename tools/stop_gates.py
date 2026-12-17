@@ -31,58 +31,60 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              from foes (`[ANV-SAFE] ... leave`); a raider is answered where it stands (a tower, the army), never by running
     churn    "add a gate that will slap you over fingers when you add more than 10 commands per minute - make it end the
              game instatnly, hard gate" (the owner, 2026-12-11): any `[ANV-CHURN]` line, an 11th order to one unit of
-             ours inside a game minute (`Game::order`; a lab's unit queue is not counted). The sim ends itself on it
+             ours inside a game minute (`Game::order`; a lab's unit queue is not counted). The sim tells it and plays on
              (`[HARNESS] STOP churn`)
     unfinished  a builder that "gets a new order every few seconds and seems to finish none of them": "make a new hard
              gate around this recurring issue, instant game ender" (the owner, 2026-12-13): any `[ANV-UNFINISHED]` line, a
              4th build order to one unit inside a game minute with none of its buildings finished meanwhile
              (`Game::count_open`; queued builds, a plan, are none). 3 is the longest such run of any of the 17 1v1 winners in runs/replays_deep.db. The
-             sim ends itself on it (`[HARNESS] STOP unfinished`)
+             sim tells it and plays on (`[HARNESS] STOP unfinished`)
     outside  any `[ANV-OUTSIDE]` line, a unit of ours sent to walk, fight or patrol to a place off the map
              (`Game::inside`): it can never arrive and ends along the edge (sims vh1-12, 10 of 12; 2026-12-13). The sim
-             ends itself on it (`[HARNESS] STOP outside`)
+             tells it and plays on (`[HARNESS] STOP outside`)
     idle     "ADD A HARD INACTIVITY GATE THAT STOPS THE GAME WHEN ANYTHING IS IDLE" (the owner, 2026-12-13): any
              `[HARNESS] idle ... team=0` line, a finished unit of ours that can walk, fly or build with no order and
              nothing in the making for 2 s (two army rounds, the time our own loop takes to order it). Builders, labs,
              turrets, commander and army alike. Literal, not the winners' figure: their longest are commander 36 s,
              constructor 182 s, lab 65 s, turret 1 s, army 378 s (the 17 in runs/replays_deep.db). The harness's widget
-             watches a real game, `Play::idle` the sim, which ends itself on it (`[HARNESS] STOP idle`). A lab our
+             watches a real game, `Play::idle` the sim, which tells it and plays on (`[HARNESS] STOP idle`). A lab our
              builders are reclaiming is not idle ("dont count lab as idle", the owner, 2026-12-13); every other empty lab is
     redecide "add a hard gate on redeciding every second - you are allowed to redecide every 10 seconds max" (the owner,
              2026-12-11): any `[ANV-REDECIDE]` line, the army's mode or place changed within 10 game seconds of the last
-             change (`REDECIDE_FRAMES`); the sim ends itself on it (`[HARNESS] STOP redecide`)
+             change (`REDECIDE_FRAMES`); the sim tells it and plays on (`[HARNESS] STOP redecide`)
     insub    "ADD A NEW GATE: ANY 1 INSUBORDINANCE INSTANTLY ENDS A RUNNING GAME OR A SIMULATION" (the owner,
              2026-12-11): any `[ANV-INSUB]` line, an order from a part of the Brain that is not the unit's commander
-             (`Brain::chain`, refused and never sent); the sim ends itself on it (`[HARNESS] STOP insub`)
+             (`Brain::chain`, refused and never sent); the sim tells it and plays on (`[HARNESS] STOP insub`)
     apart    "make this a hard rule, add a hard gate that triggers game end when units decide separately" (the owner,
              2026-12-14, of "Builders and plants currently pick their own jobs and units separately, with no shared plan
              above them"): any `[ANV-APART]` line, an order the one plan of the side did not give that unit, or a plan
              that leaves a unit out (`core-rs/src/brain/command.rs`); and any job, plant's unit or army goal given with
              no plan made yet (`[ANV-COMMAND]`), so a game is judged also where the core's own check is missing. The sim
-             ends itself on it (`[HARNESS] STOP apart`)
+             tells it and plays on (`[HARNESS] STOP apart`)
     line     "we are adding a new hard gate against walking in straight lines. a gate that terminates the game" (the owner,
              2026-12-15, after "i remember you running into cliffs"): any `[ANV-LINE]` line, a walk the Brain timed along
              the straight line because the ground did not know the unit's move type (`brain/est/walk.rs`). The sim ends
              itself on it (`[HARNESS] STOP line`); in the source, `tools/line_gate.py` refuses a trip timed along the line
     unbound  "implement the work done only on events. add a hard, game ending rule on any action not bound to this" (the
              owner, 2026-12-12): any `[ANV-UNBOUND]` line, a timed part, engine question or order done with no engine
-             event as its cause (`core-rs/src/cause.rs`); the sim ends itself on it (`[HARNESS] STOP unbound`)
+             event as its cause (`core-rs/src/cause.rs`); the sim tells it and plays on (`[HARNESS] STOP unbound`)
     reader   "there is one commander, one chain of command, one entity making decisions, one entity reading the world.
              breaking this must trigger a hard game stopping gate" (the owner, 2026-12-12): any `[ANV-READER]` line, an
              engine question asked outside the one world read (`cause::Reader`); the sim ends on it
     decider  (the same words): any `[ANV-DECIDER]` line, an order given outside the one decision round
              (`cause::Decider`); the sim ends on it
     comp     "WRONG ARMY COMPOSITION FOR EACH STAGE OF THE GAME - GATE FAIL": in a stage (composition.py's windows) that
-             has ended, our army's metal by tier and air outside every same-map 1v1 winner's share in that stage (the
-             winners' lowest to highest; all 1v1 winners when the map has none). The winners are the yardstick only
+             has ended, a class of our army (tier, air) short of every same-map 1v1 winner's: under their lowest share
+             of the army's metal in that stage and under their lowest metal in it (all 1v1 winners when the map has
+             none). More than the winners is no fault (owner, 2026-12-16: "having MORE than the winners may not be a
+             fault, we will judge on per-game basis"). The winners are the yardstick only
     ruledout a look (`[ANV-RULED]`) ruled out a start of theirs within their commander's build reach of where it truly
              began (the in-memory truth, or the real game's deep capture): their base then read elsewhere, and the army
              hunted a guess (sim jq3: ruled out unseen at 1:49, the army after (5403,1483), 2,000 from their base, 5:32
              to the end, 50k lost to 12k). A yes/no gate. Judged after the game, as it needs where they truly began
 
 The limits stand 20% looser than quoted above (the owner, 2026-12-14: "you are allowed to losen all gates by 20%"): t2
-30:00, t3 54:00, noradar 3:36, duplab 32:00, churn 12 orders, redecide 8 s, idle 2.4 s, comp 20% past the winners' lowest
-and highest share. The others have no number to loosen.
+30:00, t3 54:00, noradar 3:36, duplab 32:00, churn 12 orders, redecide 8 s, idle 2.4 s, comp 20% under the winners' lowest
+share and metal. The others have no number to loosen.
 
 Ours is read from our `[ANV] built <kind> t=<s>s` lines, the facts of a kind (tier, lab, static, armed, air, metal)
 from the winners' own `built` rows in runs/replays.db (as composition.py). A kind no player ever built is unknown and
@@ -207,9 +209,14 @@ def players(c, mapname):
     return out
 
 
-def shares(rows, f, a, b):
+def metal(rows, f, a, b):
+    """the army's metal by class (tier, air) built in the stage"""
     by, _ = composition.tally(rows, f, a, b)
-    army = {k: v for k, v in by.items() if k.startswith("army")}
+    return {k: v for k, v in by.items() if k.startswith("army")}
+
+
+def shares(rows, f, a, b):
+    army = metal(rows, f, a, b)
     total = sum(army.values())
     return {k: v / total for k, v in army.items()} if total else {}
 
@@ -476,14 +483,21 @@ class Watch:
                 continue
             ours = shares(self.rows, self.f, a, b)
             theirs = [shares(rows, self.f, a, b) for rows in held]
+            ours_m = metal(self.rows, self.f, a, b)
+            theirs_m = [metal(rows, self.f, a, b) for rows in held]
             off = []
+            # only less than every winner fails (owner, 2026-12-16: "can you remove the upward check? having MORE than the
+            # winners may not be a fault, we will judge on per-game basis"): a class under the winners' lowest share and
+            # under their lowest metal in it too. The shares sum to one, so more of one class reads as a smaller share of
+            # another; that one is short only where its metal is (sim yo0: Tier 2 36% against the winners' 0-0% at 14:00)
             for k in sorted(set(ours).union(*theirs)):
                 lo, hi = min(t.get(k, 0) for t in theirs), max(t.get(k, 0) for t in theirs)
                 o = ours.get(k, 0)
-                if o < lo * (1 - COMP_ROOM) - 1e-9 or o > hi * (1 + COMP_ROOM) + 1e-9:
-                    off.append(f"{k} {o:.0%} (winners {lo:.0%}-{hi:.0%})")
+                lo_m, o_m = min(t.get(k, 0) for t in theirs_m), ours_m.get(k, 0)
+                if o < lo * (1 - COMP_ROOM) - 1e-9 and o_m < lo_m * (1 - COMP_ROOM) - 1e-9:
+                    off.append(f"{k} {o:.0%} {o_m:.0f}m (winners {lo:.0%}-{hi:.0%}, at least {lo_m:.0f}m)")
             if off:
-                self.fail("comp", b * 60, f"army composition {a}:00-{b}:00 outside every winner's", "; ".join(off))
+                self.fail("comp", b * 60, f"army composition {a}:00-{b}:00 short of every winner's", "; ".join(off))
 
     def labs(self):
         return ", ".join(f"{u} {clock(s)}" for s, u in self.rows if self.f.get(u, {}).get("fac") and self.f[u]["static"]) or "none"

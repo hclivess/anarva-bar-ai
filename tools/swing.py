@@ -175,7 +175,7 @@ def main():
     swing = None
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import stop_gates
-    watch, stopped = stop_gates.Watch(a.map), False
+    watch, told = stop_gates.Watch(a.map), set()
     while swing is None or a.no_stop:
         # one more pass after the game ends: rs105's last minutes reached the log after the process had gone, and the loop
         # had already stopped reading (behind on income and army at 12:00 and 13:00, "no swing" printed)
@@ -194,17 +194,17 @@ def main():
         cut = len(raw) if ended else raw.rfind(b"\n") + 1
         chunk = raw[:cut].decode("utf-8", errors="replace")
         seen += cut
-        # the owner's stop gates (tools/stop_gates.py; owner, 2026-12-10: "NOT FAILING TOGETHER, EACH ONE OF THEM STOPS
-        # THE GAME"): the first that fails stops the game through the harness, whatever the swing says
+        # the owner's stop gates (tools/stop_gates.py): each failure is told as it comes, with the players up to it, and
+        # the game plays on to its end (owner, 2026-12-17: "make all the gates non game ending"; before, the first
+        # failure stopped the game through the harness)
         watch.feed(chunk)
-        if watch.fails and not stopped:
-            stopped = True
-            for x in sorted(watch.fails.values(), key=lambda x: x["secs"]):
-                print(f"GATE FAIL [{x['gate']}] at {x['when']}: {x['what']}: {x['evidence']}", flush=True)
-                for ln in x["compare"][0]:   # the ultimate gate: every failure against the players up to it
-                    print("    " + ln, flush=True)
-            if not ended:
-                open(os.path.join(a.out, "g00", "LuaUI", "STOP"), "w").close()
+        for k, x in sorted(watch.fails.items(), key=lambda kx: kx[1]["secs"]):
+            if k in told:
+                continue
+            told.add(k)
+            print(f"GATE FAIL [{x['gate']}] at {x['when']}: {x['what']}: {x['evidence']} (played on)", flush=True)
+            for ln in x["compare"][0]:   # the ultimate gate: every failure against the players up to it
+                print("    " + ln, flush=True)
         for m in STAT.finditer(chunk):
             fr, team = int(m.group(1)), int(m.group(2))
             samples.setdefault(fr, {})[team] = values(m.groups())

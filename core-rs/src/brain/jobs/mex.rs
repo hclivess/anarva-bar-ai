@@ -381,7 +381,7 @@ impl Brain {
                     - rebuild
                     - (risk + idle) / eco.p_m.max(f32::EPSILON)
                     - guard_m;
-                let note = format!("[up={} gm={gm:.1} kept={kept:.0}/{left:.0} safe={safe:.0} held={held:.2} frame={won_f:.2} back={back:.0} won={won:.2} met={spot_met:.2} tw={} risk={risk:.0} arr={arrive:.0} raid={:.1}{guard_note} rh={:.0} rt={:.0} tt={tt:.0} tb={tb:.0}]", old.is_some() as u8, towered as u8, raid_s.iter().map(|r| r.1).sum::<f32>(), reach, self.raid_turn(g, s.pos, tt, o.pos));
+                let note = format!("[up={} gm={gm:.1} kept={kept:.0}/{left:.0} safe={safe:.0} held={held:.2} frame={won_f:.2} back={back:.0} won={won:.2} met={spot_met:.2} tw={} risk={risk:.0} arr={arrive:.0} raid={:.1}{guard_note} rh={:.0} rt={:.0} rw={} nf={} tt={tt:.0} tb={tb:.0}]", old.is_some() as u8, towered as u8, raid_s.iter().map(|r| r.1).sum::<f32>(), reach, self.raid_turn(g, s.pos, tt, o.pos), self.turn_hit.borrow().clone(), self.raid_near_note(s.pos));
                 self.mex_brings.borrow_mut().push((opt, site, gm * kept));
                 out.push(Pick {
                     def: opt,

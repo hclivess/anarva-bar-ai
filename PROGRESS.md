@@ -6,6 +6,25 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-17: the raid's stake, hunts kept till an event, and the lab's constructors timed from its spending (sims od25-od29)
+
+- **The raid's near stake** (`army::raid_ctx`, `raid_takes(.., opposed)`): what our commander and towers keep from a
+  raid is what it takes unopposed less what it takes past them. Read as "everything it does not reach", a Hammer
+  (speed 46) read `raid=268` for guarding buildings no Instigator (85) ever came near; 25 Hammers sat at home while
+  Instigators killed 10-25 extractors a seed (od26). After: Hammer `raid=22`, Pawns chosen for the raid (`raid=2319`).
+- **Hunts kept until an event** (`Army::hunt_seen`): a hunt is weighed again only when the units of theirs in sight on
+  our side change, or a hunter dies. Weighed every round, one Reaper was hunted by 11, 15, 10, 17 ... 13 units in 15
+  rounds, 1,086 hunters taken off against 44 raiders killed, 12% caught (od27 seed 4).
+- **The lab's constructors from when it spends** (`econ` order search, `expand`): the constructors an early lab makes
+  for the open spots are paced from the mean second of its spending in the run (`stood` against `built`), not from its
+  finish. Paced from its finish, a Bot Lab beside one Solar won the plan by 73 of 263,317, made Fleas till 1:34 with
+  every other unit unpaid for energy, and its 6 Construction Bots waited on metal: 2-4 extractors at 3:00 against the 3
+  same-map winners' 6-8. After: extractor, extractor, Solar, Solar, radar, lab at 1:00-1:06.
+- In memory (4 seeds each, v1a35 tape, 36 min): od25 0 wins; od27 0 wins, 1 to time; od28 0 wins, 1 to time; **od29 1
+  win** (seed 4), 1 to time, 2 losses. Extractors at 10:00: 25-33 (winners 24-28).
+- Open: after the lab the commander builds Solars into a full energy store with metal at 0 (od29 seed 2, 1:23-2:44: 5
+  Solars, `energy got=35830` against `mex got=35395`); the Bot Lab still beats the Vehicle Plant by 0.3%.
+
 ## 2026-12-16: their start ruled out unseen, a commander remembered forever, and the trade counted (sims jq-js, no real game yet)
 
 - **Start rule-out** (`army::look_holds`, `Brain::rules_out`): a look rules a start out only when its sight held the start

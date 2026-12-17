@@ -108,9 +108,34 @@ impl Brain {
             // this when it is sent (`planned_build`). Ordered by the plants' part itself, its task was filled from its own
             // order and the gate passed whatever it made (sims cal22_1-16: 0 `apart` from plants, for nothing was compared)
             for (lab, at, def) in std::mem::take(&mut self.proposed) {
+                // its energy given by the side's one energy decision, booked so every later draw of the round counts it
+                // (`e_decide`); a unit it can't pay is not given
+                // (a lab its pick did not read, at its own power from now: never given unweighed)
+                let own = self.world.own.get(&lab).and_then(|o| self.def(o.def)).map_or(0.0, |l| l.build_speed);
+                let draw = self.lab_when.borrow().get(&lab).copied().unwrap_or((0.0, 0.0, own));
+                if let Some((from, freed, power, d)) = self.def(def).map(|d| (draw.0, draw.1, draw.2, d)) {
+                    // with the turrets on their fight order in the lab's reach, which help its unit unasked (`fight_bp`)
+                    let fight = self.world.own.get(&lab).and_then(|o| self.def(o.def).map(|l| self.fight_bp(at, l))).unwrap_or(0.0);
+                    let secs = d.build_time / (power + fight).max(f32::EPSILON);
+                    let rate = super::econ::energy_rate(d, g);
+                    if let Some((t, short)) = self.e_decide(g, lab, def, from, freed, secs, d.cost_e, rate, true) {
+                        g.log(&format!("[ANV-EWAIT] f={} lab #{lab} {} held by the energy decision: {short:.0} short at {t} s [from={from:.0} power={power:.0} fight={fight:.0} secs={secs:.1} e={:.0}]", g.frame, d.name, d.cost_e));
+                        continue;
+                    }
+                }
                 self.shares.insert(lab, BTreeSet::from([def]));
                 if self.chain(g, lab, "lab") {
                     g.produce(lab, at, def, 0);
+                    // a constructor given: its help is weighed by the builders whose plan stepped earlier in the round
+                    // (`help_given`), before it is begun
+                    if self.def(def).is_some_and(|d| d.mobile && d.builder) {
+                        self.lab_given.insert(lab, def);
+                    }
+                }
+            }
+            if !self.lab_given.is_empty() {
+                for b in std::mem::take(&mut self.plan_stepped) {
+                    self.help_given(g, b);
                 }
             }
         }
@@ -141,7 +166,16 @@ impl Brain {
     /// places are two jobs. Every other building answers a need of the side (energy, a lab, sight, build power): two
     /// builders were each priced as if the other built nothing, so only one of a kind is given out at a time
     fn work(&self, j: &Pick) -> Work {
-        if self.def(j.def).is_some_and(|d| d.is_mex() || !d.mobile && d.is_armed()) {
+        let d = self.def(j.def);
+        // an extractor's work is its metal spot, wherever on it the pick placed it: keyed by the place, two builders were
+        // given one spot at two placements 32 apart in one round (sim shot1 f=15962: #1147 armamex@3952,1744 and #1861
+        // armamex@3920,1744), and the one walking there found it built and went on to a third site, none finished
+        // (the unfinished stop at 9:20)
+        if let Some(s) = d.filter(|d| d.is_mex()).and_then(|_| {
+            self.spots.iter().min_by(|a, b| a.pos.d2(&j.pos).total_cmp(&b.pos.d2(&j.pos)))
+        }) {
+            Work::Site(s.pos.x as i32, s.pos.z as i32)
+        } else if d.is_some_and(|d| d.is_mex() || !d.mobile && d.is_armed()) {
             Work::Site(j.pos.x as i32, j.pos.z as i32)
         } else {
             Work::Role(j.what)
@@ -326,11 +360,12 @@ impl Brain {
             self.offers.insert(u, of);
         }
         let mut freed = 0;
+        // each held job's work as the split keyed it (an extractor by its spot), read before the plans are changed
+        let keys: BTreeMap<i32, Vec<Work>> = held.iter().map(|(u, js)| (*u, js.iter().map(|j| self.work(j)).collect())).collect();
         for (u, p) in self.plans.iter_mut().filter(|(u, _)| held.contains_key(u)) {
             let n = p.jobs.len();
-            p.jobs.retain(|(j, _)| {
-                !owner.get(&Work::Site(j.pos.x as i32, j.pos.z as i32)).is_some_and(|w| w != u)
-            });
+            let mut k = keys[u].iter();
+            p.jobs.retain(|_| !k.next().and_then(|w| owner.get(w)).is_some_and(|w| w != u));
             freed += n - p.jobs.len();
         }
         let own = &self.world.own;
@@ -369,15 +404,16 @@ impl Brain {
     /// priced again
     pub fn take_share(&mut self, g: &mut Game, u: i32, mut of: Offer) -> bool {
         let eco = self.eco(g);
-        if self.booked && of.jobs.iter().any(|j| j.value > 0.0) {
-            let own = self.eco_for(g, &eco, u);
-            let by = self.answer_by();
+        // asked again where the round admitted a draw since they were priced: a plant's unit (`booked`), or another
+        // builder's job (`e_round`); with neither, the price's own answer from the same decision stands
+        let drawn = self.e_round.borrow().0 == g.frame && !self.e_round.borrow().1.is_empty();
+        if (self.booked || drawn) && of.jobs.iter().any(|j| j.value > 0.0) {
             if let Some((at, b)) = self.world.own.get(&u).and_then(|o| self.def(o.def).map(|b| (o.pos, b))) {
                 of.jobs.retain(|j| {
                     self.def(j.def).is_some_and(|d| {
                         let walk = self.walk_own(b, at, j.pos, b.build_distance);
-                        let secs = d.build_time / b.build_speed.max(f32::EPSILON);
-                        self.e_unpaid_from(g, &own, &by, walk, 0.0, secs, d.cost_e, self.e_stands(g, d)).is_none()
+                        let secs = self.frame_secs(b, d, j.pos);
+                        self.e_decide(g, u, d.id, walk, 0.0, secs, d.cost_e, self.e_stands(g, d), false).is_none()
                     })
                 });
             }

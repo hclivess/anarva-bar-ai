@@ -45,6 +45,11 @@ pub struct Flow {
     /// store stayed below full while the world's filled (self113 27:00-27:30: 2 Bot Labs and 2 Construction Turrets
     /// eaten, ~1,400 metal; the forecast ended 3,656 below the truth, 570 of it draw)
     pub back_m: f32,
+    /// metal/s it brings while it runs, at no cost: a builder reclaiming wrecks (BAR's feature reclaim pays as it goes,
+    /// play.rs `wreck_on`; Recoil `CTeam::AddMetal` counts it as income). Left out, the forecast read builds fed by 14
+    /// reclaimers (~90 m/s against an income of 34) as starved of metal, so drawing a quarter of their energy, and held the
+    /// energy store at 3,739 where the truth ran it to 539 in 30 s (sim shot2 18:15, the stall stop at 18:47)
+    pub makes_m: f32,
     /// whose draw it is, for the energy-by-origin log (`[ANV-EUSE]`): `WHO_*`; nothing the model reads
     pub who: u8,
 }
@@ -211,7 +216,7 @@ pub struct Out {
     /// (self45 20:00: 34 converters on 2170 e/s into a full metal store while the advanced lab read `eFree=32.4`)
     pub e_spill: Vec<f32>,
     /// energy/s at each second the converters turned into metal the store kept (`e_spill` holds the rest): burned only
-    /// above their level, so a new draw takes it before the store falls (econ.rs `e_unpaid_draw`). Uncounted, the
+    /// above their level, so a new draw takes it before the store falls (econ.rs `e_decide`). Uncounted, the
     /// Advanced Solar waited 29 short at 40 s on a forecast that never fell below the converters' level of 1,388 with
     /// the store full (sim es14 f=10861), and the metal piled to the cap by 7:00 (the spill stop gate)
     pub e_conv: Vec<f32>,
@@ -506,7 +511,9 @@ impl State {
             };
             let up = up_want * pace_e;
             let e_avail = e_avail0 - up;
-            let m_avail = s.m + (s.m_make - s.m_upkept * (1.0 - pace_e)) * dt;
+            // the reclaims running now bring their metal beside what stands makes (`Flow::makes_m`)
+            let rec_m: f32 = live.iter().map(|&i| s.flows[i].makes_m).sum();
+            let m_avail = s.m + (s.m_make + rec_m - s.m_upkept * (1.0 - pace_e)) * dt;
             let pace_m = if wm > 0.0 {
                 (m_avail / wm).clamp(0.0, 1.0)
             } else {
@@ -591,7 +598,7 @@ impl State {
             // short at any pace below 1, the plans copied energy jobs while metal sat at 0 and energy full (sim ord1
             // 2:30-6:30)
             let pace_m_full = if wm > 0.0 {
-                ((s.m + s.m_make * dt) / wm).clamp(0.0, 1.0)
+                ((s.m + (s.m_make + rec_m) * dt) / wm).clamp(0.0, 1.0)
             } else {
                 1.0
             };
@@ -648,6 +655,10 @@ impl State {
                     }
                 }
                 let before = f.left;
+                // a reclaim costs nothing and so is never short: it runs the whole step
+                if f.makes_m > 0.0 {
+                    paces[i] = 1.0;
+                }
                 f.left -= dt * paces[i];
                 if f.left <= 0.0 && before > 0.0 {
                     moved = true;
@@ -914,11 +925,13 @@ impl State {
             .map(|(i, f)| {
                 let a = self.after.get(i).copied().flatten();
                 format!(
-                    "{:.1}:{:.2}:{:.2}:{:.1}:{:.2}:{:.2}:{:.2}:{:.2}:{:.0}:{:.0}:{}{}{}",
+                    "{:.1}:{:.2}:{:.2}:{:.1}:{:.2}:{:.2}:{:.2}:{:.2}:{:.0}:{:.0}:{}{}{}{}",
                     a.map_or(f.start, |x| x.1), f.m, f.e, f.left, f.gives_m, f.gives_e, f.then_m, f.then_e, f.sto_m, f.sto_e,
                     if f.rank == NEW { "new".to_string() } else { format!("{:.0}", f.rank) },
                     // a reclaim's metal back: a twelfth field, only when there is one
-                    if f.back_m > 0.0 { format!(":{:.0}", f.back_m) } else { String::new() },
+                    if f.back_m > 0.0 || f.makes_m > 0.0 { format!(":{:.0}", f.back_m) } else { String::new() },
+                    // a reclaim's metal a second: a thirteenth field, only when there is one
+                    if f.makes_m > 0.0 { format!(":{:.2}", f.makes_m) } else { String::new() },
                     // a planned job: `>j`, after flow j, its first field the walk
                     a.map_or(String::new(), |x| format!(":>{}", x.0))
                 )
@@ -971,8 +984,9 @@ impl State {
                     // six fields before labs-to-be were followed (rs122), eight before storage (gate08), ten before the
                     // builder's age (2026-12-04: those read as one age, the jobs in the order logged)
                     after.push(a.map(|j| (j, v.first().copied().unwrap_or(0.0))));
-                    // twelve with a reclaim's metal back (2026-12-06)
-                    (v.len() == 6 || v.len() == 8 || v.len() == 10 || v.len() == 11 || v.len() == 12).then(|| Flow {
+                    // twelve with a reclaim's metal back (2026-12-06), thirteen with a wreck reclaim's metal a second
+                    // (2026-12-16)
+                    (v.len() == 6 || v.len() == 8 || v.len() == 10 || v.len() == 11 || v.len() == 12 || v.len() == 13).then(|| Flow {
                         start: v[0],
                         m: v[1],
                         e: v[2],
@@ -985,6 +999,7 @@ impl State {
                         sto_e: *v.get(9).unwrap_or(&0.0),
                         rank: f.split(':').nth(10).filter(|_| v.len() >= 11).map_or(0.0, |r| if r == "new" { NEW } else { r.parse().unwrap_or(0.0) }),
                         back_m: *v.get(11).unwrap_or(&0.0),
+                        makes_m: *v.get(12).unwrap_or(&0.0),
                         who: 0,
                     })
                 })

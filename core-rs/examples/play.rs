@@ -282,6 +282,8 @@ fn main() {
     let mut stalled: Vec<Option<i32>> = vec![None; teams];
     // our units with nothing to do, and the frame that was first seen (the idle gate)
     let mut idle: std::collections::BTreeMap<i32, i32> = Default::default();
+    // the gates told so far, by team and kind: each is told once and the game plays on (owner, 2026-12-17)
+    let mut fired: std::collections::BTreeSet<(usize, String)> = Default::default();
     let mut stops = 0u64;
     let every = std::env::var_os("ANV_EVERY").is_some();
     let mut why = [0u64; 4];
@@ -333,6 +335,9 @@ fn main() {
             let _ = writeln!(summary, "{end}");
             break;
         }
+        // every gate below is told once per team and kind, and the game plays on to its end (owner, 2026-12-17: "make
+        // all the gates non game ending"); the `[HARNESS] STOP <gate>` line is kept as the tools read it (`stop_gates.py`,
+        // `gate.py`), and the counts the gates keep go on counting
         // any order refused ends the game at once (owner, 2026-12-11: "ANY 1 INSUBORDINANCE INSTANTLY ENDS A RUNNING GAME
         // OR A SIMULATION"; `Brain::chain` logs it as `[ANV-INSUB]`, `tools/stop_gates.py` insub)
         // the owner's hard gates on churn (2026-12-11): more than 10 orders to one unit in a game minute (`Game::order`,
@@ -352,11 +357,13 @@ fn main() {
                 None
             }
         }) {
+            let kind = why;
+            if fired.insert((t, kind.to_string())) {
             let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] STOP {why} f={f} team={t}");
-            let end = format!("stopped at {}:{:02} (f={f}): {why}, team {t}", f / 1800, f / 30 % 60);
+            let end = format!("gate failed (played on) at {}:{:02} (f={f}): {why}, team {t}", f / 1800, f / 30 % 60);
             println!("{end}");
             let _ = writeln!(summary, "{end}");
-            break;
+            }
         }
         // the owner's hard rules (2026-12-12, `cause`): work for no event, an engine question outside the one world read,
         // an order outside the one decision round ("there is one commander, one chain of command, one entity making
@@ -365,37 +372,45 @@ fn main() {
             let c = b.breaches.get();
             ["unbound", "reader", "decider"].iter().zip(c).find(|(_, n)| *n > 0).map(|(w, _)| (t, *w))
         }) {
+            let kind = why;
+            if fired.insert((t, kind.to_string())) {
             let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] STOP {why} f={f} team={t}");
-            let end = format!("stopped at {}:{:02} (f={f}): {why}, team {t}", f / 1800, f / 30 % 60);
+            let end = format!("gate failed (played on) at {}:{:02} (f={f}): {why}, team {t}", f / 1800, f / 30 % 60);
             println!("{end}");
             let _ = writeln!(summary, "{end}");
-            break;
+            }
         }
         // a unit ordered outside the side's one plan ends the game at once (owner, 2026-12-14: "add a hard gate that
         // triggers game end when units decide separately"; `brain/command.rs`, `[ANV-APART]`)
         if let Some(t) = ais.iter().position(|(_, b)| b.apart.get() > 0) {
+            let kind = "apart";
+            if fired.insert((t, kind.to_string())) {
             let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] STOP apart f={f} team={t}");
-            let end = format!("stopped at {}:{:02} (f={f}): a unit decided apart from the side's plan, team {t}", f / 1800, f / 30 % 60);
+            let end = format!("gate failed (played on) at {}:{:02} (f={f}): a unit decided apart from the side's plan, team {t}", f / 1800, f / 30 % 60);
             println!("{end}");
             let _ = writeln!(summary, "{end}");
-            break;
+            }
         }
         // a walk timed along the straight line (a ground unit whose ground the walk doors don't know, `[ANV-LINE]`) ends
         // the game at once (owner, 2026-12-15: "we are adding a new hard gate against walking in straight lines. a gate
         // that terminates the game")
         if let Some(t) = ais.iter().position(|(_, b)| b.line.get() > 0) {
+            let kind = "line";
+            if fired.insert((t, kind.to_string())) {
             let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] STOP line f={f} team={t}");
-            let end = format!("stopped at {}:{:02} (f={f}): a walk timed along the straight line, team {t}", f / 1800, f / 30 % 60);
+            let end = format!("gate failed (played on) at {}:{:02} (f={f}): a walk timed along the straight line, team {t}", f / 1800, f / 30 % 60);
             println!("{end}");
             let _ = writeln!(summary, "{end}");
-            break;
+            }
         }
         if let Some(t) = ais.iter().position(|(_, b)| b.insub.get() > 0) {
+            let kind = "insub";
+            if fired.insert((t, kind.to_string())) {
             let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] STOP insub f={f} team={t}");
-            let end = format!("stopped at {}:{:02} (f={f}): insubordination, team {t}", f / 1800, f / 30 % 60);
+            let end = format!("gate failed (played on) at {}:{:02} (f={f}): insubordination, team {t}", f / 1800, f / 30 % 60);
             println!("{end}");
             let _ = writeln!(summary, "{end}");
-            break;
+            }
         }
         // the game's end under `deathmode=com` (every real game's setup, `tools/run_match.py`), checked once a second:
         // the harness's lines as its widget writes them (`decided ... dead=true`, `RESULT winners=`), which `swing`
@@ -551,7 +566,8 @@ fn main() {
                 for (u, ordered) in p.idle(t as i32) {
                     let since = idle.get(&u).copied().filter(|&s| s > ordered).unwrap_or(f);
                     now.insert(u, since);
-                    if f - since >= play::IDLE_FRAMES {
+                    // told at its first look past the gate in each idle spell: played on, it was told again every second
+                    if f - since >= play::IDLE_FRAMES && f - since < play::IDLE_FRAMES + 30 {
                         let (def, pos) = (p.units[&u].def, p.units[&u].pos);
                         let name = p.def(def).name.clone();
                         let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] idle f={f} team={t} u={u} {name}@{:.0},{:.0} since={since}", pos[0], pos[2]);
@@ -561,12 +577,11 @@ fn main() {
             }
             drop(p);
             idle = now;
-            if let Some((t, what)) = over {
+            if let Some((t, what)) = over.filter(|(t, _)| fired.insert((*t, "idle".to_string()))) {
                 let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] STOP idle f={f} team={t}");
-                let end = format!("stopped at {}:{:02} (f={f}): idle, team {t}: {what}", f / 1800, f / 30 % 60);
+                let end = format!("gate failed (played on) at {}:{:02} (f={f}): idle, team {t}: {what}", f / 1800, f / 30 % 60);
                 println!("{end}");
                 let _ = writeln!(summary, "{end}");
-                break;
             }
         }
         // the energy stall, as the harness's widget writes it for the stop gate: paid short of the pull with a store that
@@ -699,6 +714,12 @@ fn main() {
         }
     }
     let _ = writeln!(summary, "units at the end: {built:?}");
+    // what each kind of each team landed on foes, hp and that hp in metal: the pick's forecast `dps` checked against what
+    // the shots did (sim seed_od8_2: Recluses read `dps=635` in the pick, 35,200 metal built for 9,000 killed)
+    for (&(t, d), &(hp, m)) in &p.dealt {
+        let nm = p.def_loaded(d).map_or_else(|| d.to_string(), |x| x.name.clone());
+        let _ = writeln!(summary, "dealt {t} {nm} {hp:.0} {m:.0}");
+    }
     // the energy each team's shots took (Recoil `CWeapon::UpdateFire`: a weapon with an energy cost fires only on it)
     let shots: Vec<f32> = p.teams.iter().map(|t| t.shot_e).collect();
     let _ = writeln!(summary, "energy shots took, by team: {shots:.0?}");

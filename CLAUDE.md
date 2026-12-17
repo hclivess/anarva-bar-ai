@@ -40,7 +40,8 @@ you unable to track things???" / "one brain, one decision tree, no competing" / 
   decide separately. i already asked you to implement the chain of command and you ignored me all over. this will not
   repeat again".
   - The gate is `apart` (`brain/command.rs`, `tools/stop_gates.py`): an order the plan did not give that unit, or a plan
-    that leaves a unit out, ends the game, in memory and real, and refuses the install.
+    that leaves a unit out, is told in memory and real and refuses the install; the game plays on (owner, 2026-12-17:
+    "make all the gates non game ending").
   - It is never switched off, narrowed or passed over, also not for a test run. Code that can't pass it is not finished.
 - What one branch takes, every other branch sees in the same round. Two choices that need the same resource are
   weighed against each other there, never both carried out.
@@ -272,20 +273,22 @@ WHY".
   made is carried out: value says where, never whether.
 - **The decision rate**: orders against engine events, per minute (`[ANV-RATE]`). Over 1 per event refuses; over 1 per
   50 is a warning.
-- **The stop gates** (`tools/stop_gates.py`): each one alone refuses the install and stops a live game. They fire on:
+- **The stop gates** (`tools/stop_gates.py`): each one alone refuses the install. None ends a game, real or in memory: each
+  failure is told once and the game plays on (owner, 2026-12-17: "make all the gates non game ending"). They fire on:
   - more than 3 extractors before three other buildings;
   - any energy stall;
   - no T2 lab by 30:00 or no T3 by 54:00;
-  - an army composition more than 20% outside every same-map winner's;
+  - an army class (tier, air) more than 20% under every same-map winner's, in share and metal (more is no fault;
+    owner, 2026-12-16: "having MORE than the winners may not be a fault, we will judge on per-game basis");
   - our commander unrecognised or our start refused;
   - the first constructor not boosted by the commander;
   - a builder running from foes;
   - no radar by 3:36;
   - any metal thrown away;
   - a second lab of one kind before 32:00.
-  - any order from a part that is not the unit's commander (`insub`; the sim ends on it too);
-  - any unit deciding apart from the side's one plan (`apart`; the sim ends on it too).
-  - any walk timed along the straight line instead of the ground (`line`; the sim ends on it too, and
+  - any order from a part that is not the unit's commander (`insub`; the sim tells it too);
+  - any unit deciding apart from the side's one plan (`apart`; the sim tells it too).
+  - any walk timed along the straight line instead of the ground (`line`; the sim tells it too, and
     `tools/line_gate.py` refuses it in the source).
 
   A failure is answered by finding why, never by forcing the answer.
@@ -304,7 +307,7 @@ WHY".
 - **One game at a time** (`--games 1 --par 1`). Report each result as it comes in.
 - **Every game has a spectator and is played to its end** through `tools/swing.py`. The spectator writes
   `docs/spectator/<run>.md`, including a *Sight gaps* section: what a player would see that we lacked is script
-  blindness. The stop gates still end a game; `--stop` is used only when the owner asks.
+  blindness. The stop gates never end a game; `--stop` is used only when the owner asks.
 - **swing.py marks the swing**: behind the same-map winners on both metal income and army, two minutes running. The
   game plays on past it.
 - **5 games per change**, one at a time, each with its spectator. Stop the batch early if the mechanism doesn't act in

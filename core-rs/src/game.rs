@@ -321,6 +321,9 @@ pub struct Game {
     /// the same orders by the part that gave them (`tape::scope`), for `[ANV-RATE] orders_by=`
     orders_by: std::cell::RefCell<std::collections::BTreeMap<&'static str, u32>>,
     pub order_delay: std::cell::Cell<i32>,
+    /// Units whose order outlived the slowest arrival without landing (`forget_econ`): idle before it, read with no order
+    /// since and no event of the unit. Its arrival, once read, is the slowest measured (`landed`). Bounded by `orders_sent`
+    unlanded: std::cell::RefCell<std::collections::BTreeSet<c_int>>,
     /// A queue's length alone, for a unit whose orders were not read (`unit_order_count`), let go with them. Asked anew at
     /// each look at a builder's head, 11,340 of 11,344 a game minute were the answer already had (rs275 replayed with the
     /// finished orders told, 23:00: `Unit_getCurrentCommands@cv.head`)
@@ -482,6 +485,7 @@ impl Game {
             orders_n: Default::default(),
             orders_by: Default::default(),
             order_delay: Default::default(),
+            unlanded: Default::default(),
             fdef_seen: Default::default(),
             fres_seen: Default::default(),
             feature_seen: Default::default(),
@@ -1161,6 +1165,7 @@ impl Game {
                 if if b.first().is_some_and(|o| o.0 == i32::MIN) { b.len() != v.len() } else { *b != v } =>
             {
                 sent.remove(&u);
+                self.landed(u);
             }
             _ => {}
         }
@@ -1243,6 +1248,19 @@ impl Game {
             e.1 = None;
         }
     }
+    /// An order waited for past the slowest arrival (`unlanded`) read as arrived: its age is the slowest measured, as the
+    /// Brain's late builds raise it (`answer_orders`). A refused order is never read as arrived and raises nothing
+    fn landed(&self, u: c_int) {
+        if !self.unlanded.borrow_mut().remove(&u) {
+            return;
+        }
+        let Some(&f0) = self.sent_at.borrow().get(&u) else { return };
+        let age = self.frame - f0;
+        if age > self.order_delay.get() {
+            self.order_delay.set(age);
+            self.log(&format!("[ANV-DELAY] f={} u={u} order sent f={f0} landed after {age} frames, past the slowest", self.frame));
+        }
+    }
     /// A unit died or changed hands: its id may come back as another unit
     pub fn forget_unit(&self, u: c_int) {
         self.unit_seen.borrow_mut().remove(&u);
@@ -1251,6 +1269,7 @@ impl Game {
         self.pads.borrow_mut().remove(&u);
         self.pad_seen.borrow_mut().remove(&u);
         self.orders_sent.borrow_mut().remove(&u);
+        self.unlanded.borrow_mut().remove(&u);
         self.last_sent.borrow_mut().remove(&u);
         self.sent_prev.borrow_mut().remove(&u);
         self.sent_kind.borrow_mut().remove(&u);
@@ -1414,6 +1433,7 @@ impl Game {
         let mut sent = self.orders_sent.borrow_mut();
         if sent.get(&u).is_some_and(|(b, want)| want.is_none() && b.as_ref().is_some_and(|b| b.len() as i32 != n)) {
             sent.remove(&u);
+            self.landed(u);
         }
         n
     }
@@ -1454,9 +1474,27 @@ impl Game {
                 // (sim vk1 f=24330: read empty 15 and 30 frames after the send, the order in at 31)
                 let at = self.sent_at.borrow();
                 let (mut seen, mut count) = (self.orders_seen.borrow_mut(), self.count_seen.borrow_mut());
+                let mut unlanded = self.unlanded.borrow_mut();
                 self.orders_sent.borrow_mut().retain(|u, e| {
                     let wait = if e.1.is_some() { 2 * delay } else { delay };
-                    let on = at.get(u).is_none_or(|&f0| self.frame - f0 <= wait);
+                    let mut on = at.get(u).is_none_or(|&f0| self.frame - f0 <= wait);
+                    // - but an order to a unit with none before it, read with none since and no event of the unit (that
+                    // lets the read go, `forget_orders`), has not landed: an order given takes a place in the queue until
+                    // it is done, and its end is an event. It is waited for on, as a build is, to twice the slowest, and
+                    // its arrival read then is the slowest measured (`landed`). Let go at the slowest, the read of the
+                    // queue before it stood as the unit's queue with nothing to read it again: the slowest stood at 14
+                    // frames from f=315 while orders land up to 29 apart, a Blitz's guard on an extractor read as no order
+                    // at each army round, and it was sent 13 times in 1,440 frames (sim shot53 f=13327-13537, u=1525,
+                    // the churn stop at 7:31)
+                    if !on
+                        && e.1.is_none()
+                        && e.0.as_ref().is_some_and(|b| b.is_empty())
+                        && (count.get(u) == Some(&0) || seen.get(u).is_some_and(|v| v.is_empty()))
+                        && at.get(u).is_some_and(|&f0| self.frame - f0 <= 2 * delay)
+                    {
+                        on = true;
+                        unlanded.insert(*u);
+                    }
                     if !on {
                         seen.remove(u);
                         count.remove(u);
@@ -1465,6 +1503,7 @@ impl Game {
                 });
             }
             self.sent_at.borrow_mut().retain(|u, _| self.orders_sent.borrow().contains_key(u));
+            self.unlanded.borrow_mut().retain(|u| self.orders_sent.borrow().contains_key(u));
             let (mut seen, mut count, mut last) =
                 (self.orders_seen.borrow_mut(), self.count_seen.borrow_mut(), self.orders_last.borrow_mut());
             last.retain(|u, _| self.orders_sent.borrow().contains_key(u));

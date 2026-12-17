@@ -364,6 +364,21 @@ impl Brain {
     ///   metal was right and the count three times too high, scouts our commander beats (rs167: forecast 15.6 by +120 s,
     ///   five 120-metal fighters in truth).
     pub fn raid_by(&self, g: &Game, at: Vec3, t: f32, first: f32) -> Vec<(i32, f32)> {
+        self.raid_by_from(g, at, t, first).0
+    }
+
+    /// Seconds until `raid_by` at `at` holds a fighter of theirs we have not seen: the same count, solved for the time.
+    /// A fighter out of sight was made when it was and has walked since, not from their home now: timed by the walk from
+    /// their base alone (`raid_home`), the commander's walk to a 43-metal wreck 70 s out read `risk=29` against a 130,974
+    /// stake while `raid_by` itself stood their unseen army there; a Shiva never seen, standing in the middle since
+    /// 22:40, shot it at 23:56 (sim seed_od9_2 f=41211-43074, the game lost with 26 Zeus and 14 Hammers alive)
+    pub(crate) fn unseen_from(&self, g: &Game, at: Vec3, first: f32) -> f32 {
+        self.raid_by_from(g, at, 0.0, first).1
+    }
+
+    /// `raid_by`, and the seconds until its unseen part holds a fighter (INFINITY: none can be made)
+    fn raid_by_from(&self, g: &Game, at: Vec3, t: f32, first: f32) -> (Vec<(i32, f32)>, f32) {
+        let mut from = f32::INFINITY;
         let now = seconds(g.frame);
         let fastest = self
             .their_options()
@@ -529,8 +544,15 @@ impl Brain {
                     out.push((d.id, unseen * w));
                 }
             }
+            // the same count solved for the time: the first whole fighter past those known and killed is made when either
+            // rate has made the metal past the first (`made_m` above), and is here its walk after
+            let need = ((known_m + self.world.killed_army_m) / unit_m).floor() * unit_m;
+            let by_rate = if rate_m > 0.0 { need / rate_m } else { f32::INFINITY };
+            let by_blind = if blind_rate > 0.0 { blind_from + need / blind_rate } else { f32::INFINITY };
+            let left_needed = by_rate.min(by_blind).max(-1.0 / FPS);
+            from = (left_needed + walk + first - now).max(0.0);
         }
-        out
+        (out, from)
     }
 
     /// The first raid that can stand at `at`, as every reader of a spot's risk sees it (an extractor job, its builder, a

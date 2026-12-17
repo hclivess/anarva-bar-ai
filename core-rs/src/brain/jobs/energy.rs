@@ -109,15 +109,24 @@ impl Brain {
             // The Construction Turret waited on energy from 1:39 (`armnanotc@25s:5`) while every Solar read `short=2.0`
             // `v=54`; no producer was built 4:00-6:00, the store reached 1,900 and 733 metal was thrown away at 6:00 on 34
             // metal a second against the same-map winners' 23 (sim ln10 f=8343; the 3 winners 129-251 in store at 5:00)
+            // Only the share of that metal that waits for energy (`Eco::held`, 0 where the forecast's spare energy and the
+            // producers under way carry it): read whole, the unspent metal of the forecast's tail read as energy owed at the
+            // side's mix with the store full and spilling, `short=512.4 spend_e=512.4` on an Advanced Solar at
+            // `m=4/9675 e=13824/18750`, and 220 Solars and Advanced Solars were built 16:40-36:00 with metal at 0 and the
+            // energy store 25,100 of 25,400 at 31:00 (gate sim, 2026-12-16, f=50060; shot24 the same, 72k thrown away)
             let spend_e = if eco.dem_m > 0.0 {
-                eco.unspent_m.max(0.0) * eco.dem_e / eco.dem_m
+                eco.unspent_m.max(0.0) * eco.held * eco.dem_e / eco.dem_m
             } else {
                 0.0
             };
-            let short = eco.e_short(tt + tb, left).max(spend_e);
-            let useful = er.min(short);
+            let short = eco.e_gap_mean(tt + tb, left).max(spend_e);
+            // each second the lesser of its rate and the gap then (`Eco::e_gap_covered`; the mean gap capped once read a
+            // Solar whole-life useful over 300 s of spilling, sim seed_od29_2 f=4939), or the energy the unspent metal owes
+            let useful = eco.e_gap_covered(tt + tb, left, er).max(er.min(spend_e));
+            // the energy that fills the gap at the price of a second energy binds (`Eco::p_e_bind`): `short` holds its
+            // share of the time already (sim shot5 f=32601: a Solar `v=-216` at `pE=0.017`, `short=79.8`, the stall at 18:28)
             // (the frame's risk where it stands and the commander's are priced below, for every job alike)
-            let v = (useful * eco.p_e + (er - useful) * eco.e_floor) * left - eco.cost(d);
+            let v = (useful * eco.p_e_bind + (er - useful) * eco.e_floor) * left - eco.cost(d);
             // at face: the metal it lets be spent, one for one
             let ratio = if eco.dem_e > 0.0 {
                 eco.dem_m / eco.dem_e
@@ -133,7 +142,7 @@ impl Brain {
                 face,
                 busy: tt + tb,
                 what: "energy",
-                note: format!("[er={er:.1} short={short:.1} spend_e={spend_e:.1} pE={:.3} floor={:.3} left={left:.0} tt={tt:.0} tb={tb:.0} cost={:.0}]", eco.p_e, eco.e_floor, eco.cost(d)),
+                note: format!("[er={er:.1} short={short:.1} spend_e={spend_e:.1} pE={:.3} bind={:.3} floor={:.3} left={left:.0} tt={tt:.0} tb={tb:.0} cost={:.0}]", eco.p_e, eco.p_e_bind, eco.e_floor, eco.cost(d)),
                 from: 0.0,
                 pair: None, risk: 0.0,
             });

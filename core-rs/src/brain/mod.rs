@@ -463,6 +463,9 @@ pub struct Brain {
     pub frame_up: std::cell::Cell<Option<(i32, Vec3, bool)>>,
     /// set while a job under way is priced for a new foe: its fire on the way counts whatever the job is worth now
     pub foe_asked: std::cell::Cell<bool>,
+    /// the site a builder walked to, weighed under a new foe, is no job now (`weigh_free`): when the pick after finds
+    /// nothing, the walk is stopped, not given back (`weigh_builder`)
+    pub walk_off: std::cell::Cell<bool>,
     /// The builder and job frame whose standing frame was priced below nothing: not asked again as its pick goes on
     pub frame_no: Option<(i32, i32)>,
     pub pick_jobs: Option<(i32, crate::brain::econ::Eco, Vec<crate::brain::econ::Pick>)>,
@@ -480,6 +483,8 @@ pub struct Brain {
     pub searches: std::cell::RefCell<BTreeMap<i32, u32>>,
     /// how they ended (`search_end`): a job given, help, reclaim, nothing while helping, or cut by the frame's share
     pub search_ends: std::cell::RefCell<BTreeMap<(i32, &'static str), u32>>,
+    /// how the last pick ended (`search_end`), read when it leaves its builder with no work (`[ANV-NOWORK]`)
+    pub last_end: std::cell::Cell<&'static str>,
     /// each finished lab's yard, read once (its facing is fixed from its birth): (centre, half x, half z). See `build_order`
     /// the minute's orders refused (part, the unit's commander), for `[ANV-CHAIN]` (`chain`)
     pub chain_n: std::cell::RefCell<BTreeMap<(&'static str, &'static str), u32>>,
@@ -563,6 +568,8 @@ pub struct Brain {
     pub spacing_kept: BTreeMap<i32, (f32, usize)>,
     /// The way of each foe in sight through our buildings (`raid_tours`), one for all the spots weighed in an update
     pub tour_cache: memo::Memo<(u32, u32), std::rc::Rc<Vec<econ::Tour>>>,
+    /// what set the last `turn_in`'s time, for the pick's note (`rw=`): the foe's kind, the stop, where it stood, its time there and how it came
+    pub turn_hit: std::cell::RefCell<String>,
     /// How a raid comes to each of our buildings, by the raid's reach (`raid_ways`), kept as the behind cache is
     pub raid_way_cache: memo::Memo<u32, std::rc::Rc<Vec<econ::RaidWay>>>,
     /// Their raider's way to each of our buildings, by building id, for the ground kind and the square of their base it was
@@ -656,6 +663,12 @@ pub struct Brain {
     /// (builder, kind of lab) the energy could not pay for when the builder's jobs were last listed (`jobs_of`): in its
     /// order, never the first of it
     pub e_late: std::cell::RefCell<Vec<(i32, i32)>>,
+    /// the energy draws this round admitted (`Brain::e_decide`), by unit and kind, for the frame whose forecast was read
+    /// without them; bounded by the units that drew this frame
+    pub(crate) e_round: std::cell::RefCell<(i32, Vec<(i32, i32, econ::EDraw)>)>,
+    /// each standing lab's next unit's draw as its pick read it: from when, what it frees a second, at what power
+    /// (`lab_picks`), for command's booking of the unit it gives (`next_phase`); one per lab, dropped with the lab
+    pub lab_when: std::cell::RefCell<BTreeMap<i32, (f32, f32, f32)>>,
     /// a fighter kind's force value at a whole count, for the frame (`lab_output_value`)
     pub whole_force_cache: memo::Memo<(i32, i32), (f32, f32)>,
     /// `split_value` per (lab, constructor, fighter, metal, energy, span, jobs), for the frame
@@ -759,6 +772,18 @@ pub struct Brain {
     /// The lab's own slow update and its yard: a unit begins once the last one has left the build square, at the lab's
     /// next slow update (Recoil `CFactory::StartBuild`). Bounded by the labs we own
     pub lab_gap: BTreeMap<i32, (i32, i32, f32, f32)>,
+    /// each lab's unit proposed and the raid worth it was bought for (`our_raid_one`), booked when the lab begins it
+    /// (`prey_bought`); one per lab
+    pub lab_prey: BTreeMap<i32, (i32, f32)>,
+    /// each builder sent to help a lab over a job of its own: the frame the help was given to end at, when the job is
+    /// begun (`assist_lab` weighs it again only for the seconds left); one per builder
+    pub help_end: BTreeMap<i32, i32>,
+    /// each builder a help counted on to take the job it put off (`LabHelp::taker`): the frame that help ends, till when
+    /// it is given no help of its own (`assist_lab`); one per builder
+    pub counted_on: BTreeMap<i32, i32>,
+    /// each builder walking to its job while the side's energy holds the job (`walk_held`): the site, so the walk is sent
+    /// once and not at every pick that holds it again; one per builder, gone with the next order its plan gives it
+    pub held_walk: BTreeMap<i32, Vec3>,
     /// lab -> (how many units it has made, their metal, energy and build seconds summed), from its own units' events
     /// (`on_finished`): what it draws past the units it is known to make, in the forecast (`sim_state_ix`)
     pub lab_made: BTreeMap<i32, (f32, f32, f32, f32)>,
@@ -798,6 +823,13 @@ pub struct Brain {
     pub found_nothing: BTreeMap<i32, i32>,
     /// helpers whose lab finished the unit they were weighed for: weighed again first of the helpers (`builders`)
     pub help_due: BTreeSet<i32>,
+    /// lab -> the constructor command gave it this round, not yet begun (`next_phase` puts it in, the lab's unit begun
+    /// takes it out, `on_created`): its help is weighed before the lab has a frame in its yard (`assist_lab`). At most one
+    /// a lab of ours
+    pub lab_given: BTreeMap<i32, i32>,
+    /// builders whose plan stepped to its next job in this round, the job's order held to the split (`follow_plan`): the
+    /// constructor a plant is given after them is weighed against that job (`help_given`). Cleared as each round begins
+    pub plan_stepped: Vec<i32>,
     /// Our units hit and not yet seen whole again (`on_damaged` puts them in; `repair_pick` takes them out once whole or
     /// gone, so it holds no more than our units): what a builder with nothing to do can repair
     pub hurt: std::collections::BTreeSet<i32>,
@@ -857,6 +889,12 @@ pub struct Brain {
     /// the damage each of our kinds has landed on each unit of theirs still alive, by their unit: (our kind, hp), booked
     /// into `did` when it dies, and dropped with it or when it is found gone
     pub landed: BTreeMap<i32, Vec<(i32, f32)>>,
+    /// each unit of ours whose energy weapon is landing hits: (the frame of its last hit, the energy/s it fires at, its
+    /// reload in frames). A shot of an energy weapon takes its cost from the store as it fires (Beamer 6, LLT 20, HLT 75,
+    /// Titan 1300), and the forecast had no term for it: sim edbg1 15:21-15:30 our Beamers and LLTs took 1,048 energy in
+    /// 85 + 37 shots while the forecast at 15:00 held the store at 2,850 and the truth emptied it by 15:15. Kept from the
+    /// hits the engine tells (`on_enemy_damaged`), read as draw while it fires (`eco_read`); bounded by our armed units
+    pub firing: BTreeMap<i32, (i32, f32, i32)>,
     /// their raiders by kind: (those a post was sent against, those of them killed). The force a post needs is set by it
     /// (`post_need`): v1a34 sent posts against 31 Fiends and killed 4, 6 Sumos and 0, 3 Arbiters and 0 (55 Grunts
     /// and 49), each of the 4,001 posts forecast as a win
@@ -897,6 +935,10 @@ pub struct Brain {
     /// the wrecks a builder was sent to reclaim, in its queue's order (the first is its `Job::Reclaim`): taken, for the
     /// others; let go at its next pick
     pub reclaim_queue: BTreeMap<i32, Vec<Vec3>>,
+    /// what each builder's reclaim order brings: (the frame it was sent, its walk to the first wreck in seconds, the
+    /// seconds its wrecks take it, their metal), read by the forecast as metal coming (`sim_state`, `Flow::makes_m`).
+    /// Bounded by our builders
+    pub reclaim_gives: BTreeMap<i32, (i32, f32, f32, f32)>,
     /// of those, the wrecks it raises (place, feature): a raise draws energy (the unit's energy x the mod's factor over the
     /// raise's seconds) that the economy and its forecast count. Kept and let go with `reclaim_queue`
     pub raising: BTreeMap<i32, Vec<(Vec3, i32)>>,
@@ -1513,6 +1555,7 @@ impl Brain {
             pick_cut: None,
             frame_up: Default::default(),
             foe_asked: Default::default(),
+            walk_off: Default::default(),
             frame_no: None,
             army_run: None,
             army_passes: (0, 0, -1),
@@ -1524,6 +1567,7 @@ impl Brain {
             pick_order: Default::default(),
             searches: Default::default(),
             search_ends: Default::default(),
+            last_end: std::cell::Cell::new(""),
             yards: Default::default(),
             chain_n: Default::default(),
             insub: Default::default(),
@@ -1557,6 +1601,8 @@ impl Brain {
             plants_due: false,
             found_nothing: Default::default(),
             help_due: Default::default(),
+            lab_given: Default::default(),
+            plan_stepped: Vec::new(),
             hurt: Default::default(),
             decided_now: Default::default(),
             thrown_now: Default::default(),
@@ -1573,6 +1619,7 @@ impl Brain {
             raid_visits: (BTreeSet::new(), 0.0),
             did: Default::default(),
             landed: Default::default(),
+            firing: Default::default(),
             post_book: Default::default(),
             tower_site: Default::default(),
             tower_site_raid: Default::default(),
@@ -1583,6 +1630,7 @@ impl Brain {
             mex_facts: memo::Memo::new("mex_facts", memo::Forget::SpotNews),
             raid_by_base: memo::Memo::new("raid_by_base", memo::Forget::Frame),
             tour_cache: memo::Memo::new("tour_cache", memo::Forget::Update),
+            turn_hit: Default::default(),
             raid_way_cache: memo::Memo::new("raid_way_cache", memo::Forget::Never),
             behind_cache: memo::Memo::new("behind_cache", memo::Forget::Never),
             raid_home: Vec::new(),
@@ -1601,6 +1649,8 @@ impl Brain {
             fight_of_cache: memo::Memo::new("fight_of_cache", memo::Forget::Frame),
             lab_kind: Default::default(),
             e_late: Default::default(),
+            e_round: std::cell::RefCell::new((-1, Vec::new())),
+            lab_when: Default::default(),
             whole_force_cache: memo::Memo::new("whole_force_cache", memo::Forget::Frame),
             split_cache: memo::Memo::new("split_cache", memo::Forget::Frame),
             // not at a claim: a claim takes one spot from the constructors' stream and changes no fighter's trade against
@@ -1645,6 +1695,10 @@ impl Brain {
             fac_order: BTreeMap::new(),
             fac_next: BTreeMap::new(),
             lab_gap: BTreeMap::new(),
+            lab_prey: BTreeMap::new(),
+            help_end: BTreeMap::new(),
+            counted_on: BTreeMap::new(),
+            held_walk: BTreeMap::new(),
             lab_made: BTreeMap::new(),
             fac_idle: BTreeMap::new(),
             eating: BTreeMap::new(),
@@ -1658,6 +1712,7 @@ impl Brain {
             plan_was: BTreeMap::new(),
             plans: BTreeMap::new(),
             reclaim_queue: BTreeMap::new(),
+            reclaim_gives: BTreeMap::new(),
             raising: BTreeMap::new(),
             leave_to: BTreeMap::new(),
             left_foes: BTreeMap::new(),
@@ -3241,9 +3296,13 @@ impl Brain {
                 g.wind_h.get(),
                 if self.defs.wind_buildable() { "yes" } else { "blocked" }
             );
+            // the lowest the forecast's energy store stands within the 30 s, and the second: the store at 30 s alone read 4,141
+            // while the store ran 1,585 -> 325 in 5 s to the stall, so no line said whether the model saw the drain (sim shot31
+            // f=35400, the stall stop at 19:48)
+            let elow = o.e_path.iter().enumerate().fold((0usize, f32::INFINITY), |b, (i, &v)| if v < b.1 { (i, v) } else { b });
             g.log(&format!(
-                "[ANV-SIM] f={f} {} | in30 m={:.0} e={:.0} wasteM={:.0} missE={:.1} | now flows={fm:.1}/{fe:.1} use={:.1}/{:.1} pull={:.1}/{:.1}{wind} | far m60={:.0} m90={:.0} waste90={:.0}",
-                st.line(), o.m, o.e, o.m_waste, o.e_missing, g.usage(g.res_m), g.usage(g.res_e), g.pull(g.res_m), g.pull(g.res_e), far.0, far.1, far.2,
+                "[ANV-SIM] f={f} {} | in30 m={:.0} e={:.0} elow={:.0}@{} wasteM={:.0} missE={:.1} | now flows={fm:.1}/{fe:.1} use={:.1}/{:.1} pull={:.1}/{:.1}{wind} | far m60={:.0} m90={:.0} waste90={:.0}",
+                st.line(), o.m, o.e, elow.1, elow.0, o.m_waste, o.e_missing, g.usage(g.res_m), g.usage(g.res_e), g.pull(g.res_m), g.pull(g.res_e), far.0, far.1, far.2,
             ));
             // the energy drawn now by origin, as the model holds it (each flow's `who`, the upkeep, the converters' gadget
             // figure `mmUse`), against the engine's measured use: `rest` is what the model does not hold (shots that cost
@@ -3487,6 +3546,20 @@ impl Brain {
                 Due::Turret(t, frame, lab, from) => {
                     // a frame done or lost since is no work; the lab it guards after may be lost too
                     let frame = frame.filter(|f| self.world.own.get(f).is_some_and(|o| !o.done));
+                    // - and its help on the frame is a draw of energy like any builder's: the side's one energy decision
+                    // weighs it (`e_decide`), the frame's rest at the turret's power. Sent unweighed, three turrets put
+                    // 544 energy a second on an Advanced Aircraft Plant's frame on 1,312 made, the labs' units held for
+                    // that shortage (`[ANV-EHOLD]`) while the store went 2,446 -> 0 in 15 s (gate sim after the gates stopped
+                    // ending games, f=30750-31125, `[HARNESS] draws`, the stall at 17:17). Held, it guards its lab alone
+                    let frame = frame.filter(|&fr| {
+                        let (Some(o), Some(td)) = (self.world.own.get(&fr), self.world.own.get(&t).and_then(|o| self.def(o.def))) else {
+                            return false;
+                        };
+                        let Some(fd) = self.def(o.def) else { return false };
+                        let left = (1.0 - o.progress).clamp(0.0, 1.0);
+                        let secs = fd.build_time * left / td.build_speed.max(f32::EPSILON);
+                        self.e_decide(g, t, o.def, 0.0, 0.0, secs, fd.cost_e * left, 0.0, true).is_none()
+                    });
                     // - or being eaten: the turret #3373 was set to guard the Aircraft Plant #1770 5 s into its eating
                     // (sim vg10 f=27235)
                     let lab = lab.filter(|l| self.world.own.contains_key(l) && !self.eating.contains_key(l));
@@ -3579,6 +3652,8 @@ impl Brain {
     /// again once; not held after that, it is lost and its site refused to that builder; arriving after all, the builder
     /// takes it back. An order is in flight until it is held, so no wait is guessed
     fn answer_orders(&mut self, g: &mut Game, reads: OrderReads) {
+        // the slowest the game layer timed on an order that landed late (`Game::landed`) holds for the builds too
+        self.order_delay = self.order_delay.max(g.order_delay.get());
         if self.order_watch.is_empty() && self.order_late.is_empty() {
             return;
         }
@@ -3998,6 +4073,14 @@ impl Brain {
         if self.def(g.unit_def(u)).is_some_and(|d| d.mobile)
             && self.world.own.get(&builder).and_then(|o| self.def(o.def)).is_some_and(|d| d.factory && !d.mobile)
         {
+            // the unit given it is begun: its frame is in the yard now
+            self.lab_given.remove(&builder);
+            // the raid worth it was bought for is booked (`prey_bought`)
+            if let Some((k, pv)) = self.lab_prey.remove(&builder) {
+                if k == g.unit_def(u) {
+                    self.army.prey_bought += pv;
+                }
+            }
             let ordered = self.fac_order.get(&builder).map_or(-1, |x| x.0);
             let e = self.lab_gap.entry(builder).or_insert((u, -1, 0.0, 0.0));
             if e.1 >= 0 {
@@ -4050,12 +4133,11 @@ impl Brain {
                 })
                 .collect();
             // each turret's help is a draw on top of the builder's: the frame's energy at their joint power, against the
-            // forecast's store (`e_unpaid_draw`), the nearest first; a turret whose help would empty it keeps its lab
+            // forecast's store, booked one by one by the side's energy decision (`e_decide`), the nearest first; a turret whose help would empty it keeps its lab
             turrets.sort_by(|a, b| a.1.d2(&at).total_cmp(&b.1.d2(&at)));
             let (fd_e, fd_t) = self.def(g.unit_def(u)).map_or((0.0, 0.0), |d| (d.cost_e, d.build_time));
             let own_p = self.world.own.get(&builder).and_then(|o| self.def(o.def)).map_or(0.0, |d| d.build_speed);
             let eco = self.eco(g);
-            let by = self.answer_by();
             let mut help = 0.0;
             let mut held = Vec::new();
             turrets.retain(|&(t, _, p)| {
@@ -4064,7 +4146,7 @@ impl Brain {
                 if !is_lab && self.turret_gain(g, &eco, u, t, own_p + help, p) <= 0.0 {
                     return false;
                 }
-                match self.e_unpaid_draw(g, &eco, &by, secs, fd_e * (help + p) / all.max(f32::EPSILON), 0.0) {
+                match self.e_decide(g, t, g.unit_def(u), 0.0, 0.0, secs, fd_e * p / all.max(f32::EPSILON), 0.0, true) {
                     Some((at_s, short)) => {
                         held.push(format!("#{t}@{at_s}s:{short:.0}"));
                         false
@@ -4075,7 +4157,6 @@ impl Brain {
                     }
                 }
             });
-            drop(by);
             if !held.is_empty() {
                 g.log(&format!("[ANV-EWAIT] f={} lab frame #{u} {name} turrets held: {}", g.frame, held.join(" ")));
             }
@@ -4895,9 +4976,20 @@ impl Brain {
             return false;
         }
         g.log(&format!("[ANV-TAKE] f={} u={u} {by} v={v:.0} from {was} v={was_v:.0}", g.frame));
+        // a build of its plan taken from it goes back to the plan's front, resumed when the unit is given back: let go, the
+        // plan went on to its next job and the begun one stood unfinished, the commander taken to fight raiders three times
+        // and sent from build to build (sim yg1 f=19728-21152: an extractor at (2384,3808) dropped for one at (1392,5264),
+        // the unfinished stop gate at 11:45)
+        if let Job::Build { def, pos } = o.job {
+            if let Some(p) = self.plans.get_mut(&u) {
+                if let Some(i) = p.issued.take_if(|i| i.0.def == def && i.0.pos.d2(&pos) <= 1.0) {
+                    p.jobs.push_front(i);
+                }
+            }
+        }
         self.claims.retain(|c| c.2 != u);
-        self.plan_next.remove(&u);
         self.reclaim_queue.remove(&u);
+        self.reclaim_gives.remove(&u);
         self.raising.remove(&u);
         if let Some(o) = self.world.own.get_mut(&u) {
             o.job = Job::None;
@@ -5152,6 +5244,10 @@ impl Brain {
         // a party member lost: the rest may be standing at the leg waiting for it (asked after it leaves our units)
         let gather = self.army.raid.contains_key(&u);
         self.lab_gap.remove(&u);
+        self.lab_prey.remove(&u);
+        self.help_end.remove(&u);
+        self.counted_on.remove(&u);
+        self.held_walk.remove(&u);
         self.lab_made.remove(&u);
         self.army.moved_at.remove(&u);
         self.army.rested.remove(&u);
@@ -5411,6 +5507,35 @@ impl Brain {
                 .sum();
             (dps * w.reload / hp.max(f32::EPSILON)).min(1.0) * d.value(self.defs.e_per_m)
         };
+        // ...and what the shot saves of the commander: a foe in its reach of the commander fires on it until the laser
+        // alone kills it (its hp over the laser's dps on it), and the share of the commander's hp that fire takes is that
+        // share of the commander's stake, the game when its death ends it (`at_stake`), as the cover walk prices fire
+        // (`[ANV-SAFE]`). Weighed at the metal of the kill alone, the commander at hp 50 under four Thugs kept building
+        // (`[ANV-KEEP] u=1000 job v=2481 kept against dgun v=212`) and died 0.6 s later, the game lost at 10:47 (sim
+        // shot26 f=19380-19427, `t_die=0.1 wins=false`)
+        let com_d = self.def(com.def);
+        let stake = com_d.map_or(0.0, |cd| {
+            let eco = self.eco(g);
+            self.at_stake(g, &eco, cd)
+        });
+        let com_hp = com.hp.max(f32::EPSILON);
+        let saved = |q: &crate::world::Enemy| -> f32 {
+            let (Some(cd), Some(d)) = (com_d, self.def(q.def)) else { return 0.0 };
+            if q.pos.d2(&com.pos) > self.world.reach(q.id, d) + cd.radius {
+                return 0.0;
+            }
+            let hp = if q.hp > 0.0 { q.hp } else { d.health };
+            let hit = w.damages.get(d.armor).copied().unwrap_or(0.0);
+            let kills = (hit / hp.max(f32::EPSILON)).min(1.0);
+            let laser: f32 = cd
+                .weapons
+                .iter()
+                .filter(|x| !x.shield && !x.manual)
+                .map(|x| x.damages.get(d.armor).copied().unwrap_or(0.0) * x.salvo / x.reload.max(1.0 / FPS))
+                .sum();
+            let fires = hp / laser.max(f32::EPSILON);
+            kills * (self.defs.dps(d, cd) * fires / com_hp).min(1.0) * stake
+        };
         let mut best: Option<(f32, i32, f32, f32)> = None;
         // the shot does not stop at its target: it runs on along the ground to the weapon's reach and hits everything
         // within its blast of that line (rs135 7:12: `[ANV-DGUN] at corgator ... ours=-0` from (2305,1409), and four
@@ -5488,7 +5613,7 @@ impl Brain {
                 .enemies
                 .values()
                 .filter(|q| q.los && path(q.pos, e.pos) <= r + body(q.def))
-                .map(|q| took(q.def, q.hp))
+                .map(|q| took(q.def, q.hp) + saved(q))
                 .sum::<f32>()
                 - laser(e.def, e.hp).min(took(e.def, e.hp));
             let ours: f32 = mine
@@ -5714,6 +5839,18 @@ impl Brain {
             }
         }
         self.landed_hit(g, e, vd, attacker, dmg, weapon);
+        // an energy weapon of ours landing: it fires at its cost over its reload for as long as the fight holds it, the
+        // draw the forecast takes on (`firing`, `eco_read`). A manual weapon (the D-gun) fires only when we order it
+        if let Some(w) = self.defs.weapon.get(&weapon).filter(|w| w.cost_e > 0.0 && !w.manual && w.reload > 0.0) {
+            if self.world.own.contains_key(&attacker) {
+                let reload = (w.reload * FPS).ceil() as i32;
+                self.firing.insert(attacker, (g.frame, w.cost_e / w.reload, reload));
+            }
+        }
+        // a shooter gone, or one past a reload and an update with no hit landed, has stopped firing
+        let f = g.frame;
+        let own = &self.world.own;
+        self.firing.retain(|u, x| own.contains_key(u) && f - x.0 <= x.2 + SLOW);
         self.range_grew(attacker);
         // its side swings toward our shooter, as the engine swings it (`World::flank_hit`)
         let fd = self.def(vd).map(|d| d.flank);
@@ -5805,7 +5942,7 @@ impl Brain {
         if unseen && weapon >= 0 {
             self.hear_shot(g, u, weapon, dir);
             // where it came from: along the shot's direction, as near as it can stand unseen (our unit's sight) and no
-            // farther than its weapon reaches (World::Own::heard)
+            // farther than its weapon reaches (World::Own::heard, the line `FrameDark` walks out to the reach)
             let reach = self
                 .defs
                 .all
@@ -5818,6 +5955,13 @@ impl Brain {
             if let (Some(v), Some(o)) = (dir.filter(|_| reach > 0.0 && n > 0.0), self.world.own.get(&u)) {
                 let at = self.def(o.def).map_or(reach, |d| d.los.min(reach));
                 let src = Vec3::new(o.pos.x + v.x / n * at, o.pos.y, o.pos.z + v.z / n * at);
+                // the shooter itself, at its weapon's reach: a unit sent at a target stops as soon as the target is in
+                // its weapon's range (engine: `CMobileCAI` moves until in range), so it fires from its reach; our sight
+                // is only the nearest it can stand unseen. Placed at our sight, three Tremors shelling from (5513,1341)
+                // were read at (4398,1420), 1,100 short; the army, twice their metal (16,041 against 7,664), stood on
+                // `defend (3888,1840)` from 18:00 and lost 89,251 metal to 16,945, the Tremors never killed (sim
+                // seed_od30_2 f=32010-36000)
+                let fires_from = Vec3::new(o.pos.x + v.x / n * reach, o.pos.y, o.pos.z + v.z / n * reach);
                 let f = g.frame;
                 if let Some(o) = self.world.own.get_mut(&u) {
                     o.heard.push((f, src, reach, dmg));
@@ -5829,11 +5973,54 @@ impl Brain {
                 // meeting forecast from its old place (sim hc2)
                 let moves = self.world.enemies.get(&attacker).and_then(|e| self.def(e.def)).is_some_and(|d| d.mobile);
                 if let Some(e) = self.world.enemies.get_mut(&attacker).filter(|_| moves) {
-                    e.pos = src;
-                    e.at = src;
+                    e.pos = fires_from;
+                    e.at = fires_from;
                     e.vel = Vec3::new(0.0, 0.0, 0.0);
                     e.seen = f;
                     e.read = f;
+                }
+                // - and one never seen, known now by its id and its weapon: the costliest mobile unit that carries that
+                // weapon, where it fires from. A player hearing shells from the dark knows the gun and where to go for
+                // it; left out of the enemies, the three Tremors that shelled our base from 18:05 to the end were never a
+                // target, their hits read only where they struck, and the army held the struck ground under their fire
+                // (sim seed_od30_2 f=32010-57724: 89,251 metal lost to 16,945, the commander dead at 32:04)
+                if attacker >= 0 && !self.world.enemies.contains_key(&attacker) {
+                    let carrier = self
+                        .defs
+                        .all
+                        .iter()
+                        .filter(|d| d.mobile && d.weapons.iter().any(|w| w.id == weapon))
+                        .max_by(|a, b| a.value(self.defs.e_per_m).total_cmp(&b.value(self.defs.e_per_m)))
+                        .map(|d| (d.id, d.health));
+                    if let Some((def, hp)) = carrier {
+                        let pos = Vec3::new(fires_from.x, g.elevation(fires_from.x, fires_from.z), fires_from.z);
+                        self.world.enemy_gen += 1;
+                        self.world.armed_gen += 1;
+                        self.world.enemies.insert(
+                            attacker,
+                            crate::world::Enemy {
+                                id: attacker,
+                                def,
+                                pos,
+                                vel: Vec3::default(),
+                                seen: f,
+                                los: false,
+                                radar: false,
+                                building: false,
+                                hp,
+                                top: 0.0,
+                                by_speed: false,
+                                team: -1,
+                                read: f,
+                                at: pos,
+                                since: f,
+                            },
+                        );
+                        g.log(&format!(
+                            "[ANV-HEARD] f={f} #{attacker} {} placed at ({:.0},{:.0}) from a hit on #{u}, reach={reach:.0}",
+                            self.def(def).map_or("?", |d| d.name.as_str()), pos.x, pos.z
+                        ));
+                    }
                 }
             }
         }
@@ -6087,6 +6274,9 @@ impl Brain {
         let mut steps: Vec<(i32, Vec3, String)> = Vec::new();
         // the steps that close on a foe the unit can't fire at from where it stands, and that foe: sent as an attack on it
         let mut strike: BTreeMap<i32, i32> = BTreeMap::new();
+        // the units closing on each foe this look and the seconds each walks under its fire first (`ANV-STEP`): weighed as
+        // one body after every unit is looked at (`close_worth`)
+        let mut closing: BTreeMap<i32, Vec<(i32, f32)>> = BTreeMap::new();
         let (mut ended, mut began, mut out, mut arrived) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut strafe: BTreeMap<i32, f32> = BTreeMap::new();
@@ -6118,6 +6308,15 @@ impl Brain {
             .collect();
         // the fire already given to each enemy this look (damage a second), and its health, asked once a look of an enemy
         // some unit could hit (a player reads the bar of one in sight; out of sight, its def's)
+        // the guns of theirs seen firing on ours within a look (`World::fired_on`), once a look: (id, place)
+        let over_fire: Vec<(i32, Vec3)> = self
+            .world
+            .fired_on
+            .iter()
+            .filter(|&(_, &f)| g.frame - f <= SLOW)
+            .filter_map(|(id, _)| self.world.enemies.get(id).filter(|e| e.los || e.radar))
+            .map(|e| (e.id, e.pos))
+            .collect();
         let mut given: BTreeMap<i32, f32> = BTreeMap::new();
         let mut hp_of: BTreeMap<i32, f32> = BTreeMap::new();
         let mut aims: Vec<(i32, i32, String)> = Vec::new();
@@ -6322,12 +6521,20 @@ impl Brain {
                 .map(|h| h.2)
                 .collect();
             let hit = !hits.is_empty();
+            // under a gun that outranges it: one that hit it, or one firing on ours now (`fired_on`) that reaches where
+            // it stands. A Goliath's shell kills a Rocko with its first hit, so the hit was on a unit gone, and those
+            // beside it walked on under the same gun: Goliath #4844 killed 25 of ours, f=34164-47502, two of them ever
+            // sent at it (gate od18)
             let outranged = hits.iter().any(|a| {
                 self.world
                     .enemies
                     .get(a)
                     .and_then(|e| self.def(e.def))
                     .is_some_and(|ed| self.defs.range_vs(ed, d) > self.defs.range_vs(d, ed))
+            }) || over_fire.iter().any(|&(eid, at)| {
+                self.world.enemies.get(&eid).and_then(|e| self.def(e.def)).is_some_and(|ed| {
+                    o.pos.d2(&at) <= self.defs.range_vs(ed, d) && self.defs.range_vs(ed, d) > self.defs.range_vs(d, ed)
+                })
             });
             // circling its target, as players run boats and heavy vehicles under fire (owner, 2026-12-08: "with boats +
             // heavy non atrillery vehicles the movement should be circular to avoid projectiles"): a shell is aimed where
@@ -6540,7 +6747,11 @@ impl Brain {
                 // a player walks a unit that can't fire from where it holds to where it can; on hold position it never
                 // closes by itself (players' Hammers too run on hold: 322 of 322 states in the library). Not while the
                 // army pulls back: that move is the order
-                if self.army.mode != "retreat" && !self.army.away(&u) && walking.is_none() {
+                // - nor while on a hunt or raid, whose order is its own, unless a gun that outranges it is firing on it:
+                //   that the hunt's order does not answer. Left to the hunt, Recluses guarding the last hunter of #7154
+                //   stood 1,365 from the Tremor #4704 (reach 1,470 against their 575) from f=46177 and 34 of them died
+                //   to it and the guns beside it in minute 26 with no step taken (sim seed_oc5_2 f=46177-47107)
+                if self.army.mode != "retreat" && (!self.army.away(&u) || outranged) && walking.is_none() {
                     let back = o.pos.sub(&at);
                     let to = at.add(&back.scale(reach / dist.max(f32::EPSILON)));
                     let walk = (self.walk_own(d, o.pos, to, 0.0) * FPS).ceil() as i32;
@@ -6555,6 +6766,7 @@ impl Brain {
                         // no order then, needed a second one each time: 11 orders in 1,080 frames (sim vl6 #5851
                         // f=37995-39075, the churn stop at 21:42; vl2 #5256 f=31425-31815, the one at 17:40)
                         strike.insert(u, eid);
+                        closing.entry(eid).or_default().push((u, walk as f32 / FPS));
                         steps.push((
                             u,
                             to,
@@ -6592,6 +6804,66 @@ impl Brain {
         }
         for u in ended {
             self.step_at.remove(&u);
+        }
+        // the units closing on one foe go in together or not at all, as a player sends the group at a Sumo or keeps it
+        // out of the Sumo's reach. Each unit's step was its own: Sumo #4242 (15,600 hp, reach 650) killed 30 of ours one
+        // every 2-6 s, f=35757-41813, Stumpies, Hammers, Rockos and Janus each stepping in alone, and never died (sim
+        // seed_od19_3). Worth the walk when what the foe is worth is above what it takes of them before it falls: the
+        // fire already given it this look and the closers' own kill it in its health over that fire, after their longest
+        // walk, and its fire takes their value a second in that time (its damage a second on each, over each one's
+        // health), at most all of them. Not worth it, they go to the edge of its reach instead: inside it and not
+        // closing they lose the same with nothing for it
+        let mut outside: Vec<(i32, Vec3, String)> = Vec::new();
+        for (eid, group) in &closing {
+            let Some((e, ed)) = self.world.enemies.get(eid).and_then(|e| self.def(e.def).map(|ed| (e, ed))) else { continue };
+            let ev = self.defs.e_per_m;
+            let hp = hp_of.get(eid).copied().unwrap_or_else(|| self.world.enemy_hp(e, ed));
+            let mut fire = given.get(eid).copied().unwrap_or(0.0);
+            let (mut rate, mut all, mut walk) = (0.0f32, 0.0f32, 0.0f32);
+            for &(u, w) in group {
+                let Some(ud) = self.world.own.get(&u).and_then(|o| self.def(o.def)) else { continue };
+                fire += self.defs.dps(ud, ed);
+                rate += self.defs.dps(ed, ud) * ud.value(ev) / ud.health.max(1.0);
+                all += ud.value(ev);
+                walk = walk.max(w);
+            }
+            let n = group.len() as f32;
+            let t = walk + hp / fire.max(f32::EPSILON);
+            let loss = (rate / n.max(1.0) * t).min(all);
+            let worth = ed.value(ev);
+            if fire > 0.0 && worth > loss {
+                continue;
+            }
+            for &(u, _) in group {
+                strike.remove(&u);
+                let Some((o, ud)) = self.world.own.get(&u).and_then(|o| self.def(o.def).map(|ud| (o, ud))) else { continue };
+                let reach = self.defs.range_vs(ed, ud) + ud.radius;
+                let dist = o.pos.d2(&e.pos);
+                if dist > reach {
+                    continue;
+                }
+                let away = o.pos.sub(&e.pos);
+                let to = e.pos.add(&away.scale(reach / dist.max(f32::EPSILON)));
+                outside.push((
+                    u,
+                    to,
+                    format!(
+                        "[ANV-OUTSTEP] f={} u={u} {} #{eid} {} closers={} worth={worth:.0} loss={loss:.0} t={t:.1}s -> ({:.0},{:.0})",
+                        g.frame, ud.name, ed.name, group.len(), to.x, to.z
+                    ),
+                ));
+            }
+        }
+        let held_off: BTreeSet<i32> = closing
+            .values()
+            .flatten()
+            .map(|c| c.0)
+            .filter(|u| !strike.contains_key(u))
+            .collect();
+        if !held_off.is_empty() {
+            began.retain(|b| !held_off.contains(&b.0));
+            steps.retain(|s| !held_off.contains(&s.0));
+            steps.extend(outside);
         }
         self.step_at.extend(arrived);
         self.step_at.extend(began);

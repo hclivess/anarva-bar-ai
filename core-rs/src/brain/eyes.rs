@@ -117,6 +117,19 @@ impl Brain {
         hid * (self.again_s(d, e.pos, self.h).min(self.h) / known).min(1.0)
     }
 
+    /// What a unit of theirs takes of ours while it stands, measured in this game as a jammer's is (`hid_worth`): the
+    /// metal of ours it killed (`World::took`) a second since we first knew it, over the time they take to have one
+    /// there again (`again_s`, within the horizon), never projected past the time it was measured over. Nothing for one
+    /// that killed nothing yet: the evidence of this game. Sim shot43: three Tremors killed some 9,000 metal of ours from
+    /// (4300,2800) 27:00-33:00 and, worth their cost alone, were never a target
+    pub(crate) fn took_worth(&self, e: &crate::world::Enemy, d: &Def, frame: i32) -> f32 {
+        let Some(&(took, from)) = self.world.took.get(&e.id) else {
+            return 0.0;
+        };
+        let known = ((frame - from).max(0) as f32 / FPS).max(1.0 / FPS);
+        took * (self.again_s(d, e.pos, self.h).min(self.h) / known).min(1.0)
+    }
+
     /// What killing enemy unit `e` (its def, where it stands) is worth to us, in metal over horizon `h`: its cost, for a
     /// jammer the sight of their army it gives back to our radar, and for a radar or a scout the metal of our army in its reach, which it places for them until they build it again (its build
     /// time at their commander's build power after its walk from their base; the radar job prices our own radar's sight the same way).

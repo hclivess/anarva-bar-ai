@@ -2739,6 +2739,9 @@ impl Play {
                 let step = (bd.reclaim_speed / x.rtime / FPS * k).min(x.left);
                 let tm = &mut self.teams[t as usize];
                 for r in 0..2 {
+                    // counted as income, as Recoil's `CTeam::AddMetal`/`AddEnergy` count a reclaim in `resIncome`: kept
+                    // out, the income the Brain read missed 14 reclaimers' ~90 m/s (sim shot2 f=33450, inc 34 m/s)
+                    tm.acc[0][r] += x.res[r] * step;
                     let c = tm.cur[r] + x.res[r] * step;
                     tm.over[r] += (c - sto[r]).max(0.0);
                     tm.cur[r] = c.min(sto[r]);
@@ -4831,6 +4834,13 @@ impl Play {
                 self.truth.push(format!("dead {} {t} {e} {name} {:.0} {:.0} {bt} {by} {by_name}", self.frame, xp[0], xp[2]));
                 // the metal built into it, as the harness counts a death (`UnitDestroyed`: the cost times the progress): a
                 // frame counted whole before, and sim tw9 read 45,497 metal lost
+                // every team against it that holds it in sight or radar is told it died, whoever killed it (Recoil
+                // `CEngineOutHandler::UnitDestroyed`: `EnemyDestroyed` to each enemy allyteam with `LOS_INLOS | LOS_INRADAR`).
+                // Told only to the killer's team, a Leveler their own Wolverine killed beside our army stood in our world
+                // for 16 minutes, and the army walked corner to corner after it (sim seed_od7_2 f=25240-41977, #1743)
+                let told: Vec<i32> = (0..self.teams.len() as i32)
+                    .filter(|&w| self.foe(w, t) && self.units.get(&e).is_some_and(|x| self.visible(w, x).1))
+                    .collect();
                 let (whole, share) = self.units.get(&e).map_or((true, 1.0), |x| (x.built, if x.built { 1.0 } else { x.progress }));
                 let cm = self.defs.get(&ed).map_or(0.0, |d| d.cost[0]) * share;
                 self.teams[t as usize].lost_m += cm;
@@ -4856,8 +4866,8 @@ impl Play {
                 // `CEngineOutHandler::UnitDestroyed`: -1 otherwise). Named always, a frame shot from the dark never read as
                 // the decayed one the real engine's -1 makes it look like (sim wf5 f=13067-13697)
                 self.ev(t, vec![10.0, e as f64, if seen { by as f64 } else { -1.0 }]);
-                if bt >= 0 {
-                    self.ev(bt, vec![18.0, e as f64]);
+                for w in told {
+                    self.ev(w, vec![18.0, e as f64]);
                 }
             }
         }
