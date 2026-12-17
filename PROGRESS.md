@@ -6,6 +6,22 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-17: a hunt in the body's own fight not charged time away: tried and taken out (sim od63)
+
+- **Fault**: in od62 seed 7 the Catapults shelling the defend at (2528,2208) were never hunted. Every hunt read `not
+  worth it: saved=17686 loss=108744 ... away=100463` at f=52777, the away charge more than all we owned. They killed
+  10 Bulldogs there 28:08-29:08 and 115 of ours in all.
+- **Change**: no time-away charge when the meeting lies within the raider's reach of the body's place.
+- **Measured** over the same 20 seeds (0-19): trade 0.65 against od62's 0.82; 5 wins and 7 losses against 6 and 2. In
+  seed 10 both traded the same to 24:00; after it od62 traded 1.95, od63 0.14. Under od63 there were 31 hunts on Catapults
+  after 24:00, against none, and we still lost more to them (38 of ours against 24) and more to Banishers (40 against
+  none in od62's top five), Karganeths 26 and Shivas 24. A Catapult behind their army is reached only through it: the
+  hunters dove into the body that covers it. Taken out (the diff kept outside the repo). The answer to Catapults is not
+  a dive. It is to see them (scouts, radar) and to hit them where they stand: our own long range on the ground they fire
+  from, or the body's attack when it wins.
+- **Rule** (owner, 2026-12-17): every version is now played at least 4 times on the same seeds before it is judged;
+  the live page shows each version's count (*Version* card, `/api/view/version`, the `version` flag).
+
 ## 2026-12-17: a hunted raider's death re-weighs the hunt at once (sim od62)
 
 - **Fault**, ranked by metal over od54c's seeds 0-9 (lost by killer kind, `trade.py --rows 500`): Goliath 129,059, Catapult

@@ -1035,7 +1035,7 @@ lost either: a unit our own builders reclaimed (its metal comes back; the deep c
 with no weapon) and what had no killer from the frame our last commander died (the game's end). Counted in, v1a60 read
 140,505 metal lost; counted right, 62,524 (0.41 killed per metal lost). Reads
 an in-memory game's `truth.txt`, or a real game's deep capture. In `overview.py`.
-`python -I tools/trade.py runs/sim/jq3/g00 [--rows 10]`
+`python -I tools/trade.py runs/sim/jq3/g00 [--rows 10] [--from m:ss] [--to m:ss]` (the window counts the deaths in it: od63 seed 10 traded 0.49 like od62 from 12:00 to 24:00 and 0.14 against 1.95 after)
 
 #### `symbolize.py`: crash frames to source lines
 Turns the engine's stack frames in `SkirmishAI.dll` into Rust file and line through the PDB beside the build.

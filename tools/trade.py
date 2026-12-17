@@ -8,7 +8,11 @@ A unit killed before it was finished is a frame: its metal is what was put in so
 frames are counted apart, by number, never at the finished unit's cost (sim jq3: 9 Bulldogs killed 0-2 frames after
 their builds began in an overrun plant read as 9,000 metal lost, the largest loss of the game).
 
-    python -I tools/trade.py runs/<run>/g00 [--rows 10]
+    python -I tools/trade.py runs/<run>/g00 [--rows 10] [--from m:ss] [--to m:ss]
+
+A window (`--from`, `--to`) counts only the deaths in it: an army ahead in metal that loses twice what it kills between
+12:00 and 18:00 is the fault, not the whole game's sum (sims od62 seeds 0 and 7: 8,175 against 4,670 at 18:00, 16,867
+lost against 8,701 killed).
 """
 import argparse
 import collections
@@ -39,7 +43,7 @@ def deaths(g00, ours):
             if p[0] == "done" and len(p) >= 4:
                 done.add(p[3])
             elif p[0] == "dead" and len(p) >= 10:
-                out.append((p[4], int(p[2]), p[3] in done, int(p[7]), p[9]))
+                out.append((p[4], int(p[2]), p[3] in done, int(p[7]), p[9], int(p[1])))
         return out
     if not os.path.isfile(DEEP):
         return None
@@ -51,7 +55,7 @@ def deaths(g00, ours):
     alive = c.execute("select count(*) from d_unit where replay_id=? and team in (%s) and def in ('armcom','corcom','legcom') "
                       "and died_f is null" % ",".join(str(t) for t in ours), (rid,)).fetchone()[0]
     end = max(coms) if coms and not alive else float("inf")
-    return [(d, t, bool(f), kt if kt is not None else -1, kd or "-") for d, t, f, kt, kd, w, df in rows
+    return [(d, t, bool(f), kt if kt is not None else -1, kd or "-", df) for d, t, f, kt, kd, w, df in rows
             if not (t in ours and kt in ours and w is None) and not (t in ours and kd is None and df >= end)] or None
 
 
@@ -59,6 +63,8 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument("g00")
     a.add_argument("--rows", type=int, default=10)
+    a.add_argument("--from", dest="t0", default=None, help="count deaths from m:ss")
+    a.add_argument("--to", dest="t1", default=None, help="count deaths up to m:ss")
     o = a.parse_args()
     ours = set(our_teams(o.g00)) or {0}
     rows = deaths(o.g00, ours)
@@ -66,7 +72,13 @@ def main():
         raise SystemExit("no record of deaths (no truth.txt, no deep capture)")
     cost = dict(sqlite3.connect(f"file:{DEEP}?mode=ro", uri=True).execute("select name, cost_m from unitdefs").fetchall())
     lost, frames, killed, pair = (collections.Counter() for _ in range(4))
-    for d, t, fin, kt, kd in rows:
+    def frame(ms):
+        m, _, sec = ms.partition(":")
+        return (int(m) * 60 + int(sec or 0)) * 30
+    lo = frame(o.t0) if o.t0 else float("-inf")
+    hi = frame(o.t1) if o.t1 else float("inf")
+    rows = [r for r in rows if lo <= r[5] < hi]
+    for d, t, fin, kt, kd, _ in rows:
         if t in ours:
             if fin:
                 lost[d] += cost.get(d, 0)
