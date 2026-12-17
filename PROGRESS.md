@@ -6,6 +6,19 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-17: standing under unseen fire priced, tried and taken out (sim od59)
+
+- **Fault** (sim seed_od58_2 f=50407-53557): the body of 41 (38,801 against 18,048) stood at `defend kept (2528,2192)` from
+  27:50 to 29:45 under a Catapult and a Toaster at (4077,1894)/(4192,2048) it never saw, `hit=351-5584`; 55 of ours died to
+  that Catapult. Their forward group there (Catapult, Banisher, Toaster, 2 Reapers) stood 1,700 ahead of their Goliath
+  and Shiva; the whole army read `att=27.1` on it, but went `intercept` on a Muskrat and the rest read `att=-5.1`.
+- **Tried**: a defend priced at the metal the unseen take a second where the body stands (`bled`), an attack taken over
+  it above `-bled`. Seeds 0-4: 0.88/0.47/0.59/0.25/0.48 (mean 0.53) against od54c's 0.67, seeds 3 and 4 lost.
+- **Why it was wrong**: holding is not the only other choice. Stepping out of the shooter's reach costs next to nothing,
+  so an attack at a loss is no better for being less bad than standing. Seed 1, 32:00-33:00: bodies of 16 and 7 went to
+  attacks read `att=-54.9` / `-25.7` under `bled=140.9` / `26.5`, into the same Catapults' reach, and died (71 of ours
+  to Catapults against 22 in od54c). Taken out. The answer still owed is to step out of the hidden shooter's reach or see it.
+
 ## 2026-12-17: a raid's warning timed per kind, tried and taken out (sims od58, od58b)
 
 - **Fault** (the gate's game in memory, f=27891, idle stop at 15:30): `warning` timed a raid as one raider with the longest
