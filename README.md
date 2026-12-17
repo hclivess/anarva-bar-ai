@@ -1028,7 +1028,10 @@ walling ground in anyway is logged `[ANV-WALL]` with its builder and job.
 What each kind of ours lost (finished units, at cost) and to which kind of theirs, and what each kind of ours killed:
 the ranking of faults by metal lost that CLAUDE.md asks after every game. A unit killed unfinished is a frame and is
 counted apart, by number: neither record holds what was put into it (sim jq3: 9 Bulldog frames killed in an overrun
-plant read as 9,000 metal lost when counted at cost; counted right, 0.37 killed per metal lost and 69 frames lost). Reads
+plant read as 9,000 metal lost when counted at cost; counted right, 0.37 killed per metal lost and 69 frames lost). Not
+lost either: a unit our own builders reclaimed (its metal comes back; the deep capture writes it as killed by our team
+with no weapon) and what had no killer from the frame our last commander died (the game's end). Counted in, v1a60 read
+140,505 metal lost; counted right, 62,524 (0.41 killed per metal lost). Reads
 an in-memory game's `truth.txt`, or a real game's deep capture. In `overview.py`.
 `python -I tools/trade.py runs/sim/jq3/g00 [--rows 10]`
 

@@ -24,7 +24,13 @@ DEEP = os.path.join(ROOT, "runs", "replays_deep.db")
 
 
 def deaths(g00, ours):
-    """(def, team, finished, killer_team, killer_def) for every unit that died, or None when the game has no record"""
+    """(def, team, finished, killer_team, killer_def) for every unit that died, or None when the game has no record.
+    A unit our own builders reclaimed is not one that died: its metal came back (BAR reclaim `unitEfficiency = 1`; v1a60:
+    the store rose 60 -> 536 in 10 s as the Bot Lab #28028 was eaten at f=33152). The in-memory record writes it as
+    `reclaimed`, kept out here; the deep capture as a death by our own team with no weapon, kept out too (counted as
+    lost, the six labs eaten in v1a60 read as 7,900 metal lost). Nor is one gone with the game's end: what had no killer
+    from the frame our last commander died is the loss itself, not a fault to rank (v1a60: 284 units, Solars and towers
+    for the most part, in its last minute, read as 12,865 metal of Solars lost to `-`)"""
     truth = os.path.join(g00, "truth.txt")
     if os.path.isfile(truth):
         done, out = set(), []
@@ -39,9 +45,14 @@ def deaths(g00, ours):
         return None
     rid = "ours-" + os.path.basename(os.path.dirname(os.path.abspath(g00)))
     c = sqlite3.connect(f"file:{DEEP}?mode=ro", uri=True)
-    rows = c.execute("select def, team, done_f is not null, killer_team, killer_def from d_unit "
+    rows = c.execute("select def, team, done_f is not null, killer_team, killer_def, weapon, died_f from d_unit "
                      "where replay_id=? and died_f is not null", (rid,)).fetchall()
-    return [(d, t, bool(f), kt if kt is not None else -1, kd or "-") for d, t, f, kt, kd in rows] or None
+    coms = [f for d, t, _, _, _, _, f in rows if t in ours and d in ("armcom", "corcom", "legcom")]
+    alive = c.execute("select count(*) from d_unit where replay_id=? and team in (%s) and def in ('armcom','corcom','legcom') "
+                      "and died_f is null" % ",".join(str(t) for t in ours), (rid,)).fetchone()[0]
+    end = max(coms) if coms and not alive else float("inf")
+    return [(d, t, bool(f), kt if kt is not None else -1, kd or "-") for d, t, f, kt, kd, w, df in rows
+            if not (t in ours and kt in ours and w is None) and not (t in ours and kd is None and df >= end)] or None
 
 
 def main():
