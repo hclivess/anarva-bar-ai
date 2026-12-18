@@ -93,6 +93,18 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              began (the in-memory truth, or the real game's deep capture): their base then read elsewhere, and the army
              hunted a guess (sim jq3: ruled out unseen at 1:49, the army after (5403,1483), 2,000 from their base, 5:32
              to the end, 50k lost to 12k). A yes/no gate. Judged after the game, as it needs where they truly began
+    priced   a forecast closed with what happened (CLAUDE.md, *Large issues first*): a builder of ours killed within its
+             job's own seconds (`t=`) after a pick that priced its death there at none (every `*risk=` of the job at 0,
+             or none carried: `[ANV-RECLAIM]`, and the chosen job of `[ANV-PICK]`). The deaths are the in-memory truth's `dead` lines, the real game's decision tape
+             (`E 10`). Added on the owner's word of 2026-12-18 ("add any new gates you think might be worth it"): over 8
+             memory games on v1a64's tape (mem_238c567_46f77e8_0-7) 71 of 419 reclaims priced at no risk died inside the
+             job, and 106 of 690 priced under a tenth; v1a63 lost 42 builders within a second of being kept at work. A
+             yes/no gate: the model said nothing could kill it there
+    lean     the leanness limits (CLAUDE.md, *Lean and event-based*), read from the game's own `[ANV-TIME] jobs` lines, a
+             real game as a memory one: any game minute whose calls of all parts exceed `perf_check.ALL_MAX`, or one part's
+             exceed `perf_check.PART_MAX`. perf_check judged the two gate tapes only, and the rule's "read every real
+             game's jobs against the same rates" stood ungated: v1a63 ran 71,028 calls a minute against 35,000 and was
+             installed and played on
 
 The limits stand 20% looser than quoted above (the owner, 2026-12-14: "you are allowed to losen all gates by 20%"): t2
 30:00, t3 54:00, noradar 3:36, duplab 32:00, churn 12 orders, redecide 8 s, idle 2.4 s, comp 20% under the winners' lowest
@@ -140,7 +152,7 @@ INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare", "ruledout", "diverge")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "lean")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -750,6 +762,8 @@ def check(path, mapname=MAP, back=False):
             f, u, span, what = hit
             w.fail("idle", f // 30, "a unit with nothing to do", f"f={f} u={u} {what} idle {span / 30:.0f} s (capture)")
     diverged(w, os.path.dirname(path))
+    priced(w, text, os.path.dirname(path))
+    lean(w, text)
     return sorted(w.fails.values(), key=lambda x: x["secs"])
 
 
@@ -787,6 +801,82 @@ def diverged(w, g00):
         first = min(x[0] for x in bad)
         w.fail("diverge", first * 60, f"{len(bad)} quantity-minutes outside every one of {len(mem)} memory games",
                "; ".join(f"{mi}:00 {k} {med:.0f} against {lo:.0f}..{hi:.0f}" for mi, k, med, lo, hi, _ in bad[:6]))
+
+
+PRICED = re.compile(r"\[ANV-(RECLAIM|PICK)\] f=(\d+) u=(\d+) ([^\n]*)")
+
+
+def deaths(g00):
+    """Our units' deaths, {unit: frame}: the in-memory truth's `dead` lines, else the real game's decision tape
+    (`E 10 <unit> <attacker>` after `F <frame>`, tape.rs). {} when neither is there"""
+    teams = our_teams(g00) or [0]
+    out = {}
+    truth = os.path.join(g00, "truth.txt")
+    if os.path.isfile(truth):
+        for ln in open(truth, encoding="utf-8", errors="replace"):
+            p = ln.split()
+            if len(p) > 3 and p[0] == "dead" and int(p[2]) in teams:
+                out.setdefault(int(p[3]), int(p[1]))
+        return out
+    tape = os.path.join(g00, "tape_0.txt")
+    if os.path.isfile(tape):
+        f = 0
+        for ln in open(tape, encoding="utf-8", errors="replace"):
+            if ln.startswith("F "):
+                try:
+                    f = int(ln[2:])
+                except ValueError:
+                    pass
+            elif ln.startswith("E 10 "):
+                p = ln.split()
+                if len(p) > 2:
+                    out.setdefault(int(p[2]), max(f, 0))
+    return out
+
+
+def priced(w, text, g00):
+    """`priced`: the first builder of ours killed within its job's own seconds after a pick that priced its death there
+    at none: every risk its job carries (`risk=`, `frame_risk=`, `com_risk=`, `up_risk=` ...) at 0, or none carried. A
+    reclaim's line carries its job's `t=` and risks; a pick's chosen job is the first after ` | `, its own `t=` and
+    risks before the next ` | `"""
+    dead = deaths(g00)
+    if not dead:
+        return
+    for m in PRICED.finditer(text):
+        tag, f, u, rest = m.group(1), int(m.group(2)), int(m.group(3)), m.group(4)
+        if u not in dead or not f <= dead[u]:
+            continue
+        if tag == "PICK":
+            parts = rest.split(" | ")
+            if len(parts) < 2:
+                continue
+            rest = parts[1]
+        t = re.search(r"\bt=(\d+)", rest)
+        # every risk the job carries (`risk=`, `frame_risk=`, `com_risk=`, `up_risk=` ...): all at none, or none priced
+        risks = [float(x) for x in re.findall(r"\w*risk=([\d.]+)", rest)]
+        if not t or any(risks):
+            continue
+        if dead[u] <= f + int(t.group(1)) * 30:
+            w.fail("priced", dead[u] // 30, "a builder killed on a job priced at no risk",
+                   f"f={f} u={u} {tag.lower()} {rest[:160]} ... dead at f={dead[u]}")
+            return
+
+
+def lean(w, text):
+    """`lean`: the leanness limits on the game's own `[ANV-TIME] jobs` lines (calls a game minute, by part): all parts
+    over `perf_check.ALL_MAX`, or one part over `perf_check.PART_MAX`, the same counts perf_check makes of a tape"""
+    import perf_check
+    for m in re.finditer(r"\[ANV-TIME\] f=(\d+) jobs ms/calls: ([^\n]*)", text):
+        ps = [(int(n), k) for k, _, n in re.findall(r"(\S+?)=(\d+)/(\d+)", m.group(2))]
+        if not ps:
+            continue
+        f, total = int(m.group(1)), sum(n for n, _ in ps)
+        top = max(ps)
+        if total > perf_check.ALL_MAX or top[0] > perf_check.PART_MAX:
+            w.fail("lean", f // 30, "a game minute over the leanness limits",
+                   f"f={f} all parts {total} calls (limit {perf_check.ALL_MAX}), the most {top[1]}={top[0]} (limit "
+                   f"{perf_check.PART_MAX})")
+            return
 
 
 def main():

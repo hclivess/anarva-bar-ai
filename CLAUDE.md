@@ -297,6 +297,9 @@ WHY".
     energy, army, buildings, extractors, constructors, kills, losses, stalls, the army's modes, every decision's rate
     (`diverge`; owner, 2026-12-18: "memory divergence doesnt have any gates? add gates on both metal, energy and any
     other divergence"). `gate.py` refuses while the newest real games diverge; the answer is in the world model.
+  - any builder killed within its job's own seconds after a pick that priced its death there at none (`priced`; a
+    forecast closed with what happened; owner, 2026-12-18: "add any new gates you think might be worth it").
+  - any game minute over the leanness limits in the game's own `[ANV-TIME] jobs` lines, real or memory (`lean`).
 
   A failure is answered by finding why, never by forcing the answer.
 - **Every failure is compared with a real player** (owner: "OR YOU ARE FIRED"). `stop_gates.py` prints the same-map
