@@ -7,6 +7,21 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-18: a hunt met at the raider's firing stand (od108, in memory): taken out; 20 seeds do not judge a change
+
+- **Noise.** BARb's worker threads answer on whichever frame they finish, so a seed never replays (fc_od104_0 run twice
+  parts at f=2667). od104 (od103's code and log lines only) on od103's 20 seeds traded 0.659, W5 L4, against od103's 0.749,
+  W7 L3. A 20-seed mean moves by about 0.1 between draws, more than most changes; od98-od103's verdicts were each on one
+  20-seed draw. A change is judged on 40 seeds from here.
+- **od108: a hunt meets a raider where it stands to fire,** at its reach from our building on the side it comes from, not at
+  the building. In fresh_od103_6 a hunt of 15 waited for Catapult #7686 at our base (2544,3056) while it shelled it from
+  (4727,2629); the hunt ended `raider not met` and the Catapult killed 25 of ours. Over 40 seeds od108 traded 0.600, W5
+  L13, against od104's 0.655, W6 L8. Catapult hunts fell from 425 to 197 (20 seeds): met at its stand, a Catapult stands
+  in its own army's cover and the hunt is not won. Catapult kills of ours 756 against 715. Taken out.
+
+Open: a Catapult is reached only by what survives getting to it or sees it first (scouts, radar, bombers), not by a hunt
+walking into its army.
+
 ## 2026-12-18: out-ranged units, closing on the gun (od105-od107, in memory): tried and taken out
 
 Forecasts closed with what happened (`fight_close.py`, fc_od104 seeds 0-3, 191 fights) lost 0.44x and killed 0.24x what
