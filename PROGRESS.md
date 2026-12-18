@@ -37,6 +37,10 @@ and [TACTICS.md](TACTICS.md).
   0.20-1.47 (sd about 0.4), so 8 seeds judge nothing finer than about 0.3 and od80/od81 verdicts are within that too.
   The hosted BARb crashed at `+0x2ec596` on seed_od78_13 and canis_od82_7 (FAULT 0xc0000005); those seeds are
   unfinished.
+- **od83, od80's hunt of their armed units off our ground with od82's aircraft let out**: tried and taken out. On 20
+  Comet Catcher seeds Catapults killed doubled (30 against 15, by Titans 10 and Mortar Trucks 7, none by aircraft) and
+  their kills of ours fell (263 against 356), trade 0.698 against 0.684 but 2 W 4 L against 4 W 7 L; on 20 Canis River
+  seeds 0 W 12 L against 3 W 9 L, trade 0.441 against 0.475.
 - **Open, by metal lost:** Catapults kill 14-19k of ours a game from 1,100-1,380 away while squads walk through their
   fire; the gate's 36-minute game is not won (BARb stands at 36:00; stop gates flee 13:06, stall 16:15, idle 18:17,
   dear 18:26, spill 32:00), so nothing is stamped.
