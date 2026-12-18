@@ -116,6 +116,11 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              winner while none of it had died (0.7x on Comet Catcher), by more than 20%: what beats us left unanswered
     still    our army above theirs at three minute marks running, no metal of theirs killed meanwhile, while every winner
              had killed more by then (the owner: "lost like a completely inactive ai")
+    recurring  a fault of the decision gate (not a stop gate itself) found in this game and in at least half of its peers
+             (a memory game's the other seeds of its batch, a real game's the 10 real games before it; 4 peers at
+             least): a fault that comes back is one never fixed (the owner, 2026-12-18: "especially add gates on
+             recurring issues"). v1a68: 31 such, among them a killer left alive, extractors lost with the army at home,
+             attacks begun on a forecast of losing (9 of 10); od89 seed 0: 21, our own lab reclaimed in 19 of 19
 
 The limits stand 20% looser than quoted above (the owner, 2026-12-14: "you are allowed to losen all gates by 20%"): t2
 30:00, t3 54:00, noradar 3:36, duplab 32:00, churn 12 orders, redecide 8 s, idle 2.4 s, comp 20% under the winners' lowest
@@ -163,7 +168,7 @@ INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "lean", "trade", "kind", "paid", "still")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "lean", "trade", "kind", "paid", "still", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -777,6 +782,7 @@ def check(path, mapname=MAP, back=False):
     lean(w, text)
     army_gates(w, os.path.dirname(path), mapname)
     still(w, text, mapname)
+    recurring(w, path)
     return sorted(w.fails.values(), key=lambda x: x["secs"])
 
 
@@ -1103,6 +1109,98 @@ def still(w, text, mapname=MAP):
                    f"{clock(a // 30)}-{clock(c // 30)} our army {at[a][0][0]}-{at[c][0][0]} metal against their "
                    f"{at[a][1][0]}-{at[c][1][0]}, metal killed stood at {at[c][0][1]}")
             return
+
+
+
+# --- recurring: a fault the game shares with most of its peers ---
+# The owner, 2026-12-18: "especially add gates on recurring issues". Over the 20 real games v1a52-v1a68 the decision gate
+# found the same faults game after game, none of them refusing anything: a unit of theirs left alive while it went on
+# killing ours, extractors lost while the army stood at home, attacks begun on a forecast of losing, making what went on
+# dying (11 of 20 each), our own lab reclaimed (10 of 20)
+
+FAULT_CACHE = os.path.join(ROOT, "runs", "fault_parts.json")
+RECUR_ENV = "ANV_RECURRING"   # set while `recurring` judges a game: the decision gate runs these stop gates, not again
+
+
+def fault_parts(path):
+    """The decision gate's fault parts of a game (`decision_gate.faults`), each with its first evidence, kept in
+    runs/fault_parts.json by the infolog's path and time (judging one takes ~7 s; one entry a game played)"""
+    import json
+    key = os.path.relpath(os.path.abspath(path), ROOT).replace("\\", "/")
+    mt = os.path.getmtime(path)
+    try:
+        book = json.load(open(FAULT_CACHE, encoding="utf-8"))
+    except (OSError, ValueError):
+        book = {}
+    got = book.get(key)
+    if got and got.get("mtime") == mt:
+        return got["parts"]
+    import decision_gate
+    os.environ[RECUR_ENV] = "1"
+    try:
+        parts = {}
+        for x in decision_gate.faults(path):
+            parts.setdefault(x["part"], f"{x['when']} {x['what'][:120]}")
+    finally:
+        os.environ.pop(RECUR_ENV, None)
+    book[key] = {"mtime": mt, "parts": parts}
+    tmp = FAULT_CACHE + ".tmp"
+    json.dump(book, open(tmp, "w", encoding="utf-8"), indent=0, sort_keys=True)
+    os.replace(tmp, FAULT_CACHE)
+    return parts
+
+
+PEERS = 10   # real games looked back over: a log setting of how far back "recurring" reaches, not a decision
+
+
+def peers_of(path):
+    """The games a game's faults are set against: a memory game's the other seeds of its batch (`<name>_<seed>`), a
+    real game's the real games played before it (the last `PEERS`)"""
+    run = os.path.dirname(os.path.dirname(os.path.abspath(path)))
+    name, parent = os.path.basename(run), os.path.dirname(run)
+    m = re.match(r"(.*_)(\d+)$", name)
+    if m and os.path.basename(parent) == "sim":
+        out = sorted(glob.glob(os.path.join(parent, m.group(1) + "*", "g00", "infolog.txt")))
+        return [p for p in out if re.fullmatch(re.escape(m.group(1)) + r"\d+", os.path.basename(os.path.dirname(os.path.dirname(p))))
+                and os.path.abspath(p) != os.path.abspath(path)]
+    m = re.match(r"(.*?)(\d+)$", name)
+    if not m:
+        return []
+    before = []
+    for r in glob.glob(os.path.join(parent, m.group(1) + "*", "g00", "infolog.txt")):
+        n = re.fullmatch(re.escape(m.group(1)) + r"(\d+)", os.path.basename(os.path.dirname(os.path.dirname(r))))
+        if n and int(n.group(1)) < int(m.group(2)):
+            before.append((int(n.group(1)), r))
+    return [r for _, r in sorted(before)][-PEERS:]
+
+
+def recurring(w, path):
+    """`recurring`: a fault of the decision gate (not a stop gate itself) found in this game and in at least half of its
+    peers (`peers_of`, at least 4 of them, as a version is judged on 4 games): a fault that comes back is a fault never
+    fixed (the owner, 2026-12-18: "especially add gates on recurring issues"). Every such fault is named, the most
+    widespread first"""
+    if os.environ.get(RECUR_ENV):
+        return
+    peers = peers_of(path)
+    if len(peers) < 4:
+        return
+    mine = fault_parts(path)
+    seen = {}
+    for p in peers:
+        for part in fault_parts(p):
+            seen[part] = seen.get(part, 0) + 1
+    back = sorted(((seen.get(k, 0), k) for k in mine if k not in GATES and k != "recurring" and 2 * seen.get(k, 0) >= len(peers)),
+                  reverse=True)
+    if back:
+        first = min(back, key=lambda x: mine[x[1]])
+        w.fail("recurring", clock_secs(mine[first[1]]), f"{len(back)} faults also found in at least half of {len(peers)} peer games",
+               "; ".join(f"{k} {n}/{len(peers)} ({mine[k][:90]})" for n, k in back))
+
+
+def clock_secs(evidence):
+    """seconds of the `m:ss` a fault's evidence starts with"""
+    m = re.match(r"(\d+):(\d+)", evidence)
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else 0
 
 
 def main():

@@ -303,6 +303,8 @@ WHY".
   - the army against the same-map winners at the same minute and stake (owner, 2026-12-18: "add as many new gates as
     needed"): metal killed for metal lost (`trade`), any fighting kind's (`kind`), a kind of theirs paid for many times
     over with none of it killed (`paid`), an army ahead that kills nothing for two minutes (`still`).
+  - any decision-gate fault found again in at least half of the game's peers: its batch's other seeds, or the 10 real
+    games before it (`recurring`; owner, 2026-12-18: "especially add gates on recurring issues").
 
   A failure is answered by finding why, never by forcing the answer.
 - **Every failure is compared with a real player** (owner: "OR YOU ARE FIRED"). `stop_gates.py` prints the same-map
