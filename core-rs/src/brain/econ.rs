@@ -3441,6 +3441,51 @@ impl Brain {
         best
     }
 
+    /// The share of a builder's stake lost on its way from `at` to a job at `p`: where its walk (`tt` seconds, after
+    /// `spent` already queued) passes nearest the foe of `foes` (`foes_reaching`) first at its way, held as we hold that
+    /// ground (`spot_held_memo` against the raid first there), from when that foe turns to it (`raid_turn`), for the
+    /// `out` seconds the builder is out. Returns that share, the foe met's (walk, share of the way), and when it turns.
+    /// One pricing for every pick that sends a builder out (one brain): the reclaim priced it and the extractor pick did
+    /// not, and of 384 extractor builders priced at no risk and dead inside the job, 211 died on the way, most 1,000-3,000
+    /// from the spot, to Banishers, Reapers and Gators no raid was forecast to bring there (`rh=inf`; od88, 20 memory games
+    /// on v1a68's tape). Constructors were killed on reclaim walks of 53-68 s far from the wreck too (sim xd5 #1294: to
+    /// (2480,881), dead at (4309,2826))
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn way_risk(
+        &self,
+        g: &Game,
+        b: &Def,
+        foes: &[(Vec3, f32, f32, i32)],
+        (at, p): (Vec3, Vec3),
+        (tt, spent, out): (f32, f32, f32),
+        (ready, raider): (f32, f32),
+    ) -> (f32, Option<(f32, f32)>, f32) {
+        let len = at.d2(&p);
+        let met = foes
+            .iter()
+            .filter(|x| x.2 > 0.0 && len > 0.0)
+            .map(|&(q, r, s, kind)| {
+                let k = (((q.x - at.x) * (p.x - at.x) + (q.z - at.z) * (p.z - at.z)) / (len * len)).clamp(0.0, 1.0);
+                let x = Vec3::new(at.x + (p.x - at.x) * k, at.y, at.z + (p.z - at.z) * k);
+                // the foe walks to that point over the ground its kind walks
+                (self.def(kind).map_or(f32::INFINITY, |d| self.walk_secs(d, q, x, r, s)), k, x)
+            })
+            .filter(|x| x.0 <= tt)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let mut turned = f32::INFINITY;
+        let way = met.map_or(0.0, |(_, k, x)| {
+            let turn = self.raid_turn(g, x, spent + tt * k, at);
+            turned = turn;
+            let o = exposure(turn - spent, out);
+            if o <= 0.0 {
+                return 0.0;
+            }
+            let (raid, en, _) = self.raid_first_memo(g, x, ready, raider);
+            (1.0 - self.spot_held_memo(x, b, &raid, en, 1.0, None)).max(0.0) * o
+        });
+        (way, met.map(|(w, k, _)| (w, k)), turned)
+    }
+
     /// Seconds until a fighter of ours (mobile or a tower, by its reach) covers `p`.
     fn our_guard_reach(&self, p: Vec3) -> f32 {
         self.reach_in(&self.our_guards(), p)
@@ -11835,6 +11880,11 @@ impl Brain {
                 .map(|(rv, rt)| (rv + deny_m * eco.p_m, tt + rt))
                 .filter(|&(rv, rb)| rb <= h && reach > rb && rv / rb.max(f32::EPSILON) > v0 / busy.max(f32::EPSILON));
             let (v0, busy) = rez.unwrap_or((v0, busy));
+            // the builder is out there until it has walked back over the ground it came by, not only while it works: a
+            // pick that priced the walk and the reclaim alone read a Goliath 13 s off as no risk to a 9 s job, and the
+            // Construction Bot died 60 from the wreck on its way out (memory on v1a64's tape, seed 0, f=31733, #2344 at
+            // (3752,2019)); over 8 such games 309 of 963 reclaims with a foe in reach died within the job's seconds
+            let out_t = busy + tt;
             if v0 / busy.max(f32::EPSILON) <= best_rate {
                 continue;
             }
@@ -11846,7 +11896,7 @@ impl Brain {
             // than the stay's own: the risk only grows with the time out); a longer one is priced again
             let cell = ((p.x / stand).floor() as i32, (p.z / stand).floor() as i32);
             let (risk, army_d, parts) = match risks.get(&cell) {
-                Some((r, a, long, w)) if busy <= *long => (*r, *a, w.clone()),
+                Some((r, a, long, w)) if out_t <= *long => (*r, *a, w.clone()),
                 _ => {
                     let army_d = self
                         .army
@@ -11874,34 +11924,9 @@ impl Brain {
                         let come = self
                             .raid_come(g, p, (ready, raider), spent + tt, at)
                             .min(if fought { foe.max(spent) } else { f32::INFINITY });
-                        let site = (1.0 - there).max(0.0) * exposure(come - spent, busy);
-                        // and on the way: where it passes nearest the foe that is first at its way, held as we hold
-                        // that ground, from when that foe turns to it. Constructors were killed on walks of 53-68 s far
-                        // from the wreck they went to (sim xd5 #1294: to (2480,881), dead at (4309,2826))
-                        let len = at.d2(&p);
-                        let met = foes
-                            .iter()
-                            .filter(|x| x.2 > 0.0 && len > 0.0)
-                            .map(|&(q, r, s, kind)| {
-                                let k = (((q.x - at.x) * (p.x - at.x) + (q.z - at.z) * (p.z - at.z)) / (len * len))
-                                    .clamp(0.0, 1.0);
-                                let x = Vec3::new(at.x + (p.x - at.x) * k, at.y, at.z + (p.z - at.z) * k);
-                                // the foe walks to that point over the ground its kind walks
-                                (self.def(kind).map_or(f32::INFINITY, |d| self.walk_secs(d, q, x, r, s)), k, x)
-                            })
-                            .filter(|x| x.0 <= tt)
-                            .min_by(|a, b| a.0.total_cmp(&b.0));
-                        let mut turned = f32::INFINITY;
-                        let way = met.map_or(0.0, |(_, k, x)| {
-                            let turn = self.raid_turn(g, x, spent + tt * k, at);
-                            turned = turn;
-                            let out = exposure(turn - spent, busy);
-                            if out <= 0.0 {
-                                return 0.0;
-                            }
-                            let (raid, en, _) = self.raid_first_memo(g, x, ready, raider);
-                            (1.0 - self.spot_held_memo(x, b, &raid, en, 1.0, None)).max(0.0) * out
-                        });
+                        let site = (1.0 - there).max(0.0) * exposure(come - spent, out_t);
+                        // and on the way (`way_risk`, the one pricing of a builder's walk out), for as long as it is out
+                        let (way, met, turned) = self.way_risk(g, b, &foes, (at, p), (tt, spent, out_t), (ready, raider));
                         // their towers along it, as a building job's way is priced (`jobs_of`)
                         let (_, dmg, _, over, _) = self.route_fire(g, b, at, p);
                         let fire = ((dmg + over * (busy - tt)) / b.health.max(f32::EPSILON)).min(1.0);
@@ -11909,12 +11934,12 @@ impl Brain {
                         // when it turns to it), their towers' fire
                         parts = format!(
                             " site={site:.2} way={way:.2} met={} turn={turned:.0} fire={fire:.2}",
-                            met.map_or("-".to_string(), |(w, k, _)| format!("{w:.0}@{k:.2}"))
+                            met.map_or("-".to_string(), |(w, k)| format!("{w:.0}@{k:.2}"))
                         );
                         // it dies once, of whichever of them
                         stake * (1.0 - (1.0 - site.max(way)) * (1.0 - fire))
                     };
-                    risks.insert(cell, (r, army_d, busy, parts.clone()));
+                    risks.insert(cell, (r, army_d, out_t, parts.clone()));
                     (r, army_d, parts)
                 }
             };

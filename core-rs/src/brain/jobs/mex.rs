@@ -49,6 +49,8 @@ impl Brain {
                     }
                 }
             }
+            // their armed, read once for every spot's way (`way_risk`)
+            let foes = self.foes_reaching(g);
             // the spot of each pick below, for `spots_lost`
             let mut spot_of: Vec<(usize, usize)> = Vec::new();
             // the spots are weighed from the nearest out, and one behind a spot worth taking is left for later: where that
@@ -326,7 +328,15 @@ impl Brain {
                 // (f=7021-7876) with energy short and metal full (6:00: m=1611/1650 e=15/1600); the same-map winners'
                 // commander built Solars at home from 3:40 (57d1df6a, Hellontoast, 3:41-6:05, 5 Solars). Here its spot's
                 // record and its hold against their whole raid (above); the walk and where it stands are `com_risk_rel`'s
-                let risk = self.at_stake(g, eco, b) * ((1.0 - held_b) * exposure(reach, tt + tb)).max(spot_met);
+                // and a constructor's walk there, as every pick that sends a builder out prices it (`way_risk`): unpriced, 211
+                // of 384 extractor builders priced at no risk died on the way (od88, 20 memory games on v1a68's tape). The
+                // commander's walk is `com_risk_rel`'s (above)
+                let way = if b.commander {
+                    0.0
+                } else {
+                    self.way_risk(g, b, &foes, (o.pos, site), (tt, 0.0, tt + tb), (ready, raider)).0
+                };
+                let risk = self.at_stake(g, eco, b) * ((1.0 - held_b) * exposure(reach, tt + tb)).max(spot_met).max(way);
                 drop(_r4);
                 // a foe there before it is done meets the frame, not the extractor: its few hit points, and what of ours is in
                 // time for those (`spot_held` with the frame's health by then), as every other building's frame is weighed
@@ -390,7 +400,7 @@ impl Brain {
                     - rebuild
                     - (risk + idle) / eco.p_m.max(f32::EPSILON)
                     - guard_m;
-                let note = format!("[up={} gm={gm:.1} kept={kept:.0}/{left:.0} safe={safe:.0} held={held:.2} frame={won_f:.2} back={back:.0} won={won:.2} met={spot_met:.2} tw={} risk={risk:.0} arr={arrive:.0} raid={:.1}{guard_note} rh={:.0} rt={:.0} rw={} nf={} tt={tt:.0} tb={tb:.0}]", old.is_some() as u8, towered as u8, raid_s.iter().map(|r| r.1).sum::<f32>(), reach, self.raid_turn(g, s.pos, tt, o.pos), self.turn_hit.borrow().clone(), self.raid_near_note(s.pos));
+                let note = format!("[up={} gm={gm:.1} kept={kept:.0}/{left:.0} safe={safe:.0} held={held:.2} frame={won_f:.2} back={back:.0} won={won:.2} met={spot_met:.2} tw={} risk={risk:.0} arr={arrive:.0} raid={:.1}{guard_note} rh={:.0} rt={:.0} rw={} nf={} tt={tt:.0} tb={tb:.0} way={way:.2}]", old.is_some() as u8, towered as u8, raid_s.iter().map(|r| r.1).sum::<f32>(), reach, self.raid_turn(g, s.pos, tt, o.pos), self.turn_hit.borrow().clone(), self.raid_near_note(s.pos));
                 self.mex_brings.borrow_mut().push((opt, site, gm * kept));
                 out.push(Pick {
                     def: opt,
