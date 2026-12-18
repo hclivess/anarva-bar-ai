@@ -798,6 +798,11 @@ pub fn answer(id: c_int, key: &str, name: &'static str) -> (Ans, usize) {
         }
         // a question the world model answers is still one asked: counted for `[ANV-RATE] q=` (no engine time in memory)
         engine_add(0);
+        // one asked outside the one world read is named, so the `reader` breach says which question (gate od98 f=19125:
+        // `[ANV-READER] in=ev.created` told only the event). None in a game that keeps the rule
+        if crate::cause::reader_breach() && with(id, |t| t.frame) >= 0 {
+            println!("[ANV-READER-ASK] f={} {} {key}", with(id, |t| t.frame), SCOPE.with(|c| c.get()));
+        }
         return with(id, |t| {
             let minute = t.frame.max(0) / (30 * 60);
             let scope = SCOPE.with(|c| c.get());

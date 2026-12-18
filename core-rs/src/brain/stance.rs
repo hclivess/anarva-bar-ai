@@ -177,6 +177,54 @@ impl Brain {
         // the strongest first: the others join it, never it them
         let mut order: Vec<usize> = (0..squads.len()).collect();
         order.sort_by(|&a, &b| strength[b].total_cmp(&strength[a]).then(squads[a].members[0].cmp(&squads[b].members[0])));
+        // The pressure: the whole army weighed as one body, walked toward their nearest building known (their start while
+        // none is) as far as the body's fight there is won on its arrival (`frontier`), with what it destroys there per
+        // second of the walk and the fight. A squad whose own best strike is worth less than its share of that (its metal
+        // over the body's) joins the strongest, which steps forward as far as its own fight is won; as squads join, that
+        // fight grows and the step lengthens, so the pressure rises with the lead and is taken when the whole army
+        // outweighs what they can bring. Without it every squad struck apart: 4-8 times their army from 15:00 on while the
+        // biggest squad stood 15-45% of the way to their base, 64 members defending at home and 24, 17, 10 and 9 striking
+        // four different targets, and the lead was gone by 24:00 (sim fresh_od98_0 f=27000-43200; owner, 2026-12-18:
+        // "introduce a concept of stepping up the pressure" / "at the right time")
+        let push = order.first().and_then(|&top| {
+            let mut kinds: Vec<(i32, f32)> = Vec::new();
+            for sq in &squads {
+                for &(k, n) in &sq.kinds {
+                    match kinds.iter_mut().find(|x| x.0 == k) {
+                        Some(x) => x.1 += n,
+                        None => kinds.push((k, n)),
+                    }
+                }
+            }
+            let slow = squads.iter().min_by(|a, b| a.speed.total_cmp(&b.speed).then(a.members[0].cmp(&b.members[0])))?;
+            let body = Squad {
+                members: Vec::new(),
+                kinds,
+                at: squads[top].at,
+                walker: slow.walker,
+                speed: slow.speed,
+                reach: squads.iter().map(|q| q.reach).fold(0.0, f32::max),
+                metal: squads.iter().map(|q| q.metal).sum(),
+            };
+            let goal = targets.iter().map(|t| t.1).min_by(|a, b| a.d2(&body.at).total_cmp(&b.d2(&body.at))).unwrap_or(self.enemy_home);
+            let far = self.frontier(&body, goal, &foes);
+            let (worth, hp) = targets.iter().filter(|t| t.1.d2(&far) <= body.reach).fold((0.0, 0.0), |a, t| (a.0 + t.2, a.1 + t.3));
+            // the body fights when its last squad is there: the walk is the longest of every squad's own walk to the place,
+            // and the fight is weighed then. Timed by the strongest squad's walk alone, a body of 5 near their base and lone
+            // units 70 s away read as one army there in 75 s; it pressed from 5:06 and lost 6 of 20 games against od98's 2
+            // (sim fresh_od99_1 f=9187-13387, `press body=285/75s`, joins of 42-71 s)
+            let mut walk = 0.0f32;
+            for q in &squads {
+                let qd = self.def(q.walker)?;
+                walk = walk.max(self.walk_secs(qd, q.at, far, q.reach, q.speed));
+            }
+            if !walk.is_finite() {
+                return None;
+            }
+            let fi = self.fight_at(&body, far, &foes, hp, walk);
+            let gain = worth + fi.killed - fi.lost;
+            (fi.won && gain > 0.0).then(|| (gain / (walk + fi.secs).max(f32::EPSILON), gain, body.metal, walk, goal))
+        });
         let mut acts: Vec<(usize, Act, Vec3, String)> = Vec::new();
         for &i in &order {
             let s = &squads[i];
@@ -267,6 +315,26 @@ impl Brain {
                         fi.theirs.strength()
                     );
                     best = Some((rate, act, p, why));
+                }
+            }
+            // the push worth more to this squad than its own best strike: the strongest steps toward their base as far as
+            // its own fight is won, the others join it (above)
+            if let Some(&(rate, gain, metal, walk, goal)) = push.as_ref() {
+                let share = rate * s.metal / metal.max(f32::EPSILON);
+                if best.as_ref().is_none_or(|b| share > b.0) {
+                    let why = format!("press rate={share:.1} body={gain:.0}/{walk:.0}s");
+                    if Some(&i) == order.first() {
+                        let far = self.frontier(s, goal, &foes);
+                        if far.d2(&s.at) > s.reach {
+                            acts.push((i, Act::Advance, far, why));
+                        } else {
+                            acts.push((i, Act::Hold, s.at, why));
+                        }
+                    } else {
+                        let top = order[0];
+                        acts.push((i, Act::Join(squads[top].members[0]), squads[top].at, why));
+                    }
+                    continue;
                 }
             }
             if let Some((_, act, p, why)) = best {
@@ -549,16 +617,19 @@ impl Brain {
     }
 
     /// The farthest point on the way from squad `s` to `goal` where the fight it meets is won, found by halving the way
-    /// down to the squad's own reach ("search, don't sweep")
+    /// down to the squad's own reach ("search, don't sweep"); each point's fight weighed on its arrival along the line
+    /// (`fight_at`, od98: foes walk in while the squad does)
     fn frontier(&self, s: &Squad, goal: Vec3, foes: &[Foe]) -> Vec3 {
-        if self.fight_at(s, goal, foes, 0.0, 0.0).won {
+        let at = |p: Vec3| (s.at.d2(&p) - s.reach).max(0.0) / s.speed.max(f32::EPSILON);
+        if self.fight_at(s, goal, foes, 0.0, at(goal)).won {
             return goal;
         }
         let (mut lo, mut hi) = (0.0f32, 1.0f32);
         let len = s.at.d2(&goal).max(f32::EPSILON);
         while (hi - lo) * len > s.reach.max(1.0) {
             let mid = (lo + hi) / 2.0;
-            if self.fight_at(s, s.at.lerp(&goal, mid), foes, 0.0, 0.0).won {
+            let p = s.at.lerp(&goal, mid);
+            if self.fight_at(s, p, foes, 0.0, at(p)).won {
                 lo = mid;
             } else {
                 hi = mid;
