@@ -7,6 +7,24 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-18: out-ranged units, closing on the gun (od105-od107, in memory): tried and taken out
+
+Forecasts closed with what happened (`fight_close.py`, fc_od104 seeds 0-3, 191 fights) lost 0.44x and killed 0.24x what
+they forecast; 70% of the metal lost went to foes known when the squad was sent. In seed 1 (f=31297), Goliath #4221
+(reach 650) killed 20 of a 24-unit strike while they shot Thugs and Grunts in their own reach, and it lived.
+
+- od105: a unit firing in its reach also closed on a gun hitting it from beyond, when that gun's threat over the
+  walk and its kill time beat the target's. Seeds 0-3 at 20 min traded 0.65 against 0.71. In seed 0, 65 units died within
+  20 s of the step, 25 to Banishers and 21 to the Goliath. The steps went in one by one, into guns covered by the army.
+- od106/od107: the closing check also counted every known gun reaching each closer's place. Alone (od107), 4 seeds traded
+  0.79. Over 20 seeds at 36 min it traded 0.648 against od103's 0.749, with W2 L4 against W7 L3. The held-off steps
+  (`[ANV-OUTSTEP]`) went from 3,113 to 19,415: the micro pulled units out of fights the stance had sent them to, and
+  they stood at the edge of the target's reach, still under its cover. That is two deciders pulling against each other.
+  Taken out.
+
+Open: the stance's fight forecast, not the micro, is where a covered gun has to be weighed. The forecast's kills run 0.24x
+what happens.
+
 ## 2026-12-18: the stance weighs a fight at the squad's arrival (od98) and steps up the pressure (od100, in memory)
 
 All on v1a68's tape, 20 seeds, 36 minutes, against hosted BARb; trade is metal killed for metal lost.
