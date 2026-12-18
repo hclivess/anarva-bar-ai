@@ -293,6 +293,10 @@ WHY".
   - any unit deciding apart from the side's one plan (`apart`; the sim tells it too).
   - any walk timed along the straight line instead of the ground (`line`; the sim tells it too, and
     `tools/line_gate.py` refuses it in the source).
+  - any quantity of a real game outside every one of at least 4 memory games of its own code on its map: metal,
+    energy, army, buildings, extractors, constructors, kills, losses, stalls, the army's modes, every decision's rate
+    (`diverge`; owner, 2026-12-18: "memory divergence doesnt have any gates? add gates on both metal, energy and any
+    other divergence"). `gate.py` refuses while the newest real games diverge; the answer is in the world model.
 
   A failure is answered by finding why, never by forcing the answer.
 - **Every failure is compared with a real player** (owner: "OR YOU ARE FIRED"). `stop_gates.py` prints the same-map

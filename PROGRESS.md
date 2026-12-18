@@ -7,6 +7,31 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-18: memory ran an older game than the real games; the `diverge` and `tape` gates
+
+- **Memory against the real game.** `diverge.py` sets each real game against at least 4 memory games of its own code on
+  its map (`mem_of.py`). It judges metal, energy, army, buildings, extractors, constructors, kills, losses, stalls, the
+  army's modes, every `[ANV-*]` tag's rate and each kind built. A real median outside every memory game's range fails
+  (the `diverge` stop gate, and `gate.py` step 3c).
+- **Its first finding.** v1a59-v1a68 against od37's memory games: 80 of 857 quantity-minutes outside. Every real game
+  opened with a vehicle plant and Blitzes; every memory game with a bot lab and Hammers. Same code, same start.
+- **The cause: the tape's game version.**
+  - The memory games ran on v1a35's tape (game test-32189); the real games ran test-32279. The newer version numbered
+    the move types one higher above 18 and changed 7 unit defs.
+  - On the old tape the plan saw a far extractor (1360,5264, 83 s away) the real game did not. Its first lab values,
+    1% apart, turned over.
+  - On v1a68's tape, 4 of 4 memory games open as the real games do: vehicle plant, 6-10 Blitzes, 5-6 constructors.
+- **What changed.**
+  - `gate.py` plays v1a68's tape. Its new `tape` step refuses a tape older than the newest real game's version.
+  - `mem_of.py` takes only a same-version tape (`game_of`).
+- **What it costs.** od70-od87 were judged on the old version: they stand as memory-against-memory only. Canis River
+  has no tape of the current version (v1a29 is test-32189); the next real game there records one.
+- **od87** (Catapult shells told apart from fire past our reach, the army holding against shelling): tried and taken
+  out.
+  - Comet Catcher: 0 W 9 L, trade 0.496, Catapult kills of ours 559. od86: 3 W 1 L, trade 0.624, 451.
+  - Canis River: 2 W 9 L, trade 0.574, Catapult kills of ours 144. od86: 4 W 9 L, trade 0.483, 95.
+  - 20 seeds each, old tapes.
+
 ## 2026-12-18: the stance reworked (od70-od79, in memory); repeat orders fight-walk (od78 kept)
 
 - **The stance** (`brain/stance.rs`, [stance.md](docs/wiki/stance.md)): every group weighs strike, defend, advance,

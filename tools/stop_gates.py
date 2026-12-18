@@ -84,6 +84,11 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              of the army's metal in that stage and under their lowest metal in it (all 1v1 winners when the map has
              none). More than the winners is no fault (owner, 2026-12-16: "having MORE than the winners may not be a
              fault, we will judge on per-game basis"). The winners are the yardstick only
+    diverge  "memory divergence doesnt have any gates? add gates on both metal, energy and any other divergence" (the
+             owner, 2026-12-18): a real game against at least 4 memory games of its own code on its map (`mem_of.py`:
+             its commit's Brain in today's world). Any quantity of `diverge.py` - metal and energy income and store,
+             army, buildings, units, extractors, constructors, labs, metal killed and lost, stall seconds, the army's
+             modes, every [ANV-*] tag's rate - whose real value at a minute lies outside every memory game's fails
     ruledout a look (`[ANV-RULED]`) ruled out a start of theirs within their commander's build reach of where it truly
              began (the in-memory truth, or the real game's deep capture): their base then read elsewhere, and the army
              hunted a guess (sim jq3: ruled out unseen at 1:49, the army after (5403,1483), 2,000 from their base, 5:32
@@ -99,6 +104,7 @@ counted nowhere. `Watch` reads a live log as it grows (swing.py); `check(path)` 
 
     python -I tools/stop_gates.py runs/<run> [--map NAME]
 """
+import glob
 import heapq
 import math
 import os
@@ -134,7 +140,7 @@ INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare", "ruledout")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare", "ruledout", "diverge")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -743,7 +749,44 @@ def check(path, mapname=MAP, back=False):
         if hit:
             f, u, span, what = hit
             w.fail("idle", f // 30, "a unit with nothing to do", f"f={f} u={u} {what} idle {span / 30:.0f} s (capture)")
+    diverged(w, os.path.dirname(path))
     return sorted(w.fails.values(), key=lambda x: x["secs"])
+
+
+def diverged(w, g00):
+    """`diverge`: a real game against memory games of its own code on its map (owner, 2026-12-18: "memory divergence
+    doesnt have any gates? add gates on both metal, energy and any other divergence"). The memory games are its commit's
+    Brain in today's world model (`tools/mem_of.py`, run by swing.py before the game); any quantity of
+    `tools/diverge.py` (metal and energy income and store, army, buildings, units, extractors, constructors, labs, metal
+    killed and lost, stall seconds, the army's modes, every [ANV-*] tag's rate) whose real value at a minute lies
+    outside every memory game's fails, the farthest named first. v1a59-v1a68 against od37's memory: 10:00 metal in store
+    1,600 against 0-932, 12:00 constructors 14 against 18-25. A real game with fewer than 4 memory games of its code
+    fails too: it could not be judged. An in-memory game (no code.json) is not judged against itself."""
+    run = os.path.dirname(g00)
+    if not os.path.exists(os.path.join(run, "code.json")):
+        return
+    import diverge
+    import mem_of
+    try:
+        _, b, wid, pat = mem_of.sets(run)
+    except Exception as e:  # a commit no longer in the repository: nothing to build its memory from
+        w.fail("diverge", 0, "no memory games of this game's code", str(e)[:200])
+        return
+    mem = [g for g in (diverge.read(p) for p in sorted(glob.glob(pat))) if g]
+    if len(mem) < 4:
+        w.fail("diverge", 0, f"{len(mem)} memory game(s) of this game's code (brain {b}, world {wid}), fewer than 4",
+               f"python -I tools/mem_of.py {run}")
+        return
+    real = diverge.read(run)
+    bad = [x for x in diverge.compare([real], mem) if x[5]] if real else []
+    if bad:
+        def far(x):
+            _, _, med, lo, hi, _ = x
+            return (lo - med if med < lo else med - hi) / ((hi - lo) or max(abs(hi), 1.0))
+        bad.sort(key=far, reverse=True)
+        first = min(x[0] for x in bad)
+        w.fail("diverge", first * 60, f"{len(bad)} quantity-minutes outside every one of {len(mem)} memory games",
+               "; ".join(f"{mi}:00 {k} {med:.0f} against {lo:.0f}..{hi:.0f}" for mi, k, med, lo, hi, _ in bad[:6]))
 
 
 def main():

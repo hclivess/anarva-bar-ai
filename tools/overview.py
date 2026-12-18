@@ -40,6 +40,10 @@ def steps(run):
         ("decision_gate", "the decision gate: decisions made and dropped or outbid, orders given again, decisions that undo "
          "each other, kinds made while they die, no scouting, no radar cover, waste, tiers, the same-map winners",
          PY + [t("decision_gate.py"), g], ROOT, None),
+        ("diverge", "memory against this real game: its code's Brain played at least 4 times in memory in today's world on "
+         "this map (mem_of.py, made when missing); every quantity (metal, energy, army, buildings, extractors, constructors, "
+         "labs, kills, losses, stalls, the army's modes, every [ANV-*] tag's rate) the real game had outside every memory game",
+         PY + [t("diverge.py"), "--of", os.path.join("runs", run)], ROOT, None),
         ("stop_gates", "the owner's stop gates, each alone stopping the game, every failure set against the same-map "
          "winners' games up to the same moment (economy, army, both build orders)",
          PY + [t("stop_gates.py"), os.path.join(g, "infolog.txt")] + (["--map", mapname(g)] if mapname(g) else []),

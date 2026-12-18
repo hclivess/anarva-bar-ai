@@ -19,21 +19,34 @@ Steps, each stopping the run on a failure:
   3. `stop_gates.py runs/sim/gate`: each of the owner's stop gates alone refuses, every failure set against the same-map
      1v1 winners' games up to the same moment (the economy, the army and both build orders; `compare` fails without them)
   3b. `decision_gate.py runs/sim/gate --ratchet`: no dropped decision, no conflict, no flip and no reverse (they refuse); the other gates above their bar are printed as work
+  3c. memory against the real game (owner, 2026-12-18: "memory divergence doesnt have any gates? add gates on both
+     metal, energy and any other divergence"): the newest real games, all of one code, against at least 4 memory games
+     of that code in today's world on their map (`mem_of.py`, made here when missing): any quantity of `diverge.py`
+     (metal, energy, army, buildings, units, extractors, constructors, labs, kills, losses, stalls, the army's modes,
+     every [ANV-*] tag's rate) outside every memory game refuses. A divergence is answered in the world model, which
+     makes a new memory set; the Brain is judged in memory only while memory plays the real game
   4. `perf_check.py` on the gate tape and on the 8v8 tape (CLAUDE.md: no frame over 33 ms, no part 13,000 times a
      minute)
 On a PASS it writes runs/gate_stamp.json. `tools/install.ps1` refuses to install unless that stamp says pass and is
 newer than every source file of core-rs: a change made after the gates ran has not passed them.
 
-TAPE, MINUTES and PERF are tool settings (which recorded game the gates run on).
+TAPE, MINUTES and PERF are tool settings (which recorded game the gates run on); TAPE must be of the game version the
+newest real game ran (`tape_step`).
 """
+import glob
+
 import json
+
 import os
 import subprocess
 import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TAPE = os.path.join("runs", "v1a35", "g00", "tape_0.txt")
+# v1a68 since 2026-12-18: v1a35's (game test-32189) numbered the move types one lower above 18 than the real games now
+# played (test-32279); on it every memory game opened with a bot lab and Hammers, every real one with a vehicle plant and
+# Blitzes (`tape_step` refuses a tape of an older game than the newest real game's)
+TAPE = os.path.join("runs", "v1a68", "g00", "tape_0.txt")
 MINUTES = "36"   # the win is due by then (30, +20%: the owner, 2026-12-14, "you are allowed to losen all gates by 20%")
 # v1a42 since 2026-12-10 (the owner's choice): v1a04's tape has no answer for what the opening asks now, so its replay
 # left the recorded game in minute 2. It covers 21 minutes where v1a04 covered 41: the next longer real game replaces it.
@@ -78,6 +91,51 @@ def step(name, cmd, cwd=ROOT, env=None, show=12):
     return r.returncode == 0
 
 
+def real_batch():
+    """the newest real games of one code: every runs/*/code.json whose core-rs tree is the newest one's"""
+    runs = []
+    for c in glob.glob(os.path.join(ROOT, "runs", "*", "code.json")):
+        try:
+            j = json.load(open(c))
+            runs.append((j.get("at", ""), j["commit"], os.path.dirname(c)))
+        except (OSError, ValueError, KeyError):
+            continue
+    if not runs:
+        return []
+    tree = lambda c: subprocess.run(["git", "rev-parse", f"{c}:core-rs"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    runs.sort()
+    last = tree(runs[-1][1])
+    return [r for _, c, r in runs if os.path.exists(os.path.join(r, "g00", "infolog.txt")) and tree(c) == last]
+
+
+def diverge_step(py):
+    batch = real_batch()
+    if not batch:
+        print("== memory against the real game: FAIL (no real game with its code.json)")
+        return False
+    return (step(f"memory games of the real games' code ({os.path.basename(batch[-1])})",
+                 py + ["tools/mem_of.py", batch[-1]], show=6)
+            and step(f"memory against the real game ({len(batch)} real game(s))",
+                     py + ["tools/diverge.py", "--check", "--mem", mem_glob(batch[-1])] + batch, show=30))
+
+
+def tape_step():
+    """the gate's tape is of the game version the newest real game ran: a memory game on an older version's facts plays
+    another game (v1a35's tape against v1a59-v1a68, `mem_of.game_of`)"""
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import mem_of
+    have, want = mem_of.game_of(os.path.dirname(os.path.dirname(os.path.join(ROOT, TAPE)))), mem_of.newest_game()
+    ok = have is not None and have == want
+    print(f"== the gate's tape is of the real games' version: {'PASS' if ok else 'FAIL'} (tape {have}, newest real game {want})")
+    return ok
+
+
+def mem_glob(run):
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import mem_of
+    return mem_of.sets(run)[3]
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if os.path.exists(STAMP):
@@ -90,6 +148,7 @@ def main():
     ok = (step("comment gate (every part of the decision tree commented)", py + ["tools/comment_gate.py"], show=12)
           and step("line gate (no trip timed along the straight line)", py + ["tools/line_gate.py"], show=12)
           and step("decider gate (each decision weighed in its one decider)", py + ["tools/decider_gate.py"], show=12)
+          and tape_step()
           and step("build the library", ["cargo", "build", "-q", "--release"], core, show=6)
           and step("build the in-memory game", ["cargo", "build", "-q", "--release", "--example", "play"], core, env, 6)
           and step(f"{MINUTES} minutes in memory", [os.path.join(core, "target", "tools3", "release", "examples", "play.exe"),
@@ -103,6 +162,7 @@ def main():
                    py + ["tools/stop_gates.py", "runs/sim/gate"], show=200)
           and step("decision gate (ratchet)", py + ["tools/decision_gate.py", "runs/sim/gate", "--ratchet"]
                    + (["--set"] if "--set" in sys.argv else []), show=8)
+          and diverge_step(py)
           and step("perf_check", py + ["tools/perf_check.py"] + PERF, show=6)
           and step("perf_check (8v8)", py + ["tools/perf_check.py"] + PERF_TEAM, show=6))
     if ok:
