@@ -30,6 +30,11 @@ All on v1a68's tape, 20 seeds, 36 minutes, against hosted BARb; trade is metal k
     (`[ANV-READER-ASK]`).
   - `dear`: the commander built a Solar planned before the first Construction Bot stood, where the Advanced Solar gave
     energy at 0.0097 metal against 0.0120. A plan whose next job became the dearer route is now dropped.
+- **od102** (frontier as a share of one ground walk): 0.635, 4-6; without the press (od102n) 0.687, 2-5.
+- **od103: no defend against a raider the squad cannot catch.** A defend counted all a raider could destroy over the
+  412 s horizon as saved by meeting it; a faster one walks off and raids on (fresh_od102_4, 31:43: 12-18 units sent
+  35-42 s after one Instigator, `gain=64133`, our army 4.5 times theirs, the game lost). Trade 0.749, 7-3; defend acts
+  303 against 969. Kept (1bada65).
   - Still open: a Construction Vehicle sent to forward extractors, each dropped under a new foe on the way, 4 in 52 s
     (gate od101 u=1112, the `unfinished` stop); the gate game not won within 36 minutes.
 
