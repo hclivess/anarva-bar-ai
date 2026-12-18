@@ -173,7 +173,7 @@ impl Brain {
             .filter(|o| o.done && self.def(o.def).is_some_and(|d| d.is_armed() && (!d.mobile || d.builder)))
             .map(|o| o.pos)
             .collect();
-        let strength: Vec<f32> = squads.iter().map(|s| self.fight_at(s, s.at, &foes, 0.0).ours.strength()).collect();
+        let strength: Vec<f32> = squads.iter().map(|s| self.fight_at(s, s.at, &foes, 0.0, 0.0).ours.strength()).collect();
         // the strongest first: the others join it, never it them
         let mut order: Vec<usize> = (0..squads.len()).collect();
         order.sort_by(|&a, &b| strength[b].total_cmp(&strength[a]).then(squads[a].members[0].cmp(&squads[b].members[0])));
@@ -181,7 +181,7 @@ impl Brain {
         for &i in &order {
             let s = &squads[i];
             let Some(wd) = self.def(s.walker) else { continue };
-            let here = self.fight_at(s, s.at, &foes, 0.0);
+            let here = self.fight_at(s, s.at, &foes, 0.0, 0.0);
             if !here.won {
                 // lost where it stands: to the nearest cover, a stronger squad or our armed buildings, else home
                 let to = order
@@ -199,26 +199,27 @@ impl Brain {
             // what it takes from them and the foes killed there, less what we lose. Searched best bound first: a walk is
             // never shorter than the line, so the line's time bounds the rate, and the ground is asked only while a
             // bound still beats the best found ("search, don't sweep")
-            let mut cands: Vec<(f32, Act, Vec3, f32, Fight)> = Vec::new();
+            // each candidate: (rate bound, act, place, gain, fight, health to take there, gain less the fight's own part)
+            let mut cands: Vec<(f32, Act, Vec3, f32, Fight, f32, f32)> = Vec::new();
             for &(id, p, worth, hp) in &targets {
-                let fi = self.fight_at(s, p, &foes, hp);
+                // along: the line's time only bounds the rate for the best-first search below; the walk is then
+                // asked along the ground (`walk_secs`). The fight is weighed at the line's arrival here, at the walk's below
+                let line = (s.at.d2(&p) - s.reach).max(0.0) / s.speed.max(f32::EPSILON);
+                let fi = self.fight_at(s, p, &foes, hp, line);
                 if fi.won {
                     let gain = worth + fi.killed - fi.lost;
-                    // along: the line's time only bounds the rate for the best-first search below; the walk is then
-                    // asked along the ground (`walk_secs`)
-                    let line = (s.at.d2(&p) - s.reach).max(0.0) / s.speed.max(f32::EPSILON);
                     if gain > 0.0 {
-                        cands.push((gain / (line + fi.secs).max(f32::EPSILON), Act::Strike(id), p, gain, fi));
+                        cands.push((gain / (line + fi.secs).max(f32::EPSILON), Act::Strike(id), p, gain, fi, hp, worth));
                     }
                 }
             }
             for &r in &raiders {
                 let fo = &foes[r];
-                let fi = self.fight_at(s, fo.pos, &foes, 0.0);
+                // along: the line's time only bounds the rate for the best-first search below; the walk is then
+                // asked along the ground (`walk_secs`). The fight is weighed at the line's arrival here, at the walk's below
+                let line = (s.at.d2(&fo.pos) - s.reach).max(0.0) / s.speed.max(f32::EPSILON);
+                let fi = self.fight_at(s, fo.pos, &foes, 0.0, line);
                 if fi.won {
-                    // along: the line's time only bounds the rate for the best-first search below; the walk is then
-                    // asked along the ground (`walk_secs`)
-                    let line = (s.at.d2(&fo.pos) - s.reach).max(0.0) / s.speed.max(f32::EPSILON);
                     // what meeting it saves: what it would destroy of ours over the horizon, less what it destroys before
                     // the squad gets there - each at its kill rate (its dps on our nearest building, at that one's metal per
                     // health) and no more than stands in its walk. Counted as all it could walk to before the squad came, a
@@ -233,20 +234,28 @@ impl Brain {
                         let w: f32 = ours_b.iter().filter(|b| b.0.d2(&fo.pos) <= fo.range + fo.speed * secs).map(|b| b.1).sum();
                         w.min(rate_m * secs)
                     };
-                    let gain = within(self.h) - within(line) + fi.killed - fi.lost;
+                    let base = within(self.h) - within(line);
+                    let gain = base + fi.killed - fi.lost;
                     if gain > 0.0 {
-                        cands.push((gain / (line + fi.secs).max(f32::EPSILON), Act::Defend(fo.id), fo.pos, gain, fi));
+                        cands.push((gain / (line + fi.secs).max(f32::EPSILON), Act::Defend(fo.id), fo.pos, gain, fi, 0.0, base));
                     }
                 }
             }
             cands.sort_by(|a, b| b.0.total_cmp(&a.0));
             let mut best: Option<(f32, Act, Vec3, String)> = None;
-            for (bound, act, p, gain, fi) in cands {
+            for (bound, act, p, _, _, hp, base) in cands {
                 if best.as_ref().is_some_and(|b| b.0 >= bound) {
                     break;
                 }
                 let walk = self.walk_secs(wd, s.at, p, s.reach, s.speed);
                 if !walk.is_finite() {
+                    continue;
+                }
+                // the fight met on arrival along the ground: a longer walk gives more of theirs time to come. Only a
+                // walk at least the line's, so it can only lose what the bound promised, never gain
+                let fi = self.fight_at(s, p, &foes, hp, walk);
+                let gain = base + fi.killed - fi.lost;
+                if !fi.won || gain <= 0.0 {
                     continue;
                 }
                 let rate = gain / (walk + fi.secs).max(f32::EPSILON);
@@ -498,16 +507,21 @@ impl Brain {
 
     /// The fight squad `s` meets at `p`, staying to take `hp` more health off a target there: their armed units that can
     /// bring fire on `p` while it lasts, each by the share of where it may be that reaches (`disc_within`), our kinds
-    /// against theirs (`force_of`) by the square law. Weighed twice: first those in reach now, for how long the fight
-    /// lasts; then those that walk into reach by its end
-    fn fight_at(&self, s: &Squad, p: Vec3, foes: &[Foe], hp: f32) -> Fight {
+    /// against theirs (`force_of`) by the square law. Weighed twice: first those in reach when the squad gets there, `t`
+    /// seconds from now, for how long the fight lasts; then those that walk into reach by its end. A foe in sight walks
+    /// toward the place while the squad does: weighed at the fight's start only, one Stumpy at a time was sent on 30-80 s
+    /// walks to meet one Brute (`defend ... walk=79s ours=395 theirs=227`), seven squads of 13 members while their army
+    /// stood at 2,663, and the Brutes near it killed them one by one (sim fresh_od97_4 f=16597-22680: 9 Stumpies, 4 Blitzes,
+    /// a Pincer; over 20 seeds Stumpies, Blitzes and Pincers killed 0.33 of their metal lost to Brutes and Levelers by
+    /// 20:00, the same gun and health as a Brute)
+    fn fight_at(&self, s: &Squad, p: Vec3, foes: &[Foe], hp: f32, t: f32) -> Fight {
         let mut secs = 0.0f32;
         let mut fight = Fight::default();
         for _ in 0..2 {
             let mut theirs: Vec<(i32, f32)> = Vec::new();
             let mut metal = 0.0;
             for fo in foes {
-                let w = super::army::disc_within(fo.pos.d2(&p), fo.unc, fo.range + fo.speed * secs);
+                let w = super::army::disc_within(fo.pos.d2(&p), fo.unc, fo.range + fo.speed * (t + secs));
                 if w > 0.0 {
                     metal += w * fo.metal;
                     match theirs.iter_mut().find(|k| k.0 == fo.def) {
@@ -537,14 +551,14 @@ impl Brain {
     /// The farthest point on the way from squad `s` to `goal` where the fight it meets is won, found by halving the way
     /// down to the squad's own reach ("search, don't sweep")
     fn frontier(&self, s: &Squad, goal: Vec3, foes: &[Foe]) -> Vec3 {
-        if self.fight_at(s, goal, foes, 0.0).won {
+        if self.fight_at(s, goal, foes, 0.0, 0.0).won {
             return goal;
         }
         let (mut lo, mut hi) = (0.0f32, 1.0f32);
         let len = s.at.d2(&goal).max(f32::EPSILON);
         while (hi - lo) * len > s.reach.max(1.0) {
             let mid = (lo + hi) / 2.0;
-            if self.fight_at(s, s.at.lerp(&goal, mid), foes, 0.0).won {
+            if self.fight_at(s, s.at.lerp(&goal, mid), foes, 0.0, 0.0).won {
                 lo = mid;
             } else {
                 hi = mid;
