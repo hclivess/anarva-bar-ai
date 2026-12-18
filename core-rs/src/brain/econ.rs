@@ -7856,15 +7856,25 @@ impl Brain {
                             .map_or(0.0, |b| (b.xsize.max(b.zsize) * 8) as f32);
                         // the way left along the path: a detour walks off from the site in a straight line (rs189
                         // f=18150-19350: a Construction Bot 317 -> 681 straight off on its way round)
-                        let _t = TimeOnDrop::new(self, "walkers");
-                        let left = self
-                            .path_len(g, d.path_type, o.pos, pos, d.build_distance)
-                            .unwrap_or_else(|| self.walk_len(d, o.pos, pos));
+                        // ... asked only of one that has way left: one already within its reach of the site builds from
+                        // where it stands, and its walk left is none whatever the ground (`rest` below is 0 for it either
+                        // way). Asked of every builder at every look, most of them at work at their sites, the path was
+                        // walked 1,338 times a game minute (od90 seeds 0-19: `walkers`, over the part limit in 139 of 672
+                        // minutes, the `lean` stop)
+                        let reach = d.build_distance + foot / 2.0;
+                        let straight = o.pos.d2(&pos);
+                        let left = if straight <= reach {
+                            straight
+                        } else {
+                            let _t = TimeOnDrop::new(self, "walkers");
+                            self.path_len(g, d.path_type, o.pos, pos, d.build_distance)
+                                .unwrap_or_else(|| self.walk_len(d, o.pos, pos))
+                        };
                         (
                             o.id,
                             pos,
                             left,
-                            d.build_distance + foot / 2.0,
+                            reach,
                             d.speed,
                             d.path_type,
                             o.hit,
