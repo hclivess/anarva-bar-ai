@@ -66,7 +66,7 @@ flowchart LR
 | `[ANV-FAC] execute` | econ.rs:8013 | `<name> <kind> v= face= pM= useM= over= room= raid= meet= lives= dead= held= en= <prior_note> \| top 4 ... scout=` | [labs.md](labs.md) |
 | `[ANV-FAC] idle` | econ.rs:7986 | `<lab> #lid pM= m=cur+inc/s e=cur+inc/s build_e= \| <its picks>`: once when it stops, again when its best pick changes | [labs.md](labs.md) |
 | `[ANV] built` | mod.rs:2914 | `<name> t=<s>`, each finished unit | |
-| `[ANV] lost` | mod.rs (`on_destroyed`) | `<name> t=<s> by=<killer> at=(x,z) f= u=`, each finished unit of ours killed (`lost frame`: unfinished) | `fight_close.py`, `stop_gates.py` |
+| `[ANV] lost` | mod.rs (`on_destroyed`) | `<name> t=<s> by=<killer> at=(x,z) f= u= kid=<killer id> since=<frame first known, -1 never>`, each finished unit of ours killed (`lost frame`: unfinished) | `fight_close.py`, `stop_gates.py` |
 | `[ANV] killed` | mod.rs (`on_enemy_destroyed`) | `<name> t=<s> at=(x,z) f=`, each unit of theirs killed | `fight_close.py` |
 | `[ANV-SENT]` | stance.rs | `f= squad=#k members=a,b,..`: who went on a strike or defend, so its forecast (`[ANV-STANCE] ... lost= killed=`) is closed | `fight_close.py`, `misjudged`, `unclosed` |
 

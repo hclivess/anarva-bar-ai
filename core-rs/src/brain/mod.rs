@@ -5313,7 +5313,17 @@ impl Brain {
             // and where, so each fight's forecast is closed with what it cost there (`tools/fight_close.py`; gate od103
             // 11:12: a squad of 23 sent with `ours=7942 theirs=6028` lost 1,333 metal in 30 s, and no line said where)
             let at = self.world.own.get(&u).map_or(Vec3::default(), |o| o.pos);
-            g.log(&format!("[ANV] lost {} t={}s by={by} at=({:.0},{:.0}) f={} u={u}", name, g.frame / FPS as i32, at.x, at.z, g.frame));
+            // and the killer, from when we knew it (`since`; -1 never known), so a fight lost is split into what the
+            // forecast could count and what it could not (`fight_close.py`)
+            let since = self.world.enemies.get(&attacker).map_or(-1, |e| e.since);
+            g.log(&format!(
+                "[ANV] lost {} t={}s by={by} at=({:.0},{:.0}) f={} u={u} kid={attacker} since={since}",
+                name,
+                g.frame / FPS as i32,
+                at.x,
+                at.z,
+                g.frame
+            ));
         } else if let Some(name) = self.world.own.get(&u).and_then(|o| self.def(o.def)).map(|d| d.name.clone()) {
             // and a frame lost unfinished, said apart: the `duplab` gate read the Advanced Bot Lab begun at 13:48 as a
             // second while the first, a frame, died at 13:42 (sim gate 2026-12-11)
