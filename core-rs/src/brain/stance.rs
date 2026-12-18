@@ -263,6 +263,13 @@ impl Brain {
             }
             for &r in &raiders {
                 let fo = &foes[r];
+                // a raider no slower than the squad is never met: it walks off as the squad comes and raids on out of its
+                // reach, so the walk saves nothing (sim fresh_od102_4, 31:43-32:55: 12-18 units sent 35-42 s after one
+                // Instigator, `defend #2639 gain=64133`, our army 4.5 times theirs and the game lost). What answers it is
+                // what can catch it or stands where it raids
+                if fo.speed >= s.speed {
+                    continue;
+                }
                 // along: the line's time only bounds the rate for the best-first search below; the walk is then
                 // asked along the ground (`walk_secs`). The fight is weighed at the line's arrival here, at the walk's below
                 let line = (s.at.d2(&fo.pos) - s.reach).max(0.0) / s.speed.max(f32::EPSILON);
@@ -617,15 +624,28 @@ impl Brain {
     }
 
     /// The farthest point on the way from squad `s` to `goal` where the fight it meets is won, found by halving the way
-    /// down to the squad's own reach ("search, don't sweep"); each point's fight weighed on its arrival along the line
-    /// (`fight_at`, od98: foes walk in while the squad does)
+    /// down to the squad's own reach ("search, don't sweep"); each point's fight weighed on the squad's arrival there
+    /// (`fight_at`, od98: foes walk in while the squad does): the ground's walk to the goal, once (`walk_secs`), and a
+    /// point on the way its part of it. Each point walked on its own, a point of the line on a cliff or in water read as
+    /// no way and the fight there as lost, the frontier stopped short of the first such spot however the way went round
+    /// it, and each point made the ground's field anew: 0.519 metal killed for lost and 1-6 against 0.825 and 6-2 (sim
+    /// fresh_od101 against fresh_od100, 20 seeds; `walk_way` 741 a minute over its rate). A goal it has no way to is
+    /// no frontier: the squad stays
     fn frontier(&self, s: &Squad, goal: Vec3, foes: &[Foe]) -> Vec3 {
-        let at = |p: Vec3| (s.at.d2(&p) - s.reach).max(0.0) / s.speed.max(f32::EPSILON);
+        let Some(wd) = self.def(s.walker) else {
+            return s.at;
+        };
+        let whole = self.walk_secs(wd, s.at, goal, 0.0, s.speed);
+        if !whole.is_finite() {
+            return s.at;
+        }
+        let len = s.at.d2(&goal).max(f32::EPSILON);
+        // along: the ground's walk to the goal (`whole`), a part of it to a point on its way, less the squad's reach
+        let at = |p: Vec3| (whole * s.at.d2(&p) / len - s.reach / s.speed.max(f32::EPSILON)).max(0.0);
         if self.fight_at(s, goal, foes, 0.0, at(goal)).won {
             return goal;
         }
         let (mut lo, mut hi) = (0.0f32, 1.0f32);
-        let len = s.at.d2(&goal).max(f32::EPSILON);
         while (hi - lo) * len > s.reach.max(1.0) {
             let mid = (lo + hi) / 2.0;
             let p = s.at.lerp(&goal, mid);

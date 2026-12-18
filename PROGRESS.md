@@ -7,6 +7,32 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-18: the stance weighs a fight at the squad's arrival (od98) and steps up the pressure (od100, in memory)
+
+All on v1a68's tape, 20 seeds, 36 minutes, against hosted BARb; trade is metal killed for metal lost.
+
+- **od98: a fight weighed at the squad's arrival.** Every foe that can walk to the place while the squad does is in the
+  fight. Before it, single units were sent on 30-80 s walks (`defend walk=79s ours=395 theirs=227`, fresh_od97_4).
+  Trade 0.761 against od97's 0.580, 4-2 both; lone strikes and defends 656 against 2,097.
+- **od99: pressure, timed by the strongest squad alone.** The army weighed as one body, the strongest squad stepping
+  toward their nearest building as far as its fight is won, the others joining it (owner: "introduce a concept of
+  stepping up the pressure" / "at the right time"). It pressed from 5:06 with lone units 42-71 s away (fresh_od99_1).
+  Trade 0.641, 2-6: taken out.
+- **od100: pressure at the last squad's arrival.** The body's walk is the longest of every squad's own. Trade 0.825,
+  6-2; our losses to Catapults 274 against 397. Kept (a99c7ab).
+- **od101: the frontier walked over the ground point by point** (the line gate refused the straight line). Trade 0.519,
+  1-6. A point of the line on a cliff or in water read as no way, and each point made a new ground field. A memo-only
+  variant (od101m: 0.704, 5-5) put the fault on the frontier. od102 times a point as its share of one ground walk to
+  the goal.
+- **Gate faults found on the way.**
+  - `reader`: the energy-wake read cleared the economy memo and left the metal store out; the next ask went to the
+    engine outside the world read. Each answer is now kept until a read asks it again; a breach names its question
+    (`[ANV-READER-ASK]`).
+  - `dear`: the commander built a Solar planned before the first Construction Bot stood, where the Advanced Solar gave
+    energy at 0.0097 metal against 0.0120. A plan whose next job became the dearer route is now dropped.
+  - Still open: a Construction Vehicle sent to forward extractors, each dropped under a new foe on the way, 4 in 52 s
+    (gate od101 u=1112, the `unfinished` stop); the gate game not won within 36 minutes.
+
 ## 2026-12-18: memory ran an older game than the real games; the `diverge` and `tape` gates
 
 - **Memory against the real game.** `diverge.py` sets each real game against at least 4 memory games of its own code on

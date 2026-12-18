@@ -2697,6 +2697,13 @@ impl Brain {
             Some("a building lost on its ground or nearest it".to_string())
         } else if let Some((l, _)) = lab_new {
             Some(format!("a lab done it did not foresee (#{l})"))
+        } else if let Some(why) = plan.jobs.front().and_then(|(j, _)| self.dearer_energy(g, j.def)) {
+            // its next job become the dearer route to energy (the `dear` gate): a builder done since it was planned puts
+            // up a producer that delivers for less. Carried out on the plan's word, the commander began a Solar at 2:23
+            // planned before the first Construction Bot stood, where the Advanced Solar it can build gave an energy at
+            // 0.0097 metal against the Solar's 0.0120 (gate od98/od101 f=4291, `[ANV-DEAR] #1000`, the `dear` stop)
+            front = true;
+            Some(format!("its next job is the dearer route now: {why}"))
         } else if plan.blind {
             Some(format!(
                 "their clock set by its own lab: their first fighter at {:.0} s, weighed against the soonest {:.0} s",
