@@ -300,6 +300,9 @@ WHY".
   - any builder killed within its job's own seconds after a pick that priced its death there at none (`priced`; a
     forecast closed with what happened; owner, 2026-12-18: "add any new gates you think might be worth it").
   - any game minute over the leanness limits in the game's own `[ANV-TIME] jobs` lines, real or memory (`lean`).
+  - the army against the same-map winners at the same minute and stake (owner, 2026-12-18: "add as many new gates as
+    needed"): metal killed for metal lost (`trade`), any fighting kind's (`kind`), a kind of theirs paid for many times
+    over with none of it killed (`paid`), an army ahead that kills nothing for two minutes (`still`).
 
   A failure is answered by finding why, never by forcing the answer.
 - **Every failure is compared with a real player** (owner: "OR YOU ARE FIRED"). `stop_gates.py` prints the same-map

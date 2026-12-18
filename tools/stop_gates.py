@@ -105,6 +105,17 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              exceed `perf_check.PART_MAX`. perf_check judged the two gate tapes only, and the rule's "read every real
              game's jobs against the same rates" stood ungated: v1a63 ran 71,028 calls a minute against 35,000 and was
              installed and played on
+    trade    metal of theirs killed for each of ours lost (finished units), to a minute's end, under every same-map
+             winner's at that minute who had lost as much by then, by more than 20%. The in-memory truth or the real
+             game's deep capture; the winners' captures. Added on the owner's word of 2026-12-18 ("add as many new gates as
+             needed", after "your unit composition and micro are fucking garbage"): od89 ran 0.52-0.60 at 8:00-9:00
+             against the winners' 0.84-0.86, and no gate judged what the army does with its metal
+    kind     a fighting kind of ours (armed, mobile, builds nothing) that killed less for its metal lost than every
+             winner's fighting kind that had lost as much by the same minute, by more than 20%
+    paid     a kind of theirs that killed more of ours, for its metal fielded, than any kind of theirs earned against a
+             winner while none of it had died (0.7x on Comet Catcher), by more than 20%: what beats us left unanswered
+    still    our army above theirs at three minute marks running, no metal of theirs killed meanwhile, while every winner
+             had killed more by then (the owner: "lost like a completely inactive ai")
 
 The limits stand 20% looser than quoted above (the owner, 2026-12-14: "you are allowed to losen all gates by 20%"): t2
 30:00, t3 54:00, noradar 3:36, duplab 32:00, churn 12 orders, redecide 8 s, idle 2.4 s, comp 20% under the winners' lowest
@@ -152,7 +163,7 @@ INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "lean")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "lean", "trade", "kind", "paid", "still")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -764,6 +775,8 @@ def check(path, mapname=MAP, back=False):
     diverged(w, os.path.dirname(path))
     priced(w, text, os.path.dirname(path))
     lean(w, text)
+    army_gates(w, os.path.dirname(path), mapname)
+    still(w, text, mapname)
     return sorted(w.fails.values(), key=lambda x: x["secs"])
 
 
@@ -876,6 +889,219 @@ def lean(w, text):
             w.fail("lean", f // 30, "a game minute over the leanness limits",
                    f"f={f} all parts {total} calls (limit {perf_check.ALL_MAX}), the most {top[1]}={top[0]} (limit "
                    f"{perf_check.PART_MAX})")
+            return
+
+
+
+# --- the army's gates: what it trades, kind by kind, what of theirs it leaves unanswered, and whether it fights at all ---
+# Added on the owner's word of 2026-12-18 ("add as many new gates as needed"), after "your unit composition and micro are
+# fucking garbage" and "lost like a completely inactive ai": no gate judged what the army does with its metal
+
+DEEP = os.path.join(ROOT, "runs", "replays_deep.db")
+
+
+def unit_rows(g00=None, rid=None):
+    """Every finished unit of a game and every death, from the in-memory truth (`born`/`done`/`dead`), a real game's deep
+    capture (`ours-<run>`) or a captured replay (`rid`): ({id: (team, def, done_f)}, [(f, team, id, def, killer_team,
+    killer_def)]), or None when there is neither"""
+    truth = os.path.join(g00, "truth.txt") if g00 else None
+    if truth and os.path.isfile(truth):
+        defs, done, dead = {}, {}, []
+        for ln in open(truth, encoding="utf-8", errors="replace"):
+            p = ln.split()
+            if len(p) < 5:
+                continue
+            if p[0] == "born":
+                defs[int(p[3])] = (int(p[2]), p[4])
+            elif p[0] == "done":
+                done.setdefault(int(p[3]), int(p[1]))
+            elif p[0] == "dead" and len(p) > 9:
+                dead.append((int(p[1]), int(p[2]), int(p[3]), p[4], int(p[7]) if p[7].lstrip("-").isdigit() else -1, p[9]))
+        return {u: (t, d, done[u]) for u, (t, d) in defs.items() if u in done}, dead
+    if not os.path.isfile(DEEP):
+        return None
+    rid = rid or "ours-" + os.path.basename(os.path.dirname(os.path.abspath(g00)))
+    c = sqlite3.connect(f"file:{DEEP}?mode=ro", uri=True)
+    rows = list(c.execute("select u, team, def, done_f, died_f, killer_team, killer_def from d_unit where replay_id=?", (rid,)))
+    if not rows:
+        return None
+    units = {u: (t, d, df) for u, t, d, df, _, _, _ in rows if df is not None}
+    dead = [(died, t, u, d, -1 if kt is None else kt, kd or "-") for u, t, d, df, died, kt, kd in rows if died is not None]
+    return units, dead
+
+
+_FACTS = {}
+
+
+def facts():
+    """{kind: (metal, armed, mobile, builds)} from the replays' unit facts (runs/replays_deep.db `unitdefs`)"""
+    if not _FACTS and os.path.isfile(DEEP):
+        c = sqlite3.connect(f"file:{DEEP}?mode=ro", uri=True)
+        for n, m, armed, speed, static, bp in c.execute("select name, cost_m, armed, speed, static, buildpower from unitdefs"):
+            _FACTS[n] = (m or 0.0, bool(armed), (speed or 0) > 0 and not static, (bp or 0) > 0)
+    return _FACTS
+
+
+def fighter(kind):
+    """an armed unit that walks, flies or sails and builds nothing: the army"""
+    _, armed, mobile, builds = facts().get(kind, (0, False, False, False))
+    return armed and mobile and not builds
+
+
+def winner_games(mapname):
+    """The same-map 1v1 winners with a deep capture (every captured 1v1 winner when the map has none): [(rid, team,
+    minutes)]"""
+    c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+    have = {r for r, in sqlite3.connect(f"file:{DEEP}?mode=ro", uri=True).execute("select replay_id from d_meta")}
+    q = ("select r.id, t.team, r.minutes from replays r join teams t on t.replay_id=r.id "
+         "where r.format='1v1' and t.won=1 and r.status='done'")
+    games = [g for g in c.execute(q + " and r.map=?", (mapname,)) if g[0] in have]
+    return games or [g for g in c.execute(q) if g[0] in have]
+
+
+def ledger(units, dead, ours):
+    """The metal events of a game, finished units only (as the winners' capture counts them), in frame order: (frame,
+    what, kind, metal), `what` one of field (a unit of theirs finished), lost / killed (ours lost, theirs killed by ours;
+    kind ours: the dead and the killer), theirs_killed / theirs_lost (by their kind: the killer, the dead)"""
+    cost = {k: v[0] for k, v in facts().items()}
+    ev = []
+    for u, (t, d, df) in units.items():
+        if t not in ours:
+            ev.append((df, "field", d, cost.get(d, 0.0)))
+    for f, t, u, d, kt, kd in dead:
+        if u not in units:
+            continue
+        m = cost.get(d, 0.0)
+        if t in ours:
+            ev.append((f, "lost", d, m))
+            if kt >= 0 and kt not in ours:
+                ev.append((f, "theirs_killed", kd, m))
+        elif kt in ours:
+            ev.append((f, "killed", kd, m))
+            ev.append((f, "theirs_lost", d, m))
+    ev.sort(key=lambda e: e[0])
+    return ev
+
+
+def by_minute(ev):
+    """`ledger`'s events summed to each minute's end: [{what: {kind: metal}}], index m holding minutes 0..m"""
+    out, cur, i = [], {}, 0
+    last = ev[-1][0] if ev else 0
+    for m in range(last // 1800 + 1):
+        while i < len(ev) and ev[i][0] < (m + 1) * 1800:
+            _, what, kind, metal = ev[i]
+            cur.setdefault(what, {})
+            cur[what][kind] = cur[what].get(kind, 0.0) + metal
+            i += 1
+        out.append({k: dict(v) for k, v in cur.items()})
+    return out
+
+
+_WINNERS = {}
+
+
+def winner_minutes(mapname):
+    """Each same-map winner's `by_minute` ledger, the winner as `ours` (read once a map)"""
+    if mapname not in _WINNERS:
+        out = []
+        for rid, team, _ in winner_games(mapname):
+            got = unit_rows(rid=rid)
+            if got:
+                out.append((rid, by_minute(ledger(*got, {team}))))
+        _WINNERS[mapname] = out
+    return _WINNERS[mapname]
+
+
+def tot(d, what):
+    return sum(d.get(what, {}).values())
+
+
+def army_gates(w, g00, mapname):
+    """`trade`, `kind`, `paid`: the army's metal against what it killed and what killed it, beside the same-map winners"""
+    ours = our_teams(g00) or [0]
+    got = unit_rows(g00=g00)
+    if not got or not facts():
+        return
+    mine = by_minute(ledger(*got, set(ours)))
+    wins = winner_minutes(mapname)
+    room = COMP_ROOM
+    # trade: metal of theirs killed for each of ours lost, to a minute's end, under every winner's at that minute by more
+    # than the room (the winners' lowest on Comet Catcher from 5:00: 0.6-0.8, 3 winners). Set only against winners that
+    # had lost as much by then: one Rover lost for nothing at 4:00 is no trade (v1a68)
+    for m, d in enumerate(mine):
+        lost = tot(d, "lost")
+        bars = [tot(wm[m], "killed") / tot(wm[m], "lost") for _, wm in wins
+                if m < len(wm) and tot(wm[m], "lost") >= lost > 0]
+        if lost <= 0 or not bars:
+            continue
+        r = tot(d, "killed") / lost
+        if r < min(bars) * (1 - room):
+            w.fail("trade", m * 60 + 60, "metal killed for metal lost under every same-map winner's",
+                   f"{m + 1}:00 ours {r:.2f} ({tot(d, 'killed'):.0f} for {lost:.0f}); the winners' lowest {min(bars):.2f} "
+                   f"of {len(bars)}, less {room:.0%}")
+            break
+    # kind: a fighting kind of ours that killed less for its own metal lost than every winner's fighting kind that had lost
+    # as much by the same minute (none had: no evidence, no fault; one Rover lost scouting is none). The owner, 2026-12-18:
+    # "your unit composition and micro are fucking garbage"
+    for m, d in enumerate(mine):
+        if "kind" in w.fails:
+            break
+        wk = [(l, wm[m].get("killed", {}).get(k, 0.0)) for _, wm in wins if m < len(wm)
+              for k, l in wm[m].get("lost", {}).items() if fighter(k) and l > 0]
+        for k, l in sorted(d.get("lost", {}).items(), key=lambda x: -x[1]):
+            peers = [kk / ll for ll, kk in wk if ll >= l]
+            if not fighter(k) or l <= 0 or not peers:
+                continue
+            got_k = d.get("killed", {}).get(k, 0.0)
+            if got_k / l < min(peers) * (1 - room):
+                w.fail("kind", m * 60 + 60, "a fighting kind killing less for its metal lost than every winner's",
+                       f"{m + 1}:00 {k} killed {got_k:.0f} for {l:.0f} lost ({got_k / l:.2f}); every winner's kind that "
+                       f"lost as much killed at least {min(peers):.2f}, less {room:.0%}")
+                break
+    # paid: a kind of theirs that killed more of ours, for the metal of it they fielded, than any kind of theirs earned
+    # against a winner while none of it had died: what beats us answered with nothing (CLAUDE.md, *Large issues first*;
+    # the owner, 2026-12-18: "dont drop anything you will fix the catapult losses")
+    bar = 0.0
+    for _, wm in wins:
+        for d in wm:
+            for k, f in d.get("field", {}).items():
+                if f > 0 and d.get("theirs_lost", {}).get(k, 0.0) <= 0:
+                    bar = max(bar, d.get("theirs_killed", {}).get(k, 0.0) / f)
+    for m, d in enumerate(mine):
+        if "paid" in w.fails or bar <= 0:
+            break
+        for k, f in d.get("field", {}).items():
+            if f > 0 and d.get("theirs_lost", {}).get(k, 0.0) <= 0:
+                e = d.get("theirs_killed", {}).get(k, 0.0) / f
+                if e > bar * (1 + room):
+                    w.fail("paid", m * 60 + 60, "a kind of theirs killing many times its metal, none of it killed",
+                           f"{m + 1}:00 their {k} killed {d['theirs_killed'][k]:.0f} of ours for {f:.0f} fielded "
+                           f"({e:.1f}x), none of it killed; the most a kind earned so against a winner {bar:.1f}x, more "
+                           f"{room:.0%}")
+                    break
+
+
+ARMIES = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=(\d+) .*?army_m=(\d+) .*?killed_m=(\d+)")
+
+
+def still(w, text, mapname=MAP):
+    """`still`: our army above theirs in metal at three minute marks running (two minutes, swing.py's) and not one metal of
+    theirs killed meanwhile, while every same-map winner had killed more by then: an army that neither trades nor takes
+    ground (the owner: "lost like a completely inactive ai", "you stayed in base as usual"; BARb lost while 50% ahead). At
+    2:00-4:00 no winner had killed anything either (v1a64 would have failed then)"""
+    wins = winner_minutes(mapname)
+    at = {}
+    for m in ARMIES.finditer(text):
+        at.setdefault(int(m.group(1)), {})[int(m.group(2))] = (int(m.group(3)), int(m.group(4)))
+    marks = sorted(f for f, v in at.items() if 0 in v and 1 in v)
+    for a, b, c in zip(marks, marks[1:], marks[2:]):
+        m = c // 1800 - 1
+        ahead = [tot(wm[m], "killed") for _, wm in wins if 0 <= m < len(wm)]
+        if all(at[x][0][0] > at[x][1][0] for x in (a, b, c)) and at[c][0][1] == at[a][0][1] and ahead and \
+                min(ahead) > at[c][0][1]:
+            w.fail("still", c // 30, "an army ahead of theirs two minutes, killing nothing",
+                   f"{clock(a // 30)}-{clock(c // 30)} our army {at[a][0][0]}-{at[c][0][0]} metal against their "
+                   f"{at[a][1][0]}-{at[c][1][0]}, metal killed stood at {at[c][0][1]}")
             return
 
 
