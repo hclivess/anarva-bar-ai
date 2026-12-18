@@ -149,6 +149,14 @@ impl Brain {
         // counted made a cheap Gator worth a 59-unit walk (sim seed_od77_1: 53 defends on Gators, gain up to 310,541),
         // and the trade fell (0.583 against 0.695 on Comet Catcher, 4 seeds)
         let raiders: Vec<usize> = (0..foes.len()).filter(|&i| foes[i].seen && held(foes[i].pos)).collect();
+        // Two answers to the Catapults that shell us from outside our ground (7 killed 80,498 of 170,829 metal lost in sim
+        // gate od78) were tried and taken out, against od78 on 8 seeds each:
+        // - their armed units known off our ground as strike targets, valued by the fight alone (od80): groups hunted
+        //   Gators, Raids and Goliaths but never a Catapult, which stood where no fight was won; trade 0.652 against
+        //   0.768 on Comet Catcher, 0.476 with 0 won against 0.480 with 2 on Canis River;
+        // - the walk in under guns that outreach ours counted in `fight_at` (od81): falls rose from 341 to 512 but did
+        //   not leave their reach, Catapult kills of ours rose from 102 to 146; trade 0.520 against 0.768 and 0.422
+        //   against 0.480
         // our buildings, for what a raider takes before a squad meets it
         let ours_b: Vec<(Vec3, f32, i32)> = self
             .world

@@ -24,6 +24,13 @@ and [TACTICS.md](TACTICS.md).
   Churn on both maps, all seeds: od76 0, od78 1, od79 14. od77 (out-reaching guns valued as raids) was taken out at
   0.583 against 0.695 on 4 Comet Catcher seeds. A builder with no job no longer stops in the fire when safety walks it
   (od76: armrectr #3590 took 13 orders in 1,671 frames in sim seed_od75_1).
+- **Catapult answers in the stance, tried and taken out** (8 seeds each map, against od78): od80 made their armed units
+  off our ground strike targets valued by the fight alone; groups hunted Gators, Raids and Goliaths, never a Catapult
+  (trade 0.652 against 0.768 on Comet Catcher, 0.476 against 0.480 on Canis River with 0 wins against 2). od81 counted
+  the walk in under guns that outreach ours in the fight model; falls rose 341 to 512 without leaving their reach and
+  Catapult kills of ours rose 102 to 146 (0.520 and 0.422). We hear the Catapults (`[ANV-HEARD] read as corcat by its
+  weapon`); the lab's answer is next: the Merl is dropped as `outclassed` by their tier-3 units, and Titans were 27,000
+  of the 80,498 the Catapults killed in sim gate od78.
 - **Open, by metal lost:** Catapults kill 14-19k of ours a game from 1,100-1,380 away while squads walk through their
   fire; the gate's 36-minute game is not won (BARb stands at 36:00; stop gates flee 13:06, stall 16:15, idle 18:17,
   dear 18:26, spill 32:00), so nothing is stamped.
