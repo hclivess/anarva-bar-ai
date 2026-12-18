@@ -910,7 +910,8 @@ pub struct Brain {
     /// (`post_need`): v1a34 sent posts against 31 Fiends and killed 4, 6 Sumos and 0, 3 Arbiters and 0 (55 Grunts
     /// and 49), each of the 4,001 posts forecast as a win
     pub post_book: std::cell::RefCell<BTreeMap<i32, (BTreeSet<i32>, f32)>>,
-    /// each tower site's raid and what stands behind it, by (tower kind, site): kept while their raiders
+    /// each tower site's raid and what stands behind it, by (the tower kind whose later raid it is, or -1 for every
+    /// kind; site): kept while their raiders
     /// that hit ours (`raid_gen`) are the same. A building of ours that comes or goes lets go of the sites its road passes
     /// (`forget_behind`); the sites at the front, whose raid is the forecast, go at every change (`tower_inputs`)
     pub tower_site: std::cell::RefCell<crate::det::HashMap<(i32, u32, u32), std::rc::Rc<TowerSite>>>,
@@ -1191,24 +1192,38 @@ pub fn t1_of(defs: &Defs, com: i32) -> Vec<i32> {
     t1
 }
 
-/// A tower site's part that reads our buildings and their fighters seen, not our fighters (`Brain::tower_site`)
+/// A tower site's part that reads our buildings and their fighters seen, not our fighters (`Brain::tower_site`): the same
+/// for every kind of tower but one standing after their first raider could, which meets its own later raid
 pub struct TowerSite {
     /// their lead here when it was weighed, and whether the front was here (`raid_aimed_lead`)
     pub lead: (f32, bool),
     /// its raid is one more like their last raider, none being here now (`Brain::raid_last`): weighed at its chance
     pub next: bool,
-    /// the raid's reach, and the buildings behind the site (`behind_cache`): what lets it go (`forget_behind`)
+    /// the raid was forecast as their first to come here: no answer for a tower that stands after it (`raid_then`)
+    pub first: bool,
+    /// the raid's reach, and the buildings behind the site (`behind_cache`) out to the reach kept (`ids.0`): what
+    /// lets it go (`forget_behind`)
     pub r_raid: f32,
     pub ids: std::rc::Rc<(f32, Vec<(i32, f32, f32)>)>,
     pub raid: Vec<(i32, f32)>,
-    pub en: f32,
+    /// the raid's strength against each kind of tower asked here
+    pub en: std::cell::RefCell<crate::det::HashMap<i32, f32>>,
     pub vs_raid: Vec<(i32, f32)>,
-    pub worth: f32,
-    pub have: crate::brain::army::Force,
-    pub hp: f32,
-    pub covered: i32,
-    pub stands: Vec<(i32, f32)>,
+    /// what stands behind, each with the reach a tower needs to hold it
+    pub behind: Vec<Behind>,
     pub kind_dps: crate::det::HashMap<i32, f32>,
+}
+
+/// One thing of ours behind a tower site (`TowerSite::behind`)
+pub struct Behind {
+    /// the reach a tower at the site needs to hold it: to its way, and for a tower of ours to the tower too
+    pub reach: f32,
+    pub armed: bool,
+    pub def: i32,
+    /// a building's value, and the metal-equivalent it yields a second (none for a tower)
+    pub value: f32,
+    pub rate: f32,
+    pub hp: f32,
 }
 
 impl Brain {

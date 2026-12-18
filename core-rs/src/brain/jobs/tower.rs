@@ -235,6 +235,16 @@ impl Brain {
             // the sites are counted against the frame's ceiling (`may_take`): 8 builders' sites took 22 ms of one
             // frame (rs266 replayed, 30:00: `tower.loop=22/8`, `tower.raid=14/211`); past it the pick goes on next frame
             let n_sites = if self.may_take(SITE, cands.iter().filter(|c| here(**c)).count() as i64) { cands.len() } else { 0 };
+            // what stands behind a site is read out to the longest reach of any tower this builder can put up, once
+            // for every kind: read out to the first kind's own, every longer kind found it short and read it again
+            // (od96's 20 sims: `tower.behind_miss` 1,777 calls a game minute against od94's 1,430, `tower.raid` 1,969)
+            let reach_all = b
+                .options
+                .iter()
+                .filter_map(|&k| self.def(k))
+                .filter(|t| t.is_armed() && !t.factory && !t.mobile && t.range_ground > 0.0)
+                .map(|t| t.range_ground)
+                .fold(d.range_ground, f32::max);
             for (ci, &at) in cands.iter().enumerate().take(n_sites).filter(|c| here(*c.1)) {
                 let tb = self.build_secs(eco, b.build_speed, d);
                 let tt = self.walk_own(b, at, o.pos, 0.0);
@@ -248,18 +258,35 @@ impl Brain {
                 // and dropped, `tower.raid=226` ms)
                 let raid_at = self.raid_home(at, ready, raider)
                     .min(self.foe_reach(g, at));
-                let skey = (opt, at.x.to_bits(), at.z.to_bits());
-                let memo = self.tower_site.borrow().get(&skey).cloned();
+                // one site's raid and what stands behind it is the same for every kind of tower: the kind changes only
+                // how far it reaches (what of it the tower holds, below) and, when the tower stands after their first
+                // raider could, the later raid it meets (`raid_then`). Kept by kind, the same raid and the same buildings
+                // were worked out once for every kind at every site: od94's 20 sims, `tower.raid` 2,406 calls a game
+                // minute, over the limit of 2,160, 30,710 of them in seed 0's first 20 minutes with only 1,627 forecasts
+                // among them; the rest read the lead and their raiders behind our front, which no kind changes
+                let then = tt + tb > raid_at;
+                let kept = |k: i32| {
+                    self.tower_site
+                        .borrow()
+                        .get(&(k, at.x.to_bits(), at.z.to_bits()))
+                        .cloned()
+                        .filter(|s| s.raid.is_empty() || s.ids.0 >= d.range_ground)
+                };
+                let memo = kept(-1).filter(|s| !(s.first && then)).or_else(|| if then { kept(opt) } else { None });
                 let site = match memo {
                     Some(x) => x,
                     None => {
+                    // which forecast was worked out: none (behind the front), the first raid, or the kind's later one
+                    let ran = std::cell::Cell::new(0u8);
                     let (lead, (raid, _, _)) = {
                         let _t = TimeOnDrop::new(self, "tower.raid");
                         // aimed: a tower behind our front meets the raid only once the front is past (Brain::raid_aimed)
                         self.raid_aimed_lead(g, at, ready, raider, || {
-                            if tt + tb > raid_at {
+                            if then {
+                                ran.set(2);
                                 self.raid_then(g, at, tt + tb)
                             } else {
+                                ran.set(1);
                                 self.raid_first_memo(g, at, ready, raider)
                             }
                         })
@@ -274,7 +301,6 @@ impl Brain {
                     // 18a2046b and ea25036b have 4 towers at 5:00 in the median, we 2)
                     let next = !lead.1 && raid.is_empty() && self.raid_last.is_some();
                     let raid = if next { self.raid_last.iter().map(|&k| (k, 1.0)).collect() } else { merge_kinds(&raid) };
-                    let en = self.force_of(&raid, &[(opt, 1.0)]).strength();
                     // who holds it (the towers, the fighters, the guard) is measured against the raid it meets, as the raid is measured against them (`bare`):
                     // measured against every unit their faction has (`enemy_mix` before any is seen), the lab's first Pawn
                     // read `have=16` against one Rover's `bare=54`, and a Sentry went up at 0:59, three more before the lab
@@ -286,23 +312,12 @@ impl Brain {
                     };
                     // each kind's dps against the raid once a site, for the towers and the fighters alike: it was worked out
                     // for every building and fighter of ours, kind by kind again (rs266 31:00 replayed: `tower=4455/1886` ms)
-                    let kind_dps: std::cell::RefCell<crate::det::HashMap<i32, f32>> =
-                        Default::default();
-                    let tower = |t: &Def| Force {
-                        dps: *kind_dps
-                            .borrow_mut()
-                            .entry(t.id)
-                            .or_insert_with(|| self.dps_vs(t, &vs_raid)),
-                        hp: t.health,
-                    };
-                    let left = (h - tt - tb).max(0.0);
-                    let (mut worth, mut have, mut hp) = (0.0, Force::default(), 0.0f32);
+                    let mut kind_dps: crate::det::HashMap<i32, f32> = Default::default();
                     // behind it: what their raid can reach only through its reach - the ground it walks up to where it stands
                     // to fire (raider_stand). A building merely in reach is not guarded when the raider fires on it from
                     // outside (rs237: middle extractor 321 from our Sentry, killed 6 times by Gators firing from the west)
                     let r_raid = self.raid_reach(&raid);
-                    let mut covered = 0;
-                    let mut stands: Vec<(i32, f32)> = Vec::new();
+                    let mut behind: Vec<crate::brain::Behind> = Vec::new();
                     let _tb = TimeOnDrop::new(self, "tower.behind");
                     // one answer a site for every tower kind: each way's distance, kept out to the longest reach asked
                     // there, and a kind reaching no farther reads it. Kept by the kind's reach too, every kind weighed at a
@@ -312,10 +327,10 @@ impl Brain {
                     // where no raid comes nothing is looked for behind it: the site is passed over below
                     let none: std::rc::Rc<(f32, Vec<(i32, f32, f32)>)>;
                     let cached = if raid.is_empty() {
-                        none = std::rc::Rc::new((d.range_ground, Vec::new()));
+                        none = std::rc::Rc::new((reach_all, Vec::new()));
                         Some(none)
                     } else {
-                        self.behind_cache.peek(&key).filter(|c| c.0 >= d.range_ground)
+                        self.behind_cache.peek(&key).filter(|c| c.0 >= reach_all)
                     };
                     // with each one the metal of the spot it stands on (an extractor's; none for the rest): the same spot
                     // every time, found once instead of at every site for every builder
@@ -323,9 +338,9 @@ impl Brain {
                         let _tm = TimeOnDrop::new(self, "tower.behind_miss");
                         let ways = self.raid_ways(r_raid, &path_of);
                         let ids: std::rc::Rc<(f32, Vec<(i32, f32, f32)>)> = std::rc::Rc::new((
-                            d.range_ground,
+                            reach_all,
                             ways.iter()
-                                .filter_map(|w| w.near(at, d.range_ground).map(|near| (w.id, w.spot, near)))
+                                .filter_map(|w| w.near(at, reach_all).map(|near| (w.id, w.spot, near)))
                                 .collect(),
                         ));
                         if !self.budget.cut() {
@@ -333,35 +348,42 @@ impl Brain {
                         }
                         ids
                     });
-                    for (q, spot) in ids
+                    // everything behind out to the reach the answer was kept for (`ids.0`), each with the reach a tower
+                    // needs to hold it: a building, the reach to its way; a tower of ours, that and the reach to it too
+                    for (q, spot, near) in ids
                         .1
                         .iter()
-                        .filter(|x| x.2 <= d.range_ground)
-                        .filter_map(|(i, m, _)| self.world.own.get(i).map(|q| (q, *m)))
-                        .filter(|(q, _)| q.done)
+                        .filter_map(|(i, m, n)| self.world.own.get(i).map(|q| (q, *m, *n)))
+                        .filter(|(q, _, _)| q.done)
                     {
                         let Some(qd) = self.def(q.def).filter(|qd| !qd.mobile) else {
                             continue;
                         };
                         if qd.is_armed() {
-                            if q.pos.d2(&at) <= d.range_ground {
-                                let f = tower(qd);
-                                have = Force {
-                                    dps: have.dps + f.dps,
-                                    hp: have.hp + f.hp,
-                                };
-                            }
+                            kind_dps.entry(qd.id).or_insert_with(|| self.dps_vs(qd, &vs_raid));
+                            behind.push(crate::brain::Behind {
+                                reach: near.max(q.pos.d2(&at)),
+                                armed: true,
+                                def: qd.id,
+                                value: 0.0,
+                                rate: 0.0,
+                                hp: qd.health,
+                            });
                         } else {
-                            covered += 1;
-                            stands.push((q.def, 1.0));
                             let metal = if qd.is_mex() { spot * qd.extracts } else { 0.0 };
                             // and an energy building what it makes over the time left, at the converter's rate as its cost
                             // is: priced at its build cost alone, the base's 8 Solars read `worth=671` against an Incisor
                             // raid, the tower lost to it (v=-6081), and the energy it cost left the commander without its
                             // D-gun (rs214 3:01 decide `tower:armllt@2536,1496 worth=671 have=1207 en=1642`; dead at 8:38)
                             let energy = energy_rate(qd, g).max(0.0) / ev.max(f32::EPSILON);
-                            worth += qd.value(ev) + (metal + energy) * left;
-                            hp += if q.hp > 0.0 { q.hp } else { qd.health };
+                            behind.push(crate::brain::Behind {
+                                reach: near,
+                                armed: false,
+                                def: qd.id,
+                                value: qd.value(ev),
+                                rate: metal + energy,
+                                hp: if q.hp > 0.0 { q.hp } else { qd.health },
+                            });
                         }
                     }
                     // our fighters that reach it before the raid has killed what stands there hold it as a tower does:
@@ -371,20 +393,19 @@ impl Brain {
                     let x = std::rc::Rc::new(crate::brain::TowerSite {
                         lead,
                         next,
+                        first: ran.get() == 1,
                         r_raid,
                         ids,
                         raid,
-                        en,
+                        en: Default::default(),
                         vs_raid,
-                        worth,
-                        have,
-                        hp,
-                        covered,
-                        stands,
-                        kind_dps: kind_dps.into_inner(),
+                        behind,
+                        kind_dps,
                     });
                         if !self.budget.cut() {
-                            self.tower_site.borrow_mut().insert(skey, x.clone());
+                            // the kind's own only where its later raid was worked out; every kind's otherwise
+                            let k = if ran.get() == 2 { opt } else { -1 };
+                            self.tower_site.borrow_mut().insert((k, at.x.to_bits(), at.z.to_bits()), x.clone());
                         }
                         x
                     }
@@ -396,15 +417,34 @@ impl Brain {
                 if site.raid.is_empty() {
                     continue;
                 }
-                let (raid, en, vs_raid, stands) = (&site.raid, site.en, &site.vs_raid, &site.stands);
-                let (hp, covered) = (site.hp, site.covered);
+                let (raid, vs_raid) = (&site.raid, &site.vs_raid);
+                // the raid against this kind alone, once a site
+                let en = *site.en.borrow_mut().entry(opt).or_insert_with(|| self.force_of(raid, &[(opt, 1.0)]).strength());
+                // what of it this kind holds: what stands within its reach, the buildings over the time left once it stands
+                let left = (h - tt - tb).max(0.0);
+                let (mut site_worth, mut site_have, mut hp, mut covered) = (0.0f32, Force::default(), 0.0f32, 0);
+                let mut stands_v: Vec<(i32, f32)> = Vec::new();
+                for e in site.behind.iter().filter(|e| e.reach <= d.range_ground) {
+                    if e.armed {
+                        site_have = Force {
+                            dps: site_have.dps + site.kind_dps.get(&e.def).copied().unwrap_or(0.0),
+                            hp: site_have.hp + e.hp,
+                        };
+                    } else {
+                        covered += 1;
+                        stands_v.push((e.def, 1.0));
+                        site_worth += e.value + e.rate * left;
+                        hp += e.hp;
+                    }
+                }
+                let stands = &stands_v;
                 // the next raider may go elsewhere: what stands here is at stake at the chance that one of the visits to
                 // come, at the rate they came so far, is to a building behind this site, over the time the tower stands
                 let chance = if site.next { 1.0 - (-visit_rate * covered as f32 * (h - tt - tb).max(0.0)).exp() } else { 1.0 };
-                let worth = site.worth * chance;
-                let mut have = site.have;
+                let worth = site_worth * chance;
+                let mut have = site_have;
                 // what stands armed there whether or not a unit of ours comes: the towers, built and begun
-                let mut fixed = site.have;
+                let mut fixed = site_have;
                 let kind_dps = std::cell::RefCell::new(site.kind_dps.clone());
                 let tower = |t: &Def| Force {
                     dps: *kind_dps
