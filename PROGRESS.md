@@ -7,6 +7,27 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-18: the stance reworked (od70-od79, in memory); repeat orders fight-walk (od78 kept)
+
+- **The stance** (`brain/stance.rs`, [stance.md](docs/wiki/stance.md)): every group weighs strike, defend, advance,
+  join, hold and fall back by metal a second over its walk on the ground, one assignment for the side, orders only on
+  change of the group's place. Compared on fixed seeds, rebuilt with the fork's sim fix (trade = metal killed over
+  metal lost, wins and losses against BARb in 36 minutes):
+
+  | version | Comet Catcher, 8 seeds | Canis River, 8 seeds |
+  |---|---|---|
+  | od70f | 0.657 (1 W, 1 L) | 0.431 (2 W, 1 L) |
+  | od76 (repeat orders a plain move) | 0.559 (1 W, 3 L) | 0.404 (2 W, 4 L) |
+  | **od78** (repeat orders a fight-walk) | **0.768 (2 W, 1 L)** | **0.480 (2 W, 3 L)** |
+  | od79 (od78 with the slot test back) | 0.511 (1 W, 4 L) | 0.366 (0 W, 6 L) |
+
+  Churn on both maps, all seeds: od76 0, od78 1, od79 14. od77 (out-reaching guns valued as raids) was taken out at
+  0.583 against 0.695 on 4 Comet Catcher seeds. A builder with no job no longer stops in the fire when safety walks it
+  (od76: armrectr #3590 took 13 orders in 1,671 frames in sim seed_od75_1).
+- **Open, by metal lost:** Catapults kill 14-19k of ours a game from 1,100-1,380 away while squads walk through their
+  fire; the gate's 36-minute game is not won (BARb stands at 36:00; stop gates flee 13:06, stall 16:15, idle 18:17,
+  dear 18:26, spill 32:00), so nothing is stamped.
+
 ## 2026-12-17: a scout's look valued by the unseen ground their first lab can stand on: tried and taken out (sim od68)
 
 Why: in od62, 7 of 20 games never saw a lab of theirs in 36 minutes. In seed 3 the Rovers went five times to

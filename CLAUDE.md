@@ -284,7 +284,8 @@ WHY".
     owner, 2026-12-16: "having MORE than the winners may not be a fault, we will judge on per-game basis");
   - our commander unrecognised or our start refused;
   - the first constructor not boosted by the commander;
-  - a builder running from foes;
+  - a builder running from foes, except to the nearest of our fighters or towers when it gets there alive (owner,
+    2026-12-17: "the fleeing rule is FUCKED", choosing "retreat to cover");
   - no radar by 3:36;
   - any metal thrown away;
   - a second lab of one kind before 32:00.

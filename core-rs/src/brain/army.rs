@@ -283,6 +283,11 @@ pub struct Army {
     pub jams: BTreeSet<i32>,
     pub jam_to: BTreeMap<i32, (i32, i32)>,
     pub pulse_key: Option<usize>,
+    /// the stance's last order to each member (`Brain::stance_order`): a member is told again only when its place moved
+    /// beyond its reach, or its walk ended short
+    pub stance: BTreeMap<i32, super::stance::Told>,
+    /// what each squad (by its lowest member's id) did last round, so `[ANV-STANCE]` tells only a change
+    pub stance_last: BTreeMap<i32, super::stance::Act>,
 }
 
 impl Army {
@@ -2613,7 +2618,7 @@ impl Brain {
     /// extractors and Construction Vehicles past the middle (x 4533-5432 against the line at 4083) and was never
     /// hunted, 7 kills in 86 s, while the army attacked a Light Laser Tower (sim sg_v1a42 f=26252-27903). The buildings
     /// are listed once per ask, each place then weighed against them
-    fn held_ground(&self) -> impl Fn(Vec3) -> bool + use<> {
+    pub(crate) fn held_ground(&self) -> impl Fn(Vec3) -> bool + use<> {
         let (home, enemy_home) = (self.home, self.enemy_home);
         // our buildings, and the sites our builders are taking: a spot we build on is ground we hold, its foe met there by
         // our units as at a building standing. Left out, a raider at a far extractor our Construction Vehicle walked to was
@@ -5314,6 +5319,15 @@ impl Brain {
                 raider |= self.commander(u) == "raid";
                 continue;
             }
+            // a member the stance placed goes on by its place there (`stance_order`): on to it, or patrolling at it once
+            // there. Sent to the body's place by the loop below instead, the 3v3's fighters 52 from it were told to fight
+            // on to it every 4-15 frames (142 `[ANV-CHURN]` lines from `army_rest`, runs/h3v3a)
+            if let Some(t) = self.army.stance.get(&u).copied() {
+                let way = t.place.sub(&t.from);
+                let out = way.scale(self.defs.spacing.sqrt() / way.len2().max(f32::EPSILON));
+                self.stance_order(g, u, t.place, t.goal, out);
+                continue;
+            }
             let Some((at, step)) = self.world.own.get(&u).and_then(|o| self.def(o.def).map(|d| (o.pos, d.speed * (2 * super::SLOW) as f32 / FPS))) else {
                 continue;
             };
@@ -6014,7 +6028,10 @@ impl Brain {
                 )
             }
         };
-        self.army_loop(g, tp, alive, covered, posts, post_rid, carried, notes);
+        // the stance decides the members home in one round (`stance.rs`, 2026-12-17: the owner's "rework the stance";
+        // `army_loop`, the old one body, is no longer run)
+        let _ = (tp, covered, posts, post_rid, carried, notes);
+        self.stance(g, alive);
         self.army_rest(g);
     }
 
@@ -6192,7 +6209,7 @@ impl Brain {
     /// took the whole army - rs059: 168 of 170 decisions were intercepts, n=105 on one Incisor, while their army of
     /// 29029 came on). Each frame takes its share of the passes (`army_share`); a run cut short is kept (`army_run`)
     /// and goes on next frame, the posts given only once it ends
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, dead_code)]
     fn army_loop(
         &mut self,
         g: &mut Game,
@@ -9989,7 +10006,7 @@ type Forming = (Group, Vec3, f32, Vec<(Vec3, f32)>);
 
 /// The share of a disc of radius `u` (where a unit may be) that lies within `reach` of a point `d` from its centre: the
 /// area of the two circles' lens over the disc's area; a unit seen just now (`u` = 0) is in or out.
-fn disc_within(d: f32, u: f32, reach: f32) -> f32 {
+pub(crate) fn disc_within(d: f32, u: f32, reach: f32) -> f32 {
     if u <= f32::EPSILON {
         return if d <= reach { 1.0 } else { 0.0 };
     }

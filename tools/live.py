@@ -1419,7 +1419,8 @@ def stances(run, text, unames=None):
     (`budget=`), of it out of sight (`unknown_m=`), 1 when the decision changed stance or target, 0 when kept] (`[ANV-ARMY]`; strength is sqrt(dps x hp), not metal); raids [t sent, t over, n, of, x, z, target,
     how it ended] (`[ANV-RAIDP]`); hunts [t, def, n] (`[ANV-HUNT]`); com [t, what, detail] (`[ANV-SAFE]` armcom,
     `[ANV-RESCUE]` to, `[ANV-CLOAK]`); flee [t, def] (builders' `[ANV-SAFE]` leave); posts [t, on] (`[ANV-POST]`);
-    econ [t, what is short] (`[ANV-DECIDE]`)."""
+    econ [t, what is short] (`[ANV-DECIDE]`); squads [t, lead, n, x, z, act, to x, to z, target or None, why]
+    (`[ANV-STANCE]`, each group's option when it changed, docs/wiki/stance.md)."""
     # every unit by its in-game name (owner, 2026-12-08: "use fucking real unit names not \"corak\""): Grunt, not corak
     hn = lambda d: (unames or {}).get(d, d)  # noqa: E731
     key = (run, len(text))
@@ -1522,8 +1523,12 @@ def stances(run, text, unames=None):
     for f, n in re.findall(r"\[ANV-POST\] f=(\d+) #\d+ (?:kept|at) \([^)]*\) n=(\d+)", text):
         held[int(f)] = held.get(int(f), 0) + int(n)
     post_hold = [[f // 30, n, body[f]] for f, n in sorted(held.items()) if f in body]
+    squads = [[int(m.group(1)) // 30, int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5)), m.group(6),
+               int(m.group(7)), int(m.group(8)), int(m.group(9)) if m.group(9) else None, m.group(10).strip()[:160]]
+              for m in re.finditer(r"\[ANV-STANCE\] f=(\d+) squad=#(\d+) n=(\d+) at=\((-?\d+),(-?\d+)\) (\w+) "
+                                   r"to=\((-?\d+),(-?\d+)\)(?: #(\d+))?([^\n]*)", text)]
     out = {"army": army, "raids": raids, "hunts": hunts, "com": com, "flee": flee, "stay": stay, "posts": posts, "econ": econ,
-           "names": names, "tree": tree, "post_hold": post_hold}
+           "names": names, "tree": tree, "post_hold": post_hold, "squads": squads}
     _ST.clear()
     _ST[key] = out
     return out

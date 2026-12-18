@@ -9,6 +9,13 @@ threat on itself may instead go to **rescue** a building of ours under fire. A b
 of the job search (`builders()` keeps only builders whose `threat` is 0 and that are not `engaged` in a fight,
 econ.rs:4644).
 
+**Since 2026-12-17** (the owner, after his 3v3 on Lavender Bender where every builder stood under fire till dead: "the
+fleeing rule is FUCKED", choosing "retreat to cover"): a builder that neither fights nor stays for its work leaves only to
+**cover** - the nearest of our fighters or towers (army members and armed buildings) whose fire reaches the place - and
+only when it gets there alive (`t_go` short of `t_die`). With no such cover it stays at its work (the 2026-12-10 rule:
+never run anywhere). The commander keeps its own rule. The leave line carries `to_cover=1 t_go=`, and the `flee` gate
+passes only those.
+
 Why: rs065 (the commander stood 18 s on a lab while one Grunt took it from 3724 hp to 0); rs061 (a Leveler killed it at
 base on a build, and nothing read that it was hit).
 

@@ -51,6 +51,12 @@ def main(run):
             print(f"{m + 1:>4} {', '.join(f'{k} {v:.0f}s' for k, v in st):<28} {last[2]:>3} {mine.get(m) or 0:>6.0f} "
                   f"{(last[8] if len(last) > 8 else 0) or 0:>8.0f} {(last[9] if len(last) > 9 else 0) or 0:>7.0f} "
                   f"{truth.get(m) or 0:>6}")
+    Q = S.get("squads") or []
+    if Q:
+        # each group's option as it changed (`[ANV-STANCE]`): how often each was taken, and the last few
+        print(f"\nGroups' options ({len(Q)} changes):", ", ".join(f"{k} {v}" for k, v in Counter(q[5] for q in Q).most_common()))
+        for q in Q[-8:]:
+            print(f"  {mm(q[0])} #{q[1]} n={q[2]} at ({q[3]},{q[4]}) {q[5]} to ({q[6]},{q[7]}){f' #{q[8]}' if q[8] else ''} {q[9]}")
     print(f"\nRaid parties ({len(S['raids'])}):")
     for r in S["raids"]:
         print(f"  {mm(r[0])}-{mm(r[1]) if r[1] is not None else '...'} {r[2]} of {r[3]} at {r[6]} ({r[4]},{r[5]}): {r[7]}")

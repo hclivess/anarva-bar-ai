@@ -5751,6 +5751,18 @@ impl Brain {
                 army.push(o.pos);
             }
         }
+        // ... and our towers: a builder losing its fight walks to what fights there (owner, 2026-12-17, after his 3v3 on
+        // Lavender Bender where every builder stood under fire till dead, "the fleeing rule is FUCKED", choosing "retreat
+        // to cover": Armada constructor #5708 `stay ... wins=false` 74 times). One point per tower reach, as for the army
+        for o in self.world.own.values().filter(|o| o.done) {
+            let Some(d) = self.def(o.def) else { continue };
+            if d.mobile || !d.is_armed() || d.range_ground <= 0.0 {
+                continue;
+            }
+            if !army.iter().any(|p| p.d2(&o.pos) <= d.range_ground) {
+                army.push(o.pos);
+            }
+        }
         self.threat_settle(g);
         // cloak: who leaves under it this tick; the rest that wear it stop paying for it
         let mut hide: Vec<i32> = Vec::new();
@@ -6770,7 +6782,20 @@ impl Brain {
                                 q.0 == crate::game::CMD_MOVE && q.1.len() >= 3 && Vec3 { x: q.1[0], y: q.1[1], z: q.1[2] }.d2(k) == 0.0
                             }))
                 }).map(|x| x.0);
-                let to = kept.unwrap_or(to);
+                // cover is a place one of our armed units (not a builder, the commander aside) reaches: a fighter's place
+                // kept as the walk's end stops being cover when that fighter walks on, and the walk was then cut short
+                // into a stand half-way and given back to the pick, which sent the builder into the fire again - leave
+                // and stay every 15-45 frames (sim canis_od74_1, armck #2134 f=27480-29115, 13 orders in 1,337 frames).
+                // A kept end that covers nothing now gives way to the best cover found this look
+                let covered_at = |p: &Vec3| {
+                    self.world.own.values().filter(|u| u.done && u.id != o.id).any(|u| {
+                        self.def(u.def).is_some_and(|ud| ud.is_armed() && (!ud.builder || ud.commander) && u.pos.d2(p) <= ud.range_ground)
+                    })
+                };
+                let to = match kept {
+                    Some(k) if covered_at(&k) || !covered_at(&to) => k,
+                    _ => to,
+                };
                 // a builder walking builds nothing (owner, 2026-12-08: "a walking builder is a dead investment" / "it
                 // doesnt produce anything while moving" / "they will just die running from a raid"): it leaves only when
                 // the walk saves it and saving it is worth the work the walk there and back gives up. One that dies on the
@@ -6823,11 +6848,23 @@ impl Brain {
                     );
                     ("stay", o.pos)
                 } else {
-                    // no unit of ours walks away from a fight (owner, 2026-12-10, his game on Comet Catcher: two Grunts
-                    // took the base while every builder and the commander ran, 282 `[ANV-SAFE]` lines in 6 minutes, "WHY
-                    // DONT THEY REACT WITH AN LLT AND INSTEAD EVERYONE RUNS. COMPLETELY FUCKING REMOVE THAT FLEEING
-                    // MECHANIC"): it stays at its work, and what answers the raider is the pick (a tower, the army)
-                    ("stay", o.pos)
+                    // a builder losing its fight goes to cover - the nearest of our fighters or towers that kills its
+                    // chasers there (`after` short of its seconds left) - when it gets there alive (`t_go` short of
+                    // `t_die`); with no such cover it stays at its work. The owner, 2026-12-17, after his 3v3 on Lavender
+                    // Bender: "the fleeing rule is FUCKED", choosing "retreat to cover" - with no walk at all, every
+                    // builder stood under fire till dead (Armada constructor #5708 `stay ... wins=false` 74 times, team
+                    // 1 down from 4 builders to 1 by 5:00). Running anywhere stays out (owner, 2026-12-10, Comet Catcher:
+                    // two Grunts took the base while every builder and the commander ran, "WHY DONT THEY REACT WITH AN
+                    // LLT AND INSTEAD EVERYONE RUNS"): the walk is only ever to what fights, and the raider is answered by
+                    // the pick (a tower) and the army's intercept, which guards our builders. The commander keeps its own
+                    // rule above: its death ends the game
+                    let covered = to.d2(&o.pos) > 0.0 && covered_at(&to);
+                    if com.is_none() && covered && t_go < t_die {
+                        cover_why += &format!(" to_cover=1 t_go={t_go:.1}");
+                        ("leave", to)
+                    } else {
+                        ("stay", o.pos)
+                    }
                 }
             };
             if what == "stay" {
@@ -6839,9 +6876,13 @@ impl Brain {
                 }
                 // a walk out it was on ends here: the pick gives it its work again instead of the move it carried. Only
                 // the walk is stopped: a job it holds is not the walk's order
+                // - except one with no job: stopped, it stood idle in the fire, the pick sent it to a wreck there and
+                // safety walked it out again, stopped 15 frames on as the raiders it saw went from 1 to 3 (sim
+                // seed_od75_1, armrectr #3590 f=28380-29241: leave, stop, reclaim, stop, 13 orders in 1,671 frames).
+                // Standing produces nothing for it; the walk on to cover may still save it, so it keeps its walk
                 if self.leave_to.contains_key(&id) {
-                    if o.job == Job::None && self.commander(id) == "safe" {
-                        self.stop_unit(g, id, "safe");
+                    if o.job == Job::None && self.commander(id) == "safe" && (g.order_on_way(id) || g.unit_order_count(id) > 0) {
+                        continue;
                     }
                     left.push((id, None));
                 }

@@ -28,7 +28,10 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              winner's (stats minute by minute, both build orders); a failure without it fails here
     flee     "LOGIC GATE FAIL WHEN BUILDERS START RUNNING FROM TWO GRUNTS" (the owner, 2026-12-10, their Comet Catcher game:
              every builder and the commander ran while two Grunts took the base): any builder of ours ordered away
-             from foes (`[ANV-SAFE] ... leave`); a raider is answered where it stands (a tower, the army), never by running
+             from foes (`[ANV-SAFE] ... leave`) but to cover it reaches alive; a raider is answered where it stands (a
+             tower, the army), never by running. Narrowed by the owner, 2026-12-17 ("the fleeing rule is FUCKED", choosing
+             "retreat to cover" after his 3v3 where every builder stood till dead): a leave marked `to_cover=1` with its
+             walk `t_go` short of `t_die` - to the nearest of our fighters or towers - passes
     churn    "add a gate that will slap you over fingers when you add more than 10 commands per minute - make it end the
              game instatnly, hard gate" (the owner, 2026-12-11): any `[ANV-CHURN]` line, an 11th order to one unit of
              ours inside a game minute (`Game::order`; a lab's unit queue is not counted). The sim tells it and plays on
@@ -464,7 +467,8 @@ class Watch:
                     self.fail("apart", int(m.group(2)) // 30, "a unit was given work with no plan of the side made",
                               f"{m.group(1)} {m.group(3)}"[:200])
             m = FLEE.search(line)
-            if m:
+            cover = m and re.search(r"t_die=([\d.]+).*to_cover=1 t_go=([\d.]+)", line)
+            if m and not (cover and float(cover.group(2)) < float(cover.group(1))):
                 self.fail("flee", int(m.group(1)) // 30, f"{m.group(2)} #{m.group(3)} ran from foes",
                           m.group(0)[:200])
             m = START.search(line)

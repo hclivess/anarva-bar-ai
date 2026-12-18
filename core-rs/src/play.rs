@@ -1357,6 +1357,11 @@ impl Play {
                     .unwrap_or(t as i32)
             })
             .collect();
+        // teams sharing an allyteam on the tape (g8v8b: teams 0-7 all allyteam 0) played in memory as allies, the two
+        // commanders started 1,200 elmos apart in one box and never fought; a game in memory is one side a team, as
+        // every real 1v1's script sets it (`[teamN] allyteam=N`), so each team then its own allyteam and box
+        let distinct = ally.iter().collect::<std::collections::BTreeSet<_>>().len() == ally.len();
+        let ally: Vec<i32> = if distinct { ally } else { (0..teams as i32).collect() };
         let map_h = facts.n("Map_getHeight") as f32 * SQ;
         let heights: Vec<f32> = facts.arr_prefix("Map_getCornersHeightMap 1 ").iter().map(|x| *x as f32).collect();
         let hw = (map_w / SQ) as usize + 1;
@@ -5495,6 +5500,19 @@ impl Play {
                 .fold(0.0f32, f32::max) as f64
                 * 255.0),
             "UnitDef_WeaponMount_getMaxAngleDif" => self.facts.get(key).cloned().unwrap_or_else(|| n(-1.0)),
+            // the count of weapon defs, a fixed fact: the tape's answer, or - a tape from before the core asked it (the
+            // Hooked, Supreme Isthmus and All That Glitters tapes) - one past the highest weapon def it names (the engine's
+            // ids run 0..count; v1a29 recorded 858 and names 0..857). Unanswered, hosted BARb read its weapon table from
+            // a null pointer at start (`FAULT 0xc0000005 at hosted AI +0x276c` after `WeaponDef_isShield 10`, hv001)
+            "getWeaponDefs" => self.facts.get(key).cloned().unwrap_or_else(|| {
+                let top = self
+                    .facts
+                    .prefixed("WeaponDef_")
+                    .filter_map(|(k, _)| k.split(' ').nth(1)?.parse::<i32>().ok())
+                    .max()
+                    .unwrap_or(-1);
+                n((top + 1) as f64)
+            }),
             "UnitDef_WeaponMount_getMainDir" => self.facts.get(key).cloned().unwrap_or_else(|| a(&[0.0, 0.0, 1.0])),
             _ => {
                 // a fixed fact: the tape's answer (the team's own rules read as team 0's)

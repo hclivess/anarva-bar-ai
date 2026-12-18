@@ -11,6 +11,7 @@ pub mod ground;
 pub mod jobs;
 pub mod memo;
 pub mod sim;
+pub mod stance;
 pub mod site;
 pub mod start;
 
