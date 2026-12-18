@@ -1039,10 +1039,6 @@ impl Defs {
             })
             .sum()
     }
-    /// The longest reach of a's weapons that can hit t. A bomb has none: the engine releases it over the target, so the
-    /// bomber flies to what it hits whatever its weapon's range reads (rs089: a Crasher read as unable to fire on a
-    /// Thunderbird - its range is shorter than the bomb's - `f=9870 corcrash #24554 ... us=248 them=0`, and three
-    /// Crashers killed both Thunderbirds, the Banshee and the Construction Aircraft by 6:00)
     /// The weapons of `a` that can hurt `t` where it stands (as `range_vs` counts them)
     pub fn can_hit<'a>(&self, a: &'a Def, t: &'a Def) -> impl Iterator<Item = &'a Weapon> + 'a {
         a.weapons.iter().filter(move |w| {
@@ -1071,6 +1067,10 @@ impl Defs {
             .fold(0.0, f32::max)
     }
 
+    /// The longest reach of a's weapons that can hit t. A bomb has none: the engine releases it over the target, so the
+    /// bomber flies to what it hits whatever its weapon's range reads (rs089: a Crasher read as unable to fire on a
+    /// Thunderbird - its range is shorter than the bomb's - `f=9870 corcrash #24554 ... us=248 them=0`, and three
+    /// Crashers killed both Thunderbirds, the Banshee and the Construction Aircraft by 6:00)
     pub fn range_vs(&self, a: &Def, t: &Def) -> f32 {
         a.weapons
             .iter()

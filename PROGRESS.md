@@ -31,6 +31,12 @@ and [TACTICS.md](TACTICS.md).
   Catapult kills of ours rose 102 to 146 (0.520 and 0.422). We hear the Catapults (`[ANV-HEARD] read as corcat by its
   weapon`); the lab's answer is next: the Merl is dropped as `outclassed` by their tier-3 units, and Titans were 27,000
   of the 80,498 the Catapults killed in sim gate od78.
+- **od82, aircraft `outclassed` only by kinds that can hit air**: tried and taken out. Over 20 Comet Catcher seeds it
+  made 33 bombers against od78's 8, but Catapult kills of ours were 335 against 356 and the trade 0.566 against 0.684
+  (5 W 6 L against 4 W 7 L). On 8 seeds it had looked like a halving (46 against 102): per seed the trade spreads
+  0.20-1.47 (sd about 0.4), so 8 seeds judge nothing finer than about 0.3 and od80/od81 verdicts are within that too.
+  The hosted BARb crashed at `+0x2ec596` on seed_od78_13 and canis_od82_7 (FAULT 0xc0000005); those seeds are
+  unfinished.
 - **Open, by metal lost:** Catapults kill 14-19k of ours a game from 1,100-1,380 away while squads walk through their
   fire; the gate's 36-minute game is not won (BARb stands at 36:00; stop gates flee 13:06, stall 16:15, idle 18:17,
   dear 18:26, spill 32:00), so nothing is stamped.
