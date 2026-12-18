@@ -37,6 +37,17 @@ and [TACTICS.md](TACTICS.md).
   0.20-1.47 (sd about 0.4), so 8 seeds judge nothing finer than about 0.3 and od80/od81 verdicts are within that too.
   The hosted BARb crashed at `+0x2ec596` on seed_od78_13 and canis_od82_7 (FAULT 0xc0000005); those seeds are
   unfinished.
+- **od86, a lab refuses kinds whose frame its yard's fire outgrows, once a frame was killed unfinished there**: kept.
+  A lab whose last frame died unfinished in its footprint (`yard_shot`, let go when it finishes a unit) weighs the dps
+  of their guns in reach of the yard against the frame's health growth (health times build power over build time) and
+  refuses a kind that would die unfinished, before the energy check. 20 seeds per map against od78: Comet Catcher 0.624,
+  3 W 1 L against 0.684, 4 W 7 L; Canis River 0.483, 4 W 9 L against 0.475, 3 W 9 L. Mobile metal dead where it was
+  begun, per game: 270 against 1,196 and 1,634 against 2,397. Two steps before it were taken out:
+  - od84 asked the fire after the energy: the idle lab's least-lost fallback then executed energy-refused kinds
+    unasked, and the Experimental Gantry restarted 48 Razorbacks under Karganeths (canis_od84_10, yard deaths 10,005
+    a game on Canis River);
+  - od85 asked it on every yard, counting every gun in reach as firing on the frame: a lone raider near a Bot Lab
+    refused its defenders, Canis River 0.358, 1 W 16 L.
 - **od83, od80's hunt of their armed units off our ground with od82's aircraft let out**: tried and taken out. On 20
   Comet Catcher seeds Catapults killed doubled (30 against 15, by Titans 10 and Mortar Trucks 7, none by aircraft) and
   their kills of ours fell (263 against 356), trade 0.698 against 0.684 but 2 W 4 L against 4 W 7 L; on 20 Canis River

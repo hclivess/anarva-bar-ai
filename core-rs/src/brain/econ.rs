@@ -13013,6 +13013,34 @@ impl Brain {
             if !d.mobile {
                 continue;
             }
+            // a unit whose frame their guns in reach of the yard hurt faster than it grows is not started: a frame's
+            // health grows at the unit's health over its build time, so fire above that rate kills it unfinished
+            // however long the lab works, and every restart throws away what it had spent. Started over and over, the
+            // Experimental Gantry put 21 Lunkheads in its yard in 35 s with Reapers and Parrows standing at it, each
+            // killed where it was begun (sim canis_od78_15 f=58296-59341), and units of ours died where they were
+            // begun for 1,338 metal a game on Comet Catcher (Merls) and 2,597 on Canis River (20 seeds each, od78). Asked before the energy: a unit refused for energy is still the
+            // least lost one an idle lab makes (`least`), and the gantry restarted 48 Razorbacks under Karganeths that way
+            // (sim canis_od84_10 f=49515-49900, `execute armraz unpaid`)
+            // Weighed only on a yard whose last frame was killed unfinished (`yard_shot`): every gun in reach counted as
+            // firing on the frame, a lone raider near a Bot Lab refused its defenders, and Canis River went 1 W 16 L
+            // against 3 W 9 L (od85, 20 seeds)
+            if lid.is_some_and(|l| self.yard_shot.contains_key(&l)) {
+                let grow = d.health * power / d.build_time.max(f32::EPSILON);
+                let fire: f32 = self
+                    .world
+                    .enemies
+                    .values()
+                    .filter_map(|e| {
+                        self.def(e.def)
+                            .filter(|f| f.is_armed() && e.pos.d2(&lpos) <= f.range_ground)
+                            .map(|f| self.defs.dps(f, d))
+                    })
+                    .sum();
+                if fire > grow {
+                    scout_note += &format!("{}:shot{fire:.0}>{grow:.0},", d.name);
+                    continue;
+                }
+            }
             // a unit that would empty the energy store while the lab makes it is not started (`e_decide`: its draw
             // against the forecast's store each second, every other job counted): the lab draws its full rate whatever
             // comes in, and the shortage is shared by every draw (Recoil AddBuildPower) - the builders' energy jobs too,

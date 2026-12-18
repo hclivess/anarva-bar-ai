@@ -767,6 +767,9 @@ pub struct Brain {
     /// factory -> (frame its current order was given, the unit ordered)
     /// lab -> (frame, unit ordered, what one metal put into it turns into)
     pub fac_order: BTreeMap<i32, (i32, i32, f32)>,
+    /// lab -> the frame its last unit's frame was killed unfinished in its yard; let go when the lab finishes a unit or
+    /// dies (`lab_picks`: the fire on its yard is weighed only while it stands)
+    pub yard_shot: BTreeMap<i32, i32>,
     /// lab -> its next unit, queued behind the one in its yard (as `fac_order`, which it becomes when that one is done):
     /// chosen once the lab has begun the one before (`factories`), so the forecast holds its draw a unit ahead
     pub fac_next: BTreeMap<i32, (i32, i32, f32)>,
@@ -1707,6 +1710,7 @@ impl Brain {
             h: 0.0,
             now: 0.0,
             fac_order: BTreeMap::new(),
+            yard_shot: BTreeMap::new(),
             fac_next: BTreeMap::new(),
             lab_gap: BTreeMap::new(),
             lab_prey: BTreeMap::new(),
@@ -4436,7 +4440,21 @@ impl Brain {
         let Some(d) = self.def(def).cloned() else {
             return;
         };
-        // a lab's unit done: its next one's gap starts here (`lab_gap`)
+        // a lab's unit done: its next one's gap starts here (`lab_gap`); a yard that finishes a unit is no longer shot
+        if d.mobile {
+            let at = self.world.own.get(&u).map(|o| o.pos);
+            let done: Vec<i32> = self
+                .yard_shot
+                .keys()
+                .copied()
+                .filter(|l| {
+                    self.world.own.get(l).zip(at).is_some_and(|(lo, a)| lo.pos.d2(&a) <= self.def(lo.def).map_or(0.0, |ld| ld.radius))
+                })
+                .collect();
+            for l in done {
+                self.yard_shot.remove(&l);
+            }
+        }
         if d.mobile {
             if let Some((lab, e)) = self.lab_gap.iter_mut().find(|e| e.1.0 == u) {
                 e.1 = g.frame;
@@ -5282,6 +5300,22 @@ impl Brain {
             // and a frame lost unfinished, said apart: the `duplab` gate read the Advanced Bot Lab begun at 13:48 as a
             // second while the first, a frame, died at 13:42 (sim gate 2026-12-11)
             g.log(&format!("[ANV] lost frame {} t={}s", name, g.frame / FPS as i32));
+        }
+        // a frame of ours killed unfinished in a lab's footprint (where a lab begins its units: Razorbacks 42 from the
+        // gantry's centre, sim canis_od84_10): the lab whose order it was had its yard shot (`yard_shot`); the lab itself
+        // lost lets its mark go
+        self.yard_shot.remove(&u);
+        if let Some(o) = self.world.own.get(&u).filter(|o| !o.done) {
+            let (def, at) = (o.def, o.pos);
+            let lab = self
+                .fac_order
+                .iter()
+                .filter(|(l, x)| x.1 == def && self.world.own.get(l).is_some_and(|lo| lo.pos.d2(&at) <= self.def(lo.def).map_or(0.0, |ld| ld.radius)))
+                .map(|(&l, _)| l)
+                .next();
+            if let Some(l) = lab {
+                self.yard_shot.insert(l, g.frame);
+            }
         }
         // a party member lost: the rest may be standing at the leg waiting for it (asked after it leaves our units)
         let gather = self.army.raid.contains_key(&u);
