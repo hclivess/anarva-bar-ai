@@ -316,10 +316,12 @@ impl Brain {
                 let rate = gain / (walk + fi.secs).max(f32::EPSILON);
                 if best.as_ref().is_none_or(|b| rate > b.0) {
                     let why = format!(
-                        "rate={rate:.1} gain={gain:.0} walk={walk:.0}s fight={:.0}s ours={:.0} theirs={:.0}",
+                        "rate={rate:.1} gain={gain:.0} walk={walk:.0}s fight={:.0}s ours={:.0} theirs={:.0} lost={:.0} killed={:.0}",
                         fi.secs,
                         fi.ours.strength(),
-                        fi.theirs.strength()
+                        fi.theirs.strength(),
+                        fi.lost,
+                        fi.killed
                     );
                     best = Some((rate, act, p, why));
                 }
@@ -409,6 +411,11 @@ impl Brain {
                         _ => String::new(),
                     }
                 ));
+                // a fight sent says who went, so its forecast is closed with what they lost (`tools/fight_close.py`)
+                if matches!(act, Act::Strike(_) | Act::Defend(_)) {
+                    let ids: Vec<String> = s.members.iter().map(|m| m.to_string()).collect();
+                    lines.push(format!("[ANV-SENT] f={f} squad=#{key} members={}", ids.join(",")));
+                }
             }
         }
         self.army.stance_last = acts.iter().map(|(i, a, _, _)| (squads[*i].members[0], *a)).collect();

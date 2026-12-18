@@ -299,6 +299,9 @@ WHY".
     other divergence"). `gate.py` refuses while the newest real games diverge; the answer is in the world model.
   - any builder killed within its job's own seconds after a pick that priced its death there at none (`priced`; a
     forecast closed with what happened; owner, 2026-12-18: "add any new gates you think might be worth it").
+  - any army fight forecast closed against what happened (owner, 2026-12-18, of closing them: "write gates around it"):
+    a fight sent as won that lost more than it killed and more than forecast (`misjudged`), the game's fights forecast
+    as a gain losing more than they killed (`overrated`), a fight sent without who went (`unclosed`).
   - any game minute over the leanness limits in the game's own `[ANV-TIME] jobs` lines, real or memory (`lean`).
   - the army against the same-map winners at the same minute and stake (owner, 2026-12-18: "add as many new gates as
     needed"): metal killed for metal lost (`trade`), any fighting kind's (`kind`), a kind of theirs paid for many times

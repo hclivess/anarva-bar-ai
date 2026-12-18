@@ -142,6 +142,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import composition  # noqa: E402
+import fight_close  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB = os.path.join(ROOT, "runs", "replays.db")
@@ -168,7 +169,7 @@ INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "lean", "trade", "kind", "paid", "still", "recurring")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "trade", "kind", "paid", "still", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -779,6 +780,7 @@ def check(path, mapname=MAP, back=False):
             w.fail("idle", f // 30, "a unit with nothing to do", f"f={f} u={u} {what} idle {span / 30:.0f} s (capture)")
     diverged(w, os.path.dirname(path))
     priced(w, text, os.path.dirname(path))
+    forecast(w, text)
     lean(w, text)
     army_gates(w, os.path.dirname(path), mapname)
     still(w, text, mapname)
@@ -879,6 +881,43 @@ def priced(w, text, g00):
             w.fail("priced", dead[u] // 30, "a builder killed on a job priced at no risk",
                    f"f={f} u={u} {tag.lower()} {rest[:160]} ... dead at f={dead[u]}")
             return
+
+
+def forecast(w, text):
+    """The army's fight forecasts closed with what happened (`tools/fight_close.py`; CLAUDE.md: "Close every forecast with
+    what happened"; owner, 2026-12-18, of closing them: "write gates around it"). Gate od103 11:12: a squad of 23 sent
+    to defend with `ours=7942 theirs=6028`, a won fight, lost 1,333 metal to Rogues and Thugs in 30 s, and the 2:1 army
+    lead of 12:00 was gone by 16:00 with nothing to say the forecast was wrong.
+    - `unclosed`: a fight sent that can't be closed: the stance said its forecast (`lost=`) but not who went
+      (`[ANV-SENT]`);
+    - `misjudged`: the first fight sent for a gain (its forecast kills over its forecast losses) that lost more than it
+      killed there and more than its forecast losses: a won fight that went the other way. Not "more than the gain it
+      promised": the forecast kills ran at 0.26 times what was killed (sim fc_od104, 4 seeds, 127 fights), so that
+      margin let a squad of 44 losing 911 for 463 pass (fc_od104_3 13:00);
+    - `overrated`: the game's fights together, forecast as a gain, lost more than they killed."""
+    xs = fight_close.close_text(text)
+    if not xs:
+        return
+    for x in xs:
+        if not x["said"]:
+            w.fail("unclosed", x["f"] // 30, "a fight sent without who went, its forecast never closed",
+                   f"f={x['f']} squad=#{x['squad']} {x['act']} #{x['target']}: no [ANV-SENT] line")
+            break
+    for x in xs:
+        if x["f_killed"] > x["f_lost"] and x["lost"] > x["killed"] and x["lost"] > x["f_lost"]:
+            w.fail("misjudged", x["f"] // 30, "a fight sent for a gain that lost more than it killed",
+                   f"f={x['f']} squad=#{x['squad']} n={x['n']} {x['act']} #{x['target']} ours={x['ours']} "
+                   f"theirs={x['theirs']}: forecast lost {x['f_lost']} killed {x['f_killed']}, happened lost "
+                   f"{x['lost']:.0f} killed {x['killed']:.0f}, by {','.join(x['by']) or '-'}")
+            break
+    fl = sum(x["f_lost"] for x in xs)
+    fk = sum(x["f_killed"] for x in xs)
+    al = sum(x["lost"] for x in xs)
+    ak = sum(x["killed"] for x in xs)
+    if fk > fl and al > ak:
+        # judged at the game's end: the second of the last fight sent
+        w.fail("overrated", xs[-1]["f"] // 30, "the army's fights, forecast as a gain, lost more than they killed",
+               f"{len(xs)} fights: forecast lost {fl} killed {fk}, happened lost {al:.0f} killed {ak:.0f}")
 
 
 def lean(w, text):
