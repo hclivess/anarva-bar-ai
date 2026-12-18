@@ -292,6 +292,13 @@ Rocketeer pass it.
 `scout=` (rs160, rs258). An idle lab logs `[ANV-FAC] f= idle <lab> #id pM= m=+/s e=+/s build_e= | picks scout=`
 (econ.rs:7986) once when it stops and again when its best pick changes (`fac_idle`, rs259).
 
+**A yard under fire** (od86): once a frame of a lab's dies unfinished in its footprint (`yard_shot`, `on_destroyed`;
+let go when the lab finishes a unit or dies), the lab refuses each kind whose frame the dps of their guns in reach of
+the yard outgrows (health times build power over build time), before the energy check, so the idle fallback never takes
+it either. The `scout=` note lists each one as `name:shotFIRE>GROW`. Before it, Canis River lost 2,397 metal a game of
+mobile units where they were begun (sim canis_od84_10: the Experimental Gantry restarted 48 Razorbacks under
+Karganeths); with it 1,634, and 270 against 1,196 on Comet Catcher (20 seeds each).
+
 **Eaten when idle** (`[ANV-EAT]`): an idle lab, or a turret with no order left (its last order given more than
 `order_delay` ago), is reclaimed into its metal when the store has room for it, our mobile builders can put it back up
 within the horizon, and metal binds (`pM > 1`): at pM 1 its metal buys no more than it is, and the trade only gives
