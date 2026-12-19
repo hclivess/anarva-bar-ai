@@ -7,6 +7,24 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-19: 436c147 (raid stake + lab doors), real: 3 of 4 won (v1a73-v1a76); labs bought on fighters they refuse
+
+- **v1a73 loss at 43:51 (a Goliath on the Commander); v1a74 win at 60:02, v1a75 win at 47:00, v1a76 win at 48:29.**
+  Installed without the gate stamp on the owner's word ("Install, play 4"). eb31df2 had won 0 of 4. Trade 0.20, 0.54,
+  1.00, 1.04 metal killed for metal lost. BARb opened with a Bot Lab in v1a75-v1a76, a Vehicle Plant in v1a69-v1a74.
+  v1a73 lost 62k to nukes (no Anti-Nuke, never priced) and 46k of air to anti-air; v1a75-v1a76 took no such loss.
+- **Lab doors held** in all four: no lab in another's door. **The raid stake** acted in v1a74 and v1a76 (the first
+  Blitz done at 2:09-2:18, 2 constructors before it) and not in v1a73 and v1a75 (3:28-3:40, 5 before it). Raiders met
+  before harm to 12:00: 13%, 27%, 13%, 20%, against the 3 Comet Catcher winners' 35-48%; `slow` and `raided` fire in all
+  four. Extractor picks still priced a raider in sight at risk 0 (`priced` in v1a74-v1a76). The start stall did not
+  move: 151-177 s with the metal store under 50 in 1:00-5:00.
+- **Labs eaten by our own reclaim:** 9-17 a game, the soonest 11-50 s after done; the 17 captured 1v1 winners ate at
+  most 2, the soonest 63 s after. A new stop gate, `eaten`, judges it (fires on v1a71-v1a76; counts reclaims only, not
+  v1a75's Vehicle Plant killed by our own Commander's D-gun at 7:05). The cause: a builder's lab pick took its split's
+  fighter without the `outclassed` filter the lab's own pick and `fight_of` apply. The Aircraft Plant was bought on
+  Banshees (v1a74 f=35869 `split=armap 5xarmca +armkam`, v=1657), read idle on `armkam:outclassed`, eaten 9 s after it
+  was done and bought again. Next: the filter on the split's fighter, judged in memory on 4 seeds against the base.
+
 ## 2026-12-19: the start stall in real games (v1a69-): the lab's pace at the metal share it is paid; labs kept off our labs' doors
 
 - **Why not the od119 code.** gate.py's 36-minute memory game lost (od119 at 24:48; od118 no win either), so nothing
