@@ -309,6 +309,8 @@ WHY".
   - raids on our half met only after they harmed, under every same-map winner's share met first (`slow`), and raids
     that harmed us and were never met, over every winner's (`raided`; owner, 2026-12-19: "add a gate around slow
     reaction and lack of reaction").
+  - our own labs reclaimed by us, sooner after their finish or more of them than any same-map winner's (`eaten`;
+    v1a74 ate 13, one Aircraft Plant as soon as it was done, while builders ordered it again).
   - any decision-gate fault found again in at least half of the game's peers: its batch's other seeds, or the 10 real
     games before it (`recurring`; owner, 2026-12-18: "especially add gates on recurring issues").
 

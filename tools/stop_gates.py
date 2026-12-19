@@ -124,6 +124,10 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              4-21% before harm to 12:00, the 3 Comet Catcher winners 35-48%
     raided   raids never answered: the share of those raiders that harmed us and were not met by the minute's end, over
              every such winner's, by more than 20% (v1a69 10 of 20, v1a72 7 of 24 at 12:00; the winners 2-7%)
+    eaten    our own labs reclaimed by us: one sooner after its finish than any same-map winner's soonest, less 20%, or
+             more of them by a minute than any winner lasting as long had, by more than 20% (deep capture's killer team;
+             a memory truth's `reclaimed` lines). v1a71-v1a74 ate 9-13 labs, 1-5 within a minute of done (v1a73: a
+             Vehicle Plant 21 s after it was done); the 17 captured 1v1 winners at most 2, the soonest 63 s
     recurring  a fault of the decision gate (not a stop gate itself) found in this game and in at least half of its peers
              (a memory game's the other seeds of its batch, a real game's the 10 real games before it; 4 peers at
              least): a fault that comes back is one never fixed (the owner, 2026-12-18: "especially add gates on
@@ -178,7 +182,7 @@ INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "trade", "kind", "paid", "still", "slow", "raided", "recurring")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -794,6 +798,7 @@ def check(path, mapname=MAP, back=False):
     army_gates(w, os.path.dirname(path), mapname)
     still(w, text, mapname)
     raids(w, os.path.dirname(path), mapname)
+    eaten(w, os.path.dirname(path), mapname)
     recurring(w, path)
     return sorted(w.fails.values(), key=lambda x: x["secs"])
 
@@ -1198,6 +1203,64 @@ def raids(w, g00, mapname):
                    f"{mm}:00 {free} of {n} raiders on our half harmed and not met ({free / n:.0%}); the winners' highest "
                    f"{top:.0%} of {len(peers)} with as many raiders, more {room:.0%}")
         if "slow" in w.fails and "raided" in w.fails:
+            return
+
+
+LAB = re.compile(r"^(arm|cor|leg)(lab|vp|ap|hp|fhp|avp|alab|aap|asy|sy|gant|shltx|amsub|plat|apt3|gantuw|shltxuw)$")
+_EATEN = {}
+
+
+def labs_eaten(g00=None, rid=None, team=0):
+    """Our labs reclaimed by our own side: [(done frame, eaten frame, kind)], from a memory truth's `done` and
+    `reclaimed` lines or the deep capture's killer team"""
+    if rid is None:
+        done, out = {}, []
+        for ln in open(os.path.join(g00, "truth.txt"), encoding="utf-8", errors="replace"):
+            p = ln.split()
+            if len(p) >= 5 and p[0] == "done" and p[2] == str(team) and LAB.match(p[4]):
+                done[p[3]] = int(p[1])
+            elif len(p) >= 8 and p[0] == "reclaimed" and p[2] == str(team) and p[7] == str(team) and p[3] in done:
+                out.append((done[p[3]], int(p[1]), p[4]))
+        return out
+    d = sqlite3.connect(f"file:{DEEP}?mode=ro", uri=True)
+    q = ("select done_f, died_f, def from d_unit where replay_id=? and team=? and killer_team=? and done_f is not null "
+         "and died_f is not null")
+    return [r for r in d.execute(q, (rid, team, team)) if LAB.match(r[2])]
+
+
+def eaten(w, g00, mapname):
+    """`eaten`: our own labs reclaimed by us, more of them by a minute than any same-map winner had, or one sooner after
+    its finish than any winner's ever was (v1a74: 13 labs eaten, 5 within a minute of done, an Aircraft Plant 1 s after
+    it was finished, while builders ordered the same labs again; the 17 captured 1v1 winners ate at most 2, the soonest
+    63 s after done; owner, 2026-12-18: "add any new gates you think might be worth it")"""
+    if not os.path.isfile(DEEP):
+        return
+    team = (our_teams(g00) or [0])[0]
+    if os.path.isfile(os.path.join(g00, "truth.txt")):
+        mine = labs_eaten(g00=g00, team=team)
+    else:
+        mine = labs_eaten(rid="ours-" + os.path.basename(os.path.dirname(os.path.abspath(g00))), team=team)
+    if not mine:
+        return
+    if mapname not in _EATEN:
+        _EATEN[mapname] = [(mins, labs_eaten(rid=rid, team=t)) for rid, t, mins in winner_games(mapname)]
+    wins = _EATEN[mapname]
+    room = COMP_ROOM
+    lives = [b - a for _, e in wins for a, b, _ in e]
+    soon = min(lives) if lives else None
+    for a, b, kind in sorted(mine, key=lambda x: x[1]):
+        if soon is not None and b - a < soon * (1 - room):
+            w.fail("eaten", b // 30, "a lab of ours reclaimed by us sooner after its finish than any same-map winner's",
+                   f"{clock(b // 30)} {kind} eaten {(b - a) / 30:.0f} s after it was done; the winners' soonest "
+                   f"{soon / 30:.0f} s, less {room:.0%}")
+            return
+        t = b
+        n = sum(1 for x in mine if x[1] <= t)
+        peers = [sum(1 for x in e if x[1] <= t) for mins, e in wins if (mins or 0) * 60 >= t / 30]
+        if peers and n > max(peers) * (1 + room):
+            w.fail("eaten", t // 30, "more of our labs reclaimed by us than any same-map winner's",
+                   f"{clock(t // 30)} {n} labs eaten by our own side (the last a {kind}); the winners' most {max(peers)} "
+                   f"of {len(peers)} lasting as long, more {room:.0%}")
             return
 
 
