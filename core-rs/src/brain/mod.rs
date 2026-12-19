@@ -383,11 +383,12 @@ pub struct Brain {
     pub site_ok: std::cell::RefCell<BTreeMap<i32, ((u64, u64, usize, u64), Vec3, Vec3)>>,
     /// `walls_any`'s answers (`walls_kept`): the hash of our grounds (`own_bodies`) last seen and those grounds, and per
     /// walker widths and footprint the answer with the ground it read. A pocket is a fact of those grounds and the
-    /// footprint alone, so it is asked again only when a ground within its reach came or went; the same Construction
+    /// footprint alone, so it is asked again only when a ground came or went where its flood could read otherwise (gone:
+    /// within its reach; added: on the squares it read, or moving its window, `site::WallRead`); the same Construction
     /// Turret site was flood-filled 15 times a search, 10 ms each, 20-odd searches in a row with the base unchanged (vs99
     /// replayed 11:00-16:00: 1,026 ms of site searches at 15:00, `found=Some((1672, 3768))` every time). Bounded by the
     /// sites tried about the grounds we hold
-    pub wall_seen: std::cell::RefCell<(u64, Vec<site::Rect2>, std::collections::HashMap<(u64, [u32; 4]), (bool, site::Rect2)>)>,
+    pub wall_seen: std::cell::RefCell<(u64, Vec<site::Rect2>, std::collections::HashMap<(u64, [u32; 4]), (bool, site::Rect2, Option<site::WallRead>)>)>,
     /// per (def, x, z, facing), with the radius it was searched to (`build_site`)
     pub site_cache: memo::Memo<SiteKey, (f32, Option<Vec3>)>,
     /// the engine's closest build sites kept past their frame, each with the frame it was found: valid while nothing

@@ -117,8 +117,41 @@ pub fn chain_window(blocks: &[Rect2], new: Rect2, wf: f32) -> Rect2 {
 /// its chain holds every narrower one's, and a wider window reads a pocket's edge as truly as a narrower one. Built per
 /// width, they were most of a 0.5-1 ms test in a packed base (vs99 replayed 16:00: `walls=22/23` of a 43 ms frame)
 pub fn walls_any(blocks: &[Rect2], new: Rect2, ws: &[i32]) -> bool {
-    let Some(&wmax) = ws.iter().filter(|&&w| w > 0).max() else {
+    walls_read(blocks, new, ws).0
+}
+
+/// What one `walls_any` answer read of the ground: the chain's window (before its margin) at the joining distance `wf`,
+/// and the box of the squares whose blocking it tested. The flood is a fixed walk of the window over those squares, so a
+/// building added outside the box that leaves the window as it was runs the same walk to the same answer (`walls_kept`)
+#[derive(Clone, Copy, Debug)]
+pub struct WallRead {
+    pub win: Rect2,
+    pub wf: f32,
+    pub read: Rect2,
+}
+
+/// Whether an answer about `new` that read `rd` still stands with the grounds `added` laid among `blocks` (all of them,
+/// those added too): none of them on a square it read, and the chain's window where it was. Then the flood's walk is the
+/// same step for step, and its answer too (`kept_answers_hold`)
+pub fn read_holds(rd: &WallRead, new: Rect2, blocks: &[Rect2], added: &[Rect2]) -> bool {
+    if added.iter().any(|c| c.overlaps(&rd.read)) {
         return false;
+    }
+    // the window moves only by a building joined to the chain: one within the joining distance of it
+    let g = Rect2 { x0: rd.win.x0 - rd.wf, x1: rd.win.x1 + rd.wf, z0: rd.win.z0 - rd.wf, z1: rd.win.z1 + rd.wf };
+    if !added.iter().any(|c| c.overlaps(&g)) {
+        return true;
+    }
+    let rest: Vec<Rect2> = blocks.iter().copied().filter(|r| !new.holds_centre(r)).collect();
+    let w = chain_window(&rest, new, rd.wf);
+    [w.x0, w.x1, w.z0, w.z1].map(f32::to_bits) == [rd.win.x0, rd.win.x1, rd.win.z0, rd.win.z1].map(f32::to_bits)
+}
+
+/// `walls_any`, and what it read (`WallRead`); none when no walker is wider than nothing (the answer is no wall, whatever
+/// the ground)
+pub fn walls_read(blocks: &[Rect2], new: Rect2, ws: &[i32]) -> (bool, Option<WallRead>) {
+    let Some(&wmax) = ws.iter().filter(|&&w| w > 0).max() else {
+        return (false, None);
     };
     // the window: the chain of buildings joined to the new one, each within a walker's width of the next, whole, and a
     // walker's width beyond. A pocket it closes is ringed by that chain alone (a gap a walker passes is no wall), so it
@@ -134,15 +167,18 @@ pub fn walls_any(blocks: &[Rect2], new: Rect2, ws: &[i32]) -> bool {
     // pocket of 7 squares about (1356,2644) shut by the second)
     let blocks: Vec<Rect2> = blocks.iter().copied().filter(|r| !new.holds_centre(r)).collect();
     let blocks = &blocks[..];
-    let win = chain_window(blocks, new, wf);
+    let chain = chain_window(blocks, new, wf);
     let m = wf + 8.0;
-    let win = Rect2 { x0: win.x0 - m, x1: win.x1 + m, z0: win.z0 - m, z1: win.z1 + m };
+    let win = Rect2 { x0: chain.x0 - m, x1: chain.x1 + m, z0: chain.z0 - m, z1: chain.z1 + m };
     let (gx0, gz0) = ((win.x0 / 8.0).floor() as i32, (win.z0 / 8.0).floor() as i32);
     let (nx, nz) = (((win.x1 / 8.0).ceil() as i32 - gx0).max(1) as usize, ((win.z1 / 8.0).ceil() as i32 - gz0).max(1) as usize);
     let near: Vec<&Rect2> = blocks.iter().filter(|r| r.overlaps(&win)).collect();
     if near.is_empty() {
-        return false;
+        // read: the whole window, a building anywhere in it is one more near
+        return (false, Some(WallRead { win: chain, wf, read: win }));
     }
+    // the squares whose blocking a test read ([i0, i1) x [j0, j1)), across every width tried
+    let seen = std::cell::Cell::new((usize::MAX, 0usize, usize::MAX, 0usize));
     // the squares a rectangle covers (a square is covered when its centre lies inside), as [i0, i1) x [j0, j1)
     let span = |r: &Rect2| {
         (
@@ -172,7 +208,7 @@ pub fn walls_any(blocks: &[Rect2], new: Rect2, ws: &[i32]) -> bool {
     let mut ws: Vec<usize> = ws.iter().filter(|&&w| w > 0).map(|&w| w as usize).collect();
     ws.sort_unstable();
     ws.dedup();
-    ws.into_iter().any(|w| {
+    let walled = ws.into_iter().any(|w| {
         if nx < w || nz < w {
             return false;
         }
@@ -180,6 +216,8 @@ pub fn walls_any(blocks: &[Rect2], new: Rect2, ws: &[i32]) -> bool {
         // a walker's footprint (w x w squares from its corner) with no blocked square before the new building, by the
         // summed table; with it, the same and clear of the new footprint (a building only takes room)
         let fit_b = |i: usize, j: usize| {
+            let (a, b, c, d) = seen.get();
+            seen.set((a.min(i), b.max(i + w), c.min(j), d.max(j + w)));
             sum[(j + w) * (nx + 1) + i + w] + sum[j * (nx + 1) + i] - sum[j * (nx + 1) + i + w] - sum[(j + w) * (nx + 1) + i] == 0
         };
         let hit = |i: usize, j: usize| i < si1 && i + w > si0 && j < sj1 && j + w > sj0;
@@ -276,7 +314,16 @@ pub fn walls_any(blocks: &[Rect2], new: Rect2, ws: &[i32]) -> bool {
             set_open[t] |= out[k];
         }
         (1..n).any(|c| !open[c] && set_open[top(&mut up, c)])
-    })
+    });
+    // the squares read, in elmos, a square beyond each side: a building is laid on the squares its edges round to
+    let (i0, i1, j0, j1) = seen.get();
+    let read = if i0 > i1 {
+        Rect2 { x0: f32::MAX, x1: f32::MIN, z0: f32::MAX, z1: f32::MIN }
+    } else {
+        let at = |g: i32, k: usize| (g + k as i32) as f32 * 8.0;
+        Rect2 { x0: at(gx0, i0) - 8.0, x1: at(gx0, i1) + 8.0, z0: at(gz0, j0) - 8.0, z1: at(gz0, j1) + 8.0 }
+    };
+    (walled, Some(WallRead { win: chain, wf, read }))
 }
 
 /// Whether a building at `new` cuts off ground a walker `w` squares wide could stand on, among our buildings `blocks`:
@@ -644,46 +691,46 @@ impl Brain {
     }
 
     /// `walls_any` among `blocks` (keyed `key`, `grounds_key`), kept while no ground came or went where it could change
-    /// the answer (`wall_seen`). `walls_in` reads only the chain of buildings joined to the site and the squares a walker's
-    /// width and one square beyond it, so a ground changed outside that reach changes nothing: a claim added across the base
-    /// cleared every answer, and each pick searched cold (vs99 replayed 16:00: 41 floods in one pick, 22 ms of 43)
+    /// the answer (`wall_seen`). A ground gone is let go by the reach: the chain's window and the joining distance beyond
+    /// it (a claim gone across the base cleared every answer, and each pick searched cold: vs99 replayed 16:00, 41 floods
+    /// in one pick, 22 ms of 43). A ground added is let go only where the flood's walk could differ (`WallRead`): on a
+    /// square it read, or where it moves the chain's window. Let go for one anywhere in the reach, a packed base's every
+    /// new building was in all of them: v1a77 to 42:00, 5,514 floods, 9,450 ms, 5,337 answers let go by ground added
     pub fn walls_kept(&self, key: u64, blocks: &[Rect2], new: Rect2, widths: &[i32]) -> bool {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         widths.hash(&mut h);
-        let k = (h.finish(), [new.x0, new.x1, new.z0, new.z1].map(f32::to_bits));
+        let bits = |r: &Rect2| [r.x0, r.x1, r.z0, r.z1].map(f32::to_bits);
+        let k = (h.finish(), bits(&new));
         {
             let mut seen = self.wall_seen.borrow_mut();
             if seen.0 != key {
-                // the grounds that came or went since the answers were found, and the answers whose reach they touch let go
-                let bits = |r: &Rect2| [r.x0, r.x1, r.z0, r.z1].map(f32::to_bits);
                 let old: std::collections::HashSet<[u32; 4]> = seen.1.iter().map(bits).collect();
                 let now: std::collections::HashSet<[u32; 4]> = blocks.iter().map(bits).collect();
-                let changed: Vec<Rect2> = seen
-                    .1
-                    .iter()
-                    .filter(|r| !now.contains(&bits(r)))
-                    .chain(blocks.iter().filter(|r| !old.contains(&bits(r))))
-                    .copied()
-                    .collect();
-                seen.2.retain(|_, (_, reach)| !changed.iter().any(|c| c.overlaps(reach)));
+                let gone: Vec<Rect2> = seen.1.iter().filter(|r| !now.contains(&bits(r))).copied().collect();
+                let added: Vec<Rect2> = blocks.iter().filter(|r| !old.contains(&bits(r))).copied().collect();
+                seen.2.retain(|k, (_, reach, read)| {
+                    if gone.iter().any(|c| c.overlaps(reach)) {
+                        return false;
+                    }
+                    let [x0, x1, z0, z1] = k.1.map(f32::from_bits);
+                    read.as_ref().is_none_or(|rd| read_holds(rd, Rect2 { x0, x1, z0, z1 }, blocks, &added))
+                });
                 seen.0 = key;
                 seen.1 = blocks.to_vec();
             }
-            if let Some(&(w, _)) = seen.2.get(&k) {
+            if let Some(&(w, _, _)) = seen.2.get(&k) {
                 return w;
             }
         }
         let _t = super::econ::TimeOnDrop::new(self, "walls");
-        let w = walls_any(blocks, new, widths);
-        // the reach at the widest walker (a narrower one's chain is part of it): its chain, its window's margin and the
-        // joining distance beyond it
-        let wf = widths.last().copied().unwrap_or(0) as f32 * 8.0;
-        let rest: Vec<Rect2> = blocks.iter().copied().filter(|r| !new.holds_centre(r)).collect();
-        let c = chain_window(&rest, new, wf);
-        let g = 2.0 * wf + 8.0;
-        let reach = Rect2 { x0: c.x0 - g, x1: c.x1 + g, z0: c.z0 - g, z1: c.z1 + g };
-        self.wall_seen.borrow_mut().2.insert(k, (w, reach));
+        let (w, read) = walls_read(blocks, new, widths);
+        // the reach for a ground gone: the chain, its window's margin and the joining distance beyond it
+        let reach = read.map_or(new, |rd| {
+            let g = 2.0 * rd.wf + 8.0;
+            Rect2 { x0: rd.win.x0 - g, x1: rd.win.x1 + g, z0: rd.win.z0 - g, z1: rd.win.z1 + g }
+        });
+        self.wall_seen.borrow_mut().2.insert(k, (w, reach, read));
         w
     }
 
@@ -1654,6 +1701,41 @@ mod walls_tests {
             assert_eq!(walls_any(&blocks, new, &ws), ws.iter().any(|&w| walls_flood(&blocks, new, w)), "new={new:?} blocks={blocks:?}");
         }
         assert!(walled > 0);
+    }
+
+    // an answer kept through grounds added (`read_holds`) is the answer asked afresh: generated bases as above, each with
+    // up to 4 buildings more laid at once; the kept ones of both answers counted, so the test reads some of each
+    #[test]
+    fn kept_answers_hold() {
+        let mut x: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut step = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let mut rect = |step: &mut dyn FnMut() -> u64| {
+            let (cx, cz) = (1000.0 + (step() % 32) as f32 * 16.0, 1000.0 + (step() % 32) as f32 * 16.0);
+            let (hx, hz) = ((1 + step() % 3) as f32 * 8.0, (1 + step() % 3) as f32 * 8.0);
+            Rect2 { x0: cx - hx, x1: cx + hx, z0: cz - hz, z1: cz + hz }
+        };
+        let ws: Vec<i32> = (2..=7).collect();
+        let (mut kept, mut kept_walled) = (0, 0);
+        for _ in 0..3000 {
+            let n = 4 + (step() % 28) as usize;
+            let mut blocks: Vec<Rect2> = (0..n).map(|_| rect(&mut step)).collect();
+            let new = blocks.pop().unwrap();
+            let (w, read) = walls_read(&blocks, new, &ws);
+            let Some(rd) = read else { continue };
+            let added: Vec<Rect2> = (0..1 + step() % 4).map(|_| rect(&mut step)).collect();
+            let after: Vec<Rect2> = blocks.iter().chain(added.iter()).copied().collect();
+            if read_holds(&rd, new, &after, &added) {
+                assert_eq!(walls_any(&after, new, &ws), w, "new={new:?} blocks={blocks:?} added={added:?}");
+                kept += 1;
+                kept_walled += usize::from(w);
+            }
+        }
+        assert!(kept > 100 && kept_walled > 0, "kept {kept}, walled {kept_walled}");
     }
 
     /// A rectangle from its edges (test helper).
