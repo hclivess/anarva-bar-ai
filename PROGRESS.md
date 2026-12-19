@@ -28,6 +28,18 @@ and [TACTICS.md](TACTICS.md).
   at (944,2448); the plant made nothing 7:43-22:56. A lab's site was tested against metal spots and walls, never
   against standing labs' door lanes (`lab_sites`; every other building is kept off them in `site_ground`). Fixed on
   branch `lab-door`, played after this version's 4 games.
+- **v1a71: loss at 62:33; v1a72: loss at 48:44. eb31df2 is 0 of 4.** The metal store stood under 50 for 150-202 s of
+  1:00-5:00 in all four (the paid-share pace did not shorten the start stall). v1a72's Bot Lab again went up at
+  (1056,2464) in the Vehicle Plant's door (the plant idle 10:29-18:07). Our Construction Turrets reclaimed our own T1
+  labs by about 18:00 (v1a71), and the Anti-Nuke was never priced (93-100k metal lost to nukes).
+- **Raids met after they harm.** `raid_stop.py`: of the raiders on our half to 12:00, v1a69-v1a72 met 4-21% before
+  they harmed anything, the 3 Comet Catcher winners 35-48% (Rovers, Blitzes and Light Laser Towers 1,000-3,000 out).
+  v1a72's lone Rascal killed 6 extractors, a frame and a Construction Vehicle 6:57-8:45, never met. The lab's raid
+  stake counted only finished buildings, not the builders and frames a raider kills first (branch `raid-field`,
+  305d40c). On the owner's word ("add a gate around slow reaction and lack of reaction") two stop gates judge it:
+  `slow` and `raided`. All four games fail both, `slow` at 3:00 and `raided` at 4:00-7:00.
+- **Next version:** raid-field + lab-door (436c147), through gate.py. gate.py on raid-field alone failed on the Bot
+  Lab idle in the plant's door (f=12330), the fault lab-door answers.
 
 ## 2026-12-18: a hunt met at the raider's firing stand (od108, in memory): taken out; 20 seeds do not judge a change
 
