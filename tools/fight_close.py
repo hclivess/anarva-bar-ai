@@ -12,6 +12,7 @@ Prints, per game and all together: the fights sent, what each side was forecast 
 fights whose losses ran farthest over their forecast.
 """
 import math
+import os
 import re
 import sys
 
@@ -107,7 +108,9 @@ def main():
         del args[i:i + 2]
     every = []
     for d in args:
-        p = d if d.endswith(".txt") else d.rstrip("/\\") + "/g00/infolog.txt"
+        # a run (runs/v1a71), its game (runs/v1a71/g00, as overview.py passes it) or the infolog itself
+        b = d.rstrip("/\\")
+        p = b if b.endswith(".txt") else b + "/infolog.txt" if os.path.exists(b + "/infolog.txt") else b + "/g00/infolog.txt"
         xs = close(p)
         show(d, xs, worst)
         every += xs
