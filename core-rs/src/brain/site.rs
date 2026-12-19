@@ -1222,6 +1222,13 @@ impl Brain {
         // up at 2:04 (sim gateR; the same-map winner's plant stands at (1344,2672) beside its extractor at (1328,2752),
         // 2026-11-23_20-29-12-133, 1:17). The ground is the largest extractor's footprint about the spot, the upgrade's too
         let spot_ground: Vec<Rect2> = self.spot_grounds(g);
+        // and a facing whose body stands in the door lane of a lab of ours (`lanes`), as any other building is kept off
+        // them (`site_ground`): the engine's nearest place knows no lanes, and the Bot Lab went up at (1056,2448) in the
+        // door of the Vehicle Plant at (944,2448), facing east, which made nothing from 7:43 to 22:56, when a
+        // Construction Turret reclaimed the Bot Lab (v1a69 f=13516 `search armvp ... (1056,2448) face=1`; the fifth game
+        // with a lab shut so). Kept off, the lab is searched as any building is (`site`, below), whose ground holds the
+        // lanes
+        let spot_ground: Vec<Rect2> = spot_ground.into_iter().chain(self.lanes(g)).collect();
         cands.retain(|&(p, facing)| {
             let b = body(d, p, facing);
             !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.walls_kept(key, &ours, b, &widths)
