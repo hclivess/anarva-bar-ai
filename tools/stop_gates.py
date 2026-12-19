@@ -1223,8 +1223,10 @@ def labs_eaten(g00=None, rid=None, team=0):
                 out.append((done[p[3]], int(p[1]), p[4]))
         return out
     d = sqlite3.connect(f"file:{DEEP}?mode=ro", uri=True)
+    # reclaimed, not shot: a kill with no weapon (v1a75's Vehicle Plant, killed by our Commander's D-gun at 7:05, is
+    # not an eating)
     q = ("select done_f, died_f, def from d_unit where replay_id=? and team=? and killer_team=? and done_f is not null "
-         "and died_f is not null")
+         "and died_f is not null and weapon is null")
     return [r for r in d.execute(q, (rid, team, team)) if LAB.match(r[2])]
 
 
