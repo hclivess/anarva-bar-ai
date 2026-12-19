@@ -81,6 +81,10 @@ def steps(run):
          PY + [t("local_mix.py"), f"ours-{run}", "--team", "0", "--rows", "24"], ROOT, None),
         ("raid_check", "the raid forecast against the enemy's armed units that came",
          PY + [t("raid_check.py"), run], ROOT, None),
+        ("raid_stop", "raids met before they harm: every armed unit of theirs on our half, met before it killed, only "
+         "after, or never, against the same-map 1v1 winners (owner: \"you should prevent raids\")",
+         PY + [t("raid_stop.py"), f"ours-{run}", "--to", "15:00"] + (["--map", mapname(g)] if mapname(g) else []),
+         ROOT, None),
         ("hold_check", "each spot's survival price against what happened to the building: the first raid on it, or none came",
          PY + [t("hold_check.py"), run], ROOT, None),
         ("fight_close", "each army fight's forecast closed with what happened: what the squad sent was forecast to lose and "

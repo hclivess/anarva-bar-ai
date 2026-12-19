@@ -1028,6 +1028,15 @@ the deep capture: the fighters that really stood on our half then, all they had,
 game's infolog, or with `--log` the decision replay of an older game with today's code.
 `python -I tools/raid_check.py rs167`
 
+#### `raid_stop.py`: raids met before they harm, against the same-map winners
+Every armed ground unit of theirs that comes onto a side's half is one entry: met before it harmed anything of that side
+(`before`), met only after (`after`), harmed and never met (`free`), or neither. Per side: the counts, the median seconds
+from entry to met, and the metal it killed before it was met; `--rows` lists every entry. With `--map` the same-map 1v1
+winners are read beside ours. v1a65-v1a70 met 6-13% of entries before harm; the 3 Comet Catcher winners 35-48%, with
+Rovers, Blitzes and Light Laser Towers 1,000-3,000 out over their extractors (owner, 2026-12-19: "you should prevent raids
+not come after your mexes are destroyed").
+`python -I tools/raid_stop.py ours-v1a69 ours-v1a70 --map "Comet Catcher" --to 12:00`
+
 #### `walled.py`: did our buildings wall our own units in?
 Stamps our standing buildings and frames each minute on the engine's 8-elmo grid and finds the pockets: ground a walker
 as wide as our widest born by then (`w=` on each line; the commander's 6 squares, a Fatboy's 7) can stand on that is cut

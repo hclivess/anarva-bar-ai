@@ -7,6 +7,28 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-19: the start stall in real games (v1a69-): the lab's pace at the metal share it is paid; labs kept off our labs' doors
+
+- **Why not the od119 code.** gate.py's 36-minute memory game lost (od119 at 24:48; od118 no win either), so nothing
+  was stamped. On the owner's order (2026-12-19, "Last code + lab fix") the real games run a9abba0, the code of
+  v1a59-v1a68, plus one change (eb31df2, branch `start-stall`), installed without a stamp. The od109-od119 work is kept
+  on branch `od119-wip` (af9d4b2).
+- **The change.** The lab ranked units by pace, counting its own order's whole metal draw as paid: `rate=m13.2` with 6.6
+  coming in and the store empty, so the Blitz's shorter build won (pace 117.8 against the Construction Vehicle's 115.3,
+  v1a68 f=4275), 15 Blitzes by 6:00. Now the draw counts at the share income and store pay (`paid=`).
+- **v1a69: loss at 27:19** (Cataphract on the commander; trade 0.38). The lab acted as meant: Construction Vehicles at
+  1:30-3:42, the first Blitz at 3:56 against 2:21. **The stall did not end**: the store under 50 for 150 s of 1:00-5:00
+  (v1a68 149); extractors 5 and 6 at 5:00 and 6:00 against the 3 same-map winners' 10 and 15, metal income 15.8 against
+  34.1 at 6:00. The builders it made walked out unguarded: Incisors (first at 2:00) and a Rover killed 3 Construction
+  Vehicles (4:04, 4:50, 5:57) and 5 extractor frames 1,000-2,900 out. The pick priced it at none: f=5853, 12 Incisors
+  616 from (1200,3328), `held=0.90 rh=inf risk=0` (`raid_turn` sends them to the building of ours nearest them, 477
+  off, and never to the spot). The winners keep Rovers on their extractor field from 1:24 and a Light Laser Tower at
+  far extractors.
+- **The lab shut by our own lab, fifth game.** The Bot Lab went up at (1056,2448) in the east door of the Vehicle Plant
+  at (944,2448); the plant made nothing 7:43-22:56. A lab's site was tested against metal spots and walls, never
+  against standing labs' door lanes (`lab_sites`; every other building is kept off them in `site_ground`). Fixed on
+  branch `lab-door`, played after this version's 4 games.
+
 ## 2026-12-18: a hunt met at the raider's firing stand (od108, in memory): taken out; 20 seeds do not judge a change
 
 - **Noise.** BARb's worker threads answer on whichever frame they finish, so a seed never replays (fc_od104_0 run twice
