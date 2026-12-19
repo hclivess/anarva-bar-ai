@@ -338,6 +338,8 @@ thread_local! {
     static START_SEEN: std::cell::RefCell<StartSeen> = Default::default();
     /// a side's times worked out in this process, by their inputs (`their_times`)
     static THEIR_SEEN: std::cell::RefCell<std::collections::HashMap<String, (Vec<f32>, Vec<f32>)>> = Default::default();
+    /// a builder kind's walk between two places (`place_walk`), by its kind and the two places
+    static PLACE_WALKS: std::cell::RefCell<std::collections::HashMap<(i32, u32, u32, u32, u32), f32>> = Default::default();
 }
 
 /// The metal a commander starting at `c` and the constructors after it hold before the other side, less what the other
@@ -1599,8 +1601,17 @@ fn least_s(u: &Def, from: &Vec3, to: &Vec3) -> f32 {
 /// The seconds a builder of `u` walks from standing at one place to standing at the next: over the ground its move type
 /// walks (`walk_secs`), less the reach at each end as `least_s` counts it. The places are the map's spots and water,
 /// whose fields are kept for the game, so a leg is a read
+/// Each pair is a fact of the map, kept for the process (`PLACE_WALKS`): the opening's fleet (`fleet_times`) is weighed
+/// for every candidate start, and read afresh each pair cost 12.7 s of g8v8b's start (`fleet_times` 3,263 times, 3.9 ms
+/// each, the same place pairs each time; perf_check 1:00 over 35,000 calls). Bounded by the places squared
 fn place_walk(b: &Brain, u: &Def, from: &Vec3, to: &Vec3) -> f32 {
-    b.walk_secs(u, *from, *to, 2.0 * u.build_distance, u.speed)
+    let key = (u.id, from.x.to_bits(), from.z.to_bits(), to.x.to_bits(), to.z.to_bits());
+    if let Some(v) = PLACE_WALKS.with(|c| c.borrow().get(&key).copied()) {
+        return v;
+    }
+    let v = b.walk_secs(u, *from, *to, 2.0 * u.build_distance, u.speed);
+    PLACE_WALKS.with(|c| c.borrow_mut().insert(key, v));
+    v
 }
 
 /// What a commander `com` builds on the way, and the rate metal grows at (the discount): read from fixed facts (the
