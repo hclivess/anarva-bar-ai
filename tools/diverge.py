@@ -165,6 +165,7 @@ def main():
     a, rest = ap.parse_known_args()
     a.runs = a.runs or rest
     if a.of:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # run with -I: its own folder is off the path
         import mem_of
         a.mem = mem_of.make(a.of) or mem_of.sets(a.of)[3]
         a.runs = a.runs or [a.of]
