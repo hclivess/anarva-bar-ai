@@ -66,7 +66,8 @@ def check(g, a):
         if f:
             last_f = max(last_f, int(f.group(1)))
     n = lambda t: len(tags.get(t, []))
-    init = (tags.get('INIT') or [''])[0]
+    # (the line with the defs and spots: [ANV-INIT] also tells the defs read in full and the blocked ones, first)
+    init = next((l for l in tags.get('INIT', []) if 'defs=' in l), (tags.get('INIT') or [''])[0])
     put('loaded', n('INIT') > 0 and 'defs=' in init and 'spots=' in init, init.split('[ANV-INIT]')[-1].strip() or 'no [ANV-INIT]')
     st = tags.get('START', [])
     pre = [l for l in st if '[f=-0' in l]

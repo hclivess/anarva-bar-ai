@@ -154,6 +154,11 @@ pub fn engine_so_far() -> (u64, u64) {
     ENG.with(|c| c.get())
 }
 
+thread_local! {
+    /// Offline: the call being answered is an order (`w_command`'s acting branch), charged as `timed_act` is live
+    static ACTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn engine_add(ns: u64) {
     // a question asked for no event is unbound work (`cause`)
     crate::cause::check_ask(scope());
@@ -859,7 +864,10 @@ pub fn answer(id: c_int, key: &str, name: &'static str) -> (Ans, usize) {
             t.charged += ns / n;
         }
         let each = ns.checked_div(n).unwrap_or(0);
-        engine_add(each);
+        // an order replayed is counted as the game counted it (`timed_act`): its time, never a question. Checked as one,
+        // every replayed order was an `[ANV-READER]` the game never had (e2e_4a6fdcd: 144 in 6 minutes, the first the
+        // start's own at f=0, the replay check parted there)
+        if ACTING.with(|c| c.get()) { engine_time(each) } else { engine_add(each) }
         let scope = SCOPE.with(|c| c.get());
         if ASKED_AT.with(|c| c.get()) == t.frame {
             println!("[ANV-ASKED] f={} {scope} {key} ns={each} {}", t.frame, if modelled.is_some() { "area" } else if live.is_some() { "live" } else { "mean" });
@@ -1445,7 +1453,9 @@ unsafe extern "C" fn w_command(
                     COMMAND_UNIT_RECLAIM_UNIT | COMMAND_UNIT_RECLAIM_AREA | COMMAND_UNIT_RECLAIM_FEATURE => "command reclaim",
                     _ => "command",
                 };
+                ACTING.with(|c| c.set(true));
                 let (a, mut j) = answer(id, &k, name);
+                ACTING.with(|c| c.set(false));
                 a.get_n(&mut j) as c_int
             }
         }

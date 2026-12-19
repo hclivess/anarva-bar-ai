@@ -325,16 +325,48 @@ fn main() {
         };
         // the lines that hold wall time (`[ANV-START] ms ...` too): they differ by the machine's speed, not the decision
         let skip = |m: &str| {
-            m.contains("[ANV-TIME]") || m.contains("[ANV-PANIC]") || m.contains("[ANV-START] ms ")
+            // (the start searches' wall times, ours and theirs: `[ANV-THEIRSTART] ms: theirs=584 ...` parted e2e_4a6fdcd; and
+            // a slow frame's line, the clock's and not a decision: the frame gate is perf_check's, e2e_4a6fdcd parted on
+            // the replay's f=0 at 38 ms)
+            m.contains("[ANV-TIME]")
+                || m.contains("[ANV-PANIC]")
+                || m.contains("[ANV-SLOW]")
+                || m.contains("[ANV-START] ms ")
+                || m.contains("[ANV-THEIRSTART] ms:")
         };
         // a wall time inside a decision line ("ground pieces for 26 move types in 547 ms", e2e001) is masked, not the
-        // line: "<number> ms" reads as "# ms" on both sides
+        // line: "<number> ms" reads as "# ms" on both sides; and a number joined to its "ms" inside a word, as `[ANV-RATE]`'s
+        // `by=update:1800/329ms/97ms` (e2e_4a6fdcd f=1800 parted on it) reads as "#ms": the counts beside it still compared
+        let joined = |s: &str| -> String {
+            let c: Vec<char> = s.chars().collect();
+            let mut out = String::with_capacity(s.len());
+            let mut i = 0;
+            while i < c.len() {
+                if c[i].is_ascii_digit() {
+                    let mut k = i;
+                    while k < c.len() && (c[k].is_ascii_digit() || c[k] == '.') {
+                        k += 1;
+                    }
+                    let ms = c.get(k) == Some(&'m') && c.get(k + 1) == Some(&'s') && !c.get(k + 2).is_some_and(|x| x.is_alphanumeric());
+                    if ms {
+                        out.push('#');
+                    } else {
+                        out.extend(&c[i..k]);
+                    }
+                    i = k;
+                } else {
+                    out.push(c[i]);
+                    i += 1;
+                }
+            }
+            out
+        };
         let mask = |m: String| -> String {
             let w: Vec<&str> = m.split(' ').collect();
-            let mut out: Vec<&str> = Vec::with_capacity(w.len());
+            let mut out: Vec<String> = Vec::with_capacity(w.len());
             for (i, s) in w.iter().enumerate() {
                 let timed = w.get(i + 1) == Some(&"ms") && !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == '.');
-                out.push(if timed { "#" } else { s });
+                out.push(if timed { "#".to_string() } else { joined(s) });
             }
             out.join(" ")
         };

@@ -972,7 +972,9 @@ the engine holds the DLL. `powershell -File tools/install.ps1`
 After an install: the installed AI plays a short game (Armada against Cortex, start chosen in game, 6 game minutes)
 and the game is checked from its record: the AI loaded, chose its start, built, ran its economy model and army,
 reached the cap, left no panic or error line, left its demo and tape, and its tape replays to the same log
-(`decide --check`). Exit status 0 only if all pass. `python -I tools/e2e.py runs/e2e001`; `--only-check` on a game
+(`decide --check`: decisions and counts line for line; wall times are masked and `[ANV-TIME]`, `[ANV-SLOW]` and the start
+searches' `ms` lines left out, the clock being `perf_check`'s; a replayed order is counted as an order, as live). Exit
+status 0 only if all pass. `python -I tools/e2e.py runs/e2e001`; `--only-check` on a game
 already played.
 
 ### Assessing our games
