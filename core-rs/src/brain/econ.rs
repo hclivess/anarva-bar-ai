@@ -5332,11 +5332,17 @@ impl Brain {
                 self.split_cache.put(key, v);
                 v
             };
-            let fighter = self.memo(&self.split_fighter, (lab.id, c.id), "lab.fighter", -1, || {
+            let fighter = self.memo(&self.split_fighter, (lab.id, c.id, self.their_tier().to_bits()), "lab.fighter", -1, || {
                 lab.options
                     .iter()
                     .filter_map(|&o| self.def(o))
                     .filter(|d| d.mobile && self.is_fighter(d))
+                    // and not one the lab would not make (`outclassed`), as `fight_of` above and the idle lab's own pick:
+                    // counted here alone, a lab was bought on fighters it then refused, read idle and eaten seconds after
+                    // it was done, and bought again (v1a74 f=35869 `lab:armap v=1657 split=armap 5xarmca +armkam`, at
+                    // f=36421 `armkam:outclassed` and `[ANV-EAT] armap`; v1a75 16 labs, v1a76 17 eaten so). Of its inputs
+                    // our labs done are spot news, at which this memo is forgotten; their tier is in its key
+                    .filter(|d| !self.outclassed(d))
                     .map(|d| (split_of(d).0, d.id))
                     .max_by(|a, b| a.0.total_cmp(&b.0))
                     .map_or(-1, |x| x.1)
@@ -13403,6 +13409,17 @@ impl Brain {
                     continue;
                 }
                 // not back within the horizon: what it makes is given away whole
+                lost = f32::INFINITY;
+            }
+            // - never a lab of a kind the plan builds again (owner, 2026-12-19: "stop eating labs you're gonna use!!!"): a
+            // builder ordered to a lab of its kind, or a frame of one standing, is the plan saying a lab of it is worth its
+            // cost. Eaten, its metal paid that lab, and the lab was bought twice: 48 of the 80 labs eaten in 8 memory games
+            // had their kind built again, 21 within two minutes (sims split_base_0..7, the v1a76 tape; v1a74 ate 13, an
+            // Aircraft Plant as soon as it was done while builders ordered it again)
+            if d.factory
+                && (self.claims.iter().any(|c| c.0 == ldef)
+                    || self.world.own.values().any(|q| q.def == ldef && !q.done))
+            {
                 lost = f32::INFINITY;
             }
             let eaten = least.is_none_or(|l| lost < l.0) && lost.is_finite() && self.eat(g, lid, lpos, &d, eco.p_m, again, h, d.factory && least.is_some());

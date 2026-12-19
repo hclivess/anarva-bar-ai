@@ -311,6 +311,8 @@ WHY".
     reaction and lack of reaction").
   - our own labs reclaimed by us, sooner after their finish or more of them than any same-map winner's (`eaten`;
     v1a74 ate 13, one Aircraft Plant as soon as it was done, while builders ordered it again).
+  - a lab of ours eaten and its kind built again, more than any same-map winner's (`rebought`; owner, 2026-12-19: "stop
+    eating labs you're gonna use!!!"; v1a71-v1a76 rebought 4-13, the winners none).
   - any decision-gate fault found again in at least half of the game's peers: its batch's other seeds, or the 10 real
     games before it (`recurring`; owner, 2026-12-18: "especially add gates on recurring issues").
 

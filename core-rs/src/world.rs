@@ -203,6 +203,9 @@ pub struct World {
     /// bumped when an enemy is first known or is gone (killed, or a ghost let go): a builder's pick weighs the foes it
     /// knows, and one weighed before is weighed again only when this or another of its inputs changed (`Brain::pick_key`)
     pub enemy_gen: u64,
+    /// bumped when an enemy is first known, read as a kind it was not read as, or gone: what reads only their kinds
+    /// known (`Brain::their_tier`) is worked out again only then. `enemy_gen` misses a dot read for what it is
+    pub kind_gen: u64,
     /// the same for an armed building of theirs (`armed_static`), known, read as one, read as something else or gone, and a
     /// ghost heard: what a spot's hold reads (`memo::Forget::HoldNews`). A solar or an extractor of theirs seen first
     /// raids no spot, and a mobile one seen first or killed is read where it stands at the next news, as its moves are:
@@ -717,6 +720,7 @@ impl World {
             let was = self.known.get(&id).copied().unwrap_or(-1);
             if !self.enemies.contains_key(&id) {
                 self.enemy_gen += 1;
+                self.kind_gen += 1;
                 // a dot whose kind is still unknown is no armed news: nothing that reads `armed_gen` weighs it (a spot's
                 // `defenders` and their army in sight skip an unknown kind), and its kind becomes news when it is read
                 // (below, `Brain::hear_shot`). Counted on first sight, 6 of minute 14's 13 hold news in v1a42 replayed were
@@ -769,6 +773,7 @@ impl World {
                         self.armed_gen += 1;
                     }
                     if e.def != d {
+                        self.kind_gen += 1;
                         self.first_seen.push((id, d, pos));
                         if self.lost_kinds.contains_key(&d) && self.turned.insert(id) {
                             *self.turned_kinds.entry(d).or_default() += 1.0;
@@ -896,6 +901,7 @@ impl World {
         self.fired_on.remove(&id);
         if let Some(e) = self.enemies.remove(&id) {
             self.enemy_gen += 1;
+            self.kind_gen += 1;
             if armed_static(defs, e.def) {
                 self.armed_gen += 1;
             }

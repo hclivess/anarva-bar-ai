@@ -674,7 +674,11 @@ pub struct Brain {
     /// `split_value` per (lab, constructor, fighter, metal, energy, span, jobs), for the frame
     pub split_cache: memo::Memo<(i32, i32, i32, u32, u32, u32, u32), (f32, usize, usize, i32)>,
     /// Each lab's fighter beside each constructor kind, by the split's own measure (`split_value`), until the news
-    pub split_fighter: memo::Memo<(i32, i32), i32>,
+    /// keyed by their tier (`their_tier`) too: a fighter outclassed is never the split's (`outclassed`)
+    pub split_fighter: memo::Memo<(i32, i32, u32), i32>,
+    /// Their tier, the highest of their armed units ever seen, as of the count of changes to their kinds known
+    /// (`kind_gen`): `(gen, tier)`, worked out again only when an enemy is seen, read for what it is, or gone
+    pub their_tier: std::cell::Cell<(u64, f32)>,
     /// A lab kind's search radius about home: four build distances of the farthest-reaching builder kind that can put it
     /// up (a def fact, read once a kind)
     pub lab_reach: std::cell::RefCell<BTreeMap<i32, f32>>,
@@ -1657,6 +1661,7 @@ impl Brain {
             // their reply. Forgotten at every claim, each builder's pick weighed every fighter of every lab again (v1a04
             // replayed 32:00: `lab.fighter` 907 misses and `lab.split` 13,866 a game minute for 217 picks)
             split_fighter: memo::Memo::new("split_fighter", memo::Forget::SpotNews),
+            their_tier: std::cell::Cell::new((u64::MAX, 0.0)),
             lab_reach: Default::default(),
             split_note: Default::default(),
             spot_hold_cache: memo::Memo::new("spot_hold_cache", memo::Forget::SpotNews),
@@ -5995,6 +6000,7 @@ impl Brain {
                     if let Some((def, hp)) = carrier {
                         let pos = Vec3::new(fires_from.x, g.elevation(fires_from.x, fires_from.z), fires_from.z);
                         self.world.enemy_gen += 1;
+                        self.world.kind_gen += 1;
                         self.world.armed_gen += 1;
                         self.world.enemies.insert(
                             attacker,
@@ -6069,6 +6075,9 @@ impl Brain {
                     // read as an armed building, or no longer as one: armed news (`crate::world::armed_static`)
                     if e.def != def && (crate::world::armed_static(&self.defs, e.def) || crate::world::armed_static(&self.defs, def)) {
                         self.world.armed_gen += 1;
+                    }
+                    if e.def != def {
+                        self.world.kind_gen += 1;
                     }
                     e.def = def;
                     e.hp = hp;
@@ -6977,6 +6986,9 @@ impl Brain {
                 if crate::world::armed_static(&self.defs, e.def) {
                     self.world.armed_gen += 1;
                 }
+                if e.def != def {
+                    self.world.kind_gen += 1;
+                }
                 e.def = def;
                 e.hp = hp;
                 e.by_speed = true;
@@ -7137,6 +7149,7 @@ impl Brain {
         let known = self.world.enemies.contains_key(&id);
         if !known {
             self.world.enemy_gen += 1;
+            self.world.kind_gen += 1;
             self.world.armed_gen += 1;
         }
         let since = self.world.enemies.get(&id).map_or(f, |e| e.since);
@@ -7219,7 +7232,9 @@ impl Brain {
             }
         }
         for id in gone {
-            self.world.enemies.remove(&id);
+            if self.world.enemies.remove(&id).is_some() {
+                self.world.kind_gen += 1;
+            }
             self.landed.remove(&id);
             // the ground a guessed building was held to take is free again
             g.falls(id);

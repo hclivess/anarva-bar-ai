@@ -53,10 +53,11 @@ impl Brain {
     }
 
     /// What lab `lab` is worth for the eyes it makes, in metal priced as ours, over the `left` of horizon `h` it stands:
-    /// none if no lab of ours (standing, a frame, or claimed) makes an eye already, or if one makes a walker our scouting
-    /// sends (`Army::scout`) and no road of it is held (`scout_dead` empty: every scout got where it was sent); else
-    /// what we can't place of their army, seen over its whole side (an eye flies over their base, where a radar never
-    /// reaches and a held road stops a walker), less its cheapest eye. The note says why.
+    /// none if a lab of ours (standing, a frame, or claimed) makes an eye already, if a scout or an eye of ours is out
+    /// (the done lab's own `look`), or if one makes a walker our scouting sends (`Army::scout`) and no road of it is held
+    /// (`scout_dead` empty: every scout got where it was sent); else the look the done lab makes it on (`look_value`;
+    /// an eye flies over their base, where a radar never reaches and a held road stops a walker), less its cheapest
+    /// eye. The note says why.
     pub(crate) fn eye_info(&self, lab: &Def, left: f32, h: f32, p_m: f32) -> (f32, String) {
         let makes_eye = |l: &Def| l.options.iter().filter_map(|&o| self.def(o)).any(is_eye);
         let Some(eye) = lab
@@ -72,6 +73,14 @@ impl Brain {
             || self.claims.iter().any(|c| self.def(c.0).is_some_and(makes_eye));
         if have {
             return (0.0, " eyes=have".into());
+        }
+        // a scout or an eye of ours already out: the lab, done, makes no look then (`lab_picks`, `look` 0), so neither is
+        // it bought on one. Priced here alone, a plant was bought on an eye it then left unmade, read idle and eaten
+        // seconds after it was done, an eye of an eaten plant flying all the while (sims split2_7 f=49879 `lab:armap
+        // v=8580 ... fight=-FLT_MAX eyes=armpeep:unseen=18447`, done f=50362, f=50476 `scout=armpeep ... look=0` and
+        // `[ANV-EAT] armap`; split2_6 an Advanced Aircraft Plant on `eyes=armawac`, eaten 26 s after it was done)
+        if self.army.scout.is_some() || !self.army.eyes.is_empty() {
+            return (0.0, " eyes=out".into());
         }
         // a walker of ours already looks over their side while its roads are open: the flying eye adds only where a
         // scout of ours died on the way (v1a52: every scout dead on the road, `bases=0/1` for 26 minutes). Counted
@@ -90,9 +99,13 @@ impl Brain {
         if walker && self.army.scout_dead.is_empty() {
             return (0.0, " eyes=walk".into());
         }
-        let unseen = self.unseen_m();
-        let v = (unseen * left / h.max(f32::EPSILON) - eye.value(self.defs.e_per_m)) * p_m;
-        (v.max(0.0), format!(" eyes={}:unseen={unseen:.0}:{v:.0}", eye.name))
+        // the look the done lab makes the eye on (`lab_picks`: `look` over the eye's cost), not all of their army we can't
+        // place: priced on that, a plant was bought on `unseen=74467`, read `look=0` once done 8 s later, made nothing and
+        // was eaten 6 s after (sim eyes_0 f=73263 `lab:armap v=66155 ... eyes=armpeep:unseen=74467:73353`, f=73831
+        // `scout=armpeep:2640/1508138 look=0`; 5 of the 11 labs eaten within a minute of done in eyes_0..7)
+        let look = self.look_value();
+        let v = (look * left / h.max(f32::EPSILON) - eye.value(self.defs.e_per_m)) * p_m;
+        (v.max(0.0), format!(" eyes={}:look={look:.0}:{v:.0}", eye.name))
     }
 
     /// How long until they have a unit of kind `d` standing at `pos` again: its build time at their commander's build

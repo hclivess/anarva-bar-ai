@@ -128,6 +128,9 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              more of them by a minute than any winner lasting as long had, by more than 20% (deep capture's killer team;
              a memory truth's `reclaimed` lines). v1a71-v1a74 ate 9-13 labs, 1-5 within a minute of done (v1a73: a
              Vehicle Plant 21 s after it was done); the 17 captured 1v1 winners at most 2, the soonest 63 s
+    rebought a lab of ours eaten and its kind built again, more of them by a minute than any same-map winner lasting as
+             long, by more than 20% (owner, 2026-12-19: "stop eating labs you're gonna use!!!"). v1a71-v1a76 rebought
+             4-13, 2-5 within two minutes; the 3 Comet Catcher winners none
     recurring  a fault of the decision gate (not a stop gate itself) found in this game and in at least half of its peers
              (a memory game's the other seeds of its batch, a real game's the 10 real games before it; 4 peers at
              least): a fault that comes back is one never fixed (the owner, 2026-12-18: "especially add gates on
@@ -182,7 +185,7 @@ INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "recurring")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -799,6 +802,7 @@ def check(path, mapname=MAP, back=False):
     still(w, text, mapname)
     raids(w, os.path.dirname(path), mapname)
     eaten(w, os.path.dirname(path), mapname)
+    rebuy(w, os.path.dirname(path), mapname)
     recurring(w, path)
     return sorted(w.fails.values(), key=lambda x: x["secs"])
 
@@ -1263,6 +1267,62 @@ def eaten(w, g00, mapname):
             w.fail("eaten", t // 30, "more of our labs reclaimed by us than any same-map winner's",
                    f"{clock(t // 30)} {n} labs eaten by our own side (the last a {kind}); the winners' most {max(peers)} "
                    f"of {len(peers)} lasting as long, more {room:.0%}")
+            return
+
+
+def labs_done(g00=None, rid=None, team=0):
+    """Our labs finished: [(done frame, kind)], from a memory truth's `done` lines or the deep capture"""
+    if rid is None:
+        out = []
+        for ln in open(os.path.join(g00, "truth.txt"), encoding="utf-8", errors="replace"):
+            p = ln.split()
+            if len(p) >= 5 and p[0] == "done" and p[2] == str(team) and LAB.match(p[4]):
+                out.append((int(p[1]), p[4]))
+        return out
+    d = sqlite3.connect(f"file:{DEEP}?mode=ro", uri=True)
+    q = "select done_f, def from d_unit where replay_id=? and team=? and done_f is not null"
+    return [r for r in d.execute(q, (rid, team)) if LAB.match(r[1])]
+
+
+def rebought(eat, done):
+    """The eaten labs whose kind was finished again after: [(eaten frame, again frame, kind)]"""
+    out = []
+    for _, b, kind in eat:
+        n = [f for f, k in done if k == kind and f > b]
+        if n:
+            out.append((b, min(n), kind))
+    return out
+
+
+_REBOUGHT = {}
+
+
+def rebuy(w, g00, mapname):
+    """`rebought`: a lab of ours eaten and its kind built again, more of them by a minute than any same-map winner had
+    (owner, 2026-12-19: "stop eating labs you're gonna use!!!"; 48 of the 80 labs eaten in 8 memory games of 436c147 had
+    their kind built again, 21 within two minutes: sims split_base_0..7 on the v1a76 tape)"""
+    if not os.path.isfile(DEEP):
+        return
+    team = (our_teams(g00) or [0])[0]
+    if os.path.isfile(os.path.join(g00, "truth.txt")):
+        mine = rebought(labs_eaten(g00=g00, team=team), labs_done(g00=g00, team=team))
+    else:
+        rid = "ours-" + os.path.basename(os.path.dirname(os.path.abspath(g00)))
+        mine = rebought(labs_eaten(rid=rid, team=team), labs_done(rid=rid, team=team))
+    if not mine:
+        return
+    if mapname not in _REBOUGHT:
+        _REBOUGHT[mapname] = [(mins, rebought(labs_eaten(rid=rid, team=t), labs_done(rid=rid, team=t)))
+                              for rid, t, mins in winner_games(mapname)]
+    wins = _REBOUGHT[mapname]
+    room = COMP_ROOM
+    for b, again, kind in sorted(mine, key=lambda x: x[1]):
+        n = sum(1 for x in mine if x[1] <= again)
+        peers = [sum(1 for x in e if x[1] <= again) for mins, e in wins if (mins or 0) * 60 >= again / 30]
+        if peers and n > max(peers) * (1 + room):
+            w.fail("rebought", again // 30, "a lab of ours eaten and its kind built again, more than any same-map winner's",
+                   f"{clock(again // 30)} {kind} done again {(again - b) / 30:.0f} s after one was eaten; {n} so by then, "
+                   f"the winners' most {max(peers)} of {len(peers)} lasting as long, more {room:.0%}")
             return
 
 

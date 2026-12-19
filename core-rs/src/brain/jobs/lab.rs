@@ -569,15 +569,7 @@ impl Brain {
     pub(crate) fn outclassed(&self, d: &Def) -> bool {
         let tier = |d: &Def| d.param("techlevel").and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(1.0).floor();
         let mine = tier(d);
-        let theirs = self
-            .world
-            .enemies
-            .values()
-            .filter_map(|e| self.def(e.def))
-            .filter(|t| t.mobile && t.is_armed())
-            .map(tier)
-            .fold(0.0, f32::max);
-        theirs > mine
+        self.their_tier() > mine
             && self
                 .world
                 .own
@@ -585,6 +577,32 @@ impl Brain {
                 .filter(|o| o.done)
                 .filter_map(|o| self.def(o.def))
                 .any(|q| q.factory && !q.mobile && tier(q) > mine)
+    }
+
+    /// Their tier: the highest of their armed units ever seen, as a player who has met their tier-2 army knows they field
+    /// it from then on. Read from the armed units known now, it fell each time their army died: a lab was bought on
+    /// fighters not outclassed and eaten 14-44 s after it was done, when the next tier-2 unit was seen (sims eyes_0
+    /// f=64653 `lab:armvp ... fight=43632`, done f=64732, f=66001 every fighter `outclassed`, eaten; eyes_5, eyes_6 so).
+    /// Not from their labs known: our tier-1 fighters were outclassed from the first tier-2 lab of theirs seen, long
+    /// before its units came, and the army they would have made was missing (0 of 4 memory games won against 1 of 4
+    /// without: sims tier_0..3 against split_new_0..3 on the v1a76 tape). Kept until their kinds known change
+    /// (`kind_gen`): the split's fighter (`split_fighter`) is keyed by it
+    pub(crate) fn their_tier(&self) -> f32 {
+        let (gen, t) = self.their_tier.get();
+        if gen == self.world.kind_gen {
+            return t;
+        }
+        let tier = |d: &Def| d.param("techlevel").and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(1.0).floor();
+        let t = self
+            .world
+            .enemies
+            .values()
+            .filter_map(|e| self.def(e.def))
+            .filter(|t| t.mobile && t.is_armed())
+            .map(tier)
+            .fold(t, f32::max);
+        self.their_tier.set((self.world.kind_gen, t));
+        t
     }
 
     /// The build power of every mobile builder of ours that stands: the power `decided` stands the next tier's lab at
