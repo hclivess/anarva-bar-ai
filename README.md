@@ -1250,6 +1250,7 @@ a row per gate with its tool, its kind (*ends the game*, *held at 0*, *ratchet*,
 *Gates* card under the tiles, the game-ending failures first in the order the game met them; its faults are also the
 gate flags of `/api/flags`. Every answer carries `outcomes` (each listed run's result, `win`/`loss`/`draw` or null while it plays,
 from the harness's `RESULT` line): the green, red or white dot before each run in the page's game list.
+No answer waits on working a run out (owner, 2026-12-19: "10 hours wait"; v1a77 at 50:00 took 142 s cold). A run never worked out answers at once with `building` and the seconds so far, while a background thread works it out; the page shows that in its status pill and asks again. Within a build the views come first with the gates as last judged (`gates.judging`, the *Gates* card says so), then the gates, two thirds of the time. `coverage` works out only frames new since its last answer, and `decision_gate.faults` is kept per log state, so the stop gates run once per build, not twice.
 
 #### `stances.py`: what each part of the AI was set to do
 

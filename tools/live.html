@@ -808,7 +808,7 @@ function versionCard(D){const V=D.version;if(!V||!V.version)return '';
   `<p>every version is played at least ${V.need} times before it is kept, taken out or compared; compared versions play the same seeds (CLAUDE.md) · ${V.kind==='memory'?'in memory':'real games, by commit'} · <a href="/api/view/version?run=${encodeURIComponent(D.run)}">/api/view/version</a></p>`+
   `<p>${games}</p>${cmp?`<p>shares seeds with: ${cmp}${V.compared.length>6?` and ${V.compared.length-6} more`:''}</p>`:''}</div>`}
 
-function gateCard(D){const G=D.gates;if(!G||!(G.rows||[]).length)return '';
+function gateCard(D){const G=D.gates;if(G&&G.judging&&!(G.rows||[]).length)return `<div class=card style="grid-column:1/-1"><h2>Gates</h2><p class=mut>judging this game's gates now; the charts and views below are current</p></div>`;if(!G||!(G.rows||[]).length)return '';
  const R=G.rows,nf=R.filter(r=>r.result==='fail'),nb=R.filter(r=>r.result==='blind'),np=R.filter(r=>r.result==='pass');
  const hard=nf.filter(r=>r.kind==='ends the game');
  const col={fail:'var(--bad)',blind:'var(--mut)',pass:'var(--good)'};
@@ -820,7 +820,7 @@ function gateCard(D){const G=D.gates;if(!G||!(G.rows||[]).length)return '';
   `<td style="padding:4px 8px;color:var(--mut);font-size:11.5px">${esc(r.latest||'')}</td></tr>`;
  const head=`<tr><th style="text-align:left;padding:4px 8px">this game</th><th style="text-align:left;padding:4px 8px">gate</th><th style="text-align:left;padding:4px 8px">kind</th><th style="text-align:left;padding:4px 8px">at</th><th style="text-align:left;padding:4px 8px">what failed</th><th style="text-align:left;padding:4px 8px">real games failing</th><th style="text-align:left;padding:4px 8px">in memory failing</th><th style="text-align:left;padding:4px 8px">latest failing game</th></tr>`;
  const tbl=rs=>`<table style="width:100%;border-collapse:collapse;font-size:12.5px">${head}${rs.map(row).join('')}</table>`;
- return `<div class=card style="grid-column:1/-1"><h2>Gates <span style="color:${nf.length?'var(--bad)':col.pass}">${nf.length?`${nf.length} failed`:'all pass'}</span>${hard.length?` <span style="color:var(--bad)">· ${hard.length} that end the game: ${hard.map(r=>esc(r.gate)+' '+esc(r.when)).join(', ')}</span>`:''}</h2>`+
+ return `<div class=card style="grid-column:1/-1"><h2>Gates${G.judging?' <span class=mut style="font-size:12px">(as last judged; judging again now)</span>':''} <span style="color:${nf.length?'var(--bad)':col.pass}">${nf.length?`${nf.length} failed`:'all pass'}</span>${hard.length?` <span style="color:var(--bad)">· ${hard.length} that end the game: ${hard.map(r=>esc(r.gate)+' '+esc(r.when)).join(', ')}</span>`:''}</h2>`+
   `<p>every gate judged on this game, the same as <code>python -I tools/gates_back.py --run ${esc(D.run)}</code> and <a href="/api/view/gates?run=${encodeURIComponent(D.run)}">/api/view/gates</a> · a stop gate ends the game and refuses an install; <i>held at 0</i> refuses an install; <i>ratchet</i> may not grow · across ${G.n_real} real and ${G.n_sim} in-memory finished games${G.across_at?` (judged ${new Date(G.across_at*1000).toLocaleString()})`:''}</p>`+
   tbl(nf.filter(r=>r.kind!=='ratchet'&&r.kind!=='issue'))+(()=>{const soft=nf.filter(r=>r.kind==='ratchet'||r.kind==='issue');return soft.length?`<details><summary>${soft.length} more failed: ratchet and issue gates (may not grow)</summary>${tbl(soft)}</details>`:''})()+(nb.length?`<details><summary>${nb.length} blind: the record can't judge them, never a pass</summary>${tbl(nb)}</details>`:'')+
   `<details><summary>${np.length} passed</summary>${tbl(np)}</details></div>`}
@@ -1016,7 +1016,8 @@ async function paint(){if(!FULL)return;const D=RP?clip(FULL,RP.t):FULL;
 let busy=false;
 async function tick(){if(busy)return;busy=true;
  try{const r=await fetch('data.json?run='+encodeURIComponent(run));const D=await r.json();
-  if(!D.error){FULL=D;if(RP)RP.end=endOf(FULL);if(!RP||!RP.playing)await paint()}}catch(e){console.error(e)}
+  if(!D.error){FULL=D;if(RP)RP.end=endOf(FULL);if(!RP||!RP.playing)await paint()}
+  else if(!FULL||FULL.run!==run)$('#stt').textContent=D.error}catch(e){console.error(e)}
  busy=false}
 // play: the cursor moves speed x real time; a step waits for the last paint, so a slow machine plays slower, never piles up
 let RPT=null,painting=false;

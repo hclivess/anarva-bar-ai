@@ -459,9 +459,11 @@ def coverage(run, pts, sd):
         # the water of the ground grid (below 0 height), once a call
         water = {(i, j) for j, row in enumerate(g["h"]) for i, h in enumerate(row) if h < 0}
         full = size[0] * size[1]
-        got = {}
+        # a snapshot's coverage, once worked out, never changes: only the snapshots the history gained since are worked
+        # out (v1a77 at 40:00: every snapshot again on every change of the log, 5104 unions, 45 s of the page's 142 s)
+        got = dict(was[1]) if was else {}
         for f, snap in zip(H["frames"], H["snaps"]):
-            if f not in pts:
+            if f not in pts or f in got:
                 continue
             d = {}
             for k, x, z, _hp, built in snap:
@@ -641,7 +643,7 @@ def stamp(run):
     return tuple(out)
 
 
-_BUSY = set()   # runs being worked out again in the background
+_BUSY = {}   # runs being worked out in the background -> when it began (time.time())
 
 
 def memo(run):
@@ -650,7 +652,10 @@ def memo(run):
     A run already worked out whose files changed (a live game: every second) answers at once with what it had, and is
     worked out again in the background, one at a time: g8v8b at 6:00 (a 63 MB log) took 70 s, every poll began it
     again, and the page waited forever and never played (owner, 2026-12-10: "live replay loads 10 hours and doesnt even
-    play")."""
+    play").
+    A run never worked out (no copy in memory or on disk) is begun in the background too, and answers at once with
+    `building` and the seconds since it began: v1a77 at 40:00 (a 31 MB log) took 142 s, and the page stood blank that
+    long (owner, 2026-12-19: "the website response is complete garbage" / "10 hours wait")."""
     run = run or ((runs() + sims()) or [None])[0]
     got = _MEMO.get(run)
     if not got:  # a server just started: the copy kept on disk answers first, however old, and is refreshed below
@@ -662,20 +667,23 @@ def memo(run):
             got = None
     if got and got[0] == stamp(run):
         return got[1], got[2]
-    if got:
-        with _LOCK:
-            start = run not in _BUSY
-            _BUSY.add(run)
+    with _LOCK:
+        start = run not in _BUSY
         if start:
-            def again():
-                try:
-                    _memo(run)
-                finally:
-                    with _LOCK:
-                        _BUSY.discard(run)
-            __import__("threading").Thread(target=again, daemon=True).start()
+            _BUSY[run] = time.time()
+        began = _BUSY[run]
+    if start:
+        def again():
+            try:
+                _memo(run)
+            finally:
+                with _LOCK:
+                    _BUSY.pop(run, None)
+        __import__("threading").Thread(target=again, daemon=True).start()
+    if got:
         return got[1], got[2]
-    return _memo(run)
+    return {"run": run, "building": "working out %s for the first time: %.0f s so far (the page asks again)"
+            % (run, time.time() - began)}, []
 
 
 def _memo(run):
@@ -695,7 +703,12 @@ def _memo(run):
             got = None
         if not (got and got[0] == st):
             d = _data(run)
-            d["gates"] = gate_view(run)
+            # the views first, with the gates as last judged, and only then the gates: judging them is two thirds of a
+            # build (v1a77 at 50:00: ~100 s of ~150 s), and the charts waited on it (owner, 2026-12-19: "10 hours wait")
+            was = _MEMO.get(run) or got
+            d["gates"] = dict((was[1].get("gates") or {}) if was else {}, judging=True)
+            _MEMO[run] = (st, d, flags(d))
+            d = dict(d, gates=gate_view(run))
             got = (st, d, flags(d))
             if run and os.path.isdir(os.path.join(ROOT, "runs", run)):
                 try:
@@ -2051,6 +2064,8 @@ def api(path, q):
     parts = [p for p in path.split("/") if p][1:]
     if not parts:
         D = data(run)
+        if D.get("building"):  # a run never worked out: begun in the background (memo), asked again
+            return {"run": D.get("run"), "building": D["building"]}
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import overview as ov
         r = D.get("run")
@@ -2062,9 +2077,13 @@ def api(path, q):
                 "tags": sorted(e["tag"] for e in overview(r)["subsystems"])}
     if parts[0] == "flags":
         D, F = memo(run)
+        if D.get("building"):
+            return {"run": D.get("run"), "building": D["building"]}
         return {"run": D.get("run"), "result": D.get("result"), "flags": F}
     if parts[0] == "view" and len(parts) > 1:
         D = data(run)
+        if D.get("building"):
+            return {"run": D.get("run"), "building": D["building"]}
         v = D  # a dotted key reaches inside a view: stances.raids, topics.us.mex_up
         for k in parts[1].split("."):
             v = v.get(k) if isinstance(v, dict) else None
@@ -2121,7 +2140,8 @@ class H(http.server.BaseHTTPRequestHandler):
                 out, kind = json.dumps(history(run or (runs() or [None])[0]), separators=(",", ":")).encode(), "application/json"
             elif u.path.endswith("data.json"):
                 d, F = memo(run)
-                out, kind = json.dumps(dict(d, flags=F)).encode(), "application/json"
+                # a run never worked out says so, and the page shows it and asks again
+                out, kind = json.dumps({"error": d["building"]} if d.get("building") else dict(d, flags=F)).encode(), "application/json"
             else:
                 out, kind = PAGE().encode("utf-8"), "text/html; charset=utf-8"
         except Exception as e:  # a file mid-write: the page keeps its last view and asks again

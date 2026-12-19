@@ -218,7 +218,27 @@ def rate(add, path):
                 f"at least {OBS_PER_ORDER}); by {' '.join(who)}", f)
 
 
+_FAULTS = {}   # a log's path -> ((mtime, size), its faults): one per game asked about in this process
+
+
 def faults(path):
+    """Every fault of one game's log (`_faults`), worked out once per state of the log: the live page's Gates card asked
+    for them twice a refresh, once itself and once through the stop gate `recurring` (`stop_gates.fault_parts`), 2 x
+    ~25 s of v1a77's 142 s (owner, 2026-12-19: "10 hours wait"). The log's time and size are the key: a finished game's
+    never change, so it is judged once; how a fault is counted is not touched"""
+    try:
+        st = os.stat(path)
+        # the stop gate `recurring` asks with ANV_RECURRING set, and the faults then leave it out: asked so, a key apart
+        key = (st.st_mtime, st.st_size, bool(os.environ.get("ANV_RECURRING")))
+    except OSError:
+        return _faults(path)
+    was = _FAULTS.get(os.path.abspath(path))
+    if not (was and was[0] == key):
+        was = _FAULTS[os.path.abspath(path)] = (key, _faults(path))
+    return [dict(x) for x in was[1]]
+
+
+def _faults(path):
     out = []
 
     def add(part, what, evidence, f, gate=None):
