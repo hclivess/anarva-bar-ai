@@ -47,16 +47,56 @@ def winners(map_name):
     return rows
 
 
-def side(d, rid, team, to):
-    units = {
-        u: (df, tm, born, died)
-        for u, df, tm, born, died in d.execute("select u, def, team, born_f, died_f from d_unit where replay_id=?", (rid,))
-    }
-    defs = {
+def unitdefs(d):
+    """{name: (metal, armed, static, air, builder)} from the replays' unit facts"""
+    return {
         n: (cm or 0, armed, static, air, builder)
         for n, cm, armed, static, air, builder in d.execute("select name, cost_m, armed, static, air, builder from unitdefs")
     }
+
+
+def side(d, rid, team, to):
+    """A real game's or a winner's raider entries for `team`, from the deep capture (`classify`)"""
+    units = {
+        u: (df, tm, died, k)
+        for u, df, tm, died, k in d.execute("select u, def, team, died_f, killer_u from d_unit where replay_id=?", (rid,))
+    }
     starts = {t: (x, z) for t, x, z in d.execute("select team, x, z from d_start where replay_id=? and (x>0 or z>0)", (rid,))}
+    pos = d.execute("select f, u, x, z from d_pos where replay_id=? and f<=? order by f", (rid, to))
+    hits = ((sec * FPS, a, v) for sec, a, v, _ in d.execute(
+        "select sec, att_u, vic_u, dmg from d_dmg where replay_id=? and sec<=? order by sec", (rid, to / FPS)))
+    return classify(unitdefs(d), units, starts, pos, hits, team, to)
+
+
+def side_truth(d, g00, team, to):
+    """A game in memory's raider entries for `team`, from its truth (`runs/sim/<name>/g00/truth.txt`): `born`, `dead`
+    (with the killer), `pos` (each armed mobile unit each second) and `hit` (who hit whom, `play.rs`); None for a truth
+    written before it named whom a shot hit"""
+    units, starts, pos, hits = {}, {}, [], []
+    for ln in open(os.path.join(g00, "truth.txt"), encoding="utf-8", errors="replace"):
+        p = ln.split()
+        if len(p) < 5:
+            continue
+        if p[0] == "born":
+            units[int(p[3])] = [p[4], int(p[2]), None, None]
+            if "com" in p[4] and int(p[1]) < 0 and len(p) > 6:
+                starts.setdefault(int(p[2]), (float(p[5]), float(p[6])))
+        elif p[0] == "dead" and len(p) > 9 and int(p[3]) in units:
+            units[int(p[3])][2] = int(p[1])
+            units[int(p[3])][3] = int(p[8]) if p[8].lstrip("-").isdigit() else None
+        elif p[0] == "pos" and int(p[1]) <= to:
+            pos.append((int(p[1]), int(p[3]), float(p[5]), float(p[6])))
+        elif p[0] == "hit" and int(p[1]) <= to:
+            hits.append((int(p[1]), int(p[3]), int(p[4])))
+    if not hits:
+        return None
+    return classify(unitdefs(d), {u: tuple(v) for u, v in units.items()}, starts, pos, hits, team, to)
+
+
+def classify(defs, units, starts, pos, hits, team, to):
+    """Each armed mobile ground unit of the other side that came onto `team`'s half, by frame: (u, kind, entered, harm,
+    met, how, metal lost to it before it was met). `units` {u: (kind, team, died_f, killer_u)}; `pos` (f, u, x, z) in
+    frame order; `hits` (f, attacker, victim)"""
     if team not in starts or len(starts) < 2:
         return None
     other = next(t for t in starts if t != team)
@@ -67,26 +107,23 @@ def side(d, rid, team, to):
 
     raiders = {
         u
-        for u, (df, tm, born, died) in units.items()
+        for u, (df, tm, died, k) in units.items()
         if tm == other and df in defs and defs[df][1] and not defs[df][2] and not defs[df][3] and not (defs[df][4] and "com" not in df)
     }
     entered = {}
-    for f, u, x, z in d.execute("select f, u, x, z from d_pos where replay_id=? and f<=? order by f", (rid, to)):
+    for f, u, x, z in pos:
         if u in raiders and u not in entered and ours_half(x, z):
             entered[u] = f
     harm, met = {}, {}
-    kills = {}
-    for sec, a, v, dmg in d.execute("select sec, att_u, vic_u, dmg from d_dmg where replay_id=? and sec<=?", (rid, to / FPS)):
-        f = sec * FPS
-        if a in entered and f >= entered[a] - FPS and units.get(v, (0, None))[1] == team:
+    for f, a, v in hits:
+        if a in entered and f >= entered[a] - FPS and units.get(v, (None, None))[1] == team:
             harm.setdefault(a, f)
-        if v in entered and f >= entered[v] - FPS and units.get(a, (0, None))[1] == team:
+        if v in entered and f >= entered[v] - FPS and units.get(a, (None, None))[1] == team:
             met.setdefault(v, f)
-    for u, (df, tm, born, died) in units.items():
-        if tm == team and died and died <= to:
-            k = d.execute("select killer_u from d_unit where replay_id=? and u=?", (rid, u)).fetchone()[0]
-            if k in entered:
-                kills.setdefault(k, []).append((died, defs.get(df, (0,))[0]))
+    kills = {}
+    for u, (df, tm, died, k) in units.items():
+        if tm == team and died and died <= to and k in entered:
+            kills.setdefault(k, []).append((died, defs.get(df, (0,))[0]))
     rows = []
     for u, e in sorted(entered.items(), key=lambda x: x[1]):
         h, m = harm.get(u), met.get(u)
@@ -112,12 +149,14 @@ def main():
     a = ap.parse_args()
     to = frames(a.to)
     d = sqlite3.connect(os.path.join(ROOT, "runs", "replays_deep.db"))
-    todo = [(r if r.startswith("ours-") else "ours-" + os.path.basename(r.rstrip("/\\")), 0) for r in a.runs]
+    # a real game by its run (`ours-<run>`, the deep capture), a game in memory by its folder (`runs/sim/<name>`)
+    todo = [(r if r.startswith("ours-") or os.path.isdir(r) else "ours-" + os.path.basename(r.rstrip("/\\")), 0) for r in a.runs]
     if a.map:
         todo += winners(a.map)
     print(f"raids met before they harm, to {a.to}: n raider entries | before/after/free/never | met in s (median) | metal lost to unmet")
     for rid, team in todo:
-        rows = side(d, rid, team, to)
+        g = rid if os.path.isfile(os.path.join(rid, "truth.txt")) else os.path.join(rid, "g00")
+        rows = side_truth(d, g, team, to) if os.path.isfile(os.path.join(g, "truth.txt")) else side(d, rid, team, to)
         if rows is None:
             print(f"{rid[:12]:<14} no capture")
             continue

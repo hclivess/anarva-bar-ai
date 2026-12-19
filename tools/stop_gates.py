@@ -116,6 +116,14 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              winner while none of it had died (0.7x on Comet Catcher), by more than 20%: what beats us left unanswered
     still    our army above theirs at three minute marks running, no metal of theirs killed meanwhile, while every winner
              had killed more by then (the owner: "lost like a completely inactive ai")
+    slow     raids met only after they harmed: of the armed ground units of theirs come onto our half by a minute's end,
+             the share our side met (hit) before it hit anything of ours, under every same-map winner's at that minute
+             that had taken as many raiders by then, by more than 20% (`tools/raid_stop.py`; the in-memory truth's `hit`
+             lines or the deep capture). Added on the owner's word of 2026-12-19 ("add a gate around slow reaction and
+             lack of reaction", after "your reactions to raids are mostly reactive and very very slow"): v1a69-v1a72 met
+             4-21% before harm to 12:00, the 3 Comet Catcher winners 35-48%
+    raided   raids never answered: the share of those raiders that harmed us and were not met by the minute's end, over
+             every such winner's, by more than 20% (v1a69 10 of 20, v1a72 7 of 24 at 12:00; the winners 2-7%)
     recurring  a fault of the decision gate (not a stop gate itself) found in this game and in at least half of its peers
              (a memory game's the other seeds of its batch, a real game's the 10 real games before it; 4 peers at
              least): a fault that comes back is one never fixed (the owner, 2026-12-18: "especially add gates on
@@ -143,6 +151,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import composition  # noqa: E402
 import fight_close  # noqa: E402
+import raid_stop  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB = os.path.join(ROOT, "runs", "replays.db")
@@ -169,7 +178,7 @@ INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "trade", "kind", "paid", "still", "recurring")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "trade", "kind", "paid", "still", "slow", "raided", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -784,6 +793,7 @@ def check(path, mapname=MAP, back=False):
     lean(w, text)
     army_gates(w, os.path.dirname(path), mapname)
     still(w, text, mapname)
+    raids(w, os.path.dirname(path), mapname)
     recurring(w, path)
     return sorted(w.fails.values(), key=lambda x: x["secs"])
 
@@ -1124,6 +1134,71 @@ def army_gates(w, g00, mapname):
                            f"({e:.1f}x), none of it killed; the most a kind earned so against a winner {bar:.1f}x, more "
                            f"{room:.0%}")
                     break
+
+
+_RAIDS = {}
+
+
+def raid_cut(rows, t):
+    """`raid_stop` rows read at frame `t`: (raiders come onto the half by then, met before they harmed, harmed and not
+    yet met, seconds from entry to met of those met)"""
+    n = before = free = 0
+    lag = []
+    for _, _, e, h, m, _, _ in rows:
+        if e > t:
+            continue
+        n += 1
+        h = h if h is not None and h <= t else None
+        m = m if m is not None and m <= t else None
+        if m is not None:
+            lag.append((m - e) / 30)
+            before += h is None or m <= h
+        elif h is not None:
+            free += 1
+    return n, before, free, lag
+
+
+def raids(w, g00, mapname):
+    """`slow`, `raided`: raids on our half met before they harm, and raids that harm and are never met, against the
+    same-map winners at the same minute (the owner, 2026-12-19: "add a gate around slow reaction and lack of reaction")"""
+    if not os.path.isfile(DEEP):
+        return
+    d = sqlite3.connect(f"file:{DEEP}?mode=ro", uri=True)
+    team = (our_teams(g00) or [0])[0]
+    end = 10 ** 9
+    if os.path.isfile(os.path.join(g00, "truth.txt")):
+        mine = raid_stop.side_truth(d, g00, team, end)
+    else:
+        mine = raid_stop.side(d, "ours-" + os.path.basename(os.path.dirname(os.path.abspath(g00))), team, end)
+    if not mine:
+        return   # no capture, or a memory truth from before it named whom a shot hit: not judged
+    if mapname not in _RAIDS:
+        _RAIDS[mapname] = [(rid, mins, raid_stop.side(d, rid, t, end) or []) for rid, t, mins in winner_games(mapname)]
+    wins = _RAIDS[mapname]
+    last = max(max(x for x in (e, h, m) if x is not None) for _, _, e, h, m, _, _ in mine)
+    room = COMP_ROOM
+    for mm in range(1, last // 1800 + 2):
+        t = mm * 1800
+        n, before, free, lag = raid_cut(mine, t)
+        if n <= 0:
+            continue
+        peers = [raid_cut(r, t) for _, mins, r in wins if (mins or 0) * 60 >= t / 30]
+        peers = [p for p in peers if p[0] >= n]
+        if not peers:
+            continue
+        med = sorted(lag)[len(lag) // 2] if lag else float("nan")
+        bar = min(p[1] / p[0] for p in peers)
+        if "slow" not in w.fails and before / n < bar * (1 - room):
+            w.fail("slow", mm * 60, "raids met only after they harmed, under every same-map winner's",
+                   f"{mm}:00 {before} of {n} raiders on our half met before they harmed ({before / n:.0%}; met in "
+                   f"{med:.0f} s median); the winners' lowest {bar:.0%} of {len(peers)} with as many raiders, less {room:.0%}")
+        top = max(p[2] / p[0] for p in peers)
+        if "raided" not in w.fails and free / n > top * (1 + room) and free > 0:
+            w.fail("raided", mm * 60, "raids that harmed us and were never met, over every same-map winner's",
+                   f"{mm}:00 {free} of {n} raiders on our half harmed and not met ({free / n:.0%}); the winners' highest "
+                   f"{top:.0%} of {len(peers)} with as many raiders, more {room:.0%}")
+        if "slow" in w.fails and "raided" in w.fails:
+            return
 
 
 ARMIES = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=(\d+) .*?army_m=(\d+) .*?killed_m=(\d+)")

@@ -4528,6 +4528,14 @@ impl Play {
             let nominal = w.dmg.first().copied().unwrap_or(0.0) as f32 * w.salvo;
             let line = format!("shot {} {} {} {} {} {} {nominal:.0} {dealt:.0} {n} {}", s.shot, s.team, s.by, s.df.name, w.def, s.was, f - s.shot);
             self.truth.push(line);
+            // and whom of the other side it hit, as the deep capture's `d_dmg` names attacker and victim: who met a raider
+            // and whom it harmed first (`tools/raid_stop.py`, the `raided` and `slow` stop gates; owner, 2026-12-19: "add a
+            // gate around slow reaction and lack of reaction")
+            for h in &hits[first..] {
+                if self.units.get(&h.0).is_some_and(|x| self.foe(x.team, s.team)) {
+                    self.truth.push(format!("hit {f} {} {} {} {:.0}", s.team, s.by, h.0, h.2));
+                }
+            }
         }
         // only `land` empties it and nothing fires meanwhile
         self.shells = air;
