@@ -2706,6 +2706,20 @@ impl Brain {
         // are valued: at cost alone, 7 extractors weighed ~350 here against ~1200 each in a constructor's job, and the
         // lab made constructors to rebuild what the raiders were taking (rs053: armck=15.8-17.3 against armpw=9.8-10.1
         // with raiders intercepted on our side 3:12-3:54)
+        // - and what a raid kills first, standing on the field: our unarmed builders, at their cost, and the frames being
+        // built, at the metal put in so far. Finished buildings alone, the forecast raid at 2:20 read `raid=77` while
+        // 1.8 raiders stood forecast on our side and 4.8 within two minutes, the Blitz `raid=51` against the fourth
+        // Construction Vehicle's `best=7007`, and the lab made Construction Vehicles to 3:42; the Incisors then killed 3
+        // Construction Vehicles and 5 extractor frames 1,000-2,900 out (v1a69 f=4215, `[ANV-FAC]`, `[ANV-RAID]`). The
+        // same-map winners met 35-48% of raiders before they harmed anything, with Rovers out by 1:24; we met 5-13%
+        // (`tools/raid_stop.py`; owner, 2026-12-19: "you should prevent raids not come after your mexes are destroyed")
+        let field = self
+            .world
+            .own
+            .values()
+            .filter_map(|o| self.def(o.def).map(|b| (o, b)))
+            .filter(|(o, b)| if b.mobile { o.done && b.builder && !b.commander && !b.is_armed() } else { !o.done })
+            .map(|(o, b)| (o.pos, b, b.value(ev) * if b.mobile { 1.0 } else { o.progress.clamp(0.0, 1.0) }));
         let worth: Vec<(Vec3, &Def, f32)> = self
             .world
             .own
@@ -2728,6 +2742,7 @@ impl Brain {
                     b.make_m + spot + ((b.make_e - b.upkeep_e) / ev.max(f32::EPSILON)).max(0.0);
                 (o.pos, b, b.value(ev) + makes * self.h)
             })
+            .chain(field)
             .collect();
         // less than one raider forecast is one that may come: it takes what one takes, that often. As a part of a raider it
         // was beaten by any fighter, and the first Rover was credited with all that stands (sim gateM `armfav=92.333`)
