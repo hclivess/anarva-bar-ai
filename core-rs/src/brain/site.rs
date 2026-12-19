@@ -340,6 +340,22 @@ fn dir(facing: i32) -> (f32, f32) {
     }
 }
 
+/// Where a kind's last ring walk (`Brain::site_in`) found its site, and the ground it walked: what was freed, the claims,
+/// the held lab sites and our builders then
+pub struct RingFrom {
+    pub freed: u64,
+    pub at: Vec3,
+    pub gap: f32,
+    pub radius: f32,
+    pub claims: Vec<(i32, Vec3)>,
+    pub labs: Vec<(i32, Vec3)>,
+    pub builders: Vec<(i32, i32, Vec3)>,
+    pub widths: Vec<i32>,
+    /// the sites the walk refused for walls alone: a pocket opens only by ground freed, anywhere in its ring
+    pub walled: Vec<(f32, f32)>,
+    pub ring: i32,
+}
+
 /// The ground a building covers (an engine square is 8 elmos; turned east or west, its sides swap).
 /// The ground a site is tested against (`Brain::site_ground`)
 pub struct SiteGround {
@@ -961,10 +977,37 @@ impl Brain {
         let (ci, cj) = ((at.x / sx).round() as i32, (at.z / sz).round() as i32);
         let (imax, jmax) = ((mw / sx) as i32, (mh / sz) as i32);
         let far = ((radius.min(mw.hypot(mh)) / sx.min(sz)).ceil() as i32).max(1);
-        for k in 0..=far {
-            // the ring's own squares only (its two rows and two columns, 8k of them): walked as the whole square about
-            // `at` and filtered to its edge, a map-wide search took (2k+1)^2 squares per ring, 2.2M to ring 128 - 37 ms
-            // for one Solar from home (gate23 replayed 2:00, radius 78,481, no square passing)
+        // Resumed where the last search for the kind ended: the ring walk is the same order every time, so a site in the
+        // rings before the last answer that did not fit then fits now only where the ground under it changed. Those are
+        // re-tested and nothing else: the ground our builders stood on and left, the ground of a claim dropped, the ground
+        // freed since (a building or a blocking wreck gone, `Game::freed_since`, widened by the clear ground and a
+        // walker's way), the sites beyond the last reach when this one is wider, and the sites refused for walls alone.
+        // The answer is the cold walk's, to the letter: v1a77 replayed to 50:00 with each resumed walk checked against
+        // a walk from ring 0, none differed, and the orders were the same. Walked from home each time, every builder
+        // after the one that took the last answer paid the whole base again: Energy Converters and Storage at 142-158 ms
+        // a search at 42:00. A lab site held or gone, another point or gap, or other walkers walk from ring 0
+        let claims_now: Vec<(i32, Vec3)> = self.claims.iter().map(|c| (c.0, c.1)).collect();
+        let labs_now: Vec<(i32, Vec3)> = self.lab_sites.borrow().iter().map(|e| (e.0, e.2)).collect();
+        let builders_now: Vec<(i32, i32, Vec3)> = self
+            .world
+            .own
+            .values()
+            .filter(|o| self.def(o.def).is_some_and(|u| u.mobile && u.builder))
+            .map(|o| (o.id, o.def, o.pos))
+            .collect();
+        let walled_now: std::cell::RefCell<Vec<(f32, f32)>> = Default::default();
+        let fits_r = |p: Vec3| {
+            if !(open(p) && g.can_build_at(def, p, 0)) {
+                return false;
+            }
+            if walls(p) {
+                walled_now.borrow_mut().push((p.x, p.z));
+                return false;
+            }
+            true
+        };
+        let has = |all: &[(i32, Vec3)], x: &(i32, Vec3)| all.iter().any(|c| c.0 == x.0 && c.1.x == x.1.x && c.1.z == x.1.z);
+        let ring_at = |k: i32| -> Vec<Vec3> {
             let edge = (ci - k..=ci + k).flat_map(|i| [(i, cj - k), (i, cj + k)]);
             let sides_k = (cj - k + 1..cj + k).flat_map(|j| [(ci - k, j), (ci + k, j)]);
             let mut ring: Vec<Vec3> = edge
@@ -973,16 +1016,115 @@ impl Brain {
                 .map(|(i, j)| Vec3::new(snap(i as f32 * sx, d.xsize), at.y, snap(j as f32 * sz, d.zsize)))
                 .filter(|p| p.d2(&at) <= radius)
                 .collect();
+            ring.sort_by(|a, b| a.d2(&at).total_cmp(&b.d2(&at)));
+            ring.dedup_by(|a, b| a.x == b.x && a.z == b.z);
+            ring
+        };
+        // the ground our builders stood on then and have left: the only ground in the rings walked before that can be
+        // free now
+        let resumed = self
+            .ring_from
+            .borrow()
+            .get(&def)
+            .filter(|e| e.at.x == at.x && e.at.z == at.z && e.gap == gap && e.widths == widths && e.labs.iter().all(|c| has(&labs_now, c)))
+            .map(|e| {
+                // a claim dropped frees only its own body (a lab's lane too): re-tested as a builder's ground left
+                let dropped = e.claims.iter().filter(|c| !has(&claims_now, c)).filter_map(|c| {
+                    let u = self.def(c.0)?;
+                    let face = if u.factory {
+                        self.lab_facing.borrow().iter().find(|f| f.0.d2(&c.1) < 1.0).map_or(0, |f| f.1)
+                    } else {
+                        0
+                    };
+                    Some(if u.factory { vec![body(u, c.1, face), lane(u, c.1, face)] } else { vec![body(u, c.1, face)] })
+                });
+                let left: Vec<Rect2> = e
+                    .builders
+                    .iter()
+                    .filter(|b| !builders_now.iter().any(|n| n.0 == b.0 && n.2.x == b.2.x && n.2.z == b.2.z))
+                    .filter_map(|b| self.def(b.1).map(|u| body(u, b.2, 0)))
+                    .chain(dropped.flatten())
+                    // ground freed since (a building or a blocking wreck gone), widened by the clear ground a site asks
+                    // round it (2 squares) and the widest walker's way: a pocket it opened by its going lies about it
+                    .chain(g.freed_since(e.freed).into_iter().map(|r| {
+                        let m = 16.0 + widths.last().copied().unwrap_or(0) as f32 * 8.0;
+                        Rect2 { x0: r[0] - m, x1: r[1] + m, z0: r[2] - m, z1: r[3] + m }
+                    }))
+                    .collect();
+                // a walls answer turns with any block come or gone: a pocket opens by a loss, and a building put up can
+                // shut a pocket outright so the site no longer is what closes it. Re-tested each resume; `walls_kept`
+                // answers from its keep where no block near changed
+                // a walls answer turns with any block come or gone: a pocket opens by a loss, and a building put up by a
+                // way that asks no walls (a lab's own site, the first answer) can shut a pocket outright, so the site no
+                // longer is what closes it (v1a77 replayed, f=71447: re-tested only after a loss, an Energy Converter
+                // went to (520,3720) where the walk from home gives (1928,1288)). Re-tested each resume; `walls_kept`
+                // answers from its keep where no block near changed
+                (e.ring, left, e.radius, e.walled.clone(), e.walled.clone())
+            });
+        let keep = |k: i32| {
+            let mut from = self.ring_from.borrow_mut();
+            from.insert(
+                def,
+                RingFrom {
+                    freed: g.ground_freed(),
+                    at,
+                    gap,
+                    radius,
+                    claims: claims_now.clone(),
+                    labs: labs_now.clone(),
+                    builders: builders_now.clone(),
+                    widths: widths.clone(),
+                    walled: {
+                        let mut w = walled_now.borrow().clone();
+                        w.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+                        w.dedup();
+                        w
+                    },
+                    ring: k,
+                },
+            );
+            // the frees older than every resume held are let go: the log is bounded by the kinds searched
+            let oldest = from.values().map(|e| e.freed).min().unwrap_or(u64::MAX);
+            drop(from);
+            g.freed_keep(oldest);
+        };
+        // the walls refusals carried on: a superset is safe, a site re-tested and still walled is told again
+        if let Some(r) = resumed.as_ref() {
+            walled_now.borrow_mut().extend(r.4.iter().copied());
+        }
+        let mut start = 0;
+        if let Some((ring, left, was, retest, _)) = resumed {
+            // each ring before the last answer's, in its order, only the sites re-tested: the first that fits is the
+            // walk's first fit, as all else there still does not
+            for k in 0..ring.min(far + 1) {
+                if left.is_empty() && radius <= was && retest.is_empty() {
+                    break;
+                }
+                // and the sites beyond the reach the last walk was given, when this one's is wider, and those refused for
+                // walls alone when blocks were lost since
+                let again = |p: &Vec3| {
+                    p.d2(&at) > was || left.iter().any(|l| l.overlaps(&body(d, *p, 0))) || retest.iter().any(|w| w.0 == p.x && w.1 == p.z)
+                };
+                if let Some(p) = ring_at(k).into_iter().filter(again).find(|&p| fits_r(p)) {
+                    keep(k);
+                    return Some(p);
+                }
+            }
+            start = ring;
+        }
+        for k in start..=far {
+            let ring = ring_at(k);
             if ring.is_empty() && (ci - k <= 0 && cj - k <= 0 && ci + k >= imax && cj + k >= jmax) {
                 break;
             }
-            ring.sort_by(|a, b| a.d2(&at).total_cmp(&b.d2(&at)));
-            // ring 0's two rows are its one square
-            ring.dedup_by(|a, b| a.x == b.x && a.z == b.z);
-            if let Some(p) = ring.into_iter().find(|&p| fits(p)) {
+            if let Some(p) = ring.into_iter().find(|&p| fits_r(p)) {
+                keep(k);
                 return Some(p);
             }
         }
+        // nothing fits anywhere: kept as walked to its end, so the next search for the kind re-tests only ground freed
+        // since (v1a77 at 42:00: 32 of the searches that missed the resume were walks that had found nothing before)
+        keep(far + 1);
         None
     }
 

@@ -268,6 +268,11 @@ pub struct Sites {
     /// more clear round them, as round an open plant. v1a50 f=391: our first Radar Tower 64 elmos from the extractor
     /// finished at f=376, not 48
     up: Vec<i32>,
+    /// How many times ground was freed (a building gone, a blocking wreck gone), and where, elmos (x0, x1, z0, z1), each
+    /// with its count: a site that did not fit away from all freed since does not fit now (`Brain::site_in` resumes its
+    /// rings by it). Cut to the oldest count a resume still holds (`Game::freed_keep`)
+    pub freed: u64,
+    pub freed_at: std::collections::VecDeque<(u64, [f32; 4])>,
 }
 
 const FEATURE: i32 = i32::MIN;
@@ -336,6 +341,9 @@ impl Sites {
         let Some(s) = self.stand.remove(&u) else { return false };
         self.up.retain(|&o| o != u);
         let (xs, zs) = self.kinds.get(&s.def).map_or((0, 0), |k| k.foot(s.facing));
+        self.freed += 1;
+        let r = [s.x as f32 * SQ, (s.x + xs) as f32 * SQ, s.z as f32 * SQ, (s.z + zs) as f32 * SQ];
+        self.freed_at.push_back((self.freed, r));
         for z in s.z.max(0)..(s.z + zs).min(self.h) {
             for x in s.x.max(0)..(s.x + xs).min(self.w) {
                 let a = &mut self.at[(x + z * self.w) as usize];
@@ -356,6 +364,14 @@ impl Sites {
         let opens = self.stand.get(&u).and_then(|s| self.kinds.get(&s.def)).is_some_and(|k| k.opens());
         if opens && !self.up.contains(&u) {
             self.up.push(u);
+            // its yard and the 2 squares round it stop crowding a building (`crowds`): ground freed (memory gate tape
+            // f=6514: unlogged, a resumed site search passed the ground by an extractor just finished)
+            if let Some(s) = self.stand.get(&u) {
+                let (xs, zs) = self.kinds.get(&s.def).map_or((0, 0), |k| k.foot(s.facing));
+                self.freed += 1;
+                let r = [(s.x - 2) as f32 * SQ, (s.x + xs + 2) as f32 * SQ, (s.z - 2) as f32 * SQ, (s.z + zs + 2) as f32 * SQ];
+                self.freed_at.push_back((self.freed, r));
+            }
         }
     }
     pub fn place_of(&self, u: i32) -> Option<(i32, f32, f32)> {
@@ -387,6 +403,11 @@ impl Sites {
     pub fn wreck(&mut self, p: Vec3, xs: i32, zs: i32, there: bool) {
         self.junk.resize(self.at.len(), 0);
         let (x0, z0) = ((p.x / SQ) as i32 - xs / 2, (p.z / SQ) as i32 - zs / 2);
+        if !there {
+            self.freed += 1;
+            let r = [x0 as f32 * SQ, (x0 + xs) as f32 * SQ, z0 as f32 * SQ, (z0 + zs) as f32 * SQ];
+            self.freed_at.push_back((self.freed, r));
+        }
         for z in z0.max(0)..(z0 + zs).min(self.h) {
             for x in x0.max(0)..(x0 + xs).min(self.w) {
                 let n = &mut self.junk[(x + z * self.w) as usize];

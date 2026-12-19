@@ -375,6 +375,9 @@ pub struct Brain {
     /// and how far. Asked again on the same ground, as near and no farther, it finds nothing again (vs103 replayed,
     /// 15:00: an Advanced Solar searched in every pick with no site, 100 wall checks and 29 ms on one frame)
     pub site_fail: std::cell::RefCell<BTreeMap<i32, ((u64, u64, u64), Vec3, f32)>>,
+    /// per def, where its last ring walk found a site and on what ground (`site::RingFrom`): the next walk resumes there.
+    /// Bounded by the defs; each entry by the claims, held lab sites and builders
+    pub ring_from: std::cell::RefCell<BTreeMap<i32, site::RingFrom>>,
     /// def -> the site found last, from where, on what ground (`base_gen`, a wreck come, the lab sites held, the claimed ground): one from
     /// the same place on the same ground is that site again at any radius that reaches it (`Brain::site`)
     pub site_ok: std::cell::RefCell<BTreeMap<i32, ((u64, u64, usize, u64), Vec3, Vec3)>>,
@@ -1520,6 +1523,7 @@ impl Brain {
             kind_why: Default::default(),
             e_refused: Default::default(),
             site_fail: Default::default(),
+            ring_from: Default::default(),
             site_ok: Default::default(),
             wall_seen: Default::default(),
             path_cache: memo::Memo::new("path_cache", memo::Forget::Unused),

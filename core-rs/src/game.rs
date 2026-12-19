@@ -1933,6 +1933,22 @@ impl Game {
     pub fn stands_on(&self, def: c_int, p: Vec3, facing: i32, gap: i32) -> Vec<(c_int, c_int, f32, f32)> {
         self.sites.borrow().on(def, p, facing, gap)
     }
+    /// How many times the ground model freed ground (`Sites::freed`)
+    pub fn ground_freed(&self) -> u64 {
+        self.sites.borrow().freed
+    }
+    /// Where ground was freed after count `n` (`Sites::freed_at`), elmos (x0, x1, z0, z1)
+    pub fn freed_since(&self, n: u64) -> Vec<[f32; 4]> {
+        self.sites.borrow().freed_at.iter().filter(|e| e.0 > n).map(|e| e.1).collect()
+    }
+    /// Lets go of where ground was freed up to count `n`: no resume holds an older count
+    pub fn freed_keep(&self, n: u64) {
+        let mut s = self.sites.borrow_mut();
+        while s.freed_at.front().is_some_and(|e| e.0 <= n) {
+            s.freed_at.pop_front();
+        }
+    }
+
     /// Whether the ground takes a building there, worked out from what we know (`crate::build`): no engine question
     pub fn can_build_at(&self, def: c_int, p: Vec3, facing: i32) -> bool {
         let (w, h) = self.map_size();
