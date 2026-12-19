@@ -246,24 +246,6 @@ impl Brain {
                 }
             }
         }
-        // - and the ground our army walks into, from where the body stands to its target, a point a sight apart: a
-        // player keeps an eye over the way ahead, where what out-ranges the army stands unseen. Looked at only over
-        // their box, their labs and units we remembered, a Catapult (range 1350) stood unseen for 9,000 frames beside
-        // their army at (3600,1550) and shelled ours (sim seed_od54b_2 f=48885-58304; our radar saw 17,308 of their
-        // 84,309 metal at 30:00; owner, 2026-12-17: "thats why scouting units exist (rover, tick, planes)")
-        if let Some(to) = self.army.target {
-            let ps: Vec<Vec3> = self.army.members.iter().filter_map(|m| self.world.own.get(m)).map(|o| o.pos).collect();
-            if !ps.is_empty() {
-                let n = ps.len() as f32;
-                let c = Vec3::new(ps.iter().map(|p| p.x).sum::<f32>() / n, 0.0, ps.iter().map(|p| p.z).sum::<f32>() / n);
-                let l = c.d2(&to);
-                let k = (l / (2.0 * los).max(f32::EPSILON)).ceil().max(1.0) as usize;
-                for i in 1..=k {
-                    let t = i as f32 / k as f32;
-                    cands.push(Vec3::new(c.x + (to.x - c.x) * t, 0.0, c.z + (to.z - c.z) * t));
-                }
-            }
-        }
         if let Some(r) = self.setup.boxes.iter().find(|(&a, _)| a != g.ally).map(|(_, r)| *r) {
             let step = (2.0 * los).max(f32::EPSILON);
             let mut x = r.x0 + los;

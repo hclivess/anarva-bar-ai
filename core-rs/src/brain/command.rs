@@ -104,8 +104,6 @@ impl Brain {
             // the plants' next units, in the same round. Before the split, for an idle lab takes the builders that eat it
             self.plants_due = false;
             self.factories(g);
-            // the plants decided again, the wake for the last holds is spent; this round's holds set it anew (`e_wake`)
-            self.e_wake = None;
             // and command gives each plant the unit it proposed, with the builders' shares: the order is checked against
             // this when it is sent (`planned_build`). Ordered by the plants' part itself, its task was filled from its own
             // order and the gate passed whatever it made (sims cal22_1-16: 0 `apart` from plants, for nothing was compared)
@@ -122,11 +120,6 @@ impl Brain {
                     let rate = super::econ::energy_rate(d, g);
                     if let Some((t, short)) = self.e_decide(g, lab, def, from, freed, secs, d.cost_e, rate, true) {
                         g.log(&format!("[ANV-EWAIT] f={} lab #{lab} {} held by the energy decision: {short:.0} short at {t} s [from={from:.0} power={power:.0} fight={fight:.0} secs={secs:.1} e={:.0}]", g.frame, d.name, d.cost_e));
-                        // decided again once the store holds what it was short, with this round's cause (`e_wake`)
-                        let at = g.current(g.res_e) + short;
-                        if self.e_wake.is_none_or(|w| at < w.0) {
-                            self.e_wake = Some((at, crate::cause::now()));
-                        }
                         continue;
                     }
                 }

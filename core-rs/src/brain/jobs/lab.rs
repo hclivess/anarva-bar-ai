@@ -565,10 +565,7 @@ impl Brain {
     /// Advanced Bot Lab up from 16:32 and the Advanced Vehicle Plant from 20:44, the tier-1 labs made 103 Blitzes 25:00-
     /// 30:00 and 104 Rovers 30:00-35:00 against Karganeths, Catapults and Goliaths, 21,450 metal of Blitzes lost, and
     /// the game was lost at 35:01 (sim shot70, `armflash=5.417` over `armstump=2.031` at f=50551). With no lab of ours
-    /// above it, the kind is all we have to answer them with, and stays on offer. Tried and taken out: counting only
-    /// their kinds that can hit ours, for every kind (od65: trade 0.495 against 0.821, 20 seeds) and for aircraft alone
-    /// (od82: 33 bombers made against 8, but Catapult kills of ours 335 against 356 and trade 0.566 against 0.684 on 20
-    /// Comet Catcher seeds), though three Air Plants of ours stood idle with no fighting aircraft in sim gate od78
+    /// above it, the kind is all we have to answer them with, and stays on offer
     pub(crate) fn outclassed(&self, d: &Def) -> bool {
         let tier = |d: &Def| d.param("techlevel").and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(1.0).floor();
         let mine = tier(d);

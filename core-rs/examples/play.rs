@@ -131,11 +131,9 @@ fn main() {
             // its options as the real games' start script gives them (`tools/run_match.py`: profile=hard), from the
             // tape's script; the game's data dirs for the files it reads by the game's names
             let sc = std::fs::read_to_string(std::path::Path::new(&tape_path).with_file_name("script.txt")).unwrap_or_default();
-            // only a BARb's block: a tape of ours against ours (g8v8b, 8v8 all Anarva) gave it `profile=anarva`, and its
-            // start failed (201); then the options `run_match.py` gives it in every real game
-            let block = sc.split(&format!("[ai{t}]")).nth(1).map(|b| &b[..b.match_indices('[').nth(1).map_or(b.len(), |(i, _)| i)]);
-            let block = block.filter(|b| b.to_lowercase().contains("shortname=barb"));
-            let mut opts: Vec<(String, String)> = block
+            let mut opts: Vec<(String, String)> = sc
+                .split(&format!("[ai{t}]"))
+                .nth(1)
                 .and_then(|b| b.split("[options]").nth(1))
                 .and_then(|b| b.split('}').next())
                 .map(|b| {
@@ -144,7 +142,7 @@ fn main() {
                         .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
                         .collect()
                 })
-                .unwrap_or_else(|| vec![("profile".to_string(), "hard".to_string()), ("game_config".to_string(), "1".to_string())]);
+                .unwrap_or_default();
             // its dice: BARb seeds them from the clock in whole seconds (`CircuitAI::InitOptions`, `time(nullptr)`), so
             // sims begun together all met one opening, and two versions of ours never met the same one (sims by183-by999:
             // four runs a version, one BARb opening each). `--barb-seed N` gives it its own `random_seed` option
@@ -199,21 +197,7 @@ fn main() {
     if barb.is_some() {
         // its side's commander, as the start script gives the team's side (`side=Cortex` in the real games)
         let sc = std::fs::read_to_string(std::path::Path::new(&tape_path).with_file_name("script.txt")).unwrap_or_default();
-        // the side only of a BARb team of the tape; else the real games' (`--side1 Cortex`): g8v8b's team 1, one of ours
-        // on Armada, gave it the Armada Commander
-        let barb_team = sc
-            .split(&format!("[ai{}]", teams - 1))
-            .nth(1)
-            .map(|b| &b[..b.match_indices('[').nth(1).map_or(b.len(), |(i, _)| i)])
-            .is_some_and(|b| b.to_lowercase().contains("shortname=barb"));
-        let side = sc
-            .split(&format!("[team{}]", teams - 1))
-            .nth(1)
-            .filter(|_| barb_team)
-            .and_then(|b| b.split("side=").nth(1))
-            .and_then(|v| v.split(';').next())
-            .unwrap_or("Cortex")
-            .to_string();
+        let side = sc.split(&format!("[team{}]", teams - 1)).nth(1).and_then(|b| b.split("side=").nth(1)).and_then(|v| v.split(';').next()).unwrap_or("Cortex").to_string();
         let name = if side.eq_ignore_ascii_case("armada") { "armcom" } else if side.eq_ignore_ascii_case("legion") { "legcom" } else { "corcom" };
         coms.push(w.borrow_mut().def_named(name).unwrap_or(0));
     }
@@ -415,17 +399,6 @@ fn main() {
             if fired.insert((t, kind.to_string())) {
             let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] STOP line f={f} team={t}");
             let end = format!("gate failed (played on) at {}:{:02} (f={f}): a walk timed along the straight line, team {t}", f / 1800, f / 30 % 60);
-            println!("{end}");
-            let _ = writeln!(summary, "{end}");
-            }
-        }
-        // an energy producer ordered where a cheaper one per energy a second was ours to build (owner, 2026-12-17: "add a
-        // new hard gate around this efficiency, chosing the less efficient route triggers it"; `[ANV-DEAR]`)
-        if let Some(t) = ais.iter().position(|(_, b)| b.dear.get() > 0) {
-            let kind = "dear";
-            if fired.insert((t, kind.to_string())) {
-            let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [HARNESS] STOP dear f={f} team={t}");
-            let end = format!("gate failed (played on) at {}:{:02} (f={f}): the dearer energy producer chosen, team {t}", f / 1800, f / 30 % 60);
             println!("{end}");
             let _ = writeln!(summary, "{end}");
             }

@@ -11,7 +11,6 @@ pub mod ground;
 pub mod jobs;
 pub mod memo;
 pub mod sim;
-pub mod stance;
 pub mod site;
 pub mod start;
 
@@ -375,10 +374,10 @@ pub struct Brain {
     /// a site search that found nothing, per def: the ground it was asked on (our base, the wrecks gone and the claimed ground: what can open ground), where
     /// and how far. Asked again on the same ground, as near and no farther, it finds nothing again (vs103 replayed,
     /// 15:00: an Advanced Solar searched in every pick with no site, 100 wall checks and 29 ms on one frame)
-    pub site_fail: std::cell::RefCell<BTreeMap<i32, ((u64, u64, u64, usize), Vec3, f32)>>,
+    pub site_fail: std::cell::RefCell<BTreeMap<i32, ((u64, u64, u64), Vec3, f32)>>,
     /// def -> the site found last, from where, on what ground (`base_gen`, a wreck come, the lab sites held, the claimed ground): one from
     /// the same place on the same ground is that site again at any radius that reaches it (`Brain::site`)
-    pub site_ok: std::cell::RefCell<BTreeMap<i32, ((u64, u64, usize, u64, usize), Vec3, Vec3)>>,
+    pub site_ok: std::cell::RefCell<BTreeMap<i32, ((u64, u64, usize, u64), Vec3, Vec3)>>,
     /// `walls_any`'s answers (`walls_kept`): the hash of our grounds (`own_bodies`) last seen and those grounds, and per
     /// walker widths and footprint the answer with the ground it read. A pocket is a fact of those grounds and the
     /// footprint alone, so it is asked again only when a ground within its reach came or went; the same Construction
@@ -499,9 +498,6 @@ pub struct Brain {
     /// (owner, 2026-12-15: "we are adding a new hard gate against walking in straight lines. a gate that terminates the
     /// game"; `[ANV-LINE]`, the sim's loop reads it), and the first one's words, said at the next update
     pub line: std::cell::Cell<u32>,
-    /// energy producers ordered while a cheaper one per energy a second was ours to build (`dearer_energy`, owner
-    /// 2026-12-17: "chosing the less efficient route triggers it"; `[ANV-DEAR]`, the sim's loop reads it)
-    pub dear: std::cell::Cell<u32>,
     pub line_why: std::cell::RefCell<Option<String>>,
     /// the kinds a raid from their base can be (`raid_kinds`' ids), read once an update for `raid_home`: keyed by the
     /// update's second, as `tour_cache` forgets on each update
@@ -767,9 +763,6 @@ pub struct Brain {
     /// factory -> (frame its current order was given, the unit ordered)
     /// lab -> (frame, unit ordered, what one metal put into it turns into)
     pub fac_order: BTreeMap<i32, (i32, i32, f32)>,
-    /// lab -> the frame its last unit's frame was killed unfinished in its yard; let go when the lab finishes a unit or
-    /// dies (`lab_picks`: the fire on its yard is weighed only while it stands)
-    pub yard_shot: BTreeMap<i32, i32>,
     /// lab -> its next unit, queued behind the one in its yard (as `fac_order`, which it becomes when that one is done):
     /// chosen once the lab has begun the one before (`factories`), so the forecast holds its draw a unit ahead
     pub fac_next: BTreeMap<i32, (i32, i32, f32)>,
@@ -807,10 +800,6 @@ pub struct Brain {
     pub lab_short: std::cell::RefCell<Vec<(i32, f32)>>,
     /// planned buildings not yet placed (def, pos, builder) to keep two builders off one site
     pub claims: Vec<(i32, Vec3, i32)>,
-    /// their nukes that landed on ours (weapon -> the frame it first did), kept until a launcher of it is killed: one
-    /// fired from the dark fires again (`jobs::antinuke`; v1a66: the unseen Apocalypse's blasts at 33:07 and 36:07).
-    /// Bounded by the nuke weapons there are
-    pub nuked: BTreeMap<i32, i32>,
     /// idle builders waiting to weigh their jobs, one a frame (`pick_next`), with the job frame they were queued at
     pub pick_queue: std::collections::VecDeque<(i32, i32)>,
     /// the round's first half: each free builder's jobs are priced and handed up (`offers`), none given yet (`next_phase`)
@@ -910,8 +899,7 @@ pub struct Brain {
     /// (`post_need`): v1a34 sent posts against 31 Fiends and killed 4, 6 Sumos and 0, 3 Arbiters and 0 (55 Grunts
     /// and 49), each of the 4,001 posts forecast as a win
     pub post_book: std::cell::RefCell<BTreeMap<i32, (BTreeSet<i32>, f32)>>,
-    /// each tower site's raid and what stands behind it, by (the tower kind whose later raid it is, or -1 for every
-    /// kind; site): kept while their raiders
+    /// each tower site's raid and what stands behind it, by (tower kind, site): kept while their raiders
     /// that hit ours (`raid_gen`) are the same. A building of ours that comes or goes lets go of the sites its road passes
     /// (`forget_behind`); the sites at the front, whose raid is the forecast, go at every change (`tower_inputs`)
     pub tower_site: std::cell::RefCell<crate::det::HashMap<(i32, u32, u32), std::rc::Rc<TowerSite>>>,
@@ -984,11 +972,6 @@ pub struct Brain {
     /// it (`on_frame_in`). Left to the next pass any event woke, the Construction Bot #1140's reclaim, over within the
     /// wait, was told apart by none: nothing else happened for 73 frames (sim vu6 f=13217-13290, the idle stop at 7:23)
     pub idle_kept: BTreeMap<i32, (i32, Option<crate::cause::Cause>)>,
-    /// the energy store at which a plant's unit the energy decision held is paid, the least of the round's holds, with the
-    /// round's cause: the store reaching it is the news that decides the plants again (`on_frame_in`). With no wake the held
-    /// Vehicle Plant #1063 stood idle until a constructor happened to finish 120 frames later, the store 13 -> 408 meanwhile
-    /// (the gate's game in memory od53b f=8371-8491, the idle stop at 4:42). Emptied when the plants are decided again
-    pub e_wake: Option<(f32, Option<crate::cause::Cause>)>,
     /// the frame each unit's queue was last told empty with no order of ours on its way: every order sent before it is
     /// done (`on_idle`)
     pub idle_at: BTreeMap<i32, i32>,
@@ -1192,38 +1175,24 @@ pub fn t1_of(defs: &Defs, com: i32) -> Vec<i32> {
     t1
 }
 
-/// A tower site's part that reads our buildings and their fighters seen, not our fighters (`Brain::tower_site`): the same
-/// for every kind of tower but one standing after their first raider could, which meets its own later raid
+/// A tower site's part that reads our buildings and their fighters seen, not our fighters (`Brain::tower_site`)
 pub struct TowerSite {
     /// their lead here when it was weighed, and whether the front was here (`raid_aimed_lead`)
     pub lead: (f32, bool),
     /// its raid is one more like their last raider, none being here now (`Brain::raid_last`): weighed at its chance
     pub next: bool,
-    /// the raid was forecast as their first to come here: no answer for a tower that stands after it (`raid_then`)
-    pub first: bool,
-    /// the raid's reach, and the buildings behind the site (`behind_cache`) out to the reach kept (`ids.0`): what
-    /// lets it go (`forget_behind`)
+    /// the raid's reach, and the buildings behind the site (`behind_cache`): what lets it go (`forget_behind`)
     pub r_raid: f32,
     pub ids: std::rc::Rc<(f32, Vec<(i32, f32, f32)>)>,
     pub raid: Vec<(i32, f32)>,
-    /// the raid's strength against each kind of tower asked here
-    pub en: std::cell::RefCell<crate::det::HashMap<i32, f32>>,
+    pub en: f32,
     pub vs_raid: Vec<(i32, f32)>,
-    /// what stands behind, each with the reach a tower needs to hold it
-    pub behind: Vec<Behind>,
-    pub kind_dps: crate::det::HashMap<i32, f32>,
-}
-
-/// One thing of ours behind a tower site (`TowerSite::behind`)
-pub struct Behind {
-    /// the reach a tower at the site needs to hold it: to its way, and for a tower of ours to the tower too
-    pub reach: f32,
-    pub armed: bool,
-    pub def: i32,
-    /// a building's value, and the metal-equivalent it yields a second (none for a tower)
-    pub value: f32,
-    pub rate: f32,
+    pub worth: f32,
+    pub have: crate::brain::army::Force,
     pub hp: f32,
+    pub covered: i32,
+    pub stands: Vec<(i32, f32)>,
+    pub kind_dps: crate::det::HashMap<i32, f32>,
 }
 
 impl Brain {
@@ -1605,7 +1574,6 @@ impl Brain {
             side: Default::default(),
             apart: Default::default(),
             line: Default::default(),
-            dear: Default::default(),
             line_why: Default::default(),
             raid_ids: Default::default(),
             breaches: Default::default(),
@@ -1725,7 +1693,6 @@ impl Brain {
             h: 0.0,
             now: 0.0,
             fac_order: BTreeMap::new(),
-            yard_shot: BTreeMap::new(),
             fac_next: BTreeMap::new(),
             lab_gap: BTreeMap::new(),
             lab_prey: BTreeMap::new(),
@@ -1739,7 +1706,6 @@ impl Brain {
             turret_base: Default::default(),
             lab_short: Default::default(),
             claims: Vec::new(),
-            nuked: BTreeMap::new(),
             rescue: BTreeMap::new(),
             rescue_at: BTreeMap::new(),
             plan_next: BTreeMap::new(),
@@ -1757,7 +1723,6 @@ impl Brain {
             due: Vec::new(),
             threat_weighed: Default::default(),
             idle_kept: Default::default(),
-            e_wake: None,
             idle_at: Default::default(),
             range_ask: Default::default(),
             labs_done: Vec::new(),
@@ -2438,27 +2403,6 @@ impl Brain {
                 self.econ_dirty = true;
                 self.event_news[NEWS_ECON].get_or_insert(c);
                 self.event_news[NEWS_WORLD].get_or_insert(c);
-            }
-        }
-        // a plant held for energy waits for the store to hold what it was short (`e_wake`): the store's rise is the named
-        // change, read once a slow pass while a plant waits and never else
-        if f % SLOW == 0 && !self.dirty {
-            if let Some((at, c)) = self.e_wake {
-                // read for the hold that set it (read with no cause bound, the store's read was `unbound` at 1:02 in the
-                // gate's game in memory od53c)
-                let _cause = crate::cause::Bound::new(c);
-                let _reader = crate::cause::Reader::new();
-                let e = g.current(g.res_e);
-                if e >= at {
-                    g.log(&format!("[ANV-EWAKE] f={f} store={e:.0} at={at:.0}"));
-                    self.e_wake = None;
-                    self.dirty = true;
-                    self.econ_dirty = true;
-                    if let Some(c) = c {
-                        self.event_news[NEWS_ECON].get_or_insert(c);
-                        self.event_news[NEWS_WORLD].get_or_insert(c);
-                    }
-                }
             }
         }
         // a pass runs on an engine event only, never on the clock (owner, 2026-12-12: "implement the work done only on events")
@@ -3357,9 +3301,8 @@ impl Brain {
             // f=35400, the stall stop at 19:48)
             let elow = o.e_path.iter().enumerate().fold((0usize, f32::INFINITY), |b, (i, &v)| if v < b.1 { (i, v) } else { b });
             g.log(&format!(
-                "[ANV-SIM] f={f} {} | in30 m={:.0} e={:.0} elow={:.0}@{} wasteM={:.0} missE={:.1} | now flows={fm:.1}/{fe:.1} use={:.1}/{:.1} pull={:.1}/{:.1}{wind} | far m60={:.0} m90={:.0} waste90={:.0} | pM={:.2} cut={}:{}@{:.2}x{:.2}",
+                "[ANV-SIM] f={f} {} | in30 m={:.0} e={:.0} elow={:.0}@{} wasteM={:.0} missE={:.1} | now flows={fm:.1}/{fe:.1} use={:.1}/{:.1} pull={:.1}/{:.1}{wind} | far m60={:.0} m90={:.0} waste90={:.0}",
                 st.line(), o.m, o.e, elow.1, elow.0, o.m_waste, o.e_missing, g.usage(g.res_m), g.usage(g.res_e), g.pull(g.res_m), g.pull(g.res_e), far.0, far.1, far.2,
-                eco.p_m, eco.p_m_by.0, self.def(eco.p_m_by.1).map_or("-", |d| d.name.as_str()), eco.p_m_by.2, eco.p_m_by.3,
             ));
             // the energy drawn now by origin, as the model holds it (each flow's `who`, the upkeep, the converters' gadget
             // figure `mmUse`), against the engine's measured use: `rest` is what the model does not hold (shots that cost
@@ -4316,12 +4259,8 @@ impl Brain {
         // the wall that had already cut that ground off, and every building beside it passed (sim self134 f=25144: the
         // Advanced Vehicle Plant's site at (1672,3784), held while the base grew about it, let the Bot Lab at (1600,3664)
         // shut 143 squares)
-        // - and one whose body now stands in the door lane of a lab of ours begun since: that lab's units would come out
-        // into its wall (v1a63: the Bot Lab at (1056,2448) across the Vehicle Plant's east door, the plant idle 8:00-24:25;
-        // `lab_site_search` keeps a new search off the doors, this keeps a held site off a door opened after it)
         if self.def(def).is_some_and(|d| !d.mobile) && !self.lab_sites.borrow().is_empty() {
             let all = self.own_bodies(g);
-            let doors = self.lanes(g);
             let sites: Vec<(i32, Vec3, i32)> = self.lab_sites.borrow().iter().map(|e| (e.0, e.2, e.3)).collect();
             let gone: Vec<bool> = sites
                 .iter()
@@ -4329,7 +4268,7 @@ impl Brain {
                     self.def(ld).is_some_and(|ld| {
                         let me = site::body(ld, at, face);
                         let rest: Vec<site::Rect2> = all.iter().copied().filter(|b| !b.same(&me)).collect();
-                        doors.iter().any(|l| l.overlaps(&me)) || site::walls_any(&rest, me, &self.walker_widths_for(ld.id))
+                        site::walls_any(&rest, me, &self.walker_widths_for(ld.id))
                     })
                 })
                 .collect();
@@ -4341,7 +4280,7 @@ impl Brain {
                 });
                 for (s, _) in sites.iter().zip(&gone).filter(|x| *x.1) {
                     g.log(&format!(
-                        "[ANV-LABSITE] f={} {} site ({:.0},{:.0}) walls ground in or stands in a door now: dropped",
+                        "[ANV-LABSITE] f={} {} site ({:.0},{:.0}) walls ground in now: dropped",
                         g.frame,
                         self.def(s.0).map_or("?", |d| d.name.as_str()),
                         s.1.x,
@@ -4455,21 +4394,7 @@ impl Brain {
         let Some(d) = self.def(def).cloned() else {
             return;
         };
-        // a lab's unit done: its next one's gap starts here (`lab_gap`); a yard that finishes a unit is no longer shot
-        if d.mobile {
-            let at = self.world.own.get(&u).map(|o| o.pos);
-            let done: Vec<i32> = self
-                .yard_shot
-                .keys()
-                .copied()
-                .filter(|l| {
-                    self.world.own.get(l).zip(at).is_some_and(|(lo, a)| lo.pos.d2(&a) <= self.def(lo.def).map_or(0.0, |ld| ld.radius))
-                })
-                .collect();
-            for l in done {
-                self.yard_shot.remove(&l);
-            }
-        }
+        // a lab's unit done: its next one's gap starts here (`lab_gap`)
         if d.mobile {
             if let Some((lab, e)) = self.lab_gap.iter_mut().find(|e| e.1.0 == u) {
                 e.1 = g.frame;
@@ -5310,40 +5235,11 @@ impl Brain {
             // and what killed it, by kind as we know it (`-` none or unseen): sim ch11 lost 71 Shellers and 58 Janus with
             // 55,000 army metal against their 3,000, and nothing said what killed them
             let by = self.world.enemies.get(&attacker).and_then(|e| self.def(e.def)).map_or("-".to_string(), |d| d.name.clone());
-            // and where, so each fight's forecast is closed with what it cost there (`tools/fight_close.py`; gate od103
-            // 11:12: a squad of 23 sent with `ours=7942 theirs=6028` lost 1,333 metal in 30 s, and no line said where)
-            let at = self.world.own.get(&u).map_or(Vec3::default(), |o| o.pos);
-            // and the killer, from when we knew it (`since`; -1 never known), so a fight lost is split into what the
-            // forecast could count and what it could not (`fight_close.py`)
-            let since = self.world.enemies.get(&attacker).map_or(-1, |e| e.since);
-            g.log(&format!(
-                "[ANV] lost {} t={}s by={by} at=({:.0},{:.0}) f={} u={u} kid={attacker} since={since}",
-                name,
-                g.frame / FPS as i32,
-                at.x,
-                at.z,
-                g.frame
-            ));
+            g.log(&format!("[ANV] lost {} t={}s by={by}", name, g.frame / FPS as i32));
         } else if let Some(name) = self.world.own.get(&u).and_then(|o| self.def(o.def)).map(|d| d.name.clone()) {
             // and a frame lost unfinished, said apart: the `duplab` gate read the Advanced Bot Lab begun at 13:48 as a
             // second while the first, a frame, died at 13:42 (sim gate 2026-12-11)
             g.log(&format!("[ANV] lost frame {} t={}s", name, g.frame / FPS as i32));
-        }
-        // a frame of ours killed unfinished in a lab's footprint (where a lab begins its units: Razorbacks 42 from the
-        // gantry's centre, sim canis_od84_10): the lab whose order it was had its yard shot (`yard_shot`); the lab itself
-        // lost lets its mark go
-        self.yard_shot.remove(&u);
-        if let Some(o) = self.world.own.get(&u).filter(|o| !o.done) {
-            let (def, at) = (o.def, o.pos);
-            let lab = self
-                .fac_order
-                .iter()
-                .filter(|(l, x)| x.1 == def && self.world.own.get(l).is_some_and(|lo| lo.pos.d2(&at) <= self.def(lo.def).map_or(0.0, |ld| ld.radius)))
-                .map(|(&l, _)| l)
-                .next();
-            if let Some(l) = lab {
-                self.yard_shot.insert(l, g.frame);
-            }
         }
         // a party member lost: the rest may be standing at the leg waiting for it (asked after it leaves our units)
         let gather = self.army.raid.contains_key(&u);
@@ -5973,12 +5869,6 @@ impl Brain {
         // site (`follow_plan`). Let go at every hit on a building, every builder's plan went at once, wherever the hit
         // (rs275 replayed to 25:00: 298 of 330 plans let go for a loss or a hit, 17 jobs followed)
         self.landed_hit(g, u, vd, attacker, dmg, weapon);
-        // a nuke landed on ours: their launcher is known by it, seen or not (v1a66: the Apocalypse that hit at 33:07 was
-        // never seen; `jobs::antinuke` weighs the Citadel against it)
-        if self.defs.weapon.get(&weapon).is_some_and(|w| w.targetable != 0) && !self.nuked.contains_key(&weapon) {
-            self.nuked.insert(weapon, g.frame);
-            g.log(&format!("[ANV-NUKE] f={} weapon {weapon} landed on #{u}: a nuke of theirs known", g.frame));
-        }
         // a raider of theirs hitting what does not fight back, on our side: counted once, until it dies (`hit_book`)
         if !self.raiders_hit.contains_key(&attacker) {
             let ours = self.world.own.get(&u).filter(|o| o.pos.d2(&self.home) < o.pos.d2(&self.enemy_home)).and_then(|o| {
@@ -6332,21 +6222,18 @@ impl Brain {
                 g.unit_last_shot(u);
             }
         }
-        // An unarmed worker of theirs stands at the wrecks in its reach while it works them: each one raised if it can
-        // raise (or reclaimed), its seconds there and what it gets, for the hunt to meet it there. Asked here, in the
-        // world read, once a look for each one in sight: asked from the hunt, outside the read, the games stopped on
-        // `reader` (sim jk0-jk3). Taken to run home, 23 Necros raising at (2700,2100) were each left `not met, runs home
-        // first` and raised 142 wrecks into their army (sim jj3 f=24817, lost at 24:55)
-        // - on either half: our wrecks lie where our army fought, past the middle. Read on our half alone, 770 Necros
-        // were left `not met, runs home first` within 200 of our wrecks at x 3000-4000 (sim seed_od37_0), and in the
-        // real game v1a59 their Graverobbers raised 135 units (17,456 metal), our own Blitzes among them, which killed
-        // 33 extractors and 11 Construction Vehicles; what guards them there is weighed by the hunt's fight (`wins`)
+        // An unarmed worker of theirs on our side stands at the wrecks in its reach while it works them: each one raised
+        // if it can raise (or reclaimed), its seconds there and what it gets, for the hunt to meet it there. Asked here,
+        // in the world read, once a look for each one in sight on our side: asked from the hunt, outside the read, the
+        // games stopped on `reader` (sim jk0-jk3). Taken to run home, 23 Necros raising at (2700,2100) were each left
+        // `not met, runs home first` and raised 142 wrecks into their army (sim jj3 f=24817, lost at 24:55)
+        let (home, enemy_home) = (self.home, self.enemy_home);
         let ev = self.defs.e_per_m;
         let workers: Vec<(i32, Vec3, &Def)> = self
             .world
             .enemies
             .values()
-            .filter(|e| e.los)
+            .filter(|e| e.los && e.pos.d2(&home) < e.pos.d2(&enemy_home))
             .filter_map(|e| {
                 self.def(e.def)
                     .filter(|d| d.mobile && d.builder && !d.is_armed() && (d.can_resurrect || d.can_reclaim))
@@ -7347,13 +7234,6 @@ impl Brain {
     /// killed (`post_book`, `hit_book`), and a raid party's target extractor killed is logged with its nearest member
     pub fn on_enemy_destroyed(&mut self, g: &Game, e: i32) {
         self.wreck_gen += 1;
-        // a kill of ours, where and when, so each fight's forecast is closed with what it took there
-        // (`tools/fight_close.py`): only our losses were said, the fight's other side was nowhere
-        if let Some(x) = self.world.enemies.get(&e) {
-            if let Some(d) = self.def(x.def) {
-                g.log(&format!("[ANV] killed {} t={}s at=({:.0},{:.0}) f={}", d.name, g.frame / FPS as i32, x.pos.x, x.pos.z, g.frame));
-            }
-        }
         // its metal destroyed, shared among our kinds by the damage each landed on it (`did`)
         if let Some(on) = self.landed.remove(&e) {
             let vd = self.world.enemies.get(&e).map_or(-1, |x| x.def);
@@ -7369,13 +7249,6 @@ impl Brain {
         // a gun of theirs less may open a look to an eye that waits for one (`eye_wait`)
         for u in std::mem::take(&mut self.army.eye_waits) {
             self.due.push(Due::EyeIdle(u));
-        }
-        // a raider a hunt is on, killed: an event the hunt answers between rounds (`army_parts`, `raid_new`), as a
-        // player turns his hunters the moment the kill is called. Left to the round, which stands 10 s, the hunters walked
-        // on to the meeting past the dead Banisher #7945 (killed f=56017, the hunt ended `raider dead` at f=56287) into
-        // Goliaths #6328 and #7735 behind it, and four Lunkheads died one by one at f=56031-56527 (sim seed_od54c_8)
-        if self.army.hunt.values().any(|h| *h == e) {
-            self.army.raid_new = true;
         }
         // a raider a post was sent against, killed (`post_book`)
         if let Some(k) = self.world.enemies.get(&e).map(|x| x.def) {
@@ -7425,12 +7298,6 @@ impl Brain {
             // and 461 of the cuts in sim self141 11:00-13:00, while their finished buildings destroyed freed nothing)
             self.forget_ground(at, d, None, true);
             self.no_reach.clear();
-        }
-        // a launcher of a nuke that landed killed: the blasts known are its (`nuked`)
-        if let Some(d) = self.world.enemies.get(&e).filter(|x| x.id >= 0).and_then(|x| self.defs.get(x.def)) {
-            for w in d.weapons.iter().chain(d.dgun.iter()) {
-                self.nuked.remove(&w.id);
-            }
         }
         self.world.enemy_destroyed(&self.defs, e, g.frame);
     }

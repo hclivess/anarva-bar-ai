@@ -233,11 +233,10 @@ pub struct Game {
     corners: std::cell::RefCell<Option<Vec<f32>>>,
     /// the metal layer, read once (`metal_layer`)
     metal: std::cell::OnceCell<std::rc::Rc<crate::metal::Layer>>,
-    /// The team's economy readings, by reading and resource, each with the frame a read last asked it (`econ`): the engine
-    /// moves them only as the sim steps.
+    /// The team's economy readings this frame, by reading and resource: the engine moves them only as the sim steps.
     /// Asked again by every job's value, the tower job alone read the income 122k times a game minute (rs274 21:00,
     /// `q:Economy_getIncome@tower.raid`)
-    econ_seen: std::cell::RefCell<(i32, crate::det::HashMap<(u8, c_int), (i32, f32)>)>,
+    econ_seen: std::cell::RefCell<(i32, crate::det::HashMap<(u8, c_int), f32>)>,
     /// The team's income and pull, kept for the engine's team update: they move only when it runs, every
     /// `TEAM_UPDATE` frames (rs275 to the end: Economy_getPull's 2,548 changes all at the frame after a 15th, Economy_
     /// getIncome's 2,818 all but 7; the usage is the same engine field's kin, `resPrevExpense`; the stores are read each update)
@@ -1332,10 +1331,6 @@ impl Game {
     pub fn walk_sent_last(&self, u: c_int) -> bool {
         self.sent_kind.borrow().get(&u).and_then(|k| k.last()).is_some_and(|o| o.1 == COMMAND_UNIT_MOVE)
     }
-    /// A stop is the last order sent to the unit and still on its way: the queue it shows is what the stop empties
-    pub fn stop_on_way(&self, u: c_int) -> bool {
-        self.order_on_way(u) && self.sent_kind.borrow().get(&u).and_then(|k| k.last()).is_some_and(|o| o.1 == COMMAND_UNIT_STOP)
-    }
     /// The unit has not left the yard of the lab that made it: its first order goes behind a walk out (`leave`)
     pub fn on_pad(&self, u: c_int) -> bool {
         self.pads.borrow().get(&u).copied().is_some_and(|(yard, hx, hz, _)| {
@@ -1461,7 +1456,7 @@ impl Game {
     /// the brain's setup and the first update are both frame 0, and the store read before the engine gave the start's
     /// metal was kept for the first decision (v1a42 replayed: `startMetal=0`, the live game's 1000)
     pub fn forget_econ(&self) {
-        self.econ_seen.borrow_mut().1.values_mut().for_each(|v| v.0 = i32::MIN);
+        self.econ_seen.borrow_mut().0 = i32::MIN;
         self.looks.set(self.looks.get().wrapping_add(1));
         // a game that tells its finished orders tells every change of a queue but ours; one that has not yet (a tape
         // recorded before the event was read) has the queues read again at every event as before
@@ -1521,19 +1516,13 @@ impl Game {
         }
     }
     fn econ(&self, kind: u8, res: c_int, read: impl FnOnce() -> f32) -> f32 {
-        // read anew only by a read (`cause::reading`), as `moving`, each answer for itself: kept until a read asks it again.
-        // All let go at the first read of a frame, a read that asked one alone left the other out: the plant waiting on
-        // energy reads only the energy store (`e_wake`), and the metal store asked after it in that frame, with no world
-        // read between, went to the engine outside the read (sim fresh_od100: `[ANV-READER] ev.created` and `army.tick`,
-        // `Economy_getCurrent 0`, 14 in 20 games)
-        // (`forget_econ` marks each old: the setup and the first update are both frame 0)
+        // read anew only by the world read, as `moving`
         let mut c = self.econ_seen.borrow_mut();
-        let frame = self.frame;
-        let e = c.1.entry((kind, res)).or_insert((i32::MIN, f32::NAN));
-        if e.1.is_nan() || (crate::cause::reading() && e.0 != frame) {
-            *e = (frame, read());
+        if c.0 != self.frame && crate::cause::reading() {
+            c.0 = self.frame;
+            c.1.clear();
         }
-        e.1
+        *c.1.entry((kind, res)).or_insert_with(read)
     }
     pub fn current(&self, res: c_int) -> f32 {
         self.econ(0, res, || cb!(self, Economy_getCurrent, res))

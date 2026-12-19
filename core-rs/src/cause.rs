@@ -68,11 +68,6 @@ pub fn check(part: &'static str) {
     }
 }
 
-/// An engine question asked now would be a `reader` breach: outside the one world read, for our side (`tape` names it)
-pub fn reader_breach() -> bool {
-    !READING.with(|r| r.get()) && !OTHER.with(|o| o.get())
-}
-
 /// An engine question is asked inside `part` (`tape::scope`): a breach when nothing caused it, and when it is asked
 /// outside the one world read
 pub fn check_ask(part: &'static str) {

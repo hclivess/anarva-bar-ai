@@ -674,9 +674,9 @@ impl Brain {
                 && crate::brain::econ::path_near(way, Vec3::new(f32::from_bits(x), 0.0, f32::from_bits(z))).0 <= r
         };
         self.behind_cache.retain(|k, c| !c.1.iter().any(|x| x.0 == id) && !near(k.0, k.1, c.0 + f32::from_bits(k.2)));
-        // a site is kept for every kind out to the reach its answer was kept for (`ids.0`)
         self.tower_site.borrow_mut().retain(|k, s| {
-            !s.ids.1.iter().any(|x| x.0 == id) && !near(k.1, k.2, s.ids.0 + s.r_raid)
+            let reach = self.def(k.0).map_or(0.0, |d| d.range_ground);
+            !s.ids.1.iter().any(|x| x.0 == id) && !near(k.1, k.2, reach + s.r_raid)
         });
     }
 
