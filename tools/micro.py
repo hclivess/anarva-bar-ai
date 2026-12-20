@@ -22,7 +22,7 @@ Micro, over fighters (armed, mobile, not builders; the commander apart):
 Economy, per minute: metal and energy income, metal wasted (`metalExcess`), metal floated in store, seconds stalled on
 metal and on energy, extractors, builders and their build power, labs, and the army's metal.
 
-    python -I tools/micro.py <replay id | run> [--us TEAM] [--fights N] [--to m:ss]
+    python -I tools/micro.py <replay id | run | memory game dir> [--us TEAM] [--fights N] [--to m:ss] [--fighters]
 
 <replay id>: a capture's id (`liduric1`, the human games of 2026-12-19 in runs/humans) or a run of ours (`v1a77`, read as
 `ours-v1a77`). `--us` is our team (default: Anarva's from the run's script, else 1: the human games put the human on 0).
@@ -58,27 +58,69 @@ def main():
         sys.exit(__doc__)
     rid = sys.argv[1]
     db = sqlite3.connect(f"file:{os.path.join(ROOT, 'runs', 'replays_deep.db')}?mode=ro", uri=True)
-    us = arg("--us", None)
-    if not db.execute("select 1 from d_unit where replay_id=? limit 1", (rid,)).fetchone():
-        g00 = os.path.join(ROOT, "runs", rid, "g00")
-        rid = f"ours-{rid}"
-        if us is None:
-            from stop_gates import our_teams
-            t = our_teams(g00)
-            us = t[0] if t else None
-    if not db.execute("select 1 from d_unit where replay_id=? limit 1", (rid,)).fetchone():
-        sys.exit(f"{sys.argv[1]}: no deep capture (game_view.py capture / replay_view)")
-    us = int(us) if us is not None else 1
-    end = db.execute("select max(f) from d_pos where replay_id=?", (rid,)).fetchone()[0] or 0
-    to = arg("--to", None)
-    if to:
-        m, s = to.split(":")
-        end = min(end, (int(m) * 60 + int(s)) * 30)
     D = {n: (cm or 0, r or 0, a, st, b) for n, cm, r, a, st, b in
          db.execute("select name,cost_m,range,armed,static,builder from unitdefs")}
-    unit = {}
-    for u, d, t, bf, df, ku in db.execute("select u,def,team,born_f,died_f,killer_u from d_unit where replay_id=?", (rid,)):
-        unit[u] = (d, t, bf or 0, df, ku)
+    us = arg("--us", None)
+    truth = os.path.join(rid, "truth.txt") if os.path.isdir(rid) else rid if rid.endswith("truth.txt") else None
+    # a unit killed before it was finished is a frame: what was put into it is in neither record, so it is counted apart,
+    # as trade.py counts it (sim jq3: 9 Bulldog frames read as 9,000 metal lost at cost); `done` holds the finish frame
+    unit, pos, dmg, done = {}, collections.defaultdict(dict), [], {}
+    if truth:
+        # an in-memory game (`core-rs/src/play.rs` truth: `born`, `dead ... killer`, `pos` each second for the armed
+        # movers, `hit` per shot and victim); our Brain plays team 0 there. It has no stores per second and no
+        # positions for towers and builders, so the economy part is left out and the near and in-reach counts read
+        # fighters only (`--fighters`, set alike on a real game to set the two side by side)
+        us = 0 if us is None else us
+        end = 0
+        for l in open(truth, encoding="utf8"):
+            q = l.split()
+            if not q or q[0] not in ("born", "done", "dead", "pos", "hit"):
+                continue
+            f = int(q[1])
+            end = max(end, f)
+            if q[0] == "done":
+                done[int(q[3])] = f
+            elif q[0] == "born":
+                unit[int(q[3])] = [q[4], int(q[2]), f, None, None]
+            elif q[0] == "dead" and int(q[3]) in unit:
+                unit[int(q[3])][3] = f
+                unit[int(q[3])][4] = int(q[8]) if len(q) > 8 and q[8].lstrip("-").isdigit() else None
+            elif q[0] == "pos":
+                pos[f // 30][int(q[3])] = (float(q[5]), float(q[6]), float(q[7]))
+            else:
+                dmg.append((f // 30, int(q[3]), int(q[4]), float(q[5])))
+        unit = {u: tuple(v) for u, v in unit.items()}
+        to = arg("--to", None)
+        if to:
+            m, s_ = to.split(":")
+            end = min(end, (int(m) * 60 + int(s_)) * 30)
+        dmg = [d for d in dmg if d[0] <= end // 30]
+    else:
+        if not db.execute("select 1 from d_unit where replay_id=? limit 1", (rid,)).fetchone():
+            g00 = os.path.join(ROOT, "runs", rid, "g00")
+            rid = f"ours-{rid}"
+            if us is None:
+                from stop_gates import our_teams
+                t = our_teams(g00)
+                us = t[0] if t else None
+        if not db.execute("select 1 from d_unit where replay_id=? limit 1", (rid,)).fetchone():
+            sys.exit(f"{sys.argv[1]}: no deep capture (game_view.py capture / replay_view)")
+        end = db.execute("select max(f) from d_pos where replay_id=?", (rid,)).fetchone()[0] or 0
+        to = arg("--to", None)
+        if to:
+            m, s_ = to.split(":")
+            end = min(end, (int(m) * 60 + int(s_)) * 30)
+        for u, d, t, bf, df, ku, dn in db.execute("select u,def,team,born_f,died_f,killer_u,done_f from d_unit where replay_id=?", (rid,)):
+            unit[u] = (d, t, bf or 0, df, ku)
+            if dn is not None:
+                done[u] = dn
+        # places each second: f -> {u: (x, z, hp)}
+        for f, u, x, z, hp in db.execute("select f,u,x,z,hp from d_pos where replay_id=? and f<=?", (rid, end)):
+            pos[f // 30][u] = (x, z, hp)
+        dmg = list(db.execute("select sec,att_u,vic_u,dmg from d_dmg where replay_id=? and sec<=? and att_u is not null",
+                              (rid, end // 30)))
+    us = int(us) if us is not None else 1
+    only = truth or "--fighters" in sys.argv
     teams = sorted({v[1] for v in unit.values() if v[1] is not None and v[1] >= 0})
     them = [t for t in teams if t != us]
     side = lambda t: "us" if t == us else "them"
@@ -91,12 +133,6 @@ def main():
         d = D.get(unit[u][0]) if u in unit else None
         return bool(d and d[2] and not (d[4] and not d[3] and not unit[u][0].endswith("com")))
 
-    # places each second: f -> {u: (x, z, hp)}
-    pos = collections.defaultdict(dict)
-    for f, u, x, z, hp in db.execute("select f,u,x,z,hp from d_pos where replay_id=? and f<=?", (rid, end)):
-        pos[f // 30][u] = (x, z, hp)
-    dmg = list(db.execute("select sec,att_u,vic_u,dmg from d_dmg where replay_id=? and sec<=? and att_u is not null",
-                          (rid, end // 30)))
     dealt_at = collections.defaultdict(float)  # (u, sec) -> damage dealt
     for s, a, v, x in dmg:
         dealt_at[(a, s)] += x
@@ -104,11 +140,14 @@ def main():
     print(f"{sys.argv[1]} ({rid}), us team {us}, them {them}, to {clock(end / 30)}")
     stat = {k: collections.Counter() for k in ("us", "them")}
     # trade and outnumbered, from deaths
-    army = lambda t, s: sum(D[unit[u][0]][0] for u, p in pos.get(s, {}).items() if u in unit and unit[u][1] == t and armed(u))
+    army = lambda t, s: sum(D[unit[u][0]][0] for u, p in pos.get(s, {}).items() if u in unit and unit[u][1] == t and (fighter(u) if only else armed(u)))
     for u, (d, t, bf, df, ku) in unit.items():
         if df is None or df > end or not fighter(u) or t not in teams:
             continue
         S = side(t)
+        if u not in done or done[u] > df:
+            stat[S]["frames"] += 1
+            continue
         stat[S]["lost"] += D[d][0]
         if ku in unit and unit[ku][1] != t:
             stat["us" if S == "them" else "them"]["killed"] += D[d][0]
@@ -119,7 +158,7 @@ def main():
         x, z, _ = here[u]
         near = collections.Counter()
         for w, (wx, wz, _) in here.items():
-            if w in unit and armed(w) and math.hypot(wx - x, wz - z) <= NEAR:
+            if w in unit and (fighter(w) if only else armed(w)) and math.hypot(wx - x, wz - z) <= NEAR:
                 near["own" if unit[w][1] == t else "foe"] += D[unit[w][0]][0]
         mine = army(t, s)
         theirs = sum(army(o, s) for o in teams if o != t)
@@ -147,7 +186,7 @@ def main():
             if not any(dealt_at.get((v, s + k)) for k in (-1, 0, 1)):
                 here = pos.get(s, {})
                 me = here.get(v)
-                reach = me and any(w in unit and unit[w][1] != unit[v][1] and math.hypot(p[0] - me[0], p[1] - me[1]) <= rv
+                reach = me and any(w in unit and unit[w][1] != unit[v][1] and (fighter(w) or not only) and math.hypot(p[0] - me[0], p[1] - me[1]) <= rv
                                    for w, p in here.items())
                 stat[S]["unans_in" if reach else "unans_out"] += x
     # hurt fighters: first second under a third of health
@@ -202,7 +241,8 @@ def main():
     print("\nMICRO (fighters: armed, mobile, not builders)            us      them")
     rows = [
         ("trade: their metal killed / ours lost", lambda S: f"{stat[S]['killed'] / max(1, stat[S]['lost']):5.2f}"),
-        ("  metal lost", lambda S: f"{stat[S]['lost']:6.0f}"),
+        ("  metal lost (finished fighters)", lambda S: f"{stat[S]['lost']:6.0f}"),
+        ("  frames lost (killed unfinished, by number)", lambda S: f"{stat[S]['frames']:6d}"),
         ("turned: damage into units that died within 15 s", lambda S: pc(stat[S]["turned"], stat[S]["dealt"])),
         ("unanswered: damage taken firing none, foe in reach", lambda S: pc(stat[S]["unans_in"], stat[S]["taken"])),
         ("unanswered: damage taken firing none, outranged", lambda S: pc(stat[S]["unans_out"], stat[S]["taken"])),
@@ -223,6 +263,8 @@ def main():
         print(f"  {clock(F['t0'])}-{clock(F['last'])} at {F['x']:5.0f},{F['z']:5.0f}  {len(w['us']):3d}({lu}) / {len(w['them']):3d}({lt})"
               f"  lost {F['lost']['us']:6.0f} / {F['lost']['them']:6.0f}")
 
+    if truth:
+        return
     # economy per minute
     print("\nECONOMY per minute, us | them: metal in m/s, energy in, wasted metal, metal in store, metal stall s, energy "
           "stall s, extractors, builders (bp), labs, armed metal (towers and commander in)")
