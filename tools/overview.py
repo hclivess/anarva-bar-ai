@@ -92,10 +92,12 @@ def steps(run):
          PY + [t("fight_close.py"), g, "--worst", "8"], ROOT, None),
         ("trade", "the trade by metal: what each kind of ours lost and to what, what each kind of ours killed; frames lost "
          "counted apart (CLAUDE.md: rank the faults by metal lost)", PY + [t("trade.py"), g], ROOT, None),
-        ("micro", "micro and economy faults, ours beside the opponent's in the same game: damage turned into kills, fire taken "
-         "unanswered or from shorter reach, hurt units kept, deaths outnumbered, late joiners; income, waste, stalls, "
-         "extractors and build power per minute (needs the deep capture; owner: \"a specialized tool for analyzing micro "
-         "failures (and eco failures too)\")", PY + [t("micro.py"), run], ROOT, None),
+        ("micro", "micro faults, ours beside the opponent's in the same game: damage turned into kills, fire taken unanswered "
+         "or from shorter reach, hurt units kept, deaths outnumbered, late joiners, the largest fights (needs the deep "
+         "capture; owner: \"a specialized tool for analyzing micro failures\")", PY + [t("micro.py"), run], ROOT, None),
+        ("eco", "economy faults, ours beside the opponent's, per minute: income, metal used, wasted and held, stalls, "
+         "extractors, builders and build power, labs (needs the deep capture; owner: \"eco and micro are two completely "
+         "different concepts\")", PY + [t("eco.py"), run], ROOT, None),
         ("walled", "whether our buildings walled ground in: pockets a walker as wide as our widest can stand on but not leave, "
          "by minute, with the buildings put up before each new one (a real game needs the deep capture)",
          PY + [t("walled.py"), g], ROOT, None),
