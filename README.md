@@ -1064,6 +1064,32 @@ with no weapon) and what had no killer from the frame our last commander died (t
 an in-memory game's `truth.txt`, or a real game's deep capture. In `overview.py`.
 `python -I tools/trade.py runs/sim/jq3/g00 [--rows 10] [--from m:ss] [--to m:ss]` (the window counts the deaths in it: od63 seed 10 traded 0.49 like od62 from 12:00 to 24:00 and 0.14 against 1.95 after)
 
+#### `micro.py`: micro faults, ours beside the opponent's
+How the units of one recorded game fought, both sides measured alike from its deep capture (owner, 2026-12-20: "a
+specialized tool for analyzing micro failures"). Over fighters (armed, mobile, not builders): the trade; the share of
+damage dealt turned into kills within 15 s (focus); damage taken in seconds the unit fired nothing, with a foe in its
+reach or outranged; damage taken from foes of shorter reach (a longer reach not kept); hurt units (under a third) alive
+30 s on; deaths where the foes near outweighed ours, and of those while our whole army outweighed theirs (`alone`); the
+share joining a fight after its first 10 s; the largest fights by metal lost. A unit killed unfinished is a frame,
+counted apart by number, as `trade.py` does. On the four human 1v1 losses of 2026-12-19 (Comet; runs/humans) our
+fighters took 50-96% of their damage from shorter-reach foes in three (the players 4-27%; v1a76 against BARb 0%).
+A memory game (its directory, read from `truth.txt`; our Brain is team 0) counts near and in-reach over fighters only,
+since its truth has no towers' or builders' places; `--fighters` counts a real game the same way, to set the two side
+by side. On the Liduric replay it showed what makes a memory win there worthless: in memory our Stumpies killed 47 Gator
+frames at his lab to 15:00, real 7, and his fighters took 43% of their damage outranged and not firing, real 2%. The
+recorded player never comes back for what he never saw happen. In `overview.py`.
+`python -I tools/micro.py liduric1 [--us TEAM] [--fights 8] [--to m:ss] [--fighters]` (a capture id, a run of ours read as `ours-<run>`, or a memory game's directory)
+
+#### `eco.py`: economy faults, ours beside the opponent's
+What each side of one recorded game earned, how it spent it and what it built to earn more, per minute, from the deep
+capture (owner, 2026-12-20: "eco and micro are two completely different concepts"): metal and energy in, metal used and
+wasted (the engine's counters), metal held, seconds stalled on metal and on energy, extractors, builders with their build
+power, labs; then the first minute our metal income fell a fifth under theirs. On the four human 1v1 losses of
+2026-12-19 our extractors stood behind at 5:00 in every one (10/18, 9/10, 3/10, 6/11) while our metal stood empty 30-50 s
+of every minute; Liduric wasted 2,236 metal in minutes 6-9 and still earned 67.7 m/s at 10:00 against our 28.1. In
+`overview.py`.
+`python -I tools/eco.py liduric1 [--us TEAM] [--to m:ss]` (a capture id, or a run of ours read as `ours-<run>`)
+
 #### `symbolize.py`: crash frames to source lines
 Turns the engine's stack frames in `SkirmishAI.dll` into Rust file and line through the PDB beside the build.
 `python tools/symbolize.py runs/rs167/g00/infolog.txt`
@@ -1082,6 +1108,52 @@ forecast. A planned flow's metal handed back (a reclaim, the twelfth field) is p
 metal a second (the thirteenth field, `Flow::makes_m`) is income while it runs, as Recoil counts a reclaim in
 `resIncome`.
 `cargo run --release --example sim_check -- ../runs/rs124/g00 30 [--now]`
+
+#### `recorded_foe.py`: a lost game's player, played again in memory
+`python -I tools/recorded_foe.py <replay id> <their team> <out dir> --tape runs/<run>/g00/tape_0.txt` turns a
+deep-captured replay (`runs/replays_deep.db`) into the orders of the player who beat us. The orders are written as
+`<out>/orders.txt`, with their team as team 1. Beside it goes a copy of the tape, its setup script carrying the real
+start boxes and their side. `play.exe <out>/tape_0.txt runs/sim/<name> --teams 2 --minutes N --recorded <out>/orders.txt`
+then plays our Brain against that player's own clicks. Units are named by team, kind and birth order, so an order
+reaches the unit the player meant even when our play changes what lives. The world models what these orders need from
+the engine:
+- a lab's counts (shift ×5, ctrl ×20, right mouse removes);
+- repeat;
+- alt to the front of the queue;
+- a lab's rally orders going to the units it makes, its queue untouched (`CFactoryCAI::newUnitCommands`);
+- a shift build onto a queued one cancelling it (`CCommandAI::GetCancelQueued`);
+- `CMD_INSERT` moves, repairs and builds. The record names an inserted build's kind only by the engine's def number,
+  so it is read as the kind his team began on that spot afterwards.
+
+Not carried yet:
+- area repair and reclaim;
+- cloak;
+- stop.
+
+The tool prints how many of each kind it left out. On liduric1 (#152; Comet Catcher Remake, his Cortex against our
+Armada), his Vehicle Plant's first nine units come out within 5 frames of the real game (lid_5).
+
+#### `puppet.py`: a lost game's player, played again in the real engine
+`python -I tools/puppet.py <out> --orders runs/liduric/foe/orders.txt --replay liduric1 [--minutes 30]` plays one
+headless game. The recorded player sits on team 0 as the one playing player, so his commander spawns at his start and
+the game ends on a commander's death as usual. Our AI plays team 1 from our recorded start. The widget
+(`tools/puppet/LuaUI/Widgets/zz_puppet.lua`) gives each of `recorded_foe.py`'s orders at its frame. It reaches the unit
+of his side with the same kind and birth number, so his side sees only what he saw. It answers what memory can't:
+whether the engine, and not the world model, gives the outcome a memory game gives against the same clicks.
+
+How it carries the record:
+- an insert goes in by queue position (ALT), as the world does (`insert_at`);
+- a `remove` of the build the unit is on now is held back. 370 of Liduric's 400 removes came within 6 frames of one of
+  his buildings finishing: a widget of his clearing done work. Given early, it cancelled his Gator plant while it went up.
+
+What it logs:
+- `[PUPPET]` each minute: orders given, and lost by why (`unit`: never made here, `target`, `done`);
+- `[PUPPET-MADE]`: his side's births by kind.
+
+On liduric1 to 10:00 it made what he made, kind for kind, but for extractors (32 against 39, his rebuilds) and one radar:
+41 Gators against 39, with 71.9 m/s of metal income against 67.7. The harness's stats lines are blind to our team here,
+because the widget sees as a player does. Capture the demo (`game_view.py capture`) to read the game with `micro.py` and
+`eco.py`.
 
 #### `estall.py`: the run-up to an energy stall
 Lays out, from one game's infolog, every forecast state (`[ANV-SIM]`) in the seconds before an energy stall: the store,
