@@ -192,7 +192,7 @@ INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "alone", "stuck", "marched", "recurring")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "alone", "stuck", "marched", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -816,6 +816,7 @@ def check(path, mapname=MAP, back=False):
     rebuy(w, os.path.dirname(path), mapname)
     against_gate(w, text)
     undone_gate(w, text)
+    redecided_gate(w, text)
     alone(w, os.path.dirname(path), mapname)
     recurring(w, path)
     return sorted(w.fails.values(), key=lambda x: x["secs"])
@@ -1074,6 +1075,27 @@ def undone_gate(w, text):
         f, what = hits[0]
         w.fail("undone", f // 30, "a decision undone by another within its own forecast's horizon",
                f"{what}; {len(hits)} in the game")
+
+
+def redecided_gate(w, text):
+    """`redecided`: one building at one place decided more than once, by any unit (`[ANV-DECIDE] ... carried out:` or
+    `outvalued:` naming kind@x,z). A building is one decision of the side's one plan; builders are then given to it, they
+    don't each decide it again (owner, 2026-12-21: "you are not allowed to make 50 decisions about a fucking lab"). The
+    owner's game against BARb hard_aggressive (runs/owner_1221): one Advanced Solar Collector at (7280,336) decided 69
+    times, 46 of 75 sites more than once, 310 extra decisions; memory blip_3: one Advanced Bot Lab decided 46 times by 11
+    builders in 61 s, blip_1 one Bot Lab 98 times"""
+    seen, extra, first = {}, 0, None
+    for m in re.finditer(r"\[ANV-DECIDE\] f=(\d+) u=(\d+) (?:carried out|outvalued): ([a-z0-9_]+@-?[\d]+,-?[\d]+)", text):
+        f, u, site = int(m.group(1)), m.group(2), m.group(3)
+        if site in seen:
+            extra += 1
+            first = first or (f, f"{site} decided at f={seen[site][0]} by u={seen[site][1]}, again at f={f} by u={u}")
+        else:
+            seen[site] = (f, u)
+    if first:
+        f, what = first
+        w.fail("redecided", f // 30, "one building at one place decided more than once",
+               f"{what}; {extra} extra decisions over {len(seen)} sites")
 
 
 # --- the army's gates: what it trades, kind by kind, what of theirs it leaves unanswered, and whether it fights at all ---
