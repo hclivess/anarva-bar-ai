@@ -36,7 +36,7 @@ FPS = 30
 
 
 def play(out, a):
-    cmd = [sys.executable, '-I', os.path.join(HERE, 'run_match.py'), out, '--ai0', 'Anarva:anarva', '--ai1', 'BARb:hard',
+    cmd = [sys.executable, '-I', os.path.join(HERE, 'run_match.py'), out, '--ai0', 'Anarva:anarva', '--ai1', 'BARb:hard_aggressive',
            '--map', a.map, '--game-minutes', str(a.game_minutes), '--minutes', str(a.wall_minutes), '--side0', 'Armada',
            '--side1', 'Cortex', '--startpostype', '2', '--tape-teams', '0']
     print('playing:', ' '.join(cmd[2:]), flush=True)

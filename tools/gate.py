@@ -38,6 +38,7 @@ import glob
 import json
 
 import os
+import re
 import subprocess
 import sys
 import time
@@ -58,6 +59,22 @@ PERF_TEAM = ["runs/g8v8b/g00:0", "--to", "22:00"]
 STAMP = os.path.join(ROOT, "runs", "gate_stamp.json")
 # the opponent of the real games: BARb from the engine run_match.py starts (recoil_2026.09.03)
 BARB = r"C:\Hry\Beyond-All-Reason\data\engine\recoil_2026.09.03\AI\Skirmish\BARb\stable"
+# the opponent the owner plays and the memory games meet: BARb `hard_aggressive`. The gate tape's script holds
+# `profile=hard`, so the gate's game met plain hard while it was called hard_aggressive (runs/sim/gate/g00/infolog_t1.txt
+# `script\hard\init.as`, 2026-12-21; owner: "you still had only hard even though you 'fixed it'")
+BARB_PROFILE = "hard_aggressive"
+
+def barb_profile_ok():
+    """BARb in the in-memory game loaded BARB_PROFILE: read from its own load line, never from the setting"""
+    try:
+        log = open(os.path.join(ROOT, "runs", "sim", "gate", "g00", "infolog_t1.txt"), encoding="utf-8", errors="replace").read()
+    except OSError as e:
+        print(f"   no BARb infolog: {e}")
+        return False
+    got = re.findall(r"Load script: \S*script\\(\w+)\\init\.as", log)
+    print(f"   BARb loaded: {', '.join(sorted(set(got))) or 'nothing'} (wanted {BARB_PROFILE})")
+    return bool(got) and all(g == BARB_PROFILE for g in got)
+
 
 
 def won():
@@ -153,7 +170,8 @@ def main():
           and step("build the in-memory game", ["cargo", "build", "-q", "--release", "--example", "play"], core, env, 6)
           and step(f"{MINUTES} minutes in memory", [os.path.join(core, "target", "tools3", "release", "examples", "play.exe"),
                                              os.path.join("..", TAPE), os.path.join("..", "runs", "sim", "gate"),
-                                             "--teams", "2", "--minutes", MINUTES, "--barb", BARB], core, show=1)
+                                             "--teams", "2", "--minutes", MINUTES, "--barb", BARB, "--barb-profile", BARB_PROFILE], core, show=1)
+          and (barb_profile_ok() or print(f"== refused: BARb did not load {BARB_PROFILE}"))
           and (print("== the in-memory game won against hosted BARb") or won())
           # the owner's stop gates on the in-memory game, each alone refusing (CLAUDE.md: "Each alone refuses the install"),
           # every failure printed against the real players' games up to the same moment (owner, 2026-12-10: "EACH TIME YOU

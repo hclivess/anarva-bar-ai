@@ -1,6 +1,6 @@
 """Run a batch of headless Anarva-vs-opponent matches in parallel and print a scoreboard.
 
-usage: python batch.py <out_root> [--games 8] [--par 6] [--opp BARb:hard] [--maps "A,B"] [--minutes 9]
+usage: python batch.py <out_root> [--games 8] [--par 6] [--opp BARb:hard_aggressive] [--maps "A,B"] [--minutes 9]
 Anarva alternates between team 0 and team 1. Results also go to <out_root>/results.json.
 """
 import argparse
@@ -128,7 +128,7 @@ def main():
     ap.add_argument("--games", type=int, default=8)
     ap.add_argument("--par", type=int, default=4)
     ap.add_argument("--me", default="Anarva:anarva", help="AI under test, shortName:profile")
-    ap.add_argument("--opp", default="BARb:hard")
+    ap.add_argument("--opp", default="BARb:hard_aggressive")
     ap.add_argument("--n1", type=int, default=1, help="opponents (allied); >1 keeps Anarva on team 0")
     ap.add_argument("--n0", type=int, default=1, help="players on Anarva's side (allied, teams 0..n0-1); >1 keeps Anarva on team 0")
     ap.add_argument("--boxes", default="", help="start boxes 'l,r,t,b;l,r,t,b' (run_match.py)")

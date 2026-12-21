@@ -684,6 +684,7 @@ Every gate the code must pass, in one place. **Refuses** stops the install (`too
 | build | `gate.py` | the library or the in-memory game does not build | refuses |
 | in-memory game | `gate.py` | the 30-minute in-memory game (ours against BARb hosted from the engine's own library on its tape side, `runs/sim/gate`) does not finish | refuses |
 | won in memory | `gate.py` | the 30-minute in-memory game against hosted BARb does not end in our win (since 2026-12-11; before, the gate's game was against our own Brain, and the hosted BARb's lab was held by a footprint-wide yard test the engine does not make) | refuses |
+| BARb profile | `gate.py`, `swing.py` | BARb's own load line (`Load script: ...script\<profile>\init.as`) not `hard_aggressive`, the profile the owner plays and every memory game meets: the gate's game refuses, a real game is printed as no result against it. Read from the log, never from the setting: v1a74-v1a78 and the gate's game met plain `hard` while called hard_aggressive (2026-12-21) | refuses, real |
 | `decide` | `decision_gate.py` | a decision made and dropped; a decision carried out and the builder sent elsewhere | refuses, real |
 | `conflict` | `decision_gate.py` | a building of ours reclaimed while its kind is ordered; any lab of ours reclaimed | refuses, real |
 | `flip` | `decision_gate.py` | the army's stance reversing | refuses, real |
@@ -1375,7 +1376,7 @@ as the deep capture does: before the frame's units move. `ANV_TRACK=<id>,<id>` p
 
 #### `trace_replay.py`: chosen units of a recorded game, every frame
 
-`python -I tools/trace_replay.py <run> --from F --to F (--uid N | --unit team:def[:n]) [--out FILE]` plays the run's demo
+`python -I tools/trace_replay.py <run> --from F --to F (--uid N | --unit team:def[:n]) [--out DIR]` (default `runs/<run>/trace`, the lines in its `LuaUI/Config/trace.txt`) plays the run's demo
 headless on the demo's own engine, skips to the frame asked and writes, every frame, where the unit is, its heading,
 velocity and speed, its command and the engine's own walk state (`Spring.GetUnitMoveTypeData`: goal and its radius, current
 and next waypoint, wanted and current speed, progress). What the deep capture (once a second) can't show: how the engine

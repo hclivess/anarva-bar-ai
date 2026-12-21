@@ -1,6 +1,6 @@
 """Run a headless AI-vs-AI BAR match and keep its infolog.
 
-usage: python run_match.py <out_dir> [--ai0 Anarva:anarva] [--ai1 BARb:hard]
+usage: python run_match.py <out_dir> [--ai0 Anarva:anarva] [--ai1 BARb:hard_aggressive]
                            [--map "Avalanche 3.4"] [--minutes 20] [--speed 0]
 Each AI is "<shortName>:<profile>". Team 0 starts top-left, team 1 bottom-right.
 """
@@ -171,7 +171,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
     ap.add_argument("--ai0", default="Anarva:anarva")
-    ap.add_argument("--ai1", default="BARb:hard")
+    ap.add_argument("--ai1", default="BARb:hard_aggressive")
     ap.add_argument("--map", default="Avalanche 3.4")
     ap.add_argument("--n0", type=int, default=1, help="number of ai0 copies (all allied, teams 0..n0-1)")
     ap.add_argument("--n1", type=int, default=1, help="number of ai1 copies (all allied, teams n0..)")

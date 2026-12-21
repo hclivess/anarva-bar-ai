@@ -7,6 +7,19 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-21: correction - every real win so far was against BARb hard, never hard_aggressive
+
+- **BARb's load lines:** v1a74-v1a78 ran `script\hard\init.as` (plain hard): `batch.py`, `swing.py`, `run_match.py` and
+  `e2e.py` defaulted to `BARb:hard` while the memory games play hard_aggressive. The wins v1a74-v1a76 are wins against
+  plain hard; v1a78 was lost against plain hard. **No real game has been won against hard_aggressive.** The owner's
+  game on v0.3.0 (BARb `script\hard_aggressive\init.as`) is the first real one against it.
+- **Fix:** every real-game default is now `BARb:hard_aggressive`, the same as memory.
+- **Found in the owner's game:** the Advanced Aircraft Plant picked at 11:04 (`v=4727`, `split=armaap 10xarmaca
+  +armhawk`) with Crashers in view. A new constructor kind's life is read from the deaths of our builders so far
+  (`constructor_value_now` `life`), never from the anti-air they field. The turret first at 7:02 (`v=8383`) was
+  put off for a lab help (`v=445`) counting on #12858 to take it in 2 s (`taker=#12858@2`): **forecast invalidated**,
+  #12858 was given an extractor and its turret waited 40 s on energy.
+
 ## 2026-12-21: v0.3.0 released (26a1f2b): picks count only the build power that helps
 
 - **The owner's game own1911 (Cortex, lost 19:11):** metal store empty 13-19 and 29-33 min with planned draw 2-4x

@@ -137,7 +137,7 @@ def main():
     ap.add_argument("--side1", default="Cortex")
     ap.add_argument("--minutes", type=float, default=0.0,
                     help="game-time cap (0, the default: none - the game ends when a side is dead; owner, 2026-12-01: \"what are you saying youll stop at 20\")")
-    ap.add_argument("--opp", default="BARb:hard", help="Anarva:anarva for self-play (phase 2)")
+    ap.add_argument("--opp", default="BARb:hard_aggressive", help="Anarva:anarva for self-play (phase 2)")
     ap.add_argument("--n1", type=int, default=1, help="opponents on the other side (1vN lane)")
     ap.add_argument("--n0", type=int, default=1, help="players on our side, team 0 first (8v8: --n0 8 --n1 8)")
     ap.add_argument("--boxes", default="", help="start boxes 'l,r,t,b;l,r,t,b' for maps with no 1v1 replay")
@@ -261,6 +261,12 @@ def main():
         else:
             # the game's own end says who won: a commander killed before two samples ran behind is a loss, not "even or
             # ours" (rs044: ahead on income at 11:00 and 12:00, behind at 13:00, commander dead at 13:43)
+            # the opponent it met, from BARb's own load line, never from the setting: v1a74-v1a78 were read as wins and
+            # losses against hard_aggressive while BARb loaded `script\hard\init.as` (owner, 2026-12-21: "you still had
+            # only hard even though you 'fixed it'")
+            met = sorted(set(re.findall(r"BARbarIAn[^>]*>: Load script: \S*script\\(\w+)\\init\.as", txt)))
+            want = a.opp.split(":", 1)[1] if a.opp.startswith("BARb:") else None
+            print(f"BARb loaded: {', '.join(met) or 'none'}" + (f" - NOT the {want} asked: this game is no result against it" if want and met != [want] else ""))
             res = re.search(r"\[HARNESS\] RESULT winners=([\d,]*)", txt)
             # the end is when the last commander died (`decided`), before the blast that follows it; `final` in older games
             fin = [int(x) for x in re.findall(r"\[HARNESS\] (?:decided|final) f=(\d+)", txt)]
