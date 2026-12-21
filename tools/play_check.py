@@ -33,7 +33,12 @@ def source_of(g):
         return None
     for l in open(p, encoding='utf-8'):
         if l.startswith('tape: '):
-            return os.path.dirname(l[6:].strip())
+            # play.exe names the tape from core-rs (`../runs/v1a68/g00/tape_0.txt`); read from here, that is one up
+            t = os.path.dirname(l[6:].strip())
+            for d in (t, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'core-rs', t)):
+                if os.path.exists(os.path.join(d, 'infolog.txt')):
+                    return d
+            return t
     return None
 
 

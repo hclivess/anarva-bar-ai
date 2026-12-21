@@ -32,7 +32,10 @@ def main():
     ap.add_argument("--team", type=int, default=0)
     ap.add_argument("--log")
     a = ap.parse_args()
-    run = a.run.rstrip("/").split("/")[-1]
+    # the run's name under runs/, a memory game's `sim/<name>` included (taking the last part alone read runs/ha_0 for
+    # sim/ha_0, 2026-12-21)
+    run = a.run.replace("\\", "/").rstrip("/")
+    run = run[len("runs/"):] if run.startswith("runs/") else run
     log = a.log or os.path.join(ROOT, "runs", run, "g00", "infolog.txt")
     fc = []
     for line in open(log, encoding="utf-8", errors="replace"):
@@ -51,6 +54,9 @@ def main():
         rp = rl.Replay(rid)
     except Exception as e:  # noqa: BLE001 - not captured: say how to
         print(f"no deep capture of {run} ({e}) - run: python -I tools/game_view.py capture {run}")
+        return
+    if a.team not in rp.start:  # a run never captured opens as an empty replay (memory games are not captured)
+        print(f"no deep capture of {run} - run: python -I tools/game_view.py capture {run}")
         return
     # replaylib's starts: the engine's, or where each commander appeared when the engine gave (0,0) (chosen in game)
     us = rp.start[a.team]

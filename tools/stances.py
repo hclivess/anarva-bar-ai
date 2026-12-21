@@ -26,7 +26,7 @@ def spans(rows, end):
 
 
 def main(run):
-    D = live.data(run)
+    D = live.data(run, wait=True)
     S, P = D["stances"], D["pts"]
     end = max([p["t"] for p in P] + [a[0] for a in S["army"]] + [0])
     print(f"{run}: {D.get('result') or ''} game to {mm(end)}")

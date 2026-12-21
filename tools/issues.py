@@ -17,7 +17,7 @@ def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     sys.stdout.reconfigure(encoding="utf-8")
-    D = live.data(sys.argv[1])
+    D = live.data(sys.argv[1], wait=True)
     for i in D.get("issues") or []:
         print(f"#{i['n']} {i['title']} ({i['by']}, {i['on']})")
         for a in i["asks"]:

@@ -1102,6 +1102,29 @@ of every minute; Liduric wasted 2,236 metal in minutes 6-9 and still earned 67.7
 `overview.py`.
 `python -I tools/eco.py liduric1 [--us TEAM] [--to m:ss]` (a capture id, or a run of ours read as `ours-<run>`)
 
+#### `tactics.py`: a player's fights, unit by unit
+How the players of one deep-captured replay fought (owner, 2026-12-21: "watch the best players play and learn micro and
+tactics. analyze each unit movement, group composition, reasoning"). The replay's fights are cut from the damage between
+fighters; for each fight and side it prints the group (kinds, metal, the share of the side's army committed), how it
+came (spread at the first shot, the share firing first only after 10 s, first-to-last shot), how it fought (damage taken
+outranged, focus on the three most-hit targets, shots from beyond the target's reach, hurt units pulled back), what the
+player told it (orders per unit-minute by kind) and the trade; then the army's groups each minute (count, the largest's
+share, where it stood between the starts). On Artur91 against Hellontoast (Comet Catcher, 18a2046b) both sent Blitzes
+with 30-80 MOVE orders a unit-minute in a fight and almost no FIGHT or ATTACK; a hurt Blitz was almost never pulled
+back (4 of 205). A replay study, not a per-game tool of ours: our games' fights are read by `micro.py`.
+`python -I tools/tactics.py 18a2046b [--fights 12] [--min-metal 300]` (a replay id prefix in `runs/replays_deep.db`)
+
+#### `strategy.py`: a player's decisions above the fights, with what they had seen
+
+`python -I tools/strategy.py <replay prefix> [--team T]` lists each side's decisions (a new lab kind, a higher fighter
+tier, an extractor in the enemy's half) with its income and the enemy's, its army's metal (hp-weighted), the enemy army
+in its sight then and the most of it seen in the 60 s before (the `los` mask, ally a at bit 2a), and the enemy's true
+army. A per-minute table gives the share of the army's metal standing in the enemy's half (`forward`). `--best N` pools
+the N best 1v1 winners' deep replays into quartiles, winner against loser. A replay study, not a per-game tool (not in
+`overview.py`). Read the quartiles as the comparison a player made, never as a threshold: the 12 best winners took an
+extractor in the far half with their army at 1.03 / 1.79 / 3.13 (quartiles) of what they had seen of the enemy's in
+the minute before, the losers from 0.77 (`runs/strategy_best12.txt`, 2026-12-21).
+
 #### `symbolize.py`: crash frames to source lines
 Turns the engine's stack frames in `SkirmishAI.dll` into Rust file and line through the PDB beside the build.
 `python tools/symbolize.py runs/rs167/g00/infolog.txt`

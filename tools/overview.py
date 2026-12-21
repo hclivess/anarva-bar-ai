@@ -31,6 +31,25 @@ def mapname(g):
     return m.group(1).strip() if m else None
 
 
+# what a memory game (runs/sim/<name>: play.txt, truth.txt, no demo) cannot give a tool, by tool: these are skipped there
+# with the reason kept in their output, never run into a traceback (sim/ha_0, 2026-12-21: 12 of 28 tools exited 1 or 101
+# on missing captures and tapes, and the real faults among them were lost in the noise)
+NOT_IN_MEMORY = {
+    "diverge": "compares a real game with memory games of its code; this is one",
+    "decide": "replays a real game's tape; a memory game is today's code already",
+    "blind": "needs the deep capture of a demo; a memory game has none",
+    "fights": "needs the deep capture of a demo; a memory game has none",
+    "timeline": "needs the deep capture of a demo; a memory game has none",
+    "belief": "needs the deep capture of a demo; a memory game has none (stances.py reads belief against truth)",
+    "sim_parts": "needs the deep capture of a demo; a memory game has none",
+    "eco": "needs the deep capture of a demo; a memory game has none",
+}
+
+
+def memory(run):
+    return os.path.exists(os.path.join(ROOT, "runs", run, "g00", "play.txt"))
+
+
 def steps(run):
     g = os.path.join("runs", run, "g00")
     t = lambda name: os.path.join("tools", name)  # noqa: E731
@@ -94,7 +113,7 @@ def steps(run):
          "counted apart (CLAUDE.md: rank the faults by metal lost)", PY + [t("trade.py"), g], ROOT, None),
         ("micro", "micro faults, ours beside the opponent's in the same game: damage turned into kills, fire taken unanswered "
          "or from shorter reach, hurt units kept, deaths outnumbered, late joiners, the largest fights (needs the deep "
-         "capture; owner: \"a specialized tool for analyzing micro failures\")", PY + [t("micro.py"), run], ROOT, None),
+         "capture; owner: \"a specialized tool for analyzing micro failures\")", PY + [t("micro.py"), os.path.join("runs", run) if memory(run) else run], ROOT, None),
         ("eco", "economy faults, ours beside the opponent's, per minute: income, metal used, wasted and held, stalls, "
          "extractors, builders and build power, labs (needs the deep capture; owner: \"eco and micro are two completely "
          "different concepts\")", PY + [t("eco.py"), run], ROOT, None),
@@ -121,6 +140,9 @@ def main():
     ap.add_argument("run")
     ap.add_argument("--only", default="", help="comma-separated tool names")
     a = ap.parse_args()
+    # the run's name under runs/; a path given (`runs/sim/ha_0`) is taken back to it (it made runs/runs/sim/ha_0 before)
+    a.run = a.run.replace("\\", "/").rstrip("/")
+    a.run = a.run[len("runs/"):] if a.run.startswith("runs/") else a.run
     out = os.path.join(ROOT, "runs", a.run, "overview")
     os.makedirs(out, exist_ok=True)
     idx_path = os.path.join(out, "index.json")
@@ -134,6 +156,14 @@ def main():
         if only and name not in only:
             continue
         t0 = time.time()
+        if memory(a.run) and name in NOT_IN_MEMORY:
+            text, rc = f"skipped on a memory game: {NOT_IN_MEMORY[name]}\n", 0
+            with open(os.path.join(out, name + ".txt"), "w", encoding="utf-8") as fh:
+                fh.write(text)
+            index[name] = {"name": name, "what": what, "cmd": " ".join(cmd), "rc": "skip", "secs": 0.0,
+                           "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+            print(f"{name:12s} skipped (memory game)")
+            continue
         try:
             r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",
                                errors="replace", timeout=900)

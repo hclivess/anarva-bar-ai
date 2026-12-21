@@ -722,8 +722,11 @@ def _memo(run):
         return got[1], got[2]
 
 
-def data(run):
-    return memo(run)[0]
+def data(run, wait=False):
+    """A run's data. The page asks without waiting (`building` while a first build runs in the background); a tool on the
+    command line waits for it (`wait`): stances.py and issues.py on a run never worked out read only {building, run}
+    and fell over (sim/ha_0, 2026-12-21: KeyError 'stances')."""
+    return _memo(run)[0] if wait else memo(run)[0]
 
 
 def _data(run):
