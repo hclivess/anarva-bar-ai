@@ -1,7 +1,7 @@
 //! A real game's recorded orders played into the in-memory world, with no AI: the same orders in, so whatever is built at
 //! another time or not at all is the world's own error. `tools/world_gate.py` writes the orders, runs this and compares.
 //!
-//!     world_check <tape_0.txt> <orders file> <out: truth file> <last frame> [out: every mover's place, every frame]
+//!     world_check <tape_0.txt> <orders file> <out: truth file> <last frame> [out: every unit's place and health, every second]
 //!
 //! Orders file: `start <team> <commander def name> x z`, then `<frame> <team> <def> <nth> <what> ...` in frame order, a unit
 //! named by its team, def and how many of them were begun before it (the two worlds number their units apart).
@@ -96,7 +96,8 @@ fn main() {
             }
         }
         w.advance_to(f);
-        if a.len() > 4 {
+        // once a second, as the deep capture samples them (`d_pos`)
+        if a.len() > 4 && f % 30 == 0 {
             for l in w.tracks() {
                 tracks += &format!("{f} {l}\n");
             }

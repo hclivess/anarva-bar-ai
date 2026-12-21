@@ -3959,15 +3959,31 @@ impl Play {
                                 // metal from 5:00 to 12:00 against the real BARb's 1,020 at 6:00 and 4,565 at 12:00 (sim
                                 // vb42c on the v1a42 tape, `[ORD-YARD]` 631 times in 8 minutes): every game in memory was
                                 // played against a lab that stopped
-                                for y in stood.iter().copied().filter(|y| self.units[y].team == t).collect::<Vec<_>>() {
+                                // the engine's own rule (Recoil `CFactory::Update` -> `CGameHelper::BuggerOff`,
+                                // `CMobileCAI::BuggerOff`/`NonMoving`): a circle ahead of the plant by half its radius,
+                                // of half its radius and two squares; a unit at rest in it (with its own radius x 1.4) walks
+                                // straight away from its middle to that circle's edge plus its own radius. The old rule set it
+                                // one square past the box's edge, its own body still on the pad: v1a76's 5th constructor
+                                // stood there 6722-8779 and held the Vehicle Plant, its Blitzes 2,229-2,575 frames late in
+                                // memory, the real one left at once (`world_gate --units`, 2026-12-21). Not modelled: the
+                                // radius growing by 0.4 of its own each failed try, the 45-degree turns off a blocked square
+                                let r = self.def(d).radius;
+                                let ahead = turned_by(face, (0.0, 1.0));
+                                let c = [pos[0] + ahead[0] * r * 0.5, pos[1], pos[2] + ahead[1] * r * 0.5];
+                                let big = r * 0.5 + 2.0 * SQ;
+                                let near: Vec<i32> = self.units.values().filter(|y| {
+                                    y.id != u && y.team == t && y.built && y.trip.is_none()
+                                        && self.defs.get(&y.def).is_some_and(|yd| yd.mobile && !yd.flies && d2(&y.pos, &c) < big + 1.4 * yd.radius)
+                                }).map(|y| y.id).collect();
+                                for y in stood.iter().copied().filter(|y| self.units[y].team == t).chain(near).collect::<std::collections::BTreeSet<_>>() {
                                     let yp = self.units[&y].pos;
-                                    let (dx, dz) = (yp[0] - pos[0], yp[2] - pos[2]);
-                                    // out along its line from the yard's middle, past the box's edge by a square; from the
-                                    // middle itself, out of the yard's front as its units leave
-                                    let ahead = turned_by(face, (0.0, 1.0));
-                                    let (ux, uz) = if dx.abs() + dz.abs() < 1.0 { (ahead[0], ahead[1]) } else { let l = (dx * dx + dz * dz).sqrt(); (dx / l, dz / l) };
-                                    let k = (if ux.abs() > 1e-3 { hx / ux.abs() } else { f32::INFINITY }).min(if uz.abs() > 1e-3 { hz / uz.abs() } else { f32::INFINITY }) + SQ;
-                                    let a = [(pos[0] + ux * k).clamp(0.0, self.map_w), 0.0, (pos[2] + uz * k).clamp(0.0, self.map_h)];
+                                    let yr = self.def(self.units[&y].def).radius;
+                                    let (dx, dz) = (yp[0] - c[0], yp[2] - c[2]);
+                                    let l = (dx * dx + dz * dz).sqrt();
+                                    // right on its middle: to the right (`RgtVector`)
+                                    let (ux, uz) = if l < 1e-3 { (1.0, 0.0) } else { (dx / l, dz / l) };
+                                    let k = big + yr;
+                                    let a = [(c[0] + ux * k).clamp(0.0, self.map_w), 0.0, (c[2] + uz * k).clamp(0.0, self.map_h)];
                                     let a = [a[0], self.elevation(a[0], a[2]), a[2]];
                                     let from = f + UNIT_SLOW - self.since_slow(f, y);
                                     // one on its way out already goes on
@@ -6182,10 +6198,10 @@ impl crate::tape::World for Shared {
 }
 
 impl Play {
-    /// every finished mover's id, place and speed a frame (`world_check`: beside the real game's recorded places)
+    /// every unit's id, place, speed, health and build progress (`world_check`: beside the real game's recorded places and
+    /// health, `d_pos`, once a second; owner, 2026-12-21: "make memory match the real game exactly, every unit")
     pub fn tracks(&self) -> Vec<String> {
-        let moves = |u: &&Unit| u.built && self.defs.get(&u.def).is_some_and(|d| d.mobile);
-        self.units.values().filter(moves).map(|u| format!("{} {:.2} {:.2} {:.3} {:.3}", u.id, u.pos[0], u.pos[2], u.vel[0], u.vel[2])).collect()
+        self.units.values().map(|u| format!("{} {:.1} {:.1} {:.3} {:.3} {:.0} {:.3}", u.id, u.pos[0], u.pos[2], u.vel[0], u.vel[2], u.hp, u.progress)).collect()
     }
 
     /// the units and their orders, one line each (the world's state for a trace)

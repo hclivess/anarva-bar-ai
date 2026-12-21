@@ -166,6 +166,13 @@ fn main() {
             if let Some(s) = opt("--barb-seed") {
                 opts.push(("random_seed".to_string(), s));
             }
+            // its profile in place of the tape's (`--barb-profile hard_aggressive`): the owner's game of 2026-12-21 19:11 was
+            // lost to BARb `hard_aggressive` (34:00: 100,208 metal lost, 28,882 killed, extractors 22 -> 4), while the memory
+            // games all met `hard`, which raids later and less
+            if let Some(p) = opt("--barb-profile") {
+                opts.retain(|o| o.0 != "profile");
+                opts.push(("profile".to_string(), p));
+            }
             let dir = std::path::PathBuf::from(dir);
             // the game archive's files it reads (`LuaRules/Configs/BARb/...` under `game_config=1`), extracted by
             // `tools/game_files.py` into `runs/game_files`

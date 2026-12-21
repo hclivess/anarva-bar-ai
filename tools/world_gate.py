@@ -4,10 +4,11 @@ Both sides' orders go in at the frames the engine took them (`runs/replays_deep.
 at another time, or never, is the world's own error: no Brain and no BARb decides anything here. Why: for weeks the same code
 opened another way in memory than in the engine and no tool said so (docs/wiki/logs.md, *The world gate*).
 
-  python -I tools/world_gate.py [<run> ...] [--to FRAME] [--exe PATH] [-v]
+  python -I tools/world_gate.py [<run> ...] [--to FRAME] [--exe PATH] [-v] [--units]
 
 <run>: real games with a tape and a deep capture (default: every v1a run). Prints, per game and all together, how far each
-building's start and its end lie from the real ones, and the ones only one of the two worlds has. It measures; the bar to
+building's start and its end lie from the real ones, and the ones only one of the two worlds has. --units also sets every
+unit beside its real self each second (place, health, death) and both teams' stores. It measures; the bar to
 refuse on is not set yet.
 """
 import collections, pathlib, sqlite3, subprocess, sys, tempfile
@@ -60,7 +61,68 @@ def orders(db, rid, last):
             out.append(f"{head} {WHAT[c]} {o} {' '.join(map(str, who(q[0], f)))}")
         elif not c.endswith("STATE") and c not in ("AUTOREPAIRLEVEL", "ONOFF", "IDLEMODE"):
             left[c] += 1
-    return out, units, left
+    return out, units, left, name
+
+
+def units(db, rid, name, truth, tracks, last):
+    """Every unit of both worlds, the same orders in: where each stands and its health, second by second, its death, and
+    both teams' stores, the real game's (`d_pos`, `d_unit`, `d_res`) beside memory's. A unit is named on both sides by
+    team, kind and how many of that kind were begun before it. Owner, 2026-12-21: "make memory match the real game
+    exactly, every unit". The real hull is a share of the unit's health; memory's is its points, set against the real
+    `hp_abs`."""
+    ids, n = {}, collections.Counter()
+    mdead, mres = {}, {}
+    for l in truth:
+        p = l.split()
+        if not p:
+            continue
+        if p[0] == "born":
+            k = int(p[2]), p[4], n[int(p[2]), p[4]]
+            n[k[:2]] += 1
+            ids[p[3]] = k
+        elif p[0] == "dead" and p[3] in ids:
+            mdead[ids[p[3]]] = (int(p[1]), p[8] if len(p) > 8 else "?")
+        elif p[0] == "res":
+            mres[int(p[1]), int(p[2])] = (float(p[3]), float(p[4]))
+    mem = {}
+    for l in tracks:
+        p = l.split()
+        if len(p) >= 8 and p[1] in ids:
+            mem[int(p[0]), ids[p[1]]] = (float(p[2]), float(p[3]), float(p[6]), float(p[7]))
+    err = collections.defaultdict(list)   # minute -> [(distance, team)]
+    hp = collections.defaultdict(list)
+    worst = collections.defaultdict(list)  # key -> distances
+    parted = {}
+    for f, u, x, z, h in db.execute("select f,u,x,z,hp_abs from d_pos where replay_id=? and f<=? and f%30=0", (rid, last)):
+        k = name.get(u)
+        m = mem.get((f, k)) if k else None
+        if not m:
+            continue
+        d = ((m[0] - x) ** 2 + (m[1] - z) ** 2) ** .5
+        err[f // 1800].append(d)
+        if h is not None:
+            hp[f // 1800].append(abs(m[2] - h))
+        worst[k].append(d)
+        # parted: more than 64 elmos (8 squares, a footprint of most buildings) apart: a display mark, not a decision
+        if d > 64 and k not in parted:
+            parted[k] = f
+    q = lambda v: [round(sorted(v)[round(p * (len(v) - 1))]) for p in (.5, .9, 1)] if v else "-"
+    print(f"  {rid}: units' place off (50/90/most elmos) and health off (50/90/most points), by minute:")
+    for mnt in sorted(err):
+        res = [(mres.get((mnt * 1800, t)), db.execute("select m_cur,e_cur from d_res where replay_id=? and team=? and f=?", (rid, t, mnt * 1800)).fetchone()) for t in (0, 1)]
+        st = "; ".join(f"t{t} metal real {r[0]:.0f} memory {m[0]:.0f}, energy real {r[1]:.0f} memory {m[1]:.0f}" for t, (m, r) in enumerate(res) if m and r)
+        print(f"    {mnt:2d}:00 n={len(err[mnt])} place {q(err[mnt])} health {q(hp[mnt])}; {st}")
+    rdead = {}
+    for u, f, kd in db.execute("select u,died_f,killer_def from d_unit where replay_id=? and died_f>0 and died_f<=?", (rid, last)):
+        if u in name:
+            rdead[name[u]] = (f, kd)
+    both = [mdead[k][0] - rdead[k][0] for k in rdead if k in mdead]
+    only_r = collections.Counter(k[1] for k in rdead if k not in mdead)
+    only_m = collections.Counter(k[1] for k in mdead if k not in rdead and mdead[k][0] <= last)
+    print(f"    deaths: {len(rdead)} real, {sum(1 for k in mdead if mdead[k][0] <= last)} memory, {len(both)} in both "
+          f"(memory later by 50/90/most frames {q(both)}); real only {dict(only_r.most_common(12))}; memory only {dict(only_m.most_common(12))}")
+    first = sorted(parted.items(), key=lambda x: x[1])[:15]
+    print("    first parted (>64 elmos): " + ", ".join(f"t{k[0]} {k[1]}#{k[2]} {f // 1800}:{f % 1800 // 30:02d}" for k, f in first))
 
 
 def main():
@@ -83,15 +145,19 @@ def main():
         if not db.execute("select 1 from d_cmd where replay_id=? limit 1", (f"ours-{run}",)).fetchone():
             print(f"{run}: no recorded orders")
             continue
-        text, real, left = orders(db, f"ours-{run}", last)
+        text, real, left, name = orders(db, f"ours-{run}", last)
         with tempfile.TemporaryDirectory() as tmp:
             o, t = pathlib.Path(tmp) / "orders.txt", pathlib.Path(tmp) / "truth.txt"
             o.write_text("\n".join(text) + "\n", encoding="utf8")
-            r = subprocess.run([exe, str(ROOT / f"runs/{run}/g00/tape_0.txt"), str(o), str(t), str(last)], capture_output=True, text=True)
+            tr = pathlib.Path(tmp) / "tracks.txt"
+            r = subprocess.run([exe, str(ROOT / f"runs/{run}/g00/tape_0.txt"), str(o), str(t), str(last)] + ([str(tr)] if "--units" in sys.argv else []),
+                               capture_output=True, text=True)
             if r.returncode:
                 print(f"{run}: the world stopped: {r.stderr[-300:]}")
                 continue
             lines = t.read_text(encoding="utf8").split("\n")
+            if "--units" in sys.argv:
+                units(db, f"ours-{run}", name, lines, tr.read_text(encoding="utf8").split("\n"), last)
         mem, ids, n = {}, {}, collections.Counter()
         for l in lines:
             p = l.split()

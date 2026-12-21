@@ -106,6 +106,9 @@ pub struct Eco {
     pub e_make: f32,
     /// what a metal is worth now (1 = itself; more while our spending waits on metal)
     pub p_m: f32,
+    /// the inputs of `p_m`, for the log: the share of the run's seconds metal binds over, the run's seconds, the seconds
+    /// the next jobs reach to (energy's `span`), the share of those that bind, and the youngest consumer's value per metal
+    pub m_why: (f32, f32, f32, f32, f32),
     /// the plan's price of metal (`p_m` as the plan set it), kept by a copy at face (`p_m: 1.0`): a value worked out at
     /// one price can be worked out at the other from the same walk (`constructor_value_now`'s spots)
     pub p_plan: f32,
@@ -813,6 +816,7 @@ impl Brain {
             / m_secs.max(1) as f32;
         eco.p_m = 1.0 + (cut_m - 1.0) * m_binds;
         eco.p_plan = eco.p_m;
+        let m_raw = youngest.map_or(0.0, |y| y.1);
         // energy binds only by what it lacks beyond what the run keeps nothing of: what the converters burn above their
         // level stays in the store for a new draw, and so does what the store throws away, to cover a later gap.
         // Priced by any gap at all, energy read pE=0.99 with 1654 e/s burned into a full metal store; a Construction
@@ -843,6 +847,10 @@ impl Brain {
             .fold(now, f32::max);
         let secs = span.ceil() as usize;
         let last = |p: &[f32]| p.last().copied().unwrap_or(0.0);
+        // (logged only: metal's binding share over the same seconds, to measure whether the next jobs' shortage is missed)
+        let m_next = (0..secs).filter(|&i| out.m_gap.get(i).copied().unwrap_or(last(&out.m_gap)) > 0.0).count() as f32
+            / secs.max(1) as f32;
+        eco.m_why = (m_binds, now, span, m_next, m_raw);
         let binds = (0..secs)
             .filter(|&i| {
                 out_e.e_gap.get(i).copied().unwrap_or(last(&out_e.e_gap))
@@ -7755,17 +7763,26 @@ impl Brain {
                 0.0
             };
             let worth = here + raid + kill + yard;
+            // (with its parts logged: the stake, the walk's share caught on the way, the caught share where it stands, the
+            // risk of standing still and the way home it adds, to find which of them prices one Grunt's raid at 10,000)
+            let mut parts = String::new();
             let walk = com.map_or(0.0, |(stake, hold, raider, ready)| {
                 // what going there adds to what it risks anyway, as its jobs and its helps are charged: charged whole, the
                 // walk home to one Gator it beats in 4 s read 265-1,000 while it walked the same way home to a Solar worth
                 // 33 (sim tw28 f=5640-6390)
-                self.com_risk_rel(g, d, o.def, o.pos, b.pos, t, stake, hold, (ready, raider)).0
+                let r = self.com_risk_rel(g, d, o.def, o.pos, b.pos, t, stake, hold, (ready, raider));
+                let whole = self.com_risk(g, d, o.def, o.pos, b.pos, t, stake, hold, (ready, raider)).0;
+                parts = format!(
+                    "[stake={stake:.0} hold={hold:.2} risk={whole:.0} way={:.3} reach={:.1} caught={:.2} stay={:.0} back={:.0}]",
+                    r.1, r.3, r.4, r.5, r.0 - (whole - r.5).max(0.0)
+                );
+                r.0
             });
             let cost = rate * (2.0 * t_go + t) + spent + walk;
             let net = worth - cost;
             if net <= 0.0 {
                 why.push(format!(
-                    "{}#{} worth={worth:.0} raid={raid:.0} yard={yard:.0} by_other={by_other:.1}:{by_name}#{by_id}@{by_d:.0} kill={kill:.0} cost={cost:.0} walk={walk:.0} joined={joined} t_go={t_go:.1} t_fight={t:.1}",
+                    "{}#{} worth={worth:.0} raid={raid:.0} yard={yard:.0} by_other={by_other:.1}:{by_name}#{by_id}@{by_d:.0} kill={kill:.0} cost={cost:.0} walk={walk:.0}{parts} joined={joined} t_go={t_go:.1} t_fight={t:.1}",
                     bd.name, b.id
                 ));
             }
@@ -10895,8 +10912,10 @@ impl Brain {
             })
             .collect();
         g.log(&format!(
-            "[ANV-PICK] f={} u={} H={:.0} pM={:.2} pE={:.3} dem={:.1}/{:.1} upkeep={:.1} mInc={:.1} mFull={:.1} spend={:.1} room={:.0} nosite={} | {}",
-            g.frame, bid, self.horizon(g), eco.p_m, eco.p_e, eco.dem_m, eco.dem_e, eco.e_upkeep, eco.m_inc, eco.m_full, eco.spend_m, eco.m_sto - eco.m_cur,
+            "[ANV-PICK] f={} u={} H={:.0} pM={:.2}[{}] pE={:.3} dem={:.1}/{:.1} upkeep={:.1} mInc={:.1} mFull={:.1} spend={:.1} room={:.0} nosite={} | {}",
+            g.frame, bid, self.horizon(g), eco.p_m,
+            { let w = eco.m_why; format!("bind={:.2}/{:.0}s next={:.2}/{:.0}s cut={:.2}", w.0, w.1, w.3, w.2, w.4) },
+            eco.p_e, eco.dem_m, eco.dem_e, eco.e_upkeep, eco.m_inc, eco.m_full, eco.spend_m, eco.m_sto - eco.m_cur,
             self.site_miss.borrow().iter().filter_map(|&i| self.def(i).map(|d| d.name.clone())).collect::<Vec<_>>().join(","), top.join(" | ")
         ));
         // the builder's time at a producing lab against the job that leads, over the same seconds: what its build power
@@ -11506,12 +11525,14 @@ impl Brain {
         // every job given leaves its line: a decision carried out is followed to its order by it (`tools/decision_gate.py`
         // outbid: v1a37, 58 of 281 carried out with nothing logged after, and no line could say whether an order went)
         g.log(&format!(
-            "[ANV-GO] f={} u={bid} {}@{:.0},{:.0} v={:.0}{}",
+            "[ANV-GO] f={} u={bid} {}@{:.0},{:.0} v={:.0} t={:.1}{}",
             g.frame,
             self.def(j.def).map_or("?", |d| d.name.as_str()),
             j.pos.x,
             j.pos.z,
             j.value,
+            // the seconds the pick forecast for the walk and the build, closed against the finish (`tools/finish_close.py`)
+            j.busy,
             if held { " held" } else { "" }
         ));
         // what the engine said to the order, and whether the unit holds it at once (rs080: 106 orders gone at the
