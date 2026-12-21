@@ -32,8 +32,34 @@ fn main() {
     let (mut read, mut i, mut lost) = (0, 0, 0);
     let mut stores = Vec::new();
     let mut tracks = String::new();
+    let every: Vec<i32> = std::env::var("ANV_TRACK").unwrap_or_default().split(',').filter_map(|v| v.trim().parse().ok()).collect();
     for f in 0..=last {
         w.advance_to(f - 1);
+        // once a second, as the deep capture samples them (`d_pos`, `d_res`): its widget's `GameFrame(f)` runs before the
+        // engine moves its units in frame f (Recoil `CGame::SimFrame`: `eventHandler.GameFrame`, then `unitHandler.Update`),
+        // so it holds what frame f - 1 left. Sampled after frame f, memory's commander read 1.4 elmos ahead of the real one
+        // all along its first walk (v1a78 Cortex commander f=330-420: the real one unmoved at 330, memory moved once)
+        if a.len() > 4 && f % 30 == 0 {
+            for l in w.tracks() {
+                tracks += &format!("{f} {l}\n");
+            }
+        }
+        // `ANV_TRACK=id,id`: those units every frame on stderr, after frame f - 1 as above, beside `tools/trace_replay.py`'s
+        // lines (which print what frame f left: memory's line f + 1 is the trace's f)
+        if !every.is_empty() {
+            for l in w.tracks() {
+                if every.iter().any(|id| l.starts_with(&format!("{id} "))) {
+                    eprintln!("[TRACK] {} {l}", f - 1);
+                }
+            }
+        }
+        if f % 30 == 0 {
+            for t in 0..2 {
+                let (c, fl) = (w.books(t), w.flows(t));
+                stores.push(format!("res {f} {t} {:.1} {:.1} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2}", c[0], c[1], fl[0][0], fl[0][1],
+                    fl[1][0], fl[1][1], fl[2][0], fl[2][1]));
+            }
+        }
         for l in &w.truth[read..] {
             let q: Vec<&str> = l.split_whitespace().collect();
             if q[0] == "born" {
@@ -96,20 +122,6 @@ fn main() {
             }
         }
         w.advance_to(f);
-        // once a second, as the deep capture samples them (`d_pos`)
-        if a.len() > 4 && f % 30 == 0 {
-            for l in w.tracks() {
-                tracks += &format!("{f} {l}\n");
-            }
-        }
-        // both stores once a second, as the deep capture has them (`d_res`)
-        if f % 30 == 0 {
-            for t in 0..2 {
-                let (c, fl) = (w.books(t), w.flows(t));
-                stores.push(format!("res {f} {t} {:.1} {:.1} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2}", c[0], c[1], fl[0][0], fl[0][1],
-                    fl[1][0], fl[1][1], fl[2][0], fl[2][1]));
-            }
-        }
         for e in w.events.iter_mut() {
             e.clear();
         }

@@ -1363,6 +1363,25 @@ a stop), how long it holds the stance, a plant's yard opening and its build piec
 `opening` and `piece`. A unit that runs a Lua script in the game is marked. What a script read that the caller never gave
 (unit values, Lua calls) is listed as blind.
 
+#### `world_gate.py` (with `core-rs/examples/world_check.rs`): every recorded game's orders, played in memory
+
+`python -I tools/world_gate.py [<run> ...] [--to FRAME] [--exe PATH] [-v] [--units]` gives the world model every order a
+recorded game gave (`d_cmd` in `runs/replays_deep.db`) and sets what memory did beside what the game did: when each
+building began and how long it took (`-v` lists them one by one), what never began, what began only in memory. `--units`
+adds, each minute, how far every unit stood from its real self and how its health differed, both sides' metal and energy,
+the deaths, and the first minute each unit parted from its real self by more than 64 elmos. `world_check` samples memory
+as the deep capture does: before the frame's units move. `ANV_TRACK=<id>,<id>` prints those units every frame
+(`[TRACK] frame id x z vx vz health progress`), to set beside `trace_replay.py`; `ANV_ORDERS=1` prints every order and walk.
+
+#### `trace_replay.py`: chosen units of a recorded game, every frame
+
+`python -I tools/trace_replay.py <run> --from F --to F (--uid N | --unit team:def[:n]) [--out FILE]` plays the run's demo
+headless on the demo's own engine, skips to the frame asked and writes, every frame, where the unit is, its heading,
+velocity and speed, its command and the engine's own walk state (`Spring.GetUnitMoveTypeData`: goal and its radius, current
+and next waypoint, wanted and current speed, progress). What the deep capture (once a second) can't show: how the engine
+steps a walk frame by frame. v1a78's Cortex commander showed it: within a step of its last waypoint the engine steers at
+the goal itself, cut to 0.41 elmos a frame (`ChangeSpeed` at `atEndOfPath`), which memory did not model.
+
 #### `pick_close.py`: each job's finish forecast against what happened
 Every builder's pick says when its job will be done (`[ANV-PICK] ... kind:def@x,z v= t=`, walk and build). The round's lead
 for that builder (`[ANV-COMMAND] ... split ... #u=n/m:def@x,z`) is paired, once per job, with the frame of that kind

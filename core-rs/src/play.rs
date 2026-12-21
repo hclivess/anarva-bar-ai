@@ -3667,7 +3667,7 @@ impl Play {
     /// the hull turns to the next point of the way, gaining and braking its own turn, and the unit always drives where its
     /// hull points, so it leaves in a curve. It slows only for a turn wider than its own limit. A leg a frame into `legs`,
     /// until it points at its way at full speed, from where the way is straight. Returns where that is, the point it heads
-    /// for, and whether it is already within a step of `reach` of `to`. Turned on the spot and then straight before,
+    /// for (past the way's end when it steers at `to` itself), and whether it is already within a step of `reach` of `to`. Turned on the spot and then straight before,
     /// BARb's commander stopped 5 elmos off, on its first Solar's site, and began it up to 105 frames late (v1a01: real
     /// 675, 765 here; v1a35: 660, 765).
     /// It steers by the direction of the frame before (the engine picks the heading in `UpdateObstacleAvoidance`, then
@@ -3684,21 +3684,47 @@ impl Play {
         let gain = df.turn * if df.speed_class == 3 { 0.033 } else { 0.333 };
         let (mut cur, mut head, mut sp, mut spin, mut k) = (pos, hull, v0, 0.0f32, 0usize);
         let mut seen = old;
+        // steering at the goal itself: the engine's `atEndOfPath`, set when the waypoint it moves on to lies inside the
+        // goal's radius (`CanSetNextWayPoint`: `earlyCurrWayPoint` within `goalRadius` of `goalPos`, then both waypoints
+        // are the goal). Steered at the raw search's square to the end instead, our commander walked 1.25 a frame straight
+        // into its build range; the real one came within 7.6 of the square (6980,636) at f=414, turned to the extractor's
+        // site (7104,544) at 0.41 a frame, was stopped by its slow update at f=420 2 elmos short of ours, and that 2 elmos
+        // later put it on the Solar's site (v1a78 Cortex commander, `tools/trace_replay.py`)
+        let mut end = false;
         // twice a whole circle and the time to its speed: one that has not found its way by then goes straight
         let most = (2.0 * std::f32::consts::TAU / df.turn + top / acc).min(1e4) as i32;
         for s in 1..=most {
             let want = std::mem::replace(&mut seen, f32::NAN);
+            // how far its waypoint is as the frame begins (`currWayPointDist`, taken before the waypoint moves on)
+            let mut was = f32::NAN;
             loop {
-                let q = [pts[k].x, 0.0, pts[k].z];
+                let q = if end { to } else { [pts[k].x, 0.0, pts[k].z] };
                 let n = d2(&cur, &q);
+                if was.is_nan() {
+                    was = n;
+                }
                 seen = (q[0] - cur[0]).atan2(q[2] - cur[2]);
-                // a point inside its turning circle and not ahead, or reached, is passed (`CanSetNextWayPoint`)
-                let round = (sp / df.turn).max(sp * 1.05) * 2.0;
-                let near = n < SQ - 1.0 || n <= round && (n <= SQ.max(sp * 1.05) || wrap(seen - head).cos() < 0.995);
-                if !near || k + 1 == pts.len() {
+                if end {
                     break;
                 }
-                k += 1;
+                // a point inside its turning circle and not ahead, or reached, is passed (`CanSetNextWayPoint`); the
+                // last one is passed onto itself (`NextWayPoint` gives the last again)
+                let round = (sp / df.turn).max(sp * 1.05) * 2.0;
+                let near = n < SQ - 1.0 || n <= round && (n <= SQ.max(sp * 1.05) || wrap(seen - head).cos() < 0.995);
+                if !near {
+                    break;
+                }
+                let last = k + 1 == pts.len();
+                if !last {
+                    k += 1;
+                }
+                if reach > 0.0 && d2(&[pts[k].x, 0.0, pts[k].z], &to) <= reach {
+                    end = true;
+                    continue;
+                }
+                if last {
+                    break;
+                }
             }
             // the turn (`GetDeltaHeading`): it looks ahead by what it needs to stop turning
             let lead = if spin.abs() >= gain { spin * spin.abs() / (2.0 * gain) } else { 0.0 };
@@ -3709,7 +3735,13 @@ impl Play {
             // the speed (`ChangeSpeed`), on the ground it stands on, along its front
             let left = wrap(want - head).abs();
             let bend = top * (df.turn / left.max(f32::EPSILON)).clamp(0.1, 1.0);
-            let aim = if left > df.wide { bend.max(df.crawl.min(top)) } else { top };
+            let mut aim = if left > df.wide { bend.max(df.crawl.min(top)) } else { top };
+            // at its path's end and not facing its goal, no faster than turns it round within the distance left
+            // (`ChangeSpeed`: `currWayPointDist * PI / (SPRING_CIRCLE_DIVS / turnRate)`). In the frame the goal became its
+            // waypoint the distance is the old waypoint's: the real commander's 1.25 cut to 7.6 * 0.0543 = 0.41 (v1a78 f=415)
+            if end && wrap(seen - head).abs() >= std::f32::consts::TAU / 65536.0 {
+                aim = aim.min(was * df.turn / 2.0);
+            }
             let (ux, uz) = (head.sin(), head.cos());
             let m = self.ground_speed(d, cur, [cur[0] + ux, 0.0, cur[2] + uz]);
             let aim = aim * m;
@@ -3729,7 +3761,7 @@ impl Play {
             cur = nxt;
             legs.push((s as f32, cur, [ux * sp, 0.0, uz * sp]));
             // there at the first frame that starts inside the goal's radius (`atGoal`, `SqDistance2D < Square(goalRadius)`)
-            if k + 1 == pts.len() && d2(&cur, &to) < reach {
+            if (end || k + 1 == pts.len()) && d2(&cur, &to) < reach {
                 return (cur, k, true);
             }
             // straight on: what is left to turn is less than the engine's own step of a heading's table
@@ -3737,7 +3769,8 @@ impl Play {
                 break;
             }
         }
-        (cur, k, false)
+        // steering at the goal, the rest of the way is the straight line to it: said by a point past the way's end
+        (cur, if end { pts.len() } else { k }, false)
     }
 
     /// Toward p at the def's speed on the ground it crosses, the engine's way round what it can't (`Ground::way`), planned
@@ -3812,9 +3845,17 @@ impl Play {
         let mut cur = pos;
         let mut k0 = 0;
         let mut done = false;
+        // steering at the goal itself (`atEndOfPath`): the way is the line to it, walked straight to `reach`
+        let mut ends = false;
         if !df.flies && df.turn > 0.0 && !pts.is_empty() {
             (cur, k0, done) = self.set_off(d, pos, (hull, old), v0, &pts, goal, if there { reach } else { 0.0 }, cap, &mut legs);
             t = legs.len() as i32;
+            // steering at the goal already: the way left is the line to it
+            if !done && k0 >= pts.len() && there {
+                pts = vec![v3(p)];
+                k0 = 0;
+                ends = true;
+            }
             // its arc ends off the way: from there to the way's next point is a straight line the search never tried. Closed
             // (ground it can't stand on, a building), the engine's unit is pushed off it at the first blocked square
             // (`slide`) and asks for a way again from where it is (`CGroundMoveType::ReRequestPath`), so the rest is the
@@ -3850,8 +3891,11 @@ impl Play {
         // 881,2448), and every building after was begun from the wrong place. Whole frames in each square, so a leg ends
         // where a frame starts
         let mut short = !there;
-        'way: for (k, q) in pts.iter().enumerate().skip(if done { pts.len() } else { k0 }) {
-            let q = [q.x, 0.0, q.z];
+        let mut next = if done { pts.len() } else { k0 };
+        'way: while next < pts.len() {
+            let k = next;
+            next += 1;
+            let q = [pts[k].x, 0.0, pts[k].z];
             let dist = d2(&cur, &q);
             if dist <= 0.0 {
                 continue;
@@ -3859,6 +3903,11 @@ impl Play {
             let (ux, uz) = ((q[0] - cur[0]) / dist, (q[2] - cur[2]) / dist);
             let mut left = dist;
             let mut last = false;
+            // the waypoint after this one (itself, for the last) inside the goal's radius: within a square of this one the
+            // engine steers at the goal instead (`CanSetNextWayPoint`, `atEndOfPath`), slowed and turning; `set_off` walks
+            // that part frame by frame. How far along this line that is
+            let fin = there && !ends && d2(&pts.get(k + 1).map_or(q, |v| [v.x, 0.0, v.z]), &p) <= reach;
+            let mut swing = if fin { dist - SQ } else { f32::INFINITY };
             if there && k + 1 == pts.len() {
                 // how far along this line it comes within `reach` of the goal, which may lie off the line; a line that
                 // passes wide of it is walked to its end
@@ -3883,15 +3932,44 @@ impl Play {
                 // line; on another, its end)
                 let past = (edge(cur[0], ux).min(edge(cur[2], uz)) / sp).floor().min(1e7) as i32 + 1;
                 let stop = if last { (left / sp).floor().min(1e7) as i32 + 1 } else { ((left - sp) / sp).ceil().max(1.0).min(1e7) as i32 };
-                if !last && left <= sp {
+                // the first frame that starts within a square (or a step) of the waypoint: there it turns to the goal
+                let turn = if swing.is_finite() { ((swing + SQ - SQ.max(sp * 1.05)).max(0.0) / sp).ceil().min(1e7) as i32 } else { i32::MAX };
+                if turn > 0 && !last && left <= sp && !fin {
                     break;
                 }
-                let n = past.min(stop);
+                let n = past.min(stop).min(turn);
                 let go = n as f32 * sp;
-                cur = [cur[0] + ux * go, 0.0, cur[2] + uz * go];
-                left -= go;
-                t += n;
-                legs.push((t as f32, cur, [ux * sp, 0.0, uz * sp]));
+                if n > 0 {
+                    cur = [cur[0] + ux * go, 0.0, cur[2] + uz * go];
+                    left -= go;
+                    swing -= go;
+                    t += n;
+                    legs.push((t as f32, cur, [ux * sp, 0.0, uz * sp]));
+                }
+                // inside the goal's radius first: there (`atGoal` is looked at before the waypoint moves on)
+                if n == stop && last {
+                    break;
+                }
+                if n == turn {
+                    let mut tail = Vec::new();
+                    let face = ux.atan2(uz);
+                    let (c, j, ok) = self.set_off(d, cur, (face, face), sp, &pts[k..], p, reach, cap, &mut tail);
+                    for (s, at, v) in tail {
+                        legs.push((t as f32 + s, at, v));
+                    }
+                    t = legs.last().map_or(t, |l| l.0 as i32);
+                    cur = c;
+                    short = !ok;
+                    // facing the goal and short of it: the straight line to it is left
+                    if !ok && j >= pts.len() - k {
+                        pts = vec![v3(p)];
+                        next = 0;
+                        ends = true;
+                        short = false;
+                        continue 'way;
+                    }
+                    break 'way;
+                }
                 if n == stop {
                     break;
                 }
