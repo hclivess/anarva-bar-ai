@@ -133,6 +133,8 @@ struct Written {
     levels: Option<bool>,
     /// its model's file, from `objectname`
     model: Option<String>,
+    /// its unit script's file, from `script` (the engine's default without one: `<name>.cob`)
+    script: Option<String>,
 }
 
 /// where they are: beside this code's folder
@@ -163,7 +165,8 @@ fn written(name: &str) -> Written {
                         let num = |k: &str| of(k).and_then(|v| v.parse::<f32>().ok());
                         let w = Written { yard: y, angle: num("turninplaceanglelimit"), dec: num("maxdec"), spot: of("turninplace").map(|v| v != "false" && v != "0"), crawl: num("turninplacespeedlimit"),
                             slope: num("maxslope"), deep: num("maxwaterdepth"), line: num("waterline"), levels: of("levelground").map(|v| v != "false" && v != "0"),
-                            model: of("objectname").map(|v| v.trim_matches('"').to_lowercase()) };
+                            model: of("objectname").map(|v| v.trim_matches('"').to_lowercase()),
+                            script: of("script").map(|v| v.trim_matches('"').to_lowercase()) };
                         m.insert(n.to_lowercase(), w);
                     }
                 }
@@ -172,6 +175,51 @@ fn written(name: &str) -> Written {
         });
         m.get(&name.to_lowercase()).cloned().unwrap_or_default()
     })
+}
+
+/// where the game's unit scripts are: BAR's `scripts/Units`, beside this code's folder
+pub const UNIT_SCRIPTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../ref/bar_game/scripts/Units");
+
+/// Offline only: the compiled script (`.cob`) the game runs for this unit, read once; None when the game runs a Lua one
+/// or the file is not there. BAR's `unit_script.lua` gadget runs a Lua script in place of the def's `script` when one of
+/// the same base name, `.cob` read as `.lua`, lies anywhere under `scripts/Units`: `corlab.lua` for `Units/CORLAB.cob`,
+/// while `Units/CORCOM.cob` stays compiled (there is only `corcom_lus.lua`) and `armcom` names `Units/ARMCOM_lus.lua`
+pub fn offline_cob(name: &str) -> Option<std::sync::Arc<crate::cob::CobFile>> {
+    thread_local! {
+        static LUA: std::cell::OnceCell<std::collections::HashSet<String>> = const { std::cell::OnceCell::new() };
+        static COBS: std::cell::RefCell<HashMap<String, Option<std::sync::Arc<crate::cob::CobFile>>>> = std::cell::RefCell::new(HashMap::default());
+    }
+    let key = name.to_lowercase();
+    if let Some(c) = COBS.with(|c| c.borrow().get(&key).cloned()) {
+        return c;
+    }
+    let script = written(name).script.unwrap_or_else(|| format!("{key}.cob"));
+    let base = script.rsplit(['/', '\\']).next().unwrap_or(&script).to_string();
+    let lua = LUA.with(|l| {
+        let l = l.get_or_init(|| {
+            let mut s = std::collections::HashSet::new();
+            let mut dirs = vec![std::path::PathBuf::from(UNIT_SCRIPTS)];
+            while let Some(d) = dirs.pop() {
+                for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+                    let p = e.path();
+                    if p.is_dir() {
+                        dirs.push(p);
+                    } else if let Some(n) = p.file_name().and_then(|n| n.to_str()).filter(|n| n.to_lowercase().ends_with(".lua")) {
+                        s.insert(n.to_lowercase());
+                    }
+                }
+            }
+            s
+        });
+        base.ends_with(".lua") || l.contains(&base.replace(".cob", ".lua"))
+    });
+    let file = (!lua)
+        .then(|| std::fs::read(std::path::Path::new(UNIT_SCRIPTS).join(&base)).ok())
+        .flatten()
+        .and_then(|b| crate::cob::CobFile::parse(&key, &b).ok())
+        .map(std::sync::Arc::new);
+    COBS.with(|c| c.borrow_mut().insert(key, file.clone()));
+    file
 }
 
 /// Offline only: the yard map of a unit a tape holds no answer for; empty when the files are not there

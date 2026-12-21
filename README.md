@@ -297,6 +297,7 @@ against the game's own record (what happened), and against the engine's own sour
 | Ground | `core-rs/src/brain/ground.rs` | walk times by slope, water and terrain | `ground_check` against the engine's walks; `parity.py speed` against its code |
 | Wind | `core-rs/src/game.rs` (`wind_forecast`), `play.rs` (`wind_step`) | the wind over the planning horizon; the wind each frame; BAR's block of wind defs on a calm map (avg < 5) | `parity.py wind`, `parity.py forecast` against the engine's code |
 | Flanking | `core-rs/src/flank.rs` | a hit's damage by the side it lands on (1x the side a unit faces to 2x behind it in BAR) | `parity.py flank` against `CUnit::GetFlankingDamageBonus` |
+| Unit scripts | `core-rs/src/cob.rs` (Recoil's COB VM, ported), `play.rs` (`Script`), `build.rs` (`offline_cob`) | when a mobile builder stands ready to build (`INBUILDSTANCE`), from its own compiled BAR script run frame by frame; the script the game runs is chosen as BAR's `unit_script.lua` chooses it (a Lua script of the same name wins) | `cob_check` against `play.rs`'s measured poses; `world_gate.py` against the recorded games |
 | Decisions | `core-rs/src/tape.rs`, `examples/decide.rs` | what the current code would decide in a recorded game | `decide --check` (the replay gives the game's log back); `same.py` |
 
 ### The economy simulator
@@ -416,7 +417,7 @@ stockpiles, the D-gun, idle engagement by move state (an idle unit chases a targ
 - combat: no splash, no veterancy (the flanking bonus is played: `core-rs/src/flank.rs`, below)
   (health and reload grow with experience); weapons fire at enemies in range whether seen or not;
 - construction decay (modrules: a frame left 9 s decays);
-- build start: no build stance, ground levelling or yard opening before a job or a lab's unit.
+- build start: modelled. A mobile builder's stance is its own compiled script (`scripts/Units/<name>.cob`, the one BAR's `unit_script.lua` gadget leaves compiled), run frame by frame by `core-rs/src/cob.rs`, a port of Recoil's COB VM, and called as the engine calls it (`StartBuilding` at each slow update until `INBUILDSTANCE`, `StopBuilding` when it lets go; 2026-12-21). The commanders keep their measured `Pose`, and a lab's yard opening its measured frames, which BAR's scripts match within a frame (`cob_check`). Not yet: a builder's own pitch on a slope, the stance for reclaim, repair and raising.
 - the opening's pace: the world built vs110's first minutes about a third sooner than the engine (sim op111 against the
   tape, 2026-12-07); the engine's two-update make (`CUnit::UpdateResources`) is modelled since vs112, the activation's
   delay before an extractor extracts is not.
@@ -1352,6 +1353,15 @@ killed within the walk's length of the place (at least 500, a measuring choice o
 It prints each game's totals and the fights whose losses ran farthest over their forecast. Feeds the `misjudged`,
 `overrated` and `unclosed` gates and the overview. `python -I tools/fight_close.py runs/sim/fc_od104_0 [more runs]
 [--worst N]`
+
+#### `cob_check` (core-rs example): BAR's unit scripts against memory's poses
+
+`cargo run --release --example cob_check -- [scripts dir]` runs every builder's and plant's compiled script
+(`ref/bar_game/scripts/Units/*.cob`) through `cob.rs` (Recoil's COB VM, ported) and prints, per unit, the frames from
+`StartBuilding` to `INBUILDSTANCE` at 0, 90 and 180 degrees (once, retried at each slow update as the engine does, and after
+a stop), how long it holds the stance, a plant's yard opening and its build piece, set beside `play.rs`'s `pose`,
+`opening` and `piece`. A unit that runs a Lua script in the game is marked. What a script read that the caller never gave
+(unit values, Lua calls) is listed as blind.
 
 #### `pick_close.py`: each job's finish forecast against what happened
 Every builder's pick says when its job will be done (`[ANV-PICK] ... kind:def@x,z v= t=`, walk and build). The round's lead

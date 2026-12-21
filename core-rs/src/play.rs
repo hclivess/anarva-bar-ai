@@ -903,8 +903,53 @@ fn pose(name: &str) -> Option<Pose> {
     Some(Pose { open, turn, hold, rest: hold, back: turn, arm: false, walked: 0, tilt: None, lag: 1 })
 }
 
+/// A builder's own compiled unit script (`scripts/Units/<name>.cob`), run by Recoil's COB VM (`cob::Cob`) as the game runs
+/// it, in place of a `Pose` read off it by hand. BAR's scripts, run against `play.rs`'s hand poses (`cob_check`), gave the
+/// stance far from them for several builders: the Construction Hovercraft 3 frames from new where memory said 72, the
+/// Muskrat 46 for 26, the Consul 28 for 16, the resurrection bots 3-25 where memory had them ready at once, and every one
+/// holds its stance 182 frames after a building, not 180. The commanders keep their `Pose`: Armada's runs a Lua script
+/// (`armcom_lus.lua`, not run here), and Cortex's stance after a stop (`left_posed`) stays as measured until its script is
+/// set against the same captures
+#[derive(Clone)]
+struct Script {
+    cob: crate::cob::Cob,
+    /// the first frame whose tick is still to run
+    at: i32,
+}
+
+impl std::fmt::Debug for Script {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Script({}, at {})", self.cob.file.name, self.at)
+    }
+}
+
+impl Script {
+    /// A finished unit's script from frame `f`: `Create` run (`CCobInstance::Create`), the unit whole
+    fn made(file: std::sync::Arc<crate::cob::CobFile>, f: i32) -> Box<Script> {
+        let mut cob = crate::cob::Cob::new(file);
+        cob.set_value(crate::cob::val::BUILD_PERCENT_LEFT, 0);
+        cob.create(f, 0);
+        Box::new(Script { cob, at: f })
+    }
+
+    /// Every tick before frame `f` run, the frames where nothing moves and no thread is due skipped (`Cob::next_tick`):
+    /// a call-in of frame `f` comes in its unit update, before its tick (Recoil `CGame::SimFrame`)
+    fn upto(&mut self, f: i32) {
+        while self.at < f {
+            match self.cob.next_tick(self.at) {
+                Some(k) if k < f => {
+                    self.cob.tick(k);
+                    self.at = k + 1;
+                }
+                _ => self.at = f,
+            }
+        }
+    }
+}
+
 /// The frames from a plant's first order to its first unit's frame: its yard opens once, as its script moves it, and stays
-/// open (Recoil `CFactory::Update`, `inBuildStance`). Measured over every captured real game, the same in nearly all of each
+/// open (Recoil `CFactory::Update`, `inBuildStance`). BAR's scripts run (`cob_check`) give the same within a frame, where the
+/// game runs them compiled (`corlab` and `coralab` run Lua scripts). Measured over every captured real game, the same in nearly all of each
 /// kind's plants: Bot Lab 803 of 824, Cortex's 183 of 190, Vehicle Plant 199 of 221, Cortex's 189 of 196, Hovercraft
 /// Platform 81 of 81; afterwards 1, however long it stood idle. Without it BARb's first Rover was 32 frames early in 14 of
 /// 16 games (`tools/world_gate.py`). 1: opened at once, and any not met
@@ -990,6 +1035,10 @@ impl Unit {
         if self.build_on.take().is_some() {
             self.torso.1 = frame;
             self.posed = None;
+            if let Some(s) = self.script.as_mut() {
+                s.upto(frame);
+                s.cob.call(frame, "StopBuilding", &[]);
+            }
         }
     }
 
@@ -1085,6 +1134,8 @@ pub struct Unit {
     /// the turn of its torso off its hull's front toward its last site (its arm's tilt where its script waits for that,
     /// `Pose::tilt`), and the last frame it built
     torso: (f32, i32),
+    /// its compiled unit script, run as the game runs it (`Script`); None: none read, its `Pose` stands for it
+    script: Option<Box<Script>>,
     /// where a lab told it to stand aside to (Recoil `CGameHelper::BuggerOff` from `CFactory::StartBuild` while the yard
     /// is blocked): walked to before its orders, which stay as they were (no command of any AI)
     aside: Option<[f32; 3]>,
@@ -2027,6 +2078,7 @@ impl Play {
                 stance: None,
                 posed: None,
                 torso: (0.0, i32::MIN / 2),
+                script: None,
                 aside: None,
                 aside_from: 0,
                 waits: i32::MIN,
@@ -3059,8 +3111,10 @@ impl Play {
             self.rdef(d)
         };
         let frame = self.frame;
+        let script = self.script_of(&df, frame);
         let x = self.units.get_mut(&f).expect("frame");
         x.built = true;
+        x.script = script;
         x.progress = 1.0;
         x.hp = df.health;
         x.due = frame + 1;
@@ -3290,6 +3344,36 @@ impl Play {
             x.ended = f - 1;
             self.act(u);
         }
+    }
+
+    /// A finished unit's compiled script, if it is a mobile builder the game runs one for and not a commander (`Script`)
+    fn script_of(&self, df: &Def, f: i32) -> Option<Box<Script>> {
+        let commander = pose(&df.name).is_some_and(|p| p.hold < 0);
+        (df.mobile && df.build_speed > 0.0 && !commander)
+            .then(|| crate::build::offline_cob(&df.name))
+            .flatten()
+            .map(|file| Script::made(file, f))
+    }
+
+    /// A builder with its own script looked at for `site` in its slow update (Recoil `CBuilder::StartBuild` ->
+    /// `ScriptStartBuilding`, again at each slow update until it finds the stance, each call signalling the last one's
+    /// thread off): `StartBuilding(heading, pitch)` with the site's heading off its hull and its pitch from its middle, and
+    /// now when the script set `INBUILDSTANCE` in the call, else never yet (looked at again at its next slow update). Its
+    /// own pitch on a slope is not modelled (0)
+    fn script_stance(&mut self, u: i32, site: [f32; 3]) -> i32 {
+        let f = self.frame;
+        let (d, pos, hull) = {
+            let x = &self.units[&u];
+            (x.def, x.pos, x.hull)
+        };
+        let name = self.rdef(d).name.clone();
+        let m = self.mid_of(d, &name)[1];
+        let heading = wrap((site[0] - pos[0]).atan2(site[2] - pos[2]) - hull);
+        let pitch = (site[1] - pos[1] - m).atan2((site[0] - pos[0]).hypot(site[2] - pos[2]));
+        let s = self.units.get_mut(&u).expect("u").script.as_mut().expect("script");
+        s.upto(f);
+        s.cob.start_building(f, heading, pitch);
+        if s.cob.value(crate::cob::val::INBUILDSTANCE) != 0 { f } else { i32::MAX }
     }
 
     /// The frame a builder that begins to turn to `site` now stands ready to build, as its script says (`INBUILDSTANCE`):
@@ -4160,6 +4244,7 @@ impl Play {
                     // the frame is laid by the first look that finds it in its build stance (Recoil `CBuilder::StartBuild`,
                     // `inBuildStance`)
                     let ready = match stance {
+                        _ if self.units[&u].script.is_some() => self.script_stance(u, site),
                         Some((at, ready)) if at == site => ready,
                         _ => {
                             let ready = self.stand_ready(u, site, moving);
