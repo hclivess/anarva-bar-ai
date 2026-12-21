@@ -192,7 +192,7 @@ INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "alone", "stuck", "marched", "recurring")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "alone", "stuck", "marched", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -814,6 +814,8 @@ def check(path, mapname=MAP, back=False):
     raids(w, os.path.dirname(path), mapname)
     eaten(w, os.path.dirname(path), mapname)
     rebuy(w, os.path.dirname(path), mapname)
+    against_gate(w, text)
+    undone_gate(w, text)
     alone(w, os.path.dirname(path), mapname)
     recurring(w, path)
     return sorted(w.fails.values(), key=lambda x: x["secs"])
@@ -1017,6 +1019,61 @@ def stuck(w, text):
         f, u, what = first
         w.fail("stuck", f // 30, "a builder left with no work while metal or energy is thrown away",
                f"f={f} u={u} `{what}`; {n} times in the game")
+
+
+def against_gate(w, text):
+    """`against`: an order given although its own forecast said it loses (`[ANV-DECIDE] ... carried out: X@x,z v=-N`, N at
+    least one metal; `-0` is a loss under one metal, read as a tie). A decision that contradicts its own forecast is never
+    right: what a builder should do then is the option its job list lacks (repair, guard, reclaim, pull back), and each
+    failure names the job that went out in its place (owner, 2026-12-21: "can we add a gate against moronic decisions?",
+    choosing "gate + fill job list"; his game against BARb hard_aggressive, runs/owner_1221: 385 orders carried out at a
+    loss, 171 Energy Converters among them while their army was in the base)"""
+    hits = [(int(m.group(1)), m.group(2), m.group(3), int(m.group(4)))
+            for m in re.finditer(r"\[ANV-DECIDE\] f=(\d+) u=(\d+) carried out: (\S+) v=-(\d+)", text) if int(m.group(4)) >= 1]
+    if hits:
+        f, u, what, v = hits[0]
+        kinds = {}
+        for h in hits:
+            k = h[2].split("@")[0]
+            kinds[k] = kinds.get(k, 0) + 1
+        top = ", ".join(f"{k} {n}" for k, n in sorted(kinds.items(), key=lambda x: -x[1])[:5])
+        w.fail("against", f // 30, "an order given though its own forecast said it loses",
+               f"f={f} u={u} `carried out: {what} v=-{v}`; {len(hits)} in the game ({top})")
+
+
+def undone_gate(w, text):
+    """`undone`: a decision undone by another within its own forecast's horizon. Read from the eat (`[ANV-EAT] f= kind
+    #id ... h=H`): a kind eaten and ordered again (`[ANV-GO] ... kind@`) within the eat's own horizon H, and a kind
+    ordered and then eaten within the order's pick horizon (`[ANV-PICK] f= u= H=`). The owner's game against BARb
+    hard_aggressive (runs/owner_1221): the Advanced Aircraft Plant eaten at f=39333 (h=632 s) and ordered again on the
+    same spot at f=41897 by the tier decision (owner, 2026-12-21: "you ate t2 air lab then you built it instantly again";
+    the gate on his word, "yes, refuse"). `rebought` sets labs against the same-map winners; this one is any kind, the
+    decision against itself"""
+    eats = [(int(m.group(1)), m.group(2), float(m.group(3)))
+            for m in re.finditer(r"\[ANV-EAT\] f=(\d+) (\S+) #\d+ [^\n]*?h=([\d.]+)", text)]
+    if not eats:
+        return
+    gos = [(int(m.group(1)), m.group(2), m.group(3)) for m in re.finditer(r"\[ANV-GO\] f=(\d+) u=(\d+) ([a-z0-9_]+)@", text)]
+    horizon = {}
+    picked = []
+    for m in re.finditer(r"\[ANV-(PICK|GO)\] f=(\d+) u=(\d+) (?:H=([\d.]+))?(?:([a-z0-9_]+)@)?", text):
+        if m.group(1) == "PICK" and m.group(4):
+            horizon[m.group(3)] = float(m.group(4))
+        elif m.group(1) == "GO" and m.group(5):
+            picked.append((int(m.group(2)), m.group(5), horizon.get(m.group(3))))
+    hits = []
+    for fe, kind, h in eats:
+        again = [g for g in gos if g[2] == kind and fe < g[0] <= fe + h * 30]
+        if again:
+            hits.append((again[0][0], f"{kind} eaten at f={fe} (h={h:.0f} s) and ordered again at f={again[0][0]} by u={again[0][1]}"))
+        built = [p for p in picked if p[1] == kind and p[2] is not None and p[0] < fe <= p[0] + p[2] * 30]
+        if built:
+            hits.append((fe, f"{kind} ordered at f={built[-1][0]} (H={built[-1][2]:.0f} s) and eaten at f={fe}"))
+    if hits:
+        hits.sort()
+        f, what = hits[0]
+        w.fail("undone", f // 30, "a decision undone by another within its own forecast's horizon",
+               f"{what}; {len(hits)} in the game")
 
 
 # --- the army's gates: what it trades, kind by kind, what of theirs it leaves unanswered, and whether it fights at all ---

@@ -347,6 +347,9 @@ WHY".
     v1a74 ate 13, one Aircraft Plant as soon as it was done, while builders ordered it again).
   - a lab of ours eaten and its kind built again, more than any same-map winner's (`rebought`; owner, 2026-12-19: "stop
     eating labs you're gonna use!!!"; v1a71-v1a76 rebought 4-13, the winners none).
+  - any order given though its own forecast said it loses (`against`; owner, 2026-12-21: "can we add a gate against
+    moronic decisions?"): answered by the option the job list lacks, never by idle builders; and any decision undone by
+    another within its own forecast's horizon (`undone`; the Advanced Aircraft Plant eaten and ordered again, runs/owner_1221).
   - army units dying outmatched where they fought while our whole army outweighed theirs, more than any same-map
     winner's (`alone`; owner, 2026-12-19: "in the engagements, every unit of yours walks on its own, no coherence -
     resulting in losses"; the winners 2/42, 0/114, 20/163 army deaths, memory 32-53 of ~170).
