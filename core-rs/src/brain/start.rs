@@ -332,14 +332,14 @@ impl Brain {
 /// The other side: its box, and its start once reasoned (None: anywhere in the box)
 pub type Them = (Option<Rect>, Option<Vec3>);
 
-type StartSeen = std::collections::HashMap<String, (Vec<(f32, Vec3, String)>, f32, usize)>;
+type StartSeen = crate::det::HashMap<String, (Vec<(f32, Vec3, String)>, f32, usize)>;
 thread_local! {
     /// the start searches made in this process, by their inputs (`start_values_why`)
     static START_SEEN: std::cell::RefCell<StartSeen> = Default::default();
     /// a side's times worked out in this process, by their inputs (`their_times`)
-    static THEIR_SEEN: std::cell::RefCell<std::collections::HashMap<String, (Vec<f32>, Vec<f32>)>> = Default::default();
+    static THEIR_SEEN: std::cell::RefCell<crate::det::HashMap<String, (Vec<f32>, Vec<f32>)>> = Default::default();
     /// a builder kind's walk between two places (`place_walk`), by its kind and the two places
-    static PLACE_WALKS: std::cell::RefCell<std::collections::HashMap<(i32, u32, u32, u32, u32), f32>> = Default::default();
+    static PLACE_WALKS: std::cell::RefCell<crate::det::HashMap<(i32, u32, u32, u32, u32), f32>> = Default::default();
 }
 
 /// The metal a commander starting at `c` and the constructors after it hold before the other side, less what the other
@@ -699,7 +699,7 @@ fn value_why(
     // where the first ended: each route met is kept with the end its climb reached, and a climb that meets one stops
     // there with that end (the same result, the same order; the many first places mostly meet within a move or two).
     // Bounded by the routes met for this candidate.
-    let mut met: std::collections::HashMap<Vec<usize>, usize> = Default::default();
+    let mut met: crate::det::HashMap<Vec<usize>, usize> = Default::default();
     let mut ends: Vec<(f32, Vec<usize>)> = Vec::new();
     for start in std::iter::once(None).chain(can.iter().copied().map(Some)) {
         let mut route: Vec<usize> = start.into_iter().collect();

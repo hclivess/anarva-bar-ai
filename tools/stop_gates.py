@@ -45,9 +45,10 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              (`Game::inside`): it can never arrive and ends along the edge (sims vh1-12, 10 of 12; 2026-12-13). The sim
              tells it and plays on (`[HARNESS] STOP outside`)
     idle     "ADD A HARD INACTIVITY GATE THAT STOPS THE GAME WHEN ANYTHING IS IDLE" (the owner, 2026-12-13): any
-             `[HARNESS] idle ... team=0` line, a finished unit of ours that can walk, fly or build with no order and
+             `[HARNESS] idle ... team=0` line, a finished unit of ours that builds with no order and
              nothing in the making for 2 s (two army rounds, the time our own loop takes to order it). Builders, labs,
-             turrets, commander and army alike. Literal, not the winners' figure: their longest are commander 36 s,
+             turrets and commander; not the army (owner, 2026-12-20: "the no-idle rule was meant for builders not the
+             army"). Literal, not the winners' figure: their longest are commander 36 s,
              constructor 182 s, lab 65 s, turret 1 s, army 378 s (the 17 in runs/replays_deep.db). The harness's widget
              watches a real game, `Play::idle` the sim, which tells it and plays on (`[HARNESS] STOP idle`). A lab our
              builders are reclaiming is not idle ("dont count lab as idle", the owner, 2026-12-13); every other empty lab is
@@ -185,7 +186,7 @@ INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "recurring")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "alone", "stuck", "marched", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -593,7 +594,7 @@ def orders_of(g00):
                     continue
                 if m.group(2) == "35" and "Vec3" not in m.group(4):
                     continue
-                out.append((int(m.group(1)), int(m.group(3)), f"{m.group(2)}{m.group(4)[:80]}"))
+                out.append((int(m.group(1)), int(m.group(3)), f"{m.group(2)}{m.group(4)[:80]}" + (" ^fight" if " ^fight" in m.group(4) else "")))
         return out, "tape"
     run = os.path.basename(os.path.dirname(os.path.abspath(g00)))
     deep = os.path.join(ROOT, "runs", "replays_deep.db")
@@ -603,17 +604,26 @@ def orders_of(g00):
     rows = c.execute(
         f"select f, u, cmd, params from d_cmd where replay_id=? and team in ({','.join('?' * len(teams))}) "
         "and source != 'lua' and u is not null order by f", (f"ours-{run}", *teams)).fetchall()
+    # the capture does not say which part gave an order: an armed mobile unit that builds nothing is the army's, so its
+    # orders are the fighting micro's (`^fight`, not counted by the churn gate)
+    fight = {u for (u,) in c.execute(
+        "select d.u from d_unit d join unitdefs k on k.name = d.def where d.replay_id=? and k.armed and not k.builder "
+        "and not k.static and not k.factory", (f"ours-{run}",))}
     c.close()
     if not rows:
         return None, "none"
-    return [(f, u, f"{cmd} {p or ''}"[:80]) for f, u, cmd, p in rows
+    return [(f, u, f"{cmd} {p or ''}"[:80] + (" ^fight" if u in fight else "")) for f, u, cmd, p in rows
             if not (cmd.startswith("build:") and len((p or "").split(",")) < 3)], "capture"
 
 
 def churn(orders):
-    """The first 11th order to one unit inside a game minute, or None (the live gate's count, `Game::order`)."""
+    """The first 11th order to one unit inside a game minute, or None (the live gate's count, `Game::order`). The fighting
+    micro's orders (`^fight` on the tape) are not counted, as the live gate does not (owner, 2026-12-20: "for fighting micro
+    no cap"); a real game's deep capture marks them by the unit (`orders_of`)"""
     seen = {}
     for f, u, what in orders:
+        if " ^fight" in what:
+            continue
         q = seen.setdefault(u, [])
         q.append(f)
         if len(q) > CHURN_N:
@@ -689,7 +699,7 @@ def idle(g00, rid=None, teams=None):
     eats, empty_labs = {}, set()     # builder -> the lab it reclaims; the labs whose own queue is empty
     units = {u: (d, done, died) for u, d, done, died in c.execute(
         f"select d.u, d.def, d.done_f, d.died_f from d_unit d join unitdefs t on t.name = d.def where replay_id=? and "
-        f"team in ({marks}) and done_f is not null and ((t.speed > 0 and not t.static) or t.buildpower > 0)", (rid, *teams))}
+        f"team in ({marks}) and done_f is not null and t.buildpower > 0", (rid, *teams))}
     end = c.execute("select max(f) from d_queue where replay_id=?", (rid,)).fetchone()[0]
     since, best = {}, None
 
@@ -798,11 +808,14 @@ def check(path, mapname=MAP, back=False):
     priced(w, text, os.path.dirname(path))
     forecast(w, text)
     lean(w, text)
+    stuck(w, text)
+    marched(w, text)
     army_gates(w, os.path.dirname(path), mapname)
     still(w, text, mapname)
     raids(w, os.path.dirname(path), mapname)
     eaten(w, os.path.dirname(path), mapname)
     rebuy(w, os.path.dirname(path), mapname)
+    alone(w, os.path.dirname(path), mapname)
     recurring(w, path)
     return sorted(w.fails.values(), key=lambda x: x["secs"])
 
@@ -955,6 +968,56 @@ def lean(w, text):
                    f"{perf_check.PART_MAX})")
             return
 
+
+
+def marched(w, text):
+    """`marched`: an attack of the army's body, closed in its book (`[ANV-ATTB]`, `Brain::att_close`), weighed a gain
+    (destroyed over loss) that lost more than it destroyed and more than its weighed loss: the body's own fights closed
+    as the stance's are (`misjudged`), which read only squads and never the body. Sim ns_3 f=33367-36967: an attack
+    weighed at 492 destroyed for 194 lost at a Heavy Light Laser Tower turned through 9 targets in 120 s along their
+    tower line and lost 5,060 for 2,202, with no gate to say so (Punishers, Goliaths and Heavy Light Laser Towers did
+    most of it, truth.txt `hit`)"""
+    for m in re.finditer(r"\[ANV-ATTB\] f=(\d+) attack of (\d+) after (\d+)s of walk (\d+)s fight (\d+)s weighed "
+                         r"destroyed=(-?\d+) loss=(-?\d+): destroyed=(-?\d+) lost=(-?\d+)", text):
+        f, n, went, walk, fight, wd, wl, d, lost = (int(x) for x in m.groups())
+        if wd > wl and lost > d and lost > wl:
+            w.fail("marched", f // 30, "an attack of the army weighed a gain that lost more than it destroyed",
+                   f"f={f} attack of {n}, {went}s out (walk {walk}s, fight {fight}s): weighed destroyed {wd} loss {wl}, "
+                   f"happened destroyed {d} lost {lost}")
+            return
+
+
+def stuck(w, text):
+    """`stuck`: a builder left with no work (`[ANV-NOWORK]`) in the frame its own decision found metal or energy thrown
+    away (`[ANV-DECIDE] ... thrown away metal M energy E`, `metal thrown M`). A player has a plan and adapts it: while
+    anything goes to waste he always has something to do (owner, 2026-12-20: "getting stuck should not even be an
+    available state" / "there is no reality in which a user gets stuck"). Last night's 5v5 on All That Glitters: 4,881
+    `[ANV-NOWORK]`, every metal store full from 14:00; memory ef_0 f=6976: the commander idle at 3:52 with 727 energy
+    thrown"""
+    # a pick that ends `offered` hands the builder to the plan's search over the next frames (memory ef_0: NOWORK at f=1,
+    # GO at f=3), so a builder is stuck only when its next pick ends with no work again and no order came between
+    last, idle = {}, {}
+    n, first = 0, None
+    for m in re.finditer(r"\[ANV-(DECIDE|NOWORK|GO)\] f=(\d+) u=(\d+) ([^\n]*)", text):
+        kind, f, u, rest = m.group(1), int(m.group(2)), m.group(3), m.group(4)
+        if kind == "DECIDE":
+            t = re.search(r"thrown away metal ([\d.]+) energy ([\d.]+)", rest)
+            t2 = re.search(r"metal thrown ([\d.]+)", rest)
+            last[u] = (f, (float(t.group(1)) + float(t.group(2)) if t else 0.0) + (float(t2.group(1)) if t2 else 0.0),
+                       rest[:90])
+        elif kind == "GO":
+            idle.pop(u, None)
+        else:
+            waste = u in last and last[u][0] == f and last[u][1] > 0
+            if waste and u in idle:
+                n += 1
+                first = first or (idle[u][0], u, f"{idle[u][1]}; no work to f={f}")
+            if waste:
+                idle.setdefault(u, (f, last[u][2]))
+    if first:
+        f, u, what = first
+        w.fail("stuck", f // 30, "a builder left with no work while metal or energy is thrown away",
+               f"f={f} u={u} `{what}`; {n} times in the game")
 
 
 # --- the army's gates: what it trades, kind by kind, what of theirs it leaves unanswered, and whether it fights at all ---
@@ -1323,6 +1386,100 @@ def rebuy(w, g00, mapname):
             w.fail("rebought", again // 30, "a lab of ours eaten and its kind built again, more than any same-map winner's",
                    f"{clock(again // 30)} {kind} done again {(again - b) / 30:.0f} s after one was eaten; {n} so by then, "
                    f"the winners' most {max(peers)} of {len(peers)} lasting as long, more {room:.0%}")
+            return
+
+
+_REACH = {}
+
+
+def reach(kind):
+    """a kind's weapon reach (runs/replays_deep.db `unitdefs.range`): how far a fight of its can draw others in"""
+    if not _REACH and os.path.isfile(DEEP):
+        c = sqlite3.connect(f"file:{DEEP}?mode=ro", uri=True)
+        _REACH.update({n: r or 0.0 for n, r in c.execute("select name, range from unitdefs")})
+    return _REACH.get(kind, 0.0)
+
+
+def lone_deaths(snaps, deaths, team):
+    """The frames our army units died alone: outmatched in metal within the dying unit's own reach at its last second
+    seen, while our whole army outweighed theirs. `snaps` {frame: [(team, id, kind, x, z)]} of the army each second,
+    `deaths` [(frame, id)] of ours: [(frame, kind, ours metal there, theirs metal there)]"""
+    cost = {k: v[0] for k, v in facts().items()}
+    frames = sorted(snaps)
+    out = []
+    import bisect
+    for f, u in sorted(deaths):
+        i = bisect.bisect_right(frames, f) - 1
+        if i < 0:
+            continue
+        snap = snaps[frames[i]]
+        me = [p for p in snap if p[1] == u]
+        if not me:
+            continue
+        _, _, kind, x, z = me[0]
+        r2 = reach(kind) ** 2
+        here = lambda own: sum(cost.get(k, 0.0) for t, v, k, a, b in snap
+                               if (t == team) == own and (a - x) ** 2 + (b - z) ** 2 <= r2)
+        whole = lambda own: sum(cost.get(k, 0.0) for t, v, k, a, b in snap if (t == team) == own)
+        ours, theirs = here(True), here(False)
+        if ours < theirs and whole(True) > whole(False):
+            out.append((f, kind, ours, theirs))
+    return out
+
+
+def army_seen(g00=None, rid=None, team=0):
+    """Every army unit's place each second and ours that died: a memory truth's `pos` and `dead` lines, or a deep
+    capture's `d_pos` and `d_unit`"""
+    snaps, deaths = {}, []
+    if rid is None:
+        for ln in open(os.path.join(g00, "truth.txt"), encoding="utf-8", errors="replace"):
+            p = ln.split()
+            if len(p) >= 7 and p[0] == "pos":
+                snaps.setdefault(int(p[1]), []).append((int(p[2]), p[3], p[4], float(p[5]), float(p[6])))
+            elif len(p) >= 5 and p[0] == "dead" and p[2] == str(team) and fighter(p[4]):
+                deaths.append((int(p[1]), p[3]))
+        return snaps, deaths
+    d = sqlite3.connect(f"file:{DEEP}?mode=ro", uri=True)
+    units = {u: (t, k) for u, t, k in d.execute("select u, team, def from d_unit where replay_id=?", (rid,)) if fighter(k)}
+    for f, u, x, z in d.execute("select f, u, x, z from d_pos where replay_id=?", (rid,)):
+        if u in units:
+            snaps.setdefault(f, []).append((units[u][0], u, units[u][1], x, z))
+    deaths = [(f, u) for u, f in d.execute("select u, died_f from d_unit where replay_id=? and team=? and died_f is not null",
+                                           (rid, team)) if u in units]
+    return snaps, deaths
+
+
+_ALONE = {}
+
+
+def alone(w, g00, mapname):
+    """`alone`: our army units dying outmatched where they fought while our whole army outweighed theirs, more of them by
+    a minute than any same-map winner's (owner, 2026-12-19: "in the engagements, every unit of yours walks on its own, no
+    coherence - resulting in losses"). Counted by metal within the dying unit's own reach at its last second seen: the
+    3 Comet Catcher winners lost 8% of their army deaths so (heads within 600, scratch measure), our memory games of
+    4a6fdcd+scatter 0-32%, their last orders mostly a lone chase (`chase_unit`)"""
+    if not os.path.isfile(DEEP):
+        return
+    team = (our_teams(g00) or [0])[0]
+    if os.path.isfile(os.path.join(g00, "truth.txt")):
+        mine = lone_deaths(*army_seen(g00=g00, team=team), team)
+    else:
+        rid = "ours-" + os.path.basename(os.path.dirname(os.path.abspath(g00)))
+        mine = lone_deaths(*army_seen(rid=rid, team=team), team)
+    if not mine:
+        return
+    if mapname not in _ALONE:
+        _ALONE[mapname] = [(mins, lone_deaths(*army_seen(rid=rid, team=t), t)) for rid, t, mins in winner_games(mapname)]
+    wins = _ALONE[mapname]
+    room = COMP_ROOM
+    for i, (f, kind, ours, theirs) in enumerate(mine):
+        n = i + 1
+        peers = [sum(1 for x in e if x[0] <= f) for mins, e in wins if (mins or 0) * 60 >= f / 30]
+        if peers and n > max(peers) * (1 + room):
+            w.fail("alone", f // 30, "army units dying outmatched where they fought while our army outweighed theirs, "
+                   "more than any same-map winner's",
+                   f"{clock(f // 30)} {kind} died with {ours:.0f} metal of ours within its reach against {theirs:.0f}; "
+                   f"{n} so by then, the winners' most {max(peers)} of {len(peers)} lasting as long, more {room:.0%}")
             return
 
 

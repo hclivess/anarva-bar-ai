@@ -293,7 +293,7 @@ pub fn walls_read(blocks: &[Rect2], new: Rect2, ws: &[i32]) -> (bool, Option<Wal
             let (x, y) = (top(up, a), top(up, b));
             up[x] = y;
         };
-        let at: std::collections::HashMap<(usize, usize), usize> = r.iter().enumerate().map(|(k, &p)| (p, n + k)).collect();
+        let at: crate::det::HashMap<(usize, usize), usize> = r.iter().enumerate().map(|(k, &p)| (p, n + k)).collect();
         let mut out = vec![false; n + r.len()];
         for (k, &(i, j)) in r.iter().enumerate() {
             out[n + k] = edge(i, j);
@@ -705,8 +705,8 @@ impl Brain {
         {
             let mut seen = self.wall_seen.borrow_mut();
             if seen.0 != key {
-                let old: std::collections::HashSet<[u32; 4]> = seen.1.iter().map(bits).collect();
-                let now: std::collections::HashSet<[u32; 4]> = blocks.iter().map(bits).collect();
+                let old: crate::det::HashSet<[u32; 4]> = seen.1.iter().map(bits).collect();
+                let now: crate::det::HashSet<[u32; 4]> = blocks.iter().map(bits).collect();
                 let gone: Vec<Rect2> = seen.1.iter().filter(|r| !now.contains(&bits(r))).copied().collect();
                 let added: Vec<Rect2> = blocks.iter().filter(|r| !old.contains(&bits(r))).copied().collect();
                 seen.2.retain(|k, (_, reach, read)| {

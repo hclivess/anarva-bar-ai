@@ -650,9 +650,18 @@ their spots they hold sent 46 of 48 vs104 parties to ground with nothing on it.
   rs216).
 - **The commander hunt** (`com_hunting`, `com_hunt`, `look_at`, army.rs): once they have no building left and the
   commander was never or no longer seen, the army's members' sight is kept as looks `(place, sight, frame)`. A look rules
-  a building out for good and the commander out of a disk that shrinks with its speed since the look (`r - v x age`).
-  The commander's candidate is the nearest grid point (step 2 x sight) no aged look covers, once a look covers
-  `enemy_home`; the scout goes to the same point when no box spot is left. Before, with every building dead the army
+  a building out for good. For the commander the map is cut into cells a look holds whole (side sight x sqrt 2). Each
+  cell gets the earliest frame it can hold the commander: spread from its last place and frame seen (`World::com_seen`,
+  kept after it leaves sight, dropped when it dies; never seen, their start at frame 0), a cell's walk at its speed a
+  step, and never before its own look's frame plus the walk in from that look's edge. The candidate is the open cell it
+  could have reached soonest, equals by the least walk for ours, so the search goes out ring by ring from the sighting;
+  worked out once per frame and sight for every asker (`army.hunt_cells`). The scout goes to the same point when no box
+  spot is left. Spread from every unlooked cell, or taking the open cell nearest ours, the army drifted over the middle
+  (hu25, hw30_1: 260 of ours from (3967,3500) to (6300,2567) while he stood at (8,9)); from the sighting, the 4 Liduric
+  seeds end 15:05, 18:57, 16:04, 11:25 (hx30, was 2 of 4). Until 2026-12-20 each look ruled the
+  commander out of a disk shrinking at its speed alone, every look was open again within ~10 s, and the army flipped
+  between three empty spots every 5 s from 20:00 to 25:00 while Liduric's commander stood in the map's corner (8,9)
+  (sim sd25_1). Before, with every building dead the army
   stood at their start box while the commander walked away: the in-memory 1v1 on v1a02 ran to 40:00 unfinished
   (m1v1n); with the hunt it ends at 17:33 (m1v1o), and v1a01 at 13:09 (m1v1p, was 30:42).
 - Our commander is not an army member. It is a place the army intercepts for (rs144, rs174), part of `home_force` while it

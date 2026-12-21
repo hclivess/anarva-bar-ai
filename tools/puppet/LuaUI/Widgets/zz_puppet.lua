@@ -1,25 +1,32 @@
 -- Puppet: a recorded player's every order given again, at the frame he gave it, in a real engine game against our AI.
 -- Only copied into a puppet game's write dir by tools/puppet.py. Owner, 2026-12-20: "write the pupeteer too".
 --
--- The orders come from tools/recorded_foe.py (LuaUI/puppet_orders.txt): `<frame> <team> <def> <nth> <what> <opt> ...`,
--- team 1 the recorded player, team 0 the side he played against; a unit is named by its kind and the order of its
--- birth on its side, since this game hands out other ids. Each unit born here takes the name of the recorded unit of
--- its kind and number, and an order to a unit not born here (yet, or ever: the game went another way) is lost and
--- counted. Nothing here decides: it carries out what he clicked, so whatever comes of it is the engine's and our AI's.
--- What it can't carry is his answer to what he never saw happen (tools/micro.py: the Liduric replay in memory).
+-- The orders come from tools/recorded_foe.py, merged by tools/puppet.py into LuaUI/puppet_orders.txt:
+-- `<frame> <team> <def> <nth> <what> <opt> ...`, team the game team the order's unit is on. puppet.py seats every recorded
+-- team on its own team number and allyteam, so a 3v3 or 5v5 record plays every player's orders at once, each on his team
+-- (tools/night_suite.py). A unit is named by its team, its kind and the order of its birth on its team, since this game
+-- hands out other ids. Each unit born here takes the name of the recorded unit of its team, kind and number, and an
+-- order to a unit not born here (yet, or ever: the game went another way) is lost and counted. Nothing here decides: it
+-- carries out what they clicked, so whatever comes of it is the engine's and our AI's. What it can't carry is their
+-- answer to what they never saw happen (tools/micro.py: the Liduric replay in memory).
 --
--- Logged: [PUPPET] given/lost every game minute, by what was lost; [PUPPET-LOST] the first few of each kind.
+-- Logged: [PUPPET] given/lost every game minute, by what was lost; [PUPPET-LOST] the first few of each kind;
+-- [PUPPET-MADE] each recorded team's births by kind.
 
 function widget:GetInfo()
 	return { name = "Puppet", desc = "Gives a recorded player's orders again", layer = 0, enabled = true }
 end
 
-local P = tonumber(Spring.GetConfigString("PuppetTeam", "")) or 0 -- the game team the recorded player sits on
-local A = tonumber(Spring.GetConfigString("PuppetFoe", "")) or 1   -- the team he played against (our AI)
+-- the game teams that play a record (PuppetTeams, comma list; the 1v1 games before it set PuppetTeam alone)
+local P = {}
+for t in (Spring.GetConfigString("PuppetTeams", "") or ""):gmatch("%d+") do P[#P + 1] = tonumber(t) end
+if #P == 0 then P[1] = tonumber(Spring.GetConfigString("PuppetTeam", "")) or 0 end
+local puppet = {}
+for _, t in ipairs(P) do puppet[t] = true end
 local DEV = "$dev$:"
 local orders, i = {}, 1
-local ids = { [P] = {}, [A] = {} }   -- game team -> def name -> nth -> unit
-local count = { [P] = {}, [A] = {} } -- game team -> def name -> births so far
+local ids = {}   -- game team -> def name -> nth -> unit (every team: an order's target may be any team's unit)
+local count = {} -- game team -> def name -> births so far
 local seen = {}
 local given, lost, why, told = 0, 0, {}, {}
 local ready = false
@@ -40,12 +47,14 @@ local function load()
 		local q = split(line)
 		if q[1] ~= "start" and tonumber(q[1]) then orders[#orders + 1] = q end
 	end
-	Spring.Echo(string.format("[PUPPET] %d orders, team %d plays the record against team %d", #orders, P, A))
+	Spring.Echo(string.format("[PUPPET] %d orders, teams %s play the record", #orders, table.concat(P, ",")))
 end
 
 local function born(u, defID, team)
-	if seen[u] or not ids[team] then return end
+	if seen[u] or not team then return end
 	seen[u] = true
+	ids[team] = ids[team] or {}
+	count[team] = count[team] or {}
 	local name = UnitDefs[defID].name
 	local n = count[team][name] or 0
 	count[team][name] = n + 1
@@ -57,10 +66,9 @@ function widget:UnitCreated(u, defID, team)
 	born(u, defID, team)
 end
 
--- `<rec team> <def> <nth>` -> this game's unit
+-- `<game team> <def> <nth>` -> this game's unit
 local function ref(t, def, nth)
-	local team = (t == "1") and P or A
-	local by = ids[team][def]
+	local by = (ids[tonumber(t)] or {})[def]
 	return by and by[tonumber(nth)]
 end
 
@@ -118,8 +126,13 @@ local function command(u, what, r)
 end
 
 local function give(q)
+	-- only a recorded team's own units take its orders: our AI's never do (godmode would let them)
+	if not puppet[tonumber(q[2])] then return lose("team", q) end
 	local u = ref(q[2], q[3], q[4])
-	if not u or Spring.GetUnitIsDead(u) ~= false then return lose("unit", q) end
+	-- two reasons apart: `unborn`, the replay behind its record (a fault of the replay), and `dead`, the unit killed here
+	-- (the game went another way: our AI's doing). Counted as one, g4's 10,251 lost could not say which (2026-12-20)
+	if not u then return lose("unborn", q) end
+	if Spring.GetUnitIsDead(u) ~= false then return lose("dead", q) end
 	local what, opt, r = q[5], tonumber(q[6]) or 0, {}
 	for k = 7, #q do r[#r + 1] = q[k] end
 	if what == "insert" then
@@ -159,7 +172,7 @@ function widget:GameFrame(n)
 	end
 	if not ready then
 		-- the starting commanders may come before this widget hears of them
-		for _, t in ipairs({ P, A }) do
+		for _, t in ipairs(Spring.GetTeamList() or {}) do
 			for _, u in ipairs(Spring.GetTeamUnits(t) or {}) do born(u, Spring.GetUnitDefID(u), t) end
 		end
 		ready = n >= 2
@@ -174,9 +187,11 @@ function widget:GameFrame(n)
 		for k, v in pairs(why) do w[#w + 1] = k .. "=" .. v end
 		Spring.Echo(string.format("[PUPPET] f=%d given=%d lost=%d %s left=%d", n, given, lost, table.concat(w, " "), #orders - i + 1))
 		-- what his side made by now, kind by kind, to set against the record's (an order to a unit never made is lost)
-		local m = {}
-		for name, c in pairs(count[P]) do m[#m + 1] = name .. "=" .. c end
-		table.sort(m)
-		Spring.Echo(string.format("[PUPPET-MADE] f=%d %s", n, table.concat(m, " ")))
+		for _, t in ipairs(P) do
+			local m = {}
+			for name, c in pairs(count[t] or {}) do m[#m + 1] = name .. "=" .. c end
+			table.sort(m)
+			Spring.Echo(string.format("[PUPPET-MADE] f=%d team=%d %s", n, t, table.concat(m, " ")))
+		end
 	end
 end

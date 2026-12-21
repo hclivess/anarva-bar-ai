@@ -4,6 +4,8 @@ your memory until you defeat him").
 
   python -I tools/recorded_foe.py <replay id> <their team> <out dir> [--tape runs/<run>/g00/tape_0.txt]
 
+Without --tape only orders.txt is written: enough for a real engine game (tools/puppet.py, tools/night_suite.py).
+
 Writes <out dir>/orders.txt (their side's orders, `examples/world_check.rs`'s format, their team renumbered 1) and
 <out dir>/tape_0.txt (the map's tape from one of our real games on the same map and version, its setup set so team 0
 is ours, in the start box we had, and team 1 is theirs, in theirs). Then:
@@ -120,7 +122,9 @@ def main():
     (out / "orders.txt").write_text("\n".join(lines) + "\n")
     # the map: the tape of a real game of ours on the same map and game version
     if tape is None:
-        raise SystemExit("--tape runs/<run>/g00/tape_0.txt is needed: a real game of ours on the same map")
+        # orders only: a real engine game plays them (tools/puppet.py, tools/night_suite.py), the map is the engine's
+        print(f"{len(lines) - 1} orders of team {them} -> {out / 'orders.txt'} (no --tape: no memory map); not carried: {skipped}")
+        return
     # the setup the world and our brain read is the tape's own (`Game_getSetupScript`, `Play::new`): its start boxes are
     # swapped there when the record had the sides the other way round (theirs is team 1 in memory, in the box they stood in)
     ours = next(u for u, k in name.items() if k[0] != them and k[1].endswith("com"))

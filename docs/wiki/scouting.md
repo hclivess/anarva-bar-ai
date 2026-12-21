@@ -114,7 +114,13 @@ start is kept for the wedged test.
 With none of their buildings left (deathmode com), `scout` takes the commander hunt's point (`com_hunt`, army.rs) when
 no spot of their box is left to look at, and it is sent even when the guessed metal is below the trip's cost: the
 commander is the game. Each look is kept with its frame (`army.looked: (place, sight, frame)`); a newer look that
-contains an older one replaces it, so the list is bounded by the map's area over the sight. See [army.md](army.md).
+contains an older one replaces it, so the list is bounded by the map's area over the sight. See [army.md](army.md). Where the
+commander can be is the set of cells it could have walked into since the looks, from where it was last seen (see
+[army.md](army.md), *The commander hunt*).
+
+A lab of theirs seen and since killed still counts as their base found (`bases_found` reads `their_built`): with live labs
+alone, the kill of Liduric's only Vehicle Plant at 17:39 sent every scout back to the starts round it to 25:00 (sim
+sc25_1).
 
 ## What sight feeds
 

@@ -78,6 +78,11 @@ pub const CHURN_N: usize = 10;
 /// The gate's number: the owner's 10, 20% looser (2026-12-14: "you are allowed to losen all gates by 20%")
 pub const CHURN_GATE: usize = 12;
 pub const CHURN_FRAMES: i32 = 60 * 30;
+/// The army's parts: their orders are the fighting micro, which the churn gate does not cap (owner, 2026-12-20: "for
+/// fighting micro no cap")
+pub fn fighting(from: &str) -> bool {
+    matches!(from, "army" | "micro" | "hunt" | "raid" | "scout" | "aim")
+}
 /// The owner's hard gate on unfinished work (2026-12-13, a builder that "gets a new order every few seconds and seems to
 /// finish none of them": "make a new hard gate around this recurring issue, instant game ender"): at most this many build
 /// orders to one unit inside a game minute with none of its buildings finished meanwhile. The number is the winners':
@@ -287,6 +292,8 @@ pub struct Game {
     orders_sent: std::cell::RefCell<crate::det::HashMap<c_int, (Option<Vec<(i32, Vec<f32>)>>, Option<i32>)>>,
     /// The frames of each unit's last `CHURN_GATE` orders (`order`), dropped with the unit (`forget_unit`)
     order_frames: std::cell::RefCell<crate::det::HashMap<c_int, std::collections::VecDeque<i32>>>,
+    /// the part whose order `send` is passing to the engine now (`Handed::from`): the army's are not counted by the churn gate
+    sending_from: std::cell::Cell<Option<&'static str>>,
     /// Orders over the churn gate (`order`): any one ends the game
     pub churn: std::cell::Cell<u32>,
     /// Each unit's last build orders (frame, kind, place) since a building of its own last stood (`build`,
@@ -472,6 +479,7 @@ impl Game {
             orders_told: Default::default(),
             orders_sent: Default::default(),
             order_frames: Default::default(),
+            sending_from: Default::default(),
             churn: Default::default(),
             builds_open: Default::default(),
             build_sent: Default::default(),
@@ -639,6 +647,7 @@ impl Game {
     pub fn send(&self, h: &Handed) -> i32 {
         self.commanded.set(true);
         self.order_at.set(Some(h.at));
+        self.sending_from.set(h.from);
         let u = h.u;
         let ret = match h.act {
             Act::Build(def, p, facing, opt) => self.build(u, def, p, facing, opt),
@@ -664,6 +673,7 @@ impl Game {
             Act::Custom(cmd, ref params, opt) => self.custom(u, cmd, params, opt),
         };
         self.order_at.set(None);
+        self.sending_from.set(None);
         self.commanded.set(false);
         ret
     }
@@ -683,8 +693,10 @@ impl Game {
         // units took 2.9 a minute (deep capture `d_cmd`, ea25036b77 15:00-25:00). Each unit keeps the frames of its last
         // orders, no more than the gate reads; one over the gate inside a minute is logged `[ANV-CHURN]` and counted in
         // `churn`, which ends a sim (`examples/play.rs`) and a real game (`tools/stop_gates.py` churn). A lab's unit queue
-        // (`produce`, u = -1) is production, not an order a unit must follow, and is not counted
-        if u >= 0 {
+        // (`produce`, u = -1) is production, not an order a unit must follow, and is not counted.
+        // The fighting micro is not counted either (owner, 2026-12-20: "for fighting micro no cap"): an order from the
+        // army's parts (`fighting`) to a unit they command
+        if u >= 0 && !self.sending_from.get().is_some_and(fighting) {
             let mut m = self.order_frames.borrow_mut();
             let q = m.entry(u).or_default();
             q.push_back(self.frame);
@@ -707,7 +719,10 @@ impl Game {
                 }
             }
         }
-        crate::tape::note_order(self.id, || format!("{topic} {} ~{}:{}", what(), at.file().rsplit(['/', '\\']).next().unwrap_or(""), at.line()));
+        // the fighting micro's orders carry `^fight` on the tape, so the backward count (`stop_gates.py` churn) leaves them
+        // out as this one does
+        let fight = if u >= 0 && self.sending_from.get().is_some_and(fighting) { " ^fight" } else { "" };
+        crate::tape::note_order(self.id, || format!("{topic} {} ~{}:{}{fight}", what(), at.file().rsplit(['/', '\\']).next().unwrap_or(""), at.line()));
         self.command(COMMAND_TO_ID_ENGINE, topic, data)
     }
 

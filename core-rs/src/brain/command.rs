@@ -158,8 +158,153 @@ impl Brain {
         }
         if self.pick_queue.is_empty() {
             self.gathering = false;
+            // the round is whole: who builds first out of what we have is decided over all of it
+            self.priorities(g);
         }
         !self.pick_queue.is_empty()
+    }
+
+    /// Which builders and labs build first when we are short: BAR's high/low switch (`unit_builder_priority.lua`). A low
+    /// one builds only from what the high ones leave; with every one high, a shortage slows every job alike. Liduric
+    /// finished a nano in 10-13 s, a Solar in 13-15 s and an Advanced Solar in 14-15 s. Ours took 79-87 s, 33-42 s and
+    /// 106-128 s, with 5-8 frames open at once (12 at most) on half his income (liduric1 and its puppet, to 15:00;
+    /// 13-18 open at 12:00-14:00 in memory, cc_base1). Owner, 2026-12-20: "unfinished at once and stalling is a death
+    /// sentence ... this plus ignoring priorities", "by priorities i mean the priority high/low switch".
+    /// - What runs first: the job that brings the most for the metal it still needs, its builder's value per metal
+    ///   (`Own::vpm`, a lab's unit's `fac_order`) over the share still to be put in. Finishing in that order brings each
+    ///   building's yield in soonest: a frame near done costs little more, and one barely begun waits behind it.
+    /// - How many run high: those whose full draw the income and the store pay, spread over the horizon (`Brain::h`), as a
+    ///   job's own pace reads it (`build_secs`). A job too dear for what is left is passed over for a cheaper one after
+    ///   it, and the best one is always high, so something is always built.
+    /// - The rest are low: the gadget lets them build whenever the high ones leave enough, so no spare is lost.
+    /// Only a unit whose switch changes gets an order, from its own commander (`chain`). Asked once a round: two engine
+    /// questions a resource
+    pub fn priorities(&mut self, g: &mut Game) {
+        self.low.retain(|u| self.world.own.contains_key(u));
+        let h = self.h.max(1.0 / FPS);
+        let budget = [
+            g.income(g.res_m) + g.current(g.res_m) / h,
+            g.income(g.res_e) + g.current(g.res_e) / h,
+        ];
+        // what one builder works on: the unfinished building at its job's site, the frame or builder it helps, or a lab's unit
+        let frame_at = |def: i32, pos: Vec3| {
+            let foot = self.def(def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
+            self.world.own.values().find(|q| !q.done && q.def == def && q.pos.d2(&pos) <= foot).map_or(0.0, |q| q.progress)
+        };
+        let target = |o: &crate::world::Own| -> Option<(i32, f32, f32)> {
+            match o.job {
+                // (a frame's worth per metal is the best of the builders on it: a helper's own is only the seconds it saves)
+                Job::Build { def, pos } => {
+                    let foot = self.def(def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
+                    let vpm = self
+                        .world
+                        .own
+                        .values()
+                        .filter(|w| matches!(w.job, Job::Build { def: e, pos: p } if e == def && p.d2(&pos) <= foot))
+                        .map(|w| w.vpm)
+                        .fold(o.vpm, f32::max);
+                    Some((def, frame_at(def, pos), vpm))
+                }
+                Job::Assist(t) => {
+                    let q = self.world.own.get(&t)?;
+                    if !q.done {
+                        // its value per metal is the one its builder was given it for
+                        let by = self.world.own.values().find(|w| matches!(w.job, Job::Build { def, pos } if def == q.def && pos.d2(&q.pos) <= (self.def(def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32))));
+                        return Some((q.def, q.progress, by.map_or(1.0, |w| w.vpm)));
+                    }
+                    match q.job {
+                        Job::Build { def, pos } => Some((def, frame_at(def, pos), q.vpm)),
+                        _ => self.fac_order.get(&t).map(|f| (f.1, 0.0, f.2)),
+                    }
+                }
+                // (a lab's: the unit on its pad, as far as it is built)
+                _ => self.fac_order.get(&o.id).map(|f| {
+                    let foot = self.def(o.def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
+                    let on = self.world.own.values().find(|q| !q.done && q.def == f.1 && q.pos.d2(&o.pos) <= foot).map_or(0.0, |q| q.progress);
+                    (f.1, on, f.2)
+                }),
+            }
+        };
+        // (key, draw, unit, its commander)
+        let mut on: Vec<(f32, [f32; 2], i32, &'static str)> = Vec::new();
+        let mut work: Vec<(i32, i32, i64)> = Vec::new();
+        for o in self.world.own.values().filter(|o| o.done) {
+            let cmd = self.commander(o.id);
+            if !matches!(cmd, "job" | "lab") {
+                continue;
+            }
+            let Some(b) = self.def(o.def).filter(|b| b.build_speed > 0.0) else { continue };
+            let Some((def, done, vpm)) = target(o) else { continue };
+            let Some(d) = self.def(def) else { continue };
+            let rate = b.build_speed / d.build_time.max(f32::EPSILON);
+            let left = (1.0 - done.clamp(0.0, 1.0)).max(f32::EPSILON);
+            on.push((vpm / left, [d.cost_m * rate, d.cost_e * rate], o.id, cmd));
+            let at = match o.job {
+                Job::Build { pos, .. } => ((pos.x as i64) << 32) | pos.z as i64,
+                Job::Assist(t) => t as i64,
+                _ => o.id as i64,
+            };
+            work.push((o.id, def, at));
+        }
+        // decided once a unit's work changes, and only for it: given other work or none, or its frame or its lab's unit
+        // finished. A unit on the work it had keeps its setting, high or low, while the store moves: decided on the store,
+        // the plant at the budget's edge was switched 13 times in 1,587 frames (the gate's game, 2026-12-20, #1105
+        // f=8868-10455, the churn gate), and the commander, weighed afresh at every job against a moving budget, 35-52
+        // times in 15 minutes (memory cc_prio3_1-4). A player sets it with the job and leaves it; owner, 2026-12-13: "we
+        // need only a few actions"
+        let was: BTreeSet<(i32, i32, i64)> = self.prio_key.take().map(|k| k.into_iter().collect()).unwrap_or_default();
+        let kept: BTreeSet<i32> = work.iter().filter(|w| was.contains(w)).map(|w| w.0).collect();
+        self.prio_key = Some(work);
+        on.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.2.cmp(&b.2)));
+        // what the units kept high draw is taken first: a new job runs high only if its full draw fits after them
+        let mut used = [0.0f32; 2];
+        let mut any_high = false;
+        for (_, d, u, _) in &on {
+            if kept.contains(u) && !self.low.contains(u) {
+                used[0] += d[0];
+                used[1] += d[1];
+                any_high = true;
+            }
+        }
+        let mut changed: Vec<String> = Vec::new();
+        for (k, d, u, cmd) in on.iter() {
+            if kept.contains(u) {
+                continue;
+            }
+            // (with none high, the best new one is: something is always built)
+            let fits = !any_high || (0..2).all(|r| used[r] + d[r] <= budget[r]);
+            if fits {
+                used[0] += d[0];
+                used[1] += d[1];
+                any_high = true;
+            }
+            let low = !fits;
+            if low == self.low.contains(u) {
+                continue;
+            }
+            if self.chain(g, *u, cmd) {
+                g.build_priority(*u, !low);
+                if low {
+                    self.low.insert(*u);
+                } else {
+                    self.low.remove(u);
+                }
+                changed.push(format!("#{u}{}{k:.2}", if low { "-" } else { "+" }));
+            }
+        }
+        if !changed.is_empty() {
+            g.log(&format!(
+                "[ANV-PRIO] f={} budget={:.1}/{:.0} high={:.1}/{:.0} low={} of {}: {}",
+                g.frame,
+                budget[0],
+                budget[1],
+                used[0],
+                used[1],
+                self.low.len(),
+                on.len(),
+                changed.join(" ")
+            ));
+        }
     }
 
     /// What kind of work a job is for the split. An extractor and a tower are worth their place, and two of them at two

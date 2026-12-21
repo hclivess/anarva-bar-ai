@@ -65,6 +65,19 @@ unsafe extern "system" fn on_fault(p: *mut ExPointers) -> i32 {
         let a = r.address as usize;
         let at = if a >= b && a < e { format!("hosted AI +0x{:x}", a - b) } else { format!("0x{a:x} (outside the hosted AI)") };
         eprintln!("FAULT 0x{:08x} at {at}, {} {:x?}", r.code, if r.code == 0xC000_0005 { "access" } else { "" }, &r.info[..r.n.min(2) as usize]);
+        // who called it: the stack's words that point into the hosted library, as offsets, nearest first. The offset
+        // alone named `WrappUnit::GetWeapon` reading a mount at -1 (gate runs 2026-12-21, +0x2ec596, twice at 21:28)
+        // but not which of BARb's paths handed it that mount. Rsp sits at 0x98 in the x64 CONTEXT
+        let ctx = (*p).context as *const u8;
+        if !ctx.is_null() && e > b {
+            let rsp = *(ctx.add(0x98) as *const usize) as *const usize;
+            let calls: Vec<String> = (0..96)
+                .map(|i| *rsp.add(i))
+                .filter(|&w| w >= b && w < e)
+                .map(|w| format!("+0x{:x}", w - b))
+                .collect();
+            eprintln!("FAULT stack {}", calls.join(" "));
+        }
     }
     0 // EXCEPTION_CONTINUE_SEARCH
 }

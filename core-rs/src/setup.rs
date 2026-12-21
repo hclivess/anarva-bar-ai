@@ -83,6 +83,9 @@ pub struct Setup {
     pub start_type: i32,
     pub sides: HashMap<i32, String>,
     pub team_ally: HashMap<i32, i32>,
+    /// each team's start where the script places it (`startposx`/`startposz`, a start chosen before the game): every
+    /// player sees it, as each placed commander's marker in the pregame
+    pub starts: HashMap<i32, (f32, f32)>,
 }
 
 impl Setup {
@@ -91,6 +94,7 @@ impl Setup {
         let mut boxes = HashMap::default();
         let mut sides = HashMap::default();
         let mut team_ally = HashMap::default();
+        let mut starts = HashMap::default();
         for (name, s) in &game.sub {
             if let Some(n) = name
                 .strip_prefix("allyteam")
@@ -122,6 +126,9 @@ impl Setup {
                 if let Some(a) = s.get("allyteam").and_then(|a| a.parse().ok()) {
                     team_ally.insert(n, a);
                 }
+                if let (Some(x), Some(z)) = (s.f("startposx"), s.f("startposz")) {
+                    starts.insert(n, (x, z));
+                }
             }
         }
         let start_type = game
@@ -134,6 +141,7 @@ impl Setup {
             start_type,
             sides,
             team_ally,
+            starts,
         }
     }
     pub fn modoption(&self, k: &str) -> Option<&str> {

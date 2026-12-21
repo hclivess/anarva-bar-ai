@@ -31,7 +31,7 @@
 //!
 //! Not modelled, so not to be judged here (README, *play*): rocks and trees (only wrecks are features), the
 //! curve of a turn (its time is) and the slowing at a path's bends, own units and ground in a shot's way, a
-//! barrel's rise and the turret speeds only a unit's script holds, units pushing each other, terrain slope at build sites, water, air, cloak, stockpiles, the commander's D-gun, transports.
+//! barrel's rise and the turret speeds only a unit's script holds, units pushing each other, terrain slope at build sites, water, air, stockpiles, the commander's D-gun, transports.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::os::raw::{c_int, c_void};
@@ -316,6 +316,12 @@ pub struct Wpn {
     /// script by BAR's gadget): the script's `AimWeapon` waits for the turn and only then may the gun fire. 0: the def
     /// names none (the number is in the script alone, unread here) and the turret is taken as there at once
     pub turn: f32,
+    /// BAR's `sector_fire` (`unit_custom_weapons_behaviours.lua`, the Tremor's `max_range_reduction` 0.30 and
+    /// `spread_angle` 22): each shell's ground speed, once fired, is cut to 1 - u^(1 + r) x r of itself and turned by up
+    /// to half the angle either way, so it comes down short of its aim by up to r of the way and off its line. A shell
+    /// that falls short lands among what stands between the gun and its target: our own front (owner, 2026-12-19: "you
+    /// tend to wreck your own army with a tremor"). Unread, memory's Tremors landed every shell at their aim
+    pub sector: Option<(f32, f32)>,
 }
 
 /// The game's `paralyzeDeclineRate` (BAR `gamedata/modrules.lua`, 40): a unit's paralyze damage falls by its health / 40 a
@@ -395,6 +401,11 @@ pub struct Def {
     /// the circle in which it hides its allies from radar (each allyteam jams its own units: BAR `modrules.lua`
     /// `separateJammers`)
     pub jammer: f32,
+    /// its cloak (`UnitDef_isAbleToCloak`): the energy a second standing and moving, and the distance a foe's unit
+    /// uncloaks it from (`getCloakCost`, `getCloakCostMoving`, `getDecloakDistance`)
+    pub cloak: Option<(f32, f32, f32)>,
+    /// off every foe's radar, cloaked or not (`UnitDef_isStealth`; Recoil `CLosHandler::InRadar`)
+    pub stealth: bool,
     /// the water it needs under it (> 0: a ship or a tidal; the engine's "none" is -1e7)
     pub min_water: f32,
     /// stands only on a geothermal vent (unit fact, `UnitDef_isNeedGeo`)
@@ -437,6 +448,16 @@ fn load_def(f: &Facts, d: i32) -> Def {
         .filter_map(|i| {
             let w = f.n(&format!("UnitDef_WeaponMount_getWeaponDef {d} {i}")) as i32;
             let kind = f.get(&format!("WeaponDef_getType {w}")).and_then(|a| fields(a).first().map(|s| s.get(1..).unwrap_or("").to_string())).unwrap_or_default();
+            // the weapon's custom parameters, each asked by name (the tape holds the keys and the values side by side)
+            let params: Vec<(String, String)> = f
+                .prefixed(&format!("WeaponDef_getCustomParams {w} 1 "))
+                .next()
+                .and_then(|(_, a)| {
+                    let fs = fields(a);
+                    Some(strs_of(fs.first()?).into_iter().zip(strs_of(fs.get(1)?)).map(|(k, v)| (k.to_string(), v.to_string())).collect())
+                })
+                .unwrap_or_default();
+            let param = |k: &str| params.iter().find(|p| p.0 == k).map(|p| p.1.clone());
             // the tapes hold no `WeaponDef_isDropped` (v1a35): a dropped weapon is told by its type, `AircraftBomb`
             // (Recoil `CBombDropper`); read by the missing callback alone, no bomb was ever dropped in memory and the
             // Shadows bombed from 1,280 away (sim gate 2026-12-11)
@@ -500,15 +521,13 @@ fn load_def(f: &Facts, d: i32) -> Def {
                     let k = format!("UnitDef_WeaponMount_getMaxAngleDif {d} {i}");
                     f.get(&k).map_or(-1.0, |_| f.n(&k) as f32)
                 },
-                turn: f
-                    .prefixed(&format!("WeaponDef_getCustomParams {w} 1 "))
-                    .next()
-                    .and_then(|(_, a)| {
-                        let fs = fields(a);
-                        let (ks, vs) = (strs_of(fs.first()?), strs_of(fs.get(1)?));
-                        ks.into_iter().zip(vs).find(|p| p.0 == "turretspeedy").and_then(|p| p.1.parse::<f32>().ok())
-                    })
-                    .map_or(0.0, |v| v.to_radians() / FPS),
+                turn: param("turretspeedy").and_then(|v| v.parse::<f32>().ok()).map_or(0.0, |v| v.to_radians() / FPS),
+                // the gadget's clamps: the reduction to [0, 1], the angle in degrees
+                sector: (param("speceffect").as_deref() == Some("sector_fire")).then(|| {
+                    let red = param("max_range_reduction").and_then(|v| v.parse::<f32>().ok()).map_or(0.0, |v| v.clamp(0.0, 1.0));
+                    let ang = param("spread_angle").and_then(|v| v.parse::<f32>().ok()).map_or(0.0, |v| v.to_radians());
+                    (red, ang)
+                }),
                 path: {
                     let tracks = f.n(&format!("WeaponDef_isTracks {w}")) != 0.0;
                     match kind.as_str() {
@@ -643,6 +662,8 @@ fn load_def(f: &Facts, d: i32) -> Def {
         floater: g("isFloater") != 0.0,
         radar: g("getRadarRadius"),
         jammer: g("getJammerRadius"),
+        cloak: (g("isAbleToCloak") != 0.0).then(|| (g("getCloakCost"), g("getCloakCostMoving"), g("getDecloakDistance"))),
+        stealth: g("isStealth") != 0.0,
         armor: g("getArmorType").max(0.0) as usize,
         category: {
             let k = format!("UnitDef_getCategory {d}");
@@ -1012,11 +1033,23 @@ pub struct Unit {
     /// a lab that was given orders for its units to take over, stock BARb's all (`SetIdleMode` on each plant it finishes):
     /// its units leave by another way (`exits`)
     passes: bool,
+    /// a lab on repeat (`CMD_REPEAT`): each unit it finishes goes to the back of its queue again (Recoil
+    /// `CFactoryCAI::FinishCommand`, `repeatOrders`); a recorded player's lab (Liduric's Vehicle Plant from 14:41)
+    repeat: bool,
+    /// a lab's orders for the units it finishes (Recoil `CFactoryCAI::newUnitCommands`): a move, fight or patrol given to
+    /// the lab goes to them and leaves its build queue as it was. Taken as plain orders, liduric1's rally at 2:24 emptied
+    /// the Vehicle Plant's queue: one Gator and three Rovers of his never built in memory
+    rally: Vec<Order>,
     reload: Vec<i32>,
     /// the side it takes hits on (`crate::flank`)
     flank: crate::flank::Flank,
     /// its set target (BAR's `CMD_UNIT_SET_TARGET`): fired at whenever in range, whatever its orders
     aim: Option<i32>,
+    /// BAR's personal cloak asked for (`CMD_WANT_CLOAK`), whether it is on now, and the frame it last fired (Recoil
+    /// `CUnit::UpdateCloak`)
+    want_cloak: bool,
+    pub cloaked: bool,
+    shot: i32,
     /// an extractor's metal spot value
     spot: f32,
     /// what the engine answers for this unit's make a second (`Unit_getResourceMake`): its last two slow updates' adds,
@@ -1083,6 +1116,11 @@ pub struct Unit {
     /// its paralyze damage at the frame `para_at`, falling by health / `PARA_DECLINE` a second from then
     para: f32,
     para_at: i32,
+    /// on BAR's low build priority (`CMD_PRIORITY` 0; `unit_builder_priority.lua`): it builds only from what the high
+    /// builders leave
+    low: bool,
+    /// a low builder the gadget's last update stalled: its build speed is 0 until the next (`priority_update`)
+    held: bool,
 }
 
 /// A team's flows between two events, per frame: what is made, used and asked, and the share of its need each builder
@@ -1171,6 +1209,8 @@ pub struct Team {
     pub orders: [u32; 4],
     /// what the converter gadget published as the team's conversion a second (`mmUse`), unset until its first pass
     pub mm_use: Option<f32>,
+    /// the frame BAR's builder priority gadget next weighs this team's low builders (`priority_update`)
+    prio_due: i32,
     /// the energy its shots have taken, all game (`Wpn::cost_e`)
     pub shot_e: f32,
     /// the metal of its units killed by the enemy and of the enemy's it killed, all game: the harness's `lost_m` and
@@ -1298,7 +1338,7 @@ pub struct Play {
     /// the Solar done at 286 told the same frame); applied at the start of the sim frame after the update's own (the
     /// update of frame f comes before frame f's sim, the tape's `F f` / `E 3 f` / events), the floor of that delay. With
     /// it, the frame of the update that gave it
-    pending: Vec<(i32, Order, i16, i32)>,
+    pending: Vec<(i32, Order, i16, i32, usize)>,
     /// frames an order takes on its way past that floor: the net's, measured in the game the tape came from (the brain's
     /// `[ANV-DELAY]`, the slowest order held; vs115: 28 frames, at the harness's ~60x speed, where a 1x game's net is a
     /// frame or two). Without it memory gave every order the next frame, and each building of the opening came ~1 s
@@ -1912,8 +1952,14 @@ impl Play {
     }
 
     fn new_unit(&mut self, team: i32, def: i32, pos: [f32; 3], facing: i32, built: bool) -> i32 {
+        // one id for one unit: each new unit's id is the counter plus its team, the counter stepping by at least the number
+        // of teams (7 kept for up to 7 teams, so every smaller game's ids stay as they were). Stepped by 7 in a 16-team
+        // game, team 8's Instigator and team 1's Solar both got #15358 one frame apart (sim t16_nostuck_0 f=20547-20548):
+        // the Light Laser Tower that shot the Instigator in their base read as hitting our Solar 10,623 away, its reach
+        // (`hit_reach`) covered our whole base, and every frame of team 1 read `tw=1` from 11:43 to the end with 5,445
+        // metal thrown away
         let id = self.next_id + team;
-        self.next_id += 7;
+        self.next_id += (self.teams.len() as i32).max(7);
         let df = self.rdef(def);
         self.truth.push(format!("born {} {team} {id} {} {:.0} {:.0}", self.frame, df.name, pos[0], pos[2]));
         let spot = if df.extracts > 0.0 && self.patches.iter().any(|p| p.is_some()) {
@@ -1953,9 +1999,14 @@ impl Play {
                 making: None,
                 open: None,
                 passes: false,
+                repeat: false,
+                rally: Vec::new(),
                 reload: vec![0; df.weapons.len()],
                 flank: crate::flank::Flank::new(&df.flank),
                 aim: None,
+                want_cloak: false,
+                cloaked: false,
+                shot: i32::MIN / 2,
                 spot,
                 made: [0.0; 2],
                 made_hist: [[0.0; 2]; 2],
@@ -1982,6 +2033,8 @@ impl Play {
                 stun: i32::MIN,
                 para: 0.0,
                 para_at: 0,
+                low: false,
+                held: false,
             },
         );
         self.place(id);
@@ -2191,6 +2244,99 @@ impl Play {
             self.integrate(next - self.frame, &flows);
             self.frame = next;
             self.discrete();
+            self.priority_update();
+        }
+    }
+
+    /// BAR's builder priority (`luarules/gadgets/unit_builder_priority.lua`, `UpdatePassiveBuilders`), as the gadget
+    /// runs it for a team with any builder on low: every `interval` frames (the stores over the incomes in frames, one
+    /// at least and six at most) the high builders' draw is taken from what the team has (the store less a margin, plus
+    /// the income less the pull over the interval), and each low builder in turn builds if its own draw over the
+    /// interval still fits, else its build speed is 0 to the next update. The gadget's turn is its table's `pairs()`
+    /// order, which no one sets; memory takes the units' ids
+    fn priority_update(&mut self) {
+        let f = self.frame;
+        for t in 0..self.teams.len() {
+            if self.teams[t].prio_due > f {
+                continue;
+            }
+            let ti = t as i32;
+            let lows: Vec<i32> = self.units.values().filter(|x| x.team == ti && x.low && x.built).map(|x| x.id).collect();
+            if lows.is_empty() {
+                // (no low builder: the gadget skips the team; a builder set low wakes it (`set_priority`))
+                self.teams[t].prio_due = i32::MAX;
+                continue;
+            }
+            // (draw of a builder on an unfinished target: metal under 1 counts none, as the gadget's `mcost <= 1`)
+            let draw = |x: &Unit| -> Option<[f32; 2]> {
+                let fr = x.build_on.and_then(|b| self.units.get(&b)).filter(|b| !b.built)?;
+                let (bd, fd) = (self.defs.get(&x.def)?, self.defs.get(&fr.def)?);
+                let rate = bd.build_speed / fd.build_time.max(f32::EPSILON);
+                Some([if fd.cost[0] <= 1.0 { 0.0 } else { fd.cost[0] * rate }, fd.cost[1] * rate])
+            };
+            let sto = self.storage_of(ti);
+            let tm = &self.teams[t];
+            let (cur, inc, pull) = (tm.cur, tm.income, tm.pull);
+            let mut interval = 1;
+            if inc[0] > 0.0 {
+                interval = interval.max((sto[0] * FPS / inc[0]).floor() as i32 + 1);
+            }
+            if interval < 6 && inc[1] > 0.0 {
+                interval = interval.max((sto[1] * FPS / inc[1]).floor() as i32 + 1);
+            }
+            let interval = interval.min(6);
+            let dur = interval as f32 / FPS;
+            let low_draw: Vec<(i32, Option<[f32; 2]>)> = lows.iter().map(|u| (*u, draw(&self.units[u]))).collect();
+            let any = low_draw.iter().any(|d| d.1.is_some());
+            let mut high = [0.0f32; 2];
+            if any {
+                for x in self.units.values().filter(|x| x.team == ti && x.built && !x.low) {
+                    if let Some(d) = draw(x) {
+                        high[0] += d[0];
+                        high[1] += d[1];
+                    }
+                }
+            }
+            // the engine's share levels at their defaults (Recoil `CTeam`: `resShare(0.99f, 0.95f)`)
+            let (m_share, e_share) = (0.99, 0.95);
+            let mut st_m = cur[0] - (inc[0] * 0.2).max(sto[0] * m_share * 0.01) - 1.0 + dur * (inc[0] - high[0]);
+            let e_sto = sto[1] * e_share;
+            let e_margin = (inc[1] * 0.4).max(e_sto * 0.01).min(e_sto);
+            let conv = tm.mm_use.unwrap_or(0.0);
+            let non_conv = (pull[1] - conv).max(0.0);
+            let mut st_e = cur[1] - e_margin - 1.0 + dur * (inc[1] - non_conv - high[1]);
+            let low_e: f32 = low_draw.iter().filter_map(|d| d.1).map(|d| d[1]).sum();
+            if any && st_e - dur * low_e <= 1.0 {
+                // the builders' own pull out of the team's, the rest is the non-builders' (`sumEnergyPull`): what a
+                // builder pulls is its draw while it builds, none while stalled
+                let pulled: f32 = self
+                    .units
+                    .values()
+                    .filter(|x| x.team == ti && x.built && !x.held)
+                    .filter_map(|x| draw(x))
+                    .map(|d| d[1])
+                    .sum();
+                let others = (non_conv - pulled).max(0.0);
+                st_e = cur[1] - e_margin - 1.0 + dur * (inc[1] - others - high[1]);
+            }
+            for (u, d) in low_draw {
+                let mut stall = false;
+                if let Some(d) = d {
+                    let (pm, pe) = (d[0] * dur, d[1] * dur);
+                    if pm > 0.0 || pe > 0.0 {
+                        if (st_m - pm <= 0.0 && pm > 0.0) || (st_e - pe <= 0.0 && pe > 0.0) {
+                            stall = true;
+                        } else {
+                            st_m -= pm;
+                            st_e -= pe;
+                        }
+                    }
+                }
+                if let Some(x) = self.units.get_mut(&u) {
+                    x.held = stall;
+                }
+            }
+            self.teams[t].prio_due = f + interval;
         }
     }
 
@@ -2205,7 +2351,14 @@ impl Play {
         }
         let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending).into_iter().partition(|p| p.3 <= f);
         self.pending = later;
-        for (u, o, opt, _) in now {
+        for (u, o, opt, _, place) in now {
+            if place > 0 {
+                if let Some(x) = self.units.get_mut(&u) {
+                    let i = place.min(x.queue.len());
+                    x.queue.insert(i, o);
+                }
+                continue;
+            }
             let unit = matches!(o, Order::Build { .. }) && self.units.get(&u).map(|x| x.def).is_some_and(|d| !self.def(d).mobile);
             self.apply(u, o, opt);
             let Some(x) = self.units.get_mut(&u).filter(|x| x.due <= f) else { continue };
@@ -2485,6 +2638,10 @@ impl Play {
         if sight < i32::MAX {
             d = d.min((sight.max(g + 1) + UNIT_SLOW - 1).div_euclid(UNIT_SLOW) * UNIT_SLOW);
         }
+        // BAR's builder priority weighs a team's low builders again (`priority_update`)
+        for tm in &self.teams {
+            d = d.min(tm.prio_due.max(g + 1));
+        }
         // a store at empty, full or the converters' level
         // (a short team's are met frame by frame in `play_short`)
         for (t, fl) in flows.iter().enumerate().filter(|(_, fl)| !fl.near) {
@@ -2555,9 +2712,15 @@ impl Play {
                 base[0] += m[0];
                 base[1] += m[1];
                 fl.make.insert(x.id, m);
-                if df.upkeep[1] > 0.0 {
-                    upkeep.push((x.id, df.upkeep[1] / FPS, df.extracts * x.spot / FPS));
-                } else if df.extracts > 0.0 {
+                // a cloak on is paid each slow update as an upkeep is (Recoil `CUnit::UpdateCloak`, `UseEnergy`), moving at
+                // its moving cost; unpaid, it drops (`cloaks`)
+                let cloak_e = df.cloak.filter(|_| x.cloaked).map_or(0.0, |c| if x.vel[0] != 0.0 || x.vel[2] != 0.0 { c.1 } else { c.0 });
+                if df.upkeep[1] > 0.0 || cloak_e > 0.0 {
+                    // (an extractor with no upkeep of its own extracts whether its cloak is paid or not)
+                    let ext = if df.upkeep[1] > 0.0 { df.extracts * x.spot / FPS } else { 0.0 };
+                    upkeep.push((x.id, (df.upkeep[1].max(0.0) + cloak_e) / FPS, ext));
+                }
+                if df.upkeep[1] <= 0.0 && df.extracts > 0.0 {
                     let e = fl.make.get_mut(&x.id).expect("made");
                     e[0] += df.extracts * x.spot;
                     base[0] += df.extracts * x.spot;
@@ -2566,7 +2729,8 @@ impl Play {
                     convs.push((x.id, c, eff));
                 }
             }
-            if let Some(f) = x.build_on.and_then(|f| self.units.get(&f)).filter(|f| !f.built && !self.levels(f, x.id)) {
+            // (a low builder the priority gadget stalled has build speed 0: it draws and builds nothing, `priority_update`)
+            if let Some(f) = x.build_on.and_then(|f| self.units.get(&f)).filter(|f| !x.held && !f.built && !self.levels(f, x.id)) {
                 if let Some(fd) = self.defs.get(&f.def) {
                     let share = df.build_speed / fd.build_time.max(f32::EPSILON) / FPS;
                     builders.push((x.id, [fd.cost[0] * share, fd.cost[1] * share], Some((f.id, share))));
@@ -2843,6 +3007,7 @@ impl Play {
         // the engine's sight is redrawn as units move and tells the AI each enemy entering and leaving it (13-16): the
         // brain runs on those events, never polls for them. Looked at with the slow update
         if f % UNIT_SLOW == 0 {
+            self.cloaks();
             self.sight_events();
         }
         if f % FPS as i32 == 0 {
@@ -3041,7 +3206,13 @@ impl Play {
             x.ended = frame;
         }
         // the order done, as the engine tells it: its command id and its kind
-        let done = x.queue.pop_front().map_or((-1, -1), |o| (o.id_params().0, o.topic()));
+        let popped = x.queue.pop_front();
+        if x.repeat {
+            if let Some(o @ Order::Build { .. }) = &popped {
+                x.queue.push_back(o.clone());
+            }
+        }
+        let done = popped.map_or((-1, -1), |o| (o.id_params().0, o.topic()));
         x.stop(frame);
         x.lost = None;
         x.stance = None;
@@ -3245,6 +3416,13 @@ impl Play {
             out.push(spot.unwrap_or_else(|| go(pos, far, 0.0)));
         }
         out.into_iter().map(|p| [p[0].clamp(0.0, w), self.elevation(p[0], p[2]), p[2].clamp(0.0, h)]).collect()
+    }
+
+    /// a lab put on repeat or taken off it (a recorded game's `CMD_REPEAT`)
+    pub fn repeat_on(&mut self, u: i32, on: bool) {
+        if let Some(x) = self.units.get_mut(&u) {
+            x.repeat = on;
+        }
     }
 
     /// A lab is given an order for its units to take over (Recoil `CFactoryCAI::newUnitCommands`)
@@ -3824,10 +4002,12 @@ impl Play {
                         // born on the pad, the engine's way out its orders (`CFactory::AssignBuildeeOrders`): an order of
                         // ours without shift takes their place
                         let outs = self.exits(u, fr, spot);
+                        let rally = self.units[&u].rally.clone();
                         let pad = spot;
                         let nu = self.units.get_mut(&fr).expect("made");
                         nu.pos = pad;
                         nu.queue.extend(outs.into_iter().map(Order::Move));
+                        nu.queue.extend(rally);
                         nu.due = nu.due.min(f);
                         self.appear(fr, t, pad);
                         self.units.get_mut(&u).expect("lab").making = None;
@@ -4136,6 +4316,40 @@ impl Play {
         self.sight[t as usize].get(&e).copied().unwrap_or((false, false))
     }
 
+    /// BAR's personal cloak at the slow update (Recoil `CUnit::UpdateCloak`): a unit that wants it is cloaked while its
+    /// team's store pays the update's cost, it has not fired within the cloak timeout (`decloakOnFire`), and no unit of a
+    /// foe stands within its decloak distance. A change redraws what its foes see
+    fn cloaks(&mut self) {
+        // the engine's default cloak timeout, frames (Recoil `UnitDef::cloakTimeout` 128; not on the AI interface)
+        const CLOAK_TIMEOUT: i32 = 128;
+        let f = self.frame;
+        let ids: Vec<i32> = self.units.values().filter(|x| x.want_cloak || x.cloaked).map(|x| x.id).collect();
+        let mut changed: Vec<i32> = Vec::new();
+        for id in ids {
+            let x = &self.units[&id];
+            let on = self.defs.get(&x.def).and_then(|d| d.cloak).filter(|_| x.want_cloak && x.built).is_some_and(|(c, cm, dd)| {
+                let moving = x.vel[0] != 0.0 || x.vel[2] != 0.0;
+                let cost = if moving { cm } else { c } * UNIT_SLOW as f32 / FPS;
+                self.teams[x.team as usize].cur[1] >= cost
+                    && f - x.shot >= CLOAK_TIMEOUT
+                    && !self.units.values().any(|e| e.built && self.foe(e.team, x.team) && d2(&e.pos, &x.pos) <= dd)
+            });
+            if on != x.cloaked {
+                changed.push(x.team);
+                if let Some(x) = self.units.get_mut(&id) {
+                    x.cloaked = on;
+                }
+            }
+        }
+        for team in changed {
+            for t in 0..self.teams.len() as i32 {
+                if self.foe(t, team) {
+                    self.sight_all[t as usize] = true;
+                }
+            }
+        }
+    }
+
     fn sight_events(&mut self) {
         let f = self.frame;
         for t in 0..self.teams.len() as i32 {
@@ -4147,15 +4361,19 @@ impl Play {
                 .filter_map(|x| self.defs.get(&x.def).map(|d| (x.pos, d.los, d.radar)))
                 .collect();
             let jams = self.jams_on(t);
-            let enemies: Vec<(i32, [f32; 3], f32, i32)> = self
+            // (with whether it is cloaked, and stealthy)
+            let enemies: Vec<(i32, [f32; 3], f32, i32, bool, bool)> = self
                 .units
                 .values()
                 .filter(|e| self.foe(e.team, t))
                 .filter(|e| all || self.sight_due[t as usize].get(&e.id).is_none_or(|&d| d <= f))
-                .map(|e| (e.id, e.pos, self.defs.get(&e.def).map_or(self.vmax, |d| self.step_most(d)), e.team))
+                .map(|e| {
+                    let d = self.defs.get(&e.def);
+                    (e.id, e.pos, d.map_or(self.vmax, |d| self.step_most(d)), e.team, e.cloaked, d.is_some_and(|d| d.stealth))
+                })
                 .collect();
             let mut evs = Vec::new();
-            for (id, p, ve, et) in enemies {
+            for (id, p, ve, et, cloaked, stealth) in enemies {
                 // in sight or on radar of the nearest viewer that has it; the margin to the nearest edge of any viewer's
                 // sight or radar is how far the two must close or part before it changes
                 let (mut los, mut radar, mut margin) = (false, false, f32::INFINITY);
@@ -4168,6 +4386,9 @@ impl Play {
                         margin = margin.min((d - r).abs());
                     }
                 }
+                // out of sight cloaked, and off radar stealthy (Recoil `CLosHandler::InLos`, `InRadar`)
+                los &= !cloaked;
+                radar &= !stealth;
                 // on no radar inside a jammer of its own side (Recoil `CLosHandler::InRadar`); in sight all the same
                 for &(jt, jp, r) in &jams {
                     if !self.foe(jt, et) {
@@ -4214,7 +4435,8 @@ impl Play {
         for x in self.units.values().filter(|x| !self.foe(x.team, team) && x.built) {
             let Some(df) = self.defs.get(&x.def) else { continue };
             let dist = d2(&x.pos, &e.pos);
-            if dist <= df.los {
+            // (a cloaked one is in no sight: only radar can have it)
+            if dist <= df.los && !e.cloaked {
                 los = true;
                 break;
             }
@@ -4222,6 +4444,8 @@ impl Play {
                 radar = true;
             }
         }
+        // off radar stealthy (`sight_events`)
+        let radar = radar && !self.defs.get(&e.def).is_some_and(|d| d.stealth);
         // only what their radar alone has can be jammed (`sight_events`)
         let radar = radar
             && (los || !self.jams_on(team).iter().any(|&(jt, jp, r)| !self.foe(jt, e.team) && d2(&jp, &e.pos) <= r));
@@ -4392,6 +4616,10 @@ impl Play {
     /// far longer than the lead counts: a Wolverine's shell 4.5 s at full range, led for 1.2 s. Without it memory's
     /// Wolverines killed 45 metal a minute alive where the real ones killed 7.6 (49 real games, cbl/cwt)
     fn fire(&mut self, x: &Unit, df: &Rc<Def>, i: usize, e: i32) {
+        // a shot uncloaks it for the cloak timeout (`cloaks`)
+        if let Some(u) = self.units.get_mut(&x.id) {
+            u.shot = self.frame;
+        }
         let w = &df.weapons[i];
         let Some((tp, tv, td)) = self.units.get(&e).map(|t| (t.pos, t.vel, t.def)) else { return };
         let (flies, mobile, t_r, t_name) = { let d = self.def(td); (d.flies, d.mobile, d.radius, d.name.clone()) };
@@ -4441,7 +4669,16 @@ impl Play {
                 let c = 1.0 / (1.0 + up * up).sqrt();
                 let l = [dir[0] * c + off[0], up * c + off[1], dir[1] * c + off[2]];
                 let n = (l[0] * l[0] + l[1] * l[1] + l[2] * l[2]).sqrt().max(f32::EPSILON);
-                let l = l.map(|q| q / n * w.vel);
+                let mut l = l.map(|q| q / n * w.vel);
+                // `sector_fire`: the ground speed cut and turned as the gadget does, its z from the x already turned (as
+                // its Lua reads); the fall's time is the upward speed's alone and stays
+                if let Some((red, ang)) = w.sector {
+                    let cut = 1.0 - self.rand().powf(1.0 + red) * red;
+                    let a = ang * (self.rand() - 0.5);
+                    let (c, sn) = (a.cos(), a.sin());
+                    l[0] = (l[0] * c - l[2] * sn) * cut;
+                    l[2] = (l[0] * sn + l[2] * c) * cut;
+                }
                 // down to the ground at the target, or to a flier's height
                 let fall = if flies { dy } else { ground - muzzle };
                 t = (l[1] + (l[1] * l[1] - 2.0 * g * fall).max(0.0).sqrt()) / g;
@@ -4882,7 +5119,7 @@ impl Play {
     }
 
     /// The idle gate's question (owner, 2026-12-13): the units of team `t` that could work and have nothing to do, with
-    /// the frame of their last order: finished, not stunned (the commander warps in stunned), able to walk, fly or build,
+    /// the frame of their last order: finished, not stunned (the commander warps in stunned), able to build,
     /// no order in the queue and, for a lab, nothing in the making. A lab a builder of its team is reclaiming at this
     /// moment is not idle (owner, 2026-12-13: "dont count lab as idle"); one only ordered eaten, its builder still
     /// walking, is. The harness's widget asks the engine the same
@@ -4890,7 +5127,10 @@ impl Play {
         self.units
             .values()
             .filter(|u| u.team == t && u.built && u.stun <= self.frame && u.queue.is_empty() && u.making.is_none())
-            .filter(|u| self.def_loaded(u.def).is_some_and(|d| (d.mobile && d.speed > 0.0) || d.build_speed > 0.0))
+            // only what builds: the rule was meant for builders, not the army (owner, 2026-12-20: "the no-idle rule was
+            // meant for builders not the army"). A fighter at rest in the body stands passive till the plan moves it; kept
+            // busy for this gate, it took 2,837 guards beside another waiter and patrols on top (sim sn_1)
+            .filter(|u| self.def_loaded(u.def).is_some_and(|d| d.build_speed > 0.0))
             .filter(|u| {
                 // a lab as `defs.rs` knows one: immobile, and it builds units that leave it (a turret builds none)
                 let lab = self.def_loaded(u.def).is_some_and(|d| {
@@ -4954,14 +5194,45 @@ impl Play {
     /// A recorded game's order put into the world at the frame the engine took it, no AI asked (`examples/world_check.rs`)
     pub fn order_at(&mut self, u: i32, o: Order, opt: i16, at: i32) {
         let Some(d) = self.units.get(&u).map(|x| x.def) else { return };
+        if !self.def(d).mobile && !matches!(o, Order::Build { .. } | Order::Wait | Order::Remove(_)) {
+            self.rally(u, o, opt);
+            return;
+        }
         let (o, opt) = match o {
             Order::Build { def, .. } if !self.def(d).mobile => {
-                (Order::Build { def, pos: [0.0; 3], facing: 0 }, UNIT_COMMAND_OPTION_SHIFT_KEY as i16)
+                // a lab's order counts 5 with shift and 20 with control, both 100 (Recoil `CFactoryCAI::GiveCommandReal`,
+                // `numItems`); with the right button it takes that many of the kind off the queue's back, now
+                let c = opt as c_int;
+                let n = if c & UNIT_COMMAND_OPTION_SHIFT_KEY != 0 { 5 } else { 1 }
+                    * if c & UNIT_COMMAND_OPTION_CONTROL_KEY != 0 { 20 } else { 1 };
+                if c & UNIT_COMMAND_OPTION_RIGHT_MOUSE_KEY != 0 {
+                    if let Some(x) = self.units.get_mut(&u) {
+                        for _ in 0..n {
+                            // the one being built (the queue's head) is left: the engine cancels it only when none wait
+                            let Some(i) = x.queue.iter().rposition(|q| matches!(q, Order::Build { def: k, .. } if *k == def))
+                            else {
+                                break;
+                            };
+                            if i == 0 && x.queue.len() > 1 {
+                                break;
+                            }
+                            x.queue.remove(i);
+                        }
+                    }
+                    return;
+                }
+                // with alt, before the rest of the queue (`CFactoryCAI`: `ALT_KEY`); liduric1's constructors at 3:17, 5:54
+                // and 6:38 were begun the frame after, ahead of 400 Gators
+                let q = (UNIT_COMMAND_OPTION_SHIFT_KEY | (c & UNIT_COMMAND_OPTION_ALT_KEY)) as i16;
+                for _ in 1..n {
+                    self.pending.push((u, Order::Build { def, pos: [0.0; 3], facing: 0 }, q, at, 0));
+                }
+                (Order::Build { def, pos: [0.0; 3], facing: 0 }, q)
             }
             Order::Build { def, pos, facing } => (Order::Build { def, pos: self.snap(def, pos, facing), facing }, opt),
             o => (o, opt),
         };
-        self.pending.push((u, o, opt, at));
+        self.pending.push((u, o, opt, at, 0));
     }
 
     /// A team's start as a recorded game had it (`examples/world_check.rs`)
@@ -4973,7 +5244,7 @@ impl Play {
         // asked in the update of the frame after the last sim (`step` comes after the update)
         let at = self.landing();
         self.asked(u, &o, "order");
-        self.pending.push((u, o, opt, at));
+        self.pending.push((u, o, opt, at, 0));
     }
 
     /// A pause put on or taken off (Recoil `CCommandAI::GiveWaitCommand`). Stock BARb pauses its builders at a site, its
@@ -5061,7 +5332,39 @@ impl Play {
         x.build_on = None;
     }
 
+    /// An order for the units a lab finishes, set on the lab (Recoil `CFactoryCAI::GiveCommandReal`: a move, fight or
+    /// patrol given to a factory goes to `newUnitCommands`, without shift in place of those before)
+    fn rally(&mut self, u: i32, o: Order, opt: i16) {
+        let shift = (opt as c_int) & UNIT_COMMAND_OPTION_SHIFT_KEY != 0;
+        if let Some(x) = self.units.get_mut(&u) {
+            if !shift {
+                x.rally.clear();
+            }
+            x.rally.push(o);
+            x.passes = true;
+        }
+    }
+
     fn apply(&mut self, u: i32, o: Order, opt: i16) {
+        // an AI's walk order to a lab is the lab's order for its units, as a recorded one is (`order_at`): put in its
+        // build queue instead, the lab's next unit waited behind a walk it could never make
+        // - a lab's alone: a construction turret is a builder that does not move either, and its fight order is its
+        //   standing work (the immobile-builder arm of `step`). Taken as a rally, the turret's queue stayed empty, the
+        //   economy read it idle and gave it the order again each look: Construction Turret #3842 13 orders in 482
+        //   frames (the gate's game in memory 2026-12-21, f=36812-37172, the `churn` and `idle` stop gates)
+        let lab = |w: &mut Self, d: i32| {
+            let x = w.def(d);
+            if x.mobile || !x.builder {
+                return false;
+            }
+            let opts = x.options.clone();
+            opts.iter().any(|&o| w.def_loaded(o).is_some_and(|o| o.mobile))
+        };
+        if matches!(o, Order::Move(_) | Order::Fight(_) | Order::Patrol(_))
+            && self.units.get(&u).map(|x| x.def).is_some_and(|d| lab(self, d))
+        {
+            return self.rally(u, o, opt);
+        }
         match &o {
             Order::Wait => return self.pause(u, opt),
             Order::Remove(ids) => return self.take_out(u, ids),
@@ -5070,6 +5373,44 @@ impl Play {
         let frame = self.frame;
         let new = (opt as c_int) & UNIT_COMMAND_OPTION_SHIFT_KEY == 0;
         let posed = if new && self.units.contains_key(&u) { self.left_posed(u) } else { None };
+        // a queued build placed where one is queued already takes that one out and is not queued itself: the last build
+        // in the queue whose middle lies within half the larger footprint of the new one's (Recoil
+        // `CCommandAI::GetCancelQueued`, `GiveAllowedCommand`). liduric1 0:30: the Bot Lab shift-placed 8 elmos from the
+        // third solar took that solar out and was never built; the second solar 72 elmos off stood. The head being built
+        // stays here (the engine ends it: `FinishCommand`; not modelled, no recorded order showed it)
+        if let (false, Order::Build { def, pos, facing }) = (new, &o) {
+            let ud = self.units.get(&u).map(|x| x.def);
+            if ud.is_some_and(|d| self.def(d).mobile) {
+                let (xs, zs) = self.foot(*def, *facing);
+                let queued: Vec<(usize, i32, [f32; 3], i32)> = self.units[&u]
+                    .queue
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, q)| match q {
+                        Order::Build { def: d, pos: p, facing: fa } => Some((i, *d, *p, *fa)),
+                        _ => None,
+                    })
+                    .collect();
+                let begun = self.units[&u].build_on.is_some();
+                let mut hit = None;
+                for (i, d, p, fa) in queued.into_iter().rev() {
+                    if i == 0 && begun {
+                        continue;
+                    }
+                    let (xs2, zs2) = self.foot(d, fa);
+                    if (p[0] - pos[0]).abs() * 2.0 <= xs.max(xs2) as f32 * SQ && (p[2] - pos[2]).abs() * 2.0 <= zs.max(zs2) as f32 * SQ {
+                        hit = Some(i);
+                        break;
+                    }
+                }
+                if let Some(i) = hit {
+                    if let Some(x) = self.units.get_mut(&u) {
+                        x.queue.remove(i);
+                    }
+                    return;
+                }
+            }
+        }
         let Some(x) = self.units.get_mut(&u) else { return };
         x.ordered = frame;
         if (opt as c_int) & UNIT_COMMAND_OPTION_SHIFT_KEY == 0 {
@@ -5118,7 +5459,27 @@ impl Play {
             x.queue.push_front(o);
             return;
         }
+        if (opt as c_int) & UNIT_COMMAND_OPTION_ALT_KEY != 0 && matches!(o, Order::Build { .. }) && x.making.is_some() {
+            // a lab's unit put first: after the one it is making, which the engine sets aside and memory finishes first
+            // (not modelled: one unit's time late)
+            let i = x.queue.len().min(1);
+            x.queue.insert(i, o);
+            return;
+        }
+        if (opt as c_int) & UNIT_COMMAND_OPTION_ALT_KEY != 0 && matches!(o, Order::Build { .. }) && x.making.is_none() {
+            x.queue.push_front(o);
+            return;
+        }
         x.queue.push_back(o);
+    }
+
+    /// A recorded game's order put into the unit's queue at `place` at the frame the engine took it (`CMD_INSERT`,
+    /// Recoil `CCommandAI::ExecuteInsert`: before the queue's `place`-th order, or at its end when the queue is shorter).
+    /// At 0 it comes before what the unit works on; further in, the unit's work is kept. vritra1's constructors had 338
+    /// extractors filed this way at places 0-13, a widget ordering each by its own walk; dropped, his 74 extractors
+    /// were left unbuilt in memory
+    pub fn insert_at(&mut self, u: i32, o: Order, at: i32, place: usize) {
+        self.pending.push((u, o, FIRST, at, place));
     }
 
     // ---- the questions --------------------------------------------------------------------------------------------
@@ -5192,7 +5553,8 @@ impl Play {
             }
             "Unit_getBuildingFacing" => n(x.facing as f64),
             "Unit_isActivated" => n(1.0),
-            "Unit_isCloaked" | "Unit_isParalyzed" | "Unit_getStockpile" | "Unit_getStockpileQueued" => n(0.0),
+            "Unit_isCloaked" => n(if x.cloaked { 1.0 } else { 0.0 }),
+            "Unit_isParalyzed" | "Unit_getStockpile" | "Unit_getStockpileQueued" => n(0.0),
             "Unit_getSpeed" => n(df.speed as f64),
             // asked by a hosted BARb: nothing on the map is neutral or being captured here, and no gadget sets a unit's
             // rules params, so each answers the default the AI gave (the engine's for an unset param)
@@ -5607,12 +5969,22 @@ impl Play {
             COMMAND_UNIT_STOP => {
                 let c = &*(data as *const SStopUnitCommand);
                 let frame = self.frame;
+                let mut was = false;
                 if let Some(x) = self.units.get_mut(&c.unitId).filter(|x| x.team == team) {
+                    was = !x.queue.is_empty();
                     x.queue.clear();
                     x.stop(frame);
                     x.let_go(frame);
                     x.reclaim_on = None;
                     x.wreck_on = None;
+                }
+                // a stop on a unit with orders ends in `FinishCommand` with the queue empty, which tells the unit idle in the
+                // same frame (Recoil `CCommandAI::ExecuteStop`): 146 of our 233 stops in v1a76 and 72 of 146 in v1a75 were
+                // followed by `UnitIdle` at the stop's frame (tape `E 7` against the deep capture's `STOP`). Without it, the
+                // Resurrection Bot #2120 stopped by safety at f=19620 waited for a look that never came (the gate's game,
+                // the idle stop at 10:57)
+                if was {
+                    self.ev(team, vec![7.0, c.unitId as f64]);
                 }
                 let _ = CMD_STOP;
             }
@@ -5667,6 +6039,26 @@ impl Play {
                         self.give(c.unitId, o, FIRST | UNIT_COMMAND_OPTION_SHIFT_KEY as i16);
                     }
                 }
+                // BAR's build priority (`unit_builder_priority.lua` `AllowCommand`): a builder or a lab low from now, weighed at the
+                // gadget's next update; set high, its build speed is whole again at once. Taken as it is sent, a frame before
+                // the engine reads it from the net: the gadget's update comes up to six frames after either way
+                if c.cmdId == crate::game::CMD_BAR_PRIORITY && c.params_size >= 1 {
+                    let low = *c.params == 0.0;
+                    let ud = self.units.get(&c.unitId).filter(|x| x.team == team).map(|x| x.def);
+                    let can = ud.is_some_and(|d| self.def(d).build_speed > 0.0);
+                    if can {
+                        let f = self.frame;
+                        let x = self.units.get_mut(&c.unitId).expect("unit");
+                        x.low = low;
+                        if !low {
+                            x.held = false;
+                        }
+                        if low {
+                            let tm = &mut self.teams[team as usize];
+                            tm.prio_due = tm.prio_due.min(f + 1);
+                        }
+                    }
+                }
                 // orders taken out by their ids (`Order::Remove`): by id with alt; a lab's own queue only with control (without,
                 // the orders its new units get, which BARb never asks)
                 let (alt, ctrl) = (c.options as c_int & UNIT_COMMAND_OPTION_ALT_KEY != 0, c.options as c_int & UNIT_COMMAND_OPTION_CONTROL_KEY != 0);
@@ -5713,6 +6105,12 @@ impl Play {
                         self.truth.push(format!("pulse {f} {team} {} {:.0} {:.0} {}", c.unitId, at[0], at[2], kill.len()));
                         self.pulse_hits.extend(kill.into_iter().map(|(e, hp)| (e, c.unitId, hp, -1)));
                         self.pulse_ready.insert(c.unitId, f + (t * FPS) as i32);
+                    }
+                } else if c.cmdId == crate::game::CMD_WANT_CLOAK && c.params_size == 1 {
+                    // BAR's personal cloak (`unit_cloak.lua`): wanted, it goes on at the next slow update it can (`cloaks`)
+                    let on = *c.params != 0.0;
+                    if let Some(x) = self.units.get_mut(&c.unitId).filter(|x| x.team == team) {
+                        x.want_cloak = on;
                     }
                 } else if c.cmdId == crate::game::CMD_UNIT_SET_TARGET && c.params_size == 1 {
                     let t = *c.params as i32;

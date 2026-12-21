@@ -313,6 +313,9 @@ WHY".
     v1a74 ate 13, one Aircraft Plant as soon as it was done, while builders ordered it again).
   - a lab of ours eaten and its kind built again, more than any same-map winner's (`rebought`; owner, 2026-12-19: "stop
     eating labs you're gonna use!!!"; v1a71-v1a76 rebought 4-13, the winners none).
+  - army units dying outmatched where they fought while our whole army outweighed theirs, more than any same-map
+    winner's (`alone`; owner, 2026-12-19: "in the engagements, every unit of yours walks on its own, no coherence -
+    resulting in losses"; the winners 2/42, 0/114, 20/163 army deaths, memory 32-53 of ~170).
   - any decision-gate fault found again in at least half of the game's peers: its batch's other seeds, or the 10 real
     games before it (`recurring`; owner, 2026-12-18: "especially add gates on recurring issues").
 

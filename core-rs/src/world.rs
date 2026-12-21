@@ -64,13 +64,15 @@ pub struct Own {
     pub hit: i32,
     /// the hits it took lately: (frame, damage, attacker)
     pub hits: Vec<(i32, f32, i32)>,
-    /// the hits lately from a shooter out of our sight and radar, placed where the shot came from: (frame, the shooter's
-    /// place, its weapon's reach, damage). The engine sends the direction it was fired from, seen or not
+    /// the hits lately from a shooter out of our sight and radar, placed where the shot came from: (frame, the nearest
+    /// place it can stand, its weapon's reach, damage, the place it fires from). The engine sends the direction it was fired from, seen or not
     /// (`CEngineOutHandler::UnitDamaged`, `attackeeDir`), as a player sees the shot's trail; unseen, it stands at least as
     /// far as our unit's sight and at most its weapon's reach, so the nearest it can be is taken (the most ground under
     /// its fire). Without it a commander shot from the dark read no foe, every cover priced 0 fire, and it 'left' to where
-    /// it stood until dead (owner's games 2026-12-06: armcom #22185, legcom #30774, corcom #26370, `foes=0 dps_in=300-573`)
-    pub heard: Vec<(i32, Vec3, f32, f32)>,
+    /// it stood until dead (owner's games 2026-12-06: armcom #22185, legcom #30774, corcom #26370, `foes=0 dps_in=300-573`).
+    /// The last is the shooter itself, at its weapon's reach along the shot (a unit sent at a target stops once it is in
+    /// range, `CMobileCAI`): the walk off it is read from there (`Brain::safety`)
+    pub heard: Vec<(i32, Vec3, f32, f32, Vec3)>,
     /// cloaked by our order (BAR's personal cloak), paid in energy each second it stays on
     pub cloaked: bool,
     /// the share of it captured by the enemy when last read
@@ -179,6 +181,9 @@ pub struct World {
     /// while it stands (`Brain::own_lists`)
     pub own_gen: u64,
     pub enemies: BTreeMap<i32, Enemy>,
+    /// each enemy commander's last place and frame seen, kept after `enemies` drops it (bounded by their players): a
+    /// player hunting it starts from where it was, not from anywhere
+    pub com_seen: BTreeMap<i32, (Vec3, i32)>,
     /// those of `enemies` out of sight whose last place one of ours has looked at since and found empty (`refresh`): where
     /// they are is not known any more. Let go when seen again or dead
     pub left: std::collections::BTreeSet<i32>,
@@ -195,6 +200,10 @@ pub struct World {
     /// ours 27:00-33:00 and none of them died: an armed unit was never a target of the attack, and the intercept weighs
     /// only what goes for our buildings
     pub took: BTreeMap<i32, (f32, i32)>,
+    /// Our own fire on ours, by the shooter's kind: the metal of ours its shots and blasts hit, and the metal of ours they
+    /// killed (owner, 2026-12-19: "you tend to wreck your own army with a tremor"). Read as an unseen foe until then: a
+    /// hit by ours went to `unseen_hits` and a death by ours was charged to their nearest jammer. One entry a kind
+    pub own_fire: BTreeMap<i32, (f32, f32)>,
     /// each unit of theirs that fired on ours: the last frame it hit or killed one (`damaged`, `own_destroyed`, the
     /// shooter named by the engine). A gun that kills with its first shell leaves no hit on a unit that lives, so its
     /// fire was told to no one: one Goliath #4844 (range 650, every one of our kinds there 280-575) killed 25 of ours,
@@ -203,9 +212,6 @@ pub struct World {
     /// bumped when an enemy is first known or is gone (killed, or a ghost let go): a builder's pick weighs the foes it
     /// knows, and one weighed before is weighed again only when this or another of its inputs changed (`Brain::pick_key`)
     pub enemy_gen: u64,
-    /// bumped when an enemy is first known, read as a kind it was not read as, or gone: what reads only their kinds
-    /// known (`Brain::their_tier`) is worked out again only then. `enemy_gen` misses a dot read for what it is
-    pub kind_gen: u64,
     /// the same for an armed building of theirs (`armed_static`), known, read as one, read as something else or gone, and a
     /// ghost heard: what a spot's hold reads (`memo::Forget::HoldNews`). A solar or an extractor of theirs seen first
     /// raids no spot, and a mobile one seen first or killed is read where it stands at the next news, as its moves are:
@@ -239,6 +245,9 @@ pub struct World {
     /// enemies whose kind was seen this refresh for the first time (id, def, where): their buildings change the
     /// ground (read and emptied by the brain after each refresh)
     pub first_seen: Vec<(i32, i32, Vec3)>,
+    /// the frame each kind of theirs was first known (bounded by their kinds): how long it has had to do what it did
+    /// to us (`job_tower_air` reads its kills against it)
+    pub kind_first: BTreeMap<i32, i32>,
     pub lost_m: f32,
     /// the kinds of ours that died, how many of each: a unit of theirs of such a kind is one of our dead raised or
     /// taken (v1a39: 81 of our 375 deaths were to Blitz, Pawns and Centurions of theirs, 27 extractors among them)
@@ -278,6 +287,11 @@ pub struct World {
     /// our mobile constructors (commander aside) that died: how many, and the seconds they had lived in all
     pub builder_dead: i32,
     pub builder_dead_s: f32,
+    /// the same per kind: how many of each died and the seconds they had lived in all (bounded by the kinds we built).
+    /// One life for every kind read the Construction Aircraft as living as long as the Construction Vehicles while their
+    /// Fighters killed them over our base: the Air Plant made 25 of them to 15:40, 29 constructors dead by then (owner's
+    /// game 2026-12-19, `[ANV-FAC] f=28170 dead=29`, `[ANV-HITB] armfig ... hit armca` from 12:00)
+    pub builder_dead_kind: std::collections::BTreeMap<i32, (i32, f32)>,
     /// the enemies our army's posts and hunts are after, set by the Brain before the read its next round decides on, and
     /// empty at every other read: their places are read, never carried on (`refresh`)
     pub followed: std::collections::BTreeSet<i32>,
@@ -720,7 +734,6 @@ impl World {
             let was = self.known.get(&id).copied().unwrap_or(-1);
             if !self.enemies.contains_key(&id) {
                 self.enemy_gen += 1;
-                self.kind_gen += 1;
                 // a dot whose kind is still unknown is no armed news: nothing that reads `armed_gen` weighs it (a spot's
                 // `defenders` and their army in sight skip an unknown kind), and its kind becomes news when it is read
                 // (below, `Brain::hear_shot`). Counted on first sight, 6 of minute 14's 13 hold news in v1a42 replayed were
@@ -758,6 +771,11 @@ impl World {
             e.seen = f;
             e.radar = !in_los;
             e.los = in_los;
+            // a commander's last place and frame, kept after memory lets it go: where the hunt spreads from
+            // (`Brain::com_hunt`)
+            if defs.get(e.def).is_some_and(|d| d.commander) {
+                self.com_seen.insert(id, (pos, f));
+            }
             if in_los {
                 // what it is, read when it comes into sight; in sight since, it is what it was
                 let held = kept.as_ref().filter(|k| k.def >= 0);
@@ -773,8 +791,8 @@ impl World {
                         self.armed_gen += 1;
                     }
                     if e.def != d {
-                        self.kind_gen += 1;
                         self.first_seen.push((id, d, pos));
+                        self.kind_first.entry(d).or_insert(g.frame);
                         if self.lost_kinds.contains_key(&d) && self.turned.insert(id) {
                             *self.turned_kinds.entry(d).or_default() += 1.0;
                         }
@@ -893,6 +911,7 @@ impl World {
     pub fn enemy_destroyed(&mut self, defs: &Defs, id: i32, frame: i32) {
         self.died.insert(id);
         self.dying.insert(id);
+        self.com_seen.remove(&id);
         self.range_now.remove(&id);
         self.flank.remove(&id);
         self.hit_reach.remove(&id);
@@ -901,7 +920,6 @@ impl World {
         self.fired_on.remove(&id);
         if let Some(e) = self.enemies.remove(&id) {
             self.enemy_gen += 1;
-            self.kind_gen += 1;
             if armed_static(defs, e.def) {
                 self.armed_gen += 1;
             }
@@ -939,6 +957,9 @@ impl World {
                     if d.builder && d.mobile && !d.commander {
                         self.builder_dead += 1;
                         self.builder_dead_s += (g.frame - o.born).max(0) as f32 / 30.0;
+                        let k = self.builder_dead_kind.entry(o.def).or_default();
+                        k.0 += 1;
+                        k.1 += (g.frame - o.born).max(0) as f32 / 30.0;
                     }
                 }
             }
@@ -950,7 +971,12 @@ impl World {
             // killed by a shooter we could not see: charged to the jammer of theirs known nearest it whose circle holds a
             // place it could have fired from, its reach (its kind's when known, else the farthest of the kinds of theirs we
             // know) from where ours died. One death, one look over what we know of them: an event, a few hundred a game
-            let unseen = !self.enemies.get(&attacker).is_some_and(|e| e.los || e.radar);
+            // (killed by ours is own fire, counted for its kind, and no jammer of theirs hid it)
+            let by_ours = self.own.get(&attacker).map(|a| a.def);
+            if let Some(k) = by_ours.filter(|_| o.done) {
+                self.own_fire.entry(k).or_default().1 += defs.get(o.def).map_or(0.0, |d| d.value(defs.e_per_m));
+            }
+            let unseen = by_ours.is_none() && !self.enemies.get(&attacker).is_some_and(|e| e.los || e.radar);
             if o.done && unseen {
                 let reach = defs.get(kd).map(|d| d.range_ground).filter(|r| *r > 0.0).unwrap_or_else(|| {
                     self.enemies
@@ -1015,17 +1041,22 @@ impl World {
             }
             self.aimed_hits.push((pos, f, metal, mobile));
         }
+        // a hit by a shooter of ours (a blast, a stray shell) is not a foe's: counted as own fire, never heard as unseen
+        let by_ours = self.own.get(&attacker).filter(|_| attacker != id).map(|a| a.def);
+        if let Some(k) = by_ours {
+            self.own_fire.entry(k).or_default().0 += metal;
+        }
         if let Some(o) = self.own.get_mut(&id) {
             o.hit = f;
             o.hits.push((f, dmg, attacker));
             if self.enemies.contains_key(&attacker) {
                 self.fired_on.insert(attacker, f);
             }
-            if attacker < 0
+            if by_ours.is_none() && (attacker < 0
                 || !self
                     .enemies
                     .get(&attacker)
-                    .is_some_and(|e| e.los || e.radar)
+                    .is_some_and(|e| e.los || e.radar))
             {
                 // bounded by what is read of it: the longest window a reader asked (`unseen_keep`), in frame order
                 let keep = self.unseen_keep.get();

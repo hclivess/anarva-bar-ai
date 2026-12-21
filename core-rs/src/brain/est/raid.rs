@@ -650,34 +650,80 @@ impl Brain {
         if lead >= self.front_lead(g, ready, raider) {
             ((lead, true), r())
         } else {
-            let mut hit: Vec<(i32, f32)> = Vec::new();
-            for (id, &k) in &self.raiders_hit {
-                if self.world.enemies.contains_key(id) {
-                    match hit.iter_mut().find(|x| x.0 == k) {
-                        Some(x) => x.1 += 1.0,
-                        None => hit.push((k, 1.0)),
-                    }
-                }
-            }
+            let hit = self.behind_raid();
             let hp = hit.iter().filter_map(|&(i, k)| self.def(i).map(|d| k * d.health)).sum();
             ((lead, false), (hit, hp, arrive))
         }
     }
 
-    /// Let go of what is kept behind the tower sites (`behind_cache`, `tower_site`) where a building of ours changed: the
-    /// sites that list it (`id`), and those whose reach `way` enters (its raid road just read, or where it stands). One
-    /// building changes only the sites its own road passes; let go whole at each one, the sites were worked out again
-    /// 14 times in a minute, some 60 of them for 5 kinds of tower (v1a42 replayed, minute 14: `tower.behind` 4,189)
-    pub(crate) fn forget_behind(&self, id: i32, way: &[Vec3]) {
-        let near = |x: u32, z: u32, r: f32| {
-            !way.is_empty()
-                && crate::brain::econ::path_near(way, Vec3::new(f32::from_bits(x), 0.0, f32::from_bits(z))).0 <= r
+    /// The raid behind our front: their raiders that hit ours on our side and live, by kind (`raiders_hit`), the same at
+    /// every place behind it
+    pub(crate) fn behind_raid(&self) -> Vec<(i32, f32)> {
+        let mut hit: Vec<(i32, f32)> = Vec::new();
+        for (id, &k) in &self.raiders_hit {
+            if self.world.enemies.contains_key(id) {
+                match hit.iter_mut().find(|x| x.0 == k) {
+                    Some(x) => x.1 += 1.0,
+                    None => hit.push((k, 1.0)),
+                }
+            }
+        }
+        hit
+    }
+
+    /// One building of ours came, went (`gone`) or got its raid road read (`raid_paths`): its way is taken out of every
+    /// list kept and put in again as it is now, in `raid_way_cache` (by the raid's reach) and in `behind_cache` (by site),
+    /// and the tower sites whose list changed are let go, to be weighed again. The other buildings' ways stand: a
+    /// way is a fact of one building's place and road. Let go whole at each building, every list was worked out again
+    /// from every building at the next site weighed (sims gz_1, gz_2 at 10:00-11:00: `tower.behind` 3,453-3,641 calls a
+    /// game minute, over its limit; sim dbgt_0 11:00-13:00: 389-853 sites a minute let go for a building)
+    pub(crate) fn patch_behind(&self, id: i32, gone: bool) {
+        let paths = self.raid_path_cache.borrow();
+        let path = paths.1.get(&id).filter(|w| !w.is_empty()).map(|w| w.as_slice());
+        let own = (!gone)
+            .then(|| self.world.own.get(&id))
+            .flatten()
+            .and_then(|q| self.def(q.def).filter(|d| !d.mobile).map(|d| (q.pos, d.is_mex())));
+        let way = |r: f32| own.map(|(pos, mex)| self.raid_way_one(id, pos, mex, r, path));
+        // each reach's list: this building's way replaced, one raider stand worked out per reach kept
+        let mut by_reach: Vec<(u32, Option<RaidWay>)> = Vec::new();
+        for r in self.raid_way_cache.keys() {
+            let Some(mut list) = self.raid_way_cache.peek_quiet(&r) else { continue };
+            let w = way(f32::from_bits(r));
+            let v = std::rc::Rc::make_mut(&mut list);
+            v.retain(|x| x.id != id);
+            v.extend(w.clone());
+            self.raid_way_cache.put(r, list);
+            by_reach.push((r, w));
+        }
+        // each site's list: the building's entry taken out, and put in where its way now comes within the reach kept
+        let mut changed: Vec<(u32, u32, u32)> = Vec::new();
+        for k in self.behind_cache.keys() {
+            let Some(c) = self.behind_cache.peek_quiet(&k) else { continue };
+            let w = match by_reach.iter().find(|x| x.0 == k.2) {
+                Some(x) => x.1.clone(),
+                None => way(f32::from_bits(k.2)),
+            };
+            let at = Vec3::new(f32::from_bits(k.0), 0.0, f32::from_bits(k.1));
+            let entry = w.and_then(|w| w.near(at, c.0).map(|near| (w.id, w.spot, near)));
+            let had = c.1.iter().any(|x| x.0 == id);
+            if !had && entry.is_none() {
+                continue;
+            }
+            let mut list: Vec<(i32, f32, f32)> = c.1.iter().filter(|x| x.0 != id).copied().collect();
+            list.extend(entry);
+            self.behind_cache.put(k, std::rc::Rc::new((c.0, list)));
+            changed.push(k);
+        }
+        // the sites whose list changed are weighed again whole, their raid with them: the raid's own inputs (`raid_first`,
+        // `front_lead`) read what stands of ours. Keeping the raid and weighing only what stood behind (sims gz_0-7) is
+        // not settled: it was set against gy_0-3 before BARb played alike each run (`BARb_det`, `--barb-seed`), and gy
+        // itself replayed then went from ahead on all 4 seeds to behind on 3 (gyr_0-3)
+        let keep = |k: &(i32, u32, u32), s: &mut std::rc::Rc<crate::brain::TowerSite>| {
+            !s.ids.1.iter().any(|x| x.0 == id) && !changed.contains(&(k.1, k.2, s.r_raid.to_bits()))
         };
-        self.behind_cache.retain(|k, c| !c.1.iter().any(|x| x.0 == id) && !near(k.0, k.1, c.0 + f32::from_bits(k.2)));
-        self.tower_site.borrow_mut().retain(|k, s| {
-            let reach = self.def(k.0).map_or(0.0, |d| d.range_ground);
-            !s.ids.1.iter().any(|x| x.0 == id) && !near(k.1, k.2, reach + s.r_raid)
-        });
+        self.tower_site.borrow_mut().retain(keep);
+        self.tower_site_was.borrow_mut().1.retain(keep);
     }
 
     /// `raid_first` kept by its inputs (the site, `ready`, `raider`) in `raid_first_cache`: the same site asked again for
@@ -704,6 +750,26 @@ impl Brain {
         )
     }
 
+    /// How a raid reaching `r_raid` comes to one building of ours at `pos` (`mex`: an extractor, with its spot's metal),
+    /// along its raid `path` where it has one: where it stands to fire, the stretch walked up to there, the box of both
+    pub(crate) fn raid_way_one(&self, id: i32, pos: Vec3, mex: bool, r_raid: f32, path: Option<&[Vec3]>) -> RaidWay {
+        let stand = self.raider_stand(pos, r_raid, path);
+        let mut walk: Vec<Vec3> = path.map_or(Vec::new(), |p| p.iter().take_while(|x| x.d2(&pos) > r_raid).copied().collect());
+        // its last step ends where it stands to fire
+        walk.push(stand);
+        let (mut lo, mut hi) = ((stand.x, stand.z), (stand.x, stand.z));
+        for x in &walk {
+            lo = (lo.0.min(x.x), lo.1.min(x.z));
+            hi = (hi.0.max(x.x), hi.1.max(x.z));
+        }
+        let spot = if mex {
+            self.spots.iter().map(|s| (s.pos.d2(&pos), s.metal)).min_by(|x, y| x.0.total_cmp(&y.0)).map_or(0.0, |x| x.1)
+        } else {
+            0.0
+        };
+        RaidWay { id, spot, stand, walk, lo, hi }
+    }
+
     /// How a raid reaching `r_raid` comes to each of our buildings, along its raid path (`raid_paths`) where it has one:
     /// the same for every tower site, worked out once per reach until a building goes up or comes down (rs265 decide
     /// 20:00: `tower.behind_miss=1054/25710` ms, every own building's stand worked out again at each site)
@@ -720,40 +786,7 @@ impl Brain {
             .own
             .values()
             .filter_map(|q| self.def(q.def).filter(|qd| !qd.mobile).map(|qd| (q, qd)))
-            .map(|(q, qd)| {
-                let path = path_of.get(&q.id).map(|p| p.as_slice());
-                let stand = self.raider_stand(q.pos, r_raid, path);
-                let mut walk: Vec<Vec3> = path.map_or(Vec::new(), |p| {
-                    p.iter()
-                        .take_while(|x| x.d2(&q.pos) > r_raid)
-                        .copied()
-                        .collect()
-                });
-                // its last step ends where it stands to fire
-                walk.push(stand);
-                let (mut lo, mut hi) = ((stand.x, stand.z), (stand.x, stand.z));
-                for x in &walk {
-                    lo = (lo.0.min(x.x), lo.1.min(x.z));
-                    hi = (hi.0.max(x.x), hi.1.max(x.z));
-                }
-                let spot = if qd.is_mex() {
-                    self.spots
-                        .iter()
-                        .map(|s| (s.pos.d2(&q.pos), s.metal))
-                        .min_by(|x, y| x.0.total_cmp(&y.0))
-                        .map_or(0.0, |x| x.1)
-                } else {
-                    0.0
-                };
-                RaidWay {
-                    id: q.id,
-                    spot,
-                    stand,
-                    walk,
-                    lo,
-                    hi,
-                }
-            })
+            .map(|(q, qd)| self.raid_way_one(q.id, q.pos, qd.is_mex(), r_raid, path_of.get(&q.id).map(|p| p.as_slice())))
             .collect();
         let ways = std::rc::Rc::new(ways);
         self.raid_way_cache
@@ -813,6 +846,7 @@ impl Brain {
             c.1.clear();
             self.behind_cache.clear();
             self.tower_site.borrow_mut().clear();
+            self.tower_site_was.borrow_mut().1.clear();
         }
         // what stands now and has no way read: a building finished since, or all of them after a move. A way is a fact of
         // the ground between two places; a building put up turns it by at most its own sides (`Ground::change`), so none
@@ -825,17 +859,16 @@ impl Brain {
             .map(|o| (o.id, o.pos))
             .collect();
         let new: Vec<(i32, Vec3)> = goals.iter().filter(|o| !c.1.contains_key(&o.0)).copied().collect();
+        let mut read: Vec<i32> = Vec::new();
         // the field is the one work here, a look the pick counts (`may_miss`); past its share the ways are read next frame
         if !new.is_empty() && (crate::brain::start::walk_kept(self, pt, self.enemy_home) || self.may_miss(crate::brain::FIELD)) {
             let _t = TimeOnDrop::new(self, "raid_paths.miss");
             for &(id, at) in &new {
                 // (none: no ground of the raider's kind joins the two, kept as none)
                 let way = crate::brain::start::walk_way_back(self, g, pt, self.enemy_home, at, 0.0).unwrap_or_default();
-                // what was drawn without it, where it passes
-                self.forget_behind(id, &way);
                 c.1.insert(id, way);
+                read.push(id);
             }
-            self.raid_way_cache.clear();
             g.log(&format!(
                 "[ANV-RPATH] f={} pt={pt} base={:.0},{:.0} read={} kept={} empty={}{}",
                 g.frame,
@@ -847,7 +880,13 @@ impl Brain {
                 if was == Some(key) { "" } else { " moved" }
             ));
         }
-        goals.iter().filter_map(|(id, _)| c.1.get(id).filter(|w| !w.is_empty()).map(|w| (*id, w.clone()))).collect()
+        let out = goals.iter().filter_map(|(id, _)| c.1.get(id).filter(|w| !w.is_empty()).map(|w| (*id, w.clone()))).collect();
+        drop(c);
+        // each road read puts its building's way in, where it passes, in what was drawn without it
+        for id in read {
+            self.patch_behind(id, false);
+        }
+        out
     }
 
     /// Their `them` against our mix: the strength a spot's hold sets ours against, once a frame per raid (`en_cache`)

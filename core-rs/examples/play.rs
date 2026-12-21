@@ -2,7 +2,7 @@
 //!
 //!     cargo run --release --target-dir target/tools3 --example play -- ../runs/e2e003/g00/tape_0.txt \
 //!         ../runs/sim/self01 [--teams 2] [--minutes 8] [--seed 1] [--order-delay N] \
-//!         [--barb <its install>] [--barb-seed N]
+//!         [--barb <its install>] [--barb-seed N] [--recorded <orders file>]
 //!
 //! The tape gives the fixed facts (defs, map, spots, setup). The game is written as the engine writes it: team 0's AI
 //! log in `<out>/g00/infolog.txt` (`[t=..][f=NNNNNNN] Skirmish AI <Anarva>: msg`), so `check_game`, `vs_winners`, `swing`
@@ -41,6 +41,23 @@ fn main() {
     // `data/engine/<version>/AI/Skirmish/BARb/stable`), played behind the same world (`host.rs`): the opponent the real
     // games face, in memory (owner, 2026-12-09: "why do you not play against barb too in memory?")
     let barb_dir: Option<String> = opt("--barb");
+    // `--recorded <orders>`: the last team is a real player's recorded game, their orders frame by frame and no AI
+    // (`tools/recorded_foe.py` writes them; owner, 2026-12-20, issue #152: "replay the game against Liduric ... in your
+    // memory until you defeat him"). A unit is named by team, kind and how many of that kind were begun before it, as
+    // `examples/world_check.rs` names them: a unit the world never built takes no orders
+    let recorded: Option<(String, Vec<(i32, Vec<String>)>)> = opt("--recorded").map(|p| {
+        let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{p}: {e}"));
+        let mut start = String::new();
+        let mut v = Vec::new();
+        for l in text.lines() {
+            if l.starts_with("start ") {
+                start = l.to_string();
+            } else if let Some((f, rest)) = l.split_once(' ') {
+                v.push((f.parse().unwrap_or(0), rest.split_whitespace().map(str::to_string).collect()));
+            }
+        }
+        (start, v)
+    });
     let g00 = format!("{out}/g00");
     std::fs::create_dir_all(&g00).expect("out dir");
 
@@ -169,11 +186,19 @@ fn main() {
             for l in h.files() {
                 eprintln!("BARb file: {l}");
             }
+            // its log before the verdict: a failed start says why in it
+            emit(t, tape::take_log(), &mut logs);
             if r != 0 {
+                for l in logs.iter_mut() {
+                    let _ = std::io::Write::flush(l);
+                }
                 panic!("BARb's start failed ({r})");
             }
-            emit(t, tape::take_log(), &mut logs);
             barb = Some(h);
+            continue;
+        }
+        // the recorded player has no brain: their orders come from the record (below)
+        if recorded.is_some() && t == teams - 1 {
             continue;
         }
         let cb = tape::open_world(id, shared.clone());
@@ -201,7 +226,18 @@ fn main() {
         let name = if side.eq_ignore_ascii_case("armada") { "armcom" } else if side.eq_ignore_ascii_case("legion") { "legcom" } else { "corcom" };
         coms.push(w.borrow_mut().def_named(name).unwrap_or(0));
     }
+    if let Some((start, _)) = &recorded {
+        // their commander, where the record put it
+        let q: Vec<&str> = start.split_whitespace().collect();
+        let d = w.borrow_mut().def_named(q[2]).unwrap_or_else(|| panic!("no def {}", q[2]));
+        coms.push(d);
+        w.borrow_mut().start_at(teams - 1, [q[3].parse().unwrap_or(0.0), 0.0, q[4].parse().unwrap_or(0.0)]);
+    }
     w.borrow_mut().spawn_commanders(&coms);
+    // the recorded player's units in the world: (team, kind, nth) -> unit, from the world's `born` lines
+    let mut rec_ids: std::collections::BTreeMap<(String, String, usize), i32> = Default::default();
+    let mut rec_n: std::collections::BTreeMap<(String, String), usize> = Default::default();
+    let (mut rec_read, mut rec_i, mut rec_lost, mut rec_given) = (0usize, 0usize, 0u64, 0u64);
     let deliver = |ais: &mut Vec<(SkirmishAI::game::Game, SkirmishAI::brain::Brain)>,
                    logs: &mut Logs,
                    emit: &mut dyn FnMut(usize, Vec<String>, &mut Logs),
@@ -296,7 +332,7 @@ fn main() {
         let f_next = ais.iter().map(|(_, b)| b.due(from)).min().unwrap_or(i32::MAX).min(wd).min(sec).min(last).max(from);
         // `ANV_EVERY`: every frame an update, for checking that the jumps skip only updates that do nothing
         // BARb runs on every frame's update, as the engine calls it
-        let f_next = if every || barb.is_some() { from } else { f_next };
+        let f_next = if every || barb.is_some() || recorded.is_some() { from } else { f_next };
         f = f_next;
         stops += 1;
         {
@@ -308,6 +344,76 @@ fn main() {
         }
         let t0 = std::time::Instant::now();
         w.borrow_mut().advance_to(f - 1);
+        if let Some((_, orders)) = &recorded {
+            let mut p = w.borrow_mut();
+            for l in &p.truth[rec_read..] {
+                let q: Vec<&str> = l.split_whitespace().collect();
+                if q.first() == Some(&"born") && q.len() > 4 {
+                    let k = (q[2].to_string(), q[4].to_string());
+                    let n = rec_n.entry(k.clone()).or_insert(0);
+                    rec_ids.insert((k.0, k.1, *n), q[3].parse().unwrap_or(-1));
+                    *n += 1;
+                }
+            }
+            rec_read = p.truth.len();
+            while rec_i < orders.len() && orders[rec_i].0 <= f {
+                let q: Vec<&str> = orders[rec_i].1.iter().map(String::as_str).collect();
+                rec_i += 1;
+                let unit = |q: &[&str]| rec_ids.get(&(q[0].to_string(), q[1].to_string(), q[2].parse().unwrap_or(0))).copied();
+                let at = |q: &[&str]| [q[0].parse().unwrap_or(0.0f32), 0.0, q[1].parse().unwrap_or(0.0f32)];
+                let Some(u) = unit(&q) else {
+                    rec_lost += 1;
+                    continue;
+                };
+                let mut opt: i16 = q[4].parse().unwrap_or(0);
+                let mut r = &q[5..];
+                // an order put into the queue at a place (`CMD_INSERT`): `insert <place> <what> ...`
+                let first = q[3] == "insert";
+                let what = if first { r[0] } else { q[3] };
+                let place: usize = if first { opt.max(0) as usize } else { 0 };
+                if first {
+                    opt = 0;
+                    r = &r[1..];
+                }
+                let o = match what {
+                    "idlemode" => {
+                        p.passes_on(u);
+                        continue;
+                    }
+                    "repeat" => {
+                        p.repeat_on(u, r.first() == Some(&"1"));
+                        continue;
+                    }
+                    // a lab's order carries no place (`corcv  0 0`): the world builds it in the yard
+                    "build" => {
+                        let pos = if r.len() >= 3 { at(&r[1..]) } else { [0.0; 3] };
+                        let facing = r.get(3).and_then(|v| v.parse().ok()).unwrap_or(0);
+                        p.def_named(r[0]).map(|d| play::Order::Build { def: d, pos, facing })
+                    }
+                    "move" => Some(play::Order::Move(at(r))),
+                    "fight" => Some(play::Order::Fight(at(r))),
+                    "patrol" => Some(play::Order::Patrol(at(r))),
+                    "wait" => Some(play::Order::Wait),
+                    "remove" => Some(play::Order::Remove(r.iter().filter_map(|v| v.parse().ok()).collect())),
+                    "guard" => unit(r).map(play::Order::Guard),
+                    "repair" => unit(r).map(play::Order::Repair),
+                    "attack" => unit(r).map(play::Order::Attack),
+                    "reclaim" => unit(r).map(play::Order::Reclaim),
+                    _ => None,
+                };
+                match o {
+                    Some(o) if first => {
+                        p.insert_at(u, o, f, place);
+                        rec_given += 1;
+                    }
+                    Some(o) => {
+                        p.order_at(u, o, opt, f);
+                        rec_given += 1;
+                    }
+                    None => rec_lost += 1,
+                }
+            }
+        }
         let t1 = std::time::Instant::now();
         deliver(&mut ais, &mut logs, &mut emit, Some(f), true, &barb);
         let t2 = std::time::Instant::now();
@@ -725,7 +831,15 @@ fn main() {
     let _ = writeln!(summary, "energy shots took, by team: {shots:.0?}");
     eprintln!("energy shots took, by team: {shots:.0?}");
     let _ = writeln!(summary, "unanswered questions: {:?}", p.misses);
+    if recorded.is_some() {
+        let l = format!("recorded orders: {rec_given} given, {rec_lost} to or at a unit this world doesn't have");
+        println!("{l}");
+        let _ = writeln!(summary, "{l}");
+    }
     for t in 0..teams {
+        if recorded.is_some() && t == teams - 1 {
+            continue;
+        }
         let (m, first) = tape::misses(t as i32);
         let _ = writeln!(summary, "wall: updates {t_upd:.2} s, world steps {t_step:.2} s, events {t_ev:.2} s");
     eprintln!("wall: updates {t_upd:.2} s, world steps {t_step:.2} s, events {t_ev:.2} s");

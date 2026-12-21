@@ -554,6 +554,9 @@ impl Brain {
             .army
             .members
             .iter()
+            // the body alone: a member away on a raid, a hunt or a look takes the jammer with it, off on its own across
+            // the map (owner, 2026-12-19: "your mobile jammers seem to wander radomly")
+            .filter(|m| !self.army.away(m))
             .filter_map(|m| self.world.own.get(m).and_then(|o| self.def(o.def).map(|d| (*m, o.pos, d.cost_m))))
             .collect();
         let all: f32 = open.iter().map(|m| m.2).sum();
@@ -591,9 +594,16 @@ impl Brain {
         g.log(&format!("[ANV-JAMMER] f={} #{u} walks with #{m} of {}, hides {hides:.2} of the army", g.frame, self.army.members.len()));
     }
 
-    /// An army member joined: a jammer of ours that walks with no one goes with it.
+    /// An army member joined, or members left the body (a raid party, a hunt, a look): a jammer of ours that walks with
+    /// no one, or with a member now away, goes with the body. One whose member stayed keeps it.
     pub(crate) fn jams_join(&mut self, g: &mut Game) {
-        let idle: Vec<i32> = self.army.jams.iter().filter(|j| !self.army.jam_to.contains_key(j)).copied().collect();
+        let idle: Vec<i32> = self
+            .army
+            .jams
+            .iter()
+            .filter(|j| self.army.jam_to.get(j).is_none_or(|t| self.army.away(&t.0)))
+            .copied()
+            .collect();
         for j in idle {
             self.jam_follow(g, j);
         }

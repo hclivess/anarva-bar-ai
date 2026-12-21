@@ -58,7 +58,10 @@ def main():
     D = {n: (cm or 0, r or 0, a, st, b) for n, cm, r, a, st, b in
          db.execute("select name,cost_m,range,armed,static,builder from unitdefs")}
     us = arg("--us", None)
-    truth = os.path.join(rid, "truth.txt") if os.path.isdir(rid) else rid if rid.endswith("truth.txt") else None
+    # a memory game's folder at any depth: `runs/sim/<name>`, `<name>/g00` or `<name>/g00/g00`, where play.rs writes it
+    truth = next((os.path.join(d, "truth.txt") for d in (rid, os.path.join(rid, "g00"), os.path.join(rid, "g00", "g00"))
+                  if os.path.isfile(os.path.join(d, "truth.txt"))), None) if os.path.isdir(rid) \
+        else rid if rid.endswith("truth.txt") else None
     # a unit killed before it was finished is a frame: what was put into it is in neither record, so it is counted apart,
     # as trade.py counts it (sim jq3: 9 Bulldog frames read as 9,000 metal lost at cost); `done` holds the finish frame
     unit, pos, dmg, done = {}, collections.defaultdict(dict), [], {}
@@ -164,7 +167,8 @@ def main():
             stat[S]["outnum"] += 1
             if mine > theirs:
                 stat[S]["alone"] += 1
-    # turned damage, unanswered damage, outranging
+    # turned damage, unanswered damage, outranging; the outranged damage by (their kind, our kind), the largest printed
+    out_by = {"us": collections.Counter(), "them": collections.Counter()}
     for s, a, v, x in dmg:
         if v not in unit or a not in unit:
             continue
@@ -186,6 +190,8 @@ def main():
                 reach = me and any(w in unit and unit[w][1] != unit[v][1] and (fighter(w) or not only) and math.hypot(p[0] - me[0], p[1] - me[1]) <= rv
                                    for w, p in here.items())
                 stat[S]["unans_in" if reach else "unans_out"] += x
+                if not reach:
+                    out_by[S][(unit[a][0], unit[v][0])] += x
     # hurt fighters: first second under a third of health
     hurt = {}
     for s in sorted(pos):
@@ -252,6 +258,12 @@ def main():
     for name, f in rows:
         print(f"  {name:52s} {f('us'):>8s} {f('them'):>8s}")
     n = int(arg("--fights", "8"))
+    for S, who, other in (("us", "ours", "theirs"), ("them", "theirs", "ours")):
+        top = out_by[S].most_common(6)
+        if top:
+            print(f"\nOUTRANGED, {who} hit with none of {other} in reach, by hitter -> hit (damage):")
+            for (a, v), x in top:
+                print(f"  {a:>10} -> {v:<10} {x:8.0f}")
     print(f"\nFIGHTS, largest by metal lost (of {len(fights)}): start, place, fighters us/them (late), metal lost us/them")
     for F in sorted(fights, key=lambda F: -(F["lost"]["us"] + F["lost"]["them"]))[:n]:
         w = F["who"]

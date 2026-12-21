@@ -388,7 +388,7 @@ pub struct Brain {
     /// Turret site was flood-filled 15 times a search, 10 ms each, 20-odd searches in a row with the base unchanged (vs99
     /// replayed 11:00-16:00: 1,026 ms of site searches at 15:00, `found=Some((1672, 3768))` every time). Bounded by the
     /// sites tried about the grounds we hold
-    pub wall_seen: std::cell::RefCell<(u64, Vec<site::Rect2>, std::collections::HashMap<(u64, [u32; 4]), (bool, site::Rect2, Option<site::WallRead>)>)>,
+    pub wall_seen: std::cell::RefCell<(u64, Vec<site::Rect2>, crate::det::HashMap<(u64, [u32; 4]), (bool, site::Rect2, Option<site::WallRead>)>)>,
     /// per (def, x, z, facing), with the radius it was searched to (`build_site`)
     pub site_cache: memo::Memo<SiteKey, (f32, Option<Vec3>)>,
     /// the engine's closest build sites kept past their frame, each with the frame it was found: valid while nothing
@@ -403,7 +403,7 @@ pub struct Brain {
     /// `site_keep`). Kept by the point searched from only, a builder a step away searched the map again for the none it
     /// had: vs105 f=29821, the Advanced Fusion, Experimental Gantry and the rest from (1377,3694), 5 searches, 28 ms
     /// of engine time live. Bounded by the kinds
-    pub site_none: std::cell::RefCell<std::collections::HashSet<(i32, i32)>>,
+    pub site_none: std::cell::RefCell<crate::det::HashSet<(i32, i32)>>,
     /// the economy read this frame, its baseline forecast run once (`eco`): every decision of the frame reads the same
     /// count, none runs it again
     pub eco_at: std::cell::RefCell<Option<(i32, econ::Eco)>>,
@@ -532,7 +532,7 @@ pub struct Brain {
     /// what the tower sites were weighed on: our base (`tower_gen`) and the enemy's fighters seen (`enemy_mix`). Where a
     /// tower pays is the base's decision, not the asking builder's: weighed again only when one of them changed, never
     /// at each builder's pick (vs113 sim 0:00-33:29: 12,792 tower weighings, 345,141 raid forecasts, cleared per pick)
-    pub tower_inputs: std::cell::RefCell<Option<(u64, u64, Vec<(i32, f32)>)>>,
+    pub tower_inputs: std::cell::RefCell<Option<(u64, u64, Vec<(i32, f32)>, f32)>>,
     /// the army tick's run cut short, its passes taken this tick and in the last (and the tick), and the runs cut
     pub army_run: Option<crate::brain::army::ArmyRun>,
     pub army_passes: (i64, i64, i32),
@@ -563,7 +563,7 @@ pub struct Brain {
     /// `dps_vs` by (shooter, mix), under the stamp of everything else it reads (their energy income and store, the
     /// group spacing, the shots measured): emptied when the stamp moves. Every spot's retake asked each kind's dps
     /// against the same raid again (rs266 31:00 replayed: `rt.force=19/381` ms of a 45 ms frame)
-    pub dps_cache: memo::Memo<(i32, bool, Vec<(i32, u32)>), (f32, f32, std::rc::Rc<[(f32, f32, f32, i32)]>)>,
+    pub dps_cache: memo::Memo<(i32, bool, Vec<(i32, u32)>), (crate::brain::army::MixSum, std::rc::Rc<[(f32, f32, f32, f32, i32)]>)>,
     /// the stamp `dps_cache` turns by: their energy income and store, the group spacing (bits), the shots measured
     pub dps_gen: memo::Gen<(u32, u32, u32, u64)>,
     /// bumped when any side's spacing moves (`group_spacing`): the dps cache's stamp
@@ -658,7 +658,10 @@ pub struct Brain {
     /// per frame: one more of a fighter def, at its own cost, against the army as seen this frame (`fighter_value`)
     pub fighter_vals: memo::Memo<i32, f32>,
     /// `lab_output_value`'s fighters of a metal and energy in a lab's kinds (lab def, metal, energy, metal price, store room, span:
-    /// the lab builds no more than the span lets it)
+    /// the lab builds no more than the span lets it).
+    /// Held for the engine's update (`Forget::Update`), as every decision's weights are: forgotten each frame they were
+    /// worked out again for picks a frame apart that act at the same update's end (sim gt_2 15:00: `lab.out=1182/1606`
+    /// ms/calls, 570 ms of it these fighters' forces; `lab.split` 3,562 misses a game minute, over the 2,160 a part)
     pub fight_of_cache: memo::Memo<(i32, u32, u32, u32, u32, u32), (f32, i32)>,
     /// the lab kind the plan chose for the first lab site (its def) and the enemy kinds it was chosen against
     /// (`their_kinds_sig`): kept until a kind of theirs is seen that was not, so the kind is decided once and carried out
@@ -673,16 +676,24 @@ pub struct Brain {
     /// each standing lab's next unit's draw as its pick read it: from when, what it frees a second, at what power
     /// (`lab_picks`), for command's booking of the unit it gives (`next_phase`); one per lab, dropped with the lab
     pub lab_when: std::cell::RefCell<BTreeMap<i32, (f32, f32, f32)>>,
-    /// a fighter kind's force value at a whole count, for the frame (`lab_output_value`)
+    /// a fighter kind's force value at a whole count, for the update (`lab_output_value`, `fight_of_cache`)
     pub whole_force_cache: memo::Memo<(i32, i32), (f32, f32)>,
-    /// `split_value` per (lab, constructor, fighter, metal, energy, span, jobs), for the frame
+    /// `split_value` per (lab, constructor, fighter, metal, energy, span, jobs), for the update (`fight_of_cache`)
     pub split_cache: memo::Memo<(i32, i32, i32, u32, u32, u32, u32), (f32, usize, usize, i32)>,
+    /// The hunts' fights: each side's strength on the other (`force_of`) by `dps_vs`'s stamp and the two lists of kinds
+    /// and numbers, kept while in use (`hunt`)
+    pub hunt_fights: memo::Memo<((u32, u32, u32, u64), Vec<(i32, u32)>, Vec<(i32, u32)>), (f32, f32)>,
+    /// `lab_output_value` per (lab, site, metal, energy, span, metal price, store room), for the update
+    pub lab_out_cache: memo::Memo<(i32, u32, u32, u32, u32, u32, u32, u32), f32>,
+    /// `did_parts` by kind, for the frame
+    pub did_cache: memo::Memo<i32, (f32, Vec<(i32, f32, f32, f32, f32, f32)>)>,
     /// Each lab's fighter beside each constructor kind, by the split's own measure (`split_value`), until the news
-    /// keyed by their tier (`their_tier`) too: a fighter outclassed is never the split's (`outclassed`)
-    pub split_fighter: memo::Memo<(i32, i32, u32), i32>,
-    /// Their tier, the highest of their armed units ever seen, as of the count of changes to their kinds known
-    /// (`kind_gen`): `(gen, tier)`, worked out again only when an enemy is seen, read for what it is, or gone
-    pub their_tier: std::cell::Cell<(u64, f32)>,
+    pub split_fighter: memo::Memo<(i32, i32), i32>,
+    /// When a foe reaches a reclaim stand and when our guns do (`reclaim_best`), by the stand's size and cell, for the
+    /// update: kept for one pick alone, the 2 picks of an update asked each stand again (seed 1 of the gate's game
+    /// against BARb_det to 22:00, 2026-12-21: minute 21, 148 picks in 78 updates, 2,101 stands; `reclaim.foe` over its
+    /// limit in 7-14 minutes of each of the 4 seeds, hf_0-3)
+    pub reclaim_reach: memo::Memo<(u32, i32, i32), (f32, f32)>,
     /// A lab kind's search radius about home: four build distances of the farthest-reaching builder kind that can put it
     /// up (a def fact, read once a kind)
     pub lab_reach: std::cell::RefCell<BTreeMap<i32, f32>>,
@@ -700,6 +711,9 @@ pub struct Brain {
     /// When our own best order puts our first lab up, in seconds of the game: the mirror of when theirs can be (econ.rs
     /// `their_first`); the last such plan once ours stands
     pub plan_lab: std::cell::Cell<Option<f32>>,
+    /// The seconds our best order walks before its lab is up, set with `plan_lab`: the mirror of how far their commander
+    /// walks from its start before it lays theirs (`their_lab_walk`)
+    pub plan_walk: std::cell::Cell<Option<f32>>,
     /// the frame `plan_lab` was first set: the plan made then was weighed with no clock of theirs (`Plan::blind`)
     pub plan_lab_first: std::cell::Cell<Option<i32>>,
     /// the pace (metal a second) our last plan's lab made fighters at: their lab's after their first fighter, as their
@@ -774,6 +788,12 @@ pub struct Brain {
     /// lab -> its next unit, queued behind the one in its yard (as `fac_order`, which it becomes when that one is done):
     /// chosen once the lab has begun the one before (`factories`), so the forecast holds its draw a unit ahead
     pub fac_next: BTreeMap<i32, (i32, i32, f32)>,
+    /// the builders and labs we set on BAR's low build priority (`Brain::priorities`): they build only from what the high
+    /// ones leave
+    pub low: std::collections::BTreeSet<i32>,
+    /// each builder's and lab's work at the switch's last decision (`Brain::priorities`): unit, the kind it builds, the
+    /// frame or lab it works. A unit's switch is decided again only when its entry changes
+    pub prio_key: Option<Vec<(i32, i32, i64)>>,
     /// lab -> (the unit it builds now, the frame its last unit was done or -1, the frames between a unit done and the
     /// next begun summed, how many): the lab's gap between units, measured from its own units' events (`on_created`,
     /// `on_finished`); the economy model draws a lab and its helpers only while a unit is under way (`sim_state_ix`).
@@ -908,11 +928,22 @@ pub struct Brain {
     /// and 49), each of the 4,001 posts forecast as a win
     pub post_book: std::cell::RefCell<BTreeMap<i32, (BTreeSet<i32>, f32)>>,
     /// each tower site's raid and what stands behind it, by (tower kind, site): kept while their raiders
-    /// that hit ours (`raid_gen`) are the same. A building of ours that comes or goes lets go of the sites its road passes
-    /// (`forget_behind`); the sites at the front, whose raid is the forecast, go at every change (`tower_inputs`)
+    /// that hit ours (`raid_gen`) are the same. A building of ours that comes or goes lets go of the sites whose list behind them changed
+    /// (`patch_behind`); the sites at the front, whose raid is the forecast, go at every change (`tower_inputs`)
     pub tower_site: std::cell::RefCell<crate::det::HashMap<(i32, u32, u32), std::rc::Rc<TowerSite>>>,
     /// the `raid_gen` the kept sites were weighed at
     pub tower_site_raid: std::cell::Cell<u64>,
+    /// the kinds of the raid behind our front the kept sites were weighed against (`behind_raid`): those sites go when
+    /// they change, not with each raider's hit or death
+    pub tower_site_kinds: std::cell::RefCell<Vec<i32>>,
+    /// the sites behind our front weighed against the kinds before the last change, and those kinds: put back when the
+    /// raid behind turns back to them, let go at the next change. Each change let them go, and the kinds behind flipped
+    /// to Pawns and back, none and back: 6 changes in minute 12 threw away 1,855 sites, two of three of every drop, each
+    /// weighed again (the gate's game in memory against BARb_det, seed 0, 2026-12-21: `tower.raid` 2,844 a game
+    /// minute, the lean stop on all 4 seeds). Their raid hangs on the kinds alone (`behind`), so the sites put aside are
+    /// let go with the same news as the kept ones: what stands behind them (`patch_behind`), a lead crossing the front,
+    /// their base (`raid_ways`)
+    pub tower_site_was: std::cell::RefCell<(Vec<i32>, crate::det::HashMap<(i32, u32, u32), std::rc::Rc<TowerSite>>)>,
     /// bumped when a raider of theirs first hits what doesn't fight back, or one that did dies (`raiders_hit`)
     pub raid_gen: u64,
     /// what a helper's (or a builder that found nothing's) last weighing read (`pick_key`): it is weighed again when that
@@ -1189,7 +1220,7 @@ pub struct TowerSite {
     pub lead: (f32, bool),
     /// its raid is one more like their last raider, none being here now (`Brain::raid_last`): weighed at its chance
     pub next: bool,
-    /// the raid's reach, and the buildings behind the site (`behind_cache`): what lets it go (`forget_behind`)
+    /// the raid's reach, and the buildings behind the site (`behind_cache`): what lets it go (`patch_behind`)
     pub r_raid: f32,
     pub ids: std::rc::Rc<(f32, Vec<(i32, f32, f32)>)>,
     pub raid: Vec<(i32, f32)>,
@@ -1197,6 +1228,9 @@ pub struct TowerSite {
     pub vs_raid: Vec<(i32, f32)>,
     pub worth: f32,
     pub have: crate::brain::army::Force,
+    /// the armed buildings of ours in its reach, by kind: what `have` is made of, read again against a raid of the same
+    /// kinds and other numbers behind the front
+    pub armed: Vec<i32>,
     pub hp: f32,
     pub covered: i32,
     pub stands: Vec<(i32, f32)>,
@@ -1632,6 +1666,8 @@ impl Brain {
             post_book: Default::default(),
             tower_site: Default::default(),
             tower_site_raid: Default::default(),
+            tower_site_kinds: Default::default(),
+            tower_site_was: Default::default(),
             raid_gen: 0,
             weighed_on: Default::default(),
             epoch: -1,
@@ -1655,18 +1691,21 @@ impl Brain {
             feats_frame: Default::default(),
             cv_open: memo::Memo::new("cv_open", memo::Forget::Frame),
             fighter_vals: memo::Memo::new("fighter_vals", memo::Forget::Frame),
-            fight_of_cache: memo::Memo::new("fight_of_cache", memo::Forget::Frame),
+            fight_of_cache: memo::Memo::new("fight_of_cache", memo::Forget::Update),
             lab_kind: Default::default(),
             e_late: Default::default(),
             e_round: std::cell::RefCell::new((-1, Vec::new())),
             lab_when: Default::default(),
-            whole_force_cache: memo::Memo::new("whole_force_cache", memo::Forget::Frame),
-            split_cache: memo::Memo::new("split_cache", memo::Forget::Frame),
+            whole_force_cache: memo::Memo::new("whole_force_cache", memo::Forget::Update),
+            split_cache: memo::Memo::new("split_cache", memo::Forget::Update),
+            lab_out_cache: memo::Memo::new("lab_out_cache", memo::Forget::Update),
+            hunt_fights: memo::Memo::new("hunt_fights", memo::Forget::Unused),
+            did_cache: memo::Memo::new("did_cache", memo::Forget::Frame),
             // not at a claim: a claim takes one spot from the constructors' stream and changes no fighter's trade against
             // their reply. Forgotten at every claim, each builder's pick weighed every fighter of every lab again (v1a04
             // replayed 32:00: `lab.fighter` 907 misses and `lab.split` 13,866 a game minute for 217 picks)
             split_fighter: memo::Memo::new("split_fighter", memo::Forget::SpotNews),
-            their_tier: std::cell::Cell::new((u64::MAX, 0.0)),
+            reclaim_reach: memo::Memo::new("reclaim_reach", memo::Forget::Update),
             lab_reach: Default::default(),
             split_note: Default::default(),
             spot_hold_cache: memo::Memo::new("spot_hold_cache", memo::Forget::SpotNews),
@@ -1677,6 +1716,7 @@ impl Brain {
             force_cache: Default::default(),
             met_cache: Default::default(),
             plan_lab: Default::default(),
+            plan_walk: Default::default(),
             plan_lab_first: Default::default(),
             plan_pace: Default::default(),
             plan_army: Default::default(),
@@ -1704,6 +1744,8 @@ impl Brain {
             now: 0.0,
             fac_order: BTreeMap::new(),
             fac_next: BTreeMap::new(),
+            low: Default::default(),
+            prio_key: None,
             lab_gap: BTreeMap::new(),
             lab_prey: BTreeMap::new(),
             help_end: BTreeMap::new(),
@@ -1901,6 +1943,26 @@ impl Brain {
                 .collect();
             g.log(&format!("[ANV-THEIRSTART] likeliest: {}", top.join(" ")));
             g.log(&format!("[ANV-THEIRSTART] box centre ({:.0},{:.0}) assumed start ({:.0},{:.0}) v={v:.0} cands={n}", theirs.center().x, theirs.center().z, b.enemy_home.x, b.enemy_home.z));
+        }
+        // a start the script places is no guess: every player saw their commander's marker before the game, and the first
+        // scout looks there. Guessed with no box at all, their home was the map's centre: the puppet of Liduric's game
+        // (runs/puppet/lid_g1, Comet Catcher, starts set before the game, no boxes) sent its first Tick to (4096,3072)
+        // at 1:41 while Liduric stood at (6899,684), and the owner watched it go "in the middle of the map"
+        let mut placed: Vec<(i32, Vec3)> = b
+            .setup
+            .starts
+            .iter()
+            .filter(|(t, _)| b.setup.team_ally.get(t).is_some_and(|&a| a != g.ally))
+            .map(|(&t, &(x, z))| (t, Vec3::new(x, g.elevation(x, z), z)))
+            .collect();
+        placed.sort_by_key(|p| p.0);
+        if !placed.is_empty() {
+            b.their_starts = placed.iter().map(|&(_, p)| (1.0, p)).collect();
+            b.enemy_home = placed[0].1;
+            g.log(&format!(
+                "[ANV-THEIRSTART] placed before the game: {}",
+                placed.iter().map(|(t, p)| format!("team {t} ({:.0},{:.0})", p.x, p.z)).collect::<Vec<_>>().join(" ")
+            ));
         }
         b
     }
@@ -2700,6 +2762,20 @@ impl Brain {
             })
             .map(|e| e.id)
             .collect();
+        // a remembered building is gone when its whole body lies in our sight now and we don't see it: it can't have
+        // walked, so a look at its spot says it all, as the engine's ghost of it goes when sight comes back (`CUnit` ghosts,
+        // `LOS_PREVLOS`). Kept for mobile units only, an extractor of Liduric's our Stumpy killed from outside its sight
+        // (dead at f=17306, no `EnemyDestroyed` reached us) was the army's target from 20:00 to 30:00 while 500 of ours stood
+        // on its spot, `attack kept (4256,5376) here=0 approach=0` (lid_7, liduric1 replayed in memory)
+        let built_gone: Vec<i32> = self
+            .world
+            .enemies
+            .values()
+            .filter(|e| !e.los && e.id >= 0)
+            .filter_map(|e| self.def(e.def).filter(|d| !d.mobile).map(|d| (e, d.radius)))
+            .filter(|(e, r)| eyes.iter().any(|(p, los)| p.d2(&e.pos) + r <= *los))
+            .map(|(e, _)| e.id)
+            .collect();
         // their commander is one unit, known to exist: remembered at a spot we look at now and not there, the memory is
         // wrong and is dropped, and it stands at their start until seen again. Skipped only while the spot is in sight,
         // the memory came back each time our army walked off, and the army's target flipped every 2-4 s between it and
@@ -2713,7 +2789,7 @@ impl Brain {
             .filter(|e| eyes.iter().any(|(p, los)| p.d2(&e.pos) <= *los))
             .map(|e| e.id)
             .collect();
-        for id in gone.into_iter().chain(com_gone) {
+        for id in gone.into_iter().chain(built_gone).chain(com_gone) {
             if self
                 .world
                 .enemies
@@ -3916,14 +3992,19 @@ impl Brain {
 
     /// How far their commander walks from its start before it lays its first lab: their first lab stands within its
     /// build reach of where it then stands, not of its start. A player reads the opponent's opening by their own: their
-    /// lab is laid no sooner than our best order lays ours (`plan_lab`, less the lab's build: taken whole, as the
-    /// longest walk it allows), at their commander's pace. Taken as the start's build reach alone, a look that held
-    /// (6916,652) with its 145 around it and saw nothing ruled out their real start (6899,684) at 2:58: their commander
-    /// had walked to (7107,738) and its Vehicle Plant stood ~290 from its start, outside the look (sim yd3 on the v1a57
-    /// tape, f=5355); in sim jq3 their lab stood 344 from its start. No plan yet, no start is ruled out
+    /// commander walks as far as our best order walks before its lab is up (`plan_walk`), at their commander's pace.
+    /// Taken as the start's build reach alone, a look that held (6916,652) with its 145 around it and saw nothing ruled
+    /// out their real start (6899,684) at 2:58: their commander had walked to (7107,738) and its Vehicle Plant stood ~290
+    /// from its start, outside the look (sim yd3 on the v1a57 tape, f=5355); in sim jq3 their lab stood 344 from its
+    /// start. Taken as their pace over the whole time to our lab (`plan_lab`, walks and builds, ~4,300 for a Cortex
+    /// commander at 1:56), no look short of that could rule out any start: a Rover ended at (888,2447) 2 from the
+    /// likeliest start with 635 of sight, saw Cortex extractors and a radar and no lab, and was sent back to the same
+    /// point five times until 8:30 (sims cc_prio4_1/3 against the recorded Liduric, whose lab stood far from there;
+    /// owner, 2026-12-20: "you patrol it back into the middle, back and forth, without any reaction"). No plan yet, no
+    /// start is ruled out
     pub(crate) fn their_lab_walk(&self) -> f32 {
         let speed = self.defs.get(self.their_com).map_or(0.0, |c| c.speed);
-        self.plan_lab.get().map_or(f32::INFINITY, |t| speed * t)
+        self.plan_walk.get().map_or(f32::INFINITY, |t| speed * t)
     }
 
     /// Every start of theirs a new look rules out, logged once (`[ANV-RULED]`): the stop gate `ruledout` reads it
@@ -3972,7 +4053,8 @@ impl Brain {
         if !b.is_empty() {
             let n = b.len() as f32;
             let s = b.iter().fold(Vec3::default(), |a, p| a.add(p));
-            self.enemy_home = s.scale(1.0 / n);
+            let nh = s.scale(1.0 / n);
+            self.enemy_home = nh;
             return;
         }
         let reach = self
@@ -4023,10 +4105,11 @@ impl Brain {
             let near: Vec<&(Vec3, f32)> = st.iter().filter(|(p, _)| p.d2(&top) <= reach).collect();
             let w: f32 = near.iter().map(|(_, c)| c).sum();
             if w > 0.0 {
-                self.enemy_home = near
+                let nh = near
                     .iter()
                     .fold(Vec3::default(), |a, (p, c)| a.add(&p.scale(*c)))
                     .scale(1.0 / w);
+                self.enemy_home = nh;
                 return;
             }
         }
@@ -4049,7 +4132,16 @@ impl Brain {
         } else {
             self.their_starts.iter().find(|(_, p)| open(p))
         };
-        if let Some(&(_, p)) = pick {
+        if let Some(&(_, mut p)) = pick {
+            // a start is a guess good to their commander's build reach (their first lab stands within it of where it
+            // walked, above), so a new pick within that reach of the guess held says nothing new and the guess stands.
+            // Taken each time, it tipped between neighbouring starts one reach apart as each building of theirs was
+            // seen, and every tip let go every raid way, list behind and tower site (`raid_paths`): sim dx_3 (seed 3,
+            // no lab of theirs seen by 16:00) z 2247 <-> 2392 five times, 300-700 sites priced again at each
+            let held = self.enemy_home;
+            if self.their_pick.is_some() && p.d2(&held) <= reach && open(&held) == open(&p) {
+                p = held;
+            }
             self.enemy_home = p;
             self.their_pick = Some((key, p));
         }
@@ -4383,8 +4475,7 @@ impl Brain {
             !routes.is_empty()
         });
         if let Some(id) = gone {
-            self.forget_behind(id, &[]);
-            self.raid_way_cache.clear();
+            self.patch_behind(id, true);
         }
     }
 
@@ -4392,14 +4483,12 @@ impl Brain {
     /// next job, one born in a lab is moved out of its yard first, a lab done makes the plans stale, an eye or a pulse
     /// goes to its part (`eyes_done`); a building clears the raid caches that read our base
     pub fn on_finished(&mut self, g: &mut Game, u: i32) {
-        // an armed one has no road of its own (`raid_paths`): the sites near where it stands; an unarmed one's are let go
-        // where its road passes, once that is read
-        if let Some(d) = self.def(g.unit_def(u)).filter(|d| !d.mobile) {
-            let at = self.world.own.get(&u).map_or_else(|| g.unit_pos(u), |o| o.pos);
-            self.forget_behind(u, if d.is_armed() { std::slice::from_ref(&at) } else { &[] });
-            self.raid_way_cache.clear();
-        }
+        // an armed building's way goes into the lists behind the tower sites as it stands (`patch_behind`); an unarmed
+        // one's once its road is read (`raid_paths`, a frame or a few later), so its sites are not weighed twice
         self.world.add_own(g, u, true);
+        if self.def(g.unit_def(u)).is_some_and(|d| !d.mobile && d.is_armed()) {
+            self.patch_behind(u, false);
+        }
         let def = g.unit_def(u);
         let Some(d) = self.def(def).cloned() else {
             return;
@@ -4609,7 +4698,8 @@ impl Brain {
 
     /// Command gives a finished unit to its branch, from what it is (docs/wiki/decision-chain.md): a lab to production,
     /// a builder (the commander too: it builds first, rs126) to the economy, a radar plane, scout, jammer or stockpiler
-    /// to scouting, any other armed mobile unit to the army. A building with nothing to order stays with none
+    /// to scouting, any other armed mobile unit to the army. A building with nothing to order stays with none (one that
+    /// cloaks is the cloak's, `commander`)
     pub fn assign(&mut self, u: i32, d: &Def) {
         let b = if d.factory {
             Branch::Production
@@ -4646,6 +4736,11 @@ impl Brain {
             Branch::Army if self.army.raid.contains_key(&u) => "raid",
             Branch::Army if self.army.scout.is_some_and(|s| s.0 == u) => "scout",
             Branch::Army => "army",
+            // a finished building whose one order is its cloak (a Twilight, a cloakable fusion) is the cloak's: the plan
+            // gives it that task, so the cloak's order is the plan's. With no commander it had no task, and every cloak
+            // put on it was a unit deciding apart (sims gate, gs_coh, gs_aa, aa_3: `apart` at 24:12, 14:17, 13:09, 9:24,
+            // `#.. armamex ordered by cloak: command's plan has no task for it`)
+            Branch::None if o.done && self.def(o.def).is_some_and(|d| d.can_cloak) => "cloak",
             Branch::None => "",
         }
     }
@@ -4683,6 +4778,11 @@ impl Brain {
             ));
         }
         // whose order the next one handed up for it is: command sends it, if its plan gave it (`carry_out`)
+        // A cloak put on or off a unit the army commands is that part's fighting micro, and goes up as its own: the
+        // churn gate leaves the fighting micro uncapped (owner, 2026-12-20: "for fighting micro no cap"). Handed up as
+        // the cloak's, a hunting #4458 cloaking as each of theirs came near and uncloaking as it left stopped the gate's
+        // game at 17:34 (sim gate, `13 orders in 945 frames, the last 78 4458 37382`)
+        let from = if from == "cloak" && crate::game::fighting(cmd) { cmd } else { from };
         if ok {
             g.told.borrow_mut().insert(u, from);
         } else {
@@ -4842,7 +4942,9 @@ impl Brain {
     /// allowed to redecide every 10 seconds max"), whichever part gave it and whatever kind it was. Each kind held only
     /// against its own last one, an aim and a move came 7 and 97 frames apart by turns: 11 orders in 1,755 frames to a
     /// Wolverine #6068 and in 1,747 to a Jethro #1903 (sims vm9 and vm3, the churn stops at 21:56 and 15:58).
-    /// It stands longer where the unit's minute has no room for an order it does not need (`Game::order_room`)
+    /// It stands longer where the unit's minute has no room for an order it does not need (`Game::order_room`); since the
+    /// fighting micro left the churn count (owner, 2026-12-20: "for fighting micro no cap"), only the orders other parts
+    /// gave the unit fill that minute
     pub(crate) fn order_stands(&self, g: &Game, u: i32) -> bool {
         let at = self.army.moved_at.get(&u).map(|m| m.0).max(g.last_sent_at(u));
         at.is_some_and(|f0| g.frame - f0 < crate::brain::army::REDECIDE_FRAMES)
@@ -5300,7 +5402,7 @@ impl Brain {
         // (`Own::heard`, `FrameDark`). Read as decayed, its ground stayed free: the Construction Vehicle #1105 raised one
         // extractor at (5776,2416) four times under a Wolverine 650 off (sim wf5 f=13067-13697, the unfinished stop)
         let dark = self.world.own.get(&u).filter(|o| !o.done && !self.world.enemies.contains_key(&attacker)).and_then(|o| {
-            let &(_, src, reach, _) = o.heard.iter().rev().find(|h| h.0 == g.frame)?;
+            let &(_, src, reach, _, _) = o.heard.iter().rev().find(|h| h.0 == g.frame)?;
             Some(FrameDark::new(o.pos, src, reach))
         });
         let left_frame = attacker < 0 && dark.is_none() && self.world.own.get(&u).is_some_and(|o| !o.done);
@@ -5424,10 +5526,18 @@ impl Brain {
                 .and_then(|o| self.def(o.def).map(|d| (o.def, d.value(self.defs.e_per_m))));
             if let Some((k, m)) = lost {
                 self.did.entry((k, by)).or_default().1 += m;
+                // the record moved: the kind's weighing kept for the frame goes with it
+                self.did_cache.clear();
             }
         }
         self.eye_dead(g, u);
         let lost = self.world.own.get(&u).and_then(|o| self.def(o.def)).map(|d| d.name.clone());
+        // one of ours killed by ours (a stray shell, a blast): told with the shooter's kind and all it has cost so far
+        // (`World::own_fire`; owner, 2026-12-19: "you tend to wreck your own army with a tremor")
+        let own_shot = (attacker != u)
+            .then(|| self.world.own.get(&attacker).map(|a| (a.def, a.pos)))
+            .flatten()
+            .zip(self.world.own.get(&u).map(|o| o.pos));
         if let Some(j) = self.world.own_destroyed(g, &self.defs, u, attacker) {
             // the feedback of `hid_worth`: what a jammer of theirs hid, and what killing it is now worth
             if let Some((e, d)) = self.world.enemies.get(&j).and_then(|e| self.def(e.def).map(|d| (e, d))) {
@@ -5445,6 +5555,19 @@ impl Brain {
                     self.again_s(d, e.pos, self.h)
                 ));
             }
+        }
+        if let Some(((k, from), at)) = own_shot {
+            let (hit, killed) = self.world.own_fire.get(&k).copied().unwrap_or_default();
+            g.log(&format!(
+                "[ANV-OWNFIRE] f={} {} #{attacker}@({:.0},{:.0}) killed our {} #{u}@({:.0},{:.0}): its kind's hits on ours={hit:.0} killed={killed:.0}",
+                g.frame,
+                self.def(k).map_or("-", |d| d.name.as_str()),
+                from.x,
+                from.z,
+                lost.as_deref().unwrap_or("-"),
+                at.x,
+                at.z
+            ));
         }
         self.army.leave(u);
         *self.force_cache.borrow_mut() = None;
@@ -5974,7 +6097,7 @@ impl Brain {
                 let fires_from = Vec3::new(o.pos.x + v.x / n * reach, o.pos.y, o.pos.z + v.z / n * reach);
                 let f = g.frame;
                 if let Some(o) = self.world.own.get_mut(&u) {
-                    o.heard.push((f, src, reach, dmg));
+                    o.heard.push((f, src, reach, dmg, fires_from));
                 }
                 // and a unit of theirs we know by its id is placed there, as a player placed it from the alert that our
                 // building is under fire: its last place is where it shoots from now. Kept where it was last seen, the
@@ -6005,7 +6128,6 @@ impl Brain {
                     if let Some((def, hp)) = carrier {
                         let pos = Vec3::new(fires_from.x, g.elevation(fires_from.x, fires_from.z), fires_from.z);
                         self.world.enemy_gen += 1;
-                        self.world.kind_gen += 1;
                         self.world.armed_gen += 1;
                         self.world.enemies.insert(
                             attacker,
@@ -6080,9 +6202,6 @@ impl Brain {
                     // read as an armed building, or no longer as one: armed news (`crate::world::armed_static`)
                     if e.def != def && (crate::world::armed_static(&self.defs, e.def) || crate::world::armed_static(&self.defs, def)) {
                         self.world.armed_gen += 1;
-                    }
-                    if e.def != def {
-                        self.world.kind_gen += 1;
                     }
                     e.def = def;
                     e.hp = hp;
@@ -6290,7 +6409,7 @@ impl Brain {
         let mut strike: BTreeMap<i32, i32> = BTreeMap::new();
         // the units closing on each foe this look and the seconds each walks under its fire first (`ANV-STEP`): weighed as
         // one body after every unit is looked at (`close_worth`)
-        let mut closing: BTreeMap<i32, Vec<(i32, f32)>> = BTreeMap::new();
+        let mut closing: BTreeMap<i32, Vec<(i32, f32, Vec3)>> = BTreeMap::new();
         let (mut ended, mut began, mut out, mut arrived) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut strafe: BTreeMap<i32, f32> = BTreeMap::new();
@@ -6491,7 +6610,12 @@ impl Brain {
                     .world
                     .enemies
                     .values()
-                    .filter(|e| e.los || e.radar)
+                    // - and one in the dark that hit this unit since the last look: placed where its shot came from
+                    //   (`fires_from`, the hit's direction out to its reach). Skipped while unseen, Catapults shelled our
+                    //   army standing still from the dark: 49-51% of its damage taken outranged and firing none, against
+                    //   24-31% while busy-work kept it moving (sims pr_1, pr_2 against sn_1, sn_2; 43,564 on Pawns by
+                    //   Catapults in pr_1)
+                    .filter(|e| e.los || e.radar || o.hits.iter().any(|h| h.2 == e.id && g.frame - h.0 <= SLOW))
                     .filter_map(|e| {
                         let ed = self.def(e.def)?;
                         let dist = e.pos.d2(&o.pos);
@@ -6522,7 +6646,34 @@ impl Brain {
                         }
                         r -= 8.0;
                     }
-                    if let Some(r) = at {
+                    // - and only where the step pays: the metal it destroys a second there (its dps on the target, the
+                    //   target's metal by its health) above the metal it loses a second to the fire it walks into (every
+                    //   gun that reaches the place by the next look and not where it stands, its dps on the unit, the unit's
+                    //   metal by its health). Standing, it loses what reaches it here and kills nothing; stepped, it loses
+                    //   that and the rest. Closed on the nearest that outranged it whatever stood beside it, Rocketeers and
+                    //   Hammers walked at a Punisher under two Sumos (reach 604): 68 attack orders on Punisher #5880 and 22
+                    //   of ours killed by Sumos at 23:00, 123 by them in the game with neither Sumo killed (sim op_3
+                    //   f=36990-41400)
+                    let pays = at.is_some_and(|r| {
+                        let k = r / dist.max(f32::EPSILON);
+                        let p = Vec3 { x: e.pos.x + (o.pos.x - e.pos.x) * k, y: o.pos.y, z: e.pos.z + (o.pos.z - e.pos.z) * k };
+                        let more: f32 = self
+                            .world
+                            .enemies
+                            .values()
+                            .filter(|x| x.los || x.radar || o.hits.iter().any(|h| h.2 == x.id && g.frame - h.0 <= SLOW))
+                            .filter_map(|x| self.def(x.def).map(|xd| (x, xd)))
+                            .filter(|(x, xd)| {
+                                let reach = self.defs.range_vs(xd, d) + xd.speed * dt;
+                                x.pos.d2(&p) <= reach && x.pos.d2(&o.pos) > reach
+                            })
+                            .map(|(_, xd)| self.defs.dps(xd, d))
+                            .sum();
+                        let kill = self.defs.dps(d, ed) * ed.value(self.defs.e_per_m) / ed.health.max(f32::EPSILON);
+                        let lose = more * d.value(self.defs.e_per_m) / d.health.max(f32::EPSILON);
+                        kill > lose
+                    });
+                    if let (Some(r), true) = (at, pays) {
                         short = Some((dist, e.pos, r, e.pos.y - o.pos.y, e.id));
                         break;
                     }
@@ -6780,7 +6931,7 @@ impl Brain {
                         // no order then, needed a second one each time: 11 orders in 1,080 frames (sim vl6 #5851
                         // f=37995-39075, the churn stop at 21:42; vl2 #5256 f=31425-31815, the one at 17:40)
                         strike.insert(u, eid);
-                        closing.entry(eid).or_default().push((u, walk as f32 / FPS));
+                        closing.entry(eid).or_default().push((u, walk as f32 / FPS, to));
                         steps.push((
                             u,
                             to,
@@ -6825,39 +6976,177 @@ impl Brain {
         // seed_od19_3). Worth the walk when what the foe is worth is above what it takes of them before it falls: the
         // fire already given it this look and the closers' own kill it in its health over that fire, after their longest
         // walk, and its fire takes their value a second in that time (its damage a second on each, over each one's
-        // health), at most all of them. Not worth it, they go to the edge of its reach instead: inside it and not
-        // closing they lose the same with nothing for it
+        // health) with every other gun seen that reaches where it fires from, at most all of them. Not worth it, they go
+        // to the edge of its reach instead: inside it and not closing they lose the same with nothing for it
         let mut outside: Vec<(i32, Vec3, String)> = Vec::new();
-        for (eid, group) in &closing {
+        // the army's own units no closing group holds, nor any foe's step: those that may be sent with a group
+        let mut free: BTreeSet<i32> = self
+            .world
+            .own
+            .values()
+            // (one already walking at a foe, its step or a join kept in `step_at`, is on its way: sent again at each look,
+            // one Rocko was given the same Shiva 26 times, sim gn_3 #9835)
+            .filter(|o| o.done && self.commander(o.id) == "army" && !strike.contains_key(&o.id) && !self.step_at.contains_key(&o.id))
+            .filter(|o| self.def(o.def).is_some_and(|d| d.mobile && d.is_armed() && d.speed > 0.0))
+            .map(|o| o.id)
+            .collect();
+        for g0 in closing.values() {
+            for c in g0 {
+                free.remove(&c.0);
+            }
+        }
+        // nor one given a step of its own this look: sent twice, the first order's refusal handed it back to the army,
+        // and the second went out from micro, no longer its commander (sim go_1 f=34485, Platypus #4276, `insub`)
+        for st in &steps {
+            free.remove(&st.0);
+        }
+        for (eid, group0) in &closing {
             let Some((e, ed)) = self.world.enemies.get(eid).and_then(|e| self.def(e.def).map(|ed| (e, ed))) else { continue };
             let ev = self.defs.e_per_m;
             let hp = hp_of.get(eid).copied().unwrap_or_else(|| self.world.enemy_hp(e, ed));
+            // the group sent at it is every unit of the army that reaches its own range of it within the fight, not the
+            // few whose step fell on this look: those alone were weighed, 1-7 at a time, and held off a Karganeth and the
+            // Shivas at each look while 200 of ours (65,131 strong to 16,869) stood on the same target ten minutes
+            // (sim gm_3 f=54277-63877, 36:00 with no end). The fight's time is the group's own first: a unit that walks
+            // longer than that joins after it is over
+            let mut group = group0.clone();
+            let fire0: f32 = group
+                .iter()
+                .filter_map(|c| self.world.own.get(&c.0).and_then(|o| self.def(o.def)))
+                .map(|ud| self.defs.dps(ud, ed))
+                .sum::<f32>()
+                + given.get(eid).copied().unwrap_or(0.0);
+            let t0 = group.iter().map(|c| c.1).fold(0.0f32, f32::max) + hp / fire0.max(f32::EPSILON);
+            let mut joined: Vec<i32> = Vec::new();
+            for &u in &free {
+                let Some((o, ud)) = self.world.own.get(&u).and_then(|o| self.def(o.def).map(|ud| (o, ud))) else { continue };
+                let reach = self.defs.range_vs(ud, ed);
+                if self.defs.dps(ud, ed) <= 0.0 {
+                    continue;
+                }
+                let dist = o.pos.d2(&e.pos);
+                // (a bound before the walk is asked: farther in a line than its reach and its walk in that time, it can't)
+                if dist > reach + ud.speed * t0 {
+                    continue;
+                }
+                let to = if dist > reach { e.pos.add(&o.pos.sub(&e.pos).scale(reach / dist.max(f32::EPSILON))) } else { o.pos };
+                let w = self.walk_own(ud, o.pos, to, 0.0);
+                if w <= t0 {
+                    group.push((u, w, to));
+                    joined.push(u);
+                }
+            }
+            let group = &group;
             let mut fire = given.get(eid).copied().unwrap_or(0.0);
             let (mut rate, mut all, mut walk) = (0.0f32, 0.0f32, 0.0f32);
-            for &(u, w) in group {
+            for &(u, w, to) in group {
                 let Some(ud) = self.world.own.get(&u).and_then(|o| self.def(o.def)) else { continue };
                 fire += self.defs.dps(ud, ed);
-                rate += self.defs.dps(ed, ud) * ud.value(ev) / ud.health.max(1.0);
+                // every gun seen that reaches its firing place, the target's and those beside it: a Bulldog sent at a
+                // Toaster was priced on the Toaster's fire alone, and the Punisher (reach 1,245) and Doomsday next to it
+                // shot it too; it died 13 s into a walk forecast as worth it (sim nl_3 f=41205-41606, the tower line at
+                // (3888,3728) that took 5,320 of ours for none, 23:05-24:11)
+                rate += self
+                    .world
+                    .enemies
+                    .values()
+                    .filter(|x| x.los || x.radar)
+                    .filter_map(|x| self.def(x.def).map(|xd| (x, xd)))
+                    .filter(|(x, xd)| x.id == *eid || x.pos.d2(&to) <= self.defs.range_vs(xd, ud))
+                    .map(|(_, xd)| self.defs.dps(xd, ud))
+                    .sum::<f32>()
+                    * ud.value(ev)
+                    / ud.health.max(1.0);
                 all += ud.value(ev);
                 walk = walk.max(w);
             }
             let n = group.len() as f32;
             let t = walk + hp / fire.max(f32::EPSILON);
-            let loss = (rate / n.max(1.0) * t).min(all);
+            // - and taken only when the closers live through it: what its fire takes of them over that time is under
+            //   what they are all worth. Capped at all of them and weighed against its worth whatever the cap, a few sent
+            //   at a big unit always read as worth it (all they are worth was under its own) though every one died before
+            //   it fell, and nothing was taken: Goliath #4256 (10,000 hp, reach 650) killed 75 of ours, one every 7 s,
+            //   16:27-25:05, Hammers, Rockos, Pawns and Janus sent 1-4 at a time (`[ANV-STEP]`, f=30945 four), and lived
+            //   with 12,339 damage given it over nine minutes (sim tk_1)
+            let spent = rate / n.max(1.0) * t;
+            let loss = spent.min(all);
             let worth = ed.value(ev);
-            if fire > 0.0 && worth > loss {
+            // (those it took in go with it: each an attack order on the foe, as the step gives)
+            // (kept in `step_at` as a step is, so it walks on without being sent again until it gets there)
+            let send = |strike: &mut BTreeMap<i32, i32>, steps: &mut Vec<(i32, Vec3, String)>, free: &mut BTreeSet<i32>, began: &mut Vec<_>| {
+                for &u in &joined {
+                    free.remove(&u);
+                    strike.insert(u, *eid);
+                    if let Some(&(_, w, to)) = group.iter().find(|c| c.0 == u) {
+                        began.push((u, (*eid, to, g.frame + (w * FPS).ceil() as i32, false)));
+                        steps.push((u, to, format!("[ANV-STEP] f={} u={u} joins #{eid} with {}", g.frame, group.len())));
+                    }
+                }
+            };
+            if fire > 0.0 && spent < all && worth > loss {
+                send(&mut strike, &mut steps, &mut free, &mut began);
                 continue;
             }
-            for &(u, _) in group {
+            // - nor held off a foe that guards the army's attack, closed on by the army's own: that fight was weighed by
+            //   the attack, which priced its guard in its loss against all it takes behind it (one decision, the army's).
+            //   Held off by the foe's own worth alone, 52 at a Shiva (worth 2,383, loss 2,889) were sent to its edge at
+            //   each look while ours made 549 metal a second to their 82, and the attack never landed (sim gl_1 f=59655,
+            //   35:00, no end)
+            let guards = self.army.mode == "attack"
+                && self.army.target.is_some_and(|t| e.pos.d2(&t) <= ed.range_ground)
+                && group.iter().all(|&(u, _, _)| self.commander(u) == "army");
+            if fire > 0.0 && spent < all && guards {
+                send(&mut strike, &mut steps, &mut free, &mut began);
+                continue;
+            }
+            for &(u, _, _) in group0 {
                 strike.remove(&u);
                 let Some((o, ud)) = self.world.own.get(&u).and_then(|o| self.def(o.def).map(|ud| (o, ud))) else { continue };
-                let reach = self.defs.range_vs(ed, ud) + ud.radius;
-                let dist = o.pos.d2(&e.pos);
-                if dist > reach {
+                // out of every gun seen that reaches it, not the target's reach alone: held at the Toaster's edge, a unit
+                // stood inside the Punisher's beside it and was shot doing nothing (sim ln_0, 577 held off against 121,
+                // 23% of the damage taken with a foe in reach and no shot back). The nearest such place straight back
+                // from the target, found by halving the way back (none reaches it past the farthest reach of those guns)
+                let covers = |p: &Vec3| {
+                    self.world
+                        .enemies
+                        .values()
+                        .filter(|x| x.los || x.radar)
+                        .filter_map(|x| self.def(x.def).map(|xd| (x, xd)))
+                        .any(|(x, xd)| self.defs.dps(xd, ud) > 0.0 && x.pos.d2(p) <= self.defs.range_vs(xd, ud) + ud.radius)
+                };
+                if !covers(&o.pos) {
                     continue;
                 }
-                let away = o.pos.sub(&e.pos);
-                let to = e.pos.add(&away.scale(reach / dist.max(f32::EPSILON)));
+                let dist = o.pos.d2(&e.pos);
+                let away = o.pos.sub(&e.pos).scale(1.0 / dist.max(f32::EPSILON));
+                let far = self
+                    .world
+                    .enemies
+                    .values()
+                    .filter(|x| x.los || x.radar)
+                    .filter_map(|x| self.def(x.def).map(|xd| (x, xd)))
+                    .filter(|(x, xd)| x.pos.d2(&o.pos) <= self.defs.range_vs(xd, ud) + ud.radius)
+                    .map(|(_, xd)| self.defs.range_vs(xd, ud) + ud.radius)
+                    .fold(0.0f32, f32::max);
+                // - and on the map: a place past its edge is no place to stand, so it counts as still in their reach.
+                //   Halved along the line alone, Pawn #5536 held off a Punisher at our map's top edge was sent to
+                //   (6190,-144) (the gate's game in memory 2026-12-21, f=34155, the `outside` stop gate). One whose way
+                //   back is in their reach to the edge has no step out along it and is not sent
+                let on = |p: &Vec3| self.ground.get().is_none_or(|gr| gr.on_map(*p));
+                let (mut lo, mut hi) = (0.0f32, 2.0 * far);
+                while hi - lo > ud.radius.max(1.0) {
+                    let mid = (lo + hi) / 2.0;
+                    let p = o.pos.add(&away.scale(mid));
+                    if !on(&p) || covers(&p) {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                let to = o.pos.add(&away.scale(hi));
+                if !on(&to) {
+                    continue;
+                }
                 outside.push((
                     u,
                     to,
@@ -6990,9 +7279,6 @@ impl Brain {
                 // a dot read as a mover is no longer an armed building it may have been read as (`armed_static`)
                 if crate::world::armed_static(&self.defs, e.def) {
                     self.world.armed_gen += 1;
-                }
-                if e.def != def {
-                    self.world.kind_gen += 1;
                 }
                 e.def = def;
                 e.hp = hp;
@@ -7154,7 +7440,6 @@ impl Brain {
         let known = self.world.enemies.contains_key(&id);
         if !known {
             self.world.enemy_gen += 1;
-            self.world.kind_gen += 1;
             self.world.armed_gen += 1;
         }
         let since = self.world.enemies.get(&id).map_or(f, |e| e.since);
@@ -7237,9 +7522,7 @@ impl Brain {
             }
         }
         for id in gone {
-            if self.world.enemies.remove(&id).is_some() {
-                self.world.kind_gen += 1;
-            }
+            self.world.enemies.remove(&id);
             self.landed.remove(&id);
             // the ground a guessed building was held to take is free again
             g.falls(id);
@@ -7261,6 +7544,8 @@ impl Brain {
             if let Some(m) = self.def(vd).map(|v| v.value(self.defs.e_per_m)).filter(|_| all > 0.0) {
                 for (k, hp) in on {
                     self.did.entry((k, vd)).or_default().0 += m * hp / all;
+                    // the record moved: the kind's weighing kept for the frame goes with it
+                    self.did_cache.clear();
                 }
             }
         }

@@ -13,6 +13,13 @@ impl Brain {
         let JobCtx { o, b, h, ev, raider, ready, .. } = *cx;
         let out = &mut cx.out;
         let towers = &mut cx.towers;
+        // a tower that hits aircraft only (a Defender): the ground raid below never reaches it, and with no ground reach it
+        // was weighed by no kind at all. Our Construction Aircraft were shot down by their Fighters over our base from 12:00
+        // on, 29 constructors dead by 15:40, and no Defender was ever weighed (owner's game 2026-12-19, `[ANV-HITB] armfig
+        // ... hit armca`; owner: "build exactly 0 anti air units or buildings")
+        if d.is_armed() && !d.factory && d.range_ground <= 0.0 && d.range_air > 0.0 {
+            return self.job_tower_air(g, eco, cx, opt, d);
+        }
         if d.is_armed() && !d.factory && d.range_ground > 0.0 {
             // a tower holds what stands in its reach: the buildings there and what our extractors there yield over
             // the time left. It holds the share of them that it and the towers already there win against the army
@@ -35,19 +42,57 @@ impl Brain {
             // A site at the front reads the forecast, not them (`raid_aimed_lead`), and is kept: let go with the rest, each
             // raider's first hit and death priced every site again, 20 of them in minute 12 (sim who4, 12:00: `tower.raid`
             // 3,004 a game minute, 67 tower picks of about 45 sites; id0 3,488, id4 5,472 at 14:00)
+            // What a raid behind the front reaches and which ways it walks is read from its kinds; how strong it is and what
+            // our towers do against it, from its numbers too, and those are the same at every site behind (`behind`,
+            // below). So the sites behind go when a kind comes or goes, not with each raider's hit or death: let go at each,
+            // 190-340 sites were weighed again 5-7 times a game minute (sim dbg_1 minute 12: 1,821 of 4,156 `tower.raid`)
+            let behind = self.behind_raid();
+            let kinds: Vec<i32> = merge_kinds(&behind).iter().map(|k| k.0).collect();
             if self.tower_site_raid.get() != self.raid_gen {
-                self.tower_site.borrow_mut().retain(|_, s| s.lead.1);
+                if *self.tower_site_kinds.borrow() != kinds {
+                    // the sites behind go aside with their kinds, and those of the kinds now, put aside before, come back
+                    let mut kept = self.tower_site.borrow_mut();
+                    let behind_sites: crate::det::HashMap<_, _> = kept.iter().filter(|(_, s)| !s.lead.1).map(|(k, s)| (*k, s.clone())).collect();
+                    kept.retain(|_, s| s.lead.1);
+                    let mut was = self.tower_site_was.borrow_mut();
+                    let old = std::mem::replace(&mut *self.tower_site_kinds.borrow_mut(), kinds.clone());
+                    let back = std::mem::replace(&mut *was, (old, behind_sites));
+                    if back.0 == kinds {
+                        for (k, s) in back.1 {
+                            kept.entry(k).or_insert(s);
+                        }
+                    }
+                }
                 self.tower_site_raid.set(self.raid_gen);
             }
-            let inputs = (self.tower_gen, self.tower_fgen, mix);
-            if self.tower_inputs.borrow().as_ref() != Some(&inputs) {
-                // a building of ours came or went, or other fighters of theirs are seen: the sites behind a building are
-                // let go where it stands (`forget_behind`). Here the front's: its raid is the forecast, of their kinds
-                // seen and growing with the clock, and a site whose lead the front's has fallen to is at the front now
+            let behind = merge_kinds(&behind);
+            let behind_en: crate::det::HashMap<i32, f32> = Default::default();
+            let behind_en = std::cell::RefCell::new(behind_en);
+            let changed = self
+                .tower_inputs
+                .borrow()
+                .as_ref()
+                .is_none_or(|i| (i.0, i.1, &i.2) != (self.tower_gen, self.tower_fgen, &mix));
+            if changed {
+                // a building of ours came or went, or other fighters of theirs are seen: the lists behind the sites are
+                // patched with its way (`patch_behind`). Here the front's: a site whose lead the front's has fallen to
+                // is at the front now, and the front's sites, whose raid is the forecast of their kinds seen, go when that
+                // forecast's inputs do: their kinds; a site crossing the front's lead goes too (below). Let go at every building of ours done or lost,
+                // a Solar finished at home among them, some 40 front sites were priced again 20-30 times a game minute
+                // (sim dbg_1 minutes 10-11: `inputs g drop=38 of 309` at f=19726, 19761, 19775, 19786; `tower.raid` 2,913
+                // and 3,123 a game minute, the lean stop at 10:00 in gp_0-3 and the gate's game)
+                // A front site's forecast reads their kinds, not the front's lead: the lead only says which side of the
+                // front a site stands. So a new lead lets go only the sites that cross it, either way; let go whole at
+                // each, the front's 6-12 new leads a game minute priced every front site again for every tower kind
+                // (sim dbg_1, seed 1, 11:00-13:00: `tower.raid` 1,718-3,009 a game minute over 54-92 tower picks, of
+                // 13-24 drops a minute 6-12 the front's)
                 let front = self.front_lead(g, ready, raider);
-                self.tower_site.borrow_mut().retain(|_, s| !s.lead.1 && s.lead.0 < front);
+                let same = self.tower_inputs.borrow().as_ref().is_some_and(|i| i.2 == mix);
+                let keep = |_: &(i32, u32, u32), s: &mut std::rc::Rc<crate::brain::TowerSite>| if s.lead.1 { same && s.lead.0 >= front } else { s.lead.0 < front };
+                self.tower_site.borrow_mut().retain(keep);
+                self.tower_site_was.borrow_mut().1.retain(keep);
                 self.tower_seen.borrow_mut().clear();
-                *self.tower_inputs.borrow_mut() = Some(inputs);
+                *self.tower_inputs.borrow_mut() = Some((self.tower_gen, self.tower_fgen, mix, front));
             }
             // a tower already going up, or walked to, asked whether it still pays under a new foe (`builds_on`,
             // `weigh_free`): its own place alone is weighed, whatever it comes to, and the answer is kept for no one else.
@@ -142,14 +187,13 @@ impl Brain {
             let reach = |(p, ud): &(Vec3, &Def), at: Vec3| {
                 self.walk_own(ud, *p, at, ud.range_ground)
             };
-            let holds: Vec<usize> = fighters
-                .iter()
-                .map(|f| {
-                    (0..cands.len())
-                        .min_by(|&i, &j| reach(f, cands[i]).total_cmp(&reach(f, cands[j])))
-                        .unwrap_or(0)
-                })
-                .collect();
+            // each fighter's nearest site, each walk worked out once: compared pair by pair, every walk was asked twice,
+            // fighters x sites x 2 at every setup (sim gx_3 32:00: `tower.setup=7410/231` ms/calls, 32 ms each, an army of
+            // some 150 and 60 sites)
+            let nearest = |f: &(Vec3, &Def)| -> Option<usize> {
+                cands.iter().map(|&c| reach(f, c)).enumerate().min_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0)
+            };
+            let holds: Vec<usize> = fighters.iter().map(|f| nearest(f).unwrap_or(0)).collect();
             // what the tower's metal makes instead: the fighters our lab turns it into (its best fighter by the share it
             // moves, as the extractor job prices metal), which hold the site too if they get there in time, and every
             // other site and the attack besides. A player puts a tower only where the army it would have been can't be
@@ -186,7 +230,7 @@ impl Brain {
             // nothing; one Sentry at 8:00 in vz1, vz6 and vz7 against 8, 15 and 6 of the same-map winners 57d1df6a,
             // 18a2046b and ea25036b, most within a minute of the extractor they stand at)
             let lab_holds: Option<usize> = alt_lab.and_then(|(lp, _, fd)| {
-                (0..cands.len()).min_by(|&i, &j| reach(&(lp, fd), cands[i]).total_cmp(&reach(&(lp, fd), cands[j])))
+                nearest(&(lp, fd))
             });
             // only metal the store can't pay comes out of the lab's fighters: stored metal waits for a spender
             let displaced =
@@ -303,6 +347,7 @@ impl Brain {
                     let r_raid = self.raid_reach(&raid);
                     let mut covered = 0;
                     let mut stands: Vec<(i32, f32)> = Vec::new();
+                    let mut armed: Vec<i32> = Vec::new();
                     let _tb = TimeOnDrop::new(self, "tower.behind");
                     // one answer a site for every tower kind: each way's distance, kept out to the longest reach asked
                     // there, and a kind reaching no farther reads it. Kept by the kind's reach too, every kind weighed at a
@@ -345,6 +390,7 @@ impl Brain {
                         };
                         if qd.is_armed() {
                             if q.pos.d2(&at) <= d.range_ground {
+                                armed.push(qd.id);
                                 let f = tower(qd);
                                 have = Force {
                                     dps: have.dps + f.dps,
@@ -378,6 +424,7 @@ impl Brain {
                         vs_raid,
                         worth,
                         have,
+                        armed,
                         hp,
                         covered,
                         stands,
@@ -393,19 +440,24 @@ impl Brain {
                 // a tower, so one guards nothing. Weighed on, nothing of ours against nothing of theirs read as half
                 // held (`share(0, 0)`), and the tower was credited with the other half: 350 of 1,198 towers weighed
                 // in the sims wo1-wo8, a Sentry at v=15826 with `have=0 en=0 bare=0` (f=16218)
-                if site.raid.is_empty() {
+                // behind the front the raid is the one there now, its numbers read here: the same raid at every site
+                // behind, its strength against this kind of tower worked out once a pick (`behind_en`)
+                let now = !site.lead.1 && !site.next;
+                if if now { behind.is_empty() } else { site.raid.is_empty() } {
                     continue;
                 }
-                let (raid, en, vs_raid, stands) = (&site.raid, site.en, &site.vs_raid, &site.stands);
+                let (raid, vs_raid, stands) = if now { (&behind, &behind, &site.stands) } else { (&site.raid, &site.vs_raid, &site.stands) };
+                let en = if now {
+                    *behind_en.borrow_mut().entry(opt).or_insert_with(|| self.force_of(&behind, &[(opt, 1.0)]).strength())
+                } else {
+                    site.en
+                };
                 let (hp, covered) = (site.hp, site.covered);
                 // the next raider may go elsewhere: what stands here is at stake at the chance that one of the visits to
                 // come, at the rate they came so far, is to a building behind this site, over the time the tower stands
                 let chance = if site.next { 1.0 - (-visit_rate * covered as f32 * (h - tt - tb).max(0.0)).exp() } else { 1.0 };
                 let worth = site.worth * chance;
-                let mut have = site.have;
-                // what stands armed there whether or not a unit of ours comes: the towers, built and begun
-                let mut fixed = site.have;
-                let kind_dps = std::cell::RefCell::new(site.kind_dps.clone());
+                let kind_dps = std::cell::RefCell::new(if now { Default::default() } else { site.kind_dps.clone() });
                 let tower = |t: &Def| Force {
                     dps: *kind_dps
                         .borrow_mut()
@@ -413,6 +465,15 @@ impl Brain {
                         .or_insert_with(|| self.dps_vs(t, vs_raid)),
                     hp: t.health,
                 };
+                // what stands armed there whether or not a unit of ours comes: the towers, built and begun (behind the front
+                // read against the raid there now)
+                let have0 = if now {
+                    site.armed.iter().filter_map(|&k| self.def(k)).map(&tower).fold(Force::default(), |a, f| Force { dps: a.dps + f.dps, hp: a.hp + f.hp })
+                } else {
+                    site.have
+                };
+                let mut have = have0;
+                let mut fixed = have0;
                 let raid_dps = self.force_of(&raid, &[(d.id, 1.0)]).dps;
                 // within the horizon every job is valued over: a raid that can't hurt what stands there (no dps) read
                 // `t_kill` ~3e10 and every fighter "in time" (rs186: `by=32212254720` in the tower notes)
@@ -649,5 +710,135 @@ impl Brain {
             return Then::NextOption;
         }
         Then::NextKind
+    }
+
+    /// An anti-air tower where their aircraft have killed ours: what the kinds of theirs it can shoot have killed of ours
+    /// in its reach, at the rate they killed it since each kind was first known (`World::kind_first`), over the time it
+    /// stands; it holds the share it and the anti-air already there win against those kinds as seen now. Their aircraft
+    /// come where ours work, not along a raid path, so the record of where they killed is the forecast: the same as the
+    /// ground towers' `hit_book`, what happened closing what is expected (owner's game 2026-12-19: three of their
+    /// Fighters over our base from 12:00, our Construction Aircraft lost one after another, no Defender weighed)
+    fn job_tower_air(&self, g: &Game, eco: &Eco, cx: &mut JobCtx, opt: i32, d: &Def) -> Then {
+        let JobCtx { o, b, h, ev, .. } = *cx;
+        let now = g.frame;
+        let fps = crate::brain::FPS;
+        // each loss of ours to a kind this tower can shoot, as metal a second: its value over the seconds that kind has
+        // been known (a kind first known at its kill counts from the kill: a second at least)
+        let hits: Vec<(Vec3, f32, i32, i32)> = self
+            .world
+            .deaths
+            .iter()
+            .filter(|x| x.3 >= 0)
+            .filter_map(|x| {
+                let k = self.def(x.3).filter(|k| self.defs.dps(d, k) > 0.0)?;
+                let since = self.world.kind_first.get(&k.id).copied().unwrap_or(x.2).min(x.2);
+                let secs = ((now - since) as f32 / fps).max(1.0);
+                Some((x.1, self.def(x.0)?.value(ev) / secs, k.id, x.2))
+            })
+            .collect();
+        if hits.is_empty() {
+            self.kind_why.borrow_mut().insert(opt, "nothing of theirs it can hit has killed ours".into());
+            // nothing it shoots has hurt us: it guards nothing, no job
+            return Then::NextOption;
+        }
+        let reach = d.range_air;
+        // the kinds that did it, as many of each as we know now (one, the one that killed, while none is in sight)
+        let mut kinds: Vec<(i32, f32)> = Vec::new();
+        for &(_, _, k, _) in &hits {
+            if !kinds.iter().any(|x| x.0 == k) {
+                let n = self.world.enemies.values().filter(|e| e.def == k).count() as f32;
+                kinds.push((k, n.max(1.0)));
+            }
+        }
+        // the places: where they killed, half a reach apart (as the ground towers' sites are)
+        let mut cands: Vec<Vec3> = Vec::new();
+        for &(p, _, _, _) in &hits {
+            if cands.iter().all(|c| c.d2(&p) >= reach * reach / 4.0) {
+                cands.push(p);
+            }
+        }
+        // the anti-air of ours standing or going up: what holds a place already, each as far as its own air reach
+        // (mir_1h seed 1 f=20000-40000: 16-24 Sentinels, Beamers and a Heavy Laser Tower within a Defender's 765 of where
+        // Fighters killed ours at 10.6 metal/s were read as holding it, `held=0.97`, and no Defender was ever built; a
+        // Sentinel reaches 430)
+        let aa: Vec<(i32, Vec3, f32, i32)> = self
+            .world
+            .own
+            .values()
+            .filter_map(|q| {
+                self.def(q.def).filter(|qd| !qd.mobile && qd.range_air > 0.0).map(|qd| (q.def, q.pos, qd.range_air, q.born))
+            })
+            .collect();
+        // what the tower does alone against the kinds: the share it holds where the record says what stands there holds
+        // nothing (below). One at a time: sized as a group by doubling (to twice the kinds' count, each priced at its
+        // share of the best group), the four mirror seeds lasted 93:55 in all against 95:38 one at a time, with 106
+        // losses to aircraft against 80 (mir4_* against mir3_*)
+        let alone = {
+            let me = [(opt, 1.0)];
+            crate::brain::army::share(self.force_of(&me, &kinds).strength(), self.force_of(&kinds, &me).strength())
+        };
+        let share = crate::brain::army::share;
+        let cost = eco.cost(d);
+        let mut best: Option<(f32, Vec3, String)> = None;
+        let n_sites = if self.may_take(SITE, cands.len() as i64) { cands.len() } else { 0 };
+        for &at in cands.iter().take(n_sites) {
+            let tt = self.walk_own(b, at, o.pos, 0.0);
+            let tb = self.build_secs(eco, b.build_speed, d);
+            let left = (h - tt - tb).max(0.0);
+            // the losses in its reach, split by the record: those with anti-air of ours already begun within its own
+            // reach of the loss were not held by it, whatever the forecast says of it (mir_1h seed 1 f=20000-40000:
+            // Fighters and Banshees killed ours at 8.8-10.6 metal/s inside 21 Sentinels' reach, `held=0.99`, and the
+            // Sentinels shot down 1 Fighter in the game; the aircraft that fell, fell to Fighters, Mausers and a
+            // Ferret). Those are weighed at what the tower does alone; the rest at what it adds to what stands. Begun,
+            // not finished: a loss while one went up counts as one it did not hold
+            let (mut open, mut failed) = (0.0f32, 0.0f32);
+            for x in hits.iter().filter(|x| x.0.d2(&at) <= reach * reach) {
+                if aa.iter().any(|q| q.3 <= x.3 && q.1.d2(&x.0) <= q.2 * q.2) {
+                    failed += x.1;
+                } else {
+                    open += x.1;
+                }
+            }
+            let rate = open + failed;
+            let have: Vec<(i32, f32)> =
+                merge_kinds(&aa.iter().filter(|x| x.1.d2(&at) <= x.2 * x.2).map(|x| (x.0, 1.0)).collect::<Vec<_>>());
+            let held = if have.is_empty() {
+                0.0
+            } else {
+                share(self.force_of(&have, &kinds).strength(), self.force_of(&kinds, &have).strength())
+            };
+            let mut with = have.clone();
+            with.push((opt, 1.0));
+            let with = merge_kinds(&with);
+            let won = share(self.force_of(&with, &kinds).strength(), self.force_of(&kinds, &with).strength());
+            let v = left * (open * (won - held).max(0.0) + failed * alone) - cost;
+            if best.as_ref().is_none_or(|x| v > x.0) {
+                best = Some((v, at, format!("[air rate={rate:.2}/s failed={failed:.2}/s alone={alone:.2} left={left:.0} held={held:.2} won={won:.2} cost={cost:.0} kinds={kinds:?} have={have:?}")));
+            }
+        }
+        let Some((v, at, note)) = best.clone().filter(|x| x.0 > 0.0) else {
+            self.kind_why.borrow_mut().insert(opt, best.map_or("no place".into(), |x| format!("below[v={:.0} {}]", x.0, x.2)));
+            // no place where what it saves is worth its price: no job
+            return Then::NextOption;
+        };
+        let Some(pos) = self.site(g, opt, at, reach / 2.0) else {
+            // nowhere to stand within half its reach of the place: no job
+            return Then::NextOption;
+        };
+        let busy = self.travel_secs(g, b, o.pos, pos) + self.build_secs(eco, b.build_speed, d);
+        cx.towers.push(cx.out.len());
+        cx.out.push(Pick {
+            def: opt,
+            pos,
+            value: v,
+            face: v,
+            busy,
+            what: "tower",
+            note: format!("{note}]"),
+            from: 0.0,
+            pair: None,
+            risk: 0.0,
+        });
+        Then::NextOption
     }
 }

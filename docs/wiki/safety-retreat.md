@@ -30,8 +30,8 @@ flowchart TD
   Threat -->|"dps_in above 0"| Read["fight read: t_kill, joiners, taken"]
   Read --> Help{"help kills them before t_die?"}
   Help -->|"yes"| Stay["stay at its post"]
-  Help -->|"no"| Hold{"wins, nothing outranges, foe near?"}
-  Hold -->|"yes"| HoldO["hold: stop where it stands"]
+  Help -->|"no"| Hold{"has a job, wins, nothing outranges, foe near?"}
+  Hold -->|"yes"| HoldO["hold: keep the job, fire from where it stands"]
   Hold -->|"no"| Fight{"wins, pays, not kited or chased?"}
   Fight -->|"yes"| FightO["fight order, engaged"]
   Fight -->|"no"| Leave["leave: cheapest cover by fire on the walk"]

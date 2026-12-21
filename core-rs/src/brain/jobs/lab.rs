@@ -287,6 +287,13 @@ impl Brain {
                         .filter(|q| q.done && self.def(q.def).is_some_and(|qd| qd.factory))
                         .map(|q| (q.def, q.pos))
                         .collect();
+                    // one of each kind: a lab of the same kind fed the same metal makes the same units (the twin's rule,
+                    // `alt` below). Each lab valued for each lab kind and site a builder weighed, the labs were valued 28
+                    // times a pick, `lab.out` 2,437 calls and 2,314 ms of one game minute, `lab.split` 4,870 (sim gr_1
+                    // minute 18)
+                    let mut labs = labs;
+                    labs.sort_by_key(|l| l.0);
+                    labs.dedup_by_key(|l| l.0);
                     labs.iter()
                         .filter_map(|&(ld, lp)| {
                             self.def(ld).map(|ldef| {
@@ -349,7 +356,7 @@ impl Brain {
                     .filter(|q| q.done)
                     .filter_map(|q| self.def(q.def).filter(|qd| qd.factory))
                     .flat_map(|qd| qd.options.iter().copied());
-                let turret = self
+                let (turret, turret_def) = self
                     .world
                     .own
                     .values()
@@ -359,8 +366,8 @@ impl Brain {
                     .flat_map(|qd| qd.options.iter())
                     .filter_map(|&t| self.def(t))
                     .filter(|t| t.builder && !t.mobile && !t.factory && t.build_speed > 0.0)
-                    .map(|t| eco.cost(t) / t.build_speed)
-                    .fold(f32::INFINITY, f32::min);
+                    .map(|t| (eco.cost(t) / t.build_speed, Some(t)))
+                    .fold((f32::INFINITY, None), |a, x| if x.0 < a.0 { x } else { a });
                 // - and any new lab, not a twin alone: the same metal through a finished lab of ours with the turrets
                 // that draw it is the other way to spend it, worth what that lab makes of it less those turrets. A
                 // twin makes the same, so it is worth the turrets it saves (as before); a Hovercraft Platform beside our
@@ -374,6 +381,17 @@ impl Brain {
                         .values()
                         .filter(|q| q.done)
                         .filter_map(|q| self.def(q.def).filter(|qd| qd.factory && qd.build_speed > 0.0).map(|qd| (qd, q.pos)))
+                        // - a lab of ours is the other way only where a turret can stand in its reach (`site`, kept per
+                        // ground: asked again only when ground opens). Priced as if one could, a second Gantry read
+                        // `made=62650 alt=497 v=-7405` against turrets that had no site at any lab (`armnanotc:nosite`
+                        // 163 times from 26:00, the labs ringed by 63 Solars and 47 towers), and 30,000 metal sat in
+                        // the store to 36:00 while one Gantry made one Titan at a time (sim dc_3 f=60445)
+                        .filter(|&(_, lp)| {
+                            turret_def.is_some_and(|t| self.site(g, t.id, lp, t.build_distance).is_some())
+                        })
+                        // one of each kind, as above: the same units of the same metal
+                        .scan(std::collections::BTreeSet::new(), |seen, x| Some(seen.insert(x.0.id).then_some(x)))
+                        .flatten()
                         .filter_map(|(ld, lp)| {
                             let (ldm, _) = self.lab_draw(ld);
                             (ldm > 0.0).then(|| {
@@ -556,53 +574,6 @@ impl Brain {
                     .filter(|q| q.factory && !q.mobile)
                     .map(tier)
                     .fold(0.0, f32::max)
-    }
-
-    /// Whether fighter `d` is outclassed: of a tier below the armed units of theirs seen (the game's `techlevel`),
-    /// while a lab of ours of a higher tier than `d` stands to put the metal into its own. A lower tier against a higher
-    /// one loses (owner, 2026-12-07: "you can assume that t1 vs t2 will always lose"; 2026-12-17: "i bet youve sent t1
-    /// vs t3 again"), and the lab's value of the kind, read on its record and the square law, did not see it: with our
-    /// Advanced Bot Lab up from 16:32 and the Advanced Vehicle Plant from 20:44, the tier-1 labs made 103 Blitzes 25:00-
-    /// 30:00 and 104 Rovers 30:00-35:00 against Karganeths, Catapults and Goliaths, 21,450 metal of Blitzes lost, and
-    /// the game was lost at 35:01 (sim shot70, `armflash=5.417` over `armstump=2.031` at f=50551). With no lab of ours
-    /// above it, the kind is all we have to answer them with, and stays on offer
-    pub(crate) fn outclassed(&self, d: &Def) -> bool {
-        let tier = |d: &Def| d.param("techlevel").and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(1.0).floor();
-        let mine = tier(d);
-        self.their_tier() > mine
-            && self
-                .world
-                .own
-                .values()
-                .filter(|o| o.done)
-                .filter_map(|o| self.def(o.def))
-                .any(|q| q.factory && !q.mobile && tier(q) > mine)
-    }
-
-    /// Their tier: the highest of their armed units ever seen, as a player who has met their tier-2 army knows they field
-    /// it from then on. Read from the armed units known now, it fell each time their army died: a lab was bought on
-    /// fighters not outclassed and eaten 14-44 s after it was done, when the next tier-2 unit was seen (sims eyes_0
-    /// f=64653 `lab:armvp ... fight=43632`, done f=64732, f=66001 every fighter `outclassed`, eaten; eyes_5, eyes_6 so).
-    /// Not from their labs known: our tier-1 fighters were outclassed from the first tier-2 lab of theirs seen, long
-    /// before its units came, and the army they would have made was missing (0 of 4 memory games won against 1 of 4
-    /// without: sims tier_0..3 against split_new_0..3 on the v1a76 tape). Kept until their kinds known change
-    /// (`kind_gen`): the split's fighter (`split_fighter`) is keyed by it
-    pub(crate) fn their_tier(&self) -> f32 {
-        let (gen, t) = self.their_tier.get();
-        if gen == self.world.kind_gen {
-            return t;
-        }
-        let tier = |d: &Def| d.param("techlevel").and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(1.0).floor();
-        let t = self
-            .world
-            .enemies
-            .values()
-            .filter_map(|e| self.def(e.def))
-            .filter(|t| t.mobile && t.is_armed())
-            .map(tier)
-            .fold(t, f32::max);
-        self.their_tier.set((self.world.kind_gen, t));
-        t
     }
 
     /// The build power of every mobile builder of ours that stands: the power `decided` stands the next tier's lab at

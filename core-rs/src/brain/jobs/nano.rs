@@ -52,34 +52,28 @@ impl Brain {
             // each lab valued from where it stands (the turret goes up within its build range of it), and a site searched
             // only at the best lab, then the next while none is found: searched at every lab first, a pick with five labs
             // spent 10 ms on the turret alone (v1a04 replayed, 40:00: `nano=10/1`, `lab.site`, `walls`)
-            let mut cands: Vec<(f32, f32, String, i32, Vec3)> = Vec::new();
-            for &(ld, lp) in &labs {
-                let Some(ldef) = self.def(ld) else { continue };
+            // the metal it takes, as a lab's: the free flow first, then what our spending uses now, which no longer makes
+            // what our labs make of it
+            let owed: f32 = self
+                .world
+                .own
+                .values()
+                .filter(|q| !q.done)
+                .filter_map(|q| {
+                    self.def(q.def).filter(|qd| !qd.mobile).map(|qd| {
+                        qd.cost_m * (1.0 - q.hp / qd.health.max(f32::EPSILON)).clamp(0.0, 1.0)
+                    })
+                })
+                .sum();
+            // what a turret at lab `ldef` (at `lp`) working from `start` seconds on makes over the horizon: (made, kept,
+            // energy bought, note); none when it starts too late to work
+            let worth = |ldef: &Def, lp: Vec3, start: f32| -> Option<(f32, f32, f32, String)> {
                 let (ldm, _) = self.lab_draw(ldef);
                 let dm = ldm * d.build_speed / ldef.build_speed;
-                let tt = self.travel_secs(g, b, o.pos, lp);
-                if !tt.is_finite() {
-                    continue;
-                }
-                let tb = self.build_secs(eco, b.build_speed, d);
-                let left = (h - tt - tb).max(0.0);
+                let left = (h - start).max(0.0);
                 if left <= 0.0 {
-                    continue;
+                    return None;
                 }
-                // the metal it takes, as a lab's: the free flow first, then what our spending uses now, which no
-                // longer makes what our labs make of it
-                let owed: f32 = self
-                    .world
-                    .own
-                    .values()
-                    .filter(|q| !q.done)
-                    .filter_map(|q| {
-                        self.def(q.def).filter(|qd| !qd.mobile).map(|qd| {
-                            qd.cost_m
-                                * (1.0 - q.hp / qd.health.max(f32::EPSILON)).clamp(0.0, 1.0)
-                        })
-                    })
-                    .sum();
                 // - the free flow is what the forecast's jobs leave unspent (`Eco::unspent_m`), and the store over the
                 // turret's life. Read as income less every job's full draw, walking builders' too (`spend_m`), the turret
                 // was `free=0.0 disp=9.3 v=-321` at 3:13 and `free=1.0` at 3:17 while the store rose 12 a second, 504 to
@@ -113,27 +107,117 @@ impl Brain {
                     // lab's whole life it read `eFree=30.0` at f=1 with no job given and put the lab 20th (gate23)
                     .max(eco.spill_e / left);
                 // with the energy it needs bought where that leaves more (Brain::fed_output, as a lab's)
-                let (made, e_free, e_bought) = self.fed_output(g, eco, ldef, lp, flow, e_free, tt + tb, left);
-                // what it takes leaves our spending only once the turret works (tt + tb), with the same energy: valued
+                let (made, e_free, e_bought) = self.fed_output(g, eco, ldef, lp, flow, e_free, start, left);
+                // what it takes leaves our spending only once the turret works (`start`), with the same energy: valued
                 // from now, the kept units met the enemy early (force) while the turret's met it late, so the turret
                 // read as a loss whatever it added (rs206 f=1785: `nano:armnanotc v=-3686 made=7566 kept=10966`;
                 // f=4965 `made=4808 kept=6584`) - no Construction Turret before 16:13, as the lab bug (#139)
                 let kept = if disp > 0.0 {
-                    self.lab_output_value(
-                        g,
-                        eco,
-                        ldef,
-                        lp,
-                        disp * left,
-                        e_free.min(disp * e_ratio) * left,
-                        tt + tb,
-                        left,
-                    )
+                    self.lab_output_value(g, eco, ldef, lp, disp * left, e_free.min(disp * e_ratio) * left, start, left)
                 } else {
                     0.0
                 };
+                let note = format!(
+                    "lab={} bp={:.0}/{:.0} dm={dm:.1} free={free:.1} disp={disp:.1} eBought={e_bought:.0} made={made:.0} kept={kept:.0} left={left:.0}",
+                    ldef.name, d.build_speed, ldef.build_speed
+                );
+                Some((made, kept, e_bought, note))
+            };
+            // a turret of this kind already going up, its frame standing or its builder on the way (`Job::Build` of it),
+            // is joined before another is begun: the same work split over two sites puts both off, and put on one the
+            // first stands sooner and helps with the next. Each builder priced its own new site, so six sites of the
+            // Construction Turret were picked between 20:30 and 21:00 and four came within 76 s of each other (owner's game
+            // 2026-12-19 on Comet Catcher, `nano:cornanotc` at 1230 s; owner: "if you build one by one in the earlier
+            // stages the rest gets build faster.. especially if you have no other around until then"). Four builders of
+            // 85 build power on its 5,312 of work: 62 s for all four begun apart, against 16, 25, 33 and 38 s one by one
+            // with the done ones helping
+            let foot = (d.xsize.max(d.zsize) * 8) as f32;
+            let mut open: Vec<(Vec3, f32, Option<i32>)> = self
+                .world
+                .own
+                .values()
+                .filter(|q| !q.done && q.def == opt)
+                .map(|q| (q.pos, q.progress.clamp(0.0, 1.0), Some(q.id)))
+                .collect();
+            for q in self.world.own.values().filter(|q| q.id != o.id) {
+                if let crate::world::Job::Build { def, pos } = q.job {
+                    if def == opt && !open.iter().any(|f| f.0.d2(&pos) <= foot) {
+                        open.push((pos, 0.0, None));
+                    }
+                }
+            }
+            // - joined where this builder comes before the frame is done without it: the build power on it now (the
+            // builders given it, the turrets helping it), this builder's own left out, each frame at the lab it serves
+            let mut join: Option<(f32, f32, Vec3, String)> = None;
+            let mut joinable = false;
+            for &(fp, part, fid) in &open {
+                let on: f32 = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|q| q.id != o.id && q.done)
+                    .filter(|q| match q.job {
+                        crate::world::Job::Build { def, pos } => def == opt && pos.d2(&fp) <= foot,
+                        crate::world::Job::Assist(t) => Some(t) == fid,
+                        _ => false,
+                    })
+                    .filter_map(|q| self.def(q.def).map(|qd| qd.build_speed))
+                    .sum();
+                let Some(&(ld, lp)) = labs
+                    .iter()
+                    .filter(|l| self.def(l.0).is_some_and(|ld| fp.d2(&l.1) <= d.build_distance + (ld.xsize.max(ld.zsize) * 8) as f32 / 2.0))
+                    .min_by(|a, b| a.1.d2(&fp).total_cmp(&b.1.d2(&fp)))
+                else {
+                    continue;
+                };
+                let Some(ldef) = self.def(ld) else { continue };
+                let tt = self.travel_secs(g, b, o.pos, fp);
+                if !tt.is_finite() {
+                    continue;
+                }
+                let rest = 1.0 - part;
+                let alone = if on > 0.0 { self.build_secs(eco, on, d) * rest } else { f32::INFINITY };
+                if tt >= alone {
+                    continue;
+                }
+                joinable = true;
+                // the work left when it comes, done at the joint power
+                let with = tt + self.build_secs(eco, on + b.build_speed, d) * rest * (1.0 - tt / alone).clamp(0.0, 1.0);
+                let Some((made, kept, e_bought, note)) = worth(ldef, lp, with) else { continue };
+                // what it adds is the turret sooner: the same turret done by the others alone, at their finish, is the
+                // side's without it, and its metal is paid either way. A frame nobody works on is all its own, the
+                // metal left in it included
+                let v = match worth(ldef, lp, alone) {
+                    Some((m0, k0, e0, _)) if alone.is_finite() => (made - kept - e_bought) - (m0 - k0 - e0),
+                    _ if alone.is_finite() => made - kept - e_bought,
+                    _ => made - kept - e_bought - eco.cost(d) * rest,
+                };
+                if join.as_ref().is_none_or(|j| v > j.0) {
+                    join = Some((v, with, fp, format!("[join {} on={on:.0} part={part:.2} alone={alone:.0} with={with:.0} {note}]", fid.map_or("planned".into(), |f| format!("#{f}")))));
+                }
+            }
+            if joinable {
+                // no second site while one going up takes this builder sooner: the turret after it is begun once it stands
+                if let Some((v, busy, pos, note)) = join {
+                    out.push(Pick { def: opt, pos, value: v, face: v, busy, what: "nano", note, from: 0.0, pair: None, risk: 0.0 });
+                } else {
+                    self.kind_why.borrow_mut().insert(opt, "joined".into());
+                }
+                // one turret at a time while one is going up (owner, 2026-12-19: "just saw you build 5 construction turrets
+                // at once.. if you build one by one in the earlier stages the rest gets build faster"): no new site here
+                return Then::NextOption;
+            }
+            let mut cands: Vec<(f32, f32, String, i32, Vec3)> = Vec::new();
+            for &(ld, lp) in &labs {
+                let Some(ldef) = self.def(ld) else { continue };
+                let tt = self.travel_secs(g, b, o.pos, lp);
+                if !tt.is_finite() {
+                    continue;
+                }
+                let tb = self.build_secs(eco, b.build_speed, d);
+                let Some((made, kept, e_bought, note)) = worth(ldef, lp, tt + tb) else { continue };
                 let v = made - kept - eco.cost(d) - e_bought;
-                cands.push((v, tb, format!("[lab={} bp={:.0}/{:.0} dm={dm:.1} free={free:.1} disp={disp:.1} eBought={e_bought:.0} made={made:.0} kept={kept:.0} left={left:.0}]", ldef.name, d.build_speed, ldef.build_speed), ld, lp));
+                cands.push((v, tb, format!("[{note}]"), ld, lp));
             }
             cands.sort_by(|a, b| b.0.total_cmp(&a.0));
             // why no lab gave the turret a pick, said in `[ANV-BELOW] no job of` in place of `unpriced` (sim gate,

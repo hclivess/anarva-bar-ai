@@ -241,7 +241,8 @@ local function watchStall(n)
 	end
 end
 -- Idleness, for the stop gate (tools/stop_gates.py `idle`; owner, 2026-12-13: "ADD A HARD INACTIVITY GATE THAT STOPS THE
--- GAME WHEN ANYTHING IS IDLE"): a finished unit that can walk, fly or build, not stunned, with no order in its queue (a
+-- GAME WHEN ANYTHING IS IDLE"): a finished unit that builds (owner, 2026-12-20: "the no-idle rule was meant for builders
+-- not the army"), not stunned, with no order in its queue (a
 -- lab: nothing queued or in the making) for IDLE_FRAMES, two of the AI's army rounds. Looked at once a second and written
 -- once a spell; an order between two looks (UnitCommand) starts the count again. The sim asks the same (`Play::idle`).
 -- A lab a builder of its team is reclaiming at this moment is not idle (owner, 2026-12-13: "dont count lab as idle").
@@ -265,7 +266,7 @@ local function watchIdle(n)
 			for _, u in ipairs(units) do
 				local ud = UnitDefs[Spring.GetUnitDefID(u) or -1]
 				local idle = false
-				if ud and ((ud.canMove and (ud.speed or 0) > 0) or (ud.buildSpeed or 0) > 0) then
+				if ud and (ud.buildSpeed or 0) > 0 then
 					local _, _, _, _, progress = Spring.GetUnitHealth(u)
 					if (progress or 1) >= 1 and not Spring.GetUnitIsStunned(u) and not Spring.GetUnitIsBuilding(u) then
 						idle = (ud.isFactory and Spring.GetFactoryCommands(u, 0) or Spring.GetUnitCommands(u, 0) or 0) == 0

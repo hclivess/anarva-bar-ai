@@ -53,14 +53,31 @@ fn main() {
                 lost += 1;
                 continue;
             };
-            let opt: i16 = q[4].parse().unwrap_or(0);
-            let r = &q[5..];
-            let o = match q[3] {
+            let mut opt: i16 = q[4].parse().unwrap_or(0);
+            let mut r = &q[5..];
+            // an order put into the queue at a place (`CMD_INSERT`): `insert <place> <what> ...`, as `examples/play.rs`
+            let first = q[3] == "insert";
+            let what = if first { r[0] } else { q[3] };
+            let place: usize = if first { opt.max(0) as usize } else { 0 };
+            if first {
+                opt = 0;
+                r = &r[1..];
+            }
+            let o = match what {
                 "idlemode" => {
                     w.passes_on(u);
                     continue;
                 }
-                "build" => w.def_named(r[0]).map(|d| Order::Build { def: d, pos: at(&r[1..]), facing: r[3].parse().unwrap_or(0) }),
+                "repeat" => {
+                    w.repeat_on(u, r.first() == Some(&"1"));
+                    continue;
+                }
+                // a lab's order carries no place (`corcv  0 0`): the world builds it in the yard
+                "build" => {
+                    let pos = if r.len() >= 3 { at(&r[1..]) } else { [0.0; 3] };
+                    let facing = r.get(3).and_then(|v| v.parse().ok()).unwrap_or(0);
+                    w.def_named(r[0]).map(|d| Order::Build { def: d, pos, facing })
+                }
                 "move" => Some(Order::Move(at(r))),
                 "fight" => Some(Order::Fight(at(r))),
                 "patrol" => Some(Order::Patrol(at(r))),
@@ -73,6 +90,7 @@ fn main() {
                 _ => None,
             };
             match o {
+                Some(o) if first => w.insert_at(u, o, f, place),
                 Some(o) => w.order_at(u, o, opt, f),
                 None => lost += 1,
             }

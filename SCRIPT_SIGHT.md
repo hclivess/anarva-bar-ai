@@ -30,7 +30,7 @@ AngelScript brain. A blind spot is fixed when first met, not worked around.
 | shields | `def.GetShieldRadius()`, `def.GetMaxShield()` | 2026-11-26 | strength of shielded groups |
 | what a weapon can target | `def.HasSurfToAir/Land/Water()` | 2026-11-26 | who can hit whom |
 | stealth, cloak | `def.IsStealth()`, `def.IsAbleToCloak()` | 2026-11-26 | hidden enemy strength |
-| cloak cost moving, decloak distance | `UnitDef_getCloakCostMoving`, `UnitDef_getDecloakDistance` | 2026-11-30 | when our commander or a builder cloaks to leave a fight (`[ANV-CLOAK]`) |
+| cloak cost moving, decloak distance | `UnitDef_getCloakCostMoving`, `UnitDef_getDecloakDistance` | 2026-11-30 | when our commander or a builder cloaks to leave a fight, and when any cloakable unit of ours cloaks where it stands (`[ANV-CLOAK] ... stay`, 2026-12-19) |
 | amphibious, jump range | `def.IsAmphibious()`, `def.GetJumpRange()` | 2026-11-26 | who can cross water and cliffs |
 | footprint | `def.GetMoveXSize()` | 2026-11-26 | squad spacing (splash) |
 | deepest water a mover enters | `UnitDef_MoveData_getDepth` (`Def::max_depth`) | 2026-12-03 | the ground model's walks for the start (a Tidal stand reached by wading, rs277) |
@@ -230,6 +230,14 @@ known launcher is taken as loaded now.
   each line now ends ` @t<team>` when the setup has an ally (`Game::log_team`), and swing.py splits the log after the
   game (`split_log`: `infolog.txt` team 0, `infolog_t<k>.txt`, `infolog_all.txt` whole).
 
+### Exposed 2026-12-20 (BAR's build priority switch, Liduric #152)
+
+`CMD_PRIORITY` 34571 (`Game::build_priority`) was never sent: with every builder high, a shortage slowed every open job
+alike. Liduric finished a Solar in 13-15 s, and ours took 33-42 s with 5-8 frames open at once. `Brain::priorities` now
+sets it over the whole side. Memory plays the gadget (`play.rs` `priority_update`), with the stores over the incomes
+for its interval and the engine's default share levels 0.99/0.95. Its order among the low builders is Lua's `pairs()`,
+which memory takes as the unit ids. The forecast (`brain/sim.rs`) does not model the switch yet.
+
 ### Unmodelled in the in-memory world (2026-12-03, `core-rs/src/play.rs`)
 
 **The twin (2026-12-09, v1a42).** The same code opened differently in memory and in the game, so a change judged in
@@ -250,7 +258,7 @@ trees: `getFeaturesIn` gives the wrecks only (modelled since 2026-12-08: a death
 energy in the team's books); a unit's reclaim is modelled since 2026-12-06, its health going and its metal back at the end; a finished unit's repair since 2026-12-09, its health back at the builder's `build_speed / buildTime` a second, free, the order done when whole: before it the order was dropped at once and the builder re-weighed every slow update, sim bb27), pathing (`PATH_INIT` gives the straight line, from any start: a walk from ground a unit can't stand on, which the engine leaves empty, is answered, so the raid origin `raid_from` of 2026-12-05 can't be judged there), terrain
 and slope at build sites, acceleration and turning, weapon accuracy and projectile flight, water beyond depth (a site
 that needs water fails at once where the map has none, 2026-12-04), a death script's length (a corpse is listed one
-frame, 2026-12-04), air, cloak,
+frame, 2026-12-04), air (cloak modelled since 2026-12-19: wanted and paid from the energy store, a unit is out of every foe's sight, on its radar unless stealthy, until it fires (128 frames) or a foe stands within its decloak distance, Recoil `CUnit::UpdateCloak`),
 stockpiles and the D-gun, idle engagement by move state (an idle unit chases a target within its range plus `200 x moveState^2` and returns on its leash, Recoil `CMobileCAI::GenerateAttackCmd`, MobileCAI.cpp:1217; a mobile unit takes its lab's move state unless its def sets one, Unit.cpp:359-363, the Hammer holds position, armham.lua:22: the model's idle units fire only at what is in reach, 2026-12-06). The 2026-12-04 audit against Recoil and BAR source adds: sight and radar traced
 over the ground (ours are circles), splash, veterancy, firing only at what is seen,
 construction decay, build stance and yard delays. The opening's pace: the world built vs110's first minutes about a
@@ -360,6 +368,19 @@ seen, killed ~14 Pawns in two attacks on the same place (9:34, 12:00).
   extractors there don't keep it open. Before this, the costliest building known in their box stood for their base: a
   tower line at (6832,2576), 1,893 from their start (6899,684), from 7:00 to the end. Replayed on gate10: 220 off from
   5:00 to 11:00, then 750 off (`decide`, `[ANV-RAID] their_home`).
+
+### Inferred 2026-12-20 (where they start when the game places them; how far their lab stands)
+- **Starts placed before the game** (`setup.rs` `starts`, `[ANV-THEIRSTART] placed before the game`): a script that
+  sets each team's `startposx`/`startposz` (start type 3, a replayed game) tells where they stand, as the start screen
+  tells a player. With no box in the script and no read of it, the guess fell to the map's centre: puppet lid_g1 sent its
+  first Tick to (4096,3072) at 1:41 while Liduric stood at (6899,684).
+- **No box, the whole map is searched** (`Brain::scout`): the box grid fell to none with no box, and no scout went out
+  from 2:11 to 13:07 in lid_g1.
+- **How far their lab stands from their start** (`their_lab_walk`): their commander's pace over the seconds our own best
+  order walks before its lab (`plan_walk`), not over the whole time to our lab (walks and builds: ~4,300, which no look
+  could ever cover; sims cc_prio4_1/3 sent a Rover to (888,2447) five times over 8 minutes after it had seen Cortex
+  extractors and no lab there). Now a look rules a start out and the next look goes elsewhere; seeds 2 and 4 found
+  Liduric's lab by 3:01.
 
 ### Inferred 2026-11-30 (where they start, rs095)
 - **Their start before anything is seen** (`[ANV-THEIRSTART]`): our own start evaluator run on their box with the

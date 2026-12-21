@@ -35,6 +35,21 @@ impl Brain {
                 .filter(|(_, o)| **o)
                 .map(|(s, _)| s.metal * d.extracts)
                 .sum();
+            // and, for the commander's lead (below), the spots on an ally's side the ally has left (`spot_ally_left`): a
+            // constructor of ours takes them after ours, as the humans of our team games did. Left out, the open spots of
+            // a corner start in a 16-team game were 9.2 metal/s, the constructor's time read as worth nothing, and the
+            // commander's first extractor read `v=369 kept=100/1689` against a Solar's 4793 (sim t16_ids_0 team 2: Solar,
+            // Vehicle Plant, first extractor at 2:08; the 3v3 n1219_g4: our metal made 2,090 against their 4,246 by 3:00)
+            let left_m: f32 = if b.commander && framed.is_none() {
+                self.spots
+                    .iter()
+                    .zip(&open)
+                    .filter(|(s, o)| !**o && self.spot_ally_left(g, s, opt, &ext))
+                    .map(|(s, _)| s.metal * d.extracts)
+                    .sum()
+            } else {
+                0.0
+            };
             // a builder that found every spot a loss has the same answer until the spots' news (`spots_lost`): its least bad
             // one stands for them while it is open, as a player does not look over the map again after each repair. The
             // commander under fire at its base weighed all 50 after each, 32 times in a minute (v1a42 replayed, 20:00)
@@ -258,7 +273,7 @@ impl Brain {
                 let (kept, paid) = if other.is_finite() {
                     let lead = (other - tt - tb).clamp(0.0, left);
                     let saved = self.con_build_secs(d);
-                    let rest = (open_m - gm).max(0.0) / gm.max(f32::EPSILON);
+                    let rest = (open_m + left_m - gm).max(0.0) / gm.max(f32::EPSILON);
                     (
                         (kept * lead / left.max(f32::EPSILON) + saved * rest * share).min(kept),
                         0.0,
@@ -381,7 +396,7 @@ impl Brain {
                     - rebuild
                     - (risk + idle) / eco.p_m.max(f32::EPSILON)
                     - guard_m;
-                let note = format!("[up={} gm={gm:.1} kept={kept:.0}/{left:.0} safe={safe:.0} held={held:.2} frame={won_f:.2} back={back:.0} won={won:.2} met={spot_met:.2} tw={} risk={risk:.0} arr={arrive:.0} raid={:.1}{guard_note} rh={:.0} rt={:.0} rw={} nf={} tt={tt:.0} tb={tb:.0}]", old.is_some() as u8, towered as u8, raid_s.iter().map(|r| r.1).sum::<f32>(), reach, self.raid_turn(g, s.pos, tt, o.pos), self.turn_hit.borrow().clone(), self.raid_near_note(s.pos));
+                let note = format!("[up={} gm={gm:.1} kept={kept:.0}/{left:.0} safe={safe:.0} held={held:.2} frame={won_f:.2} back={back:.0} won={won:.2} met={spot_met:.2} tw={} risk={risk:.0} arr={arrive:.0} raid={:.1}{guard_note} rh={:.0} rt={:.0} rw={} nf={} tt={tt:.0} tb={tb:.0} other={other:.0} open_m={open_m:.1}+{left_m:.1}]", old.is_some() as u8, towered as u8, raid_s.iter().map(|r| r.1).sum::<f32>(), reach, self.raid_turn(g, s.pos, tt, o.pos), self.turn_hit.borrow().clone(), self.raid_near_note(s.pos));
                 self.mex_brings.borrow_mut().push((opt, site, gm * kept));
                 out.push(Pick {
                     def: opt,

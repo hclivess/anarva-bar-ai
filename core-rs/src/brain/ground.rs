@@ -114,7 +114,7 @@ thread_local! {
     /// the map, the same for every AI on it. Each AI made its own, the owner's 7v7 on All That Glitters (2026-12-10):
     /// 14 Anarvas x 0.94 s on frame 1 (`walk_pieces=941/6`), and 14 copies of every move type's squares held. Weak: an
     /// entry lasts while an AI holds it
-    static SHARED: RefCell<std::collections::HashMap<u64, std::rc::Weak<CoarseCore>>> = RefCell::new(Default::default());
+    static SHARED: RefCell<crate::det::HashMap<u64, std::rc::Weak<CoarseCore>>> = RefCell::new(Default::default());
 }
 
 impl Ground {
