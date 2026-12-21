@@ -587,7 +587,7 @@ impl Brain {
         // an order for a unit that died or changed hands while the round was decided is not sent: its new commander's holds.
         // The army's parts are one branch: the order that makes a member the scout is told by "army" and the member is the
         // scout by the time it is sent (sims cmd1-4 f=2797, the first Rover's scouting dropped, the idle stop at 1:37)
-        let army = |p: &str| matches!(p, "army" | "micro" | "hunt" | "raid" | "scout" | "aim");
+        let army = |p: &str| matches!(p, "army" | "micro" | "hunt" | "raid" | "scout" | "bomb" | "aim");
         acts.retain(|h| {
             // never told by any branch: kept, to be refused as a unit deciding apart
             let Some(from) = h.from else { return true };

@@ -838,9 +838,9 @@ impl Defs {
         stood * dodge(w, t)
     }
 
-    /// One shot measured: `dmg` landed by `weapon` on a unit of def `victim`. Returns the shots measured for that pair
-    /// and its share now, or None when the weapon is unknown or its def damage there is 0 (nothing to compare with)
-    pub fn land(&mut self, weapon: i32, victim: i32, dmg: f32) -> Option<(f32, f32)> {
+    /// `salvos` shots measured: `dmg` landed by `weapon` on a unit of def `victim` over them. Returns the shots measured
+    /// for that pair, its share now and the shots before, or None when the weapon is unknown or its def damage there is 0
+    pub fn land(&mut self, weapon: i32, victim: i32, dmg: f32, salvos: f32) -> Option<(f32, f32, f32)> {
         let t = self.get(victim)?;
         let armor = t.armor;
         let w = self.weapon.get(&weapon).filter(|w| !w.manual)?;
@@ -849,13 +849,14 @@ impl Defs {
         let ran = dodge(w, t);
         let d = self.landed_def.entry((weapon, victim)).or_insert((0.0, 0.0));
         d.0 += dmg / hit;
-        d.1 += 1.0;
+        d.1 += salvos;
         let l = self.landed.entry((weapon, armor)).or_insert((0.0, 0.0, 0.0));
+        let was = l.1;
         l.0 += dmg / hit;
-        l.1 += 1.0;
-        l.2 += ran;
+        l.1 += salvos;
+        l.2 += ran * salvos;
         self.landed_n += 1;
-        Some((l.1, l.0 / l.1))
+        Some((l.1, l.0 / l.1, was))
     }
 
     pub fn get(&self, id: i32) -> Option<&Def> {

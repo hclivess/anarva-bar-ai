@@ -1,7 +1,7 @@
 """tactics.py: how a player's army fights, unit by unit, from a deep-captured replay (owner, 2026-12-21: "watch the best
 players play and learn micro and tactics. analyze each unit movement, group composition, reasoning").
 
-    python -I tools/tactics.py <replay id prefix> [--fights N] [--min-metal M]
+    python -I tools/tactics.py <replay id prefix | runs/sim/<memory game>> [--fights N] [--min-metal M]
 
 The replay's fights are found from the damage between armed units (seconds apart <= GAP, places within JOIN of the fight's
 middle). For each fight and each side it prints:
@@ -20,12 +20,62 @@ The numbers are the replay's: unit facts from the `unitdefs` table of runs/repla
 """
 import collections
 import math
+import os
 import sqlite3
 import sys
 
 GAP = 10        # s: damage this far apart in time is a new fight (the round of a fight in the replays: shots every 1-3 s)
 JOIN = 1200     # elmos: a fight's damage within this of its middle (about two T1 ranges plus a walk of 10 s)
 GROUP = 400     # elmos: two fighters this close stand in one group (a T1 range)
+
+
+CMD = {"0": "STOP", "2": "REMOVE", "10": "MOVE", "15": "PATROL", "16": "FIGHT", "20": "ATTACK", "25": "GUARD", "90": "RECLAIM"}
+
+
+def from_truth(deep, path):
+    """A memory game (`runs/sim/<name>`) as the deep capture's tables, from its `truth.txt`: units from `born`/`done`/
+    `dead`, places each second from `pos` with health from the `hit`s before it, damage from `hit`, every order of both
+    sides (each side's AI is its player) from `order`, starts from the commanders' births. Unit facts from the deep
+    capture's `unitdefs`, so ours and the winners' are measured by the same code"""
+    db = sqlite3.connect(":memory:")
+    db.execute("create table unitdefs as select * from (select 1) where 0")
+    cols = [r[1] for r in deep.execute("pragma table_info(unitdefs)")]
+    db.execute(f"drop table unitdefs")
+    db.execute(f"create table unitdefs ({','.join(cols)})")
+    db.executemany(f"insert into unitdefs values ({','.join('?' * len(cols))})", deep.execute("select * from unitdefs"))
+    for t in ("d_meta(replay_id)", "d_unit(replay_id,u,def,team,done_f,died_f,killer_u)", "d_start(replay_id,team,x,z)",
+              "d_pos(replay_id,f,u,x,z,hp)", "d_dmg(replay_id,sec,att_u,vic_u,dmg)", "d_cmd(replay_id,f,u,cmd,source)"):
+        db.execute(f"create table {t}")
+    db.execute("insert into d_meta values ('sim')")
+    hp0 = {n: h for n, h in deep.execute("select name,hp from unitdefs")}
+    unit, hp, pos, dmg, cmd, starts = {}, {}, [], [], [], {}
+    for ln in open(path, encoding="utf-8", errors="replace"):
+        p = ln.split()
+        if len(p) < 4:
+            continue
+        k = p[0]
+        if k == "born" and len(p) >= 7:
+            unit[p[3]] = [p[4], int(p[2]), None, None, None]
+            hp[p[3]] = hp0.get(p[4]) or 0.0
+            if int(p[1]) < 0:
+                starts[int(p[2])] = (float(p[5]), float(p[6]))
+        elif k == "done" and p[3] in unit:
+            unit[p[3]][2] = int(p[1])
+        elif k == "dead" and len(p) >= 9 and p[3] in unit:
+            unit[p[3]][3], unit[p[3]][4] = int(p[1]), p[8]
+        elif k == "hit" and len(p) >= 6:
+            hp[p[4]] = hp.get(p[4], 0.0) - float(p[5])
+            dmg.append((int(p[1]) // 30, p[3], p[4], float(p[5])))
+        elif k == "pos" and len(p) >= 7:
+            pos.append((int(p[1]), p[3], float(p[5]), float(p[6]), hp.get(p[3], 0.0)))
+        elif k == "order" and len(p) >= 6:
+            cmd.append((int(p[1]), p[3], CMD.get(p[5], "BUILD" if not p[5].lstrip("-").isdigit() else p[5]), "player"))
+    db.executemany("insert into d_unit values ('sim',?,?,?,?,?,?)", [(u, *v) for u, v in unit.items()])
+    db.executemany("insert into d_start values ('sim',?,?,?)", [(t, *xz) for t, xz in starts.items()])
+    db.executemany("insert into d_pos values ('sim',?,?,?,?,?)", pos)
+    db.executemany("insert into d_dmg values ('sim',?,?,?,?)", dmg)
+    db.executemany("insert into d_cmd values ('sim',?,?,?,?)", cmd)
+    return db
 
 
 def main():
@@ -36,6 +86,8 @@ def main():
     nf = int(args[args.index("--fights") + 1]) if "--fights" in args else 12
     minm = float(args[args.index("--min-metal") + 1]) if "--min-metal" in args else 300
     db = sqlite3.connect("file:runs/replays_deep.db?mode=ro", uri=True)
+    if os.path.isfile(os.path.join(args[0], "g00", "truth.txt")):
+        db, args[0] = from_truth(db, os.path.join(args[0], "g00", "truth.txt")), "sim"
     rid = db.execute("select replay_id from d_meta where replay_id like ?", (args[0] + "%",)).fetchone()[0]
     D = {r[0]: r for r in db.execute("select name,cost_m,hp,speed,range,armed,builder,static,air from unitdefs")}
     names = {}
@@ -45,7 +97,9 @@ def main():
             names[t] = f"{n} ({s}, {side}{', won' if w else ''})"
         mp = rdb.execute("select map,minutes from replays where id=?", (rid,)).fetchone()
     except sqlite3.Error:
-        mp = ("?", 0)
+        mp = None
+    # (our own games, `ours-<run>`, are in the deep capture but not in replays.db: their map and length unknown here)
+    mp = mp or ("?", 0)
     unit = {}
     for u, d, t, done, died, ku in db.execute(
             "select u,def,team,done_f,died_f,killer_u from d_unit where replay_id=?", (rid,)):

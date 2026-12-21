@@ -3,7 +3,7 @@
 Owner, 2026-12-11: "add a test for every single gate to run it backwards on every finished match real and in memory".
 
 A gate written today is judged against every game already played: the stop gates (`stop_gates.check(back=True)`,
-which also reads each game's own order record for `churn` and its `[ANV-ARMY]` lines for `redecide`), the decision
+which also reads each game's own order record for `churn` and its `[ANV-DITHER]` lines for `dither`), the decision
 gates (`decision_gate.faults`, read only: the concept book is not fed from here) and the issue gates
 (`issue_gates.faults`). What it shows:
 

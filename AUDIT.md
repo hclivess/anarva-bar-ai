@@ -1100,12 +1100,15 @@ Not decisions: limits the owner set on how often the AI may decide or order, eac
   this long ends the game ("STOPS THE GAME WHEN ANYTHING IS IDLE", 2026-12-13). Two of the army's rounds, the time our
   loop takes to order a unit; my reading of "idle", not the owner's number. A gate, not a decision.
 - Every gate number below stands 20% looser since 2026-12-14 ("you are allowed to losen all gates by 20%"): `CHURN_GATE =
-  12`, `REDECIDE_GATE` 8 s, `IDLE_FRAMES` 72, and those of `tools/`. The Brain's own pace keeps the first numbers.
+  12`, `IDLE_FRAMES` 72, and those of `tools/`. The Brain's own pace keeps the first numbers.
 - `CHURN_N = 10`, `CHURN_FRAMES = 60 * 30` (`core-rs/src/game.rs`, `tools/stop_gates.py`): at most 10 orders to one
   unit a game minute ("add a gate that will slap you over fingers when you add more than 10 commands per minute").
-- `REDECIDE_FRAMES = 10 * 30` (`core-rs/src/brain/army.rs`, `tools/stop_gates.py`): the army decides anew, and a unit
-  is moved again, at most once in 10 s ("you are allowed to redecide every 10 seconds max"). The econ idle filter waits
-  the same before weighing an assisting builder again.
+- `REDECIDE_FRAMES = 10 * 30` (`core-rs/src/brain/army.rs`): the army's own round still decides at most once in 10 s.
+  Being taken out (owner, 2026-12-21: "10s guard is hardcided? we want nothing hardcoded but optimise against churn. it
+  was a crutch"): a unit's order no longer stands 10 s (2026-12-21), only the churn budget limits it (`ORDER_PACE`, the
+  minute's 10 orders spread evenly, `Game::order_room`); its gate `redecide` is replaced by `dither`.
+- `ORDER_PACE = CHURN_FRAMES / CHURN_N` (`core-rs/src/game.rs`): not a hold, the even share of the churn gate's minute,
+  by which `order_room` counts an order sent sooner than the pace as taking from the rest of the minute.
 
 ## Open: added 2026-11-25
 

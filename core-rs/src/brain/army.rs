@@ -11,9 +11,6 @@ use crate::game::{Game, Vec3};
 /// mode and place stand at least this long once made, 10 game seconds at 30 frames a second; the owner's number, a gate
 /// (AUDIT.md)
 pub const REDECIDE_FRAMES: i32 = 10 * 30;
-/// The gate on it (`[ANV-REDECIDE]`, which ends the game): the owner's 10 s, 20% looser (2026-12-14: "you are allowed to
-/// losen all gates by 20%"). The Brain still holds its decisions `REDECIDE_FRAMES`
-pub const REDECIDE_GATE: i32 = 8 * 30;
 
 /// each member: where it is sent, whether it holds for the slowest, its distance to its place, and its place in the formation
 type Places = Vec<(i32, Vec3, bool, f32, Vec3)>;
@@ -104,10 +101,15 @@ pub struct Army {
     pub members: BTreeSet<i32>,
     /// where each member was last sent by the body's formation (`form_up`)
     pub slot: BTreeMap<i32, Vec3>,
-    /// the frame and place each unit was last moved to (`Brain::army_move`): its place stands `REDECIDE_FRAMES` from then,
-    /// and the same place is not sent again while it walks there or stands at it; dropped
-    /// with the unit (`on_destroyed`)
+    /// the frame and place each unit was last moved to (`Brain::army_move`): the same place is not sent again while it
+    /// walks there or stands at it; dropped with the unit (`on_destroyed`)
     pub moved_at: BTreeMap<i32, (i32, Vec3)>,
+    /// the place each unit was sent before its last (`moved_at`), for the `dither` gate: a unit turned back toward it
+    /// before it reached the last; dropped with the unit
+    pub moved_before: BTreeMap<i32, Vec3>,
+    /// where each member stood when `army_rest` last sent it on to its place, and that place: sent on again only when
+    /// that walk brought it nearer; dropped with the unit
+    pub sent_on: BTreeMap<i32, (Vec3, Vec3)>,
     /// the members the engine told idle since the army's last round (`on_idle`), given work at its end (`army_rest`)
     pub rested: BTreeSet<i32>,
     /// the enemies come into sight or radar since the hunt last ran (the engine's enter events), and whether one of them
@@ -287,6 +289,17 @@ pub struct Army {
     /// the jammers that walk (`eyes::is_jam`): each with the member it guards and the frame it was told
     pub jams: BTreeSet<i32>,
     pub jam_to: BTreeMap<i32, (i32, i32)>,
+    /// the wing: every member whose guns are bombs alone (`is_bomber`). It waits where it stands and goes out only as a
+    /// run (`bomb_run`); the body, the hunt, the party and micro leave it out (`away`)
+    pub wing: BTreeSet<i32>,
+    /// the run out: each bomber on it and the building it bombs
+    pub bomb: BTreeMap<i32, i32>,
+    /// the run's forecast as it was sent: target, frame, worth, loss, bombers lost before the drop, the target's health,
+    /// a bomber's pass, how many went
+    pub bomb_sent: Option<(i32, i32, f32, f32, f32, f32, f32, usize)>,
+    /// what the last weigh that sent no run saw: the wing at home and how many buildings and guns of theirs were known.
+    /// Weighed again only when one of them changes
+    pub bomb_key: Option<(Vec<i32>, usize, usize)>,
     pub pulse_key: Option<usize>,
 }
 
@@ -303,6 +316,8 @@ impl Army {
     /// Lets unit `u` go from the army: out of the members, and off any chase (`hunt`) or raid party it was on.
     pub fn leave(&mut self, u: i32) {
         self.members.remove(&u);
+        self.wing.remove(&u);
+        self.bomb.remove(&u);
         self.hunt.remove(&u);
         self.raid.remove(&u);
     }
@@ -312,7 +327,7 @@ impl Army {
     }
     /// out of the body's orders: on a chase, a raid or a scouting run
     pub fn away(&self, u: &i32) -> bool {
-        self.hunt.contains_key(u) || self.raid.contains_key(u) || self.scout.is_some_and(|(s, _, _)| s == *u)
+        self.hunt.contains_key(u) || self.raid.contains_key(u) || self.scout.is_some_and(|(s, _, _)| s == *u) || self.wing.contains(u)
     }
 }
 
@@ -4170,6 +4185,21 @@ impl Brain {
             "[ANV-ATTB] f={} attack of {} after {went:.0}s of walk {t:.0}s fight {t_fight:.0}s weighed destroyed={worth:.0} loss={loss:.0}: destroyed={did:.0} lost={dead:.0}; all so far destroyed={:.0}/{:.0} loss={:.0}/{:.0}",
             g.frame, sent.len(), b[1], b[0], b[3], b[2]
         ));
+        // the attack closed in chat against what it said when it went (`Brain::chat`). A dunk, more killed than forecast
+        // and than lost, gets a word of the kind 1v1 winners say mid-game (`tools/chat_study.py winners`, 110 demos:
+        // "c00ked", "worth", "gogo", "xd"; the winners' talk is short and light, "gg" at the end 62 times); a forecast that
+        // missed is said as plainly as in the log (owner, 2026-12-21: "trash talk the opponent a bit when you dunk on him,
+        // study best players chats")
+        let line = if did >= worth && did > dead {
+            if dead <= 0.0 {
+                format!("worth. {did:.0} metal of yours for none of mine xd")
+            } else {
+                format!("c00ked. {did:.0} metal of yours for {dead:.0} of mine (I said {worth:.0} for {loss:.0}).")
+            }
+        } else {
+            format!("That attack went worse than I said: {did:.0} killed for {dead:.0} lost, against {worth:.0} for {loss:.0}.")
+        };
+        Brain::chat(g, g.frame, &line);
     }
 
     /// A party ended: what it was weighed at goes into the book against what it did.
@@ -4215,7 +4245,7 @@ impl Brain {
                 .filter_map(|&o| self.def(o))
                 .filter(|d| d.is_mex())
                 .min_by(|a, b| a.cost_m.total_cmp(&b.cost_m))
-                .map(|d| ((d.xsize.max(d.zsize) * 8) as f32, d.build_time))
+                .map(|d| ((d.xsize.max(d.zsize) * 8) as f32, d.build_time, d.id, d.value(ev)))
         });
         let con = self
             .their_options()
@@ -4224,7 +4254,7 @@ impl Brain {
             .filter(|d| d.mobile && d.builder && !d.flies)
             .max_by(|a, b| a.build_speed.total_cmp(&b.build_speed))
             .cloned();
-        let (Some((footprint, mex_bt)), Some(con_d)) = (mex, con) else {
+        let (Some((footprint, mex_bt, mex_id, mex_v)), Some(con_d)) = (mex, con) else {
             self.army.raid.clear();
             return;
         };
@@ -4241,8 +4271,44 @@ impl Brain {
                     .map(|d| (id, e.pos, d.is_mex().then_some(d.extracts), d.value(ev)))
             })
             .collect();
-        // a building of theirs known at a spot
-        let at_spot = |p: Vec3| built.iter().find(|b| b.1.d2(&p) <= footprint).copied();
+        // ...and each radar blip of theirs never seen moving that stands on a metal spot: read as their extractor there,
+        // as a player reads a still dot on a spot, placed on the spot (the blip is off by up to the radar's error). Read
+        // only by sight, the extractors our radar showed went unraided: 1 of their 9 known at 7:00 (sim jy_1; owner,
+        // 2026-12-21: "thats why scouting and the fucking radars exist")
+        let mex_x = self.def(mex_id).map_or(0.0, |d| d.extracts);
+        let blips: Vec<(i32, Vec3, Option<f32>, f32)> = self
+            .world
+            .enemies
+            .iter()
+            .filter(|(_, e)| e.def < 0 && e.radar && !e.los && e.top <= 0.0)
+            .filter_map(|(&id, e)| {
+                let s = self.spots.iter().find(|s| s.pos.d2(&e.pos) <= reach_m + crate::world::RADAR_ERROR)?;
+                Some((id, s.pos, Some(mex_x * s.metal), mex_v))
+            })
+            .collect();
+        let mut built = built;
+        built.extend(blips);
+        // a building of theirs known at a spot (an extractor anywhere it mines the spot from)
+        let at_spot = |p: Vec3| {
+            built.iter().find(|b| b.1.d2(&p) <= footprint).or_else(|| built.iter().find(|b| b.2.is_some() && b.1.d2(&p) <= reach_m)).copied()
+        };
+        // their extractors not yet seen: each spot their chain has claimed by now (`their_claims`, the income's own
+        // forecast) with nothing of theirs known on it and not looked at since it was forecast to stand; keyed by the
+        // spot (the negative of its place in `spots`, apart from every unit id). Raided only once seen, their extractors
+        // went untouched until the army found them: 9 of theirs stood at 7:00 and 1 was known, 14 and 1 at 9:00, and our
+        // first extractor kill came at 6:52-17:06 (sim jy, 4 seeds); the same-map winners' Blitzes and Gators ran the
+        // line of their spots, 11-18 extractors killed by 9:43-12:38 (replays 57d1df6a, 18a2046b, ea25036b)
+        let now_s = f as f32 / FPS;
+        let guessed: Vec<(i32, Vec3, f32)> = self
+            .their_claims
+            .borrow()
+            .iter()
+            .filter(|c| c.1 <= now_s && at_spot(c.0).is_none())
+            .filter_map(|c| {
+                let k = self.spots.iter().position(|s| s.pos.d2(&c.0) <= f32::EPSILON)?;
+                (self.spots[k].looked as f32 / FPS <= c.1).then_some((-(k as i32) - 1, c.0, c.2))
+            })
+            .collect();
         // their armed units: def, place, reach, speed, how far an unseen one may be from its place
         let mut armed: Vec<(i32, Vec3, f32, f32, f32)> = self
             .world
@@ -4314,12 +4380,18 @@ impl Brain {
             let here = them_at(c, tick);
             let beaten = !here.is_empty() && self.force_of(&us, &here).strength() <= self.force_of(&here, &us).strength();
             let target = at_spot(spot);
+            // (a spot their chain claimed, unseen: walked to until it is in sight, then fired on or found empty)
+            let empty = target.is_none()
+                && self.spots.iter().find(|s| s.pos.d2(&spot) <= f32::EPSILON).is_some_and(|s| s.looked >= self.army.raid_sent);
+            let guess = target.is_none() && !empty && self.their_claims.borrow().iter().any(|c| c.0.d2(&spot) <= f32::EPSILON);
             // done once the extractor is gone from what we know of theirs (killed, or seen gone): a spot counted as looked at
             // when inside a member's sight disc ended parties 300-400 off with the extractor standing behind a rise
             // (vs104 f=7567 at (5835,2617) for (5704,2264), and 4:12, 8:04, 17:17; 48 parties, no extractor killed)
             let why = if beaten {
                 Some("beaten where it stands")
-            } else if target.is_none() {
+            } else if empty {
+                Some("the spot is empty")
+            } else if target.is_none() && !guess {
                 Some("the target is gone")
             } else {
                 None
@@ -4364,7 +4436,7 @@ impl Brain {
                             .join(","),
                         (f - self.army.raid_sent) as f32 / FPS
                     ));
-                    self.raid_close(g, !beaten);
+                    self.raid_close(g, !beaten && !empty);
                     self.army.raid.clear();
                     self.army.raid_key = None;
                     self.army.raid_leg = None;
@@ -4444,7 +4516,7 @@ impl Brain {
                 .map(|(_, &x)| x)
                 .collect()
         });
-        let seen_new = built.iter().any(|b| self.army.raid_weighed.binary_search(&b.0).is_err());
+        let seen_new = built.iter().map(|b| b.0).chain(guessed.iter().map(|x| x.0)).any(|b| self.army.raid_weighed.binary_search(&b).is_err());
         if kept && freed.is_empty() && gone.is_empty() && !seen_new {
             self.army.raid_key = Some(armed_now);
             return;
@@ -4540,6 +4612,15 @@ impl Brain {
             let rate = (worth - b.3) / (b.3 / self.their_m_inc.max(f32::EPSILON)).min(self.h).max(1.0 / FPS);
             let t_min = free.iter().map(|m| self.def(m.2).map_or(f32::MAX, |d| self.walk_secs(d, m.1, b.1, 0.0, m.3))).fold(f32::MAX, f32::min);
             (worth > 0.0).then(|| (b.1, worth, rate, worth / t_min.max(1.0 / FPS), d.id, b.0))
+        }));
+        // and each extractor of theirs forecast and not seen (`guessed`), weighed as a seen one is. Left out, with only
+        // seen spots raided, the raids all but stopped and every game went slower: sim kf (with the need floor below)
+        // 18:15/28:07/-/- against kd's 12:42/17:34/23:10/-, 0-2 parties a game. That ke_0's early parties ended at empty
+        // spots (`lit=0/8`) is for the scout to answer by looking, not for the raid to answer by staying home
+        spots.extend(guessed.iter().filter_map(|&(id, at, rate)| {
+            let worth = mex_v + rate * t_c(at);
+            let t_min = free.iter().map(|m| self.def(m.2).map_or(f32::MAX, |d| self.walk_secs(d, m.1, at, 0.0, m.3))).fold(f32::MAX, f32::min);
+            (worth > 0.0).then(|| (at, worth, rate, worth / t_min.max(1.0 / FPS), mex_id, id))
         }));
         // ...none that already stands under our guns: it dies to what reaches it, sooner than a party walks there. With
         // the army in their base a party of one was sent 2,600 off to a Solar the army killed a second later, ended,
@@ -4695,22 +4776,78 @@ impl Brain {
                 }
             }
             self.time_part("raidp.halve", &mut tq);
+            // the fewest that win are the least party, not the whole answer: it must also shoot the target down before
+            // their answer comes (`k_need` below). A player sends 4 scouts and kills an extractor in one volley (owner,
+            // 2026-12-21: "4 scouts kill like in one shot"); taken at the fewest, 1-2 of 15-26 free went (sim ka_1
+            // f=12727-15967, all `n=1`), each standing at its extractor for its whole hp. (Sized past that by value a
+            // second, halving on its slope, the parties went as before and the games were won later or not at all:
+            // sim ke, 14:43/24:51/-/- against ka's 12:42/17:06/21:00/-; taken out.) Its value is weighed here
+            let value = |k: usize, w: &(f32, f32, f32, f32, Vec<Vec3>)| -> (f32, f32, f32, f32, f32) {
+                let (t, a, b, hit) = (w.0, w.1, w.2, w.3);
+                let party_m: f32 = cands[..k].iter().map(|p| p.4).sum();
+                let loss = party_m * (1.0 - (1.0 - (b / a).powi(2)).max(0.0).sqrt()) + hit;
+                // the forecast weighed by what the parties before it did: this one's forecast is one more outcome beside
+                // theirs, so with none ended it stands as it is, and each party that took less or lost more than it was
+                // weighed at moves the next. Forecast alone, every party was weighed as if the last had done what it was
+                // sent for: 13 of 15 beaten where they stood, the whole army of 3 and then of 4 sent at a Construction
+                // Turret by their start on `loss=122` and `loss=98` and lost (v1a32 f=8077-12247; 2,438 metal lost for
+                // 238 by 9:00)
+                let worth_b = worth * (book[1] + worth) / (book[0] + worth).max(f32::EPSILON);
+                let loss_b = (loss * (book[3] + loss) / (book[2] + loss).max(f32::EPSILON)).min(party_m.max(loss));
+                // and what its members are worth in the body meanwhile, as a post is charged (`in_body`): free, a party
+                // of one went out on `v=0.1` for a worth of 16 (v1a32 replayed f=12187), 51% of the army away at the mean
+                let held: f32 = cands[..k].iter().filter_map(|p| self.def(p.2)).map(|d| self.in_body(d)).sum::<f32>() * t;
+                let v = if a > b { (worth_b - loss_b - held) / t.max(1.0 / FPS) } else { f32::MIN };
+                (v, worth_b, loss_b, held, loss)
+            };
+            // the damage it takes against the time it has (owner, 2026-12-21: "why dont you calculate damage required,
+            // you have dps, time, unit count", issue #156): the extractor's hp is the damage required; the time is until
+            // the first of theirs reaches it with its reach (each armed one's way in over its speed, from where it is
+            // known, its radar error taken off); the count is the fewest of the party's order whose summed dps over that
+            // time is the hp. Fewer stand under fire for the rest of the hp (1 of 15-26 free sent, sim ka_1 f=12727-15967)
+            // (each one's way over the ground, `walk_secs`: the line timed a Sumo behind a cliff as near as one in the open)
+            let mut t_reply = f32::INFINITY;
+            for &(id, pos, reach, speed, u) in &armed {
+                // along: a bound under the ground's walk (never shorter than the line), only to skip asking one that can't be sooner
+                if (pos.d2(&at) - reach - u).max(0.0) / speed.max(f32::EPSILON) >= t_reply {
+                    continue;
+                }
+                if let Some(d) = self.def(id) {
+                    t_reply = t_reply.min(self.walk_secs(d, pos, at, reach + u, speed));
+                }
+            }
+            let k_need = cands
+                .iter()
+                .scan(0.0, |dps, p| {
+                    *dps += self.def(p.2).map_or(0.0, |d| self.defs.dps(d, mdef));
+                    Some(*dps * t_reply >= mdef.health)
+                })
+                .position(|done| done)
+                .map_or(k_most, |i| i + 1);
+            // how much of the ground the answer comes from is in our sight: the ring of the time it takes to shoot it
+            // down at their fastest armed walk and longest reach, at 8 points, each inside one of our radars or a sight
+            // of ours. The time above counts only the armed of theirs we know; one in the dark is not in it (owner,
+            // 2026-12-21: "you should calculate everything and to be able to do that you need the vision")
+            let lit = {
+                let (sp, rr) = armed.iter().fold((0.0f32, 0.0f32), |q, a| (q.0.max(a.3), q.1.max(a.2)));
+                let ring = rr + sp * mdef.health / dps_all.max(f32::EPSILON);
+                (0..8)
+                    .filter(|i| {
+                        let a = *i as f32 * std::f32::consts::FRAC_PI_4;
+                        let q = Vec3::new(at.x + ring * a.cos(), at.y, at.z + ring * a.sin());
+                        self.world.own.values().filter(|o| o.done).any(|o| {
+                            self.def(o.def).is_some_and(|d| o.pos.d2(&q) <= d.radar.max(d.los))
+                        })
+                    })
+                    .count()
+            };
+            // `need` is logged, not yet obeyed: where an armed foe already stands in reach, `t_reply` is 0 and no count
+            // is ever enough (sim kf: `need` = the whole party at `t_reply=0` in every send, 0-2 raids a game, every game
+            // slower than kd). The time must count the fight with what stands there, not only who is still to come (#156)
+            self.time_part("raidp.size", &mut tq);
             let (t, a, b, hit, path) = got;
-            let party_m: f32 = cands[..hi].iter().map(|p| p.4).sum();
-            let loss = party_m * (1.0 - (1.0 - (b / a).powi(2)).max(0.0).sqrt()) + hit;
-            // the forecast weighed by what the parties before it did: this one's forecast is one more outcome beside
-            // theirs, so with none ended it stands as it is, and each party that took less or lost more than it was
-            // weighed at moves the next. Forecast alone, every party was weighed as if the last had done what it was
-            // sent for: 13 of 15 beaten where they stood, the whole army of 3 and then of 4 sent at a Construction
-            // Turret by their start on `loss=122` and `loss=98` and lost (v1a32 f=8077-12247; 2,438 metal lost for 238
-            // by 9:00)
-            let (worth_f, loss_f) = (worth, loss);
-            let worth = worth * (book[1] + worth) / (book[0] + worth).max(f32::EPSILON);
-            let loss = (loss * (book[3] + loss) / (book[2] + loss).max(f32::EPSILON)).min(party_m.max(loss));
-            // and what its members are worth in the body meanwhile, as a post is charged (`in_body`): free, a party of
-            // one went out on `v=0.1` for a worth of 16 (v1a32 replayed f=12187), 51% of the army away at the mean
-            let held: f32 = cands[..hi].iter().filter_map(|p| self.def(p.2)).map(|d| self.in_body(d)).sum::<f32>() * t;
-            let v = (worth - loss - held) / t.max(1.0 / FPS);
+            let worth_f = worth;
+            let (v, worth, loss, held, loss_f) = value(hi, &(t, a, b, hit, Vec::new()));
             if v <= 0.0 {
                 dear += 1;
             }
@@ -4722,10 +4859,11 @@ impl Brain {
                     (worth_f, loss_f),
                     path.clone(),
                     format!(
-                        "{} worth={worth:.0}/{worth_f:.0} rate={rate:.2} t_c={:.0} loss={loss:.0}/{loss_f:.0} held={held:.0} walk_fire={hit:.0} round={} t={t:.0} us={a:.0} them={b:.0}",
+                        "{} worth={worth:.0}/{worth_f:.0} rate={rate:.2} t_c={:.0} loss={loss:.0}/{loss_f:.0} held={held:.0} walk_fire={hit:.0} round={} t={t:.0} us={a:.0} them={b:.0} hp={:.0} need={k_need} t_reply={t_reply:.0} lit={lit}/8",
                         mdef.name,
                         t_c(at),
-                        path.len() - 1
+                        path.len() - 1,
+                        mdef.health
                     ),
                 ));
             }
@@ -4754,6 +4892,19 @@ impl Brain {
                         .collect::<Vec<_>>()
                         .join(",")
                 ));
+                {
+                    // the raid in chat, by the kind most of the party is (in-game names, `Def::human`)
+                    let mut by: Vec<(String, usize)> = Vec::new();
+                    for &(u, _) in &party {
+                        let h = self.world.own.get(&u).and_then(|o| self.def(o.def)).map_or("unit", |d| d.human.as_str()).to_string();
+                        match by.iter_mut().find(|x| x.0 == h) {
+                            Some(x) => x.1 += 1,
+                            None => by.push((h, 1)),
+                        }
+                    }
+                    let what = by.iter().map(|(h, n)| format!("{n} {h}")).collect::<Vec<_>>().join(", ");
+                    Brain::chat(g, f, &format!("Raiding with {what} toward ({:.0},{:.0}).", at.x, at.z));
+                }
                 // walked leg by leg round the towers, together: each member is given the first leg only, and the next
                 // once every member stands idle at this one (`raid_gather`, on the engine's idle event; never an
                 // attack-move). Given the whole way queued, each walked it at its own speed and they came strung out
@@ -4788,7 +4939,7 @@ impl Brain {
                 ));
                 self.army.raid_key = Some(armed_now);
                 // every building known now is weighed: the new ones just now, the rest before (bounded by what is known)
-                let mut ids: Vec<i32> = built.iter().map(|b| b.0).collect();
+                let mut ids: Vec<i32> = built.iter().map(|b| b.0).chain(guessed.iter().map(|x| x.0)).collect();
                 ids.sort_unstable();
                 self.army.raid_weighed = ids;
                 self.army.raid_free = free_ids;
@@ -5157,6 +5308,23 @@ impl Brain {
                 .copied()
                 .collect()
         };
+        // the spots their chain claimed by now with no building or still blip of theirs known within an extractor's reach,
+        // and not looked at since the claim was forecast to stand
+        let now_s = f as f32 / FPS;
+        let claimed_unseen: Vec<Vec3> = self
+            .their_claims
+            .borrow()
+            .iter()
+            .filter(|c| c.1 <= now_s)
+            .filter(|c| self.spots.iter().any(|s| s.pos.d2(&c.0) <= f32::EPSILON && s.looked as f32 / FPS <= c.1))
+            .filter(|c| {
+                !self.world.enemies.values().any(|e| {
+                    let on = e.pos.d2(&c.0) <= g.extractor_radius() + if e.los { 0.0 } else { crate::world::RADAR_ERROR };
+                    on && (self.def(e.def).is_some_and(|d| !d.mobile) || e.def < 0 && e.top <= 0.0)
+                })
+            })
+            .map(|c| c.0)
+            .collect();
         let gains: std::cell::RefCell<crate::det::HashMap<u32, Vec<(f32, Vec3)>>> = Default::default();
         let hunt = self.com_hunting().then_some(());
         let spot = |los: f32, from: Vec3, sd: &Def| -> Option<Vec3> {
@@ -5185,6 +5353,13 @@ impl Brain {
             }
             if lookable(&home, los) {
                 return Some(home);
+            }
+            // their extractors not yet seen: the spots their chain claimed by now (`their_claims`) with nothing of theirs
+            // known there and not looked at since, nearest their home first, as a player runs the line of their spots for
+            // what to raid. The scout searched their box's grid outward from their home instead: 1 of their 9 extractors
+            // known at 7:00, 5 of 27 at 13:00 (sim jy_1)
+            if let Some(p) = claimed_unseen.iter().filter(|p| lookable(p, los)).min_by(|a, b| a.d2(&home).total_cmp(&b.d2(&home))) {
+                return Some(*p);
             }
             // with no box of theirs (starts set before the game, no boxes), the whole map is where they may have built,
             // looked over nearest their home first. With none the search ended here: after the one look at the middle,
@@ -5439,6 +5614,10 @@ impl Brain {
                 self.army.rested.insert(u);
                 continue;
             }
+            // a bomber of the wing waits where it stands for its run (`bomb_run`, asked between rounds by `army_parts`)
+            if self.commander(u) == "bomb" {
+                continue;
+            }
             // under another part this round (in contact, on a hunt): looked at again once it is back, if still with no order
             if self.commander(u) != "army" {
                 if self.army.members.contains(&u) {
@@ -5480,8 +5659,18 @@ impl Brain {
             //   81 in sn_0 (Vipers, Toasters, Heavy Laser Towers; 220-336 over pr_2, ur_0, ur_2, ur_3). Patrolled to the
             //   nearest building of ours, the members walked home from the front one by one in the middle of the attack
             //   (the gate's game in memory, 2026-12-17, lost at 32:30)
+            // - and only where that walk brought it nearer, by more than its own width: a place it cannot reach ends its
+            //   walk at once, and sent again on every idle it was ordered without end. Cortex #23995 was sent to
+            //   (7603,1897) about 1,000 times, standing 160-250 short all the while, every few frames: 7,313 of 15,247
+            //   churn lines of the 4v4 on 2026-12-20 (owner: "how did you fucking churn when you had no units and were
+            //   stalling completely"). Short and no nearer, it stands where its walk ended, until the plan moves it
             if let Some(p) = sent {
+                let width = self.world.own.get(&u).and_then(|o| self.def(o.def)).map_or(0.0, |d| d.radius);
+                if self.army.sent_on.get(&u).is_some_and(|&(from, q)| q.d2(&p) <= width && (p.d2(&from) - p.d2(&at)) <= width) {
+                    continue;
+                }
                 if self.army_go(g, u, p, "army", None) {
+                    self.army.sent_on.insert(u, (at, p));
                     g.log(&format!("[ANV-REST] f={} #{u} short of its place, sent on ({:.0},{:.0}) to ({:.0},{:.0}) in {}", g.frame, at.x, at.z, p.x, p.z, self.army.mode));
                 }
             }
@@ -5491,6 +5680,198 @@ impl Brain {
         if raider {
             self.raid_gather(g);
         }
+    }
+
+    /// Whether a unit is a bomber: it flies and every gun it fires is a bomb, released over what it hits
+    pub fn is_bomber(&self, d: &Def) -> bool {
+        let guns: Vec<_> = d.weapons.iter().filter(|w| !w.shield && !w.manual && !w.bogus).collect();
+        d.flies && !guns.is_empty() && guns.iter().all(|w| w.kind == "AircraftBomb")
+    }
+
+    /// The bombers go out as one run, sized to kill what they go for in one pass, never one at a time (owner, 2026-12-21:
+    /// "bombing runs that include several bombers instead of going out with one"). Before it, a bomber was the body's like
+    /// a Pawn, and the hunt and micro's joins took them one by one: sim ka_3 built 23 Thunders, all 23 died and they
+    /// killed nothing, the Thunder #11164 sent alone at f=53070 to a Sumo 2,600 off and shot down by a coraak at
+    /// (3507,2040) 14 s on. A player gathers the bombers and sends them together at a building worth the loss.
+    /// Weighed for each building of theirs we know the kind of and see or hold on radar (a unit walks off before a run
+    /// gets there):
+    /// - the bombers' pass: each one's bombs on it (a salvo's damage at its armour), nearest first;
+    /// - the guns on the way: every armed one of theirs known that can hit the bomber, for the time the straight flight
+    ///   (air flies straight) from where the wing stands is in its reach, there and back. Fire takes one bomber at a
+    ///   time, so the run loses that damage over a bomber's health, and those lost on the way out drop nothing;
+    /// - the run is the fewest nearest bombers whose drop (those left after the way out) takes the building's health;
+    /// - it pays: what its death takes from them (`kill_worth`) over the bombers lost, per second of the flight.
+    /// The best that pays and that the wing has the bombers for goes; none: the wing waits, and is weighed again when a
+    /// bomber joins or comes back, or a building or gun of theirs is new or gone (`bomb_key`).
+    /// The run ends when its target is gone or no bomber of it has an order left; `[ANV-BOMB]` logs the forecast at the
+    /// send and what came of it at the end, closed by `tools/bomb_close.py`
+    pub(crate) fn bomb_run(&mut self, g: &mut Game) {
+        let f = g.frame;
+        let ev = self.defs.e_per_m;
+        let wing: BTreeSet<i32> = self
+            .army
+            .members
+            .iter()
+            .copied()
+            .filter(|u| self.world.own.get(u).filter(|o| o.done).and_then(|o| self.def(o.def)).is_some_and(|d| self.is_bomber(d)))
+            .collect();
+        self.army.wing = wing;
+        let wing = self.army.wing.clone();
+        self.army.bomb.retain(|u, _| wing.contains(u));
+        // the run out: what came of it once its target is gone or its bombers stand
+        if let Some((t, sent, worth, loss, lost_out, hp, pass, n)) = self.army.bomb_sent {
+            let gone = !self.world.enemies.contains_key(&t);
+            let busy = self.army.bomb.keys().any(|&u| g.unit_order_count(u) > 0 || g.order_on_way(u));
+            if !gone && busy {
+                return;
+            }
+            let left = self.army.bomb.len();
+            g.log(&format!(
+                "[ANV-BOMB] f={f} end #{t} gone={gone} left={left}/{n} s={:.0} worth={worth:.0} loss={loss:.0} lost_out={lost_out:.2} hp={hp:.0} pass={pass:.0}",
+                (f - sent) as f32 / FPS
+            ));
+            // back where the wing waits: over their base a bomber with no order circles under their guns
+            let home = self.home;
+            for u in std::mem::take(&mut self.army.bomb).into_keys() {
+                if self.chain(g, u, "bomb") {
+                    g.move_to(u, home, 0);
+                }
+            }
+            self.army.bomb_sent = None;
+            self.army.bomb_key = None;
+        }
+        // the wing at home: every bomber of it with nothing to do
+        let mut free: Vec<(i32, Vec3, i32)> = wing
+            .iter()
+            .filter(|&&u| g.unit_order_count(u) == 0 && !g.order_on_way(u))
+            .filter_map(|u| self.world.own.get(u).map(|o| (o.id, o.pos, o.def)))
+            .collect();
+        if free.is_empty() {
+            return;
+        }
+        let (best, short, key) = {
+        let targets: Vec<(&crate::world::Enemy, &Def)> = self
+            .world
+            .enemies
+            .values()
+            .filter(|e| e.los || e.radar)
+            .filter_map(|e| self.def(e.def).filter(|d| !d.mobile).map(|d| (e, d)))
+            .collect();
+        let guns: Vec<(&crate::world::Enemy, &Def)> = self
+            .world
+            .enemies
+            .values()
+            .filter_map(|e| self.def(e.def).filter(|d| d.is_armed()).map(|d| (e, d)))
+            .filter(|(_, d)| free.iter().filter_map(|m| self.def(m.2)).any(|b| self.defs.range_vs(d, b) > 0.0))
+            .collect();
+        let key = (free.iter().map(|m| m.0).collect::<Vec<_>>(), targets.len(), guns.len());
+        if self.army.bomb_key.as_ref() == Some(&key) {
+            return;
+        }
+        let c = free.iter().fold(Vec3::new(0.0, 0.0, 0.0), |s, m| s.add(&m.1)).scale(1.0 / free.len() as f32);
+        // the fire one way from c to `at` on a bomber of kind b: each gun's dps for the time the line is in its reach
+        let fire = |b: &Def, at: Vec3| -> f32 {
+            let (dx, dz) = (at.x - c.x, at.z - c.z);
+            let len = (dx * dx + dz * dz).sqrt().max(f32::EPSILON);
+            guns.iter()
+                .map(|(e, d)| {
+                    let r = self.defs.range_vs(d, b);
+                    let along = ((e.pos.x - c.x) * dx + (e.pos.z - c.z) * dz) / len;
+                    let off2 = (e.pos.x - c.x).powi(2) + (e.pos.z - c.z).powi(2) - along * along;
+                    if r <= 0.0 || off2 >= r * r {
+                        return 0.0;
+                    }
+                    let half = (r * r - off2).sqrt();
+                    let chord = ((along + half).min(len) - (along - half).max(0.0)).max(0.0);
+                    // along: a bomber flies, the line is its way
+                    self.defs.dps(d, b) * chord / b.speed.max(f32::EPSILON)
+                })
+                .sum()
+        };
+        let their_bp = self.their_bp();
+        let mut best: Option<(f32, i32, Vec<i32>, f32, f32, f32, f32, f32)> = None;
+        let mut short: Option<(i32, usize)> = None;
+        for (e, d) in &targets {
+            let hp = self.world.enemy_hp(e, d);
+            free.sort_by(|a, b| a.1.d2(&e.pos).total_cmp(&b.1.d2(&e.pos)));
+            // the nearest bombers, one more at a time, until those left after the way out drop its health
+            let (mut dropped, mut lost_out, mut lost, mut cost, mut went) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, Vec::new());
+            let mut pass = 0.0;
+            for m in &free {
+                let Some(b) = self.def(m.2) else { continue };
+                let p: f32 = b
+                    .weapons
+                    .iter()
+                    .filter(|w| w.kind == "AircraftBomb" && (w.only_target & d.category) != 0)
+                    .map(|w| w.damages.get(d.armor).copied().unwrap_or(0.0) * w.salvo.max(1.0))
+                    .sum();
+                if p <= 0.0 {
+                    continue;
+                }
+                let out = fire(b, e.pos) / b.health.max(f32::EPSILON);
+                went.push(m.0);
+                pass = p;
+                dropped += p;
+                lost_out += out;
+                lost += 2.0 * out;
+                cost = b.value(ev);
+                if dropped - lost_out.min(went.len() as f32) * p >= hp {
+                    break;
+                }
+            }
+            let n = went.len() as f32;
+            if went.is_empty() || dropped - lost_out.min(n) * pass < hp {
+                // the wing has too few for it: the most it would take, for the log
+                if short.is_none_or(|s| s.1 < free.len()) {
+                    short = Some((e.id, free.len()));
+                }
+                continue;
+            }
+            let worth = self.kill_worth(g, d, e.pos, their_bp);
+            let loss = lost.min(n) * cost;
+            let far = went.iter().filter_map(|u| self.world.own.get(u)).map(|o| o.pos.d2(&e.pos)).fold(0.0, f32::max);
+            let t = far / free.iter().filter_map(|m| self.def(m.2)).map(|b| b.speed).fold(f32::MAX, f32::min).max(f32::EPSILON);
+            let rate = (worth - loss) / t.max(1.0 / FPS);
+            if worth > loss && best.as_ref().is_none_or(|b| rate > b.0) {
+                best = Some((rate, e.id, went, worth, loss, lost_out.min(n), hp, pass));
+            }
+        }
+        (best, short, key)
+        };
+        let Some((rate, t, went, worth, loss, lost_out, hp, pass)) = best else {
+            self.army.bomb_key = Some(key.clone());
+            g.log(&format!(
+                "[ANV-BOMB] f={f} wait wing={} targets={} guns={} short={:?}: no run pays",
+                key.0.len(),
+                key.1,
+                key.2,
+                short
+            ));
+            return;
+        };
+        let name = self.world.enemies.get(&t).and_then(|e| self.def(e.def)).map_or("?", |d| d.name.as_str());
+        let at = self.world.enemies.get(&t).map_or(self.home, |e| e.pos);
+        g.log(&format!(
+            "[ANV-BOMB] f={f} send {name}#{t} at ({:.0},{:.0}) n={} members={} worth={worth:.0} loss={loss:.0} lost_out={lost_out:.2} hp={hp:.0} pass={pass:.0} rate={rate:.1}",
+            at.x,
+            at.z,
+            went.len(),
+            went.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",")
+        ));
+        {
+            // the run in chat: what it goes for and what it expects to take (`Brain::chat`)
+            let human = self.world.enemies.get(&t).and_then(|e| self.def(e.def)).map_or("a target", |d| d.human.as_str()).to_string();
+            Brain::chat(g, f, &format!("Sending {} bombers at their {human}: worth {worth:.0} metal, expecting to lose {loss:.0}.", went.len()));
+        }
+        let n = went.len();
+        for u in went {
+            if self.chain(g, u, "bomb") {
+                g.attack(u, t, 0);
+                self.army.bomb.insert(u, t);
+            }
+        }
+        self.army.bomb_sent = Some((t, f, worth, loss, lost_out, hp, pass, n));
+        self.army.bomb_key = None;
     }
 
     /// A hunter guards `b`: on a meeting, the building of ours the raider is due at, one order while it waits there; on a
@@ -6094,7 +6475,7 @@ impl Brain {
             .filter(|&&u| g.unit_order_count(u) == 0 && !g.order_on_way(u) && self.army.members.contains(&u))
             .filter(|&&u| self.army.asked.get(&u).copied() != Some(g.last_sent_at(u).unwrap_or(0)))
             .map(|&u| (u, self.commander(u)))
-            .filter(|(_, c)| matches!(*c, "army" | "hunt" | "raid" | "scout"))
+            .filter(|(_, c)| matches!(*c, "army" | "hunt" | "raid" | "scout" | "bomb"))
             .collect()
     }
 
@@ -6146,6 +6527,9 @@ impl Brain {
         }
         if of("scout") {
             self.scout(g);
+        }
+        if of("bomb") {
+            self.bomb_run(g);
         }
         self.army_rest(g);
     }
@@ -6236,6 +6620,8 @@ impl Brain {
         self.time_part("army.raidp", tp);
         self.scout(g);
         self.time_part("army.scout", tp);
+        self.bomb_run(g);
+        self.time_part("army.bomb", tp);
         self.eyes_step(g);
         self.time_part("army.eyes", tp);
         alive.into_iter().filter(|u| !self.army.away(u)).collect()
@@ -8995,6 +9381,13 @@ impl Brain {
                 // on all four of fl_0's top targets at f=33067, v=89.4-91.6), and the look-to-look choice among them
                 // walked the body back and forth (`Army::held_eid`)
                 let news_kept = held[pass].is_some_and(|k| k.3 == "attack") && held_v.is_some_and(|h| h.0 > 0.0);
+                // and an intercept set out keeps on through news while its own raider, weighed again with that news, still
+                // pays, as an attack does (`news_kept`): let go on every enemy seen or gone, the body was sent after another
+                // raider on each look, 50 of ours to (3008,5696) at f=45907 and back to (1136,1856) at f=46207, and the
+                // army turned 704-1,377 units back before they got where they were sent in a game (sims hk_1..3, `dither`;
+                // the 10 s hold on each unit's orders had hidden it by refusing the orders)
+                let icpt_kept = held[pass].is_some_and(|k| k.3 == "intercept")
+                    && rd_best.iter().any(|r| r.2 .0 == self.army.held_raider.get()[pass] && r.2 .0 != 0 && r.0 > 0.0);
                 let same_raider = held[pass].is_some_and(|k| matches!(k.3, "attack" | "raid"))
                     && mode == "intercept"
                     && icpt.is_some_and(|i| i.0 == self.army.held_raider.get()[pass] && i.0 != 0);
@@ -9008,6 +9401,7 @@ impl Brain {
                             // flipped there too, under the bar). A player keeps after the raider until it dies or is lost
                             && ((k.0, k.1) == gens
                                 || news_kept
+                                || icpt_kept
                                 || (k.3 == "intercept" && mode == "defend" && bare
                                     && self.world.enemies.contains_key(&self.army.held_raider.get()[pass]))
                                 || same_raider)
@@ -9031,7 +9425,8 @@ impl Brain {
                             // intercept / defend at (2816,2928) look after look, 10 reversals in minute 15 of the gate game in
                             // memory (f=28567-28777, n=11), once their army was read nearer its truth. It may still turn to
                             // attack or raid: that is more, not less
-                            && (k.3 != "intercept" || mode == "defend")
+                            // (or on to another raider while its own still pays, `icpt_kept`)
+                            && (k.3 != "intercept" || mode == "defend" || (mode == "intercept" && icpt_kept))
                             // and never over a defend of a front of ours at stake (`bare` false): what is known and walks on
                             // our base is no news, so the hold stood while 35 Thugs known at set-out walked into the base and
                             // killed the commander, the body of 21 at (656,5312) 3,000 away, `held: nothing of theirs seen`
@@ -9066,6 +9461,7 @@ impl Brain {
                         "home"
                     } else if (k.0, k.1) != gens
                         && !news_kept
+                        && !icpt_kept
                         && !same_raider
                         && !(k.3 == "intercept" && mode == "defend" && bare && self.world.enemies.contains_key(&self.army.held_raider.get()[pass]))
                     {
@@ -9538,14 +9934,6 @@ impl Brain {
                             att_all.iter().take(8).map(|x| x.1.as_str()).collect::<Vec<_>>().join(" | ")
                         ));
                     }
-                    if self.army.target.is_some() && f - self.army.order_frame < REDECIDE_GATE {
-                        self.redecide.set(self.redecide.get() + 1);
-                        g.log(&format!(
-                            "[ANV-REDECIDE] f={f} {mode} ({:.0},{:.0}) after {} ({:.0},{:.0}) decided f={}",
-                            target.x, target.z, self.army.mode,
-                            self.army.target.map_or(0.0, |t| t.x), self.army.target.map_or(0.0, |t| t.z), self.army.order_frame
-                        ));
-                    }
                     // the attack that ends goes into the book against what it did, and the one chosen is opened at what
                     // it was weighed (its reasons, `why`, carry the forecast it was chosen on, kept with it through the memo).
                     // An attack is the body's time in attack, its target turns inside it: closed at each turn, most of them
@@ -9609,6 +9997,16 @@ impl Brain {
                             ));
                             let ids: Vec<String> = members.iter().map(|m| m.0.to_string()).collect();
                             g.log(&format!("[ANV-SENT] f={f} squad=#{key} members={}", ids.join(",")));
+                            Brain::chat(
+                                g,
+                                f,
+                                &format!(
+                                    "Attacking with {} units: I expect to kill about {:.0} metal and lose {:.0}.",
+                                    members.len(),
+                                    att_fc.0.max(0.0),
+                                    att_fc.1.max(0.0)
+                                ),
+                            );
                         }
                         self.army.att_open = Some((att_fc.0, att_fc.1, members, kinds, kd, f, att_fc.2, att_fc.3));
                     }

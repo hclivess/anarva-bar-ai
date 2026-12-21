@@ -14,6 +14,40 @@ Owner, 2026-11-25: "you have to think like the player does ... make it priority 
   decide from it, with values from the live game (§2).
 - Follow [PROCESS.md](PROCESS.md) each time: decisions, conditions, ranked gaps, reasons from replays, decision, verify.
 
+## CENTRAL THESIS: every forecast is validated or invalidated
+
+Owner, 2026-12-21: "make forecast validation/invalidation a central thesis in claude.md" (after "hyperfocus on
+forecast prevision then fix micro").
+
+- **Every decision is a forecast.** A fight joined, a job picked, a lab's unit, an expansion: each says what it will
+  cost, what it will gain and by when. A decision whose forecast is not logged is unfinished.
+- **Every forecast is closed against what happened, unit by unit and second by second.** Pair what it said with the
+  truth: who fired, who died, what was dealt, when. Counted once per unit-second, never summed over overlapping
+  forecasts (sim jx: a plain sum read 6x; per unit-second, 0.37x).
+- **A forecast that misses is the first work, before any tuning of what it decides.** Find why, in this order:
+  1. **The yardstick.** Check that the truth measures the same quantity. Sim jr's truth logged hits before the flanking
+     bonus, and fights read as dealing a third of their forecast.
+  2. **The plan carried out.** Did the units do what the forecast assumed? Joined units were marched off by the army's
+     form-up at their first shot (sim jx_1, Pawn #2309), a one-brain fault and not a model error.
+  3. **The model.** Extend it where it is wrong: walking foes, each gun's aim, fire on the clump. Never add a
+     correction term.
+- **A forecast invalidated is said plainly**, in chat, commits and PROGRESS.md, with its numbers. Each forecast has its
+  closing tool (`join_close.py` for fights, `sim_check` for the economy, `priced`/`misjudged`/`overrated` in the stop
+  gates). A new forecast gets its closing tool and gate in the same step.
+- **Micro and strategy are fixed only on a forecast that holds.** A decision tuned on a forecast that is not validated
+  is tuned on noise.
+- **Before changing a forecast, measure its error both ways, case by case.** Owner, 2026-12-21: "how do improvements
+  keep fucking up results?" / "you dont give up, you just work towards completing the picture, right?".
+  - Find where it is too hopeful and where too fearful, not only where the losses went. Sim kd: joins lost 266k metal
+    to foes they never counted, yet lost 0.36x their forecast overall. Counting every remembered foe at full fire (kh)
+    made it 0.28x and won later (12:42 to 17:58).
+  - Fix what tells the two sides apart, never a blanket term. Add both sides of what you add: a gun counted also
+    moves, dies and shoots one target at a time.
+  - A forecast change is a strategy change: every decision reading it moves. It is kept only when more cases land near
+    their forecast (`join_close`: within half to twice) and the 4 seeds win no later.
+  - A finding that is real is never dropped because one fix of it failed. Revert the fix, keep the finding, and
+    complete the picture until the forecast holds.
+
 ## ONE BRAIN, ONE DECISION TREE, NO COMPETING
 
 Owner, 2026-12-11: "is there like a centralized decision tree or does every fucking unit decide on its own? how are

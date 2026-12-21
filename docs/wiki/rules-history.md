@@ -237,6 +237,21 @@ THOSE SIMULATIONS BACK INTO OUR ENTIRE ECOSYSTEM AND ALL ITS PARTS WHERE APPLICA
   - A missing view goes into the tools and `overview.py`.
   - The record goes into PROGRESS.md, the README, the wiki, SCRIPT_SIGHT.md and the issues.
 
+### A FORECAST'S ERROR IS MEASURED BOTH WAYS BEFORE IT IS CHANGED
+
+Owner, 2026-12-21: "how do improvements keep fucking up results? what is wrong?" / "but you dont give up, you just work
+towards completing the picture, right?" / "you have that in claude.md yet?".
+
+- Sim kd (4 seeds): of ours killed in the joins' fights, 266k metal fell to foes named before the join and never
+  counted, 282k to the clump itself, 141k to foes never named. Five Sumos seen 1-12 s before kd_3 f=58605 killed 34
+  of the 46 sent there (forecast loss 2,445, lost 7,882).
+- Yet the joins lost 0.36x their forecast loss overall: the forecast was too fearful in most fights and too hopeful in
+  a few. Counting every remembered foe that stood at full fire (sim kh) moved all of them toward fear: 0.28x, fights
+  0.83x to 0.59x, within half..twice unchanged at 21%, wins 12:42/17:34/23:10/- to 17:58/17:44/23:36/-. Reverted, the
+  finding kept (`World::stands` says why it is not used by the joins).
+- Before that, kf (raid floor on `need`) and the chain fixes of 12-21 each lost seeds the same way: a cause found in
+  the losses, fixed on one side, every decision reading it moved.
+
 ### What has helped, and what has not (consolidated 2026-11-26)
 
 From the 2026-11-24..26 sessions (~400 games). Read this before choosing how to work.

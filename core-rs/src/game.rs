@@ -78,10 +78,15 @@ pub const CHURN_N: usize = 10;
 /// The gate's number: the owner's 10, 20% looser (2026-12-14: "you are allowed to losen all gates by 20%")
 pub const CHURN_GATE: usize = 12;
 pub const CHURN_FRAMES: i32 = 60 * 30;
+/// The even share of a unit's minute under the churn gate: `CHURN_N` orders spread over `CHURN_FRAMES`. Not how long an
+/// order stands (none stands a fixed time since the owner, 2026-12-21: "10s guard is hardcided? we want nothing hardcoded
+/// but optimise against churn. it was a crutch"), only how `order_room` tells an order sent sooner than the minute's pace
+/// allows, which takes from what is left of the minute
+pub const ORDER_PACE: i32 = CHURN_FRAMES / CHURN_N as i32;
 /// The army's parts: their orders are the fighting micro, which the churn gate does not cap (owner, 2026-12-20: "for
 /// fighting micro no cap")
 pub fn fighting(from: &str) -> bool {
-    matches!(from, "army" | "micro" | "hunt" | "raid" | "scout" | "aim")
+    matches!(from, "army" | "micro" | "hunt" | "raid" | "scout" | "bomb" | "aim")
 }
 /// The owner's hard gate on unfinished work (2026-12-13, a builder that "gets a new order every few seconds and seems to
 /// finish none of them": "make a new hard gate around this recurring issue, instant game ender"): at most this many build
@@ -296,6 +301,11 @@ pub struct Game {
     sending_from: std::cell::Cell<Option<&'static str>>,
     /// Orders over the churn gate (`order`): any one ends the game
     pub churn: std::cell::Cell<u32>,
+    /// Each unit's last order as sent (its command and content, `what`) and how many times in a row it was sent the same,
+    /// for the `repeat` gate; dropped with the unit (`forget_unit`)
+    same_order: std::cell::RefCell<crate::det::HashMap<c_int, (String, u32)>>,
+    /// Orders sent a third time running the same to one unit (`order`), from any part: `[ANV-REPEAT]`
+    pub repeat: std::cell::Cell<u32>,
     /// Each unit's last build orders (frame, kind, place) since a building of its own last stood (`build`,
     /// `building_stands`), no more than the gate reads; dropped with the unit (`forget_unit`)
     builds_open: std::cell::RefCell<crate::det::HashMap<c_int, std::collections::VecDeque<(i32, c_int, Vec3)>>>,
@@ -479,6 +489,8 @@ impl Game {
             orders_told: Default::default(),
             orders_sent: Default::default(),
             order_frames: Default::default(),
+            same_order: Default::default(),
+            repeat: Default::default(),
             sending_from: Default::default(),
             churn: Default::default(),
             builds_open: Default::default(),
@@ -686,6 +698,38 @@ impl Game {
         let at = self.order_at.get().unwrap_or_else(|| std::panic::Location::caller());
         // given for an event and inside the one decision round (`cause`; owner, 2026-12-12, hard rules)
         crate::cause::check_order(crate::tape::scope());
+        let what_s = what();
+        // the same order sent to one unit a third time running, from any part, the fighting ones too: what it was sent the
+        // first time ended without it getting there (an order is sent again only when the last is over), and the second
+        // time, with nothing changed, the same. The second is a retry the engine may need (an order dropped, `never
+        // held`); the third is a loop. The 4v4 on 2026-12-20 sent Cortex #23995 to (7603,1897) about 1,000 times, a
+        // builder to a wreck worth nothing every 15-20 frames, a hunter to guard the same two units in turn: 15,247 churn
+        // lines while stalled with a handful of units (owner: "how did you fucking churn when you had no units"). The
+        // churn gate leaves the army's orders out (owner, 2026-12-20: "for fighting micro no cap"); this one names the
+        // loop wherever it comes from: `[ANV-REPEAT]`, a stop gate (`stop_gates.py` repeat)
+        if u >= 0 {
+            let w = format!("{topic} {}", what_s);
+            let mut m = self.same_order.borrow_mut();
+            let e = m.entry(u).or_insert_with(|| (String::new(), 0));
+            if e.0 == w {
+                e.1 += 1;
+            } else {
+                *e = (w, 1);
+            }
+            if e.1 >= 3 {
+                self.repeat.set(self.repeat.get() + 1);
+                let line = format!(
+                    "[ANV-REPEAT] f={} u={u} sent the same {} times running: {} ~{}:{}",
+                    self.frame,
+                    e.1,
+                    e.0,
+                    at.file().rsplit(['/', '\\']).next().unwrap_or(""),
+                    at.line()
+                );
+                drop(m);
+                self.log(&line);
+            }
+        }
         // at most `CHURN_GATE` orders to one unit in a game minute, a hard gate (owner, 2026-12-11: "add a gate that will
         // slap you over fingers when you add more than 10 commands per minute - make it end the game instatnly, hard
         // gate"). v1a52 20:14-22:48: our fighters took 16.6 orders a minute each, a new place about every second (median
@@ -709,7 +753,7 @@ impl Game {
                         self.frame,
                         CHURN_GATE + 1,
                         self.frame - first,
-                        what(),
+                        what_s,
                         at.file().rsplit(['/', '\\']).next().unwrap_or(""),
                         at.line()
                     );
@@ -722,7 +766,7 @@ impl Game {
         // the fighting micro's orders carry `^fight` on the tape, so the backward count (`stop_gates.py` churn) leaves them
         // out as this one does
         let fight = if u >= 0 && self.sending_from.get().is_some_and(fighting) { " ^fight" } else { "" };
-        crate::tape::note_order(self.id, || format!("{topic} {} ~{}:{}{fight}", what(), at.file().rsplit(['/', '\\']).next().unwrap_or(""), at.line()));
+        crate::tape::note_order(self.id, || format!("{topic} {} ~{}:{}{fight}", what_s, at.file().rsplit(['/', '\\']).next().unwrap_or(""), at.line()));
         self.command(COMMAND_TO_ID_ENGINE, topic, data)
     }
 
@@ -1291,6 +1335,7 @@ impl Game {
         self.done_kind.borrow_mut().remove(&u);
         self.orders_last.borrow_mut().remove(&u);
         self.order_frames.borrow_mut().remove(&u);
+        self.same_order.borrow_mut().remove(&u);
         self.builds_open.borrow_mut().remove(&u);
         self.build_sent.borrow_mut().remove(&u);
     }

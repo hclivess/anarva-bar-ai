@@ -322,6 +322,9 @@ pub struct Brain {
     /// each unit's step to a firing place (`[ANV-STEP]`): the target, the place and the frame by which it must have fired
     /// (the walk there at its speed and one reload), and whether it has reached the place (from then, one reload more)
     pub step_at: HashMap<i32, (i32, Vec3, i32, bool)>,
+    /// the units micro took into a fight (`[ANV-STEP] ... joins`): the foe and the frame its fight was priced to end for
+    /// that unit (its fall, or the unit's forecast death), micro's till then while both live (`commander`)
+    pub joins: BTreeMap<i32, (i32, i32)>,
     /// the units micro placed at its last look (kite, strafe, step): in contact, where each stands is micro's, the
     /// army branch's own fighting at the army's place; the army's, chase's, raid's and scout's moves wait (`army_move`).
     /// Bounded by the army
@@ -346,8 +349,9 @@ pub struct Brain {
     pub at_work: BTreeMap<i32, Vec<(f32, f32)>>,
     /// the enemy each army unit was ordered to fire at (`micro`): ordered again only when its best target changes
     pub aim: BTreeMap<i32, i32>,
-    /// the frame each aim was set: no new aim is sent for 10 s from it (`aim_unit`, `REDECIDE_FRAMES`), and micro keeps
-    /// a target alive, in reach and clear for that long; dropped with the unit or when the hold is over
+    /// the frame each aim was set: micro keeps a target alive, in reach and clear while the aim stands, and a new aim is
+    /// sent only where the unit's minute has room (`aim_unit`, `Game::order_room`; no fixed hold since the owner,
+    /// 2026-12-21: "we want nothing hardcoded but optimise against churn"); dropped with the unit or its aim
     pub aim_at: BTreeMap<i32, i32>,
     /// the terms of the last prior on the enemy army, for the log
     pub prior_note: std::cell::RefCell<String>,
@@ -489,7 +493,6 @@ pub struct Brain {
     pub search_ends: std::cell::RefCell<BTreeMap<(i32, &'static str), u32>>,
     /// how the last pick ended (`search_end`), read when it leaves its builder with no work (`[ANV-NOWORK]`)
     pub last_end: std::cell::Cell<&'static str>,
-    /// each finished lab's yard, read once (its facing is fixed from its birth): (centre, half x, half z). See `build_order`
     /// the minute's orders refused (part, the unit's commander), for `[ANV-CHAIN]` (`chain`)
     pub chain_n: std::cell::RefCell<BTreeMap<(&'static str, &'static str), u32>>,
     /// orders refused this game: any one ends it (`chain`; the sim's loop reads it)
@@ -517,8 +520,10 @@ pub struct Brain {
     /// (`army_run`): the work they do on later frames is done for it (`cause`, work spread over slots)
     pub pick_cause: Option<crate::cause::Cause>,
     pub army_cause: Option<crate::cause::Cause>,
-    /// The army's decisions changed inside `REDECIDE_FRAMES` of the last (`[ANV-REDECIDE]`): any one ends the game
-    pub redecide: std::cell::Cell<u32>,
+    /// Units turned back toward a place they were sent away from before they reached the place between (`[ANV-DITHER]`,
+    /// `army_go`): each one fails the `dither` gate
+    pub dither: std::cell::Cell<u32>,
+    /// each finished lab's yard, read once (its facing is fixed from its birth): (centre, half x, half z). See `build_order`
     pub yards: std::cell::RefCell<BTreeMap<i32, (Vec3, f32, f32)>>,
     pub plan_paths: std::cell::RefCell<crate::det::HashMap<Vec<(i32, u32, u32)>, std::rc::Rc<(Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>)>>>,
     /// of the plans in `plan_seen` whose run ended with jobs still waiting: the jobs it reached (`sim::Out::taken`), by
@@ -759,6 +764,13 @@ pub struct Brain {
     pub their_inc_parts: [f32; 5],
     /// the walker seconds their known buildings took off the commander's chain (`spent=` in the income bracket)
     pub their_spent_s: std::cell::Cell<f32>,
+    /// the spots their chain has claimed by now (`com_chain`): place, the second its extractor is forecast to stand, its
+    /// rate. What a player knows of the other side's extractors before seeing them: the ones nearest their start, taken
+    /// in the order a builder reaches them. Read by the raid (`raid_party`) as extractors not yet seen, and closed
+    /// against where theirs stand (`[ANV-CLAIM]`, `tools/claim_close.py`)
+    pub their_claims: std::cell::RefCell<Vec<(Vec3, f32, f32)>>,
+    /// how many claims were logged last (`[ANV-CLAIM]`, told when that changes)
+    pub claims_told: usize,
     pub their_income_total: f32,
     /// the metal we have earned over the game, counted as theirs is: what our share in fighters is taken of (`enemy_ctx`)
     pub our_income_total: f32,
@@ -959,7 +971,7 @@ pub struct Brain {
     /// the rescuer's rate, the foes it saves the building from, and the order it was last given (the raider it attacks, or
     /// the place it walks to): an order already under way is not given again
     pub rescue: BTreeMap<i32, (f32, Vec<i32>, Option<(Option<i32>, Vec3)>)>,
-    /// rescuer -> the frame of its last rescue order: neither changed nor dropped for 10 s from it (`REDECIDE_FRAMES`);
+    /// rescuer -> the frame of its last rescue order: changed or dropped only where its minute has room (`Game::order_room`);
     /// `job_frame` moves at every look
     pub rescue_at: BTreeMap<i32, i32>,
     /// builder -> the job its plan put after the one it was given (def, site): taken next unless gone (econ, the order)
@@ -1115,9 +1127,10 @@ pub struct Brain {
     pub frame_worst_jobs: String,
     pub frame_looks: ([i64; KINDS], i64),
     pub frame_tape: bool,
-    /// shots landing now: (attacker, victim, weapon) -> (victim def, first frame, damage so far); a shot is what lands
-    /// within one reload of its first hit (a beam lands over several frames), measured into `Defs::landed`
-    pub shots: crate::det::HashMap<(i32, i32, i32), (i32, i32, f32)>,
+    /// runs of hits landing now: (attacker, victim, weapon) -> (victim def, first hit's frame, last hit's frame, damage
+    /// so far). A run lasts while the gun stays on that one; it fired a salvo each reload of it, so its salvos are its
+    /// length over the reload and one, measured into `Defs::landed` when it ends
+    pub shots: crate::det::HashMap<(i32, i32, i32), (i32, i32, i32, f32)>,
 }
 
 /// The commander a faction starts with, from the defs alone (BAR leaves human names empty and the engine does not
@@ -1238,6 +1251,15 @@ pub struct TowerSite {
 }
 
 impl Brain {
+    /// Says a line in the game's chat and logs it (`[ANV-CHAT]`, read by the live page). Chat says only the few decisions
+    /// a watcher would follow (the greeting, an attack, a raid, a bomber run), each with what it expects, so a forecast is
+    /// seen in the game as it is made (owner, 2026-12-21: "btw please add chit chat please"). A line of words, never an
+    /// order: no unit's queue is touched and the order count (`[ANV-RATE]`) does not see it
+    pub fn chat(g: &Game, f: i32, msg: &str) {
+        g.say(msg);
+        g.log(&format!("[ANV-CHAT] f={f} {msg}"));
+    }
+
     /// The truth replaces the estimate: our spawned commander, or theirs once seen.
     pub fn learn_commander(&mut self, def: i32, ours: bool) {
         if !self.def(def).is_some_and(|d| d.commander) {
@@ -1537,6 +1559,7 @@ impl Brain {
             lab_none: Default::default(),
             ctr: Counters::default(),
             step_at: Default::default(),
+            joins: Default::default(),
             close: Default::default(),
             strafe: Default::default(),
             reload_back: Default::default(),
@@ -1624,7 +1647,7 @@ impl Brain {
             event_news: [crate::cause::now(); 4],
             pick_cause: None,
             army_cause: None,
-            redecide: Default::default(),
+            dither: Default::default(),
             tower_seen: Default::default(),
             tower_inputs: Default::default(),
             own_lists_cache: std::cell::RefCell::new((u64::MAX, Default::default())),
@@ -1731,6 +1754,8 @@ impl Brain {
             their_m_inc: 0.0,
             their_inc_parts: [0.0; 5],
             their_spent_s: std::cell::Cell::new(0.0),
+            their_claims: std::cell::RefCell::new(Vec::new()),
+            claims_told: 0,
             their_income_total: 0.0,
             our_income_total: 0.0,
             wreck_share,
@@ -1964,6 +1989,8 @@ impl Brain {
                 placed.iter().map(|(t, p)| format!("team {t} ({:.0},{:.0})", p.x, p.z)).collect::<Vec<_>>().join(" ")
             ));
         }
+        // the greeting, once at the start: what the chat will carry from here on (`Brain::chat`)
+        Brain::chat(g, -1, "gl hf! Anarva here. I'll call my attacks, raids and bomber runs in chat, with what I expect each to win.");
         b
     }
 
@@ -3094,6 +3121,8 @@ impl Brain {
                 claimed.push(s);
             }
             self.their_spent_s.set(spent_s);
+            // (the claims as forecast, in game seconds: the raid's extractors not yet seen)
+            self.their_claims.replace(claimed.iter().zip(paid_at.iter()).map(|(s, &t)| (s.pos, t + lab_s, s.metal * ext)).collect());
             // ...and a player's chain does not stop at the last free spot: once their advanced constructor can stand (their
             // lab, its constructor, the advanced lab it raises, the first advanced constructor out of it), it walks the
             // spots claimed and upgrades each to their best extractor, one after another at its pace. Without it their
@@ -3181,6 +3210,14 @@ impl Brain {
         let shown_inc = paid / (f as f32 / FPS).max(1.0 / FPS);
         self.their_inc_parts[4] = shown_inc;
         self.their_m_inc = seen_inc.max(com_chain).max(floor).max(shown_inc);
+        // the claims forecast, told when their number changes, so each is closed against where theirs stood then
+        // (`tools/claim_close.py`)
+        let told = self.their_claims.borrow().len();
+        if told != self.claims_told {
+            self.claims_told = told;
+            let at = self.their_claims.borrow().iter().map(|(p, t, _)| format!("{:.0},{:.0},{:.0}", p.x, p.z, t)).collect::<Vec<_>>().join(";");
+            g.log(&format!("[ANV-CLAIM] f={} n={told} at={at}", g.frame));
+        }
         self.their_income_total = (self.their_income_total + self.their_m_inc * dt).max(paid);
         self.m_inc = self.metal_flow(g, mi);
         self.our_income_total += self.m_inc * dt;
@@ -4720,8 +4757,9 @@ impl Brain {
     /// The part that commands unit `u` now: the one part whose orders it obeys (chain of command, owner 2026-12-11: "do
     /// you know what happens to subordinates who do not obey orders in the army?"). Set by command alone: its branch's
     /// head (`assign`), or the part command handed it to (`take`: rescue, safety, eating a lab, a lab frame's turrets, the
-    /// D-gun), or within the army the part the army's pass gave it to (a chase, a raid party, the scout, and in contact
-    /// micro: `close`)
+    /// D-gun), or within the army the part the army's pass gave it to (a chase, a raid party, the scout, and micro in
+    /// contact: `close`). Kept micro's for a whole step (`step_at`), its turn-backs with a step under way were gone (0 of 348-1,635),
+    /// but the army lost the members it needed: 2 wins of 4 against 3, and 52,000-113,000 lost (sim v1 against v2)
     pub fn commander(&self, u: i32) -> &'static str {
         let Some(o) = self.world.own.get(&u) else { return "" };
         if !o.by.is_empty() && o.by != "job" {
@@ -4731,7 +4769,20 @@ impl Brain {
             Branch::Economy => "job",
             Branch::Production => "lab",
             Branch::Scouting => "eyes",
+            // a bomber is the wing's, waiting or on its run (`bomb_run`): before contact and joins, which sent them one at
+            // a time (sim ka_3: 23 Thunders, none of them ever on a run of several, 0 kills, all 23 lost)
+            Branch::Army if self.army.wing.contains(&u) => "bomb",
             Branch::Army if self.close.contains(&u) => "micro",
+            // - and one micro took into a fight, until that step ends: left the army's, the army sent it back to its
+            //   place before it fired, and of 14,443 sent so only 1,292 ever hit the foe, with four times their damage on
+            //   others (Hammer #4878 joined at Toaster #5180 f=36165, sent back by the army 142 frames later, sim jn_3).
+            //   Every step micro's (`step_at`) lost games, the army short of the members it needed (above); a join is
+            //   priced as the fight its units make in the order they come (`come_as_they_walk`)
+            //   The fight is the unit's for the time it was priced at, not its step alone: back at the army's at its first
+            //   shot, the army's form-up marched it to its slot mid-fight and the next join took it again, and joined
+            //   units dealt 0.37 of the fire forecast for them per second of their fights (Pawn #2309 joined an LLT at
+            //   f=23730 priced to 9.4 s, hit it from 3.1 s, moved off at 3.2 by the attack's `[ANV-FORM]`, sim jx_1)
+            Branch::Army if self.joins.contains_key(&u) => "micro",
             Branch::Army if self.army.hunt.contains_key(&u) => "hunt",
             Branch::Army if self.army.raid.contains_key(&u) => "raid",
             Branch::Army if self.army.scout.is_some_and(|s| s.0 == u) => "scout",
@@ -4752,7 +4803,7 @@ impl Brain {
         from == cmd
             || (from == "yard" && cmd == "job")
             || from == "cloak"
-            || (from == "aim" && matches!(cmd, "army" | "micro" | "hunt" | "raid" | "scout"))
+            || (from == "aim" && matches!(cmd, "army" | "micro" | "hunt" | "raid" | "scout" | "bomb"))
     }
 
     /// Every order of the Brain passes here with the part that gives it, and goes out only from the unit's commander
@@ -4897,6 +4948,26 @@ impl Brain {
                 return true;
             }
         }
+        // the `dither` gate (owner, 2026-12-21, of the 10 s every order stood: "we want nothing hardcoded but optimise
+        // against churn"; it replaces the `redecide` gate on that hold): a unit turned back toward the place it was sent
+        // away from, while it still walks to the place between, farther apart than its guns reach. Such an order undoes
+        // the last and gains nothing over keeping it: v1a52 turned its attack between a Twin Guard and a Moho 1,200 apart
+        // six times in 22 s (f=36427-37057). The fighting micro's steps are for the distance to a foe and not counted
+        if let (Some(&(f0, b)), Some(&a), Some(o)) = (self.army.moved_at.get(&u), self.army.moved_before.get(&u), self.world.own.get(&u)) {
+            let reach = self.def(o.def).map_or(0.0, |d| d.range_ground.max(d.radius));
+            let walking = g.order_on_way(u) || g.unit_order_count(u) > 0;
+            if from != "micro" && walking && a.d2(&b) > reach && o.pos.d2(&b) > reach && to.d2(&a) < to.d2(&b) {
+                self.dither.set(self.dither.get() + 1);
+                g.log(&format!(
+                    "[ANV-DITHER] f={} u={u} from={from} back to ({:.0},{:.0}) from ({:.0},{:.0}) sent f={f0}, before ({:.0},{:.0}), at ({:.0},{:.0}) step={} close={} mode={}",
+                    g.frame, to.x, to.z, b.x, b.z, a.x, a.z, o.pos.x, o.pos.z,
+                    self.step_at.contains_key(&u) as u8, self.close.contains(&u) as u8, self.army.mode
+                ));
+            }
+        }
+        if let Some(&(_, b)) = self.army.moved_at.get(&u) {
+            self.army.moved_before.insert(u, b);
+        }
         self.army.moved_at.insert(u, (g.frame, to));
         self.army.patrol.remove(&u);
         self.army.want.remove(&u);
@@ -4946,17 +5017,14 @@ impl Brain {
         true
     }
 
-    /// Whether an order of ours to `u` is younger than 10 game seconds (`REDECIDE_FRAMES`; owner, 2026-12-11: "you are
-    /// allowed to redecide every 10 seconds max"), whichever part gave it and whatever kind it was. Each kind held only
-    /// against its own last one, an aim and a move came 7 and 97 frames apart by turns: 11 orders in 1,755 frames to a
-    /// Wolverine #6068 and in 1,747 to a Jethro #1903 (sims vm9 and vm3, the churn stops at 21:56 and 15:58).
-    /// It stands longer where the unit's minute has no room for an order it does not need (`Game::order_room`); since the
-    /// fighting micro left the churn count (owner, 2026-12-20: "for fighting micro no cap"), only the orders other parts
-    /// gave the unit fill that minute
+    /// Whether a new order to `u` would take from what its minute needs (`Game::order_room`): the churn gate's budget,
+    /// whichever part gives it and whatever kind it is. Each kind held only against its own last one, an aim and a move
+    /// came 7 and 97 frames apart by turns: 11 orders in 1,755 frames to a Wolverine #6068 and in 1,747 to a Jethro #1903
+    /// (sims vm9 and vm3, the churn stops at 21:56 and 15:58). No order stands a fixed time: the 10 s it stood till
+    /// 2026-12-21 was a crutch (owner: "10s guard is hardcided? we want nothing hardcoded but optimise against churn"); an
+    /// order that undoes the last is the `dither` gate's (`army_go`), and the fighting micro is not counted
     pub(crate) fn order_stands(&self, g: &Game, u: i32) -> bool {
-        let at = self.army.moved_at.get(&u).map(|m| m.0).max(g.last_sent_at(u));
-        at.is_some_and(|f0| g.frame - f0 < crate::brain::army::REDECIDE_FRAMES)
-            || !g.order_room(u, crate::brain::army::REDECIDE_FRAMES)
+        !g.order_room(u, crate::game::ORDER_PACE)
     }
 
     /// A fighter with no order left, its last attack younger than 10 s, guards the nearest fighter of ours that has one:
@@ -4968,8 +5036,7 @@ impl Brain {
         // - and so is one whose minute has no room left (`Game::order_room`), however old its last attack: the Rover #6971's
         // attacks each ended within 45 frames and came 300 apart, a guard after each, 11 orders in 1,740 frames (sim vw1
         // f=46320-48015, the churn stop at 26:40)
-        let young = self.aim_at.get(&u).is_some_and(|&a| g.frame - a < crate::brain::army::REDECIDE_FRAMES);
-        if !young && g.order_room(u, crate::brain::army::REDECIDE_FRAMES) {
+        if g.order_room(u, crate::game::ORDER_PACE) {
             return false;
         }
         let Some(at) = self.world.own.get(&u).map(|o| o.pos) else { return false };
@@ -4985,7 +5052,7 @@ impl Brain {
             .values()
             .filter_map(|e| self.def(e.def).filter(|d| d.is_armed()).map(|d| (e.pos, self.world.reach(e.id, d), d)))
             .collect();
-        let hold_s = crate::brain::army::REDECIDE_FRAMES as f32 / FPS;
+        let hold_s = crate::game::ORDER_PACE as f32 / FPS;
         let lives = |o: &crate::world::Own| {
             // (against one that flies, the reach its foes have on aircraft: a Crasher's on the ground is 0)
             let flier = self.def(o.def).filter(|d| d.flies);
@@ -5054,7 +5121,7 @@ impl Brain {
         // held whether or not the last target still stands: once it dies the engine's own pick fires on until the hold
         // ends (sim ch8 f=22245-22455: a Warrior #1420 set on five Rockos one after another as each fell, the churn
         // stop at 12:57)
-        if self.aim_at.get(&u).is_some_and(|&a| g.frame - a < crate::brain::army::REDECIDE_FRAMES) {
+        if !g.order_room(u, crate::game::ORDER_PACE) {
             self.ctr.aim_held += 1;
             return false;
         }
@@ -5126,11 +5193,11 @@ impl Brain {
     /// over staying at its lab, in metal. Gained: the producer stands sooner and makes its energy for that time, and the
     /// energy the turret would have drawn at the lab meanwhile stays in the store, both at the economy's price of energy
     /// (`Eco::p_e`: its floor while energy is plenty, so the turret then stays). Lost: the units its power would have made
-    /// of the metal meanwhile, at the worth the lab's pick had. A turret given an order less than the owner's 10 s ago
-    /// (`REDECIDE_FRAMES`) is not asked again: nothing gained
+    /// of the metal meanwhile, at the worth the lab's pick had. A turret whose minute has no room for another order
+    /// (`Game::order_room`) is not asked again: nothing gained
     fn turret_gain(&self, g: &Game, eco: &econ::Eco, u: i32, t: i32, on: f32, p: f32) -> f32 {
         let (Some(d), Some(o)) = (self.def(g.unit_def(u)), self.world.own.get(&t)) else { return 0.0 };
-        if g.last_sent_at(t).is_some_and(|f| g.frame - f < army::REDECIDE_FRAMES) {
+        if !g.order_room(t, crate::game::ORDER_PACE) {
             return 0.0;
         }
         let secs = d.build_time / (on + p).max(f32::EPSILON);
@@ -5384,6 +5451,8 @@ impl Brain {
         self.held_walk.remove(&u);
         self.lab_made.remove(&u);
         self.army.moved_at.remove(&u);
+        self.army.moved_before.remove(&u);
+        self.army.sent_on.remove(&u);
         self.army.rested.remove(&u);
         self.idle_at.remove(&u);
         self.army.chasing.remove(&u);
@@ -5907,17 +5976,23 @@ impl Brain {
                 .map(|x| (x.reload * FPS).max(1.0) as i32)
         };
         let f = g.frame;
+        // a run ends when its gun has missed a whole reload on it: no hit for two reloads since its last. Cut at one
+        // reload from its first hit instead, a burst's later shells and the next salvo's fell in one shot's count, and
+        // shares read over 1, as no gun lands: Blitz on Goliath 1.47, Rocko 1.32-1.80 (sim jg_0), Blitz on a Nano
+        // Turret 1.32-1.94 (v1a76), and our fire on a fight forecast at 1.3-2x what landed: Pawns 116-200 a second
+        // against the 90 they dealt there and the 71-79 they dealt in real games (sim jg, `replays_deep.db` ours-v1a*)
         let done: Vec<(i32, i32, i32)> = self
             .shots
             .iter()
-            .filter(|(k, v)| reload(&self.defs, k.2).is_none_or(|r| f - v.1 >= r))
+            .filter(|(k, v)| reload(&self.defs, k.2).is_none_or(|r| f - v.2 >= 2 * r))
             .map(|(k, _)| *k)
             .collect();
         for k in done {
-            if let Some((vd, _, sum)) = self.shots.remove(&k) {
-                if let Some((n, share)) = self.defs.land(k.2, vd, sum) {
+            if let Some((vd, first, last, sum)) = self.shots.remove(&k) {
+                let salvos = reload(&self.defs, k.2).map_or(1.0, |r| ((last - first) as f32 / r as f32).round() + 1.0);
+                if let Some((n, share, was)) = self.defs.land(k.2, vd, sum, salvos) {
                     // logged when first measured and at each doubling: the share as it settles
-                    if (n as u32).is_power_of_two() {
+                    if (n as u64).ilog2() != (was.max(1.0) as u64).ilog2() || was == 0.0 {
                         let w = self
                             .defs
                             .weapon
@@ -5925,7 +6000,8 @@ impl Brain {
                             .map_or(String::new(), |x| x.name.clone());
                         let v = self.def(vd).map_or("", |d| d.name.as_str());
                         g.log(&format!(
-                            "[ANV-LAND] f={f} {w} on {v} shots={n:.0} share={share:.2}"
+                            "[ANV-LAND] f={f} {w} on {v} shots={n:.0} share={share:.2} run={salvos:.0}x {} frames {first}-{last}",
+                            sum as i32
                         ));
                     }
                 }
@@ -5934,10 +6010,9 @@ impl Brain {
         if weapon < 0 || victim_def < 0 {
             return;
         }
-        self.shots
-            .entry((attacker, victim, weapon))
-            .or_insert((victim_def, f, 0.0))
-            .2 += dmg;
+        let run = self.shots.entry((attacker, victim, weapon)).or_insert((victim_def, f, f, 0.0));
+        run.2 = f;
+        run.3 += dmg;
     }
 
     /// One of ours hit one of theirs: measured as a shot of ours
@@ -6476,6 +6551,10 @@ impl Brain {
         let mut hp_of: BTreeMap<i32, f32> = BTreeMap::new();
         let mut aims: Vec<(i32, i32, String)> = Vec::new();
         for &u in &self.army.members {
+            // (the wing's bombers are flown by their run alone, `bomb_run`)
+            if self.army.wing.contains(&u) {
+                continue;
+            }
             let Some(o) = self.world.own.get(&u) else {
                 continue;
             };
@@ -6595,7 +6674,7 @@ impl Brain {
                 .aim
                 .get(&u)
                 .copied()
-                .filter(|_| self.aim_at.get(&u).is_some_and(|&a| g.frame - a < crate::brain::army::REDECIDE_FRAMES))
+                .filter(|_| self.aim_at.contains_key(&u))
                 .and_then(|c| {
                     ranked.iter().find(|r| r.4.id == c && r.3 > 0.0 && clear_from(r.4, r.5, o.pos.x, o.pos.z, y0))
                 });
@@ -6868,7 +6947,7 @@ impl Brain {
                     let reach = self.defs.range_vs(d, ed);
                     // round its own edge when that is beyond the target's reach (`ANV-KITE`), otherwise where it stands
                     let r = if reach > self.defs.range_vs(ed, d) { reach } else { e.pos.d2(&o.pos).min(reach) };
-                    // how far round, as an angle: what it walks while its order stands (`REDECIDE_FRAMES`), a quarter at most
+                    // how far round, as an angle: what it walks in its minute's even share of orders (`ORDER_PACE`), a quarter at most
                     // (its guns keep to the side). The walk is the chord, its middle nearer the target than its ends
                     // (r cos(th/2)): no farther round than keeps that middle where every shell of the shooters still lands
                     // behind it (`dodges`), and out of the target's reach when it circles from beyond it. One look's walk was
@@ -6883,7 +6962,7 @@ impl Brain {
                         near = near.max(self.defs.range_vs(ed, d));
                     }
                     let look = d.speed * dt / r.max(d.radius.max(1.0));
-                    let th = (d.speed * army::REDECIDE_FRAMES as f32 / FPS / r.max(d.radius.max(1.0)))
+                    let th = (d.speed * crate::game::ORDER_PACE as f32 / FPS / r.max(d.radius.max(1.0)))
                         .min(2.0 * (near / r.max(f32::EPSILON)).min(1.0).acos())
                         .max(look)
                         .min(std::f32::consts::FRAC_PI_2);
@@ -7009,6 +7088,7 @@ impl Brain {
             // (one already walking at a foe, its step or a join kept in `step_at`, is on its way: sent again at each look,
             // one Rocko was given the same Shiva 26 times, sim gn_3 #9835)
             .filter(|o| o.done && self.commander(o.id) == "army" && !strike.contains_key(&o.id) && !self.step_at.contains_key(&o.id))
+            // (nor one in a fight that still holds it: `joins`, read in `commander` above)
             .filter(|o| self.def(o.def).is_some_and(|d| d.mobile && d.is_armed() && d.speed > 0.0))
             .map(|o| o.id)
             .collect();
@@ -7022,6 +7102,8 @@ impl Brain {
         for st in &steps {
             free.remove(&st.0);
         }
+        // the units joined to a fight this look, and its foe (`joins`)
+        let mut taken: Vec<(i32, (i32, i32))> = Vec::new();
         for (eid, group0) in &closing {
             let Some((e, ed)) = self.world.enemies.get(eid).and_then(|e| self.def(e.def).map(|ed| (e, ed))) else { continue };
             let ev = self.defs.e_per_m;
@@ -7039,6 +7121,17 @@ impl Brain {
                 .sum::<f32>()
                 + given.get(eid).copied().unwrap_or(0.0);
             let t0 = group.iter().map(|c| c.1).fold(0.0f32, f32::max) + hp / fire0.max(f32::EPSILON);
+            // the walk to a firing place on a foe that walks too: a unit closing at its speed on one leaving at `away`
+            // gains only the difference, and one no faster never comes. Priced as standing, joins sent at a walking
+            // Shiva, Goliath or Reaper forecast their fall in 7 s from 1,300 away; the foe walked 312 off meanwhile and
+            // 867 of 2,595 joined units kept their order and never fired (sim ja_2, 58 of 302 forecast falls came)
+            let (evx, evz) = (e.vel.x * FPS, e.vel.z * FPS);
+            let chase = |from: Vec3, speed: f32, w: f32| -> f32 {
+                let (dx, dz) = (e.pos.x - from.x, e.pos.z - from.z);
+                let away = (evx * dx + evz * dz) / dx.hypot(dz).max(f32::EPSILON);
+                // along: `w` is already the ground's walk (`walk_own`); this is a ratio of speeds on it
+                if w <= 0.0 { 0.0 } else if speed > away { w * speed / (speed - away) } else { f32::INFINITY }
+            };
             let mut joined: Vec<i32> = Vec::new();
             for &u in &free {
                 let Some((o, ud)) = self.world.own.get(&u).and_then(|o| self.def(o.def).map(|ud| (o, ud))) else { continue };
@@ -7052,7 +7145,7 @@ impl Brain {
                     continue;
                 }
                 let to = if dist > reach { e.pos.add(&o.pos.sub(&e.pos).scale(reach / dist.max(f32::EPSILON))) } else { o.pos };
-                let w = self.walk_own(ud, o.pos, to, 0.0);
+                let w = chase(o.pos, ud.speed, self.walk_own(ud, o.pos, to, 0.0));
                 if w <= t0 {
                     group.push((u, w, to));
                     joined.push(u);
@@ -7060,39 +7153,141 @@ impl Brain {
             }
             let group = &group;
             let mut fire = given.get(eid).copied().unwrap_or(0.0);
-            let (mut rate, mut all, mut walk) = (0.0f32, 0.0f32, 0.0f32);
+            let mut all = 0.0f32;
+            // each closer as it comes: (when it fires, when it enters the foe's reach, its fire on the foe, the guns' fire
+            // on it where it stands, its health, its worth), for the fight played in the order they come (`come_as_they_walk`)
+            let mut comers: Vec<Comer> = Vec::with_capacity(group.len());
+            // every foe a closer's guns reach from its firing place: what it shoots on its way and there, not the target
+            // alone. A unit sent at a far foe fires at will at whatever its guns reach first, and the target's screen
+            // takes it: joined units put 301,134 on others and 139,497 on their targets in their fights' time, and the
+            // fall forecast on the target alone came in 85 joins of 389 (sim jl, 4 seeds). A player weighs the clump
+            let mut clump: BTreeSet<i32> = BTreeSet::from([*eid]);
             for &(u, w, to) in group {
-                let Some(ud) = self.world.own.get(&u).and_then(|o| self.def(o.def)) else { continue };
-                fire += self.defs.dps(ud, ed);
-                // every gun seen that reaches its firing place, the target's and those beside it: a Bulldog sent at a
-                // Toaster was priced on the Toaster's fire alone, and the Punisher (reach 1,245) and Doomsday next to it
-                // shot it too; it died 13 s into a walk forecast as worth it (sim nl_3 f=41205-41606, the tower line at
-                // (3888,3728) that took 5,320 of ours for none, 23:05-24:11)
-                rate += self
+                let Some((o, ud)) = self.world.own.get(&u).and_then(|o| self.def(o.def).map(|ud| (o, ud))) else { continue };
+                // (the closers already on their way walk after it the same; the joined have it already)
+                let w = if joined.contains(&u) { w } else { chase(o.pos, ud.speed, w) };
+                // (the target's own fire always, seen now or not: a Punisher out of sight and radar was left out with
+                // the unseen, and 90 sent at it were priced at no loss; they lost 10,255 and it stood, sim jf_2 #3850)
+                let guns: Vec<(i32, f32)> = self
                     .world
                     .enemies
                     .values()
-                    .filter(|x| x.los || x.radar)
+                    .filter(|x| x.id == *eid || x.los || x.radar)
                     .filter_map(|x| self.def(x.def).map(|xd| (x, xd)))
                     .filter(|(x, xd)| x.id == *eid || x.pos.d2(&to) <= self.defs.range_vs(xd, ud))
-                    .map(|(_, xd)| self.defs.dps(xd, ud))
-                    .sum::<f32>()
-                    * ud.value(ev)
-                    / ud.health.max(1.0);
+                    .map(|(x, xd)| (x.id, self.defs.dps(xd, ud)))
+                    .collect();
+                clump.extend(
+                    self.world
+                        .enemies
+                        .values()
+                        .filter(|x| x.los || x.radar)
+                        .filter_map(|x| self.def(x.def).map(|xd| (x, xd)))
+                        .filter(|(x, xd)| self.defs.dps(ud, xd) > 0.0 && x.pos.d2(&to) <= self.defs.range_vs(ud, xd))
+                        .map(|(x, _)| x.id),
+                );
+                // (when it enters the foe's reach: its own walk over the ground to that reach's edge, chased as its walk is)
+                let enters = chase(o.pos, ud.speed, self.walk_own(ud, o.pos, e.pos, self.defs.range_vs(ed, ud))).min(w);
+                comers.push(Comer {
+                    id: u,
+                    fires: w,
+                    enters,
+                    fire: self.defs.dps(ud, ed),
+                    aims: Vec::new(),
+                    guns,
+                    health: ud.health.max(1.0),
+                    worth: ud.value(ev),
+                    until: f32::INFINITY,
+                    dealt: 0.0,
+                });
+                fire += self.defs.dps(ud, ed);
                 all += ud.value(ev);
-                walk = walk.max(w);
             }
-            let n = group.len() as f32;
-            let t = walk + hp / fire.max(f32::EPSILON);
             // - and taken only when the closers live through it: what its fire takes of them over that time is under
             //   what they are all worth. Capped at all of them and weighed against its worth whatever the cap, a few sent
             //   at a big unit always read as worth it (all they are worth was under its own) though every one died before
             //   it fell, and nothing was taken: Goliath #4256 (10,000 hp, reach 650) killed 75 of ours, one every 7 s,
             //   16:27-25:05, Hammers, Rockos, Pawns and Janus sent 1-4 at a time (`[ANV-STEP]`, f=30945 four), and lived
-            //   with 12,339 damage given it over nine minutes (sim tk_1)
-            let spent = rate / n.max(1.0) * t;
+            //   with 12,339 damage given it over nine minutes (sim tk_1). The guns counted are every one seen that reaches
+            //   a closer's firing place, the target's and those beside it: a Bulldog sent at a Toaster was priced on the
+            //   Toaster's fire alone, and the Punisher (reach 1,245) and Doomsday next to it shot it too; it died 13 s into
+            //   a walk forecast as worth it (sim nl_3 f=41205-41606, the tower line at (3888,3728), 5,320 of ours for none)
+            // - played in the order they come, not as one: each closer fires from its own arrival, and the guns shoot the
+            //   one in front until it dies. Priced as if all fired from the last one's arrival and the fire was spread on
+            //   them all (that fire over their number, the whole fight long), a join read as worth it while its units
+            //   came one by one from where each stood: Goliath #5397 killed 47 of ours in 19:10-20:10, 26 of them sent at
+            //   it (20 by a join), with 0-5 of ours on it each 10 s; it killed 65 (8,597 metal) and our 162 fighters lost
+            //   21,465 for 6,350 in that fight (sim v3_0, `tactics.py`; the same-map winners' first to last shot 20-45 s,
+            //   ours 175 s). Refused, they go to the edge of the guns (below) and come again from there, as one
+            // (the clump's health and worth: the target's as read above, the others' as seen)
+            let hp_t = hp;
+            let (hp, worth) = clump.iter().filter(|x| *x != eid).filter_map(|x| self.world.enemies.get(x)).filter_map(|x| self.def(x.def).map(|xd| (x, xd))).fold(
+                (hp, ed.value(ev)),
+                |(h, v), (x, xd)| (h + self.world.enemy_hp(x, xd), v + xd.value(ev)),
+            );
+            // - with every unit of ours already there: an armed one of ours whose guns reach one of the clump where it
+            //   stands fires on it from the start and draws its guns' fire too, sent or not. Left out, the fight's own
+            //   units dealt the clump 0.31 of its health in the forecast's time and all of ours 0.61, and the loss came in
+            //   at 0.59 of the forecast (sim jw, 457 fights, `tools/join_close.py`): half the fire on it was ours not priced
+            let foes: Vec<(&crate::world::Enemy, &Def)> =
+                clump.iter().filter_map(|x| self.world.enemies.get(x)).filter_map(|x| self.def(x.def).map(|xd| (x, xd))).collect();
+            // (the clump member by member, the target first: what each of ours shoots and in what order. A unit sent at the
+            // target shoots it first, its attack order, then the nearest it reaches from its firing place; one already
+            // there, the nearest it reaches. Each member's health as read above; the target's own given fire is on it)
+            let members: Vec<(&crate::world::Enemy, &Def)> =
+                foes.iter().filter(|(x, _)| x.id == *eid).chain(foes.iter().filter(|(x, _)| x.id != *eid)).copied().collect();
+            let mhp: Vec<f32> = members.iter().map(|(x, xd)| if x.id == *eid { hp_t } else { self.world.enemy_hp(x, xd) }).collect();
+            let aims_from = |ud: &Def, at: Vec3, first: Option<i32>| -> Vec<(usize, f32)> {
+                let mut v: Vec<(usize, f32, f32)> = members
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (x, xd))| self.defs.dps(ud, xd) > 0.0 && (Some(x.id) == first || x.pos.d2(&at) <= self.defs.range_vs(ud, xd)))
+                    .map(|(k, (x, xd))| (k, self.defs.dps(ud, xd), if Some(x.id) == first { -1.0 } else { x.pos.d2(&at) }))
+                    .collect();
+                v.sort_by(|a, b| a.2.total_cmp(&b.2));
+                v.into_iter().map(|(k, d, _)| (k, d)).collect()
+            };
+            for c in comers.iter_mut() {
+                let Some(&(_, _, to)) = group.iter().find(|x| x.0 == c.id) else { continue };
+                if let Some(ud) = self.world.own.get(&c.id).and_then(|o| self.def(o.def)) {
+                    c.aims = aims_from(ud, to, Some(*eid));
+                }
+            }
+            for o in self.world.own.values() {
+                if !o.done || comers.iter().any(|c| c.id == o.id) {
+                    continue;
+                }
+                let Some(ud) = self.def(o.def).filter(|d| d.mobile && d.is_armed()) else { continue };
+                let Some((_, xd)) = foes.iter().find(|(x, xd)| self.defs.dps(ud, xd) > 0.0 && x.pos.d2(&o.pos) <= self.defs.range_vs(ud, xd)) else {
+                    continue;
+                };
+                let guns: Vec<(i32, f32)> = foes
+                    .iter()
+                    .filter(|(x, xd)| x.pos.d2(&o.pos) <= self.defs.range_vs(xd, ud))
+                    .map(|(x, xd)| (x.id, self.defs.dps(xd, ud)))
+                    .collect();
+                let aims = aims_from(ud, o.pos, None);
+                comers.push(Comer { id: o.id, fires: 0.0, enters: 0.0, fire: self.defs.dps(ud, xd), aims, guns, health: ud.health.max(1.0), worth: ud.value(ev), until: f32::INFINITY, dealt: 0.0 });
+                fire += self.defs.dps(ud, xd);
+                all += ud.value(ev);
+            }
+            let (t, spent) = come_as_they_walk(&mut comers, &mhp, given.get(eid).copied().unwrap_or(0.0));
+            // - and takes only those that fire before it falls: one that comes after adds nothing to the fight and leaves
+            //   its own place for the walk. Taken in when it could come by the time the closers alone would take, Fleas,
+            //   Fatboys and Hammers 2,000-4,400 away joined a Goliath forecast to fall in 13 s; not one of the 35 fired
+            //   before it walked off (sim jc_1 f=31410 #4445, 61 joined, 8 hit it). Priced again without them: the
+            //   last-comers' fire was never in it, their bodies in front were
+            let late: Vec<i32> = comers.iter().filter(|c| joined.contains(&c.id) && c.fires > t).map(|c| c.id).collect();
+            let (t, spent, all, fire) = if late.is_empty() || !t.is_finite() {
+                (t, spent, all, fire)
+            } else {
+                joined.retain(|u| !late.contains(u));
+                comers.retain(|c| !late.contains(&c.id));
+                let (t, spent) = come_as_they_walk(&mut comers, &mhp, given.get(eid).copied().unwrap_or(0.0));
+                let all = comers.iter().map(|c| c.worth).sum::<f32>();
+                (t, spent, all, given.get(eid).copied().unwrap_or(0.0) + comers.iter().map(|c| c.fire).sum::<f32>())
+            };
             let loss = spent.min(all);
-            let worth = ed.value(ev);
             // (those it took in go with it: each an attack order on the foe, as the step gives)
             // (kept in `step_at` as a step is, so it walks on without being sent again until it gets there)
             let send = |strike: &mut BTreeMap<i32, i32>, steps: &mut Vec<(i32, Vec3, String)>, free: &mut BTreeSet<i32>, began: &mut Vec<_>| {
@@ -7101,12 +7296,58 @@ impl Brain {
                     strike.insert(u, *eid);
                     if let Some(&(_, w, to)) = group.iter().find(|c| c.0 == u) {
                         began.push((u, (*eid, to, g.frame + (w * FPS).ceil() as i32, false)));
-                        steps.push((u, to, format!("[ANV-STEP] f={} u={u} joins #{eid} with {}", g.frame, group.len())));
+                        // (with when this one fires and enters the guns' reach, as priced: `tools/join_close.py`)
+                        let (at, enters) = comers.iter().find(|c| c.id == u).map_or((w, w), |c| (c.fires, c.enters));
+                        steps.push((u, to, format!("[ANV-STEP] f={} u={u} joins #{eid} with {} loss={loss:.0} worth={worth:.0} all={all:.0} t={t:.0} fire={fire:.0} hp={hp:.0} at={at:.1} enters={enters:.1} clump={}", g.frame, comers.len(), clump.len())));
                     }
                 }
             };
+            // the whole fight as priced, once a join: its clump and every unit in it, ours already there and joined, so
+            // what it forecast is closed against all its fire, not the joined units' alone (`tools/join_close.py`)
+            // how long each sent unit's fight holds it: till the fall it was priced at, or its own forecast death before
+            // it; a fight priced with no end holds it as its step does, to its first shot after its walk
+            let held = |u: i32, w: f32| -> i32 {
+                let end = comers.iter().find(|c| c.id == u).map_or(t, |c| c.until.min(t));
+                (if end.is_finite() { end } else { w } * FPS).ceil() as i32
+            };
+            // (logged only, not priced: the remembered foes out of sight and radar that stood when last seen, no one of ours
+            // having looked there since (`World::stands`), whose guns reach where one of ours fights, each with the seconds
+            // since it was seen. Priced all at full fire, the joins' loss went from 0.36x to 0.28x of the forecast and the
+            // wins later (sim kh); unpriced, 266k of ours died to foes named before the join (kd). Closed against which of
+            // them fired on the fight's units (`tools/join_close.py`), to find which still stand there)
+            let mem = || -> String {
+                let at: Vec<(Vec3, &Def)> = comers
+                    .iter()
+                    .filter_map(|c| {
+                        let o = self.world.own.get(&c.id)?;
+                        let p = group.iter().find(|x| x.0 == c.id).map_or(o.pos, |x| x.2);
+                        Some((p, self.def(o.def)?))
+                    })
+                    .collect();
+                self.world
+                    .enemies
+                    .values()
+                    .filter(|x| !x.los && !x.radar && self.world.stands(x, &self.defs))
+                    .filter_map(|x| self.def(x.def).filter(|xd| xd.is_armed()).map(|xd| (x, xd)))
+                    .filter(|(x, xd)| at.iter().any(|(p, ud)| x.pos.d2(p) <= self.defs.range_vs(xd, ud)))
+                    .map(|(x, _)| format!("{}:{:.0}", x.id, (g.frame - x.seen) as f32 / FPS))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            };
+            let tell = |why: &str| {
+                let ids = |v: &mut dyn Iterator<Item = i32>| v.map(|x| x.to_string()).collect::<Vec<_>>().join(",");
+                g.log(&format!(
+                    "[ANV-JOIN] f={} #{eid} {why} t={t:.1} hp={hp:.0} worth={worth:.0} loss={loss:.0} all={all:.0} clump={} ours={} mem={}",
+                    g.frame,
+                    ids(&mut clump.iter().copied()),
+                    comers.iter().map(|c| format!("{}:{:.0}:{:.1}:{:.1}:{:.0}", c.id, c.fire, c.fires, c.until.min(t), c.dealt)).collect::<Vec<_>>().join(","),
+                    mem()
+                ));
+            };
             if fire > 0.0 && spent < all && worth > loss {
+                tell("worth");
                 send(&mut strike, &mut steps, &mut free, &mut began);
+                taken.extend(group.iter().map(|&(u, w, _)| (u, (*eid, g.frame + held(u, w)))));
                 continue;
             }
             // - nor held off a foe that guards the army's attack, closed on by the army's own: that fight was weighed by
@@ -7118,7 +7359,9 @@ impl Brain {
                 && self.army.target.is_some_and(|t| e.pos.d2(&t) <= ed.range_ground)
                 && group.iter().all(|&(u, _, _)| self.commander(u) == "army");
             if fire > 0.0 && spent < all && guards {
+                tell("guards");
                 send(&mut strike, &mut steps, &mut free, &mut began);
+                taken.extend(group.iter().map(|&(u, w, _)| (u, (*eid, g.frame + held(u, w)))));
                 continue;
             }
             for &(u, _, _) in group0 {
@@ -7192,6 +7435,10 @@ impl Brain {
         }
         self.step_at.extend(arrived);
         self.step_at.extend(began);
+        // a join lasts as long as its fight was priced for that unit, while the unit and its foe live (`commander`)
+        let (own, enemies, f) = (&self.world.own, &self.world.enemies, g.frame);
+        self.joins.retain(|u, (e, end)| own.contains_key(u) && enemies.contains_key(e) && f <= *end);
+        self.joins.extend(taken);
         self.out_of_aim.extend(out);
         self.quiet = quiet;
         self.strafe = strafe;
@@ -7214,7 +7461,7 @@ impl Brain {
         self.aim.retain(|u, e| own.contains_key(u) && enemies.get(e).is_some_and(|x| x.los || x.radar));
         // an aim's frame outlives the aim (its target may die first) until its hold is over
         let f = g.frame;
-        self.aim_at.retain(|u, a| own.contains_key(u) && f - *a < crate::brain::army::REDECIDE_FRAMES);
+        self.aim_at.retain(|u, a| own.contains_key(u) && self.aim.contains_key(u) && *a <= f);
         // the units out of contact since the last look go back to the army's place: their sent place is forgotten, so
         // the army's next pass sends it again (`army_move`)
         let now: BTreeSet<i32> = steps.iter().map(|s| s.0).collect();
@@ -7698,5 +7945,163 @@ pub fn branch_name(b: Branch) -> &'static str {
         Branch::Production => "production",
         Branch::Army => "army",
         Branch::Scouting => "scouting",
+    }
+}
+
+/// One of ours coming into a fight, for `come_as_they_walk`: seconds from now to its first shot and to its entry into
+/// the foe's reach, its fire on the target, the members of the clump its guns reach from its firing place with its fire
+/// on each, in the order it shoots them, the fire of the guns that reach where it stands on it, its health and its worth;
+/// `until`, set by the fight, the second its fire ends (its death, or the last member it reaches fallen; infinite when it
+/// fires to the end), and `dealt`, the damage it is forecast to give, so each unit's forecast is closed against what it
+/// dealt (`[ANV-JOIN]`, `tools/join_close.py`)
+pub struct Comer {
+    pub id: i32,
+    pub fires: f32,
+    pub enters: f32,
+    pub fire: f32,
+    pub aims: Vec<(usize, f32)>,
+    pub guns: Vec<(i32, f32)>,
+    pub health: f32,
+    pub worth: f32,
+    pub until: f32,
+    pub dealt: f32,
+}
+
+/// A fight played in the order our units come: each member of the clump (`members`, their health; the target first,
+/// already under `given` fire) loses the fire of every one of ours shooting it, each of ours on the first member of its
+/// own list still standing, from its first shot; one whose members are all down fires no more, and the clump falls with
+/// its last member. Each of its guns puts its fire on the first of ours in its own reach until that one dies (whoever
+/// entered first), then the next, apart from the others. Played as if all the guns shot one of ours at a time, the
+/// forecast saw 561 of ours die in their fights and 1,196 did, 493 of the rest by the clump's own guns (sim jq, 4 seeds).
+/// Played as if every one of ours shot the whole clump to its fall, one in reach of a single member went on firing on
+/// paper after that one died, at a pool it could not reach; per unit-second ours dealt 0.42 of their forecast (sim jy, 4
+/// seeds, `secclose`). Returns the
+/// seconds until the clump falls (infinite when ours all die first or none reaches what stands) and the worth of ours
+/// lost by then, counted in part for one hurt and alive. Each step is one event (a shot begun, an entry, a death, a
+/// member's fall), sorted once
+pub fn come_as_they_walk(c: &mut [Comer], members: &[f32], given: f32) -> (f32, f32) {
+    let n = c.len();
+    let m = members.len();
+    c.iter_mut().for_each(|x| {
+        x.until = f32::INFINITY;
+        x.dealt = 0.0;
+    });
+    let mut by_fire: Vec<usize> = (0..n).collect();
+    by_fire.sort_by(|&a, &b| c[a].fires.total_cmp(&c[b].fires));
+    let mut entries: Vec<f32> = c.iter().map(|x| x.enters).collect();
+    entries.sort_by(f32::total_cmp);
+    // each gun with the ones of ours it reaches, in the order they enter, and its fire on each; it shoots the first of
+    // them alive and in, apart from the others (`aim` below)
+    let mut by_gun: BTreeMap<i32, Vec<(usize, f32)>> = BTreeMap::new();
+    for (i, x) in c.iter().enumerate() {
+        for &(g, d) in x.guns.iter().filter(|(_, d)| *d > 0.0) {
+            by_gun.entry(g).or_default().push((i, d));
+        }
+    }
+    let mut guns: Vec<(Vec<(usize, f32)>, usize)> = by_gun
+        .into_values()
+        .map(|mut v| {
+            v.sort_by(|a, b| c[a.0].enters.total_cmp(&c[b.0].enters));
+            (v, 0)
+        })
+        .collect();
+    let (mut now, mut lost) = (0.0f32, 0.0f32);
+    let mut left: Vec<f32> = members.to_vec();
+    let mut fallen = vec![false; m];
+    let mut down = 0usize;
+    let mut health: Vec<f32> = c.iter().map(|x| x.health).collect();
+    let mut dead = vec![false; n];
+    let mut firing = vec![false; n];
+    // (where each of ours is in its own list of members: the first still standing)
+    let mut at = vec![0usize; n];
+    let (mut nf, mut ne, mut gone) = (0usize, 0usize, 0usize);
+    let mut aimed: Vec<(usize, f32)> = Vec::with_capacity(guns.len());
+    let mut on: Vec<f32> = vec![0.0; m];
+    loop {
+        if gone >= n || m == 0 {
+            return (f32::INFINITY, lost);
+        }
+        // (aim: every gun on the first of its list still alive, once that one is in its reach)
+        aimed.clear();
+        for (v, p) in guns.iter_mut() {
+            while *p < v.len() && dead[v[*p].0] {
+                *p += 1;
+            }
+            if let Some(&(i, d)) = v.get(*p).filter(|(i, _)| c[*i].enters <= now) {
+                match aimed.iter_mut().find(|(j, _)| *j == i) {
+                    Some(a) => a.1 += d,
+                    None => aimed.push((i, d)),
+                }
+            }
+        }
+        // (and ours: each firing one on the first member of its own still standing; the fire from outside on the target)
+        on.iter_mut().for_each(|x| *x = 0.0);
+        if !fallen[0] {
+            on[0] = given;
+        }
+        for i in 0..n {
+            while at[i] < c[i].aims.len() && fallen[c[i].aims[at[i]].0] {
+                at[i] += 1;
+            }
+            if firing[i] && !dead[i] {
+                if let Some(&(k, d)) = c[i].aims.get(at[i]) {
+                    on[k] += d;
+                }
+            }
+        }
+        let t_fire = if nf < n { c[by_fire[nf]].fires } else { f32::INFINITY };
+        let t_enter = if ne < n { entries[ne] } else { f32::INFINITY };
+        let (t_death, who) = aimed.iter().map(|&(i, d)| (now + health[i] / d, i)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((f32::INFINITY, n));
+        let (t_fall, which) = (0..m)
+            .filter(|&k| !fallen[k] && on[k] > 0.0)
+            .map(|k| (now + left[k] / on[k], k))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .unwrap_or((f32::INFINITY, m));
+        let next = t_fire.min(t_enter).min(t_death).min(t_fall);
+        if !next.is_finite() {
+            return (f32::INFINITY, lost);
+        }
+        let dt = next - now;
+        for k in 0..m {
+            left[k] -= on[k] * dt;
+        }
+        for i in 0..n {
+            if firing[i] && !dead[i] {
+                if let Some(&(_, d)) = c[i].aims.get(at[i]) {
+                    c[i].dealt += d * dt;
+                }
+            }
+        }
+        for &(i, d) in &aimed {
+            let hit = (d * dt).min(health[i]);
+            health[i] -= hit;
+            lost += c[i].worth * hit / c[i].health;
+        }
+        now = next;
+        if t_fall <= next {
+            fallen[which] = true;
+            down += 1;
+            if down >= m {
+                return (now, lost);
+            }
+            // (one of ours whose every member is down has nothing left in reach: its fire ends here)
+            for i in 0..n {
+                if !dead[i] && c[i].until.is_infinite() && c[i].aims.iter().all(|&(k, _)| fallen[k]) {
+                    c[i].until = now;
+                }
+            }
+        } else if t_death <= next {
+            dead[who] = true;
+            gone += 1;
+            c[who].until = c[who].until.min(now);
+        } else if t_fire <= next {
+            let i = by_fire[nf];
+            nf += 1;
+            if !dead[i] {
+                firing[i] = true;
+            }
+        } else {
+            ne += 1;
+        }
     }
 }

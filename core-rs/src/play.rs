@@ -1182,7 +1182,7 @@ const UNIT_SLOW: i32 = 15;
 /// 15 frames the error turns 15/256 of the way to a new random vector of the unit ball (`y` x 0.2) on its own side, and
 /// `GetErrorVector` scales it by the radar error size, 96 (`defBaseRadarErrorSize`; BAR sets no other). Played through
 /// over 300 units x 300 updates its level length settles at 0.39 (a tenth under 0.34, a tenth over 0.44)
-const RADAR_ERR: f32 = 0.39 * 96.0;
+const RADAR_ERR: f32 = 0.39 * crate::world::RADAR_ERROR;
 #[derive(Default, Clone, Debug)]
 pub struct Team {
     pub cur: [f32; 2],
@@ -1305,6 +1305,9 @@ pub struct Play {
     /// draw is not modelled)
     pub pulse_ready: BTreeMap<i32, i32>,
     pub pulse_hits: Vec<(i32, i32, f32, i32)>,
+    /// the side of each shooter whose shell came down this frame, for its hits' truth lines when it died meanwhile;
+    /// emptied each frame's `combat`
+    pub hit_team: crate::det::HashMap<i32, i32>,
     /// the shots in the air (bounded by the guns' reload)
     shells: Vec<Shell>,
     /// damage dealt by each unit type: (shooting team, shooter def) -> (hp taken off, no overkill; that hp in the hit unit's
@@ -1480,6 +1483,7 @@ impl Play {
             kills: Vec::new(),
             pulse_ready: BTreeMap::new(),
             pulse_hits: Vec::new(),
+            hit_team: Default::default(),
             shells: Vec::new(),
             dealt: BTreeMap::new(),
             truth: Vec::new(),
@@ -4765,14 +4769,8 @@ impl Play {
             let nominal = w.dmg.first().copied().unwrap_or(0.0) as f32 * w.salvo;
             let line = format!("shot {} {} {} {} {} {} {nominal:.0} {dealt:.0} {n} {}", s.shot, s.team, s.by, s.df.name, w.def, s.was, f - s.shot);
             self.truth.push(line);
-            // and whom of the other side it hit, as the deep capture's `d_dmg` names attacker and victim: who met a raider
-            // and whom it harmed first (`tools/raid_stop.py`, the `raided` and `slow` stop gates; owner, 2026-12-19: "add a
-            // gate around slow reaction and lack of reaction")
-            for h in &hits[first..] {
-                if self.units.get(&h.0).is_some_and(|x| self.foe(x.team, s.team)) {
-                    self.truth.push(format!("hit {f} {} {} {} {:.0}", s.team, s.by, h.0, h.2));
-                }
-            }
+            // its side, for the `hit` truth line written where the hit is dealt (`combat`), its shooter maybe gone by then
+            self.hit_team.insert(s.by, s.team);
         }
         // only `land` empties it and nothing fires meanwhile
         self.shells = air;
@@ -4982,7 +4980,20 @@ impl Play {
         }
         for (e, by, dmg, wd) in hits {
             let Some(t) = self.units.get(&e).map(|x| x.team) else { continue };
+            // a shell whose shooter died carries no attacker (Recoil: the projectile's owner gone), so no kill is credited
             let bt = self.units.get(&by).map_or(-1, |x| x.team);
+            // whom of the other side it hit and by how much as dealt, flanking bonus in, as the deep capture's `d_dmg` has
+            // the engine's damage: who met a raider and whom it harmed first (`tools/raid_stop.py`, the `raided` and `slow`
+            // stop gates; owner, 2026-12-19: "add a gate around slow reaction and lack of reaction"), and what a fight dealt
+            // against its forecast (`tools/join_close.py`). Written before the bonus, a Blitz behind a Gator logged 297 of
+            // the 406 it dealt (sim jx_0, 14355-14446) and fights read as dealing a third of their forecast (sim jg)
+            let other = self.units.get(&by).map(|x| x.team).or_else(|| self.hit_team.get(&by).copied()).is_some_and(|b| self.foe(b, t));
+            let bt_seen = self.units.get(&by).map(|x| x.team).or_else(|| self.hit_team.get(&by).copied()).unwrap_or(-1);
+            let tell = |dealt: f32, truth: &mut Vec<String>, fr: i32| {
+                if other {
+                    truth.push(format!("hit {fr} {bt_seen} {by} {e} {dealt:.0}"));
+                }
+            };
             // the flanking bonus, swinging the target's side to face this shooter (`crate::flank`, `CUnit::DoDamage`)
             let from = self.units.get(&by).map(|b| b.pos);
             // a paralyzer's hit adds to the paralyze damage, not to the hurt: past the unit's health it is stunned, for as
@@ -5010,6 +5021,7 @@ impl Play {
                     x.due = x.due.min(x.stun);
                 }
                 let seen = self.units.get(&by).is_some_and(|b| self.visible(t, b).1);
+                tell(dmg, &mut self.truth, fr);
                 self.ev(t, vec![9.0, e as f64, if seen { by as f64 } else { -1.0 }, dmg as f64, wd as f64, 0.0, 0.0, 0.0]);
                 if stunned {
                     self.halt(e);
@@ -5036,6 +5048,7 @@ impl Play {
                 (x.hp, dmg * k, took)
             };
             let (hp, dmg, took) = (hp, dmg, took);
+            tell(dmg, &mut self.truth, self.frame);
             // a blast on one's own side is nobody's kill (the harness credits only a foe's)
             let foe = bt >= 0 && self.foe(bt, t);
             if foe && self.units.contains_key(&by) {
@@ -5116,6 +5129,7 @@ impl Play {
                 }
             }
         }
+        self.hit_team.clear();
     }
 
     /// The idle gate's question (owner, 2026-12-13): the units of team `t` that could work and have nothing to do, with

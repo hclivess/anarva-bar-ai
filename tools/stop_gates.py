@@ -52,9 +52,15 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              constructor 182 s, lab 65 s, turret 1 s, army 378 s (the 17 in runs/replays_deep.db). The harness's widget
              watches a real game, `Play::idle` the sim, which tells it and plays on (`[HARNESS] STOP idle`). A lab our
              builders are reclaiming is not idle ("dont count lab as idle", the owner, 2026-12-13); every other empty lab is
-    redecide "add a hard gate on redeciding every second - you are allowed to redecide every 10 seconds max" (the owner,
-             2026-12-11): any `[ANV-REDECIDE]` line, the army's mode or place changed within 10 game seconds of the last
-             change (`REDECIDE_FRAMES`); the sim tells it and plays on (`[HARNESS] STOP redecide`)
+    dither   any `[ANV-DITHER]` line: a unit turned back toward the place it was sent away from while it still walked to
+             the place between, the two farther apart than its guns reach (`Brain::army_go`). It replaces `redecide`, the
+             gate on the 10 s every decision stood (owner, 2026-12-21: "10s guard is hardcided? we want nothing hardcoded
+             but optimise against churn. it was a crutch"); the sim tells it and plays on (`[HARNESS] STOP dither`)
+    repeat   any `[ANV-REPEAT]` line: one unit sent the same order a third time running, from any part, the army's too
+             (`Game::order`). The 4v4 on 2026-12-20 sent one unit to one unreachable place about 1,000 times and a builder
+             to a wreck worth nothing every 15-20 frames, 15,247 churn lines with a handful of units (owner: "how did you
+             fucking churn when you had no units"; "fix it with prio"); the churn gate leaves the army's orders out. The
+             sim tells it and plays on (`[HARNESS] STOP repeat`)
     insub    "ADD A NEW GATE: ANY 1 INSUBORDINANCE INSTANTLY ENDS A RUNNING GAME OR A SIMULATION" (the owner,
              2026-12-11): any `[ANV-INSUB]` line, an order from a part of the Brain that is not the unit's commander
              (`Brain::chain`, refused and never sent); the sim tells it and plays on (`[HARNESS] STOP insub`)
@@ -139,7 +145,7 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              attacks begun on a forecast of losing (9 of 10); od89 seed 0: 21, our own lab reclaimed in 19 of 19
 
 The limits stand 20% looser than quoted above (the owner, 2026-12-14: "you are allowed to losen all gates by 20%"): t2
-30:00, t3 54:00, noradar 3:36, duplab 32:00, churn 12 orders, redecide 8 s, idle 2.4 s, comp 20% under the winners' lowest
+30:00, t3 54:00, noradar 3:36, duplab 32:00, churn 12 orders, idle 2.4 s, comp 20% under the winners' lowest
 share and metal. The others have no number to loosen.
 
 Ours is read from our `[ANV] built <kind> t=<s>s` lines, the facts of a kind (tier, lab, static, armed, air, metal)
@@ -186,7 +192,7 @@ INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "redecide", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "alone", "stuck", "marched", "recurring")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "alone", "stuck", "marched", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -211,11 +217,8 @@ RULED = re.compile(r"\[ANV-RULED\] f=(\d+) look=\((-?\d+),(-?\d+)\) r=(\d+) reac
 BREACH = re.compile(r"\[ANV-(UNBOUND|READER|DECIDER)\] f=(-?\d+) (.*)")
 BREACH_WHAT = {"UNBOUND": "work done for no engine event", "READER": "an engine question outside the one world read",
                "DECIDER": "an order outside the one decision round"}
-REDECIDE = re.compile(r"\[ANV-REDECIDE\] f=(\d+) (.*)")
-# the army's own decision line (`[ANV-ARMY] f= <mode>[ kept] (x,z)`): one without `kept` is a new decision, so the
-# redecide gate is judged from it on any game, also one played before the core held its decisions and logged
-# `[ANV-REDECIDE]`
-ARMY = re.compile(r"\[ANV-ARMY\] f=(\d+) (\w+)( kept)? \((-?\d+),(-?\d+)\)")
+DITHER = re.compile(r"\[ANV-DITHER\] f=(\d+) (.*)")
+REPEAT = re.compile(r"\[ANV-REPEAT\] f=(\d+) (.*)")
 OUTSIDE = re.compile(r"\[ANV-OUTSIDE\] f=(\d+) (.*)")
 UNFINISHED = re.compile(r"\[ANV-UNFINISHED\] f=(\d+) (.*)")
 IDLE = re.compile(r"\[HARNESS\] idle f=(\d+) team=0 (.*)")
@@ -226,7 +229,6 @@ SHIFT = 32              # the engine's SHIFT_KEY order option: queued behind the
 UNFINISHED_N = 3        # the 1v1 winners' longest run (2026-12-13): builds ordered in a game minute, none finished
 CHURN_N = 12            # the owner's number (2026-12-11, 10, +20%): at most 12 orders to one unit in a game minute
 CHURN_FRAMES = 60 * 30  # a game minute
-REDECIDE_FRAMES = 8 * 30  # the owner's number (2026-12-11, 10 s, 20% looser): the army re-decides at most every 8 game seconds
 COMP_ROOM = 0.2            # how far outside the winners' lowest and highest share an army's may lie, as a part of each
 FLEE = re.compile(r"\[ANV-SAFE\] f=(\d+) (\S+) #(\d+) leave at (.*)")
 
@@ -481,16 +483,13 @@ class Watch:
             m = UNANSWERED.search(line)
             if m:
                 self.fail("unanswered", int(m.group(1)) // 30, "a question the simulated world has no answer to", m.group(2)[:200])
-            m = ARMY.search(line)
-            if m and not m.group(3):
-                f, last = int(m.group(1)), self.__dict__.get("army_last")
-                if last and f - last[0] < REDECIDE_FRAMES:
-                    self.fail("redecide", f // 30, "the army re-decided within 8 s of its last decision",
-                              f"f={f} {m.group(2)} ({m.group(4)},{m.group(5)}) after {last[1]} decided f={last[0]}")
-                self.army_last = (f, f"{m.group(2)} ({m.group(4)},{m.group(5)})")
-            m = REDECIDE.search(line)
+            m = DITHER.search(line)
             if m:
-                self.fail("redecide", int(m.group(1)) // 30, "the army re-decided within 8 s of its last decision",
+                self.fail("dither", int(m.group(1)) // 30, "a unit turned back before it got where it was sent",
+                          m.group(2)[:200])
+            m = REPEAT.search(line)
+            if m:
+                self.fail("repeat", int(m.group(1)) // 30, "one unit sent the same order a third time running",
                           m.group(2)[:200])
             m = BREACH.search(line)
             if m:

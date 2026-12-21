@@ -74,7 +74,7 @@ def won():
         log = open(os.path.join(ROOT, "runs", "sim", "gate", "g00", "infolog.txt"), encoding="utf-8", errors="replace").read()
     except OSError:
         log = ""
-    stops = [ln.split("] ", 2)[-1] for ln in log.splitlines() if "[HARNESS] STOP" in ln or "[ANV-CHURN]" in ln or "[ANV-UNFINISHED]" in ln or "[ANV-OUTSIDE]" in ln or "[HARNESS] idle" in ln or "[ANV-REDECIDE]" in ln]
+    stops = [ln.split("] ", 2)[-1] for ln in log.splitlines() if "[HARNESS] STOP" in ln or "[ANV-CHURN]" in ln or "[ANV-UNFINISHED]" in ln or "[ANV-OUTSIDE]" in ln or "[HARNESS] idle" in ln or "[ANV-DITHER]" in ln or "[ANV-REPEAT]" in ln]
     for ln in stops[:3]:
         print("   " + ln[:230])
     print("   " + (end[-1] if end else f"no end within {MINUTES} minutes: BARb stands"))

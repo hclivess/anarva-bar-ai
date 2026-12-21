@@ -414,13 +414,13 @@ impl Brain {
             }
             return;
         };
-        // and the eye's decision stands `REDECIDE_FRAMES` at least (the owner's hard gate): a look flown sooner is
+        // and the eye's decision stands its minute's even share of orders (`ORDER_PACE`, the churn budget): a look flown sooner is
         // followed by the next ones in the same decision, queued as a player shift-clicks a scout's route, each the
         // oldest per second from the last and a leg of its share of the minute, while the route's damage stays under
         // its health
         let mut tour: Vec<Vec3> = Vec::new();
         let (mut t, mut hit, mut last) = (fly, dmg, at);
-        let redecide = crate::brain::army::REDECIDE_FRAMES as f32 / FPS;
+        let redecide = crate::game::ORDER_PACE as f32 / FPS;
         while t < redecide {
             let next = cands
                 .iter()
@@ -511,9 +511,10 @@ impl Brain {
             self.jam_follow(g, u);
             return;
         }
-        // (its decision stands `REDECIDE_FRAMES`: a waiting one woken sooner waits for the next death)
+        // (its decision stands while its minute has no room for another order, `Game::order_room`: a waiting one woken sooner
+        // waits for the next death)
         // (a route still on its way to it counts: its queue reads empty until it arrives, sim vk1 f=24330)
-        if (g.order_on_way(u) || g.unit_order_count(u) > 0) && self.army.eye_to.get(&u).is_some_and(|t| g.frame - t.1 < crate::brain::army::REDECIDE_FRAMES) {
+        if (g.order_on_way(u) || g.unit_order_count(u) > 0) && self.army.eye_to.contains_key(&u) && !g.order_room(u, crate::game::ORDER_PACE) {
             if self.army.eyes.contains(&u) {
                 self.army.eye_waits.insert(u);
             }

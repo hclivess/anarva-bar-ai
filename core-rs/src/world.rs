@@ -109,12 +109,16 @@ impl Branch {
         match from {
             "job" | "eat" | "nano" | "yard" => Branch::Economy,
             "lab" => Branch::Production,
-            "army" | "micro" | "hunt" | "raid" | "scout" => Branch::Army,
+            "army" | "micro" | "hunt" | "raid" | "scout" | "bomb" => Branch::Army,
             "eyes" => Branch::Scouting,
             _ => Branch::None,
         }
     }
 }
+
+/// the most a radar blip's place is off its unit's (elmos): Recoil `defBaseRadarErrorSize`, which BAR leaves as it is
+/// (engine fact; `CUnit::GetErrorVector`)
+pub const RADAR_ERROR: f32 = 96.0;
 
 #[derive(Debug, Clone)]
 pub struct Enemy {
@@ -326,6 +330,17 @@ impl Own {
 }
 
 impl World {
+    /// Whether where `e` stands is known: in sight or on radar now, a building (it stays where it was seen, as a player
+    /// keeps its ghost on the map), or one that stood still when last seen, until one of ours has looked at its place
+    /// (`left`): it holds what its weapons reach and comes for nothing (sim cal22_4, econ's raid risk). Not used by the
+    /// joins' fight forecast: of ours killed in joins' fights 266k metal fell to foes named before the join and not
+    /// counted (kd, 4 seeds), but counting all of these at full fire took the joins' loss from 0.36x of the forecast to
+    /// 0.28x and the wins later (kh: 17:58, 17:44, 23:36, - against 12:42, 17:34, 23:10, -): which remembered foe still
+    /// fires there is not this
+    pub fn stands(&self, e: &Enemy, defs: &Defs) -> bool {
+        e.los || e.radar || defs.get(e.def).is_some_and(|d| !d.mobile) || e.stood() && !self.left.contains(&e.id)
+    }
+
     pub fn add_own(&mut self, g: &Game, id: i32, done: bool) {
         self.own_gen += 1;
         let def = g.unit_def(id);

@@ -447,7 +447,8 @@ fn main() {
         // any order refused ends the game at once (owner, 2026-12-11: "ANY 1 INSUBORDINANCE INSTANTLY ENDS A RUNNING GAME
         // OR A SIMULATION"; `Brain::chain` logs it as `[ANV-INSUB]`, `tools/stop_gates.py` insub)
         // the owner's hard gates on churn (2026-12-11): more than 10 orders to one unit in a game minute (`Game::order`,
-        // `[ANV-CHURN]`) or the army's decision changed within 10 s of the last (`[ANV-REDECIDE]`) ends the game at once
+        // `[ANV-CHURN]`), or a unit turned back before it got where it was sent (`[ANV-DITHER]`; owner, 2026-12-21, in
+        // place of the gate on the 10 s hold)
         if let Some((t, why)) = ais.iter().enumerate().find_map(|(t, (g, b))| {
             if g.churn.get() > 0 {
                 Some((t, "churn"))
@@ -457,8 +458,12 @@ fn main() {
             } else if g.outside.get() > 0 {
                 // a unit sent to a place off the map (`Game::inside`)
                 Some((t, "outside"))
-            } else if b.redecide.get() > 0 {
-                Some((t, "redecide"))
+            } else if g.repeat.get() > 0 {
+                // the same order sent to one unit a third time running, from any part (`[ANV-REPEAT]`)
+                Some((t, "repeat"))
+            } else if b.dither.get() > 0 {
+                // a unit turned back toward a place it was sent away from before it got there (`[ANV-DITHER]`)
+                Some((t, "dither"))
             } else {
                 None
             }
@@ -812,6 +817,10 @@ fn main() {
     let p = w.borrow();
     // every team's engine questions per game minute, into its infolog as a replay's (`perf_check` reads them there)
     for t in 0..teams {
+        // a recorded team has no brain and so no question tape (the scenario runs of tools/scenarios.py ended in a panic here)
+        if recorded.is_some() && t == teams - 1 {
+            continue;
+        }
         for l in tape::ask_lines(t as i32, &units[t]) {
             let _ = writeln!(logs[t], "[t=00:00:00.000000][f=-000001] Skirmish AI <Anarva>: {l}");
             if t == 0 && l.starts_with("[ANV-ASK] ") {

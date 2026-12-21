@@ -3124,9 +3124,7 @@ impl Brain {
             // Gator #1295 parked at (3941,218) from f=16500 to past 19470 read as `rh=inf risk=0` at the spot (3824,256)
             // beside it, 347 frames after it had turned the same Construction Vehicle back from there (sim cal22_4
             // f=18811 and f=19158, #1763: four builds ordered, none finished, the unfinished stop at 10:49)
-            .filter(|e| {
-                e.los || e.radar || self.def(e.def).is_some_and(|d| !d.mobile) || e.stood() && !self.world.left.contains(&e.id)
-            })
+            .filter(|e| self.world.stands(e, &self.defs))
             .filter_map(|e| {
                 self.def(e.def)
                     .filter(|d| d.is_armed() && (!d.mobile || !d.builder || d.commander))
@@ -5829,7 +5827,7 @@ impl Brain {
                     // - and neither does a foe still in sight hold one whose order has run out: the commander reached the end
                     // of its fight walk with a Grunt still seen and stood there with no order (sim vw5 f=12300-12360, the idle
                     // stop at 6:52). The fight is over, and the pick or the next threat gives it work
-                    if ordered && (on || g.last_sent_at(id).is_some_and(|a| g.frame - a < crate::brain::army::REDECIDE_FRAMES)) {
+                    if ordered && (on || !g.order_room(id, crate::game::ORDER_PACE)) {
                         continue;
                     }
                     g.log(&format!(
@@ -5878,7 +5876,7 @@ impl Brain {
                             // to the Metal Extractor at (3312,2736), dropped and given a build at 22726, sent to
                             // (2928,272) at 22965, a build at 23266, ..., the churn stop at 13:17 (11 orders in 58 s)
                             if !fighting
-                                && g.last_sent_at(id).is_some_and(|a| g.frame - a < crate::brain::army::REDECIDE_FRAMES)
+                                && !g.order_room(id, crate::game::ORDER_PACE)
                             {
                                 continue;
                             }
@@ -5931,9 +5929,7 @@ impl Brain {
                                 if fighting
                                     && !again
                                     && ordered
-                                    && self.rescue_at.get(&id).is_some_and(|&a| {
-                                        g.frame - a < crate::brain::army::REDECIDE_FRAMES
-                                    })
+                                    && !g.order_room(id, crate::game::ORDER_PACE)
                                 {
                                     continue;
                                 }
@@ -5982,7 +5978,7 @@ impl Brain {
                             // left for the 10 s to keep, as for a fight's (sim idle28: the commander #1008 at its Solar from
                             // f=14910, held to 14925, its next order there only past 14970, the idle stop at 8:19)
                             let ordered = g.order_on_way(id) || g.unit_order_count(id) > 0;
-                            if ordered && self.rescue_at.get(&id).is_some_and(|&a| g.frame - a < crate::brain::army::REDECIDE_FRAMES)
+                            if ordered && !g.order_room(id, crate::game::ORDER_PACE)
                                 && fighting
                             {
                                 continue;
@@ -7006,7 +7002,7 @@ impl Brain {
             // the hand-over logged after). The extractor it walks away from stays the one it is taking (rs187
             // f=6000-6150: constructor 7562's claim at (1096,1272) came and went with each leave from one Gator)
             // a fight it wins is a choice, not an escape: it is taken only once the unit's last order, whoever gave it, has
-            // stood 10 s (the owner's REDECIDE rule, as a rescue waits above). Taken at once, the pick's job and the fight
+            // left its minute room for another (`Game::order_room`, as a rescue waits above). Taken at once, the pick's job and the fight
             // took turns on the commander as a Grunt raided 1000-1300 off: fight f=13845, job 14071, fight 14145, job
             // 14326, fight 14505 ... the churn stop at f=15016 (sim rc4b). A leave never waits: it is for the unit's life
             // - and so does a fight taken over from a rescue, whose job reads as a fight too: the rescue's order stands its
@@ -7015,7 +7011,7 @@ impl Brain {
             // walk to it sent at 11460 (sim idle23, the idle stop at 6:23)
             if what == "fight"
                 && (!matches!(o.job, Job::Fight(_)) || self.rescue.contains_key(&id))
-                && last.is_some_and(|a| g.frame - a < crate::brain::army::REDECIDE_FRAMES)
+                && !g.order_room(id, crate::game::ORDER_PACE)
             {
                 continue;
             }
@@ -8004,15 +8000,16 @@ impl Brain {
             })
             .collect();
         self.threat_weighed.retain(|id, _| threats.contains_key(id));
-        // and no sooner than the owner's 10 s after the builder's last decision (2026-12-11: "you are allowed to redecide
-        // every 10 seconds max"; the pick weighs the foes it knows in the site's risk): a Gator walking in changed the set
+        // and only where the builder's minute has room for another order (`Game::order_room`, the churn budget; no fixed
+        // 10 s since the owner, 2026-12-21: "we want nothing hardcoded but optimise against churn"; the pick weighs the
+        // foes it knows in the site's risk): a Gator walking in changed the set
         // each slow update, and the commander was weighed at 6646 and 6661, 7727 and 7741, each time sent the same guard
         // or reclaim again, 11 orders in 52 s (sim ch13o, the churn stop at 4:33)
         let new_threat = |o: &crate::world::Own| {
             // (one with no job decides for the first time since its last was done, not again: its frame is the one its work
             // ended on, and held to the 10 s the constructor #1295, its reclaim done with a Pawn in reach, stood with no
             // order, sim idle4 f=6503, the idle stop at 3:39)
-            (o.job == Job::None || g.frame - o.job_frame >= crate::brain::army::REDECIDE_FRAMES)
+            (o.job == Job::None || g.order_room(o.id, crate::game::ORDER_PACE))
                 // (a foe not weighed before: one that went away only makes the job safer, no reason to leave it)
                 && threats
                     .get(&o.id)
@@ -8036,14 +8033,14 @@ impl Brain {
                         // max"): weighed each slow update, the commander went guard / build / guard / build at 6286,
                         // 6616, 7066, 7081, 11 orders in 52 s (sim ch3, the churn gate)
                         || matches!(o.job, Job::Assist(_) | Job::Repair(_))
-                            && g.frame - o.job_frame >= crate::brain::army::REDECIDE_FRAMES
-                        // a reclaim order read as gone (its queue empty) is weighed again only after the owner's 10 s
+                            && g.order_room(o.id, crate::game::ORDER_PACE)
+                        // a reclaim order read as gone (its queue empty) is weighed again only where its minute has room
                         // (a finished reclaim frees the builder by its idle event, not here): at the next slow update the
                         // commander was sent the same wreck again, 15 frames after the first (sim ch12 f=16636/16651,
                         // feature 13), and its orders tripped the churn gate at 9:48
                         || matches!(o.job, Job::Reclaim(_))
                             && g.unit_order_count(o.id) == 0
-                            && g.frame - o.job_frame >= crate::brain::army::REDECIDE_FRAMES.max(self.order_delay + 1)
+                            && g.frame - o.job_frame > self.order_delay && g.order_room(o.id, crate::game::ORDER_PACE)
                         // (and a build only once the slowest order yet could have arrived: the watch of a frame that
                         // already stands ends at once, and its order still on its way read as dropped - the commander
                         // picked for at +15 and +30 frames for the Solar frame it had just been sent to, the gate's
@@ -10834,7 +10831,14 @@ impl Brain {
                 .map(|j| j.0.value / j.0.busy.max(f32::EPSILON))
                 .fold(lr, f32::min)
         });
-        let wreck = start.filter(|_| !carried).and_then(|at| self.reclaim_best(g, &eco, bid, at, 0.0, &[], floor));
+        // - and a wreck worth nothing is no work: reclaimed, it ends at once, the builder is idle again and the round picks
+        //   the same wreck. In the 4v4 on 2026-12-20, stalled for energy and every build waiting, Construction Vehicle
+        //   #15507 was sent to feature 27727 at (6932,4078) `v=0 t=1 ... over nothing pays` every 15-20 frames: 1,764
+        //   churn lines of the game's 15,247. With nothing that pays, the builder waits for the event that changes it
+        let wreck = start
+            .filter(|_| !carried)
+            .and_then(|at| self.reclaim_best(g, &eco, bid, at, 0.0, &[], floor))
+            .filter(|w| w.2 > 0.0);
         stop!("cut.wrecks");
         // none over the floor keeps the floor as the most a wreck pays: a job paired in below it (`pair_job`'s tower)
         // then asks the wrecks again in full when it comes up, as one under a wreck's rate did
@@ -11000,7 +11004,7 @@ impl Brain {
                     // only one whose energy the store pays (`frame_short`): this help has no value to set against a stall
                     .filter(|x| self.frame_short(g, &eco, o, b, x.0, x.1, x.3) <= 0.0)
                     // the commander only where the help adds no risk (`help_risk`): this help has no value to set against it
-                    .filter(|x| self.help_risk(g, &eco, bid, x.2, crate::brain::army::REDECIDE_FRAMES as f32 / FPS) <= 0.0)
+                    .filter(|x| self.help_risk(g, &eco, bid, x.2, crate::game::ORDER_PACE as f32 / FPS) <= 0.0)
                     .min_by(|a, b| a.1.total_cmp(&b.1))
                     .map(|x| (x.0, x.1))
             });
@@ -11062,7 +11066,7 @@ impl Brain {
                             .map(|q| (q.id, q.pos, q.pos)),
                     )
                     .map(|(q, site, at)| {
-                        (q, self.travel_secs(g, b, o.pos, at), self.help_risk(g, &eco, bid, site, crate::brain::army::REDECIDE_FRAMES as f32 / FPS))
+                        (q, self.travel_secs(g, b, o.pos, at), self.help_risk(g, &eco, bid, site, crate::game::ORDER_PACE as f32 / FPS))
                     })
                     .filter(|x| x.1.is_finite())
                     // - and for the commander only a help that adds nothing to its risk: the help pays nothing of its own
@@ -11354,7 +11358,12 @@ impl Brain {
         };
         drop(map);
         let area = !raise && reach > 0.0;
-        if self.chain(g, bid, "job") {
+        // one already walking to this wreck on the order it was given is not given it again: a pick round coming up
+        // while it walks (any event's) picked the same wreck and sent the same order, Construction Bot #1805 told to
+        // reclaim feature 101 four times in 150 frames on its way there (sim v2_1 f=25714-25865, `[ANV-REPEAT]`)
+        let on_it = g.unit_order_count(bid) > 0
+            && self.world.own.get(&bid).is_some_and(|o| matches!(o.job, Job::Reclaim(q) if q.d2(&p) <= f32::EPSILON));
+        if !on_it && self.chain(g, bid, "job") {
             if area {
                 g.reclaim_area(bid, p, reach, 0);
             } else if raise {
