@@ -157,10 +157,8 @@ impl Brain {
             for (pos, done_part, lab_note) in sites {
                 let cost_left = eco.cost(d) * (1.0 - done_part);
                 let tt = self.travel_secs(g, b, o.pos, pos);
-                // built with the help of every builder that has no job of its own: those help the nearest unfinished
-                // building (help), as a player puts every spare constructor on the advanced lab (rs078:
-                // `lab:armalab@2712,2664 ... left=11` at one builder's pace with metal banked 1596-2349 at 11-13 min and
-                // 26 builders; BARb's advanced lab at 13:39)
+                // built with the help of the construction turrets in reach (`spare_bp`: the free mobile builders are
+                // each given their own work by the same round, so they are not counted here)
                 let spare = self.spare_bp(bid, pos, d);
                 // - and a lab of the tier above ours at the build power the tier decision stood it at (`decided`: every
                 // mobile builder of ours, `stands`), as a player puts the commander and the constructors on the advanced
@@ -588,25 +586,23 @@ impl Brain {
             .sum()
     }
 
-    /// The build power that helps a build of `d` at `pos` besides the builder `bid`'s own: every builder of ours with no job
-    /// of its own (they help the nearest unfinished building, as a player puts every spare constructor on the advanced lab;
-    /// rs078: `lab:armalab@2712,2664 ... left=11` at one builder's pace with metal banked 1596-2349 at 11-13 min and 26
-    /// builders) and every construction turret whose reach covers the site (left out, the Advanced Bot Lab was weighed at one
-    /// Construction Bot's 80, `bp=80 t=421 left=143`, beside 22 turrets and never built: self40)
+    /// The build power that helps a build of `d` at `pos` besides the builder `bid`'s own: every construction turret whose
+    /// reach covers the site, which helps what is framed beside it unasked (left out, the Advanced Bot Lab was weighed at one
+    /// Construction Bot's 80, `bp=80 t=421 left=143`, beside 22 turrets and never built: self40).
+    /// Mobile builders are not counted: the same round gives each free one its own work (command.rs `split`), so every pick
+    /// of the round counted the same crew and each frame was then built by one builder. Counted, 21-24 of 69-77 jobs
+    /// finished more than twice as late as their pick said and 1 early, an Advanced Solar `t=36 tb=32` done in 150 s with
+    /// 4,677 metal banked, and 22 frames open at once (sims kn_0-3 against hard_aggressive, `tools/pick_close.py`); the
+    /// owner's game read the Experimental Gantry at `bp=1970 t=71` and had it 16% done 11 minutes on with one builder
+    /// (own1911 f=41148-52200; owner, 2026-12-21: "you stall ... and build 5 buildings at once")
     pub(crate) fn spare_bp(&self, bid: i32, pos: crate::game::Vec3, d: &Def) -> f32 {
         let _t = TimeOnDrop::new(self, "spare_bp");
         self.world
             .own
             .values()
             .filter(|q| q.done && q.id != bid)
-            .filter_map(|q| self.def(q.def).filter(|qd| qd.builder && !qd.factory).map(|qd| (q, qd)))
-            .filter(|(q, qd)| {
-                if qd.mobile {
-                    !self.army.has(q.id) && matches!(q.job, Job::None | Job::Assist(_))
-                } else {
-                    q.pos.d2(&pos) <= qd.build_distance + (d.xsize.max(d.zsize) * 8) as f32 / 2.0
-                }
-            })
+            .filter_map(|q| self.def(q.def).filter(|qd| qd.builder && !qd.factory && !qd.mobile).map(|qd| (q, qd)))
+            .filter(|(q, qd)| q.pos.d2(&pos) <= qd.build_distance + (d.xsize.max(d.zsize) * 8) as f32 / 2.0)
             .map(|(_, qd)| qd.build_speed)
             .sum()
     }

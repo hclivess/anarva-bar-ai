@@ -105,8 +105,9 @@ fn main() {
         // both stores once a second, as the deep capture has them (`d_res`)
         if f % 30 == 0 {
             for t in 0..2 {
-                let c = w.books(t);
-                stores.push(format!("res {f} {t} {:.1} {:.1}", c[0], c[1]));
+                let (c, fl) = (w.books(t), w.flows(t));
+                stores.push(format!("res {f} {t} {:.1} {:.1} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2}", c[0], c[1], fl[0][0], fl[0][1],
+                    fl[1][0], fl[1][1], fl[2][0], fl[2][1]));
             }
         }
         for e in w.events.iter_mut() {

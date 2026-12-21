@@ -1353,6 +1353,15 @@ It prints each game's totals and the fights whose losses ran farthest over their
 `overrated` and `unclosed` gates and the overview. `python -I tools/fight_close.py runs/sim/fc_od104_0 [more runs]
 [--worst N]`
 
+#### `pick_close.py`: each job's finish forecast against what happened
+Every builder's pick says when its job will be done (`[ANV-PICK] ... kind:def@x,z v= t=`, walk and build). The round's lead
+for that builder (`[ANV-COMMAND] ... split ... #u=n/m:def@x,z`) is paired, once per job, with the frame of that kind
+born there and the frame it was done (`g00/truth.txt`). Prints per kind the jobs done within half to twice their forecast,
+late (over twice), early, never done by the game's end, and never begun, with the median of real over forecast; `-v`
+lists the late and never-done ones. Sims kn_0-3 had 12-23 jobs per game late against 1 early, before picks stopped
+counting the free builders the same round sends elsewhere (`spare_bp`). `python -I tools/pick_close.py
+runs/sim/ko_0/g00 [--team 0] [-v]`
+
 #### `hold_check.py`: a site's survival as priced, against what happened
 Every pick prices a site with the share of a raid on it we win (`held=`, `won=`). This sets each price against the
 building put there and whether the enemy killed it within the pick's horizon. `python -I tools/hold_check.py rs263`

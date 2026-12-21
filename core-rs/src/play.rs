@@ -2433,6 +2433,12 @@ impl Play {
         self.teams[t as usize].cur
     }
 
+    /// A team's last second's income, usage and pull, metal then energy (beside `d_res`'s `m_inc`, `m_exp`, `m_pull`)
+    pub fn flows(&self, t: i32) -> [[f32; 2]; 3] {
+        let x = &self.teams[t as usize];
+        [x.income, x.usage, x.pull]
+    }
+
     /// A short team's frames one by one, as the engine pays them, to frame `to` or the first in which a building of its
     /// own is done: at its slot of the cycle a unit's make for half a second comes in and its upkeep for half a second is
     /// paid, all or none (Recoil `CUnitHandler::SlowUpdateUnits`, `CUnit::SlowUpdate`; an extractor unpaid extracts
@@ -3090,12 +3096,55 @@ impl Play {
             }
         }
         self.done_building(f);
+        if let Some(l) = self.units.values().find(|b| b.making == Some(f)).map(|b| b.id) {
+            self.lab_out(l, f);
+        }
         // the lab or a helper on it looks at its order now
         let on: Vec<i32> = self.units.values().filter(|b| b.build_on == Some(f)).map(|b| b.id).collect();
         for b in on {
             let x = self.units.get_mut(&b).expect("b");
             x.let_go(frame);
             x.due = x.due.min(frame);
+        }
+    }
+
+    /// A lab's unit done goes out from its pad and the lab's build order ends, in the frame it is done (Recoil
+    /// `CFactory::Update` calls `FinishBuild` every frame, paused or not; `CFactoryCAI::DecreaseQueueCount` ends the build
+    /// order beneath a wait and puts the wait back). Left to the lab's next look at its build order, a lab paused at the
+    /// finish kept the done unit as its `making`: v1a76's Cortex lab finished its Thug at 6230 under BARb's waits, the order
+    /// was taken out at 6274, and the Grunt ordered at 6298 was counted done by that Thug, so every Grunt after came late
+    /// (+257 to +1235 frames) in the world check
+    fn lab_out(&mut self, u: i32, fr: i32) {
+        let f = self.frame;
+        let (pos, face, t, name) = {
+            let x = &self.units[&u];
+            (x.pos, x.facing, x.team, self.def(x.def).name.clone())
+        };
+        let spot = turned_by(face, piece(&name));
+        let (sx, sz) = (pos[0] + spot[0], pos[2] + spot[1]);
+        let pad = [sx, self.elevation(sx, sz), sz];
+        // born on the pad, the engine's way out its orders (`CFactory::AssignBuildeeOrders`): an order of ours without
+        // shift takes their place
+        let outs = self.exits(u, fr, pad);
+        let rally = self.units[&u].rally.clone();
+        let nu = self.units.get_mut(&fr).expect("made");
+        nu.pos = pad;
+        nu.queue.extend(outs.into_iter().map(Order::Move));
+        nu.queue.extend(rally);
+        nu.due = nu.due.min(f);
+        self.appear(fr, t, pad);
+        self.units.get_mut(&u).expect("lab").making = None;
+        self.ev(t, vec![7.0, fr as f64]);
+        let waits = matches!(self.units[&u].queue.front(), Some(Order::Wait));
+        if waits {
+            self.units.get_mut(&u).expect("lab").queue.pop_front();
+        }
+        if matches!(self.units[&u].queue.front(), Some(Order::Build { .. })) {
+            self.pop(u);
+        }
+        if waits {
+            let x = self.units.get_mut(&u).expect("lab");
+            x.queue.push_front(Order::Wait);
         }
     }
 
@@ -3352,10 +3401,17 @@ impl Play {
             let out = (hx * hx + hz * hz).sqrt() + SQ + (fx * fx + fz * fz).sqrt();
             let l = (dx * dx + dz * dz).sqrt();
             if l < out + yd.radius * 1.4 {
-                let (ux, uz) = if l < 1.0 { (1.0, 0.0) } else { (dx / l, dz / l) };
-                let k = out + yd.radius;
-                told.push((y.id, [(site[0] + ux * k).clamp(0.0, self.map_w), 0.0, (site[2] + uz * k).clamp(0.0, self.map_h)]));
+                told.push((y.id, [0.0; 3]));
             }
+        }
+        for i in 0..told.len() {
+            let (y, _) = told[i];
+            let out = {
+                let yd = self.def(self.units[&y].def);
+                let (fx, fz) = ((((yd.xs - 1) / 2) + 1) as f32 * SQ, (((yd.zs - 1) / 2) + 1) as f32 * SQ);
+                (hx * hx + hz * hz).sqrt() + SQ + (fx * fx + fz * fz).sqrt()
+            };
+            told[i].1 = self.bugger_spot(y, site, out);
         }
         // under `ANV_ORDERS`: who stands on the site, and who of them was told to go
         if self.orders_log {
@@ -3379,6 +3435,43 @@ impl Play {
         }
         self.wake_by(u, f + UNIT_SLOW);
         true
+    }
+
+    /// Where a unit told to step off a circle goes (Recoil `CMobileCAI::NonMoving`, first try): straight out from the
+    /// circle's middle to its edge and its own radius more; where that place's squares hold a building or ground it can't
+    /// stand on (`MoveDef::TestMoveSquare`), the direction is snapped to the nearest axis and then turned by 45 degrees,
+    /// up to 10 tries, the last one taken. Sent straight out whatever stood there, the world's commander stepped off
+    /// v1a76's second Extractor site (768,2448) north to (801,2342) at 0:34 where the engine's, finding the Solar at
+    /// (728,2344) north and the first Extractor at (864,2384) north-east, went east to (881,2448); it stood 153 elmos from
+    /// the real one for 70 s and every walk after started elsewhere (`tools/world_gate.py --units`). Unmodelled: map
+    /// features in the way, the slope of each square of the footprint (the middle's only), the tries growing with failures
+    fn bugger_spot(&mut self, y: i32, c: [f32; 3], radius: f32) -> [f32; 3] {
+        let (pos, d) = (self.units[&y].pos, self.units[&y].def);
+        let (r, nx, nz) = { let yd = self.def(d); (yd.radius, (yd.xs - 1) / 2, (yd.zs - 1) / 2) };
+        let k = radius + r;
+        let (vx, vz) = (c[0] - pos[0], c[2] - pos[2]);
+        let l = (vx * vx + vz * vz).sqrt();
+        let mut dir = if l < 1e-4 { (1.0, 0.0) } else { (-vx / l, -vz / l) };
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        let mut at = c;
+        for i in 0..10 {
+            at = [c[0] + dir.0 * k, 0.0, c[2] + dir.1 * k];
+            let inside = at[0] >= 0.0 && at[2] >= 0.0 && at[0] <= self.map_w && at[2] <= self.map_h;
+            if inside {
+                let (sx, sz) = ((at[0] / SQ) as i32, (at[2] / SQ) as i32);
+                let built = (sx - nx..=sx + nx).any(|x| (sz - nz..=sz + nz).any(|z| self.occ.contains_key(&(x, z))));
+                let ahead = [at[0] + dir.0, at[1], at[2] + dir.1];
+                if !built && self.ground_speed(d, at, ahead) > 0.0 {
+                    break;
+                }
+            }
+            dir = if i == 0 {
+                if dir.0.abs() > dir.1.abs() { (dir.0.signum(), 0.0) } else { (0.0, dir.1.signum()) }
+            } else {
+                (dir.0 * h - dir.1 * h, dir.0 * h + dir.1 * h)
+            };
+        }
+        [at[0].clamp(0.0, self.map_w), 0.0, at[2].clamp(0.0, self.map_h)]
     }
 
     /// The way out a plant gives its finished unit (Recoil `CFactory::AssignBuildeeOrders`). A plant that was given orders
@@ -3551,7 +3644,8 @@ impl Play {
             let (ux, uz) = if sp > 0.0 { ((nxt[0] - cur[0]) / sp, (nxt[2] - cur[2]) / sp) } else { (ux, uz) };
             cur = nxt;
             legs.push((s as f32, cur, [ux * sp, 0.0, uz * sp]));
-            if k + 1 == pts.len() && d2(&cur, &to) <= reach + sp {
+            // there at the first frame that starts inside the goal's radius (`atGoal`, `SqDistance2D < Square(goalRadius)`)
+            if k + 1 == pts.len() && d2(&cur, &to) < reach {
                 return (cur, k, true);
             }
             // straight on: what is left to turn is less than the engine's own step of a heading's table
@@ -3600,10 +3694,10 @@ impl Play {
         // the speed it has: its own, or what is left of its last walk's after braking since (`Unit::stop`)
         let v0 = now.max(rolls.0 - df.dec.max(0.01) * (f - rolls.1) as f32);
         let speed = df.speed.min(cap) / FPS;
-        let sp0 = speed * self.ground_speed(d, pos, p);
-        // within one step of reach is there: the step left would be lost to rounding (self01: 178.0006 from a site
-        // reached at 178, a step of 0.0006 a frame that never landed, the commander stood still for 9 minutes)
-        if d2(&pos, &p) <= reach + sp0 {
+        // there inside the goal's radius, as the engine's `atGoal` is (`SqDistance2D < Square(goalRadius + extraRadius)`,
+        // checked at the start of each frame); outside it, one more step is taken, which always lands inside (the walk
+        // below counts whole frames past the circle)
+        if d2(&pos, &p) < reach {
             self.halt(u);
             return true;
         }
@@ -3664,8 +3758,13 @@ impl Play {
                 f32::INFINITY
             }
         };
-        // frame by frame as the engine steps it: each frame's step at the speed of the square it starts in, and there
-        // once within one step of reach. Whole frames in each square, so a leg ends where a frame starts
+        // frame by frame as the engine steps it: each frame's step at the speed of the square it starts in, and there at
+        // the first frame that starts inside `reach` (`atGoal`), so it ends up to a step inside the circle, never short of
+        // it. Stopped a step outside instead, our commander stood 1.9 elmos east of the real one after its first step off
+        // a site (v1a76 0:07, 769.9,2442.2 against 768,2443); its next step-off search then found the spot north free
+        // where the engine's, straight north, met the Solar's last square and turned east (v1a76 0:34, 801,2342 against
+        // 881,2448), and every building after was begun from the wrong place. Whole frames in each square, so a leg ends
+        // where a frame starts
         let mut short = !there;
         'way: for (k, q) in pts.iter().enumerate().skip(if done { pts.len() } else { k0 }) {
             let q = [q.x, 0.0, q.z];
@@ -3675,13 +3774,16 @@ impl Play {
             }
             let (ux, uz) = ((q[0] - cur[0]) / dist, (q[2] - cur[2]) / dist);
             let mut left = dist;
+            let mut last = false;
             if there && k + 1 == pts.len() {
                 // how far along this line it comes within `reach` of the goal, which may lie off the line; a line that
                 // passes wide of it is walked to its end
                 let (gx, gz) = (p[0] - cur[0], p[2] - cur[2]);
                 let (along, off) = (gx * ux + gz * uz, gx * uz - gz * ux);
                 if reach >= off.abs() {
-                    left = left.min(along - (reach * reach - off * off).sqrt());
+                    let into = along - (reach * reach - off * off).sqrt();
+                    last = into < left;
+                    left = left.min(into);
                 }
             }
             if left <= 0.0 {
@@ -3689,16 +3791,17 @@ impl Play {
             }
             loop {
                 let sp = speed * self.ground_speed(d, cur, q);
-                if left <= sp {
-                    break;
-                }
                 if sp <= 0.0 {
                     short = true;
                     break 'way;
                 }
-                // the first frame that starts past the square's edge, and the first within a step of reach
+                // the first frame that starts past the square's edge, and the first that starts inside reach (on the last
+                // line; on another, its end)
                 let past = (edge(cur[0], ux).min(edge(cur[2], uz)) / sp).floor().min(1e7) as i32 + 1;
-                let stop = ((left - sp) / sp).ceil().max(1.0).min(1e7) as i32;
+                let stop = if last { (left / sp).floor().min(1e7) as i32 + 1 } else { ((left - sp) / sp).ceil().max(1.0).min(1e7) as i32 };
+                if !last && left <= sp {
+                    break;
+                }
                 let n = past.min(stop);
                 let go = n as f32 * sp;
                 cur = [cur[0] + ux * go, 0.0, cur[2] + uz * go];
@@ -3976,14 +4079,9 @@ impl Play {
                                         && self.defs.get(&y.def).is_some_and(|yd| yd.mobile && !yd.flies && d2(&y.pos, &c) < big + 1.4 * yd.radius)
                                 }).map(|y| y.id).collect();
                                 for y in stood.iter().copied().filter(|y| self.units[y].team == t).chain(near).collect::<std::collections::BTreeSet<_>>() {
-                                    let yp = self.units[&y].pos;
-                                    let yr = self.def(self.units[&y].def).radius;
-                                    let (dx, dz) = (yp[0] - c[0], yp[2] - c[2]);
-                                    let l = (dx * dx + dz * dz).sqrt();
-                                    // right on its middle: to the right (`RgtVector`)
-                                    let (ux, uz) = if l < 1e-3 { (1.0, 0.0) } else { (dx / l, dz / l) };
-                                    let k = big + yr;
-                                    let a = [(c[0] + ux * k).clamp(0.0, self.map_w), 0.0, (c[2] + uz * k).clamp(0.0, self.map_h)];
+                                    // out from the pad's middle, turned where a building or the ground is in the way
+                                    // (`bugger_spot`); right on its middle: to the right (`RgtVector`)
+                                    let a = self.bugger_spot(y, c, big);
                                     let a = [a[0], self.elevation(a[0], a[2]), a[2]];
                                     let from = f + UNIT_SLOW - self.since_slow(f, y);
                                     // one on its way out already goes on
@@ -4019,20 +4117,7 @@ impl Play {
                         }
                     };
                     if self.units.get(&fr).is_some_and(|x| x.built) {
-                        // born on the pad, the engine's way out its orders (`CFactory::AssignBuildeeOrders`): an order of
-                        // ours without shift takes their place
-                        let outs = self.exits(u, fr, spot);
-                        let rally = self.units[&u].rally.clone();
-                        let pad = spot;
-                        let nu = self.units.get_mut(&fr).expect("made");
-                        nu.pos = pad;
-                        nu.queue.extend(outs.into_iter().map(Order::Move));
-                        nu.queue.extend(rally);
-                        nu.due = nu.due.min(f);
-                        self.appear(fr, t, pad);
-                        self.units.get_mut(&u).expect("lab").making = None;
-                        self.ev(t, vec![7.0, fr as f64]);
-                        self.pop(u);
+                        self.lab_out(u, fr);
                     } else {
                         self.start_build(u, fr, false);
                     }
