@@ -126,6 +126,9 @@ pub struct Army {
     /// stands, not there): the line keeps its members' places while its target holds (`form_up`), and a new order says
     /// its cause (`[ANV-FORM] why=`)
     pub slot_t: BTreeMap<i32, (Vec3, Vec3)>,
+    /// the place the round's plan gave a member that `army_go`'s 10 s hold kept from being sent: the place it is sent to
+    /// when it comes to rest (`army_rest`), not its last order's. Dropped once a move is sent or the unit leaves the body
+    pub want: BTreeMap<i32, Vec3>,
     /// each member's distance to its formation place at the last tick, and the members holding for the slowest
     pub slot_d: BTreeMap<i32, f32>,
     pub holding: BTreeSet<i32>,
@@ -3206,6 +3209,11 @@ impl Brain {
         );
         let mut given: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
         let mut said: BTreeMap<i32, String> = BTreeMap::new();
+        // each hunt sent, with the fight it forecasts and who went (`[ANV-STANCE] ... hunt`, `[ANV-SENT]`): closed with what
+        // happened by `tools/fight_close.py` and the `misjudged`/`overrated` stop gates, as an attack is. Only the attack
+        // logged its forecast, and the hunts (380 a game in sim fk_1, 2,905 ended) went unclosed; owner, 2026-12-21: "can
+        // you add forecasting wherever it is missing?"
+        let mut fc_said: BTreeMap<i32, [String; 2]> = BTreeMap::new();
         // One hunt to a pack: the raiders in the fight of a hunt given in this round, the hunt it was given for. That
         // fight is priced against every armed one of theirs at the meeting and saves them all when won (`price`), so a
         // pack-mate is answered by it. Each weighed as its own raider, the Gators #2583, #2821 and #2912 running together
@@ -3725,6 +3733,21 @@ impl Brain {
                     rd.name, rpos.x, rpos.z, hs.len(), (f - self.army.came.get(&rid).copied().unwrap_or(f)) as f32 / FPS, at.x, at.z,
                     self.army.hunt_book[1], self.army.hunt_book[0], parts.get().map(|x| x.round())
                 ));
+                // the forecast: what dies of theirs is the raider and its pack (`pt[0]`, `pt[2]`), what dies of ours `loss`,
+                // both at the hunts' measured catch (`pt[5]`); the rest of `saved` is what of ours it keeps standing
+                if let Some(&key) = hs.first() {
+                    let pt = parts.get();
+                    let ps: Vec<Vec3> = hs.iter().filter_map(|h| self.world.own.get(h).map(|o| o.pos)).collect();
+                    let c = ps.iter().fold(Vec3::default(), |s, p| s.add(p)).scale(1.0 / ps.len().max(1) as f32);
+                    let killed = (pt[0] + pt[2]) * pt[5];
+                    fc_said.insert(rid, [
+                        format!(
+                            "[ANV-STANCE] f={f} squad=#{key} n={} at=({:.0},{:.0}) hunt to=({:.0},{:.0}) #{rid} rate=0.0 gain={:.0} walk={:.0}s fight=0s ours={a:.0} theirs={b:.0} lost={:.0} killed={:.0} saved={:.0}",
+                            hs.len(), c.x, c.z, at.x, at.z, saved - loss, t.max(0.0), loss.max(0.0), killed.max(0.0), (saved - killed).max(0.0)
+                        ),
+                        format!("[ANV-SENT] f={f} squad=#{key} members={}", hs.iter().map(|h| h.to_string()).collect::<Vec<_>>().join(",")),
+                    ]);
+                }
                 free.retain(|x| !hs.contains(&x.0));
                 new.extend(hs.iter().map(|&h| (h, rid)));
                 given.insert(rid, hs);
@@ -3753,9 +3776,11 @@ impl Brain {
                 free.retain(|x| !hs.contains(&x.0));
             } else {
                 said.insert(rid, format!("[ANV-HUNT] f={f} left {} #{rid} at ({:.0},{:.0}) {why}", rd.name, rpos.x, rpos.z));
+                fc_said.remove(&rid);
             }
         }
         notes.extend(raiders.iter().filter_map(|r| said.remove(&r.0)));
+        notes.extend(raiders.iter().filter_map(|r| fc_said.remove(&r.0)).flatten());
         let weighed: BTreeSet<i32> = raiders.iter().map(|r| r.0).collect();
         drop(raiders);
         for n in notes {
@@ -5437,7 +5462,15 @@ impl Brain {
             if self.army.holding.contains(&u) {
                 continue;
             }
-            let sent = self.army.moved_at.get(&u).map(|m| m.1);
+            // its place is the one the round's plan gave it last, where the 10 s hold kept that from being sent (`want`),
+            // else where it was last sent. Taken from its last order alone, a place the plan had moved on from was walked
+            // to: the 22:14 attack on (4672,2560) found 52 members inside the hold of a step order at a Goliath (f=39975),
+            // their new places were never sent, and when their walks ended all 52 were sent on to the old place
+            // (5145,1609), 1,060 from the target priced, into the Goliaths, Karganeths and Banishers there: 8,999 lost
+            // against a forecast of 2,328 (sim fk_1 f=40275). Taken from the formation's raw places (`slot_t`) instead,
+            // members at holds stepped out of tower reach were walked back in: 483 sent on in sim sr_0 against 76, and
+            // seed 1 lost at 33:04
+            let sent = self.army.want.get(&u).copied().or_else(|| self.army.moved_at.get(&u).map(|m| m.1));
             if sent.is_none_or(|p| p.d2(&at) <= step) {
                 continue;
             }
@@ -8446,7 +8479,12 @@ impl Brain {
                     // what the post stands by: our unit it meets the raider at, or none for a hunt
                     let guarded = (post_at.d2(&e.pos) > 0.0 || ours_com).then_some(o.id);
                     icpt = Some((e.id, post_at, t_save, (left + catch) * w, guarded));
-                    why = format!("[raider={}#{} seen={} v={v:.1} save={} t={t:.0} t_kill={t_kill:.0} w={w:.2} keep={keep:.2}", d.name, e.id, e.los || e.radar, od.name);
+                    // with the fight it forecasts, closed by `tools/fight_close.py` when the body goes (`[ANV-STANCE] ... intercept`):
+                    // of theirs the raider, caught at our pace (`catch`, its share where it may be `w`) and the square law's
+                    // share kept; of ours what that law spends winning (`loss` above)
+                    let f_killed = catch * w * keep;
+                    let f_lost = army_m * (1.0 - keep.sqrt());
+                    why = format!("[raider={}#{} seen={} v={v:.1} save={} t={t:.0} t_kill={t_kill:.0} w={w:.2} keep={keep:.2} f_killed={f_killed:.0} f_lost={f_lost:.0} kept_m={:.0}", d.name, e.id, e.los || e.radar, od.name, (left * w * keep).max(0.0));
                 }
                 // their extractors we have not seen: a player knows they expand as we do, so they hold as many of the spots on
                 // their side as we hold extractors (both earn alike, as the enemy force assumes too). A spot not seen for the time
@@ -9348,6 +9386,22 @@ impl Brain {
                     }
                     if loss.is_finite() && save > loss + held && n < alive.len() {
                         notes.push(format!("[ANV-POST] f={f} #{rid} at ({:.0},{:.0}) n={n} of {} save={save:.0} loss={loss:.0} held={held:.0} gs={gs:.0} t_kill={t_kill:.0} react={win_react:.0} stand={stand_names}", at.x, at.z, alive.len()));
+                        // the post sent, with the fight it forecasts and who went, closed as an attack is (`tools/fight_close.py`;
+                        // owner, 2026-12-21: "can you add forecasting wherever it is missing?"): of ours `loss`; of theirs the
+                        // raider, at the share of the posted the square law keeps (`loss` is the posted metal `m` less that
+                        // share's root); the rest of `save` is what of ours it keeps standing
+                        let posted: Vec<i32> = alive.iter().copied().filter(|u| mine(u)).collect();
+                        if let Some(&key) = posted.first() {
+                            let rv = self.world.enemies.get(&rid).and_then(|e| self.def(e.def)).map_or(0.0, |d| d.value(self.defs.e_per_m));
+                            let keep = (1.0 - loss / m.max(f32::EPSILON)).clamp(0.0, 1.0).powi(2);
+                            let ps: Vec<Vec3> = posted.iter().filter_map(|u| self.world.own.get(u).map(|o| o.pos)).collect();
+                            let pc = ps.iter().fold(Vec3::default(), |s, p| s.add(p)).scale(1.0 / ps.len().max(1) as f32);
+                            notes.push(format!(
+                                "[ANV-STANCE] f={f} squad=#{key} n={} at=({:.0},{:.0}) post to=({:.0},{:.0}) #{rid} rate=0.0 gain={:.0} walk={:.0}s fight={:.0}s ours=0 theirs={gs:.0} lost={:.0} killed={:.0} saved={:.0}",
+                                posted.len(), pc.x, pc.z, at.x, at.z, save - loss, win.max(0.0), (t_kill - win).max(0.0), loss.max(0.0), (rv * keep).max(0.0), (save - rv * keep).max(0.0)
+                            ));
+                            notes.push(format!("[ANV-SENT] f={f} squad=#{key} members={}", posted.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",")));
+                        }
                         self.army.post_when.borrow_mut().insert(
                             (rid, guarded),
                             (f + (win_react * FPS) as i32, f + (win * FPS).ceil() as i32, save),
@@ -9500,6 +9554,22 @@ impl Brain {
                     if self.army.mode == "attack" && mode != "attack" {
                         self.att_close(g);
                     }
+                    // an intercept sent, with the fight it forecasts (its pick's reasons carry it) and who went: closed as an
+                    // attack is (`tools/fight_close.py`). Only attacks logged theirs (owner, 2026-12-21: "can you add
+                    // forecasting wherever it is missing?")
+                    if mode == "intercept" {
+                        let num = |k: &str| why.split(&format!(" {k}=")).nth(1).and_then(|r| r.split([' ', ']']).next()).and_then(|x| x.parse::<f32>().ok());
+                        if let (Some(&key), Some(fk), Some(fl)) = (alive.first(), num("f_killed"), num("f_lost")) {
+                            let rid = why.split("#").nth(1).and_then(|r| r.split(' ').next()).and_then(|x| x.parse::<i32>().ok()).unwrap_or(0);
+                            g.log(&format!(
+                                "[ANV-STANCE] f={f} squad=#{key} n={} at=({:.0},{:.0}) intercept to=({:.0},{:.0}) #{rid} rate={:.1} gain={:.0} walk={:.0}s fight={:.0}s ours={:.0} theirs=0 lost={:.0} killed={:.0} saved={:.0}",
+                                alive.len(), c.x, c.z, target.x, target.z, best.map_or(0.0, |b| b.0), fk - fl,
+                                num("t").unwrap_or(0.0).max(0.0), (num("t_kill").unwrap_or(0.0) - num("t").unwrap_or(0.0)).max(0.0),
+                                ours.strength().max(0.0), fl.max(0.0), fk.max(0.0), num("kept_m").unwrap_or(0.0)
+                            ));
+                            g.log(&format!("[ANV-SENT] f={f} squad=#{key} members={}", alive.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",")));
+                        }
+                    }
                     if mode == "attack" && self.army.att_open.is_none() {
                         let members: Vec<(i32, f32)> = alive
                             .iter()
@@ -9507,6 +9577,39 @@ impl Brain {
                             .collect();
                         let kinds: BTreeSet<i32> = alive.iter().filter_map(|u| self.world.own.get(u).map(|o| o.def)).collect();
                         let kd = self.did_of(&kinds);
+                        // the fight sent, with the forecast it opens on and who went, so it is closed with what happened
+                        // (`tools/fight_close.py`, the `misjudged`, `overrated` and `unclosed` stop gates). Their only writer
+                        // was `brain/stance.rs`, out of the build since 12-19: the gates read no fight and passed in every
+                        // game after (owner, 2026-12-21: "fix the dead fight gates, make the army log its forecast").
+                        // `ours` and `theirs` are the strengths weighed (ours, the guard there `gs`); the squad is named by
+                        // its first member
+                        if let Some(&(key, _)) = members.first() {
+                            let gs = why
+                                .split(" gs=")
+                                .nth(1)
+                                .and_then(|r| r.split(' ').next())
+                                .and_then(|x| x.parse::<f32>().ok())
+                                .unwrap_or(0.0);
+                            g.log(&format!(
+                                "[ANV-STANCE] f={f} squad=#{key} n={} at=({:.0},{:.0}) strike to=({:.0},{:.0}) #{} rate={:.1} gain={:.0} walk={:.0}s fight={:.0}s ours={:.0} theirs={:.0} lost={:.0} killed={:.0}",
+                                members.len(),
+                                c.x,
+                                c.z,
+                                target.x,
+                                target.z,
+                                self.army.held_eid.get()[pass].unwrap_or(0),
+                                best.map_or(0.0, |b| b.0),
+                                att_fc.0 - att_fc.1,
+                                att_fc.2.max(0.0),
+                                att_fc.3.max(0.0),
+                                ours.strength().max(0.0),
+                                gs.max(0.0),
+                                att_fc.1.max(0.0),
+                                att_fc.0.max(0.0)
+                            ));
+                            let ids: Vec<String> = members.iter().map(|m| m.0.to_string()).collect();
+                            g.log(&format!("[ANV-SENT] f={f} squad=#{key} members={}", ids.join(",")));
+                        }
                         self.army.att_open = Some((att_fc.0, att_fc.1, members, kinds, kd, f, att_fc.2, att_fc.3));
                     }
                     self.army.target = Some(target);
@@ -9735,6 +9838,7 @@ impl Brain {
                 }
                 self.army.holding = holding;
                 let members = &self.army.members;
+                self.army.want.retain(|u, _| members.contains(u));
                 self.army.slot.retain(|u, _| members.contains(u));
                 self.army.slot_t.retain(|u, _| members.contains(u));
                 self.army.slot_d.retain(|u, _| members.contains(u));

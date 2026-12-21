@@ -1,5 +1,8 @@
 # The stance, reworked (2026-12-17)
 
+> History: `brain/stance.rs` left the build with the reset of 12-19 (eb31df2) and was deleted on 2026-12-21. The army
+> (`brain/army.rs`) decides the fights; its attacks write `[ANV-STANCE] ... strike` and `[ANV-SENT]` for the fight gates.
+
 ## Why it is replaced
 
 The owner, 2026-12-17, after his 3v3 on Lavender Bender v2 (`runs/h3v3a`):

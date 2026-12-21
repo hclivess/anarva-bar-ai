@@ -1436,7 +1436,7 @@ def stances(run, text, unames=None):
     how it ended] (`[ANV-RAIDP]`); hunts [t, def, n] (`[ANV-HUNT]`); com [t, what, detail] (`[ANV-SAFE]` armcom,
     `[ANV-RESCUE]` to, `[ANV-CLOAK]`); flee [t, def] (builders' `[ANV-SAFE]` leave); posts [t, on] (`[ANV-POST]`);
     econ [t, what is short] (`[ANV-DECIDE]`); squads [t, lead, n, x, z, act, to x, to z, target or None, why]
-    (`[ANV-STANCE]`, each group's option when it changed, docs/wiki/stance.md)."""
+    (`[ANV-STANCE]`, each attack the army sets out on, `brain/army.rs`)."""
     # every unit by its in-game name (owner, 2026-12-08: "use fucking real unit names not \"corak\""): Grunt, not corak
     hn = lambda d: (unames or {}).get(d, d)  # noqa: E731
     key = (run, len(text))

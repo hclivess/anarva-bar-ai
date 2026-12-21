@@ -1,7 +1,9 @@
 """Each army fight's forecast closed with what happened (CLAUDE.md: "Close every forecast with what happened").
 
-The stance sends a squad to a strike or a defend with the fight it foresees there (`[ANV-STANCE] ... ours= theirs=
-lost= killed=`, `brain/stance.rs`) and who went (`[ANV-SENT] members=`). This sets that forecast against the game:
+The army sets out on an attack with the fight it foresees there (`[ANV-STANCE] ... strike ... ours= theirs= lost=
+killed=`, `brain/army.rs` where the attack book opens it, `att_open`) and who went (`[ANV-SENT] members=`). The lines'
+first writer, `brain/stance.rs`, left the build on 12-19 and nothing was closed until 2026-12-21. This sets that
+forecast against the game:
 - lost: the metal of the members that died from the order to the walk's and the fight's end, or to the squad's next
   act when sooner (`[ANV] lost ... u=`);
 - killed: the metal of theirs that died in that time within the walk's length of the place (`[ANV] killed ... at=`),
@@ -16,7 +18,7 @@ import os
 import re
 import sys
 
-STANCE = re.compile(r"\[ANV-STANCE\] f=(\d+) squad=#(\d+) n=(\d+) at=\((-?\d+),(-?\d+)\) (strike|defend) to=\((-?\d+),(-?\d+)\) #(\d+)"
+STANCE = re.compile(r"\[ANV-STANCE\] f=(\d+) squad=#(\d+) n=(\d+) at=\((-?\d+),(-?\d+)\) (strike|defend|intercept|hunt|post) to=\((-?\d+),(-?\d+)\) #(\d+)"
                     r" rate=\S+ gain=(-?\d+) walk=(\d+)s fight=(\d+)s ours=(\d+) theirs=(\d+) lost=(\d+) killed=(\d+)")
 SENT = re.compile(r"\[ANV-SENT\] f=(\d+) squad=#(\d+) members=([\d,]+)")
 LOST = re.compile(r"\[ANV\] lost (\w+) t=\d+s by=(\w+|-) at=\((-?\d+),(-?\d+)\) f=(\d+) u=(\d+)(?: kid=-?\d+ since=(-?\d+))?")

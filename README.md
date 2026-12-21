@@ -1343,8 +1343,9 @@ income is the extractors' metal at the share of their upkeep energy covers, as t
 lacks. `python -I tools/sim_parts.py rs124`
 
 #### `fight_close.py`: each army fight's forecast against what happened
-The stance sends a squad to a strike or a defend with the fight it foresees there (`[ANV-STANCE] ... ours= theirs= lost=
-killed=`) and says who went (`[ANV-SENT] members=`). This sets the forecast against the game: the metal the members lost
+The army sets out on an attack with the fight it foresees there (`[ANV-STANCE] ... strike ... ours= theirs= lost=
+killed=`, written where the attack book opens it) and says who went (`[ANV-SENT] members=`). From 12-19 to 12-21 no code
+wrote these lines (`brain/stance.rs` was out of the build), so this tool and its gates read nothing. This sets the forecast against the game: the metal the members lost
 by the fight's end (walk and fight seconds, or the squad's next act; `[ANV] lost ... at= f= u=`), and the metal of theirs
 killed within the walk's length of the place (at least 500, a measuring choice of the tool; `[ANV] killed ... at= f=`).
 It prints each game's totals and the fights whose losses ran farthest over their forecast. Feeds the `misjudged`,

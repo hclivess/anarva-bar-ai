@@ -68,7 +68,8 @@ flowchart LR
 | `[ANV] built` | mod.rs:2914 | `<name> t=<s>`, each finished unit | |
 | `[ANV] lost` | mod.rs (`on_destroyed`) | `<name> t=<s> by=<killer> at=(x,z) f= u= kid=<killer id> since=<frame first known, -1 never>`, each finished unit of ours killed (`lost frame`: unfinished) | `fight_close.py`, `stop_gates.py` |
 | `[ANV] killed` | mod.rs (`on_enemy_destroyed`) | `<name> t=<s> at=(x,z) f=`, each unit of theirs killed | `fight_close.py` |
-| `[ANV-SENT]` | stance.rs | `f= squad=#k members=a,b,..`: who went on a strike or defend, so its forecast (`[ANV-STANCE] ... lost= killed=`) is closed | `fight_close.py`, `misjudged`, `unclosed` |
+| `[ANV-STANCE]` | army.rs (an attack opened, `att_open`) | `f= squad=#k n= at=(x,z) strike to=(x,z) #target rate= gain= walk=s fight=s ours= theirs= lost= killed=`: the fight the army sets out on, with the forecast the attack book opens on (`ours`/`theirs` the strengths weighed, the guard there `gs`) | `fight_close.py`, `misjudged`, `overrated`, `live.py`, `stances.py` |
+| `[ANV-SENT]` | army.rs (beside `[ANV-STANCE]`) | `f= squad=#k members=a,b,..`: who went on it, so its forecast is closed with what they lost | `fight_close.py`, `misjudged`, `unclosed` |
 
 ## Economy and raid forecasts
 

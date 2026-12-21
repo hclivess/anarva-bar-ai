@@ -4856,6 +4856,7 @@ impl Brain {
                 let near = !micro && o.pos.d2(&last) <= step;
                 // (one chasing a foe walks to the foe, one guarding the last of the wave walks with it: not to that place)
                 if last.d2(&to) <= reach && (near || g.unit_order_count(u) > 0) && !self.army.chasing.contains_key(&u) && !self.army.waits_on.contains_key(&u) {
+                    self.army.want.remove(&u);
                     return true;
                 }
             }
@@ -4872,6 +4873,11 @@ impl Brain {
         if self.order_stands(g, u) && (body || g.order_on_way(u) || g.unit_order_count(u) > 0)
         {
             self.army.slot.remove(&u);
+            // the plan's place, kept for when it comes to rest: sent on to its old order's place instead, 52 members walked
+            // into the Goliaths 1,060 from the attack's target (sim fk_1 f=40275, `Army::want`)
+            if body && from == "army" {
+                self.army.want.insert(u, to);
+            }
             self.ctr.move_held += 1;
             // a member whose place is held back and that has no order is given work by this round: left out, the Pawn
             // #3268, its walk over at the map's edge, stood till the next round, 37 frames on (sim vh2, the idle stop at
@@ -4887,11 +4893,13 @@ impl Brain {
             let there = self.world.own.get(&u).is_some_and(|o| self.def(o.def).is_some_and(|d| o.pos.d2(&to) <= d.speed * SLOW as f32 / FPS));
             if there {
                 self.army.rested.insert(u);
+                self.army.want.remove(&u);
                 return true;
             }
         }
         self.army.moved_at.insert(u, (g.frame, to));
         self.army.patrol.remove(&u);
+        self.army.want.remove(&u);
         self.army.waits_on.remove(&u);
         self.army.raid_wait.remove(&u);
         self.army.chasing.remove(&u);
@@ -5347,7 +5355,21 @@ impl Brain {
             // and what killed it, by kind as we know it (`-` none or unseen): sim ch11 lost 71 Shellers and 58 Janus with
             // 55,000 army metal against their 3,000, and nothing said what killed them
             let by = self.world.enemies.get(&attacker).and_then(|e| self.def(e.def)).map_or("-".to_string(), |d| d.name.clone());
-            g.log(&format!("[ANV] lost {} t={}s by={by}", name, g.frame / FPS as i32));
+            // and where, and the killer from when we knew it (`since`; -1 never known), so each fight's forecast is closed
+            // with what it cost there and split into what the forecast could count and what it could not
+            // (`tools/fight_close.py`; gate od103 11:12: a squad of 23 sent with `ours=7942 theirs=6028` lost 1,333 metal in
+            // 30 s, and no line said where). Written by 25c4433 and eb671e9, lost in the reset of 12-19 (eb31df2): the fight
+            // gates closed every fight at nothing lost (sim fl_0..3, 46 attacks, 2026-12-21)
+            let at = self.world.own.get(&u).map_or(Vec3::default(), |o| o.pos);
+            let since = self.world.enemies.get(&attacker).map_or(-1, |e| e.since);
+            g.log(&format!(
+                "[ANV] lost {} t={}s by={by} at=({:.0},{:.0}) f={} u={u} kid={attacker} since={since}",
+                name,
+                g.frame / FPS as i32,
+                at.x,
+                at.z,
+                g.frame
+            ));
         } else if let Some(name) = self.world.own.get(&u).and_then(|o| self.def(o.def)).map(|d| d.name.clone()) {
             // and a frame lost unfinished, said apart: the `duplab` gate read the Advanced Bot Lab begun at 13:48 as a
             // second while the first, a frame, died at 13:42 (sim gate 2026-12-11)
@@ -7537,6 +7559,14 @@ impl Brain {
     /// killed (`post_book`, `hit_book`), and a raid party's target extractor killed is logged with its nearest member
     pub fn on_enemy_destroyed(&mut self, g: &Game, e: i32) {
         self.wreck_gen += 1;
+        // a kill of ours, where and when, so each fight's forecast is closed with what it took there
+        // (`tools/fight_close.py`): only our losses were said, the fight's other side was nowhere (25c4433; lost in the
+        // reset of 12-19, eb31df2)
+        if let Some(x) = self.world.enemies.get(&e) {
+            if let Some(d) = self.def(x.def) {
+                g.log(&format!("[ANV] killed {} t={}s at=({:.0},{:.0}) f={}", d.name, g.frame / FPS as i32, x.pos.x, x.pos.z, g.frame));
+            }
+        }
         // its metal destroyed, shared among our kinds by the damage each landed on it (`did`)
         if let Some(on) = self.landed.remove(&e) {
             let vd = self.world.enemies.get(&e).map_or(-1, |x| x.def);
