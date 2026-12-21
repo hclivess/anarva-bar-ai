@@ -5,7 +5,6 @@ use crate::brain::econ::{Eco, Pick, TimeOnDrop};
 use crate::brain::jobs::{JobCtx, Then};
 use crate::defs::Def;
 use crate::game::{Game, Vec3};
-use crate::world::Job;
 
 impl Brain {
     /// A lab: the units it turns metal into, and what it plans to draw once it stands
