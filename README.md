@@ -38,9 +38,12 @@ from a table. Anarvā removes them. Every choice is argued from the situation in
 *1v1 winners from top-player replays (blue: median, band: middle half) against one Anarvā game versus BARb hard
 (orange). Regenerate with `python tools/viz_replays.py --game runs/<batch>/gNN`.*
 
-**Anarvā does not beat BARb yet** (2026-12-09). On Comet Catcher Remake 1.8, Armada against BARb hard's Cortex, the
-last 21 real 1v1s (v1a17 to v1a37) were all lost; the release gate is three wins in a row. Each game and its changes are
-in [PROGRESS.md](PROGRESS.md), each spectator's note in `docs/spectator/`.
+**Anarvā does not beat BARb** (2026-12-21). No real game has been won against BARb hard_aggressive, the opponent the
+memory games and the release gate play. The three real wins (v1a74-v1a76, tags `win-v1a74`..`win-v1a76`) were against
+plain BARb hard, by BARb's own load line (`script\hard\init.as`), and v1a78 against it was lost. The owner's game
+against hard_aggressive on v0.3.0 (runs/owner_1221) was lost at about 27:30. Wins in memory games are not wins against
+BARb: the memory games do not yet match the real ones (§ Simulate in memory). Each game is in [PROGRESS.md](PROGRESS.md),
+each spectator's note in `docs/spectator/`.
 
 **Latest game** (v1a37, c4cdd02): lost at 30:08. Against the three players who won 1v1 on this map
 (`runs/replays.db`; they won on tier 1 by 10:06-18:00) it is under them two minutes running from: energy income 1:00,
