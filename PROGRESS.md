@@ -7,6 +7,20 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-21: v0.3.0 released (26a1f2b): picks count only the build power that helps
+
+- **The owner's game own1911 (Cortex, lost 19:11):** metal store empty 13-19 and 29-33 min with planned draw 2-4x
+  income; 22 frames open at once; the Experimental Gantry picked at `bp=1970 t=71` was 16% done 11 minutes on with one
+  builder. **Forecast invalidated:** each pick counted every free builder as its helper (`spare_bp`) while the same round
+  (`split`) gave each of them a frame of its own. New closing tool `pick_close.py`: in memory (kn_0-3) 21-24 of 69-77
+  jobs per game finished over twice as late as forecast, 1 early.
+- **Fix:** only construction turrets in reach are counted. 4 seeds vs BARb_det hard_aggressive: kn 0 won, seed 1 lost
+  29:59; ko won 25:45 (seed 0) and 33:39 (seed 3), seed 1 behind at 36:00 (68.6 vs 531 m/s), seed 2 ahead (475 vs 219).
+  Late jobs about 37% to 22%. The gate's own 36-minute game was lost at 35:32: **installed, tagged v0.3.0 and released
+  without the stamp on the owner's word** ("install it anyway, tag and release"). e2e_v030: 9 of 10 (no army line in 3 min).
+- **Open:** frames never finished (ko_3: 13), metal banked late (4,006-8,651 at the end), the tier-above lab still
+  counts the whole crew (`team_bp`) that the round does not send; COB script runner done by an agent, not yet copied in.
+
 ## 2026-12-19: 436c147 (raid stake + lab doors), real: 3 of 4 won (v1a73-v1a76); labs bought on fighters they refuse
 
 - **v1a73 loss at 43:51 (a Goliath on the Commander); v1a74 win at 60:02, v1a75 win at 47:00, v1a76 win at 48:29.**
