@@ -87,6 +87,9 @@ pub struct Army {
     /// the raider each body's held intercept set out on (0: none): the intercept stands while it is known, on sight or
     /// radar, and ends when it dies or is lost, as a player keeps after the raider they sent the army to
     pub held_raider: std::cell::Cell<[i32; 2]>,
+    /// the enemy each body's held attack set out on (`[{name}#{eid}` in the attack's reasons): news of theirs lets the
+    /// attack go only when this target, weighed again with that news, no longer pays (`held_v` in `army_tick`)
+    pub held_eid: std::cell::Cell<[Option<i32>; 2]>,
     /// each body's held decision's forecast as it set out: what it takes and kills, what it loses, its walk there and
     /// its fight, in seconds (`att_open`)
     pub held_fc: std::cell::Cell<[(f32, f32, f32, f32); 2]>,
@@ -6474,6 +6477,32 @@ impl Brain {
                 .fold(0.0, f32::max);
             // the main body: the members not out on a chase
             let ours = self.force_of(&us, &self.enemy_mix());
+            // how long each kind of their army stays in our fire once the fight turns against it: a kind faster than the
+            // body leaves our reach (its members' mean) at the gap of the two speeds, one no faster can't leave and dies
+            // where it fights. Each as (its share of their army's hp, those seconds). Counted as standing to the last,
+            // every won fight killed the whole guard: `killed=24493`, their whole army, at coralab#2716 (f=42367) and
+            // `killed=6024` for one unit at a Guard; seed 3's attacks booked 52,567 destroyed for 18,720 done, while the
+            // loss forecast held (28,282 for 28,791), and 59 of 61 of their fighters hurt past half lived 30 s on (sim
+            // tw_3, `micro.py`). Giving them the choice to leave the fight whole instead read our loss as the towers'
+            // alone (gv_0 2,734 forecast for 13,073 lost) and lost both games tw won (sim gv_0-3)
+            let body_reach = body_defs.iter().map(|d| d.range_ground).sum::<f32>() / body_defs.len().max(1) as f32;
+            let flee: Vec<(f32, f32)> = {
+                let ks: Vec<(f32, f32)> = self
+                    .enemy_ctx()
+                    .scaled
+                    .iter()
+                    .filter_map(|&(u, w)| self.def(u).map(|d| (d, w)))
+                    .filter(|(d, _)| d.mobile && !d.commander && d.is_armed())
+                    .map(|(d, w)| {
+                        // along: no walk between two places - the time a faster unit of theirs takes to open our body's
+                        // reach behind it, at the two speeds' difference, wherever on the ground the fight stands
+                        let t = if d.speed > speed { body_reach / (d.speed - speed) } else { f32::INFINITY };
+                        (w * d.health, t)
+                    })
+                    .collect();
+                let hp: f32 = ks.iter().map(|k| k.0).sum();
+                ks.into_iter().map(|(h, t)| (h / hp.max(f32::EPSILON), t)).collect()
+            };
             // what stays home while the body is out: the members posted on raiders or out on a chase, our armed buildings,
             // and the commander while it stands nearer our base than theirs. Their raiders meet it before they reach the
             // rest of the base (rs227 f=11010: `home_lost=453` against `killed=200` with ours=1191 of which 432 went - the 759
@@ -7175,6 +7204,15 @@ impl Brain {
             };
             let turned = self.turned_share();
             let mut best: Option<(f32, Vec3, &'static str)> = None;
+            // the attack held from the last look (`Army::held_eid`), weighed again this look: its value and where it is now.
+            // Every attack was let go on any news of theirs, and in a fight there is news on every look: 55 of fl_0's attack
+            // holds ended `let_go=news`, the target turned in 96 of 136 looks 1,000-3,600 away, the body never arrived
+            // whole (`turned after 10-50s of a 50-330s walk` for 12 of 14 attacks), and one Goliath walked through the
+            // strung-out column from 16:55 to 22:35 killing ~80 of ours, 0-15 of our 60-100 within 700 of it at any time
+            // (sim fl_0, BARb_det seed 0)
+            let held_id = self.army.held_eid.get()[usize::from(self.army.whole.get())];
+            let mut held_v: Option<(f32, Vec3)> = None;
+            let mut best_eid: Option<i32> = None;
             // the chosen attack's inputs, for the log
             let mut why = String::new();
             // the runner-up intercept's value: a target that flips at a near tie shows here
@@ -7842,6 +7880,15 @@ impl Brain {
                         } else {
                             taken
                         };
+                        // - and of each kind only what our fire puts down before it is out of reach (`flee`): the
+                        // guard's hp goes down at our dps, each kind's share of it for its own seconds
+                        let stays = if flee.is_empty() {
+                            1.0
+                        } else {
+                            flee.iter()
+                                .map(|&(s, t)| s * (ours.dps * t / g_mob.hp.max(f32::EPSILON)).min(1.0))
+                                .sum::<f32>()
+                        };
                         let killed = if is_com {
                             0.0
                         } else {
@@ -7849,7 +7896,7 @@ impl Brain {
                             // survivors raze, and their commander is not their army. Read as the whole guard's hp, two Twin
                             // Guards at an extractor were their army killed (vs105: `killed=4000-8000` on 30 attacks at
                             // (4224,1952)-(4408,2680), 4,421 killed in all 64 against 101,714 forecast)
-                            their_army_m * (g_mob.hp / fe_all.hp.max(f32::EPSILON)).min(1.0)
+                            their_army_m * (g_mob.hp / fe_all.hp.max(f32::EPSILON)).min(1.0) * stays
                         };
                         // and what of their army defends there is not raiding our base meanwhile: counted once, where it stands.
                         // Our base is open while the army is away: there and back, or - when their commander's death ends the game -
@@ -7948,7 +7995,7 @@ impl Brain {
                         let (v, home_lost, raiders) = if v_none < v { (v_none, made, 0.0) } else { (v, home_lost, raiders) };
                         let home_s = home_force.strength();
                         let rest_s = rest.strength();
-                        let why = format!("taken={taken:.0} killed={killed:.0} loss={loss:.0} home_lost={home_lost:.0} raiders={raiders:.0} back={} home={home_s:.0}/{rest_s:.0} raid_t={raid_t:.0} raid_seen={raid_seen:.0} army_m={army_m:.0} keep={keep:.2} approach={approach:.0} t={t:.0} seen={react:.0} t_fight={t_fight:.0} reinf={:.0} razed={razed:.2} t_hold={t_hold:.0} lab_m={our_lab_m:.1} field={field:.0} hold={hold:.2} gs={gs:.0} guard={:.0}/{:.0} way={:.0}/{:.0} route={} ours={:.0}/{:.0} mob={:.0} base_t={:.0}/{:.0}", (v_back > v_on && rest.dps > 0.0) as u8, more.strength(), g.dps, g.hp, way.dps, way.hp, if near.is_empty() { 0 } else { route.len() }, ours.dps, ours.hp, g_mob.hp, if unseen_com { base_unseen.dps } else { 0.0 }, if unseen_com { base_unseen.hp } else { 0.0 });
+                        let why = format!("taken={taken:.0} killed={killed:.0} stays={stays:.2}/{speed:.0}/{body_reach:.0} loss={loss:.0} home_lost={home_lost:.0} raiders={raiders:.0} back={} home={home_s:.0}/{rest_s:.0} raid_t={raid_t:.0} raid_seen={raid_seen:.0} army_m={army_m:.0} keep={keep:.2} approach={approach:.0} t={t:.0} seen={react:.0} t_fight={t_fight:.0} reinf={:.0} razed={razed:.2} t_hold={t_hold:.0} lab_m={our_lab_m:.1} field={field:.0} hold={hold:.2} gs={gs:.0} guard={:.0}/{:.0} way={:.0}/{:.0} route={} ours={:.0}/{:.0} mob={:.0} base_t={:.0}/{:.0}", (v_back > v_on && rest.dps > 0.0) as u8, more.strength(), g.dps, g.hp, way.dps, way.hp, if near.is_empty() { 0 } else { route.len() }, ours.dps, ours.hp, g_mob.hp, if unseen_com { base_unseen.dps } else { 0.0 }, if unseen_com { base_unseen.hp } else { 0.0 });
                         ((gs, parts), Some((v, why)))
                     };
                     let ((gs, parts), home) = eval(g, g_army, less(fe_all, g_army));
@@ -8001,11 +8048,15 @@ impl Brain {
                             w.split(" home=").next().unwrap_or("")
                         ),
                     ));
+                    if held_id == Some(eid) && held_v.is_none_or(|h| v > h.0) {
+                        held_v = Some((v, at));
+                    }
                     if v <= 0.0 {
                         continue;
                     }
                     if best.is_none_or(|b| v > b.0) {
                         best = Some((v, at, "attack"));
+                        best_eid = Some(eid);
                         best_via = clear.then(|| (at, walk.clone()));
                         why = format!(
                             "[{}#{eid} com={} search={search:.0} case={case} {w} ws={:.2} other={:.1} walk={}]",
@@ -8900,6 +8951,12 @@ impl Brain {
                 // the raider was known when the attack was chosen over it. The whole army went attack / intercept 10 times in
                 // minute 20 of the gate game in memory (f=36547-36877, Leveler #4886 and #4760 known throughout, `att=` 78 /
                 // 42 as their army was read 4,276 / 5,068 look to look, `let_go=news`). A new raider is news and is weighed
+                // an attack set out keeps on through news while its own target, weighed again with that news, still pays:
+                // a player finishes the attack under way unless what they now see makes it a loss. The others' values
+                // differ from it by the shared lump of their army met wherever we go (`killed=5711-5750 raiders=5569-5734`
+                // on all four of fl_0's top targets at f=33067, v=89.4-91.6), and the look-to-look choice among them
+                // walked the body back and forth (`Army::held_eid`)
+                let news_kept = held[pass].is_some_and(|k| k.3 == "attack") && held_v.is_some_and(|h| h.0 > 0.0);
                 let same_raider = held[pass].is_some_and(|k| matches!(k.3, "attack" | "raid"))
                     && mode == "intercept"
                     && icpt.is_some_and(|i| i.0 == self.army.held_raider.get()[pass] && i.0 != 0);
@@ -8912,6 +8969,7 @@ impl Brain {
                             // corak#1526), 12 reversals in minute 7 of the gate game in memory (f=12877-13777; HEAD's code
                             // flipped there too, under the bar). A player keeps after the raider until it dies or is lost
                             && ((k.0, k.1) == gens
+                                || news_kept
                                 || (k.3 == "intercept" && mode == "defend" && bare
                                     && self.world.enemies.contains_key(&self.army.held_raider.get()[pass]))
                                 || same_raider)
@@ -8930,7 +8988,7 @@ impl Brain {
                             //   body went attack (3744,912) / (3135,2267) / (3744,912) on three looks, sim sn_1
                             //   f=36697-37297), it stood on a target while unseen Catapults shelled it: trade 0.27-0.42
                             //   against 0.50-0.87, Catapults' damage on Pawns 130,766 outranged (sims kp_0..3 against sn_0..3)
-                            && (matches!(mode, "defend" | "intercept") || (matches!(mode, "attack" | "raid") && mode != k.3))
+                            && (matches!(mode, "defend" | "intercept") || (matches!(mode, "attack" | "raid") && mode != k.3) || news_kept)
                             // and an intercept set out is not called home on the next look with nothing new: the rest went
                             // intercept / defend at (2816,2928) look after look, 10 reversals in minute 15 of the gate game in
                             // memory (f=28567-28777, n=11), once their army was read nearer its truth. It may still turn to
@@ -8969,6 +9027,7 @@ impl Brain {
                     let gone = if mode == "defend" && !bare {
                         "home"
                     } else if (k.0, k.1) != gens
+                        && !news_kept
                         && !same_raider
                         && !(k.3 == "intercept" && mode == "defend" && bare && self.world.enemies.contains_key(&self.army.held_raider.get()[pass]))
                     {
@@ -8990,12 +9049,15 @@ impl Brain {
                         // over a defend, 14 Thugs in our base went unexplained (sim seed_od11_3 f=26737)
                         if held[pass].is_some_and(|k| (k.0, k.1) == gens) {
                             why.push_str(" held: nothing of theirs seen or gone and none of ours lost since it set out");
+                        } else if news_kept {
+                            why.push_str(&format!(" held: its target still pays v={:.1}", held_v.map_or(0.0, |h| h.0)));
                         } else if same_raider {
                             why.push_str(" held: the same raider it set out past");
                         } else {
                             why.push_str(" held: its raider still known");
                         }
-                        (a, was)
+                        // a held attack goes where its target is now: a unit of theirs walks
+                        (if was == "attack" && news_kept { held_v.map_or(a, |h| h.1) } else { a }, was)
                     }
                     None => (target, mode),
                 };
@@ -9023,6 +9085,9 @@ impl Brain {
                     fc[pass]
                 };
                 if !hold_on {
+                    let mut he = self.army.held_eid.get();
+                    he[pass] = if mode == "attack" { best_eid } else { None };
+                    self.army.held_eid.set(he);
                     let mut hr = self.army.held_raider.get();
                     hr[pass] = icpt.filter(|_| matches!(mode, "intercept" | "attack" | "raid")).map_or(0, |i| i.0);
                     self.army.held_raider.set(hr);

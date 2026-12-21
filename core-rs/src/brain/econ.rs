@@ -10499,6 +10499,9 @@ impl Brain {
                         // the second, 7th behind the lab, was no "first", and extractor, extractor, Solars, lab was never
                         // played (sims tw6-13 f=2: one extractor before the plant, 4.3 metal a second at 1:00; the 3
                         // same-map winners three extractors by 0:52 and 8.9)
+                        // (every job reached by the horizon tried, not only a kind's first, was played on BARb_det seeds 0-3
+                        // as fr_0-3 and won none, against 2 wins at 19:50 and 27:39 for this: the third extractor still
+                        // stood after the lab and the army at 4:00 was 21 metal against 314 (fr_3, lost at 27:56))
                         let mut from: Vec<usize> = (1..=end).collect();
                         for p in end + 1..bo.len() {
                             let w = jobs[live[bo[p]]].what;
